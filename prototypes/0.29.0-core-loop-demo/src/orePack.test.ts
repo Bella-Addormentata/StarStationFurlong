@@ -2,6 +2,7 @@
 // and what storage may hold.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Cargo } from './cargo';
 import type { CrateCount } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
@@ -215,7 +216,7 @@ describe('the ore pack', () => {
     expect(move('out', 1, () => all)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }) });
     // Whatever else is written meanwhile, and whatever makes no sense beside it.
     stowOre('silica');
-    expect(cratedAll()).toEqual({ pack: 'p', crates: new Map([['crate-a', { in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }), room: 'home', label }]]) });
+    expect(cratedAll()).toEqual({ pack: 'p', crates: new Map([['crate-a', { in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }), room: 'home', label }]]), parts: new Map() });
     const book = { in: { iron: 2 }, out: {}, room: 'home', label };
     const crates = { 'crate-b': 7, 'crate-c': book, 'crate-d': { ...book, label: 'Ann' }, 'crate-e': { ...book, room: null }, 'crate-f': { ...book, in: 2 } };
     store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), crates }));
@@ -223,6 +224,37 @@ describe('the ore pack', () => {
     full = true;
     expect(move('in', 1)).toBeNull();
     expect(readPack()).toEqual(oreOf({ iron: 24, silica: 1 }));
+  });
+
+  it('counts building materials that go between a room and a crate with that crate, and by room, and never has any', () => {
+    store.set(KEY, JSON.stringify({ iron: 50, id: 'p' }));
+    const cargo = (more: Partial<Cargo>): Cargo => ({ ...noOre(), ...more });
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const move = (id: string, room: string, way: 'in' | 'out', more: Partial<Cargo>, parts = none) => moveCrated({ id, label }, room, way, cargo(more), none, parts);
+    expect(move('crate-a', 'home', 'in', { beam: 60 })).toEqual({ pack: 'p', all: { in: cargo({ beam: 60 }), out: noOre() }, parts: { in: cargo({ beam: 60 }), out: noOre() } });
+    // (The pack is full, and that is all the same to them.)
+    expect(move('crate-b', 'home', 'out', { pipe: 9 })?.parts).toEqual({ in: cargo({ beam: 60 }), out: cargo({ pipe: 9 }) });
+    move('crate-a', 'barn', 'out', { beam: 5 });
+    // It goes on from the room's word where that says more than its own.
+    expect(move('crate-b', 'barn', 'in', { plate: 1 }, () => ({ in: cargo({ plate: 4 }), out: noOre() }))?.parts).toEqual({ in: cargo({ plate: 5 }), out: cargo({ beam: 5 }) });
+    const { crates, parts } = cratedAll();
+    expect([...crates].map(([id, { in: put, out }]) => [id, put, out])).toEqual([
+      ['crate-a', cargo({ beam: 60 }), cargo({ beam: 5 })], ['crate-b', cargo({ plate: 1 }), cargo({ pipe: 9 })],
+    ]);
+    expect(parts).toEqual(new Map([['home', { in: cargo({ beam: 60 }), out: cargo({ pipe: 9 }) }], ['barn', { in: cargo({ plate: 5 }), out: cargo({ beam: 5 }) }]]));
+    // Ore that goes into a crate is no matter of the room's.
+    moveCrated({ id: 'crate-a', label }, 'home', 'in', oreOf({ iron: 4 }), none);
+    expect([cratedAll().parts, readPack()]).toEqual([parts, oreOf({ iron: 46 })]);
+    // In no room it is only counted for now; and nothing is where that can't be kept.
+    expect(move('crate-c', '', 'in', { beam: 1 })?.parts?.in).toEqual(cargo({ beam: 1 }));
+    expect(cratedAll().parts).toEqual(parts);
+    full = true;
+    expect(move('crate-a', 'home', 'in', { beam: 1 })).toBeNull();
+    // Whatever makes no sense beside it.
+    full = false;
+    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), parts: { home: { in: { beam: 2 }, out: {} }, barn: 7, shed: { in: 2 } } }));
+    expect(cratedAll().parts).toEqual(new Map([['home', { in: cargo({ beam: 2 }), out: noOre() }]]));
   });
 
   it('remembers the crates it was at last, and no end of them', () => {

@@ -99,9 +99,9 @@ import {
   subscribeStationParts, type PresetId,
 } from './stationParts';
 import {
-  MATERIALS, addMaterialsTo, anyMaterials, billOf, eachKind, materialList, noMaterials, stepName, type MaterialKind, type Materials,
+  MATERIALS, anyMaterials, materialList, noMaterials, stepName, stillShort, type MaterialKind,
 } from './moduleBuild';
-import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds, type RoomBuilds } from './moduleBuildDoc';
+import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } from './moduleBuildDoc';
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
 import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
@@ -463,13 +463,6 @@ function spawnFurniture(kind: FurnitureKind): string | null {
 /** How many of one material a press puts in the room. */
 const MATERIAL_BUNDLE = 8;
 
-/** What the jobs under way here are still short of together, or null. */
-function stillShort({ builds, stock }: Pick<RoomBuilds, 'builds' | 'stock'>): Materials | null {
-  const bill = builds.reduce((t, b) => addMaterialsTo(t, billOf(b.record.steps)), noMaterials());
-  const short = eachKind((k) => Math.max(0, bill[k] - stock[k]));
-  return anyMaterials(short) ? short : null;
-}
-
 /** Building materials for this room: a bundle of one kind, or without one all
  *  that the jobs here still need, else what a standard module takes. */
 function addBuildingMaterials(kind?: MaterialKind): void {
@@ -477,7 +470,8 @@ function addBuildingMaterials(kind?: MaterialKind): void {
     showHint('DEV: enter the room first.');
     return;
   }
-  const more = kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : stillShort(readRoomBuilds()) ?? moduleBill();
+  const short = stillShort(readRoomBuilds());
+  const more = kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : anyMaterials(short) ? short : moduleBill();
   addMaterials(more);
   showHint(`DEV: 🏗️ ${materialList(more)} put in this room.`);
 }
@@ -1242,14 +1236,15 @@ function refreshBuildRows(): void {
   const { builds, stock, robots } = readRoomBuilds();
   const open = builds.find((b) => b.state !== 'built');
   const short = stillShort({ builds, stock });
+  const all = anyMaterials(short) ? short : moduleBill();
   host.innerHTML = [
     ...MATERIALS.map((m) => rowOf(
       `${m.icon} ${m.many.toUpperCase()} ${countOf(stock[m.kind])}`,
       `<button type="button" data-dev-action="add-material" data-kind="${m.kind}" style="${BTN_STYLE}">+${MATERIAL_BUNDLE}</button>`,
     )),
     rowOf(
-      short ? '📦 ALL THE BUILDS HERE STILL NEED' : '📦 ALL FOR ONE MODULE, 12 × 12 M',
-      `<button type="button" data-dev-action="add-material" title="${materialList(short ?? moduleBill())}" style="${BTN_STYLE}">+1 SET</button>`,
+      all === short ? '📦 ALL THE BUILDS HERE STILL NEED' : '📦 ALL FOR ONE MODULE, 12 × 12 M',
+      `<button type="button" data-dev-action="add-material" title="${materialList(all)}" style="${BTN_STYLE}">+1 SET</button>`,
     ),
     rowOf(
       `🤖 CONSTRUCTION ROBOT ${countOf(robots.length)}`,

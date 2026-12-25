@@ -475,6 +475,13 @@ export const isLengthBuild = (b: ModuleBuild): b is ModuleBuild<LengthBuild> => 
 /** Tanks or panels going up on the room's own module, or coming off it. */
 export const isHullBuild = (b: ModuleBuild): b is ModuleBuild<HullBuild> => onHull(b.record);
 
+/** What a room's open jobs are still short of, all together: nothing where its records can't
+ *  all be read, and so none of them goes on. */
+export function stillShort({ stock, builds, partial }: { stock: Materials; builds: readonly ModuleBuild[]; partial?: boolean }): Materials {
+  const bill = (partial ? [] : builds).reduce((sum, { record }) => addMaterialsTo(sum, billOf(record.steps)), noMaterials());
+  return eachKind((k) => Math.max(0, bill[k] - stock[k]));
+}
+
 export interface BuildFacts {
   have: Materials;
   /** Its robots' labor records. */

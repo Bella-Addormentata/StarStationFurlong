@@ -10,7 +10,7 @@
 
 import { siteWords, whereToDig } from './digSites';
 import { line, row } from './moduleBuildPanel';
-import { ORES, oreInfo, oreTotal } from './ore';
+import { ORES, listed, oreInfo, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
@@ -50,11 +50,11 @@ function fullIn(ms: number | undefined): string {
   return `, full in about ${min < 100 ? `${min} min` : `${Math.round(min / 60)} h`}`;
 }
 
-/** "62 of 100 units of ore". */
-const loadText = ({ units, limit }: ShipLoad): string => `${units} of ${limit} units of ore`;
+/** "62 of 100 units". */
+const loadText = ({ units, limit }: ShipLoad): string => `${units} of ${limit} units`;
 
-/** What the helm says of a ship's mining robots and its crates; '' for one that has
- *  none, and no ore in either. */
+/** What the helm says of a ship's mining robots, and of what it has aboard; '' for one
+ *  that has none, and nothing. */
 export function helmLoadHtml(load: ShipLoad): string {
   const { robots, units, limit } = load;
   if (robots === 0 && units === 0) return '';
@@ -72,7 +72,7 @@ function doingLine({ parked, doing, ore, at, site, ship }: DigConsole): string {
   switch (doing) {
     case 'digging': return line(`⛏️ Digging ${at ? `${oreInfo(at.ore).name} off ${at.rock}` : 'ore'}, a unit a minute. It goes on while you are away.`);
     case 'full': return line('⛏️ Its hopper is full. Take the ore, and it can dig on.', WAITS);
-    case 'laden': return line(`⛏️ The ship can carry no more. Take ore out of its robots' hoppers${ship.cargo > 0 ? ' or its crates' : ''}, and they can dig on. A bigger ship carries more.`, WAITS);
+    case 'laden': return line(`⛏️ The ship can carry no more. Take ore out of its robots' hoppers${ship.crates > 0 ? ' or its crates' : ''}${ship.parts > 0 ? ', or take its building materials away in a crate' : ''}, and they can dig on. A bigger ship carries more.`, WAITS);
     case 'bare': {
       if (elsewhere(ore, site)) return line(`⛏️ There is no ${oreInfo(ore!).name} ${siteWords(site!)}. It is dug ${whereToDig(ore)}.`, WAITS);
       return line(`⛏️ There is no more ${ore ? oreInfo(ore).name : 'ore'} to dig today. There are new rocks at midnight UTC.`, WAITS);
@@ -111,7 +111,7 @@ export function digConsoleHtml(c: DigConsole): string {
     bar,
     line(`Hopper: ${held} of ${HOPPER_LIMIT}${fullIn(c.fullIn)}.`, GOLD),
     ...ores, pack,
-    c.mines ? line(`Ship: ${loadText(c.ship)} in all its hoppers${c.ship.cargo > 0 ? ' and crates' : ''}${fullIn(c.ladenIn)}.`, c.ship.units < c.ship.limit ? GOLD : WAITS) : '',
+    c.mines ? line(`Ship: ${loadText(c.ship)}, all ${listed(['hoppers', ...(c.ship.crates > 0 ? ['crates'] : []), ...(c.ship.parts > 0 ? ['building materials'] : [])])} together${fullIn(c.ladenIn)}.`, c.ship.units < c.ship.limit ? GOLD : WAITS) : '',
     goesAfter,
   ].join('');
 }

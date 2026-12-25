@@ -135,7 +135,8 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
 import { readShipRoute } from './shipRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { noOre, oreList, oreTotal } from './ore';
+import { cargoList } from './cargo';
+import { noOre, oreTotal } from './ore';
 import { crateOf } from './cratesDoc';
 import { isMine } from './cratesHere';
 import { diggerAt } from './robotDigDoc';
@@ -2855,7 +2856,7 @@ class RoomEditController {
 
     if (item.kind === 'cargo-crate') {
       showHint(crate && crated > 0
-        ? `Put ${crate.label.by.name}'s crate away, with ${oreList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
+        ? `Put ${crate.label.by.name}'s crate away, with ${cargoList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
         : 'The empty crate is gone.', 4200);
       return;
     }

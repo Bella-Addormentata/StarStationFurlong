@@ -8,8 +8,13 @@ import * as Y from 'yjs';
 const me = vi.hoisted(() => ({ id: 'ann' }));
 vi.mock('./identity', () => ({ getPlayerId: () => me.id }));
 
+import type { Cargo } from './cargo';
 import { MOST_CRATED } from './crates';
+import { unitsInCrates } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
+import { billOf, noMaterials } from './moduleBuild';
+import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, startModuleBuild } from './moduleBuildDoc';
+import { lengthSteps } from './moduleSize';
 import { ORES, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { newCut } from './oreDig';
@@ -44,9 +49,9 @@ const BIGGEST = { cols: 5, rows: 5 };
 const resize = (doc: Y.Doc, cols: number, rows: number): void => { doc.getMap('floorPlan').set('dims', { cols, rows }); };
 
 /** So many units in the ship's one crate (cratesDoc.ts). */
-function stock(doc: Y.Doc, units: number): void {
+function stock(doc: Y.Doc, units: number, parts: Partial<Cargo> = {}): void {
   doc.getMap('crates').set('crate:crate-1', { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: 'all' });
-  doc.getMap('crates').set('pack:crate-1:p', { in: { iron: units }, out: {} });
+  doc.getMap('crates').set('pack:crate-1:p', { in: { iron: units, ...parts }, out: {} });
 }
 
 /** Each player's browser has its own storage. */
@@ -219,11 +224,11 @@ describe('the robots of a ship', () => {
 
   it('stop when the ship can carry no more, and dig on once ore is taken out, or the ship is bigger', async () => {
     resize(ship, 1, 2);
-    expect(shipLoad()).toEqual({ robots: 0, units: 0, cargo: 0, limit: 50 });
+    expect(shipLoad()).toEqual({ robots: 0, units: 0, crates: 0, parts: 0, limit: 50 });
     for (const id of 'ab') dock(ship, id, { ore: 'iron' });
     tendRobotDig(HERE);
     at(NOON + 60 * MIN);
-    expect([shipLoad(), diggerAt('a')!.doing, robotsDigging().size]).toEqual([{ robots: 2, units: 50, cargo: 0, limit: 50 }, 'laden', 0]);
+    expect([shipLoad(), diggerAt('a')!.doing, robotsDigging().size]).toEqual([{ robots: 2, units: 50, crates: 0, parts: 0, limit: 50 }, 'laden', 0]);
     expect(await take('a', 'iron')).toBe(25);
     expect([shipLoad().units, diggerAt('b')!.doing]).toEqual([25, 'digging']);
     at(NOON + 90 * MIN);
@@ -236,22 +241,22 @@ describe('the robots of a ship', () => {
       at(NOON + (90 + m) * MIN);
       tendRobotDig(HERE);
     }
-    expect([shipLoad(), wrote.mock.calls.length]).toEqual([{ robots: 2, units: 75, cargo: 0, limit: 75 }, 1]);
+    expect([shipLoad(), wrote.mock.calls.length]).toEqual([{ robots: 2, units: 75, crates: 0, parts: 0, limit: 75 }, 1]);
     // One that is told to do something else keeps what it has, and its place.
     writeRobotConfig('b', { routine: 'dance' });
     tendRobotDig(HERE);
     at(NOON + 200 * MIN);
-    expect([shipLoad(), held('b'), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 75, cargo: 0, limit: 75 }, 50, 'laden']);
+    expect([shipLoad(), held('b'), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 75, crates: 0, parts: 0, limit: 75 }, 50, 'laden']);
   });
 
   it('stop when it can carry no more with what is in its crates, and that is written down once', () => {
     resize(ship, 1, 2);
     stock(ship, 20);
-    expect(shipLoad()).toEqual({ robots: 0, units: 20, cargo: 20, limit: 50 });
+    expect(shipLoad()).toEqual({ robots: 0, units: 20, crates: 20, parts: 0, limit: 50 });
     dock(ship, 'a', { ore: 'iron' });
     tendRobotDig(HERE);
     at(NOON + 40 * MIN);
-    expect([shipLoad(), diggerAt('a')!.doing, held('a')]).toEqual([{ robots: 1, units: 50, cargo: 20, limit: 50 }, 'laden', 30]);
+    expect([shipLoad(), diggerAt('a')!.doing, held('a')]).toEqual([{ robots: 1, units: 50, crates: 20, parts: 0, limit: 50 }, 'laden', 30]);
     // Somebody takes ore out of the crate: there is room from then on, not before.
     stock(ship, 12);
     const wrote = vi.fn();
@@ -260,13 +265,60 @@ describe('the robots of a ship', () => {
       at(NOON + m * MIN);
       tendRobotDig(HERE);
     }
-    expect([shipLoad(), held('a'), wrote.mock.calls.length]).toEqual([{ robots: 1, units: 50, cargo: 12, limit: 50 }, 38, 1]);
+    expect([shipLoad(), held('a'), wrote.mock.calls.length]).toEqual([{ robots: 1, units: 50, crates: 12, parts: 0, limit: 50 }, 38, 1]);
     expect(fullAt('a')).toEqual({});
     // However much somebody says there is in it, that too is written down once.
     stock(ship, 9e15);
     wrote.mockClear();
     for (let s = 0; s < 5; s++) tendRobotDig(HERE);
-    expect([shipLoad().cargo, wrote.mock.calls.length]).toEqual([MOST_CRATED, 1]);
+    expect([shipLoad().crates, unitsInCrates(ship), wrote.mock.calls.length]).toEqual([MOST_CRATED, MOST_CRATED, 1]);
+  });
+
+  it('stop when it can carry no more with its building materials either, but for those that a build aboard will use', () => {
+    resize(ship, 1, 2);
+    stock(ship, 5);
+    bindModuleBuildDoc(ship, 'ship');
+    addMaterials({ ...noMaterials(), beam: 14, copper: 6 });
+    expect(shipLoad()).toEqual({ robots: 0, units: 25, crates: 5, parts: 20, limit: 50 });
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + 40 * MIN);
+    expect([shipLoad(), diggerAt('a')!.doing, held('a')]).toEqual([{ robots: 1, units: 50, crates: 5, parts: 20, limit: 50 }, 'laden', 25]);
+    // It is to be made longer: what that takes is as good as part of the ship.
+    const [dims, to] = [{ cols: 1, rows: 2 }, { cols: 1, rows: 3 }];
+    expect(billOf(lengthSteps(dims, to))).toMatchObject({ beam: 6, copper: 5 });
+    startModuleBuild({ kind: 'longer', roomId: 'ship', name: 'Bus', dims, to, end: 'y+', steps: lengthSteps(dims, to) });
+    tendRobotDig(HERE);
+    expect([shipLoad(), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 39, crates: 5, parts: 9, limit: 50 }, 'digging']);
+    at(NOON + 60 * MIN);
+    expect([shipLoad().units, held('a'), diggerAt('a')!.doing]).toEqual([50, 36, 'laden']);
+    // Those in a crate are building materials, too: nothing gets lighter by taking them out of there.
+    stock(ship, 5, { beam: 8, pipe: 1 });
+    expect(shipLoad()).toMatchObject({ crates: 5, parts: 9 + 9, units: 59 });
+    stock(ship, 5);
+    // However many somebody says there are, that is written down once.
+    addMaterials({ ...noMaterials(), beam: 1e6, plate: 1e6 });
+    const wrote = vi.fn();
+    ship.on('update', wrote);
+    for (let s = 0; s < 5; s++) tendRobotDig(HERE);
+    expect([shipLoad().units, wrote.mock.calls.length]).toEqual([MOST_CRATED + 36, 1]);
+  });
+
+  it('stop, too, when the ship has so many records of its building materials that nobody can tell how many there are', () => {
+    resize(ship, 1, 2);
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + 10 * MIN);
+    const map = ship.getMap('moduleBuild');
+    for (let i = 0; i < MAX_BUILD_SCAN; i++) map.set(`stock:p${i}`, noMaterials());
+    tendRobotDig(HERE);
+    expect([shipLoad().units, diggerAt('a')!.doing]).toEqual([10, 'digging']);
+    map.set('stock:one-more', noMaterials());
+    tendRobotDig(HERE);
+    at(NOON + 30 * MIN);
+    expect([diggerAt('a')!.doing, held('a')]).toEqual(['laden', 10]);
+    const { units, limit } = shipLoad();
+    expect(units).toBeGreaterThan(limit);
   });
 
   it('have the ship at the size that it says itself, or the usual one while it says none that makes sense', () => {

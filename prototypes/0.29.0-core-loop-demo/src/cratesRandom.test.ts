@@ -1,7 +1,8 @@
 /** 📦 Crates in one room with three players, one of them in two tabs, whose games lose touch
- *  with each other now and then. In a random order they put crates down and away, put ore in
- *  and take it out, and are cut off in the middle of it. Once they have all heard from each
- *  other, no unit was lost, none came from nowhere, and each game reads the same. */
+ *  with each other now and then. In a random order they put crates down and away, put ore and
+ *  the room's building materials in and take them out, and are cut off in the middle of it.
+ *  Once they have all heard from each other, no unit was lost, none came from nowhere, and each
+ *  game reads the same. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -10,12 +11,16 @@ const player = vi.hoisted(() => ({ me: { key: 'key-0', name: 'Player 0' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.key, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
+import { CARGO, unitsOf, type Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
 import { bindCratesDoc, crates } from './cratesDoc';
-import { letOpen, mayPutOut, moveOre, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
+import { letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { ORES, eachOre, moreOre, noOre, oreTotal, type OreCount } from './ore';
+import { eachKind, noMaterials, type Materials } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, cratedParts, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
+import { lengthSteps } from './moduleSize';
+import { moreOre, noOre, oreTotal } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
 
 const RUNS = 150;
@@ -43,8 +48,10 @@ class Room {
   readonly pick: (n: number) => number;
   readonly docs: Y.Doc[];
   readonly log: string[];
+  /** The building materials that it has at first. */
+  readonly given: Materials;
   /** What each game's player put into the crate they are at since they came to it. */
-  readonly backs = OF_GAME.map(() => new Map<string, OreCount>());
+  readonly backs = OF_GAME.map(() => new Map<string, Cargo>());
   game = 0;
 
   constructor(seed: number) {
@@ -59,6 +66,11 @@ class Room {
     }
     this.play(0);
     writeFurnitureItem(sofa);
+    this.given = { ...noMaterials(), beam: this.pick(60), copper: this.pick(20) };
+    addMaterials(this.given);
+    // (Some of it is for making the room longer, in every other run.)
+    const [dims, to] = [{ cols: 2, rows: 2 }, { cols: 2, rows: 3 }];
+    if (seed % 2 === 0) startModuleBuild({ kind: 'longer', roomId: 'room', name: 'Hub', dims, to, end: 'y+', steps: lengthSteps(dims, to) });
     // One that is open to all from the start, as most are here.
     const put = newCrate(() => ({ x: 1, z: 1 }), 0);
     if (typeof put !== 'string') letOpen(put.id, 'all');
@@ -71,6 +83,7 @@ class Room {
     player.me = PEOPLE[OF_GAME[game]];
     bindFurnitureDoc(this.docs[game]);
     bindCratesDoc(this.docs[game]);
+    bindModuleBuildDoc(this.docs[game], 'room');
   }
   meet(a: number, b: number): void {
     Y.applyUpdate(this.docs[b], Y.encodeStateAsUpdate(this.docs[a]));
@@ -90,12 +103,18 @@ class Room {
   }
 }
 
-/** What every pack holds, and is in every crate, less what those owe. */
-function allThereIs(): OreCount {
+/** The building materials that the room has of its own, going by what went into crates and
+ *  came out again: less than none where two took the same ones while out of touch. */
+const pile = (room: Room): Materials => stores.map((_, i) => cratedParts(`pack${i}`)).reduce((sum, { used, back }) => eachKind((kind) => sum[kind] - used[kind] + back[kind]), room.given);
+
+/** What there is of each kind: in the packs, in the crates, less what those owe, and of the
+ *  room's own. */
+function allThereIs(room: Room): number[] {
   const was = player.me;
   const packs = PEOPLE.map((one) => { player.me = one; return readPack(); }).reduce(moreOre);
   player.me = was;
-  return crates().reduce((sum, { ore, owes }) => eachOre((kind) => sum[kind] + ore[kind] - owes[kind]), packs);
+  const [own, all] = [pile(room), crates()];
+  return CARGO.map(({ kind, part }) => all.reduce((sum, { ore, owes }) => sum + unitsOf(ore, kind) - unitsOf(owes, kind), unitsOf(packs, kind) + (part ? own[part] : 0)));
 }
 
 async function step(room: Room): Promise<void> {
@@ -112,11 +131,12 @@ async function step(room: Room): Promise<void> {
     log.push(`${game} puts ${typeof put === 'string' ? put : put.id} down`);
   } else if (what < 13) {
     const way = pick(2) === 0 ? 'in' : 'out';
-    const { kind } = ORES[pick(2) === 0 ? 4 : 0];
+    const kind = (['iron', 'ice', 'beam', 'pipe'] as const)[pick(4)];
     const most = pick(3) === 0 ? Infinity : 1 + pick(12);
-    const at: AtCrate = { left: () => 60, back: room.backs[game].get(crate.id) ?? noOre() };
+    // (One of them is a guest, who has no say about the room.)
+    const at: AtCrate = { left: () => 60, editsRoom: () => OF_GAME[game] !== 2, back: room.backs[game].get(crate.id) ?? noOre() };
     const move = async (): Promise<void> => {
-      const moved = await moveOre(crate.id, way, kind, most, at);
+      const moved = await moveCargo(crate.id, way, kind, most, at);
       log.push(`${game} moves ${moved} ${kind} ${way} of ${most}, crate ${crate.id}`);
       if (typeof moved !== 'number') throw new Error(moved);
       room.backs[game].set(crate.id, at.back);
@@ -157,10 +177,10 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('no unit is lost or made up, and each game reads the same once all have met', async () => {
-    let [moved, owed, over] = [0, 0, 0];
+    let [moved, owed, over, short] = [0, 0, 0, 0];
     for (let seed = 1; seed <= RUNS; seed++) {
       const room = new Room(seed);
-      const start = allThereIs();
+      const start = allThereIs(room);
       for (let i = 0; i < STEPS; i++) await step(room);
       room.meetAll();
       for (const game of [0, 1, 2, 3]) {
@@ -169,12 +189,16 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
       }
       room.meetAll();
       room.play(0);
-      const [first, story] = [crates(), room.log.join('\n')];
-      expect(allThereIs(), story).toEqual(start);
+      const [first, builds, story] = [crates(), readRoomBuilds(), room.log.join('\n')];
+      expect(allThereIs(room), story).toEqual(start);
       for (const game of [1, 2, 3]) {
         room.play(game);
         expect(crates(), story).toEqual(first);
+        expect(readRoomBuilds(), story).toEqual(builds);
       }
+      const own = pile(room);
+      expect(builds.stock, story).toEqual(eachKind((kind) => Math.max(0, own[kind])));
+      if (Object.values(own).some((n) => n < 0)) short++;
       for (const { ore, owes } of first) {
         expect(Math.min(...Object.values(ore), ...Object.values(owes)), story).toBeGreaterThanOrEqual(0);
         if (oreTotal(owes) > 0) owed++;
@@ -187,9 +211,10 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
       }
       moved += room.log.filter((line) => / moves [1-9]/.test(line)).length;
     }
-    // (The runs come to what they are for: ore did move, some of it was taken twice, and
-    // some crates have more in them than they hold, after two filled them at once.)
+    // (The runs come to what they are for: things did move, some of them were taken twice, out
+    // of a crate or the room's own, and some crates have more in them than they hold, after two
+    // filled them at once.)
     expect(moved).toBeGreaterThan(RUNS * 5);
-    expect([owed, over].every((n) => n > 0)).toBe(true);
+    expect([owed, over, short].every((n) => n > 0), `${[moved, owed, over, short]}`).toBe(true);
   }, LIMIT_MS);
 });

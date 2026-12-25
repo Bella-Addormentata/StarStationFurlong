@@ -11,7 +11,6 @@ import { renderWithFarPass, setFarEyeDistance, setFarPassSkyOnly } from "./farOr
 import { cutterShot } from "./cutterView";
 import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
-import { settleMade } from "./workshopSession";
 import { bindWaterDoc } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
@@ -3256,7 +3255,6 @@ function tellOwnerOfAsks(): void {
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
-    settleMade();
     settleWater();
     settleIceFuel();
     settleMoves();

@@ -25,15 +25,15 @@ const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(ov
 
 describe('the PACK page', () => {
   it('says what is in the pack, or where to get some, and puts a crate down', () => {
-    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE A crate holds 50 units\. Fill it for yourself or for a friend: you say who can open it\.$/);
+    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE A crate holds 50 units of ore, ice and building materials\. Fill it for yourself or for a friend: you say who can open it\.$/);
     expect(words({ pack: oreOf({ iron: 20, ice: 5 }) })).toMatch(/^YOUR PACK 25 \/ 50 ◆ 20 iron ore ◆ 5 ice ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT/);
     expect(packPageHtml(page({ pack: oreOf({ iron: 20, ice: 5 }) }))).toContain('width:50.0%');
     expect(buttons()).toEqual(['pick', 'jack', 'new']);
   });
 
   it('says what is in the arms, in place of picking something up', () => {
-    const arms = { kind: 'cargo-crate' as const, crate: { label: { by: bo, at: 1, opens: [] }, ore: oreOf({ ice: 4 }) } };
-    expect(words({ arms })).toContain('✋ In your arms: a crate with 4 ice. 📦 PUT A CRATE DOWN HERE');
+    const arms = { kind: 'cargo-crate' as const, crate: { label: { by: bo, at: 1, opens: [] }, ore: { ...oreOf({ ice: 4 }), beam: 9 } } };
+    expect(words({ arms })).toContain('✋ In your arms: a crate with 4 ice and 9 steel beams. 📦 PUT A CRATE DOWN HERE');
     expect(buttons({ arms })).toEqual(['new']);
   });
 
@@ -56,10 +56,10 @@ describe('the PACK page', () => {
 
   it('lists the crates here, whose they are, what is in them and who can open them', () => {
     const crates = [
-      crate('crate-a', { ore: oreOf({ copper: 7 }) }),
+      crate('crate-a', { ore: { ...oreOf({ copper: 7 }), pipe: 2 } }),
       crate('crate-b', { label: { by: bo, at: 2, opens: 'all' } }),
     ];
-    expect(words({ crates })).toMatch(/CRATES IN THIS ROOM · 2 YOUR CRATE · 7 \/ 50 7 copper ore\. Only you can open it\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\.$/);
+    expect(words({ crates })).toMatch(/CRATES IN THIS ROOM · 2 YOUR CRATE · 9 \/ 50 7 copper ore and 2 copper pipes\. Only you can open it\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\.$/);
     expect(buttons({ crates })).toEqual(['pick', 'jack', 'new']);
     expect(packPageHtml(page({ crates: [crate('crate-b', { label: { by: bo, at: 2, opens: [] } })] }))).toContain('Only Bo &lt;b&gt; can open it.');
   });

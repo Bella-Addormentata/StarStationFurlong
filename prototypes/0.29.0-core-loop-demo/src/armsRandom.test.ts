@@ -1,9 +1,10 @@
 /** ✋ Two rooms and three players, one with the game open in three tabs and one in two, who lose
  *  touch with the station now and then. In a random order they pick up chairs and crates, get
  *  pallet jacks and lift sofas with them, too, walk from one room to the other with all that and
- *  set it down, put ore into the crates and take it out, look at another tab, and are cut off in
- *  the middle of it. Once they have all heard from each other, no unit of ore was lost or made
- *  up, no chair or sofa was lost, neither room is bare, and each game reads the same. */
+ *  set it down, put ore and a room's building materials into the crates and take them out, look
+ *  at another tab, and are cut off in the middle of it. Once they have all heard from each
+ *  other, no unit of all that was lost or made up, no chair or sofa was lost, neither room is
+ *  bare, and each game reads the same. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -16,14 +17,16 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 
 import { ARMS_UNITS, cargo } from './arms';
 import { confirmMoves, getJack, isSettled, jackInHand, letGo, pickUp, setDown, settleMoves } from './armsHere';
+import { CARGO, unitsOf, type Cargo } from './cargo';
 import { CRATE_LIMIT } from './crates';
 import { bindCratesDoc, crates, noteCrateCount } from './cratesDoc';
-import { letOpen, mayPutOut, moveOre, newCrate, putOutAgain, type FindSpot } from './cratesHere';
+import { letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { eachKind, noMaterials, type Materials } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, cratedParts } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
-import { ORES, eachOre, moreOre, noOre, oreOf, oreTotal, type OreCount } from './ore';
+import { noOre, oreOf, oreTotal } from './ore';
 import { PACK_LIMIT, inArms, movesMade, readPack } from './orePack';
 
 const RUNS = 150;
@@ -31,7 +34,7 @@ const RUNS = 150;
  *  keeps the arms until its room has what it did; whoever moves a piece in edit mode writes
  *  that in both maps; and all that is in a crate goes along on a jack, though two filled it at
  *  the same time and got more into it than it holds. */
-const RARE = [101510, 211998, 300485];
+const RARE = [100567, 311469, 111216];
 const SEEDS = [...Array.from({ length: RUNS }, (_, i) => 1 + i), ...RARE];
 const LIMIT_MS = 60_000;
 const STEPS = 120;
@@ -73,6 +76,8 @@ class Station {
   /** Which tab each player looks at, and which has their arms (armsTab.ts). */
   readonly looks = [0, 1, 2];
   readonly arms = [0, 1, 2];
+  /** The building materials that each room has at first. */
+  readonly given: Materials[] = [];
   /** Who has lost touch with the station, in all of their tabs. */
   readonly out = PEOPLE.map(() => false);
   game = 0;
@@ -97,7 +102,9 @@ class Station {
       const put = newCrate(() => ({ x: 1, z: 5 }), room) as { id: string };
       letOpen(put.id, 'all');
       // (Somebody else has put something into it before.)
-      noteCrateCount(put.id, 'before', { in: oreOf({ ice: this.pick(CRATE_LIMIT) }), out: noOre() });
+      const ice = this.pick(CRATE_LIMIT);
+      noteCrateCount(put.id, 'before', { in: { ...oreOf({ ice }), beam: this.pick(CRATE_LIMIT - ice) }, out: noOre() });
+      addMaterials(this.given[room] = { ...noMaterials(), beam: this.pick(40), copper: this.pick(20) });
       this.tell(0);
     }
     for (const game of GAMES) this.enter(game, this.at[game]);
@@ -173,31 +180,31 @@ function meet(a: Y.Doc, b: Y.Doc): void {
   for (const [from, to] of [[a, b], [b, a]]) Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
 }
 
-interface All { ore: OreCount; chairs: number; sofas: number }
+interface All { units: number[]; chairs: number; sofas: number }
 const count = (pieces: Iterable<{ kind: string }>, what: string): number => [...pieces].filter(({ kind }) => kind === what).length;
 
-/** What all the players hold: in the pack, in their arms, and on their pallet jacks. */
-function held(): All {
-  let ore = noOre();
-  const pieces = PEOPLE.flatMap((one) => {
+/** What there is in all, as whoever keeps the rooms knows it: the units of each kind in packs,
+ *  arms and crates, without what those owe, and of the rooms' own building materials; and the
+ *  chairs and sofas. */
+function allThereIs(station: Station): All {
+  const [units, rooms] = [CARGO.map(() => 0), read(station)];
+  const add = (cargo: Cargo, times = 1): void => { for (const [i, { kind }] of CARGO.entries()) units[i] += times * unitsOf(cargo, kind); };
+  const inHand = PEOPLE.flatMap((one) => {
     player.me = one;
     const what = cargo(inArms());
-    ore = moreOre(ore, moreOre(readPack(), what?.crate?.ore ?? noOre()));
+    add(readPack());
+    if (what?.crate) add(what.crate.ore);
     return what ?? [];
   });
-  return { ore, chairs: count(pieces, 'armchair-left'), sofas: count(pieces, 'sofa-back') };
-}
-
-/** What there is in all, as whoever keeps the rooms knows it: the ore in packs, arms and
- *  crates, without what those owe, and the chairs and sofas. */
-function allThereIs(station: Station): All {
-  let { ore, chairs, sofas } = held();
-  for (const { crates, furniture } of read(station)) {
-    ore = crates.reduce((sum, crate) => eachOre((kind) => sum[kind] + crate.ore[kind] - crate.owes[kind]), ore);
-    chairs += count(furniture.values(), 'armchair-left');
-    sofas += count(furniture.values(), 'sofa-back');
+  for (const { crates, own } of rooms) {
+    for (const { ore, owes } of crates) {
+      add(ore);
+      add(owes, -1);
+    }
+    for (const [i, { part }] of CARGO.entries()) if (part) units[i] += own[part];
   }
-  return { ore, chairs, sofas };
+  const pieces = [...inHand, ...rooms.flatMap(({ furniture }) => [...furniture.values()])];
+  return { units, chairs: count(pieces, 'armchair-left'), sofas: count(pieces, 'sofa-back') };
 }
 
 async function step(station: Station): Promise<void> {
@@ -241,10 +248,10 @@ async function step(station: Station): Promise<void> {
   } else if (what < 19) {
     if (!crate) return;
     const way = pick(2) === 0 ? 'in' : 'out';
-    const { kind } = ORES[pick(2) === 0 ? 4 : 0];
+    const kind = (['iron', 'ice', 'beam', 'pipe'] as const)[pick(4)];
     const most = 1 + pick(pick(3) === 0 ? 50 : 12);
     await orCut(async () => {
-      const moved = await moveOre(crate.id, way, kind, most, { left: () => 60, back: noOre() });
+      const moved = await moveCargo(crate.id, way, kind, most, { left: () => 60, editsRoom: () => true, back: noOre() });
       log.push(`${game} moves ${moved} ${kind} ${way}, crate ${crate.id}`);
     });
   } else if (what === 19) {
@@ -295,9 +302,14 @@ async function settleAll(station: Station): Promise<void> {
 const read = (station: Station) => station.rooms.map((doc, room) => {
   bind(doc, room);
   setRoomStateArrivedCheck(() => true);
-  return whole();
+  return whole(station.given[room]);
 });
-const whole = () => ({ crates: crates(), furniture: new Map([...readAllFurniture()].sort(([a], [b]) => (a < b ? -1 : 1))) });
+/** …with the building materials that it has of its own: less than none where two took the same
+ *  ones while out of touch. */
+const whole = (given: Materials) => ({
+  crates: crates(), furniture: new Map([...readAllFurniture()].sort(([a], [b]) => (a < b ? -1 : 1))),
+  own: stores.map((_, i) => cratedParts(`pack${i}`)).reduce((sum, { used, back }) => eachKind((kind) => sum[kind] - used[kind] + back[kind]), given),
+});
 
 describe('✋ 🛒 two rooms, and players who carry and pull things about and lose touch now and then', () => {
   beforeEach(() => {
@@ -307,8 +319,8 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
   });
   afterAll(() => { vi.unstubAllGlobals(); });
 
-  it('no ore is lost or made up, no chair or sofa is lost, no room is bare, and each game reads the same once all have met', async () => {
-    const seen = { carried: 0, lifted: 0, heaped: 0, over: 0, stood: 0, twice: 0, owed: 0, passed: 0 };
+  it('no unit is lost or made up, no chair or sofa is lost, no room is bare, and each game reads the same once all have met', async () => {
+    const seen = { carried: 0, lifted: 0, heaped: 0, over: 0, stood: 0, twice: 0, owed: 0, short: 0, passed: 0 };
     for (const seed of SEEDS) {
       const station = new Station(seed);
       const start = allThereIs(station);
@@ -317,14 +329,14 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       await settleAll(station);
       const story = station.log.join('\n');
       const end = allThereIs(station);
-      expect(end.ore, story).toEqual(start.ore);
+      expect(end.units, story).toEqual(start.units);
       expect(end.chairs, story).toBeGreaterThanOrEqual(CHAIRS);
       expect(end.sofas, story).toBeGreaterThanOrEqual(SOFAS);
       const last = read(station);
       for (const { furniture } of last) expect(furniture.size, story).toBeGreaterThan(0);
       for (const game of GAMES) {
         station.play(game);
-        expect(whole(), story).toEqual(last[station.at[game]]);
+        expect(whole(station.given[station.at[game]]), story).toEqual(last[station.at[game]]);
       }
       for (const one of PEOPLE) {
         player.me = one;
@@ -342,11 +354,12 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       seen.passed += times(/ looks at /);
       if (end.chairs > CHAIRS) seen.twice++;
       if (last.some((room) => room.crates.some(({ owes }) => oreTotal(owes) > 0))) seen.owed++;
+      if (last.some(({ own }) => Object.values(own).some((n) => n < 0))) seen.short++;
     }
     // (The runs come to what they are for.)
     for (const often of [seen.carried, seen.lifted, seen.over]) expect(often).toBeGreaterThan(RUNS * 3);
     for (const often of [seen.stood, seen.passed]) expect(often).toBeGreaterThan(RUNS);
-    expect([seen.heaped, seen.twice, seen.owed].every((n) => n > 0)).toBe(true);
+    expect([seen.heaped, seen.twice, seen.owed, seen.short].every((n) => n > 0)).toBe(true);
   }, LIMIT_MS);
 
   it('nothing at all is doubled among players who hear of each other at once', async () => {
@@ -360,9 +373,12 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       }
       const story = station.log.join('\n');
       expect(allThereIs(station), story).toEqual(start);
-      for (const room of read(station)) for (const { ore, owes } of room.crates) {
-        expect(oreTotal(owes), story).toBe(0);
-        expect(oreTotal(ore), story).toBeLessThanOrEqual(CRATE_LIMIT);
+      for (const { crates, own } of read(station)) {
+        expect(Math.min(...Object.values(own)), story).toBeGreaterThanOrEqual(0);
+        for (const { ore, owes } of crates) {
+          expect(oreTotal(owes), story).toBe(0);
+          expect(oreTotal(ore), story).toBeLessThanOrEqual(CRATE_LIMIT);
+        }
       }
     }
   }, LIMIT_MS);

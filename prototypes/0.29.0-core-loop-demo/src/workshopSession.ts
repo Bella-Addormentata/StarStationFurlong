@@ -4,6 +4,9 @@
  * (moduleBuildDoc.ts), for its robots to build with. Made for somebody else's
  * room, they are a gift: nothing is paid for them, and nothing comes back.
  *
+ * Aboard a ship they count towards what it can carry, but for those that a build
+ * there waits for.
+ *
  * The pack keeps the count of what was made for which room, and the room's
  * record follows it. So nothing made is ever lost, however a press ends: with
  * two tabs at it at once, on an older copy of the room, or cut short.
@@ -13,16 +16,17 @@
  */
 
 import * as THREE from 'three';
+import { settleCrates, settleMade } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
-import { materialList, noMaterials } from './moduleBuild';
+import { materialList, noMaterials, stillShort } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { addMaterials, buildRoomId, noteMade, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { addMaterials, buildRoomId, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList } from './ore';
-import { madeFor, readPack, spendOre, subscribePack, withPack } from './orePack';
+import { readPack, spendOre, subscribePack, withPack } from './orePack';
 import { RECIPES, batch, canMake } from './workshop';
 import type { WorkshopHandle } from './workshopBuild';
 import { paintWorkshop, paintWorkshopIdle, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
@@ -32,15 +36,18 @@ export interface WorkshopUIDeps {
   itemId: string;
   screen: MachineScreen | null;
   machine: WorkshopHandle | null;
+  /** Units that the ship around it can still carry; no end to them where it is no ship
+   *  (devices.ts cargoLeft). */
+  left(): number;
 }
 
 const FLASH_S = 3;
 const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
-/** Press a button: ore out of the pack, materials into the room. What it says
- *  for it, or null when there was nothing to make. `made` is null when nothing
- *  changed. */
-export async function pressWorkshop(act: WorkshopAct): Promise<{ made: MaterialKind | null; line: string } | null> {
+/** Press a button: ore out of the pack, materials into the room, as many as the
+ *  ship around it can carry (`left`). What it says for it, or null when there was
+ *  nothing to make. `made` is null when nothing changed. */
+export async function pressWorkshop(act: WorkshopAct, left: WorkshopUIDeps['left']): Promise<{ made: MaterialKind | null; line: string } | null> {
   const [kind, much] = act.split(':');
   const recipe = RECIPES.find((r) => r.makes === kind);
   if (!recipe || canMake(recipe, readPack()) < 1) return null;
@@ -50,20 +57,16 @@ export async function pressWorkshop(act: WorkshopAct): Promise<{ made: MaterialK
     // Another tab may have spent the ore first, or the player have left.
     const most = canMake(recipe, readPack());
     if (most < 1 || buildRoomId() !== roomId) return null;
-    const { takes, makes } = batch(recipe, much === 'all' ? most : 1);
+    // (Or filled the ship up, which this one may not have heard yet.)
+    settleCrates();
+    const n = Math.min(much === 'all' ? most : 1, left() + stillShort(readRoomBuilds())[recipe.makes]);
+    if (n < 1) return { made: null, line: 'THE SHIP CAN CARRY NO MORE' };
+    const { takes, makes } = batch(recipe, n);
     if (!spendOre(takes, makes, roomId)) return { made: null, line: 'YOUR PACK CANNOT BE SAVED HERE' };
     if (roomId) settleMade();
     else addMaterials(makes);
     return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
   });
-}
-
-/** What was made for this room of the ore in the player's pack is in the
- *  room's stock: right after a press, and looked at once a second (main.ts
- *  tendBuilds). Never on a copy of the room from before. */
-export function settleMade(): void {
-  const made = madeFor(buildRoomId());
-  if (made && roomStateHere()) noteMade(made.pack, made.all);
 }
 
 export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
@@ -104,7 +107,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
   };
 
   const press = async (act: WorkshopAct): Promise<void> => {
-    const done = await pressWorkshop(act);
+    const done = await pressWorkshop(act, deps.left);
     if (done?.made) deps.machine?.work(done.made);
     if (!done || !capture) return; // nothing to make, or the player has stepped back
     flash = done.line;

@@ -7,13 +7,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import {
-  STEP_WORDS, addMaterialsTo, billOf, buildAnnouncement, buildStatusText, isBuildSteps, isMaterials, jobIdOf, materialList,
-  movedOn, noMaterials, percentDone, progressAt, readNews, reachOf, shareOut, totalHours,
+  MAX_MATERIAL, STEP_WORDS, addMaterialsTo, billOf, buildAnnouncement, buildStatusText, eachKind, isBuildSteps, isMaterials, jobIdOf, materialList,
+  movedOn, noMaterials, percentDone, progressAt, readNews, reachOf, shareOut, stillShort, totalHours,
   type BuildKind, type DoorBuild, type LengthBuild, type Materials,
 } from './moduleBuild';
 import {
-  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, doorHeldBy,
-  doorsHeldIn, finishModuleBuild, lengthBuild, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds,
+  MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, buildAtDoor, buildSettled, buildsOff, builtModules, cancelModuleBuild, cratedLeft, cratedParts,
+  doorHeldBy, doorsHeldIn, finishModuleBuild, lengthBuild, noteCratedParts, readRoomBuilds, skipBuildStep, spareIn, startModuleBuild, subscribeModuleBuilds,
+  tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
 import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, hullSteps, hullOffSteps } from './moduleSize';
@@ -301,6 +302,78 @@ describe('a room building modules', () => {
     expect([...doc.getMap('moduleBuild').keys()].filter((k) => k.startsWith('labor:'))).toEqual([]);
   });
 
+  it('knows what its open builds are still short of, and what none of them will use, in any room’s records', () => {
+    expect([stillShort(read(0)), spareIn(doc)]).toEqual([noMaterials(), noMaterials()]);
+    addMaterials(mats({ beam: 5, plate: 100 }), at(0));
+    start();
+    start(casino, 1);
+    const bill = addMaterialsTo(moduleBill(), moduleBill());
+    expect(stillShort(read(1))).toEqual({ ...bill, beam: bill.beam - 5, plate: 0 });
+    expect(spareIn(doc)).toEqual(mats({ plate: 100 - bill.plate }));
+    bind(new Y.Doc());
+    expect([read(1).spare, spareIn(doc)]).toEqual([noMaterials(), mats({ plate: 100 - bill.plate })]);
+  });
+
+  it('counts what players put into crates of its materials, and took out of crates for it, as their packs do', () => {
+    addMaterials(mats({ beam: 10, copper: 4 }), at(0));
+    expect(cratedParts('p1')).toEqual({ used: noMaterials(), back: noMaterials() });
+    noteCratedParts('p1', { used: mats({ beam: 6 }), back: mats({ plate: 3 }) }, at(1));
+    expect(read(1)).toMatchObject({ stock: mats({ beam: 4, copper: 4, plate: 3 }), builds: [] });
+    expect(cratedParts('p1')).toEqual({ used: mats({ beam: 6 }), back: mats({ plate: 3 }) });
+    // It is all there ever was each time, and so nothing new for as long as that is no more.
+    const wrote = vi.fn();
+    doc.on('update', wrote);
+    for (const beam of [5, 6]) noteCratedParts('p1', { used: mats({ beam }), back: mats({ plate: 3 }) }, at(2));
+    expect(wrote).not.toHaveBeenCalled();
+    noteCratedParts('p1', { used: mats({ beam: 2, copper: 1 }), back: noMaterials() }, at(3));
+    expect(cratedParts('p1')).toEqual({ used: mats({ beam: 6, copper: 1 }), back: mats({ plate: 3 }) });
+    // Two who had not heard of each other took more than there was: the next ones make up for that.
+    noteCratedParts('p2', { used: mats({ beam: 9 }), back: noMaterials() }, at(4));
+    expect(read(4).stock).toEqual(mats({ copper: 3, plate: 3 }));
+    addMaterials(mats({ beam: 7 }), at(5));
+    expect(read(5).stock).toEqual(mats({ beam: 2, copper: 3, plate: 3 }));
+    // More than a record can say is written down once, and what makes no sense is none.
+    wrote.mockClear();
+    for (let i = 0; i < 3; i++) noteCratedParts('p3', { used: noMaterials(), back: mats({ beam: 9e9 }) }, at(6));
+    expect([wrote.mock.calls.length, cratedParts('p3').back.beam]).toEqual([1, 1_000_000]);
+    doc.getMap('moduleBuild').set('done:crates:p4', { job: 'crates:p4', used: { beam: 3 }, back: 'all' });
+    expect(cratedParts('p4')).toEqual({ used: noMaterials(), back: noMaterials() });
+  });
+
+  it('knows how much more of that it can note: nothing beyond what a record may say, or where not all records can be read', () => {
+    const all = eachKind(() => MAX_MATERIAL);
+    expect(cratedLeft('p1')).toEqual({ used: all, back: all });
+    noteCratedParts('p1', { used: mats({ beam: MAX_MATERIAL - 3 }), back: mats({ plate: MAX_MATERIAL }) }, at(1));
+    expect([cratedLeft('p1'), cratedLeft('p2')]).toEqual([{ used: { ...all, beam: 3 }, back: { ...all, plate: 0 } }, { used: all, back: all }]);
+    // With as many records as one read takes there is none left for another pack; with one more nobody can tell any more.
+    const map = doc.getMap('moduleBuild');
+    const none = { used: noMaterials(), back: noMaterials() };
+    while (map.size < MAX_BUILD_SCAN) map.set(`junk:${map.size}`, 0);
+    expect([read(2).partial, cratedLeft('p1').used.beam, cratedLeft('p2')]).toEqual([false, 3, none]);
+    map.set('junk', 0);
+    expect([read(2).partial, cratedLeft('p1'), cratedLeft('p2')]).toEqual([true, none, none]);
+  });
+
+  it('tells whoever listens of each change, and whether it was this game’s own', () => {
+    const told = vi.fn();
+    const off = subscribeModuleBuilds(told);
+    addMaterials(mats({ beam: 1 }), at(0));
+    robot('dock-1', 0);
+    expect(told.mock.calls).toEqual([[true], [true]]);
+    told.mockClear();
+    const far = new Y.Doc();
+    far.getMap('moduleBuild').set('stock:bo', mats({ beam: 3 }));
+    far.getMap('robot').set('robot:dock-2', { routine: 'build' });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(far));
+    expect(told.mock.calls).toEqual([[false], [false]]);
+    told.mockClear();
+    bind(new Y.Doc());
+    expect(told.mock.calls).toEqual([[false]]);
+    off();
+    addMaterials(mats({ beam: 1 }), at(1));
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
   it('holds one build to a door', () => {
     start();
     expect(start({ roomId: 'module-b' }, 1)).toMatch(/already being built at this door/);
@@ -561,6 +634,7 @@ describe('a room building modules', () => {
     for (let i = 0; i < MAX_BUILD_SCAN; i++) map.set(`junk:${i}`, i);
     expect(buildsOff()).toEqual([]);
     expect(read(6).partial).toBe(true);
+    expect([read(6).builds.length, spareIn(doc), stillShort({ ...read(6), stock: noMaterials() })]).toEqual([1, null, noMaterials()]);
     expect(startModuleBuild(record({ roomId: 'module-b', doorId: 'west' }), at(7))).toMatch(/can't all be read/);
     expect(tendModuleBuilds(at(99))).toBe(false);
     expect(builtModules(at(99))).toEqual([]);

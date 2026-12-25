@@ -1,23 +1,24 @@
 /**
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
- * between it and the player's pack, and lets whose it is say who else can.
+ * between it and the player's pack, 🧱 and building materials between it and the room's, and
+ * lets whose it is say who else can.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
 
 import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
+import { CARGO } from './cargo';
 import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
-import { isMine, letOpen, mayTakeAway, movable, moveOre, takeAway } from './cratesHere';
+import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal } from './cratePanel';
 import type { Amount } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { ORES, noOre } from './ore';
-import { readPack } from './orePack';
+import { noOre } from './ore';
 
 export interface CrateUIDeps {
   itemId: string;
@@ -38,7 +39,7 @@ export interface CrateUIDeps {
 export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
   let amount: Amount = 'all';
   let refused = '';
-  const at: AtCrate = { left, back: noOre() };
+  const at: AtCrate = { left, editsRoom, back: noOre() };
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -47,10 +48,10 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       // (Somebody else took it away, or its record makes no sense.)
       if (!crate) return panelTitle('📦 CRATE') + panelLine('Nothing says whose this one is, so it stays shut.');
       // (Read once: this is asked for in every frame.)
-      const [pack, room, why] = [readPack(), left(), stays()];
+      const [hand, room, why] = [atHand(at), left(), stays()];
       return cratePanelHtml({
-        crate, me: getIdentityPub(), pack, left: room, amount, refused,
-        fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, pack),
+        crate, me: getIdentityPub(), ...hand, left: room, amount, refused,
+        fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand),
         people: isMine(crate) ? people() : [],
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
@@ -66,8 +67,8 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
         const who = of === 'nobody' || of === 'all' ? of : [...people(), ...namedOn(itemId)].find(({ key }) => key === of);
         if (who) letOpen(itemId, who);
       } else if (verb === 'in' || verb === 'out') {
-        const ore = ORES.find(({ kind }) => kind === of);
-        const moved = ore ? await moveOre(itemId, verb, ore.kind, amount === 'all' ? Infinity : amount, at) : 0;
+        const cargo = CARGO.find(({ kind }) => kind === of);
+        const moved = cargo ? await moveCargo(itemId, verb, cargo.kind, amount === 'all' ? Infinity : amount, at) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },
