@@ -9,7 +9,7 @@
  * It also remembers everything ever made of its ore, by the room that was made
  * for, and all the ore that came out of each robot's hopper. That is written
  * together with the ore it took, so the one is never kept without the other,
- * and the room's own records follow it (workshopSession.ts settleMade,
+ * and the room's own records follow it (cratesHere.ts settleMade,
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
  * ⛽ how much fuel was made of it in which, 💧 how much ice came back out of the water
  * of which, and how much its player made there of the water, the same way

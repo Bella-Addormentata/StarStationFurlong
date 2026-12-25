@@ -45,8 +45,10 @@ describe("a mining robot's console", () => {
     ['full', {}, 'Its hopper is full'],
     ['laden', {}, 'The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.'],
     ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers, and they can dig on.'],
-    ['laden', { ship: { robots: 1, units: 100, crates: 60, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers or something out of its crates, and they can dig on.'],
-    ['laden', { ship: { robots: 1, units: 100, crates: 1, parts: 1, limit: 100 } }, 'hoppers or something out of its crates, or take its building materials away in a crate, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 60, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers or its crates, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 1, parts: 1, limit: 100 } }, 'hoppers or its crates, or take its building materials away in a crate, and they can dig on.'],
+    // (Those that are in crates would only go to the ship\'s own, once they are out.)
+    ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 60, limit: 100 } }, 'Take ore out of its robots\' hoppers, or take its building materials away in a crate, and they can dig on.'],
     ['bare', { site: 'ring' }, 'There is no more ore to dig today. There are new rocks at midnight UTC.'],
     ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new rocks at midnight UTC.'],
     ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new rocks at midnight UTC.'],

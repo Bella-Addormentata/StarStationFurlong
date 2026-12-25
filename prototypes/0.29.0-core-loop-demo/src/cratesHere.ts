@@ -25,10 +25,10 @@ import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, readRoomBuilds } from './moduleBuildDoc';
+import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import { cratedAll, moveCrated, packRoom, readPack, withPack } from './orePack';
+import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
 
 /** How much was moved; or why nothing was: the room is still on its way, or the pack can't
  *  be kept. */
@@ -106,12 +106,22 @@ export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, 
   });
 }
 
+/** 🏭 What was made for this room of the ore in the player's pack is in the room's stock:
+ *  right after a press at the workshop (workshopSession.ts), and with what is in crates. Never
+ *  on a copy of the room from before. */
+export function settleMade(): void {
+  const made = madeFor(buildRoomId());
+  if (made && roomStateHere()) noteMade(made.pack, made.all);
+}
+
 /** The room's records have all that this player ever put into the crates here and took out:
- *  looked at once a second (main.ts tendBuilds), as settleMade does for the workshop. One
- *  that the room never heard of, as this player's game was cut off, or that it lost, is
- *  written down again as put away, with what they put in it and took out. */
+ *  looked at once a second (main.ts tendBuilds), and before anything more goes in or is made,
+ *  as another tab of theirs may have filled up the ship by then. One that the room never
+ *  heard of, as this player's game was cut off, or that it lost, is written down again as
+ *  put away, with what they put in it and took out. */
 export function settleCrates(): void {
   if (!roomStateHere()) return;
+  settleMade();
   const [{ pack, crates: mine, parts }, room] = [cratedAll(), buildRoomId()];
   const here = new Set(crates().map(({ id }) => id));
   atOnce(() => {

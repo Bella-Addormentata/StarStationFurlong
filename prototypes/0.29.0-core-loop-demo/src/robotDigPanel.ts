@@ -72,7 +72,7 @@ function doingLine({ parked, doing, ore, at, site, ship }: DigConsole): string {
   switch (doing) {
     case 'digging': return line(`⛏️ Digging ${at ? `${oreInfo(at.ore).name} off ${at.rock}` : 'ore'}, a unit a minute. It goes on while you are away.`);
     case 'full': return line('⛏️ Its hopper is full. Take the ore, and it can dig on.', WAITS);
-    case 'laden': return line(`⛏️ The ship can carry no more. Take ore out of its robots' hoppers${ship.crates > 0 ? ' or something out of its crates' : ''}${ship.parts > 0 ? ', or take its building materials away in a crate' : ''}, and they can dig on. A bigger ship carries more.`, WAITS);
+    case 'laden': return line(`⛏️ The ship can carry no more. Take ore out of its robots' hoppers${ship.crates > 0 ? ' or its crates' : ''}${ship.parts > 0 ? ', or take its building materials away in a crate' : ''}, and they can dig on. A bigger ship carries more.`, WAITS);
     case 'bare': {
       if (elsewhere(ore, site)) return line(`⛏️ There is no ${oreInfo(ore!).name} ${siteWords(site!)}. It is dug ${whereToDig(ore)}.`, WAITS);
       return line(`⛏️ There is no more ${ore ? oreInfo(ore).name : 'ore'} to dig today. There are new rocks at midnight UTC.`, WAITS);

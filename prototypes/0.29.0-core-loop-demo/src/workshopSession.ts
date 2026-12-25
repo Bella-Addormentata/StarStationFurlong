@@ -16,6 +16,7 @@
  */
 
 import * as THREE from 'three';
+import { settleCrates, settleMade } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
@@ -23,9 +24,9 @@ import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
 import { materialList, noMaterials, stillShort } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { addMaterials, buildRoomId, noteMade, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { addMaterials, buildRoomId, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList } from './ore';
-import { madeFor, readPack, spendOre, subscribePack, withPack } from './orePack';
+import { readPack, spendOre, subscribePack, withPack } from './orePack';
 import { RECIPES, batch, canMake } from './workshop';
 import type { WorkshopHandle } from './workshopBuild';
 import { paintWorkshop, paintWorkshopIdle, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
@@ -56,6 +57,8 @@ export async function pressWorkshop(act: WorkshopAct, left: WorkshopUIDeps['left
     // Another tab may have spent the ore first, or the player have left.
     const most = canMake(recipe, readPack());
     if (most < 1 || buildRoomId() !== roomId) return null;
+    // (Or filled the ship up, which this one may not have heard yet.)
+    settleCrates();
     const n = Math.min(much === 'all' ? most : 1, left() + stillShort(readRoomBuilds())[recipe.makes]);
     if (n < 1) return { made: null, line: 'THE SHIP CAN CARRY NO MORE' };
     const { takes, makes } = batch(recipe, n);
@@ -64,14 +67,6 @@ export async function pressWorkshop(act: WorkshopAct, left: WorkshopUIDeps['left
     else addMaterials(makes);
     return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
   });
-}
-
-/** What was made for this room of the ore in the player's pack is in the
- *  room's stock: right after a press, and looked at once a second (main.ts
- *  tendBuilds). Never on a copy of the room from before. */
-export function settleMade(): void {
-  const made = madeFor(buildRoomId());
-  if (made && roomStateHere()) noteMade(made.pack, made.all);
 }
 
 export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {

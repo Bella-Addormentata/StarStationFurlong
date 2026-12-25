@@ -36,10 +36,12 @@
  */
 
 import * as Y from 'yjs';
+import { asCargo, partsIn } from './cargo';
+import type { Cargo } from './cargo';
 import { MOST_CRATED } from './crates';
-import { unitsInCrates } from './cratesDoc';
+import { allInCrates } from './cratesDoc';
 import { DEFAULT_DIMS, isRoomDims } from './floorPlanDoc';
-import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
+import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { spareIn } from './moduleBuildDoc';
 import { readDug } from './oreDoc';
@@ -240,13 +242,15 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
   return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** 📦 What the ship has aboard beside the robots' ore: units in its crates, 🧱 and of
- *  building materials that no build aboard will use. (What one will is as good as part of
- *  the ship, or a small one could never get enough aboard to be made longer.) Where nobody
- *  can tell how many those are, they are more than any ship can carry. */
+/** 📦 What the ship has aboard beside the robots' ore: units of ore in its crates, 🧱 and of
+ *  building materials, in crates or not, that no build aboard will use. (What one will is as
+ *  good as part of the ship, or a small one could never get enough aboard to be made longer.)
+ *  Where nobody can tell how many those are, they are more than any ship can carry. */
 function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number } {
-  const spare = spareIn(doc);
-  const [crates, parts] = [unitsInCrates(doc), spare ? Object.values(spare).reduce((sum, n) => sum + n, 0) : MOST_CRATED];
+  const [crated, spare] = [allInCrates(doc), spareIn(doc)];
+  const made = asCargo(partsIn(crated));
+  const units = (...of: Cargo[]): number => Math.min(MOST_CRATED, of.reduce((sum, cargo) => sum + oreTotal(cargo), 0));
+  const [crates, parts] = [units(lessOre(crated, made)), spare ? units(made, asCargo(spare)) : MOST_CRATED];
   return { crates, parts, cargo: Math.min(MOST_CRATED, crates + parts) };
 }
 

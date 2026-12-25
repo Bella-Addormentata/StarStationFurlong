@@ -22,7 +22,7 @@ import type { Materials } from './moduleBuild';
 import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, cratedParts, noteCratedParts, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
 import { noOre, oreOf } from './ore';
-import { cratedAll, readPack } from './orePack';
+import { cratedAll, readPack, spendOre } from './orePack';
 
 const ann = { key: 'ann-key', name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
@@ -70,6 +70,22 @@ beforeEach(() => {
 });
 
 describe('ore between the pack and a crate', () => {
+  it('goes in no further than a ship can carry, though another tab of the same player filled it up a moment ago', async () => {
+    const aboard = { ...at(), left: () => 10 - unitsInCrates() - readRoomBuilds().stock.beam };
+    const id = crate();
+    expect(await moveCargo(id, 'in', 'iron', 7, aboard)).toBe(7);
+    const [here, other] = [room, new Y.Doc()];
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(here));
+    // One more goes in over there, and two beams are made. Nobody has told this tab yet.
+    enter(other);
+    expect(await moveCargo(id, 'in', 'iron', 1, aboard)).toBe(1);
+    expect(spendOre(oreOf({ iron: 4 }), { ...noMaterials(), beam: 2 }, 'home')).toBe(true);
+    enter(here);
+    expect(aboard.left()).toBe(3);
+    expect(await moveCargo(id, 'in', 'iron', 5, aboard)).toBe(0);
+    expect([aboard.left(), readPack().iron]).toEqual([0, 20 - 8 - 4]);
+  });
+
   it('goes in and comes out, as much as was asked for and there is room for', async () => {
     const id = crate();
     expect(await moveCargo(id, 'in', 'iron', 8, at())).toBe(8);

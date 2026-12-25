@@ -8,7 +8,9 @@ import * as Y from 'yjs';
 const me = vi.hoisted(() => ({ id: 'ann' }));
 vi.mock('./identity', () => ({ getPlayerId: () => me.id }));
 
+import type { Cargo } from './cargo';
 import { MOST_CRATED } from './crates';
+import { unitsInCrates } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { billOf, noMaterials } from './moduleBuild';
 import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, startModuleBuild } from './moduleBuildDoc';
@@ -47,9 +49,9 @@ const BIGGEST = { cols: 5, rows: 5 };
 const resize = (doc: Y.Doc, cols: number, rows: number): void => { doc.getMap('floorPlan').set('dims', { cols, rows }); };
 
 /** So many units in the ship's one crate (cratesDoc.ts). */
-function stock(doc: Y.Doc, units: number): void {
+function stock(doc: Y.Doc, units: number, parts: Partial<Cargo> = {}): void {
   doc.getMap('crates').set('crate:crate-1', { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: 'all' });
-  doc.getMap('crates').set('pack:crate-1:p', { in: { iron: units }, out: {} });
+  doc.getMap('crates').set('pack:crate-1:p', { in: { iron: units, ...parts }, out: {} });
 }
 
 /** Each player's browser has its own storage. */
@@ -269,7 +271,7 @@ describe('the robots of a ship', () => {
     stock(ship, 9e15);
     wrote.mockClear();
     for (let s = 0; s < 5; s++) tendRobotDig(HERE);
-    expect([shipLoad().crates, wrote.mock.calls.length]).toEqual([MOST_CRATED, 1]);
+    expect([shipLoad().crates, unitsInCrates(ship), wrote.mock.calls.length]).toEqual([MOST_CRATED, MOST_CRATED, 1]);
   });
 
   it('stop when it can carry no more with its building materials either, but for those that a build aboard will use', () => {
@@ -290,6 +292,10 @@ describe('the robots of a ship', () => {
     expect([shipLoad(), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 39, crates: 5, parts: 9, limit: 50 }, 'digging']);
     at(NOON + 60 * MIN);
     expect([shipLoad().units, held('a'), diggerAt('a')!.doing]).toEqual([50, 36, 'laden']);
+    // Those in a crate are building materials, too: nothing gets lighter by taking them out of there.
+    stock(ship, 5, { beam: 8, pipe: 1 });
+    expect(shipLoad()).toMatchObject({ crates: 5, parts: 9 + 9, units: 59 });
+    stock(ship, 5);
     // However many somebody says there are, that is written down once.
     addMaterials({ ...noMaterials(), beam: 1e6, plate: 1e6 });
     const wrote = vi.fn();

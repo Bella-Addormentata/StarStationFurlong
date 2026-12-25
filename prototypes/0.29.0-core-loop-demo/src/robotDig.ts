@@ -143,7 +143,8 @@ export interface ShipLoad {
   /** Robots set to digging. */
   robots: number;
   units: number;
-  /** How many of those are in crates, 🧱 and how many are building materials. */
+  /** How many of those are ore in its crates, 🧱 and how many are building materials, in
+   *  crates or not. */
   crates: number;
   parts: number;
   limit: number;

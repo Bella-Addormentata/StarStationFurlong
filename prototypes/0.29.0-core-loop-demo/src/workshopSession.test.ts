@@ -4,6 +4,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { bindCratesDoc, unitsInCrates } from './cratesDoc';
+import { settleMade } from './cratesHere';
 import { ROOM_STATE_WAIT_MS, roomStateIn, setRoomStateArrivedCheck } from './croupier';
 import { stillShort } from './moduleBuild';
 import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
@@ -11,7 +13,7 @@ import { lengthSteps } from './moduleSize';
 import { oreOf } from './ore';
 import type { OreCount } from './ore';
 import { readPack } from './orePack';
-import { pressWorkshop, settleMade } from './workshopSession';
+import { pressWorkshop } from './workshopSession';
 
 vi.mock('./deviceFocus', () => ({ deviceFocus: {} }));
 
@@ -98,6 +100,29 @@ describe('a press at the workshop', () => {
     expect(await press('insulation:one', 0)).toEqual({ made: 'insulation', line: '+1 INSULATION BLANKET' });
     for (let i = 0; i < MAX_BUILD_SCAN; i++) ship.getMap('moduleBuild').set(`junk:${i}`, 0);
     expect(await press('insulation:one', 0)).toEqual({ made: null, line: 'THE SHIP CAN CARRY NO MORE' });
+  });
+
+  it.each([
+    ['made the last beam that it can', {}],
+    ['put the last ore in a crate that it can', { crates: { 'crate-a': { in: { iron: 1 }, out: {}, room: 'home', label: { by: { key: 'ann', name: 'Ann' }, at: 1, opens: [] } } } }],
+  ])('makes nothing more either where another tab of the same player %s a moment ago', async (_, crated) => {
+    const enter = (doc: Y.Doc): void => { bindModuleBuildDoc(doc, 'home'); bindCratesDoc(doc); };
+    const left = (): number => 25 - stock()[0] - unitsInCrates();
+    const ship = new Y.Doc();
+    enter(ship);
+    addMaterials({ beam: 24, insulation: 0, plate: 0, copper: 0 });
+    const other = copyOf(ship);
+    carry({ iron: 4, silica: 0 });
+    if (Object.keys(crated).length === 0) {
+      expect(await pressWorkshop('beam:one', left)).toMatchObject({ made: 'beam' });
+    } else {
+      store.set('ssf-ore-pack', JSON.stringify({ iron: 3, id: 'pack', ...crated }));
+    }
+    const { iron } = readPack();
+    enter(other);
+    expect(left()).toBe(1);
+    expect(await pressWorkshop('beam:one', left)).toEqual({ made: null, line: 'THE SHIP CAN CARRY NO MORE' });
+    expect([readPack().iron, left()]).toEqual([iron, 0]);
   });
 
   it('adds to what there was before', async () => {

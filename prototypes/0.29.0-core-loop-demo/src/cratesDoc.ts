@@ -18,11 +18,12 @@
  */
 
 import * as Y from 'yjs';
+import type { Cargo } from './cargo';
 import { MOST_CRATED, asCrateCount, asCrateLabel, inCrate, mostCount, noCount } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
-import { oreTotal } from './ore';
+import { moreOre, noOre, oreTotal } from './ore';
 
 /** (Nothing but a crate has an id like a crate's: whoever puts one out again writes over
  *  whatever has that id.) */
@@ -91,10 +92,13 @@ function cratesIn(doc: Y.Doc): Crate[] {
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
-/** Units in all the crates of this room together, or of the one that is given, those put away
- *  too: they are aboard a ship like the rest. */
-export const unitsInCrates = (doc = boundDoc): number =>
-  Math.min(MOST_CRATED, (doc === boundDoc ? crates() : cratesIn(doc!)).reduce((sum, { ore }) => sum + oreTotal(ore), 0));
+/** What is in all the crates of this room together, or of the one that is given, those put
+ *  away too: they are aboard a ship like the rest. */
+export const allInCrates = (doc = boundDoc): Cargo =>
+  (doc === boundDoc ? crates() : cratesIn(doc!)).reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
+
+/** The units of all that. */
+export const unitsInCrates = (doc = boundDoc): number => Math.min(MOST_CRATED, oreTotal(allInCrates(doc)));
 
 /** Do this to the room in one go, so that nobody ever hears of half of it. */
 export function atOnce(what: () => void): void {
