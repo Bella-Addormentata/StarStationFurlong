@@ -310,6 +310,7 @@ import { workshopHandleOf } from "./workshopBuild";
 import { createWorkshopUI } from "./workshopSession";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
+import { pickPiece } from "./firstPersonPick";
 import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
 import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
@@ -436,10 +437,6 @@ interface OutsideDrawing {
    *  something among it over or under the room. */
   byWall: XZPoint[][] | null;
 }
-
-/** 🎁 Where a click is for a fox: around the middle of it, from its feet to its ears, m. It is
- *  no part of any scene. (A click may come from within it, too.) */
-const AROUND_FOX = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.35, 6, 16).translate(0, 0.675, 0), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
 
 /**
  * A networked peer replica: a full fox rig plus interpolation state (issue #21
@@ -5592,19 +5589,11 @@ export class World {
     return positions;
   }
 
-  /** 🎁 Whose fox a ray meets, or passes near enough by for a finger, by rig id, and how
-   *  far off: the first of them, or null. */
-  public foxUnder(ray: THREE.Ray): { id: string; far: number } | null {
-    const raycaster = new THREE.Raycaster(ray.origin, ray.direction);
-    let first: { id: string; far: number } | null = null;
-    for (const [id, { rig }] of this.remotePlayers) {
-      AROUND_FOX.position.copy(rig.masterGroup.position);
-      AROUND_FOX.updateMatrixWorld();
-      // (Its near side: what stands close behind a fox is behind it.)
-      const far = raycaster.intersectObject(AROUND_FOX).at(0)?.distance ?? Infinity;
-      if (far < (first?.far ?? Infinity)) first = { id, far };
-    }
-    return first;
+  /** 🎁 Whose fox a ray meets, wherever on it, by rig id, and how far off: the first of
+   *  them, or null. */
+  public foxUnder(ray: THREE.Raycaster): { id: string; far: number } | null {
+    const fox = pickPiece(ray, new Map([...this.remotePlayers].map(([id, { rig }]) => [id, rig.masterGroup])));
+    return fox && { id: fox.itemId, far: fox.distance };
   }
 
   /** Despawn every remote player replica (room re-bootstrap). */
