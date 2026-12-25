@@ -1,0 +1,125 @@
+/**
+ * ✋ What a fox has in its arms, as it is seen there (arms.ts): the piece itself, before its
+ * chest, with a paw at either side. The rig holds it (voxelCharacter.ts hold), in the game of
+ * everybody in the room (peerLooks.ts).
+ *
+ * Pinned by heldView.test.ts.
+ */
+
+import * as THREE from 'three';
+import type { Held } from './arms';
+import { showCrate } from './crateBuild';
+import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
+import type { FurnitureKind, Rot } from './furniture';
+import { mountedGroup } from './platedHull';
+import { PAW_REACH, SHOULDER } from './voxelCharacter';
+
+/** How far the arms are lifted to hold something, radians, and where the paws are then, m
+ *  over the floor. */
+const LIFTED = -1.15;
+const PAWS_Y = SHOULDER.y + PAW_REACH * -Math.cos(LIFTED);
+/** How far out they go to either side, at least and at most. */
+const PAWS_X = [0.16, 0.68] as const;
+/** So far before its middle its belly ends, and its head. */
+const BELLY_Z = 0.37;
+const HEAD_Z = 0.62;
+/** It holds nothing lower than this, and nothing over its chin that need not be. */
+const LOWEST_Y = 0.35;
+const CHIN_Y = 1.45;
+/** The shade of a parasol is over its head (its ears go through), as long as the paws can hold
+ *  the foot of it. */
+const HEAD_Y = 2.6;
+const HIGHEST_Y = 1;
+
+/** Flowers and balloons are pictures on panes, far wider than what is to be seen on them: how
+ *  deep they are where they touch the belly, and how wide between the paws. */
+const PANES = { deep: 0.45, wide: 0.12 } as const;
+const ON_PANES: ReadonlySet<FurnitureKind> = new Set([
+  'smiley-bouquet', 'rose-bouquet', 'purple-bouquet', 'lavender-bouquet', 'birthday-balloons',
+] as const);
+
+/** Where an arm is as it holds something: its turns about x and z at the shoulder. */
+export type ArmPose = Readonly<{ x: number; z: number }>;
+
+export interface HeldView {
+  /** The piece, where a fox that stands at the origin and looks along +z holds it. */
+  group: THREE.Group;
+  /** Its left arm and its right one. One that has none swings as it walks. */
+  arms: readonly [ArmPose | null, ArmPose | null];
+  dispose(): void;
+}
+
+/** How it is turned in the arms at first, in quarter turns: with its front to the fox, which
+ *  is how it is of use to the player once it is set down. */
+export function frontToFox(kind: FurnitureKind): Rot {
+  const { device, seats } = FURNITURE_DEFS[kind];
+  const front = seats?.[0]?.faceAngle ?? (device ? Math.atan2(device.front.x, device.front.z) : Math.PI);
+  return (((Math.round((Math.PI - front) / (Math.PI / 2)) % 4) + 4) % 4) as Rot;
+}
+
+/** The boxes around the parts of something that hangs on nothing. */
+function partBoxes(piece: THREE.Object3D): THREE.Box3[] {
+  const boxes: THREE.Box3[] = [];
+  piece.updateMatrixWorld(true);
+  piece.traverse((part) => { if (part instanceof THREE.Mesh) boxes.push(new THREE.Box3().setFromObject(part)); });
+  return boxes;
+}
+
+const least = (boxes: readonly THREE.Box3[], side: 'x' | 'y' | 'z'): number => Math.min(...boxes.map(({ min }) => min[side]));
+const most = (boxes: readonly THREE.Box3[], side: 'x' | 'y' | 'z'): number => Math.max(...boxes.map(({ max }) => max[side]));
+
+/** Before the chest, both paws at it. */
+function beforeChest(piece: THREE.Object3D, kind: FurnitureKind): HeldView['arms'] {
+  const boxes = partBoxes(piece);
+  const foot = least(boxes, 'y');
+  const height = most(boxes, 'y') - foot;
+  let low = Math.max(LOWEST_Y, Math.min(CHIN_Y - height, PAWS_Y - height / 2));
+  /** Its parts between two heights over the floor, as it is held. */
+  const between = (y0: number, y1: number) => boxes.filter(({ min, max }) => max.y - foot + low > y0 && min.y - foot + low < y1);
+  // What is over its chin doesn't keep it from the belly.
+  const body = between(0, CHIN_Y);
+  const middle = (least(body, 'x') + most(body, 'x')) / 2;
+  const ahead = BELLY_Z + (ON_PANES.has(kind) ? PANES.deep : -least(body, 'z'));
+  const shade = boxes.filter(({ min }) => min.y - foot > HEAD_Y - HIGHEST_Y - 0.02 && min.z + ahead < HEAD_Z);
+  if (shade.length > 0) low = Math.max(low, HEAD_Y - (least(shade, 'y') - foot));
+  piece.position.set(-middle, low - foot, ahead);
+
+  const grip = between(PAWS_Y - 0.1, PAWS_Y + 0.1);
+  const wide = ON_PANES.has(kind) || grip.length === 0 ? PANES.wide : Math.max(most(grip, 'x') - middle, middle - least(grip, 'x'));
+  const out = Math.asin((THREE.MathUtils.clamp(wide + 0.11, ...PAWS_X) - SHOULDER.x) / PAW_REACH);
+  return [{ x: LIFTED, z: -out }, { x: LIFTED, z: out }];
+}
+
+/** A long board, under the right arm. */
+function underArm(piece: THREE.Object3D): HeldView['arms'] {
+  piece.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+  piece.updateMatrix();
+  const box = new THREE.Box3().setFromObject(piece);
+  const middle = box.getCenter(new THREE.Vector3());
+  piece.position.set(0.5 - middle.x, 0.92 - middle.y, 0.12 - middle.z);
+  return [null, { x: 0, z: 0.5 }];
+}
+
+export function buildHeld({ kind, crate, turn = 0 }: Held): HeldView {
+  const piece = mountedGroup({ id: 'in-arms', kind, pos: { x: 0, z: 0 }, rot: turn, movable: true });
+  if (crate) showCrate(piece, crate);
+  const lights: THREE.Light[] = [];
+  piece.traverse((part) => {
+    if (part instanceof THREE.Light) lights.push(part);
+    // A click goes to what is behind it.
+    if (part instanceof THREE.Mesh) part.raycast = () => {};
+  });
+  // (With one light more or less, everything in the room has to be made ready anew.)
+  for (const light of lights) light.removeFromParent();
+  const arms = kind === 'surfboard' ? underArm(piece) : beforeChest(piece, kind);
+  const group = new THREE.Group().add(piece);
+  return {
+    group,
+    arms,
+    dispose() {
+      disposeItemGroup(piece);
+      for (const light of lights) light.dispose();
+      group.removeFromParent();
+    },
+  };
+}

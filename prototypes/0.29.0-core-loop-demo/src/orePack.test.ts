@@ -6,7 +6,8 @@ import type { CrateCount } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fuelFor, madeFor, meltedFor, moveCrated, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import type { Carried } from './arms';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fuelFor, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -231,6 +232,57 @@ describe('the ore pack', () => {
     for (let i = 0; i <= 128; i++) for (const way of ['in', 'out'] as const) moveCrated({ id: `crate-${i}`, label }, 'home', way, oreOf({ iron: 1 }), none);
     const { crates } = cratedAll();
     expect([crates.size, crates.has('crate-0'), crates.has('crate-128')]).toEqual([128, false, true]);
+  });
+
+  it('has one piece in its player’s arms at a time, and counts what they pick up and set down', () => {
+    store.set(KEY, JSON.stringify({ iron: 4, id: 'p' }));
+    const new_ = () => ({ last: 0, count: { in: noOre(), out: noOre() } });
+    const chair: Carried = { kind: 'armchair-left', id: 'chair', room: 'home' };
+    const put = { kind: 'armchair-left' as const, x: 1, z: 2, rot: 3 as const };
+    expect([inArms(), movePiece(null, { room: 'home', id: 'chair', put }, new_)]).toEqual([null, null]);
+    expect(movePiece(chair, { room: 'home', id: 'chair' }, new_)).toEqual({ pack: 'p', move: { n: 1, room: 'home', id: 'chair' }, all: null });
+    expect([inArms(), movePiece({ ...chair, id: 'other' }, { room: 'home', id: 'other' }, new_)]).toEqual([chair, null]);
+    // Whatever else is written meanwhile.
+    stowOre('iron');
+    expect(movePiece(null, { room: 'next', id: 'chair', put }, new_)?.move).toEqual({ n: 2, room: 'next', id: 'chair', put });
+    expect([inArms(), readPack().iron, cratedAll().crates.size]).toEqual([null, 5, 0]);
+    expect(movesMade()).toEqual({ pack: 'p', moves: [{ n: 1, room: 'home', id: 'chair' }, { n: 2, room: 'next', id: 'chair', put }] });
+    full = true;
+    expect([movePiece(chair, { room: 'home', id: 'chair' }, new_), inArms()]).toEqual([null, null]);
+  });
+
+  it('counts what is in a crate out of it and into it with the crate itself, and leaves its own ore alone', () => {
+    store.set(KEY, JSON.stringify({ iron: 4, id: 'p' }));
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const what: Carried = { kind: 'cargo-crate', id: 'crate-a', room: 'home', crate: { label, ore: oreOf({ iron: 9 }) } };
+    // The room knows of more than the pack does.
+    const known = () => ({ last: 6, count: { in: oreOf({ iron: 12 }), out: oreOf({ ice: 1 }) } });
+    const up = { in: oreOf({ iron: 12 }), out: oreOf({ iron: 9, ice: 1 }) };
+    expect(movePiece(what, { room: 'home', id: 'crate-a' }, known)).toEqual({ pack: 'p', move: { n: 7, room: 'home', id: 'crate-a' }, all: up });
+    expect(cratedAll().crates).toEqual(new Map([['crate-a', { ...up, room: 'home', label }]]));
+    const put = { kind: 'cargo-crate' as const, x: 1, z: 2, rot: 0 as const, label };
+    const down = { in: oreOf({ iron: 9 }), out: noOre() };
+    expect(movePiece(null, { room: 'next', id: 'crate-b', put }, () => ({ last: 0, count: { in: noOre(), out: noOre() } }))).toEqual({ pack: 'p', move: { n: 8, room: 'next', id: 'crate-b', put }, all: down });
+    expect(cratedAll().crates.get('crate-b')).toEqual({ ...down, room: 'next', label });
+    expect(readPack().iron).toBe(4);
+    // And the pack knows of more than the room does.
+    const gone = () => ({ last: 0, count: { in: noOre(), out: noOre() } });
+    expect(movePiece({ ...what, id: 'crate-b', room: 'next' }, { room: 'next', id: 'crate-b' }, gone)?.all).toEqual({ in: oreOf({ iron: 9 }), out: oreOf({ iron: 9 }) });
+  });
+
+  it('remembers the last pieces its player moved, and nothing that makes no sense', () => {
+    const chair: Carried = { kind: 'armchair-left', id: 'chair', room: 'home' };
+    const [none, put] = [{ in: noOre(), out: noOre() }, { kind: 'armchair-left' as const, x: 0, z: 0, rot: 0 as const }];
+    for (let i = 0; i < 40; i++) for (const takes of [chair, null]) movePiece(takes, { room: 'home', id: 'chair', ...(!takes && { put }) }, () => ({ last: 0, count: none }));
+    const { moves } = movesMade();
+    expect([moves.length, moves[0].n, moves.at(-1)!.n]).toEqual([64, 17, 80]);
+    // A number that somebody else wrote down for it in the room does not end its counting.
+    for (const [last, n] of [[90, 91], [2 ** 40, 92], [3, 93]]) expect(movePiece(inArms() ? null : chair, { room: 'home', id: 'chair' }, () => ({ last, count: none }))!.move.n).toBe(n);
+    const stored = JSON.parse(store.get(KEY)!);
+    store.set(KEY, JSON.stringify({ ...stored, arms: { kind: 'sofa-back', id: 'a', room: 'home' }, moves: [{ n: 1 }, null, stored.moves[0]] }));
+    expect([inArms(), movesMade().moves]).toEqual([null, [stored.moves[0]]]);
+    store.set(KEY, JSON.stringify({ ...stored, arms: 5, moves: 'all' }));
+    expect([inArms(), movesMade().moves]).toEqual([null, []]);
   });
 
   it('says so when a change cannot be kept', () => {

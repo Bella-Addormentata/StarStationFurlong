@@ -1,0 +1,330 @@
+/**
+ * ✋ Picking small things up and setting them down, on the screen (arms.ts): frames on the
+ * floor round what can be picked up, the walk up to it, the bar at the top of the screen, and
+ * a frame where the piece would stand that the fox has in its arms.
+ *
+ * armsHere.ts does it, and armsBar.ts has the words. One of these is kept for as long as the
+ * game runs (main.ts), and looks at everything once a frame.
+ *
+ * Pinned by armsUI.test.ts.
+ */
+
+import * as THREE from 'three';
+import type { Held } from './arms';
+import { barHtml, notDownWords, staysWords } from './armsBar';
+import type { BarState } from './armsBar';
+import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy } from './armsFloor';
+import type { Spot } from './armsFloor';
+import { pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
+import type { Around, NotDown } from './armsHere';
+import { FloorFrame } from './floorFrame';
+import { FURNITURE, FURNITURE_DEFS } from './furniture';
+import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
+import { buildHeld, frontToFox } from './heldView';
+import { showHint } from './hud';
+import { showLive } from './machinePanel';
+import { buildRoomId } from './moduleBuildDoc';
+import { inArms, subscribePack } from './orePack';
+import { findSpawnSpot } from './spawnSpot';
+import type { SpawnSpot } from './spawnSpot';
+import type { World } from './world';
+
+const AMBER = 0xf0c060;
+const GREEN = 0x2fe6a0;
+/** A piece goes as near as can be to the spot right before the fox, and its edge no further
+ *  from the fox than this, m. */
+const AHEAD = [{ margin: 0, within: 3.5 }] as const;
+const REACH = 1.4;
+/** So often everything is looked at anew that others may have changed, ms, and what the fox
+ *  itself changes as it walks. */
+const LOOK_MS = 500;
+const STEP_MS = 100;
+/** The key picks up what is this close to the fox's paws, m from its edge, and those are so
+ *  far before it. */
+const AT_PAW = 0.9;
+const PAWS = 0.6;
+
+const BAR_CSS = `position: fixed; left: 50%; transform: translateX(-50%); z-index: 4700; display: none; align-items: center; flex-wrap: wrap;
+  gap: 8px 10px; box-sizing: border-box; width: max-content; max-width: min(560px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
+  background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(240, 192, 96, 0.75); color: #f0c060; font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+  font-size: 12px; line-height: 1.45; letter-spacing: 0.4px;`;
+/** On a screen no wider than this the bar goes under the buttons at the top, px. */
+const NARROW = 880;
+
+export interface ArmsDeps {
+  world: World;
+  scene: THREE.Object3D;
+  around: Around;
+  /** Is the room on screen as one walks in it: no map, no machine's screen, no edit mode? */
+  atHand(): boolean;
+  /** What others see in the player's arms is another thing now. */
+  changed(): void;
+}
+
+export class ArmsUI {
+  /** The player picks something out. */
+  private choosing = false;
+  /** What they walk up to, to pick it up. */
+  private wants = '';
+  /** How the piece in their arms is turned. */
+  private turn: Rot = 0;
+  /** That piece, as the pack has it, and as everybody sees it. */
+  private held = inArms();
+  private seen = 'null';
+  private packLooked = false;
+  private room = '';
+  private busy = false;
+  private told = false;
+
+  private readonly frames = new Map<string, FloorFrame>();
+  private readonly downFrame: FloorFrame;
+  private free: string[] = [];
+  private spot: (SpawnSpot & { rot: Rot }) | null = null;
+  private why: NotDown | null = null;
+  private lookedAt = -Infinity;
+  private steppedAt = -Infinity;
+  private stood = '';
+
+  private readonly bar: HTMLElement;
+  private readonly showBar: () => void;
+
+  constructor(private readonly deps: ArmsDeps) {
+    this.downFrame = new FloorFrame(deps.scene);
+    this.downFrame.hide();
+    this.bar = document.createElement('div');
+    this.bar.id = 'arms-bar';
+    this.bar.style.cssText = BAR_CSS;
+    document.body.appendChild(this.bar);
+    this.showBar = showLive(this.bar, { html: () => barHtml(this.barState()), press: async (what) => { await this.press(what); } });
+    subscribePack(() => { this.packLooked = false; });
+  }
+
+  /** What others see in the player's arms (main.ts players entry). */
+  shown(): Held | null {
+    if (!this.held) return null;
+    const { kind, crate } = this.held;
+    return { kind, ...(crate && { crate }), ...(this.turn && { turn: this.turn }) };
+  }
+
+  /** Once a frame. */
+  update(now = performance.now()): void {
+    if (!this.packLooked) this.lookAtPack();
+    const player = this.deps.world.getPlayer();
+    // (In the clone vat a fox has nothing in its arms.)
+    const shown = player.isVatSpawning() ? null : this.shown();
+    if (JSON.stringify(shown) !== this.seen) {
+      this.seen = JSON.stringify(shown);
+      player.hold(shown && buildHeld(shown));
+      this.deps.changed();
+    }
+    if (this.room !== buildRoomId()) {
+      this.room = buildRoomId();
+      this.stop();
+    }
+    // (Whoever turns away on the way there has something else in mind.)
+    if (this.wants && !this.busy && player.getDevicePhase() === 'NONE') this.stop();
+    if (this.choosing && !this.deps.atHand()) this.stop();
+    const look = now - this.lookedAt >= LOOK_MS;
+    if (look) this.lookedAt = now;
+    if (this.choosing && look) this.lookAround();
+    this.lookAhead(now, look);
+    const up = (this.choosing || this.held !== null) && this.deps.atHand();
+    this.bar.style.display = up ? 'flex' : 'none';
+    if (!up) return;
+    this.bar.style.top = window.innerWidth <= NARROW ? '122px' : '16px';
+    this.showBar();
+  }
+
+  /** The player wants to pick something up: they are shown what. */
+  choose(): void {
+    const free = toPickUp(this.deps.around);
+    if (typeof free === 'string') return showHint(staysWords(free));
+    if (free.length === 0) return showHint('There is nothing here that you could carry in your arms.');
+    this.stop();
+    this.choosing = true;
+    this.lookAround();
+  }
+
+  /** Walk up to this piece and pick it up. */
+  pick(id: string): void {
+    const why = whyStays(id, this.deps.around);
+    if (why) return showHint(staysWords(why));
+    const item = FURNITURE.find((one) => one.id === id);
+    const player = this.deps.world.getPlayer();
+    const stand = item && standBy(pieceBox(item), player.getPosition());
+    this.stop();
+    if (!stand) return showHint('There is no way to get to it.');
+    const { x, z } = item.pos;
+    this.wants = id;
+    this.frame(item);
+    player.navigateToDevice({
+      id, kind: 'cargoCrate', front: { x: stand.x, z: stand.z }, faceAngle: stand.faceAngle,
+      eye: new THREE.Vector3(stand.x, 1.6, stand.z), anchor: new THREE.Vector3(x, 0.4, z),
+    }, {
+      onArrived: () => { void this.arrived(id); },
+      requestRelease: () => player.releaseDevice(),
+    });
+  }
+
+  private async arrived(id: string): Promise<void> {
+    this.busy = true;
+    try {
+      const got = await pickUp(id, this.deps.around);
+      if (typeof got === 'string') showHint(staysWords(got));
+      else if (!this.told) {
+        this.told = true;
+        showHint('✋ Walk to where it should go, through doors too, and set it down there.', 6000);
+      }
+    } finally {
+      this.busy = false;
+      this.stop();
+      this.deps.world.getPlayer().releaseDevice();
+    }
+  }
+
+  /** Set down what the player has in their arms, where the frame is. */
+  async setItDown(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const down = await setDown(({ kind }) => {
+        const spot = this.ahead(kind);
+        if (spot) this.deps.world.getPlayer().faceToward(spot.x, spot.z);
+        return spot;
+      }, this.deps.around);
+      if (typeof down === 'string') showHint(notDownWords(down));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** The key for all of it: sets down what is in the arms, picks up what is right before the
+   *  fox, or else asks what. */
+  key(): void {
+    if (!this.deps.atHand() || this.wants || this.busy) return;
+    if (this.held) void this.setItDown();
+    else if (this.choosing) this.stop();
+    else {
+      const near = this.atPaw();
+      if (near) this.pick(near);
+      else this.choose();
+    }
+  }
+
+  /** Nothing is picked out any more. True if something was. */
+  cancel(): boolean {
+    const was = this.choosing;
+    if (was) this.stop();
+    return was;
+  }
+
+  /** A click in the room, along this ray. True if it was for something to pick up. */
+  click(ray: THREE.Raycaster): boolean {
+    const groups = this.free.flatMap((id) => this.deps.world.furnitureGroups.get(id) ?? []);
+    let part: THREE.Object3D | null = ray.intersectObjects(groups, true)[0]?.object ?? null;
+    while (part && !groups.includes(part as THREE.Group)) part = part.parent;
+    const id = part?.name ?? this.onFloor(ray.ray);
+    if (id === undefined) return false;
+    this.pick(id);
+    return true;
+  }
+
+  /** The piece whose frame a ray comes down in. */
+  private onFloor(ray: THREE.Ray): string | undefined {
+    const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    return at ? this.items().find((item) => inBox(at, pieceBox(item), 0.06))?.id : undefined;
+  }
+
+  private items(): FurnitureItem[] {
+    return FURNITURE.filter(({ id }) => this.free.includes(id));
+  }
+
+  /** What can be picked up right before the fox. */
+  private atPaw(): string | undefined {
+    const free = toPickUp(this.deps.around);
+    if (typeof free === 'string') return undefined;
+    const player = this.deps.world.getPlayer();
+    const [{ x, z }, facing] = [player.getPosition(), player.getFacing()];
+    const paws: Spot = { x: x + Math.sin(facing) * PAWS, z: z + Math.cos(facing) * PAWS };
+    return FURNITURE.filter(({ id }) => free.includes(id))
+      .map((item) => ({ id: item.id, far: farFrom(paws, pieceBox(item)) }))
+      .filter(({ far }) => far < AT_PAW)
+      .sort((a, b) => a.far - b.far)[0]?.id;
+  }
+
+  private async press(what: string): Promise<void> {
+    if (what === 'cancel') this.stop();
+    else if (what === 'turn') this.turn = ((this.turn + 1) % 4) as Rot;
+    else if (what === 'down') await this.setItDown();
+  }
+
+  private lookAtPack(): void {
+    this.packLooked = true;
+    const held = inArms();
+    if (held && (held.id !== this.held?.id || held.kind !== this.held.kind)) this.turn = frontToFox(held.kind);
+    this.held = held;
+    this.stood = '';
+  }
+
+  private barState(): BarState {
+    return this.held && !this.choosing ? { choosing: false, held: this.held, why: this.why } : { choosing: true };
+  }
+
+  /** Nobody picks anything out, or walks up to it. */
+  private stop(): void {
+    this.choosing = false;
+    this.wants = '';
+    this.free = [];
+    for (const frame of this.frames.values()) frame.remove();
+    this.frames.clear();
+  }
+
+  private frame(item: FurnitureItem): void {
+    if (!this.frames.has(item.id)) this.frames.set(item.id, new FloorFrame(this.deps.scene));
+    this.frames.get(item.id)!.show(pieceBox(item), AMBER);
+  }
+
+  /** Frames round whatever can be picked up now. */
+  private lookAround(): void {
+    const free = toPickUp(this.deps.around);
+    if (typeof free === 'string') return this.stop();
+    this.free = free;
+    for (const [id, frame] of this.frames) {
+      if (free.includes(id)) continue;
+      frame.remove();
+      this.frames.delete(id);
+    }
+    for (const item of this.items()) this.frame(item);
+  }
+
+  /** Where the piece in the arms would stand, and why it can't. */
+  private lookAhead(now: number, look: boolean): void {
+    if (!this.held || !this.deps.atHand()) {
+      this.downFrame.hide();
+      this.stood = '';
+      return;
+    }
+    const player = this.deps.world.getPlayer();
+    const { x, z } = player.getPosition();
+    const stood = [Math.round(x * 5), Math.round(z * 5), Math.round(player.getFacing() * 5), this.turn].join(' ');
+    if (!look && (stood === this.stood || now - this.steppedAt < STEP_MS)) return;
+    this.steppedAt = now;
+    this.stood = stood;
+    this.why = whyNotDown(this.deps.around, this.held);
+    this.spot = this.why ? null : this.ahead(this.held.kind);
+    if (!this.why && !this.spot) this.why = 'no floor';
+    if (this.spot) this.downFrame.show(boxAt(this.held.kind, this.spot, this.spot.rot), GREEN);
+    else this.downFrame.hide();
+  }
+
+  /** Where a piece like this goes: right before the fox, or else as near to that as can be. */
+  private ahead(kind: FurnitureKind): (SpawnSpot & { rot: Rot }) | null {
+    const player = this.deps.world.getPlayer();
+    const [at, facing] = [player.getPosition(), player.getFacing()];
+    const rot = rotOnFloor(facing, this.turn);
+    const spot = findSpawnSpot(this.deps.world, { id: 'in-arms', kind, pos: { x: 0, z: 0 }, rot, movable: true }, AHEAD, {
+      near: spotBefore(at, facing, kind, rot), pad: FURNITURE_DEFS[kind].footprint ? 0 : SLIM, ok: (spot) => farFrom(at, boxAt(kind, spot, rot)) <= REACH,
+    });
+    return spot && { ...spot, rot };
+  }
+}

@@ -20,10 +20,18 @@ import type { World } from './world';
 
 /** What is looked for, one after the other: a spot with so many metres of room around it, no
  *  further from the player than `within`. */
-type Pass = Readonly<{ margin: number; within?: number }>;
+export type Pass = Readonly<{ margin: number; within?: number }>;
 const ANYWHERE: readonly Pass[] = [{ margin: 1 }, { margin: 0.5 }, { margin: 0 }];
 /** For what the player means to walk up to next. */
 const CLOSE_BY: readonly Pass[] = [{ margin: 1, within: 2.5 }, { margin: 0.5, within: 2.5 }, ...ANYWHERE];
+
+/** What else is asked of a spot: to be near this one and not the player, to have this many
+ *  metres to each side free, for a piece without a footprint, and whatever `ok` says. */
+export interface SpotWanted {
+  near?: { x: number; z: number };
+  pad?: number;
+  ok?: (at: { x: number; z: number }) => boolean;
+}
 
 /** Where it stands, and which way it is turned, if that isn't as it was. */
 export interface SpawnSpot {
@@ -105,13 +113,12 @@ function clearanceOk(item: FurnitureItem, pos: { x: number; z: number }, margin:
 /** 🤖 Half of a charging dock's round pad, in metres (buildChargingDock). */
 const PAD_HALF = 0.62;
 
-/** A charging dock has no footprint, so the drop gate lets one stand in a sofa,
- *  in another dock or where a player is. The spawner keeps its pad clear of all
- *  three: a crew of robots gets a dock each to be seen on. */
-function padTaken(item: FurnitureItem, at: { x: number; z: number }, players: PlacementContext['playerPositions']): boolean {
-  if (item.kind !== 'charging-dock') return false;
+/** A piece with no footprint may stand in a sofa, as far as the drop gate goes, in another
+ *  one of its kind or where a player is. Is the square of `half` metres to each side free of
+ *  all three? */
+function padTaken(at: { x: number; z: number }, half: number, players: PlacementContext['playerPositions']): boolean {
   const over = (x0: number, x1: number, z0: number, z1: number) =>
-    at.x - PAD_HALF < x1 && at.x + PAD_HALF > x0 && at.z - PAD_HALF < z1 && at.z + PAD_HALF > z0;
+    at.x - half < x1 && at.x + half > x0 && at.z - half < z1 && at.z + half > z0;
   const near = ({ x, z }: { x: number; z: number }, r: number) => over(x - r, x + r, z - r, z + r);
   return players.some((p) => near(p, PLAYER_R)) || FURNITURE.some((other) => {
     if (other.kind === 'charging-dock') return near(other.pos, PAD_HALF);
@@ -135,11 +142,12 @@ function padTaken(item: FurnitureItem, at: { x: number; z: number }, players: Pl
  * and the spot carries that wall's rot. The floor lattice alone could only
  * put such a piece about half a metre out from the north wall, in mid-air.
  */
-export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHERE): SpawnSpot | null {
+export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHERE, { near, pad = item.kind === 'charging-dock' ? PAD_HALF : 0, ok }: SpotWanted = {}): SpawnSpot | null {
   const player = world.getPlayer();
-  const p = player.getPosition();
+  const me = player.getPosition();
+  const p = near ?? me;
   const ctx: PlacementContext = {
-    playerPositions: [{ x: p.x, z: p.z }, ...world.getRemotePlayerPositions()],
+    playerPositions: [{ x: me.x, z: me.z }, ...world.getRemotePlayerPositions()],
     floodFrom: floodOrigin(player),
     requiredReachable: collectRequiredReachable(floodOrigin(player)),
   };
@@ -149,7 +157,8 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
   // pre-filter than validatePlacement's placement box, which then rejects the
   // extra candidates. 🧱 #66 R1 — default 2×2 room ⇒ ±5.5.
   const { halfX, halfZ } = roomHalfExtents();
-  const probeX = Math.ceil(2 * halfX), probeZ = Math.ceil(2 * halfZ);
+  const reach = Math.ceil(Math.max(...passes.map(({ within = Infinity }) => within))) + 1;
+  const probeX = Math.min(reach, Math.ceil(2 * halfX)), probeZ = Math.min(reach, Math.ceil(2 * halfZ));
   const bX = halfX - 0.5, bZ = halfZ - 0.5;
   const seen = new Set<string>();
   const candidates: Array<SpawnSpot & { d: number }> = [];
@@ -178,7 +187,7 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
     for (const c of candidates) {
       if (c.d > within ** 2) break;
       const probe = c.rot === undefined ? item : { ...item, rot: c.rot };
-      if (!clearanceOk(probe, { x: c.x, z: c.z }, margin) || padTaken(probe, c, ctx.playerPositions)) continue;
+      if ((ok && !ok(c)) || !clearanceOk(probe, { x: c.x, z: c.z }, margin) || (pad > 0 && padTaken(c, pad, ctx.playerPositions))) continue;
       if (validatePlacement(probe, { x: c.x, z: c.z }, probe.rot, ctx).ok) {
         return c.rot === undefined ? { x: c.x, z: c.z } : { x: c.x, z: c.z, rot: c.rot };
       }

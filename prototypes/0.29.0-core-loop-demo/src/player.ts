@@ -67,6 +67,7 @@ import { InputManager } from "./input";
 import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
+import type { HeldView } from "./heldView";
 import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
@@ -1193,6 +1194,11 @@ export class Player {
   /** 🍅 The fox eats something out of its paw (snack.ts). */
   public eat(kind: SnackKind): void {
     this.character.eat(kind);
+  }
+
+  /** ✋ The fox has this in its arms from now on, or nothing (armsUI.ts). */
+  public hold(held: HeldView | null): void {
+    this.character.hold(held);
   }
 
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */

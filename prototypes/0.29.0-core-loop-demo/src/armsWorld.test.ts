@@ -1,0 +1,107 @@
+/**
+ * ✋ What the room makes of full arms: others' foxes have in their arms what their entries say,
+ * nobody sits down with something in theirs, and the page's loop, clicks and keys get there.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Held } from './arms';
+import { stubDom } from './computedCrapsUiKit';
+import type { Seat } from './seats';
+
+const said = vi.hoisted(() => ({ hints: [] as string[] }));
+vi.mock('./hud', () => ({ showHint: (text: string) => { said.hints.push(text); }, updateDebugHUD: () => undefined }));
+
+type Room = Record<string, (...given: unknown[]) => unknown>;
+const store = new Map<string, string>();
+let room: Room;
+let VoxelCharacter: typeof import('./voxelCharacter').VoxelCharacter;
+
+beforeAll(async () => {
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
+  stubDom();
+  const makeElement = document.createElement.bind(document);
+  const paint = new Proxy({}, { get: () => () => ({ addColorStop: () => {}, width: 10 }), set: () => true });
+  Object.assign(document, { getElementById: () => null, createElement: (tag: string) => Object.assign(makeElement(tag), { getContext: () => paint }) });
+  // (All of the game comes with it.)
+  room = (await import('./world')).World.prototype as unknown as Room;
+  ({ VoxelCharacter } = await import('./voxelCharacter'));
+}, 60_000);
+beforeEach(() => {
+  store.clear();
+  said.hints.length = 0;
+});
+
+describe('another player’s fox', () => {
+  const peer = () => {
+    const rig = new VoxelCharacter(new THREE.Scene());
+    const avatar = { rig, look: undefined as string | null | undefined };
+    let arms: Held | undefined;
+    const at = { peerLook: () => ({ outfit: null, look: null, ...(arms && { arms }) }), removePeerTint: () => undefined, remotePlayers: new Map([['bo', avatar]]) };
+    const held = () => (rig as unknown as { held: { group: THREE.Group } | null }).held;
+    return {
+      at, held,
+      has(what?: Held) {
+        arms = what;
+        room.dressPeer.call(at as never, avatar, 'bo');
+        return held();
+      },
+    };
+  };
+
+  it('has in its arms what its entry says, made anew only when that changes', () => {
+    const { has } = peer();
+    expect(has()).toBeNull();
+    const chair = has({ kind: 'armchair-left' });
+    expect(chair).not.toBeNull();
+    expect(has({ kind: 'armchair-left' })).toBe(chair);
+    const turned = has({ kind: 'armchair-left', turn: 1 });
+    expect(turned).not.toBe(chair);
+    expect(chair!.group.parent).toBeNull();
+    expect(has()).toBeNull();
+  });
+
+  it('leaves nothing of it behind when it goes', () => {
+    const { at, held, has } = peer();
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { group } = has({ kind: 'gift-box' })!;
+    room.removeRemotePlayer.call(at as never, 'bo');
+    expect([held(), group.parent, at.remotePlayers.size]).toEqual([null, null, 0]);
+  });
+});
+
+it('knows who sits on what: the player, and the others', () => {
+  const at = { player: { getSeatedSeatId: () => 'chair:0' }, seatsTakenByOthers: () => new Set(['sofa:1', 'bunk-2:0']) };
+  expect(['chair', 'sofa', 'bunk-2', 'bunk', 'chair:0', 'lamp'].map((id) => room.isInUse.call(at as never, id))).toEqual([true, true, true, false, false, false]);
+  expect(room.isInUse.call({ ...at, player: { getSeatedSeatId: () => null } } as never, 'chair')).toBe(false);
+});
+
+it('has nobody sit, lie or swim with their arms full', () => {
+  const navigateToSeat = vi.fn();
+  const at = { notFilled: () => false, freeSeatForLocal: (seat: Seat) => seat, player: { navigateToSeat } };
+  const sit = (over: Partial<Seat> = {}) => room.takeSeat.call(at as never, { id: 'chair:0', ...over });
+  sit();
+  expect(navigateToSeat).toHaveBeenCalledOnce();
+  store.set('ssf-ore-pack', JSON.stringify({ id: 'pack1', arms: { kind: 'parasol', id: 'a', room: 'home' } }));
+  for (const over of [{}, { lie: true }, { swim: true }]) sit(over as Partial<Seat>);
+  expect(navigateToSeat).toHaveBeenCalledOnce();
+  expect(said.hints).toEqual(['sit down', 'lie down', 'get in'].map((what) => `Your arms are full. Set down what you have in them before you ${what}.`));
+});
+
+it('is in the page’s loop, its clicks, its keys and the player’s entry', () => {
+  const [main, world] = ['./main.ts', './world.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
+  const from = (text: string): string => main.slice(main.indexOf(text));
+  expect(main).toMatch(/world\.update\(deltaTime, inputManager\);\s+arms\?\.update\(\);/);
+  // Before any click on a door, a device or a seat, but in the room as it is walked in only.
+  expect(from('function onCanvasClick(')).toMatch(/^[\s\S]*?isEditModeActive\(\)[\s\S]*?if \(arms\?\.click\(raycaster\)\) return;[\s\S]*?#328/);
+  expect(main).toContain('...(held ? { arms: held } : {}),');
+  expect(main).toContain('...(found.arms ? { arms: found.arms } : {})');
+  expect(from('arms = new ArmsUI({')).toMatch(/^[\s\S]{0,700}world\.onPickUp = \(id\) => arms\?\.pick\(id\);/);
+  expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);
+  // From its panel a crate is picked up once the camera is back with the fox.
+  expect(world).toContain('pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),');
+  // The room's record of the moves goes with its other records, and is looked after with them.
+  expect(main).toMatch(/bindCratesDoc\(sync\.doc\);[\s\S]{0,200}bindMovesDoc\(sync\.doc\);|bindMovesDoc\(sync\.doc\);[\s\S]{0,200}bindCratesDoc\(sync\.doc\);/);
+  expect(from('function tendBuilds(').slice(0, 2500)).toContain('settleMoves();');
+});

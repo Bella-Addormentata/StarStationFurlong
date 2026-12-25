@@ -15,7 +15,7 @@ const crate = (ore: Parameters<typeof oreOf>[0] = {}, opens?: CrateLabel['opens'
   ({ id: 'crate-a', label: label(opens), ore: oreOf(ore), owes: noOre(), stands: true, ...more });
 /** Ann at an empty crate of Ann’s own with an empty pack; as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), fits: () => 0, left: Infinity, amount: 'all', people: [], away: false, refused: '', ...over,
+  crate: crate(), me: ann.key, pack: noOre(), fits: () => 0, left: Infinity, amount: 'all', people: [], lift: false, away: false, refused: '', ...over,
 });
 const words = (over?: Partial<CrateState>): string => cratePanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -91,6 +91,16 @@ describe('the panel', () => {
     expect(words({ ...theirs, fits: (way, kind) => (way === 'out' && kind === 'iron' ? 2 : 0) })).toContain('TAKE BACK what you just put in − 2 IRON ORE');
     // (Its owner's pack being full is not what keeps them from it.)
     expect(words({ ...theirs, pack: oreOf({ ice: 50 }) })).not.toContain('Your pack is full');
+  });
+
+  it('is picked up from there, if it is not too heavy', () => {
+    expect([buttons({ lift: true }), buttons({ lift: 'heavy' }), buttons()].map((all) => all.includes('lift'))).toEqual([true, false, false]);
+    expect(words({ lift: true })).toMatch(/✋ PICK IT UP$/);
+    expect(words({ lift: 'heavy' })).toMatch(/You can carry it in your arms with up to 25 units in it\.$/);
+  });
+
+  it('has a name on it as text, whatever is in that', () => {
+    expect(cratePanelHtml(at({ me: bo.key, crate: crate({}, [], { label: { by: cy, at: 1, opens: [] } }) }))).toMatch(/CY &lt;3’S CRATE.*Only Cy &lt;3 can open it\./s);
   });
 
   it('has its owner say who else opens it: who is here, friends, and those already on it', () => {

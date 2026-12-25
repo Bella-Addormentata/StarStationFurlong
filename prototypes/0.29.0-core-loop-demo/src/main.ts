@@ -15,7 +15,11 @@ import { settleMade } from "./workshopSession";
 import { bindWaterDoc } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
-import { leftForMe, settleCrates } from "./cratesHere";
+import { leftForMe } from "./cratesHere";
+import type { Held } from "./arms";
+import { settleMoves } from "./armsHere";
+import { ArmsUI } from "./armsUI";
+import { bindMovesDoc } from "./movesDoc";
 import { leftForYou } from "./cratePanel";
 import { renderPackApp } from "./packApp";
 import { spotFacingPlayer } from "./spawnSpot";
@@ -3245,8 +3249,9 @@ function tellOwnerOfAsks(): void {
  *  that was called off gets its parts back. 🏭 What was made here of this
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
- *  is in there, and they hear of one that was left for them, ⛏️ and the ship's
- *  robots dig for as long as it is among the rocks.
+ *  is in there, ✋ what they picked up is gone and what they set down is there, and
+ *  they hear of a crate that was left for them, ⛏️ and the ship's robots dig for as
+ *  long as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3254,7 +3259,7 @@ function tendBuilds(): void {
     settleMade();
     settleWater();
     settleIceFuel();
-    settleCrates();
+    settleMoves();
     const left = leftForMe();
     if (left.length > 0) showHint(leftForYou(left), 7000);
     tendMiners();
@@ -3967,6 +3972,7 @@ async function joinRoomAtEpoch(
   bindWaterDoc(sync.doc); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
+  bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)
   // rides the room doc too. Rebinds per join RIGHT AFTER furniture — a helm
@@ -7595,7 +7601,12 @@ interface PlayerEntry {
   phone?: boolean;
   /** 🍅 What the fox is eating, while it does (snack.ts). */
   snack?: Eating;
+  /** ✋ What the fox has in its arms (arms.ts). */
+  arms?: Held;
 }
+
+/** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
+let arms: ArmsUI | null = null;
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
  *  computer and mirrored into our players entry for the room's other pages.
@@ -7640,6 +7651,7 @@ function updateLocalPlayerEntry(): void {
   const prev = players.get(id) as Partial<PlayerEntry> | undefined;
   const name = getPlayerName();
   const savedLook = loadSavedLook();
+  const held = arms?.shown();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
@@ -7652,6 +7664,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
+    ...(held ? { arms: held } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -11935,6 +11948,10 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             showHint(text, 5000);
           },
+          pick: () => {
+            putPhoneAway();
+            arms?.choose();
+          },
         });
         view.focus({ preventScroll: true });
       }
@@ -12273,6 +12290,14 @@ function setupSpacePhoneOverlay() {
     if (roomEdit.isEditModeActive() || isDeviceFocusActive()) return;
     e.preventDefault();
     openMiniChat();
+  });
+
+  // ✋ G picks up what is right before the fox, or sets down what is in its arms, and Esc
+  // stops picking something out (armsUI.ts).
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isFormFieldTarget(e.target as HTMLElement | null)) return;
+    if (e.key.toLowerCase() === "g") arms?.key();
+    else if (e.key === "Escape" && !container?.classList.contains("active")) arms?.cancel();
   });
 
   // Open/Close phone toggle binding Tab key
@@ -15140,10 +15165,18 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}) };
-    return outfit || look || found.phone || found.snack ? { outfit, look, ...does } : null;
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}) };
+    return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
+  arms = new ArmsUI({
+    world, scene, around: world.around,
+    // (Not in the airlock either, where the room on screen is a stand-in.)
+    atHand: () => hasEntered && (multiScaleZoom?.getLevel() ?? 2) <= 2 && !roomEdit.isEditModeActive() && !isDeviceFocusActive()
+      && !world.getAirlockScene() && !isViewfinding() && !isExteriorActive() && !arrival?.isPlaying(),
+    changed: updateLocalPlayerEntry,
+  });
+  world.onPickUp = (id) => arms?.pick(id);
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and
@@ -16053,6 +16086,9 @@ function onCanvasClick(event: MouseEvent): void {
 
   raycaster.setFromCamera(mouse, camera);
 
+  // ✋ The player picks out what to pick up. Any other click does what it always does.
+  if (arms?.click(raycaster)) return;
+
   // ── 👁️ #328: first person looks along the floor, so the door on the far
   //    wall is right behind the cashier, and the slot machine behind a chair.
   //    There the click is for the nearest piece under the pointer, and no pass
@@ -16331,6 +16367,7 @@ function animate() {
   // Update game systems
   if (world) {
     world.update(deltaTime, inputManager);
+    arms?.update();
   }
 
   // 🪨 The rocks with ore in them, while this ship is among them or close.

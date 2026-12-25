@@ -1,0 +1,150 @@
+/**
+ * ✋ What a player does with their arms in this room (arms.ts): picks a small piece up, and
+ * sets it down again, here or in another.
+ *
+ * Either is written in the pack first (orePack.ts movePiece), and the room's records follow:
+ * right after, or on the next visit, should this one be cut off in between (settleMoves).
+ * Nothing is done on a copy of the room from before ('coming').
+ *
+ * Pinned by armsHere.test.ts, and with several games by armsRandom.test.ts.
+ */
+
+import { ARMS_UNITS, isLight } from './arms';
+import type { Carried, Move } from './arms';
+import { MAX_CRATES, mayOpen } from './crates';
+import type { CrateCount } from './crates';
+import { crateCountOf, crateOf, crates, noteCrateCount } from './cratesDoc';
+import { settleCrates } from './cratesHere';
+import type { FindSpot } from './cratesHere';
+import { roomStateHere } from './croupier';
+import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
+import type { FurnitureRecord } from './furnitureDoc';
+import { getIdentityPub } from './keypair';
+import { buildRoomId } from './moduleBuildDoc';
+import { doMoves, lastMove } from './movesDoc';
+import { oreTotal } from './ore';
+import { inArms, movePiece, movesMade, withPack } from './orePack';
+
+/** What the game knows of this room beside its records. */
+export interface Around {
+  /** May the player edit it? */
+  editsRoom(): boolean;
+  /** Does anybody sit on this piece? */
+  inUse(id: string): boolean;
+  /** Units that the ship around it can still carry; no end to them where it is no ship. */
+  left(): number;
+}
+
+/** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
+ *  the player's arms are full, somebody else has it by now, it is too big, or a crate that is
+ *  too heavy or not theirs to open, the room is not theirs to change, somebody sits on it, or
+ *  the pack can't be kept. */
+export type Stays = 'coming' | 'bare' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'in use' | 'unsaved';
+
+/** Why nothing at all can be picked up here just now, or null. */
+export function whyNothing(): Stays | null {
+  if (!roomStateHere() || buildRoomId() === '') return 'coming';
+  // (It would never get any furniture of its own, with something else written in it.)
+  if (furnitureDocSize() === 0) return 'bare';
+  return inArms() ? 'full' : null;
+}
+
+/** Why this piece stays where it is, or null. A crate is taken by who may open it, and the
+ *  rest of the furniture by who may edit the room. */
+function whyThisStays(id: string, piece: FurnitureRecord | undefined, { editsRoom, inUse }: Omit<Around, 'left'>): Stays | null {
+  if (!piece) return 'gone';
+  if (!piece.movable || !isLight(piece.kind)) return 'big';
+  if (piece.kind === 'cargo-crate') {
+    const crate = crateOf(id);
+    if (!crate || !mayOpen(crate.label, getIdentityPub())) return 'shut';
+    if (oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
+  } else if (!editsRoom()) return 'not yours';
+  return inUse(id) ? 'in use' : null;
+}
+
+export const whyStays = (id: string, around: Omit<Around, 'left'>): Stays | null => whyNothing() ?? whyThisStays(id, readAllFurniture().get(id), around);
+
+/** The pieces that the player can pick up here, or why there are none for them. */
+export function toPickUp(around: Omit<Around, 'left'>): string[] | Stays {
+  const why = whyNothing();
+  if (why) return why;
+  const pieces = [...readAllFurniture()];
+  const free = pieces.filter(([id, piece]) => !whyThisStays(id, piece, around)).map(([id]) => id);
+  return free.length > 0 || around.editsRoom() || !pieces.some(([, { kind }]) => isLight(kind)) ? free : 'not yours';
+}
+
+/** Have the room's records follow a move that the pack has. */
+function follow(moved: ReturnType<typeof movePiece>): boolean {
+  if (!moved) return false;
+  const { pack, move, all } = moved;
+  doMoves(pack, [move], () => { if (all) noteCrateCount(move.id, pack, all); });
+  return true;
+}
+
+/** What the room has down for a pack: its last move here, and its count of a crate. */
+const known = (id: string) => (pack: string): { last: number; count: CrateCount } => ({ last: lastMove(pack), count: crateCountOf(id, pack) });
+
+/** Pick it up. What the player has in their arms then, or why it stays where it is. */
+export async function pickUp(id: string, around: Around): Promise<Carried | Stays> {
+  const room = buildRoomId();
+  // (All is asked once it is its turn: another tab may have been first, or the player have
+  // gone to another room.)
+  return withPack((): Carried | Stays => {
+    if (buildRoomId() !== room) return 'gone';
+    settleMoves();
+    const why = whyStays(id, around);
+    if (why) return why;
+    const { kind } = readAllFurniture().get(id)!;
+    const crate = kind === 'cargo-crate' ? crateOf(id)! : null;
+    const what: Carried = { kind, id, room, ...(crate && { crate: { label: crate.label, ore: crate.ore } }) };
+    return follow(movePiece(what, { room, id }, known(id))) ? what : 'unsaved';
+  });
+}
+
+/** Why it stays in the arms: the room is still on its way, or not furnished yet, the arms are
+ *  empty, the room is not the player's to furnish, it has as many crates as it can take, or
+ *  the ship can't carry what is in this one, there is no floor left, or the pack can't be
+ *  kept. */
+export type NotDown = 'coming' | 'bare' | 'empty' | 'not yours' | 'many' | 'load' | 'no floor' | 'unsaved';
+
+/** Why it can't be set down in this room, wherever there is floor; or null if it can. */
+export function whyNotDown({ editsRoom, left }: Omit<Around, 'inUse'>, what = inArms()): NotDown | null {
+  if (!roomStateHere() || buildRoomId() === '') return 'coming';
+  if (furnitureDocSize() === 0) return 'bare';
+  if (!what) return 'empty';
+  if (!what.crate) return editsRoom() ? null : 'not yours';
+  if (crates().filter(({ stands }) => stands).length >= MAX_CRATES) return 'many';
+  // (One that was picked up here was aboard already: the robots may have filled up what it
+  // left free, and there has to be a way to get rid of it.)
+  return what.room === buildRoomId() || oreTotal(what.crate.ore) <= left() ? null : 'load';
+}
+
+/** Set it down. What that was, and what it is called there; or why it stays in the arms. */
+export async function setDown(find: FindSpot, around: Around): Promise<{ id: string; what: Carried } | NotDown> {
+  const room = buildRoomId();
+  return withPack((): { id: string; what: Carried } | NotDown => {
+    if (buildRoomId() !== room) return 'coming';
+    settleMoves();
+    const what = inArms();
+    const why = whyNotDown(around, what);
+    if (why || !what) return why ?? 'empty';
+    const { kind, crate } = what;
+    // Where it stood before it is the same piece again, unless something has its name by now.
+    const again = what.room === room && !readAllFurniture().has(what.id);
+    const id = again ? what.id : `${crate ? 'crate' : kind}-${Math.random().toString(36).slice(2, 12)}`;
+    const spot = find({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    if (!spot) return 'no floor';
+    const put: Move['put'] = { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0, ...(crate && { label: crate.label }) };
+    return follow(movePiece(null, { room, id, put }, known(id))) ? { id, what } : 'unsaved';
+  });
+}
+
+/** Whatever this player picked up and set down in this room is done in its records: looked
+ *  at once a second (main.ts tendBuilds), and before they move anything else. */
+export function settleMoves(): void {
+  if (!roomStateHere()) return;
+  const { pack, moves } = movesMade();
+  const [room, last] = [buildRoomId(), lastMove(pack)];
+  doMoves(pack, moves.filter((move) => move.room === room && move.n > last), settleCrates);
+  settleCrates();
+}
