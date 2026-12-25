@@ -17,7 +17,7 @@ import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
 import { leftForMe } from "./cratesHere";
 import type { Held } from "./arms";
-import { settleMoves } from "./armsHere";
+import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
 import { bindMovesDoc } from "./movesDoc";
 import { leftForYou } from "./cratePanel";
@@ -3260,6 +3260,7 @@ function tendBuilds(): void {
     settleWater();
     settleIceFuel();
     settleMoves();
+    void confirmMoves(async () => (await yjsSync?.confirmOwnWrites()) ?? false);
     const left = leftForMe();
     if (left.length > 0) showHint(leftForYou(left), 7000);
     tendMiners();
@@ -12292,11 +12293,12 @@ function setupSpacePhoneOverlay() {
     openMiniChat();
   });
 
-  // ✋ G picks up what is right before the fox, or sets down what is in its arms, and Esc
-  // stops picking something out (armsUI.ts).
+  // ✋ G picks up what is right before the fox, or sets down what is in its arms, R turns that,
+  // and Esc stops picking something out (armsUI.ts).
   window.addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isFormFieldTarget(e.target as HTMLElement | null)) return;
     if (e.key.toLowerCase() === "g") arms?.key();
+    else if (e.key.toLowerCase() === "r") arms?.turnIt();
     else if (e.key === "Escape" && !container?.classList.contains("active")) arms?.cancel();
   });
 

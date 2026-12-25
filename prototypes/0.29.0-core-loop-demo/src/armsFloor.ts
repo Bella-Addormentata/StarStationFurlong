@@ -5,7 +5,8 @@
  * Pinned by armsFloor.test.ts.
  */
 
-import { footprintAabb } from './furniture';
+import { isLight } from './arms';
+import { FURNITURE, footprintAabb } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { playerFitsAt, resolveObstacles } from './obstacles';
 import { CELL_SIZE, canWalkTo, colToWorld, rowToWorld, walkCanEndAt, worldToCol, worldToRow } from './pathfinding';
@@ -21,7 +22,7 @@ export const SLIM = 0.35;
 const REACH = 0.95;
 const CLOSE = 0.3;
 
-const around = ({ x, z }: Spot, half: number): Box => ({ x0: x - half, x1: x + half, z0: z - half, z1: z + half });
+export const around = ({ x, z }: Spot, half: number): Box => ({ x0: x - half, x1: x + half, z0: z - half, z1: z + half });
 
 /** The floor under a piece that stands there, or would. */
 export const boxAt = (kind: FurnitureKind, at: Spot, rot: Rot): Box => footprintAabb(kind, at, rot) ?? around(at, SLIM);
@@ -29,6 +30,12 @@ export const boxAt = (kind: FurnitureKind, at: Spot, rot: Rot): Box => footprint
 /** The floor under this one: right where it is seen, which isn't where foxes bump into it
  *  for a lamp table of the first room (furniture.ts footprintOverride). */
 export const pieceBox = ({ kind, pos, rot }: FurnitureItem): Box => boxAt(kind, pos, rot);
+
+const overlap = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
+
+/** Is something small on this part of the floor: flowers, a lamp, a ball? Most of them nobody
+ *  bumps into. */
+export const smallThere = (box: Box): boolean => FURNITURE.some((item) => isLight(item.kind) && overlap(box, pieceBox(item)));
 
 export const inBox = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box, more = 0): boolean => x > x0 - more && x < x1 + more && z > z0 - more && z < z1 + more;
 

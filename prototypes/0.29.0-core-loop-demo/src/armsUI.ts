@@ -211,6 +211,11 @@ export class ArmsUI {
     }
   }
 
+  /** What is in the arms is turned by a quarter: the bar's button, and a key. */
+  turnIt(): void {
+    if (this.held && this.deps.atHand()) this.turn = ((this.turn + 1) % 4) as Rot;
+  }
+
   /** Nothing is picked out any more. True if something was. */
   cancel(): boolean {
     const was = this.choosing;
@@ -254,7 +259,7 @@ export class ArmsUI {
 
   private async press(what: string): Promise<void> {
     if (what === 'cancel') this.stop();
-    else if (what === 'turn') this.turn = ((this.turn + 1) % 4) as Rot;
+    else if (what === 'turn') this.turnIt();
     else if (what === 'down') await this.setItDown();
   }
 

@@ -1332,6 +1332,15 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
     await sync.stop();
   });
 
+  it('asks for all that it wrote so far where nobody says since when', async () => {
+    for (const dropUpdates of [false, true]) {
+      const sync = await connected(stationDoc(), { dropUpdates });
+      sync.doc.getMap('doors').set('d:bay', buildDoorTombstone(seedFor(SHIP), { undockedAt: 1 }));
+      expect(await sync.confirmOwnWrites(undefined, dropUpdates ? 150 : 2000)).toBe(!dropUpdates);
+      await sync.stop();
+    }
+  });
+
   it('times out false when the node never applies it', async () => {
     const nodeDoc = stationDoc();
     const sync = await connected(nodeDoc, { dropUpdates: true });

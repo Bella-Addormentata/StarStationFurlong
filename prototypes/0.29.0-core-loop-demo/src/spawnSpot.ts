@@ -4,6 +4,7 @@
  * down (cratesHere.ts).
  */
 
+import { around, smallThere } from './armsFloor';
 import { SEATS } from './seats';
 import { DEVICES } from './devices';
 import { DOORS } from './doors';
@@ -11,7 +12,7 @@ import { validatePlacement } from './editMode';
 import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
 import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
-import type { FurnitureItem, Rot } from './furniture';
+import type { Box, FurnitureItem, Rot } from './furniture';
 import { OBSTACLES } from './obstacles';
 import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
 import { PLAYER_R } from './player';
@@ -113,18 +114,12 @@ function clearanceOk(item: FurnitureItem, pos: { x: number; z: number }, margin:
 /** 🤖 Half of a charging dock's round pad, in metres (buildChargingDock). */
 const PAD_HALF = 0.62;
 
-/** A piece with no footprint may stand in a sofa, as far as the drop gate goes, in another
- *  one of its kind or where a player is. Is the square of `half` metres to each side free of
- *  all three? */
-function padTaken(at: { x: number; z: number }, half: number, players: PlacementContext['playerPositions']): boolean {
-  const over = (x0: number, x1: number, z0: number, z1: number) =>
-    at.x - half < x1 && at.x + half > x0 && at.z - half < z1 && at.z + half > z0;
-  const near = ({ x, z }: { x: number; z: number }, r: number) => over(x - r, x + r, z - r, z + r);
-  return players.some((p) => near(p, PLAYER_R)) || FURNITURE.some((other) => {
-    if (other.kind === 'charging-dock') return near(other.pos, PAD_HALF);
-    const box = itemAabb(other);
-    return !!box && over(box.x0, box.x1, box.z0, box.z1);
-  });
+/** A piece with no footprint may stand in a sofa, as far as the drop gate goes, in the sea,
+ *  on a robot's dock or where a player is. Is this part of the floor taken by any of them? */
+function padTaken(pad: Box, players: PlacementContext['playerPositions']): boolean {
+  const over = ({ x0, x1, z0, z1 }: Box): boolean => pad.x0 < x1 && pad.x1 > x0 && pad.z0 < z1 && pad.z1 > z0;
+  return players.some((p) => over(around(p, PLAYER_R))) || OBSTACLES.some(over)
+    || FURNITURE.some(({ kind, pos }) => kind === 'charging-dock' && over(around(pos, PAD_HALF)));
 }
 
 /**
@@ -187,7 +182,9 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
     for (const c of candidates) {
       if (c.d > within ** 2) break;
       const probe = c.rot === undefined ? item : { ...item, rot: c.rot };
-      if ((ok && !ok(c)) || !clearanceOk(probe, { x: c.x, z: c.z }, margin) || (pad > 0 && padTaken(c, pad, ctx.playerPositions))) continue;
+      const small = pad > 0 ? around(c, pad) : null;
+      const takes = small ?? footprintAabb(item.kind, c, probe.rot);
+      if ((ok && !ok(c)) || !clearanceOk(probe, { x: c.x, z: c.z }, margin) || (takes && smallThere(takes)) || (small && padTaken(small, ctx.playerPositions))) continue;
       if (validatePlacement(probe, { x: c.x, z: c.z }, probe.rot, ctx).ok) {
         return c.rot === undefined ? { x: c.x, z: c.z } : { x: c.x, z: c.z, rot: c.rot };
       }

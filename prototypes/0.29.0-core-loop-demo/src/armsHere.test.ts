@@ -9,7 +9,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import { ARMS_UNITS } from './arms';
-import { pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
+import { confirmMoves, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import { MAX_CRATES } from './crates';
 import { bindCratesDoc, crateOf, unitsInCrates } from './cratesDoc';
 import { letOpen, moveOre, newCrate, type FindSpot } from './cratesHere';
@@ -126,6 +126,16 @@ describe('a piece of furniture', () => {
     enter(new Y.Doc(), 'bare');
     expect([toPickUp(room()), await pickUp('chair', room())]).toEqual(['bare', 'bare']);
     expect(inArms()).toBeNull();
+  });
+
+  it('stays if it is the last one in the room, which would count as one that nobody has furnished', async () => {
+    enter(new Y.Doc(), 'small');
+    writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
+    expect([toPickUp(room()), await pickUp('stool', room()), await pickUp('stool', guest)]).toEqual([[], 'last', 'not yours']);
+    writeFurnitureItem(piece('chair', 'armchair-left'));
+    expect(toPickUp(room())).toEqual(['stool', 'chair']);
+    await pickUp('stool', room());
+    expect([inArms()?.id, readAllFurniture().size]).toEqual(['stool', 1]);
   });
 
   it('is nowhere to be found for a guest in a room without any', () => {
@@ -249,4 +259,51 @@ it('is done on the next visit, if the game was cut off before the room heard of 
   enter(other, 'home');
   settleMoves();
   expect(lastMove('Ann')).toBe(0);
+});
+
+it('is forgotten by the pack once the room has it for good, and no sooner', async () => {
+  let clock = 1e6;
+  const asked: string[] = [];
+  const ask = async (says: boolean | Error, later = 6_000): Promise<string[]> => {
+    await confirmMoves(async () => { asked.push(movesMade().moves.map(({ n }) => n).join()); if (says instanceof Error) throw says; return says; }, clock += later);
+    return movesMade().moves.map(({ n, room: at }) => `${n} ${at}`);
+  };
+  await pickUp('chair', room());
+  enter(next);
+  writeFurnitureItem(piece('sofa', 'sofa-back'));
+  await setDown(here, room());
+  // Not what another room has yet to say, nor on a copy of this one from before.
+  arrived = false;
+  expect(await ask(true)).toEqual(['1 home', '2 next']);
+  arrived = true;
+  expect(asked).toEqual([]);
+  // The room may not have it, or nobody may be there to say so.
+  for (const says of [false, new Error('gone')]) expect(await ask(says)).toEqual(['1 home', '2 next']);
+  // It isn't asked all the time.
+  expect(await ask(true, 1_000)).toEqual(['1 home', '2 next']);
+  expect(await ask(true)).toEqual(['1 home']);
+  expect(await ask(true)).toEqual(['1 home']);
+  expect(asked).toEqual(['1,2', '1,2', '1,2']);
+  // Back home, in a copy that never heard of it, that is done first.
+  home = new Y.Doc();
+  enter(home);
+  for (const [id, kind] of [['sofa', 'sofa-back'], ['chair', 'armchair-left']] as const) writeFurnitureItem(piece(id, kind));
+  expect(await ask(true)).toEqual(['1 home']);
+  settleMoves();
+  expect([await ask(true), there('chair')]).toEqual([[], undefined]);
+});
+
+it('is asked about once at a time, and what is moved meanwhile stays on the list', async () => {
+  let say: (kept: boolean) => void = () => undefined;
+  const kept = vi.fn(() => new Promise<boolean>((resolve) => { say = resolve; }));
+  await pickUp('chair', room());
+  const first = confirmMoves(kept, 9e6);
+  await confirmMoves(kept, 9e6 + 60_000);
+  expect(kept).toHaveBeenCalledOnce();
+  await setDown(here, room());
+  writeFurnitureItem(piece('lamp', 'lamp-table'));
+  await pickUp('lamp', room());
+  say(true);
+  await first;
+  expect(movesMade().moves.map(({ n, id }) => `${n} ${id}`)).toEqual(['2 chair', '3 lamp']);
 });

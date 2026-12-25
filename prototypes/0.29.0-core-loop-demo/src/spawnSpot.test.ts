@@ -14,7 +14,7 @@ import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import type { FurnitureItem, FurnitureKind } from './furniture';
-import { rebuildObstacles } from './obstacles';
+import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
 import { findSpawnSpot, type SpotWanted } from './spawnSpot';
@@ -89,4 +89,35 @@ it('has room around it for what nobody bumps into, if that is asked for', () => 
   expect(Math.abs(spot('rose-bouquet', { near, pad: 0.35 })!.z - near.z)).toBeGreaterThan(0.7);
   // A robot's dock has it by itself.
   expect(Math.abs(spot('charging-dock', { near })!.z - near.z)).toBeGreaterThan(0.7);
+});
+
+it('is not where flowers stand, or a ball lies, for anything', () => {
+  const near = { x: 2.5, z: 1.5 };
+  const off = (at: { x: number; z: number } | null) => Math.max(Math.abs(at!.x - near.x), Math.abs(at!.z - near.z));
+  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp'] as const) {
+    furnish(piece('small', small, 2.5, 1.5));
+    expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.7);
+    expect(off(spot('lamp-table', { near }))).toBeGreaterThanOrEqual(0.85);
+    expect(off(spot('charging-dock', { near }))).toBeGreaterThanOrEqual(0.97);
+  }
+  // Nor on a robot's dock, or a lamp that foxes bump into beside itself.
+  furnish(piece('dock', 'charging-dock', 2.5, 1.5));
+  expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.97);
+  furnish({ ...piece('lamp', 'lamp-table', 2.5, 1.5), footprintOverride: { x0: 2, x1: 3, z0: 2, z1: 3 } });
+  for (const kind of ['rose-bouquet', 'lamp-table'] as const) expect(off(spot(kind, { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.85);
+  // A rug is there to stand on, and what hangs on the ceiling is in nobody's way.
+  furnish(piece('rug', 'rug-back', 2.5, 1.5), piece('light', 'chandelier', 2.5, 1.5));
+  for (const kind of ['rose-bouquet', 'lamp-table'] as const) expect(spot(kind, { near, pad: 0.35 })).toEqual(near);
+});
+
+it('is not in the sea, nor in a pool or a river, for what nobody bumps into', () => {
+  for (const water of ['beach-sea', 'beach-river', 'infinity-pool'] as const) {
+    furnish(piece('water', water));
+    expect(OBSTACLES.length).toBeGreaterThan(0);
+    for (const { x0, x1, z0, z1 } of OBSTACLES.slice(0, 4)) {
+      const near = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
+      const at = spot('rose-bouquet', { near, pad: 0.35 }, [{ margin: 0, within: 12 }]);
+      expect(at === null || OBSTACLES.every((b) => at.x + 0.35 <= b.x0 || at.x - 0.35 >= b.x1 || at.z + 0.35 <= b.z0 || at.z - 0.35 >= b.z1), `${water} ${JSON.stringify([near, at])}`).toBe(true);
+    }
+  }
 });

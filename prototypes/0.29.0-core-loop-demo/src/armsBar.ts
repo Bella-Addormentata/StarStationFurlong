@@ -24,9 +24,13 @@ export const staysWords = (why: Stays): string => ({
   heavy: `That crate is too heavy. You can carry one with up to ${ARMS_UNITS} units in it.`,
   shut: 'That crate is not yours to open, so it stays here.',
   'not yours': 'Only who may edit this room can pick up its furniture.',
+  last: 'That is the last thing in this room. One has to stay.',
   'in use': 'Somebody is sitting there.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays where it is.',
 }[why]);
+
+/** Why nobody sits down, lies down or gets into the water (`what`) with something in them. */
+export const noSeatWords = (what: string): string => `Your arms are full. Set down what you have in them before you ${what}.`;
 
 /** Why it stays in the player's arms. */
 export const notDownWords = (why: NotDown): string => ({
@@ -57,5 +61,5 @@ export function barHtml(state: BarState): string {
   if (state.choosing) return bar('✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
   const { held, why } = state;
   return bar(`✋ In your arms: ${carriedWords(held)}.${why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : ''}`,
-    button('↻ TURN', 'turn', 'Turn it by a quarter'), ...(why ? [] : [button('SET IT DOWN', 'down', 'G', true)]));
+    button('↻ TURN', 'turn', 'R'), ...(why ? [] : [button('SET IT DOWN', 'down', 'G', true)]));
 }

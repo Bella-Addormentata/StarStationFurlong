@@ -4,7 +4,8 @@
  *
  * Either is written in the pack first (orePack.ts movePiece), and the room's records follow:
  * right after, or on the next visit, should this one be cut off in between (settleMoves).
- * Nothing is done on a copy of the room from before ('coming').
+ * Once the room has it for good, the pack forgets it (confirmMoves). Nothing is done on a
+ * copy of the room from before ('coming').
  *
  * Pinned by armsHere.test.ts, and with several games by armsRandom.test.ts.
  */
@@ -23,7 +24,7 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, lastMove } from './movesDoc';
 import { oreTotal } from './ore';
-import { inArms, movePiece, movesMade, withPack } from './orePack';
+import { forgetMoves, inArms, movePiece, movesMade, withPack } from './orePack';
 
 /** What the game knows of this room beside its records. */
 export interface Around {
@@ -37,9 +38,9 @@ export interface Around {
 
 /** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
  *  the player's arms are full, somebody else has it by now, it is too big, or a crate that is
- *  too heavy or not theirs to open, the room is not theirs to change, somebody sits on it, or
- *  the pack can't be kept. */
-export type Stays = 'coming' | 'bare' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'in use' | 'unsaved';
+ *  too heavy or not theirs to open, the room is not theirs to change, nothing else is left in
+ *  it, somebody sits on it, or the pack can't be kept. */
+export type Stays = 'coming' | 'bare' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'last' | 'in use' | 'unsaved';
 
 /** Why nothing at all can be picked up here just now, or null. */
 export function whyNothing(): Stays | null {
@@ -59,6 +60,8 @@ function whyThisStays(id: string, piece: FurnitureRecord | undefined, { editsRoo
     if (!crate || !mayOpen(crate.label, getIdentityPub())) return 'shut';
     if (oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
   } else if (!editsRoom()) return 'not yours';
+  // (Every game takes a room with nothing in it for one that nobody has furnished yet.)
+  if (furnitureDocSize() === 1) return 'last';
   return inUse(id) ? 'in use' : null;
 }
 
@@ -147,4 +150,25 @@ export function settleMoves(): void {
   const [room, last] = [buildRoomId(), lastMove(pack)];
   doMoves(pack, moves.filter((move) => move.room === room && move.n > last), settleCrates);
   settleCrates();
+}
+
+/** Whoever keeps the room is asked that often at most, ms. */
+const ASK_MS = 5_000;
+let asked = { at: -Infinity, still: false };
+
+/** What this player moved in this room is no more in their pack once the room has it for good.
+ *  `kept`: does whoever keeps the room have all that this game wrote in it? Looked at once a
+ *  second, too. */
+export async function confirmMoves(kept: () => Promise<boolean>, now = Date.now()): Promise<void> {
+  if (!roomStateHere() || asked.still || Math.abs(now - asked.at) < ASK_MS) return;
+  const { pack, moves } = movesMade();
+  const [room, last] = [buildRoomId(), lastMove(pack)];
+  const done = moves.filter((move) => move.room === room && move.n <= last).map(({ n }) => n);
+  if (done.length === 0) return;
+  asked = { at: now, still: true };
+  try {
+    if (await kept().catch(() => false)) await withPack(() => forgetMoves(room, Math.max(...done)));
+  } finally {
+    asked.still = false;
+  }
 }

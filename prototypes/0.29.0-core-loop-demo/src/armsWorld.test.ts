@@ -98,10 +98,14 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   expect(main).toContain('...(held ? { arms: held } : {}),');
   expect(main).toContain('...(found.arms ? { arms: found.arms } : {})');
   expect(from('arms = new ArmsUI({')).toMatch(/^[\s\S]{0,700}world\.onPickUp = \(id\) => arms\?\.pick\(id\);/);
-  expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);
+  expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(\);\s+else if \(e\.key\.toLowerCase\(\) === "r"\) arms\?\.turnIt\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);
   // From its panel a crate is picked up once the camera is back with the fox.
   expect(world).toContain('pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),');
   // The room's record of the moves goes with its other records, and is looked after with them.
   expect(main).toMatch(/bindCratesDoc\(sync\.doc\);[\s\S]{0,200}bindMovesDoc\(sync\.doc\);|bindMovesDoc\(sync\.doc\);[\s\S]{0,200}bindCratesDoc\(sync\.doc\);/);
-  expect(from('function tendBuilds(').slice(0, 2500)).toContain('settleMoves();');
+  const tended = from('function tendBuilds(').slice(0, 2500);
+  expect(tended).toMatch(/settleMoves\(\);\s+void confirmMoves\(async \(\) => \(await yjsSync\?\.confirmOwnWrites\(\)\) \?\? false\);/);
+  // And a fox that is on its way to a seat is asked once more as it gets there.
+  expect(world).toContain('seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));');
+  expect(world).toContain('onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));');
 });

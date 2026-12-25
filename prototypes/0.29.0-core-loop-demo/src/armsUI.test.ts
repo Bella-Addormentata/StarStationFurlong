@@ -236,7 +236,7 @@ describe('picking something up', () => {
     arms.pick('chair');
     expect([said.hints.at(-1), frames(), inArms()]).toEqual(['There is no way to get to it.', [], null]);
     // Somebody takes it while the fox is on its way.
-    enter('home', piece('chair', 'armchair-left', 2.5, 0.5));
+    enter('home', piece('sofa', 'sofa-back', 0, -4), piece('chair', 'armchair-left', 2.5, 0.5));
     arms.pick('chair');
     await run(0.2);
     writeFurnitureItem({ ...piece('chair', 'armchair-left', 2.5, 0.5), movable: false });
@@ -261,6 +261,12 @@ describe('something in the arms', () => {
     arms.update(clock += 100);
     expect(frames()).toEqual([`-0.5,-0.5 ${GREEN}`]);
     await bar.press('turn');
+    expect((arms.shown()!.turn ?? 0)).toBe((front + 1) % 4);
+    // By its key as well, but not while the room is out of sight.
+    for (let i = 0; i < 4; i++) arms.turnIt();
+    atHand = false;
+    arms.turnIt();
+    atHand = true;
     expect((arms.shown()!.turn ?? 0)).toBe((front + 1) % 4);
     // Whatever else happens to the pack.
     otherTab({ key: 'ssf-ore-pack' });

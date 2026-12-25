@@ -12,7 +12,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.key, getPlayerName: 
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import { ARMS_UNITS } from './arms';
-import { pickUp, setDown, settleMoves } from './armsHere';
+import { confirmMoves, pickUp, setDown, settleMoves } from './armsHere';
 import { CRATE_LIMIT } from './crates';
 import { bindCratesDoc, crates } from './cratesDoc';
 import { letOpen, mayPutOut, moveOre, newCrate, putOutAgain, type FindSpot } from './cratesHere';
@@ -21,7 +21,7 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurniture
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { ORES, eachOre, moreOre, noOre, oreTotal, type OreCount } from './ore';
-import { PACK_LIMIT, inArms, readPack } from './orePack';
+import { PACK_LIMIT, inArms, movesMade, readPack } from './orePack';
 
 const RUNS = 150;
 const LIMIT_MS = 60_000;
@@ -38,6 +38,8 @@ function draws(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
   };
 }
+
+let clock = 0;
 
 const PEOPLE = [0, 1, 2].map((i) => ({ key: `key-${i}`, name: `Player ${i}` }));
 /** Whose game each of the four is: the last is another tab of the first's. */
@@ -143,6 +145,12 @@ async function step(station: Station): Promise<void> {
     await station.cut(what);
     log.push('…and is cut off');
   };
+  if (pick(3) === 0) {
+    // What this room has of it by now, whoever keeps it has for good.
+    const before = movesMade().moves.length;
+    await confirmMoves(async () => true, clock += 6_000);
+    if (movesMade().moves.length < before) log.push(`${game} knows that ${station.at[game]} has it`);
+  }
   const what = pick(24);
   if (what < 9) {
     await orCut(async () => {
@@ -211,7 +219,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('no ore is lost or made up, no chair is lost, and each game reads the same once all have met', async () => {
-    const seen = { lifted: 0, over: 0, twice: 0, owed: 0 };
+    const seen = { lifted: 0, over: 0, twice: 0, owed: 0, kept: 0 };
     for (let seed = 1; seed <= RUNS; seed++) {
       const station = new Station(seed);
       const start = allThereIs(station, 0);
@@ -232,12 +240,14 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
       }
       seen.lifted += station.log.filter((line) => line.includes('has it')).length;
       seen.over += station.log.filter((line) => / sets down: \S+ as /.test(line)).length;
+      seen.kept += station.log.filter((line) => line.includes('knows that')).length;
       if (end.chairs > CHAIRS) seen.twice++;
       if (first.some((room) => room.crates.some(({ owes }) => oreTotal(owes) > 0))) seen.owed++;
     }
     // (The runs come to what they are for.)
     expect(seen.lifted).toBeGreaterThan(RUNS * 5);
     expect(seen.over).toBeGreaterThan(RUNS * 5);
+    expect(seen.kept).toBeGreaterThan(RUNS * 5);
     expect([seen.twice, seen.owed].every((n) => n > 0)).toBe(true);
   }, LIMIT_MS);
 

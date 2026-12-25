@@ -321,6 +321,7 @@ import { crateOf, crates } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
 import { whyStays, type Around } from "./armsHere";
+import { noSeatWords } from "./armsBar";
 import { buildHeld } from "./heldView";
 import { inArms } from "./orePack";
 import { TASTES, type Eating, type SnackKind } from "./snack";
@@ -896,8 +897,9 @@ export class World {
     };
     // 🪑 One person per seat: the walk re-checks on arrival, because someone
     // can sit down while we are on the way.
-    this.player.seatGate = (seat) => this.freeSeatForLocal(seat);
-    this.player.onSeatRefused = (seat) => showHint(World.seatTakenHint(seat));
+    // ✋ And another tab can have put something in the player's arms by then.
+    this.player.seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));
+    this.player.onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));
 
     // Furniture layout sync (issue #60 E4): reconcile the local room to the
     // shared `furniture` map whenever it changes. Subscribed ONCE here (not per
@@ -5601,10 +5603,16 @@ export class World {
     return true;
   }
 
+  /** ✋ Why the player can't take this seat with what is in their arms, or null. */
+  private static armsHint(seat: Seat): string | null {
+    return inArms() && noSeatWords(seat.swim ? "get in" : seat.lie ? "lie down" : "sit down");
+  }
+
   private takeSeat(seat: Seat): void {
     if (this.notFilled(seat)) return;
-    if (inArms()) {
-      showHint(`Your arms are full. Set down what you have in them before you ${seat.swim ? "get in" : seat.lie ? "lie down" : "sit down"}.`);
+    const full = World.armsHint(seat);
+    if (full) {
+      showHint(full);
       return;
     }
     const free = this.freeSeatForLocal(seat);
