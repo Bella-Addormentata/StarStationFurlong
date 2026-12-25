@@ -119,7 +119,7 @@ import {
   tableStandView,
   type Rot,
 } from "./furniture";
-import type { FurnitureItem, RoomTheme } from "./furniture";
+import type { FurnitureItem, FurnitureKind, RoomTheme } from "./furniture";
 // 🎲🎡 #226: craps + roulette play on the 3D table — the frame driver, the
 // focused-table controls, and the pieces' handle type.
 import {
@@ -201,7 +201,6 @@ import {
   rebuildDevices,
   createRoomTerminalUI,
   createMapTableUI,
-  createStorageTrunkUI,
   createGameTableUI,
   createHelmUI,
   createFaucetDishUI,
@@ -322,6 +321,9 @@ import { showCrate } from "./crateBuild";
 import { showSack } from "./sackBuild";
 import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
+import { showTrunk } from "./trunkBuild";
+import { trunkAt } from "./trunksHere";
+import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -509,6 +511,14 @@ interface RobotPost {
   z: number;
   faceAngle: number;
 }
+
+/** 📦 What is shown of the pieces that ore is kept in (updateCrates). */
+const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => void } = {
+  "cargo-crate": (piece, id) => showCrate(piece, crateOf(id)),
+  "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
+  "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
+  "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
+};
 
 export class World {
   private scene: THREE.Scene;
@@ -5039,8 +5049,8 @@ export class World {
     }
   }
 
-  /** 📦 What is in each crate, 🎁 sack and 🗄️ drawer and what it says on it, whenever anything
-   *  about them changes, and on one that has only just come to stand there. */
+  /** 📦 What is in each crate, 🎁 sack, 🗄️ drawer and 🧰 trunk and what it says on it, whenever
+   *  anything about them changes, and on one that has only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
@@ -5048,13 +5058,11 @@ export class World {
     const same = now === this.cratesShown;
     this.cratesShown = now;
     for (const { id, kind } of FURNITURE) {
-      const bed = kind === "bunk-bed";
-      const show = kind === "cargo-crate" ? showCrate : kind === "gift-sack" ? showSack : null;
-      const group = bed || show ? this.furnitureGroups.get(id) : undefined;
+      const show = SHOWS[kind];
+      const group = show && this.furnitureGroups.get(id);
       if (!group || (same && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
-      if (bed) showDrawers(group, drawersOf(id));
-      else show?.(group, crateOf(id));
+      show(group, id);
     }
   }
 
@@ -8141,10 +8149,9 @@ export class World {
     }
 
     if (device.kind === "storageTrunk") {
-      const ui = createStorageTrunkUI({
-        itemId: deviceId,
-        roomId: World.activeRoomId(),
-        applyOutfit: (outfitId) => this.applyLocalOutfit(outfitId),
+      const ui = createTrunkUI({
+        itemId: deviceId, left: cargoLeft, people: () => this.peopleToName(), editsRoom: () => canEditRoom().ok,
+        wear: (outfit) => { this.applyLocalOutfit(outfit); },
       });
       // Wire the lid choreography (plan §TR2: onArrived → openLid → ease →
       // UI; release: unmount → closeLid ∥ ease). Derived DeviceTargets are
@@ -8669,7 +8676,7 @@ export class World {
   }
 
   /**
-   * Stable room id for per-room local state (TR2 trunk stowage keys).
+   * Stable room id for per-room local state.
    * main.ts publishes the bootstrap roomId on join; before networking is up
    * (or when it fails) this falls back to the per-install default (getDefaultRoomId).
    */
@@ -8679,7 +8686,7 @@ export class World {
   }
 
   /**
-   * TR3 equip path for the trunk UI (TR2 of #35): recolor the local rig +
+   * TR3 equip path for the trunk's panel (trunkUI.ts): recolor the local rig +
    * attach the outfit's accessory and persist to 'ssf-outfit' — the exact
    * path main.ts's applyOutfitById/__setOutfit runs at boot. Delegates to
    * main.ts's window handle when present so extensions of the boot path

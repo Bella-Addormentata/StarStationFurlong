@@ -15,8 +15,8 @@ import { CRATE_LIMIT, DRAWERS, berthOf } from './crates';
 import type { Crate, DrawerNo } from './crates';
 import { frontWords } from './drawers';
 import type { BuildCtx } from './furniture';
-import { heap } from './minerGear';
-import { eachOre } from './ore';
+import { noOre } from './ore';
+import { oreLumps } from './oreLumps';
 
 /** The middle of each of the two along the bed, m, how wide and deep they are, and from where
  *  to where they reach up. */
@@ -99,16 +99,7 @@ function oneDrawer(m: BuildCtx['m'], skins: Record<'front' | 'inside' | 'grip', 
     new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0 }));
   add(boxes(onBoth((s): Box => [wide, AROUND.tall, AROUND.out, 0, AROUND.tall / 2, s * (deep + AROUND.out) / 2])), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
 
-  const lumps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(LUMP, 0), m(0xffffff, 0.75, 0.15), CRATE_LIMIT);
-  for (const [i, at] of SPOTS.entries()) {
-    lumps.setMatrixAt(i, at);
-    lumps.setColorAt(i, new THREE.Color());
-  }
-  // As far as all of them go: that is worked out once, however few there are then.
-  lumps.computeBoundingBox();
-  lumps.computeBoundingSphere();
-  lumps.count = 0;
-  lumps.userData.disposeInstances = () => lumps.dispose();
+  const { mesh: lumps, show: lay } = oreLumps(m, LUMP, SPOTS);
   group.add(lumps);
 
   let words = '';
@@ -125,10 +116,7 @@ function oneDrawer(m: BuildCtx['m'], skins: Record<'front' | 'inside' | 'grip', 
         paintPlate(canvas.getContext('2d')!, PLATE, [front, ''], drawer ? PLAIN : FREE);
         map.needsUpdate = true;
       }
-      const colors = drawer ? heap(eachOre((kind) => drawer.ore[kind]), CRATE_LIMIT, CRATE_LIMIT) : [];
-      for (const [i, color] of colors.entries()) lumps.setColorAt(i, new THREE.Color(color));
-      lumps.instanceColor!.needsUpdate = true;
-      many = colors.length;
+      many = lay(drawer?.ore ?? noOre());
       fill();
     },
     slide(to) { wants = to; },

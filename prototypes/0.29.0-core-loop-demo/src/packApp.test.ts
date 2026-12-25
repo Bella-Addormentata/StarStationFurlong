@@ -19,11 +19,12 @@ import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
+import { useTrunk } from './trunksHere';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], drawers: [], freeDrawer: null, me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], drawers: [], freeDrawer: null, trunks: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -178,6 +179,19 @@ describe('🗄️ the player’s own drawer', () => {
   });
 });
 
+describe('🧰 what is the player’s in a trunk that is gone', () => {
+  const trunk = crate('trunk-a', { label: { by: { key: 'room', name: 'The room' }, at: 0, opens: [], berth: 'storage-trunk:0' }, ore: oreOf({ iron: 8 }), stands: false });
+
+  it('is on the page, and comes out as far as there is room in the pack', () => {
+    expect(words({ trunks: [trunk] })).toMatch(/Ore is dug [^.]+\. THE ROOM’S TRUNK 8 iron ore\. It was put away, with this in it for you\. TAKE THAT OUT ✋ /);
+    expect(buttons({ trunks: [trunk, { ...trunk, id: 'trunk-b' }] })).toEqual(['empty:trunk-a', 'empty:trunk-b', 'pick', 'jack', 'new']);
+    const full = { trunks: [trunk], pack: oreOf({ copper: 50 }) };
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('with this in it for you. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    // (It is no crate that could be put out.)
+    expect(words({ crates: [trunk], mayPutOut: () => true })).not.toMatch(/TRUNK|CRATES IN/);
+  });
+});
+
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -247,6 +261,22 @@ describe('the page as it is on the phone', () => {
     show();
     await press(`empty:${id}`);
     expect([readPack(), reads().includes('DRAWER')]).toEqual([oreOf({ iron: 20 }), false]);
+  });
+
+  it('🧰 has the player take out what is theirs in a trunk that was put away', async () => {
+    const { show } = phone();
+    const trunk = { id: 'storage-trunk', kind: 'storage-trunk' as const, pos: { x: -3, z: 0 }, rot: 0 as const, movable: true };
+    writeFurnitureItem(trunk);
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20 }));
+    const { id } = useTrunk(trunk.id)!;
+    await moveCargo(id, 'in', 'iron', 20, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+    show();
+    expect(reads()).not.toContain('TRUNK');
+    deleteFurnitureItem(trunk.id);
+    show();
+    expect(reads()).toContain('THE ROOM’S TRUNK 20 iron ore.');
+    await press(`empty:${id}`);
+    expect([readPack(), reads().includes('TRUNK')]).toEqual([oreOf({ iron: 20 }), false]);
   });
 
   it('🗄️ says why nothing came out of a drawer', async () => {

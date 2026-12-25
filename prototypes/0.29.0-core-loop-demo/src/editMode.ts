@@ -141,6 +141,8 @@ import { isSack } from './crates';
 import { crateOf, fullDrawersOf } from './cratesDoc';
 import { isMine } from './cratesHere';
 import { putAwayWords } from './drawers';
+import { trunkAwayWords } from './trunks';
+import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
@@ -2778,6 +2780,13 @@ class RoomEditController {
       showHint("CAN'T REMOVE — there is something in your drawer under it. Take that out first.", 3200);
       return;
     }
+    // 🧰 The same goes for what players put into a trunk (trunksHere.ts).
+    const trunk = item.kind === 'storage-trunk' ? trunkAt(itemId) : null;
+    if (trunk && oreTotal(ownInTrunk(trunk)) > 0) {
+      showHint("CAN'T REMOVE — there is something of yours in this trunk. Take that out first.", 3200);
+      return;
+    }
+    const left = trunk && oreTotal(trunk.ore) > 0 ? trunkAwayWords(trunk.ore) : '';
     // 🚏 Nor what the ship's route needs aboard, or flies on.
     const keeps = routeKeeps(itemId, new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]));
     if (keeps) {
@@ -2816,7 +2825,7 @@ class RoomEditController {
       world.removeFurnitureVisuals(child.id);
       const ci = FURNITURE.findIndex((i) => i.id === child.id);
       if (ci !== -1) FURNITURE.splice(ci, 1);
-      addToRoomInventory(activeRoomId(), child.kind);
+      addToRoomInventory(activeRoomId(), child);
       deleteFurnitureItem(child.id);
     }
 
@@ -2837,7 +2846,7 @@ class RoomEditController {
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone.
     const own = item.kind !== 'cargo-crate' && item.kind !== 'gift-sack';
-    if (own) addToRoomInventory(activeRoomId(), item.kind);
+    if (own) addToRoomInventory(activeRoomId(), item);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
     //    stands, AND devices bake world-space fronts/poses off the fresh grid).
@@ -2871,7 +2880,7 @@ class RoomEditController {
         : `The empty ${isSack(itemId) ? 'sack' : 'crate'} is gone.`, 4200);
       return;
     }
-    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}`, 3200 + 2000 * drawers.length);
+    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}${left}`, 3200 + 2000 * (drawers.length + (left ? 1 : 0)));
   }
 
   // ── Door add / remove (#28 S6b — the door editor MVP) ───────────────────────

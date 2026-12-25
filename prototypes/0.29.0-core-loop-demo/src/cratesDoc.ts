@@ -8,6 +8,9 @@
  *                        heard of it
  *   `left:<id>:<berth>:<n>:<at>` → 🗄️ what it said on a drawer that somebody claimed there in
  *                        the `n`th turn, as they left it or were made to
+ *   `lets:<id>`        → 🧰 who may take out whatever is in a trunk, as who may edit the room
+ *                        says. (What it says on that is the same whoever uses it first.)
+ *   `things:<trunk>`   → 🧰 the tools and outfits in a trunk (items.ts)
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -19,7 +22,8 @@
  * claimed the same one, without having heard of each other, whoever was first has it, and the
  * other's was put away. It stays away as the first leaves theirs, for that turn is over then,
  * and whoever claims it next has it in another. (Not as the other leaves it: the first may not
- * have heard of them at all.)
+ * have heard of them at all.) 🧰 What is in a trunk has its label from the first use on, which
+ * says in which one it is.
  *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
@@ -30,7 +34,8 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, berthOf, bunkOf, inCrate, isCrate, isDrawer, isSack, mostCount, noCount,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isPiece,
+  isSack, isTrunk, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
@@ -38,10 +43,10 @@ import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 
-/** (Nothing but a crate, 🎁 a sack or 🗄️ a drawer has an id like theirs: whoever puts one out
- *  again writes over whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack|drawer)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack|drawer)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer or 🧰 a trunk's has an id like theirs: whoever
+ *  puts one out again writes over whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack|drawer|trunk)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack|drawer|trunk)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
@@ -133,23 +138,26 @@ function recordsIn(doc: Y.Doc): Records {
       if (!id || !over.has(claimOf(id, { berth, turn }))) return { turn, id };
     }
   };
-  const stands = (id: string, { berth = '' }: CrateLabel): boolean => (isDrawer(id)
-    ? turnAt(berth).id === id && hasBerth(berth, doc)
-    : placedFurnitureIn(doc, id)?.kind === crateKind(id));
+  const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
+    if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
+    return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
+  };
+  // (Nobody but whose it is ever opens a drawer.)
+  const opens = (id: string, label: CrateLabel): CrateLabel['opens'] => (isDrawer(id) ? [] : isTrunk(id) ? asOpens(doc.getMap('crates').get(`lets:${id}`)) : label.opens);
   const all = labels.map(([id, label]) => ({
-    // (Nobody but whose it is ever opens a drawer.)
-    id, label: isDrawer(id) ? { ...label, opens: [] } : label, ...inCrate(countsOf(id)), stands: stands(id, label),
+    id, label: { ...label, opens: opens(id, label) }, ...inCrate(countsOf(id)), stands: stands(id, label),
   }));
   return { crates: all, countsOf, turnAt };
 }
 
-/** What stands there for it: a crate, or 🎁 a sack. */
-export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : 'cargo-crate');
+/** What stands there for it: a crate, 🎁 a sack, or 🧰 the trunk that it is in. */
+export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : 'cargo-crate');
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
 /** Do as many crates stand here as there can be in one room? (🎁 There is no end to the sacks:
- *  one player has no more than one for another. 🗄️ Nor to the drawers, but for the beds.) */
+ *  one player has no more than one for another. 🗄️ Nor to the drawers and trunks, but for the
+ *  furniture.) */
 export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && isCrate(id)).length >= MAX_CRATES;
 
 /** 🗄️ Is there such a drawer? (Somebody may have taken its bunk bed away.) */
@@ -225,6 +233,18 @@ export function heardOf(id: string): Readonly<Record<string, Cargo>> {
  *  writes that.) */
 export function noteHeard(id: string, all: ReadonlyMap<string, Cargo>): void {
   if (docAlive()) boundDoc!.getMap('crates').set(`heard:${id}`, Object.fromEntries(all));
+}
+
+/** 🧰 Write down who may take out whatever is in a trunk. */
+export function noteLets(id: string, opens: CrateLabel['opens']): void {
+  if (docAlive()) boundDoc!.getMap('crates').set(`lets:${id}`, opens);
+}
+
+/** 🧰 What the room has down of the tools and outfits in this trunk; undefined for nothing… */
+export const thingsNoted = (piece: string): unknown => (docAlive() ? boundDoc!.getMap('crates').get(`things:${piece}`) : undefined);
+/** …and write that down. */
+export function noteThings(piece: string, things: ReadonlyArray<string | null>): void {
+  if (docAlive()) boundDoc!.getMap('crates').set(`things:${piece}`, things);
 }
 
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */

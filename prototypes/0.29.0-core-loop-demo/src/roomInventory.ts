@@ -3,16 +3,15 @@
  *
  * A lightweight per-room list of furniture KINDS removed from the room in
  * edit mode, waiting to be re-placed. Deliberately NOT the storage trunk's
- * TrunkState: the trunk is 8 tool + 4 outfit slots keyed to the ITEM_DEFS
- * catalogue (hand-held items with icons and flavor text) — furniture is a
- * different shape entirely (an unbounded list of FurnitureKind entries, no
- * slot layout, no catalogue ids), so squeezing it into the trunk's 12 slots
- * would be dishonest. It gets its own parallel store instead, mirroring the
- * trunk's storage conventions (per-room localStorage key, defensive parsing,
- * best-effort writes).
+ * slots: those are 8 for tools + 4 for outfits, keyed to the ITEM_DEFS
+ * catalogue (items.ts: hand-held items with icons and flavor text) —
+ * furniture is a different shape entirely (an unbounded list of
+ * FurnitureKind entries, no slot layout, no catalogue ids), so squeezing it
+ * into the trunk's 12 slots would be dishonest. It gets its own store
+ * instead (per-room localStorage key, defensive parsing, best-effort
+ * writes).
  *
- * localStorage `ssf-room-inventory:<roomId>` — one key per room, like
- * items.ts's `ssf-trunk:<roomId>:<itemId>`. LOCAL ONLY until E4 furniture
+ * localStorage `ssf-room-inventory:<roomId>` — one key per room. LOCAL ONLY until E4 furniture
  * sync, with one honest quirk to note: the ROOM LAYOUT resets on reload
  * (FURNITURE is code-defined until E4 persistence) while this inventory
  * persists, so removing a BUILT-IN piece and reloading yields both the piece
@@ -25,19 +24,27 @@
  */
 
 import { FURNITURE_DEFS } from './furniture';
-import type { FurnitureKind } from './furniture';
+import type { FurnitureItem, FurnitureKind } from './furniture';
 import { getDefaultRoomId } from './identity';
 
 export interface RoomInventoryEntry {
   kind: FurnitureKind;
   /** Epoch ms when the piece was stowed (display/ordering only). */
   storedAt: number;
+  /** What it was called, for one of those that KEEPS says. */
+  id?: string;
 }
+
+/** 🧰 What is in a trunk goes by what that is called (trunksHere.ts), and 🗄️ what is in the
+ *  drawers under a bunk bed by what the bed is (drawersHere.ts). It is there again as the piece
+ *  comes back, if that is called the same then. (A table or a board that comes back is a new
+ *  one, without what was on it.) */
+const KEEPS: ReadonlySet<FurnitureKind> = new Set(['bunk-bed', 'storage-trunk']);
 
 /** Fired on every add/take so open UIs can refresh (detail: { roomId }). */
 export const ROOM_INVENTORY_EVENT = 'ssf-room-inventory-changed';
 
-/** One key per room — plan mirror of items.ts trunkStorageKey. */
+/** One key per room. */
 export function roomInventoryKey(roomId: string): string {
   return `ssf-room-inventory:${roomId}`;
 }
@@ -54,7 +61,7 @@ export function activeRoomId(): string {
 
 /**
  * Load a room's furniture inventory. Unknown kinds are dropped (a catalogue
- * rename can never wedge the UI — same rule as loadTrunkState) and malformed
+ * rename can never wedge the UI — same rule as items.ts asThings) and malformed
  * payloads collapse to empty. try/catch throughout: localStorage throws in
  * some privacy modes and stowage must never take the app down.
  */
@@ -68,10 +75,11 @@ export function loadRoomInventory(roomId: string): RoomInventoryEntry[] {
     for (const e of parsed) {
       const kind = (e as Partial<RoomInventoryEntry>)?.kind;
       if (typeof kind !== 'string' || !(kind in FURNITURE_DEFS)) continue;
-      const storedAt = (e as Partial<RoomInventoryEntry>).storedAt;
+      const { storedAt, id } = e as Partial<RoomInventoryEntry>;
       entries.push({
         kind: kind as FurnitureKind,
         storedAt: typeof storedAt === 'number' ? storedAt : 0,
+        ...(typeof id === 'string' && id !== '' && { id }),
       });
     }
     return entries;
@@ -89,10 +97,10 @@ function saveRoomInventory(roomId: string, entries: RoomInventoryEntry[]): void 
   window.dispatchEvent(new CustomEvent(ROOM_INVENTORY_EVENT, { detail: { roomId } }));
 }
 
-/** Append a removed piece's kind to the room inventory (edit mode's ✕ REMOVE). */
-export function addToRoomInventory(roomId: string, kind: FurnitureKind): void {
+/** Append a removed piece to the room inventory (edit mode's ✕ REMOVE). */
+export function addToRoomInventory(roomId: string, { kind, id }: Pick<FurnitureItem, 'kind' | 'id'>): void {
   const entries = loadRoomInventory(roomId);
-  entries.push({ kind, storedAt: Date.now() });
+  entries.push({ kind, storedAt: Date.now(), ...(KEEPS.has(kind) && { id }) });
   saveRoomInventory(roomId, entries);
 }
 
