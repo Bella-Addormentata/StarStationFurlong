@@ -23,6 +23,8 @@ describe('the ore in a hopper', () => {
     const three = heap(oreOf({ iron: 25, silica: 15, copper: 10 }));
     expect([IRON, SILICA, COPPER].map((color) => of(three, color))).toEqual([6, 4, 2]);
     expect(heap(oreOf({ iron: 60 }))).toHaveLength(12); // more than fits
+    // A lump for each unit, where there are as many (7 / 50 * 50 is a little more than 7).
+    for (let n = 1; n <= 50; n++) expect(heap(oreOf({ ice: n }), 50, 50)).toHaveLength(n);
   });
 
   it('is drawn to the very edge of the picture, though there was none as it was first drawn', () => {

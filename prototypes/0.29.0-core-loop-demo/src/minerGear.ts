@@ -46,7 +46,7 @@ function part(name: string, ...meshes: THREE.Mesh[]): THREE.Group {
 export function heap(ore: OreCount, most = LUMPS, limit = HOPPER_LIMIT): number[] {
   const total = oreTotal(ore);
   const shares = ORES.map(({ kind, color }) => ({ color, share: ore[kind] / total, lumps: 0 }));
-  return Array.from({ length: Math.min(most, Math.ceil((total / limit) * most)) }, (_, i) => {
+  return Array.from({ length: Math.min(most, Math.ceil((total * most) / limit)) }, (_, i) => {
     // The kind that is furthest behind its share so far.
     const behind = (s: (typeof shares)[number]): number => s.share * (i + 1) - s.lumps;
     const next = shares.reduce((a, b) => (behind(b) > behind(a) ? b : a));

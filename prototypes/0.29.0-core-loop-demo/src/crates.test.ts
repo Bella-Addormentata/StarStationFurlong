@@ -80,6 +80,7 @@ describe('what others wrote', () => {
     expect(asCrateCount(count({ iron: 3_000_000 }, { iron: 2_999_950 }))).toEqual(count({ iron: 3_000_000 }, { iron: 2_999_950 }));
     expect(asCrateCount({ in: { iron: 2, helium: 4 }, out: {} })).toEqual({ in: { ...oreOf({ iron: 2 }), helium: 4 }, out: noOre() });
     for (const junk of [null, 7, {}, { in: {} }, { out: {} }, { in: 4, out: {} }]) expect(asCrateCount(junk)).toBeNull();
+    expect(asCrateCount(count({ iron: Number.MAX_SAFE_INTEGER + 1, ice: Number.MAX_SAFE_INTEGER }, {}))).toEqual(count({ ice: Number.MAX_SAFE_INTEGER }, {}));
     expect(asCrateCount({ in: { iron: -1, ice: 1.5, silica: '3' }, out: {} })).toEqual(noCount());
   });
 });
