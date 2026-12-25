@@ -118,10 +118,11 @@ const DEV_BG = 'rgba(12, 9, 2, 0.94)';
 /** Below the phone (#spacephone-container z-index 5000). */
 const DEV_Z = 4500;
 
-/** Fixed room structure, and 📦 crates and 🎁 sacks, each of which has somebody's name on it
- *  (cratesHere.ts, sacksHere.ts) — everything else in FURNITURE_DEFS is spawnable. */
+/** Fixed room structure, and 📦 crates, 🎁 sacks and 🤝 mats, each of which has somebody's name
+ *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts) — everything else in FURNITURE_DEFS is
+ *  spawnable. */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gift-sack',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gift-sack', 'swap-mat',
 ]);
 
 /** 🤖 Friendly dev-menu labels for kinds whose id doesn't read obviously. The

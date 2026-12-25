@@ -135,6 +135,8 @@ import { buildRack } from "./rackBuild";
 import { highOf } from "./racks";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
+import { buildSwapMat } from "./swapMatBuild";
+import { MAT } from "./swaps";
 import { buildDrawers } from "./drawerBuild";
 import { buildTray } from "./trunkBuild";
 import { dries, inWater } from "./poolWater";
@@ -232,6 +234,7 @@ export type FurnitureKind =
   | "cargo-crate"
   | "cargo-rack"
   | "gift-sack"
+  | "swap-mat"
   | "pallet-jack"
   | "faucet-dish"
   | "roulette-table"
@@ -443,6 +446,8 @@ export interface FurnitureDef {
   build: (ctx: BuildCtx) => void;
   /** Tile footprint (metres). null ⇒ decorative: never an obstacle. */
   footprint: { w: number; d: number } | null;
+  /** 🤝 The floor that it covers, though nobody bumps into it (armsFloor.ts boxAt). */
+  covers?: { w: number; d: number };
   seats?: SeatTemplate[];
   /** 🎰 Designated standing positions ringing a table (#76) — see StandTemplate.
    *  Present on the game tables (roulette, chess). */
@@ -5526,6 +5531,22 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0, y: 1.6, z: -1.2 },
       anchor: { x: 0, y: 0.3, z: 0 },
+    },
+  },
+  // 🤝 A mat that two players swap something on (swapsHere.ts), and as little for the DEV menu.
+  // Each of the two stands at an end of it, and World goes to theirs (swapMatFloor.ts).
+  "swap-mat": {
+    kind: "swap-mat",
+    build: buildSwapMat,
+    footprint: null,
+    covers: MAT,
+    functions: ["swapMat"],
+    device: {
+      kind: "swapMat",
+      front: { x: 0, z: -1.4 },
+      faceAngle: 0,
+      eye: { x: 0.45, y: 1.95, z: -2.2 },
+      anchor: { x: 0.4, y: 0.3, z: 0 },
     },
   },
   // 🛒 The pallet jack that moves what is too big or too heavy for a fox's arms (arms.ts). It
@@ -13383,10 +13404,14 @@ export function footprintAabb(
   rot: Rot,
 ): Box | null {
   const fp = FURNITURE_DEFS[kind].footprint;
-  if (!fp) return null;
+  return fp && boxOf(fp, pos, rot);
+}
+
+/** The floor under something this wide and this deep that stands there. */
+export function boxOf({ w, d }: { w: number; d: number }, pos: { x: number; z: number }, rot: Rot): Box {
   const rotated = rot % 2 === 1;
-  const hw = (rotated ? fp.d : fp.w) / 2;
-  const hd = (rotated ? fp.w : fp.d) / 2;
+  const hw = (rotated ? d : w) / 2;
+  const hd = (rotated ? w : d) / 2;
   return {
     x0: pos.x - hw,
     z0: pos.z - hd,

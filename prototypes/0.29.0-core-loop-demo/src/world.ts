@@ -332,6 +332,13 @@ import { RACK, highOf } from "./racks";
 import { freeBays } from "./racksHere";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
+import { createSwapUI } from "./swapUI";
+import { matView } from "./swapMatFloor";
+import { showMat } from "./swapMatBuild";
+import { betweenTwo } from "./swapPanel";
+import { otherSide } from "./swaps";
+import { swapsChanged } from "./swapsDoc";
+import { onMat } from "./swapsHere";
 import type { Held } from "./arms";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
@@ -521,6 +528,7 @@ interface RobotPost {
 const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => void } = {
   "cargo-crate": (piece, id) => showCrate(piece, crateOf(id)),
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
+  "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id)),
@@ -5062,11 +5070,12 @@ export class World {
    *  which bays of a rack are free, whenever anything about them changes, and on one that has
    *  only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
+  private swapsShown = -1;
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
-    const now = crates();
-    const same = now === this.cratesShown;
-    this.cratesShown = now;
+    const [now, said] = [crates(), swapsChanged()];
+    const same = now === this.cratesShown && said === this.swapsShown;
+    [this.cratesShown, this.swapsShown] = [now, said];
     for (const { id, kind } of FURNITURE) {
       const show = SHOWS[kind];
       const group = show && this.furnitureGroups.get(id);
@@ -5079,6 +5088,9 @@ export class World {
   /** 📦 Who there is to pick from as somebody says who else may open their crate (main.ts
    *  sets it). */
   public peopleToName: () => readonly Named[] = () => [];
+
+  /** 🤝 Is the player with this key in the room (main.ts sets it)? */
+  public isPlayerHere: (key: string) => boolean = () => false;
 
   /** ✋ What picking something up here, or setting it down, asks of the room (armsHere.ts). */
   public readonly around: Around = {
@@ -8086,6 +8098,18 @@ export class World {
     else go();
   }
 
+  /** 🤝 The player goes to their own end of a mat, for its panel. Nobody else has any use of it. */
+  private goToMat(device: DeviceTarget): void {
+    const on = onMat(device.id);
+    const side = (["a", "b"] as const).find((one) => on?.of[one].key === getIdentityPub());
+    if (!on || !side) return showHint(on ? betweenTwo([on.of.a.name, on.of.b.name]) : "Nothing says whose this one is.");
+    const view = matView(FURNITURE.find(({ id }) => id === device.id)!, side, this.player.getPosition());
+    if (!view) return showHint("There is no way to get to it.");
+    deviceFocus.beginFocus(this.player, { ...device, ...view }, createSwapUI({
+      other: on.of[otherSide(side)], left: cargoLeft, isHere: (key) => this.isPlayerHere(key),
+    }));
+  }
+
   /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from
    *  (rackFloor.ts). Null, and the player hears of it, where there is no way to either. */
   private atRack(device: DeviceTarget): DeviceTarget | null {
@@ -8116,6 +8140,12 @@ export class World {
     // 🎁 Nor has a sack: whoever it is for takes out what is in it.
     if (device.kind === "giftSack") {
       goToSack(deviceId, this.player);
+      return;
+    }
+
+    // 🤝 At a mat each of the two has an end of their own to stand at.
+    if (device.kind === "swapMat") {
+      this.goToMat(device);
       return;
     }
 

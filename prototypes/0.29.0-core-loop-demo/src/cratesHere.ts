@@ -33,6 +33,8 @@ import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
+import { matOf } from './swaps';
+import { noteMade as noteSwap } from './swapsDoc';
 import { alongIn, alongOut, dueHere, goesAway, mayUse, noteAtRack, noteGiven } from './warehouseHere';
 
 /** How much was moved; or why nothing was: the room is still on its way, or the pack can't
@@ -154,7 +156,7 @@ export function writeMove(
 }
 
 /** Of all this as much as there is room for, one kind after the other. */
-function thatFits(cargo: Cargo, room: number): OreCount {
+export function thatFits(cargo: Cargo, room: number): OreCount {
   let left = room;
   return eachOre((kind) => {
     const units = Math.min(cargo[kind], left);
@@ -206,10 +208,11 @@ export function settleCrates(now = Date.now()): void {
   const [{ pack, crates: mine, parts }, room] = [cratedAll(), buildRoomId()];
   const here = new Set(crates().map(({ id }) => id));
   atOnce(() => {
-    for (const [id, { room: of, label, ...all }] of mine) {
+    for (const [id, { room: of, label, made: swapped, ...all }] of mine) {
       const lost = !here.has(id) && room !== '' && of === room && (isShare(id) || oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0);
       if (lost) writeCrate(id, isDrawer(id) ? { ...label, at: now } : label);
       if (lost || here.has(id)) noteCrateCount(id, pack, all);
+      if (swapped && (lost || here.has(id))) noteSwap(matOf(id), swapped);
     }
     const own = parts.get(room);
     if (own) noteParts(pack, own);
@@ -246,14 +249,14 @@ function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } |
   return { id };
 }
 
-/** Where a crate, or 🎁 a sack, that is called this would stand. */
+/** Where a crate, 🎁 a sack or 🤝 a mat that is called this would stand. */
 export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut {
   if (!roomStateHere()) return 'coming';
   // (It would never get any furniture of its own, with a crate in it.)
   if (furnitureDocSize() === 0) return 'bare';
   const item: FurnitureItem = { id, kind: crateKind(id), pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(item);
-  if (!isSack(id) && spot?.bay === undefined && isFullOfCrates()) return 'many';
+  if (isCrate(id) && spot?.bay === undefined && isFullOfCrates()) return 'many';
   return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 

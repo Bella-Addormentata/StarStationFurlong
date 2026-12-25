@@ -38,6 +38,11 @@ describe('the floor under a piece', () => {
   it('is where it is seen, also where foxes bump into it somewhere else', () => {
     const lamp = { ...piece('a', 'lamp-table', 4.5, 3.5), footprintOverride: { x0: 4, z0: 4, x1: 5, z1: 5 } };
     expect(pieceBox(lamp)).toEqual({ x0: 4, x1: 5, z0: 3, z1: 4 });
+    // 🤝 A mat that something lies on to be swapped is as big as it is, though nobody bumps into it.
+    expect([0, 1, 2, 3].map((rot) => pieceBox(piece('mat-a', 'swap-mat', 2, 3, rot as Rot)))).toEqual([0, 1, 2, 3].map((rot) => {
+      const [w, d] = rot % 2 === 0 ? [0.5, 0.85] : [0.85, 0.5];
+      return { x0: 2 - w, x1: 2 + w, z0: 3 - d, z1: 3 + d };
+    }));
   });
 
   it('has a spot in it, or so far from its edge', () => {

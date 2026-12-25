@@ -119,7 +119,7 @@ const PAD_HALF = 0.62;
 
 /** A piece with no footprint may stand in a sofa, as far as the drop gate goes, in the sea,
  *  on a robot's dock or where a player is. Is this part of the floor taken by any of them? */
-function padTaken(pad: Box, players: PlacementContext['playerPositions']): boolean {
+export function padTaken(pad: Box, players: PlacementContext['playerPositions'] = []): boolean {
   const over = ({ x0, x1, z0, z1 }: Box): boolean => pad.x0 < x1 && pad.x1 > x0 && pad.z0 < z1 && pad.z1 > z0;
   return players.some((p) => over(around(p, PLAYER_R))) || OBSTACLES.some(over)
     || FURNITURE.some(({ kind, pos }) => kind === 'charging-dock' && over(around(pos, PAD_HALF)));

@@ -2,7 +2,8 @@
  * ✋ What the room makes of full arms, and 🛒 of pallet jacks: others' foxes have with them what
  * their entries say, 🎒 on their backs as well, nobody sits down with something in their arms,
  * and the page's loop, clicks and keys get there. 🎁 And to a sack, or a friend to give something
- * to, 🗄️ to a drawer under a bunk bed, 🧰 to the room's trunk, 🏬 and to a rack with crates in it.
+ * to, 🗄️ to a drawer under a bunk bed, 🧰 to the room's trunk, 🏬 to a rack with crates in it, 🤝 and
+ * to a mat that two players swap something on.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -18,11 +19,15 @@ import { drawersUnder } from './drawerBuild';
 import { pickPiece } from './firstPersonPick';
 import { FURNITURE, buildItemGroup, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { getIdentityPub } from './keypair';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { rebuildObstacles } from './obstacles';
 import { noOre, oreOf } from './ore';
 import { rebakeWalkableGrid } from './pathfinding';
 import type { Seat } from './seats';
+import { otherSide, sideFor, swapIds } from './swaps';
+import type { Side } from './swaps';
+import { bindSwapsDoc } from './swapsDoc';
 import { useTrunk } from './trunksHere';
 
 const said = vi.hoisted(() => ({ hints: [] as string[] }));
@@ -243,7 +248,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
   // All news of a moment is told at once.
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\)\];[^\n]*\n[^\n]*\n\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\)\];\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\s+void tendMats\(\);\s+keepPackAppUp\(\);/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 
@@ -338,41 +343,41 @@ describe('🗄️ a drawer under a bunk bed', () => {
   });
 });
 
-describe('🏬 a rack', () => {
-  const piece = (id: string, kind: FurnitureItem['kind'], x: number, z: number, over: Partial<FurnitureItem> = {}): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true, ...over });
-  const label = { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] };
-  const ORBIT = new THREE.Vector3(0, 0, -3);
-  /** A room that follows its records, as far as it goes for its furniture. */
-  function follow() {
-    const before = FURNITURE.splice(0, FURNITURE.length);
-    const doc = new Y.Doc();
-    bindFurnitureDoc(doc);
-    bindModuleBuildDoc(doc, 'home');
-    bindCratesDoc(doc);
-    const groups = new Map<string, THREE.Group>();
-    const world = Object.assign(Object.create(room) as Room, {
-      furnitureBuilt: true, furnitureGroups: groups, arcadeCabinetVisuals: new Map(), cratesShown: [], cratesDrawn: new WeakSet(), around: {},
-      player: { onObstaclesChanged: vi.fn(), getPosition: () => ORBIT },
-      isPlayerActive: () => true, hasPower: () => true, followRoomShift() {}, evictAndDefocusForItem: vi.fn(), updateNorthDoorForFireplace() {}, updateSideWallCoverage() {},
-      refreshOutdoorFloor() {}, reconcileRobots() {}, computeRobotPatrol() {}, removeFurnitureVisuals: (id: string) => groups.delete(id),
-      registerFurnitureGroup(item: FurnitureItem) {
-        groups.set(item.id, buildItemGroup(item));
-        room.placeFurniture.call(world as never, item);
-      },
-      rebakeRoom() {
-        rebuildObstacles();
-        rebakeWalkableGrid();
-        rebuildDevices();
-      },
-    });
-    doc.getMap('furniture').observe(() => { room.reconcileFurniture.call(world as never, readAllFurniture(), true); });
-    const seen = (id: string): number[] => {
-      const { position, rotation } = groups.get(id)!;
-      return [...position.toArray(), Math.round(rotation.y / (Math.PI / 2))].map((n) => Math.round(n * 1000) / 1000 + 0);
-    };
-    return { world, groups, seen, done: () => { FURNITURE.splice(0, FURNITURE.length, ...before); rebuildDevices(); } };
-  }
+const piece = (id: string, kind: FurnitureItem['kind'], x: number, z: number, over: Partial<FurnitureItem> = {}): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true, ...over });
+const label = { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] };
+const ORBIT = new THREE.Vector3(0, 0, -3);
+/** A room that follows its records, as far as it goes for its furniture. */
+function follow() {
+  const before = FURNITURE.splice(0, FURNITURE.length);
+  const doc = new Y.Doc();
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, 'home');
+  bindCratesDoc(doc);
+  const groups = new Map<string, THREE.Group>();
+  const world = Object.assign(Object.create(room) as Room, {
+    furnitureBuilt: true, furnitureGroups: groups, arcadeCabinetVisuals: new Map(), cratesShown: [], cratesDrawn: new WeakSet(), around: {},
+    player: { onObstaclesChanged: vi.fn(), getPosition: () => ORBIT },
+    isPlayerActive: () => true, hasPower: () => true, followRoomShift() {}, evictAndDefocusForItem: vi.fn(), updateNorthDoorForFireplace() {}, updateSideWallCoverage() {},
+    refreshOutdoorFloor() {}, reconcileRobots() {}, computeRobotPatrol() {}, removeFurnitureVisuals: (id: string) => groups.delete(id),
+    registerFurnitureGroup(item: FurnitureItem) {
+      groups.set(item.id, buildItemGroup(item));
+      room.placeFurniture.call(world as never, item);
+    },
+    rebakeRoom() {
+      rebuildObstacles();
+      rebakeWalkableGrid();
+      rebuildDevices();
+    },
+  });
+  doc.getMap('furniture').observe(() => { room.reconcileFurniture.call(world as never, readAllFurniture(), true); });
+  const seen = (id: string): number[] => {
+    const { position, rotation } = groups.get(id)!;
+    return [...position.toArray(), Math.round(rotation.y / (Math.PI / 2))].map((n) => Math.round(n * 1000) / 1000 + 0);
+  };
+  return { world, groups, seen, done: () => { FURNITURE.splice(0, FURNITURE.length, ...before); rebuildDevices(); } };
+}
 
+describe('🏬 a rack', () => {
   it('has its crates in the room where it stands, and takes them along when somebody moves it', () => {
     const { world, groups, seen, done } = follow();
     writeFurnitureItem(piece('rack', 'cargo-rack', 0, 0));
@@ -457,6 +462,76 @@ describe('🏬 a rack', () => {
     expect(main).toContain('world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);');
     expect(main).toMatch(/toCrate: \(crate\) => \{\s+putPhoneAway\(\);\s+world\.requestDeviceFocus\(crate\);\s+\},/);
     expect(dev).toMatch(/'cargo-rack': '[^']*RACK/);
+  });
+});
+
+describe('🤝 a mat that two players swap something on', () => {
+  const [me, bo] = [{ key: getIdentityPub(), name: 'Me' }, { key: 'bo-key', name: 'Bo' }];
+
+  it('has the player go to their own end of it, and nobody else', async () => {
+    const { deviceFocus } = await import('./deviceFocus');
+    const { world, groups, done } = follow();
+    bindSwapsDoc(new Y.Doc());
+    const begin = vi.spyOn(deviceFocus, 'beginFocus').mockReturnValue(undefined);
+    const ids = swapIds('home', me.key, bo.key);
+    const mine = sideFor(me.key, bo.key);
+    writeFurnitureItem(piece('chair', 'armchair-left', 4, 4));
+    writeFurnitureItem(piece(ids.mat, 'swap-mat', 0, 0));
+    ORBIT.set(0, 0, -3);
+    const go = (): { id: string; kind: string; front: { x: number; z: number } } | undefined => {
+      room.requestDeviceFocus.call(world as never, ids.mat);
+      return begin.mock.calls.splice(0).at(-1)?.[1];
+    };
+    /** How far from the end of it that is at this z they stand then. */
+    const off = (z: number): number => {
+      const { x, z: at } = go()!.front;
+      return Math.hypot(x, at - z);
+    };
+    // Nothing says yet between whom it is.
+    expect([go(), said.hints.splice(0)]).toEqual([undefined, ['Nothing says whose this one is.']]);
+    const between = (one: typeof bo, other: typeof bo): void => {
+      writeCrate(ids[mine], { by: one, at: 1, opens: [other] });
+      writeCrate(ids[otherSide(mine)], { by: other, at: 1, opens: [one] });
+    };
+    between(me, bo);
+    const end = (side: Side): number => (side === 'a' ? -1 : 1);
+    expect([go(), said.hints.splice(0)]).toMatchObject([{ id: ids.mat, kind: 'swapMat' }, []]);
+    expect(off(end(mine) * 1.4)).toBeLessThan(0.55);
+    // As it is turned, and from beside it where something stands at that end.
+    writeFurnitureItem(piece(ids.mat, 'swap-mat', 0, 0, { rot: 2 }));
+    expect(off(-end(mine) * 1.4)).toBeLessThan(0.55);
+    writeFurnitureItem(piece('sofa', 'sofa-back', 0, -end(mine) * 1.6));
+    expect(off(-end(mine) * 1.4)).toBeGreaterThan(0.55);
+    // Or there is no way to it.
+    for (const [i, [x, z, rot]] of ([[0, 1.5, 0], [0, -1.5, 0], [1.2, 0, 1], [-1.2, 0, 1]] as const).entries()) writeFurnitureItem(piece(`w${i}`, 'sofa-back', x, z, { rot }));
+    expect([go(), said.hints.splice(0)]).toEqual([undefined, ['There is no way to get to it.']]);
+    // What lies on it shows, and changes with every word of either.
+    const lumps = (): number => {
+      room.updateCrates.call(world as never);
+      let count = 0;
+      groups.get(ids.mat)!.traverse((part) => { if (part instanceof THREE.InstancedMesh) count += part.count; });
+      return count;
+    };
+    expect(lumps()).toBe(0);
+    noteCrateCount(ids[mine], 'packA', { in: oreOf({ iron: 7 }), out: oreOf({ iron: 2 }) });
+    expect(lumps()).toBeGreaterThan(0);
+    // To anybody else it is none of theirs.
+    between({ key: 'cy-key', name: 'Cy' }, bo);
+    const names = mine === 'a' ? 'Cy and Bo' : 'Bo and Cy';
+    expect([go(), said.hints.splice(0)]).toEqual([undefined, [`🤝 This is between ${names}.`]]);
+    begin.mockRestore();
+    done();
+  });
+
+  it('is looked at once a second and whenever one of the two says something, and gone to from the PACK page', () => {
+    const [main, world] = ['./main.ts', './world.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
+    const from = (text: string): string => main.slice(main.indexOf(text));
+    expect(from('async function tendMats(').slice(0, 900)).toMatch(/isHere: isPlayerHere,[\s\S]+tellNews\(news\.map\(\(one\) => \(\{ says: swapWords\(one\), about: `swap:\$\{one\.other\.key\}` \}\)\)\);/);
+    // (Not in the middle of what the room is just being told.)
+    expect(main).toContain('subscribeSwaps(() => { setTimeout(() => void tendMats(), 0); });');
+    expect(main).toMatch(/toMat: \(mat\) => \{\s+putPhoneAway\(\);\s+world\.requestDeviceFocus\(mat\);\s+\},/);
+    expect(main).toContain('world.isPlayerHere = isPlayerHere;');
+    expect(world).toMatch(/if \(device\.kind === "swapMat"\) \{\s+this\.goToMat\(device\);\s+return;/);
   });
 });
 

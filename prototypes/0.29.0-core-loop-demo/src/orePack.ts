@@ -30,6 +30,7 @@ import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
+import { asRound, type Round } from './swaps';
 
 /** Units of ore a pack holds. */
 export const PACK_LIMIT = 50;
@@ -51,10 +52,12 @@ export interface SplitWater {
 }
 
 /** 📦 What it knows of a crate: what its player put in there and took out, and which room that
- *  is in and what it says on it, for a room that never heard of it. */
+ *  is in and what it says on it, for a room that never heard of it. 🤝 Of the other's side of a
+ *  mat it also knows the last swap there, by which they took something out of that. */
 export interface CrateBook extends CrateCount {
   room: string;
   label: CrateLabel;
+  made?: Round;
 }
 
 interface Pack {
@@ -129,9 +132,9 @@ function byName<T>(value: unknown, asCount: (v: unknown) => T | null): Map<strin
 }
 
 function asCrateBook(value: unknown): CrateBook | null {
-  const { room, label: says } = (value ?? {}) as Partial<Record<keyof CrateBook, unknown>>;
-  const [count, label] = [asCrateCount(value), asCrateLabel(says)];
-  return count && label && typeof room === 'string' ? { ...count, room, label } : null;
+  const { room, label: says, made: was } = (value ?? {}) as Partial<Record<keyof CrateBook, unknown>>;
+  const [count, label, made] = [asCrateCount(value), asCrateLabel(says), asRound(was)];
+  return count && label && typeof room === 'string' ? { ...count, room, label, ...(made && { made }) } : null;
 }
 
 /** A list with one entry written anew: it is the last on it now, and the ones that were
@@ -257,14 +260,16 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all) }) ? all : null;
 }
 
-/** 🏬 What is counted along with what goes into a crate, or comes out of it, for the share that a
+/** What is counted along with what goes into a crate, or comes out of it: 🏬 for the share that a
  *  room gets of what is in its racks (warehouseHere.ts). */
 export interface Along {
   /** The share is settled for so many units more. */
-  settles: number;
+  settles?: number;
   /** And so much of what goes in goes right on into the crate that has the share, through
    *  nobody's pack, and counts for so many PARTS there. `known`: as for stowFrom. */
   gives?: Pick<Crate, 'id' | 'label'> & { ore: OreCount; parts: number; known: (pack: string) => CrateCount };
+  /** 🤝 Or the swap by which it is the player's (swapsHere.ts). */
+  made?: Round;
 }
 
 /** What a pack has down of its crates once this went into one of them, or came out: all that ever
@@ -272,11 +277,11 @@ export interface Along {
  *  first of these. None of those that the `moves` are about is forgotten for it. */
 function crated(
   { id: pack, crates }: Pack, { id, label }: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', cargo: Cargo, known: CrateCount, moves: readonly Move[],
-  { settles, gives }: Along = { settles: 0 },
+  { settles = 0, gives, made }: Along = {},
 ): { crates: ReadonlyMap<string, CrateBook>; all: CrateCount; gave?: CrateCount } {
   const counted = (of: string, there: CrateCount, more: CrateCount): CrateCount => moreCount(mostCount(there, crates.get(of) ?? noCount()), more);
   const all = counted(id, known, { in: noOre(), out: gives?.ore ?? noOre(), [way]: cargo, tally: settles });
-  const book = lastOf(crates, id, { ...all, room, label }, moves);
+  const book = lastOf(crates, id, { ...all, room, label, ...(made && { made }) }, moves);
   if (!gives) return { crates: book, all };
   const gave = counted(gives.id, gives.known(pack), { in: gives.ore, out: noOre(), tally: gives.parts });
   return { crates: lastOf(book, gives.id, { ...gave, room, label: gives.label }, moves), all, gave };
@@ -310,6 +315,13 @@ export function moveCrated(
 export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBook>; parts: ReadonlyMap<string, CrateCount> } {
   const { id, crates, parts } = read();
   return { pack: id, crates, parts };
+}
+
+/** 🤝 The pack's own name, for as long as there is this pack: one that was never kept is now. Or
+ *  null when it can't be. */
+export function keepPack(): string | null {
+  const pack = read();
+  return write(pack) ? pack.id : null;
 }
 
 /** ✋ What the player has in their arms, or null. */

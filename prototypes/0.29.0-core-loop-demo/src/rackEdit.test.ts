@@ -1,7 +1,7 @@
 /**
  * 🏬 Racks in EDIT ROOM: a rack goes with the crates in it, on the screen as in the room's
  * records, a crate in one stays there, and a rack is only removed without any. And racks can
- * stand back to back, in rows.
+ * stand back to back, in rows. 🤝 A mat of two players goes away with what lies on it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
@@ -20,7 +20,7 @@ vi.mock('./deviceFocus', () => ({ isDeviceFocusActive: () => false, deviceFocus:
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann', getDefaultRoomId: () => 'home' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 
-import { bindCratesDoc, writeCrate } from './cratesDoc';
+import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
 import { rebuildDevices } from './devices';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { roomEdit, setRoomEditPermission, validatePlacement } from './editMode';
@@ -30,12 +30,15 @@ import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { rebuildObstacles } from './obstacles';
+import { noOre, oreOf } from './ore';
 import { rebakeWalkableGrid } from './pathfinding';
 import type { Needed } from './rackFloor';
 import { bayOf, highOf } from './racks';
 import { rebuildSeats } from './seats';
 import { collectRequiredReachable, findSpawnSpot } from './spawnSpot';
 import { rebuildStands } from './stands';
+import { swapIds } from './swaps';
+import { bindSwapsDoc } from './swapsDoc';
 import { bindWarehouseDoc, logsOf } from './warehouseDoc';
 import type { World } from './world';
 
@@ -82,7 +85,7 @@ const seen = (...ids: string[]) => ids.map((id) => {
 
 beforeEach(() => {
   doc = new Y.Doc();
-  for (const bind of [bindFloorPlan, bindDoorLayoutDoc, bindFurnitureDoc, bindCratesDoc, bindWarehouseDoc]) bind(doc); // 12 × 12 m
+  for (const bind of [bindFloorPlan, bindDoorLayoutDoc, bindFurnitureDoc, bindCratesDoc, bindWarehouseDoc, bindSwapsDoc]) bind(doc); // 12 × 12 m
   bindModuleBuildDoc(doc, 'home');
   setRoomEditPermission(() => ({ ok: true }));
   for (const item of [piece('rack', 'cargo-rack', 0, 0), piece('other', 'cargo-rack', 3, 3), piece('computer', 'wall-computer', 5, 5.97, 2)]) writeFurnitureItem(item);
@@ -307,4 +310,21 @@ describe('what stands in a rack', () => {
     expect(log()).toEqual([]);
     expect([...readAllFurniture().keys()]).toEqual(['other', 'computer', 'crate-c']);
   });
+});
+
+it('has a mat of two players cleared away, and says what was on it', () => {
+  const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }];
+  const { mat, a, b } = swapIds('home', ann.key, bo.key);
+  const remove = (): [string | undefined, boolean] => {
+    writeFurnitureItem(piece(mat, 'swap-mat', -3, 3));
+    follow();
+    edit.selectedId = mat;
+    edit.removeSelected();
+    return [last(), readAllFurniture().has(mat)];
+  };
+  expect(remove()).toEqual(['The empty mat is gone.', false]);
+  writeCrate(a, { by: ann, at: 1, opens: [bo] });
+  writeCrate(b, { by: bo, at: 1, opens: [ann] });
+  noteCrateCount(a, 'p', { in: oreOf({ ice: 3 }), out: noOre() });
+  expect(remove()).toEqual(['Rolled up your mat with Bo, with 3 ice on it. It comes out again from the PACK page of your phone, or theirs.', false]);
 });

@@ -95,7 +95,7 @@ it('has room around it for what nobody bumps into, if that is asked for', () => 
 it('is not where flowers stand, or a ball lies, for anything', () => {
   const near = { x: 2.5, z: 1.5 };
   const off = (at: { x: number; z: number } | null) => Math.max(Math.abs(at!.x - near.x), Math.abs(at!.z - near.z));
-  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack'] as const) {
+  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack', 'swap-mat'] as const) {
     furnish(piece('small', small, 2.5, 1.5));
     expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.7);
     expect(off(spot('lamp-table', { near }))).toBeGreaterThanOrEqual(0.85);

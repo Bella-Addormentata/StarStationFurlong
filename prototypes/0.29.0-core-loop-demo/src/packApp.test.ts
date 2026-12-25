@@ -14,18 +14,20 @@ import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cr
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
-import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
+import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
+import { bindSwapsDoc, noteMade } from './swapsDoc';
+import { movePart, swapWith, swaps, type Swap } from './swapsHere';
 import { useTrunk } from './trunksHere';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -114,8 +116,8 @@ describe('giving some of what is in the pack to somebody', () => {
 
   it('has a button for each kind there is, with as much as goes at a press, and says how it gets to them', () => {
     const to = { pack, people: [bo, cy], to: cy, gives };
-    expect(words(to)).toContain('CY 1 10 ALL 10 IRON ORE 5 ICE It waits in a sack beside you until Cy takes it. Until then you can take it back. ✋');
-    expect(buttons(to)).toEqual(['to:bo-key', 'to:cy-key', 'amount:1', 'amount:10', 'amount:all', 'give:iron', 'give:ice', 'pick', 'jack', 'new']);
+    expect(words(to)).toContain('CY 1 10 ALL 10 IRON ORE 5 ICE It waits in a sack beside you until Cy takes it. Until then you can take it back. 🤝 SWAP SOMETHING WITH CY ✋');
+    expect(buttons(to)).toEqual(['to:bo-key', 'to:cy-key', 'amount:1', 'amount:10', 'amount:all', 'give:iron', 'give:ice', 'swap:cy-key', 'pick', 'jack', 'new']);
     expect(words({ ...to, amount: 1 })).toContain('ALL 1 IRON ORE 1 ICE It');
     expect(words({ ...to, amount: 'all' })).toContain('ALL 20 IRON ORE 5 ICE It');
     // Who it is and how much are to be seen in the chips themselves.
@@ -128,8 +130,24 @@ describe('giving some of what is in the pack to somebody', () => {
     expect(words(none)).toContain('Your sack for Cy is full.');
     expect(words({ ...none, left: 0 })).toContain('The ship can carry no more ore, in a sack either.');
     const refused = words({ ...none, gives, notGiven: outRefusal('no floor', 'sack') });
-    expect(refused).toContain('5 ICE There is no free floor for a sack here. ✋');
+    expect(refused).toContain('5 ICE There is no free floor for a sack here. 🤝');
     expect(refused).not.toContain('It waits');
+  });
+
+  it('is one way of two: 🤝 the other is a swap, and one that is on has a box with what lies there and the way to it', () => {
+    const [none, sides] = [noOre(), { a: 'swap-xa', b: 'swap-xb' }];
+    const swap: Swap = {
+      mat: 'mat-x', on: sides, out: true, other: bo, side: 'b', deal: { n: 0, made: new Map(), gave: { a: none, b: none } }, said: {},
+      lie: { a: none, b: none }, waits: { a: none, b: none }, owes: { put: none, get: none }, ok: { a: false, b: false }, bound: false, asked: false,
+    };
+    const to = { pack, people: [bo, cy], gives };
+    expect(words({ ...to, to: cy, swaps: [swap] })).toContain('SWAP SOMETHING WITH CY YOUR SWAP WITH BO &lt;B&gt; There is nothing on the mat yet. GO TO THE MAT ✋');
+    expect(words({ ...to, to: bo, swaps: [swap] })).not.toContain('SOMETHING WITH');
+    expect(buttons({ swaps: [swap] })).toEqual(['swap:bo-key', 'pick', 'jack', 'new']);
+    const on = { ...swap, lie: { a: oreOf({ iron: 4 }), b: oreOf({ ice: 2 }) }, waits: { a: oreOf({ copper: 1 }), b: oreOf({ silica: 3 }) } };
+    expect(words({ swaps: [{ ...on, out: false }] })).toContain(
+      'You put down 2 ice. Bo &lt;b&gt; put down 4 iron ore. 1 copper ore on Bo &lt;b&gt;’s side: that is yours now. Bo &lt;b&gt; still has to take 3 silica. LAY THE MAT OUT AGAIN');
+    expect(words({ ...to, to: cy, noMat: outRefusal('no floor', 'mat') })).toContain('SWAP SOMETHING WITH CY There is no free floor for a mat here. ✋');
   });
 
   it('lists the sacks that are the player’s, or for them, and none between others', () => {
@@ -224,15 +242,17 @@ describe('🏬 the room’s share of what others put in its racks', () => {
 
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
+  let doc: Y.Doc;
   beforeEach(() => {
     store.clear();
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
     vi.stubGlobal('navigator', {});
     setRoomStateArrivedCheck(() => true);
-    const doc = new Y.Doc();
+    doc = new Y.Doc();
     bindFurnitureDoc(doc);
     bindModuleBuildDoc(doc, 'home');
     bindCratesDoc(doc);
+    bindSwapsDoc(doc);
     writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   });
 
@@ -250,6 +270,7 @@ describe('the page as it is on the phone', () => {
     const deps = {
       editsRoom: () => edits, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
+      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(),
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -351,6 +372,52 @@ describe('the page as it is on the phone', () => {
     setRoomStateArrivedCheck(() => false);
     await press(`empty:${id}`);
     expect([readPack(), reads()]).toEqual([noOre(), expect.stringContaining('This room is still coming in')]);
+  });
+
+  describe('🤝 has two players swap something', () => {
+    const cy = { key: 'cy-key', name: 'Cy' };
+    beforeEach(() => { store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20 })); });
+
+    it('at a mat between them, and is the way to that for as long as something lies there', async () => {
+      const { deps, show } = phone({ people: () => [cy] });
+      show();
+      await press('swap:cy-key');
+      const { mat } = swapWith(cy);
+      expect([readAllFurniture().get(mat), deps.findMat.mock.calls, deps.toMat.mock.calls]).toEqual([expect.objectContaining({ kind: 'swap-mat', x: 2, z: 2 }), [[cy]], [[mat]]]);
+      expect(reads()).toMatch(/YOUR SWAP WITH CY There is nothing on the mat yet\. GO TO THE MAT/);
+      await movePart(cy, 'in', 'iron', 5, () => Infinity);
+      // The other one has gone home, and somebody has cleared the floor.
+      deleteFurnitureItem(mat);
+      const alone = phone();
+      alone.show();
+      expect(reads()).toMatch(/You put down 5 iron ore\. LAY THE MAT OUT AGAIN/);
+      await press('swap:cy-key');
+      expect([readAllFurniture().has(mat), alone.deps.toMat.mock.calls, swaps().length]).toEqual([true, [[mat]], 1]);
+      // With nothing on it, it is of no interest to anybody once it is gone.
+      await movePart(cy, 'out', 'iron', 5, () => Infinity);
+      deleteFurnitureItem(mat);
+      alone.show();
+      expect(reads()).not.toContain('SWAP');
+      // But whatever there is on either side is there to be told.
+      const { on } = swapWith(cy);
+      doc.getMap('crates').set(`pack:${on.b}:cy`, { in: oreOf({ ice: 3 }), out: noOre(), by: 'cy-key' });
+      alone.show();
+      expect(reads()).toMatch(/YOUR SWAP WITH CY Cy put down 3 ice\. LAY THE MAT OUT AGAIN/);
+      noteMade(mat, { n: 0, a: noOre(), b: oreOf({ ice: 3 }) });
+      alone.show();
+      expect(reads()).toMatch(/YOUR SWAP WITH CY 3 ice on Cy’s side: that is yours now\. LAY THE MAT OUT AGAIN/);
+    });
+
+    it('nowhere if there is no floor for it, and says so until the next press', async () => {
+      const { deps, show } = phone({ people: () => [cy], spot: null });
+      show();
+      for (const what of ['swap:cy-key', 'swap:dee-key']) await press(what);
+      expect(reads()).not.toContain('no free floor');
+      await press('swap:cy-key');
+      expect([reads().includes('There is no free floor for a mat here.'), deps.toMat.mock.calls, swaps()]).toEqual([true, [], []]);
+      show();
+      expect(reads()).not.toContain('no free floor');
+    });
   });
 
   describe('🎁 gives', () => {

@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk,
-  mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isMat, isPiece, isSack, isShare, isSwap,
+  isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -112,8 +112,9 @@ describe('🗄️ the label of a drawer', () => {
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {
-    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'share-a', 'sofa', 'trunk', 'share'];
-    expect([isCrate, isSack, isDrawer, isTrunk, isShare, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['share-a'], ['crate-a', 'sack-a']]);
+    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'share-a', 'swap-a', 'mat-a', 'sofa', 'trunk', 'share', 'swap', 'mat'];
+    expect([isCrate, isSack, isDrawer, isTrunk, isShare, isSwap, isMat, isPiece].map((is) => all.filter(is)))
+      .toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['share-a'], ['swap-a'], ['mat-a'], ['crate-a', 'sack-a']]);
   });
 
   it('is what the one in a trunk is called by every game, for each trunk and room another', () => {

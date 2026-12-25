@@ -2,6 +2,7 @@
  * 🎒 The SpacePhone's PACK app: the ore and ice that the player carries (orePack.ts), 🎁 some
  * of it to give to a friend who is here (sacksHere.ts), a crate to put down beside them, and
  * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
+ * 🤝 It is where a player asks a friend here to swap something (swapsHere.ts), too.
  * One that was put away with something in it, as the room was given another set of furniture,
  * comes out again from here. 🏬 It shows the way to those in racks. 🗄️ And to the player's own
  * drawer, or to a free one, and what is in one that is gone comes out here (drawersHere.ts), 🧰 as
@@ -39,6 +40,9 @@ import { BAYS } from './racks';
 import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
+import { swapLines } from './swapPanel';
+import { layOut, swaps } from './swapsHere';
+import type { Swap } from './swapsHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
 import { roomsShare } from './warehouseHere';
 
@@ -53,6 +57,8 @@ export interface PackPage {
   amount: Amount;
   /** How much of a kind they can give them. */
   gives(kind: OreKind): number;
+  /** 🤝 All that there is between them and others: mats that are out, or something that lies there. */
+  swaps: readonly Swap[];
   /** Units that the ship around them can still carry. */
   left: number;
   /** All the crates of this room, 🎁 and the sacks; 🏬 and in which bay those stand that are in
@@ -71,13 +77,15 @@ export interface PackPage {
   me: string;
   /** May the player put out one that was put away? */
   mayPutOut(crate: Crate): boolean;
-  /** Why nothing came of the last button, if so: to give something, or any other. */
+  /** Why nothing came of the last button, if so: to give something, 🤝 to swap something, or any
+   *  other. */
   notGiven: string;
+  noMat: string;
   refused: string;
 }
 
-/** Why no crate was put out, 🎁 or no sack. */
-export const outRefusal = (why: NotOut, what: 'crate' | 'sack'): string => ({
+/** Why no crate was put out, 🎁 no sack, 🤝 or no mat. */
+export const outRefusal = (why: NotOut, what: 'crate' | 'sack' | 'mat'): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
   many: MANY_CRATES,
@@ -121,7 +129,7 @@ const shareCard = ({ share, pack }: PackPage): string => box('<b>THIS ROOM’S S
 ]);
 
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
-function givePart({ pack, people, to, amount, gives, left, notGiven }: PackPage): string {
+function givePart({ pack, people, to, amount, gives, left, notGiven, swaps: on }: PackPage): string {
   if (oreTotal(pack) === 0 || people.length === 0) return '';
   const who = panelLine('🎁 GIVE SOME OF IT TO') + panelChips(people.map(({ key, name }) => panelChip(esc(name.toUpperCase()), `to:${key}`, key === to?.key)));
   if (!to) return who + panelLine('Pick one of them here, or tap their fox.');
@@ -134,8 +142,16 @@ function givePart({ pack, people, to, amount, gives, left, notGiven }: PackPage)
     amountChips(amount),
     kinds.length > 0 ? panelChips(kinds) : panelLine(left > 0 ? `Your sack for ${esc(to.name)} is full.` : 'The ship can carry no more ore, in a sack either.', PANEL_BAD),
     notGiven ? panelLine(notGiven, PANEL_BAD) : panelLine(`It waits in a sack beside you until ${esc(to.name)} takes it. Until then you can take it back.`),
+    // (One that is on has a box of its own.)
+    on.some(({ other }) => other.key === to.key) ? '' : panelButton(`🤝 SWAP SOMETHING WITH ${esc(to.name.toUpperCase())}`, `swap:${to.key}`),
   ].join('');
 }
+
+/** 🤝 A swap that is on, or what is left there. */
+const swapCard = (swap: Swap): string => box(`<b>YOUR SWAP WITH ${esc(swap.other.name.toUpperCase())}</b>`, [
+  ...(swapLines({ swap }).length > 0 ? swapLines({ swap }) : ['There is nothing on the mat yet.']).map((line) => panelLine(line, 'color:#e0e2ee;')),
+  panelButton(swap.out ? 'GO TO THE MAT' : 'LAY THE MAT OUT AGAIN', `swap:${swap.other.key}`),
+]);
 
 /** What they have with them beside their pack, and what they can do about it from here. */
 function armsPart(arms: Held | null): string {
@@ -160,6 +176,8 @@ export function packPageHtml(page: PackPage): string {
     ...ORES.filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     givePart(page),
+    page.noMat ? panelLine(page.noMat, PANEL_BAD) : '',
+    ...page.swaps.map(swapCard),
     ...sacks.map((sack) => crateCard(sack, page)),
     ...drawers.map((drawer) => drawerCard(drawer, page)),
     ...page.trunks.map((trunk) => trunkCard(trunk, page)),
@@ -189,12 +207,16 @@ export interface PackAppDeps {
   fetch(id: string): void;
   toCrate(id: string): void;
   toDrawer(berth: string): void;
+  /** 🤝 …or to a mat, as soon as that is out. */
+  toMat(id: string): void;
   /** The nearest that nobody has, or null. */
   freeDrawer(): string | null;
   /** The players who are here. */
   people(): readonly Named[];
-  /** A free spot for a sack, beside the player and towards one of them. */
+  /** A free spot for a sack, beside the player and towards one of them, 🤝 and for a mat between
+   *  the two. */
   findFor(friend?: Named): FindSpot;
+  findMat(friend: Named): FindSpot;
   /** Units that the ship around them can still carry (devices.ts cargoLeft). */
   left(): number;
 }
@@ -203,6 +225,7 @@ let show: (() => void) | null = null;
 let deps: PackAppDeps;
 let refused = '';
 let notGiven = '';
+let noMat = '';
 let amount: Amount = 10;
 /** The key of whom the player gives something to. */
 let to: string | null = null;
@@ -219,13 +242,14 @@ function page(): PackPage {
   const whom = friend(people);
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
+    swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
 async function press(what: string): Promise<void> {
   const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
-  refused = notGiven = '';
+  refused = notGiven = noMat = '';
   if (what === 'pick') deps.pick();
   else if (what === 'jack') deps.jack();
   else if (verb === 'fetch') deps.fetch(of);
@@ -241,6 +265,11 @@ async function press(what: string): Promise<void> {
     const [whom, ore] = [friend(deps.people()), ORES.find(({ kind }) => kind === of)];
     const given = whom && ore ? await give(whom, ore.kind, amount === 'all' ? Infinity : amount, () => deps.left(), deps.findFor(whom)) : 0;
     if (typeof given === 'string') notGiven = given === 'unsaved' ? moveRefusal(given) : outRefusal(given, 'sack');
+  } else if (verb === 'swap') {
+    const other = [...deps.people(), ...swaps().map((swap) => swap.other)].find(({ key }) => key === of);
+    const laid = other && layOut(other, deps.findMat(other));
+    if (typeof laid === 'string') noMat = outRefusal(laid, 'mat');
+    else if (laid) deps.toMat(laid.mat);
   } else {
     const put = verb === 'out' ? putOutAgain(of, isSack(of) ? deps.findFor() : deps.find) : newCrate(deps.find);
     if (typeof put === 'string') refused = outRefusal(put, isSack(of) ? 'sack' : 'crate');
@@ -254,7 +283,7 @@ async function press(what: string): Promise<void> {
 export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string | null = null): void {
   deps = by;
   to = whom;
-  refused = notGiven = '';
+  refused = notGiven = noMat = '';
   if (show) {
     show();
     return;

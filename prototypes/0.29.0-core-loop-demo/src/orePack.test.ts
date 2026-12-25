@@ -8,7 +8,8 @@ import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import type { Round } from './swaps';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, keepPack, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -255,6 +256,31 @@ describe('the ore pack', () => {
     store.set(KEY, JSON.stringify({ iron: 1, id: 'p', crates: wasAt(1024), moves: [1, 2].map((n) => ({ n, room: 'home', id: `crate-${n - 1}` })) }));
     put(1, 1);
     expect([...cratedAll().crates.keys()].slice(0, 3)).toEqual(['crate-0', 'crate-1', 'crate-2']);
+  });
+
+  it('🤝 has the last swap down with what it took by that, and says what it is called for good', () => {
+    // (A pack that was never kept has another name each time that it is read.)
+    expect(cratedAll().pack).not.toBe(cratedAll().pack);
+    const own = keepPack()!;
+    expect([keepPack(), cratedAll().pack, readPack()]).toEqual([own, own, noOre()]);
+    const label = { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] };
+    const take = (iron: number, made?: Round) => moveCrated({ id: 'swap-1b', label }, 'home', 'out', oreOf({ iron }), () => ({ in: oreOf({ iron: 9 }), out: noOre() }), undefined, { made });
+    const round = (n: number): Round => ({ n, a: oreOf({ ice: 2 }), b: oreOf({ iron: 3 }) });
+    const made = () => cratedAll().crates.get('swap-1b')!.made;
+    take(2, round(1));
+    expect(made()).toEqual(round(1));
+    expect([take(1, round(4))?.all.out, made()]).toEqual([oreOf({ iron: 3 }), round(4)]);
+    // (There is none where there was no swap.)
+    moveCrated({ id: 'crate-a', label }, 'home', 'in', oreOf({ iron: 1 }), () => ({ in: noOre(), out: noOre() }));
+    expect('made' in cratedAll().crates.get('crate-a')!).toBe(false);
+    // What makes no sense as one is none, and all the rest holds.
+    const kept = JSON.parse(store.get(KEY)!);
+    for (const junk of [7, null, {}, { ...round(4), n: -1 }, { ...round(4), n: '4' }, { n: 4, a: {} }]) {
+      store.set(KEY, JSON.stringify({ ...kept, crates: { 'swap-1b': { ...kept.crates['swap-1b'], made: junk } } }));
+      expect([...cratedAll().crates]).toEqual([['swap-1b', { in: oreOf({ iron: 9 }), out: oreOf({ iron: 3 }), room: 'home', label }]]);
+    }
+    full = true;
+    expect([keepPack(), take(1, round(5))]).toEqual([null, null]);
   });
 
   it('🏬 counts the same along with a crate that is set down, with all that is in it, and for how much the share is settled as it is carried', () => {

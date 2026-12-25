@@ -16,8 +16,9 @@
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
  * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
- * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), and 🏬 what a room got of what others
- * put in its racks (warehouseHere.ts).
+ * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
+ * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
+ * (swapsHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -82,13 +83,16 @@ export interface Crate {
   stands: boolean;
 }
 
-/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, or 🏬 a
- *  room's share? */
+/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, 🏬 a
+ *  room's share, or 🤝 one side of a swap? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 export const isShare = (id: string): boolean => id.startsWith('share-');
+export const isSwap = (id: string): boolean => id.startsWith('swap-');
+/** 🤝 The mat itself, which nothing is ever in. */
+export const isMat = (id: string): boolean => id.startsWith('mat-');
 /** Is it a piece of furniture, and not a part of one? */
 export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
 
