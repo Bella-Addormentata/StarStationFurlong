@@ -14245,7 +14245,7 @@ const spotForSack = (friend?: Named) => (item: FurnitureItem): SpawnSpot | null 
 
 /** 🎁 The player whose fox a click meets, no further off than `far`, if there is something in
  *  the pack to give them. */
-function friendUnder(ray: THREE.Ray, far = Infinity): Named | null {
+function friendUnder(ray: THREE.Raycaster, far = Infinity): Named | null {
   const fox = oreTotal(readPack()) > 0 ? world.foxUnder(ray) : null;
   return fox && fox.far < far ? foxesHere().get(fox.id) ?? null : null;
 }
@@ -16213,10 +16213,10 @@ function onCanvasClick(event: MouseEvent): void {
   const inReach = (itemId: string): boolean => !piece || piece.itemId === itemId;
 
   // ── 🎁 A friend's fox: give them something out of the pack. In first person whatever is
-  //    nearer has the click, 🚪 a door or a keypad, too; in the room view a fox comes after
-  //    everything else that can be clicked (below), as it may stand in front of any of that.
+  //    nearer has the click, 🚪 a door or a keypad, too. In the room view a fox comes after
+  //    those and the small things below, and has the click if it stands in front of a machine.
   const giveTo = (friend: Named): void => (window as unknown as { __ssfGiveTo?: (key: string) => void }).__ssfGiveTo?.(friend.key);
-  const near = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster.ray, piece?.distance ?? farToDoor(scene, raycaster)) : null;
+  const near = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster, piece?.distance ?? farToDoor(scene, raycaster)) : null;
   if (near) return giveTo(near);
 
   // ── 📡 #258: a TV clicked is the SpacePhone's IR blaster aimed at it, in
@@ -16386,6 +16386,8 @@ function onCanvasClick(event: MouseEvent): void {
     });
 
     const deviceHits = raycaster.intersectObjects(deviceMeshes, false);
+    const friend = friendUnder(raycaster, deviceHits[0]?.distance);
+    if (friend) return giveTo(friend);
     if (
       deviceHits.length > 0 &&
       deviceHits[0].object.userData.skipDeviceHit
@@ -16409,9 +16411,6 @@ function onCanvasClick(event: MouseEvent): void {
         return; // Halt floor-click routing
       }
     }
-
-    const friend = friendUnder(raycaster.ray);
-    if (friend) return giveTo(friend);
   }
 
   const hits = raycaster.intersectObject(clickPlane, false);
