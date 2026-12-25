@@ -34,7 +34,7 @@ import { noOre } from './ore';
 import { inArms } from './orePack';
 import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
-import { rebuildSeats } from './seats';
+import { SEATS, rebuildSeats } from './seats';
 import type { World } from './world';
 
 const IDLE = { getMoveDirection: () => new THREE.Vector3() } as unknown as InputManager;
@@ -250,6 +250,100 @@ describe('picking something up', () => {
     expect([frames(), inArms()]).toEqual([[], null]);
   });
 
+  it('is called off by whatever else the player does on the way there', async () => {
+    enter('home', piece('sofa', 'sofa-back', 0, -4), piece('chair', 'armchair-left', 4.5, 0.5), piece('flowers', 'rose-bouquet', -3, 2));
+    const came: string[] = [];
+    const goTo = (id: string): void => player.navigateToDevice({ id, kind: 'cargoCrate', front: { x: -3, z: -2 }, faceAngle: 0, eye: new THREE.Vector3(), anchor: new THREE.Vector3() },
+      { onArrived: () => { came.push(id); }, requestRelease: () => player.releaseDevice() });
+    arms.pick('chair');
+    await run(0.3);
+    // They go to a machine instead, and get there.
+    goTo('tv');
+    await run(0.1);
+    expect(frames()).toEqual([]);
+    await run(8, () => came.length > 0);
+    expect([came, player.getDevicePhase(), inArms()]).toEqual([['tv'], 'ENGAGED', null]);
+    // Or they want something else picked up, and stop where they are for as long as they choose.
+    standAt(-0.5, 0.5);
+    arms.pick('chair');
+    await run(0.3);
+    arms.choose();
+    expect(player.getDevicePhase()).toBe('NONE');
+    arms.update(clock);
+    expect(frames()).toEqual([`-3,2 ${AMBER}`, `4.5,0.5 ${AMBER}`]);
+    click(-3, 2);
+    await run(8, () => holds());
+    expect([inArms()?.id, readAllFurniture().has('chair')]).toEqual(['flowers', true]);
+  });
+
+  it('has whoever sits get up first, and stand there if they want nothing any more by then', async () => {
+    enter('home', piece('sofa', 'sofa-back', 0, -4), piece('stool', 'armchair-left', -2, -1), piece('chair', 'armchair-left', 2.5, 0.5));
+    const sit = async (): Promise<void> => {
+      player.navigateToSeat(SEATS.find(({ id }) => id.startsWith('stool'))!);
+      await run(8, () => player.getSeatedSeatId() !== null);
+      expect(player.getSeatedSeatId()).toMatch(/^stool/);
+    };
+    await sit();
+    arms.pick('chair');
+    await run(0.1);
+    expect(frames()).toEqual([`2.5,0.5 ${AMBER}`]);
+    arms.choose();
+    arms.cancel();
+    await run(4);
+    expect([player.getSeatedSeatId(), inArms(), player.getDevicePhase(), said.hints]).toEqual([null, null, 'NONE', []]);
+    await sit();
+    arms.pick('chair');
+    await run(8, () => holds());
+    expect(inArms()?.id).toBe('chair');
+  });
+
+  it('waits while another tab is at the pack, and leaves it there if the player goes on to something else', async () => {
+    const queue: Array<() => void> = [];
+    const tellTurn = (): void => { for (const next of queue.splice(0)) next(); };
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+    try {
+      arms.pick('chair');
+      await run(8, () => queue.length > 0);
+      expect([player.getDevicePhase(), inArms(), frames()]).toEqual(['ENGAGED', null, [`2.5,0.5 ${AMBER}`]]);
+      // Off to a machine…
+      const came = vi.fn();
+      const hooks = { onArrived: came, requestRelease: () => player.releaseDevice() };
+      player.navigateToDevice({ id: 'tv', kind: 'cargoCrate', front: { x: -3, z: -2 }, faceAngle: 0, eye: new THREE.Vector3(), anchor: new THREE.Vector3() }, hooks);
+      tellTurn();
+      await run(0.2);
+      expect([inArms(), readAllFurniture().has('chair'), player.isBoundFor(hooks), said.hints]).toEqual([null, true, true, []]);
+      await run(8, () => came.mock.calls.length > 0);
+      expect(came).toHaveBeenCalledTimes(1);
+      // …or just away.
+      standAt(-0.5, 0.5);
+      said.hints.length = 0;
+      arms.pick('chair');
+      await run(8, () => queue.length > 0);
+      player.navigateTo(-3, -3);
+      await run(0.2);
+      expect(frames()).toEqual([]);
+      tellTurn();
+      await run(3);
+      expect([inArms(), Math.round(player.getPosition().x), said.hints]).toEqual([null, -3, []]);
+      // Or they pick out something else, and go on with that.
+      arms.pick('chair');
+      await run(8, () => queue.length > 0);
+      arms.choose();
+      tellTurn();
+      await run(0.2);
+      expect([inArms(), says(), frames().length]).toEqual([null, '✋ Tap what you want to pick up. CANCEL', 2]);
+      arms.cancel();
+      // Nothing of it is left: whoever waits gets it.
+      arms.pick('chair');
+      await run(8, () => queue.length > 0);
+      tellTurn();
+      await run(0.2);
+      expect([inArms()?.id, player.getDevicePhase()]).toEqual(['chair', 'NONE']);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+  });
+
   it('keeps up with what others do meanwhile', () => {
     arms.choose();
     writeFurnitureItem(piece('lamp', 'lamp-table', -4.5, -1.5));
@@ -434,6 +528,16 @@ describe('something in the arms', () => {
     tab.tell();
     arms.update(clock += 50);
     expect([says(), frames()]).toEqual([bar, spot]);
+  });
+
+  it('is held as before when the player comes back to the game', async () => {
+    await pickUpChair();
+    const before = arms.shown();
+    const { world } = (arms as unknown as { deps: { world: World } }).deps;
+    arms = new Arms({ world, scene, atHand: () => true, changed: () => {}, around: { editsRoom: () => true, inUse: () => false, left: () => 0 } });
+    arms.update(clock += 50);
+    expect(arms.shown()).toEqual(before);
+    expect(before?.turn).toBe(frontToFox('armchair-left'));
   });
 
   it('has another tab wait until its room has it for good, and that is looked at as the player comes and goes, too', async () => {

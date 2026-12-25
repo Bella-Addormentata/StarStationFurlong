@@ -10,7 +10,7 @@
  */
 
 import * as THREE from 'three';
-import type { Held } from './arms';
+import type { Carried, Held } from './arms';
 import { barHtml, notDownWords, staysWords } from './armsBar';
 import type { BarState } from './armsBar';
 import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy } from './armsFloor';
@@ -18,6 +18,7 @@ import type { Spot } from './armsFloor';
 import { isSettled, pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
 import type { Around, NotDown } from './armsHere';
 import { subscribeArms, tendArms } from './armsTab';
+import type { DeviceFocusHooks } from './devices';
 import { pickPiece } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
@@ -66,15 +67,21 @@ export interface ArmsDeps {
   changed(): void;
 }
 
+/** What a player walks up to, to pick it up, and what their fox was sent there with. */
+interface Way {
+  id: string;
+  hooks: DeviceFocusHooks;
+}
+
 export class ArmsUI {
   /** The player picks something out. */
   private choosing = false;
-  /** What they walk up to, to pick it up. */
-  private wants = '';
+  /** They are on their way to it. */
+  private way: Way | null = null;
   /** How the piece in their arms is turned. */
   private turn: Rot = 0;
   /** That piece, as the pack has it, and as everybody sees it. */
-  private held = inArms();
+  private held: Carried | null = null;
   private seen = 'null';
   private packLooked = false;
   private room = '';
@@ -135,7 +142,7 @@ export class ArmsUI {
       this.stop();
     }
     // (Whoever turns away on the way there has something else in mind.)
-    if (this.wants && !this.busy && player.getDevicePhase() === 'NONE') this.stop();
+    if (this.way && !player.isBoundFor(this.way.hooks)) this.stop();
     if (this.choosing && !this.deps.atHand()) this.stop();
     const look = now - this.lookedAt >= LOOK_MS;
     if (look) this.lookedAt = now;
@@ -168,30 +175,34 @@ export class ArmsUI {
     this.stop();
     if (!stand) return showHint('There is no way to get to it.');
     const { x, z } = item.pos;
-    this.wants = id;
+    const way: Way = { id, hooks: {
+      // (Whoever sat down gets up first, and may want something else by then.)
+      onArrived: () => { if (this.way === way) void this.arrived(way); else player.releaseDevice(); },
+      requestRelease: () => player.releaseDevice(),
+    } };
+    this.way = way;
     this.frame(item);
     player.navigateToDevice({
       id, kind: 'cargoCrate', front: { x: stand.x, z: stand.z }, faceAngle: stand.faceAngle,
       eye: new THREE.Vector3(stand.x, 1.6, stand.z), anchor: new THREE.Vector3(x, 0.4, z),
-    }, {
-      onArrived: () => { void this.arrived(id); },
-      requestRelease: () => player.releaseDevice(),
-    });
+    }, way.hooks);
   }
 
-  private async arrived(id: string): Promise<void> {
+  private async arrived(way: Way): Promise<void> {
+    // (Another tab may be at the pack, and the player off to something else meanwhile.)
+    const still = (): boolean => this.deps.world.getPlayer().isBoundFor(way.hooks);
     this.busy = true;
     try {
-      const got = await pickUp(id, this.deps.around);
-      if (typeof got === 'string') showHint(staysWords(got));
-      else if (!this.told) {
+      const got = await pickUp(way.id, this.deps.around, still);
+      if (typeof got === 'string') {
+        if (still()) showHint(staysWords(got));
+      } else if (!this.told) {
         this.told = true;
         showHint('✋ Walk to where it should go, through doors too, and set it down there.', 6000);
       }
     } finally {
       this.busy = false;
-      this.stop();
-      this.deps.world.getPlayer().releaseDevice();
+      if (this.way === way) this.stop();
     }
   }
 
@@ -214,7 +225,7 @@ export class ArmsUI {
   /** The key for all of it: sets down what is in the arms, picks up what is right before the
    *  fox, or else asks what. */
   key(): void {
-    if (!this.deps.atHand() || this.wants || this.busy) return;
+    if (!this.deps.atHand() || this.way) return;
     if (this.held) void this.setItDown();
     else if (this.choosing) this.stop();
     else {
@@ -289,11 +300,13 @@ export class ArmsUI {
 
   /** Nobody picks anything out, or walks up to it. */
   private stop(): void {
+    const [{ way }, player] = [this, this.deps.world.getPlayer()];
     this.choosing = false;
-    this.wants = '';
+    this.way = null;
     this.free = [];
     for (const frame of this.frames.values()) frame.remove();
     this.frames.clear();
+    if (way && player.isBoundFor(way.hooks)) player.releaseDevice();
   }
 
   private frame(item: FurnitureItem): void {

@@ -829,6 +829,12 @@ export class Player {
     return this.devicePhase;
   }
 
+  /** Is the player still on the way to the device that they were sent to with
+   *  these hooks, or at it? */
+  isBoundFor(hooks: DeviceFocusHooks): boolean {
+    return this.deviceHooks === hooks || this.pendingDevice?.hooks === hooks;
+  }
+
   /**
    * 👁️ #328: where first person looks on the way to something that was
    * clicked, or null when on the way to nothing: at the device or the seat

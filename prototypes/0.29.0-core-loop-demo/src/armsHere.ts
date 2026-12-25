@@ -99,13 +99,14 @@ function follow(moved: ReturnType<typeof movePiece>): boolean {
 /** What the room has down of a piece and a pack. */
 const known = (id: string) => (pack: string): KnownOfPiece => ({ last: lastMove(pack), after: moveOfOthers(id, pack), count: crateCountOf(id, pack) });
 
-/** Pick it up. What the player has in their arms then, or why it stays where it is. */
-export async function pickUp(id: string, around: Around): Promise<Carried | Stays> {
+/** Pick it up. What the player has in their arms then, or why it stays where it is. `still`: do
+ *  they want it even now? */
+export async function pickUp(id: string, around: Around, still = (): boolean => true): Promise<Carried | Stays> {
   const room = buildRoomId();
   // (All is asked once it is its turn: another tab may have been first, or the player have
-  // gone to another room.)
+  // gone to another room, or off to something else.)
   return withPack((): Carried | Stays => {
-    if (buildRoomId() !== room) return 'gone';
+    if (buildRoomId() !== room || !still()) return 'gone';
     settleMoves();
     const why = whyStays(id, around);
     if (why) return why;
