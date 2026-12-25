@@ -19,7 +19,7 @@ import type { Cargo } from './cargo';
 import { isSack, mayOpen } from './crates';
 import type { Crate, Named } from './crates';
 import { countBy, crateOf, crates, cratesVisit, standOn, writeCrate } from './cratesDoc';
-import { isMine, movable, settleCrates, whereToStand, writeMove } from './cratesHere';
+import { inTurn, isMine, movable, whereToStand, writeMove } from './cratesHere';
 import type { AtCrate, FindSpot, NotOut } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { deleteFurnitureItem } from './furnitureDoc';
@@ -27,7 +27,7 @@ import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { eachOre, lessOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { packRoom, withPack } from './orePack';
+import { packRoom } from './orePack';
 import { forWhom } from './sacks';
 
 /** The player's own sack for this friend, if they ever had one here: it stands there, or was
@@ -48,12 +48,7 @@ export function givable(friend: string, kind: OreKind, left: Left): number {
 
 /** Give a friend so much, `most` at most. How many units that came to, or why it didn't. */
 export async function give(friend: Named, kind: OreKind, most: number, left: Left, find: FindSpot, now = Date.now()): Promise<number | NotOut | 'unsaved'> {
-  const here = cratesVisit();
-  // (All is asked once it is this tab's turn at the pack, as for a crate. The player may have
-  // gone to another room by then, where the friend is not.)
-  return withPack(() => {
-    if (cratesVisit() !== here || !roomStateHere()) return 'coming';
-    settleCrates();
+  return inTurn(() => {
     const was = sackFor(friend.key);
     const units = Math.min(givable(friend.key, kind, left), most);
     if (units < 1) return 0;
@@ -95,9 +90,7 @@ export interface OutOfSack {
 /** Take out of a sack all that fits into the pack: who it is for, or whose it is. The last of
  *  it takes the sack away. */
 export async function takeOut(id: string): Promise<OutOfSack | 'coming' | 'unsaved'> {
-  return withPack(() => {
-    if (!roomStateHere()) return 'coming';
-    settleCrates();
+  return inTurn(() => {
     const sack = crateOf(id);
     if (!sack?.stands || !mayOpen(sack.label, getIdentityPub())) return { took: noOre(), rest: noOre() };
     const took = thatFits(sack.ore, packRoom());

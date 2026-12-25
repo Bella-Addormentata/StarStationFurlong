@@ -183,10 +183,14 @@ describe('ore between the pack and a crate', () => {
     expect(await moveCargo(id, 'in', 'iron', 5, at())).toBe('unsaved');
     full = false;
     expect([crateOf(id)?.ore, readPack()]).toEqual([noOre(), oreOf({ iron: 20, ice: 5 })]);
-    // Another tab has the pack, and the player walks out meanwhile.
-    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(new Y.Doc()); return run(); } } });
-    expect(await moveCargo(id, 'in', 'iron', 5, at())).toBe(0);
-    expect(readPack().iron).toBe(20);
+    // Another tab has the pack, and the player walks out meanwhile, or even comes back.
+    const here = room;
+    for (const next of [() => {}, () => enter(here)]) {
+      vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(new Y.Doc()); next(); return run(); } } });
+      expect([await moveCargo(id, 'in', 'iron', 5, at()), readPack().iron]).toEqual(['coming', 20]);
+      enter(here);
+    }
+    expect(crateOf(id)?.ore).toEqual(noOre());
   });
 
   it('is in the room’s record on the next visit where the last one was cut off in between', async () => {

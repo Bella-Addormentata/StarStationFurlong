@@ -85,14 +85,21 @@ function knownParts(pack: string): CrateCount {
 
 const noteParts = (pack: string, all: CrateCount): void => noteCratedParts(pack, { used: partsIn(all.in), back: partsIn(all.out) });
 
-/** Move them, `most` at most, as many as that comes to when it is this tab's turn at the
- *  pack. */
-export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, most: number, at: AtCrate): Promise<Moved> {
-  // (All is asked once it is its turn: another tab may have been first, or the player have
-  // gone to another room, where there is no such crate.)
-  return withPack((): Moved => {
-    if (!roomStateHere()) return 'coming';
+/** Do this once it is this tab's turn at the pack, and ask all there is to ask only then: another
+ *  tab may have been first. 'coming' where the room is still on its way, or the player has left
+ *  it since: who comes back has to go to the crate again. */
+export async function inTurn<T>(what: () => T): Promise<T | 'coming'> {
+  const here = cratesVisit();
+  return withPack(() => {
+    if (cratesVisit() !== here || !roomStateHere()) return 'coming';
     settleCrates();
+    return what();
+  });
+}
+
+/** Move them, `most` at most, as many as that comes to when it is this tab's turn. */
+export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, most: number, at: AtCrate): Promise<Moved> {
+  return inTurn((): Moved => {
     const crate = crateOf(id);
     const units = crate?.stands ? Math.min(movable(crate, way, kind, at), most) : 0;
     if (!crate || units < 1) return 0;
@@ -103,7 +110,7 @@ export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, 
   });
 }
 
-/** Write down what goes into a crate or comes out of it, inside withPack: in the pack first,
+/** Write down what goes into a crate or comes out of it, inside inTurn: in the pack first,
  *  and then in the room, all at once with whatever `also` writes there. `parts`: they are
  *  building materials of the room's. False when the pack can't be kept: then none of it. */
 export function writeMove(

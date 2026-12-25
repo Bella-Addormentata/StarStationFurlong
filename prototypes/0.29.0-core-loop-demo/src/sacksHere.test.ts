@@ -146,6 +146,15 @@ describe('what one player gives another', () => {
 });
 
 describe('a sack', () => {
+  it('keeps what is in it from a click of before its player left the room, once they are back too', async () => {
+    await toBo('iron', 8);
+    const { id } = sackFor(bo.key)!;
+    play(bo);
+    const here = room;
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(new Y.Doc(), 'gym'); enter(here); return run(); } } });
+    expect([await takeOut(id), crateOf(id)?.ore, readPack().iron]).toEqual(['coming', oreOf({ iron: 8 }), 0]);
+  });
+
   it('is emptied by who it is for, as far as their pack has room, and gone once it is empty', async () => {
     await toBo('iron', 8);
     await toBo('ice', 5);
