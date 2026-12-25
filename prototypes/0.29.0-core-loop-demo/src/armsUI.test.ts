@@ -1173,6 +1173,37 @@ describe('🏬 a rack', () => {
     expect(inArms()?.id).toBe('crate-a');
   });
 
+  it('lets a click on one of its bars through to what is right behind that, if it has to stay itself', async () => {
+    crate('crate-a', 0);
+    writeFurnitureItem(piece('trunk', 'storage-trunk', -0.5, 2));
+    writeFurnitureItem(piece('chair', 'armchair-left', -0.5, 4));
+    /** What the player goes to after a click through the rack, or what they hear of it. */
+    const through = (x: number): string | undefined => {
+      // (It has its box before the crate in it, and the free bay beside that.)
+      groups.get('rack')!.children[0].scale.set(1.5, 1, 1.1);
+      groups.get('rack')!.updateMatrixWorld(true);
+      arms.choose();
+      arms.update(clock);
+      expect(clickOn(new THREE.Raycaster(new THREE.Vector3(x, 0.5, -3), new THREE.Vector3(0, 0, 1)))).toBe(true);
+      const goes = player.getDevicePhase() === 'NONE' ? [] : boxes();
+      arms.cancel();
+      return goes.at(0) ?? last();
+    };
+    expect(through(0.3)).toBe(`0.5,0.52,0 ${AMBER}`);
+    // Nothing shines through the trunk, nor did they mean that.
+    expect(through(-0.3)).toBe(TOO_BIG);
+    deleteFurnitureItem('trunk');
+    expect(through(-0.3)).toBe(`-0.5,0.03,4 ${AMBER}`);
+    await arms.getJack();
+    await run(0.1);
+    expect(through(0.3)).toBe(`0.5,0.52,0 ${AMBER}`);
+    deleteFurnitureItem('chair');
+    expect(through(-0.3)).toBe('There is something in that rack. Take that out first.');
+    // One that can go is meant itself.
+    crate('crate-a', { x: 0.3, z: 2 });
+    expect(through(0.3)).toBe(`0,0.03,0 ${AMBER}`);
+  });
+
   it('stays where it is with something in it, and moves on a jack with nothing', async () => {
     crate('crate-a', 0);
     await arms.getJack();

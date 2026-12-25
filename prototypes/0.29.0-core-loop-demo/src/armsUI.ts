@@ -23,6 +23,7 @@ import type { Around, NotDown } from './armsHere';
 import { subscribeArms, tendArms } from './armsTab';
 import type { DeviceFocusHooks } from './devices';
 import { pickPiece } from './firstPersonPick';
+import type { PieceHit } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
@@ -37,7 +38,7 @@ import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { inArms, subscribePack } from './orePack';
 import { bayView, baysAhead, crateInBay } from './rackFloor';
-import { asBay, bayOf, highOf } from './racks';
+import { RACK, asBay, bayOf, highOf } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import type { World } from './world';
@@ -438,7 +439,7 @@ export class ArmsUI {
    *  or a keypad (`farToDoor`: how far away that is). */
   click(ray: THREE.Raycaster, farToDoor: () => number): boolean {
     if (!this.choosing) return false;
-    const hit = pickPiece(ray, this.deps.world.furnitureGroups);
+    const hit = this.hit(ray);
     const floor = ray.ray.intersectPlane(FLOOR, new THREE.Vector3());
     if (farToDoor() < Math.min(hit?.distance ?? Infinity, floor?.distanceTo(ray.ray.origin) ?? Infinity)) return false;
     // (Whoever clicks on a rug may mean the frame that is on it.)
@@ -447,6 +448,15 @@ export class ArmsUI {
     if (id === undefined) return false;
     this.pick(id);
     return true;
+  }
+
+  /** The piece that a click along this ray is on. (One sees through a rack. If it has to stay, a
+   *  click on one of its bars is for what can be picked up right behind that.) */
+  private hit(ray: THREE.Raycaster): PieceHit | null {
+    const all = this.deps.world.furnitureGroups;
+    const racks = FURNITURE.filter(({ id, kind }) => kind === RACK && !this.free.includes(id)).map(({ id }) => id);
+    const hit = pickPiece(ray, new Map([...all].filter(([id]) => !racks.includes(id))));
+    return hit && this.free.includes(hit.itemId) ? hit : pickPiece(ray, all);
   }
 
   private items(): FurnitureItem[] {
