@@ -5,7 +5,7 @@
  * Pinned by jackFloor.test.ts.
  */
 
-import { SLIM, farFrom, pieceBox, standBy } from './armsFloor';
+import { SLIM, boxAt, farFrom, pieceBox, standBy } from './armsFloor';
 import type { Spot } from './armsFloor';
 import { FURNITURE_DEFS } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
@@ -46,22 +46,28 @@ export interface LiftFrom extends AtJack {
 
 const overlap = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 
-/** The nearest place from which a fox that is at `from` gets its jack under this piece, or
- *  null where the furniture leaves none. */
-export function standToLift(item: FurnitureItem, from: Spot): LiftFrom | null {
-  const under = pieceBox(item);
+/** 🏬 A crate goes in and out of a rack over the floor right before that: so far, m. */
+const BEFORE_RACK = 1;
+
+/** The nearest place from which a fox that is at `from` gets its jack under this piece, 🏬 or
+ *  under a crate that comes out of a rack, or goes in there. Null where the furniture leaves
+ *  none. */
+export function standToLift(item: Pick<FurnitureItem, 'kind' | 'pos' | 'rot' | 'bay'>, from: Spot): LiftFrom | null {
+  const under = boxAt(item.kind, item.pos, item.rot);
   const middle = { x: (under.x0 + under.x1) / 2, z: (under.z0 + under.z1) / 2 };
-  const places = [0, 1, 2, 3].map((quarter): LiftFrom & { way: number } => {
+  const out = item.bay === undefined ? 0 : BEFORE_RACK;
+  // (A rack is open before it and behind it, and not at its ends.)
+  const places = [0, 1, 2, 3].filter((quarter) => out === 0 || (quarter - item.rot) % 2 === 0).map((quarter): LiftFrom & { way: number } => {
     const a = (quarter * Math.PI) / 2;
     const turn = ((item.rot - quarter + 4) % 4) as Rot;
-    const wheels = ahead(middle, a + Math.PI, loadFar(item.kind, turn));
+    const wheels = ahead(middle, a + Math.PI, loadFar(item.kind, turn) + out);
     const fox = ahead(wheels, a + Math.PI, HANDLE);
     // (One that is lifted at its side has to be swung round first.)
     return { ...fox, faceAngle: a, jack: { ...wheels, a }, turn, way: Math.hypot(fox.x - from.x, fox.z - from.z) + (isAlong(item.kind, turn) ? 0 : 100) };
   });
   // Nothing stands between the fox and the piece.
   const free = ({ x, z, faceAngle, turn }: LiftFrom): boolean => {
-    const edge = ahead({ x, z }, faceAngle, HANDLE + LOAD_Z);
+    const edge = ahead({ x, z }, faceAngle, HANDLE + LOAD_Z + out);
     const [sx, sz] = turn % 2 === item.rot % 2 ? [WIDE, 0] : [0, WIDE];
     const between: Box = { x0: Math.min(x, edge.x) - sx, x1: Math.max(x, edge.x) + sx, z0: Math.min(z, edge.z) - sz, z1: Math.max(z, edge.z) + sz };
     return !OBSTACLES.some((box) => farFrom(middle, box) > 0 && overlap(box, between));

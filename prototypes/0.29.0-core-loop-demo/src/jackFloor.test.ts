@@ -11,8 +11,9 @@ import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { besideFox, halfAlong, isAlong, loadFar, standAtJack, standToLift, standingJack, underJack, underLoad } from './jackFloor';
 import { HANDLE, ahead, behind, wrap } from './jackTrail';
-import { playerFitsAt, rebuildObstacles } from './obstacles';
+import { OBSTACLES, playerFitsAt, rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
+import { bayOf, bayPlace } from './racks';
 import { rebuildSeats } from './seats';
 
 const piece = (id: string, kind: FurnitureKind, x: number, z: number, rot: Rot = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable: true });
@@ -100,6 +101,53 @@ describe('where a fox stands to lift a piece', () => {
     furnish(sofa, ...[-5, -3, -1, 1, 3, 5].map((x) => piece(`t${x}`, 'game-table', x, 3)));
     expect(standToLift(sofa, { x: 0, z: 5 })).toBeNull();
     expect(standToLift(sofa, { x: 0, z: -4 })).not.toBeNull();
+  });
+});
+
+describe('🏬 where a fox stands to get a crate out of a rack, or into it', () => {
+  const crateIn = (no: number, rack: FurnitureItem): FurnitureItem => {
+    const { rot, ...pos } = bayPlace({ ...rack.pos, rot: rack.rot }, no);
+    return { ...piece(`crate-${no}`, 'cargo-crate', 0, 0, rot), pos, bay: bayOf(rack.id, no) };
+  };
+
+  it('is before the bay, on whichever side of the rack is nearer, and further back by as much as a crate needs to come out', () => {
+    for (const rot of ROTS) {
+      const rack = piece('rack', 'cargo-rack', 0, 0, rot);
+      furnish(rack);
+      for (const no of [0, 1, 2, 3]) {
+        const crate = crateIn(no, rack);
+        const sides = [ahead({ x: 0, z: 0 }, (rot * Math.PI) / 2, 4), ahead({ x: 0, z: 0 }, (rot * Math.PI) / 2, -4)].map((from) => {
+          const at = standToLift(crate, from)!;
+          const { bay: _, ...onFloor } = crate;
+          // The same place as on the floor, but for that.
+          const near = ahead(at, at.faceAngle, 1);
+          const down = underLoad({ ...ahead(near, at.faceAngle, HANDLE), a: at.jack.a }, 'cargo-crate', at.turn);
+          expect([apart(down, onFloor.pos) < 1e-6, down.rot, apart(at.jack, ahead(at, at.faceAngle, HANDLE)) < 1e-6]).toEqual([true, rot, true]);
+          expect(apart(at, from)).toBeLessThan(2.5);
+          return Math.round(at.faceAngle / (Math.PI / 2)) % 4;
+        });
+        expect(sides).toEqual([(rot + 2) % 4, rot]);
+      }
+    }
+  });
+
+  it('is never at an end of the rack, and nowhere if something stands before it and behind it', () => {
+    const rack = piece('rack', 'cargo-rack', 0, 0);
+    furnish(rack);
+    // (Right beside its end.)
+    const crate = crateIn(0, rack);
+    expect(Math.abs(standToLift(crate, { x: 3, z: 0 })!.x - crate.pos.x)).toBeLessThan(1e-6);
+    // A fox alone would still have room before this, and a crate on the floor there could be lifted.
+    const [before, after] = [-2.4, 2.4].map((z) => piece(`table${z}`, 'game-table', 0.5, z));
+    furnish(rack, before);
+    expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeGreaterThan(2);
+    furnish(rack, before, after);
+    expect(standToLift(crate, { x: 0.5, z: -4 })).toBeNull();
+    // The crate goes over the floor right before the bay: nothing stands there either.
+    furnish(rack);
+    expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeLessThan(-2);
+    OBSTACLES.push({ x0: 0.3, x1: 0.7, z0: -1.2, z1: -0.8 });
+    expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeGreaterThan(2);
   });
 });
 

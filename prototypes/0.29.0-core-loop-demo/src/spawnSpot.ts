@@ -17,6 +17,8 @@ import { OBSTACLES } from './obstacles';
 import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
 import { PLAYER_R } from './player';
 import type { Player } from './player';
+import { neededFor } from './rackFloor';
+import type { Needed } from './rackFloor';
 import type { World } from './world';
 
 /** What is looked for, one after the other: a spot with so many metres of room around it, no
@@ -58,27 +60,25 @@ export function floodOrigin(player: Player): { x: number; z: number } {
 /**
  * Front points currently reachable from the origin that a spawn must keep
  * reachable (same set editMode.collectRequiredReachable guards for moves:
- * seat fronts, enabled door fronts, device fronts).
+ * seat fronts, enabled door fronts, device fronts, 🏬 and one side of a rack).
  */
 export function collectRequiredReachable(
   origin: { x: number; z: number },
-): Array<{ x: number; z: number }> {
+): Needed[] {
   const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
   const isReachable = (p: { x: number; z: number }): boolean => {
     const row = worldToRow(p.z);
     const col = worldToCol(p.x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
-  const pts: Array<{ x: number; z: number }> = [];
+  const pts: Needed[] = [];
   for (const seat of SEATS) {
     if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
   }
   for (const door of DOORS) {
     if (door.enabled && isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
   }
-  for (const device of DEVICES) {
-    if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
-  }
+  for (const device of DEVICES) pts.push(...neededFor(device.id, device.front, isReachable));
   return pts;
 }
 

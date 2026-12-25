@@ -26,6 +26,7 @@ import { ROT_WALL, isExteriorItem } from './hull';
 import { aFitting, fittingCount, inRun, type HullFitting } from './hullFitting';
 import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
+import { RACK, asBay, sidesOf } from './racks';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { movedDoor, movedScript, movedSpot, movedWindow } from './roomShift';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
@@ -100,7 +101,9 @@ const mapped = <T>(of: ReadonlyMap<string, T>, as: (v: T, id: string) => T): Map
 export function withLength(room: RoomLayout, end: DoorWall, to: RoomDims): ChangedRoom {
   const middle = newMiddle(room.dims, end, to);
   const shift = movedSpot({ x: 0, z: 0 }, { x: -middle.x, z: -middle.z });
-  const withCap = new Set([...room.furniture].filter(([, f]) => onCap(f, end, room.dims)).map(([id]) => id));
+  // 🏬 What stands in a rack goes where that goes.
+  const inOrOn = (f: FurnitureRecord): FurnitureRecord => room.furniture.get(asBay(f.bay)?.rack ?? '') ?? f;
+  const withCap = new Set([...room.furniture].filter(([, f]) => onCap(inOrOn(f), end, room.dims)).map(([id]) => id));
   const half = moduleHalves(to);
   const cupolas = cupolaPlans(half, room.cupolas);
   const onFloor = (at: Spot): Spot => clampToRoomWalk(at.x, at.z, half, cupolas);
@@ -142,7 +145,9 @@ function listed(names: readonly string[]): string {
  * What in the room keeps its module from having the size `to`, with the cap
  * off at `end`, or null. `doorName`: a door as the room's players know it.
  */
-export function inTheWay(room: RoomLayout, end: DoorWall, to: RoomDims, doorName: (id: string) => string): string | null {
+export function inTheWay(all: RoomLayout, end: DoorWall, to: RoomDims, doorName: (id: string) => string): string | null {
+  // (🏬 A rack is in the way for all that stands in it.)
+  const room: RoomLayout = { ...all, furniture: new Map([...all.furniture].filter(([, { bay }]) => bay === undefined)) };
   const water = [...room.furniture].find(([, f]) => isRoomSizedKind(f.kind));
   if (water) return `${water[0]} is cut to the size of this room: take it out first`;
   const { room: next, withCap } = withLength(room, end, to);
@@ -196,6 +201,19 @@ function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
   return boxesOverlap(onA, onB) || inFront(a, b) || inFront(b, a);
 }
 
+/** 🏬 Can a fox stand at this rack for what is in it, on one side at least? */
+function isOpen(rack: FurnitureRecord, { dims, furniture, cupolas }: RoomLayout): boolean {
+  const half = moduleHalves(dims);
+  const glass = cupolaPlans(half, cupolas);
+  return sidesOf(rack).some((at) => {
+    const { x, z } = clampToRoomWalk(at.x, at.z, half, glass);
+    return x === at.x && z === at.z && ![...furniture.values()].some((f) => {
+      const box = boxOf(f);
+      return !!box && blocksStand(box, at);
+    });
+  });
+}
+
 /** What stays, and would be in the way of what comes along with the end cap,
  *  or the other way round. */
 function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<string>, end: DoorWall, doorName: (id: string) => string): string | null {
@@ -219,5 +237,7 @@ function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<str
       if (box && (boxesOverlap(opening, box) || blocksStand(box, front))) return `${other} would be in the way of ${doorName(id)}: move it first`;
     }
   }
-  return null;
+  // 🏬 (What is in a rack may be somebody else's.)
+  const shut = inside.find(([id, f]) => f.kind === RACK && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
+  return shut ? `nobody could get to ${shut[0]} any more: move it first` : null;
 }

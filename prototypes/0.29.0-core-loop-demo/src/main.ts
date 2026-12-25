@@ -12000,6 +12000,10 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             goToSack(sack, world.getPlayer());
           },
+          toCrate: (crate) => {
+            putPhoneAway();
+            world.requestDeviceFocus(crate);
+          },
           freeDrawer: () => world && freeDrawerNear(world.getPlayer().getPosition()),
           toDrawer: (berth) => {
             putPhoneAway();
@@ -15272,6 +15276,7 @@ async function init() {
     changed: updateLocalPlayerEntry,
   });
   world.onPickUp = (id) => arms?.pick(id);
+  world.onPutIn = (bay) => void arms?.setItDown(bay);
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and

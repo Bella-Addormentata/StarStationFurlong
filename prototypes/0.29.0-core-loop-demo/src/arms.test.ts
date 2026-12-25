@@ -34,7 +34,7 @@ describe('what a pallet jack can lift', () => {
   const heavy = KINDS.filter((kind) => isLiftable(kind) && !isLight(kind));
 
   it('is whatever fits in the arms, and what stands on the floor and goes through a door of 2 m', () => {
-    expect(heavy).toHaveLength(25);
+    expect(heavy).toHaveLength(26);
     expect(KINDS.filter((kind) => isLight(kind) && !isLiftable(kind))).toEqual([]);
     for (const kind of heavy) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];
@@ -113,7 +113,7 @@ describe('a move out of a pack', () => {
   const put = { kind: 'armchair-left', x: 1.5, z: -2, rot: 3 };
 
   it('is read back as it is', () => {
-    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4' }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }, { n: 4, room: 'home', id: 'sofa', put: { ...put, kind: 'sofa-back' } }, { n: 5, room: 'home', id: 'jack', put: { ...put, kind: JACK } }]) {
+    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4' }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }, { n: 4, room: 'home', id: 'sofa', put: { ...put, kind: 'sofa-back' } }, { n: 5, room: 'home', id: 'jack', put: { ...put, kind: JACK } }, { n: 6, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label, bay: 'rack-1:3' } }]) {
       expect(asMove(JSON.parse(JSON.stringify(move)))).toEqual(move);
     }
   });
@@ -121,6 +121,11 @@ describe('a move out of a pack', () => {
   it('came after nobody’s, if that makes no sense', () => {
     const move = { n: 2, room: 'home', id: 'chair' };
     for (const junk of [{ after: 5 }, { after: '' }, { after: null }]) expect(asMove({ ...move, ...junk })).toEqual(move);
+  });
+
+  it('🏬 went on the floor if the bay that it says makes no sense', () => {
+    const move = { n: 2, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } };
+    for (const bay of [null, 3, '', 'rack', 'rack:', ':1', 'rack:x', {}]) expect(asMove({ ...move, put: { ...move.put, bay } })).toEqual(move);
   });
 
   it('is nothing at all if any of it makes no sense', () => {

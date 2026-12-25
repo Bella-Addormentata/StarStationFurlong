@@ -42,6 +42,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
+import { RACK, asBay } from './racks';
 
 /** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer or 🧰 a trunk's has an id like theirs: whoever
  *  puts one out again writes over whatever has that id.) */
@@ -155,10 +156,16 @@ export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
-/** Do as many crates stand here as there can be in one room? (🎁 There is no end to the sacks:
- *  one player has no more than one for another. 🗄️ Nor to the drawers and trunks, but for the
- *  furniture.) */
-export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && isCrate(id)).length >= MAX_CRATES;
+/** 🏬 Does this crate stand in a rack? */
+function isInRack(id: string): boolean {
+  const at = asBay(placedFurnitureIn(boundDoc!, id)?.bay);
+  return at !== null && placedFurnitureIn(boundDoc!, at.rack)?.kind === RACK;
+}
+
+/** Do as many crates stand on the floor here as there can be in one room? (🏬 There is no end to
+ *  those in racks, but for the racks. 🎁 Nor to the sacks: one player has no more than one for
+ *  another. 🗄️ Nor to the drawers and trunks, but for the furniture.) */
+export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && isCrate(id) && !isInRack(id)).length >= MAX_CRATES;
 
 /** 🗄️ Is there such a drawer? (Somebody may have taken its bunk bed away.) */
 export const hasBerth = (berth: string, doc = boundDoc): boolean => doc !== null && placedFurnitureIn(doc, bunkOf(berth))?.kind === 'bunk-bed';

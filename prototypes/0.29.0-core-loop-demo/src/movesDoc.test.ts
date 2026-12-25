@@ -38,6 +38,14 @@ it('does them one after the other, with whose they were, in one go', () => {
   expect(crateOf('crate-abcdefghij')).toMatchObject({ label, stands: true });
 });
 
+it('🏬 puts a crate in the bay of a rack', () => {
+  writeFurnitureItem({ id: 'rack', kind: 'cargo-rack', pos: { x: -3, z: 1 }, rot: 0, movable: true });
+  const put = { kind: 'cargo-crate' as const, x: -2.5, z: 1, rot: 0 as const, label };
+  doMoves('pack1', [{ n: 1, room: 'home', id: 'crate-a', put: { ...put, bay: 'rack:2' } }, { n: 2, room: 'home', id: 'crate-b', put }], () => {});
+  expect([readAllFurniture().get('crate-a'), readAllFurniture().get('crate-b')]).toEqual([
+    { kind: 'cargo-crate', x: -2.5, z: 1, rot: 0, movable: true, bay: 'rack:2' }, { kind: 'cargo-crate', x: -2.5, z: 1, rot: 0, movable: true }]);
+});
+
 it('has nothing to do for no moves, or in a room that is gone', () => {
   const nothing = vi.fn();
   doMoves('pack1', [], nothing);

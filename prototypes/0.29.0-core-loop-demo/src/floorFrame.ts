@@ -1,14 +1,39 @@
 /**
  * ✋ A frame on the floor: round something that can be picked up, or where a piece will stand
- * that is set down (armsUI.ts).
+ * that is set down (armsUI.ts). 🏬 In a rack it is the edges of the whole bay, seen through
+ * whatever is before them.
  */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Box } from './furniture';
 
 /** How wide its line is, m, and how far over the floor it lies. */
 const LINE = 0.1;
 const HIGH = 0.025;
+/** The same in a rack, and how high a frame is there. */
+const EDGE = 0.045;
+const TALL = 0.8;
+
+type Lines = readonly [line: THREE.BufferGeometry, within: THREE.BufferGeometry];
+
+function onFloor(w: number, d: number): Lines {
+  const rect = (by: number): THREE.Vector2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => new THREE.Vector2(x * (w / 2 - by), z * (d / 2 - by)));
+  const ring = new THREE.Shape(rect(0));
+  ring.holes.push(new THREE.Path(rect(LINE)));
+  const flat = (shape: THREE.Shape): THREE.BufferGeometry => new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+  return [flat(ring), flat(new THREE.Shape(rect(LINE)))];
+}
+
+function inRack(w: number, d: number): Lines {
+  const ends = [-1, 1] as const;
+  const edges = ends.flatMap((a) => ends.flatMap((b) => [
+    new THREE.BoxGeometry(w, EDGE, EDGE).translate(0, (a * TALL) / 2, (b * d) / 2),
+    new THREE.BoxGeometry(EDGE, EDGE, d).translate((b * w) / 2, (a * TALL) / 2, 0),
+    new THREE.BoxGeometry(EDGE, TALL, EDGE).translate((a * w) / 2, 0, (b * d) / 2),
+  ]));
+  return [mergeGeometries(edges), new THREE.BoxGeometry(w, TALL, d)];
+}
 
 export class FloorFrame {
   private readonly line: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -25,21 +50,24 @@ export class FloorFrame {
     }
   }
 
-  /** Round this box, a little out from it. */
-  show({ x0, x1, z0, z1 }: Box, color: number): void {
-    const [w, d] = [x1 - x0 + 0.12, z1 - z0 + 0.12];
-    if (`${w} ${d}` !== this.size) {
-      this.size = `${w} ${d}`;
-      const rect = (by: number): THREE.Vector2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => new THREE.Vector2(x * (w / 2 - by), z * (d / 2 - by)));
-      const ring = new THREE.Shape(rect(0));
-      ring.holes.push(new THREE.Path(rect(LINE)));
-      for (const [mesh, shape] of [[this.line, ring], [this.within, new THREE.Shape(rect(LINE))]] as const) {
+  /** Round this box, a little out from it. `bay`: how high the shelf is that it is on, in a
+   *  rack. */
+  show({ x0, x1, z0, z1 }: Box, color: number, bay?: number): void {
+    const more = bay === undefined ? 0.12 : -0.1;
+    const [w, d] = [x1 - x0 + more, z1 - z0 + more];
+    const size = `${w} ${d} ${bay !== undefined}`;
+    if (size !== this.size) {
+      this.size = size;
+      const [line, within] = (bay === undefined ? onFloor : inRack)(w, d);
+      for (const [mesh, geometry] of [[this.line, line], [this.within, within]] as const) {
         mesh.geometry.dispose();
-        mesh.geometry = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+        mesh.geometry = geometry;
+        mesh.material.depthTest = bay === undefined;
+        mesh.renderOrder = bay === undefined ? 0 : 5;
       }
     }
     for (const mesh of [this.line, this.within]) {
-      mesh.position.set((x0 + x1) / 2, HIGH, (z0 + z1) / 2);
+      mesh.position.set((x0 + x1) / 2, bay === undefined ? HIGH : bay + TALL / 2 + 0.02, (z0 + z1) / 2);
       mesh.material.color.set(color);
       mesh.visible = true;
     }

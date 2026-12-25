@@ -73,7 +73,8 @@ export function doMoves(pack: string, moves: readonly Move[], andAlso: () => voi
   boundDoc!.transact(() => {
     for (const { n, id, put } of moves) {
       if (put) {
-        const item: FurnitureItem = { id, kind: put.kind, pos: { x: put.x, z: put.z }, rot: put.rot, movable: true };
+        const { kind, x, z, rot, bay } = put;
+        const item: FurnitureItem = { id, kind, pos: { x, z }, rot, movable: true, ...(bay !== undefined && { bay }) };
         if (put.label) writeCrate(id, put.label, item);
         else writeFurnitureItem(item);
       } else {

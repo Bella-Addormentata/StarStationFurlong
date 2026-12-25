@@ -17,6 +17,7 @@ const COMING = 'This room is still coming in: try again in a moment.';
 const BARE = 'Nobody has furnished this module yet. Its owner has to come here first.';
 const ELSEWHERE = 'You are using your arms in another tab with this game. Go on there, or close that one.';
 const JACK_CAN = 'A pallet jack can lift it: get one on the PACK page of your phone.';
+export const MANY_CRATES = `There are ${MAX_CRATES} crates on the floor of this room already. There may be room for more in a rack.`;
 
 /** Why it stays where it is. */
 export const staysWords = (why: Stays): string => ({
@@ -33,6 +34,7 @@ export const staysWords = (why: Stays): string => ({
   shut: 'That crate is not yours to open, so it stays here.',
   'not yours': 'Only who may edit this room can pick up its furniture.',
   drawers: 'There is something in a drawer under that bed, so it stays here.',
+  crates: 'There is something in that rack. Take that out first.',
   last: 'Something has to stay in every room, and here it is this one.',
   'in use': 'Somebody is sitting there.',
   route: 'The route of this ship needs that aboard. Stop the route at the helm first.',
@@ -47,7 +49,7 @@ export const notDownWords = (why: NotDown): string => ({
   elsewhere: ELSEWHERE,
   'not yours': 'Only who may edit this room can set furniture down in it.',
   route: 'The route of this ship is flying on the tanks it has. Pause it at the helm first.',
-  many: `There are ${MAX_CRATES} crates in this room already.`,
+  many: MANY_CRATES,
   load: 'The ship cannot carry what is in this crate.',
   'no floor': 'There is no room for it here.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays with you.',
@@ -70,9 +72,9 @@ export function withThem(held: Held): string {
 }
 
 /** What the bar is about: a player who picks something out, for their arms or their jack, who
- *  is just lifting something with that, or who has something with them that stays there for
- *  now, as `why` says. */
-export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { held: Held; why: NotDown | null };
+ *  is just lifting something with that, 🏬 or putting it in the bay of a rack, or who has
+ *  something with them. That stays there for now, as `why` says, or goes in this bay. */
+export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number };
 
 const button = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
   strong ? 'background:#2fe6a0; border:1px solid #2fe6a0; color:#04101a; font-weight:bold;' : 'background:rgba(240,192,96,0.12); border:1px solid rgba(240,192,96,0.6); color:#f0c060;'}">${label}</button>`;
@@ -83,8 +85,9 @@ export function barHtml(state: BarState): string {
     `<span style="flex:1 1 150px; min-width:0;">${text}</span><span style="display:flex; gap:10px; margin-left:auto;">${buttons.join('')}</span>`;
   if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
   if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
-  const { held, why } = state;
+  if ('putting' in state) return bar(`🏬 Putting it in bay ${state.putting + 1}…`, button('CANCEL', 'cancel', 'Esc'));
+  const { held, why, bay } = state;
   if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
   return bar(withThem(held) + (why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : ''),
-    button('↻ TURN', 'turn', 'R'), ...(why ? [] : [button('SET IT DOWN', 'down', 'G', true)]));
+    button(bay === undefined ? '↻ TURN' : '↻ ANOTHER BAY', 'turn', 'R'), ...(why ? [] : [button(bay === undefined ? 'SET IT DOWN' : `PUT IT IN BAY ${bay + 1}`, 'down', 'G', true)]));
 }

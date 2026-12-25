@@ -60,7 +60,7 @@ import {
   FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, snapItemPos,
   // 🖥️ Interior wall mounts (the room terminal).
   isWallMounted, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
-  wallOfMountRot, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor,
+  wallOfMountRot, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
 import {
@@ -144,6 +144,10 @@ import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
+import { standsIn } from './armsFloor';
+import { inRackAt, neededFor } from './rackFloor';
+import type { Needed } from './rackFloor';
+import { RACK, highOf, sidesOf } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -218,9 +222,10 @@ export interface PlacementContext {
    * Front points that are CURRENTLY reachable and must stay so (seat and
    * device fronts, and door fronts where the caller guards those —
    * pre-filtered by the caller against the pre-move grid, excluding the moved
-   * item's own fronts, which are rebaked after commit anyway).
+   * item's own fronts, which are rebaked after commit anyway). 🏬 Of a rack
+   * one of its two sides has to stay so (rackFloor.ts neededFor).
    */
-  requiredReachable: ReadonlyArray<{ x: number; z: number }>;
+  requiredReachable: ReadonlyArray<Needed>;
   /**
    * 🖥️ The room's control panel makes way: the piece may stand where it
    * blocks the panel, as long as the walls have another place for it
@@ -256,6 +261,9 @@ export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
  *  5. connectivity: flood-fill a scratch grid with the moved footprint
  *     applied — every requiredReachable point must stay reachable from the
  *     local player's cell
+ *  5a. 🏬 a rack must be open on one of its two sides itself: it may stand
+ *     back to back with another, but nothing gets in or out of one that is
+ *     shut in
  *  6. 🖥️ self-approach, WALL MOUNTS ONLY: a hung panel must keep a stand-point
  *     of its own. Its front is excluded from requiredReachable (it gets rebaked
  *     at the new spot), so without this the room terminal could be hung where
@@ -417,12 +425,9 @@ export function validatePlacement(
     //    (concrete pre-fix wedge: armchair at (2.5,4.5) put its edge 0.03 m
     //    from the wall computer's front (1.8,4.97) — edit mode itself became
     //    unreachable, with no way to undo).
-    const STAND_R = PLAYER_R + 0.06;
     for (const pt of ctx.requiredReachable) {
-      if (
-        pt.x > b.x0 - STAND_R && pt.x < b.x1 + STAND_R &&
-        pt.z > b.z0 - STAND_R && pt.z < b.z1 + STAND_R
-      ) {
+      // (🏬 Where either of two places will do, check 5 asks for one of them.)
+      if (!pt.or && standsIn(b, pt)) {
         return { ok: false, reason: 'would block a stand-point' };
       }
     }
@@ -452,10 +457,16 @@ export function validatePlacement(
     const col = worldToCol(x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
+  // 🏬 (At a rack anything may stand in one of the two.)
+  const isOpen = (at: { x: number; z: number }): boolean => isReachable(at.x, at.z) && !scratch.some((b) => standsIn(b, at));
   for (const pt of ctx.requiredReachable) {
-    if (!isReachable(pt.x, pt.z)) {
+    if (!(pt.or ? isOpen(pt) || isOpen(pt.or) : isReachable(pt.x, pt.z))) {
       return { ok: false, reason: 'would seal off part of the room' };
     }
+  }
+  // 5a. 🏬 …and a rack itself is open on one of its sides, or nothing gets in there.
+  if (item.kind === RACK && !sidesOf({ ...pos, rot }).some(isOpen)) {
+    return { ok: false, reason: 'nobody could get to it there' };
   }
 
   // 6. 🖥️ A WALL MOUNT's own stand-point must stay reachable. Its front is
@@ -1347,8 +1358,6 @@ class RoomEditController {
     itemId: string;
     item: FurnitureItem;
     group: THREE.Group;
-    originPos: { x: number; z: number };
-    originRot: Rot;
     /** 🛰️ Stack anchor at pickup — restored on cancel (the snap writes the
      *  CANDIDATE anchor straight onto the item so validate/commit read it). */
     originMountParent: string | undefined;
@@ -1357,7 +1366,7 @@ class RoomEditController {
     valid: boolean;
     /** Currently-reachable fronts that must survive the move (fixed for the
      *  whole carry — the pre-move grid can't change while we hold the item). */
-    requiredReachable: Array<{ x: number; z: number }>;
+    requiredReachable: Needed[];
     /** 🚪 The doors the player could walk to at pickup, to name the ones the
      *  item blocks once it is put down. */
     openDoors: string[];
@@ -2378,6 +2387,11 @@ class RoomEditController {
       showHint("CAN'T MOVE — something is mounted on it. Remove the outer layers first.", 2600);
       return;
     }
+    // 🏬 A crate in a rack goes where that goes.
+    if (item.bay !== undefined) {
+      showHint("CAN'T MOVE — it stands in a rack. Take it out in your arms, or with a pallet jack.", 3200);
+      return;
+    }
 
     const player = world.getPlayer();
     // Flood origin BEFORE any eviction: a player seated on the carried item
@@ -2394,8 +2408,6 @@ class RoomEditController {
       itemId,
       item,
       group,
-      originPos: { ...item.pos },
-      originRot: item.rot,
       originMountParent: item.mountParent,
       candidatePos: { ...item.pos },
       candidateRot: item.rot,
@@ -2465,8 +2477,19 @@ class RoomEditController {
     const snapped = snapItemPos(c.item.kind, c.candidateRot, hits[0].point.x, hits[0].point.z);
     if (snapped.x === c.candidatePos.x && snapped.z === c.candidatePos.z) return;
     c.candidatePos = snapped;
-    c.group.position.set(snapped.x, 0, snapped.z);
+    this.showCarried(c.itemId, c.group, c.candidatePos, c.candidateRot);
     this.revalidateCarry(); // immediate tint (update() re-checks per frame too)
+  }
+
+  /** Have a piece seen there, 🏬 and with a rack all that stands in it. */
+  private showCarried(itemId: string, group: THREE.Object3D, { x, z }: { x: number; z: number }, rot: Rot): void {
+    const seen = [{ id: itemId, group, x, y: 0, z, rot }, ...inRackAt(itemId, { x, z, rot }).map(({ item, place }) => ({
+      ...place, id: item.id, group: this.world?.furnitureGroups.get(item.id), y: highOf(item),
+    }))];
+    for (const at of seen) {
+      at.group?.position.set(at.x, at.y, at.z);
+      if (at.group) at.group.rotation.y = furnitureVisualYaw(at);
+    }
   }
 
   /** R: quarter-turn CCW; parity can swap for non-square footprints → re-snap. */
@@ -2486,8 +2509,7 @@ class RoomEditController {
     }
     c.candidateRot = ((c.candidateRot + 1) % 4) as Rot;
     c.candidatePos = snapItemPos(c.item.kind, c.candidateRot, c.candidatePos.x, c.candidatePos.z);
-    c.group.position.set(c.candidatePos.x, 0, c.candidatePos.z);
-    c.group.rotation.y = c.candidateRot * (Math.PI / 2);
+    this.showCarried(c.itemId, c.group, c.candidatePos, c.candidateRot);
     this.revalidateCarry(true);
   }
 
@@ -2539,8 +2561,9 @@ class RoomEditController {
     // just approved — is the honest obstacle.
     if (c.item.footprintOverride !== undefined) delete c.item.footprintOverride;
 
-    c.group.position.set(c.item.pos.x, 0, c.item.pos.z);
-    c.group.rotation.y = c.item.rot * (Math.PI / 2);
+    this.showCarried(c.itemId, c.group, c.item.pos, c.item.rot);
+    // (🏬 As the layout has them from now on, too: furnitureDoc.ts.)
+    for (const { item, place: { rot, ...pos } } of inRackAt(c.itemId, { ...c.item.pos, rot: c.item.rot })) [item.pos, item.rot] = [pos, rot];
 
     rebuildObstacles();
     rebakeWalkableGrid();
@@ -2642,8 +2665,9 @@ class RoomEditController {
   private cancelCarry(cause: 'user' | 'teardown'): void {
     const c = this.carrying;
     if (!c) return;
-    c.group.position.set(c.originPos.x, 0, c.originPos.z);
-    c.group.rotation.y = c.originRot * (Math.PI / 2);
+    // (Where it stands. That may be another place than the one it was picked up from: somebody
+    // else moved it in the meantime, which is what ended this.)
+    this.showCarried(c.itemId, c.group, c.item.pos, c.item.rot);
     // 🛰️ Restore the stack anchor the snap may have rewritten mid-carry.
     if (c.originMountParent !== undefined) c.item.mountParent = c.originMountParent;
     else delete c.item.mountParent;
@@ -2787,6 +2811,11 @@ class RoomEditController {
       return;
     }
     const left = trunk && oreTotal(trunk.ore) > 0 ? trunkAwayWords(trunk.ore) : '';
+    // 🏬 Nor a rack with crates in it.
+    if (inRackAt(itemId, { ...item.pos, rot: item.rot }).length > 0) {
+      showHint("CAN'T REMOVE — there are crates in this rack. Take them out first.", 3200);
+      return;
+    }
     // 🚏 Nor what the ship's route needs aboard, or flies on.
     const keeps = routeKeeps(itemId, new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]));
     if (keeps) {
@@ -3716,21 +3745,21 @@ class RoomEditController {
   private collectRequiredReachable(
     itemId: string,
     origin: { x: number; z: number },
-  ): Array<{ x: number; z: number }> {
+  ): Needed[] {
     const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
     const isReachable = (p: { x: number; z: number }): boolean => {
       const row = worldToRow(p.z);
       const col = worldToCol(p.x);
       return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
     };
-    const pts: Array<{ x: number; z: number }> = [];
+    const pts: Needed[] = [];
     for (const seat of SEATS) {
       if (seat.id.startsWith(`${itemId}:`)) continue;
       if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
     }
     for (const device of DEVICES) {
       if (device.id === itemId || device.kind === 'roomTerminal') continue;
-      if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
+      pts.push(...neededFor(device.id, device.front, isReachable));
     }
     return pts;
   }

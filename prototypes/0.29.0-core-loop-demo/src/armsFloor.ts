@@ -8,7 +8,7 @@
 import { isLight } from './arms';
 import { FURNITURE, footprintAabb } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
-import { playerFitsAt, resolveObstacles } from './obstacles';
+import { PLAYER_R, playerFitsAt, resolveObstacles } from './obstacles';
 import { CELL_SIZE, canWalkTo, colToWorld, rowToWorld, walkCanEndAt, worldToCol, worldToRow } from './pathfinding';
 
 export interface Spot {
@@ -38,6 +38,10 @@ const overlap = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 
 export const smallThere = (box: Box): boolean => FURNITURE.some((item) => (isLight(item.kind) || item.kind === 'gift-sack') && overlap(box, pieceBox(item)));
 
 export const inBox = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box, more = 0): boolean => x > x0 - more && x < x1 + more && z > z0 - more && z < z1 + more;
+
+/** Is this box in the way of who has to stand right there? (It takes a hand more than they are
+ *  wide to get to the very spot.) */
+export const standsIn = (box: Box, at: Spot): boolean => inBox(at, box, PLAYER_R + 0.06);
 
 /** How far a spot is from the nearest edge of a box, 0 within it. */
 export const farFrom = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box): number => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
