@@ -1356,12 +1356,10 @@ export class Player {
    *      observer (evictFromSeat before applying the move, stand-up to the
    *      PRE-move front point) — the local pickup-time eviction in
    *      editMode.beginCarry only covers the editing client.
-   *  (d) stale pendings: onObstaclesChanged never inspects pendingSeat/
-   *      pendingDoor/pendingDevice. Locally unreachable (edit mode excludes
-   *      every phase that queues one), but a REMOTE removal can land while a
-   *      pending is parked across ENGAGED-release/STAND_UP — null any pending
-   *      whose target id matches the removed item, or the player will walk
-   *      over and sit on air where the chair used to be.
+   *  (d) a REMOTE removal can land while a pending seat or device is parked
+   *      across ENGAGED-release/STAND_UP. onObstaclesChanged drops one whose
+   *      target id matches the item, or the player would walk over and sit on
+   *      air where the chair used to be.
    */
 
   /**
@@ -1412,6 +1410,11 @@ export class Player {
       this._cancelSit();
       this._clearPath();
       this.navMode = "MANUAL";
+    }
+    // Nor does what was to come after they stood up, or came back from a door.
+    if (movedItemId !== undefined) {
+      if (`${this.pendingDevice?.device.id}/`.startsWith(`${movedItemId}/`)) this.pendingDevice = null;
+      if (this.pendingSeat?.id.startsWith(`${movedItemId}:`)) this.pendingSeat = null;
     }
     // (Door approaches: nothing to cancel — see doc comment — fall through
     //  to the replan below.)

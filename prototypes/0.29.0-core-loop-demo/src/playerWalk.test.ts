@@ -22,7 +22,7 @@ import {
   canWalkTo, nearestStand, planWalk, rebakeWalkableGrid, walkable, walkCanEndAt, worldToCol, worldToRow,
 } from './pathfinding';
 import { ROOM_TEMPLATES, templateItemsFor } from './roomTemplates';
-import { rebuildSeats, SEATS } from './seats';
+import { rebuildSeats, SEATS, type Seat } from './seats';
 
 type Spot = { x: number; z: number };
 const WALLS: DoorWall[] = ['x-', 'x+', 'y-', 'y+'];
@@ -252,6 +252,34 @@ describe('a walk past furniture', () => {
       return arrived;
     };
     expect([going('bunk/1'), going('bunk/1', 'bunk'), going('bunk', 'bunk'), going('bunk/1', 'bunk-2'), going('bunk/1', 'bun')]).toEqual([true, false, false, true, true]);
+  });
+
+  it('does not begin once they have stood up, if what they would walk to was moved or taken away meanwhile', () => {
+    furnish([]);
+    const seat = (id: string, z: number): Seat => ({
+      id, clickBox: { x0: 0, x1: 0, z0: 0, z1: 0 }, front: { x: 0, z }, sit: { x: 0, z: z + 0.5 }, faceAngle: 0, sitY: 0, lie: false, swim: false, dive: false, firstPerson: false,
+    });
+    const at = { id: 'bunk/1', kind: 'bunkDrawer' as const, front: { x: 0, z: -4 }, faceAngle: 0, eye: new THREE.Vector3(), anchor: new THREE.Vector3() };
+    const idle = (): boolean => !player.isSeated() && player.isStandingIdle();
+    /** Up from the bed for its drawer, or for a chair: do they get there? */
+    const next = (to: 'drawer' | 'chair', moved?: string): boolean => {
+      standAt({ x: 0, z: 4 });
+      expect(walks(() => player.navigateToSeat(seat('bunk:0', 3)), () => player.isSeated())).toBe(true);
+      let arrived = false;
+      if (to === 'drawer') player.navigateToDevice(at, { onArrived: () => { arrived = true; }, requestRelease: () => {} });
+      else player.navigateToSeat(seat('chair:0', -4));
+      player.update(1 / 60, IDLE);
+      expect(player.isSeated()).toBe(false);
+      player.onObstaclesChanged(moved);
+      walks(() => {}, () => arrived || player.isSeated() || idle());
+      arrived ||= player.isSeated();
+      player.releaseDevice();
+      player.evictFromSeat();
+      expect(walks(() => {}, idle)).toBe(true);
+      return arrived;
+    };
+    expect([next('drawer'), next('drawer', 'bunk'), next('drawer', 'bun'), next('drawer', 'chair')]).toEqual([true, false, true, true]);
+    expect([next('chair'), next('chair', 'chair'), next('chair', 'chai'), next('chair', 'bunk')]).toEqual([true, false, true, true]);
   });
 
   it('gives a new walk its own time, however long the last one was held', () => {

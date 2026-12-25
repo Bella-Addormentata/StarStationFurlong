@@ -24,14 +24,22 @@
  */
 
 import { FURNITURE_DEFS } from './furniture';
-import type { FurnitureKind } from './furniture';
+import type { FurnitureItem, FurnitureKind } from './furniture';
 import { getDefaultRoomId } from './identity';
 
 export interface RoomInventoryEntry {
   kind: FurnitureKind;
   /** Epoch ms when the piece was stowed (display/ordering only). */
   storedAt: number;
+  /** What it was called, for one of those that KEEPS says. */
+  id?: string;
 }
+
+/** 🧰 What is in a trunk goes by what that is called (trunksHere.ts), and 🗄️ what is in the
+ *  drawers under a bunk bed by what the bed is (drawersHere.ts). It is there again as the piece
+ *  comes back, if that is called the same then. (A table or a board that comes back is a new
+ *  one, without what was on it.) */
+const KEEPS: ReadonlySet<FurnitureKind> = new Set(['bunk-bed', 'storage-trunk']);
 
 /** Fired on every add/take so open UIs can refresh (detail: { roomId }). */
 export const ROOM_INVENTORY_EVENT = 'ssf-room-inventory-changed';
@@ -67,10 +75,11 @@ export function loadRoomInventory(roomId: string): RoomInventoryEntry[] {
     for (const e of parsed) {
       const kind = (e as Partial<RoomInventoryEntry>)?.kind;
       if (typeof kind !== 'string' || !(kind in FURNITURE_DEFS)) continue;
-      const storedAt = (e as Partial<RoomInventoryEntry>).storedAt;
+      const { storedAt, id } = e as Partial<RoomInventoryEntry>;
       entries.push({
         kind: kind as FurnitureKind,
         storedAt: typeof storedAt === 'number' ? storedAt : 0,
+        ...(typeof id === 'string' && id !== '' && { id }),
       });
     }
     return entries;
@@ -88,10 +97,10 @@ function saveRoomInventory(roomId: string, entries: RoomInventoryEntry[]): void 
   window.dispatchEvent(new CustomEvent(ROOM_INVENTORY_EVENT, { detail: { roomId } }));
 }
 
-/** Append a removed piece's kind to the room inventory (edit mode's ✕ REMOVE). */
-export function addToRoomInventory(roomId: string, kind: FurnitureKind): void {
+/** Append a removed piece to the room inventory (edit mode's ✕ REMOVE). */
+export function addToRoomInventory(roomId: string, { kind, id }: Pick<FurnitureItem, 'kind' | 'id'>): void {
   const entries = loadRoomInventory(roomId);
-  entries.push({ kind, storedAt: Date.now() });
+  entries.push({ kind, storedAt: Date.now(), ...(KEEPS.has(kind) && { id }) });
   saveRoomInventory(roomId, entries);
 }
 

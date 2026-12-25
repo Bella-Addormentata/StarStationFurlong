@@ -638,10 +638,9 @@ function spawnWallComputer(): void {
  * AFTER a spot is secured (a full room keeps the piece safely in inventory),
  * and the take re-checks the row's kind so a stale panel (list changed in
  * another tab / a remove landed while open) refuses rather than popping the
- * wrong entry. A re-placed piece gets a fresh `inv-` id — ids are not stable
- * across remove/re-place until E4 persistence (a removed trunk's stowage key
- * `ssf-trunk:<roomId>:<oldId>` is therefore orphaned; a re-placed trunk
- * seeds fresh contents — the TR-sync slice owns migrating that).
+ * wrong entry. A re-placed piece gets a fresh `inv-` id, but for one that
+ * something in the room is kept by, 🧰 a trunk or 🗄️ a bunk bed: that is the
+ * same one again (roomInventory.ts KEEPS).
  */
 function placeFromInventory(index: number, kind: FurnitureKind): void {
   const world = getWorld();
@@ -676,11 +675,14 @@ function placeFromInventory(index: number, kind: FurnitureKind): void {
     showHint(`DEV: CAN'T PLACE ${kind} — no valid spot (room is full). Kept in inventory.`);
     return;
   }
-  if (!takeFromRoomInventory(activeRoomId(), index, kind)) {
+  const taken = takeFromRoomInventory(activeRoomId(), index, kind);
+  if (!taken) {
     refreshInventoryRows(); // stale row — resync the panel with the store
     showHint('DEV: inventory changed underneath the panel — try again.');
     return;
   }
+  // (Unless the room has got the same one back since, with a set of furniture.)
+  if (taken.id !== undefined && !FURNITURE.some(({ id }) => id === taken.id)) item.id = taken.id;
   item.pos = { x: spot.x, z: spot.z };
   if (spot.rot !== undefined) item.rot = spot.rot;
   if (spot.mountParent !== undefined) item.mountParent = spot.mountParent;

@@ -2825,7 +2825,7 @@ class RoomEditController {
       world.removeFurnitureVisuals(child.id);
       const ci = FURNITURE.findIndex((i) => i.id === child.id);
       if (ci !== -1) FURNITURE.splice(ci, 1);
-      addToRoomInventory(activeRoomId(), child.kind);
+      addToRoomInventory(activeRoomId(), child);
       deleteFurnitureItem(child.id);
     }
 
@@ -2846,7 +2846,7 @@ class RoomEditController {
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone.
     const own = item.kind !== 'cargo-crate' && item.kind !== 'gift-sack';
-    if (own) addToRoomInventory(activeRoomId(), item.kind);
+    if (own) addToRoomInventory(activeRoomId(), item);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
     //    stands, AND devices bake world-space fronts/poses off the fresh grid).
