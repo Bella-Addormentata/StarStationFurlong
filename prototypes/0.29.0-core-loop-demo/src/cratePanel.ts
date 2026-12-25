@@ -103,9 +103,11 @@ function takingOut(state: CrateState): string {
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine('TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
   const full = oreTotal(pack) >= PACK_LIMIT && CARGO.some(({ kind, part }) => !part && unitsOf(ore, kind) > 0);
+  const inIt = CARGO.some(({ kind, part }) => part && unitsOf(ore, kind) > 0);
   return [
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
-    parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts) : '',
+    parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts)
+      : inIt ? panelLine('Its building materials cannot come out here: this room has too many building records to add them to.', PANEL_BAD) : '',
   ].join('');
 }
 

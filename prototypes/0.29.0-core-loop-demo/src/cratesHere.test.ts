@@ -17,9 +17,9 @@ import {
 } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { noMaterials } from './moduleBuild';
+import { MAX_MATERIAL, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { addMaterials, bindModuleBuildDoc, cratedParts, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
+import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, cratedParts, noteCratedParts, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
 import { noOre, oreOf } from './ore';
 import { cratedAll, readPack } from './orePack';
@@ -224,7 +224,7 @@ describe('🧱 building materials', () => {
     const { spare } = readRoomBuilds();
     expect(spare.beam).toBeGreaterThan(0);
     expect(spare).toEqual(mats({ beam: spare.beam }));
-    expect(atHand(at())).toEqual({ pack: oreOf({ iron: 50 }), spare });
+    expect(atHand(at())).toMatchObject({ pack: oreOf({ iron: 50 }), spare });
     expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(spare.beam);
     expect(await moveCargo(id, 'in', 'pipe', Infinity, at())).toBe(0);
     expect([crateOf(id)?.ore, stock()]).toEqual([cargo({ pipe: 4, beam: spare.beam }), mats({ beam: 40 - spare.beam, copper: 2 })]);
@@ -258,6 +258,41 @@ describe('🧱 building materials', () => {
     Y.applyUpdate(home, inIt);
     enter(home);
     expect([stock(), cratedParts('Ann')]).toEqual([mats({ beam: 1 }), { used: mats({ beam: 8 }), back: noMaterials() }]);
+  });
+
+  it('stay where they are, on either side, once the room can note no more of them', async () => {
+    addMaterials(mats({ beam: 30, plate: 30 }));
+    const id = crate();
+    await moveCargo(id, 'in', 'beam', 10, at());
+    await moveCargo(id, 'in', 'plate', 10, at());
+    // (One who has moved a million of them, less a few.)
+    noteCratedParts('Ann', { used: mats({ beam: MAX_MATERIAL - 4, plate: 10 }), back: mats({ beam: MAX_MATERIAL - 14, plate: MAX_MATERIAL - 1 }) });
+    addMaterials(mats({ beam: 50 }));
+    const all = (): number[] => [crateOf(id)!.ore.beam!, stock().beam, crateOf(id)!.ore.plate!, stock().plate];
+    const before = all();
+    expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(4);
+    expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(0);
+    expect(await moveCargo(id, 'out', 'plate', Infinity, at())).toBe(1);
+    expect(await moveCargo(id, 'out', 'plate', Infinity, at())).toBe(0);
+    expect(await moveCargo(id, 'in', 'plate', 3, at())).toBe(3);
+    expect(all()).toEqual([before[0] + 4, before[1] - 4, before[2] + 2, before[3] - 2]);
+    // Bo has a count of their own, for as long as the room has a place for it.
+    play(bo, { iron: 5 });
+    letOpen(id, 'all');
+    const map = room.getMap('moduleBuild');
+    while (map.size < MAX_BUILD_SCAN) map.set(`junk:${map.size}`, 0);
+    expect([atHand(at()).spare, atHand(at()).takes]).toEqual([noMaterials(), noMaterials()]);
+    for (const way of ['in', 'out'] as const) for (const kind of ['beam', 'plate'] as const) expect(await moveCargo(id, way, kind, 1, at())).toBe(0);
+    map.delete('junk:40');
+    expect(await moveCargo(id, 'out', 'plate', 2, at(Infinity, cargo({ plate: 2 })))).toBe(2);
+    expect(map.size).toBe(MAX_BUILD_SCAN);
+    expect(await moveCargo(id, 'out', 'plate', 2, at(Infinity, cargo({ plate: 2 })))).toBe(2);
+    // With one more nobody can tell what there is of them here. Ore is no matter to that.
+    map.set('junk', 0);
+    const there = [crateOf(id)?.ore, cratedParts('Bo')];
+    for (const way of ['in', 'out'] as const) for (const kind of ['beam', 'plate'] as const) expect(await moveCargo(id, way, kind, 1, at(Infinity, cargo({ plate: 2 })))).toBe(0);
+    expect([crateOf(id)?.ore, cratedParts('Bo')]).toEqual(there);
+    expect(await moveCargo(id, 'in', 'iron', 5, at())).toBe(5);
   });
 
   it('are for who may edit the room to put in, and for who may open the crate to take out', async () => {

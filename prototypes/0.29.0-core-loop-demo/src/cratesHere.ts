@@ -23,9 +23,9 @@ import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { noMaterials } from './moduleBuild';
+import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { buildRoomId, cratedParts, noteCratedParts, readRoomBuilds } from './moduleBuildDoc';
+import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, readRoomBuilds } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, moveCrated, packRoom, readPack, withPack } from './orePack';
@@ -47,20 +47,27 @@ export interface AtCrate {
 }
 
 /** What there is to put into a crate: the ore in the player's pack, and what the room has of
- *  building materials that no build here will use, for who may edit it. */
+ *  building materials that no build here will use, for who may edit it. And how many of those
+ *  it `takes` out of one. Both are as many as it can still note (moduleBuildDoc.ts
+ *  cratedLeft). */
 export interface AtHand {
   pack: OreCount;
   spare: Materials;
+  takes: Materials;
 }
 
-export const atHand = ({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand => ({ pack: readPack(), spare: editsRoom() ? readRoomBuilds().spare : noMaterials() });
+export function atHand({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand {
+  const { used, back: takes } = cratedLeft(cratedAll().pack);
+  const { spare } = readRoomBuilds();
+  return { pack: readPack(), spare: editsRoom() ? eachKind((k) => Math.min(spare[k], used[k])) : noMaterials(), takes };
+}
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
  *  building materials already.) */
-export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare } = atHand(at)): number {
+export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
   const part = partOf(kind);
-  if (way === 'out') return Math.min(unitsOf(mayTake(crate, getIdentityPub(), at.back), kind), part ? Infinity : packRoom(pack));
+  if (way === 'out') return Math.min(unitsOf(mayTake(crate, getIdentityPub(), at.back), kind), part ? takes[part] : packRoom(pack));
   const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), part ? Infinity : at.left()));
   return Math.min(part ? spare[part] : unitsOf(pack, kind), unitsOf(crate.owes, kind) + room);
 }

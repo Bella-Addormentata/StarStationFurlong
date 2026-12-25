@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { ROOM_STATE_WAIT_MS, roomStateIn, setRoomStateArrivedCheck } from './croupier';
 import { stillShort } from './moduleBuild';
-import { addMaterials, bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
+import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
 import { oreOf } from './ore';
 import type { OreCount } from './ore';
@@ -78,6 +78,8 @@ describe('a press at the workshop', () => {
   });
 
   it('makes no more than the ship around it can carry, beside what a build there waits for', async () => {
+    const ship = new Y.Doc();
+    bindModuleBuildDoc(ship, 'home');
     carry({ iron: 40, silica: 6 });
     expect(await press('beam:all', 7)).toEqual({ made: 'beam', line: '+7 STEEL BEAMS' });
     for (const act of ['beam:one', 'insulation:all'] as const) expect(await press(act, 0)).toEqual({ made: null, line: 'THE SHIP CAN CARRY NO MORE' });
@@ -91,6 +93,11 @@ describe('a press at the workshop', () => {
     expect(await press('beam:all', 0)).toEqual({ made: 'beam', line: `+${beam - 1} STEEL BEAMS` });
     expect([stock()[0], stillShort(readRoomBuilds()).beam]).toEqual([7 + beam, 0]);
     expect(await press('beam:all', 1)).toEqual({ made: 'beam', line: '+1 STEEL BEAM' });
+    // But it goes on with nothing, whatever it is short of, once the ship has more records than one read takes.
+    carry({ iron: 0, silica: 9 });
+    expect(await press('insulation:one', 0)).toEqual({ made: 'insulation', line: '+1 INSULATION BLANKET' });
+    for (let i = 0; i < MAX_BUILD_SCAN; i++) ship.getMap('moduleBuild').set(`junk:${i}`, 0);
+    expect(await press('insulation:one', 0)).toEqual({ made: null, line: 'THE SHIP CAN CARRY NO MORE' });
   });
 
   it('adds to what there was before', async () => {

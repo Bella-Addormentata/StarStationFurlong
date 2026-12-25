@@ -242,9 +242,11 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
 
 /** 📦 What the ship has aboard beside the robots' ore: units in its crates, 🧱 and of
  *  building materials that no build aboard will use. (What one will is as good as part of
- *  the ship, or a small one could never get enough aboard to be made longer.) */
+ *  the ship, or a small one could never get enough aboard to be made longer.) Where nobody
+ *  can tell how many those are, they are more than any ship can carry. */
 function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number } {
-  const [crates, parts] = [unitsInCrates(doc), Object.values(spareIn(doc)).reduce((sum, n) => sum + n, 0)];
+  const spare = spareIn(doc);
+  const [crates, parts] = [unitsInCrates(doc), spare ? Object.values(spare).reduce((sum, n) => sum + n, 0) : MOST_CRATED];
   return { crates, parts, cargo: Math.min(MOST_CRATED, crates + parts) };
 }
 

@@ -11,7 +11,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => me.id }));
 import { MOST_CRATED } from './crates';
 import { setRoomStateArrivedCheck } from './croupier';
 import { billOf, noMaterials } from './moduleBuild';
-import { addMaterials, bindModuleBuildDoc, startModuleBuild } from './moduleBuildDoc';
+import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
 import { ORES, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
@@ -296,6 +296,23 @@ describe('the robots of a ship', () => {
     ship.on('update', wrote);
     for (let s = 0; s < 5; s++) tendRobotDig(HERE);
     expect([shipLoad().units, wrote.mock.calls.length]).toEqual([MOST_CRATED + 36, 1]);
+  });
+
+  it('stop, too, when the ship has so many records of its building materials that nobody can tell how many there are', () => {
+    resize(ship, 1, 2);
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + 10 * MIN);
+    const map = ship.getMap('moduleBuild');
+    for (let i = 0; i < MAX_BUILD_SCAN; i++) map.set(`stock:p${i}`, noMaterials());
+    tendRobotDig(HERE);
+    expect([shipLoad().units, diggerAt('a')!.doing]).toEqual([10, 'digging']);
+    map.set('stock:one-more', noMaterials());
+    tendRobotDig(HERE);
+    at(NOON + 30 * MIN);
+    expect([diggerAt('a')!.doing, held('a')]).toEqual(['laden', 10]);
+    const { units, limit } = shipLoad();
+    expect(units).toBeGreaterThan(limit);
   });
 
   it('have the ship at the size that it says itself, or the usual one while it says none that makes sense', () => {

@@ -390,10 +390,11 @@ export function readRoomBuilds(now = Date.now()): RoomBuilds {
   return readIn(ensureMap(), now);
 }
 
-/** What any room's doc has of building materials that none of its open builds will use. */
-export function spareIn(doc: Y.Doc): Materials {
-  const { stock, builds } = indexBuilds(doc.getMap('moduleBuild'));
-  return beside(stock, shareOut(stock, builds));
+/** What any room's doc has of building materials that none of its open builds will use, or
+ *  null where nobody can tell, as it has more records than one read takes. */
+export function spareIn(doc: Y.Doc): Materials | null {
+  const { stock, builds, partial } = indexBuilds(doc.getMap('moduleBuild'));
+  return partial ? null : beside(stock, shareOut(stock, builds));
 }
 
 /** The jobs whose labor is all done, to be ended (docking.ts endBuild, main.ts
@@ -662,6 +663,15 @@ export interface CratedParts {
 export function cratedParts(pack: string): CratedParts {
   const there = ensureMap().get(cratedKey(pack));
   return isDoneJob(there) ? { used: there.used, back: there.back } : { used: noMaterials(), back: noMaterials() };
+}
+
+/** …how much more of it can be noted: as good as any number, up to what a record may say, but
+ *  none where the room has more records than one read takes, or would with theirs… */
+export function cratedLeft(pack: string): CratedParts {
+  const [map, was] = [ensureMap(), cratedParts(pack)];
+  const most = map.size + (map.has(cratedKey(pack)) ? 0 : 1) > MAX_BUILD_SCAN ? 0 : MAX_MATERIAL;
+  const left = (which: keyof CratedParts): Materials => eachKind((k) => Math.max(0, most - was[which][k]));
+  return { used: left('used'), back: left('back') };
 }
 
 /** …and note all there ever was, as their pack has it: as noteMade does. (Never more than a

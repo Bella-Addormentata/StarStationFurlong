@@ -93,6 +93,11 @@ describe('the panel', () => {
     // The ship has them aboard already, and so they go in when no ore does; a full pack is no matter to them.
     expect(words({ ...bare, pack: oreOf({ ice: 50 }), left: 0 })).toContain('building materials together. PUT IN, out of this room’s building materials + 30 STEEL BEAMS WHO');
     expect(words({ crate: crate({ beam: 5 }), pack: oreOf({ ice: 50 }) })).not.toContain('Your pack is full.');
+    // Where the room can't note any more of them they stay in there, and it says why to who could take them out.
+    const why = 'Its building materials cannot come out here: this room has too many building records to add them to.';
+    expect(words({ crate: crate({ iron: 2, beam: 5 }), fits: fits({}, { iron: 2 }) })).toContain(`− 2 IRON ORE ${why} WHO`);
+    expect(words({ crate: crate({ beam: 5 }), me: 'cy-key' })).not.toContain(why);
+    expect(words({ crate: crate({ iron: 2 }) })).not.toContain(why);
   });
 
   it('says why nothing more goes in or out', () => {
