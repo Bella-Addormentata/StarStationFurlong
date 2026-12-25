@@ -11,10 +11,11 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 import type { Stays } from './armsHere';
 import { createCrateUI } from './crateUI';
 import { bindCratesDoc, crateOf } from './cratesDoc';
-import { moveOre, newCrate } from './cratesHere';
+import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
-import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { noMaterials } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 
@@ -31,11 +32,11 @@ function play(who: typeof bo, ore: Parameters<typeof oreOf>[0]): void {
 }
 
 /** The panel, as far as it needs a document. */
-function atCrate() {
+function atCrate(edits = false, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createCrateUI({ itemId: id, left: () => Infinity, people: () => [bo], editsRoom: () => false, stays: () => why, pickUp });
+  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], editsRoom: () => edits, stays: () => why, pickUp });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }
@@ -54,7 +55,7 @@ beforeEach(async () => {
   writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   play({ key: 'ann-key', name: 'Ann' }, { iron: 20 });
   id = (newCrate(() => ({ x: 1, z: 2 })) as { id: string }).id;
-  await moveOre(id, 'in', 'iron', 5, { left: () => Infinity, back: noOre() });
+  await moveCargo(id, 'in', 'iron', 5, { left: () => Infinity, editsRoom: () => true, back: noOre() });
 });
 
 it('moves as much as is picked, and lets the owner name others', async () => {
@@ -67,6 +68,24 @@ it('moves as much as is picked, and lets the owner name others', async () => {
   expect(crateOf(id)!.label.opens).toEqual([bo]);
   await press('for:nobody');
   expect(crateOf(id)!.label.opens).toEqual([]);
+});
+
+it('has the room’s own building materials put in, by who may edit it, and taken out to build with', async () => {
+  addMaterials({ ...noMaterials(), beam: 30, copper: 4 });
+  expect(atCrate().panel.innerHTML).not.toContain('building materials');
+  // (The ship around it can carry no more ore, but it has these aboard.)
+  const { panel, press } = atCrate(true, 0);
+  expect(panel.innerHTML).toMatch(/The ship can carry no more ore.*\+ 30 STEEL BEAMS.*\+ 4 COPPER PIPES/s);
+  await press('in:iron');
+  await press('in:beam');
+  await press('amount:1');
+  await press('in:pipe');
+  expect([crateOf(id)!.ore, readRoomBuilds().stock]).toEqual([{ ...oreOf({ iron: 5 }), beam: 30, pipe: 1 }, { ...noMaterials(), copper: 3 }]);
+  await press('amount:10');
+  await press('out:beam');
+  await press('out:nothing');
+  expect([crateOf(id)!.ore.beam, readRoomBuilds().stock.beam, readPack()]).toEqual([20, 10, oreOf({ iron: 15 })]);
+  expect(panel.innerHTML).toMatch(/TAKE OUT, for this room to build with.*− 10 STEEL BEAMS.*− 1 COPPER PIPE/s);
 });
 
 it('has it picked up, by who can, and says when it is only too heavy for that', async () => {

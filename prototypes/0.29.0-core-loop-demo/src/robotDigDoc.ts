@@ -13,7 +13,8 @@
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
  * leaves them, when it is made longer or shorter, when there is more or less in
- * its crates, when a new day's rocks are up, and when a hopper is emptied.
+ * its crates or of its building materials, when a new day's rocks are up, and when
+ * a hopper is emptied.
  * With nobody aboard, whoever comes next works out what was dug meanwhile.
  *
  * Each game (every time a page joins the room) has keys of its own, and clears
@@ -29,15 +30,18 @@
  * pack may have a count for either, and all of that came out of the one hopper.
  *
  * Which robots dig is in the `robot` map (robotDoc.ts), as their routine, how
- * big the ship is in `floorPlan` (floorPlanDoc.ts), and what its crates have in
- * them in `crates` (cratesDoc.ts). Rebinds per join from main.ts, like oreDoc.
+ * big the ship is in `floorPlan` (floorPlanDoc.ts), what its crates have in them
+ * in `crates` (cratesDoc.ts), and what it has of building materials in
+ * `moduleBuild` (moduleBuildDoc.ts). Rebinds per join from main.ts, like oreDoc.
  */
 
 import * as Y from 'yjs';
+import { MOST_CRATED } from './crates';
 import { unitsInCrates } from './cratesDoc';
 import { DEFAULT_DIMS, isRoomDims } from './floorPlanDoc';
 import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
+import { spareIn } from './moduleBuildDoc';
 import { readDug } from './oreDoc';
 import { tookAll } from './orePack';
 import { ROCK_DAY_MS, nextRocksAt, rockDay, seamsOfDay } from './oreRocks';
@@ -236,15 +240,23 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
   return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** What the ship has in its hoppers as of now, and in its crates. */
+/** 📦 What the ship has aboard beside the robots' ore: units in its crates, 🧱 and of
+ *  building materials that no build aboard will use. (What one will is as good as part of
+ *  the ship, or a small one could never get enough aboard to be made longer.) */
+function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number } {
+  const [crates, parts] = [unitsInCrates(doc), Object.values(spareIn(doc)).reduce((sum, n) => sum + n, 0)];
+  return { crates, parts, cargo: Math.min(MOST_CRATED, crates + parts) };
+}
+
+/** What the ship has in its hoppers as of now, in its crates, and of building materials. */
 export function shipLoad(now = Date.now()): ShipLoad {
   const robots = digNow(now)?.book.robots ?? {};
   const doc = ensureMap().doc!;
-  const cargo = unitsInCrates(doc);
+  const { crates, parts, cargo } = besides(doc);
   return {
     robots: Object.values(robots).filter((r) => r.works).length,
     units: loadOf({ robots, cargo }),
-    cargo,
+    crates, parts,
     limit: loadLimit(tilesOf(doc)),
   };
 }
@@ -313,7 +325,7 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const doc = map.doc!;
   const { book: was, read, world } = readRecords(map, now);
   const ship: ShipNow = {
-    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo: unitsInCrates(doc), hasDock: (dock) => robotDockPlaced(doc, dock),
+    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo: besides(doc).cargo, hasDock: (dock) => robotDockPlaced(doc, dock),
   };
   const taken = owed(map, was);
   if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;

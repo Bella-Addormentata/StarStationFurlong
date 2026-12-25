@@ -236,13 +236,13 @@ describe("a ship's mining robots", () => {
       expect(p.innerHTML).not.toContain('CARGO');
       set('dig');
       vi.advanceTimersByTime(1000);
-      expect(p.innerHTML).toContain('1 robot mining · 0 of 100 units of ore');
+      expect(p.innerHTML).toContain('1 robot mining · 0 of 100 units');
       set('idle');
       vi.advanceTimersByTime(1000);
       expect(p.innerHTML).not.toContain('CARGO');
       set('dig');
       vi.advanceTimersByTime(3 * 60_000);
-      expect(row.innerHTML).toContain('1 robot mining · 3 of 100 units of ore');
+      expect(row.innerHTML).toContain('1 robot mining · 3 of 100 units');
     });
   });
 });

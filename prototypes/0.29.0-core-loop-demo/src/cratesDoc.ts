@@ -2,8 +2,8 @@
  * 📦 `crates` map binding: the crates in this room (crates.ts).
  *
  *   `crate:<id>`       → what it says on it: whose it is, and who may open it
- *   `pack:<id>:<pack>` → all that ever went out of one player's pack into it, and all
- *                        that came back
+ *   `pack:<id>:<pack>` → all that the player with this pack ever put into it, and all
+ *                        that they took out
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -95,6 +95,11 @@ export const crateOf = (id: string): Crate | undefined => crates().find((crate) 
  *  too: they are aboard a ship like the rest. */
 export const unitsInCrates = (doc = boundDoc): number =>
   Math.min(MOST_CRATED, (doc === boundDoc ? crates() : cratesIn(doc!)).reduce((sum, { ore }) => sum + oreTotal(ore), 0));
+
+/** Do this to the room in one go, so that nobody ever hears of half of it. */
+export function atOnce(what: () => void): void {
+  if (docAlive()) boundDoc!.transact(what);
+}
 
 /** What the room has down between one pack and a crate… */
 export function crateCountOf(id: string, pack: string): CrateCount {

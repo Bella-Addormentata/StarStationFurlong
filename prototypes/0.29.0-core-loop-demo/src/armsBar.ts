@@ -9,8 +9,9 @@
 import { ARMS_UNITS, JACK, armsWords, cargo } from './arms';
 import type { Held } from './arms';
 import type { NotDown, Stays } from './armsHere';
+import { cargoList } from './cargo';
 import { MAX_CRATES } from './crates';
-import { oreList, oreTotal } from './ore';
+import { oreTotal } from './ore';
 
 const COMING = 'This room is still coming in: try again in a moment.';
 const BARE = 'Nobody has furnished this module yet. Its owner has to come here first.';
@@ -57,8 +58,8 @@ export function noSeatWords(held: Held, what: string): string {
   return `${held.load ? 'Set down what is on your pallet jack, and let go of it,' : 'Let go of your pallet jack'} before you ${what}.`;
 }
 
-/** What there is to know of the thing in one's arms: a crate with its ore. */
-const carriedWords = (held: Held): string => armsWords(held) + (held.crate && oreTotal(held.crate.ore) > 0 ? ` with ${oreList(held.crate.ore)}` : '');
+/** What there is to know of the thing in one's arms: a crate with what is in it. */
+const carriedWords = (held: Held): string => armsWords(held) + (held.crate && oreTotal(held.crate.ore) > 0 ? ` with ${cargoList(held.crate.ore)}` : '');
 
 /** What a player has with them, and how. */
 export function withThem(held: Held): string {

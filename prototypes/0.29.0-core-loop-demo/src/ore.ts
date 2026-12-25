@@ -79,6 +79,11 @@ export function lessOre(a: OreCount, b: OreCount): OreCount {
   return joined(a, b, (n, less) => Math.max(0, n - less));
 }
 
+/** The lower of two counts for each kind. */
+export function leastOre(a: OreCount, b: OreCount): OreCount {
+  return lessOre(a, lessOre(a, b));
+}
+
 /** Units in all, whatever the kind. */
 export function oreTotal(ore: OreCount): number {
   return Object.values(ore).reduce((sum, n) => sum + n, 0);

@@ -8,10 +8,11 @@
  */
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { placeScreen } from './machineScreen';
+import { MATERIAL_LOOKS } from './materialShapes';
+import { MATERIALS } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
 import { paintWorkshopIdle } from './workshopScreen';
 
@@ -31,50 +32,6 @@ const EMBER = new THREE.Color(0x7a2a0a);
 const FLARE = new THREE.Color(0xffc070);
 const HOT = new THREE.Color(0xff6a1c);
 
-/** An I-beam lying along x, standing on y = 0. */
-function beamShape(length: number, height: number): THREE.BufferGeometry {
-  const plate = height * 0.2;
-  return mergeGeometries([
-    new THREE.BoxGeometry(length, plate, height).translate(0, plate / 2, 0),
-    new THREE.BoxGeometry(length, height, plate).translate(0, height / 2, 0),
-    new THREE.BoxGeometry(length, plate, height).translate(0, height - plate / 2, 0),
-  ]);
-}
-
-/** A blanket rolled up along x, with its two straps, standing on y = 0. */
-function rollShape(length: number, height: number): THREE.BufferGeometry {
-  const r = height / 2;
-  const along = (radius: number, long: number, x: number) => new THREE.CylinderGeometry(radius, radius, long, 18).rotateZ(Math.PI / 2).translate(x, r, 0);
-  return mergeGeometries([along(r * 0.94, length, 0), along(r, length * 0.06, -length * 0.28), along(r, length * 0.06, length * 0.28)]);
-}
-
-/** A length of pipe along x, open right through, with a collar at either end,
- *  standing on y = 0. */
-function pipeShape(length: number, height: number): THREE.BufferGeometry {
-  const r = height / 2;
-  const [hole, wall, collar] = [r * 0.5, r * 0.72, length * 0.12];
-  const outline = [[hole, 0], [r, 0], [r, collar], [wall, collar], [wall, length - collar], [r, length - collar], [r, length], [hole, length], [hole, 0]];
-  // Every corner twice, for a hard edge.
-  const points = outline.flatMap(([x, y]) => [new THREE.Vector2(x, y), new THREE.Vector2(x, y)]);
-  return new THREE.LatheGeometry(points, 18).rotateZ(Math.PI / 2).translate(length / 2, r, 0);
-}
-
-/** A hull plate lying flat, its rim raised and a bolt in every corner, standing
- *  on y = 0. */
-function plateShape(length: number, height: number): THREE.BufferGeometry {
-  const [deep, thick] = [length * 0.72, height * 0.4];
-  const rim = height * 0.24;
-  const bar = (long: number, wide: number, x: number, z: number) => new THREE.BoxGeometry(long, rim, wide).translate(x, thick + rim / 2, z);
-  const bolts = [-1, 1].flatMap((x) => [-1, 1].map((z) => (
-    new THREE.CylinderGeometry(height * 0.2, height * 0.24, height * 0.3, 8).translate(x * length * 0.36, thick + height * 0.15, z * deep * 0.33)
-  )));
-  return mergeGeometries([
-    new THREE.BoxGeometry(length, thick, deep).translate(0, thick / 2, 0),
-    ...[-1, 1].flatMap((side) => [bar(length, rim, 0, side * (deep - rim) / 2), bar(rim, deep, side * (length - rim) / 2, 0)]),
-    ...bolts,
-  ]);
-}
-
 /** How far 0 to 1 a stretch of the work from `from` to `to` has come. */
 const part = (t: number, from: number, to: number): number => THREE.MathUtils.smoothstep(t, from, to);
 
@@ -83,12 +40,9 @@ export function buildWorkshop(ctx: BuildCtx): void {
   const steel = (): THREE.MeshStandardMaterial => m(0x4a5568, 0.55, 0.5);
   const dark = (): THREE.MeshStandardMaterial => m(0x1f2733, 0.65, 0.4);
   const amber = (): THREE.MeshStandardMaterial => m(0xd4a84b, 0.45, 0.45);
-  const looks: Record<MaterialKind, { shape: (length: number, height: number) => THREE.BufferGeometry; skin: () => THREE.MeshStandardMaterial }> = {
-    beam: { shape: beamShape, skin: () => m(0x8b97a3, 0.4, 0.75) },
-    insulation: { shape: rollShape, skin: () => m(0xd9c38f, 0.35, 0.35) },
-    copper: { shape: pipeShape, skin: () => m(0xc9744a, 0.3, 0.7) },
-    plate: { shape: plateShape, skin: () => m(0xd3dae0, 0.35, 0.6) },
-  };
+  /** One of what it makes, so long and so high. */
+  const made = (kind: MaterialKind, length: number, height: number, ...at: [x: number, y: number, z: number, ry?: number]) => (
+    place(MATERIAL_LOOKS[kind].shape(length, height), m(...MATERIAL_LOOKS[kind].skin), ...at));
   place(new THREE.BoxGeometry(1.9, 0.1, 0.86), dark(), 0, 0.05, 0);
 
   // The hopper, with ore in it.
@@ -131,12 +85,11 @@ export function buildWorkshop(ctx: BuildCtx): void {
   // its front.
   place(new THREE.BoxGeometry(0.54, 0.62, 0.62), steel(), -0.64, 0.41, 0.04);
   place(new THREE.BoxGeometry(0.58, 0.04, 0.68), dark(), -0.64, 0.74, 0.04);
-  place(beamShape(0.56, 0.14), looks.beam.skin(), -0.43, 0.76, 0.04, Math.PI / 2);
-  place(rollShape(0.5, 0.2), looks.insulation.skin(), -0.81, 0.76, 0.04, Math.PI / 2);
-  for (const [x, y] of [[-0.655, 0.76], [-0.56, 0.76], [-0.608, 0.842]]) place(pipeShape(0.54, 0.09), looks.copper.skin(), x, y, 0.04, Math.PI / 2);
+  made('beam', 0.56, 0.14, -0.43, 0.76, 0.04, Math.PI / 2);
+  made('insulation', 0.5, 0.2, -0.81, 0.76, 0.04, Math.PI / 2);
+  for (const [x, y] of [[-0.655, 0.76], [-0.56, 0.76], [-0.608, 0.842]]) made('copper', 0.54, 0.09, x, y, 0.04, Math.PI / 2);
   for (const [i, z] of [-0.31, -0.35].entries()) {
-    const plate = place(plateShape(0.46, 0.05), looks.plate.skin(), -0.64 + i * 0.05, 0.27, z);
-    plate.rotation.x = -Math.PI / 2 + 0.12;
+    made('plate', 0.46, 0.05, -0.64 + i * 0.05, 0.27, z).rotation.x = -Math.PI / 2 + 0.12;
   }
 
   // What comes out: one of each kind, waiting in the box behind the pane
@@ -148,14 +101,14 @@ export function buildWorkshop(ctx: BuildCtx): void {
     pressed: number;
   }
   const products = new Map<MaterialKind, Product>();
-  for (const [kind, { shape, skin }] of Object.entries(looks)) {
-    const mesh = place(shape(0.42, 0.09), skin(), 0, DECK_Y, IN_THE_BOX) as Product['mesh'];
+  for (const { kind } of MATERIALS) {
+    const mesh = made(kind, 0.42, 0.09, 0, DECK_Y, IN_THE_BOX) as Product['mesh'];
     mesh.material.emissive.copy(HOT);
     mesh.material.emissiveIntensity = 0;
     const { z: deep } = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
     const pressed = Math.min(1, BOX_DEEP / deep);
     mesh.scale.z = pressed;
-    products.set(kind as MaterialKind, { mesh, pressed });
+    products.set(kind, { mesh, pressed });
   }
 
   let left = 0;

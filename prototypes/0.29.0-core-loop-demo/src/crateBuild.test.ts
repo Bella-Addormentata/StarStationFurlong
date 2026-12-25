@@ -1,13 +1,16 @@
-// crateBuild.ts tests: a crate stands within its tile, shows what is in it, a lump a unit,
-// and says whose it is.
+// crateBuild.ts tests: a crate stands within its tile, shows all that is in it, one thing a
+// unit, and says whose it is.
 
 import * as THREE from 'three';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { Cargo } from './cargo';
 import { buildCrate, showCrate } from './crateBuild';
 import { CRATE_LIMIT } from './crates';
 import type { Crate } from './crates';
+import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
-import { noOre, oreInfo, oreOf } from './ore';
+import { MATERIAL_LOOKS } from './materialShapes';
+import { noOre, oreInfo } from './ore';
 
 /** What is written on the plate, with the size of each line. */
 let written: string[] = [];
@@ -32,48 +35,100 @@ function build(): THREE.Group {
       group.add(mesh);
       return mesh;
     },
+    attach: (part: THREE.Object3D) => { group.add(part); },
   } as unknown as BuildCtx);
   return group;
 }
-const crate = (ore: Parameters<typeof oreOf>[0], opens: Crate['label']['opens'] = []): Crate =>
-  ({ id: 'crate-a', label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens }, ore: oreOf(ore), owes: noOre(), stands: true });
-const oreIn = (group: THREE.Group): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> =>
-  group.children.find((o) => ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).vertexColors) as never;
-/** The colours of the lumps that show, one after the other. */
-function lumps(group: THREE.Group): number[] {
-  const { geometry } = oreIn(group);
-  const [color, each] = [geometry.getAttribute('color'), geometry.getAttribute('position').count / CRATE_LIMIT];
-  const shown = geometry.drawRange.count / each;
-  expect(Number.isInteger(shown)).toBe(true);
-  return Array.from({ length: shown }, (_, i) => new THREE.Color().fromBufferAttribute(color as THREE.BufferAttribute, i * each).getHex());
-}
+const crate = (cargo: Partial<Cargo>, opens: Crate['label']['opens'] = []): Crate =>
+  ({ id: 'crate-a', label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens }, ore: { ...noOre(), ...cargo }, owes: noOre(), stands: true });
 
-it('stands on the floor within its tile, however full, with the lumps between its sides', () => {
+type Many = THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+const piles = (group: THREE.Group): Many[] => group.children.filter((o): o is Many => o instanceof THREE.InstancedMesh);
+/** Each thing in it: its colour, which is another for each kind, and where it lies. */
+const things = (group: THREE.Group): Array<{ color: number; box: THREE.Box3 }> => piles(group).flatMap((many) => Array.from({ length: many.count }, (_, i) => {
+  const [at, color] = [new THREE.Matrix4(), new THREE.Color(1, 1, 1)];
+  many.getMatrixAt(i, at);
+  if (many.instanceColor) many.getColorAt(i, color);
+  return { color: color.multiply(many.material.color).getHex(), box: new THREE.Box3().setFromBufferAttribute(many.geometry.clone().applyMatrix4(at).getAttribute('position') as THREE.BufferAttribute) };
+}));
+const colors = (group: THREE.Group): number[] => things(group).map(({ color }) => color);
+const [IRON, ICE] = [oreInfo('iron').color, oreInfo('ice').color];
+const [BEAM, PLATE, BLANKET, PIPE] = (['beam', 'plate', 'insulation', 'copper'] as const).map((kind) => MATERIAL_LOOKS[kind].skin[0]);
+
+it('stands on the floor within its tile, however full, with what is in it between its sides', () => {
   const group = build();
-  showCrate(group, crate({ iron: 50 }));
   const all = new THREE.Box3().setFromObject(group, true);
   expect(all.min.y).toBeCloseTo(0);
   expect(Math.max(-all.min.x, all.max.x, -all.min.z, all.max.z)).toBeLessThanOrEqual(0.5);
-  const heap = new THREE.Box3().setFromObject(oreIn(group), true);
-  expect(Math.max(-heap.min.x, heap.max.x, -heap.min.z, heap.max.z)).toBeLessThan(0.43 - 0.035);
-  expect(heap.min.y).toBeGreaterThan(0.08); // (in its floor, but not through it)
+  for (const kind of ['iron', 'beam', 'plate', 'insulation', 'pipe']) {
+    showCrate(group, crate({ [kind]: 50 }));
+    expect(things(group)).toHaveLength(CRATE_LIMIT);
+    const heap = things(group).reduce((sum, { box }) => sum.union(box), new THREE.Box3());
+    expect(Math.max(-heap.min.x, heap.max.x, -heap.min.z, heap.max.z), kind).toBeLessThan(0.43 - 0.035);
+    expect(heap.min.y, kind).toBeGreaterThan(0.08); // (in its floor, but not through it)
+    expect([heap.max.y > 0.62, heap.max.y < 0.72], kind).toEqual([true, true]); // (over its rim)
+    for (const many of piles(group)) expect(many.boundingBox!.containsBox(heap), kind).toBe(true);
+  }
 });
 
-it('has a lump in it for each unit, in the colour of its kind', () => {
+it('has a lump in it for each unit of ore, in the colour of its kind', () => {
   const group = build();
-  expect(lumps(group)).toEqual([]);
-  const { version } = oreIn(group).geometry.getAttribute('color') as THREE.BufferAttribute;
+  expect(colors(group)).toEqual([]);
   showCrate(group, crate({ iron: 3, ice: 1 }));
-  expect((oreIn(group).geometry.getAttribute('color') as THREE.BufferAttribute).version).toBe(version + 1);
-  const [iron, ice] = [oreInfo('iron').color, oreInfo('ice').color];
-  expect(lumps(group).sort()).toEqual([iron, iron, iron, ice].sort());
+  expect(colors(group).sort()).toEqual([IRON, IRON, IRON, ICE].sort());
   showCrate(group, crate({ iron: 50 }));
-  expect(lumps(group)).toEqual(Array.from({ length: 50 }, () => iron));
+  expect(colors(group)).toEqual(Array.from({ length: 50 }, () => IRON));
   // Two who put something in while out of touch can make it more than it holds.
   showCrate(group, crate({ iron: 70 }));
-  expect(lumps(group)).toHaveLength(50);
+  expect(colors(group)).toHaveLength(50);
   showCrate(group, undefined);
-  expect(lumps(group)).toEqual([]);
+  expect(colors(group)).toEqual([]);
+});
+
+it('has building materials in it as what they are, stacked at its left end, and the ore beside them', () => {
+  const group = build();
+  const made = [BEAM, PLATE, BLANKET, PIPE];
+  expect(new Set([IRON, ICE, ...made]).size).toBe(6);
+  showCrate(group, crate({ iron: 5, beam: 12, plate: 9, insulation: 7, pipe: 6 }));
+  const middles = (color: number): number[] => things(group).filter((one) => one.color === color).map(({ box }) => (box.min.x + box.max.x) / 2);
+  expect([...made, IRON].map((color) => middles(color).length)).toEqual([12, 9, 7, 6, 5]);
+  // (Left as one stands before it: its front is at −z.)
+  for (const [a, b] of [[BEAM, PLATE], [PLATE, BLANKET], [BLANKET, PIPE], [PIPE, IRON]]) expect(Math.min(...middles(a))).toBeGreaterThan(Math.max(...middles(b)) - 0.03);
+  // From the floor up, and a few of them in the middle, away from its sides.
+  expect(Math.max(...things(group).map(({ box }) => box.min.y))).toBeLessThan(0.45);
+  showCrate(group, crate({ beam: 3, iron: 1 }));
+  for (const { box: { min, max } } of things(group)) expect([Math.max(-min.x, max.x, -min.z, max.z) < 0.23, max.y < 0.35]).toEqual([true, true]);
+  // More than it holds, and more than makes sense.
+  showCrate(group, crate({ iron: 30, beam: 30 }));
+  expect([middles(BEAM).length, middles(IRON).length]).toEqual([30, 20]);
+  showCrate(group, crate({ iron: 1, beam: 9e15, pipe: 9e15 }));
+  expect(colors(group)).toEqual(Array.from({ length: 50 }, () => BEAM));
+});
+
+it('is drawn anew when something else is in it, and seen and clicked wherever it lies, though it was empty at first', () => {
+  const group = build();
+  const down = new THREE.Raycaster(new THREE.Vector3(0.273, 3, -0.273), new THREE.Vector3(0, -1, 0));
+  const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.PerspectiveCamera(60, 1, 0.1, 100).projectionMatrix);
+  group.updateMatrixWorld(true);
+  const versions = (): number[] => piles(group).flatMap(({ instanceMatrix, instanceColor }) => [instanceMatrix.version, ...(instanceColor ? [instanceColor.version] : [])]);
+  const before = versions();
+  expect(before).toHaveLength(6);
+  expect(down.intersectObjects(piles(group))).toEqual([]);
+  for (const many of piles(group)) view.intersectsObject(many);
+  showCrate(group, crate({ iron: 25, beam: 25 }));
+  expect(versions().every((version, i) => version > before[i])).toBe(true);
+  expect(down.intersectObjects(piles(group)).length).toBeGreaterThan(0);
+  group.position.set(5 * Math.tan(Math.PI / 6) + 0.3, -0.4, -5); // (just in the picture, with its one side)
+  group.updateMatrixWorld(true);
+  for (const many of piles(group)) expect(view.intersectsObject(many)).toBe(true);
+});
+
+it('leaves nothing behind once it is gone', () => {
+  const group = build();
+  const gone = vi.fn();
+  for (const many of piles(group)) many.addEventListener('dispose', gone);
+  disposeItemGroup(group);
+  expect(gone).toHaveBeenCalledTimes(5);
 });
 
 it('says whose it is and for whom, long names smaller, and is painted again only for something new', () => {

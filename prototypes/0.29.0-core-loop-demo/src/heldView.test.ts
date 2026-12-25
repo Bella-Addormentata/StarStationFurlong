@@ -124,9 +124,9 @@ describe('a piece in the arms', () => {
   });
 
   it('shows what is in a crate', () => {
-    const ranges = [oreOf({ iron: 3 }), oreOf({ iron: 20 })].map((ore) => meshes(buildHeld({ kind: 'cargo-crate', crate: { label, ore } }).group).map(({ geometry }) => geometry.drawRange.count).filter(Number.isFinite));
-    expect(ranges[0]).toHaveLength(1);
-    expect(ranges[1][0] / ranges[0][0]).toBeCloseTo(20 / 3, 6);
+    const shown = [oreOf({ iron: 3 }), { ...oreOf({ iron: 5 }), beam: 15 }].map((ore) => (
+      meshes(buildHeld({ kind: 'cargo-crate', crate: { label, ore } }).group).flatMap((part) => (part instanceof THREE.InstancedMesh && part.count > 0 ? part.count : []))));
+    expect(shown).toEqual([[3], [5, 15]]);
   });
 
   it('lets go of all it is made of', () => {

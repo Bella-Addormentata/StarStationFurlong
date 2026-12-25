@@ -20,6 +20,11 @@
  *  - `stock:<player>`  the materials one player ever put in;
  *  - `stock:pack:<id>` everything made here of the ore in one player's pack,
  *    which has the count of it (orePack.ts);
+ *  - `done:crates:<pack>` all that the player with this pack ever put into
+ *    crates of the materials, and took out of crates for the room (crates.ts).
+ *    Their pack has that count, too. It is written like a job that is over,
+ *    with what that took and gave back, so every game reckons with it, also
+ *    one that knows no crates (v0.60.0);
  *  - `labor:[site, dockId, startedAt, game]`  one robot's labor on one job
  *    (its site: moduleBuild.ts siteOf), as that game last settled it (putLabor;
  *    labor.ts has the record). `tank-labor:` for that on what is on the hull
@@ -81,6 +86,7 @@ const doneKey = (roomId: string, nth: number) => `done:${roomId}#${nth}`;
  *  (moduleLengthDoc.ts endLengthJob), so the same player's stays of both: what
  *  has been paid is what the module there is took. */
 const lengthKey = (roomId: string) => `done:${roomId}`;
+const cratedKey = (pack: string) => `done:crates:${pack}`;
 /** What every key of a robot's labor at one site begins with. On the outside of
  *  the hull it is another word: v0.57.0 doesn't know those jobs, and would
  *  clear away what it reads as labor on none. */
@@ -91,12 +97,12 @@ let boundDoc: Y.Doc | null = null;
 let buildMap: Y.Map<unknown> | null = null;
 /** The room all this is of. */
 let boundRoom = '';
-const listeners = new Set<() => void>();
+const listeners = new Set<(mine: boolean) => void>();
 
-function notify(): void {
+function notify(mine: boolean): void {
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(mine);
     } catch (err) {
       console.error('[build] listener threw during doc notify:', err);
     }
@@ -112,14 +118,15 @@ export function bindModuleBuildDoc(doc: Y.Doc, roomId = ''): void {
   boundRoom = roomId;
   const map = doc.getMap('moduleBuild');
   buildMap = map;
-  map.observe(() => notify());
+  map.observe((_, { local }) => notify(local));
   // A robot set to building here, or taken off it: its clock starts or stops
   // with the change. Other players' games do this for the changes they make.
   doc.getMap('robot').observe((event) => {
-    if (event.transaction.local) robotsChangedIn(map, event);
-    notify();
+    const mine = event.transaction.local;
+    if (mine) robotsChangedIn(map, event);
+    notify(mine);
   });
-  notify();
+  notify(false);
 }
 
 /** Bound map, lazily falling back to a page-local doc (offline). */
@@ -134,7 +141,8 @@ export function buildRoomId(): string {
   return docAlive() ? boundRoom : '';
 }
 
-export function subscribeModuleBuilds(listener: () => void): () => void {
+/** Told of every change to the builds, the materials and the robots; `mine`: this game's own. */
+export function subscribeModuleBuilds(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -369,17 +377,23 @@ function readIn(map: Y.Map<unknown>, now: number): RoomBuilds {
   const index = indexBuilds(map);
   const robots = map.doc ? robotsWorkingOn(map.doc, 'build') : new Set<string>();
   const shares = shareOut(index.stock, index.builds);
-  const spare = { ...index.stock };
-  const builds = index.builds.map((b) => {
-    const have = shares.get(jobIdOf(b)) ?? noMaterials();
-    for (const k of Object.keys(spare) as Array<keyof Materials>) spare[k] -= have[k];
-    return readBuild(b, { have, work: laborOn(index, b).values(), robots, now });
-  });
-  return { builds, stock: index.stock, spare, robots: [...robots].sort(), partial: index.partial };
+  const builds = index.builds.map((b) => (
+    readBuild(b, { have: shares.get(jobIdOf(b)) ?? noMaterials(), work: laborOn(index, b).values(), robots, now })));
+  return { builds, stock: index.stock, spare: beside(index.stock, shares), robots: [...robots].sort(), partial: index.partial };
 }
+
+/** What there is beside the open builds' shares. */
+const beside = (stock: Materials, shares: ReadonlyMap<string, Materials>): Materials =>
+  [...shares.values()].reduce((left, have) => eachKind((k) => left[k] - have[k]), stock);
 
 export function readRoomBuilds(now = Date.now()): RoomBuilds {
   return readIn(ensureMap(), now);
+}
+
+/** What any room's doc has of building materials that none of its open builds will use. */
+export function spareIn(doc: Y.Doc): Materials {
+  const { stock, builds } = indexBuilds(doc.getMap('moduleBuild'));
+  return beside(stock, shareOut(stock, builds));
 }
 
 /** The jobs whose labor is all done, to be ended (docking.ts endBuild, main.ts
@@ -635,6 +649,29 @@ export function noteMade(pack: string, all: Materials, now = Date.now()): void {
   const is = isMaterials(there) ? there : noMaterials();
   const more = eachKind((k) => Math.max(0, all[k] - is[k]));
   if (anyMaterials(more)) change(now, (map) => map.set(key, addMaterialsTo(is, more)));
+}
+
+/** 📦 All that one player ever put into crates here of the room's materials… */
+export interface CratedParts {
+  used: Materials;
+  /** …and all that they took out of crates for it. */
+  back: Materials;
+}
+
+/** …as the room has it down… */
+export function cratedParts(pack: string): CratedParts {
+  const there = ensureMap().get(cratedKey(pack));
+  return isDoneJob(there) ? { used: there.used, back: there.back } : { used: noMaterials(), back: noMaterials() };
+}
+
+/** …and note all there ever was, as their pack has it: as noteMade does. (Never more than a
+ *  record may say, or it would be written anew for ever.) */
+export function noteCratedParts(pack: string, all: CratedParts, now = Date.now()): void {
+  const was = cratedParts(pack);
+  const most = (which: keyof CratedParts): Materials => eachKind((k) => Math.min(MAX_MATERIAL, Math.max(was[which][k], all[which][k])));
+  const [used, back] = [most('used'), most('back')];
+  const more = eachKind((k) => used[k] - was.used[k] + back[k] - was.back[k]);
+  if (anyMaterials(more)) change(now, (map) => map.set(cratedKey(pack), { job: `crates:${pack}`, used, back } satisfies DoneJob));
 }
 
 /** A job to be started: its record, but for when. */

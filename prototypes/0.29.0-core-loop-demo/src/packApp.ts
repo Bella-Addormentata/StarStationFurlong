@@ -13,6 +13,7 @@
 import { JACK } from './arms';
 import type { Held } from './arms';
 import { withThem } from './armsBar';
+import { cargoList } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
 import type { Crate } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
@@ -23,7 +24,7 @@ import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { PANEL_BAD, panelBar, panelButton, panelLine, panelTitle, showLive } from './machinePanel';
-import { ORES, oreList, oreTotal } from './ore';
+import { ORES, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT, inArms, readPack, subscribePack } from './orePack';
 import { wireButtonKeys } from './phoneKeys';
@@ -55,7 +56,7 @@ function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
   const held = oreTotal(ore);
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
     panelLine(`<b>${esc(crateTitle(label, me))}</b> · ${held} / ${CRATE_LIMIT}`, 'color:#f0c060;'),
-    panelLine(held > 0 ? `${oreList(ore)}.` : 'It is empty.', 'color:#e0e2ee;'),
+    panelLine(held > 0 ? `${cargoList(ore)}.` : 'It is empty.', 'color:#e0e2ee;'),
     owesLine(crate),
     stands ? panelLine(esc(opensLine(label, me))) : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
@@ -80,7 +81,7 @@ export function packPageHtml(page: PackPage): string {
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
-    refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units. Fill it for yourself or for a friend: you say who can open it.`),
+    refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. Fill it for yourself or for a friend: you say who can open it.`),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
     ...here.map((crate) => crateCard(crate, page)),
   ].join('')}</div>`;
@@ -120,7 +121,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps): void {
       const again = what.startsWith('out:') ? what.slice(4) : null;
       const put = again ? putOutAgain(again, deps.find) : newCrate(deps.find);
       refused = typeof put === 'string' ? outRefusal(put) : '';
-      if (typeof put !== 'string') deps.done(again ? '📦 The crate is out again.' : '📦 Your crate is down. Walk up to it to put ore in, and to say who else can open it.');
+      if (typeof put !== 'string') deps.done(again ? '📦 The crate is out again.' : '📦 Your crate is down. Walk up to it to put something in, and to say who else can open it.');
     },
   });
   // (Kept up while it is on screen. As it opens it is drawn anyway.)

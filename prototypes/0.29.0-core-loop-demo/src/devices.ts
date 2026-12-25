@@ -2267,17 +2267,17 @@ export function tendMiners(): void {
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
  *  takes its dock away, sends the ship off or docks it, makes it longer or
- *  shorter, or puts ore in a crate or takes it out: a second later there may be
- *  nobody aboard to do it, and the robots would seem to have gone on as before
- *  all the while. */
+ *  shorter, puts something in a crate or takes it out, or makes building
+ *  materials: a second later there may be nobody aboard to do it, and the robots
+ *  would seem to have gone on as before all the while. */
 export function watchMiners(): () => void {
   const now = (mine: boolean): void => { if (mine) tendMiners(); };
-  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now), subscribeFloorPlan(now), subscribeCrates(now)];
+  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now), subscribeFloorPlan(now), subscribeCrates(now), subscribeModuleBuilds(now)];
   return () => { for (const off of offs) off(); };
 }
 
-/** 📦 Units of ore that can still be put into the crates here: as many as the ship
- *  can carry yet, or any number in a module that is none. */
+/** 📦 Units that can still come aboard here, in a crate or 🧱 as building materials: as many
+ *  as the ship can carry yet, or any number in a module that is none. */
 export function cargoLeft(): number {
   if (!flightCapable(isShipReady())) return Infinity;
   const { units, limit } = shipLoad();
@@ -4774,8 +4774,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         wasHeld = held;
         if (changed) render();
         else if (f.status === 'in-flight' && !writeFlightFigures(f, now)) render();
-        // ⛏️📦 What the mining robots have, by the clock, and the crates. The row
-        // comes and goes with them.
+        // ⛏️📦 What the mining robots have, by the clock, the crates and the
+        // building materials. The row comes and goes with them.
         const cargo = panel?.querySelector<HTMLElement>('[data-helm-cargo]');
         const load = helmLoadHtml(shipLoad(now));
         if (!cargo !== !load) render();

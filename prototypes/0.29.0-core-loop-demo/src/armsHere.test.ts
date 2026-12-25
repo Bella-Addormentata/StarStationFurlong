@@ -15,7 +15,7 @@ import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import { MAX_CRATES } from './crates';
 import { bindCratesDoc, crateOf, unitsInCrates } from './cratesDoc';
-import { letOpen, moveOre, newCrate, type FindSpot } from './cratesHere';
+import { letOpen, moveCargo, newCrate, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -54,7 +54,7 @@ const news = () => movesMade().moves;
 async function crate(units = 0): Promise<string> {
   const put = newCrate(() => ({ x: 5, z: 5 }), 7);
   if (typeof put === 'string') throw new Error(put);
-  if (units > 0) await moveOre(put.id, 'in', 'iron', units, { left: () => Infinity, back: noOre() });
+  if (units > 0) await moveCargo(put.id, 'in', 'iron', units, { left: () => Infinity, editsRoom: () => true, back: noOre() });
   return put.id;
 }
 
@@ -245,7 +245,7 @@ describe('a crate', () => {
   it('is too heavy with more in it than half of what it holds', async () => {
     const id = await crate(ARMS_UNITS + 1);
     expect([await pickUp(id, room()), toPickUp(room())]).toEqual(['heavy', ['chair']]);
-    await moveOre(id, 'out', 'iron', 1, { left: () => Infinity, back: noOre() });
+    await moveCargo(id, 'out', 'iron', 1, { left: () => Infinity, editsRoom: () => true, back: noOre() });
     expect(await pickUp(id, room())).toMatchObject({ id });
   });
 
@@ -352,10 +352,10 @@ describe('a pallet jack', () => {
     letOpen(id, 'all');
     const other = new Y.Doc();
     Y.applyUpdate(other, Y.encodeStateAsUpdate(home));
-    await moveOre(id, 'in', 'iron', 35, { left: () => Infinity, back: noOre() });
+    await moveCargo(id, 'in', 'iron', 35, { left: () => Infinity, editsRoom: () => true, back: noOre() });
     play(bo);
     enter(other, 'home');
-    await moveOre(id, 'in', 'iron', 35, { left: () => Infinity, back: noOre() });
+    await moveCargo(id, 'in', 'iron', 35, { left: () => Infinity, editsRoom: () => true, back: noOre() });
     Y.applyUpdate(home, Y.encodeStateAsUpdate(other));
     enter(home);
     expect(crateOf(id)?.ore).toEqual(oreOf({ iron: 70 }));

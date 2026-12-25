@@ -12,6 +12,7 @@ import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import { bindFurnitureDoc } from './furnitureDoc';
+import { addMaterials, bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
@@ -137,7 +138,7 @@ it('has its mining robots go by the ship\'s new size from the moment that is cha
   off();
   vi.setSystemTime(NOON + 60 * 60_000);
   expect(diggerAt('d1')?.doing).toBe('laden');
-  expect(shipLoad()).toEqual({ robots: 1, units: 25, cargo: 0, limit: 25 });
+  expect(shipLoad()).toEqual({ robots: 1, units: 25, crates: 0, parts: 0, limit: 25 });
 });
 
 it('counts what is in the crates aboard with the robots’ ore, from the moment something is put into one', () => {
@@ -153,10 +154,21 @@ it('counts what is in the crates aboard with the robots’ ore, from the moment 
   expect(cargoLeft()).toBe(90);
   noteCrateCount('crate-a', 'p', { in: oreOf({ iron: 50, silica: 30 }), out: oreOf({ iron: 5 }) });
   off();
-  expect([shipLoad(), cargoLeft()]).toEqual([{ robots: 1, units: 85, cargo: 75, limit: 100 }, 15]);
+  expect([shipLoad(), cargoLeft()]).toEqual([{ robots: 1, units: 85, crates: 75, parts: 0, limit: 100 }, 15]);
   // The robot goes on for as long as there is room beside them.
   vi.setSystemTime(NOON + 60 * 60_000);
   expect([diggerAt('d1')?.doing, shipLoad().units, cargoLeft()]).toEqual(['laden', 100, 0]);
+});
+
+it('counts the building materials aboard, too, from the moment there are more or fewer of them', () => {
+  const { ship } = atRingTenMinutes();
+  bindModuleBuildDoc(ship, 'ship');
+  const off = watchMiners();
+  addMaterials({ beam: 40, plate: 30, insulation: 5, copper: 0 });
+  off();
+  expect(shipLoad()).toEqual({ robots: 1, units: 85, crates: 0, parts: 75, limit: 100 });
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect([diggerAt('d1')?.doing, shipLoad().units]).toEqual(['laden', 100]);
 });
 
 it('leaves a flight home to the game that began it, for a second', () => {
@@ -197,7 +209,7 @@ it('starts and stops a mining robot at once, and gives its ore to the owner alon
   tendRobotDig({ site: 'ring' });
   expect(work.innerHTML).toContain('a unit a minute');
   expect(work.innerHTML).toContain('Hopper: 0 of 50, full in about 50 min.');
-  expect(work.innerHTML).toContain('Ship: 0 of 100 units of ore in all its hoppers.');
+  expect(work.innerHTML).toContain('Ship: 0 of 100 units, all hoppers together.');
   pressIn({ digOre: 'iron' });
   expect(readRobotConfig('d1')).toEqual({ routine: 'dig', ore: 'iron' });
   tendRobotDig({ site: 'ring' }); // the console's own word is that this ship is at a station

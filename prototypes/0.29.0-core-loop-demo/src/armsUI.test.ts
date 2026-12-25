@@ -22,7 +22,7 @@ import { SLIM, boxAt } from './armsFloor';
 import { jackHere } from './armsHere';
 import type { ArmsUI } from './armsUI';
 import { bindCratesDoc, crateOf } from './cratesDoc';
-import { moveOre, newCrate } from './cratesHere';
+import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
@@ -595,7 +595,7 @@ describe('the key', () => {
   it('has a crate with what is in it seen by others, and set down with it', async () => {
     store.set('ssf-ore-pack', JSON.stringify({ iron: 9, id: 'pack1' }));
     const { id } = newCrate(() => ({ x: 0.5, z: 0.5 })) as { id: string };
-    await moveOre(id, 'in', 'iron', 9, { left: () => Infinity, back: noOre() });
+    await moveCargo(id, 'in', 'iron', 9, { left: () => Infinity, editsRoom: () => true, back: noOre() });
     standAt(-0.6, 0.5, Math.PI / 2);
     arms.update(clock += 500);
     arms.key();

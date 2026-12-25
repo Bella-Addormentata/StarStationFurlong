@@ -82,8 +82,8 @@ export interface DigBook {
   /** Tiles of floor that the ship has: what it can carry goes by them. None in a
    *  book from before there was a limit to that. */
   tiles?: number;
-  /** 📦 Units in the ship's crates: they count towards that too. None unless it
-   *  says. */
+  /** 📦 Units in the ship's crates, 🧱 and of its building materials: they count
+   *  towards that too. None unless it says. */
   cargo?: number;
   /** By their charging docks. */
   robots: Record<string, Digger>;
@@ -125,25 +125,27 @@ export function inHopper({ got, out }: Pick<Digger, 'got' | 'out'>): OreCount {
   return lessOre(got, out);
 }
 
-/** Units of ore that a ship with so many tiles of floor can carry, in all its
- *  robots' hoppers and its crates together. What the players have in their packs
- *  is their own, and comes on top. */
+/** Units that a ship with so many tiles of floor can carry: the ore in all its
+ *  robots' hoppers, what is in its crates, and the building materials that no
+ *  build aboard will use, together. What the players have in their packs is their
+ *  own, and comes on top. */
 export function loadLimit(tiles: number | undefined): number {
   return tiles === undefined ? Infinity : tiles * LOAD_PER_TILE;
 }
 
-/** Units in all the hoppers aboard, and in the crates. */
+/** Units in all the hoppers aboard, and beside them. */
 export function loadOf({ robots, cargo = 0 }: Pick<DigBook, 'robots' | 'cargo'>): number {
   return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), cargo);
 }
 
-/** What a ship has in its hoppers and crates, of what it can carry there. */
+/** What a ship has aboard, of what it can carry. */
 export interface ShipLoad {
   /** Robots set to digging. */
   robots: number;
   units: number;
-  /** How many of those are in crates. */
-  cargo: number;
+  /** How many of those are in crates, 🧱 and how many are building materials. */
+  crates: number;
+  parts: number;
   limit: number;
 }
 
@@ -289,7 +291,7 @@ export interface ShipNow {
   stay: ShipStay;
   /** Tiles of floor it has. */
   tiles: number;
-  /** 📦 Units in its crates. */
+  /** 📦 Units in its crates, 🧱 and of its building materials. */
   cargo: number;
   /** Is there a charging dock by that name aboard? */
   hasDock(dock: string): boolean;
@@ -305,8 +307,8 @@ function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
 
 /** Is there something to write down: a robot that joined, left, or goes for
  *  another ore; a dock that went or came back; a ship come to the rocks, or gone
- *  from them, of another size, or with more or less in its crates; or a new day's
- *  rocks? */
+ *  from them, of another size, or with more or less aboard beside what they dug; or
+ *  a new day's rocks? */
 export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, hasDock }: ShipNow, now: number): boolean {
   if (!book) return crew.size > 0;
   const robots = Object.entries(book.robots);

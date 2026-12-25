@@ -1,7 +1,7 @@
 /**
- * 📦 A crate: an open bin with orange corners, like the storage trunk's, with the ore in it
- * for all to see, a lump for each unit, and a plate on its front and back that says whose it
- * is and who else it is for.
+ * 📦 A crate: an open bin with orange corners, like the storage trunk's, with all that is in
+ * it for all to see, a lump of ore or 🧱 a beam, plate, blanket or pipe for each unit, and a
+ * plate on its front and back that says whose it is and who else it is for.
  *
  * World shows what is in it with showCrate, and what is on the plate. Local frame (rot 0):
  * the front is at −z, as at every machine. Pinned by crateBuild.test.ts.
@@ -9,13 +9,16 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CRATE_LIMIT } from './crates';
+import { CARGO, unitsOf } from './cargo';
+import type { Cargo } from './cargo';
 import type { Crate } from './crates';
 import { plateWords } from './cratePanel';
 import type { BuildCtx } from './furniture';
+import { MATERIAL_LOOKS } from './materialShapes';
 import { heap } from './minerGear';
-import { noOre } from './ore';
-import type { OreCount } from './ore';
+import { MATERIALS } from './moduleBuild';
+import type { MaterialKind } from './moduleBuild';
+import { eachOre, noOre } from './ore';
 
 /** The bin, m, and how thick its sides are. */
 const WIDE = 0.86;
@@ -29,28 +32,41 @@ type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: n
 const boxes = (list: readonly Box[]): THREE.BufferGeometry =>
   mergeGeometries(list.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z)));
 
-/** Where the lumps lie, from the floor up: three layers of four by four, the third without
- *  its corners, and the last few on top of them, over the rim. */
+/** Where each unit lies, from the floor up and from the middle out, so that a few of them are
+ *  seen over the sides: three layers of four by four, the third without its corners, and the
+ *  last few on top of them, over the rim. */
+const LAYER_Y = 0.132;
 const LAYERS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = (() => {
-  const four = [-1.5, -0.5, 0.5, 1.5];
-  const all = four.flatMap((x) => four.map((z) => [x, z] as const));
-  const inner = all.filter(([x, z]) => Math.abs(x) + Math.abs(z) < 3);
-  return [all, all, inner, [[-0.6, -1], [0.6, -1], [-1, 0], [0, 0.1], [1, 0], [0.1, 1]]];
+  const four = [1.5, 0.5, -0.5, -1.5];
+  const all = four.flatMap((x) => four.map((z) => [x, z] as const)).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  return [all, all, all.slice(0, 12), [[-0.6, -1], [0.6, -1], [-1, 0], [0, 0.1], [1, 0], [0.1, 1]]];
 })();
-const SPOTS = LAYERS.flatMap((layer, i) => layer.map(([x, z]) => new THREE.Vector3(x * 0.182, FLOOR_Y + 0.075 + i * 0.132, z * 0.182)));
+const SPOTS = LAYERS.flatMap((layer, i) => layer.map(([x, z]) => new THREE.Vector3(x * 0.182, FLOOR_Y + i * LAYER_Y, z * 0.182)));
+/** The same from the left to the right: building materials are stacked at one end, each kind by
+ *  itself, and the ore is heaped beside them. */
+const ACROSS = [...SPOTS.keys()].sort((a, b) => SPOTS[b].x - SPOTS[a].x || SPOTS[b].z - SPOTS[a].z || a - b);
+/** All of them, and what lies there. */
+const HEAP = new THREE.Box3().setFromPoints([...SPOTS, ...SPOTS.map(({ x, y, z }) => new THREE.Vector3(x, y + 0.075, z))]).expandByScalar(0.1);
 
-function lumps(): THREE.BufferGeometry {
-  return mergeGeometries(SPOTS.map((at, i) => new THREE.IcosahedronGeometry(0.098, 0)
-    .scale(1, 0.86, 0.94 + (i % 3) * 0.05).rotateX(i * 1.7).rotateY(i * 2.4).rotateZ(i * 0.9).translate(at.x, at.y, at.z)));
-}
+/** How a lump of ore lies in each spot, every one another way… */
+const LUMP_AT = SPOTS.map(({ x, y, z }, i) => new THREE.Matrix4().compose(
+  new THREE.Vector3(x, y + 0.075, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(i * 1.7, i * 2.4, i * 0.9, 'ZYX')), new THREE.Vector3(1, 0.86, 0.94 + (i % 3) * 0.05),
+));
+/** …and something that was made: in line, if not quite. */
+const MADE_AT = SPOTS.map((at, i) => new THREE.Matrix4().makeRotationY(((i * 5) % 7 - 3) * 0.02).setPosition(at));
+/** How high each of those is, all of them being as long. (A plate is thicker than others are,
+ *  or there would be nothing between one and the next.) */
+const MADE_LONG = 0.174;
+const MADE_HIGH: Readonly<Record<MaterialKind, number>> = { beam: 0.112, plate: 0.066, insulation: 0.126, copper: 0.104 };
+const PLATE_THICK = 2.3;
 
 interface CrateLook {
-  fill(ore: OreCount): void;
+  fill(cargo: Cargo): void;
   /** What the plate says, in two lines. */
   say(words: readonly [string, string]): void;
 }
 
-export function buildCrate({ m, place }: BuildCtx): void {
+export function buildCrate({ m, place, attach }: BuildCtx): void {
   const [half, sideY] = [WIDE / 2, (TALL + FLOOR_Y) / 2];
   const high = TALL - FLOOR_Y;
   place(boxes([
@@ -71,14 +87,21 @@ export function buildCrate({ m, place }: BuildCtx): void {
     ...[-1, 1].flatMap((s): Box[] => [[WIDE + 0.054, 0.03, 0.064, 0, TALL, s * (half - 0.005)], [0.064, 0.03, WIDE - 0.074, s * (half - 0.005), TALL, 0]]),
   ]), m(0xe8760a, 0.5, 0.4), 0, 0, 0);
 
-  const geometry = lumps();
-  const each = geometry.attributes.position.count / SPOTS.length;
-  const colors = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
-  geometry.setAttribute('color', colors);
-  geometry.computeBoundingSphere();
-  const stone = m(0xffffff, 0.75, 0.15);
-  stone.vertexColors = true;
-  place(geometry, stone, 0, 0, 0);
+  /** Any number of one thing, up to a crate full of them. */
+  const manyOf = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(geometry, material, SPOTS.length);
+    // (Or it would go by how many there were as it was first looked for.)
+    [mesh.boundingBox, mesh.boundingSphere] = [HEAP.clone(), HEAP.getBoundingSphere(new THREE.Sphere())];
+    mesh.userData.disposeInstances = () => mesh.dispose();
+    attach(mesh);
+    return mesh;
+  };
+  const ore = manyOf(new THREE.IcosahedronGeometry(0.098, 0), m(0xffffff, 0.75, 0.15));
+  ore.setColorAt(0, new THREE.Color());
+  const made = new Map(MATERIALS.map(({ kind }) => {
+    const { shape, skin } = MATERIAL_LOOKS[kind];
+    return [kind, manyOf(shape(MADE_LONG, MADE_HIGH[kind]).scale(1, kind === 'plate' ? PLATE_THICK : 1, 1), m(...skin))];
+  }));
 
   const canvas = document.createElement('canvas');
   canvas.width = PLATE.w;
@@ -92,14 +115,22 @@ export function buildCrate({ m, place }: BuildCtx): void {
   const tint = new THREE.Color();
   let shown = '';
   const look: CrateLook = {
-    fill(what) {
-      const heaped = heap(what, SPOTS.length, CRATE_LIMIT);
-      for (const [i, color] of heaped.entries()) {
-        tint.set(color);
-        for (let v = i * each; v < (i + 1) * each; v++) colors.setXYZ(v, tint.r, tint.g, tint.b);
+    fill(cargo) {
+      // (Two who fill it at the same time get more into it than it holds, or than is to be seen.)
+      const most = SPOTS.length;
+      const things: Array<readonly [mesh: THREE.InstancedMesh, color?: number]> = [
+        ...CARGO.flatMap(({ kind, part }) => (part ? Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [made.get(part)!] as const) : [])),
+        ...heap(eachOre((kind) => cargo[kind]), most, most).map((color) => [ore, color] as const),
+      ];
+      const all = [ore, ...made.values()];
+      for (const mesh of all) mesh.count = 0;
+      for (const [i, spot] of ACROSS.filter((at) => at < things.length).entries()) {
+        const [mesh, color] = things[i];
+        if (color !== undefined) mesh.setColorAt(mesh.count, tint.set(color));
+        mesh.setMatrixAt(mesh.count++, (mesh === ore ? LUMP_AT : MADE_AT)[spot]);
       }
-      colors.needsUpdate = true;
-      geometry.setDrawRange(0, heaped.length * each);
+      for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
+      ore.instanceColor!.needsUpdate = true;
     },
     say(words) {
       if (words.join('\n') === shown) return;

@@ -7,7 +7,7 @@ import type { DigConsole } from './robotDigPanel';
 const MIN = 60_000;
 const show = (over: Partial<DigConsole> = {}): string => digConsoleHtml({
   mines: true, parked: false, doing: 'digging', at: { ore: 'silica', rock: 'Goose Egg' }, hopper: oreOf({ iron: 14, silica: 9 }), fullIn: 27 * MIN,
-  ship: { robots: 2, units: 38, cargo: 0, limit: 100 }, pack: oreOf({ silica: 12 }), owner: true, ...over,
+  ship: { robots: 2, units: 38, crates: 0, parts: 0, limit: 100 }, pack: oreOf({ silica: 12 }), owner: true, ...over,
 });
 /** The words alone, one line to an element. */
 const wordsOf = (html: string) => html.replace(/<[^>]*>/g, '\n').replace(/\s*\n\s*/g, '\n').trim();
@@ -22,7 +22,7 @@ describe("a mining robot's console", () => {
       'Hopper: 23 of 50, full in about 27 min.',
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
-      'Ship: 38 of 100 units of ore in all its hoppers.',
+      'Ship: 38 of 100 units, all hoppers together.',
       'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE', 'ICE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
@@ -44,7 +44,9 @@ describe("a mining robot's console", () => {
   it.each([
     ['full', {}, 'Its hopper is full'],
     ['laden', {}, 'The ship can carry no more. Take ore out of its robots\' hoppers, and they can dig on. A bigger ship carries more.'],
-    ['laden', { ship: { robots: 1, units: 100, cargo: 60, limit: 100 } }, 'Take ore out of its robots\' hoppers or its crates, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 60, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers or something out of its crates, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 1, parts: 1, limit: 100 } }, 'hoppers or something out of its crates, or take its building materials away in a crate, and they can dig on.'],
     ['bare', { site: 'ring' }, 'There is no more ore to dig today. There are new rocks at midnight UTC.'],
     ['bare', { site: 'ring', ore: 'silica' }, 'There is no more silica to dig today. There are new rocks at midnight UTC.'],
     ['bare', { site: 'moon', ore: 'anorthite' }, 'There is no more anorthite to dig today. There are new rocks at midnight UTC.'],
@@ -73,10 +75,11 @@ describe("a mining robot's console", () => {
   });
 
   it('says when the ship has all it can carry, if that comes before the hopper is full', () => {
-    const over: Partial<DigConsole> = { fullIn: undefined, ladenIn: 13 * MIN, ship: { robots: 4, units: 87, cargo: 0, limit: 100 } };
+    const over: Partial<DigConsole> = { fullIn: undefined, ladenIn: 13 * MIN, ship: { robots: 4, units: 87, crates: 0, parts: 0, limit: 100 } };
     expect(words(over)).toContain('Hopper: 23 of 50.');
-    expect(words(over)).toContain('Ship: 87 of 100 units of ore in all its hoppers, full in about 13 min.');
-    expect(words({ ...over, ship: { ...over.ship!, cargo: 1 } })).toContain('Ship: 87 of 100 units of ore in all its hoppers and crates, full in about 13 min.');
+    expect(words(over)).toContain('Ship: 87 of 100 units, all hoppers together, full in about 13 min.');
+    expect(words({ ...over, ship: { ...over.ship!, crates: 1 } })).toContain('Ship: 87 of 100 units, all hoppers and crates together, full in about 13 min.');
+    expect(words({ ...over, ship: { ...over.ship!, crates: 1, parts: 1 } })).toContain('Ship: 87 of 100 units, all hoppers, crates and building materials together, full in about 13 min.');
   });
 
   it('gives out what is left in the hopper of a robot that does something else now', () => {
@@ -110,11 +113,11 @@ describe('a mining robot aboard', () => {
 
 describe('the helm', () => {
   it('says how much of what the ship can carry its mining robots have, if there are any', () => {
-    const text = (robots: number, units: number) => wordsOf(helmLoadHtml({ robots, units, cargo: 0, limit: 100 }));
+    const text = (robots: number, units: number) => wordsOf(helmLoadHtml({ robots, units, crates: 0, parts: 0, limit: 100 }));
     expect([text(4, 62), text(1, 0), text(0, 30), text(0, 0)])
-      .toEqual(['4 robots mining · 62 of 100 units of ore', '1 robot mining · 0 of 100 units of ore', '30 of 100 units of ore', '']);
-    expect(text(3, 100)).toBe('3 robots mining · 100 of 100 units of ore, full');
+      .toEqual(['4 robots mining · 62 of 100 units', '1 robot mining · 0 of 100 units', '30 of 100 units', '']);
+    expect(text(3, 100)).toBe('3 robots mining · 100 of 100 units, full');
     // More than it can carry: from before it was made shorter.
-    expect(text(3, 130)).toBe('3 robots mining · 130 of 100 units of ore, full');
+    expect(text(3, 130)).toBe('3 robots mining · 130 of 100 units, full');
   });
 });

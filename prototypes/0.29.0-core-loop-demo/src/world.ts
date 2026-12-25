@@ -8315,6 +8315,7 @@ export class World {
         itemId: deviceId,
         screen: machineScreenOf(group),
         machine: workshopHandleOf(group),
+        left: cargoLeft,
       }));
       return;
     }

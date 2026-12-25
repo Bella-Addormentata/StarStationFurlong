@@ -4,11 +4,12 @@ import { expect, it } from 'vitest';
 import type { Held } from './arms';
 import { barHtml, noSeatWords, notDownWords, staysWords, withThem, type BarState } from './armsBar';
 import type { NotDown, Stays } from './armsHere';
+import type { Cargo } from './cargo';
 import { noOre, oreOf } from './ore';
 
 const words = (state: BarState): string => barHtml(state).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (state: BarState): string[] => [...barHtml(state).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
-const crate = (ore = noOre()): Held => ({ kind: 'cargo-crate', crate: { label: { by: { key: 'k', name: 'Ann <b>' }, at: 1, opens: [] }, ore } });
+const crate = (ore: Cargo = noOre()): Held => ({ kind: 'cargo-crate', crate: { label: { by: { key: 'k', name: 'Ann <b>' }, at: 1, opens: [] }, ore } });
 const jack = (load?: Held): Held => ({ kind: 'pallet-jack', ...(load && { load }) });
 
 it('has the player pick something out, or leave it', () => {
@@ -20,7 +21,7 @@ it('says what is in the arms, and has it turned and set down', () => {
   const state = { held: { kind: 'armchair-left' }, why: null } as const;
   expect([words(state), buttons(state)]).toEqual(['✋ In your arms: an armchair. ↻ TURN SET IT DOWN', ['turn', 'down']]);
   expect(words({ ...state, held: crate(oreOf({ iron: 3, ice: 2 })) })).toContain('In your arms: a crate with 3 iron ore and 2 ice.');
-  expect([withThem(crate()), withThem(crate(oreOf({ copper: 1 })))]).toEqual(['✋ In your arms: an empty crate.', '✋ In your arms: a crate with 1 copper ore.']);
+  expect([withThem(crate()), withThem(crate({ ...oreOf({ copper: 1 }), beam: 2 }))]).toEqual(['✋ In your arms: an empty crate.', '✋ In your arms: a crate with 1 copper ore and 2 steel beams.']);
 });
 
 it('says what is on a pallet jack, or has the player lift something, or let go of it', () => {

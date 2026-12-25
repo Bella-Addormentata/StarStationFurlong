@@ -1,15 +1,15 @@
 /**
- * 📦 Crates: how players hand each other ore and ice, and where they keep what their
- * packs have no room for.
+ * 📦 Crates: how players hand each other ore and ice, where they keep what their packs have
+ * no room for, and how building materials get from one room to another (cargo.ts).
  *
  * A crate stands in a room and holds CRATE_LIMIT units, any mix. Anybody there may put
  * something in. It is opened by whoever put it down, and by those they let: players they
  * name, or everybody. Anyone else can take back what they put in by mistake, for as long as
  * they are still at it, and no more.
  *
- * What is in a crate is never written down as such. Each pack has a count of all that ever
- * went out of it into which crate, and of all that came back (orePack.ts), the room has the
- * counts of all packs beside each other (cratesDoc.ts), and what went in, less what came
+ * What is in a crate is never written down as such. Each pack has a count of all that its
+ * player ever put into which crate, and of all that they took out (orePack.ts), the room has
+ * the counts of all packs beside each other (cratesDoc.ts), and what went in, less what came
  * out, is in there. So no game ever writes over what another did. Two who take the last
  * unit without having heard of each other both have it: the crate `owes` one then, and the
  * next one put in makes up for that.
@@ -17,8 +17,8 @@
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
-import { asOreCount, eachOre, lessOre, moreOre, mostOre, noOre } from './ore';
-import type { OreCount } from './ore';
+import type { Cargo } from './cargo';
+import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre } from './ore';
 import { peerName } from './peerName';
 
 /** Units a crate holds: a whole pack. */
@@ -48,19 +48,19 @@ export interface CrateLabel {
   opens: 'all' | readonly Named[];
 }
 
-/** All that ever went out of one pack into a crate, and all that came back. */
+/** All that one pack's player ever put into a crate, and all that they took out. */
 export interface CrateCount {
-  in: OreCount;
-  out: OreCount;
+  in: Cargo;
+  out: Cargo;
 }
 
 export interface Crate {
   id: string;
   label: CrateLabel;
   /** What is in it. */
-  ore: OreCount;
+  ore: Cargo;
   /** What was taken out of it twice, and has to be put in before anything more is in it. */
-  owes: OreCount;
+  owes: Cargo;
   /** It stands in the room. One that doesn't was put away, with what is in it. */
   stands: boolean;
 }
@@ -72,7 +72,7 @@ export const mostCount = (a: CrateCount, b: CrateCount): CrateCount => ({ in: mo
 
 /** What is in a crate, by the counts of all packs, and what it owes. */
 export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owes'> {
-  const all = (way: 'in' | 'out'): OreCount => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
+  const all = (way: 'in' | 'out'): Cargo => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
   const [into, out] = [all('in'), all('out')];
   return { ore: lessOre(into, out), owes: lessOre(out, into) };
 }
@@ -85,8 +85,8 @@ export function mayOpen({ by, opens }: CrateLabel, key: string): boolean {
 /** What a player may take out of it: all there is, or `back`, what they put in since they
  *  came to it, as far as it is still there. (Not all they ever put in: that may be long
  *  gone, and what is in there now somebody else's.) */
-export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: string, back: OreCount): OreCount {
-  return mayOpen(label, key) ? ore : eachOre((kind) => Math.min(ore[kind], back[kind]));
+export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: string, back: Cargo): Cargo {
+  return mayOpen(label, key) ? ore : leastOre(ore, back);
 }
 
 /** The label with a player's name put on it, if one more fits, or taken off if it is
