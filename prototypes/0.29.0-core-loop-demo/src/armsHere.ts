@@ -30,8 +30,8 @@ import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from '.
 import type { KnownOfPiece } from './orePack';
 import { asBay } from './racks';
 import { bayWith, inRack } from './racksHere';
-import { oreIn } from './warehouse';
-import { alongIn, alongOut, dueHere, mayUse, noteAtRack, noteGiven, unsettled } from './warehouseHere';
+import { oreIn, quoteOf } from './warehouse';
+import { alongIn, alongOut, dueHere, mayUse, noteAtRack, noteGiven, shareFor, unsettled } from './warehouseHere';
 import type { Due } from './warehouseHere';
 
 /** What the game knows of this room beside its records. */
@@ -197,6 +197,13 @@ const settledHere = (what: Carried | null): number => (what?.room === buildRoomI
 /** 🏬 What the room gets of what is in it, if they put it in a rack here. */
 export const dueOf = (what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): Due =>
   dueHere(crateOf(what?.id ?? '') ?? { owes: noOre() }, what?.crate?.ore ?? noOre(), editsRoom(), settledHere(what));
+
+/** 🏬 And all that they are told of that, with which crate it is and what is in it (warehouse.ts
+ *  quoteOf). '' for anything else: that goes in none. */
+export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom'>): string {
+  if (!what?.crate) return '';
+  return quoteOf([what.id, ...Object.values(what.crate.ore)].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
+}
 
 /** Write this down where there is floor for it: what is in the player's arms, or on their jack,
  *  or that itself. */

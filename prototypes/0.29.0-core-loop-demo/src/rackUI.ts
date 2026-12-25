@@ -8,7 +8,7 @@
 
 import { cargo } from './arms';
 import { staysWords } from './armsBar';
-import { dueOf, whyNotDown } from './armsHere';
+import { dueOf, quoteFor, whyNotDown } from './armsHere';
 import type { Around } from './armsHere';
 import { moveRefusal } from './cratePanel';
 import type { Named } from './crates';
@@ -36,9 +36,9 @@ export interface RackUIDeps {
   people(): readonly Named[];
   /** The player goes to this crate, and leaves the panel for that. */
   goTo(crate: string): void;
-  /** They put what they have with them in this bay, and leave the panel for that, too. So much
-   *  of it is for the room, as the panel said. */
-  putIn(bay: string, due: number): void;
+  /** They put what they have with them in this bay, and leave the panel for that, too. `quote`:
+   *  what the panel said of that (armsHere.ts quoteFor). */
+  putIn(bay: string, quote: string): void;
 }
 
 export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps): DeviceUI {
@@ -64,7 +64,8 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
       return rackPanelHtml({
         page,
         crates: new Map([...inRack(itemId)].map(([no, id]) => [no, crateOf(id) ?? null])),
-        me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'), due: oreTotal(dueOf(cargo(held), around).ore), uses: mayUse(edits),
+        me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'),
+        due: oreTotal(dueOf(cargo(held), around).ore), quote: quoteFor(cargo(held), around), uses: mayUse(edits),
         edits, who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
         log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), refused,
       });
@@ -76,9 +77,8 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
       if (verb === 'page') page = of as RackPage;
       else if (verb === 'go' && crate) goTo(crate);
       else if (verb === 'put') {
-        // (As they were told: so much of it is for the room.)
-        const [no, told] = of.split(':').map(Number);
-        putIn(bayOf(itemId, no), told);
+        const [no, quote] = of.split(':');
+        putIn(bayOf(itemId, Number(no)), quote);
       }
       else if (verb === 'new') putNew(Number(of));
       else if (verb === 'share') askShare(asShare(Number(of)), around.editsRoom());

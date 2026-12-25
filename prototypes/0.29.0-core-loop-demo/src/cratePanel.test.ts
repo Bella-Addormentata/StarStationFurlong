@@ -133,7 +133,7 @@ describe('the panel', () => {
     expect(words(state)).toContain('PUT IN, out of your pack (44 / 50). Of every 20 units of ore and ice that you put in, 1 is for this room. + 25 IRON ORE (1 FOR THE ROOM) + 19 SILICA TAKE OUT, into your pack − 2 ICE');
     expect(words({ ...state, amount: 10 })).toContain('for this room. + 10 IRON ORE + 10 SILICA TAKE OUT');
     // The button has it for the press, too, which does that or nothing.
-    expect(buttons(state)).toEqual(['amount:1', 'amount:10', 'amount:all', 'in:iron:1/25', 'in:silica', 'out:ice', 'for:nobody', 'for:all']);
+    expect(buttons(state)).toEqual(['amount:1', 'amount:10', 'amount:all', 'in:iron:25/1/20', 'in:silica:19/0/20', 'out:ice', 'for:nobody', 'for:all']);
     // (It costs nothing to take something out.)
     expect(words({ ...state, fits: fits({ iron: 25 }, { ice: 40 }) })).toMatch(/TAKE OUT, into your pack − 40 ICE (?!\()/);
     // For nothing, and on the floor, there is nothing to say.

@@ -65,6 +65,11 @@ export const shareNews = (ore: OreCount): string => `🏬 This room got ${oreLis
 /** How much that comes to of what goes in now, `of` being what that is; '' for none. */
 export const dueWords = (due: number, of: string): string => (due === 0 ? '' : `${due} ${due === 1 ? 'unit' : 'units'} of ${of} ${due === 1 ? 'is' : 'are'} for this room.`);
 
+/** All that a player is told before they put something in a rack: `what` goes in, how many units of
+ *  that are for the room, and for which share. The button has it with it, and the press does that
+ *  or nothing, whatever holds by the time it is its turn. */
+export const quoteOf = (what: string | number, due: number, share: Share): string => [what, due, share].join('/');
+
 // ── What went in and out ─────────────────────────────────────────────────────
 
 /** What a player did at a rack: they put something `in` a crate there or took something `out`

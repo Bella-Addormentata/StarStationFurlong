@@ -453,8 +453,8 @@ describe('🏬 a rack', () => {
   it('has its panel, and the PACK page, send the fox on, and puts in what that brought', () => {
     const [main, world, dev] = ['./main.ts', './world.ts', './devMenu.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
     expect(world).toContain('goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),');
-    expect(world).toContain('putIn: (bay, due) => deviceFocus.releaseThen(() => this.onPutIn?.(bay, due)),');
-    expect(main).toContain('world.onPutIn = (bay, due) => void arms?.setItDown(bay, due);');
+    expect(world).toContain('putIn: (bay, quote) => deviceFocus.releaseThen(() => this.onPutIn?.(bay, quote)),');
+    expect(main).toContain('world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);');
     expect(main).toMatch(/toCrate: \(crate\) => \{\s+putPhoneAway\(\);\s+world\.requestDeviceFocus\(crate\);\s+\},/);
     expect(dev).toMatch(/'cargo-rack': '[^']*RACK/);
   });

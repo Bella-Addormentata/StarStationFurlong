@@ -39,11 +39,12 @@ export interface RackState {
   crates: ReadonlyMap<number, Crate | null>;
   /** The player's key. */
   me: string;
-  /** What the player has with them, why they can't put it in, if so, and how many units of it
-   *  would be for the room. */
+  /** What the player has with them, why they can't put it in, if so, how many units of it would be
+   *  for the room, and all that they are told of that, for the button (armsHere.ts quoteFor). */
   held: Held | null;
   why: NotDown | null;
   due: number;
+  quote: string;
   /** May they put anything in? */
   uses: boolean;
   /** May they edit the room? They say who else puts something in, out of these `people`, and
@@ -66,9 +67,9 @@ const bayName = (no: number): string => (no < BAYS.length ? `BAY ${no + 1}` : 'O
 const row = (name: string, says: string, chip: string): string => `<div style="display:flex; align-items:center; gap:10px; min-height:36px; font-size:11px; line-height:1.5;">
   <span style="flex:none; width:44px; color:#F0C060; font-weight:800;">${name}</span><span style="flex:1; min-width:0; overflow-wrap:anywhere; color:#b8a57a;">${says}</span>${chip}</div>`;
 
-function baysPart({ crates, me, held, why, due, uses, edits, share, got, fits }: RackState): string {
+function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, fits }: RackState): string {
   const has = cargo(held)?.crate ? held : null;
-  const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${due}`, undefined, '#2fe6a0'));
+  const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${quote}`, undefined, '#2fe6a0'));
   const full = ([no, crate]: [number, Crate | null]): string => row(
     bayName(no),
     crate ? `${esc(crateTitle(crate.label, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',

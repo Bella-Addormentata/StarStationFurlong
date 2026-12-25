@@ -20,7 +20,7 @@ import { listed, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
-import { NOT_FOR_YOU, shareWords } from './warehouse';
+import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
 
 /** How much goes at a press. */
@@ -104,15 +104,15 @@ export const moveRefusal = (why: 'coming' | 'unsaved'): string => (why === 'comi
   ? 'This room is still coming in: try again in a moment.'
   : 'Your pack cannot be saved in this browser, so everything stays where it is.');
 
-/** 🏬 What a button has to say to who presses it, too, where some of that is for the room: so many
- *  units of so many. (It does what it says, or nothing: crateUI.ts.) */
-export const dueMark = (due: number, units: number): string => (due > 0 ? `:${due}/${units}` : '');
+/** 🏬 What a button that puts something into a crate in a rack has with it (warehouse.ts quoteOf).
+ *  `share`: what is asked of it there, undefined for one that is in none. */
+export const quoted = (units: number, due: number, share: Share | undefined): string => (share === undefined ? '' : `:${quoteOf(units, due, share)}`);
 
 /** The buttons that move something one way: ore, or building materials. */
 const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits, rack }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
   const due = way === 'in' && units > 0 ? rack?.due(info.kind, units) ?? 0 : 0;
-  return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${dueMark(due, units)}`, undefined, info.css)] : [];
+  return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${way === 'in' ? quoted(units, due, rack?.share) : ''}`, undefined, info.css)] : [];
 });
 
 /** Why some of the building materials stay where they are: none of these can go this way. */

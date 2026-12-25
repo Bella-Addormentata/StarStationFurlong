@@ -152,9 +152,9 @@ it('🏬 gives the room its share of what goes into a crate in a rack, as the bu
   const { ui, panel, press } = atCrate();
   expect(panel.innerHTML).toMatch(/Of every 10 units of ore and ice that you put in, 1 is for this room\..*\+ 25 IRON ORE \(2 FOR THE ROOM\)/s);
   // (It does what it says, or nothing: a press that knows of none for the room does not.)
-  for (const other of ['in:iron', 'in:iron:1/25', 'in:iron:2/24']) await press(other);
+  for (const other of ['in:iron', 'in:iron:25/1/10', 'in:iron:24/2/10', 'in:iron:25/2/20']) await press(other);
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([5, 0, 25]);
-  await press('in:iron:2/25');
+  await press('in:iron:25/2/10');
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([28, 2, 0]);
   await press('out:iron');
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([5, 2, 23]);
@@ -173,25 +173,59 @@ it('🏬 gives the room its share of what goes into a crate in a rack, as the bu
   };
   await press('amount:1');
   expect(panel.innerHTML).toContain('+ 1 IRON ORE<');
-  await meanwhile('in:iron', () => askShare(20, true));
+  await meanwhile('in:iron:1/0/10', () => askShare(20, true));
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([5, 23]);
   // Or that other tab puts in so many units that the next one would be for the room.
   const byHand = (most: number) => moveCargo(id, 'in', 'iron', most, { left: () => Infinity, editsRoom: () => false, back: noOre() });
-  await meanwhile('in:iron', () => byHand(9));
+  await meanwhile('in:iron:1/0/20', () => byHand(9));
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 2, 14]);
   // Or the crate, that was on the floor, stands in a rack by then, or the other way round.
   const [inRack, onFloor] = [bayOf('rack', 1), undefined].map((bay) => ({ id, pos: { x, z }, ...rest, ...(bay && { bay }) }));
   ui.update(0);
   expect(panel.innerHTML).toContain('+ 1 IRON ORE (1 FOR THE ROOM)');
-  await meanwhile('in:iron:1/1', () => writeFurnitureItem(onFloor));
+  await meanwhile('in:iron:1/1/20', () => writeFurnitureItem(onFloor));
   await meanwhile('in:iron', () => writeFurnitureItem(inRack));
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 2, 14]);
-  await press('in:iron:1/1');
+  await press('in:iron:1/1/20');
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 3, 13]);
   // Nor does anything go in once they may not.
   letUse('nobody', true);
   ui.update(0);
   expect([panel.innerHTML.includes('The racks here are not for you to put something in.'), panel.innerHTML.includes('in:iron')]).toEqual([true, false]);
-  await press('in:iron');
+  await press('in:iron:1/0/20');
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([14, 13]);
+});
+
+it('🏬 puts as much into a crate in a rack as the button said, or nothing, also where none of that is for the room yet', async () => {
+  writeFurnitureItem({ id: 'rack', kind: 'cargo-rack', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  play(bo, { iron: 9 });
+  askShare(10, true);
+  const { x, z, ...rest } = readAllFurniture().get(id)!;
+  const on = (bay?: string): void => writeFurnitureItem({ id, pos: { x, z }, ...rest, ...(bay && { bay }) });
+  on(bayOf('rack', 1));
+  const { ui, panel, press } = atCrate();
+  const has = (): unknown[] => [crateOf(id)!.ore.iron, readPack().iron];
+  expect(panel.innerHTML).toContain('data-press="in:iron:9/0/10"');
+  // Another tab has put some of them somewhere else, and this one has yet to say so.
+  const fewer = (iron: number): void => { stores.get('bo-key')!.set('ssf-ore-pack', JSON.stringify({ ...oreOf({ iron }), id: 'Bo' })); };
+  fewer(4);
+  await press('in:iron:9/0/10');
+  expect([has(), panel.innerHTML.includes('+ 4 IRON ORE<')]).toEqual([[5, 4], true]);
+  // Where the room asks for nothing, that is so, too: it may ask for something by the time it goes in.
+  askShare(0, true);
+  ui.update(0);
+  expect(panel.innerHTML).toContain('data-press="in:iron:4/0/0"');
+  askShare(20, true);
+  await press('in:iron:4/0/0');
+  expect(has()).toEqual([5, 4]);
+  await press('in:iron:4/0/20');
+  expect(has()).toEqual([9, 0]);
+  // On the floor nothing is for the room, and as many go in as there are.
+  on();
+  fewer(3);
+  ui.update(0);
+  expect(panel.innerHTML).toContain('data-press="in:iron"');
+  fewer(2);
+  await press('in:iron');
+  expect(has()).toEqual([11, 0]);
 });

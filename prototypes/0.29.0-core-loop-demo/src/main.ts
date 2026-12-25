@@ -15280,7 +15280,7 @@ async function init() {
     changed: updateLocalPlayerEntry,
   });
   world.onPickUp = (id) => arms?.pick(id);
-  world.onPutIn = (bay, due) => void arms?.setItDown(bay, due);
+  world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and

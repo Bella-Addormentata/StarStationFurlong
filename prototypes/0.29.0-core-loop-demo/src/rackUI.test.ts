@@ -6,6 +6,7 @@ import * as Y from 'yjs';
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 
+import { quoteFor } from './armsHere';
 import { MAX_CRATES, shareIdOf } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { moveCargo } from './cratesHere';
@@ -15,10 +16,11 @@ import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
-import { readPack } from './orePack';
+import { inArms, readPack } from './orePack';
 import { createRackUI } from './rackUI';
 import { bayOf } from './racks';
 import { bindWarehouseDoc, noteLog, shareNoted, usersNoted } from './warehouseDoc';
+import { askShare } from './warehouseHere';
 
 const rack: FurnitureItem = { id: 'rack', kind: 'cargo-rack', pos: { x: 1, z: 2 }, rot: 0, movable: true };
 const crateIn = (id: string, no: number): void =>
@@ -107,8 +109,8 @@ describe('at a rack', () => {
     expect(reads()).toContain('In your arms: an empty crate. BAY 1 free PUT IT HERE');
     await press('go:3');
     await press('go:1');
-    await press('put:1:0');
-    expect([goTo.mock.calls, putIn.mock.calls, crates().length]).toEqual([[['crate-b']], [['rack:1', 0]], 1]);
+    await press('put:1:told');
+    expect([goTo.mock.calls, putIn.mock.calls, crates().length]).toEqual([[['crate-b']], [['rack:1', 'told']], 1]);
   });
 
   it('who may edit the room says who else puts something in, and how much of that is for the room', async () => {
@@ -136,14 +138,19 @@ describe('at a rack', () => {
     bring({ iron: 25 });
     await press('page:bays');
     expect(reads()).not.toContain('for this room');
-    await press('put:0:0');
+    const said = (): string => /data-press="put:0:([^"]*)"/.exec(host.innerHTML)![1];
+    const quote = (): string => quoteFor(inArms(), { editsRoom: () => edits });
+    const told = [said()];
+    expect(told).toEqual([quote()]);
     edits = false;
     await press('page:bays');
     expect(reads()).toContain('In your arms: a crate with 25 iron ore. Of every 10 units of ore and ice that you put in, 1 is for this room. 2 units of what you have there are for this room. BAY 1');
-    // (As the button said, whatever it may be by now.)
-    await press('put:0:2');
-    await press('put:0:1');
-    expect(putIn.mock.calls).toEqual([['rack:0', 0], ['rack:0', 2], ['rack:0', 1]]);
+    told.push(said());
+    expect(told).toEqual([expect.not.stringMatching(quote()), quote()]);
+    // (All that the button said, whatever holds by now.)
+    askShare(20, true);
+    for (const what of told) await press(`put:0:${what}`);
+    expect(putIn.mock.calls).toEqual(told.map((what) => ['rack:0', what]));
   });
 
   it('has nothing put in by who may not', async () => {

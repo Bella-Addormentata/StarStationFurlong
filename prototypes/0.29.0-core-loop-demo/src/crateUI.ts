@@ -14,13 +14,14 @@ import type { Crate, CrateLabel, Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
-import { AMOUNTS, cratePanelHtml, dueMark, moveRefusal } from './cratePanel';
+import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
+import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
 
 export interface CrateUIDeps {
@@ -50,13 +51,15 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   /** How often the player has left the panel. */
   let gone = 0;
   const atThe = (id: string): AtCrate => all.get(id) ?? all.set(id, { left, editsRoom, back: noOre() }).get(id)!;
+  /** 🏬 What is asked for the room of what goes into this one, if it is in a rack. */
+  const asked = (id: string): Share | undefined => (bayWith(id) ? shareFor(editsRoom()) : undefined);
   return {
     /** All that there is to know for that. (Read once: it is asked for in every frame.) */
     state(crate: Crate): MovingState {
       const at = atThe(crate.id);
-      const [hand, room] = [atHand(at), left()];
-      const rack = bayWith(crate.id) && {
-        uses: mayUse(editsRoom()), share: shareFor(editsRoom()), due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
+      const [hand, room, share] = [atHand(at), left(), asked(crate.id)];
+      const rack = share !== undefined && {
+        uses: mayUse(editsRoom()), share, due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
       };
       return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
@@ -70,7 +73,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
         const cargo = CARGO.find(({ kind }) => kind === of);
         const before = gone;
         // (🏬 They were told how much of it is for the room, and that may have changed by now.)
-        const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${dueMark(due, units)}`;
+        const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${verb === 'in' ? quoted(units, due, asked(id)) : ''}`;
         const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
@@ -102,9 +105,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       });
     },
     async press(what) {
-      // (🏬 They were told what share of it is for the room.)
-      const share = shareFor(editsRoom());
-      await moving.press(itemId, what, () => shareFor(editsRoom()) === share);
+      await moving.press(itemId, what);
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {

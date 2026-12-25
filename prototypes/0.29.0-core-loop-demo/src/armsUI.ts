@@ -18,7 +18,7 @@ import { barHtml, notDownWords, staysWords } from './armsBar';
 import type { BarState } from './armsBar';
 import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy } from './armsFloor';
 import type { Spot } from './armsFloor';
-import { dueOf, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
+import { dueOf, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
 import type { Around, NotDown } from './armsHere';
 import { subscribeArms, tendArms } from './armsTab';
 import type { DeviceFocusHooks } from './devices';
@@ -94,9 +94,9 @@ interface Way {
   item: FurnitureItem;
   hooks: DeviceFocusHooks;
   /** 🏬 Or the bay of a rack that they put in what is on their jack, once that has swung round
-   *  to it, and how much of it was for the room as they set out. */
+   *  to it, and what they were told of that (armsHere.ts quoteFor). */
   into?: InBay;
-  due?: number;
+  quote?: string;
   there?: boolean;
 }
 
@@ -149,8 +149,10 @@ export class ArmsUI {
   private free: string[] = [];
   private spot: Down | null = null;
   private why: NotDown | null = null;
-  /** 🏬 The bay of a rack that it would stand in, or that this is about. */
+  /** 🏬 The bay of a rack that it would stand in, or that this is about, and all that the bar said
+   *  of that as it was last seen (armsHere.ts quoteFor): the next press is for that. */
   private into: InBay | undefined;
+  private quote = '';
   private lookedAt = -Infinity;
   private steppedAt = -Infinity;
   private stood = '';
@@ -166,7 +168,13 @@ export class ArmsUI {
     this.bar.id = 'arms-bar';
     this.bar.style.cssText = BAR_CSS;
     document.body.appendChild(this.bar);
-    this.showBar = showLive(this.bar, { html: () => barHtml(this.barState()), press: async (what) => { await this.press(what); } });
+    this.showBar = showLive(this.bar, {
+      html: () => {
+        this.quote = quoteFor(cargo(this.held), this.deps.around);
+        return barHtml(this.barState());
+      },
+      press: async (what) => { await this.press(what); },
+    });
     subscribePack(() => { this.packLooked = false; });
     subscribeArms(() => { this.lookedAt = -Infinity; });
     document.addEventListener('visibilitychange', () => this.tend());
@@ -293,7 +301,7 @@ export class ArmsUI {
     const is = this.lift?.by.step(delta);
     if (is === 'over') this.lift = null;
     if (is === 'up' && this.way && !this.busy) void this.arrived(this.way);
-    if (this.way?.there && !this.busy && !this.holding.jack?.swings) void this.putDown(this.way.into, this.way.due, this.way);
+    if (this.way?.there && !this.busy && !this.holding.jack?.swings) void this.putDown(this.way.into, this.way.quote, this.way);
     this.glide(delta);
   }
 
@@ -363,31 +371,31 @@ export class ArmsUI {
 
   /** Set down what the player has in their arms, or on their jack, where the frame is, 🏬 or in
    *  this `bay` of a rack. With a jack the fox goes where that points at the bay first, if there
-   *  is room for that. `due`: so much of it is for the room, as they were told. */
-  async setItDown(bay?: string, due = this.due()): Promise<void> {
+   *  is room for that. `quote`: what they were told of that (armsHere.ts quoteFor). */
+  async setItDown(bay?: string, quote = this.quote): Promise<void> {
     if (this.busy) return;
     // (The bay as the player sees it, and no other: by now somebody else may have put something
     // in there, or have moved the rack.)
     const into = bay === undefined ? this.into : crateInBay(bay);
     if (bay !== undefined && !into) return showHint(staysWords('gone'));
     const stand = into && this.holding.jack && !whyNotDown(this.deps.around, cargo(this.held), 'rack') && standToLift(into, this.deps.world.getPlayer().getPosition());
-    if (!stand) return this.putDown(into, due);
+    if (!stand) return this.putDown(into, quote);
     this.stop();
     this.frame(into, GREEN);
-    this.go({ item: into, into, due }, stand, (way) => {
+    this.go({ item: into, into, quote }, stand, (way) => {
       this.holding.jack?.swingTo(stand.jack);
       way.there = true;
     });
   }
 
   /** `way`: the fox went there for it. (Another tab may have the pack for a while. In a rack it
-   *  goes only while the player is still there for that, and so is the rack, and no more or less
-   *  of it is for the room than they were told.) */
-  private async putDown(into?: InBay, due?: number, way?: Way): Promise<void> {
+   *  goes only while the player is still there for that, and so is the rack, and all is as they
+   *  were told: what it is, and what of it is for the room.) */
+  private async putDown(into?: InBay, quote?: string, way?: Way): Promise<void> {
     const player = this.deps.world.getPlayer();
     const { x, z } = player.getPosition();
     const still = (): boolean => (way ? player.isBoundFor(way.hooks) : !into || Math.hypot(player.getPosition().x - x, player.getPosition().z - z) < STAYS)
-      && (!into || this.due() === due);
+      && (!into || quoteFor(cargo(inArms()), this.deps.around) === quote);
     this.busy = true;
     try {
       const was = this.holding.jack?.drawn();
@@ -508,12 +516,7 @@ export class ArmsUI {
     const [jack, into, bay] = [jackInHand(this.held), asBay(this.way?.into?.bay), asBay(this.spot?.bay)];
     if (into) return { putting: into.no };
     if (this.way && jack) return { lifting: { kind: this.way.item.kind } };
-    return this.held && !this.choosing ? { held: this.held, why: this.why, ...(bay && { bay: bay.no, due: this.due() }) } : { choosing: jack ? 'jack' : 'arms' };
-  }
-
-  /** 🏬 How much of what they have with them is for the room, if it goes in a rack here. */
-  private due(): number {
-    return oreTotal(dueOf(cargo(this.held), this.deps.around).ore);
+    return this.held && !this.choosing ? { held: this.held, why: this.why, ...(bay && { bay: bay.no, due: oreTotal(dueOf(cargo(this.held), this.deps.around).ore) }) } : { choosing: jack ? 'jack' : 'arms' };
   }
 
   /** Nobody picks anything out, or walks up to it, and nothing is lifted any more. */
@@ -584,7 +587,7 @@ export class ArmsUI {
   /** Where a piece like this goes: 🏬 in this bay of a rack, or right before the fox, or under
    *  the forks of its jack, or else as near to that as can be. */
   private ahead(kind: FurnitureKind, into?: InBay): Down | null {
-    if (into) return kind === 'cargo-crate' ? { ...into.pos, rot: into.rot, bay: into.bay } : null;
+    if (into) return { ...into.pos, rot: into.rot, bay: into.bay };
     const player = this.deps.world.getPlayer();
     const [at, facing, jack] = [player.getPosition(), player.getFacing(), this.holding.jack?.pose];
     const under = jack && underLoad(jack, kind, this.turn);
