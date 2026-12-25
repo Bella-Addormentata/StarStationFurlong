@@ -3,6 +3,7 @@
  * floor round what can be picked up, the walk up to it, the bar at the top of the screen, and
  * a frame where the piece would stand that the fox has in its arms. 🛒 And the same for big
  * ones with a pallet jack: getting one, lifting with it (jackLift.ts), and letting go of it.
+ * 🏬 A crate goes in the bay of a rack that the fox stands before, and comes out of one.
  *
  * armsHere.ts does it, and armsBar.ts has the words. One of these is kept for as long as the
  * game runs (main.ts), and looks at everything once a frame.
@@ -35,6 +36,8 @@ import type { JackPose } from './jackTrail';
 import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { inArms, subscribePack } from './orePack';
+import { bayView, baysAhead, crateInBay } from './rackFloor';
+import { asBay, bayOf, highOf } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import type { World } from './world';
@@ -83,6 +86,26 @@ type Stand = Spot & { faceAngle: number } & Partial<Pick<AtJack, 'jack'> & Pick<
 interface Way {
   item: FurnitureItem;
   hooks: DeviceFocusHooks;
+  /** 🏬 Or the bay of a rack that they put in what is on their jack, once that has swung round
+   *  to it. */
+  into?: string;
+  there?: boolean;
+}
+
+/** Where a piece goes that is set down, 🏬 in this bay of a rack maybe. */
+type Down = SpawnSpot & { rot: Rot; bay?: string };
+
+/** 🏬 Where a fox that is at `from` stands to take this crate out of its rack, with its paws.
+ *  Null for what is in none. */
+function standAtBay(item: FurnitureItem, from: Spot): Stand | null {
+  const view = item.bay === undefined ? null : bayView(item, from);
+  return view && { ...view.front, faceAngle: view.faceAngle };
+}
+
+/** 🏬 …and how it stands in there. Null once something else does. */
+function inBay(bay: string): Down | null {
+  const crate = crateInBay(bay);
+  return crate ? { ...crate.pos, rot: crate.rot, bay } : null;
 }
 
 export class ArmsUI {
@@ -90,8 +113,10 @@ export class ArmsUI {
   private choosing = false;
   /** They are on their way to it. */
   private way: Way | null = null;
-  /** How the piece in their arms is turned, or on their jack. */
+  /** How the piece in their arms is turned, or on their jack, 🏬 and which it is of the bays
+   *  before the fox that a crate goes in. */
   private turn: Rot = 0;
+  private bay = 0;
   /** That piece, as the pack has it, and as everybody sees it. */
   private held: Carried | null = null;
   private seen = 'null';
@@ -113,7 +138,7 @@ export class ArmsUI {
   private readonly frames = new Map<string, FloorFrame>();
   private readonly downFrame: FloorFrame;
   private free: string[] = [];
-  private spot: (SpawnSpot & { rot: Rot }) | null = null;
+  private spot: Down | null = null;
   private why: NotDown | null = null;
   private lookedAt = -Infinity;
   private steppedAt = -Infinity;
@@ -210,21 +235,28 @@ export class ArmsUI {
     const item = FURNITURE.find((one) => one.id === id);
     const [player, jack] = [this.deps.world.getPlayer(), jackInHand()];
     const from = player.getPosition();
-    const stand: Stand | null = !item ? null : jack ? standToLift(item, from) : item.kind === JACK ? standAtJack(item, from) : standBy(pieceBox(item), from);
+    const stand: Stand | null = !item ? null : jack ? standToLift(item, from) ?? standAtBay(item, from)
+      : item.kind === JACK ? standAtJack(item, from) : standAtBay(item, from) ?? standBy(pieceBox(item), from);
     this.stop();
     if (!item || !stand) return showHint(jack ? 'There is no room there to get your pallet jack under it.' : 'There is no way to get to it.');
-    const { x, z } = item.pos;
-    const way: Way = { item, hooks: {
+    this.frame(item, AMBER);
+    this.go({ item }, stand, (way) => { if (!this.startLift(item, stand)) void this.arrived(way); });
+  }
+
+  /** Walk there, and do this then. */
+  private go(to: Omit<Way, 'hooks'>, stand: Stand, there: (way: Way) => void): void {
+    const player = this.deps.world.getPlayer();
+    const { id, pos: { x, z } } = to.item;
+    const way: Way = { ...to, hooks: {
       onArrived: () => {
         // (Whoever sat down gets up first, and may want something else by then.)
         if (this.way !== way) return player.releaseDevice();
         if (stand.jack) this.at = stand.jack;
-        if (!this.startLift(item, stand)) void this.arrived(way);
+        there(way);
       },
       requestRelease: () => player.releaseDevice(),
     } };
     this.way = way;
-    this.frame(item);
     player.navigateToDevice({
       id, kind: 'cargoCrate', front: { x: stand.x, z: stand.z }, faceAngle: stand.faceAngle,
       eye: new THREE.Vector3(stand.x, 1.6, stand.z), anchor: new THREE.Vector3(x, 0.4, z),
@@ -232,19 +264,20 @@ export class ArmsUI {
   }
 
   /** 🛒 The fox stands where it gets its jack under this piece. False if it has none. */
-  private startLift({ id, kind }: FurnitureItem, { jack: to, turn }: Stand): boolean {
+  private startLift(item: FurnitureItem, { jack: to, turn }: Stand): boolean {
     const { jack } = this.holding;
     if (!jack || !to || turn === undefined) return false;
     this.lift?.by.end();
-    this.lift = { turn, by: new JackLift(jack, { kind, turn }, to, () => this.deps.world.furnitureGroups.get(id)) };
+    this.lift = { turn, by: new JackLift(jack, item, turn, to, () => this.deps.world.furnitureGroups.get(item.id)) };
     return true;
   }
 
-  /** 🛒 What is being lifted goes up, and what was set down goes down. */
+  /** 🛒 What is being lifted goes up, and what was set down goes down, 🏬 or into a rack. */
   private moveOn(delta: number): void {
     const is = this.lift?.by.step(delta);
     if (is === 'over') this.lift = null;
     if (is === 'up' && this.way && !this.busy) void this.arrived(this.way);
+    if (this.way?.there && !this.busy && !this.holding.jack?.swings) void this.putDown(this.way.into, this.way);
     this.glide(delta);
   }
 
@@ -312,21 +345,40 @@ export class ArmsUI {
     }
   }
 
-  /** Set down what the player has in their arms, or on their jack, where the frame is. */
-  async setItDown(): Promise<void> {
+  /** Set down what the player has in their arms, or on their jack, where the frame is, 🏬 or in
+   *  this `bay` of a rack. With a jack the fox goes where that points at the bay first, if there
+   *  is room for that. */
+  async setItDown(bay = this.bayAhead(cargo(this.held))): Promise<void> {
     if (this.busy) return;
+    const { jack } = this.holding;
+    const item = jack && bay !== undefined && !whyNotDown(this.deps.around, cargo(this.held), true) ? crateInBay(bay) : undefined;
+    const stand = item && standToLift(item, this.deps.world.getPlayer().getPosition());
+    if (!item || !stand) return this.putDown(bay);
+    this.stop();
+    this.frame(item, GREEN);
+    this.go({ item, into: bay }, stand, (way) => {
+      this.holding.jack?.swingTo(stand.jack);
+      way.there = true;
+    });
+  }
+
+  /** `way`: the fox went there for it. */
+  private async putDown(bay: string | undefined, way?: Way): Promise<void> {
+    const still = (): boolean => !way || this.deps.world.getPlayer().isBoundFor(way.hooks);
     this.busy = true;
     try {
       const was = this.holding.jack?.drawn();
       const down = await setDown(({ kind }) => {
-        const spot = this.ahead(kind);
+        const spot = !still() ? null : bay === undefined ? this.ahead(kind) : inBay(bay);
         if (spot && !was) this.deps.world.getPlayer().faceToward(spot.x, spot.z);
         return spot;
       }, this.deps.around);
-      if (typeof down === 'string') showHint(notDownWords(down));
-      else if (was) this.glides.push(new Glide(down.id, was));
+      if (typeof down !== 'string') {
+        if (was) this.glides.push(new Glide(down.id, was));
+      } else if (still()) showHint(bay !== undefined && down === 'no floor' ? staysWords('gone') : notDownWords(down));
     } finally {
       this.busy = false;
+      if (way && this.way === way) this.stop();
     }
   }
 
@@ -345,9 +397,13 @@ export class ArmsUI {
     }
   }
 
-  /** What is in the arms, or on the jack, is turned by a quarter: the bar's button, and a key. */
+  /** What is in the arms, or on the jack, is turned by a quarter: the bar's button, and a key.
+   *  🏬 A crate goes in the next of the bays before the fox instead. */
   turnIt(): void {
-    if (this.held && this.deps.atHand()) this.turn = ((this.turn + 1) % 4) as Rot;
+    if (!this.held || !this.deps.atHand()) return;
+    if (this.bayAhead(cargo(this.held)) === undefined) this.turn = ((this.turn + 1) % 4) as Rot;
+    else this.bay++;
+    this.stood = '';
   }
 
   /** Nothing is picked out any more, nor walked up to, nor lifted. True if something was. */
@@ -367,7 +423,7 @@ export class ArmsUI {
     if (farToDoor() < Math.min(hit?.distance ?? Infinity, floor?.distanceTo(ray.ray.origin) ?? Infinity)) return false;
     // (Whoever clicks on a rug may mean the frame that is on it.)
     const flat = !hit || (hit.point.y < FLAT && !this.free.includes(hit.itemId));
-    const id = !flat ? hit.itemId : floor ? this.items().find((item) => inBox(floor, pieceBox(item), 0.06))?.id : undefined;
+    const id = !flat ? hit.itemId : floor ? this.items().find((item) => item.bay === undefined && inBox(floor, pieceBox(item), 0.06))?.id : undefined;
     if (id === undefined) return false;
     this.pick(id);
     return true;
@@ -385,9 +441,9 @@ export class ArmsUI {
     const [{ x, z }, facing] = [player.getPosition(), player.getFacing()];
     const paws: Spot = { x: x + Math.sin(facing) * PAWS, z: z + Math.cos(facing) * PAWS };
     return FURNITURE.filter(({ id }) => free.includes(id))
-      .map((item) => ({ id: item.id, far: farFrom(paws, pieceBox(item)) }))
+      .map((item) => ({ id: item.id, far: farFrom(paws, pieceBox(item)), high: highOf(item) }))
       .filter(({ far }) => far < AT_PAW)
-      .sort((a, b) => a.far - b.far)[0]?.id;
+      .sort((a, b) => a.far - b.far || b.high - a.high)[0]?.id;
   }
 
   private async press(what: string): Promise<void> {
@@ -415,9 +471,10 @@ export class ArmsUI {
   }
 
   private barState(): BarState {
-    const jack = jackInHand(this.held);
+    const [jack, into, bay] = [jackInHand(this.held), asBay(this.way?.into), asBay(this.spot?.bay)];
+    if (into) return { putting: into.no };
     if (this.way && jack) return { lifting: { kind: this.way.item.kind } };
-    return this.held && !this.choosing ? { held: this.held, why: this.why } : { choosing: jack ? 'jack' : 'arms' };
+    return this.held && !this.choosing ? { held: this.held, why: this.why, ...(bay && { bay: bay.no }) } : { choosing: jack ? 'jack' : 'arms' };
   }
 
   /** Nobody picks anything out, or walks up to it, and nothing is lifted any more. */
@@ -432,9 +489,9 @@ export class ArmsUI {
     if (way && player.isBoundFor(way.hooks)) player.releaseDevice();
   }
 
-  private frame(item: FurnitureItem): void {
+  private frame(item: FurnitureItem, color: number): void {
     if (!this.frames.has(item.id)) this.frames.set(item.id, new FloorFrame(this.deps.scene));
-    this.frames.get(item.id)!.show(pieceBox(item), AMBER);
+    this.frames.get(item.id)!.show(pieceBox(item), color, item.bay === undefined ? undefined : highOf(item));
   }
 
   /** Frames round whatever can be picked up now. */
@@ -447,13 +504,13 @@ export class ArmsUI {
       frame.remove();
       this.frames.delete(id);
     }
-    for (const item of this.items()) this.frame(item);
+    for (const item of this.items()) this.frame(item, AMBER);
   }
 
   /** Where the piece in the arms would stand, or the one on the jack, and why it can't. */
   private lookAhead(now: number, look: boolean): void {
     const what = cargo(this.held);
-    if (!what || !this.deps.atHand()) {
+    if (!what || this.way || !this.deps.atHand()) {
       this.downFrame.hide();
       this.stood = '';
       return;
@@ -464,16 +521,28 @@ export class ArmsUI {
     if (!look && (stood === this.stood || now - this.steppedAt < STEP_MS)) return;
     this.steppedAt = now;
     this.stood = stood;
-    this.why = whyNotDown(this.deps.around, what);
-    this.spot = this.why ? null : this.ahead(what.kind);
+    const bay = this.bayAhead(what);
+    if (bay === undefined) this.bay = 0;
+    this.why = whyNotDown(this.deps.around, what, bay !== undefined);
+    this.spot = this.why ? null : this.ahead(what.kind, bay);
     if (!this.why && !this.spot) this.why = 'no floor';
-    if (this.spot) this.downFrame.show(boxAt(what.kind, this.spot, this.spot.rot), GREEN);
+    if (this.spot) this.downFrame.show(boxAt(what.kind, this.spot, this.spot.rot), GREEN, this.spot.bay === undefined ? undefined : highOf(this.spot));
     else this.downFrame.hide();
   }
 
-  /** Where a piece like this goes: right before the fox, or under the forks of its jack, or else
-   *  as near to that as can be. */
-  private ahead(kind: FurnitureKind): (SpawnSpot & { rot: Rot }) | null {
+  /** 🏬 The bay of a rack before the fox that this goes in, if it is a crate: the next one with
+   *  each press of the key that turns things. */
+  private bayAhead(what: Held | null): string | undefined {
+    const player = this.deps.world.getPlayer();
+    const bays = what?.crate ? baysAhead(player.getPosition(), player.getFacing()) : [];
+    const bay = bays.at(this.bay % Math.max(1, bays.length));
+    return bay && bayOf(bay.rack, bay.no);
+  }
+
+  /** Where a piece like this goes: 🏬 in this bay of a rack, or right before the fox, or under
+   *  the forks of its jack, or else as near to that as can be. */
+  private ahead(kind: FurnitureKind, bay?: string): Down | null {
+    if (bay !== undefined) return inBay(bay);
     const player = this.deps.world.getPlayer();
     const [at, facing, jack] = [player.getPosition(), player.getFacing(), this.holding.jack?.pose];
     const under = jack && underLoad(jack, kind, this.turn);

@@ -1,5 +1,6 @@
 // jackLift.ts tests: a jack goes under a piece and gets it up in three strokes, or lets it down
-// again; and one that is set down goes to its place from where it was.
+// again; and one that is set down goes to its place from where it was. A crate comes out of a
+// rack onto the forks, and goes in there from them, and never through a shelf.
 
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,15 +8,17 @@ import type { FurnitureItem } from './furniture';
 
 vi.stubGlobal('window', { location: { search: '' } });
 const { Glide, JackLift } = await import('./jackLift');
+const { loadFar } = await import('./jackFloor');
 const { RAISED } = await import('./jackView');
+const { bayHigh, bayOf } = await import('./racks');
 type View = ConstructorParameters<typeof JackLift>[0];
 
 const STEP = 1 / 50;
-function setUp() {
+const sofa: FurnitureItem = { id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 1 }, rot: 0, movable: true };
+function setUp(item = sofa, to = { x: 1, z: 2, a: 0 }) {
   const piece = new THREE.Group();
   const jack = { under: null, up: null, stroke: 0, swings: true, swingTo: vi.fn() };
-  const to = { x: 1, z: 2, a: 0 };
-  const lift = new JackLift(jack as unknown as View, { kind: 'sofa-back', turn: 1 }, to, () => piece);
+  const lift = new JackLift(jack as unknown as View, item, 1, to, () => piece);
   return { jack: jack as unknown as { under: unknown; up: number | null; stroke: number; swings: boolean; swingTo: ReturnType<typeof vi.fn> }, piece, lift, to };
 }
 
@@ -64,14 +67,63 @@ describe('a piece that is lifted', () => {
 
   it('may be gone from the room by then', () => {
     const jack = { swingTo: vi.fn() } as unknown as View;
-    const lift = new JackLift(jack, { kind: 'sofa-back' }, { x: 0, z: 0, a: 0 }, () => undefined);
+    const lift = new JackLift(jack, sofa, 0, { x: 0, z: 0, a: 0 }, () => undefined);
     lift.drop();
     expect(lift.step(1)).toBe('over');
   });
 });
 
+describe('a crate in a rack', () => {
+  // In an upper bay of a rack that stands crosswise, and the jack points at it from right before
+  // that.
+  const bay = { x: 2, y: bayHigh(2), z: 1 };
+  const crate: FurnitureItem = { id: 'crate-a', kind: 'cargo-crate', pos: { x: bay.x, z: bay.z }, rot: 1, movable: true, bay: bayOf('rack', 2) };
+  const to = { x: bay.x + 1 + loadFar('cargo-crate', 1), z: bay.z, a: -Math.PI / 2 };
+  const at = (piece: THREE.Group): number[] => piece.position.toArray().map((v) => Number(v.toFixed(6)));
+
+  it('comes out first, and then down onto the forks', () => {
+    const { jack, piece, lift } = setUp(crate, to);
+    jack.swings = false;
+    const seen: number[][] = [];
+    while (lift.step(STEP) === 'going') seen.push(at(piece));
+    const out = seen.filter(([x]) => x < bay.x + 0.97);
+    expect(out.length).toBeGreaterThan(10);
+    for (const [, y, z] of out) expect([y, z]).toEqual([bay.y, bay.z]);
+    for (const [i, [x, y]] of seen.slice(1).entries()) expect([x >= seen[i][0], y <= seen[i][1]]).toEqual([true, true]);
+    // It lies on them as it is turned there.
+    expect(at(piece)).toEqual([bay.x + 1, RAISED, bay.z].map((v) => Number(v.toFixed(6))));
+    expect(Math.cos(piece.rotation.y - (to.a + Math.PI / 2))).toBeCloseTo(1, 6);
+    expect(jack.up).toBe(1);
+  });
+
+  it('goes back in if it is left after all', () => {
+    const { jack, piece, lift } = setUp(crate, to);
+    jack.swings = false;
+    for (let i = 0; i < 40; i++) lift.step(STEP);
+    expect(at(piece)[0]).toBeGreaterThan(bay.x + 0.5);
+    lift.drop();
+    while (lift.step(STEP) !== 'over');
+    expect([at(piece), Math.cos(piece.rotation.y - Math.PI / 2)]).toEqual([[bay.x, bay.y, bay.z], 1]);
+  });
+
+  it('goes up first, and then in, as it is put there', () => {
+    const piece = new THREE.Group();
+    const from = { x: bay.x + 1, z: bay.z, y: RAISED, yaw: 0 };
+    const glide = new Glide('crate-a', from);
+    const seen: number[][] = [];
+    while (!glide.step(STEP, crate, piece)) seen.push(at(piece));
+    const before = seen.filter(([, y]) => y < bay.y - 0.03);
+    expect(before.length).toBeGreaterThan(10);
+    for (const [x, , z] of before) expect([x, z]).toEqual([from.x, from.z]);
+    for (const [i, [x, y]] of seen.slice(1).entries()) expect([x <= seen[i][0], y >= seen[i][1]]).toEqual([true, true]);
+    expect([at(piece), piece.rotation.y]).toEqual([[bay.x, bay.y, bay.z], Math.PI / 2]);
+    expect(seen.length * STEP).toBeGreaterThan(0.7);
+    expect(seen.length * STEP).toBeLessThan(1.1);
+  });
+});
+
 describe('a piece that is set down', () => {
-  const item: FurnitureItem = { id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 1 }, rot: 0, movable: true };
+  const item = sofa;
 
   it('goes from the forks to its place, turning the shorter way', () => {
     const piece = new THREE.Group();

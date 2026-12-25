@@ -25,6 +25,7 @@ import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
 import { asOreCount, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
+import { asBay } from './racks';
 
 /** Most units in a crate that is carried in the arms. */
 export const ARMS_UNITS = CRATE_LIMIT / 2;
@@ -46,7 +47,7 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'map-table': 'a map table', 'game-table': 'a game table', 'air-hockey-table': 'an air hockey table', 'computer-desk': 'a computer desk', 'tv-stand': 'a TV',
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
   'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop',
-  'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack',
+  'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
 };
 
 export const JACK = 'pallet-jack';
@@ -92,8 +93,9 @@ export interface Move {
   /** Which move of somebody else's pack was the last on this piece before, if one was: a room
    *  where it still is never heard of this one (movesDoc.ts). */
   after?: string;
-  /** Where it was set down. Without this it was picked up. */
-  put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel };
+  /** Where it was set down, 🏬 which may be in a bay of a rack (racks.ts bayOf). Without this it
+   *  was picked up. */
+  put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel; bay?: string };
 }
 
 /** What is in somebody's arms, or on their pallet jack, in words. */
@@ -146,8 +148,8 @@ export function asMove(value: unknown): Move | null {
   if (!Number.isSafeInteger(n) || !isName(room) || !isName(id)) return null;
   const move: Move = { n: n as number, room, id, ...(isName(after) && { after }) };
   if (put === undefined) return move;
-  const { kind, x, z, rot, label } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
+  const { kind, x, z, rot, label, bay } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);
   if (!(isKind(kind) || kind === JACK) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (kind === 'cargo-crate' && !says)) return null;
-  return { ...move, put: { kind, x: x as number, z: z as number, rot: rot as Rot, ...(says && { label: says }) } };
+  return { ...move, put: { kind, x: x as number, z: z as number, rot: rot as Rot, ...(says && { label: says }), ...(asBay(bay) && { bay: bay as string }) } };
 }

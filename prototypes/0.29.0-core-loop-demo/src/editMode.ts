@@ -144,6 +144,8 @@ import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
+import { inRackAt } from './rackFloor';
+import { highOf } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -2378,6 +2380,11 @@ class RoomEditController {
       showHint("CAN'T MOVE — something is mounted on it. Remove the outer layers first.", 2600);
       return;
     }
+    // 🏬 A crate in a rack goes where that goes.
+    if (item.bay !== undefined) {
+      showHint("CAN'T MOVE — it stands in a rack. Take it out in your arms, or with a pallet jack.", 3200);
+      return;
+    }
 
     const player = world.getPlayer();
     // Flood origin BEFORE any eviction: a player seated on the carried item
@@ -2465,8 +2472,19 @@ class RoomEditController {
     const snapped = snapItemPos(c.item.kind, c.candidateRot, hits[0].point.x, hits[0].point.z);
     if (snapped.x === c.candidatePos.x && snapped.z === c.candidatePos.z) return;
     c.candidatePos = snapped;
-    c.group.position.set(snapped.x, 0, snapped.z);
+    this.showCarried(c.itemId, c.group, c.candidatePos, c.candidateRot);
     this.revalidateCarry(); // immediate tint (update() re-checks per frame too)
+  }
+
+  /** Have a piece seen there, 🏬 and with a rack all that stands in it. */
+  private showCarried(itemId: string, group: THREE.Object3D, { x, z }: { x: number; z: number }, rot: Rot): void {
+    const seen = [{ group, x, y: 0, z, rot }, ...inRackAt(itemId, { x, z, rot }).map(({ item, place }) => ({
+      ...place, group: this.world?.furnitureGroups.get(item.id), y: highOf(item),
+    }))];
+    for (const at of seen) {
+      at.group?.position.set(at.x, at.y, at.z);
+      if (at.group) at.group.rotation.y = at.rot * (Math.PI / 2);
+    }
   }
 
   /** R: quarter-turn CCW; parity can swap for non-square footprints → re-snap. */
@@ -2486,8 +2504,7 @@ class RoomEditController {
     }
     c.candidateRot = ((c.candidateRot + 1) % 4) as Rot;
     c.candidatePos = snapItemPos(c.item.kind, c.candidateRot, c.candidatePos.x, c.candidatePos.z);
-    c.group.position.set(c.candidatePos.x, 0, c.candidatePos.z);
-    c.group.rotation.y = c.candidateRot * (Math.PI / 2);
+    this.showCarried(c.itemId, c.group, c.candidatePos, c.candidateRot);
     this.revalidateCarry(true);
   }
 
@@ -2539,8 +2556,9 @@ class RoomEditController {
     // just approved — is the honest obstacle.
     if (c.item.footprintOverride !== undefined) delete c.item.footprintOverride;
 
-    c.group.position.set(c.item.pos.x, 0, c.item.pos.z);
-    c.group.rotation.y = c.item.rot * (Math.PI / 2);
+    this.showCarried(c.itemId, c.group, c.item.pos, c.item.rot);
+    // (🏬 As the layout has them from now on, too: furnitureDoc.ts.)
+    for (const { item, place: { rot, ...pos } } of inRackAt(c.itemId, { ...c.item.pos, rot: c.item.rot })) [item.pos, item.rot] = [pos, rot];
 
     rebuildObstacles();
     rebakeWalkableGrid();
@@ -2642,8 +2660,7 @@ class RoomEditController {
   private cancelCarry(cause: 'user' | 'teardown'): void {
     const c = this.carrying;
     if (!c) return;
-    c.group.position.set(c.originPos.x, 0, c.originPos.z);
-    c.group.rotation.y = c.originRot * (Math.PI / 2);
+    this.showCarried(c.itemId, c.group, c.originPos, c.originRot);
     // 🛰️ Restore the stack anchor the snap may have rewritten mid-carry.
     if (c.originMountParent !== undefined) c.item.mountParent = c.originMountParent;
     else delete c.item.mountParent;
@@ -2787,6 +2804,11 @@ class RoomEditController {
       return;
     }
     const left = trunk && oreTotal(trunk.ore) > 0 ? trunkAwayWords(trunk.ore) : '';
+    // 🏬 Nor a rack with crates in it.
+    if (inRackAt(itemId, { ...item.pos, rot: item.rot }).length > 0) {
+      showHint("CAN'T REMOVE — there are crates in this rack. Take them out first.", 3200);
+      return;
+    }
     // 🚏 Nor what the ship's route needs aboard, or flies on.
     const keeps = routeKeeps(itemId, new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]));
     if (keeps) {
@@ -3709,8 +3731,8 @@ class RoomEditController {
    * front and every device front. Not the doors': furniture may block a door
    * (Dorkmo, 2026-12-22), and the drop says so. Nor the room's control
    * panel's, which makes way (validatePlacement check 7). The MOVED item's
-   * own fronts are excluded — they are rebaked at its new position after
-   * commit. Fixed for the whole carry: the pre-move grid cannot change while
+   * own fronts are excluded, 🏬 with those of what stands in a rack — they are
+   * rebaked at its new position after commit. Fixed for the whole carry: the pre-move grid cannot change while
    * the item is held (its original obstacle never leaves OBSTACLES).
    */
   private collectRequiredReachable(
@@ -3728,8 +3750,9 @@ class RoomEditController {
       if (seat.id.startsWith(`${itemId}:`)) continue;
       if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
     }
+    const inIt = new Set(inRackAt(itemId, { x: 0, z: 0, rot: 0 }).map(({ item }) => item.id));
     for (const device of DEVICES) {
-      if (device.id === itemId || device.kind === 'roomTerminal') continue;
+      if (device.id === itemId || inIt.has(device.id) || device.kind === 'roomTerminal') continue;
       if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
     }
     return pts;

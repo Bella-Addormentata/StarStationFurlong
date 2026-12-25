@@ -6,17 +6,21 @@
  * And a piece that is set down goes the little way from where it was on the forks to where it
  * stands from then on.
  *
+ * 🏬 A crate comes out of a rack onto the forks right before that, and goes in there from them.
+ *
  * Pinned by jackLift.test.ts.
  */
 
 import type * as THREE from 'three';
 import type { Held } from './arms';
 import { furnitureVisualYaw } from './furniture';
-import type { FurnitureItem } from './furniture';
+import type { FurnitureItem, Rot } from './furniture';
+import { underLoad } from './jackFloor';
 import { wrap } from './jackTrail';
 import type { JackPose } from './jackTrail';
 import { RAISED } from './jackView';
 import type { Drawn, JackView } from './jackView';
+import { highOf } from './racks';
 
 /** So many strokes get a piece up, and each takes so long, s. */
 const STROKES = 3;
@@ -25,19 +29,38 @@ const STROKE_S = 0.42;
  *  set down. */
 const DROP_S = 0.25;
 const GLIDE_S = 0.4;
+/** 🏬 …or in a rack. */
+const RACK_S = 0.9;
 
 const smooth = (part: number): number => part * part * (3 - 2 * part);
 
 /** A piece as it is seen in the room, while there is one. */
 type Seen = () => Pick<THREE.Object3D, 'position' | 'rotation'> | undefined;
 
+/** Where a piece is that stands in the room. */
+const standing = (item: FurnitureItem): Drawn => ({ ...item.pos, y: highOf(item), yaw: furnitureVisualYaw(item) });
+
+/** Have it on its way from one place to another: so much of the height, and of the rest. */
+function put(piece: Pick<THREE.Object3D, 'position' | 'rotation'>, from: Drawn, to: Drawn, up: number, on: number): void {
+  piece.position.set(from.x + (to.x - from.x) * on, from.y + (to.y - from.y) * up, from.z + (to.z - from.z) * on);
+  piece.rotation.y = to.yaw + wrap(from.yaw - to.yaw) * (1 - on);
+}
+
+/** 🏬 The same between the forks and the bay of a rack: up first, and then in. */
+const putInRack = (piece: Pick<THREE.Object3D, 'position' | 'rotation'>, forks: Drawn, bay: Drawn, part: number): void =>
+  put(piece, forks, bay, smooth(Math.min(1, 2 * part)), smooth(Math.max(0, 2 * part - 1)));
+
 export class JackLift {
   private s = 0;
   private up = 0;
   private drops = false;
+  /** 🏬 Where the crate is on the forks that comes out of a rack, and where it is in that. */
+  private readonly out: [forks: Drawn, bay: Drawn] | null;
 
-  /** `what`: how the piece will lie on the forks, `to`: where the jack is then. */
-  constructor(private readonly jack: JackView, what: Held, to: JackPose, private readonly piece: Seen) {
+  /** `turn`: how the piece will lie on the forks, `to`: where the jack is then. */
+  constructor(private readonly jack: JackView, item: FurnitureItem, turn: Rot, to: JackPose, private readonly piece: Seen) {
+    const what: Held = { kind: item.kind, turn };
+    this.out = item.bay === undefined ? null : [{ ...underLoad(to, item.kind, turn), y: RAISED, yaw: to.a + (turn * Math.PI) / 2 }, standing(item)];
     jack.under = what;
     jack.up = 0;
     jack.swingTo(to);
@@ -58,19 +81,25 @@ export class JackLift {
     if (!this.drops) this.up = (Math.floor(strokes) + smooth(part)) / STROKES;
     jack.up = this.up;
     jack.stroke = this.drops ? 0 : (1 - Math.cos(2 * Math.PI * part)) / 2;
-    const piece = this.piece();
-    if (piece) piece.position.y = this.up * RAISED;
+    this.show(this.drops ? this.up : strokes / STROKES);
     if (!this.drops) return strokes < STROKES ? 'going' : 'up';
     if (this.up > 0) return 'going';
     this.end();
     return 'over';
   }
 
-  /** The piece is on the floor of the room, or not in there any more, and the jack goes by what
-   *  is on it again. */
-  end(): void {
+  /** The piece as far up as the forks are; 🏬 or, for so much of the time, out of its rack. */
+  private show(part: number): void {
     const piece = this.piece();
-    if (piece) piece.position.y = 0;
+    if (piece && this.out) putInRack(piece, ...this.out, 1 - part);
+    else if (piece) piece.position.y = this.up * RAISED;
+  }
+
+  /** The piece is where it stands in the room, or not in there any more, and the jack goes by
+   *  what is on it again. */
+  end(): void {
+    this.up = 0;
+    this.show(0);
     [this.jack.under, this.jack.up, this.jack.stroke] = [null, null, 0];
   }
 }
@@ -84,10 +113,10 @@ export class Glide {
   step(delta: number, item: FurnitureItem | undefined, piece: ReturnType<Seen>): boolean {
     if (!item || !piece) return true;
     this.s += delta;
-    const [{ from }, yaw] = [this, furnitureVisualYaw(item)];
-    const left = 1 - smooth(Math.min(1, this.s / GLIDE_S));
-    piece.position.set(item.pos.x + (from.x - item.pos.x) * left, from.y * left, item.pos.z + (from.z - item.pos.z) * left);
-    piece.rotation.y = yaw + wrap(from.yaw - yaw) * left;
-    return left === 0;
+    const inRack = item.bay !== undefined;
+    const part = Math.min(1, this.s / (inRack ? RACK_S : GLIDE_S));
+    if (inRack) putInRack(piece, this.from, standing(item), part);
+    else put(piece, this.from, standing(item), smooth(part), smooth(part));
+    return part === 1;
   }
 }

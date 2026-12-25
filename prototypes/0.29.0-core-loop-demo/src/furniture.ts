@@ -131,6 +131,8 @@ import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
+import { buildRack } from "./rackBuild";
+import { highOf } from "./racks";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
 import { buildDrawers } from "./drawerBuild";
@@ -228,6 +230,7 @@ export type FurnitureKind =
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
   | "cargo-crate"
+  | "cargo-rack"
   | "gift-sack"
   | "pallet-jack"
   | "faucet-dish"
@@ -318,6 +321,9 @@ export interface FurnitureItem {
    * an orphaned child (parent removed by a racing peer) keeps a valid pose.
    */
   mountParent?: string;
+  /** 🏬 The bay of a rack that this crate stands in (racks.ts bayOf). `pos` is where that is,
+   *  as the rack stands. Nobody bumps into the crate: the rack is what is in the way. */
+  bay?: string;
 }
 
 /**
@@ -5490,6 +5496,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left, and one looks down into it.)
       eye: { x: 0.42, y: 1.8, z: -1.35 },
       anchor: { x: 0.36, y: 0.42, z: 0 },
+    },
+  },
+  // 🏬 A rack for four of them (racks.ts). It is open on both sides, and World goes to
+  // whichever is nearer (rackFloor.ts rackView).
+  "cargo-rack": {
+    kind: "cargo-rack",
+    build: buildRack,
+    footprint: { w: 2, d: 1 },
+    functions: ["cargoRack"],
+    device: {
+      kind: "cargoRack",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      eye: { x: 0.7, y: 1.7, z: -2.9 },
+      anchor: { x: 0.62, y: 1.0, z: 0 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.
@@ -13376,6 +13397,7 @@ export function footprintAabb(
 
 /** World-space obstacle AABB for one item, or null for decorative items. */
 export function itemAabb(item: FurnitureItem): Box | null {
+  if (item.bay !== undefined) return null; // 🏬 its rack has one
   if (item.footprintOverride !== undefined) return item.footprintOverride;
   return footprintAabb(item.kind, item.pos, item.rot);
 }
@@ -14900,12 +14922,16 @@ export function buildDeviceList(
       // the edit-mode placement gate calls it to predict where this line will
       // put the stand-point after a commit, and that prediction is only worth
       // anything while both sides are literally the same code.
-      front: deviceFrontFor(item.kind, item.pos, item.rot, itemAabb(item), isWalkable)!,
+      // (🏬 A crate in a rack has the rack around it: one gets to it from beside that.)
+      front: deviceFrontFor(
+        item.kind, item.pos, item.rot,
+        item.bay === undefined ? itemAabb(item) : footprintAabb(item.kind, item.pos, item.rot), isWalkable,
+      )!,
       faceAngle: normalizeAngle(t.faceAngle + item.rot * (Math.PI / 2)),
-      eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y, item.pos.z + eye.z),
+      eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y + highOf(item), item.pos.z + eye.z),
       anchor: new THREE.Vector3(
         item.pos.x + anchor.x,
-        t.anchor.y,
+        t.anchor.y + highOf(item),
         item.pos.z + anchor.z,
       ),
     });
@@ -15101,7 +15127,7 @@ export function buildItemGroup(item: FurnitureItem): THREE.Group {
     });
   }
   group.name = item.id;
-  group.position.set(item.pos.x, 0, item.pos.z);
+  group.position.set(item.pos.x, highOf(item), item.pos.z);
   group.rotation.y = furnitureVisualYaw(item);
   return group;
 }

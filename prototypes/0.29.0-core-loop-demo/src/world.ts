@@ -325,6 +325,11 @@ import { showTrunk } from "./trunkBuild";
 import { trunkAt } from "./trunksHere";
 import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
+import { showRack } from "./rackBuild";
+import { bayView, rackView } from "./rackFloor";
+import { createRackUI } from "./rackUI";
+import { highOf } from "./racks";
+import { freeBays } from "./racksHere";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
@@ -518,6 +523,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
+  "cargo-rack": (piece, id) => showRack(piece, freeBays(id)),
 };
 
 export class World {
@@ -2084,7 +2090,7 @@ export class World {
     else delete item.footprintOverride;
     const group = this.furnitureGroups.get(item.id);
     if (group) {
-      group.position.set(item.pos.x, 0, item.pos.z);
+      group.position.set(item.pos.x, highOf(item), item.pos.z);
       group.rotation.y = furnitureVisualYaw(item);
     }
     // 🕹️ A moved cabinet keeps its screen; its new spot sets how often
@@ -3780,6 +3786,7 @@ export class World {
           movable: rec.movable,
         };
         if (rec.mountParent !== undefined) item.mountParent = rec.mountParent; // 🛰️ hull stack
+        if (rec.bay !== undefined) item.bay = rec.bay; // 🏬 in a rack
         // Records can't carry hand-authored footprintOverrides — restore the
         // authored obstacle when the item sits at its exact authored pose, so
         // a doc round-trip (cross-room travel) bakes the same walkable grid
@@ -3793,13 +3800,16 @@ export class World {
         existing.pos.x !== rec.x ||
         existing.pos.z !== rec.z ||
         existing.rot !== rec.rot ||
-        existing.mountParent !== rec.mountParent
+        existing.mountParent !== rec.mountParent ||
+        existing.bay !== rec.bay
       ) {
         this.evictAndDefocusForItem(id);
         existing.pos = { x: rec.x, z: rec.z };
         existing.rot = rec.rot;
         if (rec.mountParent === undefined) delete existing.mountParent;
         else existing.mountParent = rec.mountParent;
+        if (rec.bay === undefined) delete existing.bay;
+        else existing.bay = rec.bay;
         this.placeFurniture(existing);
         changedIds.add(id);
       }
@@ -5049,8 +5059,9 @@ export class World {
     }
   }
 
-  /** 📦 What is in each crate, 🎁 sack, 🗄️ drawer and 🧰 trunk and what it says on it, whenever
-   *  anything about them changes, and on one that has only just come to stand there. */
+  /** 📦 What is in each crate, 🎁 sack, 🗄️ drawer and 🧰 trunk and what it says on it, 🏬 and
+   *  which bays of a rack are free, whenever anything about them changes, and on one that has
+   *  only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
@@ -5082,6 +5093,8 @@ export class World {
   /** ✋ The player wants to pick this crate up, from its panel, or 🛒 take hold of this
    *  pallet jack (main.ts sets it). */
   public onPickUp: ((itemId: string) => void) | null = null;
+  /** 🏬 They put the crate that they have with them in this bay of a rack (armsUI.ts). */
+  public onPutIn: ((bay: string) => void) | null = null;
 
   public remotePlayers: Map<string, RemoteAvatar> = new Map();
 
@@ -8365,8 +8378,27 @@ export class World {
       return;
     }
 
+    if (device.kind === "cargoRack") {
+      const rack = FURNITURE.find(({ id }) => id === deviceId)!;
+      const view = rackView(rack, this.player.getPosition());
+      if (!view) {
+        showHint("There is no way to get to it.");
+        return;
+      }
+      deviceFocus.beginFocus(this.player, { ...device, ...view }, createRackUI({
+        itemId: deviceId,
+        around: this.around,
+        goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),
+        putIn: (bay) => deviceFocus.releaseThen(() => this.onPutIn?.(bay)),
+      }));
+      return;
+    }
+
     if (device.kind === "cargoCrate") {
-      deviceFocus.beginFocus(this.player, device, createCrateUI({
+      // (🏬 In a rack it is seen from the side that the player comes from.)
+      const crate = FURNITURE.find(({ id }) => id === deviceId)!;
+      const view = crate.bay === undefined ? null : bayView(crate, this.player.getPosition());
+      deviceFocus.beginFocus(this.player, { ...device, ...view }, createCrateUI({
         itemId: deviceId,
         left: cargoLeft,
         people: () => this.peopleToName(),

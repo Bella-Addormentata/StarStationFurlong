@@ -195,8 +195,9 @@ export function settleCrates(now = Date.now()): void {
   });
 }
 
-/** Where a crate could stand near the player, or null for nowhere (spawnSpot.ts). */
-export type FindSpot = (item: FurnitureItem) => { x: number; z: number; rot?: Rot } | null;
+/** Where a crate could stand: near the player (spawnSpot.ts), 🏬 or in the bay of a rack
+ *  (racksHere.ts). Null for nowhere. */
+export type FindSpot = (item: FurnitureItem) => { x: number; z: number; rot?: Rot; bay?: string } | null;
 
 /** Why a crate is not put out: the room is still on its way, nobody has come to furnish it
  *  yet, it has as many as it can take, or there is no floor left for one. */
@@ -229,10 +230,10 @@ export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut
   if (!roomStateHere()) return 'coming';
   // (It would never get any furniture of its own, with a crate in it.)
   if (furnitureDocSize() === 0) return 'bare';
-  if (!isSack(id) && isFullOfCrates()) return 'many';
   const item: FurnitureItem = { id, kind: crateKind(id), pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(item);
-  return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0 } : 'no floor';
+  if (!isSack(id) && spot?.bay === undefined && isFullOfCrates()) return 'many';
+  return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 
 /** Is it this player's to say who opens it? */

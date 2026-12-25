@@ -3,10 +3,10 @@
  * of it to give to a friend who is here (sacksHere.ts), a crate to put down beside them, and
  * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
  * One that was put away with something in it, as the room was given another set of furniture,
- * comes out again from here. 🗄️ So does what is in the player's own drawer, and it shows the
- * way to that, or to a free one (drawersHere.ts), 🧰 and what is theirs in a trunk that is gone
- * (trunksHere.ts). ✋ And it is where who has no keyboard starts
- * to pick something up, and 🛒 where everybody gets a pallet jack (armsUI.ts).
+ * comes out again from here. 🏬 It shows the way to those in racks. 🗄️ And to the player's own
+ * drawer, or to a free one, and what is in one that is gone comes out here (drawersHere.ts), 🧰 as
+ * does what is theirs in a trunk that is gone (trunksHere.ts). ✋ And it is where who has no
+ * keyboard starts to pick something up, and 🛒 where everybody gets a pallet jack (armsUI.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
  * What it says is pinned by packApp.test.ts.
@@ -14,9 +14,9 @@
 
 import { JACK } from './arms';
 import type { Held } from './arms';
-import { withThem } from './armsBar';
+import { MANY_CRATES, withThem } from './armsBar';
 import { cargoList } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES, isCrate, isSack, isTrunk, mayOpen } from './crates';
+import { CRATE_LIMIT, isCrate, isSack, isTrunk, mayOpen } from './crates';
 import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain } from './cratesHere';
@@ -34,6 +34,8 @@ import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
 import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
+import { BAYS } from './racks';
+import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
@@ -51,8 +53,10 @@ export interface PackPage {
   gives(kind: OreKind): number;
   /** Units that the ship around them can still carry. */
   left: number;
-  /** All the crates of this room, 🎁 and the sacks. */
+  /** All the crates of this room, 🎁 and the sacks; 🏬 and in which bay those stand that are in
+   *  racks (racksHere.ts bayNumbers). */
   crates: readonly Crate[];
+  bays: ReadonlyMap<string, number>;
   /** 🗄️ The player's own drawers here (drawersHere.ts), and the nearest that nobody has, as
    *  crates.ts berthOf calls it; null: there is none. */
   drawers: readonly Crate[];
@@ -72,7 +76,7 @@ export interface PackPage {
 export const outRefusal = (why: NotOut, what: 'crate' | 'sack'): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
-  many: `There are ${MAX_CRATES} crates in this room already.`,
+  many: MANY_CRATES,
   'no floor': `There is no free floor for a ${what} here.`,
 }[why]);
 
@@ -82,11 +86,12 @@ const insideLine = ({ ore }: Crate): string => panelLine(oreTotal(ore) > 0 ? `${
 const card = (title: string, crate: Crate, parts: readonly string[]): string =>
   box(`<b>${esc(title)}</b> · ${oreTotal(crate.ore)} / ${CRATE_LIMIT}`, [insideLine(crate), owesLine(crate), ...parts]);
 
-function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
+function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
-  const [held, sack] = [oreTotal(ore), isSack(id)];
+  const [held, sack, bay] = [oreTotal(ore), isSack(id), bays.get(id)];
   return card((sack ? sackTitle : crateTitle)(label, me), crate, [
     stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
+    bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`) + panelButton('GO TO IT', `go:${id}`),
     sack && stands ? panelButton(label.by.key === me ? 'TAKE IT BACK' : 'TAKE IT', `fetch:${id}`) : '',
     may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
   ]);
@@ -135,6 +140,8 @@ export function packPageHtml(page: PackPage): string {
   const held = oreTotal(pack);
   // (An empty one that was put away is of no interest to anybody.)
   const here = page.crates.filter((crate) => isCrate(crate.id) && (crate.stands || page.mayPutOut(crate)));
+  // (🏬 Of those in racks that the player can't open there may be a great many.)
+  const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
   const sacks = page.crates.filter((crate) => isSack(crate.id) && (page.mayPutOut(crate)
     || (mayOpen(crate.label, me) && (crate.stands || (crate.label.by.key === me && oreTotal(crate.owes) > 0)))));
@@ -152,7 +159,8 @@ export function packPageHtml(page: PackPage): string {
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. Fill it for yourself or for a friend: you say who can open it.`),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
-    ...here.map((crate) => crateCard(crate, page)),
+    ...here.filter((crate) => !shut.includes(crate)).map((crate) => crateCard(crate, page)),
+    shut.length > 0 ? panelLine(`${shut.length} of them ${shut.length === 1 ? 'stands' : 'stand'} in a rack and ${shut.length === 1 ? 'is' : 'are'} not yours to open.`) : '',
   ].join('')}</div>`;
 }
 
@@ -167,8 +175,9 @@ export interface PackAppDeps {
   pick(): void;
   /** 🛒 …or get a pallet jack… */
   jack(): void;
-  /** 🎁 …or go to a sack, for what is in it, 🗄️ or to a drawer. */
+  /** 🎁 …or go to a sack, for what is in it, 🏬 to a crate in a rack, 🗄️ or to a drawer. */
   fetch(id: string): void;
+  toCrate(id: string): void;
   toDrawer(berth: string): void;
   /** The nearest that nobody has, or null. */
   freeDrawer(): string | null;
@@ -200,7 +209,7 @@ function page(): PackPage {
   const whom = friend(people);
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
-    crates: crates(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    crates: crates(), bays: bayNumbers(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -210,6 +219,7 @@ async function press(what: string): Promise<void> {
   if (what === 'pick') deps.pick();
   else if (what === 'jack') deps.jack();
   else if (verb === 'fetch') deps.fetch(of);
+  else if (verb === 'go') deps.toCrate(of);
   else if (verb === 'drawer') deps.toDrawer(of);
   else if (verb === 'empty') {
     const out = await (isTrunk(of) ? emptyTrunk : emptyDrawer)(of);

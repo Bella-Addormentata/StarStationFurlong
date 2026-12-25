@@ -139,6 +139,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (OXYGEN, HYDROGEN TO STORE, FUEL OF ICE)',
   'air-scrubber': '🌀 AIR SCRUBBER (TAKES CARBON OUT)',
   'plant-rack': '🌱 PLANT RACK (AIR FOR 1 MORE)',
+  'cargo-rack': '🏬 RACK (FOR 4 CRATES)',
   'fuel-cell': '🔋 FUEL CELL (POWER OF HYDROGEN)',
   'air-hockey-table': '🏒 AIR HOCKEY TABLE',
   'alligators-table': '🐊 INSATIABLE ALLIGATORS',

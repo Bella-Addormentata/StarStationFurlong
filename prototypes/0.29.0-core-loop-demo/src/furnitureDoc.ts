@@ -24,6 +24,7 @@ import { placeNow, withMeasure } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { pieceNow } from './moduleLength';
+import { settleBays } from './racks';
 import { notePools } from './waterDoc';
 
 /** Serializable placement — one per furniture item id. Plain JSON (no nested
@@ -38,6 +39,8 @@ export interface FurnitureRecord {
   /** 🛰️ Hull stacking (hull.ts): id of the exterior item this one is mounted
    *  on. Absent ⇒ wall/interior. Plain string — LWW rides it like the rest. */
   mountParent?: string;
+  /** 🏬 The bay of a rack that a crate stands in (racks.ts bayOf). */
+  bay?: string;
 }
 
 let boundDoc: Y.Doc | null = null;
@@ -152,7 +155,8 @@ export function isFurnitureRecord(value: unknown): value is FurnitureRecord {
     Number.isFinite(r.z) &&
     ROT_VALUES.includes(r.rot as number) &&
     typeof r.movable === 'boolean' &&
-    (r.mountParent === undefined || typeof r.mountParent === 'string')
+    (r.mountParent === undefined || typeof r.mountParent === 'string') &&
+    (r.bay === undefined || typeof r.bay === 'string')
   );
 }
 
@@ -178,7 +182,8 @@ const MOVABLE_KIND_OVERRIDE: Partial<Record<FurnitureKind, boolean>> = {
 };
 
 /** Snapshot the whole layout as id → validated record (malformed entries are
- *  skipped, not fatal — a bad peer write degrades to "that item is absent"). */
+ *  skipped, not fatal — a bad peer write degrades to "that item is absent").
+ *  🏬 A crate in a rack is where that is, and says `bay` only if there is one. */
 export function readAllFurniture(): Map<string, FurnitureRecord> {
   const out = new Map<string, FurnitureRecord>();
   if (!docAlive()) return out;
@@ -189,12 +194,14 @@ export function readAllFurniture(): Map<string, FurnitureRecord> {
       out.set(id, override === undefined ? place : { ...place, movable: override });
     }
   }
+  settleBays(out);
   return out;
 }
 
 /** 🔧 The checked record placed under `id` in `doc`'s layout, or null. It
  *  reads the doc it is given, not the bound one: a reader bound to the same
- *  room doc (robotDoc's crews) sees the layout of that same moment. */
+ *  room doc (robotDoc's crews) sees the layout of that same moment. (🏬 A crate
+ *  is where it was put down, whatever became of the rack that it says.) */
 export function placedFurnitureIn(doc: Y.Doc, id: string): FurnitureRecord | null {
   const value = doc.getMap('furniture').get(id);
   return isFurnitureRecord(value) ? placeNow(doc, value, pieceNow) : null;
@@ -210,6 +217,7 @@ function toRecord(item: FurnitureItem): FurnitureRecord {
     kind: item.kind, x: item.pos.x, z: item.pos.z, rot: item.rot, movable: item.movable,
   };
   if (item.mountParent !== undefined) rec.mountParent = item.mountParent;
+  if (item.bay !== undefined) rec.bay = item.bay;
   return withMeasure(boundDoc!, rec);
 }
 

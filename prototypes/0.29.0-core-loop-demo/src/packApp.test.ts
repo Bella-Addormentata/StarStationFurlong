@@ -9,7 +9,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
 import type { Crate, Named } from './crates';
-import { bindCratesDoc, crates } from './cratesDoc';
+import { bindCratesDoc, crates, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
@@ -24,7 +24,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], drawers: [], freeDrawer: null, trunks: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -56,7 +56,7 @@ describe('the PACK page', () => {
     expect((['coming', 'bare', 'many'] as const).map((why) => outRefusal(why, 'crate'))).toEqual([
       'This room is still coming in: try again in a moment.',
       'Nobody has furnished this module yet. Its owner has to come here first.',
-      'There are 24 crates in this room already.',
+      'There are 24 crates on the floor of this room already. There may be room for more in a rack.',
     ]);
   });
 
@@ -68,6 +68,23 @@ describe('the PACK page', () => {
     expect(words({ crates })).toMatch(/CRATES IN THIS ROOM · 2 YOUR CRATE · 9 \/ 50 7 copper ore and 2 copper pipes\. Only you can open it\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\.$/);
     expect(buttons({ crates })).toEqual(['pick', 'jack', 'new']);
     expect(packPageHtml(page({ crates: [crate('crate-b', { label: { by: bo, at: 2, opens: [] } })] }))).toContain('Only Bo &lt;b&gt; can open it.');
+  });
+
+  it('shows the way to those in racks, and only counts the ones there that are not for the player', () => {
+    const others = Array.from({ length: 3 }, (_, i) => crate(`crate-c${i}`, { label: { by: bo, at: 3, opens: [] }, ore: oreOf({ ice: 9 }) }));
+    const crates = [
+      crate('crate-a'), crate('crate-b', { label: { by: bo, at: 2, opens: [ann] } }), ...others,
+      crate('crate-d', { label: { by: bo, at: 4, opens: [] } }), crate('crate-e', { label: { by: bo, at: 5, opens: 'all' } }),
+    ];
+    const bays = new Map([['crate-a', 0], ['crate-b', 3], ['crate-c0', 1], ['crate-c1', 2], ['crate-c2', 5], ['crate-e', 6]]);
+    const said = words({ crates, bays });
+    expect(said).toContain('CRATES IN THIS ROOM · 7 YOUR CRATE · 0 / 50 It is empty. Only you can open it. It stands in a rack, in bay 1. GO TO IT BO');
+    expect(said).toMatch(/Only you and Bo &lt;b&gt; can open it\. It stands in a rack, in bay 4\. GO TO IT BO/);
+    // One on the floor is listed whoever may open it.
+    expect(said).toMatch(/Only Bo &lt;b&gt; can open it\. You can put something in\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\. It stands in a rack, on top\. GO TO IT 3 of them stand in a rack and are not yours to open\.$/);
+    expect(said).not.toContain('9 ice');
+    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'go:crate-a', 'go:crate-b', 'go:crate-e']);
+    expect(words({ crates: others.slice(0, 1), bays })).toMatch(/CRATES IN THIS ROOM · 1 1 of them stands in a rack and is not yours to open\.$/);
   });
 
   it('puts one out again that was put away, for who may; one it cannot is left out, as is an empty one', () => {
@@ -219,7 +236,7 @@ describe('the page as it is on the phone', () => {
     vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
     const deps = {
       editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
-      toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
+      toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -238,6 +255,16 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('🏬 shows the way to a crate that stands in a rack', async () => {
+    const { deps, show } = phone();
+    writeFurnitureItem({ id: 'rack', kind: 'cargo-rack', pos: { x: 1, z: 1 }, rot: 0, movable: true });
+    writeCrate('crate-a', { by: ann, at: 1, opens: [] }, { id: 'crate-a', kind: 'cargo-crate', pos: { x: 0, z: 0 }, rot: 0, movable: true, bay: 'rack:3' });
+    show();
+    expect(reads()).toContain('It stands in a rack, in bay 4. GO TO IT');
+    await press('go:crate-a');
+    expect([deps.toCrate.mock.calls, deps.fetch.mock.calls.length]).toEqual([[['crate-a']], 0]);
   });
 
   it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {
