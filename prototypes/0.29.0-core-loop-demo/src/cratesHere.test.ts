@@ -221,6 +221,30 @@ describe('a crate that nobody but its owner ever heard of', () => {
     }
   });
 
+  it('is there again for a friend, too, who had only taken something out of it, or changed one ore for another', async () => {
+    const before = Y.encodeStateAsUpdate(room);
+    const [mixed, less] = [crate(), crate(6)];
+    for (const id of [mixed, less]) {
+      letOpen(id, bo);
+      await moveOre(id, 'in', 'iron', 10, at());
+    }
+    play(bo, { copper: 4 });
+    await moveOre(mixed, 'out', 'iron', 4, at());
+    await moveOre(mixed, 'in', 'copper', 4, at());
+    await moveOre(less, 'out', 'iron', 2, at());
+    const again = new Y.Doc();
+    Y.applyUpdate(again, before);
+    enter(again);
+    settleCrates();
+    expect(crates().map(({ id, ore, owes, stands }) => [id, ore, owes, stands])).toEqual([
+      [mixed, oreOf({ copper: 4 }), oreOf({ iron: 4 }), false], [less, noOre(), oreOf({ iron: 2 }), false],
+    ]);
+    // And what the owner's game knows of them comes on top of that.
+    play(ann);
+    settleCrates();
+    expect(crates().map(({ ore, owes }) => [ore, owes])).toEqual([[oreOf({ iron: 6, copper: 4 }), noOre()], [oreOf({ iron: 8 }), noOre()]]);
+  });
+
   it('has no room of its own to come back to where there was none', async () => {
     enter(room, '');
     const id = crate();

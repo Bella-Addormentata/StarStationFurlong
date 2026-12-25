@@ -33,7 +33,7 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
   let refused = '';
   const at: AtCrate = { left, back: noOre() };
 
-  return createMachinePanel({
+  const panel = createMachinePanel({
     id: 'device-crate',
     html() {
       const crate = crateOf(itemId);
@@ -63,6 +63,14 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
       }
     },
   });
+  return {
+    ...panel,
+    unmount() {
+      panel.unmount();
+      // Who has left takes nothing back any more, by a press that waits for its turn either.
+      at.back = noOre();
+    },
+  };
 }
 
 /** The players named on a crate. */

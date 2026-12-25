@@ -1,0 +1,88 @@
+// crateUI.ts tests: the panel moves what its buttons say, and who has left it takes nothing
+// back.
+
+import { beforeEach, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
+vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
+
+import { createCrateUI } from './crateUI';
+import { bindCratesDoc, crateOf } from './cratesDoc';
+import { moveOre, newCrate } from './cratesHere';
+import { setRoomStateArrivedCheck } from './croupier';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { noOre, oreOf } from './ore';
+import { readPack } from './orePack';
+
+const bo = { key: 'bo-key', name: 'Bo' };
+const stores = new Map<string, Map<string, string>>();
+let id = '';
+
+/** This player's browser, with this in their pack. */
+function play(who: typeof bo, ore: Parameters<typeof oreOf>[0]): void {
+  player.me = who;
+  stores.set(who.key, new Map([['ssf-ore-pack', JSON.stringify({ ...oreOf(ore), id: who.name })]]));
+}
+
+/** The panel, as far as it needs a document. */
+function atCrate() {
+  let on: ((e: unknown) => Promise<void>) | undefined;
+  const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
+  vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
+  const ui = createCrateUI({ itemId: id, left: () => Infinity, people: () => [bo], editsRoom: () => false });
+  ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
+  return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
+}
+
+beforeEach(async () => {
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => stores.get(player.me.key)!.get(k) ?? null,
+    setItem: (k: string, v: string) => { stores.get(player.me.key)!.set(k, v); },
+  });
+  vi.stubGlobal('navigator', {});
+  setRoomStateArrivedCheck(() => true);
+  const doc = new Y.Doc();
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, 'home');
+  bindCratesDoc(doc);
+  writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
+  play({ key: 'ann-key', name: 'Ann' }, { iron: 20 });
+  id = (newCrate(() => ({ x: 1, z: 2 })) as { id: string }).id;
+  await moveOre(id, 'in', 'iron', 5, { left: () => Infinity, back: noOre() });
+});
+
+it('moves as much as is picked, and lets the owner name others', async () => {
+  const { panel, press } = atCrate();
+  await press('amount:10');
+  await press('in:iron');
+  expect([crateOf(id)!.ore, readPack()]).toEqual([oreOf({ iron: 15 }), oreOf({ iron: 5 })]);
+  expect(panel.innerHTML).toContain('15 / 50');
+  await press(`for:${bo.key}`);
+  expect(crateOf(id)!.label.opens).toEqual([bo]);
+  await press('for:nobody');
+  expect(crateOf(id)!.label.opens).toEqual([]);
+});
+
+it('gives back what somebody has just put in, until they leave', async () => {
+  play(bo, { iron: 8 });
+  const first = atCrate();
+  await first.press('in:iron');
+  await first.press('amount:1');
+  await first.press('out:iron');
+  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([12, 1]);
+  // Another tab has the pack, and Bo has walked off by the time it is this one's turn.
+  let turn = (): void => undefined;
+  const wait = new Promise<void>((go) => { turn = go; });
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
+  const pressed = first.press('out:iron');
+  first.ui.unmount();
+  expect(first.panel.remove).toHaveBeenCalled();
+  turn();
+  await pressed;
+  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([12, 1]);
+  await atCrate().press('out:iron');
+  expect(crateOf(id)!.ore.iron).toBe(12);
+});

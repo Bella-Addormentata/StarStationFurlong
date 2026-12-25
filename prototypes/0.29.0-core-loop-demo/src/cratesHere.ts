@@ -20,7 +20,7 @@ import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
-import { lessOre, moreOre, oreOf, oreTotal } from './ore';
+import { ORES, lessOre, moreOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { cratedAll, moveCrated, packRoom, readPack, withPack } from './orePack';
 
@@ -68,14 +68,14 @@ export async function moveOre(id: string, way: 'in' | 'out', kind: OreKind, most
 
 /** The room's record has all that ever went between this player's pack and the crates here:
  *  looked at once a second (main.ts tendBuilds), as settleMade does for the workshop. One
- *  that nobody but this player ever heard of, as their game was cut off, is written down
- *  again as put away, with what they had put in it. */
+ *  that the room never heard of, as this player's game was cut off, or that it lost, is
+ *  written down again as put away, with what they put in it and took out. */
 export function settleCrates(): void {
   if (!roomStateHere()) return;
   const [{ pack, crates: mine }, room] = [cratedAll(), buildRoomId()];
   const here = new Set(crates().map(({ id }) => id));
   for (const [id, { room: of, label, ...all }] of mine) {
-    const lost = !here.has(id) && room !== '' && of === room && oreTotal(all.in) > oreTotal(all.out);
+    const lost = !here.has(id) && room !== '' && of === room && ORES.some(({ kind }) => all.in[kind] !== all.out[kind]);
     if (lost) writeCrate(id, label);
     if (lost || here.has(id)) noteCrateCount(id, pack, all);
   }
