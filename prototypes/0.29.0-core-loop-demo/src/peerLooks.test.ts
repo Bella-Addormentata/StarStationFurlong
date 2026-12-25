@@ -130,6 +130,12 @@ describe('the looks by lane', () => {
     for (const arms of [null, 7, 'parasol', { kind: 'sofa-back' }, { kind: 'cargo-crate' }]) expect(looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, arms }]]).get(LANE_A)).toEqual({ outfitId: 'ember', look: null });
   });
 
+  it('carries what there is to see of its backpack, if that makes sense', () => {
+    const has = (pack: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, pack }]]).get(LANE_A);
+    expect(has(['iron', 'ice', 'stones'])).toEqual({ outfitId: 'ember', look: null, pack: ['iron', 'ice'] });
+    for (const pack of [undefined, null, 7, 'iron', [], ['stones']]) expect(has(pack)).toEqual({ outfitId: 'ember', look: null });
+  });
+
   it('cleans a look it cannot read into the default, and leaves out the same entries the outfits do', () => {
     const entries: [string, unknown][] = [
       ['p1', { outfitId: 'ember', lane: LANE_A, look: 'not a look' }],
@@ -175,6 +181,15 @@ describe('the wiring', () => {
     expect(body).toContain('const lane = laneOfPeerId(peerId);');
     expect(body).toContain('peerDress.get(lane)');
     expect(body).toContain('const outfit = getOutfitById(found.outfitId) ?? null;');
+  });
+
+  it('has the player’s fox wear their backpack, and says so in their entry, whenever there is something else to see of it', () => {
+    expect(main.indexOf('  subscribePack(showOwnPack);\n  showOwnPack();\n')).toBeGreaterThan(main.indexOf('world.setPeerLooks((peerId) => {'));
+    const show = main.slice(main.indexOf('function showOwnPack(): void {'), main.indexOf('function applyOwnLook('));
+    expect(show).toMatch(/const look = packLook\(readPack\(\)\);\n  if \(.+ === packSeen\) return;\n  packSeen = .+;\n  world\.getPlayer\(\)\.wearPack\(look\);\n  updateLocalPlayerEntry\(\);/);
+    expect(main).toContain('  const pack = packLook(readPack());\n  const entry: PlayerEntry = {');
+    expect(main).toContain('...(pack ? { pack } : {}),');
+    expect(main).toContain('...(found.pack ? { pack: found.pack } : {})');
   });
 
   it('dresses a new rig, and tints only a rig no entry claims', () => {

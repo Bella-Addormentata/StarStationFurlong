@@ -323,6 +323,7 @@ import type { Held } from "./arms";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
 import { Holding } from "./holding";
+import type { PackLook } from "./backpack";
 import { inArms } from "./orePack";
 import { routeBars, routeKeeps } from "./routeKeeps";
 import { TASTES, type Eating, type SnackKind } from "./snack";
@@ -375,6 +376,8 @@ export interface PeerDressParts {
   snack?: Eating;
   /** ✋ What it has in its arms (arms.ts). */
   arms?: Held;
+  /** 🎒 What there is to see of its backpack (backpack.ts). */
+  pack?: PackLook;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -480,6 +483,8 @@ interface RemoteAvatar {
   arms?: string;
   /** The same, on its rig. */
   holding: Holding;
+  /** 🎒 What its entry says there is to see of its backpack, as text; "" for nothing. */
+  pack?: string;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -5102,6 +5107,11 @@ export class World {
       avatar.holding.show(dress?.arms ?? null);
       avatar.arms = arms;
     }
+    const pack = dress?.pack?.join() ?? "";
+    if (pack !== (avatar.pack ?? "")) {
+      avatar.rig.wearPack(dress?.pack ?? null);
+      avatar.pack = pack;
+    }
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
     avatar.look = look;
@@ -5530,6 +5540,7 @@ export class World {
     const root = avatar.rig.masterGroup;
     root.parent?.remove(root);
     avatar.rig.hold(null);
+    avatar.rig.wearPack(null);
     // VoxelCharacter has no dispose(): free geometries/materials by hand.
     // Dedupe (outline shells share their host's geometry; one material serves
     // many meshes) and NEVER dispose the shared OUTLINE_MAT.

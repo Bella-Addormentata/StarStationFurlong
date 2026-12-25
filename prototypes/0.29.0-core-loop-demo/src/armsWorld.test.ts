@@ -1,13 +1,14 @@
 /**
  * ✋ What the room makes of full arms, and 🛒 of pallet jacks: others' foxes have with them what
- * their entries say, nobody sits down with something in their arms, and the page's loop, clicks
- * and keys get there.
+ * their entries say, 🎒 on their backs as well, nobody sits down with something in their arms,
+ * and the page's loop, clicks and keys get there.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JACK, type Held } from './arms';
+import type { PackLook } from './backpack';
 import { stubDom } from './computedCrapsUiKit';
 import { rebuildDevices } from './devices';
 import { FURNITURE } from './furniture';
@@ -43,10 +44,16 @@ describe('another player’s fox', () => {
     const rig = new VoxelCharacter(new THREE.Scene());
     const avatar = { rig, look: undefined as string | null | undefined, holding: new Holding(rig) };
     let arms: Held | undefined;
-    const at = { peerLook: () => ({ outfit: null, look: null, ...(arms && { arms }) }), removePeerTint: () => undefined, remotePlayers: new Map([['bo', avatar]]) };
+    let pack: PackLook | undefined;
+    const at = { peerLook: () => ({ outfit: null, look: null, ...(arms && { arms }), ...(pack && { pack }) }), removePeerTint: () => undefined, remotePlayers: new Map([['bo', avatar]]) };
     const held = () => (rig as unknown as { held: { group: THREE.Group } | null }).held;
+    const wearPack = vi.spyOn(rig, 'wearPack');
     return {
-      at, held,
+      at, held, wearPack,
+      wears(look?: PackLook) {
+        pack = look;
+        room.dressPeer.call(at as never, avatar, 'bo');
+      },
       has(what?: Held) {
         arms = what;
         room.dressPeer.call(at as never, avatar, 'bo');
@@ -75,12 +82,22 @@ describe('another player’s fox', () => {
     expect(has({ kind: 'sofa-back' } as Held)).not.toBe(jack);
   });
 
+  it('has the backpack on that its entry speaks of, told only of what is new about it', () => {
+    const { wearPack, wears } = peer();
+    wears();
+    expect(wearPack).not.toHaveBeenCalled();
+    for (const look of [['iron'], ['iron'], ['iron', 'ice'], undefined, undefined] as const) wears(look);
+    expect(wearPack.mock.calls).toEqual([[['iron']], [['iron', 'ice']], [null]]);
+  });
+
   it('leaves nothing of it behind when it goes', () => {
-    const { at, held, has } = peer();
+    const { at, held, has, wearPack, wears } = peer();
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const { group } = has({ kind: 'gift-box' })!;
+    wears(['iron']);
     room.removeRemotePlayer.call(at as never, 'bo');
     expect([held(), group.parent, at.remotePlayers.size]).toEqual([null, null, 0]);
+    expect(wearPack).toHaveBeenLastCalledWith(null);
   });
 });
 

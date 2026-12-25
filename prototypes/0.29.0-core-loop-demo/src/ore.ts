@@ -99,6 +99,20 @@ export function oreList(ore: OreCount): string {
   return listed(ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`));
 }
 
+/** The lumps that `ore` comes to in a heap, where `most` of them are all that `limit` units
+ *  come to: of every kind as many as there is of it, mixed. */
+export function lumpsOf(ore: OreCount, most: number, limit: number): OreKind[] {
+  const total = oreTotal(ore);
+  const shares = ORES.map(({ kind }) => ({ kind, share: ore[kind] / total, lumps: 0 }));
+  return Array.from({ length: Math.min(most, Math.ceil((total * most) / limit)) }, (_, i) => {
+    // The kind that is furthest behind its share so far.
+    const behind = (s: (typeof shares)[number]): number => s.share * (i + 1) - s.lumps;
+    const next = shares.reduce((a, b) => (behind(b) > behind(a) ? b : a));
+    next.lumps += 1;
+    return next.kind;
+  });
+}
+
 /** What there is to dig at a site: "iron ore, silica and copper ore". */
 export function oresAt(site: DigSite): string {
   return listed(ORES.filter((o) => o.site === site).map((o) => o.name));

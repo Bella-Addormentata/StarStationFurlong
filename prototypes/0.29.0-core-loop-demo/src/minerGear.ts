@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ORES, oreTotal } from './ore';
+import { ORES, lumpsOf, oreInfo } from './ore';
 import type { OreCount } from './ore';
 import { HOPPER_LIMIT } from './robotDig';
 
@@ -41,19 +41,8 @@ function part(name: string, ...meshes: THREE.Mesh[]): THREE.Group {
   return group;
 }
 
-/** The colour of each lump that `ore` comes to, where `most` lumps are all that
- *  `limit` units come to: of every kind as many as there is of it, mixed. */
-export function heap(ore: OreCount, most = LUMPS, limit = HOPPER_LIMIT): number[] {
-  const total = oreTotal(ore);
-  const shares = ORES.map(({ kind, color }) => ({ color, share: ore[kind] / total, lumps: 0 }));
-  return Array.from({ length: Math.min(most, Math.ceil((total * most) / limit)) }, (_, i) => {
-    // The kind that is furthest behind its share so far.
-    const behind = (s: (typeof shares)[number]): number => s.share * (i + 1) - s.lumps;
-    const next = shares.reduce((a, b) => (behind(b) > behind(a) ? b : a));
-    next.lumps += 1;
-    return next.color;
-  });
-}
+/** The colour of each lump that `ore` comes to (ore.ts lumpsOf). */
+export const heap = (ore: OreCount, most = LUMPS, limit = HOPPER_LIMIT): number[] => lumpsOf(ore, most, limit).map((kind) => oreInfo(kind).color);
 
 export function buildMinerGear(): MinerGear {
   const steel = new THREE.MeshStandardMaterial({ color: 0x5b6573, roughness: 0.5, metalness: 0.4 });

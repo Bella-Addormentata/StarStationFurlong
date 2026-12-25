@@ -23,6 +23,7 @@
  */
 
 import { asHeld, type Held } from './arms';
+import { asPackLook, type PackLook } from './backpack';
 import { cleanLook, type FoxLook } from './foxLook';
 import { cleanEating, type Eating } from './snack';
 
@@ -82,6 +83,8 @@ export interface PeerDress {
   snack?: Eating;
   /** ✋ What it has in its arms. */
   arms?: Held;
+  /** 🎒 What there is to see of its backpack, unless that is empty. */
+  pack?: PackLook;
 }
 
 /** `outfitsByLane` with each entry's look beside its outfit: the same
@@ -91,11 +94,11 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look, phone, snack, arms } = raw as Record<string, unknown>;
+    const { lane, outfitId, look, phone, snack, arms, pack } = raw as Record<string, unknown>;
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
-    const [eating, held] = [cleanEating(snack), asHeld(arms)];
+    const [eating, held, carried] = [cleanEating(snack), asHeld(arms), asPackLook(pack)];
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : {}), ...(carried ? { pack: carried } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;
