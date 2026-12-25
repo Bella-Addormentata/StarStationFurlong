@@ -1,0 +1,28 @@
+/**
+ * ✋ What a fox has with it, kept up on its rig (voxelCharacter.ts hold): a piece in its arms, or
+ * 🛒 a pallet jack that it has by the handle. For the player's own (armsUI.ts), and for
+ * everybody else's in the room (world.ts dressPeer).
+ *
+ * Pinned by holding.test.ts.
+ */
+
+import { JACK } from './arms';
+import type { Held } from './arms';
+import { buildHeld } from './heldView';
+import type { HeldView } from './heldView';
+import { JackView } from './jackView';
+
+export class Holding {
+  /** The jack, for as long as it has one. */
+  jack: JackView | null = null;
+
+  constructor(private readonly rig: { hold(held: HeldView | null): void }) {}
+
+  /** It has this from now on, or nothing. A jack stays the same one whatever is on it, and goes
+   *  on from where it is. */
+  show(held: Held | null): void {
+    this.jack = held?.kind === JACK ? this.jack ?? new JackView() : null;
+    if (held) this.jack?.show(held);
+    this.rig.hold(this.jack ?? (held && buildHeld(held)));
+  }
+}

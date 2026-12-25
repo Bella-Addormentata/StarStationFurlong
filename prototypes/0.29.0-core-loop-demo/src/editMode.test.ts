@@ -3277,21 +3277,16 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],
-      // The tanks round the hull are read here; the construction robots' jobs
-      // put them there and take them off (moduleBuildDoc's finishModuleBuild).
-      './exteriorDoc': ['readHullTanks'],
+      // routeKeeps reads the ship's route, its tanks and the pieces in the room.
+      './routeKeeps': ['routeKeeps'],
       // boardKindOf is a pure lookup over a constant table; forgetBoard writes.
       './boardDoc': ['boardKindOf', 'forgetBoard'],
       // isChalkboardKind compares a kind name; forgetChalkboard writes.
       './chalkDoc': ['forgetChalkboard', 'isChalkboardKind'],
-      // shipRoute transacts in ten places, but neither name editMode takes
-      // is one of them: readShipRoute resolves a cached snapshot, and
-      // routeRulesFlightNow (shipRoute.ts:1236) is a two-call read over one
-      // — readRouteFlight (:1188) then routeRulesFlight, which is where the
-      // type guard actually lives (pilotRoute.ts:1484, `f is RouteFlight`,
-      // a null-and-paused test). Pinned so that importing one of the ten
-      // would have to be argued for.
-      './shipRoute': ['readShipRoute', 'routeRulesFlightNow'],
+      // shipRoute transacts in ten places, but the name editMode takes is
+      // none of them: readShipRoute resolves a cached snapshot. Pinned so
+      // that importing one of the ten would have to be argued for.
+      './shipRoute': ['readShipRoute'],
     };
     for (const [mod, names] of Object.entries(EXPECTED)) {
       // Value imports only — `import type { … }` can't be called.

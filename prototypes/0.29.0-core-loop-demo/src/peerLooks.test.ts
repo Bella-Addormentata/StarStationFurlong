@@ -124,6 +124,9 @@ describe('the looks by lane', () => {
   it('carries what is in its arms, if it can be carried', () => {
     const has = (arms: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, arms }]]).get(LANE_A)?.arms;
     expect(has({ kind: 'parasol', turn: 2, id: 'mine' })).toEqual({ kind: 'parasol', turn: 2 });
+    // Or on its pallet jack, with where that was.
+    const jack = { kind: 'pallet-jack', load: { kind: 'sofa-back', turn: 1 }, at: { x: 1, z: 2, a: 3 } };
+    expect(has({ ...jack, id: 'mine', room: 'home' })).toEqual(jack);
     for (const arms of [null, 7, 'parasol', { kind: 'sofa-back' }, { kind: 'cargo-crate' }]) expect(looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, arms }]]).get(LANE_A)).toEqual({ outfitId: 'ember', look: null });
   });
 

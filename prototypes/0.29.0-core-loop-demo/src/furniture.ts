@@ -131,6 +131,7 @@ import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
+import { buildPalletJack } from "./palletJackBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -224,6 +225,7 @@ export type FurnitureKind =
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
   | "cargo-crate"
+  | "pallet-jack"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -5483,6 +5485,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left, and one looks down into it.)
       eye: { x: 0.42, y: 1.8, z: -1.35 },
       anchor: { x: 0.36, y: 0.42, z: 0 },
+    },
+  },
+  // 🛒 The pallet jack that moves what is too big or too heavy for a fox's arms (arms.ts). It
+  // is taken by the handle and has no panel: World goes there and picks it up.
+  "pallet-jack": {
+    kind: "pallet-jack",
+    build: buildPalletJack,
+    footprint: { w: 1, d: 2 },
+    functions: ["palletJack"],
+    device: {
+      kind: "palletJack",
+      front: { x: 0, z: -1.43 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.6, z: -2.0 },
+      anchor: { x: 0, y: 0.6, z: -0.4 },
     },
   },
   // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is

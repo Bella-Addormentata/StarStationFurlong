@@ -5,6 +5,7 @@
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
 
+import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
@@ -27,7 +28,8 @@ export interface CrateUIDeps {
   people(): readonly Named[];
   /** May the player edit the room? */
   editsRoom(): boolean;
-  /** Why the player can't pick it up, crate and all, or null if they can (armsHere.ts). */
+  /** Why the player can't pick it up, crate and all, in their arms or with their jack, or null
+   *  if they can (armsHere.ts). */
   stays(): Stays | null;
   /** They pick it up, and leave the panel for that. */
   pickUp(): void;
@@ -50,7 +52,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
         crate, me: getIdentityPub(), pack, left: room, amount, refused,
         fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, pack),
         people: isMine(crate) ? people() : [],
-        lift: why === 'heavy' ? why : why === null,
+        lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
     },

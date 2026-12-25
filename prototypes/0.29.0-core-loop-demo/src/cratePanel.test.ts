@@ -93,10 +93,11 @@ describe('the panel', () => {
     expect(words({ ...theirs, pack: oreOf({ ice: 50 }) })).not.toContain('Your pack is full');
   });
 
-  it('is picked up from there, if it is not too heavy', () => {
-    expect([buttons({ lift: true }), buttons({ lift: 'heavy' }), buttons()].map((all) => all.includes('lift'))).toEqual([true, false, false]);
+  it('is picked up from there, or lifted with a jack, if it is not too heavy for the arms', () => {
+    expect([buttons({ lift: true }), buttons({ lift: 'jack' }), buttons({ lift: 'heavy' }), buttons()].map((all) => all.includes('lift'))).toEqual([true, true, false, false]);
     expect(words({ lift: true })).toMatch(/✋ PICK IT UP$/);
-    expect(words({ lift: 'heavy' })).toMatch(/You can carry it in your arms with up to 25 units in it\.$/);
+    expect(words({ lift: 'jack' })).toMatch(/🛒 LIFT IT WITH YOUR PALLET JACK$/);
+    expect(words({ lift: 'heavy' })).toMatch(/You can carry it in your arms with up to 25 units in it\. As it is, it takes a pallet jack: get one on the PACK page of your phone\.$/);
   });
 
   it('has a name on it as text, whatever is in that', () => {

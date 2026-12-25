@@ -31,8 +31,9 @@ export interface CrateState {
   amount: Amount;
   /** The players to pick from who else may open it. */
   people: readonly Named[];
-  /** Can the player pick it up as it is (arms.ts), or would they if there were less in it? */
-  lift: boolean | 'heavy';
+  /** Can the player pick it up as it is (arms.ts), or 🛒 lift it with the pallet jack that they
+   *  have by the handle, or would they need one, for all that is in it? */
+  lift: boolean | 'jack' | 'heavy';
   /** May the player take the crate away? */
   away: boolean;
   /** Why nothing came of the last button, if so. */
@@ -108,6 +109,11 @@ function letting({ crate: { label: { by, opens } }, me, people }: CrateState): s
   ]) + (full ? panelLine(`No more than ${MAX_NAMED} names fit on it. Take one off to put another on.`) : '');
 }
 
+function lifting(lift: CrateState['lift']): string {
+  if (lift === 'heavy') return panelLine(`You can carry it in your arms with up to ${ARMS_UNITS} units in it. As it is, it takes a pallet jack: get one on the PACK page of your phone.`);
+  return lift ? panelButton(lift === 'jack' ? '🛒 LIFT IT WITH YOUR PALLET JACK' : '✋ PICK IT UP', 'lift') : '';
+}
+
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
   const { crate, me, pack, amount, lift, away, refused } = state;
@@ -125,7 +131,7 @@ export function cratePanelHtml(state: CrateState): string {
     takingOut(state),
     refused ? panelLine(refused, PANEL_BAD) : '',
     letting(state),
-    lift === 'heavy' ? panelLine(`You can carry it in your arms with up to ${ARMS_UNITS} units in it.`) : lift ? panelButton('✋ PICK IT UP', 'lift') : '',
+    lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
   ].join('');
 }

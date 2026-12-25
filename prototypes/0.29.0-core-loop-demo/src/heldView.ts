@@ -11,6 +11,7 @@ import type { Held } from './arms';
 import { showCrate } from './crateBuild';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
+import { isAlong } from './jackFloor';
 import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
 
@@ -43,7 +44,9 @@ export type ArmPose = Readonly<{ x: number; z: number }>;
 
 export interface HeldView {
   /** The piece, where a fox that stands at the origin and looks along +z holds it. */
-  group: THREE.Group;
+  readonly group: THREE.Group;
+  /** 🛒 It is on the floor by the fox, and doesn't sway with it (jackView.ts). */
+  readonly onFloor?: boolean;
   /** Its left arm and its right one. One that has none swings as it walks. */
   arms: readonly [ArmPose | null, ArmPose | null];
   dispose(): void;
@@ -55,6 +58,12 @@ export function frontToFox(kind: FurnitureKind): Rot {
   const { device, seats } = FURNITURE_DEFS[kind];
   const front = seats?.[0]?.faceAngle ?? (device ? Math.atan2(device.front.x, device.front.z) : Math.PI);
   return (((Math.round((Math.PI - front) / (Math.PI / 2)) % 4) + 4) % 4) as Rot;
+}
+
+/** 🛒 The same on the forks of a pallet jack: lengthwise, so that it goes through a door. */
+export function lengthwise(kind: FurnitureKind): Rot {
+  const front = frontToFox(kind);
+  return isAlong(kind, front) ? front : (((front + 1) % 4) as Rot);
 }
 
 /** The boxes around the parts of something that hangs on nothing. */
@@ -111,7 +120,8 @@ function longBoard(piece: THREE.Object3D, kind: FurnitureKind, turn: Rot): HeldV
   return [null, { x: 0, z: 0.5 }];
 }
 
-export function buildHeld({ kind, crate, turn = 0 }: Held): HeldView {
+/** A piece on its way, as it stands in a room, at the origin; and how to let go of it. */
+export function buildPiece({ kind, crate, turn = 0 }: Held): { piece: THREE.Group; dispose(): void } {
   const piece = mountedGroup({ id: 'in-arms', kind, pos: { x: 0, z: 0 }, rot: turn, movable: true });
   if (crate) showCrate(piece, crate);
   const lights: THREE.Light[] = [];
@@ -122,14 +132,26 @@ export function buildHeld({ kind, crate, turn = 0 }: Held): HeldView {
   });
   // (With one light more or less, everything in the room has to be made ready anew.)
   for (const light of lights) light.removeFromParent();
+  return {
+    piece,
+    dispose() {
+      disposeItemGroup(piece);
+      for (const light of lights) light.dispose();
+      piece.removeFromParent();
+    },
+  };
+}
+
+export function buildHeld(held: Held): HeldView {
+  const { piece, dispose } = buildPiece(held);
+  const { kind, turn = 0 } = held;
   const arms = kind === 'surfboard' ? longBoard(piece, kind, turn) : beforeChest(piece, kind);
   const group = new THREE.Group().add(piece);
   return {
     group,
     arms,
     dispose() {
-      disposeItemGroup(piece);
-      for (const light of lights) light.dispose();
+      dispose();
       group.removeFromParent();
     },
   };

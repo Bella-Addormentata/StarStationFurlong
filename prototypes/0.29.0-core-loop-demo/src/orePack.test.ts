@@ -7,7 +7,7 @@ import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -289,6 +289,49 @@ describe('the ore pack', () => {
     // And the pack knows of more than the room does.
     const gone = () => ({ last: 0, count: { in: noOre(), out: noOre() } });
     expect(movePiece({ ...what, id: 'crate-b', room: 'next' }, { room: 'next', id: 'crate-b' }, gone)?.all).toEqual({ in: oreOf({ iron: 9 }), out: oreOf({ iron: 9 }) });
+  });
+
+  it('has a pallet jack in its player’s hands if those are free, until they put it away or let go of it', () => {
+    store.set(KEY, JSON.stringify({ iron: 4, id: 'p' }));
+    const known = () => ({ last: 0, count: { in: noOre(), out: noOre() } });
+    const jack: Carried = { kind: 'pallet-jack', id: 'jack', room: 'home' };
+    expect([holdJack(null), holdJack(jack), inArms(), holdJack({ ...jack, id: 'other' }), inArms()]).toEqual([false, true, jack, false, jack]);
+    expect([holdJack(null), inArms()]).toEqual([true, null]);
+    // It is no move of anything: no room had it.
+    expect(movesMade().moves).toEqual([]);
+    // One that stands in a room is picked up and set down like everything else.
+    const put = { kind: 'pallet-jack' as const, x: 1, z: 2, rot: 3 as const };
+    movePiece(jack, { room: 'home', id: 'jack' }, known);
+    expect(inArms()).toEqual(jack);
+    expect(movePiece(null, { room: 'home', id: 'jack', put }, known)?.move).toEqual({ n: 2, room: 'home', id: 'jack', put });
+    // With something in their arms they can't take one, nor put that away like one.
+    movePiece({ kind: 'armchair-left', id: 'chair', room: 'home' }, { room: 'home', id: 'chair' }, known);
+    expect([holdJack(jack), holdJack(null), inArms()?.id, movePiece(jack, { room: 'home', id: 'jack' }, known)]).toEqual([false, false, 'chair', null]);
+    movePiece(null, { room: 'home', id: 'chair', put: { ...put, kind: 'armchair-left' } }, known);
+    full = true;
+    expect([holdJack(jack), inArms()]).toEqual([false, null]);
+  });
+
+  it('has one piece on that jack at a time, and the jack itself goes once there is nothing on it', () => {
+    const jack: Carried = { kind: 'pallet-jack', id: 'jack', room: 'home' };
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const known = () => ({ last: 0, count: { in: noOre(), out: noOre() } });
+    const sofa: Carried = { kind: 'sofa-back', id: 'sofa', room: 'home' };
+    store.set(KEY, JSON.stringify({ iron: 4, id: 'p', arms: jack }));
+    expect(movePiece({ ...jack, id: 'other' }, { room: 'home', id: 'other' }, known)).toBeNull();
+    expect(movePiece(sofa, { room: 'home', id: 'sofa' }, known)?.move).toEqual({ n: 1, room: 'home', id: 'sofa' });
+    expect([inArms(), movePiece({ ...sofa, id: 'other' }, { room: 'home', id: 'other' }, known), holdJack(null)]).toEqual([{ ...jack, load: sofa }, null, false]);
+    const put = { kind: 'sofa-back' as const, x: 1, z: 2, rot: 0 as const };
+    expect(movePiece(null, { room: 'next', id: 'sofa', put }, known)?.move).toEqual({ n: 2, room: 'next', id: 'sofa', put });
+    expect(inArms()).toEqual(jack);
+    // What is in a crate is counted out of it and into it, as if it were carried.
+    const crate: Carried = { kind: 'cargo-crate', id: 'crate-a', room: 'next', crate: { label, ore: oreOf({ iron: 50 }) } };
+    expect(movePiece(crate, { room: 'next', id: 'crate-a' }, known)?.all).toEqual({ in: noOre(), out: oreOf({ iron: 50 }) });
+    expect([inArms()?.load, cratedAll().crates.get('crate-a')]).toEqual([crate, { in: noOre(), out: oreOf({ iron: 50 }), room: 'next', label }]);
+    expect(movePiece(null, { room: 'home', id: 'crate-b', put: { ...put, kind: 'cargo-crate', label } }, known)?.all).toEqual({ in: oreOf({ iron: 50 }), out: noOre() });
+    expect([inArms(), readPack().iron]).toEqual([jack, 4]);
+    expect(movePiece(null, { room: 'home', id: 'jack', put: { ...put, kind: 'pallet-jack' } }, known)?.move.id).toBe('jack');
+    expect([inArms(), movePiece(null, { room: 'home', id: 'jack', put: { ...put, kind: 'pallet-jack' } }, known)]).toEqual([null, null]);
   });
 
   it('knows where its player left each piece until its room has that for good, and goes on counting', () => {

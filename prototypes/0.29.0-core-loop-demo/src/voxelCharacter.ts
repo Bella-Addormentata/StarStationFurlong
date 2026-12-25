@@ -2126,10 +2126,12 @@ export class VoxelCharacter {
   /** It has this in its arms from now on, and nothing with null. It can walk with it: while
    *  it does anything else there is nothing to be seen of it. */
   public hold(held: HeldView | null): void {
+    if (held === this.held) return;
     if (this.held) this.held.dispose();
     else this.armsHung = [this.leftArm.rotation.z, this.rightArm.rotation.z];
     this.held = held;
     if (!held) [this.leftArm.rotation.z, this.rightArm.rotation.z] = this.armsHung;
+    else if (held.onFloor) this.masterGroup.add(held.group);
     else {
       held.group.position.y = -STANDING_Y;
       this.torso.add(held.group);

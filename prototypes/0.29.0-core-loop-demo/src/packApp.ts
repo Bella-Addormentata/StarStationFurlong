@@ -3,14 +3,16 @@
  * crate to put down beside them, and the crates in this room (crates.ts): whose they are,
  * what is in them and who can open them. One that was put away with something in it, as the
  * room was given another set of furniture, comes out again from here. ✋ And it is where
- * who has no keyboard starts to pick something up (armsUI.ts).
+ * who has no keyboard starts to pick something up, and 🛒 where everybody gets a pallet jack
+ * (armsUI.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
  * What it says is pinned by packApp.test.ts.
  */
 
+import { JACK } from './arms';
 import type { Held } from './arms';
-import { carriedWords } from './armsBar';
+import { withThem } from './armsBar';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
 import type { Crate } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
@@ -28,7 +30,7 @@ import { wireButtonKeys } from './phoneKeys';
 
 export interface PackPage {
   pack: OreCount;
-  /** What the player has in their arms. */
+  /** What the player has in their arms, or a pallet jack that they have by the handle. */
   arms: Held | null;
   /** All the crates of this room. */
   crates: readonly Crate[];
@@ -60,6 +62,13 @@ function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
   ].join('')}</div>`;
 }
 
+/** What they have with them beside their pack, and what they can do about it from here. */
+function armsPart(arms: Held | null): string {
+  const lift = panelButton('🛒 LIFT SOMETHING', 'pick');
+  if (!arms) return panelButton('✋ PICK SOMETHING UP', 'pick') + panelButton('🛒 GET A PALLET JACK', 'jack') + panelLine('A pallet jack moves full crates and big furniture, through doors and aboard ships too.');
+  return panelLine(withThem(arms), 'color:#e0e2ee;') + (arms.kind === JACK && !arms.load ? lift : '');
+}
+
 export function packPageHtml(page: PackPage): string {
   const { pack, arms, refused } = page;
   const held = oreTotal(pack);
@@ -69,7 +78,7 @@ export function packPageHtml(page: PackPage): string {
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
     ...ORES.filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
-    arms ? panelLine(`✋ In your arms: ${carriedWords(arms)}.`, 'color:#e0e2ee;') : panelButton('✋ PICK SOMETHING UP', 'pick'),
+    armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units. Fill it for yourself or for a friend: you say who can open it.`),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
@@ -84,8 +93,10 @@ export interface PackAppDeps {
   editsRoom(): boolean;
   /** A crate stands there now: put the phone away, and say this. */
   done(text: string): void;
-  /** Put the phone away, and have the player pick out what to pick up. */
+  /** Put the phone away, and have the player pick out what to pick up, or to lift… */
   pick(): void;
+  /** 🛒 …or get a pallet jack. */
+  jack(): void;
 }
 
 let show: (() => void) | null = null;
@@ -105,6 +116,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps): void {
     html: () => packPageHtml({ pack: readPack(), arms: inArms(), crates: crates(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), refused }),
     press(what) {
       if (what === 'pick') return deps.pick();
+      if (what === 'jack') return deps.jack();
       const again = what.startsWith('out:') ? what.slice(4) : null;
       const put = again ? putOutAgain(again, deps.find) : newCrate(deps.find);
       refused = typeof put === 'string' ? outRefusal(put) : '';
