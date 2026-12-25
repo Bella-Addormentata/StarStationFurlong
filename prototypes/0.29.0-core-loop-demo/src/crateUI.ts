@@ -53,15 +53,16 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       const [hand, room] = [atHand(at), left()];
       return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
-    /** A button was pressed. (It may be none of these.) */
-    async press(id: string, what: string): Promise<void> {
+    /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
+     *  even as its turn comes? */
+    async press(id: string, what: string, still = (): boolean => true): Promise<void> {
       const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = CARGO.find(({ kind }) => kind === of);
         const before = gone;
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), () => gone === before) : 0;
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), () => gone === before && still()) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },

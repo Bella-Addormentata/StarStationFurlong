@@ -93,7 +93,8 @@ export function createDrawerUI({ berth, left, editsRoom }: DrawerUIDeps): Device
       refused = '';
       if (what === 'claim') refused = claimDrawer(berth) === 'coming' ? moveRefusal('coming') : '';
       else if (what === 'free' && drawer) freeDrawer(drawer.id, editsRoom());
-      else if (drawer) await moving.press(drawer.id, what);
+      // (Its owner may have moved it to another bed by then.)
+      else if (drawer) await moving.press(drawer.id, what, () => drawerAt(berth)?.id === drawer.id);
     },
   });
   return {
