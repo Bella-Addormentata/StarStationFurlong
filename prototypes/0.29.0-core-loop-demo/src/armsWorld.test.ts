@@ -1,13 +1,16 @@
 /**
- * ✋ What the room makes of full arms: others' foxes have in their arms what their entries say,
- * nobody sits down with something in theirs, and the page's loop, clicks and keys get there.
+ * ✋ What the room makes of full arms, and 🛒 of pallet jacks: others' foxes have with them what
+ * their entries say, nobody sits down with something in their arms, and the page's loop, clicks
+ * and keys get there.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Held } from './arms';
+import { JACK, type Held } from './arms';
 import { stubDom } from './computedCrapsUiKit';
+import { rebuildDevices } from './devices';
+import { FURNITURE } from './furniture';
 import type { Seat } from './seats';
 
 const said = vi.hoisted(() => ({ hints: [] as string[] }));
@@ -17,6 +20,7 @@ type Room = Record<string, (...given: unknown[]) => unknown>;
 const store = new Map<string, string>();
 let room: Room;
 let VoxelCharacter: typeof import('./voxelCharacter').VoxelCharacter;
+let Holding: typeof import('./holding').Holding;
 
 beforeAll(async () => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
@@ -27,6 +31,7 @@ beforeAll(async () => {
   // (All of the game comes with it.)
   room = (await import('./world')).World.prototype as unknown as Room;
   ({ VoxelCharacter } = await import('./voxelCharacter'));
+  ({ Holding } = await import('./holding'));
 }, 60_000);
 beforeEach(() => {
   store.clear();
@@ -36,7 +41,7 @@ beforeEach(() => {
 describe('another player’s fox', () => {
   const peer = () => {
     const rig = new VoxelCharacter(new THREE.Scene());
-    const avatar = { rig, look: undefined as string | null | undefined };
+    const avatar = { rig, look: undefined as string | null | undefined, holding: new Holding(rig) };
     let arms: Held | undefined;
     const at = { peerLook: () => ({ outfit: null, look: null, ...(arms && { arms }) }), removePeerTint: () => undefined, remotePlayers: new Map([['bo', avatar]]) };
     const held = () => (rig as unknown as { held: { group: THREE.Group } | null }).held;
@@ -60,6 +65,14 @@ describe('another player’s fox', () => {
     expect(turned).not.toBe(chair);
     expect(chair!.group.parent).toBeNull();
     expect(has()).toBeNull();
+  });
+
+  it('has a pallet jack by the handle that stays the same one, whatever is put on it', () => {
+    const { has } = peer();
+    const jack = has({ kind: JACK });
+    expect(has({ kind: JACK, load: { kind: 'sofa-back' } })).toBe(jack);
+    expect(has({ kind: JACK, at: { x: 1, z: 1, a: 0 } })).toBe(jack);
+    expect(has({ kind: 'sofa-back' } as Held)).not.toBe(jack);
   });
 
   it('leaves nothing of it behind when it goes', () => {
@@ -86,7 +99,25 @@ it('has nobody sit, lie or swim with their arms full', () => {
   store.set('ssf-ore-pack', JSON.stringify({ id: 'pack1', arms: { kind: 'parasol', id: 'a', room: 'home' } }));
   for (const over of [{}, { lie: true }, { swim: true }]) sit(over as Partial<Seat>);
   expect(navigateToSeat).toHaveBeenCalledOnce();
-  expect(said.hints).toEqual(['sit down', 'lie down', 'get in'].map((what) => `Your arms are full. Set down what you have in them before you ${what}.`));
+  expect(said.hints.splice(0)).toEqual(['sit down', 'lie down', 'get in'].map((what) => `Your arms are full. Set down what you have in them before you ${what}.`));
+  store.set('ssf-ore-pack', JSON.stringify({ id: 'pack1', arms: { kind: JACK, id: 'a', room: 'home' } }));
+  sit();
+  expect([navigateToSeat.mock.calls.length, said.hints]).toEqual([1, ['Let go of your pallet jack before you sit down.']]);
+});
+
+it('has whoever clicks on a pallet jack take hold of it, and opens no panel for it', () => {
+  const onPickUp = vi.fn();
+  const jack = { id: 'jack', kind: JACK, pos: { x: 2, z: 2 }, rot: 0, movable: true } as const;
+  FURNITURE.push(jack);
+  rebuildDevices();
+  let there = true;
+  const at = { isPlayerActive: () => there, hasPower: () => true, onPickUp };
+  room.requestDeviceFocus.call(at as never, 'jack');
+  there = false;
+  room.requestDeviceFocus.call(at as never, 'jack');
+  expect(onPickUp.mock.calls).toEqual([['jack']]);
+  FURNITURE.pop();
+  rebuildDevices();
 });
 
 it('is in the page’s loop, its clicks, its keys and the player’s entry', () => {
@@ -100,7 +131,13 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   expect(main).toContain('...(held ? { arms: held } : {}),');
   expect(main).toContain('...(found.arms ? { arms: found.arms } : {})');
   expect(from('arms = new ArmsUI({')).toMatch(/^[\s\S]{0,700}world\.onPickUp = \(id\) => arms\?\.pick\(id\);/);
-  expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(\);\s+else if \(e\.key\.toLowerCase\(\) === "r"\) arms\?\.turnIt\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);
+  expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(e\.shiftKey\);\s+else if \(e\.key\.toLowerCase\(\) === "r"\) arms\?\.turnIt\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);
+  // From the phone it is put away first.
+  expect(main).toMatch(/pick: \(\) => \{\s+putPhoneAway\(\);\s+arms\?\.choose\(\);\s+\},\s+jack: \(\) => \{\s+putPhoneAway\(\);\s+void arms\?\.getJack\(\);\s+\},/);
+  // What hangs outside stays there, and so does what the ship's route needs aboard.
+  expect(world).toContain('return item && isExteriorItem(item) ? "fixed" : routeKeeps(id) ? "route" : null;');
+  // A jack rolls along with everybody else's fox as well, once that has moved.
+  expect(world).toMatch(/avatar\.rig\.update\(\);[^\n]*\n[^\n]*\n\s+avatar\.holding\.jack\?\.step\(/);
   // From its panel a crate is picked up once the camera is back with the fox.
   expect(world).toContain('pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),');
   // The room's record of the moves goes with its other records, and is looked after with them.

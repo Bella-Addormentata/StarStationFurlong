@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isLight, type Held } from './arms';
+import { isLiftable, isLight, type Held } from './arms';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
 import { oreOf } from './ore';
@@ -26,7 +26,8 @@ function fakeCanvas() {
 vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
 const { VoxelCharacter } = await import('./voxelCharacter');
-const { buildHeld, frontToFox } = await import('./heldView');
+const { buildHeld, buildPiece, frontToFox, lengthwise } = await import('./heldView');
+const { isAlong } = await import('./jackFloor');
 
 let clock = 0;
 beforeEach(() => {
@@ -115,6 +116,13 @@ describe('a piece in the arms', () => {
     }
   });
 
+  it('lies along the forks of a pallet jack at first, with its front to the fox if that is how it is long', () => {
+    for (const kind of (Object.keys(FURNITURE_DEFS) as FurnitureKind[]).filter(isLiftable)) {
+      const [turn, front] = [lengthwise(kind), frontToFox(kind)];
+      expect([kind, isAlong(kind, turn), isAlong(kind, front) ? turn === front : (turn - front + 4) % 4 === 1]).toEqual([kind, true, true]);
+    }
+  });
+
   it('shows what is in a crate', () => {
     const ranges = [oreOf({ iron: 3 }), oreOf({ iron: 20 })].map((ore) => meshes(buildHeld({ kind: 'cargo-crate', crate: { label, ore } }).group).map(({ geometry }) => geometry.drawRange.count).filter(Number.isFinite));
     expect(ranges[0]).toHaveLength(1);
@@ -122,13 +130,34 @@ describe('a piece in the arms', () => {
   });
 
   it('lets go of all it is made of', () => {
-    const view = buildHeld(held('party-speaker'));
-    new THREE.Group().add(view.group);
-    const geometries = new Set(meshes(view.group).map(({ geometry }) => geometry));
-    let gone = 0;
-    for (const geometry of geometries) geometry.addEventListener('dispose', () => { gone++; });
+    for (const held_ of [true, false]) {
+      const view = held_ ? buildHeld(held('party-speaker')) : buildPiece(held('party-speaker'));
+      const group = 'group' in view ? view.group : view.piece;
+      new THREE.Group().add(group);
+      const geometries = new Set(meshes(group).map(({ geometry }) => geometry));
+      let gone = 0;
+      for (const geometry of geometries) geometry.addEventListener('dispose', () => { gone++; });
+      view.dispose();
+      expect([gone, group.parent]).toEqual([geometries.size, null]);
+    }
+  });
+
+  it('takes no light along, and lets go of that as well', () => {
+    const gone = vi.spyOn(THREE.PointLight.prototype, 'dispose');
+    const view = buildHeld(held('lamp-table'));
+    expect(gone).not.toHaveBeenCalled();
     view.dispose();
-    expect([gone, view.group.parent]).toEqual([geometries.size, null]);
+    expect(gone).toHaveBeenCalledOnce();
+    gone.mockRestore();
+  });
+
+  it('is on the floor as in a room, turned as it is said, if somebody else puts it on something', () => {
+    for (const turn of [0, 1, 2, 3] as const) {
+      const { piece } = buildPiece({ kind: 'sofa-back', turn });
+      const { min, max } = box(piece);
+      expect([Math.abs(min.y) < 0.02, (max.x - min.x > max.z - min.z) === (turn % 2 === 0)]).toEqual([true, true]);
+      piece.traverse((part) => expect(part).not.toBeInstanceOf(THREE.Light));
+    }
   });
 });
 
@@ -199,6 +228,26 @@ describe('the fox that holds it', () => {
     run(1, 'walk');
     expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual([expect.closeTo(hung[0], 1), expect.closeTo(under.arms[1]!.z, 1)]);
     fox.hold(null);
+    expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual(hung);
+  });
+
+  it('has what is on the floor beside it there, whatever its body does, and swings the arm that it does not need for it', () => {
+    const { fox, run, leftArm, rightArm, torso } = rig();
+    const hung = [leftArm.rotation.z, rightArm.rotation.z];
+    const group = new THREE.Group();
+    const jack = { group, onFloor: true, arms: [null, { x: 0.6, z: 0.3 }] as [null, { x: number; z: number }] | [{ x: number; z: number }, null], dispose: vi.fn() };
+    fox.hold(jack);
+    expect([group.parent === fox.masterGroup, torso.children.includes(group)]).toEqual([true, false]);
+    run(1, 'walk');
+    expect([rightArm.rotation.x, rightArm.rotation.z, leftArm.rotation.z]).toEqual([expect.closeTo(0.6, 1), expect.closeTo(0.3, 1), expect.closeTo(hung[0], 1)]);
+    // It pulls with the other one from now on, and the one that had it hangs again.
+    jack.arms = [{ x: 0.6, z: -0.3 }, null];
+    fox.hold(jack);
+    run(1, 'walk');
+    expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual([expect.closeTo(-0.3, 1), expect.closeTo(hung[1], 1)]);
+    expect(jack.dispose).not.toHaveBeenCalled();
+    fox.hold(null);
+    expect(jack.dispose).toHaveBeenCalledOnce();
     expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual(hung);
   });
 

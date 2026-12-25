@@ -3,6 +3,10 @@
  * is no more than half full. It goes wherever the fox goes, through doors and aboard ships
  * too, until it is set down.
  *
+ * 🛒 With a pallet jack it moves what is too big or too heavy for that: a sofa, a machine, a
+ * full crate. The jack is a piece of furniture itself. Who has it by the handle has it "in
+ * their arms", and what is on its forks with it.
+ *
  * A piece of furniture is a record in its room's doc, and nobody can write in two rooms' docs
  * at once. So what is picked up leaves the room for the player's own pack (orePack.ts), as
  * ore does, and it leaves the pack again as it is set down, there or in another room. The
@@ -16,7 +20,7 @@
  * Pure: no DOM, no docs. Pinned by arms.test.ts.
  */
 
-import { CRATE_LIMIT, asCrateLabel } from './crates';
+import { CRATE_LIMIT, MOST_CRATED, asCrateLabel } from './crates';
 import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
 import { asOreCount, noOre, oreTotal } from './ore';
@@ -35,7 +39,22 @@ const LIGHT: Partial<Record<FurnitureKind, string>> = {
   'cargo-crate': 'a crate',
 };
 
-export const isLight = (kind: FurnitureKind): boolean => Object.prototype.hasOwnProperty.call(LIGHT, kind);
+/** 🛒 What it takes a pallet jack for. All of it goes through a door, one way or the other. */
+const HEAVY: Partial<Record<FurnitureKind, string>> = {
+  'sofa-back': 'a sofa', 'sofa-front': 'a sofa', 'coffee-table-back': 'a coffee table', 'coffee-table-front': 'a coffee table',
+  'casino-booth': 'a booth', 'sun-lounger': 'a sun lounger', 'bunk-bed': 'a bunk bed', 'cake-table': 'a cake table', 'tiki-back-bar': 'a bar shelf',
+  'map-table': 'a map table', 'game-table': 'a game table', 'air-hockey-table': 'an air hockey table', 'computer-desk': 'a computer desk', 'tv-stand': 'a TV',
+  'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
+  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop',
+  'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack',
+};
+
+export const JACK = 'pallet-jack';
+
+const among = (list: object, kind: string): boolean => Object.prototype.hasOwnProperty.call(list, kind);
+export const isLight = (kind: FurnitureKind): boolean => among(LIGHT, kind);
+/** Can a pallet jack lift it? What fits in the arms it can lift, too. */
+export const isLiftable = (kind: FurnitureKind): boolean => among(LIGHT, kind) || among(HEAVY, kind);
 
 /** Something in a fox's arms, as everybody sees it. */
 export interface Held {
@@ -44,6 +63,11 @@ export interface Held {
   crate?: { label: CrateLabel; ore: OreCount };
   /** How it is turned there, in quarter turns. */
   turn?: Rot;
+  /** 🛒 What is on the forks of a pallet jack that the fox has by the handle… */
+  load?: Held;
+  /** …and where the jack was as the fox took hold of it, or last got it under something
+   *  (jackTrail.ts JackPose). */
+  at?: { x: number; z: number; a: number };
 }
 
 /** The same as the pack has it. */
@@ -52,7 +76,12 @@ export interface Carried extends Held {
    *  the same piece, with all that is kept under that name. */
   id: string;
   room: string;
+  load?: Carried;
 }
+
+/** What there is to set down: what is on the forks of a jack, or else what is in the arms. A
+ *  jack with nothing on it is only let go. */
+export const cargo = <T extends Held>(held: T | null): T | null => (held?.kind === JACK ? (held.load as T | undefined) ?? null : held);
 
 /** A piece that was picked up out of a room, or set down in one. */
 export interface Move {
@@ -67,31 +96,48 @@ export interface Move {
   put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel };
 }
 
-/** What is in somebody's arms, in words. */
-export const armsWords = ({ kind, crate }: Held): string => (crate && oreTotal(crate.ore) === 0 ? 'an empty crate' : LIGHT[kind] ?? 'something');
+/** What is in somebody's arms, or on their pallet jack, in words. */
+export const armsWords = ({ kind, crate }: Held): string => (crate && oreTotal(crate.ore) === 0 ? 'an empty crate' : LIGHT[kind] ?? HEAVY[kind] ?? 'something');
 
 // ── What others wrote, or was stored ─────────────────────────────────────────
 
 const isName = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
-const isKind = (v: unknown): v is FurnitureKind => typeof v === 'string' && isLight(v as FurnitureKind);
+const isKind = (v: unknown): v is FurnitureKind => typeof v === 'string' && isLiftable(v as FurnitureKind);
+const isPlace = (v: unknown): v is number => Number.isFinite(v) && Math.abs(v as number) < 1000;
 
-/** What a fox has in its arms, as others write it down, or null for nothing that makes
- *  sense. */
-export function asHeld(value: unknown): Held | null {
+/** A piece, as others write it down, but for a jack. */
+function asPiece(value: unknown): Omit<Held, 'load' | 'at'> | null {
   const { kind, crate, turn } = (value ?? {}) as Partial<Record<keyof Held, unknown>>;
   if (!isKind(kind)) return null;
   const held: Held = { kind, ...([1, 2, 3].includes(turn as number) && { turn: turn as Rot }) };
   if (kind !== 'cargo-crate') return held;
   const { label, ore } = (crate ?? {}) as { label?: unknown; ore?: unknown };
   const says = asCrateLabel(label);
-  return says && { ...held, crate: { label: says, ore: asOreCount(ore, CRATE_LIMIT) ?? noOre() } };
+  // (Two who fill one at the same time get more into it than it holds.)
+  return says && { ...held, crate: { label: says, ore: asOreCount(ore, MOST_CRATED) ?? noOre() } };
+}
+
+/** What a fox has in its arms, as others write it down, or null for nothing that makes
+ *  sense. */
+export function asHeld(value: unknown): Held | null {
+  const { kind, load, at } = (value ?? {}) as Partial<Record<keyof Held, unknown>>;
+  if (kind !== JACK) return typeof kind === 'string' && isLight(kind as FurnitureKind) ? asPiece(value) : null;
+  const on = asPiece(load);
+  const { x, z, a } = (at ?? {}) as Partial<Record<'x' | 'z' | 'a', unknown>>;
+  return { kind, ...(on && { load: on }), ...(isPlace(x) && isPlace(z) && isPlace(a) && { at: { x, z, a } }) };
 }
 
 /** The same out of a pack. */
 export function asCarried(value: unknown): Carried | null {
-  const held = asHeld(value);
-  const { id, room } = (value ?? {}) as Partial<Record<keyof Carried, unknown>>;
-  return held && isName(id) && isName(room) ? { ...held, id, room } : null;
+  const { id, room, kind, load } = (value ?? {}) as Partial<Record<keyof Carried, unknown>>;
+  if (!isName(id) || !isName(room)) return null;
+  if (kind !== JACK) {
+    const held = asHeld(value) && asPiece(value);
+    return held && { ...held, id, room };
+  }
+  const on = asPiece(load);
+  const { id: called, room: from } = (load ?? {}) as Partial<Record<keyof Carried, unknown>>;
+  return { kind: JACK, id, room, ...(on && isName(called) && isName(from) && { load: { ...on, id: called, room: from } }) };
 }
 
 /** A move out of a pack, or null for anything else. */
@@ -102,6 +148,6 @@ export function asMove(value: unknown): Move | null {
   if (put === undefined) return move;
   const { kind, x, z, rot, label } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);
-  if (!isKind(kind) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (kind === 'cargo-crate' && !says)) return null;
+  if (!(isKind(kind) || kind === JACK) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (kind === 'cargo-crate' && !says)) return null;
   return { ...move, put: { kind, x: x as number, z: z as number, rot: rot as Rot, ...(says && { label: says }) } };
 }

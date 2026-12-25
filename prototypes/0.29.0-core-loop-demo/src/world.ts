@@ -322,8 +322,9 @@ import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
-import { buildHeld } from "./heldView";
+import { Holding } from "./holding";
 import { inArms } from "./orePack";
+import { routeKeeps } from "./routeKeeps";
 import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
@@ -377,7 +378,7 @@ export interface PeerDressParts {
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
-import { ROT_WALL, exteriorItems } from "./hull";
+import { ROT_WALL, exteriorItems, isExteriorItem } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -477,6 +478,8 @@ interface RemoteAvatar {
   ateAt?: number;
   /** ✋ What its entry says is in its arms, as text; "" for nothing. */
   arms?: string;
+  /** The same, on its rig. */
+  holding: Holding;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -5046,8 +5049,15 @@ export class World {
   public peopleToName: () => readonly Named[] = () => [];
 
   /** ✋ What picking something up here, or setting it down, asks of the room (armsHere.ts). */
-  public readonly around: Around = { editsRoom: () => canEditRoom().ok, inUse: (id) => this.isInUse(id), left: cargoLeft };
-  /** ✋ The player wants to pick this crate up, from its panel (main.ts sets it). */
+  public readonly around: Around = {
+    editsRoom: () => canEditRoom().ok, inUse: (id) => this.isInUse(id), left: cargoLeft,
+    kept(id) {
+      const item = FURNITURE.find((one) => one.id === id);
+      return item && isExteriorItem(item) ? "fixed" : routeKeeps(id) ? "route" : null;
+    },
+  };
+  /** ✋ The player wants to pick this crate up, from its panel, or 🛒 take hold of this
+   *  pallet jack (main.ts sets it). */
   public onPickUp: ((itemId: string) => void) | null = null;
 
   public remotePlayers: Map<string, RemoteAvatar> = new Map();
@@ -5088,7 +5098,7 @@ export class World {
     }
     const arms = dress?.arms ? JSON.stringify(dress.arms) : "";
     if (arms !== (avatar.arms ?? "")) {
-      avatar.rig.hold(dress?.arms ? buildHeld(dress.arms) : null);
+      avatar.holding.show(dress?.arms ?? null);
       avatar.arms = arms;
     }
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
@@ -5329,6 +5339,7 @@ export class World {
         diveStartY: 0,
         seatId,
         seatSince: performance.now(),
+        holding: new Holding(rig),
         seq,
       });
       // 🦊 In its player's outfit when an entry claims its lane, else tinted.
@@ -5478,6 +5489,8 @@ export class World {
         avatar.heading,
       );
       avatar.rig.update(); // exactly once per frame per rig (per-instance clock)
+      // 🛒 A pallet jack rolls along with it.
+      avatar.holding.jack?.step(pos, avatar.rig.getFacing(), avatar.rig.masterGroup.rotation.y, avatar.rig.getDrawnSize(), deltaTime);
     }
   }
 
@@ -5605,7 +5618,8 @@ export class World {
 
   /** ✋ Why the player can't take this seat with what is in their arms, or null. */
   private static armsHint(seat: Seat): string | null {
-    return inArms() && noSeatWords(seat.swim ? "get in" : seat.lie ? "lie down" : "sit down");
+    const held = inArms();
+    return held && noSeatWords(held, seat.swim ? "get in" : seat.lie ? "lie down" : "sit down");
   }
 
   private takeSeat(seat: Seat): void {
@@ -7999,6 +8013,12 @@ export class World {
   ): void {
     const device = findDevice(deviceId);
     if (!device || !this.isPlayerActive() || !this.hasPower(deviceId)) return;
+
+    // 🛒 A jack has no panel: whoever clicks it has it by the handle.
+    if (device.kind === "palletJack") {
+      this.onPickUp?.(deviceId);
+      return;
+    }
 
     if (device.kind === "roomTerminal") {
       const screen = this.wallScreens.get(deviceId) ?? null;

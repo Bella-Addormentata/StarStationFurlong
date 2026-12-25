@@ -22,7 +22,7 @@
  * time. Whatever is stored is read as whole units within the limit.
  */
 
-import { asCarried, asMove, type Carried, type Move } from './arms';
+import { JACK, asCarried, asMove, type Carried, type Move } from './arms';
 import { asCrateCount, asCrateLabel, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
@@ -294,17 +294,20 @@ export interface KnownOfPiece {
 }
 
 /** ✋ Note that the player picks up `takes`, or, with null, that they set down what they have
- *  in their arms, inside withPack. What is in a crate goes with it, and is counted out of
- *  that crate or into it, as by moveCrated. The move with its number, the pack's own name,
- *  and the crate's count; or null when their arms are full, or empty, or the change cannot
- *  be kept, or there is too much already that their rooms may not have for good. `known`: the
- *  room's own word. */
+ *  in their arms, inside withPack. 🛒 With a pallet jack by the handle it goes onto its forks,
+ *  or comes off them, and the jack itself is let go once there is nothing on it. What is in
+ *  a crate goes with it, and is counted out of that crate or into it, as by moveCrated. The
+ *  move with its number, the pack's own name, and the crate's count; or null when their arms
+ *  are full, or empty, or the change cannot be kept, or there is too much already that their
+ *  rooms may not have for good. `known`: the room's own word. */
 export function movePiece(
   takes: Carried | null, where: Pick<Move, 'room' | 'id' | 'put'>, known: (pack: string) => KnownOfPiece,
 ): { pack: string; move: Move; all: CrateCount | null } | null {
   const pack = read();
-  const what = takes ?? pack.arms;
-  if (!what || (takes && pack.arms)) return null;
+  const { arms: held } = pack;
+  const jack = held?.kind === JACK ? held : null;
+  const what = takes ?? jack?.load ?? held;
+  if (!what || (takes && held && (!jack || jack.load || takes.kind === JACK))) return null;
   const room = known(pack.id);
   // (No player ever gets that far: whoever wrote it down there was somebody else.)
   const last = room.last < 2 ** 40 ? room.last : 0;
@@ -318,7 +321,18 @@ export function movePiece(
   const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
   const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;
   const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, MAX_CRATES, moves) : pack.crates;
-  return write({ ...pack, crates, arms: takes, moves }) ? { pack: pack.id, move, all } : null;
+  const { load, ...bare } = jack ?? {};
+  const arms = !jack || (!takes && !load) ? takes : { ...(bare as Carried), ...(takes && { load: takes }) };
+  return write({ ...pack, crates, arms, moves }) ? { pack: pack.id, move, all } : null;
+}
+
+/** 🛒 The player has a pallet jack by the handle that stood nowhere before, or, with null, puts
+ *  away the one they have, inside withPack. False when their arms are full, or there is
+ *  something on the jack, or it cannot be kept. */
+export function holdJack(jack: Carried | null): boolean {
+  const pack = read();
+  if (jack ? pack.arms : pack.arms?.kind !== JACK || pack.arms.load) return false;
+  return write({ ...pack, arms: jack });
 }
 
 /** Take ore out, all of it or none, and note what it became and for which room

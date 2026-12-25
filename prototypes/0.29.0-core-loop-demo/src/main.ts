@@ -11954,6 +11954,10 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             arms?.choose();
           },
+          jack: () => {
+            putPhoneAway();
+            void arms?.getJack();
+          },
         });
         view.focus({ preventScroll: true });
       }
@@ -12295,10 +12299,10 @@ function setupSpacePhoneOverlay() {
   });
 
   // ✋ G picks up what is right before the fox, or sets down what is in its arms, R turns that,
-  // and Esc stops picking something out (armsUI.ts).
+  // Shift+G lets go of a pallet jack, and Esc stops picking something out (armsUI.ts).
   window.addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isFormFieldTarget(e.target as HTMLElement | null)) return;
-    if (e.key.toLowerCase() === "g") arms?.key();
+    if (e.key.toLowerCase() === "g") arms?.key(e.shiftKey);
     else if (e.key.toLowerCase() === "r") arms?.turnIt();
     else if (e.key === "Escape" && !container?.classList.contains("active")) arms?.cancel();
   });

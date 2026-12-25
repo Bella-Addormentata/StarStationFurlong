@@ -79,6 +79,11 @@ it('has it picked up, by who can, and says when it is only too heavy for that', 
   expect(shown('shut')).not.toMatch(/PICK IT UP|carry it/);
   expect(shown('heavy')).toContain('You can carry it in your arms with up to 25 units in it.');
   expect(shown(null)).toContain('PICK IT UP');
+  // Or with a jack, if that is what they have in their hands.
+  const pack = JSON.parse(stores.get('ann-key')!.get('ssf-ore-pack')!);
+  stores.get('ann-key')!.set('ssf-ore-pack', JSON.stringify({ ...pack, arms: { kind: 'pallet-jack', id: 'jack', room: 'home' } }));
+  expect(shown(null)).toContain('LIFT IT WITH YOUR PALLET JACK');
+  expect(shown('shut')).not.toContain('LIFT IT');
   expect(pickUp).not.toHaveBeenCalled();
   await press('lift');
   expect(pickUp).toHaveBeenCalledOnce();

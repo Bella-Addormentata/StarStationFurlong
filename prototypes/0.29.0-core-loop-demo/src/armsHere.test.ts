@@ -1,5 +1,6 @@
-// armsHere.ts tests: who may pick up what, where it can be set down again, and that the room's
-// records follow, on the next visit too. (Several games at once: armsRandom.test.ts.)
+// armsHere.ts tests: who may pick up what, where it can be set down again, what a pallet jack
+// can do beyond that, and that the room's records follow, on the next visit too. (Several
+// games at once: armsRandom.test.ts.)
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -10,8 +11,8 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 const tab = vi.hoisted(() => ({ has: true }));
 vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 
-import { ARMS_UNITS } from './arms';
-import { confirmMoves, isSettled, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
+import { ARMS_UNITS, JACK } from './arms';
+import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import { MAX_CRATES } from './crates';
 import { bindCratesDoc, crateOf, unitsInCrates } from './cratesDoc';
 import { letOpen, moveOre, newCrate, type FindSpot } from './cratesHere';
@@ -43,7 +44,7 @@ function enter(doc: Y.Doc, id = doc === home ? 'home' : 'next'): void {
 const piece = (id: string, kind: FurnitureItem['kind'], over: Partial<FurnitureItem> = {}): FurnitureItem => ({ id, kind, pos: { x: 1, z: 1 }, rot: 0, movable: true, ...over });
 const here: FindSpot = () => ({ x: 3, z: -2, rot: 2 });
 /** The room as it is for who may change it, unless told otherwise. */
-const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, left: () => Infinity, ...over });
+const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, kept: () => null, left: () => Infinity, ...over });
 const guest = room({ editsRoom: () => false });
 const there = (id: string) => readAllFurniture().get(id);
 /** What was moved, and its room may not have for good. */
@@ -116,10 +117,15 @@ describe('a piece of furniture', () => {
 
   it('stays where it is, and says why', async () => {
     writeFurnitureItem(piece('fixed', 'armchair-left', { movable: false }));
-    expect(['sofa', 'fixed', 'nothing'].map((id) => whyStays(id, room()))).toEqual(['big', 'big', 'gone']);
+    writeFurnitureItem(piece('trunk', 'storage-trunk'));
+    expect(['sofa', 'fixed', 'trunk', 'nothing'].map((id) => whyStays(id, room()))).toEqual(['big', 'fixed', 'fixed', 'gone']);
     expect([await pickUp('chair', guest), toPickUp(guest)]).toEqual(['not yours', 'not yours']);
     const busy = room({ inUse: (id) => id === 'chair' });
     expect([await pickUp('chair', busy), toPickUp(busy)]).toEqual(['in use', []]);
+    for (const why of ['route', 'fixed'] as const) {
+      const needed = room({ kept: (id) => (id === 'chair' ? why : null) });
+      expect([await pickUp('chair', needed), toPickUp(needed)]).toEqual([why, []]);
+    }
     full = true;
     expect([await pickUp('chair', room()), there('chair')?.kind]).toEqual(['unsaved', 'armchair-left']);
     full = false;
@@ -263,6 +269,172 @@ describe('a crate', () => {
     // One of them is put away.
     deleteFurnitureItem(there[3]);
     expect(whyNotDown(room())).toBeNull();
+  });
+});
+
+describe('a pallet jack', () => {
+  const jack = { kind: JACK, id: expect.stringMatching(/^pallet-jack-\w{6,10}$/), room: 'home' };
+
+  it('is there for whoever wants one and has their hands free', async () => {
+    writeFurnitureItem(piece('lamp', 'lamp-table'));
+    expect([jackInHand(), jackHere(), await getJack()]).toEqual([null, null, null]);
+    expect([jackInHand(), inArms(), await getJack()]).toEqual([jack, jack, 'full']);
+    await pickUp('sofa', room());
+    expect(await getJack()).toBe('loaded');
+    play(bo);
+    await pickUp('chair', room());
+    expect([await getJack(), jackInHand()]).toEqual(['full', null]);
+    await setDown(here, room());
+    full = true;
+    expect([await getJack(), inArms()]).toEqual(['unsaved', null]);
+    full = false;
+    // It is for a guest, too, and in a room that nobody has furnished, or that isn't there yet.
+    arrived = false;
+    enter(new Y.Doc(), '');
+    expect([await getJack(), jackInHand()?.room]).toEqual([null, 'nowhere']);
+  });
+
+  it('lifts what is too big for the arms, and what is not, one at a time', async () => {
+    writeFurnitureItem(piece('trunk', 'storage-trunk'));
+    writeFurnitureItem(piece('fixed', 'sofa-front', { movable: false }));
+    await getJack();
+    expect([toPickUp(room()), whyStays('trunk', room()), whyStays('fixed', room()), toPickUp(guest)]).toEqual([['sofa', 'chair'], 'fixed', 'fixed', 'not yours']);
+    const was = there('sofa');
+    expect(await pickUp('sofa', room())).toEqual({ kind: 'sofa-back', id: 'sofa', room: 'home' });
+    expect([there('sofa'), inArms(), toPickUp(room()), await pickUp('chair', room())]).toEqual([undefined, { ...jack, load: { kind: 'sofa-back', id: 'sofa', room: 'home' } }, 'loaded', 'loaded']);
+    expect(await setDown(here, guest)).toBe('not yours');
+    // Set down there it is the same sofa again, and the jack is ready for the next one.
+    expect(await setDown(here, room())).toMatchObject({ id: 'sofa', what: { kind: 'sofa-back' } });
+    expect([there('sofa'), inArms(), await setDown(here, room()), whyNotDown(room())]).toEqual([{ ...was, x: 3, z: -2, rot: 2 }, jack, 'empty', 'empty']);
+    await pickUp('chair', room());
+    enter(next);
+    const down = await setDown(here, room()) as { id: string };
+    expect([there(down.id)?.kind, down.id, inArms()]).toEqual(['armchair-left', expect.stringMatching(/^armchair-left-\w{6,10}$/), jack]);
+    // Where a sofa is all there is, a guest hears whose it is.
+    deleteFurnitureItem(down.id);
+    expect(toPickUp(guest)).toBe('not yours');
+  });
+
+  it('lifts a full crate, for whoever may open that', async () => {
+    const id = await crate(40);
+    play(bo);
+    await getJack();
+    expect([whyStays(id, guest), toPickUp(guest)]).toEqual(['shut', 'not yours']);
+    play(ann);
+    letOpen(id, 'all');
+    expect(whyStays(id, room())).toBe('heavy');
+    play(bo);
+    expect(toPickUp(guest)).toEqual([id]);
+    await pickUp(id, guest);
+    expect(crateOf(id)).toMatchObject({ stands: false, ore: noOre(), owes: noOre() });
+    enter(next);
+    expect([whyNotDown(room({ left: () => 39 })), whyNotDown(room({ left: () => 40 }))]).toEqual(['load', null]);
+    const down = await setDown(here, guest) as { id: string };
+    expect(crateOf(down.id)).toMatchObject({ stands: true, ore: oreOf({ iron: 40 }), label: { by: ann, opens: 'all' } });
+    expect(jackInHand()?.load).toBeUndefined();
+  });
+
+  it('lifts all that is in a crate which two players filled at the same time, though that is more than it holds', async () => {
+    const id = await crate();
+    letOpen(id, 'all');
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(home));
+    await moveOre(id, 'in', 'iron', 35, { left: () => Infinity, back: noOre() });
+    play(bo);
+    enter(other, 'home');
+    await moveOre(id, 'in', 'iron', 35, { left: () => Infinity, back: noOre() });
+    Y.applyUpdate(home, Y.encodeStateAsUpdate(other));
+    enter(home);
+    expect(crateOf(id)?.ore).toEqual(oreOf({ iron: 70 }));
+    await getJack();
+    await pickUp(id, guest);
+    expect(jackInHand()?.load?.crate?.ore).toEqual(oreOf({ iron: 70 }));
+    enter(next);
+    const down = await setDown(here, guest) as { id: string };
+    expect(crateOf(down.id)?.ore).toEqual(oreOf({ iron: 70 }));
+  });
+
+  it('stands in the room once its player lets go of it, and anybody can take it', async () => {
+    await getJack();
+    const { id } = inArms()!;
+    expect(await letGo(here)).toBe('stands');
+    expect([inArms(), there(id), jackHere()]).toEqual([null, { kind: JACK, x: 3, z: -2, rot: 2, movable: true, y: undefined }, id]);
+    play(bo);
+    expect([toPickUp(guest), await pickUp(id, guest), jackHere(), inArms()]).toEqual([[id], { kind: JACK, id, room: 'home' }, null, { kind: JACK, id, room: 'home' }]);
+    // There is no taking of a second one, nor any lifting of one with another.
+    writeFurnitureItem(piece('other', JACK));
+    expect([whyStays('other', room()), await pickUp('other', room()), jackHere()]).toEqual(['second', 'second', 'other']);
+  });
+
+  it('is put away where it can’t stand: there is one already, or no floor, or no furniture yet', async () => {
+    const again = async (find: FindSpot = here) => { await getJack(); return [await letGo(find), inArms(), jackHere()]; };
+    expect(await again(() => null)).toEqual(['away', null, null]);
+    writeFurnitureItem(piece('other', JACK));
+    expect(await again()).toEqual(['away', null, 'other']);
+    deleteFurnitureItem('other');
+    enter(new Y.Doc(), 'bare');
+    expect([await again(), readAllFurniture().size]).toEqual([['away', null, null], 0]);
+    enter(home);
+    arrived = false;
+    expect(await again()).toEqual(['away', null, null]);
+    arrived = true;
+    expect(readAllFurniture().size).toBe(3);
+    expect(await letGo(here)).toBe('away');
+  });
+
+  it('is put away beside one that the room had never heard of, as the game was cut off', async () => {
+    const before = Y.encodeStateAsUpdate(home);
+    await getJack();
+    expect(await letGo(here)).toBe('stands');
+    const first = jackHere();
+    home = new Y.Doc();
+    Y.applyUpdate(home, before);
+    enter(home);
+    expect(jackHere()).toBeNull();
+    await getJack();
+    expect([await letGo(here), jackHere(), inArms()]).toEqual(['away', first, null]);
+    expect([...readAllFurniture().values()].filter(({ kind }) => kind === JACK)).toHaveLength(1);
+  });
+
+  it('stays in the hands as long as there is something on it, or that can’t be written down', async () => {
+    await getJack();
+    await pickUp('sofa', room());
+    expect([await letGo(here), inArms()?.load?.id]).toEqual(['loaded', 'sofa']);
+    await setDown(here, room());
+    full = true;
+    expect([await letGo(here), jackInHand()]).toEqual(['unsaved', jack]);
+  });
+
+  it('is got, loaded and let go in the tab that has the player’s arms, and in no other', async () => {
+    tab.has = false;
+    expect([await getJack(), inArms()]).toEqual(['elsewhere', null]);
+    tab.has = true;
+    await getJack();
+    tab.has = false;
+    expect([toPickUp(room()), await pickUp('sofa', room()), await letGo(here)]).toEqual(Array(3).fill('elsewhere'));
+    expect([inArms(), there('sofa')?.kind]).toEqual([jack, 'sofa-back']);
+    tab.has = true;
+    await pickUp('sofa', room());
+    tab.has = false;
+    expect([whyNotDown(room()), await setDown(here, room()), await letGo(here), inArms()?.load?.id]).toEqual([...Array(3).fill('elsewhere'), 'sofa']);
+  });
+
+  it('is what is left in a room, too: the last thing there stays', async () => {
+    enter(new Y.Doc(), 'small');
+    writeFurnitureItem(piece('other', JACK));
+    expect([await pickUp('other', guest), toPickUp(guest)]).toEqual(['last', []]);
+    writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
+    expect(await pickUp('other', guest)).toMatchObject({ kind: JACK });
+    expect([toPickUp(room()), whyStays('stool', room())]).toEqual([[], 'last']);
+  });
+
+  it('goes away with a player who is in another room by the time that their pack is free', async () => {
+    await getJack();
+    let free = () => {};
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { free = () => done(what()); }) } });
+    const [left] = [letGo(here), enter(next)];
+    free();
+    expect([await left, inArms(), readAllFurniture().size]).toEqual(['away', null, 2]);
   });
 });
 

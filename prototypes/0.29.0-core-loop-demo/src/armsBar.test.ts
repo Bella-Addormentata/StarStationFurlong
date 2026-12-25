@@ -2,38 +2,53 @@
 
 import { expect, it } from 'vitest';
 import type { Held } from './arms';
-import { barHtml, carriedWords, noSeatWords, notDownWords, staysWords, type BarState } from './armsBar';
+import { barHtml, noSeatWords, notDownWords, staysWords, withThem, type BarState } from './armsBar';
 import type { NotDown, Stays } from './armsHere';
 import { noOre, oreOf } from './ore';
 
 const words = (state: BarState): string => barHtml(state).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (state: BarState): string[] => [...barHtml(state).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 const crate = (ore = noOre()): Held => ({ kind: 'cargo-crate', crate: { label: { by: { key: 'k', name: 'Ann <b>' }, at: 1, opens: [] }, ore } });
+const jack = (load?: Held): Held => ({ kind: 'pallet-jack', ...(load && { load }) });
 
 it('has the player pick something out, or leave it', () => {
-  expect([words({ choosing: true }), buttons({ choosing: true })]).toEqual(['✋ Tap what you want to pick up. CANCEL', ['cancel']]);
+  expect([words({ choosing: 'arms' }), buttons({ choosing: 'arms' })]).toEqual(['✋ Tap what you want to pick up. CANCEL', ['cancel']]);
+  expect([words({ choosing: 'jack' }), buttons({ choosing: 'jack' })]).toEqual(['🛒 Tap what you want to lift. CANCEL', ['cancel']]);
 });
 
 it('says what is in the arms, and has it turned and set down', () => {
-  const state = { choosing: false, held: { kind: 'armchair-left' }, why: null } as const;
+  const state = { held: { kind: 'armchair-left' }, why: null } as const;
   expect([words(state), buttons(state)]).toEqual(['✋ In your arms: an armchair. ↻ TURN SET IT DOWN', ['turn', 'down']]);
   expect(words({ ...state, held: crate(oreOf({ iron: 3, ice: 2 })) })).toContain('In your arms: a crate with 3 iron ore and 2 ice.');
-  expect([carriedWords(crate()), carriedWords(crate(oreOf({ copper: 1 })))]).toEqual(['an empty crate', 'a crate with 1 copper ore']);
+  expect([withThem(crate()), withThem(crate(oreOf({ copper: 1 })))]).toEqual(['✋ In your arms: an empty crate.', '✋ In your arms: a crate with 1 copper ore.']);
+});
+
+it('says what is on a pallet jack, or has the player lift something, or let go of it', () => {
+  expect([words({ held: jack(), why: null }), buttons({ held: jack(), why: null })]).toEqual(['🛒 You have a pallet jack. LET GO LIFT SOMETHING', ['leave', 'choose']]);
+  const sofa = { held: jack({ kind: 'sofa-back' }), why: null } as const;
+  expect([words(sofa), buttons(sofa)]).toEqual(['🛒 On your pallet jack: a sofa. ↻ TURN SET IT DOWN', ['turn', 'down']]);
+  expect(withThem(jack(crate(oreOf({ iron: 50 }))))).toBe('🛒 On your pallet jack: a crate with 50 iron ore.');
+  // It takes a moment, and there is nothing to press then.
+  expect([words({ lifting: { kind: 'bunk-bed' } }), buttons({ lifting: { kind: 'bunk-bed' } })]).toEqual(['🛒 Lifting a bunk bed…', []]);
 });
 
 it('says why it stays there, and offers nothing that would not work', () => {
-  const state = { choosing: false, held: crate(), why: 'load' } as const;
-  expect(words(state)).toBe('✋ In your arms: an empty crate. The ship cannot carry what is in this crate. ↻ TURN');
-  expect(buttons(state)).toEqual(['turn']);
+  for (const [held, what] of [[crate(), '✋ In your arms'], [jack(crate()), '🛒 On your pallet jack']] as const) {
+    const state = { held, why: 'load' } as const;
+    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. The ship cannot carry what is in this crate. ↻ TURN`, ['turn']]);
+  }
 });
 
 it('has a sentence for every reason', () => {
-  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'gone', 'big', 'heavy', 'shut', 'not yours', 'last', 'in use', 'unsaved'];
+  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'last', 'in use', 'route', 'unsaved'];
   const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'many', 'load', 'no floor', 'unsaved'];
-  const all = [...stays.map(staysWords), ...down.map(notDownWords), noSeatWords('sit down')];
+  const seats = [{ kind: 'parasol' } as const, jack(), jack({ kind: 'sofa-back' })].map((held) => noSeatWords(held, 'sit down'));
+  const all = [...stays.map(staysWords), ...down.map(notDownWords), ...seats];
   for (const text of all) expect(text).toMatch(/^[A-Z][^<]+\.$/);
   // (The first three are the same either way.)
   expect(new Set(all).size).toBe(all.length - 3);
-  expect(staysWords('heavy')).toContain('up to 25 units');
+  expect(staysWords('heavy')).toContain('more than 25 units');
+  // What is too much for the arms is not for a jack.
+  for (const why of ['big', 'heavy'] as const) expect(staysWords(why)).toContain('A pallet jack can lift it');
   expect(notDownWords('many')).toContain('24 crates');
 });

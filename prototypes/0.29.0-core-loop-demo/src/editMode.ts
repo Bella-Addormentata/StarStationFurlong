@@ -133,8 +133,7 @@ import { addToRoomInventory, activeRoomId } from './roomInventory';
 // 🚀 The robot captain's dock stays while its ship's route runs (design §2a).
 import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
-import { readShipRoute, routeRulesFlightNow } from './shipRoute';
-import { isRouteRunning } from './pilotRoute';
+import { readShipRoute } from './shipRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
 import { noOre, oreList, oreTotal } from './ore';
 import { crateOf } from './cratesDoc';
@@ -142,10 +141,10 @@ import { isMine } from './cratesHere';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
-import { readHullTanks } from './exteriorDoc';
 import { aFitting, inRun } from './hullFitting';
 import { doorRefusedByHull, fittingsToBe, sideTaken } from './hullJob';
-import { keptPartRefusal, keptRoutePartTaken, routePortTaken, tanksLockedByRoute, ROUTE_PORT_REFUSAL, TANKS_LOCK_REFUSAL } from './routeParts';
+import { routePortTaken, ROUTE_PORT_REFUSAL } from './routeParts';
+import { routeKeeps } from './routeKeeps';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
 
@@ -2768,29 +2767,10 @@ class RoomEditController {
       showHint("CAN'T REMOVE — there is something in your crate. Walk up to it and take that out first.", 3200);
       return;
     }
-    let routeRuns = false;
-    try {
-      routeRuns = isRouteRunning(readShipRoute());
-    } catch {
-      routeRuns = false;
-    }
-    // Every game keeps the same one of each (routeKeptParts), so two people
-    // removing parts at once never take the last.
-    const going = new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]);
-    const kept = keptRoutePartTaken(itemId, FURNITURE, going, routeRuns);
-    if (kept) {
-      showHint(`CAN'T REMOVE — ${keptPartRefusal(kept, readHullTanks())}.`, 3200);
-      return;
-    }
-    // ⛽ …and while the timetable flies the ship, no tank comes off at all.
-    let timetableRules = false;
-    try {
-      timetableRules = routeRulesFlightNow();
-    } catch {
-      timetableRules = false;
-    }
-    if (tanksLockedByRoute(FURNITURE, FURNITURE.filter((i) => !going.has(i.id)), timetableRules)) {
-      showHint(`CAN'T REMOVE — ${TANKS_LOCK_REFUSAL}.`, 3200);
+    // 🚏 Nor what the ship's route needs aboard, or flies on.
+    const keeps = routeKeeps(itemId, new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]));
+    if (keeps) {
+      showHint(`CAN'T REMOVE — ${keeps}.`, 3200);
       return;
     }
     if (import.meta.env.DEV && isDeviceFocusActive()) {
