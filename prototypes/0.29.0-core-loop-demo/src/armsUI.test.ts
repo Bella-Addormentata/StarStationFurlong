@@ -1097,6 +1097,42 @@ describe('🏬 a rack', () => {
     expect([bayNow(), inArms(), last()]).toEqual(['rack:0', null, undefined]);
   });
 
+  it('gets a crate only from who is still there by the time that the pack is theirs, and nothing else', async () => {
+    const queue: Array<() => void> = [];
+    const late = async (then: () => void): Promise<unknown[]> => {
+      await bring('arms');
+      stand(0.5, -1.2, 0);
+      await run(0.6);
+      vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+      void arms.setItDown();
+      then();
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+      vi.stubGlobal('navigator', {});
+      return [inArms()?.id, bayNow(), last()];
+    };
+    try {
+      expect(await late(() => stand(3, -3, 1))).toEqual(['crate-x', undefined, undefined]);
+      // (A step to the side is nothing.)
+      expect(await late(() => stand(0.9, -1.4, 1))).toEqual([undefined, 'rack:0', undefined]);
+      deleteFurnitureItem('crate-x');
+      const parasol = (): void => { store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'parasol', id: 'parasol', room: 'home' } })); };
+      expect([await late(parasol), readAllFurniture().has('parasol')]).toEqual([['parasol', undefined, 'Somebody else was faster.'], false]);
+      // On the floor it is set down wherever the fox is by then.
+      await bring('arms');
+      stand(-3, 3, 0);
+      await run(0.6);
+      vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+      void arms.setItDown();
+      stand(3, 3, 0);
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+      expect([inArms(), readAllFurniture().get('crate-x')!.x > 2]).toEqual([null, true]);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+  });
+
   it('gives a crate to whoever clicks on it, or stands before it, the upper of two first', async () => {
     crate('crate-a', 0);
     crate('crate-b', 2);
@@ -1120,7 +1156,7 @@ describe('🏬 a rack', () => {
     stand(0.4, 1.1, Math.PI);
     arms.key();
     await run(4, () => holds());
-    expect([inArms()?.id, player.getPosition().z > 0.5]).toEqual(['crate-b', true]);
+    expect([inArms()?.id, player.getPosition().z > 0.5, Math.cos(player.getFacing()) < -0.9]).toEqual(['crate-b', true, true]);
     await run(0.6, () => player.getDevicePhase() === 'NONE');
     await arms.setItDown('rack:3');
     await run(0.1);
@@ -1182,6 +1218,43 @@ describe('🏬 a rack', () => {
       expect(way.at(-1)).toEqual([-0.5, 1.1, 0]);
       for (const [x, y, z] of way) expect([Math.abs(x + 0.5) < 0.06, y > 1.09 || z < -0.95]).toEqual([true, true]);
       expect([player.getDevicePhase(), boxes(), says(), last()]).toEqual(['NONE', [], '🛒 You have a pallet jack. LET GO LIFT SOMETHING', undefined]);
+    });
+
+    it('goes where the player last wanted it, and points there before it lets anything go', async () => {
+      await bring('jack');
+      stand(0.5, -1.3, 0);
+      await run(0.6);
+      void arms.setItDown('rack:0');
+      await run(0.3);
+      void arms.setItDown('rack:1');
+      await run(12, () => !onIt());
+      expect([bayNow(), Math.abs(player.getPosition().x + 0.5) < 0.05]).toEqual(['rack:1', true]);
+      // From the side the jack comes after the fox, and has to swing round first, also to where it
+      // was the time before.
+      for (const time of ['first', 'second']) {
+        deleteFurnitureItem('crate-x');
+        await bring('jack');
+        stand(4.5, -2.8, -Math.PI / 2);
+        await run(0.1);
+        void arms.setItDown('rack:0');
+        await run(12, () => !onIt());
+        const way: number[][] = [];
+        await run(1, () => { way.push(place()); return false; });
+        expect([time, bayNow(), way.every(([x]) => Math.abs(x - 0.5) < 0.06), Math.min(...way.map(([, , z]) => z)) < -0.95]).toEqual([time, 'rack:0', true, true]);
+      }
+    });
+
+    it('is not turned on the way there, nor is another bay picked', async () => {
+      await bring('jack');
+      stand(0.5, -1.3, 0);
+      await run(0.6);
+      void bar.press('down');
+      await run(0.1);
+      arms.turnIt();
+      arms.cancel();
+      stand(0.5, -1.3, 0);
+      await run(0.6);
+      expect(says()).toMatch(/PUT IT IN BAY 1$/);
     });
 
     it('goes on having it if the player calls that off, or walks off, or somebody else is faster', async () => {

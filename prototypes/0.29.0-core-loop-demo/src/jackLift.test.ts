@@ -97,6 +97,19 @@ describe('a crate in a rack', () => {
     expect(jack.up).toBe(1);
   });
 
+  it('comes out evenly, whatever the strokes of the handle', () => {
+    const { jack, piece, lift } = setUp(crate, to);
+    jack.swings = false;
+    const seen: number[] = [];
+    while (lift.step(STEP) === 'going') seen.push(at(piece)[0] - bay.x);
+    const steps = seen.slice(1).map((x, i) => x - seen[i]);
+    // It gets faster until it is half out, and slower from there: it doesn't wait in between.
+    const fastest = steps.indexOf(Math.max(...steps));
+    expect(seen[fastest]).toBeGreaterThan(0.4);
+    expect(seen[fastest]).toBeLessThan(0.6);
+    for (let i = 1; i <= fastest; i++) expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1] - 1e-5);
+  });
+
   it('goes back in if it is left after all', () => {
     const { jack, piece, lift } = setUp(crate, to);
     jack.swings = false;

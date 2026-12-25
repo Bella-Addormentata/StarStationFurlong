@@ -155,8 +155,8 @@ export function isFurnitureRecord(value: unknown): value is FurnitureRecord {
     Number.isFinite(r.z) &&
     ROT_VALUES.includes(r.rot as number) &&
     typeof r.movable === 'boolean' &&
-    (r.mountParent === undefined || typeof r.mountParent === 'string') &&
-    (r.bay === undefined || typeof r.bay === 'string')
+    (r.mountParent === undefined || typeof r.mountParent === 'string')
+    // (🏬 With whatever `bay` says it is one: settleBays goes by that only where it can.)
   );
 }
 

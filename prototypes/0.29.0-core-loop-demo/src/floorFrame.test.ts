@@ -45,4 +45,8 @@ it('🏬 is as high as a crate in the bay of a rack, within that, and seen throu
   expect([Math.round((y0 - around()[2]) * 1000) / 1000, meshes().map(({ geometry }) => geometry)]).toEqual([1, was]);
   frame.show(box, 0x2fe6a0);
   expect([around(), meshes().map(({ material, renderOrder }) => [material.depthTest, renderOrder])]).toEqual([[0.94, 2.06, 0.025, 0.025, -1.06, 1.06], [[true, 0], [true, 0]]]);
+  // (A small one on the floor has a frame just as wide as the bay's.)
+  frame.show({ x0: 0, x1: 1, z0: 0, z1: 1 }, 0x2fe6a0, 0.1);
+  frame.show({ x0: 0, x1: 0.78, z0: 0, z1: 0.78 }, 0x2fe6a0);
+  expect(around()).toEqual([-0.06, 0.84, 0.025, 0.025, -0.06, 0.84]);
 });

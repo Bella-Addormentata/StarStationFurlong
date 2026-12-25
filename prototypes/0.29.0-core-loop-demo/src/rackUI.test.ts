@@ -6,6 +6,7 @@ import * as Y from 'yjs';
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 
+import { MAX_CRATES } from './crates';
 import { bindCratesDoc, crates, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { FURNITURE } from './furniture';
@@ -76,9 +77,24 @@ describe('at a rack', () => {
     expect([crates().length, reads().includes('This room is still coming in')]).toEqual([2, false]);
   });
 
+  /** The player has a crate in their arms. */
+  const bring = (): void => {
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'cargo-crate', id: 'crate-x', room: 'other', crate: { label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] }, ore: {} } } }));
+  };
+
+  it('there is room though the floor has as many crates as it takes', async () => {
+    for (let i = 0; i < MAX_CRATES; i++) writeCrate(`crate-${i}`, { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] }, { id: `crate-${i}`, kind: 'cargo-crate', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    const { ui } = open();
+    await press('new:1');
+    expect([crates().length, reads().includes('BAY 2 YOUR CRATE empty GO TO IT')]).toEqual([MAX_CRATES + 1, true]);
+    bring();
+    ui.update(0);
+    expect(reads()).toContain('In your arms: an empty crate. BAY 1 free PUT IT HERE');
+  });
+
   it('has the player go to a crate, or put in what they brought', async () => {
     crateIn('crate-b', 3);
-    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'cargo-crate', id: 'crate-x', room: 'other', crate: { label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] }, ore: {} } } }));
+    bring();
     const { goTo, putIn } = open();
     expect(reads()).toContain('In your arms: an empty crate. BAY 1 free PUT IT HERE');
     await press('go:3');

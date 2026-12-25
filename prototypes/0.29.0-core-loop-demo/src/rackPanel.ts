@@ -43,7 +43,7 @@ export function rackPanelHtml({ crates, me, held, why, refused }: RackState): st
   const all = [...crates].sort(([a], [b]) => a - b);
   return [
     panelTitle('🏬 RACK'),
-    has ? panelLine(esc(withThem(has))) : panelLine('Four crates stand in it, and take no floor. Bring one in your arms or on a pallet jack, or put a new one in.'),
+    has ? panelLine(withThem(has)) : panelLine('Four crates stand in it, and take no floor. Bring one in your arms or on a pallet jack, or put a new one in.'),
     has && why ? panelLine(notDownWords(why), PANEL_BAD) : '',
     ...BAYS.map((no) => (crates.has(no) ? full([no, crates.get(no)!]) : row(`BAY ${no + 1}`, 'free', free(no)))),
     ...all.filter(([no]) => no >= BAYS.length).map(full),

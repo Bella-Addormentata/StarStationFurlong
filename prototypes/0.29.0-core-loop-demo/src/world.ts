@@ -328,7 +328,7 @@ import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
 import { bayView, rackView } from "./rackFloor";
 import { createRackUI } from "./rackUI";
-import { highOf } from "./racks";
+import { RACK, highOf } from "./racks";
 import { freeBays } from "./racksHere";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -3808,8 +3808,7 @@ export class World {
         existing.rot = rec.rot;
         if (rec.mountParent === undefined) delete existing.mountParent;
         else existing.mountParent = rec.mountParent;
-        if (rec.bay === undefined) delete existing.bay;
-        else existing.bay = rec.bay;
+        existing.bay = rec.bay;
         this.placeFurniture(existing);
         changedIds.add(id);
       }
@@ -8087,6 +8086,17 @@ export class World {
     else go();
   }
 
+  /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from
+   *  (rackFloor.ts). Null, and the player hears of it, where there is no way to either. */
+  private atRack(device: DeviceTarget): DeviceTarget | null {
+    const item = FURNITURE.find(({ id }) => id === device.id)!;
+    const see = item.kind === RACK ? rackView : item.bay !== undefined ? bayView : null;
+    if (!see) return device;
+    const view = see(item, this.player.getPosition(), this.furnitureGroups);
+    if (!view) showHint("There is no way to get to it.");
+    return view && { ...device, ...view };
+  }
+
   /** `click`: where the click met the device and the mesh it met, when one
    *  did (the double-wide arcade cabinet seats a player at the station they
    *  clicked). */
@@ -8379,13 +8389,9 @@ export class World {
     }
 
     if (device.kind === "cargoRack") {
-      const rack = FURNITURE.find(({ id }) => id === deviceId)!;
-      const view = rackView(rack, this.player.getPosition(), this.furnitureGroups);
-      if (!view) {
-        showHint("There is no way to get to it.");
-        return;
-      }
-      deviceFocus.beginFocus(this.player, { ...device, ...view }, createRackUI({
+      const at = this.atRack(device);
+      if (!at) return;
+      deviceFocus.beginFocus(this.player, at, createRackUI({
         itemId: deviceId,
         around: this.around,
         goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),
@@ -8395,10 +8401,9 @@ export class World {
     }
 
     if (device.kind === "cargoCrate") {
-      // (🏬 In a rack it is seen from the side that the player comes from.)
-      const crate = FURNITURE.find(({ id }) => id === deviceId)!;
-      const view = crate.bay === undefined ? null : bayView(crate, this.player.getPosition(), this.furnitureGroups);
-      deviceFocus.beginFocus(this.player, { ...device, ...view }, createCrateUI({
+      const at = this.atRack(device);
+      if (!at) return;
+      deviceFocus.beginFocus(this.player, at, createCrateUI({
         itemId: deviceId,
         left: cargoLeft,
         people: () => this.peopleToName(),

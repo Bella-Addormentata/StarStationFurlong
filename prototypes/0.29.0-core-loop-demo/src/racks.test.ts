@@ -12,7 +12,7 @@ describe('the bays of a rack', () => {
     for (const rack of ['rack-a', 'a:3', 'rack 7\nb', 'x'.repeat(128)]) {
       for (const no of [...BAYS, 17]) expect(asBay(bayOf(rack, no))).toEqual({ rack, no });
     }
-    for (const junk of [undefined, null, 7, '', ':1', 'rack', 'rack:', 'rack:x', 'rack:-1', 'rack:1.5', 'rack:1000', `${'x'.repeat(129)}:1`, { rack: 'a', no: 1 }]) {
+    for (const junk of [undefined, null, 7, '', ':1', 'rack', 'rack:', 'rack:x', 'rack:-1', 'rack:1.5', 'rack:1000', `${'x'.repeat(129)}:1`, { rack: 'a', no: 1 }, ['rack:1']]) {
       expect(asBay(junk), String(junk)).toBeNull();
     }
   });

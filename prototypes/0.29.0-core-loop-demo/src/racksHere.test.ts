@@ -31,6 +31,8 @@ describe('🏬 what stands in the racks', () => {
     put('crate-a', bayOf('rack', 2));
     put('crate-b');
     expect([[...inRack('rack')], freeBays('rack'), [...bayNumbers()]]).toEqual([[[2, 'crate-a']], [0, 1, 3], [['crate-a', 2]]]);
+    // (It is looked up once, for as long as nothing changes; and nothing but a rack has bays.)
+    expect([inRack('rack') === inRack('rack'), freeBays('crate-b')]).toEqual([true, []]);
     // Two in one bay: one of them is on top.
     put('crate-c', bayOf('rack', 2));
     put('crate-d', bayOf('rack', 0));
@@ -62,5 +64,8 @@ describe('🏬 what stands in the racks', () => {
     deleteFurnitureItem('crate-a');
     put('crate-y', bayOf('crate-1', 0));
     expect(isFullOfCrates()).toBe(true);
+    // Nor does it go by anything that is no name of a bay at all.
+    put('crate-y', 7 as unknown as string);
+    expect([readAllFurniture().get('crate-y'), isFullOfCrates()]).toEqual([{ kind: 'cargo-crate', x: 5, z: 5, rot: 1, movable: true }, true]);
   });
 });

@@ -25,7 +25,7 @@ import { rebuildDevices } from './devices';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { roomEdit, setRoomEditPermission, validatePlacement } from './editMode';
 import { bindFloorPlan } from './floorPlanDoc';
-import { FURNITURE } from './furniture';
+import { FURNITURE, itemAabb } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -128,6 +128,14 @@ describe('a rack that is moved', () => {
     expect(seen('crate-a', 'crate-b')).toEqual([[-2.5, 0.1, 1.5, 1], [-2.5, 1.1, 2.5, 1]]);
   });
 
+  it('may go where it stands already in part, and what is in it is not in its way', () => {
+    const from = { x: -4, z: -4 };
+    const [rack, crate_] = ['rack', 'crate-a'].map((id) => FURNITURE.find((item) => item.id === id)!);
+    const goes = (at: { x: number; z: number }): unknown => validatePlacement(rack, at, 0, { playerPositions: [from], floodFrom: from, requiredReachable: [] });
+    expect([goes({ x: 1, z: 0 }), goes({ x: 0, z: 0.5 }), goes({ x: 3, z: 2.5 })]).toEqual([{ ok: true }, { ok: true }, { ok: false, reason: 'overlaps other' }]);
+    expect(itemAabb(crate_)).toBeNull();
+  });
+
   it('need not leave itself or its crates within reach where it was', () => {
     const places = (id: string): string[] => {
       edit.beginCarry(id);
@@ -168,6 +176,25 @@ describe('a warehouse', () => {
     expect(goes(piece('next', 'cargo-rack', 1.5, 0, 1))).toBe('would seal off part of the room');
     // (From in there it is the other side that has to stay open, which it does.)
     expect(goes(piece('next', 'cargo-rack', 1.5, 0, 1), { x: -4, z: 4 })).toBe('would seal off part of the room');
+  });
+
+  it('has nothing stand so near to the last free side of a rack that nobody gets there any more', () => {
+    // A row from wall to wall, but for a gap at the left of the rack.
+    const row = [-5, -3, 2, 4, 5].map((x) => piece(`row${x}`, 'cargo-rack', x, 0));
+    stand(piece('rack', 'cargo-rack', 0, 0), ...row);
+    const from = { x: -4, z: -4 };
+    const [before, behind] = [{ x: 0, z: -1.05 }, { x: 0, z: 1.05 }];
+    const says = (needs: Needed): unknown => {
+      const said = validatePlacement(next(-1), { x: -1.4, z: -1 }, 0, { playerPositions: [from], floodFrom: from, requiredReachable: [needs] });
+      return said.ok || said.reason;
+    };
+    // This shuts the gap, and a fox can walk past it, but not stand where it has to before the rack.
+    expect([says({ ...before, or: behind }), says({ ...behind, or: before })]).toEqual(['would seal off part of the room', 'would seal off part of the room']);
+    expect(says(before)).toBe('would block a stand-point');
+    // With another gap there is a way behind it.
+    deleteFurnitureItem('row2');
+    follow();
+    expect([says({ ...before, or: behind }), says({ ...behind, or: before })]).toEqual([true, true]);
   });
 
   it('has a rack from a pallet jack, or the DEV menu, stand there too', () => {

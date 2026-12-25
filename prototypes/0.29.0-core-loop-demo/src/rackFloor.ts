@@ -13,7 +13,7 @@ import { pickPiece } from './firstPersonPick';
 import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, rotXZ } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
-import { RACK, asBay, bayLeft, bayOf, bayPlace, highOf } from './racks';
+import { RACK, asBay, bayLeft, bayPlace, highOf } from './racks';
 import type { Bay, Place } from './racks';
 import { freeBays } from './racksHere';
 
@@ -37,7 +37,8 @@ type Drawn = ReadonlyMap<string, THREE.Object3D>;
 /** So far from a wall one still sees something, m, and so far before the rack at one's back. */
 const OFF_WALL = 0.2;
 const OFF_PIECE = 0.3;
-/** (From before what is nearer to it than that one would not see much of it.) */
+/** (From before what is nearer to it than that one would not see much of it. The rack itself is,
+ *  too, with all that stands in it.) */
 const NEAREST = 1.2;
 
 /** …from this far out, high up, to the left of the middle, and at what. */
@@ -69,14 +70,9 @@ function viewOf(piece: FurnitureItem, box: Box, from: Spot, wide: number, look: 
     anchor: there(look.at.left * part, look.at.high, 0),
   });
   const { eye, anchor } = view(1);
-  const far = eye.distanceTo(anchor);
-  const rack = asBay(piece.bay)?.rack ?? piece.id;
-  const ofIt = new Set([rack, ...FURNITURE.filter(({ bay }) => asBay(bay)?.rack === rack).map(({ id }) => id)]);
-  const met = pickPiece(
-    new THREE.Raycaster(anchor, eye.clone().sub(anchor).normalize(), NEAREST, far + OFF_PIECE),
-    new Map([...drawn].filter(([id]) => !ofIt.has(id))),
-  );
-  return { front, faceAngle, ...view(Math.min(Math.abs(seenFrom(piece, eye).z) / look.out, met ? (met.distance - OFF_PIECE) / far : 1)) };
+  const met = pickPiece(new THREE.Raycaster(anchor, eye.clone().sub(anchor).normalize(), NEAREST), drawn);
+  const free = met ? (met.distance - OFF_PIECE) / eye.distanceTo(anchor) : 1;
+  return { front, faceAngle, ...view(Math.min(Math.abs(seenFrom(piece, eye).z) / look.out, free)) };
 }
 
 /** At a rack. In an aisle, or before a wall, one sees it from nearer. */
@@ -144,8 +140,7 @@ export function baysAhead(from: Spot, facing: number): Bay[] {
     // How much of the way that it looks goes straight to the rack.
     const toward = -Math.sign(at.z) * way.z;
     if (far < 0 || far > REACH || Math.abs(at.x) > x1 + PAST || toward < TOWARD) return [];
-    const looksAt = THREE.MathUtils.clamp(at.x + (way.x / toward) * far, -x1, x1);
+    const looksAt = at.x + (way.x / toward) * far;
     return freeBays(rack.id).map((no) => ({ rack: rack.id, no, off: Math.abs(looksAt - bayLeft(no)) + far }));
-  }).sort((a, b) => a.off - b.off || a.no - b.no || (bayOf(a.rack, a.no) < bayOf(b.rack, b.no) ? -1 : 1))
-    .map(({ rack, no }) => ({ rack, no }));
+  }).sort((a, b) => a.off - b.off).map(({ rack, no }) => ({ rack, no })); // (which leaves two that are as far off as they were)
 }

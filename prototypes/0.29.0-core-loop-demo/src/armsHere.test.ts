@@ -272,6 +272,11 @@ describe('a crate', () => {
     // One of them is put away.
     deleteFurnitureItem(there[3]);
     expect(whyNotDown(room())).toBeNull();
+    await setDown(here, room());
+    // There is room for all else, however many there are.
+    writeFurnitureItem(piece('chair', 'armchair-left'));
+    await pickUp('chair', room());
+    expect([whyNotDown(room()), await setDown(here, room())]).toMatchObject([null, { id: 'chair' }]);
   });
 });
 

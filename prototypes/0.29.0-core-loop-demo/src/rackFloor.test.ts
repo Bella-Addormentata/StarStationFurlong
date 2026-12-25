@@ -151,6 +151,10 @@ describe('where a fox stands', () => {
       expect([bay(0).distanceTo(low) > 0.2, bay(2).distanceTo(high)], `rot ${rot}`).toEqual([true, 0]);
       furnish(of, opposite(-3), crate(0));
       expect(bay(0).distanceTo(low), `rot ${rot}`).toBe(0);
+      // (Nor does one have one's nose against what is right behind one.)
+      furnish(of, opposite(-3.7));
+      const close = -seen(of, rackView(of, from, drawn())!.eye).z;
+      expect([close < 2.95, close > 2.8], `rot ${rot}`).toEqual([true, true]);
       // Over something low one sees well enough, and what stands right before the rack is no
       // reason to look at it from in between.
       furnish(of, opposite(-3));
@@ -214,9 +218,19 @@ describe('the bays before a fox', () => {
     furnish(of);
     for (const [x, z, way] of [
       [0, -2.1, [0, 1]], [0, 2.1, [0, -1]], [1.6, -1.2, [0, 1]], [2, 0, [-1, 0]], [0, -1.4, [0, -1]], [0, -1.4, [1, 0.3]], [0, 0, [0, 1]],
+      [1.39, -0.3, [0, 1]],
     ] as Array<[number, number, [number, number]]>) expect(reached(of, x, z, way), `${x} ${z} ${way}`).toEqual([]);
     expect(reached(of, 0, -1.85, [0, 1])).toHaveLength(4);
     expect(reached(of, 1.35, -1.2, [0, 1])).toHaveLength(4);
+  });
+
+  it('are those of the nearer of two that stand back to back, and then of the other', () => {
+    const [of, behind] = [rack(), rack(0, 1, 0, 'behind')];
+    furnish(behind, of);
+    expect(reached(of, 0.7, -0.9, [0, 1]).slice(0, 2)).toEqual([0, 2]);
+    expect(reached(of, 0.7, 1.9, [0, -1]).slice(0, 2)).toEqual(['behind:0', 'behind:2']);
+    furnish(behind, of, ...BAYS.map((no) => crate(no)));
+    expect(reached(of, 0.7, -0.9, [0, 1])).toEqual(['behind:0', 'behind:2', 'behind:1', 'behind:3']);
   });
 
   it('are those of both, between two racks', () => {
@@ -252,7 +266,7 @@ describe('a crate in a bay', () => {
   it('stands where the rack has that, as long as it is free', () => {
     const of = rack(3, 2, 1);
     furnish(of, crate(1));
-    expect(crateInBay('rack:2')).toEqual(piece('rack', 'cargo-crate', 3, 1.5, 1, 'rack:2'));
+    expect([2, 3].map((no) => crateInBay(`rack:${no}`))).toEqual([piece('rack', 'cargo-crate', 3, 1.5, 1, 'rack:2'), piece('rack', 'cargo-crate', 3, 2.5, 1, 'rack:3')]);
     for (const bay of ['rack:1', 'rack:4', 'gone:0', 'nonsense']) expect(crateInBay(bay), bay).toBeUndefined();
   });
 

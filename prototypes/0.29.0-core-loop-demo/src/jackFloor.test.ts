@@ -11,7 +11,7 @@ import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { besideFox, halfAlong, isAlong, loadFar, standAtJack, standToLift, standingJack, underJack, underLoad } from './jackFloor';
 import { HANDLE, ahead, behind, wrap } from './jackTrail';
-import { playerFitsAt, rebuildObstacles } from './obstacles';
+import { OBSTACLES, playerFitsAt, rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
 import { bayOf, bayPlace } from './racks';
 import { rebuildSeats } from './seats';
@@ -143,6 +143,11 @@ describe('🏬 where a fox stands to get a crate out of a rack, or into it', () 
     expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeGreaterThan(2);
     furnish(rack, before, after);
     expect(standToLift(crate, { x: 0.5, z: -4 })).toBeNull();
+    // The crate goes over the floor right before the bay: nothing stands there either.
+    furnish(rack);
+    expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeLessThan(-2);
+    OBSTACLES.push({ x0: 0.3, x1: 0.7, z0: -1.2, z1: -0.8 });
+    expect(standToLift(crate, { x: 0.5, z: -4 })!.z).toBeGreaterThan(2);
   });
 });
 

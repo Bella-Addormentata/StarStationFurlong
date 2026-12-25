@@ -429,7 +429,8 @@ export function validatePlacement(
     //    from the wall computer's front (1.8,4.97) — edit mode itself became
     //    unreachable, with no way to undo).
     for (const pt of ctx.requiredReachable) {
-      if (standsIn(b, pt) && !(pt.or && standsClear(pt.or))) {
+      // (🏬 Where either of two places will do, check 5 asks for one of them.)
+      if (!pt.or && standsIn(b, pt)) {
         return { ok: false, reason: 'would block a stand-point' };
       }
     }

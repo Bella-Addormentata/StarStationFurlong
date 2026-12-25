@@ -61,6 +61,9 @@ const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
  *  far before it. */
 const AT_PAW = 0.9;
 const PAWS = 0.6;
+/** 🏬 Whoever puts something in a rack is there for that as long as they go no further than
+ *  this, m. */
+const STAYS = 1;
 
 const BAR_CSS = `position: fixed; left: 50%; transform: translateX(-50%); z-index: 4700; display: none; align-items: center; flex-wrap: wrap;
   gap: 8px 10px; box-sizing: border-box; width: max-content; max-width: min(560px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
@@ -362,15 +365,18 @@ export class ArmsUI {
     });
   }
 
-  /** `way`: the fox went there for it. */
+  /** `way`: the fox went there for it. (Another tab may have the pack for a while. In a rack it
+   *  goes only while the player is still there for that.) */
   private async putDown(bay: string | undefined, way?: Way): Promise<void> {
-    const still = (): boolean => !way || this.deps.world.getPlayer().isBoundFor(way.hooks);
+    const player = this.deps.world.getPlayer();
+    const { x, z } = player.getPosition();
+    const still = (): boolean => (way ? player.isBoundFor(way.hooks) : bay === undefined || Math.hypot(player.getPosition().x - x, player.getPosition().z - z) < STAYS);
     this.busy = true;
     try {
       const was = this.holding.jack?.drawn();
       const down = await setDown(({ kind }) => {
         const spot = still() ? this.ahead(kind, bay) : null;
-        if (spot && !was) this.deps.world.getPlayer().faceToward(spot.x, spot.z);
+        if (spot && !was) player.faceToward(spot.x, spot.z);
         return spot;
       }, this.deps.around);
       if (typeof down !== 'string') {

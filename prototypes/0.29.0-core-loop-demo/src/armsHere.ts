@@ -28,7 +28,7 @@ import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { oreTotal } from './ore';
 import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
-import { RACK, asBay } from './racks';
+import { inRack } from './racksHere';
 
 /** What the game knows of this room beside its records. */
 export interface Around {
@@ -94,7 +94,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
     if (!jack && oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
-  else if (piece.kind === RACK && [...all.values()].some(({ bay }) => asBay(bay)?.rack === id)) return 'crates';
+  else if (inRack(id).size > 0) return 'crates';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }
@@ -147,15 +147,15 @@ export async function pickUp(id: string, around: Around, still = (): boolean => 
  *  ship can't carry what is in this one, there is no floor left, or the pack can't be kept. */
 export type NotDown = 'coming' | 'bare' | 'empty' | 'elsewhere' | 'not yours' | 'route' | 'many' | 'load' | 'no floor' | 'unsaved';
 
-/** Why it can't be set down in this room, wherever there is floor, 🏬 or `inRack`; or null if it
+/** Why it can't be set down in this room, wherever there is floor, 🏬 or `toRack`; or null if it
  *  can. */
-export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom' | 'barred' | 'left'>, what = cargo(inArms()), inRack = false): NotDown | null {
+export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom' | 'barred' | 'left'>, what = cargo(inArms()), toRack = false): NotDown | null {
   if (!roomStateHere() || buildRoomId() === '') return 'coming';
   if (furnitureDocSize() === 0) return 'bare';
   if (!what) return 'empty';
   if (!hasArms()) return 'elsewhere';
   if (!what.crate) return !editsRoom() ? 'not yours' : barred(what.kind) ? 'route' : null;
-  if (!inRack && isFullOfCrates()) return 'many';
+  if (!toRack && isFullOfCrates()) return 'many';
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)
   return what.room === buildRoomId() || oreTotal(what.crate.ore) <= left() ? null : 'load';

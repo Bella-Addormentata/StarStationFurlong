@@ -14922,16 +14922,13 @@ export function buildDeviceList(
       // the edit-mode placement gate calls it to predict where this line will
       // put the stand-point after a commit, and that prediction is only worth
       // anything while both sides are literally the same code.
-      // (🏬 A crate in a rack has the rack around it: one gets to it from beside that.)
-      front: deviceFrontFor(
-        item.kind, item.pos, item.rot,
-        item.bay === undefined ? itemAabb(item) : footprintAabb(item.kind, item.pos, item.rot), isWalkable,
-      )!,
+      // (🏬 At a rack, and at what stands in one, World has the fox elsewhere: rackFloor.ts.)
+      front: deviceFrontFor(item.kind, item.pos, item.rot, itemAabb(item), isWalkable)!,
       faceAngle: normalizeAngle(t.faceAngle + item.rot * (Math.PI / 2)),
-      eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y + highOf(item), item.pos.z + eye.z),
+      eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y, item.pos.z + eye.z),
       anchor: new THREE.Vector3(
         item.pos.x + anchor.x,
-        t.anchor.y + highOf(item),
+        t.anchor.y,
         item.pos.z + anchor.z,
       ),
     });

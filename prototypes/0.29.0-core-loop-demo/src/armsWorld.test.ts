@@ -440,12 +440,12 @@ describe('🏬 a rack', () => {
     deleteFurnitureItem('opposite');
     // One on the floor is as before, from wherever they come.
     expect(go('crate-b', -3)).toMatchObject({ front: findDevice('crate-b')!.front, eye: findDevice('crate-b')!.eye });
-    // There may be no way to it.
+    // There may be no way to it, nor to what is in it.
     said.hints.length = 0;
     const calls = begin.mock.calls.length;
     for (const [i, [x, z, rot]] of ([[-1, -1.1, 0], [1, -1.1, 0], [-1, 1.1, 0], [1, 1.1, 0], [1.6, 0, 1], [-1.6, 0, 1]] as const).entries()) writeFurnitureItem(piece(`w${i}`, 'sofa-back', x, z, { rot }));
-    room.requestDeviceFocus.call(world as never, 'rack');
-    expect([begin.mock.calls.length, said.hints]).toEqual([calls, ['There is no way to get to it.']]);
+    for (const id of ['rack', 'crate-a']) room.requestDeviceFocus.call(world as never, id);
+    expect([begin.mock.calls.length, said.hints]).toEqual([calls, Array(2).fill('There is no way to get to it.')]);
     begin.mockRestore();
     done();
   });
