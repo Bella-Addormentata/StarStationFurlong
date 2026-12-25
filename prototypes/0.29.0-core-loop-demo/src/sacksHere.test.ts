@@ -8,14 +8,14 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
-import { CRATE_LIMIT, MAX_CRATES, isSack } from './crates';
+import { CRATE_LIMIT, MAX_CRATES, isSack, noCount } from './crates';
 import { bindCratesDoc, crateOf, crates, isFullOfCrates, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
 import { leftForMe, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, readPack } from './orePack';
+import { PACK_LIMIT, moveCrated, readPack } from './orePack';
 import { givable, give, sackFor, takeOut, tendSacks } from './sacksHere';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
@@ -187,12 +187,13 @@ describe('a sack', () => {
     expect([crateOf(id)?.label.opens, readAllFurniture().get(id)?.x]).toEqual([[bo], 4]);
   });
 
-  it('is emptied once by a player whose other tab has not heard of that', async () => {
+  it.each([0, 200])('is emptied once by a player whose other tab has not heard of that, and who was at %i others since', async (since) => {
     await toBo('iron', 8);
     const [here, there] = [room, copyOf(room)];
-    const { id } = sackFor(bo.key)!;
+    const { id, label } = sackFor(bo.key)!;
     play(bo);
     await takeOut(id);
+    for (let i = 0; i < since; i++) for (const way of ['in', 'out'] as const) moveCrated({ id: `sack-${i}`, label }, 'home', way, oreOf({ iron: 1 }), noCount);
     enter(there);
     expect([await takeOut(id), readPack().iron, standing()]).toEqual([{ took: noOre(), rest: noOre() }, 8, []]);
     meet(here, there);

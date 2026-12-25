@@ -35,11 +35,10 @@ import type { OreCount, OreKind } from './ore';
 export const PACK_LIMIT = 50;
 /** Most hoppers it keeps count of, the last it took from: those of 64 ships with
  *  as many robots as dig from one. There has to be an end to them, as nobody can
- *  tell which it will never see again. */
-const MAX_HOPPERS = 1024;
-/** 📦 And most crates, the last it was at. Their rooms have the same counts: this is for
- *  what a room never heard of. */
-const MAX_CRATES = 128;
+ *  tell which it will never see again. 📦 And most crates, 🎁 sacks among them, the last it
+ *  was at. Their rooms have the same counts: this is for what a room never heard of, or
+ *  another tab whose copy of the room is cut off. */
+const MAX_COUNTED = 1024;
 /** ✋ And most of the pieces its player moved that their rooms may not have for good. */
 const MAX_MOVES = 256;
 
@@ -136,18 +135,24 @@ function asCrateBook(value: unknown): CrateBook | null {
 }
 
 /** A list with one entry written anew: it is the last on it now, and the ones that were
- *  written longest ago go where there would be more than `most`, but for those that something
- *  still needs. */
-function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number, needed: readonly { id: string }[] = []): Map<string, T> {
+ *  written longest ago go where there would be too many, but for those that something still
+ *  needs. */
+function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, needed: readonly { id: string }[] = []): Map<string, T> {
   const others = [...list].filter(([other]) => other !== name);
-  const old = others.length + 1 - most;
+  const old = others.length + 1 - MAX_COUNTED;
   return new Map([...others.filter(([other], i) => i >= old || needed.some(({ id }) => id === other)), [name, is]]);
 }
+
+/** What was stored when it was read last, and the pack that came to: it is asked for many times
+ *  a second, and may know of hundreds of crates. */
+let seen: { text: string; pack: Pack } | null = null;
 
 function read(): Pack {
   const ore = noOre();
   try {
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
+    const text = localStorage.getItem(KEY) ?? 'null';
+    if (text === seen?.text) return seen.pack;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -160,11 +165,13 @@ function read(): Pack {
     // What was made, or taken, is counted under the name it was by, or not at all.
     if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
       const moves = (Array.isArray(last) ? last : []).map(asMove).filter((move) => move !== null);
-      return {
+      const pack = {
         ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
         arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves,
       };
+      seen = { text, pack };
+      return pack;
     }
   } catch {
     /* no storage, or not ours: an empty pack */
@@ -247,7 +254,7 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   if (packRoom(pack.ore) < oreTotal(ore)) return null;
   const before = mostOre(known(pack.id), pack.took.get(hopper) ?? noOre());
   const all = moreOre(before, ore);
-  return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all, MAX_HOPPERS) }) ? all : null;
+  return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all) }) ? all : null;
 }
 
 /** 📦 Put ore into a crate in this room ('in'), or take it out of there ('out'), all of it or
@@ -270,7 +277,7 @@ export function moveCrated(
     return { ...before, [way]: moreOre(before[way], cargo) };
   };
   const all = counted(known(pack.id), pack.crates.get(id));
-  const crates = lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES, pack.moves);
+  const crates = lastOf(pack.crates, id, { ...all, room, label }, pack.moves);
   if (knownParts) {
     const parts = counted(knownParts(pack.id), pack.parts.get(room));
     return write({ ...pack, crates, parts: room ? new Map(pack.parts).set(room, parts) : pack.parts }) ? { pack: pack.id, all, parts } : null;
@@ -337,7 +344,7 @@ export function movePiece(
   const way = takes ? 'out' : 'in';
   const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
   const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;
-  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, MAX_CRATES, moves) : pack.crates;
+  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, moves) : pack.crates;
   const { load, ...bare } = jack ?? {};
   const arms = !jack || (!takes && !load) ? takes : { ...(bare as Carried), ...(takes && { load: takes }) };
   return write({ ...pack, crates, arms, moves }) ? { pack: pack.id, move, all } : null;
