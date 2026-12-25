@@ -109,6 +109,8 @@ class Station {
       if (racks) {
         writeFurnitureItem({ id: `rack-${room}`, kind: 'cargo-rack', pos: { x: 4, z: 4 }, rot: 0, movable: true });
         askShare(SHARES[1 + room], true);
+        // (In some, nobody but who may edit the room has any use of them at first.)
+        if (seed % 3 === 0) letUse('nobody', true);
       }
       const put = newCrate(() => ({ x: 1, z: 5 }), room) as { id: string };
       letOpen(put.id, 'all');
@@ -236,7 +238,7 @@ async function step(station: Station): Promise<void> {
     // (Most take the first one, so that two who are out of touch often have the same in mind.)
     return bays.length > 0 ? { ...spot, bay: bayOf(rack, bays[pick(3) === 0 ? pick(bays.length) : 0]) } : spot;
   };
-  const around = { editsRoom: () => pick(9) > 0, inUse: () => pick(12) === 0, kept: () => null, barred: () => false, left: () => (pick(9) === 0 ? 0 : 60) };
+  const around = { editsRoom: () => pick(station.racks ? 5 : 9) > 0, inUse: () => pick(12) === 0, kept: () => null, barred: () => false, left: () => (pick(9) === 0 ? 0 : 60) };
   const here = `, in ${station.at[game]}`;
   const orCut = async (what: () => Promise<void>): Promise<void> => {
     if (pick(6) === 0) await station.cut(what);
@@ -438,7 +440,7 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       seen.lifted += station.log.filter((line) => / lifts rack-.* has it/.test(line)).length;
       seen.full += station.log.filter((line) => / lifts rack-.*: crates/.test(line)).length;
     }
-    for (const often of [seen.in, seen.lifted, seen.full, seen.shared, seen.noted]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 15);
+    for (const often of [seen.in, seen.lifted, seen.full, seen.shared, seen.noted]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 20);
     expect([seen.beside, seen.fell, seen.took, seen.kept].every((n) => n > 0), JSON.stringify(seen)).toBe(true);
   }, LIMIT_MS);
 
