@@ -51,6 +51,12 @@ describe('a rack', () => {
     expect(box.max.y).toBeLessThan(2.2);
   });
 
+  it('has the numbers before the beams, and those before the posts: what lies in the same plane flickers', () => {
+    const fronts = meshes(built(rack())).filter(isSeen).map((mesh) => new THREE.Box3().setFromObject(mesh, true).max.z).sort((one, other) => one - other);
+    expect(fronts.length).toBeGreaterThan(3);
+    fronts.slice(1).forEach((z, i) => expect(z - fronts[i]).toBeGreaterThan(0.0015));
+  });
+
   it('is drawn with no more than five meshes, however many parts it has', () => {
     expect(meshes(built(rack())).filter(isSeen).length).toBeLessThanOrEqual(5);
   });
