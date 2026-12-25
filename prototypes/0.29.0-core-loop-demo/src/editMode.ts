@@ -144,7 +144,8 @@ import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
-import { inRackAt } from './rackFloor';
+import { inRackAt, neededFor } from './rackFloor';
+import type { Needed } from './rackFloor';
 import { highOf } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
@@ -220,9 +221,10 @@ export interface PlacementContext {
    * Front points that are CURRENTLY reachable and must stay so (seat and
    * device fronts, and door fronts where the caller guards those —
    * pre-filtered by the caller against the pre-move grid, excluding the moved
-   * item's own fronts, which are rebaked after commit anyway).
+   * item's own fronts, which are rebaked after commit anyway). 🏬 Of a rack
+   * one of its two sides has to stay so (rackFloor.ts neededFor).
    */
-  requiredReachable: ReadonlyArray<{ x: number; z: number }>;
+  requiredReachable: ReadonlyArray<Needed>;
   /**
    * 🖥️ The room's control panel makes way: the piece may stand where it
    * blocks the panel, as long as the walls have another place for it
@@ -390,6 +392,13 @@ export function validatePlacement(
     if (!wallVerdict.ok) return wallVerdict;
   }
 
+  // (Where somebody stands is as far from a box as check 4 says.)
+  const standsIn = (b: Box, at: { x: number; z: number }): boolean => {
+    const STAND_R = PLAYER_R + 0.06;
+    return at.x > b.x0 - STAND_R && at.x < b.x1 + STAND_R && at.z > b.z0 - STAND_R && at.z < b.z1 + STAND_R;
+  };
+  const standsClear = (at: { x: number; z: number }): boolean => !blocking.some((b) => standsIn(b, at));
+
   for (const b of blocking) {
     // 2. Overlap with every other item's CURRENT blocked area.
     for (const other of FURNITURE) {
@@ -419,12 +428,8 @@ export function validatePlacement(
     //    (concrete pre-fix wedge: armchair at (2.5,4.5) put its edge 0.03 m
     //    from the wall computer's front (1.8,4.97) — edit mode itself became
     //    unreachable, with no way to undo).
-    const STAND_R = PLAYER_R + 0.06;
     for (const pt of ctx.requiredReachable) {
-      if (
-        pt.x > b.x0 - STAND_R && pt.x < b.x1 + STAND_R &&
-        pt.z > b.z0 - STAND_R && pt.z < b.z1 + STAND_R
-      ) {
+      if (standsIn(b, pt) && !(pt.or && standsClear(pt.or))) {
         return { ok: false, reason: 'would block a stand-point' };
       }
     }
@@ -454,8 +459,9 @@ export function validatePlacement(
     const col = worldToCol(x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
+  const staysOpen = (at: { x: number; z: number }): boolean => standsClear(at) && isReachable(at.x, at.z);
   for (const pt of ctx.requiredReachable) {
-    if (!isReachable(pt.x, pt.z)) {
+    if (!(staysOpen(pt) || (pt.or && staysOpen(pt.or)))) {
       return { ok: false, reason: 'would seal off part of the room' };
     }
   }
@@ -1359,7 +1365,7 @@ class RoomEditController {
     valid: boolean;
     /** Currently-reachable fronts that must survive the move (fixed for the
      *  whole carry — the pre-move grid can't change while we hold the item). */
-    requiredReachable: Array<{ x: number; z: number }>;
+    requiredReachable: Needed[];
     /** 🚪 The doors the player could walk to at pickup, to name the ones the
      *  item blocks once it is put down. */
     openDoors: string[];
@@ -3731,29 +3737,28 @@ class RoomEditController {
    * front and every device front. Not the doors': furniture may block a door
    * (Dorkmo, 2026-12-22), and the drop says so. Nor the room's control
    * panel's, which makes way (validatePlacement check 7). The MOVED item's
-   * own fronts are excluded, 🏬 with those of what stands in a rack — they are
-   * rebaked at its new position after commit. Fixed for the whole carry: the pre-move grid cannot change while
+   * own fronts are excluded — they are rebaked at its new position after
+   * commit. Fixed for the whole carry: the pre-move grid cannot change while
    * the item is held (its original obstacle never leaves OBSTACLES).
    */
   private collectRequiredReachable(
     itemId: string,
     origin: { x: number; z: number },
-  ): Array<{ x: number; z: number }> {
+  ): Needed[] {
     const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
     const isReachable = (p: { x: number; z: number }): boolean => {
       const row = worldToRow(p.z);
       const col = worldToCol(p.x);
       return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
     };
-    const pts: Array<{ x: number; z: number }> = [];
+    const pts: Needed[] = [];
     for (const seat of SEATS) {
       if (seat.id.startsWith(`${itemId}:`)) continue;
       if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
     }
-    const inIt = new Set(inRackAt(itemId, { x: 0, z: 0, rot: 0 }).map(({ item }) => item.id));
     for (const device of DEVICES) {
-      if (device.id === itemId || inIt.has(device.id) || device.kind === 'roomTerminal') continue;
-      if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
+      if (device.id === itemId || device.kind === 'roomTerminal') continue;
+      pts.push(...neededFor(device.id, device.front, isReachable));
     }
     return pts;
   }

@@ -16,7 +16,7 @@ import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
-import { bayView, baysAhead, crateInBay, inRackAt, rackView } from './rackFloor';
+import { bayView, baysAhead, crateInBay, inRackAt, neededFor, rackView } from './rackFloor';
 import { BAYS, SHELF, bayHigh, bayLeft, bayOf } from './racks';
 import { rebuildSeats } from './seats';
 
@@ -165,6 +165,27 @@ describe('the bays before a fox', () => {
     furnish(other, of);
     expect(reached(of, 0.9, -1.4, [0, 1])).toEqual([0, 2, 'other:1', 'other:3', 1, 3, 'other:0', 'other:2']);
     expect(reached(of, 1.2, -1.4, [0, 1])).toEqual(['other:1', 'other:3', 0, 2, 'other:0', 'other:2', 1, 3]);
+  });
+});
+
+describe('where a fox has to be able to get to', () => {
+  it('is one side of a rack or the other, and nowhere else for what is in it', () => {
+    for (const rot of ROTS) {
+      const of = rack(1, -1, rot);
+      furnish(of, crate(0), piece('table', 'game-table', -4, 4));
+      const [before, behind] = [at(of, 0, -1.05), at(of, 0, 1.05)];
+      const near = (a: { x: number; z: number }) => (b: { x: number; z: number }): boolean => Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
+      const [all, first, second] = [neededFor('rack', before, () => true), neededFor('rack', before, near(before)), neededFor('rack', behind, near(behind))];
+      expect([all.length, near(before)(all[0]), near(behind)(all[0].or!)], `rot ${rot}`).toEqual([1, true, true]);
+      expect([first.length, near(before)(first[0]), first[0].or], `rot ${rot}`).toEqual([1, true, undefined]);
+      expect([second.length, near(behind)(second[0]), second[0].or], `rot ${rot}`).toEqual([1, true, undefined]);
+      expect(neededFor('rack', before, () => false)).toEqual([]);
+      // Where it can stand on neither, it is where it gets to the rack now, and only there.
+      expect(neededFor('rack', { x: 2.4, z: -1 }, near({ x: 2.4, z: -1 }))).toEqual([{ x: 2.4, z: -1 }]);
+      expect(neededFor('crate-rack0', before, () => true)).toEqual([]);
+    }
+    // Everything else has the one place that it had.
+    expect([neededFor('table', { x: 1, z: 2 }, () => true), neededFor('table', { x: 1, z: 2 }, () => false), neededFor('nothing', { x: 1, z: 2 }, () => true)]).toEqual([[{ x: 1, z: 2 }], [], [{ x: 1, z: 2 }]]);
   });
 });
 

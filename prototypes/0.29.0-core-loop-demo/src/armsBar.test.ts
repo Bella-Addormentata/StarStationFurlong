@@ -40,8 +40,17 @@ it('says why it stays there, and offers nothing that would not work', () => {
   }
 });
 
+it('🏬 has a crate put in the bay of a rack, or in another one', () => {
+  for (const [held, what] of [[crate(), '✋ In your arms'], [jack(crate()), '🛒 On your pallet jack']] as const) {
+    const state = { held, why: null, bay: 2 };
+    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. ↻ ANOTHER BAY PUT IT IN BAY 3`, ['turn', 'down']]);
+  }
+  expect(words({ held: crate(), why: null, bay: 0 })).toMatch(/PUT IT IN BAY 1$/);
+  expect([words({ putting: 0 }), buttons({ putting: 0 })]).toEqual(['🏬 Putting it in bay 1… CANCEL', ['cancel']]);
+});
+
 it('has a sentence for every reason', () => {
-  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'drawers', 'last', 'in use', 'route', 'unsaved'];
+  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'drawers', 'crates', 'last', 'in use', 'route', 'unsaved'];
   const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'route', 'many', 'load', 'no floor', 'unsaved'];
   const seats = [{ kind: 'parasol' } as const, jack(), jack({ kind: 'sofa-back' })].map((held) => noSeatWords(held, 'sit down'));
   const all = [...stays.map(staysWords), ...down.map(notDownWords), ...seats];

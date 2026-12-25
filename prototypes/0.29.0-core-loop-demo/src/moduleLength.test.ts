@@ -132,6 +132,34 @@ describe('where everything comes to', () => {
   });
 });
 
+describe('🏬 crates in a rack', () => {
+  // (They stand where the racks have them: a bay is half a metre to either side.)
+  const crate = (rack: string, no: number, x: number, z: number, rot: Rot = 0): FurnitureRecord => ({ ...piece('cargo-crate', x, z, rot), bay: `${rack}:${no}` });
+  const furniture = {
+    cap: piece('cargo-rack', 3, 5.5), 'on-cap': crate('cap', 0, 3.5, 5.5), upper: crate('cap', 2, 3.5, 5.5),
+    // One end of this is at the wall, and one that stands across it is a metre off.
+    across: piece('cargo-rack', -4.5, 5, 1), wall: crate('across', 1, -4.5, 5.5, 1), in: crate('across', 0, -4.5, 4.5, 1),
+    off: piece('cargo-rack', 0.5, 4, 1), near: crate('off', 1, 0.5, 4.5, 1),
+  };
+
+  it('go where that goes, and stay in it', () => {
+    const { room: next, withCap } = withLength(room(SQUARE, { furniture }), 'y+', LONG);
+    expect([...withCap].sort()).toEqual(['across', 'cap', 'in', 'on-cap', 'upper', 'wall']);
+    const was = new Map(Object.entries(furniture));
+    for (const [id, { bay, z }] of next.furniture) expect([id, bay, z - was.get(id)!.z]).toEqual([id, was.get(id)!.bay, withCap.has(id) ? 3 : -3]);
+  });
+
+  it('are in the way with that, and not each by itself', () => {
+    const longer = room(LONG, { furniture: { rack: piece('cargo-rack', 0, 3.5), a: crate('rack', 0, 0.5, 3.5), b: crate('rack', 3, -0.5, 3.5) } });
+    expect(inTheWay(longer, 'y+', SQUARE, nameOf)).toBe('rack is in the part that would go: move it first');
+    // A crate with a place that is out of reach comes along with its rack, too.
+    expect(inTheWay(room(LONG, { furniture: { rack: piece('cargo-rack', 0, 2.5), a: crate('rack', 0, 0.5, 2.5) } }), 'y+', SQUARE, nameOf)).toBeNull();
+    // One that says so of a rack which is not there is a crate on the floor.
+    const { bay: _, ...onFloor } = crate('gone', 0, 0.5, 3.5);
+    expect(inTheWay(room(LONG, { furniture: { a: onFloor } }), 'y+', SQUARE, nameOf)).toContain('a is in the part');
+  });
+});
+
 describe('what is in the way', () => {
   const ask = (r: RoomLayout, end: DoorWall, to: RoomDims) => inTheWay(r, end, to, nameOf);
 

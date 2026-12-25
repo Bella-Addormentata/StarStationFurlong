@@ -275,6 +275,56 @@ describe('a crate', () => {
   });
 });
 
+describe('🏬 a rack', () => {
+  const bay = (no: number): FindSpot => () => ({ x: 3, z: -2, rot: 2, bay: `rack:${no}` });
+
+  it('takes a crate where it says, and on the floor of a full room none', async () => {
+    await pickUp(await crate(5), room());
+    writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
+    for (let i = 0; i < MAX_CRATES; i++) await crate();
+    expect([whyNotDown(room()), whyNotDown(room(), undefined, true), await setDown(here, room()), inArms()?.kind]).toEqual(['many', null, 'many', 'cargo-crate']);
+    const down = await setDown(bay(3), room());
+    if (typeof down === 'string') throw new Error(down);
+    const { id } = down;
+    expect([there(id), crateOf(id)]).toMatchObject([{ kind: 'cargo-crate', x: -2.5, z: 0, rot: 0, bay: 'rack:3' }, { stands: true, ore: oreOf({ iron: 5 }) }]);
+    // It takes no floor there: with one put away there is room for one again.
+    expect(whyNotDown(room(), { kind: 'cargo-crate', id: 'x', room: 'home', crate: { label: crateOf(id)!.label, ore: noOre() } })).toBe('many');
+    // And it is picked up from there like any other.
+    expect(await pickUp(id, guest)).toMatchObject({ id, crate: { ore: oreOf({ iron: 5 }) } });
+    expect(there(id)).toBeUndefined();
+    // Not aboard a ship that can't carry what is in it, though.
+    enter(next);
+    writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
+    expect(await setDown(bay(3), room({ left: () => 4 }))).toBe('load');
+  });
+
+  it('has the crate stand on the floor where it was gone by the time that the room heard of it', async () => {
+    const id = await crate();
+    await pickUp(id, room());
+    expect(await setDown(bay(1), room())).toMatchObject({ id });
+    expect(there(id)).toEqual({ kind: 'cargo-crate', x: 3, z: -2, rot: 2, movable: true });
+  });
+
+  it('stays where it is with a crate in it, or on it, and goes with none', async () => {
+    writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
+    writeFurnitureItem(piece('other', 'cargo-rack', { pos: { x: -2, z: 3 } }));
+    const id = await crate();
+    await getJack();
+    expect([whyStays('rack', room()), toPickUp(room())]).toEqual([null, expect.arrayContaining(['rack', 'other'])]);
+    await pickUp(id, room());
+    await setDown(bay(5), room());
+    expect([whyStays('rack', room()), await pickUp('rack', room()), whyStays('other', room())]).toEqual(['crates', 'crates', null]);
+    expect(toPickUp(room())).toEqual(expect.not.arrayContaining(['rack']));
+    expect(whyStays('rack', guest)).toBe('not yours');
+    deleteFurnitureItem(id);
+    expect(await pickUp('rack', room())).toMatchObject({ kind: 'cargo-rack', id: 'rack' });
+    // It is too big for the arms.
+    await setDown(here, room());
+    await letGo(() => null);
+    expect(whyStays('rack', room())).toBe('big');
+  });
+});
+
 describe('a pallet jack', () => {
   const jack = { kind: JACK, id: expect.stringMatching(/^pallet-jack-\w{6,10}$/), room: 'home' };
 

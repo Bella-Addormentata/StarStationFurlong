@@ -369,7 +369,7 @@ export class ArmsUI {
     try {
       const was = this.holding.jack?.drawn();
       const down = await setDown(({ kind }) => {
-        const spot = !still() ? null : bay === undefined ? this.ahead(kind) : inBay(bay);
+        const spot = still() ? this.ahead(kind, bay) : null;
         if (spot && !was) this.deps.world.getPlayer().faceToward(spot.x, spot.z);
         return spot;
       }, this.deps.around);
@@ -398,10 +398,10 @@ export class ArmsUI {
   }
 
   /** What is in the arms, or on the jack, is turned by a quarter: the bar's button, and a key.
-   *  🏬 A crate goes in the next of the bays before the fox instead. */
+   *  🏬 A crate that has its frame in a rack goes in the next of the bays there instead. */
   turnIt(): void {
-    if (!this.held || !this.deps.atHand()) return;
-    if (this.bayAhead(cargo(this.held)) === undefined) this.turn = ((this.turn + 1) % 4) as Rot;
+    if (!this.held || this.way || !this.deps.atHand()) return;
+    if (this.spot?.bay === undefined) this.turn = ((this.turn + 1) % 4) as Rot;
     else this.bay++;
     this.stood = '';
   }
@@ -542,7 +542,7 @@ export class ArmsUI {
   /** Where a piece like this goes: 🏬 in this bay of a rack, or right before the fox, or under
    *  the forks of its jack, or else as near to that as can be. */
   private ahead(kind: FurnitureKind, bay?: string): Down | null {
-    if (bay !== undefined) return inBay(bay);
+    if (bay !== undefined) return kind === 'cargo-crate' ? inBay(bay) : null;
     const player = this.deps.world.getPlayer();
     const [at, facing, jack] = [player.getPosition(), player.getFacing(), this.holding.jack?.pose];
     const under = jack && underLoad(jack, kind, this.turn);

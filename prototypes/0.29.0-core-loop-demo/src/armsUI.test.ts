@@ -18,10 +18,12 @@ const tab = vi.hoisted(() => ({ has: true, tell: () => {}, done: [] as boolean[]
 vi.mock('./armsTab', () => ({ hasArms: () => tab.has, subscribeArms: (tell: () => void) => { tab.tell = tell; }, tendArms: (settled: boolean) => { tab.done.push(settled); } }));
 
 import { JACK } from './arms';
+import { MANY_CRATES } from './armsBar';
 import { SLIM, boxAt } from './armsFloor';
 import { jackHere } from './armsHere';
 import type { ArmsUI } from './armsUI';
-import { bindCratesDoc, crateOf } from './cratesDoc';
+import { bindCratesDoc, crateOf, writeCrate } from './cratesDoc';
+import { MAX_CRATES } from './crates';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
@@ -40,6 +42,7 @@ import { noOre } from './ore';
 import { inArms } from './orePack';
 import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
+import { bayOf, highOf } from './racks';
 import { SEATS, rebuildSeats } from './seats';
 import type { World } from './world';
 
@@ -62,18 +65,19 @@ const piece = (id: string, kind: FurnitureKind, x: number, z: number, rot: Rot =
 
 /** The room's furniture as its records have it, as World.reconcileFurniture does. */
 function follow(): void {
-  const items = [...readAllFurniture()].map(([id, { kind, x, z, rot, movable }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable }));
+  const items = [...readAllFurniture()].map(([id, { kind, x, z, rot, movable, bay }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable, ...(bay !== undefined && { bay }) }));
   FURNITURE.splice(0, FURNITURE.length, ...items);
   rebuildObstacles();
   rebakeWalkableGrid();
   rebuildSeats();
   groups.clear();
-  for (const { id, pos } of items) {
+  for (const item of items) {
+    const { id, pos } = item;
     const group = new THREE.Group();
     group.name = id;
     group.add(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8)));
     group.children[0].position.y = 0.4;
-    group.position.set(pos.x, 0, pos.z);
+    group.position.set(pos.x, highOf(item), pos.z);
     group.updateMatrixWorld(true);
     groups.set(id, group);
   }
@@ -995,6 +999,266 @@ describe('a pallet jack', () => {
     enter('bare walls', piece('trunk', 'storage-trunk', 4, -4));
     arms.choose();
     expect(last()).toBe('There is nothing here to lift with it.');
+  });
+});
+
+describe('🏬 a rack', () => {
+  /** (It stands in the middle, with its front to −z, where its left is at +x.) */
+  const rack = piece('rack', 'cargo-rack', 0, 0);
+  const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+  /** A crate in this bay, or on the floor there. */
+  const crate = (id: string, at: number | { x: number; z: number }): void =>
+    writeCrate(id, label, { ...piece(id, 'cargo-crate', 4, 4), ...(typeof at === 'number' ? { bay: bayOf('rack', at) } : { pos: at }) });
+  /** One in the arms, or on a jack. */
+  const bring = async (how: 'arms' | 'jack', room = 'home'): Promise<void> => {
+    const one = { kind: 'cargo-crate', id: 'crate-x', room, crate: { label, ore: { iron: 3 } } };
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: how === 'arms' ? one : { kind: JACK, id: 'jack', room, load: one } }));
+    otherTab({ key: null });
+    await run(0.1);
+  };
+  /** The boxes in the racks, with how high their middle is, and the frames on the floor. */
+  const boxes = (): string[] => scene.children.filter((it) => it instanceof THREE.Mesh && it.visible && it.material.opacity < 0.5)
+    .map((it) => `${[it.position.x, it.position.y, it.position.z].map((n) => Math.round(n * 100) / 100 + 0).join()} ${(it as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHexString()}`).sort();
+  const last = (): string | undefined => said.hints.splice(0).at(-1);
+  const bayNow = (id = 'crate-x'): string | undefined => readAllFurniture().get(id)?.bay;
+  const place = (id = 'crate-x'): number[] => groups.get(id)!.position.toArray().map((n) => Math.round(n * 1000) / 1000 + 0);
+  /** (The walk that this gives up says so.) */
+  const stand = (x: number, z: number, facing = 0): void => {
+    standAt(x, z, facing);
+    said.hints.length = 0;
+  };
+  beforeEach(() => {
+    enter('home', rack, piece('sofa', 'sofa-back', 0, -5));
+    stand(2.5, -2);
+    arms.update(clock += 500);
+  });
+
+  it('has a crate from the arms in the bay that the fox looks at, or in the next one', async () => {
+    await bring('arms');
+    stand(0.5, -1.2, 0);
+    await run(0.6);
+    expect([boxes(), says()]).toEqual([[`0.5,0.52,0 ${GREEN}`], '✋ In your arms: a crate with 3 iron ore. ↻ ANOTHER BAY PUT IT IN BAY 1']);
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      await bar.press('turn');
+      await run(0.1);
+      seen.push(boxes()[0], says().slice(-5));
+    }
+    expect(seen).toEqual([`0.5,1.52,0 ${GREEN}`, 'BAY 3', `-0.5,0.52,0 ${GREEN}`, 'BAY 2', `-0.5,1.52,0 ${GREEN}`, 'BAY 4', `0.5,0.52,0 ${GREEN}`, 'BAY 1']);
+    // Turned on, and away from the rack and back again, it is the first one again.
+    await bar.press('turn');
+    const { turn } = arms.shown()!;
+    stand(0.5, -1.2, Math.PI);
+    await run(0.6);
+    expect([boxes()[0].split(',')[1], says()]).toEqual(['0.03', expect.stringMatching(/↻ TURN SET IT DOWN$/)]);
+    stand(-0.5, -1.2, 0);
+    await run(0.6);
+    expect([boxes(), arms.shown()!.turn]).toEqual([[`-0.5,0.52,0 ${GREEN}`], turn]);
+    // There it goes, and the fox stays where it is.
+    arms.key();
+    await run(0.1);
+    expect([inArms(), readAllFurniture().get('crate-x'), says(), boxes()]).toEqual([
+      null, { kind: 'cargo-crate', x: -0.5, z: 0, rot: 0, movable: true, bay: 'rack:1' }, '', []]);
+    expect([crateOf('crate-x')!.ore.iron, player.getDevicePhase(), player.getPosition().z, Math.abs(player.getFacing()) < 0.01]).toEqual([3, 'NONE', -1.2, true]);
+  });
+
+  it('has only its free bays shown, and none for anything but a crate', async () => {
+    for (const no of [0, 1, 2]) crate(`crate-${no}`, no);
+    await bring('arms');
+    stand(0.5, 1.2, Math.PI);
+    await run(0.6);
+    expect(boxes()).toEqual([`-0.5,1.52,0 ${GREEN}`]);
+    await bar.press('turn');
+    await run(0.1);
+    expect([boxes(), says().slice(-5)]).toEqual([[`-0.5,1.52,0 ${GREEN}`], 'BAY 4']);
+    // Somebody else puts one there: with none left it goes on the floor.
+    crate('crate-3', 3);
+    await run(0.6);
+    expect([boxes()[0].split(',')[1], says()]).toEqual(['0.03', expect.stringMatching(/SET IT DOWN$/)]);
+    deleteFurnitureItem('crate-0');
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'parasol', id: 'a', room: 'home' } }));
+    otherTab({ key: null });
+    await run(0.6);
+    expect([boxes()[0].split(',')[1], says()]).toEqual(['0.03', expect.stringMatching(/a parasol\. ↻ TURN SET IT DOWN$/)]);
+  });
+
+  it('has room for a crate where the floor of the room has none', async () => {
+    for (let i = 0; i < MAX_CRATES; i++) crate(`crate-${i}`, { x: -5 + (i % 11), z: i < 12 ? 4 : 5 });
+    await bring('arms');
+    stand(3, -2, Math.PI / 2);
+    await run(0.6);
+    expect([boxes(), says()]).toEqual([[], `✋ In your arms: a crate with 3 iron ore. ${MANY_CRATES} ↻ TURN`]);
+    await arms.setItDown();
+    expect([last(), inArms()?.id]).toEqual([MANY_CRATES, 'crate-x']);
+    stand(0.5, -1.2, 0);
+    await run(0.6);
+    expect(says()).toMatch(/3 iron ore\. ↻ ANOTHER BAY PUT IT IN BAY 1$/);
+    await arms.setItDown();
+    expect([bayNow(), inArms(), last()]).toEqual(['rack:0', null, undefined]);
+  });
+
+  it('gives a crate to whoever clicks on it, or stands before it, the upper of two first', async () => {
+    crate('crate-a', 0);
+    crate('crate-b', 2);
+    crate('crate-c', 1);
+    // A click on the one that is up there, along the floor behind it.
+    arms.choose();
+    arms.update(clock);
+    expect(boxes()).toEqual([`-0.5,0.52,0 ${AMBER}`, `0.5,0.52,0 ${AMBER}`, `0.5,1.52,0 ${AMBER}`]);
+    // (A frame up there says nothing of the floor under it.)
+    groups.get('rack')!.children[0].scale.setScalar(0.01);
+    groups.get('rack')!.updateMatrixWorld(true);
+    expect(clickOn(new THREE.Raycaster(new THREE.Vector3(-0.95, 5, 0), new THREE.Vector3(0, -1, 0)))).toBe(false);
+    expect(clickOn(new THREE.Raycaster(new THREE.Vector3(0.5, 1.4, -4), new THREE.Vector3(0, 0, 1)))).toBe(true);
+    expect(boxes()).toEqual([`0.5,1.52,0 ${AMBER}`]);
+    await run(8, () => holds());
+    expect([inArms()?.id, Math.abs(player.getPosition().x - 0.5) < 0.7, player.getPosition().z < -0.5]).toEqual(['crate-b', true, true]);
+    await run(0.6, () => player.getDevicePhase() === 'NONE');
+    await arms.setItDown('rack:2');
+    await run(0.1);
+    // From behind, by the key.
+    stand(0.4, 1.1, Math.PI);
+    arms.key();
+    await run(4, () => holds());
+    expect([inArms()?.id, player.getPosition().z > 0.5]).toEqual(['crate-b', true]);
+    await run(0.6, () => player.getDevicePhase() === 'NONE');
+    await arms.setItDown('rack:3');
+    await run(0.1);
+    stand(0.5, 1.1, Math.PI);
+    arms.key();
+    await run(4, () => holds());
+    expect(inArms()?.id).toBe('crate-a');
+  });
+
+  it('stays where it is with something in it, and moves on a jack with nothing', async () => {
+    crate('crate-a', 0);
+    await arms.getJack();
+    await run(0.1);
+    arms.pick('rack');
+    expect(last()).toBe('There is something in that rack. Take that out first.');
+    deleteFurnitureItem('crate-a');
+    arms.pick('rack');
+    await run(12, () => !!inArms()?.load);
+    expect(inArms()?.load).toMatchObject({ kind: 'cargo-rack', id: 'rack' });
+  });
+
+  describe('and a pallet jack', () => {
+    const onIt = (): string | undefined => inArms()?.load?.id;
+    const freeAgain = async (): Promise<void> => { await run(1, () => player.getDevicePhase() === 'NONE'); await run(0.05); };
+
+    it('has a crate come out over the floor before it, and go back in there, with the fox behind the jack', async () => {
+      crate('crate-a', 2);
+      await arms.getJack();
+      await run(0.1);
+      stand(3, -3);
+      arms.pick('crate-a');
+      arms.update(clock);
+      expect([boxes(), says()]).toEqual([[`0.5,1.52,0 ${AMBER}`], '🛒 Lifting a crate… CANCEL']);
+      const way: number[][] = [];
+      await run(12, () => { if (groups.has('crate-a')) way.push(place('crate-a')); return !!onIt(); });
+      // It is out before the rack before it goes down.
+      const moved = way.filter(([, y, z]) => y !== 1.1 || z !== 0);
+      expect(moved.length).toBeGreaterThan(5);
+      for (const [x, y, z] of moved) expect([x, y > 1.09 || z < -0.95]).toEqual([0.5, true]);
+      expect([onIt(), readAllFurniture().has('crate-a'), moved.at(-1)![1] < 0.4]).toEqual(['crate-a', false, true]);
+      const { x, z } = player.getPosition();
+      expect([Math.abs(x - 0.5) < 0.05, z < -2.5, isAlong('cargo-crate', arms.shown()!.load!.turn ?? 0)]).toEqual([true, true, true]);
+      await freeAgain();
+      // From anywhere before the rack it goes back to where it can swing round to the bay.
+      stand(-0.4, -1.3, 0);
+      await run(1);
+      expect([boxes(), says()]).toEqual([[`-0.5,0.52,0 ${GREEN}`], expect.stringMatching(/PUT IT IN BAY 2$/)]);
+      await bar.press('turn');
+      await run(0.1);
+      await bar.press('down');
+      arms.update(clock);
+      expect([says(), boxes(), onIt()]).toEqual(['🏬 Putting it in bay 4… CANCEL', [`-0.5,1.52,0 ${GREEN}`], 'crate-a']);
+      await run(12, () => !onIt());
+      expect([inArms(), bayNow('crate-a'), Math.abs(player.getPosition().x + 0.5) < 0.05, player.getPosition().z < -2.5]).toEqual([
+        { kind: JACK, id: expect.any(String), room: 'home' }, 'rack:3', true, true]);
+      // Up first, then in.
+      way.length = 0;
+      await run(1, () => { way.push(place('crate-a')); return false; });
+      expect(way.at(-1)).toEqual([-0.5, 1.1, 0]);
+      for (const [x, y, z] of way) expect([Math.abs(x + 0.5) < 0.06, y > 1.09 || z < -0.95]).toEqual([true, true]);
+      expect([player.getDevicePhase(), boxes(), says(), last()]).toEqual(['NONE', [], '🛒 You have a pallet jack. LET GO LIFT SOMETHING', undefined]);
+    });
+
+    it('goes on having it if the player calls that off, or walks off, or somebody else is faster', async () => {
+      for (const ends of ['its button', 'Esc', 'walks off', 'taken', 'gone'] as const) {
+        store.clear();
+        otherTab({ key: null });
+        enter('home', rack, piece('sofa', 'sofa-back', 0, -5));
+        await bring('jack');
+        stand(0.5, -1.3, 0);
+        await run(0.6);
+        void bar.press('down');
+        await run(0.3);
+        expect([ends, says(), onIt()]).toEqual([ends, '🏬 Putting it in bay 1… CANCEL', 'crate-x']);
+        last();
+        if (ends === 'its button') await bar.press('cancel');
+        else if (ends === 'Esc') expect(arms.cancel()).toBe(true);
+        else if (ends === 'walks off') player.releaseDevice();
+        else if (ends === 'taken') crate('crate-y', 0);
+        else deleteFurnitureItem('rack');
+        await run(8);
+        expect([ends, onIt(), bayNow(), last(), player.getDevicePhase()]).toEqual([ends, 'crate-x', undefined, ends === 'taken' || ends === 'gone' ? 'Somebody else was faster.' : undefined, 'NONE']);
+        expect(says()).toMatch(/^🛒 On your pallet jack: a crate with 3 iron ore\./);
+      }
+    });
+
+    it('puts it in from right there where there is no room to swing round', async () => {
+      // (A wall of sofas, with room for a fox between that and the rack.)
+      for (const x of [-4, -2, 0, 2, 4]) for (const z of [-2.5, 2.5]) writeFurnitureItem(piece(`w${x}${z}`, 'sofa-back', x, z));
+      await bring('jack');
+      stand(0.5, -1.2, 0);
+      await run(0.6);
+      expect(says()).toMatch(/PUT IT IN BAY 1$/);
+      await arms.setItDown();
+      expect([onIt(), bayNow(), player.getDevicePhase()]).toEqual([undefined, 'rack:0', 'NONE']);
+      await run(1);
+      expect(place()).toEqual([0.5, 0.1, 0]);
+      // And takes it out by paw, onto the jack.
+      arms.pick('crate-x');
+      await run(8, () => !!onIt());
+      expect([onIt(), last()]).toEqual(['crate-x', expect.stringContaining('Walk to where it should go')]);
+    });
+
+    it('does nothing any more once the player has gone on to something else, however late the pack is theirs', async () => {
+      await bring('jack');
+      stand(0.5, -1.3, 0);
+      await run(0.6);
+      const queue: Array<() => void> = [];
+      vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+      try {
+        void arms.setItDown();
+        await run(12, () => queue.length > 0);
+        await run(0.5);
+        expect([queue.length, says()]).toEqual([1, '🏬 Putting it in bay 1… CANCEL']);
+        arms.cancel();
+        queue[0]();
+        await run(0.2);
+        expect([onIt(), bayNow(), last()]).toEqual(['crate-x', undefined, undefined]);
+      } finally {
+        vi.stubGlobal('navigator', {});
+      }
+    });
+
+    it('asks nobody to walk there with what can not be put in', async () => {
+      await bring('jack', 'other');
+      const { deps } = arms as unknown as { deps: ConstructorParameters<typeof ArmsUI>[0] };
+      const { left } = deps.around;
+      deps.around.left = () => 2;
+      stand(0.5, -1.3, 0);
+      await run(0.6);
+      expect(says()).toMatch(/The ship cannot carry what is in this crate\. ↻ TURN$/);
+      const was = arms.shown()!.load!.turn ?? 0;
+      await bar.press('turn');
+      expect(arms.shown()!.load!.turn).toBe((was + 1) % 4);
+      await arms.setItDown('rack:0');
+      expect([player.getDevicePhase(), last(), onIt()]).toEqual(['NONE', 'The ship cannot carry what is in this crate.', 'crate-x']);
+      deps.around.left = left;
+    });
   });
 });
 

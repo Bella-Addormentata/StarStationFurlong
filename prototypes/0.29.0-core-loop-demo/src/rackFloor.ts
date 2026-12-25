@@ -69,6 +69,28 @@ export function bayView(crate: FurnitureItem, from: Spot): RackView | null {
   return viewOf(crate, boxAt(crate.kind, crate.pos, crate.rot), from, 0.7, { left: 0.45, high: high + 1.2, out: 2.1, at: { left: 0.38, high: high + 0.42 } });
 }
 
+/** A place where a fox has to be able to stand, 🏬 or this other one in place of it. */
+export interface Needed extends Spot {
+  or?: Spot;
+}
+
+/** So far before a rack, and behind it, a fox stands in the middle of it, m. */
+const MIDDLE = 1.05;
+
+/** Where a fox has to get to for this piece, if it does now: to its `front`, 🏬 but to a rack
+ *  from either side of it, as long as it can. What stands in one is reached from there, too,
+ *  and needs no place of its own. */
+export function neededFor(id: string, front: Spot, isReachable: (at: Spot) => boolean): Needed[] {
+  const item = FURNITURE.find((one) => one.id === id);
+  if (item?.bay !== undefined) return [];
+  const [side, or] = (item?.kind === RACK ? [-MIDDLE, MIDDLE] : []).map((out) => {
+    const at = rotXZ(0, out, item!.rot);
+    return { x: item!.pos.x + at.x, z: item!.pos.z + at.z };
+  }).filter(isReachable);
+  if (side) return [{ ...side, ...(or && { or }) }];
+  return isReachable(front) ? [{ x: front.x, z: front.z }] : [];
+}
+
 /** So near to its edge is a fox that puts something in a rack, m, no further than this past
  *  either end, and it looks that much toward it. */
 const REACH = 1.4;
