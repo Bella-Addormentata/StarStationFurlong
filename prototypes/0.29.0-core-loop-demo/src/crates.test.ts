@@ -94,6 +94,8 @@ describe('🗄️ the label of a drawer', () => {
     const drawer = { ...label(), berth: head };
     expect(asCrateLabel(drawer)).toEqual(drawer);
     for (const berth of ['', 'bed', 'bed:2', ':0', 7, null, ['bed:0'], `${'x'.repeat(129)}:0`]) expect(asCrateLabel({ ...label(), berth })).toEqual(label());
+    expect(asCrateLabel({ ...drawer, turn: 3 })).toEqual({ ...drawer, turn: 3 });
+    for (const turn of [0, -1, 1.5, '3', null, 1e300, NaN]) expect(asCrateLabel({ ...drawer, turn })).toEqual(drawer);
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {

@@ -49,8 +49,11 @@ export interface CrateLabel {
   at: number;
   /** Who else may open it: 'all', or those named. */
   opens: 'all' | readonly Named[];
-  /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed (berthOf). */
+  /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed (berthOf)… */
   berth?: string;
+  /** …and in which turn they have that: whoever claims it after the first has left it does so in
+   *  the second (cratesDoc.ts turnAt). */
+  turn?: number;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -134,15 +137,16 @@ export function asNamed(value: unknown): Named | null {
 }
 
 const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[01]$/.test(value);
+const isTurn = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /** A crate's label out of a room's record, or null for anything else. One that doesn't say
  *  who may open it is for its owner alone. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const owner = asNamed(by);
   if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
   const list = Array.isArray(opens) ? opens.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }) };
+  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }) };
 }
 
 /** A pack's count for a crate out of a record, or null for anything else. It has no upper

@@ -277,7 +277,7 @@ describe('🗄️ a drawer under a bunk bed', () => {
     target.prepare!(ready);
     expect([ready.mock.calls.length, slides[0].mock.calls, slides[1].mock.calls]).toEqual([1, [], [[1]]]);
     // Somebody was faster.
-    writeCrate('drawer-a', { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [], berth: 'bunk:1' });
+    writeCrate('drawer-a', { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [], berth: 'bunk:1', turn: 1 });
     ui.update(0.1);
     expect(slides[1]).toHaveBeenLastCalledWith(0);
     writeCrate('drawer-a', { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] });

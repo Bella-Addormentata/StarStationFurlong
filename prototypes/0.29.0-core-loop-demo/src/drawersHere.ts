@@ -15,7 +15,7 @@
 import type { Cargo } from './cargo';
 import { DRAWERS, berthOf, isDrawer } from './crates';
 import type { Crate } from './crates';
-import { atOnce, crateOf, crates, cratesVisit, drawerAt, hasBerth, heardOf, noteHeard, putBy, writeCrate } from './cratesDoc';
+import { atOnce, crateOf, crates, cratesVisit, drawerAt, hasBerth, heardOf, noteHeard, noteLeft, putBy, turnAt, writeCrate } from './cratesDoc';
 import { isMine, me, settleCrates, takeAll } from './cratesHere';
 import type { OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -49,25 +49,19 @@ export function claimDrawer(berth: string, now = Date.now()): 'coming' | 'taken'
   if (!hasBerth(berth) || drawerAt(berth)) return 'taken';
   const was = ownDrawers().at(0);
   atOnce(() => {
-    if (was?.stands) leave(was);
-    writeCrate(was?.id ?? `drawer-${Math.random().toString(36).slice(2, 12)}`, { ...was?.label, by: me(), at: now, opens: [], berth });
+    if (was?.stands) noteLeft(was.label);
+    writeCrate(was?.id ?? `drawer-${Math.random().toString(36).slice(2, 12)}`, { by: me(), at: now, opens: [], berth, turn: turnAt(berth) });
   });
   return null;
 }
 
-/** Nobody has this one from now on: nor whoever claimed it at the same time and was late, but
- *  for claiming it anew. */
-function leave({ label: { berth } }: Crate): void {
-  for (const { id, label: { berth: at, ...label } } of crates()) if (isDrawer(id) && at === berth) writeCrate(id, label);
-}
-
 /** May the player have it be nobody's again? Their own once it is empty, and somebody else's
- *  if they may edit the room. */
+ *  if they may edit the room. (It is put away then, until its owner claims one anew.) */
 export const mayFree = (drawer: Crate, editsRoom: boolean): boolean => drawer.stands && (isMine(drawer) ? oreTotal(drawer.ore) === 0 : editsRoom);
 
 export function freeDrawer(id: string, editsRoom: boolean): void {
   const drawer = crateOf(id);
-  if (drawer && roomStateHere() && mayFree(drawer, editsRoom)) atOnce(() => leave(drawer));
+  if (drawer && roomStateHere() && mayFree(drawer, editsRoom)) noteLeft(drawer.label);
 }
 
 /** Take all that fits into the pack out of the player's own, wherever it is. */

@@ -283,6 +283,8 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
       const drawers = first.filter(({ id }) => isDrawer(id));
       const under = drawers.filter(({ stands }) => stands).map(({ label: { berth } }) => berth);
       expect(new Set(under).size, story).toBe(under.length);
+      // (And nobody has one whom somebody else came after.)
+      for (const { label: { berth, turn }, stands } of drawers) if (stands) expect(Math.max(...drawers.filter(({ label }) => label.berth === berth).map(({ label }) => label.turn!)), story).toBe(turn);
       // (Whoever has only one tab with the game never gets another.)
       for (const { key } of PEOPLE.slice(1)) expect(drawers.filter(({ label: { by } }) => by.key === key).length, story).toBeLessThanOrEqual(1);
       // There is a bed for each of them, and in it is what they had in their drawer.
