@@ -15,7 +15,7 @@
 import type { Cargo } from './cargo';
 import { DRAWERS, berthOf, isDrawer } from './crates';
 import type { Crate } from './crates';
-import { atOnce, crateOf, crates, cratesVisit, drawerAt, hasBerth, putBy, writeCrate } from './cratesDoc';
+import { atOnce, crateOf, crates, cratesVisit, drawerAt, hasBerth, heardOf, noteHeard, putBy, writeCrate } from './cratesDoc';
 import { isMine, me, settleCrates, takeAll } from './cratesHere';
 import type { OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -85,7 +85,7 @@ let toldAway = -1;
 export function tendDrawer(): DrawerNews | null {
   const drawer = roomStateHere() ? ownDrawers().at(0) : undefined;
   if (!drawer) return null;
-  const { id, label, ore, stands } = drawer;
+  const { id, ore, stands } = drawer;
   if (!stands) {
     if (oreTotal(ore) === 0 || toldAway === cratesVisit()) return null;
     toldAway = cratesVisit();
@@ -93,11 +93,11 @@ export function tendDrawer(): DrawerNews | null {
   }
   toldAway = -1;
   // By who it was: one may have taken some of theirs back, and another put more in.
-  const [put, seen] = [putBy(id), label.seen ?? {}];
+  const [put, heard] = [putBy(id), heardOf(id)];
   put.delete(getIdentityPub());
-  const was = (key: string): Cargo => seen[key] ?? noOre();
+  const was = (key: string): Cargo => heard[key] ?? noOre();
   if ([...put].every(([key, now]) => oreTotal(lessOre(now, was(key))) + oreTotal(lessOre(was(key), now)) === 0)) return null;
-  writeCrate(id, { ...label, seen: Object.fromEntries(put) });
+  noteHeard(id, put);
   const more = leastOre([...put].reduce<Cargo>((sum, [key, now]) => moreOre(sum, lessOre(now, was(key))), noOre()), ore);
   return oreTotal(more) > 0 ? { more } : null;
 }

@@ -3846,7 +3846,7 @@ export class World {
     }
     // (🗄️ Or it is one of the drawers under it: goToDrawer.)
     const device = deviceFocus.isActive() ? deviceFocus.getActiveDeviceId() : null;
-    if (device === id || device?.startsWith(`${id}/`)) deviceFocus.forceRelease();
+    if (`${device}/`.startsWith(`${id}/`)) deviceFocus.forceRelease();
   }
 
   /** 🖥️ Hang a panel elsewhere on the room's walls (settleRoomPanels). It is

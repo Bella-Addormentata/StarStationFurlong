@@ -10,7 +10,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT } from './crates';
-import { bindCratesDoc, crateOf, crates, drawerAt, drawersOf, fullDrawersOf, isFullOfCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, drawerAt, drawersOf, fullDrawersOf, heardOf, isFullOfCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import { atHand, leftForMe, letOpen, mayPutOut, moveCargo, newCrate, settleCrates, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer, emptyDrawer, freeDrawer, freeDrawerNear, mayFree, ownDrawers, tendDrawer } from './drawersHere';
@@ -344,7 +344,7 @@ describe('🗄️ what its owner hears of it', () => {
     play(cy, { ice: 3 });
     await put('ice', 3);
     play(ann);
-    expect([tendDrawer(), tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([{ more: oreOf({ iron: 2, ice: 3 }) }, null, { [bo.key]: oreOf({ iron: 6 }), [cy.key]: oreOf({ ice: 3 }) }]);
+    expect([tendDrawer(), tendDrawer(), heardOf(drawerAt('bunk:0')!.id)]).toEqual([{ more: oreOf({ iron: 2, ice: 3 }) }, null, { [bo.key]: oreOf({ iron: 6 }), [cy.key]: oreOf({ ice: 3 }) }]);
     // On their next visit, too, none of it is news, nor as it moves to another bed.
     enter(copyOf(room));
     expect(tendDrawer()).toBeNull();
@@ -380,7 +380,7 @@ describe('🗄️ what its owner hears of it', () => {
     await put('iron', 4);
     play(ann);
     expect([tendDrawer(), tendDrawer(), drawerAt('bunk:0')?.ore]).toEqual([{ more: oreOf({ iron: 4 }) }, null, oreOf({ iron: 5 })]);
-    expect(drawerAt('bunk:0')?.label.seen).toEqual({ [bo.key]: oreOf({ iron: 1 }), [cy.key]: oreOf({ iron: 4 }) });
+    expect(heardOf(drawerAt('bunk:0')!.id)).toEqual({ [bo.key]: oreOf({ iron: 1 }), [cy.key]: oreOf({ iron: 4 }) });
   });
 
   it('is nothing of what was taken back, nor of what is gone from it by then', async () => {
@@ -393,7 +393,7 @@ describe('🗄️ what its owner hears of it', () => {
     play(bo);
     await take('iron', 5, 'bunk:0', how);
     play(ann);
-    expect([tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([null, { [bo.key]: oreOf({ iron: 1 }) }]);
+    expect([tendDrawer(), heardOf(drawerAt('bunk:0')!.id)]).toEqual([null, { [bo.key]: oreOf({ iron: 1 }) }]);
     play(bo);
     await put('iron', 4);
     play(ann);
@@ -404,6 +404,46 @@ describe('🗄️ what its owner hears of it', () => {
     play(ann);
     await take('iron');
     expect(tendDrawer()).toBeNull();
+  });
+
+  it('is nothing that keeps it theirs, should it be freed in the same moment and be somebody else’s', async () => {
+    // (Which of two that change the same at once has it goes by their games’ numbers.)
+    for (const [first, second] of [[1, 2], [2, 1]]) {
+      stores.clear();
+      for (const who of [cy, bo, ann]) play(who, { iron: 9 });
+      enter(Object.assign(new Y.Doc(), { clientID: 7 }));
+      writeFurnitureItem(bed('bunk'));
+      claimDrawer('bunk:0', 1);
+      play(bo);
+      await put('iron', 4);
+      const [here, there] = [first, second].map((clientID) => Object.assign(copyOf(room), { clientID }));
+      enter(here);
+      play(ann);
+      expect(tendDrawer()).toEqual({ more: oreOf({ iron: 4 }) });
+      enter(there);
+      play(cy);
+      freeDrawer(drawerAt('bunk:0')!.id, true);
+      claimDrawer('bunk:0', 5);
+      meet(here, there);
+      for (const doc of [here, there]) {
+        enter(doc);
+        expect([drawerAt('bunk:0')?.label.by, drawerAt('bunk:0')?.ore], `${first}`).toEqual([cy, noOre()]);
+      }
+    }
+  });
+
+  it('makes sense of whatever is noted of it', async () => {
+    claimDrawer('bunk:0', 1);
+    const { id } = drawerAt('bunk:0')!;
+    play(bo);
+    await put('iron', 4);
+    play(ann);
+    for (const noted of [7, 'all', null, [3], { [bo.key]: 'much' }]) {
+      room.getMap('crates').set(`heard:${id}`, noted);
+      expect([heardOf(id), tendDrawer()]).toEqual([{}, { more: oreOf({ iron: 4 }) }]);
+    }
+    room.getMap('crates').set(`heard:${id}`, { [bo.key]: { iron: 3, ice: -2 }, [cy.key]: 7 });
+    expect([heardOf(id), tendDrawer()]).toEqual([{ [bo.key]: oreOf({ iron: 3 }) }, { more: oreOf({ iron: 1 }) }]);
   });
 
   it('is that it was put away with something in it, once a visit, and again the next time', async () => {

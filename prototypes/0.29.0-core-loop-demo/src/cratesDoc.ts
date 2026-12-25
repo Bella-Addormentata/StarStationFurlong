@@ -4,6 +4,8 @@
  *   `crate:<id>`       → what it says on it: whose it is, and who may open it
  *   `pack:<id>:<pack>` → all that the player with this pack ever put into it, and all
  *                        that they took out, and who that is
+ *   `heard:<id>`       → 🗄️ what each of the others had put into a drawer when its owner last
+ *                        heard of it
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -30,7 +32,7 @@ import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
-import { moreOre, noOre, oreTotal } from './ore';
+import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 
 /** (Nothing but a crate, 🎁 a sack or 🗄️ a drawer has an id like theirs: whoever puts one out
  *  again writes over whatever has that id.) */
@@ -171,6 +173,21 @@ export function countBy(id: string, who: (key: unknown) => boolean): CrateCount 
 export function putBy(id: string): Map<string, Cargo> {
   const keys = (recordsHere()?.countsOf(id) ?? []).map(({ by }) => by).filter((by) => typeof by === 'string');
   return new Map(keys.map((key) => [key, inCrate([countBy(id, (by) => by === key)]).ore]));
+}
+
+/** 🗄️ What each of the others had put into a drawer as its owner last heard of it, by their keys
+ *  (drawersHere.ts)… */
+export function heardOf(id: string): Readonly<Record<string, Cargo>> {
+  const noted = docAlive() ? boundDoc!.getMap('crates').get(`heard:${id}`) : undefined;
+  return Object.fromEntries(Object.entries(noted ?? {}).flatMap(([key, value]) => {
+    const ore = asOreCount(value, Number.MAX_SAFE_INTEGER);
+    return ore ? [[key, ore]] : [];
+  }));
+}
+/** …and that they heard of this. (Not on the label: whoever frees the drawer in the same moment
+ *  writes that.) */
+export function noteHeard(id: string, all: ReadonlyMap<string, Cargo>): void {
+  if (docAlive()) boundDoc!.getMap('crates').set(`heard:${id}`, Object.fromEntries(all));
 }
 
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */
