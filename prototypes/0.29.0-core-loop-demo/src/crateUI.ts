@@ -8,12 +8,13 @@
 import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { isMine, letOpen, mayTakeAway, movable, moveOre, takeAway } from './cratesHere';
+import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal } from './cratePanel';
 import type { Amount } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { ORES, lessOre, moreOre, noOre, oreOf } from './ore';
+import { ORES, noOre } from './ore';
 import { readPack } from './orePack';
 
 export interface CrateUIDeps {
@@ -30,7 +31,7 @@ export interface CrateUIDeps {
 export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps): DeviceUI {
   let amount: Amount = 'all';
   let refused = '';
-  let back = noOre();
+  const at: AtCrate = { left, back: noOre() };
 
   return createMachinePanel({
     id: 'device-crate',
@@ -42,7 +43,7 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
       const [pack, room] = [readPack(), left()];
       return cratePanelHtml({
         crate, me: getIdentityPub(), pack, left: room, amount, refused,
-        fits: (way, kind) => movable(crate, way, kind, { left: () => room, back }, pack),
+        fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, pack),
         people: isMine(crate) ? people() : [],
         away: mayTakeAway(crate, editsRoom()),
       });
@@ -57,9 +58,8 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
         if (who) letOpen(itemId, who);
       } else if (verb === 'in' || verb === 'out') {
         const ore = ORES.find(({ kind }) => kind === of);
-        const moved = ore ? await moveOre(itemId, verb, ore.kind, amount === 'all' ? Infinity : amount, { left, back }) : 0;
+        const moved = ore ? await moveOre(itemId, verb, ore.kind, amount === 'all' ? Infinity : amount, at) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
-        else if (ore) back = (verb === 'in' ? moreOre : lessOre)(back, oreOf({ [ore.kind]: moved }));
       }
     },
   });

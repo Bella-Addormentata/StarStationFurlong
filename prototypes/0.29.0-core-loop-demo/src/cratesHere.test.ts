@@ -15,6 +15,7 @@ import {
 } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { cratedAll, readPack } from './orePack';
 
@@ -30,9 +31,10 @@ function play(who: typeof ann, ore?: Parameters<typeof oreOf>[0]): void {
   if (!stores.has(who.key)) stores.set(who.key, new Map());
   if (ore) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(who.key)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: who.name }));
 }
-function enter(doc: Y.Doc): void {
+function enter(doc: Y.Doc, of = 'home'): void {
   room = doc;
   bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, of);
   bindCratesDoc(doc);
 }
 const sofa = { id: 'sofa', kind: 'sofa-back' as const, pos: { x: 3, z: 3 }, rot: 0 as const, movable: true };
@@ -100,6 +102,7 @@ describe('ore between the pack and a crate', () => {
     await moveOre(id, 'in', 'iron', Infinity, at());
     play(bo, {});
     expect(await moveOre(id, 'out', 'iron', Infinity, at())).toBe(0);
+    expect(cratedAll().crates.size).toBe(0); // not a word of it is written
     play(ann);
     letOpen(id, bo);
     play(bo);
@@ -120,6 +123,34 @@ describe('ore between the pack and a crate', () => {
     await moveOre(id, 'in', 'iron', Infinity, at());
     expect(await moveOre(id, 'out', 'iron', Infinity, at(Infinity, oreOf({ iron: 9 })))).toBe(9);
     expect([crateOf(id)?.ore.iron, readPack().iron]).toEqual([5, 9]);
+  });
+
+  it('is taken back once, however fast one presses', async () => {
+    const id = crate();
+    await moveOre(id, 'in', 'iron', 10, at());
+    // Another tab has the pack for a moment, and both presses wait for it.
+    let turn: Promise<unknown> = Promise.resolve();
+    vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => (turn = turn.then(run)) } });
+    play(bo, { iron: 3 });
+    const bos = at();
+    expect(await moveOre(id, 'in', 'iron', Infinity, bos)).toBe(3);
+    expect(bos.back).toEqual(oreOf({ iron: 3 }));
+    expect(await Promise.all([moveOre(id, 'out', 'iron', Infinity, bos), moveOre(id, 'out', 'iron', Infinity, bos)])).toEqual([3, 0]);
+    expect([crateOf(id)?.ore.iron, readPack().iron, bos.back]).toEqual([10, 3, noOre()]);
+  });
+
+  it('makes up for what was taken twice, though the crate or the ship is full', async () => {
+    const id = crate();
+    noteCrateCount(id, 'cy', { in: oreOf({ ice: 50 }), out: oreOf({ iron: 4 }) });
+    expect(crateOf(id)).toMatchObject({ ore: oreOf({ ice: 50 }), owes: oreOf({ iron: 4 }) });
+    expect(['iron', 'ice'].map((kind) => movable(crateOf(id)!, 'in', kind as 'iron' | 'ice', at(0)))).toEqual([4, 0]);
+    expect(await moveOre(id, 'in', 'iron', Infinity, at(0))).toBe(4);
+    expect(crateOf(id)).toMatchObject({ ore: oreOf({ ice: 50 }), owes: noOre() });
+    // As far as there is room beside that; and none is made in one that is over full.
+    noteCrateCount(id, 'cy', { in: oreOf({ ice: 50 }), out: oreOf({ iron: 7, ice: 5 }) });
+    expect(movable(crateOf(id)!, 'in', 'iron', at(2))).toBe(3 + 2);
+    noteCrateCount(id, 'cy', { in: oreOf({ ice: 90 }), out: oreOf({ iron: 7, ice: 5 }) });
+    expect(movable(crateOf(id)!, 'in', 'iron', at())).toBe(3);
   });
 
   it('stays where it is on a copy of the room from before, where the pack can’t be kept, and once the player has left', async () => {
@@ -165,6 +196,42 @@ describe('ore between the pack and a crate', () => {
   });
 });
 
+describe('a crate that nobody but its owner ever heard of', () => {
+  it('is there again on their next visit, put away with what they had put in it', async () => {
+    const [before, other] = [Y.encodeStateAsUpdate(room), Y.encodeStateAsUpdate(room)];
+    const [id, empty] = [crate(), crate()];
+    letOpen(id, bo);
+    await moveOre(id, 'in', 'iron', 12, at());
+    await moveOre(empty, 'in', 'ice', 5, at());
+    await moveOre(empty, 'out', 'ice', 5, at());
+    const again = new Y.Doc();
+    Y.applyUpdate(again, before);
+    enter(again);
+    expect(crates()).toEqual([]);
+    settleCrates();
+    expect(crates()).toEqual([{ id, label: { by: ann, at: 5, opens: [bo] }, ore: oreOf({ iron: 12 }), owes: noOre(), stands: false }]);
+    expect(putOutAgain(id, beside)).toEqual({ id });
+    // Not so in any other room, nor where the player is in none.
+    for (const of of ['barn', '']) {
+      const elsewhere = new Y.Doc();
+      Y.applyUpdate(elsewhere, other);
+      enter(elsewhere, of);
+      settleCrates();
+      expect(elsewhere.getMap('crates').size).toBe(0);
+    }
+  });
+
+  it('has no room of its own to come back to where there was none', async () => {
+    enter(room, '');
+    const id = crate();
+    await moveOre(id, 'in', 'iron', 12, at());
+    const none = new Y.Doc();
+    enter(none, '');
+    settleCrates();
+    expect(crates()).toEqual([]);
+  });
+});
+
 describe('a crate itself', () => {
   it('stands where there is floor, with its owner’s name on it, and is theirs alone at first', () => {
     const id = crate();
@@ -204,7 +271,7 @@ describe('a crate itself', () => {
     setRoomStateArrivedCheck(() => true);
     takeAway(id, false);
     expect([crateOf(id)?.stands, readAllFurniture().has(id)]).toEqual([false, false]);
-    // It is hers alone again, and nobody else's crate is made of it.
+    // It is Ann’s alone again, and nobody else's crate is made of it.
     play(bo);
     expect(crate()).not.toBe(id);
     play(ann);
@@ -231,6 +298,39 @@ describe('a crate itself', () => {
     expect(crateOf(id)).toMatchObject({ stands: true, label: { by: ann }, ore: oreOf({ iron: 7 }) });
   });
 
+  it('can be put out again empty, if it owes something', () => {
+    const id = crate();
+    noteCrateCount(id, 'cy', { in: noOre(), out: oreOf({ iron: 4 }) });
+    expect(mayPutOut(crateOf(id)!, true)).toBe(false); // it stands there
+    takeAway(id, false);
+    expect(crateOf(id)?.stands).toBe(false);
+    expect(crate()).not.toBe(id);
+    expect(mayPutOut(crateOf(id)!, false)).toBe(true);
+  });
+
+  it('is read as it is now by whoever hears of a change first, and only once for each', () => {
+    const doc = new Y.Doc();
+    // (Somebody who listened to the room before the crates did.)
+    const heard: number[] = [];
+    doc.getMap('crates').observe(() => heard.push(unitsInCrates(doc)));
+    enter(doc);
+    writeFurnitureItem(sofa);
+    const id = crate();
+    const list = crates();
+    noteCrateCount(id, 'p', { in: oreOf({ iron: 9 }), out: noOre() });
+    expect(heard).toEqual([0, 9]);
+    expect(crates()).not.toBe(list);
+    const now = crates();
+    doc.getMap('ship').set('name', 'Bo');
+    expect(crates()).toBe(now);
+    const read = vi.spyOn(doc, 'getMap');
+    expect(unitsInCrates(doc)).toBe(9);
+    expect(read).not.toHaveBeenCalled();
+    // A room that is not this one.
+    enter(new Y.Doc());
+    expect([unitsInCrates(), unitsInCrates(doc)]).toEqual([0, 9]);
+  });
+
   it('has nobody’s name put on it but by its owner', () => {
     const id = crate();
     play(bo);
@@ -252,13 +352,13 @@ describe('a crate itself', () => {
     const names = (): string[] => leftForMe().map((one) => one.id);
     letOpen(open, 'all');
     letOpen(id, bo);
-    expect(names()).toEqual([]); // her own
+    expect(names()).toEqual([]); // Ann’s own
     play(bo, {});
     setRoomStateArrivedCheck(() => false);
     expect(names()).toEqual([]);
     setRoomStateArrivedCheck(() => true);
     expect([names(), names()]).toEqual([[id], []]);
-    // One more while he is here; and all of them, on his next visit, as far as they still are.
+    // One more while Bo is here; and all of them, on Bo’s next visit, as far as they still are.
     play(ann);
     letOpen(other, bo);
     play(bo);

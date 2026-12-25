@@ -89,11 +89,12 @@ export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: strin
   return mayOpen(label, key) ? ore : eachOre((kind) => Math.min(ore[kind], back[kind]));
 }
 
-/** The label with a player's name put on it, or taken off if it is there. */
+/** The label with a player's name put on it, if one more fits, or taken off if it is
+ *  there. */
 export function named(opens: CrateLabel['opens'], who: Named): readonly Named[] {
   const list = opens === 'all' ? [] : opens;
   const rest = list.filter(({ key }) => key !== who.key);
-  return rest.length < list.length ? rest : [...rest, who].slice(-MAX_NAMED);
+  return rest.length < list.length ? rest : [...rest, who].slice(0, MAX_NAMED);
 }
 
 /** The players to pick from who else may open a crate: those who are here first, then
@@ -101,7 +102,7 @@ export function named(opens: CrateLabel['opens'], who: Named): readonly Named[] 
 export function toPickFrom(here: readonly unknown[], friends: readonly unknown[], me: string): Named[] {
   const all = new Map<string, Named>();
   for (const one of [...here, ...friends].map(asNamed)) if (one && one.key !== me && !all.has(one.key)) all.set(one.key, one);
-  return [...all.values()].slice(0, MAX_NAMED);
+  return [...all.values()];
 }
 
 // ── What others wrote ────────────────────────────────────────────────────────

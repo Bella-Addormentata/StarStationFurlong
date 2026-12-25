@@ -20,7 +20,7 @@
  * time. Whatever is stored is read as whole units within the limit.
  */
 
-import { asCrateCount, mostCount, noCount, type CrateCount } from './crates';
+import { asCrateCount, asCrateLabel, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
@@ -32,8 +32,9 @@ export const PACK_LIMIT = 50;
  *  as many robots as dig from one. There has to be an end to them, as nobody can
  *  tell which it will never see again. */
 const MAX_HOPPERS = 1024;
-/** 📦 And most crates, in the same way. */
-const MAX_CRATES = 1024;
+/** 📦 And most crates, the last it was at. Their rooms have the same counts: this is for
+ *  what a room never heard of. */
+const MAX_CRATES = 128;
 
 const KEY = 'ssf-ore-pack';
 
@@ -41,6 +42,13 @@ const KEY = 'ssf-ore-pack';
 export interface SplitWater {
   ice: number;
   fuel: number;
+}
+
+/** 📦 What it knows of a crate: what it put in there and took out, and which room that is
+ *  in and what it says on it, for a room that never heard of it. */
+export interface CrateBook extends CrateCount {
+  room: string;
+  label: CrateLabel;
 }
 
 interface Pack {
@@ -60,7 +68,7 @@ interface Pack {
   /** All the water that its player ever made fuel of, by room. */
   split: ReadonlyMap<string, SplitWater>;
   /** All that ever went out of it into a crate and came back, by crate. */
-  crates: ReadonlyMap<string, CrateCount>;
+  crates: ReadonlyMap<string, CrateBook>;
 }
 
 const listeners = new Set<() => void>();
@@ -106,6 +114,12 @@ function byName<T>(value: unknown, asCount: (v: unknown) => T | null): Map<strin
   }));
 }
 
+function asCrateBook(value: unknown): CrateBook | null {
+  const { room, label: says } = (value ?? {}) as Partial<Record<keyof CrateBook, unknown>>;
+  const [count, label] = [asCrateCount(value), asCrateLabel(says)];
+  return count && label && typeof room === 'string' ? { ...count, room, label } : null;
+}
+
 /** A list with one entry written anew: it is the last on it now, and the one that was
  *  written longest ago goes where there would be more than `most`. */
 const lastOf = <T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number): Map<string, T> =>
@@ -128,7 +142,7 @@ function read(): Pack {
     if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
       return {
         ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
-        fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateCount),
+        fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook),
       };
     }
   } catch {
@@ -215,22 +229,24 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all, MAX_HOPPERS) }) ? all : null;
 }
 
-/** 📦 Put ore into a crate ('in'), or take it out of there ('out'), all of it or none,
- *  inside withPack. All that ever went either way between the two by now, with the pack's
+/** 📦 Put ore into a crate in this room ('in'), or take it out of there ('out'), all of it or
+ *  none, inside withPack. All that ever went either way between the two by now, with the pack's
  *  own name; or null when the pack does not hold that much, or has no room for it, or
  *  the change cannot be kept. `known`: as for stowFrom. */
-export function moveCrated(crate: string, way: 'in' | 'out', ore: OreCount, known: (pack: string) => CrateCount): { pack: string; all: CrateCount } | null {
+export function moveCrated(
+  { id, label }: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', ore: OreCount, known: (pack: string) => CrateCount,
+): { pack: string; all: CrateCount } | null {
   const pack = read();
   const fits = way === 'in' ? oreTotal(lessOre(ore, pack.ore)) === 0 : packRoom(pack.ore) >= oreTotal(ore);
   if (!fits) return null;
-  const before = mostCount(known(pack.id), pack.crates.get(crate) ?? noCount());
+  const before = mostCount(known(pack.id), pack.crates.get(id) ?? noCount());
   const all = { ...before, [way]: moreOre(before[way], ore) };
   const next = way === 'in' ? lessOre(pack.ore, ore) : moreOre(pack.ore, ore);
-  return write({ ...pack, ore: next, crates: lastOf(pack.crates, crate, all, MAX_CRATES) }) ? { pack: pack.id, all } : null;
+  return write({ ...pack, ore: next, crates: lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES) }) ? { pack: pack.id, all } : null;
 }
 
-/** All that ever went between it and the crates, by crate, with the pack's own name. */
-export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateCount> } {
+/** What it knows of the crates, by crate, with the pack's own name. */
+export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBook> } {
   const { id, crates } = read();
   return { pack: id, crates };
 }

@@ -45,5 +45,8 @@ describe('the PACK page', () => {
     expect(words({ crates, mayPutOut })).toMatch(/· 1 YOUR CRATE · 7 \/ 50 7 copper ore\. It was put away, with what is in it\. PUT IT OUT$/);
     expect(buttons({ crates, mayPutOut })).toEqual(['new', 'out:crate-a']);
     expect(words({ crates })).not.toContain('CRATES IN THIS ROOM');
+    // One that owes what was taken out of it twice, too.
+    expect(words({ crates: [crate('crate-a', { owes: oreOf({ iron: 4 }), stands: false })], mayPutOut }))
+      .toMatch(/· 0 \/ 50 It is empty\. 4 iron ore came out of it twice\. What goes in next makes up for that first\. It was put away\. PUT IT OUT$/);
   });
 });

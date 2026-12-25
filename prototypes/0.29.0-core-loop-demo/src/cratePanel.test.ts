@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { cratePanelHtml, crateTitle, leftForYou, moveRefusal, opensLine, plateWords } from './cratePanel';
 import type { CrateState } from './cratePanel';
+import { MAX_NAMED } from './crates';
 import type { Crate, CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
 
@@ -12,7 +13,7 @@ const cy = { key: 'cy-key', name: 'Cy <3' };
 const label = (opens: CrateLabel['opens'] = [], by = ann): CrateLabel => ({ by, at: 1, opens });
 const crate = (ore: Parameters<typeof oreOf>[0] = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
   ({ id: 'crate-a', label: label(opens), ore: oreOf(ore), owes: noOre(), stands: true, ...more });
-/** Ann at her own empty crate with an empty pack; as much of a kind fits as `over.fits` says. */
+/** Ann at an empty crate of Ann’s own with an empty pack; as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
   crate: crate(), me: ann.key, pack: noOre(), fits: () => 0, left: Infinity, amount: 'all', people: [], away: false, refused: '', ...over,
 });
@@ -98,5 +99,14 @@ describe('the panel', () => {
     expect(buttons(mine([cy]))).toEqual(['for:nobody', 'for:bo-key', 'for:cy-key', 'for:all']);
     expect([mine([]), mine([bo, cy]), mine('all')].map(picked)).toEqual([['for:nobody'], ['for:bo-key', 'for:cy-key'], ['for:all']]);
     expect(cratePanelHtml(at(mine([cy])))).toMatch(/Only you and Cy &lt;3 can open it.*CY &lt;3/s);
+    expect(words(mine([cy]))).not.toContain('names fit on it');
+  });
+
+  it('has only those on it to take off once no more names fit', () => {
+    const many = Array.from({ length: MAX_NAMED }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
+    const state: Partial<CrateState> = { crate: crate({}, many), people: [bo, many[2]] };
+    expect(buttons(state)).toEqual(['for:nobody', 'for:k2', ...many.filter(({ key }) => key !== 'k2').map(({ key }) => `for:${key}`), 'for:all']);
+    expect(words(state)).toMatch(/EVERYBODY No more than 8 names fit on it\. Take one off to put another on\.$/);
+    expect(buttons({ ...state, crate: crate({}, many.slice(1)) })).toContain('for:bo-key');
   });
 });

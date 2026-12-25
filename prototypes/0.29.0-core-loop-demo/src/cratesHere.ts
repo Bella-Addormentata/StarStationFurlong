@@ -19,7 +19,8 @@ import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { oreOf, oreTotal } from './ore';
+import { buildRoomId } from './moduleBuildDoc';
+import { lessOre, moreOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { cratedAll, moveCrated, packRoom, readPack, withPack } from './orePack';
 
@@ -33,15 +34,16 @@ const me = (): Named => ({ key: getIdentityPub(), name: getPlayerName() });
 export interface AtCrate {
   /** Units that the ship around it can still carry; no end to them where it is no ship. */
   left(): number;
-  /** What they put in since they came to it. */
+  /** What they put in since they came to it: moveOre keeps it. */
   back: OreCount;
 }
 
-/** How many units of one kind can go from the pack into a crate, or the other way. */
+/** How many units of one kind can go from the pack into a crate, or the other way. (What
+ *  makes up for ore that was taken twice takes no room in it, nor aboard the ship.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: OreKind, { left, back }: AtCrate, pack = readPack()): number {
-  return Math.max(0, way === 'in'
-    ? Math.min(pack[kind], CRATE_LIMIT - oreTotal(crate.ore), left())
-    : Math.min(mayTake(crate, getIdentityPub(), back)[kind], packRoom(pack)));
+  return way === 'in'
+    ? Math.min(pack[kind], crate.owes[kind] + Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), left())))
+    : Math.min(mayTake(crate, getIdentityPub(), back)[kind], packRoom(pack));
 }
 
 /** Move them, `most` at most, as many as that comes to when it is this tab's turn at the
@@ -54,22 +56,28 @@ export async function moveOre(id: string, way: 'in' | 'out', kind: OreKind, most
     settleCrates();
     const crate = crateOf(id);
     const units = crate?.stands ? Math.min(movable(crate, way, kind, at), most) : 0;
-    if (units < 1) return 0;
-    const moved = moveCrated(id, way, oreOf({ [kind]: units }), (pack) => crateCountOf(id, pack));
+    if (!crate || units < 1) return 0;
+    const ore = oreOf({ [kind]: units });
+    const moved = moveCrated(crate, buildRoomId(), way, ore, (pack) => crateCountOf(id, pack));
     if (!moved) return 'unsaved';
     noteCrateCount(id, moved.pack, moved.all);
+    at.back = (way === 'in' ? moreOre : lessOre)(at.back, ore);
     return units;
   });
 }
 
 /** The room's record has all that ever went between this player's pack and the crates here:
- *  looked at once a second (main.ts tendBuilds), as settleMade does for the workshop. */
+ *  looked at once a second (main.ts tendBuilds), as settleMade does for the workshop. One
+ *  that nobody but this player ever heard of, as their game was cut off, is written down
+ *  again as put away, with what they had put in it. */
 export function settleCrates(): void {
   if (!roomStateHere()) return;
-  const { pack, crates: mine } = cratedAll();
-  for (const { id } of crates()) {
-    const all = mine.get(id);
-    if (all) noteCrateCount(id, pack, all);
+  const [{ pack, crates: mine }, room] = [cratedAll(), buildRoomId()];
+  const here = new Set(crates().map(({ id }) => id));
+  for (const [id, { room: of, label, ...all }] of mine) {
+    const lost = !here.has(id) && room !== '' && of === room && oreTotal(all.in) > oreTotal(all.out);
+    if (lost) writeCrate(id, label);
+    if (lost || here.has(id)) noteCrateCount(id, pack, all);
   }
 }
 
@@ -128,9 +136,9 @@ export function takeAway(id: string, editsRoom: boolean): void {
   if (crate && roomStateHere() && mayTakeAway(crate, editsRoom)) deleteFurnitureItem(id);
 }
 
-/** May the player put out a crate that was put away with something in it? Who may open it,
- *  and who may edit the room. */
-export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean => !crate.stands && oreTotal(crate.ore) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
+/** May the player put out a crate that was put away with something in it, or owing it? Who
+ *  may open it, and who may edit the room. */
+export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean => !crate.stands && oreTotal(crate.ore) + oreTotal(crate.owes) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
 
 /** The crates here that the player was told of, on which visit. */
 let told = { visit: -1, ids: new Set<string>() };

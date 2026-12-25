@@ -48,7 +48,9 @@ describe('who may open a crate', () => {
     expect(named([bo, ann], { ...bo, name: 'Bo the Second' })).toEqual([ann]);
     expect(named('all', bo)).toEqual([bo]);
     const many = Array.from({ length: MAX_NAMED }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
-    expect(named(many, bo)).toEqual([...many.slice(1), bo]);
+    expect(named(many, bo)).toEqual(many); // it is full
+    expect(named(many.slice(1), bo)).toEqual([...many.slice(1), bo]);
+    expect(named(many, many[3])).toHaveLength(MAX_NAMED - 1);
   });
 
   it('is picked from those who are here, and then friends, each once', () => {
@@ -56,7 +58,7 @@ describe('who may open a crate', () => {
     expect(toPickFrom([bo, ann], [cy, { ...bo, name: 'Bobby' }], 'ann-key')).toEqual([bo, cy]);
     expect(toPickFrom([null, 'bo', { key: 7 }], [undefined, cy], 'ann-key')).toEqual([cy]);
     const crowd = Array.from({ length: 30 }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
-    expect(toPickFrom([bo], crowd, 'ann-key')).toEqual([bo, ...crowd.slice(0, MAX_NAMED - 1)]);
+    expect(toPickFrom([bo], crowd, 'ann-key')).toEqual([bo, ...crowd]);
   });
 });
 

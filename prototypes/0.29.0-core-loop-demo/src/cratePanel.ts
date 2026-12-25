@@ -5,7 +5,7 @@
  * Pure: strings in, HTML out. Pinned by cratePanel.test.ts.
  */
 
-import { CRATE_LIMIT, mayOpen } from './crates';
+import { CRATE_LIMIT, MAX_NAMED, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
@@ -54,6 +54,10 @@ export function opensLine(label: CrateLabel, me: string): string {
 /** "ANN’S CRATE", or "YOUR CRATE". */
 export const crateTitle = ({ by }: CrateLabel, me: string): string => (by.key === me ? 'YOUR CRATE' : `${by.name.toUpperCase()}’S CRATE`);
 
+/** What it says of ore that two took at the same time, while they had lost touch with each
+ *  other; '' for none. */
+export const owesLine = ({ owes }: Pick<Crate, 'owes'>): string => (oreTotal(owes) > 0 ? panelLine(`${oreList(owes)} came out of it twice. What goes in next makes up for that first.`, PANEL_BAD) : '');
+
 /** What a player is told of crates that were left for them (cratesHere.ts leftForMe). */
 export function leftForYou(crates: readonly Crate[]): string {
   const [{ label: { by }, ore }] = crates;
@@ -93,16 +97,18 @@ function letting({ crate: { label: { by, opens } }, me, people }: CrateState): s
   const on = (key: string): boolean => opens !== 'all' && opens.some((one) => one.key === key);
   // Those already on it who are neither here nor friends, too: they can be taken off.
   const all = [...people, ...(opens === 'all' ? [] : opens.filter(({ key }) => !people.some((one) => one.key === key)))];
+  const full = opens !== 'all' && opens.length >= MAX_NAMED;
   return panelLine('WHO CAN OPEN IT, beside you?') + panelChips([
     panelChip('NOBODY', 'for:nobody', opens !== 'all' && opens.length === 0),
-    ...all.map(({ key, name }) => panelChip(esc(name.toUpperCase()), `for:${key}`, on(key))),
+    ...all.filter(({ key }) => !full || on(key)).map(({ key, name }) => panelChip(esc(name.toUpperCase()), `for:${key}`, on(key))),
     panelChip('EVERYBODY', 'for:all', opens === 'all'),
-  ]);
+  ]) + (full ? panelLine(`No more than ${MAX_NAMED} names fit on it. Take one off to put another on.`) : '');
 }
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate: { label, ore, owes }, me, pack, amount, away, refused } = state;
+  const { crate, me, pack, amount, away, refused } = state;
+  const { label, ore } = crate;
   const held = oreTotal(ore);
   const moves = held + oreTotal(pack) > 0;
   return [
@@ -110,8 +116,7 @@ export function cratePanelHtml(state: CrateState): string {
     panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
     panelBar(held === 0 ? 'IT IS EMPTY' : 'IN IT', `${held} / ${CRATE_LIMIT}`, Math.min(1, held / CRATE_LIMIT), '#e8760a'),
     ...ORES.filter(({ kind }) => ore[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${ore[kind]} ${name}`, `color:${css};`)),
-    // (Two took the same units while they had lost touch with each other.)
-    oreTotal(owes) > 0 ? panelLine(`${oreList(owes)} came out of it twice. What goes in next makes up for that first.`, PANEL_BAD) : '',
+    owesLine(crate),
     moves ? panelChips(AMOUNTS.map((n) => panelChip(n === 'all' ? 'ALL' : `${n}`, `amount:${n}`, n === amount))) : '',
     puttingIn(state),
     takingOut(state),

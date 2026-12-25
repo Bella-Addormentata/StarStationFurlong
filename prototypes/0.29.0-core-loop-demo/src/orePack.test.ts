@@ -202,7 +202,8 @@ describe('the ore pack', () => {
   it('puts all of it into a crate or nothing, takes it out likewise, and keeps count of both', () => {
     store.set(KEY, JSON.stringify({ iron: 30, id: 'p' }));
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
-    const move = (way: 'in' | 'out', iron: number, known = none) => moveCrated('crate-a', way, oreOf({ iron }), known);
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const move = (way: 'in' | 'out', iron: number, known = none) => moveCrated({ id: 'crate-a', label }, 'home', way, oreOf({ iron }), known);
     expect(move('in', 31)).toBeNull();
     expect(move('in', 12)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: noOre() } });
     expect(move('out', 5)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }) });
@@ -213,8 +214,10 @@ describe('the ore pack', () => {
     expect(move('out', 1, () => all)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }) });
     // Whatever else is written meanwhile, and whatever makes no sense beside it.
     stowOre('silica');
-    expect(cratedAll()).toEqual({ pack: 'p', crates: new Map([['crate-a', { in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }) }]]) });
-    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), crates: { 'crate-b': 7, 'crate-c': { in: { iron: 2 }, out: {} } } }));
+    expect(cratedAll()).toEqual({ pack: 'p', crates: new Map([['crate-a', { in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }), room: 'home', label }]]) });
+    const book = { in: { iron: 2 }, out: {}, room: 'home', label };
+    const crates = { 'crate-b': 7, 'crate-c': book, 'crate-d': { ...book, label: 'Ann' }, 'crate-e': { ...book, room: null }, 'crate-f': { ...book, in: 2 } };
+    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), crates }));
     expect([...cratedAll().crates.keys()]).toEqual(['crate-c']);
     full = true;
     expect(move('in', 1)).toBeNull();
@@ -224,9 +227,10 @@ describe('the ore pack', () => {
   it('remembers the crates it was at last, and no end of them', () => {
     store.set(KEY, JSON.stringify({ iron: 1 }));
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
-    for (let i = 0; i <= 1024; i++) for (const way of ['in', 'out'] as const) moveCrated(`crate-${i}`, way, oreOf({ iron: 1 }), none);
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    for (let i = 0; i <= 128; i++) for (const way of ['in', 'out'] as const) moveCrated({ id: `crate-${i}`, label }, 'home', way, oreOf({ iron: 1 }), none);
     const { crates } = cratedAll();
-    expect([crates.size, crates.has('crate-0'), crates.has('crate-1024')]).toEqual([1024, false, true]);
+    expect([crates.size, crates.has('crate-0'), crates.has('crate-128')]).toEqual([128, false, true]);
   });
 
   it('says so when a change cannot be kept', () => {

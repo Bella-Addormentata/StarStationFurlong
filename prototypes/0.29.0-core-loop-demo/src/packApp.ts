@@ -13,7 +13,7 @@ import type { Crate } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain } from './cratesHere';
 import type { FindSpot, NotOut } from './cratesHere';
-import { crateTitle, opensLine } from './cratePanel';
+import { crateTitle, opensLine, owesLine } from './cratePanel';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
@@ -49,7 +49,8 @@ function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
     panelLine(`<b>${esc(crateTitle(label, me))}</b> · ${held} / ${CRATE_LIMIT}`, 'color:#f0c060;'),
     panelLine(held > 0 ? `${oreList(ore)}.` : 'It is empty.', 'color:#e0e2ee;'),
-    stands ? panelLine(esc(opensLine(label, me))) : panelLine('It was put away, with what is in it.', PANEL_BAD),
+    owesLine(crate),
+    stands ? panelLine(esc(opensLine(label, me))) : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
   ].join('')}</div>`;
 }
@@ -98,7 +99,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps): void {
       const again = what.startsWith('out:') ? what.slice(4) : null;
       const put = again ? putOutAgain(again, deps.find) : newCrate(deps.find);
       refused = typeof put === 'string' ? outRefusal(put) : '';
-      if (typeof put !== 'string') deps.done(again ? '📦 The crate is out again, with what is in it.' : '📦 Your crate is down. Walk up to it to put ore in, and to say who else can open it.');
+      if (typeof put !== 'string') deps.done(again ? '📦 The crate is out again.' : '📦 Your crate is down. Walk up to it to put ore in, and to say who else can open it.');
     },
   });
   // (Kept up while it is on screen. As it opens it is drawn anyway.)

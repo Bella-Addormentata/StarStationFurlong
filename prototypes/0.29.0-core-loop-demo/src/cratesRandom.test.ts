@@ -15,7 +15,7 @@ import { bindCratesDoc, crates } from './cratesDoc';
 import { letOpen, mayPutOut, moveOre, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { ORES, eachOre, lessOre, moreOre, noOre, oreOf, oreTotal, type OreCount } from './ore';
+import { ORES, eachOre, moreOre, noOre, oreTotal, type OreCount } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
 
 const RUNS = 150;
@@ -119,7 +119,7 @@ async function step(room: Room): Promise<void> {
       const moved = await moveOre(crate.id, way, kind, most, at);
       log.push(`${game} moves ${moved} ${kind} ${way} of ${most}, crate ${crate.id}`);
       if (typeof moved !== 'number') throw new Error(moved);
-      room.backs[game].set(crate.id, (way === 'in' ? moreOre : lessOre)(at.back, oreOf({ [kind]: moved })));
+      room.backs[game].set(crate.id, at.back);
     };
     if (pick(6) === 0) {
       await room.cut(move);

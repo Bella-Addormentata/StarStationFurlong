@@ -39,13 +39,15 @@ const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
-  const changed = (_: unknown, { local }: Y.Transaction): void => tell(local);
-  for (const of of ['crates', 'furniture']) doc.getMap(of).observe(changed);
+  const maps = ['crates', 'furniture'].map((of) => doc.getMap(of));
+  // Before anybody hears of a change, or who hears of it first would still read the old list.
+  doc.on('beforeObserverCalls', ({ changed }: Y.Transaction) => { if (maps.some((map) => (changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null; });
+  for (const map of maps) map.observe((_, { local }) => tell(local));
+  seen = null;
   tell(false);
 }
 
 function tell(mine: boolean): void {
-  seen = null;
   for (const listener of [...listeners]) {
     try {
       listener(mine);
@@ -72,25 +74,27 @@ export function crates(): readonly Crate[] {
 function cratesIn(doc: Y.Doc): Crate[] {
   const labels: Array<[string, CrateLabel]> = [];
   const counts = new Map<string, CrateCount[]>();
+  const countsOf = (id: string): CrateCount[] => counts.get(id) ?? counts.set(id, []).get(id)!;
   for (const [key, value] of doc.getMap('crates').entries()) {
     const labelled = LABEL.exec(key)?.[1];
     const label = labelled ? asCrateLabel(value) : null;
     if (label) labels.push([labelled!, label]);
     const counted = COUNT.exec(key)?.[1];
     const count = counted ? asCrateCount(value) : null;
-    if (count) counts.set(counted!, [...(counts.get(counted!) ?? []), count]);
+    if (count) countsOf(counted!).push(count);
   }
   labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
   return labels.map(([id, label]) => ({
-    id, label, ...inCrate(counts.get(id) ?? []), stands: placedFurnitureIn(doc, id)?.kind === 'cargo-crate',
+    id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === 'cargo-crate',
   }));
 }
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
-/** Units in all the crates of this room together, those put away too: they are aboard a ship
- *  like the rest. (Or of the room it is given, by one who may hear of a change first.) */
-export const unitsInCrates = (doc?: Y.Doc): number => Math.min(MOST_CRATED, (doc ? cratesIn(doc) : crates()).reduce((sum, { ore }) => sum + oreTotal(ore), 0));
+/** Units in all the crates of this room together, or of the one that is given, those put away
+ *  too: they are aboard a ship like the rest. */
+export const unitsInCrates = (doc = boundDoc): number =>
+  Math.min(MOST_CRATED, (doc === boundDoc ? crates() : cratesIn(doc!)).reduce((sum, { ore }) => sum + oreTotal(ore), 0));
 
 /** What the room has down between one pack and a crate… */
 export function crateCountOf(id: string, pack: string): CrateCount {
