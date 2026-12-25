@@ -896,30 +896,40 @@ describe('a pallet jack', () => {
     expect([last(), player.getDevicePhase()]).toEqual(['Somebody else was faster.', 'NONE']);
   });
 
-  it('moves nothing in the next room that is only called the same, whether it was just lifted or set down', async () => {
-    const next = (): void => enter('next', piece('sofa', 'sofa-back', 3, 3));
-    /** The sofa in there stays put. */
-    const stays = async (): Promise<void> => {
+  it('leaves nothing in the air in the next room that is called the same, whether it was just lifted or set down', async () => {
+    /** Into another room, with a sofa in the same place: World takes that as it is. */
+    const go = (id: string): void => {
+      const [sofa, { x, z, rot }] = [groups.get('sofa')!, readAllFurniture().get('sofa')!];
+      enter(id, piece('sofa', 'sofa-back', x, z, rot));
+      groups.set('sofa', sofa);
+    };
+    const stands = async (): Promise<void> => {
+      const { x, z } = readAllFurniture().get('sofa')!;
       for (let i = 0; i < 12; i++) {
         await run(0.05);
-        expect([place(), jack().under, jack().up, jack().stroke]).toEqual([[3, 0, 3], null, null, 0]);
+        expect([place(), jack().under, jack().up, jack().stroke]).toEqual([[x, 0, z], null, null, 0]);
       }
+    };
+    const putDown = async (): Promise<void> => {
+      await lift();
+      standAt(-3.5, -1.5, 0);
+      await run(1);
+      await arms.setItDown();
+      await run(0.1);
+      expect(high()).toBeGreaterThan(0.1);
     };
     await get();
     arms.pick('sofa');
     await run(12, () => high() > 0.1);
-    next();
-    await stays();
-    // It is lifted there as well as anywhere.
-    await lift();
-    expect(inArms()?.load?.room).toBe('next');
-    standAt(-3.5, -1.5, 0);
-    await run(1);
-    await arms.setItDown();
-    await run(0.1);
-    expect(high()).toBeGreaterThan(0);
-    enter('home', piece('sofa', 'sofa-back', 3, 3));
-    await stays();
+    go('next');
+    await stands();
+    await putDown();
+    go('home');
+    await stands();
+    // Or it stands somewhere else in there.
+    await putDown();
+    enter('next', piece('sofa', 'sofa-back', 3, 3));
+    await stands();
   });
 
   it('has what was set down on the floor, though the player lets go of the jack right after that', async () => {

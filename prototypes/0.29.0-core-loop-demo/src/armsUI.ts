@@ -156,10 +156,11 @@ export class ArmsUI {
     if (this.room !== buildRoomId()) {
       this.room = buildRoomId();
       this.stop();
-      // (What went up or down in there isn't in here, though something may be called the same.)
+      // (What went up or down in there is at rest at once: World takes what is called the same
+      // in here, and stands in the same place, as it is.)
       this.lift?.by.end();
       this.lift = null;
-      this.glides = [];
+      this.glide(Infinity);
       // (And where the jack was in there says nothing in here.)
       this.at = undefined;
       this.straighten();
@@ -244,6 +245,11 @@ export class ArmsUI {
     const is = this.lift?.by.step(delta);
     if (is === 'over') this.lift = null;
     if (is === 'up' && this.way && !this.busy) void this.arrived(this.way);
+    this.glide(delta);
+  }
+
+  /** So much time goes by for whatever goes down. */
+  private glide(delta: number): void {
     this.glides = this.glides.filter((glide) => !glide.step(delta, FURNITURE.find(({ id }) => id === glide.id), this.deps.world.furnitureGroups.get(glide.id)));
   }
 
