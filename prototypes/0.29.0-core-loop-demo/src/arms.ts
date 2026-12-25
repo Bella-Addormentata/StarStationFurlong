@@ -64,6 +64,9 @@ export interface Move {
   after?: string;
   /** Its room has it for good (armsHere.ts confirmMoves). */
   kept?: true;
+  /** It was done there once more so many times: somebody who had lost touch had brought back
+   *  what was before it. */
+  again?: number;
   /** Where it was set down. Without this it was picked up. */
   put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel };
 }
@@ -97,9 +100,9 @@ export function asCarried(value: unknown): Carried | null {
 
 /** A move out of a pack, or null for anything else. */
 export function asMove(value: unknown): Move | null {
-  const { n, room, id, after, kept, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
+  const { n, room, id, after, kept, again, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
   if (!Number.isSafeInteger(n) || !isName(room) || !isName(id)) return null;
-  const move: Move = { n: n as number, room, id, ...(isName(after) && { after }), ...(kept === true && { kept: true }) };
+  const move: Move = { n: n as number, room, id, ...(isName(after) && { after }), ...(kept === true && { kept: true }), ...(Number.isSafeInteger(again) && { again: again as number }) };
   if (put === undefined) return move;
   const { kind, x, z, rot, label } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);

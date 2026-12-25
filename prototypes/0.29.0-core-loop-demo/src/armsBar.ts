@@ -24,7 +24,7 @@ export const staysWords = (why: Stays): string => ({
   heavy: `That crate is too heavy. You can carry one with up to ${ARMS_UNITS} units in it.`,
   shut: 'That crate is not yours to open, so it stays here.',
   'not yours': 'Only who may edit this room can pick up its furniture.',
-  last: 'That is the last thing in this room. One has to stay.',
+  last: 'Something has to stay in every room, and here it is this one.',
   'in use': 'Somebody is sitting there.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays where it is.',
 }[why]);

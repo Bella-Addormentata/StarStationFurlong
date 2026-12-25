@@ -188,6 +188,20 @@ describe('the fox that holds it', () => {
     expect(rightArm.rotation.x).toBeCloseTo(0, 1);
   });
 
+  it('lets the arm hang again that it does not need any more once it turned what it has', () => {
+    const { fox, run, leftArm, rightArm } = rig();
+    const hung = [leftArm.rotation.z, rightArm.rotation.z];
+    const [over, under] = [buildHeld(held('surfboard', 1)), buildHeld(held('surfboard'))];
+    fox.hold(over);
+    run(1);
+    expect([leftArm, rightArm].map((arm) => arm.rotation.z)).toEqual(over.arms.map((pose) => expect.closeTo(pose!.z, 1)));
+    fox.hold(under);
+    run(1, 'walk');
+    expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual([expect.closeTo(hung[0], 1), expect.closeTo(under.arms[1]!.z, 1)]);
+    fox.hold(null);
+    expect([leftArm.rotation.z, rightArm.rotation.z]).toEqual(hung);
+  });
+
   it('has something else in its arms from one moment to the next', () => {
     const { fox, run, leftArm, torso } = rig();
     const hung = leftArm.rotation.z;

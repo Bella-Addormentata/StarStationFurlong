@@ -39,8 +39,8 @@ const MAX_HOPPERS = 1024;
  *  what a room never heard of. */
 const MAX_CRATES = 128;
 /** ✋ And most of the pieces its player moved that their rooms may not have for good. The last
- *  ones moved are remembered beyond that, so many in all: another tab of the same player that
- *  was out of touch may still turn up with what it had moved before (movesDoc.ts). */
+ *  so many that they moved are remembered in any case: another tab of the same player that was
+ *  out of touch may still turn up with what it had moved before (movesDoc.ts). */
 const MAX_MOVES = 256;
 const MOVES_REMEMBERED = 64;
 
@@ -281,17 +281,20 @@ export function movesMade(): { pack: string; moves: readonly Move[] } {
   return { pack: id, moves };
 }
 
-/** Their rooms have these for good (inside withPack). */
-export function keepMoves(moves: readonly Move[]): void {
+/** Their rooms have these for good (inside withPack)… */
+export const keepMoves = (moves: readonly Move[]): void => noteMoves(moves, (move) => ({ ...move, kept: true }));
+
+/** …or these were done there once more, and may not be there for good (inside withPack). */
+export const redoMoves = (moves: readonly Move[]): void => noteMoves(moves, ({ kept, ...move }) => ({ ...move, again: (move.again ?? 0) + 1 }));
+
+/** (Of one that was done once more by now, nothing is known that was said of it before.) */
+function noteMoves(moves: readonly Move[], note: (move: Move) => Move): void {
   const pack = read();
-  write({ ...pack, moves: pack.moves.map((one) => (moves.some(({ n }) => n === one.n) ? { ...one, kept: true } : one)) });
+  write({ ...pack, moves: pack.moves.map((one) => (moves.some(({ n, again }) => n === one.n && again === one.again) ? note(one) : one)) });
 }
 
-/** The list with the oldest of those left out that nobody needs any more. */
-function lately(moves: readonly Move[]): Move[] {
-  let over = moves.length - MOVES_REMEMBERED;
-  return moves.filter(({ kept }) => !kept || over-- <= 0);
-}
+/** The list without the older ones that nobody needs any more. */
+const lately = (moves: readonly Move[]): Move[] => moves.filter(({ kept }, i) => !kept || i >= moves.length - MOVES_REMEMBERED);
 
 /** What a room has down of a piece and a pack: the last move there out of that pack, the last
  *  on this piece if it was out of another (movesDoc.ts), and what went between the two if it
@@ -309,7 +312,7 @@ export interface KnownOfPiece {
  *  be kept, or there is too much already that their rooms may not have for good. `known`: the
  *  room's own word. */
 export function movePiece(
-  takes: Carried | null, where: Omit<Move, 'n' | 'after' | 'kept'>, known: (pack: string) => KnownOfPiece,
+  takes: Carried | null, where: Pick<Move, 'room' | 'id' | 'put'>, known: (pack: string) => KnownOfPiece,
 ): { pack: string; move: Move; all: CrateCount | null } | null {
   const pack = read();
   const what = takes ?? pack.arms;
@@ -322,7 +325,7 @@ export function movePiece(
   const after = room.after ?? before?.after;
   const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
   const moves = lately([...pack.moves.filter((one) => one !== before), move]);
-  if (moves.length > MAX_MOVES) return null;
+  if (moves.filter(({ kept }) => !kept).length > MAX_MOVES) return null;
   const way = takes ? 'out' : 'in';
   const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
   const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;

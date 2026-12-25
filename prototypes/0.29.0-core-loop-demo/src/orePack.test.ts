@@ -7,7 +7,7 @@ import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fuelFor, inArms, keepMoves, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fuelFor, inArms, keepMoves, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, redoMoves, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -310,6 +310,18 @@ describe('the ore pack', () => {
     expect(kept()).toEqual(['80 kept', '82 kept', '84']);
     // Moved again it is news again.
     expect([move('chair'), kept()]).toEqual([85, ['82 kept', '84', '85']]);
+    // So it is if it had to be done there once more, and what was said of it before that is old.
+    const said = movesMade().moves;
+    redoMoves(said.slice(0, 2));
+    expect(kept()).toEqual(['82', '84', '85']);
+    keepMoves(said);
+    expect(kept()).toEqual(['82', '84', '85 kept']);
+    const then = movesMade().moves;
+    redoMoves(then.slice(0, 1));
+    keepMoves(then);
+    expect(kept()).toEqual(['82', '84 kept', '85 kept']);
+    keepMoves(movesMade().moves);
+    expect(kept()).toEqual(['82 kept', '84 kept', '85 kept']);
     // A number that somebody else wrote down for it in the room does not end its counting.
     for (const [last, n] of [[90, 91], [2 ** 40, 92], [3, 93]]) expect(move('chair', 'home', last)).toBe(n);
   });
@@ -335,9 +347,10 @@ describe('the ore pack', () => {
     const to = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => first + i);
     expect(after(list(63, () => true))).toEqual(to(1, 64));
     expect(after(list(70, () => true))).toEqual(to(8, 71));
-    // The oldest go first, and only those that may.
-    expect(after(list(70, (i) => i === 4 || i === 60))).toEqual([...to(1, 4), ...to(6, 60), ...to(62, 71)]);
-    expect(after(list(66, (i) => i > 1))).toEqual([1, 2, ...to(6, 67)]);
+    // Only those go that may, whatever else there is.
+    expect(after(list(70, (i) => i === 4 || i === 60))).toEqual([...to(1, 4), ...to(6, 71)]);
+    expect(after(list(66, (i) => i > 1))).toEqual([1, 2, ...to(4, 67)]);
+    expect(after(list(100, (i) => i > 80))).toEqual(to(1, 101));
   });
 
   it('takes no more than it can keep of what its rooms may not have heard of', () => {
@@ -350,6 +363,9 @@ describe('the ore pack', () => {
     // Nothing of it is lost, and there is room again as soon as one of them has.
     keepMoves(movesMade().moves.slice(7, 8));
     expect([up(), inArms()?.id, movesMade().moves.length]).toEqual([257, 'lamp', 256]);
+    // What it remembers beside that takes nobody's room.
+    store.set(KEY, JSON.stringify({ id: 'p', moves: [...left(255), ...Array.from({ length: 64 }, (_, i) => ({ n: 300 + i, room: 'home', id: `chair${i}`, kept: true }))] }));
+    expect([up(), movesMade().moves.length]).toEqual([364, 255 + 64]);
   });
 
   it('reads nothing that makes no sense in its player’s arms, or as moved', () => {

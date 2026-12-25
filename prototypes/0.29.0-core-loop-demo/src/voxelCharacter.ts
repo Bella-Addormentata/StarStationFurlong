@@ -2145,9 +2145,10 @@ export class VoxelCharacter {
     for (const [i, arm] of [this.leftArm, this.rightArm].entries()) {
       const pose = this.held.arms[i];
       // (The phone keeps the paw that has it at the ear.)
-      if (!pose || (arm === this.rightArm && this.phoneToEar)) continue;
-      arm.rotation.x = THREE.MathUtils.lerp(were[i], pose.x, k);
-      arm.rotation.z = THREE.MathUtils.lerp(arm.rotation.z, pose.z, k);
+      if (arm === this.rightArm && this.phoneToEar) continue;
+      // (One that holds nothing just now hangs as before, and swings.)
+      if (pose) arm.rotation.x = THREE.MathUtils.lerp(were[i], pose.x, k);
+      arm.rotation.z = THREE.MathUtils.lerp(arm.rotation.z, pose?.z ?? this.armsHung[i], k);
     }
   }
 

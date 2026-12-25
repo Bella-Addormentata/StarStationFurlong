@@ -23,7 +23,7 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { oreTotal } from './ore';
-import { inArms, keepMoves, movePiece, movesMade, withPack } from './orePack';
+import { inArms, keepMoves, movePiece, movesMade, redoMoves, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
 
 /** What the game knows of this room beside its records. */
@@ -38,7 +38,7 @@ export interface Around {
 
 /** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
  *  the player's arms are full, somebody else has it by now, it is too big, or a crate that is
- *  too heavy or not theirs to open, the room is not theirs to change, nothing else is left in
+ *  too heavy or not theirs to open, the room is not theirs to change, something has to stay in
  *  it, somebody sits on it, or the pack can't be kept. */
 export type Stays = 'coming' | 'bare' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'last' | 'in use' | 'unsaved';
 
@@ -50,9 +50,20 @@ export function whyNothing(): Stays | null {
   return inArms() ? 'full' : null;
 }
 
+/** Something has to stay in every room, as each game takes one with nothing in it for one that
+ *  nobody has furnished yet: the computer on the wall, that nobody can take away, or else the
+ *  same piece for everybody, and no crate, as those are put away, too. (Whoever takes one of
+ *  the last two may not have heard yet that somebody took the other.) */
+function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boolean {
+  if ([...all.values()].some(({ kind }) => kind === 'wall-computer')) return false;
+  const furniture = [...all.keys()].filter((other) => all.get(other)!.kind !== 'cargo-crate').sort();
+  return furniture.length === 0 || furniture[0] === id;
+}
+
 /** Why this piece stays where it is, or null. A crate is taken by who may open it, and the
  *  rest of the furniture by who may edit the room. */
-function whyThisStays(id: string, piece: FurnitureRecord | undefined, { editsRoom, inUse }: Omit<Around, 'left'>): Stays | null {
+function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { editsRoom, inUse }: Omit<Around, 'left'>): Stays | null {
+  const piece = all.get(id);
   if (!piece) return 'gone';
   if (!piece.movable || !isLight(piece.kind)) return 'big';
   if (piece.kind === 'cargo-crate') {
@@ -60,20 +71,19 @@ function whyThisStays(id: string, piece: FurnitureRecord | undefined, { editsRoo
     if (!crate || !mayOpen(crate.label, getIdentityPub())) return 'shut';
     if (oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
   } else if (!editsRoom()) return 'not yours';
-  // (Every game takes a room with nothing in it for one that nobody has furnished yet.)
-  if (furnitureDocSize() === 1) return 'last';
+  if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : null;
 }
 
-export const whyStays = (id: string, around: Omit<Around, 'left'>): Stays | null => whyNothing() ?? whyThisStays(id, readAllFurniture().get(id), around);
+export const whyStays = (id: string, around: Omit<Around, 'left'>): Stays | null => whyNothing() ?? whyThisStays(id, readAllFurniture(), around);
 
 /** The pieces that the player can pick up here, or why there are none for them. */
 export function toPickUp(around: Omit<Around, 'left'>): string[] | Stays {
   const why = whyNothing();
   if (why) return why;
-  const pieces = [...readAllFurniture()];
-  const free = pieces.filter(([id, piece]) => !whyThisStays(id, piece, around)).map(([id]) => id);
-  return free.length > 0 || around.editsRoom() || !pieces.some(([, { kind }]) => isLight(kind)) ? free : 'not yours';
+  const all = readAllFurniture();
+  const free = [...all.keys()].filter((id) => !whyThisStays(id, all, around));
+  return free.length > 0 || around.editsRoom() || ![...all.values()].some(({ kind }) => isLight(kind)) ? free : 'not yours';
 }
 
 /** Have the room's records follow a move that the pack has. */
@@ -94,7 +104,7 @@ export async function pickUp(id: string, around: Around): Promise<Carried | Stay
   // gone to another room.)
   return withPack((): Carried | Stays => {
     if (buildRoomId() !== room) return 'gone';
-    settleMoves();
+    settle();
     const why = whyStays(id, around);
     if (why) return why;
     const { kind } = readAllFurniture().get(id)!;
@@ -127,7 +137,7 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
   const room = buildRoomId();
   return withPack((): { id: string; what: Carried } | NotDown => {
     if (buildRoomId() !== room) return 'coming';
-    settleMoves();
+    settle();
     const what = inArms();
     const why = whyNotDown(around, what);
     if (why || !what) return why ?? 'empty';
@@ -142,13 +152,28 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
   });
 }
 
+/** What this player moved in this room, by whether its records have it. */
+function movesHere(done: boolean): { pack: string; moves: Move[] } {
+  const { pack, moves } = movesMade();
+  const room = buildRoomId();
+  return { pack, moves: moves.filter((move) => move.room === room && isDone(pack, move) === done) };
+}
+
 /** Whatever this player picked up and set down in this room is done in its records: looked
  *  at once a second (main.ts tendBuilds), and before they move anything else. */
 export function settleMoves(): void {
   if (!roomStateHere()) return;
-  const { pack, moves } = movesMade();
-  const room = buildRoomId();
-  doMoves(pack, moves.filter((move) => move.room === room && !isDone(pack, move)), settleCrates);
+  if (movesHere(false).moves.length > 0) void withPack(settle);
+  else settleCrates();
+}
+
+/** The same inside withPack. */
+function settle(): void {
+  if (!roomStateHere()) return;
+  const { pack, moves } = movesHere(false);
+  // (The room may have had it for good, and lost it again: that has to be asked anew.)
+  if (moves.length > 0) redoMoves(moves);
+  doMoves(pack, moves, settleCrates);
   settleCrates();
 }
 
@@ -162,9 +187,7 @@ let asked = { at: -Infinity, still: false };
  *  first.) Looked at once a second, too. */
 export async function confirmMoves(kept: (others: readonly number[]) => Promise<boolean>, now = Date.now()): Promise<void> {
   if (!roomStateHere() || asked.still || Math.abs(now - asked.at) < ASK_MS) return;
-  const { pack, moves } = movesMade();
-  const room = buildRoomId();
-  const done = moves.filter((move) => move.room === room && !move.kept && isDone(pack, move));
+  const done = movesHere(true).moves.filter(({ kept }) => !kept);
   if (done.length === 0) return;
   asked = { at: now, still: true };
   try {

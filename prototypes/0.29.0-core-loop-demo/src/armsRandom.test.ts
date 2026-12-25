@@ -2,7 +2,7 @@
  *  each other now and then. In a random order they pick up chairs and crates, walk from one room
  *  to the other with them and set them down, put ore into the crates and take it out, and are
  *  cut off in the middle of it. Once they have all heard from each other, no unit of ore was
- *  lost or made up, no chair was lost, and each game reads the same. */
+ *  lost or made up, no chair was lost, neither room is bare, and each game reads the same. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -69,7 +69,8 @@ class Station {
     }
     for (const room of [0, 1]) {
       this.play(0, room);
-      writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 9, z: 9 }, rot: 0, movable: true });
+      // (Every module has a computer on its wall, but for one or the other.)
+      if (room === 0) writeFurnitureItem({ id: 'computer', kind: 'wall-computer', pos: { x: 0, z: 9 }, rot: 0, movable: true });
       for (let i = 0; i < CHAIRS / 2; i++) writeFurnitureItem({ id: `chair-${room}${i}`, kind: 'armchair-left', pos: { x: i, z: room }, rot: 0, movable: true });
       const put = newCrate(() => ({ x: 1, z: 5 }), room);
       if (typeof put !== 'string') letOpen(put.id, 'all');
@@ -220,7 +221,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
   });
   afterAll(() => { vi.unstubAllGlobals(); });
 
-  it('no ore is lost or made up, no chair is lost, and each game reads the same once all have met', async () => {
+  it('no ore is lost or made up, no chair is lost, no room is bare, and each game reads the same once all have met', async () => {
     const seen = { lifted: 0, over: 0, twice: 0, owed: 0, kept: 0 };
     for (let seed = 1; seed <= RUNS; seed++) {
       const station = new Station(seed);
@@ -235,6 +236,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
       expect(end.chairs, story).toBeGreaterThanOrEqual(CHAIRS);
       const first = read(station, 0);
       for (const game of GAMES) expect(read(station, game), story).toEqual(first);
+      for (const { furniture } of first) expect(furniture.size, story).toBeGreaterThan(0);
       for (const one of PEOPLE) {
         player.me = one;
         expect(oreTotal(readPack()), story).toBeLessThanOrEqual(PACK_LIMIT);

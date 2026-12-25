@@ -72,6 +72,7 @@ beforeEach(() => {
   for (const doc of [next, home]) {
     enter(doc);
     writeFurnitureItem(piece('sofa', 'sofa-back', { pos: { x: 4, z: 4 } }));
+    writeFurnitureItem(piece('computer', 'wall-computer', { pos: { x: 0, z: 6 } }));
   }
   writeFurnitureItem(piece('chair', 'armchair-left'));
 });
@@ -103,7 +104,7 @@ describe('a piece of furniture', () => {
     enter(home);
     writeFurnitureItem(piece(down.id, 'lamp-table'));
     await setDown(here, room());
-    expect([...readAllFurniture().values()].map(({ kind }) => kind).sort()).toEqual(['armchair-left', 'lamp-table', 'sofa-back']);
+    expect([...readAllFurniture().values()].map(({ kind }) => kind).sort()).toEqual(['armchair-left', 'lamp-table', 'sofa-back', 'wall-computer']);
     // And there is one by now where it was picked up.
     await pickUp(down.id, room());
     writeFurnitureItem(piece(down.id, 'gift-box'));
@@ -130,14 +131,43 @@ describe('a piece of furniture', () => {
     expect(inArms()).toBeNull();
   });
 
-  it('stays if it is the last one in the room, which would count as one that nobody has furnished', async () => {
+  it('stays if it is the one that has to stay, as a room without any would count as one that nobody has furnished', async () => {
     enter(new Y.Doc(), 'small');
     writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
     expect([toPickUp(room()), await pickUp('stool', room()), await pickUp('stool', guest)]).toEqual([[], 'last', 'not yours']);
-    writeFurnitureItem(piece('chair', 'armchair-left'));
-    expect(toPickUp(room())).toEqual(['stool', 'chair']);
-    await pickUp('stool', room());
-    expect([inArms()?.id, readAllFurniture().size]).toEqual(['stool', 1]);
+    // That is the same one for everybody…
+    for (const [id, kind] of [['lamp', 'lamp-table'], ['chair', 'armchair-left'], ['table', 'gift-box']] as const) writeFurnitureItem(piece(id, kind));
+    expect([toPickUp(room()), whyStays('chair', room())]).toEqual([['stool', 'lamp', 'table'], 'last']);
+    // …or the computer on the wall, that nobody can take away, whatever it is called.
+    writeFurnitureItem(piece('panel', 'wall-computer'));
+    expect(toPickUp(room())).toEqual(['stool', 'lamp', 'chair', 'table']);
+    // It is no crate, which may be put away as well, as long as there is something else.
+    enter(new Y.Doc(), 'store');
+    writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
+    const id = await crate();
+    expect(toPickUp(room())).toEqual([id]);
+    deleteFurnitureItem('stool');
+    expect([toPickUp(room()), whyStays(id, room())]).toEqual([[], 'last']);
+  });
+
+  it.each([false, true])('is not the last to leave, though two players take one each before they hear of each other (computer on the wall: %s)', async (computer) => {
+    const [hers, theirs] = [new Y.Doc(), new Y.Doc()];
+    enter(hers, 'small');
+    for (const [id, kind] of [['chair', 'armchair-left'], ['stool', 'tiki-bar-stool']] as const) writeFurnitureItem(piece(id, kind));
+    if (computer) writeFurnitureItem(piece('panel', 'wall-computer'));
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(hers));
+    const took: string[] = [];
+    for (const [who, doc, order] of [[ann, hers, ['stool', 'chair']], [bo, theirs, ['chair', 'stool']]] as const) {
+      play(who);
+      enter(doc, 'small');
+      for (const id of order) if (typeof (await pickUp(id, room())) !== 'string') took.push(`${who.name} ${id}`);
+    }
+    expect(took).toEqual(computer ? ['Ann stool', 'Bo chair'] : ['Ann stool', 'Bo stool']);
+    for (const [from, to] of [[hers, theirs], [theirs, hers]]) Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
+    for (const doc of [hers, theirs]) {
+      enter(doc, 'small');
+      expect([...readAllFurniture().keys()]).toEqual([computer ? 'panel' : 'chair']);
+    }
   });
 
   it('is nowhere to be found for a guest in a room without any', () => {
@@ -178,7 +208,7 @@ it('is left where it is by a player who is in another room by the time that thei
   await chair;
   const [down] = [setDown(here, room()), enter(next)];
   free();
-  expect([await down, inArms()?.id, readAllFurniture().size]).toEqual(['coming', 'chair', 2]);
+  expect([await down, inArms()?.id, readAllFurniture().size]).toEqual(['coming', 'chair', 3]);
 });
 
 describe('a crate', () => {
@@ -348,6 +378,55 @@ it('is done again if the player’s other tab turns up with what it knew of befo
   expect(there('chair')).toBeUndefined();
   settleMoves();
   expect(there('chair')).toMatchObject({ x: 3, z: -2, rot: 2 });
+  // And the room has to have it for good once more.
+  expect(news().map(({ n }) => n)).toEqual([2]);
+  await confirmMoves(async () => true, 3e7 + 6_000);
+  expect(news()).toEqual([]);
+});
+
+it('is asked about once more if it was done again while somebody was asked about it', async () => {
+  home.clientID = 40;
+  const tab = Object.assign(new Y.Doc(), { clientID: 41 });
+  Y.applyUpdate(tab, Y.encodeStateAsUpdate(home));
+  await pickUp('chair', room());
+  enter(tab, 'home');
+  settleMoves();
+  enter(home);
+  await setDown(here, room());
+  let say: (kept: boolean) => void = () => undefined;
+  const first = confirmMoves(() => new Promise<boolean>((resolve) => { say = resolve; }), 4e7);
+  Y.applyUpdate(home, Y.encodeStateAsUpdate(tab));
+  settleMoves();
+  // (That was said of what is not there any more.)
+  say(true);
+  await first;
+  expect([news().map(({ n }) => n), there('chair')?.x]).toEqual([[2], 3]);
+  await confirmMoves(async () => true, 4e7 + 6_000);
+  expect(news()).toEqual([]);
+});
+
+it('waits its turn where another tab is at the pack, and finds out then what is left to do', async () => {
+  const before = Y.encodeStateAsUpdate(home);
+  await pickUp('chair', room());
+  home = new Y.Doc();
+  Y.applyUpdate(home, before);
+  enter(home);
+  const turns: Array<() => void> = [];
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, what: () => unknown) => { await new Promise<void>((go) => { turns.push(go); }); return what(); } } });
+  settleMoves();
+  settleMoves();
+  expect([there('chair')?.kind, turns.length, movesMade().moves.map(({ again }) => again)]).toEqual(['armchair-left', 2, [undefined]]);
+  for (const go of turns) { go(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+  expect([there('chair'), movesMade().moves.map(({ again }) => again)]).toEqual([undefined, [1]]);
+  // Or the player is on their way to another room by then, whose state is still to come.
+  home = new Y.Doc();
+  Y.applyUpdate(home, before);
+  enter(home);
+  settleMoves();
+  arrived = false;
+  turns[2]();
+  for (let i = 0; i < 3; i++) await Promise.resolve();
+  expect(there('chair')).toBeDefined();
 });
 
 it('does not bring back what somebody else has picked up since, though nobody has it for good yet', async () => {

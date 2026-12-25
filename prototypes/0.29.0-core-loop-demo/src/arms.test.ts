@@ -52,14 +52,14 @@ describe('a move out of a pack', () => {
   const put = { kind: 'armchair-left', x: 1.5, z: -2, rot: 3 };
 
   it('is read back as it is', () => {
-    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4', kept: true }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }]) {
+    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4', kept: true, again: 2 }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }]) {
       expect(asMove(JSON.parse(JSON.stringify(move)))).toEqual(move);
     }
   });
 
   it('came after nobody’s, and is not there for good, if that makes no sense', () => {
     const move = { n: 2, room: 'home', id: 'chair' };
-    for (const junk of [{ after: 5 }, { after: '' }, { after: null }, { kept: 'yes' }, { kept: 1 }, { kept: false }]) expect(asMove({ ...move, ...junk })).toEqual(move);
+    for (const junk of [{ after: 5 }, { after: '' }, { after: null }, { kept: 'yes' }, { kept: 1 }, { kept: false }, { again: '2' }, { again: 0.5 }]) expect(asMove({ ...move, ...junk })).toEqual(move);
   });
 
   it('is nothing at all if any of it makes no sense', () => {

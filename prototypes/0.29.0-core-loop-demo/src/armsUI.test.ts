@@ -74,7 +74,8 @@ function enter(id: string, ...items: FurnitureItem[]): void {
   bindCratesDoc(doc);
   bindMovesDoc(doc);
   doc.getMap('furniture').observe(follow);
-  for (const item of items) writeFurnitureItem(item);
+  // (Every module has a computer on its wall.)
+  for (const item of [...items, piece('computer', 'wall-computer', 5, 5.97, 2)]) writeFurnitureItem(item);
 }
 function standAt(x: number, z: number, facing = 0): void {
   (player as unknown as { _giveUpWalk(): void })._giveUpWalk();
@@ -366,7 +367,7 @@ describe('something in the arms', () => {
     expect(frames()).toHaveLength(1);
     arms.key();
     await run(0.1);
-    expect([...readAllFurniture().values()].map(({ kind }) => kind)).toEqual(['sofa-back', 'armchair-left']);
+    expect([...readAllFurniture().values()].map(({ kind }) => kind)).toEqual(['sofa-back', 'wall-computer', 'armchair-left']);
   });
 
   it('has no spot where there is no floor within reach', async () => {
