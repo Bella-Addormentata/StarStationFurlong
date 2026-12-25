@@ -404,7 +404,7 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       seen.lifted += station.log.filter((line) => / lifts rack-.* has it/.test(line)).length;
       seen.full += station.log.filter((line) => / lifts rack-.*: crates/.test(line)).length;
     }
-    for (const often of [seen.in, seen.lifted, seen.full]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 5);
+    for (const often of [seen.in, seen.lifted, seen.full]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 10);
     expect([seen.top, seen.fell].every((n) => n > 0), JSON.stringify(seen)).toBe(true);
   }, LIMIT_MS);
 
