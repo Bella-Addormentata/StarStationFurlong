@@ -37,13 +37,18 @@ export interface CrateUIDeps {
 }
 
 /** What the player moves with a panel's buttons, at a crate or 🗄️ a drawer (drawerUI.ts). */
-export function movingAt(at: AtCrate) {
+export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   let amount: Amount = 'all';
   let refused = '';
+  /** By what each is called. (🗄️ Another player may have the drawer by now: what went into the
+   *  one before is nothing to take back out of that.) */
+  const all = new Map<string, AtCrate>();
+  const atThe = (id: string): AtCrate => all.get(id) ?? all.set(id, { left, editsRoom, back: noOre() }).get(id)!;
   return {
     /** All that there is to know for that. (Read once: it is asked for in every frame.) */
     state(crate: Crate): MovingState {
-      const [hand, room] = [atHand(at), at.left()];
+      const at = atThe(crate.id);
+      const [hand, room] = [atHand(at), left()];
       return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) */
@@ -53,19 +58,19 @@ export function movingAt(at: AtCrate) {
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = CARGO.find(({ kind }) => kind === of);
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, at) : 0;
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id)) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },
     /** Who has left takes nothing back any more, by a press that waits for its turn either. */
     leave(): void {
-      at.back = noOre();
+      for (const at of all.values()) at.back = noOre();
     },
   };
 }
 
 export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
-  const moving = movingAt({ left, editsRoom, back: noOre() });
+  const moving = movingAt({ left, editsRoom });
 
   const panel = createMachinePanel({
     id: 'device-crate',

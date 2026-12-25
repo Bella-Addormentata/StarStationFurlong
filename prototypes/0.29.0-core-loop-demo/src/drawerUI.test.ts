@@ -191,6 +191,32 @@ describe('🗄️ the panel at a drawer', () => {
     expect([drawerAt('bunk:0'), isOpenToMe('bunk:0')]).toEqual([undefined, true]);
   });
 
+  it('gives nobody who put something in for one player as much out of the next one’s', async () => {
+    claimDrawer('bunk:0');
+    play(bo, { iron: 9 });
+    const { panel, press } = at('bunk:0', true);
+    await press('in:iron');
+    expect(panel.innerHTML).toContain('TAKE BACK what you just put in');
+    // It is freed while Bo is still there, and Cy has it now.
+    await press('free');
+    play({ key: 'cy-key', name: 'Cy' }, { iron: 12 });
+    const cy = at();
+    await cy.press('claim');
+    await cy.press('in:iron');
+    player.me = bo;
+    await press('amount:all');
+    expect([panel.innerHTML.includes('CY’S DRAWER'), panel.innerHTML.includes('TAKE BACK')]).toEqual([true, false]);
+    await press('out:iron');
+    expect([drawerAt('bunk:0')?.ore, readPack()]).toEqual([oreOf({ iron: 12 }), noOre()]);
+    // What Bo put in for Ann is still theirs to take back, should Ann have it again.
+    freeDrawer(drawerAt('bunk:0')!.id, true);
+    player.me = ann;
+    claimDrawer('bunk:0');
+    player.me = bo;
+    await press('out:iron');
+    expect([drawerAt('bunk:0')?.ore, readPack()]).toEqual([noOre(), oreOf({ iron: 9 })]);
+  });
+
   it('takes no more than the ship can carry', async () => {
     claimDrawer('bunk:0');
     const { panel, press } = at('bunk:0', false, 7);

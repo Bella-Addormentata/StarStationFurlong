@@ -13,15 +13,15 @@
  */
 
 import type { Cargo } from './cargo';
-import { DRAWERS, berthOf, inCrate, isDrawer } from './crates';
+import { DRAWERS, berthOf, isDrawer } from './crates';
 import type { Crate } from './crates';
-import { countBy, crateOf, crates, cratesVisit, drawerAt, hasBerth, writeCrate } from './cratesDoc';
+import { atOnce, crateOf, crates, cratesVisit, drawerAt, hasBerth, putBy, writeCrate } from './cratesDoc';
 import { isMine, me, settleCrates, takeAll } from './cratesHere';
 import type { OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { readAllFurniture } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
-import { leastOre, lessOre, noOre, oreTotal } from './ore';
+import { leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 
 /** The player's own here: one under a bed first, then any with something in it. (On two
  *  computers they may have begun one each.) */
@@ -48,8 +48,17 @@ export function claimDrawer(berth: string, now = Date.now()): 'coming' | 'taken'
   settleCrates(now);
   if (!hasBerth(berth) || drawerAt(berth)) return 'taken';
   const was = ownDrawers().at(0);
-  writeCrate(was?.id ?? `drawer-${Math.random().toString(36).slice(2, 12)}`, { ...was?.label, by: me(), at: now, opens: [], berth });
+  atOnce(() => {
+    if (was?.stands) leave(was);
+    writeCrate(was?.id ?? `drawer-${Math.random().toString(36).slice(2, 12)}`, { ...was?.label, by: me(), at: now, opens: [], berth });
+  });
   return null;
+}
+
+/** Nobody has this one from now on: nor whoever claimed it at the same time and was late, but
+ *  for claiming it anew. */
+function leave({ label: { berth } }: Crate): void {
+  for (const { id, label: { berth: at, ...label } } of crates()) if (isDrawer(id) && at === berth) writeCrate(id, label);
 }
 
 /** May the player have it be nobody's again? Their own once it is empty, and somebody else's
@@ -58,9 +67,7 @@ export const mayFree = (drawer: Crate, editsRoom: boolean): boolean => drawer.st
 
 export function freeDrawer(id: string, editsRoom: boolean): void {
   const drawer = crateOf(id);
-  if (!drawer || !roomStateHere() || !mayFree(drawer, editsRoom)) return;
-  const { berth, ...label } = drawer.label;
-  writeCrate(id, label);
+  if (drawer && roomStateHere() && mayFree(drawer, editsRoom)) atOnce(() => leave(drawer));
 }
 
 /** Take all that fits into the pack out of the player's own, wherever it is. */
@@ -85,11 +92,12 @@ export function tendDrawer(): DrawerNews | null {
     return { away: ore };
   }
   toldAway = -1;
-  const [put, seen] = [inCrate([countBy(id, (key) => key !== getIdentityPub())]).ore, label.seen ?? noOre()];
-  const fresh = lessOre(put, seen);
-  // (They may have taken some of it back, too.)
-  if (oreTotal(fresh) + oreTotal(lessOre(seen, put)) === 0) return null;
-  writeCrate(id, { ...label, seen: put });
-  const more = leastOre(fresh, ore);
+  // By who it was: one may have taken some of theirs back, and another put more in.
+  const [put, seen] = [putBy(id), label.seen ?? {}];
+  put.delete(getIdentityPub());
+  const was = (key: string): Cargo => seen[key] ?? noOre();
+  if ([...put].every(([key, now]) => oreTotal(lessOre(now, was(key))) + oreTotal(lessOre(was(key), now)) === 0)) return null;
+  writeCrate(id, { ...label, seen: Object.fromEntries(put) });
+  const more = leastOre([...put].reduce<Cargo>((sum, [key, now]) => moreOre(sum, lessOre(now, was(key))), noOre()), ore);
   return oreTotal(more) > 0 ? { more } : null;
 }

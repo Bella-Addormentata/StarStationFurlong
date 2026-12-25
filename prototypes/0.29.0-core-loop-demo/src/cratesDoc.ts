@@ -167,6 +167,12 @@ export function countBy(id: string, who: (key: unknown) => boolean): CrateCount 
   return theirs.reduce<CrateCount>((sum, count) => ({ in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) }), noCount());
 }
 
+/** What each player put into a crate and did not take out again themselves, by their keys. */
+export function putBy(id: string): Map<string, Cargo> {
+  const keys = (recordsHere()?.countsOf(id) ?? []).map(({ by }) => by).filter((by) => typeof by === 'string');
+  return new Map(keys.map((key) => [key, inCrate([countBy(id, (by) => by === key)]).ore]));
+}
+
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */
 export function writeCrate(id: string, label: CrateLabel, item?: FurnitureItem): void {
   if (!docAlive()) return;

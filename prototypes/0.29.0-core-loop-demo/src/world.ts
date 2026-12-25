@@ -3844,9 +3844,9 @@ export class World {
     if (seatedId && seatedId.startsWith(`${id}:`)) {
       this.player.evictFromSeat();
     }
-    if (deviceFocus.isActive() && deviceFocus.getActiveDeviceId() === id) {
-      deviceFocus.forceRelease();
-    }
+    // (🗄️ Or it is one of the drawers under it: goToDrawer.)
+    const device = deviceFocus.isActive() ? deviceFocus.getActiveDeviceId() : null;
+    if (device === id || device?.startsWith(`${id}/`)) deviceFocus.forceRelease();
   }
 
   /** 🖥️ Hang a panel elsewhere on the room's walls (settleRoomPanels). It is
@@ -8041,7 +8041,9 @@ export class World {
     const slide = (): void => drawer.slide(isOpenToMe(berth) ? side : 0);
     const ui = createDrawerUI({ berth, left: cargoLeft, editsRoom: () => canEditRoom().ok });
     deviceFocus.beginFocus(this.player, {
-      id: bunk, kind: "bunkDrawer", ...at,
+      // (Not the bed's own: whoever is on the way to its other drawer comes here instead, and
+      // whoever lies in it gets up.)
+      id: `${bunk}/${no}`, kind: "bunkDrawer", ...at,
       prepare: (ready) => {
         slide();
         ready();

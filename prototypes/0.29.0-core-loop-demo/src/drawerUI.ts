@@ -22,7 +22,6 @@ import { drawerPanelHtml, freeDrawerHtml } from './drawers';
 import { rotXZ } from './furniture';
 import type { FurnitureItem, Rot } from './furniture';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { noOre } from './ore';
 
 export interface DrawerView {
   side: DrawerSide;
@@ -80,7 +79,7 @@ export function isOpenToMe(berth: string): boolean {
 }
 
 export function createDrawerUI({ berth, left, editsRoom }: DrawerUIDeps): DeviceUI {
-  const moving = movingAt({ left, editsRoom: () => false, back: noOre() });
+  const moving = movingAt({ left, editsRoom: () => false });
   let refused = '';
   const panel = createMachinePanel({
     id: 'device-drawer',

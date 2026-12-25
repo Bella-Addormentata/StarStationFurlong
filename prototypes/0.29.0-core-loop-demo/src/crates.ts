@@ -51,8 +51,9 @@ export interface CrateLabel {
   opens: 'all' | readonly Named[];
   /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed (berthOf)… */
   berth?: string;
-  /** …and what others had put in there as they last heard of it (drawersHere.ts). */
-  seen?: Cargo;
+  /** …and what each of the others had put in there as they last heard of it, by their keys
+   *  (drawersHere.ts). */
+  seen?: Readonly<Record<string, Cargo>>;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -141,11 +142,16 @@ const isBerth = (value: unknown): value is string => typeof value === 'string' &
  *  who may open it is for its owner alone. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
   const { by, at, opens, berth, seen } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
-  const [owner, put] = [asNamed(by), asOreCount(seen, Number.MAX_SAFE_INTEGER)];
+  const owner = asNamed(by);
   if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
   const list = Array.isArray(opens) ? opens.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }), ...(put && { seen: put }) };
+  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }), ...(seen instanceof Object && { seen: asSeen(seen) }) };
 }
+
+const asSeen = (value: object): CrateLabel['seen'] => Object.fromEntries(Object.entries(value).flatMap(([key, ore]) => {
+  const put = asOreCount(ore, Number.MAX_SAFE_INTEGER);
+  return put ? [[key, put]] : [];
+}));
 
 /** A pack's count for a crate out of a record, or null for anything else. It has no upper
  *  limit: what a pack puts in and takes out again and again adds up. */

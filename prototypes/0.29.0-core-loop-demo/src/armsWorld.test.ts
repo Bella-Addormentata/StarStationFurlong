@@ -272,7 +272,7 @@ describe('🗄️ a drawer under a bunk bed', () => {
     expect([begin.mock.calls, said.hints]).toEqual([[], []]);
     go('bunk:1');
     const [who, target, ui] = begin.mock.calls[0];
-    expect([who, target.id, target.kind, target.front.z > 0.5]).toEqual([at.player, 'bunk', 'bunkDrawer', true]);
+    expect([who, target.id, target.kind, target.front.z > 0.5]).toEqual([at.player, 'bunk/1', 'bunkDrawer', true]);
     const ready = vi.fn();
     target.prepare!(ready);
     expect([ready.mock.calls.length, slides[0].mock.calls, slides[1].mock.calls]).toEqual([1, [], [[1]]]);
@@ -285,15 +285,36 @@ describe('🗄️ a drawer under a bunk bed', () => {
     expect(slides[1]).toHaveBeenLastCalledWith(1);
     target.onRelease!();
     expect(slides[1]).toHaveBeenLastCalledWith(0);
+    // The other one is somewhere else to go to, and neither is the bed that somebody lies in.
+    go('bunk:0');
+    expect(begin.mock.calls.map(([, { id }]) => id)).toEqual(['bunk/1', 'bunk/0']);
     // There may be no way to it.
     furnish(
       bed, piece('w1', 'sofa-back', -1, 1.1), piece('w2', 'sofa-back', 1, 1.1), piece('w3', 'sofa-back', -1, -1.1), piece('w4', 'sofa-back', 1, -1.1),
       piece('w5', 'sofa-back', 1.6, 0, 1), piece('w6', 'sofa-back', -1.6, 0, 1),
     );
     go('bunk:1');
-    expect([begin.mock.calls.length, said.hints]).toEqual([1, ['There is no way to get to it.']]);
+    expect([begin.mock.calls.length, said.hints]).toEqual([2, ['There is no way to get to it.']]);
     begin.mockRestore();
     furnish(...before);
+  });
+
+  it('is left as its bed is moved or taken away, and no other', async () => {
+    const { deviceFocus } = await import('./deviceFocus');
+    const [active, at, leave] = [vi.spyOn(deviceFocus, 'isActive'), vi.spyOn(deviceFocus, 'getActiveDeviceId'), vi.spyOn(deviceFocus, 'forceRelease').mockReturnValue(undefined)];
+    const goes = (id: string): boolean => {
+      leave.mockClear();
+      room.evictAndDefocusForItem.call({ player: { getSeatedSeatId: () => null } } as never, id);
+      return leave.mock.calls.length > 0;
+    };
+    active.mockReturnValue(true);
+    at.mockReturnValue('bunk/1');
+    expect(['bunk', 'bunk-2', 'bun', 'sofa'].map(goes)).toEqual([true, false, false, false]);
+    at.mockReturnValue('sofa');
+    expect(['bunk', 'sofa'].map(goes)).toEqual([false, true]);
+    active.mockReturnValue(false);
+    expect(goes('sofa')).toBe(false);
+    for (const spy of [active, at, leave]) spy.mockRestore();
   });
 
   it('has a click on it go there, in every view, and one on the bed itself be for a berth, however low', () => {
@@ -304,7 +325,7 @@ describe('🗄️ a drawer under a bunk bed', () => {
     expect([order[0] > 0, order]).toEqual([true, [...order].sort((a, b) => a - b)]);
     expect(from('function openDrawer(')).toMatch(/^[^\n]+\n  const berth = object\.userData\.drawer as string \| undefined;\n  if \(berth\) world\.goToDrawer\(berth\);\n  return berth !== undefined;\n\}/);
     // The nearest piece has it, or a friend who stands before the bed.
-    expect(from('function onBunkBed(')).toMatch(/^[^\n]+\n  const piece = pickPiece\(ray, world\.furnitureGroups\);\n  if \(!piece\?\.object\.userData\.ofBunk\) return false;\n  if \(openDrawer\(piece\)\) return true;\n  const friend = friendUnder\(ray\.ray, piece\.distance\);\n  if \(friend\) giveTo\(friend\);\n  return friend !== null \|\| world\.sitOnPiece\(piece\.itemId, piece\.point\);\n\}/);
+    expect(from('function onBunkBed(')).toMatch(/^[^\n]+\n  const piece = pickPiece\(ray, world\.furnitureGroups\);\n  if \(!piece\?\.object\.userData\.ofBunk\) return false;\n  if \(openDrawer\(piece\)\) return true;\n  const friend = friendUnder\(ray, piece\.distance\);\n  if \(friend\) giveTo\(friend\);\n  return friend !== null \|\| world\.sitOnPiece\(piece\.itemId, piece\.point\);\n\}/);
     expect(main).toMatch(/freeDrawer: \(\) => world && freeDrawerNear\(world\.getPlayer\(\)\.getPosition\(\)\),\s+toDrawer: \(berth\) => \{\s+putPhoneAway\(\);\s+world\.goToDrawer\(berth\);\s+\},/);
     // All news of a moment is told at once.
     expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\)\];[\s\S]{0,120}const news = \[left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\)\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), /);

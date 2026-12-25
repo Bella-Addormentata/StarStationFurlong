@@ -176,6 +176,34 @@ describe('🗄️ one for each player in a room', () => {
     expect([drawerAt('bunk:1')?.ore, drawerAt('bunk:0')?.ore]).toEqual([oreOf({ iron: 8 }), oreOf({ iron: 9 })]);
   });
 
+  it('is nobody’s once whoever was first gives it up, is made to, or moves, not the other’s who was late', async () => {
+    for (const go of ['give up', 'free', 'move'] as const) {
+      stores.clear();
+      for (const who of [ann, bo, cy]) play(who, { iron: 9 });
+      enter(new Y.Doc());
+      for (const id of ['bunk', 'other']) writeFurnitureItem(bed(id));
+      claimDrawer('other:1', 3);
+      const [here, there] = [room, copyOf(room)];
+      play(ann);
+      claimDrawer('bunk:0', 4);
+      enter(there);
+      play(bo);
+      claimDrawer('bunk:0', 5);
+      await put('iron', 9);
+      meet(here, there);
+      expect(drawerAt('bunk:0')?.label.by, go).toEqual(ann);
+      play(go === 'free' ? cy : ann);
+      if (go === 'move') claimDrawer('bunk:1', 7);
+      else freeDrawer(drawerAt('bunk:0')!.id, go === 'free');
+      expect([drawerAt('bunk:0'), freeDrawerNear({ x: 0, z: 0 }), drawerAt('bunk:1')?.label.by], go).toEqual([undefined, 'bunk:0', go === 'move' ? ann : undefined]);
+      // Nobody else's is.
+      expect(drawerAt('other:1')?.label.by, go).toEqual(cy);
+      play(bo);
+      expect(ownDrawers().map(({ stands, ore }) => [stands, ore.iron]), go).toEqual([[false, 9]]);
+      expect([claimDrawer('bunk:0', 8), drawerAt('bunk:0')?.ore], go).toEqual([null, oreOf({ iron: 9 })]);
+    }
+  });
+
   it('is the one under a bed, then any with something in it, of those they began on two computers', () => {
     const label = { by: ann, at: 1, opens: [] as const };
     writeCrate('drawer-a', { ...label });
@@ -316,7 +344,7 @@ describe('🗄️ what its owner hears of it', () => {
     play(cy, { ice: 3 });
     await put('ice', 3);
     play(ann);
-    expect([tendDrawer(), tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([{ more: oreOf({ iron: 2, ice: 3 }) }, null, oreOf({ iron: 6, ice: 3 })]);
+    expect([tendDrawer(), tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([{ more: oreOf({ iron: 2, ice: 3 }) }, null, { [bo.key]: oreOf({ iron: 6 }), [cy.key]: oreOf({ ice: 3 }) }]);
     // On their next visit, too, none of it is news, nor as it moves to another bed.
     enter(copyOf(room));
     expect(tendDrawer()).toBeNull();
@@ -334,6 +362,25 @@ describe('🗄️ what its owner hears of it', () => {
     room.on('update', written);
     // (Else the two of them would write it in turns.)
     expect([tendDrawer(), drawerAt('bunk:0')?.ore.iron, written.mock.calls]).toEqual([null, 9, []]);
+    // Nor of what nobody is said to have put in.
+    room.getMap('crates').set(`pack:${drawerAt('bunk:0')!.id}:X`, { in: { iron: 2 }, out: {}, by: 7 });
+    expect([tendDrawer(), drawerAt('bunk:0')?.ore.iron]).toEqual([null, 11]);
+  });
+
+  it('is what one of them put in while another took some of theirs back', async () => {
+    claimDrawer('bunk:0', 1);
+    play(bo);
+    const how = at();
+    await put('iron', 6, 'bunk:0', how);
+    play(ann);
+    expect(tendDrawer()).toEqual({ more: oreOf({ iron: 6 }) });
+    play(bo);
+    await take('iron', 5, 'bunk:0', how);
+    play(cy, { iron: 4 });
+    await put('iron', 4);
+    play(ann);
+    expect([tendDrawer(), tendDrawer(), drawerAt('bunk:0')?.ore]).toEqual([{ more: oreOf({ iron: 4 }) }, null, oreOf({ iron: 5 })]);
+    expect(drawerAt('bunk:0')?.label.seen).toEqual({ [bo.key]: oreOf({ iron: 1 }), [cy.key]: oreOf({ iron: 4 }) });
   });
 
   it('is nothing of what was taken back, nor of what is gone from it by then', async () => {
@@ -346,7 +393,7 @@ describe('🗄️ what its owner hears of it', () => {
     play(bo);
     await take('iron', 5, 'bunk:0', how);
     play(ann);
-    expect([tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([null, oreOf({ iron: 1 })]);
+    expect([tendDrawer(), drawerAt('bunk:0')?.label.seen]).toEqual([null, { [bo.key]: oreOf({ iron: 1 }) }]);
     play(bo);
     await put('iron', 4);
     play(ann);

@@ -91,10 +91,11 @@ describe('🗄️ the label of a drawer', () => {
   it('says which drawer of which bunk bed it is, and what its owner heard of', () => {
     const [foot, head] = DRAWERS.map((no) => berthOf('bed:1', no));
     expect([foot, head].map((berth) => [bunkOf(berth), drawerNoOf(berth)])).toEqual([['bed:1', 0], ['bed:1', 1]]);
-    const drawer = { ...label(), berth: head, seen: oreOf({ iron: 70 }) };
+    const drawer = { ...label(), berth: head, seen: { 'bo-key': oreOf({ iron: 70 }), 'cy-key': noOre() } };
     expect(asCrateLabel(drawer)).toEqual(drawer);
     for (const berth of ['', 'bed', 'bed:2', ':0', 7, null, ['bed:0'], `${'x'.repeat(129)}:0`]) expect(asCrateLabel({ ...label(), berth })).toEqual(label());
     for (const seen of [7, 'all', null]) expect(asCrateLabel({ ...label(), seen })).toEqual(label());
+    expect(asCrateLabel({ ...label(), seen: { ann: { iron: 2 }, bo: 7, cy: { iron: -1 } } })?.seen).toEqual({ ann: oreOf({ iron: 2 }), cy: noOre() });
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {

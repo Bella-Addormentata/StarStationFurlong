@@ -16034,7 +16034,7 @@ function onBunkBed(ray: THREE.Raycaster, giveTo: (friend: Named) => void): boole
   const piece = pickPiece(ray, world.furnitureGroups);
   if (!piece?.object.userData.ofBunk) return false;
   if (openDrawer(piece)) return true;
-  const friend = friendUnder(ray.ray, piece.distance);
+  const friend = friendUnder(ray, piece.distance);
   if (friend) giveTo(friend);
   return friend !== null || world.sitOnPiece(piece.itemId, piece.point);
 }
