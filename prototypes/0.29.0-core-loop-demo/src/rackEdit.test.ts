@@ -25,7 +25,7 @@ import { rebuildDevices } from './devices';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { roomEdit, setRoomEditPermission, validatePlacement } from './editMode';
 import { bindFloorPlan } from './floorPlanDoc';
-import { FURNITURE, itemAabb } from './furniture';
+import { FURNITURE, furnitureVisualYaw, itemAabb } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -76,7 +76,7 @@ const crate = (id: string, rack: string, no: number, by = 'ann-key'): void =>
 /** Where they are seen, and how they are turned. */
 const seen = (...ids: string[]) => ids.map((id) => {
   const { position: { x, y, z }, rotation } = groups.get(id)!;
-  return [x, y, z, Math.round(rotation.y / (Math.PI / 2))].map((n) => Math.round(n * 1000) / 1000 + 0);
+  return [x, y, z, rotation.y / (Math.PI / 2)].map((n) => Math.round(n * 1000) / 1000 + 0);
 });
 
 beforeEach(() => {
@@ -144,6 +144,29 @@ describe('a rack that is moved', () => {
       return all;
     };
     expect([places('rack'), places('other')]).toEqual([['3,1.95'], ['0,-1.05']]);
+  });
+});
+
+describe('anything else that is moved', () => {
+  it('stays as it was built, at a slant too, however it is turned and wherever it ends up', () => {
+    writeFurnitureItem(piece('casino-cashier', 'cashier-atm', -2, -2, 1));
+    follow();
+    const group = groups.get('casino-cashier')!;
+    const quarters = (): number => Math.round((group.rotation.y / (Math.PI / 2)) * 100) / 100;
+    const at = (rot: Rot): number => furnitureVisualYaw({ id: 'casino-cashier', rot }) / (Math.PI / 2);
+    group.rotation.y = furnitureVisualYaw({ id: 'casino-cashier', rot: 1 });
+    edit.beginCarry('casino-cashier');
+    edit.showCarried('casino-cashier', group, { x: -2.5, z: -2.5 }, edit.carrying!.candidateRot);
+    expect([quarters(), at(1)]).toEqual([0.5, 0.5]);
+    edit.rotateCarry();
+    expect(quarters()).toBe(at(2));
+    edit.cancelCarry('user');
+    expect(quarters()).toBe(at(1));
+    edit.beginCarry('casino-cashier');
+    edit.rotateCarry();
+    edit.carrying!.candidatePos = { x: -2.5, z: -2.5 };
+    edit.commitCarry();
+    expect([quarters(), last(), readAllFurniture().get('casino-cashier')]).toEqual([at(2), 'Placed.', expect.objectContaining({ x: -2.5, z: -2.5, rot: 2 })]);
   });
 });
 

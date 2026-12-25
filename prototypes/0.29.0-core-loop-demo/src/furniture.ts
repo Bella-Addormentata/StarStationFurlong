@@ -15036,7 +15036,7 @@ function computeFront(
 
 // ── Visual construction ───────────────────────────────────────────────────────
 
-export function furnitureVisualYaw(item: FurnitureItem): number {
+export function furnitureVisualYaw(item: Pick<FurnitureItem, "id" | "rot">): number {
   const casinoCashierOffset = item.id.startsWith("casino-cashier")
     ? -Math.PI / 4
     : 0;

@@ -17,7 +17,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 const tab = vi.hoisted(() => ({ has: true, tell: () => {}, done: [] as boolean[] }));
 vi.mock('./armsTab', () => ({ hasArms: () => tab.has, subscribeArms: (tell: () => void) => { tab.tell = tell; }, tendArms: (settled: boolean) => { tab.done.push(settled); } }));
 
-import { JACK } from './arms';
+import { JACK, cargo } from './arms';
 import { MANY_CRATES } from './armsBar';
 import { SLIM, boxAt } from './armsFloor';
 import { jackHere } from './armsHere';
@@ -1138,6 +1138,87 @@ describe('🏬 a rack', () => {
     } finally {
       vi.stubGlobal('navigator', {});
     }
+  });
+
+  it('takes a crate in the bay that its frame was in, or not at all, for as long as the player has not seen it change', async () => {
+    const ends = [
+      ['another crate is in there', [], () => crate('crate-y', 0)],
+      // (Then there is none left, and the frame would go on the floor.)
+      ['that was the last one', [1, 2, 3], () => crate('crate-y', 0)],
+      ['the rack stands elsewhere', [], () => writeFurnitureItem({ ...rack, pos: { x: 3, z: 3 } })],
+      ['the rack is a little further on', [], () => writeFurnitureItem({ ...rack, pos: { x: 0.5, z: 0 } })],
+      ['the rack is turned round', [], () => writeFurnitureItem({ ...rack, rot: 2 })],
+      ['the rack is gone', [], () => deleteFurnitureItem('rack')],
+    ] as const;
+    for (const what of ['arms', 'jack'] as const) {
+      for (const how of ['by the button', 'by the key'] as const) {
+        for (const [why, others, then] of ends) {
+          store.clear();
+          otherTab({ key: null });
+          enter('home', rack);
+          for (const no of others) crate(`crate-${no}`, no);
+          await bring(what);
+          stand(0.5, -1.3, 0);
+          await run(0.6);
+          expect([why, boxes()]).toEqual([why, [`0.5,0.52,0 ${GREEN}`]]);
+          then();
+          if (how === 'by the key') arms.key();
+          else void bar.press('down');
+          await run(0.1);
+          expect([what, how, why, last(), readAllFurniture().has('crate-x')]).toEqual([what, how, why, 'Somebody else was faster.', false]);
+          await run(2);
+          expect([what, how, why, cargo(inArms())?.id, last(), player.getDevicePhase()]).toEqual([what, how, why, 'crate-x', undefined, 'NONE']);
+        }
+      }
+    }
+  });
+
+  it('takes none in a bay that had something in it as it was picked at the rack, whatever comes of that then', async () => {
+    crate('crate-y', 0);
+    const queue: Array<() => void> = [];
+    await bring('arms');
+    stand(0.5, -1.2, 0);
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+    try {
+      void arms.setItDown('rack:0');
+      deleteFurnitureItem('crate-y');
+      writeFurnitureItem({ ...rack, pos: { x: 3, z: 3 } });
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+      expect([inArms()?.id, bayNow(), last()]).toEqual(['crate-x', undefined, 'Somebody else was faster.']);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+  });
+
+  it('has the frame in the next bay by the time that the player can press another key', async () => {
+    await bring('arms');
+    stand(0.5, -1.2, 0);
+    await run(0.6);
+    // (They took a step just now, so that everything was looked at.)
+    stand(0.45, -1.2, 0);
+    await run(0.12);
+    for (const [bay, box] of [['BAY 3', '0.5,1.52,0'], ['BAY 2', '-0.5,0.52,0'], ['BAY 4', '-0.5,1.52,0']]) {
+      arms.turnIt();
+      arms.update(clock += 16);
+      expect([says().slice(-5), boxes()]).toEqual([bay, [`${box} ${GREEN}`]]);
+    }
+    arms.key();
+    await run(0.1);
+    expect([inArms(), bayNow()]).toEqual([null, 'rack:3']);
+  });
+
+  it('forgets the frame that is not to be seen any more', async () => {
+    await bring('arms');
+    stand(0.5, -1.2, 0);
+    await run(0.6);
+    atHand = false;
+    await run(0.1);
+    stand(-3, 3, 0);
+    atHand = true;
+    arms.key();
+    await run(0.1);
+    expect([inArms(), bayNow(), readAllFurniture().get('crate-x')!.x < -2]).toEqual([null, undefined, true]);
   });
 
   it('gives a crate to whoever clicks on it, or stands before it, the upper of two first', async () => {

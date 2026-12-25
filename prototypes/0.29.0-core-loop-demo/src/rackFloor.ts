@@ -124,9 +124,12 @@ export const inRackAt = (rack: string, at: Place): Array<{ item: FurnitureItem; 
   return bay?.rack === rack ? [{ item, place: bayPlace(at, bay.no) }] : [];
 });
 
+/** A crate as it stands in a bay. */
+export type InBay = FurnitureItem & { bay: string };
+
 /** A crate in this bay, as the rack stands: the furniture is called like that here. Undefined
  *  where there is no such rack, or something in the bay already. */
-export function crateInBay(bay: string): (FurnitureItem & { bay: string }) | undefined {
+export function crateInBay(bay: string): InBay | undefined {
   const at = asBay(bay);
   const rack = at && freeBays(at.rack).includes(at.no) ? FURNITURE.find(({ id }) => id === at.rack) : undefined;
   if (!at || !rack) return undefined;

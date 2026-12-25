@@ -60,7 +60,7 @@ import {
   FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, snapItemPos,
   // 🖥️ Interior wall mounts (the room terminal).
   isWallMounted, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
-  wallOfMountRot, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor,
+  wallOfMountRot, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
 import {
@@ -2487,12 +2487,12 @@ class RoomEditController {
 
   /** Have a piece seen there, 🏬 and with a rack all that stands in it. */
   private showCarried(itemId: string, group: THREE.Object3D, { x, z }: { x: number; z: number }, rot: Rot): void {
-    const seen = [{ group, x, y: 0, z, rot }, ...inRackAt(itemId, { x, z, rot }).map(({ item, place }) => ({
-      ...place, group: this.world?.furnitureGroups.get(item.id), y: highOf(item),
+    const seen = [{ id: itemId, group, x, y: 0, z, rot }, ...inRackAt(itemId, { x, z, rot }).map(({ item, place }) => ({
+      ...place, id: item.id, group: this.world?.furnitureGroups.get(item.id), y: highOf(item),
     }))];
     for (const at of seen) {
       at.group?.position.set(at.x, at.y, at.z);
-      if (at.group) at.group.rotation.y = at.rot * (Math.PI / 2);
+      if (at.group) at.group.rotation.y = furnitureVisualYaw(at);
     }
   }
 
