@@ -15,9 +15,9 @@
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES, mayOpen, mayTake, named } from './crates';
+import { CRATE_LIMIT, isSack, mayOpen, mayTake, named } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
-import { atOnce, crateCountOf, crateOf, crates, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
+import { atOnce, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
@@ -95,15 +95,26 @@ export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, 
     const units = crate?.stands ? Math.min(movable(crate, way, kind, at), most) : 0;
     if (!crate || units < 1) return 0;
     const cargo: Cargo = { ...noOre(), [kind]: units };
-    const moved = moveCrated(crate, buildRoomId(), way, cargo, (pack) => crateCountOf(id, pack), partOf(kind) && knownParts);
-    if (!moved) return 'unsaved';
-    atOnce(() => {
-      noteCrateCount(id, moved.pack, moved.all);
-      if (moved.parts) noteParts(moved.pack, moved.parts);
-    });
+    if (!writeMove(crate, way, cargo, { parts: !!partOf(kind) })) return 'unsaved';
     at.back = (way === 'in' ? moreOre : lessOre)(at.back, cargo);
     return units;
   });
+}
+
+/** Write down what goes into a crate or comes out of it, inside withPack: in the pack first,
+ *  and then in the room, all at once with whatever `also` writes there. `parts`: they are
+ *  building materials of the room's. False when the pack can't be kept: then none of it. */
+export function writeMove(
+  crate: Pick<Crate, 'id' | 'label'>, way: 'in' | 'out', cargo: Cargo, { parts = false, also }: { parts?: boolean; also?: () => void } = {},
+): boolean {
+  const moved = moveCrated(crate, buildRoomId(), way, cargo, (pack) => crateCountOf(crate.id, pack), parts ? knownParts : undefined);
+  if (!moved) return false;
+  atOnce(() => {
+    also?.();
+    noteCrateCount(crate.id, moved.pack, moved.all);
+    if (moved.parts) noteParts(moved.pack, moved.parts);
+  });
+  return true;
 }
 
 /** 🏭 What was made for this room of the ore in the player's pack is in the room's stock:
@@ -146,7 +157,7 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
  *  id. */
 export function newCrate(find: FindSpot, now = Date.now()): { id: string } | NotOut {
   const by = me();
-  const again = crates().find(({ stands, label, ore, owes }) => !stands && label.by.key === by.key && oreTotal(ore) + oreTotal(owes) === 0);
+  const again = crates().find((crate) => !isSack(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0);
   const id = again?.id ?? `crate-${Math.random().toString(36).slice(2, 12)}`;
   return putOut(id, { by, at: now, opens: [] }, find);
 }
@@ -158,15 +169,21 @@ export function putOutAgain(id: string, find: FindSpot): { id: string } | NotOut
 }
 
 function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } | NotOut {
+  const item = whereToStand(id, find);
+  if (typeof item === 'string') return item;
+  writeCrate(id, label, item);
+  return { id };
+}
+
+/** Where a crate, or 🎁 a sack, that is called this would stand. */
+export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut {
   if (!roomStateHere()) return 'coming';
   // (It would never get any furniture of its own, with a crate in it.)
   if (furnitureDocSize() === 0) return 'bare';
-  if (crates().filter(({ stands }) => stands).length >= MAX_CRATES) return 'many';
-  const item: FurnitureItem = { id, kind: 'cargo-crate', pos: { x: 0, z: 0 }, rot: 0, movable: true };
+  if (!isSack(id) && isFullOfCrates()) return 'many';
+  const item: FurnitureItem = { id, kind: crateKind(id), pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(item);
-  if (!spot) return 'no floor';
-  writeCrate(id, label, { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0 });
-  return { id };
+  return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0 } : 'no floor';
 }
 
 /** Is it this player's to say who opens it? */
@@ -191,20 +208,24 @@ export function takeAway(id: string, editsRoom: boolean): void {
 }
 
 /** May the player put out a crate that was put away with something in it, or owing it? Who
- *  may open it, and who may edit the room. */
-export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean => !crate.stands && oreTotal(crate.ore) + oreTotal(crate.owes) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
+ *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
+ *  itself, as more is given in it.) */
+export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
+  !crate.stands && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
 
-/** The crates here that the player was told of, on which visit. */
-let told = { visit: -1, ids: new Set<string>() };
+/** The crates here that the player was told of, 🎁 and the sacks with how much was in them at
+ *  the last look, on which visit. */
+let told = { visit: -1, of: new Map<string, number>() };
 
 /** Those that stand here with something in them and the player's name on them, beside
- *  their own: each one once a visit. */
+ *  their own: each crate once a visit, 🎁 and a sack whenever more was put in for them. */
 export function leftForMe(): Crate[] {
   if (!roomStateHere()) return [];
-  if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), ids: new Set() };
+  if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Map() };
   const key = getIdentityPub();
-  const fresh = crates().filter((crate) => crate.stands && !isMine(crate) && oreTotal(crate.ore) > 0 && !told.ids.has(crate.id)
-    && crate.label.opens !== 'all' && mayOpen(crate.label, key));
-  for (const { id } of fresh) told.ids.add(id);
+  const theirs = crates().filter((crate) => crate.stands && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
+  const fresh = theirs.filter(({ id, ore }) => oreTotal(ore) > (told.of.get(id) ?? 0));
+  const before = [...told.of].filter(([id]) => !isSack(id));
+  told.of = new Map([...before, ...theirs.map(({ id, ore }) => [id, isSack(id) ? oreTotal(ore) : Infinity] as const)]);
   return fresh;
 }

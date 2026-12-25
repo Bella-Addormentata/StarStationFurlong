@@ -4,7 +4,7 @@
  * down (cratesHere.ts).
  */
 
-import { around, smallThere } from './armsFloor';
+import { SLIM, around, smallThere, standBy } from './armsFloor';
 import { SEATS } from './seats';
 import { DEVICES } from './devices';
 import { DOORS } from './doors';
@@ -25,6 +25,9 @@ export type Pass = Readonly<{ margin: number; within?: number }>;
 const ANYWHERE: readonly Pass[] = [{ margin: 1 }, { margin: 0.5 }, { margin: 0 }];
 /** For what the player means to walk up to next. */
 const CLOSE_BY: readonly Pass[] = [{ margin: 1, within: 2.5 }, { margin: 0.5, within: 2.5 }, ...ANYWHERE];
+
+/** So far before them a player puts something down for somebody, m. */
+const AT_HAND = 0.9;
 
 /** What else is asked of a spot: to be near this one and not the player, to have this many
  *  metres to each side free, for a piece without a footprint, and whatever `ok` says. */
@@ -191,6 +194,16 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
     }
   }
   return null;
+}
+
+/** 🎁 And for something that nobody bumps into: right in front of the player, or where they
+ *  hand it to somebody who is over there, and where a fox gets to it. */
+export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; z: number }): SpawnSpot | null {
+  const player = world.getPlayer();
+  const from = player.getPosition();
+  const way = to ? Math.atan2(to.x - from.x, to.z - from.z) : player.getFacing();
+  const near = { x: from.x + Math.sin(way) * AT_HAND, z: from.z + Math.cos(way) * AT_HAND };
+  return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
 }
 
 /** The same for a piece that is as wide as it is deep: close by if there is room, and with

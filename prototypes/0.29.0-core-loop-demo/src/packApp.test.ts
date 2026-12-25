@@ -8,18 +8,21 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 // (It watches the phone's own class names.)
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
-import type { Crate } from './crates';
+import type { Crate, Named } from './crates';
 import { bindCratesDoc, crates } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
-import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import type { FindSpot } from './cratesHere';
+import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
-import { outRefusal, packPageHtml, renderPackApp } from './packApp';
-import type { PackPage } from './packApp';
+import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
+import type { PackAppDeps, PackPage } from './packApp';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
-const page = (over: Partial<PackPage> = {}): PackPage => ({ pack: noOre(), arms: null, crates: [], me: ann.key, mayPutOut: () => false, refused: '', ...over });
+const page = (over: Partial<PackPage> = {}): PackPage => ({
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+});
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
@@ -45,9 +48,9 @@ describe('the PACK page', () => {
   });
 
   it('says why no crate came of it, in place of what one is for', () => {
-    const said = words({ refused: outRefusal('no floor') });
+    const said = words({ refused: outRefusal('no floor', 'crate') });
     expect(said).toMatch(/📦 PUT A CRATE DOWN HERE There is no free floor for a crate here\.$/);
-    expect((['coming', 'bare', 'many'] as const).map(outRefusal)).toEqual([
+    expect((['coming', 'bare', 'many'] as const).map((why) => outRefusal(why, 'crate'))).toEqual([
       'This room is still coming in: try again in a moment.',
       'Nobody has furnished this module yet. Its owner has to come here first.',
       'There are 24 crates in this room already.',
@@ -76,6 +79,60 @@ describe('the PACK page', () => {
   });
 });
 
+describe('giving some of what is in the pack to somebody', () => {
+  const cy = { key: 'cy-key', name: 'Cy' };
+  const pack = oreOf({ iron: 20, ice: 5 });
+  const gives = (kind: string): number => ({ iron: 20, ice: 5 })[kind] ?? 0;
+  const sack = (over: Partial<Crate> = {}): Crate => crate('sack-a', { label: { by: ann, at: 1, opens: [cy] }, ore: oreOf({ iron: 8 }), ...over });
+
+  it('is there as long as there is something in it and somebody here, and asks who it is for', () => {
+    for (const nobody of [{ pack, people: [] }, { people: [bo, cy] }]) expect(words(nobody)).not.toContain('GIVE');
+    expect(words({ pack, people: [bo, cy] })).toContain('🎁 GIVE SOME OF IT TO BO &lt;B&gt; CY Pick one of them here, or tap their fox. ✋');
+    expect(buttons({ pack, people: [bo, cy] })).toEqual(['to:bo-key', 'to:cy-key', 'pick', 'jack', 'new']);
+  });
+
+  it('has a button for each kind there is, with as much as goes at a press, and says how it gets to them', () => {
+    const to = { pack, people: [bo, cy], to: cy, gives };
+    expect(words(to)).toContain('CY 1 10 ALL 10 IRON ORE 5 ICE It waits in a sack beside you until Cy takes it. Until then you can take it back. ✋');
+    expect(buttons(to)).toEqual(['to:bo-key', 'to:cy-key', 'amount:1', 'amount:10', 'amount:all', 'give:iron', 'give:ice', 'pick', 'jack', 'new']);
+    expect(words({ ...to, amount: 1 })).toContain('ALL 1 IRON ORE 1 ICE It');
+    expect(words({ ...to, amount: 'all' })).toContain('ALL 20 IRON ORE 5 ICE It');
+    // Who it is and how much are to be seen in the chips themselves.
+    const lit = (over: Partial<PackPage>): string[] => [...packPageHtml(page({ ...to, ...over })).matchAll(/data-press="([^"]*)"[^>]*aria-pressed="true"/g)].map(([, what]) => what);
+    expect([lit({}), lit({ to: bo, amount: 'all' })]).toEqual([['to:cy-key', 'amount:10'], ['to:bo-key', 'amount:all']]);
+  });
+
+  it('says why there is nothing to give: a full sack, or a full ship, or no floor for it', () => {
+    const none = { pack, people: [cy], to: cy };
+    expect(words(none)).toContain('Your sack for Cy is full.');
+    expect(words({ ...none, left: 0 })).toContain('The ship can carry no more ore, in a sack either.');
+    const refused = words({ ...none, gives, notGiven: outRefusal('no floor', 'sack') });
+    expect(refused).toContain('5 ICE There is no free floor for a sack here. ✋');
+    expect(refused).not.toContain('It waits');
+  });
+
+  it('lists the sacks that are the player’s, or for them, and none between others', () => {
+    const theirs = sack({ id: 'sack-b', label: { by: bo, at: 2, opens: [ann] }, ore: oreOf({ ice: 2 }) });
+    const others = sack({ id: 'sack-c', label: { by: bo, at: 3, opens: [cy] } });
+    const crates = [sack(), theirs, others, crate('crate-a')];
+    const said = words({ crates });
+    expect(said).toMatch(/Ore is dug [^.]+\. YOUR SACK FOR CY · 8 \/ 50 8 iron ore\. TAKE IT BACK BO &lt;B&gt;’S SACK FOR YOU · 2 \/ 50 2 ice\. TAKE IT ✋ .* CRATES IN THIS ROOM · 1 YOUR CRATE/);
+    expect(buttons({ crates })).toEqual(['fetch:sack-a', 'fetch:sack-b', 'pick', 'jack', 'new']);
+    // But for one that was put away, which who edits the room can put out again.
+    const away = { crates: [{ ...others, stands: false }], mayPutOut: () => true };
+    expect(words(away)).toContain('BO &lt;B&gt;’S SACK FOR CY · 8 / 50 8 iron ore. It was put away, with what is in it. PUT IT OUT');
+    expect(buttons(away)).toEqual(['out:sack-c', 'pick', 'jack', 'new']);
+  });
+
+  it('leaves an empty sack out, but tells its owner of what came out of it twice', () => {
+    const gone = { ore: noOre(), stands: false };
+    expect(words({ crates: [sack(gone)] })).not.toContain('SACK');
+    const owes = sack({ ...gone, owes: oreOf({ iron: 3 }) });
+    expect(words({ crates: [owes] })).toContain('YOUR SACK FOR CY · 0 / 50 It is empty. 3 iron ore came out of it twice. What goes in next makes up for that first. ✋');
+    expect([buttons({ crates: [owes] }), words({ crates: [owes], me: cy.key })]).toEqual([['pick', 'jack', 'new'], expect.not.stringContaining('SACK')]);
+  });
+});
+
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -90,16 +147,26 @@ describe('the page as it is on the phone', () => {
     writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   });
 
-  it('has the player pick something up, or get a pallet jack, says what is in their arms, and puts a crate down', async () => {
+  // (The page is wired up once, for as long as the game runs.)
+  let on: ((e: unknown) => Promise<void>) | undefined;
+  let up = true;
+  const host = {
+    innerHTML: '', classList: { contains: () => up }, querySelector: () => null, contains: () => false,
+    addEventListener: (type: string, heard: typeof on) => { if (type === 'click') on = heard; },
+  };
+  const press = (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } });
+  const phone = ({ people = () => [], left = () => Infinity, spot = { x: 2, z: 2 } }: Partial<Pick<PackAppDeps, 'people' | 'left'>> & { spot?: ReturnType<FindSpot> } = {}) => {
     vi.stubGlobal('document', { activeElement: null });
-    let on: ((e: unknown) => Promise<void>) | undefined;
-    const host = {
-      innerHTML: '', classList: { contains: () => true }, querySelector: () => null, contains: () => false,
-      addEventListener: (type: string, heard: typeof on) => { if (type === 'click') on = heard; },
+    const deps = {
+      editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
+      people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
     };
-    const press = (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } });
-    const deps = { editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn() };
-    const show = () => renderPackApp(host as unknown as HTMLElement, deps);
+    return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
+  };
+  const reads = (): string => host.innerHTML.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+
+  it('has the player pick something up, or get a pallet jack, says what is in their arms, and puts a crate down', async () => {
+    const { deps, show } = phone();
     show();
     expect(host.innerHTML).toContain('PICK SOMETHING UP');
     await press('pick');
@@ -111,5 +178,76 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  describe('🎁 gives', () => {
+    const cy = { key: 'cy-key', name: 'Cy' };
+    beforeEach(() => { store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20, ice: 5 })); });
+
+    it('as much as is picked to whoever is picked, beside the player and towards them, and it can be fetched back', async () => {
+      const { deps, show } = phone({ people: () => [bo, cy] });
+      show();
+      expect(reads()).toContain('Pick one of them here');
+      await press('to:cy-key');
+      await press('give:iron');
+      expect(crates()).toMatchObject([{ label: { by: ann, opens: [cy] }, ore: oreOf({ iron: 10 }), stands: true }]);
+      expect(deps.findFor.mock.calls).toEqual([[cy]]);
+      await press('amount:all');
+      await press('give:iron');
+      await press('amount:1');
+      await press('give:ice');
+      const [{ id, ore }] = crates();
+      expect([crates().length, ore, reads().includes('YOUR SACK FOR CY · 21 / 50')]).toEqual([1, oreOf({ iron: 20, ice: 1 }), true]);
+      await press(`fetch:${id}`);
+      expect(deps.fetch.mock.calls).toEqual([[id]]);
+      // It comes out again, once somebody put it away, close by as well.
+      deleteFurnitureItem(id);
+      await press(`out:${id}`);
+      expect([crates()[0].stands, deps.done.mock.calls, deps.find.mock.calls]).toEqual([true, [['📦 The sack is out again.']], []]);
+      await press('amount:10');
+    });
+
+    it('to whose fox was tapped, or to the only one here, and to nobody else in their place as they leave', async () => {
+      let people: Named[] = [bo, cy];
+      const { show } = phone({ people: () => people });
+      show(cy.key);
+      expect(reads()).toContain('until Cy takes it');
+      show();
+      expect(reads()).toContain('Pick one of them here');
+      people = [bo];
+      show();
+      expect(reads()).toContain('until Bo &lt;b&gt; takes it');
+      people = [cy];
+      keepPackAppUp();
+      expect(reads()).toContain('GIVE SOME OF IT TO CY Pick one of them here');
+      await press('give:iron');
+      expect(crates()).toEqual([]);
+      // It is only brought up to date while it is to be seen.
+      up = false;
+      people = [];
+      keepPackAppUp();
+      expect(reads()).toContain('GIVE SOME OF IT TO CY');
+      up = true;
+      keepPackAppUp();
+      expect(reads()).not.toContain('GIVE');
+    });
+
+    it('nothing where there is no floor for a sack, and says so until the next press', async () => {
+      const { show } = phone({ people: () => [cy], spot: null });
+      show();
+      await press('give:iron');
+      expect([crates(), reads().includes('There is no free floor for a sack here.')]).toEqual([[], true]);
+      await press('amount:10');
+      expect(reads()).not.toContain('There is no free floor');
+      await press('give:iron');
+      show();
+      expect(reads()).not.toContain('There is no free floor');
+    });
+
+    it('nothing aboard a ship that can carry no more', () => {
+      const { show } = phone({ people: () => [cy], left: () => 0 });
+      show();
+      expect(reads()).toContain('The ship can carry no more ore, in a sack either.');
+    });
   });
 });

@@ -286,6 +286,7 @@ describe('🧱 building materials', () => {
     addMaterials(mats({ beam: 50 }));
     const all = (): number[] => [crateOf(id)!.ore.beam!, stock().beam, crateOf(id)!.ore.plate!, stock().plate];
     const before = all();
+    expect([atHand(at()).spare.beam, atHand(at()).stuck.beam, atHand(at()).stuck.insulation]).toEqual([4, stock().beam - 4, 0]);
     expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(4);
     expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(0);
     expect(await moveCargo(id, 'out', 'plate', Infinity, at())).toBe(1);
@@ -598,6 +599,11 @@ describe('a crate itself', () => {
     letOpen(other, bo);
     play(bo);
     expect(names()).toEqual([other]);
+    // Not again as it is emptied, and filled once more.
+    await moveCargo(id, 'out', 'iron', 5, at());
+    expect(names()).toEqual([]);
+    await moveCargo(id, 'in', 'iron', 5, at());
+    expect(names()).toEqual([]);
     await moveCargo(id, 'out', 'iron', 5, at());
     enter(room);
     expect([names(), names()]).toEqual([[other], []]);

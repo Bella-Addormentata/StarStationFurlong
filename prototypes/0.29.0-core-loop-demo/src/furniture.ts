@@ -132,6 +132,7 @@ import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
 import { buildPalletJack } from "./palletJackBuild";
+import { buildSack } from "./sackBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -225,6 +226,7 @@ export type FurnitureKind =
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
   | "cargo-crate"
+  | "gift-sack"
   | "pallet-jack"
   | "faucet-dish"
   | "roulette-table"
@@ -5485,6 +5487,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left, and one looks down into it.)
       eye: { x: 0.42, y: 1.8, z: -1.35 },
       anchor: { x: 0.36, y: 0.42, z: 0 },
+    },
+  },
+  // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.
+  // Nobody bumps into it. Who it is for takes that out with a click: World goes there.
+  "gift-sack": {
+    kind: "gift-sack",
+    build: buildSack,
+    footprint: null,
+    functions: ["giftSack"],
+    device: {
+      kind: "giftSack",
+      front: { x: 0, z: -0.75 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.6, z: -1.2 },
+      anchor: { x: 0, y: 0.3, z: 0 },
     },
   },
   // 🛒 The pallet jack that moves what is too big or too heavy for a fox's arms (arms.ts). It

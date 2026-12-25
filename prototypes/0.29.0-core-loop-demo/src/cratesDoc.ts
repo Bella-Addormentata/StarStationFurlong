@@ -19,16 +19,16 @@
 
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
-import { MOST_CRATED, asCrateCount, asCrateLabel, inCrate, mostCount, noCount } from './crates';
+import { MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, inCrate, isSack, mostCount, noCount } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
-import type { FurnitureItem } from './furniture';
+import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { moreOre, noOre, oreTotal } from './ore';
 
-/** (Nothing but a crate has an id like a crate's: whoever puts one out again writes over
- *  whatever has that id.) */
-const LABEL = /^crate:(crate-\w{1,16})$/;
-const COUNT = /^pack:(crate-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, or 🎁 a sack, has an id like theirs: whoever puts one out again
+ *  writes over whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack)-\w{1,16}):\w{1,16}$/;
 
 let boundDoc: Y.Doc | null = null;
 let visit = 0;
@@ -86,11 +86,18 @@ function cratesIn(doc: Y.Doc): Crate[] {
   }
   labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
   return labels.map(([id, label]) => ({
-    id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === 'cargo-crate',
+    id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === crateKind(id),
   }));
 }
 
+/** What stands there for it: a crate, or 🎁 a sack. */
+export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : 'cargo-crate');
+
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
+
+/** Do as many crates stand here as there can be in one room? (🎁 There is no end to the sacks:
+ *  one player has no more than one for another.) */
+export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && !isSack(id)).length >= MAX_CRATES;
 
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. */
@@ -125,4 +132,11 @@ export function writeCrate(id: string, label: CrateLabel, item?: FurnitureItem):
     boundDoc!.getMap('crates').set(`crate:${id}`, label);
     if (item) writeFurnitureItem(item);
   });
+}
+
+/** 🎁 Write down once more where one stands: whoever takes it away in the same moment, as they
+ *  see nothing more in it, doesn't then. (A change beats a removal that had not heard of it.) */
+export function standOn(id: string): void {
+  const at = docAlive() ? placedFurnitureIn(boundDoc!, id) : null;
+  if (at) writeFurnitureItem({ id, kind: at.kind, pos: { x: at.x, z: at.z }, rot: at.rot, movable: at.movable });
 }

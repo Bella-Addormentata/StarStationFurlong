@@ -1,10 +1,10 @@
 /**
- * 🎒 The SpacePhone's PACK app: the ore and ice that the player carries (orePack.ts), a
- * crate to put down beside them, and the crates in this room (crates.ts): whose they are,
- * what is in them and who can open them. One that was put away with something in it, as the
- * room was given another set of furniture, comes out again from here. ✋ And it is where
- * who has no keyboard starts to pick something up, and 🛒 where everybody gets a pallet jack
- * (armsUI.ts).
+ * 🎒 The SpacePhone's PACK app: the ore and ice that the player carries (orePack.ts), 🎁 some
+ * of it to give to a friend who is here (sacksHere.ts), a crate to put down beside them, and
+ * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
+ * One that was put away with something in it, as the room was given another set of furniture,
+ * comes out again from here. ✋ And it is where who has no keyboard starts to pick something
+ * up, and 🛒 where everybody gets a pallet jack (armsUI.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
  * What it says is pinned by packApp.test.ts.
@@ -14,53 +14,84 @@ import { JACK } from './arms';
 import type { Held } from './arms';
 import { withThem } from './armsBar';
 import { cargoList } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import type { Crate } from './crates';
+import { CRATE_LIMIT, MAX_CRATES, isSack, mayOpen } from './crates';
+import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain } from './cratesHere';
 import type { FindSpot, NotOut } from './cratesHere';
-import { crateTitle, opensLine, owesLine } from './cratePanel';
+import { AMOUNTS, amountChips, crateTitle, moveRefusal, opensLine, owesLine } from './cratePanel';
+import type { Amount } from './cratePanel';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
-import { PANEL_BAD, panelBar, panelButton, panelLine, panelTitle, showLive } from './machinePanel';
+import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
 import { ORES, oreTotal } from './ore';
-import type { OreCount } from './ore';
+import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, readPack, subscribePack } from './orePack';
 import { wireButtonKeys } from './phoneKeys';
+import { sackTitle } from './sacks';
+import { givable, give } from './sacksHere';
 
 export interface PackPage {
   pack: OreCount;
   /** What the player has in their arms, or a pallet jack that they have by the handle. */
   arms: Held | null;
-  /** All the crates of this room. */
+  /** 🎁 The players who are here, which of them the player gives something to, and how much
+   *  goes at a press. */
+  people: readonly Named[];
+  to: Named | null;
+  amount: Amount;
+  /** How much of a kind they can give them. */
+  gives(kind: OreKind): number;
+  /** Units that the ship around them can still carry. */
+  left: number;
+  /** All the crates of this room, 🎁 and the sacks. */
   crates: readonly Crate[];
   /** The player's key. */
   me: string;
   /** May the player put out one that was put away? */
   mayPutOut(crate: Crate): boolean;
-  /** Why nothing came of the last button, if so. */
+  /** Why nothing came of the last button, if so: to give something, or any other. */
+  notGiven: string;
   refused: string;
 }
 
-/** Why no crate was put out. */
-export const outRefusal = (why: NotOut): string => ({
+/** Why no crate was put out, 🎁 or no sack. */
+export const outRefusal = (why: NotOut, what: 'crate' | 'sack'): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
   many: `There are ${MAX_CRATES} crates in this room already.`,
-  'no floor': 'There is no free floor for a crate here.',
+  'no floor': `There is no free floor for a ${what} here.`,
 }[why]);
 
 function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
-  const held = oreTotal(ore);
+  const [held, sack] = [oreTotal(ore), isSack(id)];
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
-    panelLine(`<b>${esc(crateTitle(label, me))}</b> · ${held} / ${CRATE_LIMIT}`, 'color:#f0c060;'),
+    panelLine(`<b>${esc((sack ? sackTitle : crateTitle)(label, me))}</b> · ${held} / ${CRATE_LIMIT}`, 'color:#f0c060;'),
     panelLine(held > 0 ? `${cargoList(ore)}.` : 'It is empty.', 'color:#e0e2ee;'),
     owesLine(crate),
-    stands ? panelLine(esc(opensLine(label, me))) : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
+    stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
+    sack && stands ? panelButton(label.by.key === me ? 'TAKE IT BACK' : 'TAKE IT', `fetch:${id}`) : '',
     may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
   ].join('')}</div>`;
+}
+
+/** 🎁 Giving some of what is in the pack to somebody who is here. */
+function givePart({ pack, people, to, amount, gives, left, notGiven }: PackPage): string {
+  if (oreTotal(pack) === 0 || people.length === 0) return '';
+  const who = panelLine('🎁 GIVE SOME OF IT TO') + panelChips(people.map(({ key, name }) => panelChip(esc(name.toUpperCase()), `to:${key}`, key === to?.key)));
+  if (!to) return who + panelLine('Pick one of them here, or tap their fox.');
+  const kinds = ORES.flatMap(({ kind, name, css }) => {
+    const units = Math.min(gives(kind), amount === 'all' ? Infinity : amount);
+    return units > 0 ? [panelChip(`${units} ${name.toUpperCase()}`, `give:${kind}`, undefined, css)] : [];
+  });
+  return [
+    who,
+    amountChips(amount),
+    kinds.length > 0 ? panelChips(kinds) : panelLine(left > 0 ? `Your sack for ${esc(to.name)} is full.` : 'The ship can carry no more ore, in a sack either.', PANEL_BAD),
+    notGiven ? panelLine(notGiven, PANEL_BAD) : panelLine(`It waits in a sack beside you until ${esc(to.name)} takes it. Until then you can take it back.`),
+  ].join('');
 }
 
 /** What they have with them beside their pack, and what they can do about it from here. */
@@ -71,14 +102,19 @@ function armsPart(arms: Held | null): string {
 }
 
 export function packPageHtml(page: PackPage): string {
-  const { pack, arms, refused } = page;
+  const { pack, arms, me, refused } = page;
   const held = oreTotal(pack);
   // (An empty one that was put away is of no interest to anybody.)
-  const here = page.crates.filter((crate) => crate.stands || page.mayPutOut(crate));
+  const here = page.crates.filter((crate) => !isSack(crate.id) && (crate.stands || page.mayPutOut(crate)));
+  // (Nor is a sack between two others. One's own says why nothing came of it.)
+  const sacks = page.crates.filter((crate) => isSack(crate.id) && (page.mayPutOut(crate)
+    || (mayOpen(crate.label, me) && (crate.stands || (crate.label.by.key === me && oreTotal(crate.owes) > 0)))));
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
     ...ORES.filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
+    givePart(page),
+    ...sacks.map((sack) => crateCard(sack, page)),
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. Fill it for yourself or for a friend: you say who can open it.`),
@@ -96,36 +132,80 @@ export interface PackAppDeps {
   done(text: string): void;
   /** Put the phone away, and have the player pick out what to pick up, or to lift… */
   pick(): void;
-  /** 🛒 …or get a pallet jack. */
+  /** 🛒 …or get a pallet jack… */
   jack(): void;
+  /** 🎁 …or go to a sack, for what is in it. */
+  fetch(id: string): void;
+  /** The players who are here. */
+  people(): readonly Named[];
+  /** A free spot for a sack, beside the player and towards one of them. */
+  findFor(friend?: Named): FindSpot;
+  /** Units that the ship around them can still carry (devices.ts cargoLeft). */
+  left(): number;
 }
 
 let show: (() => void) | null = null;
 let deps: PackAppDeps;
 let refused = '';
+let notGiven = '';
+let amount: Amount = 10;
+/** The key of whom the player gives something to. */
+let to: string | null = null;
 
-/** Show it in `host`, the phone's PACK view. */
-export function renderPackApp(host: HTMLElement, by: PackAppDeps): void {
+/** Who that is. The only one who is here need not be picked. (And whoever it was stays that:
+ *  as they leave and somebody else comes, a press must not give it to those.) */
+function friend(people: readonly Named[]): Named | null {
+  if (to === null && people.length === 1) to = people[0].key;
+  return people.find(({ key }) => key === to) ?? null;
+}
+
+function page(): PackPage {
+  const [people, room] = [deps.people(), deps.left()];
+  const whom = friend(people);
+  return {
+    pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
+    crates: crates(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+  };
+}
+
+async function press(what: string): Promise<void> {
+  const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
+  refused = notGiven = '';
+  if (what === 'pick') deps.pick();
+  else if (what === 'jack') deps.jack();
+  else if (verb === 'fetch') deps.fetch(of);
+  else if (verb === 'to') to = of;
+  else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
+  else if (verb === 'give') {
+    const [whom, ore] = [friend(deps.people()), ORES.find(({ kind }) => kind === of)];
+    const given = whom && ore ? await give(whom, ore.kind, amount === 'all' ? Infinity : amount, () => deps.left(), deps.findFor(whom)) : 0;
+    if (typeof given === 'string') notGiven = given === 'unsaved' ? moveRefusal(given) : outRefusal(given, 'sack');
+  } else {
+    const put = verb === 'out' ? putOutAgain(of, isSack(of) ? deps.findFor() : deps.find) : newCrate(deps.find);
+    if (typeof put === 'string') refused = outRefusal(put, isSack(of) ? 'sack' : 'crate');
+    else if (verb === 'out') deps.done(`📦 The ${isSack(of) ? 'sack' : 'crate'} is out again.`);
+    else deps.done('📦 Your crate is down. Walk up to it to put something in, and to say who else can open it.');
+  }
+}
+
+/** Show it in `host`, the phone's PACK view. `whom`: the key of somebody here to give
+ *  something to. */
+export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string | null = null): void {
   deps = by;
-  refused = '';
+  to = whom;
+  refused = notGiven = '';
   if (show) {
     show();
     return;
   }
   wireButtonKeys(host);
-  show = showLive(host, {
-    html: () => packPageHtml({ pack: readPack(), arms: inArms(), crates: crates(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), refused }),
-    press(what) {
-      if (what === 'pick') return deps.pick();
-      if (what === 'jack') return deps.jack();
-      const again = what.startsWith('out:') ? what.slice(4) : null;
-      const put = again ? putOutAgain(again, deps.find) : newCrate(deps.find);
-      refused = typeof put === 'string' ? outRefusal(put) : '';
-      if (typeof put !== 'string') deps.done(again ? '📦 The crate is out again.' : '📦 Your crate is down. Walk up to it to put something in, and to say who else can open it.');
-    },
-  });
-  // (Kept up while it is on screen. As it opens it is drawn anyway.)
-  const keepUp = (): void => { if (host.classList.contains('active')) show!(); };
-  subscribePack(keepUp);
-  subscribeCrates(keepUp);
+  show = showLive(host, { html: () => packPageHtml(page()), press });
+  // (As it opens it is drawn anyway.)
+  keepPackAppUp = () => { if (host.classList.contains('active')) show!(); };
+  subscribePack(() => keepPackAppUp());
+  subscribeCrates(() => keepPackAppUp());
 }
+
+/** Bring it up to date while it is on screen: whenever something moves, and once a second
+ *  (main.ts tendBuilds), as others come and go. */
+export let keepPackAppUp = (): void => {};

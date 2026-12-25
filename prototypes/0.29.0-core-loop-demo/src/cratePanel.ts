@@ -8,7 +8,7 @@
 import { ARMS_UNITS } from './arms';
 import { CARGO, cargoList, cargoName, unitsOf } from './cargo';
 import type { CargoKind } from './cargo';
-import { CRATE_LIMIT, MAX_NAMED, mayOpen } from './crates';
+import { CRATE_LIMIT, MAX_NAMED, isSack, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
@@ -18,10 +18,12 @@ import type { Materials } from './moduleBuild';
 import { listed, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { givenToYou } from './sacks';
 
 /** How much goes at a press. */
 export type Amount = 1 | 10 | 'all';
 export const AMOUNTS: readonly Amount[] = [1, 10, 'all'];
+export const amountChips = (amount: Amount): string => panelChips(AMOUNTS.map((n) => panelChip(n === 'all' ? 'ALL' : `${n}`, `amount:${n}`, n === amount)));
 
 export interface CrateState {
   crate: Crate;
@@ -68,10 +70,13 @@ export const crateTitle = ({ by }: CrateLabel, me: string): string => (by.key ==
  *  '' for nothing. */
 export const owesLine = ({ owes }: Pick<Crate, 'owes'>): string => (oreTotal(owes) > 0 ? panelLine(`${cargoList(owes)} came out of it twice. What goes in next makes up for that first.`, PANEL_BAD) : '');
 
-/** What a player is told of crates that were left for them (cratesHere.ts leftForMe). */
+/** What a player is told of crates and sacks that were left for them (cratesHere.ts
+ *  leftForMe). */
 export function leftForYou(crates: readonly Crate[]): string {
+  const sacks = crates.filter(({ id }) => isSack(id)).length;
+  if (sacks === crates.length) return givenToYou(crates);
   const [{ label: { by }, ore }] = crates;
-  return crates.length > 1 ? `📦 ${crates.length} crates here have your name on them.` : `📦 ${by.name} left a crate here for you: ${cargoList(ore)}.`;
+  return crates.length > 1 ? `📦 ${crates.length} crates${sacks > 0 ? ' and sacks' : ''} here have your name on them.` : `📦 ${by.name} left a crate here for you: ${cargoList(ore)}.`;
 }
 
 /** Why nothing was moved. */
@@ -143,7 +148,7 @@ export function cratePanelHtml(state: CrateState): string {
     ...CARGO.map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
       .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)),
     owesLine(crate),
-    moves ? panelChips(AMOUNTS.map((n) => panelChip(n === 'all' ? 'ALL' : `${n}`, `amount:${n}`, n === amount))) : '',
+    moves ? amountChips(amount) : '',
     puttingIn(state),
     takingOut(state),
     refused ? panelLine(refused, PANEL_BAD) : '',

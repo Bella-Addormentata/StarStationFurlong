@@ -137,8 +137,10 @@ import { readShipRoute } from './shipRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
 import { cargoList } from './cargo';
 import { noOre, oreTotal } from './ore';
+import { isSack } from './crates';
 import { crateOf } from './cratesDoc';
 import { isMine } from './cratesHere';
+import { whoseWords } from './sacks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -2760,12 +2762,12 @@ class RoomEditController {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
       return;
     }
-    // 📦 Nor one's own crate with something in it. Somebody else's goes with all that
-    // is in it, and they can put it out again (cratesHere.ts putOutAgain).
+    // 📦 Nor one's own crate or 🎁 sack with something in it. Somebody else's goes with all
+    // that is in it, and they can put it out again (cratesHere.ts putOutAgain).
     const crate = crateOf(itemId);
     const crated = oreTotal(crate?.ore ?? noOre());
     if (crate && crated > 0 && isMine(crate)) {
-      showHint("CAN'T REMOVE — there is something in your crate. Walk up to it and take that out first.", 3200);
+      showHint(`CAN'T REMOVE — there is something in your ${isSack(itemId) ? 'sack. Take that back' : 'crate. Walk up to it and take that out'} first.`, 3200);
       return;
     }
     // 🚏 Nor what the ship's route needs aboard, or flies on.
@@ -2826,7 +2828,8 @@ class RoomEditController {
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone.
-    if (item.kind !== 'cargo-crate') addToRoomInventory(activeRoomId(), item.kind);
+    const own = item.kind !== 'cargo-crate' && item.kind !== 'gift-sack';
+    if (own) addToRoomInventory(activeRoomId(), item.kind);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
     //    stands, AND devices bake world-space fronts/poses off the fresh grid).
@@ -2854,10 +2857,10 @@ class RoomEditController {
     // 🖍 …and a chalkboard's marks with it.
     if (isChalkboardKind(item.kind)) forgetChalkboard(itemId);
 
-    if (item.kind === 'cargo-crate') {
+    if (!own) {
       showHint(crate && crated > 0
-        ? `Put ${crate.label.by.name}'s crate away, with ${cargoList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
-        : 'The empty crate is gone.', 4200);
+        ? `Put ${whoseWords(crate)} away, with ${cargoList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
+        : `The empty ${isSack(itemId) ? 'sack' : 'crate'} is gone.`, 4200);
       return;
     }
     showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).`, 3200);

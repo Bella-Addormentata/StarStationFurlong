@@ -14,6 +14,9 @@
  * unit without having heard of each other both have it: the crate `owes` one then, and the
  * next one put in makes up for that.
  *
+ * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
+ * records go (sacksHere.ts).
+ *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
@@ -64,6 +67,9 @@ export interface Crate {
   /** It stands in the room. One that doesn't was put away, with what is in it. */
   stands: boolean;
 }
+
+/** 🎁 Is it a sack, by what it is called? */
+export const isSack = (id: string): boolean => id.startsWith('sack-');
 
 export const noCount = (): CrateCount => ({ in: noOre(), out: noOre() });
 

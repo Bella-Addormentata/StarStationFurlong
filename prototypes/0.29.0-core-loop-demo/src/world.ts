@@ -317,6 +317,8 @@ import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
 import type { Crate, Named } from "./crates";
 import { showCrate } from "./crateBuild";
+import { showSack } from "./sackBuild";
+import { goToSack } from "./sackUI";
 import { crateOf, crates } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
@@ -434,6 +436,10 @@ interface OutsideDrawing {
    *  something among it over or under the room. */
   byWall: XZPoint[][] | null;
 }
+
+/** How high a fox is, m, and half its width, for who points at one. */
+const FOX_HIGH = 1.35;
+const FOX_HALF = 0.32;
 
 /**
  * A networked peer replica: a full fox rig plus interpolation state (issue #21
@@ -5033,8 +5039,8 @@ export class World {
     }
   }
 
-  /** 📦 What is in each crate and what it says on it, whenever anything about the
-   *  crates changes, and on one that has only just come to stand there. */
+  /** 📦 What is in each crate and 🎁 sack and what it says on it, whenever anything about
+   *  them changes, and on one that has only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
@@ -5042,10 +5048,11 @@ export class World {
     const same = now === this.cratesShown;
     this.cratesShown = now;
     for (const { id, kind } of FURNITURE) {
-      const group = kind === "cargo-crate" ? this.furnitureGroups.get(id) : undefined;
+      const show = kind === "cargo-crate" ? showCrate : kind === "gift-sack" ? showSack : null;
+      const group = show && this.furnitureGroups.get(id);
       if (!group || (same && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
-      showCrate(group, crateOf(id));
+      show(group, crateOf(id));
     }
   }
 
@@ -5583,6 +5590,21 @@ export class World {
       positions.push({ x: pos.x, z: pos.z });
     }
     return positions;
+  }
+
+  /** 🎁 Whose fox a ray meets, or passes near enough by for a finger, by rig id, and how
+   *  far off: the first of them, or null. */
+  public foxUnder(ray: THREE.Ray): { id: string; far: number } | null {
+    let first: { id: string; far: number } | null = null;
+    const [top, met] = [new THREE.Vector3(), new THREE.Vector3()];
+    for (const [id, { rig }] of this.remotePlayers) {
+      const foot = rig.masterGroup.position;
+      top.copy(foot).setY(foot.y + FOX_HIGH);
+      if (ray.distanceSqToSegment(foot, top, met) > FOX_HALF ** 2) continue;
+      const far = met.distanceTo(ray.origin);
+      if (!first || far < first.far) first = { id, far };
+    }
+    return first;
   }
 
   /** Despawn every remote player replica (room re-bootstrap). */
@@ -8029,6 +8051,12 @@ export class World {
     // 🛒 A jack has no panel: whoever clicks it has it by the handle.
     if (device.kind === "palletJack") {
       this.onPickUp?.(deviceId);
+      return;
+    }
+
+    // 🎁 Nor has a sack: whoever it is for takes out what is in it.
+    if (device.kind === "giftSack") {
+      goToSack(deviceId, this.player);
       return;
     }
 

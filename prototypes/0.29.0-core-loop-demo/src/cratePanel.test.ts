@@ -52,6 +52,10 @@ describe('whose it is and who opens it', () => {
   it('is a friend’s to hear of as they come in', () => {
     expect(leftForYou([crate({ iron: 20, ice: 1 }, [bo])])).toBe('📦 Ann left a crate here for you: 20 iron ore and 1 ice.');
     expect(leftForYou([crate({ iron: 1 }, [bo]), crate({ iron: 2 }, [bo])])).toBe('📦 2 crates here have your name on them.');
+    // 🎁 Sacks have words of their own, but for those that they hear of together with a crate.
+    const sack = { ...crate({ iron: 3 }, [bo]), id: 'sack-a' };
+    expect(leftForYou([sack])).toBe('🎁 Ann has something for you: 3 iron ore. Click the sack with your name on it to take it.');
+    expect(leftForYou([crate({ iron: 1 }, [bo]), sack])).toBe('📦 2 crates and sacks here have your name on them.');
   });
 });
 
