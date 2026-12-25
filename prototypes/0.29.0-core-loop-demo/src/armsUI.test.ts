@@ -98,8 +98,10 @@ const frames = (): string[] => scene.children.filter((it) => it instanceof THREE
   .map((it) => `${it.position.x},${it.position.z} ${(it as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHexString()}`).sort();
 const AMBER = 'f0c060';
 const GREEN = '2fe6a0';
+/** A click along this ray, with a door so far away on it. */
+const clickOn = (ray: THREE.Raycaster, door = Infinity): boolean => arms.click(ray, () => door);
 /** A click straight down on the floor there, or on what stands on it. */
-const click = (x: number, z: number): boolean => arms.click(new THREE.Raycaster(new THREE.Vector3(x, 5, z), new THREE.Vector3(0, -1, 0)));
+const click = (x: number, z: number, door?: number): boolean => clickOn(new THREE.Raycaster(new THREE.Vector3(x, 5, z), new THREE.Vector3(0, -1, 0)), door);
 const holds = (): boolean => !!(player as unknown as { character: { held: unknown } }).character.held;
 
 beforeAll(async () => {
@@ -153,8 +155,8 @@ describe('picking something up', () => {
     arms.update(clock);
     expect(says()).toBe('✋ Tap what you want to pick up. CANCEL');
     expect(frames()).toEqual([`-3,2 ${AMBER}`, `2.5,0.5 ${AMBER}`]);
-    // A click on anything else is none of its business, on the sofa too.
-    expect([click(0, 2), click(0, -4)]).toEqual([false, false]);
+    // A click beside all that is none of its business. A sofa stays, and the player hears why.
+    expect([click(0, 2), said.hints.splice(0), click(0, -4), said.hints.splice(0)]).toEqual([false, [], true, ['That is too big to carry in your arms.']]);
     expect(frames()).toHaveLength(2);
     expect(click(2.5, 0.5)).toBe(true);
     expect(frames()).toEqual([`2.5,0.5 ${AMBER}`]);
@@ -175,11 +177,48 @@ describe('picking something up', () => {
   });
 
   it('takes a click on the piece, too, where the floor behind it is not in its frame', () => {
+    // (Against its side, and against its foot, which is no higher than a rug.)
+    for (const [from, falls] of [[1.2, 0.2], [0.1, 0.02]]) {
+      arms.choose();
+      const ray = new THREE.Raycaster(new THREE.Vector3(2.5, from, 4), new THREE.Vector3(0, -falls, -1).normalize());
+      expect(ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())!.z).toBeLessThan(-0.9);
+      expect(clickOn(ray)).toBe(true);
+      expect(frames()).toEqual([`2.5,0.5 ${AMBER}`]);
+      arms.cancel();
+    }
+  });
+
+  it('takes what is nearest, and nothing through that, but for a rug', () => {
+    enter('home', piece('sofa', 'sofa-back', 0, -4), piece('chair', 'armchair-left', 0, 1), piece('rug', 'rug-back', 0, 0));
+    groups.get('rug')!.children[0].scale.set(9, 0.03, 9);
+    groups.get('rug')!.children[0].position.y = 0.012;
+    groups.get('rug')!.updateMatrixWorld(true);
+    // From behind the sofa it is before the chair, and from the other side the chair is.
+    const across = (from: number): boolean => clickOn(new THREE.Raycaster(new THREE.Vector3(0, 0.5, from), new THREE.Vector3(0, 0, -Math.sign(from))));
     arms.choose();
-    const ray = new THREE.Raycaster(new THREE.Vector3(2.5, 1.2, 4), new THREE.Vector3(0, -0.2, -1).normalize());
-    expect(ray.ray.at(6 / ray.ray.direction.length(), new THREE.Vector3()).z).toBeLessThan(-1);
-    expect(arms.click(ray)).toBe(true);
-    expect(frames()).toEqual([`2.5,0.5 ${AMBER}`]);
+    expect([across(-9), said.hints.splice(0), frames().length]).toEqual([true, ['That is too big to carry in your arms.'], 1]);
+    // Right beside the chair it is a click on its frame, though the rug is all there is to hit.
+    groups.get('chair')!.children[0].scale.setScalar(0.1);
+    groups.get('chair')!.updateMatrixWorld(true);
+    expect([click(2, -2), click(0.3, 1.3), said.hints]).toEqual([false, true, []]);
+    arms.cancel();
+    arms.choose();
+    groups.get('chair')!.children[0].scale.setScalar(1);
+    groups.get('chair')!.updateMatrixWorld(true);
+    expect([across(9), frames(), said.hints]).toEqual([true, [`0,1 ${AMBER}`], []]);
+  });
+
+  it('leaves a click on a door to the door, whatever is behind it', () => {
+    arms.choose();
+    // (The ray starts 5 m above the floor, and the box that stands for the chair is 0.8 m high.)
+    expect([click(2.5, 0.5, 4.1), click(0, -4, 4.1), click(-2.72, 2.28, 4.1), frames().length, said.hints]).toEqual([false, false, false, 2, []]);
+    expect([click(2.5, 0.5, 4.3), frames()]).toEqual([true, [`2.5,0.5 ${AMBER}`]]);
+    // The same goes for the frame on the floor, where there is little to hit.
+    arms.cancel();
+    arms.choose();
+    groups.get('flowers')!.children[0].scale.setScalar(0.1);
+    groups.get('flowers')!.updateMatrixWorld(true);
+    expect([click(-2.72, 2.28, 4.9), click(-2.72, 2.28, 5.1), frames()]).toEqual([false, true, [`-3,2 ${AMBER}`]]);
   });
 
   it('is called off by its button, by Esc, by the key, and by walking off', async () => {

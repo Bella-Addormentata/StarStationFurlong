@@ -1417,6 +1417,26 @@ describe('YjsSync.confirmOwnWrites — the far write\'s acknowledgment', () => {
     await sync.stop();
   });
 
+  it('asks for what these others wrote as well, all that is known of it here', async () => {
+    const nodeDoc = stationDoc();
+    const sync = await connected(nodeDoc);
+    await new Promise((r) => setTimeout(r, 50)); // its opening push has gone out
+    const [tab, player] = [new Y.Doc(), new Y.Doc()];
+    for (const [doc, key] of [[tab, 'a'], [tab, 'b'], [player, 'c']] as const) doc.getMap('dockAsks').set(key, 'asked');
+    // The node has the first half of what another tab wrote; here is all of it, and of a player.
+    Y.applyUpdate(nodeDoc, Y.encodeStateAsUpdate(tab));
+    tab.getMap('dockAsks').set('d', 'asked');
+    for (const doc of [tab, player]) Y.applyUpdate(sync.doc, Y.encodeStateAsUpdate(doc), 'server-origin');
+    sync.doc.getMap('dockAsks').set('mine', 'asked');
+    expect(await sync.confirmOwnWrites(undefined, 2000)).toBe(true);
+    expect(await sync.confirmOwnWrites(undefined, 150, [tab.clientID])).toBe(false);
+    Y.applyUpdate(nodeDoc, Y.encodeStateAsUpdate(tab));
+    // One that wrote nothing is no trouble, and to ask for oneself is nothing new.
+    for (const others of [[tab.clientID], [sync.doc.clientID, tab.clientID, 12345]]) expect(await sync.confirmOwnWrites(undefined, 2000, others)).toBe(true);
+    expect(await sync.confirmOwnWrites(undefined, 150, [tab.clientID, player.clientID])).toBe(false);
+    await sync.stop();
+  });
+
   it('asks again where the node was behind another player\'s change, whatever a game behind it too says', async () => {
     const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
     for (const answer of [undefined, 'answered']) {

@@ -1,5 +1,5 @@
-/** ✋ Two rooms and three players, one of them in two tabs, whose games lose touch with each
- *  other now and then. In a random order they pick up chairs and crates, walk from one room
+/** ✋ Two rooms and three players, one in three tabs and one in two, whose games lose touch with
+ *  each other now and then. In a random order they pick up chairs and crates, walk from one room
  *  to the other with them and set them down, put ore into the crates and take it out, and are
  *  cut off in the middle of it. Once they have all heard from each other, no unit of ore was
  *  lost or made up, no chair was lost, and each game reads the same. */
@@ -25,7 +25,7 @@ import { PACK_LIMIT, inArms, movesMade, readPack } from './orePack';
 
 const RUNS = 150;
 const LIMIT_MS = 60_000;
-const STEPS = 80;
+const STEPS = 120;
 const CHAIRS = 6;
 
 /** Numbers in [0, 1) that a seed gives, the same each time. */
@@ -42,9 +42,9 @@ function draws(seed: number): () => number {
 let clock = 0;
 
 const PEOPLE = [0, 1, 2].map((i) => ({ key: `key-${i}`, name: `Player ${i}` }));
-/** Whose game each of the four is: the last is another tab of the first's. */
-const OF_GAME = [0, 1, 2, 0];
-const GAMES = [0, 1, 2, 3];
+/** Whose game each of the six is: the last three are other tabs. */
+const OF_GAME = [0, 1, 2, 0, 0, 1];
+const GAMES = [...OF_GAME.keys()];
 const stores = PEOPLE.map(() => new Map<string, string>());
 
 class Station {
@@ -53,14 +53,14 @@ class Station {
   readonly docs: Y.Doc[][];
   readonly log: string[];
   /** Which room each game is in. */
-  readonly at = [0, 0, 1, 1];
+  readonly at = [0, 0, 1, 1, 0, 1];
   game = 0;
 
   constructor(seed: number) {
     const draw = draws(seed);
     this.pick = (n) => Math.floor(draw() * n);
-    const ids = [11, 22, 33, 44];
-    const order = [4, 3, 2, 1].map((left) => ids.splice(this.pick(left), 1)[0]);
+    const ids = [11, 22, 33, 44, 55, 66];
+    const order = GAMES.map(() => ids.splice(this.pick(ids.length), 1)[0]);
     this.docs = [0, 1].map(() => order.map((clientID) => Object.assign(new Y.Doc(), { clientID })));
     this.log = [`seed ${seed}, games ${order}`];
     for (const [i, store] of stores.entries()) {
@@ -89,12 +89,12 @@ class Station {
   }
   meet(a: number, b: number): void {
     for (const docs of this.docs) {
-      Y.applyUpdate(docs[b], Y.encodeStateAsUpdate(docs[a]));
-      Y.applyUpdate(docs[a], Y.encodeStateAsUpdate(docs[b]));
+      for (const [from, to] of [[docs[a], docs[b]], [docs[b], docs[a]]]) Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
     }
   }
   meetAll(): void {
-    for (const one of [0, 1, 2, 1, 0]) this.meet(one, one + 1);
+    const next = GAMES.slice(0, -1);
+    for (const one of [...next, ...next.reverse()]) this.meet(one, one + 1);
   }
   /** Whatever this does to the room is never heard of by anybody, as the tab closes. */
   async cut(what: () => Promise<unknown>): Promise<void> {
@@ -134,7 +134,7 @@ function allThereIs(station: Station, game: number): { ore: OreCount; chairs: nu
 
 async function step(station: Station): Promise<void> {
   const { pick, log } = station;
-  station.play(pick(4));
+  station.play(pick(GAMES.length));
   const { game } = station;
   const all = crates();
   const crate = all[pick(all.length)];
@@ -147,9 +147,10 @@ async function step(station: Station): Promise<void> {
   };
   if (pick(3) === 0) {
     // What this room has of it by now, whoever keeps it has for good.
-    const before = movesMade().moves.length;
+    const kept = (): number => movesMade().moves.filter((move) => move.kept).length;
+    const before = kept();
     await confirmMoves(async () => true, clock += 6_000);
-    if (movesMade().moves.length < before) log.push(`${game} knows that ${station.at[game]} has it`);
+    if (kept() > before) log.push(`${game} knows that ${station.at[game]} has it`);
   }
   const what = pick(24);
   if (what < 9) {
@@ -190,10 +191,11 @@ async function step(station: Station): Promise<void> {
     writeFurnitureItem({ id, kind: piece.kind, pos: { x: pick(9), z: pick(9) }, rot: piece.rot, movable: true });
     log.push(`${game} moves ${id} about`);
   } else {
-    const other = pick(6);
-    if (other > 3) station.meetAll();
+    const other = pick(GAMES.length + 2);
+    const all = other >= GAMES.length;
+    if (all) station.meetAll();
     else if (other !== game) station.meet(game, other);
-    log.push(other > 3 ? 'all meet' : `${game} meets ${other}`);
+    log.push(all ? 'all meet' : `${game} meets ${other}`);
   }
 }
 
@@ -224,7 +226,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
       const station = new Station(seed);
       const start = allThereIs(station, 0);
       expect(start.chairs).toBe(CHAIRS);
-      [station.at[0], station.at[1], station.at[2], station.at[3]] = [0, 0, 1, 1];
+      station.at.splice(0, GAMES.length, 0, 0, 1, 1, 0, 1);
       for (let i = 0; i < STEPS; i++) await step(station);
       settleAll(station);
       const story = station.log.join('\n');
@@ -232,7 +234,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
       expect(end.ore, story).toEqual(start.ore);
       expect(end.chairs, story).toBeGreaterThanOrEqual(CHAIRS);
       const first = read(station, 0);
-      for (const game of [1, 2, 3]) expect(read(station, game), story).toEqual(first);
+      for (const game of GAMES) expect(read(station, game), story).toEqual(first);
       for (const one of PEOPLE) {
         player.me = one;
         expect(oreTotal(readPack()), story).toBeLessThanOrEqual(PACK_LIMIT);
@@ -252,7 +254,7 @@ describe('✋ two rooms, and players who carry things about and lose touch now a
   }, LIMIT_MS);
 
   it('nothing at all is doubled among players who hear of each other at once', async () => {
-    for (let seed = 1000; seed < 1000 + RUNS / 8; seed++) {
+    for (let seed = 1000; seed < 1000 + RUNS / 15; seed++) {
       const station = new Station(seed);
       const start = allThereIs(station, 0);
       for (let i = 0; i < STEPS; i++) {

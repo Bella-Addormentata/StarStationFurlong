@@ -17,6 +17,7 @@ import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy 
 import type { Spot } from './armsFloor';
 import { pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
 import type { Around, NotDown } from './armsHere';
+import { pickPiece } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
@@ -39,6 +40,9 @@ const REACH = 1.4;
  *  itself changes as it walks. */
 const LOOK_MS = 500;
 const STEP_MS = 100;
+/** What is no higher than this is part of the floor, m. */
+const FLAT = 0.08;
+const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 /** The key picks up what is this close to the fox's paws, m from its edge, and those are so
  *  far before it. */
 const AT_PAW = 0.9;
@@ -223,21 +227,20 @@ export class ArmsUI {
     return was;
   }
 
-  /** A click in the room, along this ray. True if it was for something to pick up. */
-  click(ray: THREE.Raycaster): boolean {
-    const groups = this.free.flatMap((id) => this.deps.world.furnitureGroups.get(id) ?? []);
-    let part: THREE.Object3D | null = ray.intersectObjects(groups, true)[0]?.object ?? null;
-    while (part && !groups.includes(part as THREE.Group)) part = part.parent;
-    const id = part?.name ?? this.onFloor(ray.ray);
+  /** A click in the room, along this ray. True if it was for a piece to pick up: the nearest
+   *  one there. If that has to stay, the player hears why. It is not for what is behind a door
+   *  or a keypad (`farToDoor`: how far away that is). */
+  click(ray: THREE.Raycaster, farToDoor: () => number): boolean {
+    if (!this.choosing) return false;
+    const hit = pickPiece(ray, this.deps.world.furnitureGroups);
+    const floor = ray.ray.intersectPlane(FLOOR, new THREE.Vector3());
+    if (farToDoor() < Math.min(hit?.distance ?? Infinity, floor?.distanceTo(ray.ray.origin) ?? Infinity)) return false;
+    // (Whoever clicks on a rug may mean the frame that is on it.)
+    const flat = !hit || (hit.point.y < FLAT && !this.free.includes(hit.itemId));
+    const id = !flat ? hit.itemId : floor ? this.items().find((item) => inBox(floor, pieceBox(item), 0.06))?.id : undefined;
     if (id === undefined) return false;
     this.pick(id);
     return true;
-  }
-
-  /** The piece whose frame a ray comes down in. */
-  private onFloor(ray: THREE.Ray): string | undefined {
-    const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-    return at ? this.items().find((item) => inBox(at, pieceBox(item), 0.06))?.id : undefined;
   }
 
   private items(): FurnitureItem[] {

@@ -3260,7 +3260,7 @@ function tendBuilds(): void {
     settleWater();
     settleIceFuel();
     settleMoves();
-    void confirmMoves(async () => (await yjsSync?.confirmOwnWrites()) ?? false);
+    void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
     const left = leftForMe();
     if (left.length > 0) showHint(leftForYou(left), 7000);
     tendMiners();
@@ -15953,19 +15953,24 @@ function pickTvSet(scene: THREE.Scene, ray: THREE.Raycaster): string | null {
   return deviceId;
 }
 
+/** How far away the nearest door or keypad is that a click in first person is on. (In the
+ *  room view the ones on the near side are glass, with the room to be seen behind them.) */
+function farToDoor(scene: THREE.Scene, ray: THREE.Raycaster): number {
+  if (multiScaleZoom?.getLevel() !== 1) return Infinity;
+  const doors: THREE.Object3D[] = [];
+  scene.traverse((child) => {
+    if (child.userData.isDoorBody || child.userData.isControlPanel) doors.push(child);
+  });
+  return ray.intersectObjects(doors, true)[0]?.distance ?? Infinity;
+}
+
 /** 👁️ #328: the piece of furniture a first-person click is on, or null in
  *  the other views, over bare floor and wall, and when a door or a keypad
  *  stands nearer: those take their own clicks below. */
 function firstPersonPiece(scene: THREE.Scene, ray: THREE.Raycaster): PieceHit | null {
   if (multiScaleZoom?.getLevel() !== 1) return null;
   const piece = pickPiece(ray, world.furnitureGroups);
-  if (!piece) return null;
-  const doors: THREE.Object3D[] = [];
-  scene.traverse((child) => {
-    if (child.userData.isDoorBody || child.userData.isControlPanel) doors.push(child);
-  });
-  const door = ray.intersectObjects(doors, true)[0];
-  return door && door.distance < piece.distance ? null : piece;
+  return piece && piece.distance <= farToDoor(scene, ray) ? piece : null;
 }
 
 /** 🏙️ Does the ray meet the ground outside the current room's floor grid
@@ -16089,7 +16094,7 @@ function onCanvasClick(event: MouseEvent): void {
   raycaster.setFromCamera(mouse, camera);
 
   // ✋ The player picks out what to pick up. Any other click does what it always does.
-  if (arms?.click(raycaster)) return;
+  if (arms?.click(raycaster, () => farToDoor(scene, raycaster))) return;
 
   // ── 👁️ #328: first person looks along the floor, so the door on the far
   //    wall is right behind the cashier, and the slot machine behind a chair.

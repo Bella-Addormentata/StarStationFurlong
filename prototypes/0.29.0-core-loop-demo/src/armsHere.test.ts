@@ -44,6 +44,8 @@ const here: FindSpot = () => ({ x: 3, z: -2, rot: 2 });
 const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, left: () => Infinity, ...over });
 const guest = room({ editsRoom: () => false });
 const there = (id: string) => readAllFurniture().get(id);
+/** What was moved, and its room may not have for good. */
+const news = () => movesMade().moves.filter(({ kept }) => !kept);
 
 /** A crate of this player's with so much iron in it. */
 async function crate(units = 0): Promise<string> {
@@ -261,12 +263,12 @@ it('is done on the next visit, if the game was cut off before the room heard of 
   expect(lastMove('Ann')).toBe(0);
 });
 
-it('is forgotten by the pack once the room has it for good, and no sooner', async () => {
+it('may go out of the pack once the room has it for good, and no sooner', async () => {
   let clock = 1e6;
   const asked: string[] = [];
   const ask = async (says: boolean | Error, later = 6_000): Promise<string[]> => {
-    await confirmMoves(async () => { asked.push(movesMade().moves.map(({ n }) => n).join()); if (says instanceof Error) throw says; return says; }, clock += later);
-    return movesMade().moves.map(({ n, room: at }) => `${n} ${at}`);
+    await confirmMoves(async () => { asked.push(news().map(({ n }) => n).join()); if (says instanceof Error) throw says; return says; }, clock += later);
+    return news().map(({ n, room: at }) => `${n} ${at}`);
   };
   await pickUp('chair', room());
   enter(next);
@@ -305,5 +307,70 @@ it('is asked about once at a time, and what is moved meanwhile stays on the list
   await pickUp('lamp', room());
   say(true);
   await first;
-  expect(movesMade().moves.map(({ n, id }) => `${n} ${id}`)).toEqual(['2 chair', '3 lamp']);
+  expect(news().map(({ n, id }) => `${n} ${id}`)).toEqual(['2 chair', '3 lamp']);
+});
+
+it('asks for all that was written by whoever did it, the player’s other tab, too', async () => {
+  home.clientID = 40;
+  await pickUp('chair', room());
+  // Another tab, that did not hear of that, does it as well, and then sets it down.
+  const tab = Object.assign(new Y.Doc(), { clientID: 41 });
+  enter(tab, 'home');
+  writeFurnitureItem(piece('sofa', 'sofa-back'));
+  settleMoves();
+  await setDown(here, room());
+  Y.applyUpdate(home, Y.encodeStateAsUpdate(tab));
+  enter(home);
+  const asked: Array<readonly number[]> = [];
+  for (const says of [false, true]) await confirmMoves(async (others) => { asked.push(others); return says; }, 2e7 + asked.length * 6_000);
+  expect([asked, news()]).toEqual([[[41], [41]], []]);
+  // Somebody has it by now: it does not come back.
+  play(bo);
+  await pickUp('chair', room());
+  play(ann);
+  settleMoves();
+  expect(there('chair')).toBeUndefined();
+});
+
+it('is done again if the player’s other tab turns up with what it knew of before, and has the last word', async () => {
+  home.clientID = 40;
+  const tab = Object.assign(new Y.Doc(), { clientID: 41 });
+  Y.applyUpdate(tab, Y.encodeStateAsUpdate(home));
+  await pickUp('chair', room());
+  // The other tab lost touch. It knows what the pack knows by then, and no more after that.
+  enter(tab, 'home');
+  settleMoves();
+  enter(home);
+  await setDown(here, room());
+  await confirmMoves(async () => true, 3e7);
+  expect([news(), there('chair')?.x]).toEqual([[], 3]);
+  Y.applyUpdate(home, Y.encodeStateAsUpdate(tab));
+  expect(there('chair')).toBeUndefined();
+  settleMoves();
+  expect(there('chair')).toMatchObject({ x: 3, z: -2, rot: 2 });
+});
+
+it('does not bring back what somebody else has picked up since, though nobody has it for good yet', async () => {
+  await pickUp('chair', room());
+  await setDown(here, room());
+  play(bo);
+  await pickUp('chair', room());
+  play(ann);
+  settleMoves();
+  expect([there('chair'), movesMade().moves.map(({ n }) => n)]).toEqual([undefined, [2]]);
+  // Nor does it take away what they have set down again.
+  play(bo);
+  await setDown(() => ({ x: 6, z: 6 }), room());
+  play(ann);
+  settleMoves();
+  expect(there('chair')).toMatchObject({ x: 6, z: 6 });
+  // But what of it nobody ever heard of is done, though somebody else moved it before.
+  const before = Y.encodeStateAsUpdate(home);
+  await pickUp('chair', room());
+  home = new Y.Doc();
+  Y.applyUpdate(home, before);
+  enter(home);
+  expect(there('chair')).toBeDefined();
+  settleMoves();
+  expect([there('chair'), inArms()?.id]).toEqual([undefined, 'chair']);
 });

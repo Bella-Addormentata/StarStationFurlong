@@ -94,7 +94,9 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   const from = (text: string): string => main.slice(main.indexOf(text));
   expect(main).toMatch(/world\.update\(deltaTime, inputManager\);\s+arms\?\.update\(\);/);
   // Before any click on a door, a device or a seat, but in the room as it is walked in only.
-  expect(from('function onCanvasClick(')).toMatch(/^[\s\S]*?isEditModeActive\(\)[\s\S]*?if \(arms\?\.click\(raycaster\)\) return;[\s\S]*?#328/);
+  expect(from('function onCanvasClick(')).toMatch(/^[\s\S]*?isEditModeActive\(\)[\s\S]*?if \(arms\?\.click\(raycaster, \(\) => farToDoor\(scene, raycaster\)\)\) return;[\s\S]*?#328/);
+  // (In the room view the player sees the chairs through the doors on the near side.)
+  expect(from('function farToDoor(')).toMatch(/^[^\n]+\n  if \(multiScaleZoom\?\.getLevel\(\) !== 1\) return Infinity;/);
   expect(main).toContain('...(held ? { arms: held } : {}),');
   expect(main).toContain('...(found.arms ? { arms: found.arms } : {})');
   expect(from('arms = new ArmsUI({')).toMatch(/^[\s\S]{0,700}world\.onPickUp = \(id\) => arms\?\.pick\(id\);/);
@@ -104,7 +106,7 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   // The room's record of the moves goes with its other records, and is looked after with them.
   expect(main).toMatch(/bindCratesDoc\(sync\.doc\);[\s\S]{0,200}bindMovesDoc\(sync\.doc\);|bindMovesDoc\(sync\.doc\);[\s\S]{0,200}bindCratesDoc\(sync\.doc\);/);
   const tended = from('function tendBuilds(').slice(0, 2500);
-  expect(tended).toMatch(/settleMoves\(\);\s+void confirmMoves\(async \(\) => \(await yjsSync\?\.confirmOwnWrites\(\)\) \?\? false\);/);
+  expect(tended).toMatch(/settleMoves\(\);\s+void confirmMoves\(async \(others\) => \(await yjsSync\?\.confirmOwnWrites\(undefined, undefined, others\)\) \?\? false\);/);
   // And a fox that is on its way to a seat is asked once more as it gets there.
   expect(world).toContain('seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));');
   expect(world).toContain('onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));');

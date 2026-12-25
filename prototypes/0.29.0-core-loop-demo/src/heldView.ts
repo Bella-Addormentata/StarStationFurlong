@@ -90,9 +90,20 @@ function beforeChest(piece: THREE.Object3D, kind: FurnitureKind): HeldView['arms
   return [{ x: LIFTED, z: -out }, { x: LIFTED, z: out }];
 }
 
-/** A long board, under the right arm. */
-function underArm(piece: THREE.Object3D): HeldView['arms'] {
-  piece.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** A long board that stands in a room lies in the arms: its nose ahead, to one side, back, or
+ *  to the other, as it is turned. Along the fox it is under its right arm, and across it
+ *  before its belly. */
+function longBoard(piece: THREE.Object3D, kind: FurnitureKind, turn: Rot): HeldView['arms'] {
+  piece.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+  piece.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, (turn * Math.PI) / 2));
+  if (turn % 2) {
+    const arms = beforeChest(piece, kind);
+    // (It is thin: both paws are behind it.)
+    piece.position.z += 0.17;
+    return arms;
+  }
   piece.updateMatrix();
   const box = new THREE.Box3().setFromObject(piece);
   const middle = box.getCenter(new THREE.Vector3());
@@ -111,7 +122,7 @@ export function buildHeld({ kind, crate, turn = 0 }: Held): HeldView {
   });
   // (With one light more or less, everything in the room has to be made ready anew.)
   for (const light of lights) light.removeFromParent();
-  const arms = kind === 'surfboard' ? underArm(piece) : beforeChest(piece, kind);
+  const arms = kind === 'surfboard' ? longBoard(piece, kind, turn) : beforeChest(piece, kind);
   const group = new THREE.Group().add(piece);
   return {
     group,

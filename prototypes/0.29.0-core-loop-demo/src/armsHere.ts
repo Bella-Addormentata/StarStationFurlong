@@ -4,8 +4,8 @@
  *
  * Either is written in the pack first (orePack.ts movePiece), and the room's records follow:
  * right after, or on the next visit, should this one be cut off in between (settleMoves).
- * Once the room has it for good, the pack forgets it (confirmMoves). Nothing is done on a
- * copy of the room from before ('coming').
+ * Until the room has it for good the pack can't forget it (confirmMoves). Nothing is done on
+ * a copy of the room from before ('coming').
  *
  * Pinned by armsHere.test.ts, and with several games by armsRandom.test.ts.
  */
@@ -13,7 +13,6 @@
 import { ARMS_UNITS, isLight } from './arms';
 import type { Carried, Move } from './arms';
 import { MAX_CRATES, mayOpen } from './crates';
-import type { CrateCount } from './crates';
 import { crateCountOf, crateOf, crates, noteCrateCount } from './cratesDoc';
 import { settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
@@ -22,9 +21,10 @@ import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
-import { doMoves, lastMove } from './movesDoc';
+import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { oreTotal } from './ore';
-import { forgetMoves, inArms, movePiece, movesMade, withPack } from './orePack';
+import { inArms, keepMoves, movePiece, movesMade, withPack } from './orePack';
+import type { KnownOfPiece } from './orePack';
 
 /** What the game knows of this room beside its records. */
 export interface Around {
@@ -84,8 +84,8 @@ function follow(moved: ReturnType<typeof movePiece>): boolean {
   return true;
 }
 
-/** What the room has down for a pack: its last move here, and its count of a crate. */
-const known = (id: string) => (pack: string): { last: number; count: CrateCount } => ({ last: lastMove(pack), count: crateCountOf(id, pack) });
+/** What the room has down of a piece and a pack. */
+const known = (id: string) => (pack: string): KnownOfPiece => ({ last: lastMove(pack), after: moveOfOthers(id, pack), count: crateCountOf(id, pack) });
 
 /** Pick it up. What the player has in their arms then, or why it stays where it is. */
 export async function pickUp(id: string, around: Around): Promise<Carried | Stays> {
@@ -147,8 +147,8 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
 export function settleMoves(): void {
   if (!roomStateHere()) return;
   const { pack, moves } = movesMade();
-  const [room, last] = [buildRoomId(), lastMove(pack)];
-  doMoves(pack, moves.filter((move) => move.room === room && move.n > last), settleCrates);
+  const room = buildRoomId();
+  doMoves(pack, moves.filter((move) => move.room === room && !isDone(pack, move)), settleCrates);
   settleCrates();
 }
 
@@ -156,18 +156,19 @@ export function settleMoves(): void {
 const ASK_MS = 5_000;
 let asked = { at: -Infinity, still: false };
 
-/** What this player moved in this room is no more in their pack once the room has it for good.
- *  `kept`: does whoever keeps the room have all that this game wrote in it? Looked at once a
- *  second, too. */
-export async function confirmMoves(kept: () => Promise<boolean>, now = Date.now()): Promise<void> {
+/** What this player moved in this room may go out of their pack once the room has it for good.
+ *  `kept`: does whoever keeps the room have all that this game wrote in it, and all that it
+ *  has of these other clients? (Another tab may have done it, and this one have heard of it
+ *  first.) Looked at once a second, too. */
+export async function confirmMoves(kept: (others: readonly number[]) => Promise<boolean>, now = Date.now()): Promise<void> {
   if (!roomStateHere() || asked.still || Math.abs(now - asked.at) < ASK_MS) return;
   const { pack, moves } = movesMade();
-  const [room, last] = [buildRoomId(), lastMove(pack)];
-  const done = moves.filter((move) => move.room === room && move.n <= last).map(({ n }) => n);
+  const room = buildRoomId();
+  const done = moves.filter((move) => move.room === room && !move.kept && isDone(pack, move));
   if (done.length === 0) return;
   asked = { at: now, still: true };
   try {
-    if (await kept().catch(() => false)) await withPack(() => forgetMoves(room, Math.max(...done)));
+    if (await kept(writersOf(done)).catch(() => false)) await withPack(() => keepMoves(done));
   } finally {
     asked.still = false;
   }

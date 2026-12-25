@@ -6,8 +6,8 @@
  * A piece of furniture is a record in its room's doc, and nobody can write in two rooms' docs
  * at once. So what is picked up leaves the room for the player's own pack (orePack.ts), as
  * ore does, and it leaves the pack again as it is set down, there or in another room. The
- * pack counts these moves and keeps the last of them. The room has the number of the last one
- * that is done in it (movesDoc.ts), and any that are missing are done on the next visit.
+ * pack counts these moves and keeps the last of them. The room has, for each piece, whose move
+ * was the last on it (movesDoc.ts), and any that are missing are done on the next visit.
  *
  * Two who pick up the same piece without having heard of each other both have it then. What
  * is in a crate the two of them have twice, and the room's record of it owes that (crates.ts).
@@ -59,6 +59,11 @@ export interface Move {
   n: number;
   room: string;
   id: string;
+  /** Which move of somebody else's pack was the last on this piece before, if one was: a room
+   *  where it still is never heard of this one (movesDoc.ts). */
+  after?: string;
+  /** Its room has it for good (armsHere.ts confirmMoves). */
+  kept?: true;
   /** Where it was set down. Without this it was picked up. */
   put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel };
 }
@@ -92,9 +97,9 @@ export function asCarried(value: unknown): Carried | null {
 
 /** A move out of a pack, or null for anything else. */
 export function asMove(value: unknown): Move | null {
-  const { n, room, id, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
+  const { n, room, id, after, kept, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
   if (!Number.isSafeInteger(n) || !isName(room) || !isName(id)) return null;
-  const move = { n: n as number, room, id };
+  const move: Move = { n: n as number, room, id, ...(isName(after) && { after }), ...(kept === true && { kept: true }) };
   if (put === undefined) return move;
   const { kind, x, z, rot, label } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);

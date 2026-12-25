@@ -38,8 +38,11 @@ const MAX_HOPPERS = 1024;
 /** 📦 And most crates, the last it was at. Their rooms have the same counts: this is for
  *  what a room never heard of. */
 const MAX_CRATES = 128;
-/** ✋ And most of the pieces its player moved that their rooms may not have heard of. */
+/** ✋ And most of the pieces its player moved that their rooms may not have for good. The last
+ *  ones moved are remembered beyond that, so many in all: another tab of the same player that
+ *  was out of touch may still turn up with what it had moved before (movesDoc.ts). */
 const MAX_MOVES = 256;
+const MOVES_REMEMBERED = 64;
 
 const KEY = 'ssf-ore-pack';
 
@@ -78,7 +81,7 @@ interface Pack {
   arms: Carried | null;
   /** …how often they ever picked something up or set it down, … */
   moved: number;
-  /** …and what of it their rooms may not have heard of. */
+  /** …and what became of each piece, for the rooms that may not have heard of it. */
   moves: readonly Move[];
 }
 
@@ -131,10 +134,14 @@ function asCrateBook(value: unknown): CrateBook | null {
   return count && label && typeof room === 'string' ? { ...count, room, label } : null;
 }
 
-/** A list with one entry written anew: it is the last on it now, and the one that was
- *  written longest ago goes where there would be more than `most`. */
-const lastOf = <T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number): Map<string, T> =>
-  new Map([...[...list].filter(([other]) => other !== name).slice(1 - most), [name, is]]);
+/** A list with one entry written anew: it is the last on it now, and the ones that were
+ *  written longest ago go where there would be more than `most`, but for those that something
+ *  still needs. */
+function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number, needed: readonly { id: string }[] = []): Map<string, T> {
+  const others = [...list].filter(([other]) => other !== name);
+  const old = others.length + 1 - most;
+  return new Map([...others.filter(([other], i) => i >= old || needed.some(({ id }) => id === other)), [name, is]]);
+}
 
 function read(): Pack {
   const ore = noOre();
@@ -255,7 +262,7 @@ export function moveCrated(
   const before = mostCount(known(pack.id), pack.crates.get(id) ?? noCount());
   const all = { ...before, [way]: moreOre(before[way], ore) };
   const next = way === 'in' ? lessOre(pack.ore, ore) : moreOre(pack.ore, ore);
-  return write({ ...pack, ore: next, crates: lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES) }) ? { pack: pack.id, all } : null;
+  return write({ ...pack, ore: next, crates: lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES, pack.moves) }) ? { pack: pack.id, all } : null;
 }
 
 /** What it knows of the crates, by crate, with the pack's own name. */
@@ -274,21 +281,35 @@ export function movesMade(): { pack: string; moves: readonly Move[] } {
   return { pack: id, moves };
 }
 
-/** A room has all that was moved in it for good, up to the move with this number (inside
- *  withPack). */
-export function forgetMoves(room: string, upTo: number): void {
+/** Their rooms have these for good (inside withPack). */
+export function keepMoves(moves: readonly Move[]): void {
   const pack = read();
-  write({ ...pack, moves: pack.moves.filter((move) => move.room !== room || move.n > upTo) });
+  write({ ...pack, moves: pack.moves.map((one) => (moves.some(({ n }) => n === one.n) ? { ...one, kept: true } : one)) });
+}
+
+/** The list with the oldest of those left out that nobody needs any more. */
+function lately(moves: readonly Move[]): Move[] {
+  let over = moves.length - MOVES_REMEMBERED;
+  return moves.filter(({ kept }) => !kept || over-- <= 0);
+}
+
+/** What a room has down of a piece and a pack: the last move there out of that pack, the last
+ *  on this piece if it was out of another (movesDoc.ts), and what went between the two if it
+ *  is a crate. */
+export interface KnownOfPiece {
+  last: number;
+  after?: string;
+  count: CrateCount;
 }
 
 /** ✋ Note that the player picks up `takes`, or, with null, that they set down what they have
  *  in their arms, inside withPack. What is in a crate goes with it, and is counted out of
  *  that crate or into it, as by moveCrated. The move with its number, the pack's own name,
  *  and the crate's count; or null when their arms are full, or empty, or the change cannot
- *  be kept, or there is too much already that their rooms may not have heard of. `known`: the
- *  room's word for the pack's last move there, and for that count. */
+ *  be kept, or there is too much already that their rooms may not have for good. `known`: the
+ *  room's own word. */
 export function movePiece(
-  takes: Carried | null, where: Omit<Move, 'n'>, known: (pack: string) => { last: number; count: CrateCount },
+  takes: Carried | null, where: Omit<Move, 'n' | 'after' | 'kept'>, known: (pack: string) => KnownOfPiece,
 ): { pack: string; move: Move; all: CrateCount | null } | null {
   const pack = read();
   const what = takes ?? pack.arms;
@@ -296,14 +317,16 @@ export function movePiece(
   const room = known(pack.id);
   // (No player ever gets that far: whoever wrote it down there was somebody else.)
   const last = room.last < 2 ** 40 ? room.last : 0;
-  const move = { ...where, n: Math.max(pack.moved, last) + 1 };
   // (Where a piece got to in the end is all that its room has to hear of.)
-  const moves = [...pack.moves.filter((one) => one.room !== move.room || one.id !== move.id), move];
+  const before = pack.moves.find((one) => one.room === where.room && one.id === where.id);
+  const after = room.after ?? before?.after;
+  const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
+  const moves = lately([...pack.moves.filter((one) => one !== before), move]);
   if (moves.length > MAX_MOVES) return null;
   const way = takes ? 'out' : 'in';
-  const before = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
-  const all = what.crate ? { ...before, [way]: moreOre(before[way], what.crate.ore) } : null;
-  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, MAX_CRATES) : pack.crates;
+  const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
+  const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;
+  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, MAX_CRATES, moves) : pack.crates;
   return write({ ...pack, crates, arms: takes, moves }) ? { pack: pack.id, move, all } : null;
 }
 

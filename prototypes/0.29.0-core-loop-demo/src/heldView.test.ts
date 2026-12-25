@@ -52,11 +52,14 @@ describe('a piece in the arms', () => {
       const parts = meshes(view.group);
       expect(parts.length).toBeGreaterThan(0);
       expect(box(view.group).min.y).toBeGreaterThan(0.3);
+      // (Of flowers and balloons there is less to be seen than there is of the pane they are on.)
+      const belly = new THREE.Box3(new THREE.Vector3(-0.35, 0.5, -0.3), new THREE.Vector3(0.35, 1.2, 0.3));
+      if (!/bouquet|balloons/.test(kind)) expect(parts.filter((part) => box(part).intersectsBox(belly))).toEqual([]);
       // No light of its own, and a click goes to what is behind it.
       view.group.traverse((part) => expect(part).not.toBeInstanceOf(THREE.Light));
       expect(new THREE.Raycaster(new THREE.Vector3(0, 1, 9), new THREE.Vector3(0, 0, -1)).intersectObject(view.group)).toEqual([]);
       const paws = view.arms.filter((pose) => pose !== null);
-      expect(paws.length).toBe(kind === 'surfboard' ? 1 : 2);
+      expect(paws.length).toBe(kind === 'surfboard' && turn % 2 === 0 ? 1 : 2);
       view.dispose();
     }
   });
@@ -89,6 +92,17 @@ describe('a piece in the arms', () => {
   it('turns by a quarter to the left, seen from above', () => {
     const [from, to] = [0, 1].map((turn) => buildHeld(held('armchair-left', turn as Rot)).group.children[0].rotation.y);
     expect(to - from).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it('has its nose ahead, to one side, back, or to the other, if it is a long board', () => {
+    for (const [turn, ...way] of [[0, 0, 1], [1, 1, 0], [2, 0, -1], [3, -1, 0]] as const) {
+      const view = buildHeld(held('surfboard', turn));
+      const [body, nose] = meshes(view.group).map((part) => box(part).getCenter(new THREE.Vector3()));
+      const to = nose.sub(body).normalize();
+      expect([turn, to.x, to.z]).toEqual([turn, expect.closeTo(way[0], 1), expect.closeTo(way[1], 1)]);
+      // Across the fox it is before both paws.
+      if (turn % 2) expect(box(view.group).min.z).toBeGreaterThan(0.5);
+    }
   });
 
   it('has its front to the fox at first', () => {
