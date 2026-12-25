@@ -108,7 +108,7 @@ export class ArmsUI {
   /** 🛒 What it lifts just now, and what goes down from it, or is let go. */
   private lift: { by: JackLift; turn: Rot } | null = null;
   private lifted = false;
-  private glide: Glide | null = null;
+  private glides: Glide[] = [];
 
   private readonly frames = new Map<string, FloorFrame>();
   private readonly downFrame: FloorFrame;
@@ -156,7 +156,11 @@ export class ArmsUI {
     if (this.room !== buildRoomId()) {
       this.room = buildRoomId();
       this.stop();
-      // (Where the jack was in there says nothing in here.)
+      // (What went up or down in there isn't in here, though something may be called the same.)
+      this.lift?.by.end();
+      this.lift = null;
+      this.glides = [];
+      // (And where the jack was in there says nothing in here.)
       this.at = undefined;
       this.straighten();
     }
@@ -237,11 +241,10 @@ export class ArmsUI {
 
   /** 🛒 What is being lifted goes up, and what was set down goes down. */
   private moveOn(delta: number): void {
-    const { lift, glide } = this;
-    const is = lift?.by.step(delta);
+    const is = this.lift?.by.step(delta);
     if (is === 'over') this.lift = null;
     if (is === 'up' && this.way && !this.busy) void this.arrived(this.way);
-    if (glide?.step(delta, FURNITURE.find(({ id }) => id === glide.id), this.deps.world.furnitureGroups.get(glide.id))) this.glide = null;
+    this.glides = this.glides.filter((glide) => !glide.step(delta, FURNITURE.find(({ id }) => id === glide.id), this.deps.world.furnitureGroups.get(glide.id)));
   }
 
   /** The fox is there, and what it lifts with a jack is up: it has it now, or it stays. */
@@ -295,7 +298,7 @@ export class ArmsUI {
         return spot && { ...spot, rot };
       });
       const stands = left === 'stands' && jackHere();
-      if (stands && was) this.glide = new Glide(stands, was);
+      if (stands && was) this.glides.push(new Glide(stands, was));
       if (left === 'away') showHint('🛒 It is put away. There is another one on the PACK page of your phone whenever you need it.', 5000);
       else if (left !== 'stands') showHint(staysWords(left));
     } finally {
@@ -315,7 +318,7 @@ export class ArmsUI {
         return spot;
       }, this.deps.around);
       if (typeof down === 'string') showHint(notDownWords(down));
-      else if (was) this.glide = new Glide(down.id, was);
+      else if (was) this.glides.push(new Glide(down.id, was));
     } finally {
       this.busy = false;
     }
@@ -341,9 +344,9 @@ export class ArmsUI {
     if (this.held && this.deps.atHand()) this.turn = ((this.turn + 1) % 4) as Rot;
   }
 
-  /** Nothing is picked out any more. True if something was. */
+  /** Nothing is picked out any more, nor walked up to, nor lifted. True if something was. */
   cancel(): boolean {
-    const was = this.choosing;
+    const was = this.choosing || this.way !== null;
     if (was) this.stop();
     return was;
   }

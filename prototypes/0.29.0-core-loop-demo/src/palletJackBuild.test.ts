@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { pickPiece } from './firstPersonPick';
 import { FURNITURE_DEFS } from './furniture';
 import { FORKS_Y, LIFT, WHEELS_Z, jackLook, rollersAt } from './palletJackBuild';
 
@@ -11,12 +12,13 @@ const { buildItemGroup } = await import('./furniture');
 
 const build = (kind: 'pallet-jack' | 'cooler' = 'pallet-jack') => buildItemGroup({ id: 'it', kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
 
+const isSeen = (part: THREE.Object3D): boolean => part.visible && ((part as THREE.Mesh).material as THREE.Material).visible;
 /** Every corner of what is to be seen of it. */
 function corners(item: THREE.Object3D): THREE.Vector3[] {
   item.updateMatrixWorld(true);
   const all: THREE.Vector3[] = [];
   item.traverse((part) => {
-    if (!(part instanceof THREE.Mesh) || !part.visible) return;
+    if (!(part instanceof THREE.Mesh) || !isSeen(part)) return;
     const at = (part.geometry as THREE.BufferGeometry).attributes.position;
     for (let i = 0; i < at.count; i++) all.push(new THREE.Vector3().fromBufferAttribute(at, i).applyMatrix4(part.matrixWorld));
   });
@@ -64,7 +66,7 @@ describe('the pallet jack', () => {
     // There is no gap in them, and its rollers stay as far from the tips.
     look.reach(usual + 0.8);
     item.updateMatrixWorld(true);
-    const seen = (z: number): boolean => new THREE.Raycaster(new THREE.Vector3(0.26, 5, WHEELS_Z + z), new THREE.Vector3(0, -1, 0)).intersectObject(item, true).some(({ object }) => object.visible);
+    const seen = (z: number): boolean => new THREE.Raycaster(new THREE.Vector3(0.26, 5, WHEELS_Z + z), new THREE.Vector3(0, -1, 0)).intersectObject(item, true).some(({ object }) => isSeen(object));
     for (let z = 0.3; z < usual + 0.75; z += 0.05) expect([z, seen(z)]).toEqual([z, true]);
     const onFloor = corners(item).filter(({ y }) => y < 0.02).map(({ z }) => z - WHEELS_Z);
     expect(Math.max(...onFloor)).toBeGreaterThan(rollersAt(usual + 0.8));
@@ -101,9 +103,14 @@ describe('the pallet jack', () => {
     const item = build();
     item.updateMatrixWorld(true);
     // (World looks for whatever part of a device is under the pointer.)
-    const hit = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 5, z), new THREE.Vector3(0, -1, 0)).intersectObject(item, true)[0]?.object;
+    const down = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 5, z), new THREE.Vector3(0, -1, 0));
+    const hit = (x: number, z: number) => down(x, z).intersectObject(item, true)[0]?.object;
     for (const [x, z] of [[0, 0.2], [0, 0.7], [0.225, 0.5], [0.05, WHEELS_Z]]) expect([x, z, hit(x, z)?.userData.isDevice]).toEqual([x, z, true]);
-    expect([hit(0, 0.2).visible, hit(0.225, 0.5).visible, hit(1.5, 0)]).toEqual([false, true, undefined]);
+    // (Nor is it seen once World has shown every mesh in the room again.)
+    item.traverse((part) => { if (part instanceof THREE.Mesh) part.visible = true; });
+    expect([isSeen(hit(0, 0.2)), isSeen(hit(0.225, 0.5)), hit(1.5, 0)]).toEqual([false, true, undefined]);
+    // In first person as well.
+    expect([pickPiece(down(0, 0.2), new Map([['jack', item]]))?.itemId, pickPiece(down(1.5, 0), new Map([['jack', item]]))]).toEqual(['jack', null]);
   });
 });
 

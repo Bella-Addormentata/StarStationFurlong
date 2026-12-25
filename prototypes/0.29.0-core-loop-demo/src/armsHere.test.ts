@@ -44,7 +44,7 @@ function enter(doc: Y.Doc, id = doc === home ? 'home' : 'next'): void {
 const piece = (id: string, kind: FurnitureItem['kind'], over: Partial<FurnitureItem> = {}): FurnitureItem => ({ id, kind, pos: { x: 1, z: 1 }, rot: 0, movable: true, ...over });
 const here: FindSpot = () => ({ x: 3, z: -2, rot: 2 });
 /** The room as it is for who may change it, unless told otherwise. */
-const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, kept: () => null, left: () => Infinity, ...over });
+const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, ...over });
 const guest = room({ editsRoom: () => false });
 const there = (id: string) => readAllFurniture().get(id);
 /** What was moved, and its room may not have for good. */
@@ -313,6 +313,19 @@ describe('a pallet jack', () => {
     // Where a sofa is all there is, a guest hears whose it is.
     deleteFurnitureItem(down.id);
     expect(toPickUp(guest)).toBe('not yours');
+  });
+
+  it('brings no fuel tank aboard a ship whose route flies on those it has', async () => {
+    writeFurnitureItem(piece('tank', 'fuel-tank'));
+    const flying = room({ barred: (kind) => kind === 'fuel-tank' });
+    await getJack();
+    await pickUp('tank', flying);
+    expect([whyNotDown(flying), whyNotDown({ ...flying, editsRoom: () => false }), whyNotDown(room())]).toEqual(['route', 'not yours', null]);
+    expect([await setDown(here, flying), inArms()?.load?.kind, there('tank')]).toEqual(['route', 'fuel-tank', undefined]);
+    // It goes on carrying it until the route is paused, and then there is nothing against it.
+    expect(await setDown(here, room())).toMatchObject({ id: 'tank' });
+    await pickUp('sofa', flying);
+    expect(await setDown(here, flying)).toMatchObject({ id: 'sofa' });
   });
 
   it('lifts a full crate, for whoever may open that', async () => {

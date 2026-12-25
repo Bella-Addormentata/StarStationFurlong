@@ -12299,7 +12299,7 @@ function setupSpacePhoneOverlay() {
   });
 
   // ✋ G picks up what is right before the fox, or sets down what is in its arms, R turns that,
-  // Shift+G lets go of a pallet jack, and Esc stops picking something out (armsUI.ts).
+  // Shift+G lets go of a pallet jack, and Esc stops picking something up (armsUI.ts).
   window.addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isFormFieldTarget(e.target as HTMLElement | null)) return;
     if (e.key.toLowerCase() === "g") arms?.key(e.shiftKey);

@@ -1,5 +1,5 @@
-// routeKeeps.ts tests: what a ship's route needs stays aboard, and what can't be told keeps
-// nothing. (The rules themselves: routeParts.test.ts.)
+// routeKeeps.ts tests: what a ship's route needs stays aboard, no tank comes there while it
+// flies, and what can't be told keeps nothing. (The rules themselves: routeParts.test.ts.)
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ vi.mock('./shipRoute', () => ({ readShipRoute: () => ship, routeRulesFlightNow: 
 vi.mock('./exteriorDoc', () => ({ readHullTanks: () => ship.tanks }));
 
 import { FURNITURE, type FurnitureItem, type FurnitureKind } from './furniture';
-import { routeKeeps } from './routeKeeps';
+import { routeBars, routeKeeps } from './routeKeeps';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
 
 const item = (id: string, kind: FurnitureKind): FurnitureItem => ({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -41,9 +41,16 @@ describe('what a ship’s route keeps aboard', () => {
     expect([routeKeeps('tank-2'), routeKeeps('sofa'), routeKeeps('sofa', new Set(['sofa', 'tank']))]).toEqual([TANKS_LOCK_REFUSAL, null, TANKS_LOCK_REFUSAL]);
   });
 
+  it('is no reason not to bring something, but for a tank while the timetable flies the ship', () => {
+    ship.runs = () => true;
+    expect(routeBars('fuel-tank')).toBe(false);
+    ship.rules = () => true;
+    expect([routeBars('fuel-tank'), routeBars('helm-console'), routeBars('sofa-back')]).toEqual([true, false, false]);
+  });
+
   it('is nothing where nobody can tell', () => {
     const broken = () => { throw new Error('no doc'); };
     Object.assign(ship, { runs: broken, rules: broken });
-    expect([routeKeeps('helm'), routeKeeps('tank')]).toEqual([null, null]);
+    expect([routeKeeps('helm'), routeKeeps('tank'), routeBars('fuel-tank')]).toEqual([null, null, false]);
   });
 });

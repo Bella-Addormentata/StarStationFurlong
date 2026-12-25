@@ -19,6 +19,7 @@ import { crateCountOf, crateOf, crates, noteCrateCount } from './cratesDoc';
 import { settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
+import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
@@ -37,6 +38,8 @@ export interface Around {
   /** Can this one not go: does the route of the ship that it is aboard need it ('route'), or
    *  does it hang on the outside of the hull ('fixed')? */
   kept(id: string): 'route' | 'fixed' | null;
+  /** Does that route let no piece of this kind come aboard now? */
+  barred(kind: FurnitureKind): boolean;
   /** Units that the ship around it can still carry; no end to them where it is no ship. */
   left(): number;
 }
@@ -135,18 +138,18 @@ export async function pickUp(id: string, around: Around, still = (): boolean => 
 }
 
 /** Why it stays in the arms: the room is still on its way, or not furnished yet, the arms are
- *  empty, or another tab has them, the room is not the player's to furnish, it has as many
- *  crates as it can take, or the ship can't carry what is in this one, there is no floor left,
- *  or the pack can't be kept. */
-export type NotDown = 'coming' | 'bare' | 'empty' | 'elsewhere' | 'not yours' | 'many' | 'load' | 'no floor' | 'unsaved';
+ *  empty, or another tab has them, the room is not the player's to furnish, the ship's route
+ *  lets no such thing aboard, the room has as many crates as it can take, or the ship can't
+ *  carry what is in this one, there is no floor left, or the pack can't be kept. */
+export type NotDown = 'coming' | 'bare' | 'empty' | 'elsewhere' | 'not yours' | 'route' | 'many' | 'load' | 'no floor' | 'unsaved';
 
 /** Why it can't be set down in this room, wherever there is floor; or null if it can. */
-export function whyNotDown({ editsRoom, left }: Pick<Around, 'editsRoom' | 'left'>, what = cargo(inArms())): NotDown | null {
+export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom' | 'barred' | 'left'>, what = cargo(inArms())): NotDown | null {
   if (!roomStateHere() || buildRoomId() === '') return 'coming';
   if (furnitureDocSize() === 0) return 'bare';
   if (!what) return 'empty';
   if (!hasArms()) return 'elsewhere';
-  if (!what.crate) return editsRoom() ? null : 'not yours';
+  if (!what.crate) return !editsRoom() ? 'not yours' : barred(what.kind) ? 'route' : null;
   if (crates().filter(({ stands }) => stands).length >= MAX_CRATES) return 'many';
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)

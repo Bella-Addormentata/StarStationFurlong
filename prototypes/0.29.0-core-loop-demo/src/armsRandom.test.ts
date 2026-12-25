@@ -210,7 +210,7 @@ async function step(station: Station): Promise<void> {
   const all = crates();
   const crate = all[pick(all.length)];
   const beside: FindSpot = () => (pick(12) === 0 ? null : { x: pick(9), z: pick(9), rot: pick(4) as 0 | 1 | 2 | 3 });
-  const around = { editsRoom: () => pick(9) > 0, inUse: () => pick(12) === 0, kept: () => null, left: () => (pick(9) === 0 ? 0 : 60) };
+  const around = { editsRoom: () => pick(9) > 0, inUse: () => pick(12) === 0, kept: () => null, barred: () => false, left: () => (pick(9) === 0 ? 0 : 60) };
   const here = `, in ${station.at[game]}`;
   const orCut = async (what: () => Promise<void>): Promise<void> => {
     if (pick(6) === 0) await station.cut(what);

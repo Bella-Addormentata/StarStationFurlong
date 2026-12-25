@@ -170,8 +170,10 @@ export function buildPalletJack({ m, attach }: BuildCtx): void {
     new THREE.TubeGeometry(loop, 54, 0.0155, 7, true), new THREE.TubeGeometry(lever, 8, 0.008, 6),
   ), dark);
 
-  // (Whoever clicks between the forks, or right beside the pump, means the jack.)
-  part(jack, merged(...boxes([[0.66, 0.1, FORK_Z1, 0, 0.06, FORK_Z1 / 2], [0.3, 0.6, 0.4, 0, 0.3, 0]])), yellow).visible = false;
+  // (Whoever clicks between the forks, or right beside the pump, means the jack. It is the
+  // material that isn't seen: World shows every mesh of the furniture again as it likes.)
+  const unseen = new THREE.MeshBasicMaterial({ visible: false });
+  part(jack, merged(...boxes([[0.66, 0.1, FORK_Z1, 0, 0.06, FORK_Z1 / 2], [0.3, 0.6, 0.4, 0, 0.3, 0]])), unseen);
 
   const load = new THREE.Group();
   load.position.y = FORKS_Y;

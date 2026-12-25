@@ -44,6 +44,7 @@ export const notDownWords = (why: NotDown): string => ({
   empty: 'You have nothing in your arms.',
   elsewhere: ELSEWHERE,
   'not yours': 'Only who may edit this room can set furniture down in it.',
+  route: 'The route of this ship is flying on the tanks it has. Pause it at the helm first.',
   many: `There are ${MAX_CRATES} crates in this room already.`,
   load: 'The ship cannot carry what is in this crate.',
   'no floor': 'There is no room for it here.',
@@ -79,7 +80,7 @@ export function barHtml(state: BarState): string {
   const bar = (text: string, ...buttons: string[]): string =>
     `<span style="flex:1 1 150px; min-width:0;">${text}</span><span style="display:flex; gap:10px; margin-left:auto;">${buttons.join('')}</span>`;
   if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
-  if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`);
+  if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
   const { held, why } = state;
   if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
   return bar(withThem(held) + (why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : ''),

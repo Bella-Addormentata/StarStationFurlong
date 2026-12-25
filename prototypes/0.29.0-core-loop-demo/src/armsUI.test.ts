@@ -157,7 +157,7 @@ beforeEach(() => {
   const world = { getPlayer: () => player, getRemotePlayerPositions: () => [], furnitureGroups: groups } as unknown as World;
   arms = new Arms({
     world, scene, atHand: () => atHand, changed: () => { changes++; },
-    around: { editsRoom: () => edits, inUse: (id) => id === 'taken', kept: () => null, left: () => Infinity },
+    around: { editsRoom: () => edits, inUse: (id) => id === 'taken', kept: () => null, barred: () => false, left: () => Infinity },
   });
   arms.update(clock);
   said.hints.length = 0;
@@ -255,6 +255,12 @@ describe('picking something up', () => {
     player.releaseDevice();
     await run(0.1);
     expect([frames(), inArms()]).toEqual([[], null]);
+    // Esc has them stop on the way there, too.
+    arms.pick('chair');
+    await run(0.3);
+    expect([arms.cancel(), frames(), player.getDevicePhase(), arms.cancel()]).toEqual([true, [], 'NONE', false]);
+    await run(3);
+    expect(inArms()).toBeNull();
   });
 
   it('is called off by whatever else the player does on the way there', async () => {
@@ -541,7 +547,7 @@ describe('something in the arms', () => {
     await pickUpChair();
     const before = arms.shown();
     const { world } = (arms as unknown as { deps: { world: World } }).deps;
-    arms = new Arms({ world, scene, atHand: () => true, changed: () => {}, around: { editsRoom: () => true, inUse: () => false, kept: () => null, left: () => 0 } });
+    arms = new Arms({ world, scene, atHand: () => true, changed: () => {}, around: { editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => 0 } });
     arms.update(clock += 50);
     expect(arms.shown()).toEqual(before);
     expect(before?.turn).toBe(frontToFox('armchair-left'));
@@ -631,7 +637,7 @@ describe('a pallet jack', () => {
     expect([says(), frames()]).toEqual(['🛒 Tap what you want to lift. CANCEL', [`-3,2 ${AMBER}`, `0,-4 ${AMBER}`, `2.5,0.5 ${AMBER}`]]);
     expect(click(0, -4)).toBe(true);
     arms.update(clock);
-    expect([says(), frames()]).toEqual(['🛒 Lifting a sofa…', [`0,-4 ${AMBER}`]]);
+    expect([says(), frames()]).toEqual(['🛒 Lifting a sofa… CANCEL', [`0,-4 ${AMBER}`]]);
     let most = 0;
     await run(12, () => { most = Math.max(most, high()); return !!inArms()?.load; });
     expect(most).toBeGreaterThan(0.15);
@@ -696,7 +702,7 @@ describe('a pallet jack', () => {
       arms.pick('sofa');
       await run(12, () => queue.length > 0);
       await run(1);
-      expect([queue.length, high() > 0.2, says()]).toEqual([1, true, '🛒 Lifting a sofa…']);
+      expect([queue.length, high() > 0.2, says()]).toEqual([1, true, '🛒 Lifting a sofa… CANCEL']);
       queue[0]();
       await run(0.1);
       expect(inArms()?.load?.id).toBe('sofa');
@@ -737,6 +743,10 @@ describe('a pallet jack', () => {
     expect(place()).toEqual([x + 0, 0, z + 0]);
     // The jack stays in the paws, with nothing on it.
     expect([says(), inArms()?.load, jack().pose !== null]).toEqual(['🛒 You have a pallet jack. LET GO LIFT SOMETHING', undefined, true]);
+    // And it gets it up again as before.
+    arms.pick('sofa');
+    await run(12, () => high() > 0.15);
+    expect(high()).toBeGreaterThan(0.15);
   });
 
   it('sets it down as near to its forks as can be, however far from the fox, but not further away than that', async () => {
@@ -868,20 +878,65 @@ describe('a pallet jack', () => {
     }
   });
 
-  it('lets down what it was lifting if the player walks off, or somebody else is faster', async () => {
+  it('lets down what it was lifting if the player walks off or calls it off, or somebody else is faster', async () => {
     await get();
-    for (const ends of ['walks off', 'gone'] as const) {
+    for (const ends of ['walks off', 'Esc', 'its button', 'gone'] as const) {
       arms.pick('sofa');
       await run(12, () => high() > 0.1);
-      expect([ends, inArms()?.load, says()]).toEqual([ends, undefined, '🛒 Lifting a sofa…']);
+      expect([ends, inArms()?.load, says()]).toEqual([ends, undefined, '🛒 Lifting a sofa… CANCEL']);
       if (ends === 'gone') deleteFurnitureItem('sofa');
+      else if (ends === 'Esc') expect(arms.cancel()).toBe(true);
+      else if (ends === 'its button') await bar.press('cancel');
       else player.releaseDevice();
       await run(0.3);
-      if (ends === 'walks off') expect([high(), readAllFurniture().has('sofa'), last()]).toEqual([0, true, undefined]);
+      if (ends !== 'gone') expect([high(), readAllFurniture().has('sofa'), last()]).toEqual([0, true, undefined]);
       await run(2);
       expect([ends, inArms()?.load, says(), frames(), jack().up]).toEqual([ends, undefined, '🛒 You have a pallet jack. LET GO LIFT SOMETHING', [], null]);
     }
     expect([last(), player.getDevicePhase()]).toEqual(['Somebody else was faster.', 'NONE']);
+  });
+
+  it('moves nothing in the next room that is only called the same, whether it was just lifted or set down', async () => {
+    const next = (): void => enter('next', piece('sofa', 'sofa-back', 3, 3));
+    /** The sofa in there stays put. */
+    const stays = async (): Promise<void> => {
+      for (let i = 0; i < 12; i++) {
+        await run(0.05);
+        expect([place(), jack().under, jack().up, jack().stroke]).toEqual([[3, 0, 3], null, null, 0]);
+      }
+    };
+    await get();
+    arms.pick('sofa');
+    await run(12, () => high() > 0.1);
+    next();
+    await stays();
+    // It is lifted there as well as anywhere.
+    await lift();
+    expect(inArms()?.load?.room).toBe('next');
+    standAt(-3.5, -1.5, 0);
+    await run(1);
+    await arms.setItDown();
+    await run(0.1);
+    expect(high()).toBeGreaterThan(0);
+    enter('home', piece('sofa', 'sofa-back', 3, 3));
+    await stays();
+  });
+
+  it('has what was set down on the floor, though the player lets go of the jack right after that', async () => {
+    await lift();
+    standAt(-3.5, -1.5, 0);
+    await run(1);
+    await arms.setItDown();
+    await run(0.1);
+    expect(high()).toBeGreaterThan(0.1);
+    arms.key(true);
+    await run(0.1);
+    const left = jackHere()!;
+    expect([high() > 0, inArms()]).toEqual([true, null]);
+    await run(0.6);
+    const { x, z } = readAllFurniture().get('sofa')!;
+    const { x: jackX, z: jackZ } = readAllFurniture().get(left)!;
+    expect([place(), place(left)]).toEqual([[x, 0, z], [jackX, 0, jackZ]]);
   });
 
   it('has nothing to do any more with what goes into the arms after that', async () => {

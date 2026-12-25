@@ -324,7 +324,7 @@ import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
 import { Holding } from "./holding";
 import { inArms } from "./orePack";
-import { routeKeeps } from "./routeKeeps";
+import { routeBars, routeKeeps } from "./routeKeeps";
 import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
@@ -5055,6 +5055,7 @@ export class World {
       const item = FURNITURE.find((one) => one.id === id);
       return item && isExteriorItem(item) ? "fixed" : routeKeeps(id) ? "route" : null;
     },
+    barred: routeBars,
   };
   /** ✋ The player wants to pick this crate up, from its panel, or 🛒 take hold of this
    *  pallet jack (main.ts sets it). */
