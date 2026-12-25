@@ -100,9 +100,10 @@ export function oreList(ore: OreCount): string {
 }
 
 /** The lumps that `ore` comes to in a heap, where `most` of them are all that `limit` units
- *  come to: of every kind as many as there is of it, mixed. */
+ *  come to: of every kind as many as there is of it, mixed. (Nobody can draw an ore that only
+ *  a later version knows.) */
 export function lumpsOf(ore: OreCount, most: number, limit: number): OreKind[] {
-  const total = oreTotal(ore);
+  const total = ORES.reduce((sum, { kind }) => sum + ore[kind], 0);
   const shares = ORES.map(({ kind }) => ({ kind, share: ore[kind] / total, lumps: 0 }));
   return Array.from({ length: Math.min(most, Math.ceil((total * most) / limit)) }, (_, i) => {
     // The kind that is furthest behind its share so far.

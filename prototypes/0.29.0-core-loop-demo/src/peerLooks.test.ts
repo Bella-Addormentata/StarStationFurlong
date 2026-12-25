@@ -185,9 +185,12 @@ describe('the wiring', () => {
 
   it('has the player’s fox wear their backpack, and says so in their entry, whenever there is something else to see of it', () => {
     expect(main.indexOf('  subscribePack(showOwnPack);\n  showOwnPack();\n')).toBeGreaterThan(main.indexOf('world.setPeerLooks((peerId) => {'));
+    // …of which there is nothing while the clone vat has that fox (looked at once a second).
+    expect(main).toContain('const ownPack = (): PackLook | null => (world?.getPlayer().isShapeHeld() ? null : packLook(readPack()));');
+    expect(main).toMatch(/shipFlightWatch = window\.setInterval\(\(\) => \{(?:\n(?!  \}, ).*)*\n    showOwnPack\(\);/);
     const show = main.slice(main.indexOf('function showOwnPack(): void {'), main.indexOf('function applyOwnLook('));
-    expect(show).toMatch(/const look = packLook\(readPack\(\)\);\n  if \(.+ === packSeen\) return;\n  packSeen = .+;\n  world\.getPlayer\(\)\.wearPack\(look\);\n  updateLocalPlayerEntry\(\);/);
-    expect(main).toContain('  const pack = packLook(readPack());\n  const entry: PlayerEntry = {');
+    expect(show).toMatch(/const look = ownPack\(\);\n  if \(.+ === packSeen\) return;\n  packSeen = .+;\n  world\.getPlayer\(\)\.wearPack\(look\);\n  updateLocalPlayerEntry\(\);/);
+    expect(main).toContain('  const pack = ownPack();\n  const entry: PlayerEntry = {');
     expect(main).toContain('...(pack ? { pack } : {}),');
     expect(main).toContain('...(found.pack ? { pack: found.pack } : {})');
   });

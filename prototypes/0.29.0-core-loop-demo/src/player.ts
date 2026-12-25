@@ -3067,7 +3067,13 @@ export class Player {
       const distance = Math.hypot(pos.x - this.vatCentre.x, pos.z - this.vatCentre.z);
       if (vatClearOfDoorAt(distance, this.character.getLookSize())) this.shapeHeldTillClear = false;
     }
-    this.character.holdStandardShape(this.isVatBound() || this.shapeHeldTillClear);
+    this.character.holdStandardShape(this.isShapeHeld());
+  }
+
+  /** 🧬 Is the fox in the vat's own shape, and 🎒 without its backpack: in there, or not clear
+   *  of its door yet? */
+  public isShapeHeld(): boolean {
+    return this.isVatBound() || this.shapeHeldTillClear;
   }
 
   /** 🧬 Ease a released clone's colours back from the pallor grey. */

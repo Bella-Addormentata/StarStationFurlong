@@ -414,7 +414,8 @@ describe('the wiring', () => {
     const player = readFileSync(fileURLToPath(new URL('./player.ts', import.meta.url)), 'utf8');
     const hold = player.slice(player.indexOf('private _holdShapeInVat(): void {'), player.indexOf('private _updatePallor(): void {'));
     expect(hold).toContain('if (vatClearOfDoorAt(distance, this.character.getLookSize())) this.shapeHeldTillClear = false;');
-    expect(hold).toContain('this.character.holdStandardShape(this.isVatBound() || this.shapeHeldTillClear);');
+    expect(hold).toContain('this.character.holdStandardShape(this.isShapeHeld());');
+    expect(hold).toContain('public isShapeHeld(): boolean {\n    return this.isVatBound() || this.shapeHeldTillClear;\n  }');
     const update = player.slice(player.indexOf('update(deltaTime: number, inputManager: InputManager): void {'));
     expect(update.slice(0, 800)).toContain('this._holdShapeInVat();');
     const spawn = player.slice(player.indexOf('public beginVatSpawn('), player.indexOf('public walkOutOfVat('));

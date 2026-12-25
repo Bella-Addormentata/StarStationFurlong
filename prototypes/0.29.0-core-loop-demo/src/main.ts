@@ -4678,6 +4678,7 @@ async function joinRoomAtEpoch(
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
     tendBuilds();
     arms?.tend();
+    showOwnPack(); // 🎒 …as our fox comes out of the clone vat
     tendPower();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
@@ -7612,11 +7613,15 @@ interface PlayerEntry {
 /** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
 let arms: ArmsUI | null = null;
 
-/** 🎒 What there is to see of the player's pack, as text: our fox wears it, and our players
- *  entry tells the room's other pages, whenever that changes. */
+/** 🎒 What there is to see of the player's pack: nothing while the clone vat has our fox, on
+ *  the room's other pages either. */
+const ownPack = (): PackLook | null => (world?.getPlayer().isShapeHeld() ? null : packLook(readPack()));
+
+/** 🎒 That as text: our fox wears it, and our players entry tells those pages, whenever it
+ *  changes. */
 let packSeen = "";
 function showOwnPack(): void {
-  const look = packLook(readPack());
+  const look = ownPack();
   if ((look?.join() ?? "") === packSeen) return;
   packSeen = look?.join() ?? "";
   world.getPlayer().wearPack(look);
@@ -7667,7 +7672,7 @@ function updateLocalPlayerEntry(): void {
   const name = getPlayerName();
   const savedLook = loadSavedLook();
   const held = arms?.shown();
-  const pack = packLook(readPack());
+  const pack = ownPack();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
