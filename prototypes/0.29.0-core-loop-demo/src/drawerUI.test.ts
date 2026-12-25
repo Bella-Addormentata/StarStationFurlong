@@ -217,6 +217,26 @@ describe('🗄️ the panel at a drawer', () => {
     expect([drawerAt('bunk:0')?.ore, readPack()]).toEqual([noOre(), oreOf({ iron: 9 })]);
   });
 
+  it('moves nothing for a press that waits for the pack while the drawer goes to another bed', async () => {
+    claimDrawer('bunk:0');
+    play(bo, { iron: 9 });
+    const { panel, press } = at();
+    await press('amount:1');
+    await press('in:iron');
+    let turn = (): void => {};
+    const wait = new Promise<void>((go) => { turn = go; });
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
+    const pressed = ['in:iron', 'out:iron', 'in:iron'].map(press);
+    player.me = ann;
+    claimDrawer('other:0');
+    player.me = bo;
+    turn();
+    await Promise.all(pressed);
+    expect([drawerAt('other:0')?.ore, readPack()]).toEqual([oreOf({ iron: 1 }), oreOf({ iron: 8 })]);
+    // (The panel is at a free one now.)
+    expect(panel.innerHTML).toContain('A FREE DRAWER');
+  });
+
   it('takes no more than the ship can carry', async () => {
     claimDrawer('bunk:0');
     const { panel, press } = at('bunk:0', false, 7);
