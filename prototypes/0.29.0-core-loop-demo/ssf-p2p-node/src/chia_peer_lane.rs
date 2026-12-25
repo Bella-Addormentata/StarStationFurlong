@@ -5224,6 +5224,127 @@ mod tests {
         println!("TRACE done after {:.0} s", t0.elapsed().as_secs_f32());
     }
 
+    /// PROBE BRANCH ONLY: who paid exactly half a coin lately? A third faucet
+    /// says that it gives that much. The coin of each payer is followed back,
+    /// spend by spend. It only reads, and it says counts, amounts and heights
+    /// alone.
+    #[tokio::test]
+    async fn live_who_paid_half_a_coin_lately() {
+        use crate::chia_network::ChiaNet;
+        use chia_protocol::{Coin, CoinState, RejectAdditionsRequest, RequestAdditions, RequestChildren, RespondAdditions, RespondChildren};
+        if std::env::var("SSF_HALF_TRACE").is_err() {
+            return;
+        }
+        let store = std::env::temp_dir().join(format!("ssf-half-{}.json", rand::random::<u64>()));
+        let lane = Arc::new(Lane::new(Network::of(ChiaNet::Testnet11), vec![], false, Some(store.clone())));
+        let money = PeerLane::new(lane.clone(), Trust::Agreed);
+        let t0 = Instant::now();
+        let peak = loop {
+            match money.peak_height().await {
+                Ok(peak) => break peak,
+                Err(e) if t0.elapsed() > Duration::from_secs(400) => panic!("{e}"),
+                Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+            }
+        };
+        let (mut end, mut asked, mut blocks) = (peak, 0u32, 0u32);
+        let mut oldest = None::<u64>;
+        let mut halves: Vec<(u32, u64, Coin)> = Vec::new();
+        while blocks < 5000 && asked < 2400 && halves.len() < 24 && t0.elapsed() < Duration::from_secs(900) {
+            let start = end.saturating_sub(31);
+            let mut headers = None;
+            for c in &lane.live_conns().await {
+                if let Ok(Ok(r)) = c.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(start, end, false)).await {
+                    headers = Some(r.header_blocks);
+                    break;
+                }
+            }
+            let Some(headers) = headers else {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let _ = money.peak_height().await;
+                continue;
+            };
+            for (height, header) in (start..=end).zip(&headers).collect::<Vec<_>>().into_iter().rev() {
+                blocks += 1;
+                let Some(at) = header.foliage_transaction_block.as_ref().map(|f| f.timestamp) else { continue };
+                oldest = Some(at);
+                if header.transactions_info.as_ref().is_none_or(|i| i.cost == 0) {
+                    continue;
+                }
+                asked += 1;
+                for c in &lane.live_conns().await {
+                    if let Ok(Ok(r)) = c.request_fallible::<RespondAdditions, RejectAdditionsRequest, _>(RequestAdditions::new(height, None, None)).await {
+                        halves.extend(r.coins.into_iter().flat_map(|(_, coins)| coins).filter(|coin| coin.amount == 500_000_000_000).map(|coin| (height, at, coin)));
+                        break;
+                    }
+                }
+            }
+            end = start - 1;
+        }
+        println!(
+            "HALF the newest {blocks} blocks, back to {:.1} hours ago: {asked} hold spends, {} coins of exactly 0.5 TXCH",
+            oldest.map_or(0.0, |at| unix_now().saturating_sub(at) as f64 / 3600.0),
+            halves.len()
+        );
+        let children = |coin: Bytes32| {
+            let lane = lane.clone();
+            async move {
+                for _ in 0..3 {
+                    for c in &lane.live_conns().await {
+                        if let Ok(r) = c.request::<RespondChildren, _>(RequestChildren::new(coin)).await {
+                            if !r.coin_states.is_empty() {
+                                return Some(r.coin_states);
+                            }
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                None
+            }
+        };
+        let mut seen: std::collections::HashMap<Bytes32, usize> = std::collections::HashMap::new();
+        for (n, (height, at, coin)) in halves.iter().enumerate() {
+            let (mut payer, mut spends) = (coin.parent_coin_info, Vec::<(u32, Vec<f64>)>::new());
+            let mut end = "not followed further";
+            for _ in 0..80 {
+                if t0.elapsed() > Duration::from_secs(2400) {
+                    break;
+                }
+                if let Some(other) = seen.insert(payer, n).filter(|other| *other != n) {
+                    println!("HALF {}: after {} spends back it meets the coins that paid number {}: one wallet paid both", n + 1, spends.len(), other + 1);
+                    end = "met";
+                    break;
+                }
+                let Some(made): Option<Vec<CoinState>> = children(payer).await else {
+                    end = "no answer";
+                    break;
+                };
+                let mut amounts: Vec<f64> = made.iter().map(|c| c.coin.amount as f64 / 1e12).collect();
+                amounts.sort_by(f64::total_cmp);
+                spends.push((made.iter().filter_map(|c| c.created_height).max().unwrap_or(0), amounts));
+                match money.coin_records_by_names(vec![payer], true, None).await.ok().and_then(|f| f.records.first().map(|r| r.coin.parent_coin_info)) {
+                    Some(parent) => payer = parent,
+                    None => {
+                        end = "its first coin is reached, or no answer";
+                        break;
+                    }
+                }
+            }
+            let gave = spends.iter().filter(|(_, made)| made.iter().any(|a| (a - 0.5).abs() < 1e-9)).count();
+            println!(
+                "HALF {}: height {height}, {:.1} hours ago; {} spends followed back ({end}), {gave} of them made a coin of exactly 0.5 TXCH; the oldest at height {:?}",
+                n + 1,
+                unix_now().saturating_sub(*at) as f64 / 3600.0,
+                spends.len(),
+                spends.last().map(|(h, _)| *h)
+            );
+            for (h, made) in spends.iter().take(10) {
+                println!("HALF {}:   height {h}: made {:?} TXCH", n + 1, made.iter().take(8).collect::<Vec<_>>());
+            }
+        }
+        let _ = std::fs::remove_file(&store);
+        println!("HALF done after {:.0} s", t0.elapsed().as_secs_f32());
+    }
+
     #[tokio::test]
     async fn the_carrier_takes_one_peer_where_money_paths_need_two() {
         let a = full_node(vec![state(1, 90, None)], (1, None), Some(peak_at(100))).await;
