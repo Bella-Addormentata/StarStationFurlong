@@ -48,9 +48,11 @@ export function givable(friend: string, kind: OreKind, left: Left): number {
 
 /** Give a friend so much, `most` at most. How many units that came to, or why it didn't. */
 export async function give(friend: Named, kind: OreKind, most: number, left: Left, find: FindSpot, now = Date.now()): Promise<number | NotOut | 'unsaved'> {
-  // (All is asked once it is this tab's turn at the pack, as for a crate.)
+  const here = cratesVisit();
+  // (All is asked once it is this tab's turn at the pack, as for a crate. The player may have
+  // gone to another room by then, where the friend is not.)
   return withPack(() => {
-    if (!roomStateHere()) return 'coming';
+    if (cratesVisit() !== here || !roomStateHere()) return 'coming';
     settleCrates();
     const was = sackFor(friend.key);
     const units = Math.min(givable(friend.key, kind, left), most);
@@ -67,7 +69,10 @@ export async function give(friend: Named, kind: OreKind, most: number, left: Lef
       writeCrate(id, label, item);
       if (was?.stands) standOn(id);
     };
-    return writeMove({ id, label }, 'in', cargo, { also }) ? units : 'unsaved';
+    if (!writeMove({ id, label }, 'in', cargo, { also })) return 'unsaved';
+    // (The friend may be faster than the next look.)
+    if (!empty) waitingHere().set(id, tookBack(id));
+    return units;
   });
 }
 
@@ -102,24 +107,28 @@ export async function takeOut(id: string): Promise<OutOfSack | 'coming' | 'unsav
   });
 }
 
-/** The player's own sacks here that had something in them at the last look, on which visit,
- *  and what they themselves ever took back out of each. */
-let waiting = new Map<string, number>();
-let visit = -1;
+/** The player's own sacks here that had something in them at the last look, or were given
+ *  something since, on which visit, and what they themselves ever took back out of each. */
+let waiting = { visit: -1, of: new Map<string, number>() };
+
+function waitingHere(): Map<string, number> {
+  if (waiting.visit !== cratesVisit()) waiting = { visit: cratesVisit(), of: new Map() };
+  return waiting.of;
+}
+
+const tookBack = (id: string, pack = cratedAll().pack): number => oreTotal(crateCountOf(id, pack).out);
 
 /** Looked at once a second (main.ts tendBuilds): the friends who took all that the player gave
  *  them, since the last look. */
 export function tendSacks(): Named[] {
   if (!roomStateHere()) return [];
-  if (visit !== cratesVisit()) [visit, waiting] = [cratesVisit(), new Map()];
   const sacks = crates().filter(({ id, label }) => isSack(id) && mayOpen(label, getIdentityPub()));
   const [full, empty] = [true, false].map((yes) => sacks.filter(({ ore }) => oreTotal(ore) > 0 === yes));
   // (Whoever took the last of it may have been cut off in the middle of that.)
   for (const { id } of empty.filter(({ stands }) => stands)) deleteFurnitureItem(id);
   // (The player may have taken it back themselves, in another tab, too.)
-  const { pack } = cratedAll();
-  const back = (id: string): number => oreTotal(crateCountOf(id, pack).out);
-  const taken = empty.filter(({ id }) => waiting.get(id) === back(id));
-  waiting = new Map(full.filter(isMine).map(({ id }) => [id, back(id)]));
+  const [were, { pack }] = [waitingHere(), cratedAll()];
+  const taken = empty.filter(({ id }) => were.get(id) === tookBack(id, pack));
+  waiting.of = new Map(full.filter(isMine).map(({ id }) => [id, tookBack(id, pack)]));
   return taken.flatMap(({ label }) => forWhom(label) ?? []);
 }

@@ -17,7 +17,7 @@ import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { CRATE_LIMIT, isSack, mayOpen, mayTake, named } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
-import { atOnce, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
+import { atOnce, countOfOthers, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
@@ -215,8 +215,8 @@ export function takeAway(id: string, editsRoom: boolean): void {
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
   !crate.stands && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
 
-/** The crates here that the player was told of, 🎁 and the sacks with how much was in them at
- *  the last look, on which visit. */
+/** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
+ *  them by then, on which visit. */
 let told = { visit: -1, of: new Map<string, number>() };
 
 /** Those that stand here with something in them and the player's name on them, beside
@@ -224,10 +224,11 @@ let told = { visit: -1, of: new Map<string, number>() };
 export function leftForMe(): Crate[] {
   if (!roomStateHere()) return [];
   if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Map() };
-  const key = getIdentityPub();
+  const [key, { pack }] = [getIdentityPub(), cratedAll()];
   const theirs = crates().filter((crate) => crate.stands && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
-  const fresh = theirs.filter(({ id, ore }) => oreTotal(ore) > (told.of.get(id) ?? 0));
-  const before = [...told.of].filter(([id]) => !isSack(id));
-  told.of = new Map([...before, ...theirs.map(({ id, ore }) => [id, isSack(id) ? oreTotal(ore) : Infinity] as const)]);
+  // (However much of it they took out in between.)
+  const put = (id: string): number => (isSack(id) ? oreTotal(countOfOthers(id, pack).in) : 1);
+  const fresh = theirs.filter(({ id }) => put(id) > (told.of.get(id) ?? 0));
+  for (const { id } of fresh) told.of.set(id, put(id));
   return fresh;
 }

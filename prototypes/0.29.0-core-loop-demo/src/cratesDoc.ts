@@ -28,7 +28,7 @@ import { moreOre, noOre, oreTotal } from './ore';
 /** (Nothing but a crate, or 🎁 a sack, has an id like theirs: whoever puts one out again
  *  writes over whatever has that id.) */
 const LABEL = /^crate:((?:crate|sack)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack)-\w{1,16}):\w{1,16}$/;
+const COUNT = /^pack:((?:crate|sack)-\w{1,16}):(\w{1,16})$/;
 
 let boundDoc: Y.Doc | null = null;
 let visit = 0;
@@ -123,6 +123,16 @@ export function noteCrateCount(id: string, pack: string, all: CrateCount): void 
   const was = crateCountOf(id, pack);
   const is = mostCount(was, all);
   if (oreTotal(is.in) + oreTotal(is.out) > oreTotal(was.in) + oreTotal(was.out)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, is);
+}
+
+/** All that everybody but this pack's player ever put into a crate, and all that they took out. */
+export function countOfOthers(id: string, pack: string): CrateCount {
+  const all = docAlive() ? [...boundDoc!.getMap('crates').entries()] : [];
+  return all.reduce<CrateCount>((sum, [key, value]) => {
+    const [, of, by] = COUNT.exec(key) ?? [];
+    const count = of === id && by !== pack ? asCrateCount(value) : null;
+    return count ? { in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) } : sum;
+  }, noCount());
 }
 
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */

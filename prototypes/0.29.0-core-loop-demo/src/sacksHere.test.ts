@@ -126,6 +126,14 @@ describe('what one player gives another', () => {
     expect([tendSacks(), standing()]).toEqual([[], [id]]);
   });
 
+  it('stays with them if they left the room before it was this tab’s turn at the pack', async () => {
+    const [here, there] = [room, new Y.Doc()];
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(there, 'gym'); writeFurnitureItem(sofa); return run(); } } });
+    expect([await toBo('iron', 8), crates(), readPack().iron]).toEqual(['coming', [], 20]);
+    enter(here);
+    expect(crates()).toEqual([]);
+  });
+
   it('is no crate: it has none of their places, and a new crate is none of the sacks that were emptied', async () => {
     for (let i = 0; i < MAX_CRATES; i++) writeCrate(`crate-${i}`, { by: cy, at: i, opens: [] }, { ...sofa, id: `crate-${i}`, kind: 'cargo-crate' });
     expect([isFullOfCrates(), newCrate(beside), await toBo('iron', 3)]).toEqual([true, 'many', 3]);
@@ -295,6 +303,29 @@ describe('once a second', () => {
     expect(told()).toEqual(['Bo']);
   });
 
+  it('whoever gave something hears of it, too, if it was taken faster than they could look', async () => {
+    const take = async (who = bo): Promise<void> => { play(who); await takeOut(crates().find(({ stands }) => stands)!.id); play(ann); };
+    await toBo('iron', 8);
+    await take();
+    expect([told(), told()]).toEqual([['Bo'], []]);
+    // Also where they had taken back what they gave before, and gave something else.
+    await toBo('iron', 3);
+    expect(told()).toEqual([]);
+    await take(ann);
+    await toBo('ice', 1);
+    await take();
+    expect(told()).toEqual(['Bo']);
+    // But not of what was only made up for by it, as Bo has it already.
+    const { id } = sackFor(bo.key)!;
+    noteCrateCount(id, 'Bo’s other pack'.replace(/\W/g, ''), { in: noOre(), out: oreOf({ iron: 2 }) });
+    expect([await toBo('iron', 2), standing(), told()]).toEqual([2, [], []]);
+    // Nor in another room.
+    await toBo('iron', 1);
+    await take();
+    enter(room);
+    expect(told()).toEqual([]);
+  });
+
   it('who it was for hears nothing of it as it is taken back, and nobody of an empty crate, which stays', async () => {
     const put = newCrate(beside);
     if (typeof put === 'string') throw new Error(put);
@@ -354,6 +385,16 @@ describe('once a second', () => {
     play(ann);
     await toBo('iron', 1);
     expect([heard(), heard()]).toEqual([[id], []]);
+    // And of what came while they took out more than that.
+    play(bo, { silica: PACK_LIMIT - 1 });
+    play(ann);
+    await toBo('iron', 4);
+    expect(heard()).toEqual([id]);
+    play(bo, {});
+    await takeOut(id);
+    play(ann);
+    await toBo('iron', 2);
+    expect([heard(), heard(), crateOf(id)?.ore]).toEqual([[id], [], oreOf({ iron: 2 })]);
     // A crate is told of once a visit, however much goes in.
     const crate = newCrate(beside);
     if (typeof crate === 'string') throw new Error(crate);

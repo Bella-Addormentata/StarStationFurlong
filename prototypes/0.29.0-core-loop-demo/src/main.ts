@@ -16186,11 +16186,12 @@ function onCanvasClick(event: MouseEvent): void {
   const piece = firstPersonPiece(scene, raycaster);
   const inReach = (itemId: string): boolean => !piece || piece.itemId === itemId;
 
-  // ── 🎁 A friend's fox: give them something out of the pack. In the room view that
-  //    comes after everything else that can be clicked (below), as a fox may stand in
-  //    front of it.
+  // ── 🎁 A friend's fox: give them something out of the pack. In first person whatever is
+  //    nearer has the click, 🚪 a door or a keypad, too; in the room view a fox comes after
+  //    everything else that can be clicked (below), as it may stand in front of any of that.
+  const firstPerson = multiScaleZoom?.getLevel() === 1;
   const giveTo = (friend: Named): void => (window as unknown as { __ssfGiveTo?: (key: string) => void }).__ssfGiveTo?.(friend.key);
-  const nearFriend = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster.ray, piece?.distance) : null;
+  const nearFriend = firstPerson ? friendUnder(raycaster.ray, piece?.distance ?? farToDoor(scene, raycaster)) : null;
   if (nearFriend) return giveTo(nearFriend);
 
   // ── 📡 #258: a TV clicked is the SpacePhone's IR blaster aimed at it, in
@@ -16383,7 +16384,7 @@ function onCanvasClick(event: MouseEvent): void {
     }
   }
 
-  const friend = friendUnder(raycaster.ray);
+  const friend = firstPerson ? null : friendUnder(raycaster.ray);
   if (friend) return giveTo(friend);
 
   const hits = raycaster.intersectObject(clickPlane, false);

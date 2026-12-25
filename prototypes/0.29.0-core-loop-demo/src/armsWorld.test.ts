@@ -189,9 +189,12 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   const click = from('function onCanvasClick(');
   // In first person whatever is nearer has the click; in the room view everything that stands
   // there comes first, and the floor last.
-  const [near, tv, devices, any, floor] = ['friendUnder(raycaster.ray, piece?.distance)', '#258: a TV clicked', 'requestDeviceFocus(', 'friendUnder(raycaster.ray);', 'intersectObject(clickPlane'].map((text) => click.indexOf(text));
+  const [near, tv, devices, any, floor] = ['friendUnder(raycaster.ray, piece?.distance', '#258: a TV clicked', 'requestDeviceFocus(', 'friendUnder(raycaster.ray);', 'intersectObject(clickPlane'].map((text) => click.indexOf(text));
   expect([0 < near, near < tv, tv < devices, devices < any, any < floor]).toEqual([true, true, true, true, true]);
-  expect(click).toContain('multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster.ray, piece?.distance) : null;');
+  // (Nor is there anything behind a door, or a lamp, for a click that those did not want.)
+  expect(click).toContain('const firstPerson = multiScaleZoom?.getLevel() === 1;');
+  expect(click).toContain('const nearFriend = firstPerson ? friendUnder(raycaster.ray, piece?.distance ?? farToDoor(scene, raycaster)) : null;');
+  expect(click).toContain('const friend = firstPerson ? null : friendUnder(raycaster.ray);');
   // With nothing in the pack there is nothing to give, and a fox that two players claim is nobody's.
   expect(from('function friendUnder(')).toMatch(/^[^\n]+\n  const fox = oreTotal\(readPack\(\)\) > 0 \? world\.foxUnder\(ray\) : null;\n  return fox && fox\.far < far \? foxesHere\(\)\.get\(fox\.id\) \?\? null : null;/);
   expect(from('function foxesHere(')).toContain('foxes.set(peer, foxes.has(peer) ? null : provenPlayer(entry));');

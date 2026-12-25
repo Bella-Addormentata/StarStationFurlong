@@ -11,7 +11,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, countOfOthers, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
   atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
@@ -632,6 +632,19 @@ describe('a crate itself', () => {
     expect(crateOf(id)?.ore.iron).toBe(16);
     noteCrateCount(id, 'p', { in: noOre(), out: oreOf({ iron: 4 }) });
     expect(crateOf(id)?.ore.iron).toBe(16);
+  });
+
+  it('has a count of what all the others ever moved, too', () => {
+    const [id, other] = [crate(), crate()];
+    const all = { in: oreOf({ iron: 9, ice: 2 }), out: oreOf({ iron: 4 }) };
+    expect(countOfOthers(id, 'p')).toEqual({ in: noOre(), out: noOre() });
+    noteCrateCount(id, 'p', all);
+    noteCrateCount(other, 'q', all);
+    expect(countOfOthers(id, 'p')).toEqual({ in: noOre(), out: noOre() });
+    noteCrateCount(id, 'q', all);
+    noteCrateCount(id, 'r', { in: oreOf({ iron: 1 }), out: oreOf({ ice: 1 }) });
+    room.getMap('crates').set(`pack:${id}:s`, 'nonsense');
+    expect(countOfOthers(id, 'p')).toEqual({ in: oreOf({ iron: 10, ice: 2 }), out: oreOf({ iron: 4, ice: 1 }) });
   });
 
   it('is nothing else that has a record under its name', () => {
