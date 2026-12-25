@@ -35,6 +35,13 @@ export interface PhoneDockHost {
   close(): void;
 }
 
+/** Is the phone up, and to be seen? One in the dock of a computer is hidden while another of
+ *  that one's apps has the screen. */
+export function phoneIsUp(): boolean {
+  const phone = document.getElementById('spacephone-container');
+  return phone?.classList.contains('active') === true && !phone.classList.contains('dock-hidden');
+}
+
 let host: PhoneDockHost | null = null;
 
 /** main.ts, once the phone shell is set up. */

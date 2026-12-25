@@ -17,7 +17,7 @@ import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { CRATE_LIMIT, isSack, mayOpen, mayTake, named } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
-import { atOnce, countOfOthers, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
+import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
@@ -224,10 +224,10 @@ let told = { visit: -1, of: new Map<string, number>() };
 export function leftForMe(): Crate[] {
   if (!roomStateHere()) return [];
   if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Map() };
-  const [key, { pack }] = [getIdentityPub(), cratedAll()];
+  const key = getIdentityPub();
   const theirs = crates().filter((crate) => crate.stands && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
   // (However much of it they took out in between.)
-  const put = (id: string): number => (isSack(id) ? oreTotal(countOfOthers(id, pack).in) : 1);
+  const put = (id: string): number => (isSack(id) ? oreTotal(countBy(id, (by) => by !== key).in) : 1);
   const fresh = theirs.filter(({ id }) => put(id) > (told.of.get(id) ?? 0));
   for (const { id } of fresh) told.of.set(id, put(id));
   return fresh;

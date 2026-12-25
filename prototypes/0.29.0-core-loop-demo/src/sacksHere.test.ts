@@ -308,6 +308,10 @@ describe('once a second', () => {
     await toBo('iron', 8);
     await take();
     expect([told(), told()]).toEqual([['Bo'], []]);
+    // Not what they took back as fast as that, though Bo has taken something before.
+    await toBo('iron', 1);
+    await take(ann);
+    expect(told()).toEqual([]);
     // Also where they had taken back what they gave before, and gave something else.
     await toBo('iron', 3);
     expect(told()).toEqual([]);
@@ -317,13 +321,31 @@ describe('once a second', () => {
     expect(told()).toEqual(['Bo']);
     // But not of what was only made up for by it, as Bo has it already.
     const { id } = sackFor(bo.key)!;
-    noteCrateCount(id, 'Bo’s other pack'.replace(/\W/g, ''), { in: noOre(), out: oreOf({ iron: 2 }) });
+    play(bo);
+    noteCrateCount(id, 'other', { in: noOre(), out: oreOf({ iron: 2 }) });
+    play(ann);
     expect([await toBo('iron', 2), standing(), told()]).toEqual([2, [], []]);
     // Nor in another room.
     await toBo('iron', 1);
     await take();
     enter(room);
     expect(told()).toEqual([]);
+  });
+
+  it('whoever gave something hears of who it was for alone, whatever they took back themselves, at another computer too', async () => {
+    await toBo('iron', 8);
+    const { id } = sackFor(bo.key)!;
+    expect(told()).toEqual([]);
+    play(ann, { silica: PACK_LIMIT - 3 });
+    await takeOut(id);
+    play(bo);
+    await takeOut(id);
+    play(ann, { iron: 20 });
+    expect([crateOf(id)?.stands, told()]).toEqual([false, ['Bo']]);
+    await toBo('iron', 4);
+    expect(told()).toEqual([]);
+    noteCrateCount(id, 'other', { in: noOre(), out: oreOf({ iron: 4 }) });
+    expect([crateOf(id)?.ore, told(), standing()]).toEqual([noOre(), [], []]);
   });
 
   it('who it was for hears nothing of it as it is taken back, and nobody of an empty crate, which stays', async () => {
@@ -358,9 +380,12 @@ describe('once a second', () => {
     const [forBo, forCy] = [sackFor(bo.key)!.id, sackFor(cy.key)!.id];
     expect(told()).toEqual([]);
     // Bo's pack has it, and the room hears of that on their next visit.
+    play(bo);
     noteCrateCount(forBo, 'Bo', { in: noOre(), out: oreOf({ iron: 8 }) });
+    play(ann);
     expect([crateOf(forBo)?.stands, told(), standing()]).toEqual([true, ['Bo'], [forCy]]);
     // Theirs is no business of anybody else.
+    play(cy);
     noteCrateCount(forCy, 'Cy', { in: noOre(), out: oreOf({ ice: 2 }) });
     play(bo);
     expect([told(), standing()]).toEqual([[], [forCy]]);

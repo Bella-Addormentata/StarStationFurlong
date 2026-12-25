@@ -11,7 +11,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import { bindCratesDoc, countOfOthers, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
   atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
@@ -634,17 +634,21 @@ describe('a crate itself', () => {
     expect(crateOf(id)?.ore.iron).toBe(16);
   });
 
-  it('has a count of what all the others ever moved, too', () => {
+  it('has counts of who moved what, whichever computer they were at', () => {
     const [id, other] = [crate(), crate()];
     const all = { in: oreOf({ iron: 9, ice: 2 }), out: oreOf({ iron: 4 }) };
-    expect(countOfOthers(id, 'p')).toEqual({ in: noOre(), out: noOre() });
+    const by = (who: typeof ann) => countBy(id, (key) => key === who.key);
+    expect(by(ann)).toEqual({ in: noOre(), out: noOre() });
     noteCrateCount(id, 'p', all);
-    noteCrateCount(other, 'q', all);
-    expect(countOfOthers(id, 'p')).toEqual({ in: noOre(), out: noOre() });
     noteCrateCount(id, 'q', all);
+    noteCrateCount(other, 'p', all);
+    play(bo, {});
     noteCrateCount(id, 'r', { in: oreOf({ iron: 1 }), out: oreOf({ ice: 1 }) });
     room.getMap('crates').set(`pack:${id}:s`, 'nonsense');
-    expect(countOfOthers(id, 'p')).toEqual({ in: oreOf({ iron: 10, ice: 2 }), out: oreOf({ iron: 4, ice: 1 }) });
+    expect([by(ann), by(bo)]).toEqual([{ in: oreOf({ iron: 18, ice: 4 }), out: oreOf({ iron: 8 }) }, { in: oreOf({ iron: 1 }), out: oreOf({ ice: 1 }) }]);
+    // (Any note of a pack’s has whose it is, by now.)
+    noteCrateCount(id, 'r', { in: oreOf({ iron: 2 }), out: noOre() });
+    expect([by(bo).in, room.getMap('crates').get(`pack:${id}:r`)]).toEqual([oreOf({ iron: 2 }), { in: oreOf({ iron: 2 }), out: oreOf({ ice: 1 }), by: bo.key }]);
   });
 
   it('is nothing else that has a record under its name', () => {

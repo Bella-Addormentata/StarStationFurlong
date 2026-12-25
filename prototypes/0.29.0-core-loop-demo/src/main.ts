@@ -3267,10 +3267,10 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const left = leftForMe();
-    if (left.length > 0) showHint(leftForYou(left), 7000);
-    const taken = tendSacks();
-    if (taken.length > 0) showHint(takenWords(taken), 4000);
+    const [left, taken] = [leftForMe(), tendSacks()];
+    // (All at once: a hint takes the place of the one before.)
+    const news = [left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken)].filter((words) => typeof words === "string");
+    if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
     keepPackAppUp();
     tendMiners();
     tendModuleBuilds();

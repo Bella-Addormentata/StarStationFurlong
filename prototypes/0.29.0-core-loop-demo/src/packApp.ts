@@ -28,6 +28,7 @@ import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, pan
 import { ORES, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, readPack, subscribePack } from './orePack';
+import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
 import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
@@ -201,7 +202,8 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string |
   wireButtonKeys(host);
   show = showLive(host, { html: () => packPageHtml(page()), press });
   // (As it opens it is drawn anyway.)
-  keepPackAppUp = () => { if (host.classList.contains('active')) show!(); };
+  // (Nor does a phone that is put away forget which page it was on.)
+  keepPackAppUp = () => { if (host.classList.contains('active') && phoneIsUp()) show!(); };
   subscribePack(() => keepPackAppUp());
   subscribeCrates(() => keepPackAppUp());
 }

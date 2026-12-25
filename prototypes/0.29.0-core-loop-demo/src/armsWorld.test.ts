@@ -108,7 +108,9 @@ it('🎁 knows whose fox a click meets, the first of them, and one that a finger
     const from = new THREE.Vector3(0, 1.6, 0);
     return room.foxUnder.call({ remotePlayers } as never, new THREE.Ray(from, new THREE.Vector3(x, y, z).sub(from).normalize())) as { id: string; far: number } | null;
   };
-  expect(under(0, 0.7, -3)).toMatchObject({ id: 'near', far: expect.closeTo(Math.hypot(3, 0.9), 1) });
+  // (It is met at its near side: what stands close behind it is behind it.)
+  expect(under(0, 1.6, -3)).toMatchObject({ id: 'near', far: expect.closeTo(3 - Math.sqrt(0.32 ** 2 - 0.25 ** 2), 5) });
+  expect(under(0, 0.7, -3)).toMatchObject({ id: 'near', far: expect.closeTo(Math.hypot(3, 0.9) - 0.32, 1) });
   expect([under(0.25, 0.5, -3)?.id, under(0.4, 0.7, -3), under(3, 1.2, -3)?.id, under(0, 1.6, -9)?.id]).toEqual(['near', null, 'aside', 'near']);
   // Over their heads, between them, before their feet, and behind the player.
   expect([under(0, 2, -3), under(1.5, 0.7, -3), under(0, 0, -1.5), under(0, 1, 3)]).toEqual([null, null, null, null]);
@@ -202,6 +204,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   // The page is told once whom it opens on.
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const taken = tendSacks\(\);\s+if \(taken\.length > 0\) showHint\(takenWords\(taken\), 4000\);\s+keepPackAppUp\(\);/);
+  // All news of a moment is told at once.
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken\] = \[leftForMe\(\), tendSacks\(\)\];[^\n]*\n[^\n]*\n\s+const news = \[left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\)\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });

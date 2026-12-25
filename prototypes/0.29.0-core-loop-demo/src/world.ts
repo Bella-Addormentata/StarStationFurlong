@@ -5600,8 +5600,10 @@ export class World {
     for (const [id, { rig }] of this.remotePlayers) {
       const foot = rig.masterGroup.position;
       top.copy(foot).setY(foot.y + FOX_HIGH);
-      if (ray.distanceSqToSegment(foot, top, met) > FOX_HALF ** 2) continue;
-      const far = met.distanceTo(ray.origin);
+      const deep = FOX_HALF ** 2 - ray.distanceSqToSegment(foot, top, met);
+      if (deep < 0) continue;
+      // (To the near side of them: what stands close behind a fox is behind it.)
+      const far = met.distanceTo(ray.origin) - Math.sqrt(deep);
       if (!first || far < first.far) first = { id, far };
     }
     return first;

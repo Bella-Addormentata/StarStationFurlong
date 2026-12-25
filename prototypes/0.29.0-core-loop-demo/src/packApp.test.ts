@@ -150,13 +150,14 @@ describe('the page as it is on the phone', () => {
   // (The page is wired up once, for as long as the game runs.)
   let on: ((e: unknown) => Promise<void>) | undefined;
   let up = true;
+  const phoneHas = new Set(['active']);
   const host = {
     innerHTML: '', classList: { contains: () => up }, querySelector: () => null, contains: () => false,
     addEventListener: (type: string, heard: typeof on) => { if (type === 'click') on = heard; },
   };
   const press = (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } });
   const phone = ({ people = () => [], left = () => Infinity, spot = { x: 2, z: 2 } }: Partial<Pick<PackAppDeps, 'people' | 'left'>> & { spot?: ReturnType<FindSpot> } = {}) => {
-    vi.stubGlobal('document', { activeElement: null });
+    vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
     const deps = {
       editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
@@ -222,12 +223,18 @@ describe('the page as it is on the phone', () => {
       expect(reads()).toContain('GIVE SOME OF IT TO CY Pick one of them here');
       await press('give:iron');
       expect(crates()).toEqual([]);
-      // It is only brought up to date while it is to be seen.
-      up = false;
+      // It is only brought up to date while it is to be seen: not under another page, nor on a
+      // phone that is put away, or in a computer that shows something else.
       people = [];
+      up = false;
+      keepPackAppUp();
+      up = true;
+      phoneHas.delete('active');
+      keepPackAppUp();
+      phoneHas.add('active').add('dock-hidden');
       keepPackAppUp();
       expect(reads()).toContain('GIVE SOME OF IT TO CY');
-      up = true;
+      phoneHas.delete('dock-hidden');
       keepPackAppUp();
       expect(reads()).not.toContain('GIVE');
     });

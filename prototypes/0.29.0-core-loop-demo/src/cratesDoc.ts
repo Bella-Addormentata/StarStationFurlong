@@ -3,7 +3,7 @@
  *
  *   `crate:<id>`       → what it says on it: whose it is, and who may open it
  *   `pack:<id>:<pack>` → all that the player with this pack ever put into it, and all
- *                        that they took out
+ *                        that they took out, and who that is
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -23,12 +23,13 @@ import { MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, inCrate, isSack, m
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
+import { getIdentityPub } from './keypair';
 import { moreOre, noOre, oreTotal } from './ore';
 
 /** (Nothing but a crate, or 🎁 a sack, has an id like theirs: whoever puts one out again
  *  writes over whatever has that id.) */
 const LABEL = /^crate:((?:crate|sack)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack)-\w{1,16}):(\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack)-\w{1,16}):\w{1,16}$/;
 
 let boundDoc: Y.Doc | null = null;
 let visit = 0;
@@ -117,21 +118,22 @@ export function crateCountOf(id: string, pack: string): CrateCount {
   return (docAlive() && asCrateCount(boundDoc!.getMap('crates').get(`pack:${id}:${pack}`))) || noCount();
 }
 
-/** …and note all there ever was, as the pack has it; written where the room has less. */
+/** …and note all there ever was, as this player's pack has it; written where the room has
+ *  less. */
 export function noteCrateCount(id: string, pack: string, all: CrateCount): void {
   if (!docAlive()) return;
   const was = crateCountOf(id, pack);
   const is = mostCount(was, all);
-  if (oreTotal(is.in) + oreTotal(is.out) > oreTotal(was.in) + oreTotal(was.out)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, is);
+  if (oreTotal(is.in) + oreTotal(is.out) > oreTotal(was.in) + oreTotal(was.out)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
 }
 
-/** All that everybody but this pack's player ever put into a crate, and all that they took out. */
-export function countOfOthers(id: string, pack: string): CrateCount {
+/** All that some players ever put into a crate, and all that they took out, whichever computer
+ *  they were at: those whose keys are `who`. */
+export function countBy(id: string, who: (key: unknown) => boolean): CrateCount {
   const all = docAlive() ? [...boundDoc!.getMap('crates').entries()] : [];
   return all.reduce<CrateCount>((sum, [key, value]) => {
-    const [, of, by] = COUNT.exec(key) ?? [];
-    const count = of === id && by !== pack ? asCrateCount(value) : null;
-    return count ? { in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) } : sum;
+    const count = COUNT.exec(key)?.[1] === id ? asCrateCount(value) : null;
+    return count && who((value as { by?: unknown }).by) ? { in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) } : sum;
   }, noCount());
 }
 
