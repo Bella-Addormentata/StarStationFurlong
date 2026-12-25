@@ -15,8 +15,9 @@
  * next one put in makes up for that.
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
- * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts) and
- * 🧰 the tray for ore and ice in a trunk (trunksHere.ts).
+ * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
+ * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), and 🏬 what a room got of what others
+ * put in its racks (warehouseHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -63,6 +64,11 @@ export interface CrateLabel {
 export interface CrateCount {
   in: Cargo;
   out: Cargo;
+  /** 🏬 What is counted along with that for the share that a room gets of what is in its racks
+   *  (warehouseHere.ts): for how many units of ore and ice it is settled, as the room has it, or
+   *  as they went out again before. Or, for the crate that has the share, what it came to of all
+   *  that they put in racks, in PARTS of a unit (warehouse.ts). It only ever goes up, too. */
+  tally?: number;
 }
 
 export interface Crate {
@@ -76,11 +82,13 @@ export interface Crate {
   stands: boolean;
 }
 
-/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, or 🧰 what is in a trunk? */
+/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, or 🏬 a
+ *  room's share? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
+export const isShare = (id: string): boolean => id.startsWith('share-');
 /** Is it a piece of furniture, and not a part of one? */
 export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
 
@@ -88,7 +96,9 @@ export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
  *  another in every other room. (The trunk itself may well be called the same there, and a pack
  *  has all that its player ever used in one list.) */
 export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash53(JSON.stringify([room, piece]))}`;
-/** Whose that is: the room's. */
+/** 🏬 The same for what this room got as its share. */
+export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
+/** Whose those are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
 /** 🗄️ The two drawers under a bunk bed: under its foot, where the ladder is, and under its
@@ -101,10 +111,14 @@ export const berthOf = (bunk: string, no: DrawerNo): string => `${bunk}:${no}`;
 export const bunkOf = (berth: string): string => berth.slice(0, -2);
 export const drawerNoOf = (berth: string): DrawerNo => (berth.endsWith(':0') ? 0 : 1);
 
-export const noCount = (): CrateCount => ({ in: noOre(), out: noOre() });
+/** (There is no tally where there is nothing to it, as for most crates.) */
+const counted = (into: Cargo, out: Cargo, tally: number): CrateCount => ({ in: into, out, ...(tally > 0 && { tally }) });
+export const noCount = (): CrateCount => counted(noOre(), noOre(), 0);
 
-/** The higher of two counts of one pack, which only ever go up. */
-export const mostCount = (a: CrateCount, b: CrateCount): CrateCount => ({ in: mostOre(a.in, b.in), out: mostOre(a.out, b.out) });
+/** The higher of two counts of one pack, which only ever go up… */
+export const mostCount = (a: CrateCount, b: CrateCount): CrateCount => counted(mostOre(a.in, b.in), mostOre(a.out, b.out), Math.max(a.tally ?? 0, b.tally ?? 0));
+/** …and two of them together. */
+export const moreCount = (a: CrateCount, b: CrateCount): CrateCount => counted(moreOre(a.in, b.in), moreOre(a.out, b.out), (a.tally ?? 0) + (b.tally ?? 0));
 
 /** What is in a crate, by the counts of all packs, and what it owes. */
 export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owes'> {
@@ -170,5 +184,5 @@ export function asCrateLabel(value: unknown): CrateLabel | null {
 export function asCrateCount(value: unknown): CrateCount | null {
   const count = value as Partial<CrateCount> | null | undefined;
   const [into, out] = [asOreCount(count?.in, Number.MAX_SAFE_INTEGER), asOreCount(count?.out, Number.MAX_SAFE_INTEGER)];
-  return into && out ? { in: into, out } : null;
+  return into && out ? counted(into, out, Number.isSafeInteger(count?.tally) ? count!.tally! : 0) : null;
 }

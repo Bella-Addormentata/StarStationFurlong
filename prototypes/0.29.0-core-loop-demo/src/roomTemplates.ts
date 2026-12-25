@@ -37,6 +37,7 @@ import { forgetChalkboard, isChalkboardKind } from "./chalkDoc";
 import { roomHalfExtents } from "./floorPlanDoc";
 import { doorSetIsAuthoritative } from "./doorLayoutDoc";
 import { PLAYER_R } from "./player";
+import { dropRacks } from "./warehouseHere";
 
 /** 🌌 Injected by main.ts (same idiom as the exterior-view hooks): writes the
  *  room's theme into its own roomInfo doc, so "this module is a casino now"
@@ -891,6 +892,7 @@ export function applyRoomTemplate(id: string): RoomTemplate | null {
   const items = templateItemsFor(t);
   releaseDroppedDocks(items);
   forgetDroppedBoards(items);
+  dropRacks(items);
   replaceAllFurniture(items);
   configureTemplateDocks(t, items, items.map((i) => i.id));
   // 🌌 …and the room IS this now: stamping the theme makes the change
@@ -1016,6 +1018,7 @@ export function seedRoomTemplate(id: string): boolean {
   const items = templateItemsFor(t);
   releaseDroppedDocks(items);
   forgetDroppedBoards(items);
+  dropRacks(items);
   replaceAllFurniture(items);
   configureTemplateDocks(t, items, items.map((i) => i.id));
   return true;

@@ -12,6 +12,7 @@ import type { NotDown, Stays } from './armsHere';
 import { cargoList } from './cargo';
 import { MAX_CRATES } from './crates';
 import { oreTotal } from './ore';
+import { NOT_FOR_YOU, dueWords } from './warehouse';
 
 const COMING = 'This room is still coming in: try again in a moment.';
 const BARE = 'Nobody has furnished this module yet. Its owner has to come here first.';
@@ -50,6 +51,7 @@ export const notDownWords = (why: NotDown): string => ({
   'not yours': 'Only who may edit this room can set furniture down in it.',
   route: 'The route of this ship is flying on the tanks it has. Pause it at the helm first.',
   many: MANY_CRATES,
+  racks: NOT_FOR_YOU,
   load: 'The ship cannot carry what is in this crate.',
   'no floor': 'There is no room for it here.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays with you.',
@@ -73,8 +75,9 @@ export function withThem(held: Held): string {
 
 /** What the bar is about: a player who picks something out, for their arms or their jack, who
  *  is just lifting something with that, 🏬 or putting it in the bay of a rack, or who has
- *  something with them. That stays there for now, as `why` says, or goes in this bay. */
-export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number };
+ *  something with them. That stays there for now, as `why` says, or goes in this bay, and so
+ *  many units of it are `due` to the room then (warehouse.ts). */
+export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number; due?: number };
 
 const button = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
   strong ? 'background:#2fe6a0; border:1px solid #2fe6a0; color:#04101a; font-weight:bold;' : 'background:rgba(240,192,96,0.12); border:1px solid rgba(240,192,96,0.6); color:#f0c060;'}">${label}</button>`;
@@ -86,8 +89,8 @@ export function barHtml(state: BarState): string {
   if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
   if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
   if ('putting' in state) return bar(`🏬 Putting it in bay ${state.putting + 1}…`, button('CANCEL', 'cancel', 'Esc'));
-  const { held, why, bay } = state;
+  const { held, why, bay, due = 0 } = state;
   if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
-  return bar(withThem(held) + (why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : ''),
+  return bar(withThem(held) + (why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : due > 0 ? `<br>${dueWords(due, 'that')}` : ''),
     button(bay === undefined ? '↻ TURN' : '↻ ANOTHER BAY', 'turn', 'R'), ...(why ? [] : [button(bay === undefined ? 'SET IT DOWN' : `PUT IT IN BAY ${bay + 1}`, 'down', 'G', true)]));
 }

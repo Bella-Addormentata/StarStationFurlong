@@ -16,9 +16,12 @@ import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
 import { bindDoorLayoutDoc, seedDoorLayoutEmpty, doorSetIsMarkedEmpty } from './doorLayoutDoc';
 import { bindFurnitureDoc, subscribeFurniture, readAllFurniture, peerIdTag, writeFurnitureItem } from './furnitureDoc';
 import { bindBoardDoc } from './boardDoc';
+import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
+import { noOre, oreOf } from './ore';
+import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
-import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, reconcileConcurrentAdds, type PlacementSpec } from './roomTemplates';
+import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, type PlacementSpec } from './roomTemplates';
 import { FURNITURE, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
 
 const HALF = { halfX: 6, halfZ: 6 }; // the default 2×2 module
@@ -492,6 +495,24 @@ describe('a layout replacing the room\'s boards', () => {
     expect(readAllFurniture().has('cork-x')).toBe(false);
     expect([...doc.getMap('boardNotes').keys()]).toEqual(['elsewhere|' + 'b'.repeat(32)]);
     expect(doc.getMap('boardDown').size).toBe(0);
+  });
+});
+
+describe('🏬 a layout replacing the room\'s racks', () => {
+  it('has the crates leave them first, and takes their logs with it', () => {
+    for (const apply of [applyRoomTemplate, seedRoomTemplate]) {
+      const doc = new Y.Doc();
+      bindFurnitureDoc(doc);
+      bindCratesDoc(doc);
+      bindWarehouseDoc(doc);
+      const by = { key: 'bo-key', name: 'Bo' };
+      writeFurnitureItem({ id: 'rack-x', kind: 'cargo-rack', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+      writeCrate('crate-a', { by, at: 1, opens: [] }, { id: 'crate-a', kind: 'cargo-crate', pos: { x: 0, z: 0 }, rot: 0, movable: true, bay: 'rack-x:2' });
+      noteCrateCount('crate-a', 'p', { in: oreOf({ iron: 7 }), out: noOre() });
+      noteLog('rack-x', { by, lines: [{ did: 'put', at: 1, crate: 'crate-a', no: 2, what: oreOf({ iron: 7 }), share: 0 }] });
+      apply('party-2');
+      expect([readAllFurniture().has('rack-x'), crateOf('crate-a')?.stands, logsOf('rack-x')]).toEqual([false, false, []]);
+    }
   });
 });
 

@@ -9,16 +9,20 @@
 import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import { CARGO } from './cargo';
-import type { Crate, Named } from './crates';
+import type { CargoKind } from './cargo';
+import type { Crate, CrateLabel, Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
-import { AMOUNTS, cratePanelHtml, moveRefusal } from './cratePanel';
+import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { noOre } from './ore';
+import { noOre, oreTotal } from './ore';
+import { bayWith } from './racksHere';
+import type { Share } from './warehouse';
+import { dueHere, mayUse, shareFor } from './warehouseHere';
 
 export interface CrateUIDeps {
   itemId: string;
@@ -47,23 +51,30 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   /** How often the player has left the panel. */
   let gone = 0;
   const atThe = (id: string): AtCrate => all.get(id) ?? all.set(id, { left, editsRoom, back: noOre() }).get(id)!;
+  /** 🏬 What is asked for the room of what goes into this one, if it is in a rack. */
+  const asked = (id: string): Share | undefined => (bayWith(id) ? shareFor(editsRoom()) : undefined);
   return {
     /** All that there is to know for that. (Read once: it is asked for in every frame.) */
     state(crate: Crate): MovingState {
       const at = atThe(crate.id);
-      const [hand, room] = [atHand(at), left()];
-      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+      const [hand, room, share] = [atHand(at), left(), asked(crate.id)];
+      const rack = share !== undefined && {
+        uses: mayUse(editsRoom()), share, due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
+      };
+      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
     async press(id: string, what: string, still = (): boolean => true): Promise<void> {
-      const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
+      const [verb, of] = what.split(':');
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = CARGO.find(({ kind }) => kind === of);
         const before = gone;
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), () => gone === before && still()) : 0;
+        // (🏬 They were told how much of it is for the room, and that may have changed by now.)
+        const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${verb === 'in' ? quoted(units, due, asked(id)) : ''}`;
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },
@@ -98,7 +109,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
-        const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId));
+        const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);
         if (who) letOpen(itemId, who);
       }
     },
@@ -113,9 +124,8 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
 }
 
 /** Who a button that says who may open a crate is for (cratePanel.ts letting): one of the
- *  players to pick from, or one that it has on it already. */
-export function whoIsMeant(of: string, people: readonly Named[], crate: Crate | null | undefined): 'nobody' | 'all' | Named | undefined {
+ *  players to pick from, or one of those who may already. */
+export function whoIsMeant(of: string, people: readonly Named[], opens: CrateLabel['opens'] = []): 'nobody' | 'all' | Named | undefined {
   if (of === 'nobody' || of === 'all') return of;
-  const opens = crate?.label.opens ?? [];
   return [...people, ...(opens === 'all' ? [] : opens)].find(({ key }) => key === of);
 }

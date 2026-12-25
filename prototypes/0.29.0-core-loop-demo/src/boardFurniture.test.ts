@@ -31,7 +31,7 @@ vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
 const { buildItemGroup, FURNITURE_DEFS } = await import('./furniture');
 const { wrapNoteText, noteTilt, BOARD_FACE_W, BOARD_FACE_H, BOARD_FACE_SCALE } = await import('./boardFace');
-const { noteAge } = await import('./boardUI');
+const { noteAge } = await import('./noteAge');
 
 type BoardFurniture = 'corkboard' | 'notice-case';
 

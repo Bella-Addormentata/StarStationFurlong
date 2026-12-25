@@ -230,6 +230,49 @@ describe('the ore pack', () => {
     expect(readPack()).toEqual(oreOf({ iron: 24, silica: 1 }));
   });
 
+  it('🏬 has some of what goes into a crate go right on into another, in one go, and what that counts for', () => {
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p' }));
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const [from, to] = [{ id: 'crate-a', label }, { id: 'share-b', label: { ...label, at: 0 } }];
+    const put = (iron: number, gives: number, known = none, toKnown = none) =>
+      moveCrated(from, 'home', 'in', oreOf({ iron }), known, undefined, { settles: iron, gives: { ...to, ore: oreOf({ iron: gives }), parts: iron * 2, known: toKnown } });
+    expect(put(12, 1)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: oreOf({ iron: 1 }), tally: 12 }, gave: { in: oreOf({ iron: 1 }), out: noOre(), tally: 24 } });
+    expect(readPack()).toEqual(oreOf({ iron: 18 }));
+    // It goes on from the room's word on either, where that says more than its own.
+    const passed = put(3, 1, () => ({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }), tally: 9 }), () => ({ in: oreOf({ iron: 9, ice: 1 }), out: oreOf({ iron: 9 }), tally: 100 }))!;
+    expect(passed).toEqual({ pack: 'p', all: { in: oreOf({ iron: 15 }), out: oreOf({ iron: 6 }), tally: 15 }, gave: { in: oreOf({ iron: 10, ice: 1 }), out: oreOf({ iron: 9 }), tally: 106 } });
+    const book = [['crate-a', { ...passed.all, room: 'home', label }], ['share-b', { ...passed.gave, room: 'home', label: to.label }]];
+    expect([readPack(), [...cratedAll().crates]]).toEqual([oreOf({ iron: 15 }), book]);
+    // Where it cannot be kept, there is nothing of either.
+    full = true;
+    expect([put(5, 1), readPack(), [...cratedAll().crates]]).toEqual([null, oreOf({ iron: 15 }), book]);
+    // What is taken out again counts for as much as it says.
+    full = false;
+    expect(moveCrated(from, 'home', 'out', oreOf({ iron: 4 }), none, undefined, { settles: 2 })?.all.tally).toBe(17);
+    expect(moveCrated(from, 'home', 'out', oreOf({ iron: 4 }), none)?.all.tally).toBe(17);
+    // It forgets no crate for it that a room may not have for good yet, however many there are.
+    store.set(KEY, JSON.stringify({ iron: 1, id: 'p', crates: wasAt(1024), moves: [1, 2].map((n) => ({ n, room: 'home', id: `crate-${n - 1}` })) }));
+    put(1, 1);
+    expect([...cratedAll().crates.keys()].slice(0, 3)).toEqual(['crate-0', 'crate-1', 'crate-2']);
+  });
+
+  it('🏬 counts the same along with a crate that is set down, with all that is in it, and for how much the share is settled as it is carried', () => {
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const crate = { kind: 'cargo-crate' as const, id: 'crate-a', room: 'home', crate: { label, ore: oreOf({ ice: 20 }) }, settled: 5 };
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p', arms: crate }));
+    expect(inArms()).toEqual(crate);
+    const put = { kind: 'cargo-crate' as const, x: 1, z: 2, rot: 0 as const, label, bay: 'rack:1' };
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const gives = { id: 'share-b', label: { ...label, at: 0 }, ore: oreOf({ ice: 1 }), parts: 30, known: none };
+    full = true;
+    expect([movePiece(null, { room: 'home', id: 'crate-a', put }, () => ({ last: 0, count: none() }), { settles: 20, gives }), inArms(), cratedAll().crates.size]).toEqual([null, crate, 0]);
+    full = false;
+    const down = movePiece(null, { room: 'home', id: 'crate-a', put }, () => ({ last: 0, count: none() }), { settles: 20, gives });
+    expect(down).toMatchObject({ all: { in: oreOf({ ice: 20 }), out: oreOf({ ice: 1 }), tally: 20 }, gave: { in: oreOf({ ice: 1 }), out: noOre(), tally: 30 } });
+    expect([inArms(), [...cratedAll().crates].map(([id, { tally }]) => [id, tally]), readPack()]).toEqual([null, [['crate-a', 20], ['share-b', 30]], oreOf({ iron: 30 })]);
+  });
+
   it('counts building materials that go between a room and a crate with that crate, and by room, and never has any', () => {
     store.set(KEY, JSON.stringify({ iron: 50, id: 'p' }));
     const cargo = (more: Partial<Cargo>): Cargo => ({ ...noOre(), ...more });

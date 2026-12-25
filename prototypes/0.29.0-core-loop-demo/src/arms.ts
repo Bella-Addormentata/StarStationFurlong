@@ -77,6 +77,8 @@ export interface Carried extends Held {
    *  the same piece, with all that is kept under that name. */
   id: string;
   room: string;
+  /** 🏬 For how many units in a crate that room has had its share (crates.ts CrateCount). */
+  settled?: number;
   load?: Carried;
 }
 
@@ -133,13 +135,15 @@ export function asHeld(value: unknown): Held | null {
 export function asCarried(value: unknown): Carried | null {
   const { id, room, kind, load } = (value ?? {}) as Partial<Record<keyof Carried, unknown>>;
   if (!isName(id) || !isName(room)) return null;
-  if (kind !== JACK) {
-    const held = asHeld(value) && asPiece(value);
-    return held && { ...held, id, room };
-  }
-  const on = asPiece(load);
-  const { id: called, room: from } = (load ?? {}) as Partial<Record<keyof Carried, unknown>>;
-  return { kind: JACK, id, room, ...(on && isName(called) && isName(from) && { load: { ...on, id: called, room: from } }) };
+  if (kind !== JACK) return asHeld(value) && asOwn(value);
+  const on = asOwn(load);
+  return { kind: JACK, id, room, ...(on && { load: on }) };
+}
+
+function asOwn(value: unknown): Omit<Carried, 'load' | 'at'> | null {
+  const { id, room, settled } = (value ?? {}) as Partial<Record<keyof Carried, unknown>>;
+  const piece = asPiece(value);
+  return piece && isName(id) && isName(room) ? { ...piece, id, room, ...(Number.isSafeInteger(settled) && (settled as number) > 0 && { settled: settled as number }) } : null;
 }
 
 /** A move out of a pack, or null for anything else. */

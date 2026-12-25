@@ -287,7 +287,7 @@ describe('🏬 a rack', () => {
     await pickUp(await crate(5), room());
     writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
     for (let i = 0; i < MAX_CRATES; i++) await crate();
-    expect([whyNotDown(room()), whyNotDown(room(), undefined, true), await setDown(here, room()), inArms()?.kind]).toEqual(['many', null, 'many', 'cargo-crate']);
+    expect([whyNotDown(room()), whyNotDown(room(), undefined, 'rack'), await setDown(here, room()), inArms()?.kind]).toEqual(['many', null, 'many', 'cargo-crate']);
     const down = await setDown(bay(3), room());
     if (typeof down === 'string') throw new Error(down);
     const { id } = down;

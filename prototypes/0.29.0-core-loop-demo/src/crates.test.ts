@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isTrunk,
-  mayOpen, mayTake, mostCount, noCount, opened, toPickFrom, trunkIdOf,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk,
+  mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -28,6 +28,15 @@ describe('what is in a crate', () => {
   it('is counted by the higher of two counts of one pack', () => {
     expect(mostCount(count({ iron: 4 }, { ice: 2 }), count({ iron: 2, silica: 1 }, { ice: 3 }))).toEqual(count({ iron: 4, silica: 1 }, { ice: 3 }));
     expect(mostCount(noCount(), count({ iron: 1 }))).toEqual(count({ iron: 1 }));
+  });
+
+  it('🏬 has a tally for the room’s share where there is any, that goes the same way', () => {
+    const [some, more] = [{ ...count({ iron: 4 }), tally: 3 }, { ...count({ iron: 2 }, { ice: 1 }), tally: 5 }];
+    expect([mostCount(some, more), mostCount(more, some)]).toEqual(Array(2).fill({ ...count({ iron: 4 }, { ice: 1 }), tally: 5 }));
+    expect(moreCount(some, more)).toEqual({ ...count({ iron: 6 }, { ice: 1 }), tally: 8 });
+    expect([mostCount(some, noCount()).tally, moreCount(noCount(), some).tally]).toEqual([3, 3]);
+    // (Most crates never see a rack, and nothing is written about it then.)
+    for (const none of [noCount(), mostCount(noCount(), count({ iron: 1 })), moreCount(noCount(), noCount())]) expect(none).not.toHaveProperty('tally');
   });
 });
 
@@ -86,6 +95,8 @@ describe('what others wrote', () => {
     for (const junk of [null, 7, {}, { in: {} }, { out: {} }, { in: 4, out: {} }]) expect(asCrateCount(junk)).toBeNull();
     expect(asCrateCount(count({ iron: Number.MAX_SAFE_INTEGER + 1, ice: Number.MAX_SAFE_INTEGER }, {}))).toEqual(count({ ice: Number.MAX_SAFE_INTEGER }, {}));
     expect(asCrateCount({ in: { iron: -1, ice: 1.5, silica: '3' }, out: {} })).toEqual(noCount());
+    expect(asCrateCount({ in: {}, out: {}, tally: 7 })).toEqual({ ...noCount(), tally: 7 });
+    for (const junk of [0, -7, 1.5, '7', null, NaN, Infinity]) expect(asCrateCount({ in: {}, out: {}, tally: junk })).toStrictEqual(noCount());
   });
 });
 
@@ -101,8 +112,8 @@ describe('🗄️ the label of a drawer', () => {
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {
-    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'sofa', 'trunk'];
-    expect([isCrate, isSack, isDrawer, isTrunk, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['crate-a', 'sack-a']]);
+    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'share-a', 'sofa', 'trunk', 'share'];
+    expect([isCrate, isSack, isDrawer, isTrunk, isShare, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['share-a'], ['crate-a', 'sack-a']]);
   });
 
   it('is what the one in a trunk is called by every game, for each trunk and room another', () => {
@@ -110,5 +121,12 @@ describe('🗄️ the label of a drawer', () => {
     expect(trunkIdOf('home', 'storage-trunk')).toBe('trunk-05159122823e92');
     const ids = [['home', 'storage-trunk'], ['home', 'trunk-2'], ['ship', 'storage-trunk'], ['homestorage', '-trunk'], ['', '']].map(([room, piece]) => trunkIdOf(room, piece));
     expect([new Set(ids).size, ids.every((id) => /^trunk-[0-9a-f]{14}$/.test(id))]).toEqual([5, true]);
+  });
+
+  it('🏬 is what a room’s share is called by every game, for each room another', () => {
+    // (And under this, too.)
+    expect(shareIdOf('home')).toBe('share-1447ada3cf9027');
+    const ids = ['home', 'ship', ''].map(shareIdOf);
+    expect([new Set(ids).size, ids.every((id) => /^share-[0-9a-f]{14}$/.test(id))]).toEqual([3, true]);
   });
 });

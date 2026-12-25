@@ -25,7 +25,7 @@
 
 import { JACK, asCarried, asMove, type Carried, type Move } from './arms';
 import type { Cargo } from './cargo';
-import { asCrateCount, asCrateLabel, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
+import { asCrateCount, asCrateLabel, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
@@ -257,32 +257,52 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all) }) ? all : null;
 }
 
+/** 🏬 What is counted along with what goes into a crate, or comes out of it, for the share that a
+ *  room gets of what is in its racks (warehouseHere.ts). */
+export interface Along {
+  /** The share is settled for so many units more. */
+  settles: number;
+  /** And so much of what goes in goes right on into the crate that has the share, through
+   *  nobody's pack, and counts for so many PARTS there. `known`: as for stowFrom. */
+  gives?: Pick<Crate, 'id' | 'label'> & { ore: OreCount; parts: number; known: (pack: string) => CrateCount };
+}
+
+/** What a pack has down of its crates once this went into one of them, or came out: all that ever
+ *  did by now, 🏬 and all that the one with the share ever got. `known`: the room's word for the
+ *  first of these. None of those that the `moves` are about is forgotten for it. */
+function crated(
+  { id: pack, crates }: Pack, { id, label }: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', cargo: Cargo, known: CrateCount, moves: readonly Move[],
+  { settles, gives }: Along = { settles: 0 },
+): { crates: ReadonlyMap<string, CrateBook>; all: CrateCount; gave?: CrateCount } {
+  const counted = (of: string, there: CrateCount, more: CrateCount): CrateCount => moreCount(mostCount(there, crates.get(of) ?? noCount()), more);
+  const all = counted(id, known, { in: noOre(), out: gives?.ore ?? noOre(), [way]: cargo, tally: settles });
+  const book = lastOf(crates, id, { ...all, room, label }, moves);
+  if (!gives) return { crates: book, all };
+  const gave = counted(gives.id, gives.known(pack), { in: gives.ore, out: noOre(), tally: gives.parts });
+  return { crates: lastOf(book, gives.id, { ...gave, room, label: gives.label }, moves), all, gave };
+}
+
 /** 📦 Put ore into a crate in this room ('in'), or take it out of there ('out'), all of it or
  *  none, inside withPack. All that ever went either way between the two by now, with the pack's
  *  own name; or null when the pack does not hold that much, or has no room for it, or
- *  the change cannot be kept. `known`: as for stowFrom.
+ *  the change cannot be kept. `known`: as for stowFrom. 🏬 `along`: kept with it, or none of it is.
  *
  *  🧱 Or building materials, which come from the room itself, and go to it: with `knownParts`,
  *  the room's word for what of its own ever went into crates here and came out of them by
  *  this pack's player. Nothing goes through the pack then, but it has the count of both. */
 export function moveCrated(
-  { id, label }: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', cargo: Cargo,
-  known: (pack: string) => CrateCount, knownParts?: (pack: string) => CrateCount,
-): { pack: string; all: CrateCount; parts?: CrateCount } | null {
+  crate: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', cargo: Cargo,
+  known: (pack: string) => CrateCount, knownParts?: (pack: string) => CrateCount, along?: Along,
+): { pack: string; all: CrateCount; gave?: CrateCount; parts?: CrateCount } | null {
   const pack = read();
   const fits = way === 'in' ? oreTotal(lessOre(cargo, pack.ore)) === 0 : packRoom(pack.ore) >= oreTotal(cargo);
   if (!knownParts && !fits) return null;
-  const counted = (there: CrateCount, own = noCount()): CrateCount => {
-    const before = mostCount(there, own);
-    return { ...before, [way]: moreOre(before[way], cargo) };
-  };
-  const all = counted(known(pack.id), pack.crates.get(id));
-  const crates = lastOf(pack.crates, id, { ...all, room, label }, pack.moves);
+  const { crates, ...counts } = crated(pack, crate, room, way, cargo, known(pack.id), pack.moves, along);
   if (knownParts) {
-    const parts = counted(knownParts(pack.id), pack.parts.get(room));
-    return write({ ...pack, crates, parts: room ? new Map(pack.parts).set(room, parts) : pack.parts }) ? { pack: pack.id, all, parts } : null;
+    const parts = moreCount(mostCount(knownParts(pack.id), pack.parts.get(room) ?? noCount()), { ...noCount(), [way]: cargo });
+    return write({ ...pack, crates, parts: room ? new Map(pack.parts).set(room, parts) : pack.parts }) ? { pack: pack.id, ...counts, parts } : null;
   }
-  return write({ ...pack, ore: way === 'in' ? lessOre(pack.ore, cargo) : moreOre(pack.ore, cargo), crates }) ? { pack: pack.id, all } : null;
+  return write({ ...pack, ore: way === 'in' ? lessOre(pack.ore, cargo) : moreOre(pack.ore, cargo), crates }) ? { pack: pack.id, ...counts } : null;
 }
 
 /** What it knows of the crates, by crate, 🧱 and of building materials in them, by the room
@@ -320,13 +340,13 @@ export interface KnownOfPiece {
 /** ✋ Note that the player picks up `takes`, or, with null, that they set down what they have
  *  in their arms, inside withPack. 🛒 With a pallet jack by the handle it goes onto its forks,
  *  or comes off them, and the jack itself is let go once there is nothing on it. What is in
- *  a crate goes with it, and is counted out of that crate or into it, as by moveCrated. The
- *  move with its number, the pack's own name, and the crate's count; or null when their arms
- *  are full, or empty, or the change cannot be kept, or there is too much already that their
+ *  a crate goes with it, and is counted out of that crate or into it, as by moveCrated, 🏬 `along`,
+ *  too. The move with its number, the pack's own name, and the crate's count; or null when their
+ *  arms are full, or empty, or the change cannot be kept, or there is too much already that their
  *  rooms may not have for good. `known`: the room's own word. */
 export function movePiece(
-  takes: Carried | null, where: Pick<Move, 'room' | 'id' | 'put'>, known: (pack: string) => KnownOfPiece,
-): { pack: string; move: Move; all: CrateCount | null } | null {
+  takes: Carried | null, where: Pick<Move, 'room' | 'id' | 'put'>, known: (pack: string) => KnownOfPiece, along?: Along,
+): { pack: string; move: Move; all: CrateCount | null; gave?: CrateCount } | null {
   const pack = read();
   const { arms: held } = pack;
   const jack = held?.kind === JACK ? held : null;
@@ -341,13 +361,11 @@ export function movePiece(
   const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
   const moves = [...pack.moves.filter((one) => one !== before), move];
   if (moves.length > MAX_MOVES) return null;
-  const way = takes ? 'out' : 'in';
-  const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
-  const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;
-  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, moves) : pack.crates;
+  const { crates, all, gave } = what.crate
+    ? crated(pack, { id: move.id, label: what.crate.label }, move.room, takes ? 'out' : 'in', what.crate.ore, room.count, moves, along) : { crates: pack.crates, all: null };
   const { load, ...bare } = jack ?? {};
   const arms = !jack || (!takes && !load) ? takes : { ...(bare as Carried), ...(takes && { load: takes }) };
-  return write({ ...pack, crates, arms, moves }) ? { pack: pack.id, move, all } : null;
+  return write({ ...pack, crates, arms, moves }) ? { pack: pack.id, move, all, gave } : null;
 }
 
 /** 🛒 The player has a pallet jack by the handle that stood nowhere before, or, with null, puts

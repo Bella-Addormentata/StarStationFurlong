@@ -243,7 +243,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
   // All news of a moment is told at once.
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\)\];[^\n]*\n[^\n]*\n\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\)\];[^\n]*\n[^\n]*\n\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 
@@ -453,8 +453,8 @@ describe('🏬 a rack', () => {
   it('has its panel, and the PACK page, send the fox on, and puts in what that brought', () => {
     const [main, world, dev] = ['./main.ts', './world.ts', './devMenu.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
     expect(world).toContain('goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),');
-    expect(world).toContain('putIn: (bay) => deviceFocus.releaseThen(() => this.onPutIn?.(bay)),');
-    expect(main).toContain('world.onPutIn = (bay) => void arms?.setItDown(bay);');
+    expect(world).toContain('putIn: (bay, quote) => deviceFocus.releaseThen(() => this.onPutIn?.(bay, quote)),');
+    expect(main).toContain('world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);');
     expect(main).toMatch(/toCrate: \(crate\) => \{\s+putPhoneAway\(\);\s+world\.requestDeviceFocus\(crate\);\s+\},/);
     expect(dev).toMatch(/'cargo-rack': '[^']*RACK/);
   });

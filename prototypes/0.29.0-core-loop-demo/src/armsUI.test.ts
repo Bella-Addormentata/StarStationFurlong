@@ -20,10 +20,10 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has, subscribeArms: (tell: () =
 import { JACK, cargo } from './arms';
 import { MANY_CRATES } from './armsBar';
 import { SLIM, boxAt } from './armsFloor';
-import { jackHere } from './armsHere';
+import { jackHere, quoteFor } from './armsHere';
 import type { ArmsUI } from './armsUI';
-import { bindCratesDoc, crateOf, writeCrate } from './cratesDoc';
-import { MAX_CRATES } from './crates';
+import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
+import { MAX_CRATES, shareIdOf } from './crates';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
@@ -38,6 +38,9 @@ import { isAlong, standingJack, underLoad } from './jackFloor';
 import { HANDLE } from './jackTrail';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
+import { NOT_FOR_YOU } from './warehouse';
+import { bindWarehouseDoc } from './warehouseDoc';
+import { askShare, letUse, roomsShare } from './warehouseHere';
 import { noOre } from './ore';
 import { inArms } from './orePack';
 import { rebuildObstacles } from './obstacles';
@@ -90,6 +93,7 @@ function enter(id: string, ...items: FurnitureItem[]): void {
   bindModuleBuildDoc(doc, id);
   bindCratesDoc(doc);
   bindMovesDoc(doc);
+  bindWarehouseDoc(doc);
   doc.getMap('furniture').observe(follow);
   // (Every module has a computer on its wall.)
   for (const item of [...items, piece('computer', 'wall-computer', 5, 5.97, 2)]) writeFurnitureItem(item);
@@ -1023,6 +1027,11 @@ describe('🏬 a rack', () => {
     .map((it) => `${[it.position.x, it.position.y, it.position.z].map((n) => Math.round(n * 100) / 100 + 0).join()} ${(it as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHexString()}`).sort();
   const last = (): string | undefined => said.hints.splice(0).at(-1);
   const bayNow = (id = 'crate-x'): string | undefined => readAllFurniture().get(id)?.bay;
+  /** How much is in the crate in this bay. */
+  const crateIn = (bay: string): number | undefined => {
+    const id = [...readAllFurniture()].find(([, item]) => item.bay === bay)?.[0];
+    return id === undefined ? undefined : crateOf(id)!.ore.iron;
+  };
   const place = (id = 'crate-x'): number[] => groups.get(id)!.position.toArray().map((n) => Math.round(n * 1000) / 1000 + 0);
   /** (The walk that this gives up says so.) */
   const stand = (x: number, z: number, facing = 0): void => {
@@ -1124,7 +1133,7 @@ describe('🏬 a rack', () => {
         writeFurnitureItem(rack);
       }
       const parasol = (): void => { store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'parasol', id: 'parasol', room: 'home' } })); };
-      expect([await late(parasol), readAllFurniture().has('parasol')]).toEqual([['parasol', undefined, 'Somebody else was faster.'], false]);
+      expect([await late(parasol), readAllFurniture().has('parasol')]).toEqual([['parasol', undefined, undefined], false]);
       // On the floor it is set down wherever the fox is by then.
       await bring('arms');
       stand(-3, 3, 0);
@@ -1219,6 +1228,160 @@ describe('🏬 a rack', () => {
     arms.key();
     await run(0.1);
     expect([inArms(), bayNow(), readAllFurniture().get('crate-x')!.x < -2]).toEqual([null, undefined, true]);
+  });
+
+  it('takes nothing of who may not use the racks: there is no frame in it, and the bar says why', async () => {
+    letUse('nobody', true);
+    edits = false;
+    for (const what of ['arms', 'jack'] as const) {
+      await bring(what);
+      stand(0.5, -1.2, 0);
+      await run(0.6);
+      expect([boxes(), says()]).toEqual([[], expect.stringMatching(new RegExp(`a crate with 3 iron ore\\. ${NOT_FOR_YOU} ↻ TURN$`))]);
+      // Nor is it set down on the floor there by who tries all the same, nor put in from the panel.
+      for (const bay of [undefined, 'rack:0']) {
+        if (bay === undefined) arms.key();
+        else void arms.setItDown(bay);
+        await run(0.1);
+        expect([what, bay, last(), readAllFurniture().has('crate-x'), player.getDevicePhase()]).toEqual([what, bay, NOT_FOR_YOU, false, 'NONE']);
+      }
+    }
+    // Turned away from it, they have their frame on the floor.
+    await bring('arms');
+    stand(0.5, -1.2, Math.PI);
+    await run(0.6);
+    expect([boxes()[0].split(',')[1], says()]).toEqual(['0.03', expect.stringMatching(/3 iron ore\. ↻ TURN SET IT DOWN$/)]);
+    // And who may edit the room uses its racks whatever that says.
+    edits = true;
+    stand(0.5, -1.2, 0);
+    await run(0.6);
+    expect(says()).toMatch(/PUT IT IN BAY 1$/);
+  });
+
+  it('gives the room its share of what is in a crate, as the bar says, and not if that is another by then', async () => {
+    askShare(10, true);
+    const heavy = async (how: 'arms' | 'jack'): Promise<void> => {
+      const one = { kind: 'cargo-crate', id: 'crate-x', room: 'other', crate: { label, ore: { iron: 21 } } };
+      store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: how === 'arms' ? one : { kind: JACK, id: 'jack', room: 'other', load: one } }));
+      otherTab({ key: null });
+      await run(0.1);
+      stand(0.5, -1.2, 0);
+      await run(0.6);
+    };
+    await heavy('arms');
+    expect(says()).toMatch(/a crate with 21 iron ore\. ↻ ANOTHER BAY PUT IT IN BAY 1$/);
+    edits = false;
+    await run(0.1);
+    expect(says()).toMatch(/21 iron ore\. 2 units of that are for this room\. ↻ ANOTHER BAY PUT IT IN BAY 1$/);
+    const shares = (): unknown[] => [inArms() !== null, roomsShare().ore.iron, last()];
+    // The panel said so, and then somebody asked for less, or while another tab has the pack.
+    const told = quoteFor(inArms(), { editsRoom: () => edits });
+    askShare(20, true);
+    await run(0.1);
+    void arms.setItDown('rack:0', told);
+    await run(0.1);
+    expect(shares()).toEqual([true, 0, undefined]);
+    askShare(10, true);
+    await run(0.1);
+    const queue: Array<() => void> = [];
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+    try {
+      arms.key();
+      askShare(20, true);
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+    expect(shares()).toEqual([true, 0, undefined]);
+    expect(says()).toContain('1 unit of that is for this room.');
+    arms.key();
+    await run(0.1);
+    expect([...shares(), crateIn('rack:0')]).toEqual([false, 1, undefined, 20]);
+    // On the floor none of it is, so that is all the same there.
+    askShare(10, true);
+    await heavy('arms');
+    stand(0, 3, 0);
+    await run(0.6);
+    expect(says()).toMatch(/21 iron ore\. ↻ TURN SET IT DOWN$/);
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+    try {
+      arms.key();
+      askShare(20, true);
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+    expect(shares()).toEqual([false, 1, undefined]);
+    // On the way there with a jack, too.
+    askShare(10, true);
+    for (const share of [20, 10] as const) {
+      await heavy('jack');
+      void bar.press('down');
+      await run(0.3);
+      expect(says()).toMatch(/Putting it in bay/);
+      askShare(share, true);
+      await run(12, () => player.getDevicePhase() === 'NONE');
+      expect([share, inArms()!.load === undefined, roomsShare().ore.iron]).toEqual(share === 20 ? [20, false, 1] : [10, true, 3]);
+      askShare(10, true);
+      last();
+    }
+  });
+
+  it('puts in what the bar said last, or nothing: no other crate, nothing else in it, and for no other share', async () => {
+    edits = false;
+    const has = (ore: Record<string, number>, id = 'crate-x'): void => {
+      store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: { kind: 'cargo-crate', id, room: 'other', crate: { label, ore } } }));
+    };
+    const nineAtTen = async (): Promise<void> => {
+      askShare(10, true);
+      has({ iron: 9 });
+      otherTab({ key: null });
+      await run(0.1);
+      stand(0.5, -1.2, 0);
+      await run(0.6);
+      expect(says()).toMatch(/a crate with 9 iron ore\. ↻ ANOTHER BAY PUT IT IN BAY 1$/);
+    };
+    // (None of it is for the room, neither before nor after, but it counts for the units that come next.)
+    const changes: Array<[string, () => void]> = [
+      ['a tenth, and then a twentieth', () => askShare(20, true)], ['a tenth, and then nothing', () => askShare(0, true)],
+      ['fewer in it', () => has({ iron: 4 })], ['something else in it', () => has({ ice: 9 })], ['another crate', () => has({ iron: 9 }, 'crate-y')],
+    ];
+    for (const by of [() => arms.key(), () => void bar.press('down')]) {
+      for (const [what, change] of changes) {
+        await nineAtTen();
+        // The screen has yet to say so.
+        change();
+        by();
+        await run(0.1);
+        expect([what, inArms() !== null, crateIn('rack:0'), last()]).toEqual([what, true, undefined, undefined]);
+      }
+    }
+    // Nor for who could edit the room until then, so that nothing was asked of them.
+    edits = true;
+    await nineAtTen();
+    edits = false;
+    arms.key();
+    await run(0.1);
+    expect([inArms() !== null, crateIn('rack:0'), last()]).toEqual([true, undefined, undefined]);
+    // Or one of them is for the room by then: that player put something in at another computer, too.
+    await nineAtTen();
+    noteCrateCount(shareIdOf('home'), 'other', { in: noOre(), out: noOre(), tally: 10 });
+    arms.key();
+    await run(0.1);
+    expect([inArms() !== null, crateIn('rack:0'), last()]).toEqual([true, undefined, undefined]);
+    expect(says()).toContain('9 iron ore. 1 unit of that is for this room.');
+    // What the bar says after a press of another button holds, too, before there is a frame.
+    has({ iron: 40 });
+    otherTab({ key: null });
+    await run(0.1);
+    expect(says()).toContain('40 iron ore. 4 units of that are for this room.');
+    askShare(20, true);
+    await bar.press('turn');
+    expect(says()).toContain('40 iron ore. 2 units of that are for this room.');
+    await bar.press('down');
+    expect([inArms(), crateIn('rack:0'), roomsShare().ore.iron]).toEqual([null, 38, 2]);
   });
 
   it('gives a crate to whoever clicks on it, or stands before it, the upper of two first', async () => {

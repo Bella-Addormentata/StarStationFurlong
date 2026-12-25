@@ -56,6 +56,7 @@ import {
   type ShownNote,
 } from './boardDoc';
 import { NOTE_FILL } from './boardFace';
+import { noteAge } from './noteAge';
 import {
   PHOTO_AUTO_FETCH_DAY,
   PHOTO_AUTO_FETCH_MAX,
@@ -92,19 +93,6 @@ const PHOTO_REFRESH_S = 1;
  *  512 px wide at most, so the wide panel shows it about as taken. */
 const PANEL_WIDTH = 'min(380px, calc(100vw - 32px))';
 const PANEL_WIDTH_BIG = 'min(600px, calc(100vw - 32px))';
-
-/** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
-export function noteAge(ts: number, now: number): string {
-  const s = Math.max(0, Math.round((now - ts) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
-  if (d < 14) return `${d} d ago`;
-  return new Date(ts).toLocaleDateString();
-}
 
 /** Who wrote a note, as this player can vouch for it. */
 function authorLabel(n: ShownNote, me: string): string {

@@ -5093,7 +5093,7 @@ export class World {
    *  pallet jack (main.ts sets it). */
   public onPickUp: ((itemId: string) => void) | null = null;
   /** 🏬 They put the crate that they have with them in this bay of a rack (armsUI.ts). */
-  public onPutIn: ((bay: string) => void) | null = null;
+  public onPutIn: ((bay: string, quote: string) => void) | null = null;
 
   public remotePlayers: Map<string, RemoteAvatar> = new Map();
 
@@ -8394,8 +8394,9 @@ export class World {
       deviceFocus.beginFocus(this.player, at, createRackUI({
         itemId: deviceId,
         around: this.around,
+        people: () => this.peopleToName(),
         goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),
-        putIn: (bay) => deviceFocus.releaseThen(() => this.onPutIn?.(bay)),
+        putIn: (bay, quote) => deviceFocus.releaseThen(() => this.onPutIn?.(bay, quote)),
       }));
       return;
     }

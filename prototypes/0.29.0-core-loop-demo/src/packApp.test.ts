@@ -8,8 +8,9 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 // (It watches the phone's own class names.)
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
+import { shareIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { bindCratesDoc, crates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
@@ -24,7 +25,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -209,6 +210,18 @@ describe('🧰 what is the player’s in a trunk that is gone', () => {
   });
 });
 
+describe('🏬 the room’s share of what others put in its racks', () => {
+  it('is on the page of who may edit the room, and comes out as far as there is room in the pack', () => {
+    const share = oreOf({ iron: 3, ice: 1 });
+    expect([words({ share }), buttons({ share })]).toEqual([expect.stringMatching(/Ore is dug [^.]+\. THIS ROOM’S SHARE 3 iron ore and 1 ice\. It is out of what others put in the racks here\. TAKE IT ✋ /), ['empty:share', 'pick', 'jack', 'new']]);
+    const full = { share, pack: oreOf({ copper: 50 }) };
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('put in the racks here. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    expect(words()).not.toContain('SHARE');
+    // (It is no crate that could be put out, or that is one of somebody's.)
+    expect(words({ crates: [crate('share-a', { ore: share, label: { by: { key: 'room', name: 'The room' }, at: 0, opens: [] } })], mayPutOut: () => true })).not.toMatch(/ROOM|CRATES IN/);
+  });
+});
+
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -225,7 +238,7 @@ describe('the page as it is on the phone', () => {
 
   // (The page is wired up once, for as long as the game runs.)
   let on: ((e: unknown) => Promise<void>) | undefined;
-  let up = true;
+  let [up, edits] = [true, true];
   const phoneHas = new Set(['active']);
   const host = {
     innerHTML: '', classList: { contains: () => up }, querySelector: () => null, contains: () => false,
@@ -235,7 +248,7 @@ describe('the page as it is on the phone', () => {
   const phone = ({ people = () => [], left = () => Infinity, spot = { x: 2, z: 2 } }: Partial<Pick<PackAppDeps, 'people' | 'left'>> & { spot?: ReturnType<FindSpot> } = {}) => {
     vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
     const deps = {
-      editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
+      editsRoom: () => edits, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
@@ -304,6 +317,26 @@ describe('the page as it is on the phone', () => {
     expect(reads()).toContain('THE ROOM’S TRUNK 20 iron ore.');
     await press(`empty:${id}`);
     expect([readPack(), reads().includes('TRUNK')]).toEqual([oreOf({ iron: 20 }), false]);
+  });
+
+  it('🏬 has who may edit the room take out its share', async () => {
+    const { show } = phone();
+    const share = shareIdOf('home');
+    writeCrate(share, { by: { key: 'room', name: 'The room' }, at: 0, opens: [] });
+    noteCrateCount(share, 'bo', { in: oreOf({ iron: 48, ice: 4 }), out: noOre() });
+    edits = false;
+    show();
+    await press('empty:share');
+    expect([reads().includes('SHARE'), readPack()]).toEqual([false, noOre()]);
+    edits = true;
+    show();
+    expect(reads()).toContain('THIS ROOM’S SHARE 48 iron ore and 4 ice.');
+    setRoomStateArrivedCheck(() => false);
+    await press('empty:share');
+    expect([readPack(), reads()]).toEqual([noOre(), expect.stringContaining('This room is still coming in')]);
+    setRoomStateArrivedCheck(() => true);
+    await press('empty:share');
+    expect([readPack(), crateOf(share)!.ore, reads().includes('THIS ROOM’S SHARE 2 ice.')]).toEqual([oreOf({ iron: 48, ice: 2 }), oreOf({ ice: 2 }), true]);
   });
 
   it('🗄️ says why nothing came out of a drawer', async () => {
