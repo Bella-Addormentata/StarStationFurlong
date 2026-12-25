@@ -43,6 +43,8 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   /** By what each is called. (🗄️ Another player may have the drawer by now: what went into the
    *  one before is nothing to take back out of that.) */
   const all = new Map<string, AtCrate>();
+  /** How often the player has left the panel. */
+  let gone = 0;
   const atThe = (id: string): AtCrate => all.get(id) ?? all.set(id, { left, editsRoom, back: noOre() }).get(id)!;
   return {
     /** All that there is to know for that. (Read once: it is asked for in every frame.) */
@@ -58,13 +60,16 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = CARGO.find(({ kind }) => kind === of);
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id)) : 0;
+        const before = gone;
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), () => gone === before) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },
-    /** Who has left takes nothing back any more, by a press that waits for its turn either. */
+    /** Who has left takes nothing back any more, and a press that still waits for its turn then
+     *  (another tab has the pack) does nothing at all. */
     leave(): void {
-      for (const at of all.values()) at.back = noOre();
+      gone++;
+      all.clear();
     },
   };
 }

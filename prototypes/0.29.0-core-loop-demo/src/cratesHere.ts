@@ -98,10 +98,11 @@ export async function inTurn<T>(what: () => T): Promise<T | 'coming'> {
   });
 }
 
-/** Move them, `most` at most, as many as that comes to when it is this tab's turn. */
-export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, most: number, at: AtCrate): Promise<Moved> {
+/** Move them, `most` at most, as many as that comes to when it is this tab's turn. `still`: does
+ *  the player want it even then? */
+export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, most: number, at: AtCrate, still = (): boolean => true): Promise<Moved> {
   return inTurn((): Moved => {
-    const crate = crateOf(id);
+    const crate = still() ? crateOf(id) : undefined;
     const units = crate?.stands ? Math.min(movable(crate, way, kind, at), most) : 0;
     if (!crate || units < 1) return 0;
     const cargo: Cargo = { ...noOre(), [kind]: units };

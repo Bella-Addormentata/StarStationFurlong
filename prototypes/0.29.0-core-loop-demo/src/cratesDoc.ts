@@ -6,8 +6,8 @@
  *                        that they took out, and who that is
  *   `heard:<id>`       → 🗄️ what each of the others had put into a drawer when its owner last
  *                        heard of it
- *   `left:<berth>:<n>` → 🗄️ the `n`th turn at the drawer there is over: whoever had it left it,
- *                        or it was freed
+ *   `left:<id>:<berth>:<n>:<at>` → 🗄️ what it said on a drawer that somebody claimed there in
+ *                        the `n`th turn, as they left it or were made to
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -18,7 +18,8 @@
  * 🗄️ A drawer has no place of its own: its label says under which bunk bed it is. Of two who
  * claimed the same one, without having heard of each other, whoever was first has it, and the
  * other's was put away. It stays away as the first leaves theirs, for that turn is over then,
- * and whoever claims it next has it in another.
+ * and whoever claims it next has it in another. (Not as the other leaves it: the first may not
+ * have heard of them at all.)
  *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
@@ -41,12 +42,19 @@ import { asOreCount, moreOre, noOre, oreTotal } from './ore';
  *  again writes over whatever has that id.) */
 const LABEL = /^crate:((?:crate|sack|drawer)-\w{1,16})$/;
 const COUNT = /^pack:((?:crate|sack|drawer)-\w{1,16}):\w{1,16}$/;
+const LEFT = /^left:(drawer-\w{1,16}):/;
+const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
+/** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
+ *  heard of the claim may have written it down again, as of later. cratesHere.ts settleCrates) */
+const leftKey = (id: string, label: CrateLabel): string => `left:${claimOf(id, label)}:${label.at}`;
 
-/** What the records of a room say: all its crates, the oldest first, and by crate what each
- *  pack put in and took out, with whose pack it is. */
+/** What the records of a room say: all its crates, the oldest first, by crate what each pack
+ *  put in and took out, with whose pack it is, 🗄️ and which turn is on at a drawer, with the one
+ *  that has it, if any does. */
 interface Records {
   crates: readonly Crate[];
   countsOf(id: string): ReadonlyArray<CrateCount & { by: unknown }>;
+  turnAt(berth: string): { turn: number; id?: string };
 }
 
 let boundDoc: Y.Doc | null = null;
@@ -91,8 +99,13 @@ export const cratesVisit = (): number => visit;
 /** All crates in this room, the oldest first: the same list for as long as nothing changes. */
 export const crates = (): readonly Crate[] => recordsHere()?.crates ?? [];
 
+/** The older first. */
+const byAge = ([a, { at }]: [string, CrateLabel], [b, { at: other }]: [string, CrateLabel]): number => at - other || (a < b ? -1 : 1);
+
 function recordsIn(doc: Y.Doc): Records {
   const labels: Array<[string, CrateLabel]> = [];
+  /** 🗄️ The drawers that somebody left, as they were then. */
+  const left: Array<[string, CrateLabel]> = [];
   const counts = new Map<string, Array<CrateCount & { by: unknown }>>();
   const countsOf = (id: string) => counts.get(id) ?? counts.set(id, []).get(id)!;
   for (const [key, value] of doc.getMap('crates').entries()) {
@@ -102,19 +115,32 @@ function recordsIn(doc: Y.Doc): Records {
     const counted = COUNT.exec(key)?.[1];
     const count = counted ? asCrateCount(value) : null;
     if (count) countsOf(counted!).push({ ...count, by: (value as { by?: unknown }).by });
+    const gone = LEFT.exec(key)?.[1];
+    const was = gone ? asCrateLabel(value) : null;
+    if (was && key === leftKey(gone!, was)) left.push([gone!, was]);
   }
-  labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
-  // 🗄️ Whose each drawer is: whoever claimed it first, in the turn that is on.
-  const claimed = new Map<string, string>();
-  for (const [id, { berth, turn }] of labels) if (isDrawer(id) && berth && !claimed.has(berth) && turn === turnAt(berth, doc)) claimed.set(berth, id);
+  labels.sort(byAge);
+  // 🗄️ By drawer and turn, whoever claimed it first. It is theirs until they leave it, and then
+  // the next turn is on.
+  const over = new Set(left.map(([id, label]) => claimOf(id, label)));
+  const first = new Map<string, string>();
+  for (const [id, { berth, turn }] of [...labels.filter(([one]) => isDrawer(one)), ...left].sort(byAge)) {
+    if (!first.has(`${berth}:${turn}`)) first.set(`${berth}:${turn}`, id);
+  }
+  const turnAt = (berth: string): { turn: number; id?: string } => {
+    for (let turn = 1; ; turn++) {
+      const id = first.get(`${berth}:${turn}`);
+      if (!id || !over.has(claimOf(id, { berth, turn }))) return { turn, id };
+    }
+  };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => (isDrawer(id)
-    ? claimed.get(berth) === id && hasBerth(berth, doc)
+    ? turnAt(berth).id === id && hasBerth(berth, doc)
     : placedFurnitureIn(doc, id)?.kind === crateKind(id));
   const all = labels.map(([id, label]) => ({
     // (Nobody but whose it is ever opens a drawer.)
     id, label: isDrawer(id) ? { ...label, opens: [] } : label, ...inCrate(countsOf(id)), stands: stands(id, label),
   }));
-  return { crates: all, countsOf };
+  return { crates: all, countsOf, turnAt };
 }
 
 /** What stands there for it: a crate, or 🎁 a sack. */
@@ -129,18 +155,12 @@ export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) =>
 /** 🗄️ Is there such a drawer? (Somebody may have taken its bunk bed away.) */
 export const hasBerth = (berth: string, doc = boundDoc): boolean => doc !== null && placedFurnitureIn(doc, bunkOf(berth))?.kind === 'bunk-bed';
 
-/** 🗄️ Which turn is on at that drawer: the first that nobody has ended. Whoever claims it now
- *  has it in this one… */
-export function turnAt(berth: string, doc = boundDoc): number {
-  let turn = 1;
-  while (doc?.getMap('crates').has(`left:${berth}:${turn}`)) turn++;
-  return turn;
-}
-/** …which is over as they leave it: for whoever claimed it in the same one, too, and was late,
- *  though nobody here may have heard of that yet. (All write the same there, so it can't be
- *  undone by whoever ends another in the same moment.) */
-export function noteLeft({ berth, turn }: CrateLabel): void {
-  if (docAlive()) boundDoc!.getMap('crates').set(`left:${berth}:${turn}`, true);
+/** 🗄️ In which turn whoever claims that drawer now has it… */
+export const turnAt = (berth: string): number => recordsHere()?.turnAt(berth).turn ?? 1;
+/** …and that this one was left. With that the turn is over for whoever claimed the same one in
+ *  it, too, but was late, though nobody here may have heard of them yet. */
+export function noteLeft({ id, label }: Crate): void {
+  if (docAlive()) boundDoc!.getMap('crates').set(leftKey(id, label), label);
 }
 
 /** Whose a drawer under a bunk bed is, with what is in it; undefined: nobody has it. */

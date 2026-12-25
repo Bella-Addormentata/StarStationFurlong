@@ -49,7 +49,7 @@ export function claimDrawer(berth: string, now = Date.now()): 'coming' | 'taken'
   if (!hasBerth(berth) || drawerAt(berth)) return 'taken';
   const was = ownDrawers().at(0);
   atOnce(() => {
-    if (was?.stands) noteLeft(was.label);
+    if (was) noteLeft(was);
     writeCrate(was?.id ?? `drawer-${Math.random().toString(36).slice(2, 12)}`, { by: me(), at: now, opens: [], berth, turn: turnAt(berth) });
   });
   return null;
@@ -61,7 +61,7 @@ export const mayFree = (drawer: Crate, editsRoom: boolean): boolean => drawer.st
 
 export function freeDrawer(id: string, editsRoom: boolean): void {
   const drawer = crateOf(id);
-  if (drawer && roomStateHere() && mayFree(drawer, editsRoom)) noteLeft(drawer.label);
+  if (drawer && roomStateHere() && mayFree(drawer, editsRoom)) noteLeft(drawer);
 }
 
 /** Take all that fits into the pack out of the player's own, wherever it is. */

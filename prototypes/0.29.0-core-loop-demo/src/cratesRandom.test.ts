@@ -15,7 +15,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import { CARGO, unitsOf, type Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES, berthOf, bunkOf, isCrate, isDrawer, isSack } from './crates';
-import { bindCratesDoc, crateOf, crates, drawersOf } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, drawerAt, drawersOf, hasBerth } from './cratesDoc';
 import { letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer, emptyDrawer, freeDrawer, ownDrawers, tendDrawer } from './drawersHere';
@@ -61,6 +61,8 @@ class Room {
    *  never heard of a gift as whoever gave it was cut off, or it was to make up for something,
    *  or two tabs of one player had put the same one out, each without the other. */
   readonly away = new Set<string>();
+  /** 🗄️ Which drawers were claimed, in which turn, and when. */
+  readonly claims: Array<{ berth: string; turn: number; at: number }> = [];
   game = 0;
 
   constructor(seed: number) {
@@ -163,7 +165,11 @@ async function step(room: Room): Promise<void> {
   } else if (what >= 26) {
     const berth = berthOf(BEDS[pick(2)].id, pick(2) === 0 ? 0 : 1);
     if (!readAllFurniture().has(bunkOf(berth))) return;
-    await orCut(async () => { log.push(`${game} claims ${berth}: ${claimDrawer(berth, log.length)}`); });
+    await orCut(async () => {
+      const [at, why] = [log.length, claimDrawer(berth, log.length)];
+      if (why === null) room.claims.push({ berth, turn: drawerAt(berth)!.label.turn!, at });
+      log.push(`${game} claims ${berth}: ${why}`);
+    });
   } else if (what >= 24) {
     const friends = tendSacks();
     log.push(`${game} looks after the sacks, and hears that ${friends.map(({ name }) => name)} took theirs`);
@@ -238,7 +244,7 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('no unit is lost or made up, and each game reads the same once all have met', async () => {
-    let [moved, owed, over, short, given, waits, lost, had] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let [moved, owed, over, short, given, waits, lost, had, late] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (let seed = 1; seed <= RUNS; seed++) {
       const room = new Room(seed);
       const start = allThereIs(room);
@@ -283,8 +289,13 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
       const drawers = first.filter(({ id }) => isDrawer(id));
       const under = drawers.filter(({ stands }) => stands).map(({ label: { berth } }) => berth);
       expect(new Set(under).size, story).toBe(under.length);
-      // (And nobody has one whom somebody else came after.)
-      for (const { label: { berth, turn }, stands } of drawers) if (stands) expect(Math.max(...drawers.filter(({ label }) => label.berth === berth).map(({ label }) => label.turn!)), story).toBe(turn);
+      // (Whoever's is away, under a bed that is there, has left it, or somebody else was before them.)
+      for (const { id, label: { berth = '', turn = 0, at }, stands } of drawers) {
+        if (stands || !hasBerth(berth) || [...room.docs[0].getMap('crates').keys()].some((key) => key.startsWith(`left:${id}:${berth}:${turn}:`))) continue;
+        const before = room.claims.some((claim) => claim.berth === berth && claim.turn === turn && claim.at < at) || (drawerAt(berth)?.label.turn ?? turn) < turn;
+        expect(before, `${id}\n${story}`).toBe(true);
+        late++;
+      }
       // (Whoever has only one tab with the game never gets another.)
       for (const { key } of PEOPLE.slice(1)) expect(drawers.filter(({ label: { by } }) => by.key === key).length, story).toBeLessThanOrEqual(1);
       // There is a bed for each of them, and in it is what they had in their drawer.
@@ -320,6 +331,6 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
     // filled them at once, and some had their drawer put away, or something in it.)
     expect(moved).toBeGreaterThan(RUNS * 5);
     expect(given).toBeGreaterThan(RUNS);
-    expect([owed, over, short, waits, lost, had].every((n) => n > 0), `${[moved, owed, over, short, given, waits, lost, had]}`).toBe(true);
+    expect([owed, over, short, waits, lost, had, late].every((n) => n > 0), `${[moved, owed, over, short, given, waits, lost, had, late]}`).toBe(true);
   }, LIMIT_MS);
 });

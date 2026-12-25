@@ -205,11 +205,11 @@ describe('🗄️ one for each player in a room', () => {
   });
 
   it('is nobody’s once it was given up, nor taken from whoever claims it next, by one who was late and nobody had heard of', async () => {
-    for (const next of [true, false]) {
+    for (const [next, how] of [[true, 'gives it up'], [false, 'gives it up'], [true, 'moves'], [true, 'moves as the bed is away']] as const) {
       stores.clear();
       for (const who of [ann, bo, cy]) play(who, { iron: 9 });
       enter(new Y.Doc());
-      writeFurnitureItem(bed('bunk'));
+      for (const id of ['bunk', 'other']) writeFurnitureItem(bed(id));
       const [here, there] = [room, copyOf(room)];
       play(ann);
       claimDrawer('bunk:0', 1);
@@ -219,13 +219,16 @@ describe('🗄️ one for each player in a room', () => {
       await put('iron', 9);
       enter(here);
       play(ann);
-      freeDrawer(drawerAt('bunk:0')!.id, false);
+      if (how === 'gives it up') freeDrawer(drawerAt('bunk:0')!.id, false);
+      if (how === 'moves as the bed is away') deleteFurnitureItem('bunk');
+      if (how !== 'gives it up') expect(claimDrawer('other:0', 3)).toBeNull();
+      writeFurnitureItem(bed('bunk'));
       play(cy);
       if (next) expect([claimDrawer('bunk:0', 3), await put('iron', 4)]).toEqual([null, 4]);
       meet(here, there);
       for (const doc of [here, there]) {
         enter(doc);
-        expect([drawerAt('bunk:0')?.label.by, drawerAt('bunk:0')?.ore.iron]).toEqual(next ? [cy, 4] : [undefined, undefined]);
+        expect([drawerAt('bunk:0')?.label.by, drawerAt('bunk:0')?.ore.iron], how).toEqual(next ? [cy, 4] : [undefined, undefined]);
       }
       // It is put away with what is in it, and theirs to claim another.
       play(bo);
@@ -236,8 +239,81 @@ describe('🗄️ one for each player in a room', () => {
     }
   });
 
-  it('is whose came last, or nobody’s once they left it, whoever ended an earlier turn at the same time', () => {
-    for (const [here, there, stays] of [[1, 2, true], [2, 1, true], [1, 2, false], [2, 1, false]] as const) {
+  it('stays with whoever was first, as the other, who was late, leaves it out of touch', async () => {
+    for (const how of ['moves', 'gives it up', 'has to leave', 'is followed'] as const) {
+      stores.clear();
+      for (const who of [ann, bo, cy]) play(who, { iron: 9 });
+      enter(new Y.Doc());
+      writeFurnitureItem(bed('bunk'));
+      const [here, there] = [room, copyOf(room)];
+      play(ann);
+      claimDrawer('bunk:0', 1);
+      await put('iron', 4);
+      enter(there);
+      play(bo);
+      claimDrawer('bunk:0', 2);
+      if (how === 'moves') claimDrawer('bunk:1', 3);
+      else freeDrawer(drawerAt('bunk:0')!.id, false);
+      play(cy);
+      if (how === 'has to leave') freeDrawer(drawerAt('bunk:1')?.id ?? '', true);
+      if (how === 'is followed') expect(claimDrawer('bunk:0', 4)).toBeNull();
+      meet(here, there);
+      for (const doc of [here, there]) {
+        enter(doc);
+        expect(drawersOf('bunk').map((one) => one && [one.label.by, one.ore.iron]), how).toEqual([[ann, 4], how === 'moves' ? [bo, 0] : undefined]);
+      }
+      // Once Ann has left it, too, it is free, or whose claimed it after Bo.
+      play(ann);
+      await take('iron', 4);
+      freeDrawer(drawerAt('bunk:0')!.id, false);
+      expect(drawerAt('bunk:0')?.label.by, how).toEqual(how === 'is followed' ? cy : undefined);
+    }
+  });
+
+  it('is whose claims it anew, whenever a tab that had not heard of their claim before wrote that down again', async () => {
+    for (const [here, there] of [[1, 2], [2, 1]]) {
+      stores.clear();
+      for (const who of [ann, bo, cy]) play(who, { iron: 9 });
+      enter(new Y.Doc());
+      writeFurnitureItem(bed('bunk'));
+      const [one, other] = [here, there].map((clientID) => Object.assign(copyOf(room), { clientID }));
+      const far = copyOf(room);
+      enter(one);
+      play(ann);
+      claimDrawer('bunk:0', 1);
+      await put('iron', 4);
+      enter(other);
+      settleCrates(9);
+      // Nor has Bo heard of any of it, who claimed the same one in between.
+      enter(far);
+      play(bo);
+      claimDrawer('bunk:0', 5);
+      enter(one);
+      play(cy);
+      freeDrawer(drawerAt('bunk:0')!.id, true);
+      meet(one, other);
+      meet(one, far);
+      play(ann);
+      expect([drawerAt('bunk:0'), claimDrawer('bunk:0', 10), drawerAt('bunk:0')?.ore.iron], `${here}`).toEqual([undefined, null, 4]);
+    }
+  });
+
+  it('is the same one’s in everybody’s game, when two claimed it in the same moment', () => {
+    const [here, there] = [room, copyOf(room)];
+    claimDrawer('bunk:0', 5);
+    enter(there);
+    play(bo);
+    claimDrawer('bunk:0', 5);
+    meet(here, there);
+    const [one, other] = [here, there].map((doc) => { enter(doc); return drawerAt('bunk:0')?.label.by.name; });
+    expect(one).toMatch(/Ann|Bo/);
+    expect(other).toBe(one);
+  });
+
+  it('is whose claim was the first in the turn that is on, whoever has left it out of touch', () => {
+    for (const [here, there, when, stays, whose] of [
+      [1, 2, 2, true, bo], [2, 1, 2, false, bo], [1, 2, 5, true, cy], [2, 1, 5, true, cy], [1, 2, 5, false, undefined], [2, 1, 5, false, undefined],
+    ] as const) {
       enter(Object.assign(new Y.Doc(), { clientID: 7 }));
       writeFurnitureItem(bed('bunk'));
       play(ann);
@@ -248,7 +324,7 @@ describe('🗄️ one for each player in a room', () => {
       enter(far);
       leave();
       play(bo);
-      claimDrawer('bunk:0', 2);
+      claimDrawer('bunk:0', when);
       // Here she left it as well, had it once more, and left it again. Cy was next.
       enter(near);
       play(ann);
@@ -262,26 +338,30 @@ describe('🗄️ one for each player in a room', () => {
       meet(far, near);
       for (const doc of [far, near]) {
         enter(doc);
-        expect([drawerAt('bunk:0')?.label.by, crates().filter(({ stands }) => stands).length], `${here}`).toEqual(stays ? [cy, 1] : [undefined, 0]);
+        expect(crates().filter(({ stands }) => stands).map(({ label }) => label.by), `${here} ${when}`).toEqual(whose ? [whose] : []);
       }
     }
   });
 
   it('can be claimed whatever is noted of who had it before', () => {
     const before = room;
-    for (const [noted, turn] of [['', 1], [':0', 1], [':2', 1], [':all', 1], [':9007199254740991', 1], [':1', 2]] as const) {
+    const [of, was] = ['left:drawer-b:bunk:0:1:0', { by: bo, at: 0, opens: [], berth: 'bunk:0', turn: 1 }];
+    for (const [key, noted, turn] of [
+      [of, was, 2], [of, true, 1], [of, null, 1], [of, { ...was, by: '' }, 1], [of, { ...was, turn: 2 }, 1], [of, { ...was, berth: 'bunk:1' }, 1], [of, { ...was, at: 1 }, 1],
+      ['left:drawer-b:bunk:0:2:0', { ...was, turn: 2 }, 1], ['left:drawer-b:bunk:0:7:0', { ...was, turn: 7 }, 1], ['left:crate-b:bunk:0:1:0', was, 1], ['left:bunk:0:1:0', was, 1],
+    ] as const) {
       enter(copyOf(before));
-      room.getMap('crates').set(`left:bunk:0${noted}`, true);
-      room.getMap('crates').set('left:bunk:1:1', true);
-      expect([claimDrawer('bunk:0', 1), drawerAt('bunk:0')?.label.turn], noted).toEqual([null, turn]);
+      room.getMap('crates').set(key, noted);
+      expect([claimDrawer('bunk:0', 1), drawerAt('bunk:0')?.label.turn], `${key} ${JSON.stringify(noted)}`).toEqual([null, turn]);
       freeDrawer(drawerAt('bunk:0')!.id, false);
       expect(drawerAt('bunk:0')).toBeUndefined();
+      expect([claimDrawer('bunk:0', 2), drawerAt('bunk:0')?.label.at], `${key} ${JSON.stringify(noted)}`).toEqual([null, 2]);
     }
-    // Nor is it anybody's who claimed it in a turn that is not on, or doesn't say in which.
-    for (const turn of [undefined, 2, 7]) {
+    // Nor is it anybody's who claimed it in a turn that is not on, or doesn't say in which. (A crate has none.)
+    for (const [id, turn] of [['drawer-b', undefined], ['drawer-b', 2], ['drawer-b', 7], ['crate-b', 1]] as const) {
       enter(copyOf(before));
-      writeCrate('drawer-b', { by: bo, at: 0, opens: [], berth: 'bunk:0', turn });
-      expect([crateOf('drawer-b')?.stands, claimDrawer('bunk:0', 1)]).toEqual([false, null]);
+      writeCrate(id, { by: bo, at: 0, opens: [], berth: 'bunk:0', turn });
+      expect([crateOf(id)?.stands, claimDrawer('bunk:0', 1), drawerAt('bunk:0')?.label.by], id).toEqual([false, null, ann]);
     }
   });
 
