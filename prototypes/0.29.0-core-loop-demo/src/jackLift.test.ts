@@ -85,10 +85,11 @@ describe('a crate in a rack', () => {
     const { jack, piece, lift } = setUp(crate, to);
     jack.swings = false;
     const seen: number[][] = [];
-    while (lift.step(STEP) === 'going') seen.push(at(piece));
+    while (lift.step(STEP) === 'going') seen.push([...at(piece), piece.rotation.y]);
     const out = seen.filter(([x]) => x < bay.x + 0.97);
     expect(out.length).toBeGreaterThan(10);
-    for (const [, y, z] of out) expect([y, z]).toEqual([bay.y, bay.z]);
+    // (Between the posts it doesn't turn: there is no room for that.)
+    for (const [, y, z, yaw] of out) expect([y, z, yaw]).toEqual([bay.y, bay.z, Math.PI / 2]);
     for (const [i, [x, y]] of seen.slice(1).entries()) expect([x >= seen[i][0], y <= seen[i][1]]).toEqual([true, true]);
     // It lies on them as it is turned there.
     expect(at(piece)).toEqual([bay.x + 1, RAISED, bay.z].map((v) => Number(v.toFixed(6))));
@@ -111,10 +112,11 @@ describe('a crate in a rack', () => {
     const from = { x: bay.x + 1, z: bay.z, y: RAISED, yaw: 0 };
     const glide = new Glide('crate-a', from);
     const seen: number[][] = [];
-    while (!glide.step(STEP, crate, piece)) seen.push(at(piece));
-    const before = seen.filter(([, y]) => y < bay.y - 0.03);
-    expect(before.length).toBeGreaterThan(10);
-    for (const [x, , z] of before) expect([x, z]).toEqual([from.x, from.z]);
+    while (!glide.step(STEP, crate, piece)) seen.push([...at(piece), piece.rotation.y]);
+    const [before, after] = [seen.filter(([, y]) => y < bay.y - 0.03), seen.filter(([x]) => x < from.x - 0.03)];
+    expect([before.length > 10, after.length > 10]).toEqual([true, true]);
+    for (const [x, , z, yaw] of before) expect([x, z, yaw < Math.PI / 2]).toEqual([from.x, from.z, true]);
+    for (const [, , , yaw] of after) expect(yaw).toBe(Math.PI / 2);
     for (const [i, [x, y]] of seen.slice(1).entries()) expect([x <= seen[i][0], y >= seen[i][1]]).toEqual([true, true]);
     expect([at(piece), piece.rotation.y]).toEqual([[bay.x, bay.y, bay.z], Math.PI / 2]);
     expect(seen.length * STEP).toBeGreaterThan(0.7);

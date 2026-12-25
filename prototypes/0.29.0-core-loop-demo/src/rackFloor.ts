@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { boxAt, standBy } from './armsFloor';
 import type { Spot } from './armsFloor';
+import { pickPiece } from './firstPersonPick';
 import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, rotXZ } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
@@ -30,8 +31,14 @@ type Piece = Pick<FurnitureItem, 'pos' | 'rot'>;
  *  as `x`, and how far before it, as −`z`. */
 const seenFrom = ({ pos, rot }: Piece, { x, z }: Spot): Spot => rotXZ(x - pos.x, z - pos.z, ((4 - rot) % 4) as Rot);
 
-/** So far from a wall one still sees something, m. */
+/** What stands in the room, as it is drawn, by the name of the piece. */
+type Drawn = ReadonlyMap<string, THREE.Object3D>;
+
+/** So far from a wall one still sees something, m, and so far before the rack at one's back. */
 const OFF_WALL = 0.2;
+const OFF_PIECE = 0.3;
+/** (From before what is nearer to it than that one would not see much of it.) */
+const NEAREST = 1.2;
 
 /** …from this far out, high up, to the left of the middle, and at what. */
 interface Look {
@@ -44,7 +51,7 @@ interface Look {
 /** The view of whoever comes from `from` to what is in this box of the rack, `wide` to either
  *  side of its middle. Where furniture leaves no floor before that nor behind it, they stand
  *  at one end of it. Null: there is no way to it at all. */
-function viewOf(piece: Piece, box: Box, from: Spot, wide: number, look: Look): RackView | null {
+function viewOf(piece: FurnitureItem, box: Box, from: Spot, wide: number, look: Look, drawn: Drawn): RackView | null {
   const stand = standBy(box, from, (at) => Math.abs(seenFrom(piece, at).x) < wide) ?? standBy(box, from);
   if (!stand) return null;
   const { faceAngle, ...front } = stand;
@@ -56,17 +63,30 @@ function viewOf(piece: Piece, box: Box, from: Spot, wide: number, look: Look): R
     const within = (v: number, half: number): number => THREE.MathUtils.clamp(v, OFF_WALL - half, half - OFF_WALL);
     return new THREE.Vector3(within(piece.pos.x + at.x, halfX), high, within(piece.pos.z + at.z, halfZ));
   };
-  return { front, faceAngle, eye: there(look.left, look.high, look.out), anchor: there(look.at.left, look.at.high, 0) };
+  /** From only `part` of the way out, with what one looks at in the same place on the screen. */
+  const view = (part: number): Pick<RackView, 'eye' | 'anchor'> => ({
+    eye: there(look.left * part, THREE.MathUtils.lerp(look.at.high, look.high, part), look.out * part),
+    anchor: there(look.at.left * part, look.at.high, 0),
+  });
+  const { eye, anchor } = view(1);
+  const far = eye.distanceTo(anchor);
+  const rack = asBay(piece.bay)?.rack ?? piece.id;
+  const ofIt = new Set([rack, ...FURNITURE.filter(({ bay }) => asBay(bay)?.rack === rack).map(({ id }) => id)]);
+  const met = pickPiece(
+    new THREE.Raycaster(anchor, eye.clone().sub(anchor).normalize(), NEAREST, far + OFF_PIECE),
+    new Map([...drawn].filter(([id]) => !ofIt.has(id))),
+  );
+  return { front, faceAngle, ...view(Math.min(Math.abs(seenFrom(piece, eye).z) / look.out, met ? (met.distance - OFF_PIECE) / far : 1)) };
 }
 
-/** At a rack. */
-export const rackView = (rack: FurnitureItem, from: Spot): RackView | null =>
-  viewOf(rack, boxAt(rack.kind, rack.pos, rack.rot), from, 1, { left: 0.75, high: 1.75, out: 3.1, at: { left: 0.62, high: 0.98 } });
+/** At a rack. In an aisle, or before a wall, one sees it from nearer. */
+export const rackView = (rack: FurnitureItem, from: Spot, drawn: Drawn = new Map()): RackView | null =>
+  viewOf(rack, boxAt(rack.kind, rack.pos, rack.rot), from, 1, { left: 0.75, high: 1.75, out: 3.1, at: { left: 0.62, high: 0.98 } }, drawn);
 
 /** At a crate that stands in one: one looks in between the shelves. */
-export function bayView(crate: FurnitureItem, from: Spot): RackView | null {
+export function bayView(crate: FurnitureItem, from: Spot, drawn: Drawn = new Map()): RackView | null {
   const high = highOf(crate);
-  return viewOf(crate, boxAt(crate.kind, crate.pos, crate.rot), from, 0.7, { left: 0.45, high: high + 1.2, out: 2.1, at: { left: 0.38, high: high + 0.42 } });
+  return viewOf(crate, boxAt(crate.kind, crate.pos, crate.rot), from, 0.7, { left: 0.45, high: high + 1.2, out: 2.1, at: { left: 0.38, high: high + 0.42 } }, drawn);
 }
 
 /** A place where a fox has to be able to stand, 🏬 or this other one in place of it. */

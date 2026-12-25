@@ -1,6 +1,7 @@
 // rackFloor.ts tests: where a fox stands at a rack, before it or behind, from where it sees what
 // is in it, and which of its bays a fox means that looks at it.
 
+import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
@@ -108,6 +109,64 @@ describe('where a fox stands', () => {
     furnish(other, crate(1, 'other'));
     const view = bayView(find('crate-other1'), { x: -3.4, z: 5.6 })!;
     expect([view.front.z > 5, view.eye.z > 5, view.eye.z < 6]).toEqual([true, true, true]);
+  });
+
+  /** All that stands in the room as boxes, `tall`, with the names of the pieces. */
+  const drawn = (tall = 2): Map<string, THREE.Object3D> => new Map(FURNITURE.map((item) => {
+    const { x0, z0, x1, z1 } = pieceBox(item);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, tall, z1 - z0), new THREE.MeshBasicMaterial());
+    box.position.set((x0 + x1) / 2, tall / 2, (z0 + z1) / 2);
+    const group = new THREE.Group().add(box);
+    group.updateMatrixWorld(true);
+    return [item.id, group];
+  }));
+  /** How far to the side of what one looks at the eye is, and that of the middle of the rack, of the way out: where on the screen it is. */
+  const onScreen = (of: FurnitureItem, { eye, anchor }: { eye: THREE.Vector3; anchor: THREE.Vector3 }): number[] => {
+    const [from, to] = [eye, anchor].map((p) => seen(of, p));
+    return [from.x / Math.abs(from.z), to.x / Math.abs(from.z), (eye.y - anchor.y) / Math.abs(from.z)];
+  };
+
+  it('from nearer in an aisle, before the rack at one’s back, and with the rack in the same place on the screen', () => {
+    for (const rot of ROTS) {
+      const of = rack(0, 0, rot);
+      const from = at(of, 0, -1);
+      const opposite = (z: number): FurnitureItem => rack(at(of, 0, z).x, at(of, 0, z).z, rot, 'other');
+      furnish(of, ...BAYS.map((no) => crate(no)));
+      const bay = (no: number): THREE.Vector3 => bayView(find(`crate-rack${no}`), from, drawn())!.eye;
+      const [free, low, high] = [rackView(of, from, drawn())!, bay(0), bay(2)];
+      // What stands in it, and itself, is not in the way.
+      expect([free, low, high]).toEqual([rackView(of, from), ...[0, 2].map((no) => bayView(find(`crate-rack${no}`), from)!.eye)]);
+      for (const wide of [2, 1.5]) {
+        // (Its middle is half a metre further off than its edge, which is as far from this one's.)
+        furnish(of, opposite(-1 - wide), ...BAYS.map((no) => crate(no)), ...BAYS.map((no) => crate(no, 'other')));
+        const told = `rot ${rot}, ${wide} m`;
+        const view = rackView(of, from, drawn())!;
+        const out = -seen(of, view.eye).z;
+        expect([out < 0.5 + wide - 0.25, out > 0.5 + wide - 0.4, view.front], told).toEqual([true, true, free.front]);
+        for (const [i, part] of onScreen(of, view).entries()) expect(part, told).toBeCloseTo(onScreen(of, free)[i], 6);
+        expect(view.anchor.y, told).toBe(free.anchor.y);
+      }
+      // At a crate one is nearer anyway: only in a narrow aisle does that change, and at one up
+      // there one looks over the other rack.
+      expect([bay(0).distanceTo(low) > 0.2, bay(2).distanceTo(high)], `rot ${rot}`).toEqual([true, 0]);
+      furnish(of, opposite(-3), crate(0));
+      expect(bay(0).distanceTo(low), `rot ${rot}`).toBe(0);
+      // Over something low one sees well enough, and what stands right before the rack is no
+      // reason to look at it from in between.
+      furnish(of, opposite(-3));
+      expect(rackView(of, from, drawn(0.8))).toEqual(free);
+      furnish(of, piece('close', 'cargo-crate', at(of, 0.6, -1.02).x, at(of, 0.6, -1.02).z, rot));
+      expect(rackView(of, at(of, -0.5, -1.2), drawn())!.eye).toEqual(free.eye);
+    }
+  });
+
+  it('from nearer before a wall, too', () => {
+    const of = rack(0, 4);
+    furnish(of);
+    const [free, close] = [rackView(of, { x: 0, z: 2 })!, rackView(of, { x: 0, z: 5.2 })!];
+    expect([close.eye.z, close.anchor.y]).toEqual([6 - 0.2, free.anchor.y]);
+    const [as, now] = [onScreen(of, free), onScreen(of, close)];
+    expect([now[0], now[1], now[2]].map((n) => Math.round(n * 1e6))).toEqual([-as[0], -as[1], as[2]].map((n) => Math.round(n * 1e6)));
   });
 
   it('at one end of it if other racks leave nothing else, or nowhere', () => {

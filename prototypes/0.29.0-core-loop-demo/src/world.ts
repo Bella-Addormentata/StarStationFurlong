@@ -8380,7 +8380,7 @@ export class World {
 
     if (device.kind === "cargoRack") {
       const rack = FURNITURE.find(({ id }) => id === deviceId)!;
-      const view = rackView(rack, this.player.getPosition());
+      const view = rackView(rack, this.player.getPosition(), this.furnitureGroups);
       if (!view) {
         showHint("There is no way to get to it.");
         return;
@@ -8397,7 +8397,7 @@ export class World {
     if (device.kind === "cargoCrate") {
       // (🏬 In a rack it is seen from the side that the player comes from.)
       const crate = FURNITURE.find(({ id }) => id === deviceId)!;
-      const view = crate.bay === undefined ? null : bayView(crate, this.player.getPosition());
+      const view = crate.bay === undefined ? null : bayView(crate, this.player.getPosition(), this.furnitureGroups);
       deviceFocus.beginFocus(this.player, { ...device, ...view }, createCrateUI({
         itemId: deviceId,
         left: cargoLeft,

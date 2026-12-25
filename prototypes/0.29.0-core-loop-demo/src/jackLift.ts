@@ -40,13 +40,13 @@ type Seen = () => Pick<THREE.Object3D, 'position' | 'rotation'> | undefined;
 /** Where a piece is that stands in the room. */
 const standing = (item: FurnitureItem): Drawn => ({ ...item.pos, y: highOf(item), yaw: furnitureVisualYaw(item) });
 
-/** Have it on its way from one place to another: so much of the height, and of the rest. */
+/** Have it on its way from one place to another: so much of the height, and of the turn, and of the rest. */
 function put(piece: Pick<THREE.Object3D, 'position' | 'rotation'>, from: Drawn, to: Drawn, up: number, on: number): void {
   piece.position.set(from.x + (to.x - from.x) * on, from.y + (to.y - from.y) * up, from.z + (to.z - from.z) * on);
-  piece.rotation.y = to.yaw + wrap(from.yaw - to.yaw) * (1 - on);
+  piece.rotation.y = to.yaw + wrap(from.yaw - to.yaw) * (1 - up);
 }
 
-/** 🏬 The same between the forks and the bay of a rack: up first, and then in. */
+/** 🏬 The same between the forks and the bay of a rack: up and round first, and then in between its posts. */
 const putInRack = (piece: Pick<THREE.Object3D, 'position' | 'rotation'>, forks: Drawn, bay: Drawn, part: number): void =>
   put(piece, forks, bay, smooth(Math.min(1, 2 * part)), smooth(Math.max(0, 2 * part - 1)));
 

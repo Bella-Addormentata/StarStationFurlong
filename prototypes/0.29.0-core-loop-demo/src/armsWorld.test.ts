@@ -414,7 +414,7 @@ describe('🏬 a rack', () => {
 
   it('is gone to from the side that the player comes from, and so is what stands in it', async () => {
     const { deviceFocus } = await import('./deviceFocus');
-    const { world, done } = follow();
+    const { world, groups, done } = follow();
     const begin = vi.spyOn(deviceFocus, 'beginFocus').mockReturnValue(undefined);
     writeFurnitureItem(piece('rack', 'cargo-rack', 0, 0));
     writeCrate('crate-a', label, piece('crate-a', 'cargo-crate', 4, 4, { bay: 'rack:3' }));
@@ -430,6 +430,14 @@ describe('🏬 a rack', () => {
       expect([behind.front.z > 0.5, behind.eye.z > 1.5, Math.cos(behind.faceAngle) < -0.9]).toEqual([true, true, true]);
     }
     expect(go('crate-a', -3).anchor.y).toBeGreaterThan(1.2);
+    // From before the rack at one's back.
+    writeCrate('crate-c', label, piece('crate-c', 'cargo-crate', 4, 4, { bay: 'rack:0' }));
+    const eyes = (): number[] => ['rack', 'crate-c'].map((id) => go(id, -1).eye.z);
+    expect(Math.max(...eyes())).toBeLessThan(-2);
+    writeFurnitureItem(piece('opposite', 'cargo-rack', 0, -2));
+    for (const group of groups.values()) group.updateMatrixWorld(true);
+    expect(Math.min(...eyes())).toBeGreaterThan(-1.4);
+    deleteFurnitureItem('opposite');
     // One on the floor is as before, from wherever they come.
     expect(go('crate-b', -3)).toMatchObject({ front: findDevice('crate-b')!.front, eye: findDevice('crate-b')!.eye });
     // There may be no way to it.
