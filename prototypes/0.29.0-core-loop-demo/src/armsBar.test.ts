@@ -41,7 +41,7 @@ it('says why it stays there, and offers nothing that would not work', () => {
 });
 
 it('has a sentence for every reason', () => {
-  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'last', 'in use', 'route', 'unsaved'];
+  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'drawers', 'last', 'in use', 'route', 'unsaved'];
   const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'route', 'many', 'load', 'no floor', 'unsaved'];
   const seats = [{ kind: 'parasol' } as const, jack(), jack({ kind: 'sofa-back' })].map((held) => noSeatWords(held, 'sit down'));
   const all = [...stays.map(staysWords), ...down.map(notDownWords), ...seats];

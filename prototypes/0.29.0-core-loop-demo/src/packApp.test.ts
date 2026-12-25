@@ -11,17 +11,19 @@ vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 import type { Crate, Named } from './crates';
 import { bindCratesDoc, crates } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
-import type { FindSpot } from './cratesHere';
+import { moveCargo, type FindSpot } from './cratesHere';
+import { claimDrawer, freeDrawerNear } from './drawersHere';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
+import { readPack } from './orePack';
 import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, crates: [], drawers: [], freeDrawer: null, me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -133,6 +135,49 @@ describe('giving some of what is in the pack to somebody', () => {
   });
 });
 
+describe('🗄️ the player’s own drawer', () => {
+  const drawer = (over: Partial<Crate> = {}): Crate => crate('drawer-a', { label: { by: ann, at: 1, opens: [], berth: 'bunk:1' }, ore: oreOf({ iron: 8 }), ...over });
+
+  it('is on the page with what is in it, and the way to it', () => {
+    const drawers = [drawer()];
+    expect(words({ drawers })).toMatch(/Ore is dug [^.]+\. YOUR DRAWER · 8 \/ 50 8 iron ore\. It is under a bunk bed here\. GO TO IT ✋ /);
+    // (There is one for each player: another that is free is nothing to them.)
+    expect([buttons({ drawers }), buttons({ drawers, freeDrawer: 'bunk:0' })]).toEqual(Array(2).fill(['drawer:bunk:1', 'pick', 'jack', 'new']));
+    expect(words({ drawers: [drawer({ ore: noOre(), owes: oreOf({ ice: 2 }) })] })).toContain('YOUR DRAWER · 0 / 50 It is empty. 2 ice came out of it twice. What goes in next makes up for that first. It is under');
+  });
+
+  it('comes out of there with what is in it, if it was put away, as far as there is room in the pack', () => {
+    const drawers = [drawer({ stands: false })];
+    expect(words({ drawers })).toContain('YOUR DRAWER · 8 / 50 8 iron ore. It was put away. TAKE OUT WHAT IS IN IT ✋');
+    expect(buttons({ drawers, freeDrawer: 'bunk:0' })).toEqual(['empty:drawer-a', 'drawer:bunk:0', 'pick', 'jack', 'new']);
+    const full = { drawers, pack: oreOf({ copper: 50 }) };
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('It was put away. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    // One that only owes something says so, and an empty one is left out.
+    const owes = drawer({ ore: noOre(), owes: oreOf({ ice: 2 }), stands: false });
+    expect([words({ drawers: [owes] }), buttons({ drawers: [owes] })]).toEqual([expect.stringContaining('makes up for that first. It was put away. ✋'), ['pick', 'jack', 'new']]);
+    expect(words({ drawers: [drawer({ ore: noOre(), stands: false })] })).not.toContain('DRAWER');
+  });
+
+  it('is offered to whoever has none, where one is free', () => {
+    expect(words({ freeDrawer: 'bunk:0' })).toMatch(/Ore is dug [^.]+\. 🗄️ GET A DRAWER UNDER A BUNK BED ✋ /);
+    expect(buttons({ freeDrawer: 'bunk:0' })).toEqual(['drawer:bunk:0', 'pick', 'jack', 'new']);
+  });
+
+  it('is not led to by anything but text, however somebody called the bed', () => {
+    const berth = '"><img src=x onerror=alert(1)>:0';
+    for (const over of [{ freeDrawer: berth }, { drawers: [drawer({ label: { by: ann, at: 1, opens: [], berth } })] }]) {
+      const html = packPageHtml(page(over));
+      expect(html).not.toContain('<img');
+      expect(html).toContain('data-press="drawer:&quot;&gt;&lt;img src=x onerror=alert(1)&gt;:0"');
+    }
+  });
+
+  it('is no crate, and no other player’s is on the page', () => {
+    const crates = [drawer(), drawer({ id: 'drawer-b', label: { by: bo, at: 2, opens: [], berth: 'bunk:0' } })];
+    expect(words({ crates, mayPutOut: () => true })).not.toMatch(/DRAWER|CRATES/);
+  });
+});
+
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
   beforeEach(() => {
@@ -160,7 +205,7 @@ describe('the page as it is on the phone', () => {
     vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
     const deps = {
       editsRoom: () => true, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
-      people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
+      toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -179,6 +224,43 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {
+    const { deps, show } = phone();
+    show();
+    expect(host.innerHTML).not.toContain('DRAWER');
+    const bed = { id: 'bunk', kind: 'bunk-bed' as const, pos: { x: -3, z: 0 }, rot: 0 as const, movable: true };
+    writeFurnitureItem(bed);
+    keepPackAppUp();
+    expect(host.innerHTML).toContain('GET A DRAWER');
+    await press('drawer:bunk:0');
+    expect(deps.toDrawer.mock.calls).toEqual([['bunk:0']]);
+
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20 }));
+    claimDrawer('bunk:0');
+    const [{ id }] = crates();
+    await moveCargo(id, 'in', 'iron', 20, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+    show();
+    expect(reads()).toMatch(/YOUR DRAWER · 20 \/ 50 .* GO TO IT/);
+    deleteFurnitureItem(bed.id);
+    show();
+    await press(`empty:${id}`);
+    expect([readPack(), reads().includes('DRAWER')]).toEqual([oreOf({ iron: 20 }), false]);
+  });
+
+  it('🗄️ says why nothing came out of a drawer', async () => {
+    const { show } = phone();
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 5 }));
+    writeFurnitureItem({ id: 'bunk', kind: 'bunk-bed', pos: { x: -3, z: 0 }, rot: 0, movable: true });
+    claimDrawer('bunk:0');
+    const [{ id }] = crates();
+    await moveCargo(id, 'in', 'iron', 5, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+    deleteFurnitureItem('bunk');
+    show();
+    setRoomStateArrivedCheck(() => false);
+    await press(`empty:${id}`);
+    expect([readPack(), reads()]).toEqual([noOre(), expect.stringContaining('This room is still coming in')]);
   });
 
   describe('🎁 gives', () => {

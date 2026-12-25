@@ -138,8 +138,9 @@ import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
 import { cargoList } from './cargo';
 import { noOre, oreTotal } from './ore';
 import { isSack } from './crates';
-import { crateOf } from './cratesDoc';
+import { crateOf, fullDrawersOf } from './cratesDoc';
 import { isMine } from './cratesHere';
+import { putAwayWords } from './drawers';
 import { whoseWords } from './sacks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
@@ -2770,6 +2771,13 @@ class RoomEditController {
       showHint(`CAN'T REMOVE — there is something in your ${isSack(itemId) ? 'sack. Take that back' : 'crate. Walk up to it and take that out'} first.`, 3200);
       return;
     }
+    // 🗄️ Nor a bunk bed over one's own drawer, if there is something in that. Another player's
+    // is put away with all that is in it, and stays theirs (drawersHere.ts).
+    const drawers = fullDrawersOf(itemId);
+    if (drawers.some(isMine)) {
+      showHint("CAN'T REMOVE — there is something in your drawer under it. Take that out first.", 3200);
+      return;
+    }
     // 🚏 Nor what the ship's route needs aboard, or flies on.
     const keeps = routeKeeps(itemId, new Set([itemId, ...mountDescendantsOf(itemId).map((c) => c.id)]));
     if (keeps) {
@@ -2863,7 +2871,7 @@ class RoomEditController {
         : `The empty ${isSack(itemId) ? 'sack' : 'crate'} is gone.`, 4200);
       return;
     }
-    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).`, 3200);
+    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}`, 3200 + 2000 * drawers.length);
   }
 
   // ── Door add / remove (#28 S6b — the door editor MVP) ───────────────────────

@@ -14,9 +14,10 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import { MAX_CRATES } from './crates';
-import { bindCratesDoc, crateOf, unitsInCrates } from './cratesDoc';
+import { bindCratesDoc, crateOf, drawerAt, unitsInCrates } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
+import { claimDrawer } from './drawersHere';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -328,6 +329,25 @@ describe('a pallet jack', () => {
     expect(await setDown(here, room())).toMatchObject({ id: 'tank' });
     await pickUp('sofa', flying);
     expect(await setDown(here, flying)).toMatchObject({ id: 'sofa' });
+  });
+
+  it('lifts a bunk bed as long as there is nothing in the drawers under it, and those go along in this room', async () => {
+    writeFurnitureItem(piece('bunk', 'bunk-bed'));
+    play(bo);
+    claimDrawer('bunk:1');
+    const { id } = drawerAt('bunk:1')!;
+    const at = { left: () => Infinity, editsRoom: () => false, back: noOre() };
+    await moveCargo(id, 'in', 'iron', 3, at);
+    play(ann);
+    await getJack();
+    expect([whyStays('bunk', room()), toPickUp(room()), await pickUp('bunk', room()), whyStays('bunk', guest)]).toEqual(['drawers', ['sofa', 'chair'], 'drawers', 'not yours']);
+    play(bo);
+    await moveCargo(id, 'out', 'iron', 3, at);
+    play(ann);
+    expect(await pickUp('bunk', room())).toMatchObject({ kind: 'bunk-bed', id: 'bunk' });
+    expect(crateOf(id)?.stands).toBe(false);
+    await setDown(here, room());
+    expect(drawerAt('bunk:1')).toMatchObject({ id, label: { by: bo } });
   });
 
   it('lifts a full crate, for whoever may open that', async () => {

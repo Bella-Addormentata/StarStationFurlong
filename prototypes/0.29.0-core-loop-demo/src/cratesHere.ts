@@ -8,14 +8,14 @@
  * What moves is written in the player's pack first, the ore and the count at once (orePack.ts
  * moveCrated), and the room's records follow: right after, or on the next visit, should this
  * one be cut off in between (settleCrates). Nothing is done on a copy of the room from before
- * ('coming').
+ * ('coming'). The same goes for 🎁 a sack (sacksHere.ts) and 🗄️ a drawer (drawersHere.ts).
  *
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, isSack, mayOpen, mayTake, named } from './crates';
+import { CRATE_LIMIT, isCrate, isDrawer, isSack, mayOpen, mayTake, named } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -26,7 +26,7 @@ import { getIdentityPub } from './keypair';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
-import { lessOre, moreOre, noOre, oreTotal } from './ore';
+import { eachOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
 
@@ -34,7 +34,7 @@ import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './
  *  be kept. */
 export type Moved = number | 'coming' | 'unsaved';
 
-const me = (): Named => ({ key: getIdentityPub(), name: getPlayerName() });
+export const me = (): Named => ({ key: getIdentityPub(), name: getPlayerName() });
 
 /** What this player is at a crate for. */
 export interface AtCrate {
@@ -66,10 +66,11 @@ export function atHand({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand {
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
- *  building materials already.) */
+ *  building materials already. Those go into nothing but a crate.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(mayTake(crate, getIdentityPub(), at.back), kind), part ? takes[part] : packRoom(pack));
+  if (part && !isCrate(crate.id)) return 0;
   const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), part ? Infinity : at.left()));
   return Math.min(part ? spare[part] : unitsOf(pack, kind), unitsOf(crate.owes, kind) + room);
 }
@@ -126,6 +127,34 @@ export function writeMove(
   return true;
 }
 
+/** Of all this as much as there is room for, one kind after the other. */
+function thatFits(cargo: Cargo, room: number): OreCount {
+  let left = room;
+  return eachOre((kind) => {
+    const units = Math.min(cargo[kind], left);
+    left -= units;
+    return units;
+  });
+}
+
+/** What came out of a sack, or 🗄️ a drawer, and what is still in there. */
+export interface OutOf {
+  took: Cargo;
+  rest: Cargo;
+}
+
+/** Take out all that fits into the pack, if the player `may`, with whatever `also` writes in
+ *  the room then. */
+export async function takeAll(id: string, may: (crate: Crate) => boolean, also: (rest: Cargo) => void = () => {}): Promise<OutOf | 'coming' | 'unsaved'> {
+  return inTurn(() => {
+    const crate = crateOf(id);
+    if (!crate || !may(crate)) return { took: noOre(), rest: noOre() };
+    const took = thatFits(crate.ore, packRoom());
+    const rest = lessOre(crate.ore, took);
+    return writeMove(crate, 'out', took, { also: () => also(rest) }) ? { took, rest } : 'unsaved';
+  });
+}
+
 /** 🏭 What was made for this room of the ore in the player's pack is in the room's stock:
  *  right after a press at the workshop (workshopSession.ts), and with what is in crates. Never
  *  on a copy of the room from before. */
@@ -138,8 +167,9 @@ export function settleMade(): void {
  *  looked at once a second (main.ts tendBuilds), and before anything more goes in or is made,
  *  as another tab of theirs may have filled up the ship by then. One that the room never
  *  heard of, as this player's game was cut off, or that it lost, is written down again as
- *  put away, with what they put in it and took out. */
-export function settleCrates(): void {
+ *  put away, with what they put in it and took out. (🗄️ A drawer is where it was, unless
+ *  somebody has claimed that one since.) */
+export function settleCrates(now = Date.now()): void {
   if (!roomStateHere()) return;
   settleMade();
   const [{ pack, crates: mine, parts }, room] = [cratedAll(), buildRoomId()];
@@ -147,7 +177,7 @@ export function settleCrates(): void {
   atOnce(() => {
     for (const [id, { room: of, label, ...all }] of mine) {
       const lost = !here.has(id) && room !== '' && of === room && oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0;
-      if (lost) writeCrate(id, label);
+      if (lost) writeCrate(id, isDrawer(id) ? { ...label, at: now } : label);
       if (lost || here.has(id)) noteCrateCount(id, pack, all);
     }
     const own = parts.get(room);
@@ -166,7 +196,7 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
  *  id. */
 export function newCrate(find: FindSpot, now = Date.now()): { id: string } | NotOut {
   const by = me();
-  const again = crates().find((crate) => !isSack(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0);
+  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0);
   const id = again?.id ?? `crate-${Math.random().toString(36).slice(2, 12)}`;
   return putOut(id, { by, at: now, opens: [] }, find);
 }
@@ -218,9 +248,9 @@ export function takeAway(id: string, editsRoom: boolean): void {
 
 /** May the player put out a crate that was put away with something in it, or owing it? Who
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
- *  itself, as more is given in it.) */
+ *  itself, as more is given in it. 🗄️ And a drawer is claimed anew: drawersHere.ts.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
-  !crate.stands && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
+  !crate.stands && !isDrawer(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

@@ -15,19 +15,16 @@
  * Pinned by sacksHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
-import type { Cargo } from './cargo';
 import { isSack, mayOpen } from './crates';
 import type { Crate, Named } from './crates';
-import { countBy, crateOf, crates, cratesVisit, standOn, writeCrate } from './cratesDoc';
-import { inTurn, isMine, movable, whereToStand, writeMove } from './cratesHere';
-import type { AtCrate, FindSpot, NotOut } from './cratesHere';
+import { countBy, crates, cratesVisit, standOn, writeCrate } from './cratesDoc';
+import { inTurn, isMine, me, movable, takeAll, whereToStand, writeMove } from './cratesHere';
+import type { AtCrate, FindSpot, NotOut, OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { deleteFurnitureItem } from './furnitureDoc';
-import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { eachOre, lessOre, noOre, oreTotal } from './ore';
-import type { OreCount, OreKind } from './ore';
-import { packRoom } from './orePack';
+import { lessOre, noOre, oreTotal } from './ore';
+import type { OreKind } from './ore';
 import { forWhom } from './sacks';
 
 /** The player's own sack for this friend, if they ever had one here: it stands there, or was
@@ -59,7 +56,7 @@ export async function give(friend: Named, kind: OreKind, most: number, left: Lef
     const item = was?.stands || empty ? undefined : whereToStand(id, find);
     if (typeof item === 'string') return item;
     // (With what the two of them are called now.)
-    const label = { by: { key: getIdentityPub(), name: getPlayerName() }, at: was?.label.at ?? now, opens: [friend] };
+    const label = { by: me(), at: was?.label.at ?? now, opens: [friend] };
     const also = (): void => {
       writeCrate(id, label, item);
       if (was?.stands) standOn(id);
@@ -71,34 +68,11 @@ export async function give(friend: Named, kind: OreKind, most: number, left: Lef
   });
 }
 
-/** Of all this as much as there is room for, one kind after the other. */
-function thatFits(cargo: Cargo, room: number): OreCount {
-  let left = room;
-  return eachOre((kind) => {
-    const units = Math.min(cargo[kind], left);
-    left -= units;
-    return units;
-  });
-}
-
-/** What came out of a sack, and what is still in there. */
-export interface OutOfSack {
-  took: Cargo;
-  rest: Cargo;
-}
-
 /** Take out of a sack all that fits into the pack: who it is for, or whose it is. The last of
  *  it takes the sack away. */
-export async function takeOut(id: string): Promise<OutOfSack | 'coming' | 'unsaved'> {
-  return inTurn(() => {
-    const sack = crateOf(id);
-    if (!sack?.stands || !mayOpen(sack.label, getIdentityPub())) return { took: noOre(), rest: noOre() };
-    const took = thatFits(sack.ore, packRoom());
-    const rest = lessOre(sack.ore, took);
-    const empty = oreTotal(rest) === 0;
-    return writeMove(sack, 'out', took, { also: () => { if (empty) deleteFurnitureItem(id); } }) ? { took, rest } : 'unsaved';
-  });
-}
+export const takeOut = (id: string): Promise<OutOf | 'coming' | 'unsaved'> => takeAll(
+  id, ({ stands, label }) => stands && mayOpen(label, getIdentityPub()), (rest) => { if (oreTotal(rest) === 0) deleteFurnitureItem(id); },
+);
 
 /** The player's own sacks here that had something in them at the last look, or were given
  *  something since, on which visit, and what the friend had ever taken out of each by then. */

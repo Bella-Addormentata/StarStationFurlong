@@ -11,6 +11,10 @@
  * out again. So neither entry is ever taken out of here: a game that lost touch may
  * still put something into a crate that everybody else saw put away.
  *
+ * 🗄️ A drawer has no place of its own: its label says under which bunk bed it is. Of two who
+ * claimed the same one, without having heard of each other, whoever was first has it, and the
+ * other's was put away.
+ *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
  *
@@ -19,17 +23,19 @@
 
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
-import { MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, inCrate, isSack, mostCount, noCount } from './crates';
+import {
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, berthOf, bunkOf, inCrate, isCrate, isDrawer, isSack, mostCount, noCount,
+} from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { moreOre, noOre, oreTotal } from './ore';
 
-/** (Nothing but a crate, or 🎁 a sack, has an id like theirs: whoever puts one out again
- *  writes over whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🎁 a sack or 🗄️ a drawer has an id like theirs: whoever puts one out
+ *  again writes over whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack|drawer)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack|drawer)-\w{1,16}):\w{1,16}$/;
 
 /** What the records of a room say: all its crates, the oldest first, and by crate what each
  *  pack put in and took out, with whose pack it is. */
@@ -93,8 +99,15 @@ function recordsIn(doc: Y.Doc): Records {
     if (count) countsOf(counted!).push({ ...count, by: (value as { by?: unknown }).by });
   }
   labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
+  // 🗄️ Whose each drawer is.
+  const claimed = new Map<string, string>();
+  for (const [id, { berth }] of labels) if (isDrawer(id) && berth && !claimed.has(berth)) claimed.set(berth, id);
+  const stands = (id: string, { berth = '' }: CrateLabel): boolean => (isDrawer(id)
+    ? claimed.get(berth) === id && hasBerth(berth, doc)
+    : placedFurnitureIn(doc, id)?.kind === crateKind(id));
   const all = labels.map(([id, label]) => ({
-    id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === crateKind(id),
+    // (Nobody but whose it is ever opens a drawer.)
+    id, label: isDrawer(id) ? { ...label, opens: [] } : label, ...inCrate(countsOf(id)), stands: stands(id, label),
   }));
   return { crates: all, countsOf };
 }
@@ -105,8 +118,20 @@ export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
 /** Do as many crates stand here as there can be in one room? (🎁 There is no end to the sacks:
- *  one player has no more than one for another.) */
-export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && !isSack(id)).length >= MAX_CRATES;
+ *  one player has no more than one for another. 🗄️ Nor to the drawers, but for the beds.) */
+export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && isCrate(id)).length >= MAX_CRATES;
+
+/** 🗄️ Is there such a drawer? (Somebody may have taken its bunk bed away.) */
+export const hasBerth = (berth: string, doc = boundDoc): boolean => doc !== null && placedFurnitureIn(doc, bunkOf(berth))?.kind === 'bunk-bed';
+
+/** Whose a drawer under a bunk bed is, with what is in it; undefined: nobody has it. */
+export const drawerAt = (berth: string): Crate | undefined => crates().find(({ id, label, stands }) => isDrawer(id) && stands && label.berth === berth);
+
+/** The same for both of a bunk bed… */
+export const drawersOf = (bunk: string): Array<Crate | undefined> => DRAWERS.map((no) => drawerAt(berthOf(bunk, no)));
+
+/** …and those of them with something in it. */
+export const fullDrawersOf = (bunk: string): Crate[] => drawersOf(bunk).filter((drawer) => drawer !== undefined).filter(({ ore }) => oreTotal(ore) > 0);
 
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. */

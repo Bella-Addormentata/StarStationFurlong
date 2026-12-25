@@ -9,12 +9,12 @@
 import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import { CARGO } from './cargo';
-import type { Named } from './crates';
+import type { Crate, Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal } from './cratePanel';
-import type { Amount } from './cratePanel';
+import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
@@ -36,10 +36,36 @@ export interface CrateUIDeps {
   pickUp(): void;
 }
 
-export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+/** What the player moves with a panel's buttons, at a crate or 🗄️ a drawer (drawerUI.ts). */
+export function movingAt(at: AtCrate) {
   let amount: Amount = 'all';
   let refused = '';
-  const at: AtCrate = { left, editsRoom, back: noOre() };
+  return {
+    /** All that there is to know for that. (Read once: it is asked for in every frame.) */
+    state(crate: Crate): MovingState {
+      const [hand, room] = [atHand(at), at.left()];
+      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+    },
+    /** A button was pressed. (It may be none of these.) */
+    async press(id: string, what: string): Promise<void> {
+      const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
+      refused = '';
+      if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
+      else if (verb === 'in' || verb === 'out') {
+        const cargo = CARGO.find(({ kind }) => kind === of);
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, at) : 0;
+        if (typeof moved === 'string') refused = moveRefusal(moved);
+      }
+    },
+    /** Who has left takes nothing back any more, by a press that waits for its turn either. */
+    leave(): void {
+      at.back = noOre();
+    },
+  };
+}
+
+export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+  const moving = movingAt({ left, editsRoom, back: noOre() });
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -47,29 +73,22 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       const crate = crateOf(itemId);
       // (Somebody else took it away, or its record makes no sense.)
       if (!crate) return panelTitle('📦 CRATE') + panelLine('Nothing says whose this one is, so it stays shut.');
-      // (Read once: this is asked for in every frame.)
-      const [hand, room, why] = [atHand(at), left(), stays()];
+      const why = stays();
       return cratePanelHtml({
-        crate, me: getIdentityPub(), ...hand, left: room, amount, refused,
-        fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand),
+        ...moving.state(crate),
         people: isMine(crate) ? people() : [],
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
     },
     async press(what) {
-      const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
-      refused = '';
-      if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
-      else if (what === 'away') takeAway(itemId, editsRoom());
+      await moving.press(itemId, what);
+      if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
-      else if (verb === 'for') {
+      else if (what.startsWith('for:')) {
+        const of = what.slice('for:'.length);
         const who = of === 'nobody' || of === 'all' ? of : [...people(), ...namedOn(itemId)].find(({ key }) => key === of);
         if (who) letOpen(itemId, who);
-      } else if (verb === 'in' || verb === 'out') {
-        const cargo = CARGO.find(({ kind }) => kind === of);
-        const moved = cargo ? await moveCargo(itemId, verb, cargo.kind, amount === 'all' ? Infinity : amount, at) : 0;
-        if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },
   });
@@ -77,8 +96,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
     ...panel,
     unmount() {
       panel.unmount();
-      // Who has left takes nothing back any more, by a press that waits for its turn either.
-      at.back = noOre();
+      moving.leave();
     },
   };
 }

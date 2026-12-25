@@ -1,7 +1,9 @@
 // crates.ts tests: what is in a crate, who may open it, and what is read of others' records.
 
 import { describe, expect, it } from 'vitest';
-import { MAX_NAMED, asCrateCount, asCrateLabel, inCrate, mayOpen, mayTake, mostCount, named, noCount, toPickFrom } from './crates';
+import {
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isSack, mayOpen, mayTake, mostCount, named, noCount, toPickFrom,
+} from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
 
@@ -82,5 +84,21 @@ describe('what others wrote', () => {
     for (const junk of [null, 7, {}, { in: {} }, { out: {} }, { in: 4, out: {} }]) expect(asCrateCount(junk)).toBeNull();
     expect(asCrateCount(count({ iron: Number.MAX_SAFE_INTEGER + 1, ice: Number.MAX_SAFE_INTEGER }, {}))).toEqual(count({ ice: Number.MAX_SAFE_INTEGER }, {}));
     expect(asCrateCount({ in: { iron: -1, ice: 1.5, silica: '3' }, out: {} })).toEqual(noCount());
+  });
+});
+
+describe('🗄️ the label of a drawer', () => {
+  it('says which drawer of which bunk bed it is, and what its owner heard of', () => {
+    const [foot, head] = DRAWERS.map((no) => berthOf('bed:1', no));
+    expect([foot, head].map((berth) => [bunkOf(berth), drawerNoOf(berth)])).toEqual([['bed:1', 0], ['bed:1', 1]]);
+    const drawer = { ...label(), berth: head, seen: oreOf({ iron: 70 }) };
+    expect(asCrateLabel(drawer)).toEqual(drawer);
+    for (const berth of ['', 'bed', 'bed:2', ':0', 7, null, ['bed:0'], `${'x'.repeat(129)}:0`]) expect(asCrateLabel({ ...label(), berth })).toEqual(label());
+    for (const seen of [7, 'all', null]) expect(asCrateLabel({ ...label(), seen })).toEqual(label());
+  });
+
+  it('is told from a crate’s and a sack’s by what it is called', () => {
+    const all = ['crate-a', 'sack-a', 'drawer-a', 'sofa'];
+    expect([isCrate, isSack, isDrawer].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a']]);
   });
 });

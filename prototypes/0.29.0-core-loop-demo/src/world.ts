@@ -315,11 +315,14 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
+import { bunkOf, drawerNoOf } from "./crates";
 import type { Crate, Named } from "./crates";
 import { showCrate } from "./crateBuild";
 import { showSack } from "./sackBuild";
+import { drawersUnder, showDrawers } from "./drawerBuild";
+import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { goToSack } from "./sackUI";
-import { crateOf, crates } from "./cratesDoc";
+import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
 import { whyStays, type Around } from "./armsHere";
@@ -5039,8 +5042,8 @@ export class World {
     }
   }
 
-  /** 📦 What is in each crate and 🎁 sack and what it says on it, whenever anything about
-   *  them changes, and on one that has only just come to stand there. */
+  /** 📦 What is in each crate, 🎁 sack and 🗄️ drawer and what it says on it, whenever anything
+   *  about them changes, and on one that has only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
@@ -5048,11 +5051,13 @@ export class World {
     const same = now === this.cratesShown;
     this.cratesShown = now;
     for (const { id, kind } of FURNITURE) {
+      const bed = kind === "bunk-bed";
       const show = kind === "cargo-crate" ? showCrate : kind === "gift-sack" ? showSack : null;
-      const group = show && this.furnitureGroups.get(id);
+      const group = bed || show ? this.furnitureGroups.get(id) : undefined;
       if (!group || (same && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
-      show(group, crateOf(id));
+      if (bed) showDrawers(group, drawersOf(id));
+      else show?.(group, crateOf(id));
     }
   }
 
@@ -8029,6 +8034,38 @@ export class World {
     ui.mount(document.body);
     this.seatedSlotSession = { itemId, ui };
     this.onFirstPersonSeat?.(this.player.getSeatedFacing());
+  }
+
+  /** 🗄️ To one of the drawers under a bunk bed. It comes out for whose it is, or for anybody
+   *  as long as it is nobody's, on the side that the player stands on. */
+  public goToDrawer(berth: string): void {
+    const [bunk, no] = [bunkOf(berth), drawerNoOf(berth)];
+    const item = FURNITURE.find(({ id }) => id === bunk);
+    const drawer = drawersUnder(this.furnitureGroups.get(bunk))?.[no];
+    if (!item || !drawer || !this.isPlayerActive()) return;
+    const view = drawerView(item, no, this.player.getPosition());
+    if (!view) {
+      showHint("There is no way to get to it.");
+      return;
+    }
+    const { side, ...at } = view;
+    const slide = (): void => drawer.slide(isOpenToMe(berth) ? side : 0);
+    const ui = createDrawerUI({ berth, left: cargoLeft, editsRoom: () => canEditRoom().ok });
+    deviceFocus.beginFocus(this.player, {
+      id: bunk, kind: "bunkDrawer", ...at,
+      prepare: (ready) => {
+        slide();
+        ready();
+      },
+      onRelease: () => drawer.slide(0),
+    }, {
+      ...ui,
+      // (It may be somebody else's by now, or the player's own, or nobody's again.)
+      update: (dt) => {
+        slide();
+        ui.update(dt);
+      },
+    });
   }
 
   /** 👁️ #328: run `go` in the room view, zooming out of first person first:

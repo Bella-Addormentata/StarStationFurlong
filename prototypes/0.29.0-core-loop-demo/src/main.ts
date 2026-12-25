@@ -24,6 +24,8 @@ import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
 import { leftForYou } from "./cratePanel";
 import { keepPackAppUp, renderPackApp } from "./packApp";
+import { drawerNews } from "./drawers";
+import { freeDrawerNear, tendDrawer } from "./drawersHere";
 import { takenWords } from "./sacks";
 import { tendSacks } from "./sacksHere";
 import { goToSack } from "./sackUI";
@@ -3256,9 +3258,9 @@ function tellOwnerOfAsks(): void {
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
- *  they hear of a crate that was left for them, 🎁 or a sack, and of friends who took
- *  what they gave them, ⛏️ and the ship's robots dig for as long as it is among the
- *  rocks.
+ *  they hear of a crate that was left for them, 🎁 or a sack, of friends who took what
+ *  they gave them, 🗄️ and of what is new about their drawer, ⛏️ and the ship's robots
+ *  dig for as long as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3267,9 +3269,9 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const [left, taken] = [leftForMe(), tendSacks()];
+    const [left, taken, drawer] = [leftForMe(), tendSacks(), tendDrawer()];
     // (All at once: a hint takes the place of the one before.)
-    const news = [left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken)].filter((words) => typeof words === "string");
+    const news = [left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer)].filter((words) => typeof words === "string");
     if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
     keepPackAppUp();
     tendMiners();
@@ -11994,6 +11996,11 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             goToSack(sack, world.getPlayer());
           },
+          freeDrawer: () => world && freeDrawerNear(world.getPlayer().getPosition()),
+          toDrawer: (berth) => {
+            putPhoneAway();
+            world.goToDrawer(berth);
+          },
         }, giveTo);
         giveTo = null;
         view.focus({ preventScroll: true });
@@ -16013,6 +16020,25 @@ function findArcadeControl(scene: THREE.Scene): { deviceId: string; control: "se
   return { deviceId: hit.object.userData.arcadeCabinetId as string, control: "settings" };
 }
 
+/** 🗄️ A click on a drawer under a bunk bed. False: it is on something else. */
+function openDrawer({ object }: PieceHit): boolean {
+  const berth = object.userData.drawer as string | undefined;
+  if (berth) world.goToDrawer(berth);
+  return berth !== undefined;
+}
+
+/** 🛏️ A click on a bunk bed in the room view: a berth, wherever on the bed it landed, or a
+ *  drawer. (What it would come to on the floor is behind the bed.) A chair may stand in front
+ *  of it, or 🎁 a friend's fox. False: it is on neither. */
+function onBunkBed(ray: THREE.Raycaster, giveTo: (friend: Named) => void): boolean {
+  const piece = pickPiece(ray, world.furnitureGroups);
+  if (!piece?.object.userData.ofBunk) return false;
+  if (openDrawer(piece)) return true;
+  const friend = friendUnder(ray.ray, piece.distance);
+  if (friend) giveTo(friend);
+  return friend !== null || world.sitOnPiece(piece.itemId, piece.point);
+}
+
 /** The TV whose set is the nearest device under the ray, if that device is
  *  a TV: a TV behind another device, a door or a keypad is not aimed at
  *  (the click is theirs, as the passes after this one route it). */
@@ -16337,6 +16363,7 @@ function onCanvasClick(event: MouseEvent): void {
   //    any other piece is one on the floor under the pointer (a chair's leg on
   //    a rug is still the chair).
   if (piece) {
+    if (openDrawer(piece)) return;
     if (!piece.object.userData.skipDeviceHit && findDevice(piece.itemId)) {
       world.requestDeviceFocus(piece.itemId, piece);
       return;
@@ -16347,6 +16374,7 @@ function onCanvasClick(event: MouseEvent): void {
   // ── Device clicks → walk-to + first-person focus (#33 D0; keypads and door
   //    bodies keep priority). The room view's pass: first person's is above.
   if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {
+    if (onBunkBed(raycaster, giveTo)) return;
     const deviceMeshes: THREE.Object3D[] = [];
     scene.traverse((child) => {
       if (

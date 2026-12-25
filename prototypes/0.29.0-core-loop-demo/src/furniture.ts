@@ -133,6 +133,7 @@ import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
+import { buildDrawers } from "./drawerBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -7945,7 +7946,15 @@ function buildCrapsTable(ctx: BuildCtx) {
 // (BUNK_*_Y + the berth SeatTemplates live up with the other seat templates —
 // FURNITURE_DEFS evaluates them at module load, so unlike this hoisted
 // function declaration they must precede it.)
-function buildBunkBed({ m, place }: BuildCtx) {
+function buildBunkBed(ctx: BuildCtx) {
+  const { m } = ctx;
+  // 🗄️ A click on the bed is for a berth, and on one of its drawers for that (main.ts
+  // onBunkBed).
+  const place: BuildCtx["place"] = (...part) => {
+    const mesh = ctx.place(...part);
+    mesh.userData.ofBunk = true;
+    return mesh;
+  };
   const FRAME = 0xb8bec6; // light-gray shell (storage-trunk family)
   const FRAME_DK = 0x8a93a0; // darker gray hardware
   const PAD = 0x9aa48e; // gray-green mattress
@@ -7965,12 +7974,14 @@ function buildBunkBed({ m, place }: BuildCtx) {
     place(box(0.06, 0.42, 0.86), m(FRAME, 0.65, 0.3), 0.93, py, 0); // headboards
   }
 
-  // Platforms + mattresses (tops at BUNK_BOTTOM_Y / BUNK_TOP_Y)
-  for (const [slabY, padY] of [
-    [0.14, 0.25],
-    [1.14, 1.25],
+  // Platforms + mattresses (tops at BUNK_BOTTOM_Y / BUNK_TOP_Y), the lower one thin, with
+  // the drawers under it
+  buildDrawers(ctx);
+  for (const [slabH, padY] of [
+    [0.03, 0.25],
+    [0.08, 1.25],
   ] as [number, number][]) {
-    place(box(1.94, 0.08, 0.92), m(FRAME_DK, 0.6, 0.35), 0, slabY, 0); // frame slab
+    place(box(1.94, slabH, 0.92), m(FRAME_DK, 0.6, 0.35), 0, padY - 0.07 - slabH / 2, 0); // frame slab
     place(box(1.82, 0.14, 0.84), m(PAD, 0.85, 0.04), 0, padY, 0); // mattress
     place(box(0.36, 0.11, 0.58), m(PILLOW, 0.88, 0.02), 0.62, padY + 0.1, 0); // pillow
     // Blanket over the foot half with two restraint straps (reference art)

@@ -15,7 +15,7 @@
  * next one put in makes up for that.
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
- * records go (sacksHere.ts).
+ * records go (sacksHere.ts), and so is 🗄️ a drawer under a bunk bed (drawersHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -49,6 +49,10 @@ export interface CrateLabel {
   at: number;
   /** Who else may open it: 'all', or those named. */
   opens: 'all' | readonly Named[];
+  /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed (berthOf)… */
+  berth?: string;
+  /** …and what others had put in there as they last heard of it (drawersHere.ts). */
+  seen?: Cargo;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -68,8 +72,20 @@ export interface Crate {
   stands: boolean;
 }
 
-/** 🎁 Is it a sack, by what it is called? */
+/** By what it is called: is it a crate, 🎁 a sack, or 🗄️ a drawer? */
+export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
+export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
+
+/** 🗄️ The two drawers under a bunk bed: under its foot, where the ladder is, and under its
+ *  head. */
+export type DrawerNo = 0 | 1;
+export const DRAWERS: readonly DrawerNo[] = [0, 1];
+/** Which drawer of which bunk bed, as its owner's label says it… */
+export const berthOf = (bunk: string, no: DrawerNo): string => `${bunk}:${no}`;
+/** …which bunk bed that is, and which of its two. */
+export const bunkOf = (berth: string): string => berth.slice(0, -2);
+export const drawerNoOf = (berth: string): DrawerNo => (berth.endsWith(':0') ? 0 : 1);
 
 export const noCount = (): CrateCount => ({ in: noOre(), out: noOre() });
 
@@ -119,14 +135,16 @@ export function asNamed(value: unknown): Named | null {
   return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, MAX_NAME, 'Somebody') } : null;
 }
 
+const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[01]$/.test(value);
+
 /** A crate's label out of a room's record, or null for anything else. One that doesn't say
  *  who may open it is for its owner alone. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
-  const owner = asNamed(by);
+  const { by, at, opens, berth, seen } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const [owner, put] = [asNamed(by), asOreCount(seen, Number.MAX_SAFE_INTEGER)];
   if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
   const list = Array.isArray(opens) ? opens.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  return { by: owner, at, opens: opens === 'all' ? 'all' : list };
+  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }), ...(put && { seen: put }) };
 }
 
 /** A pack's count for a crate out of a record, or null for anything else. It has no upper
