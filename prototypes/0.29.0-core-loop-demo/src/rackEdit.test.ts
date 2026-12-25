@@ -36,6 +36,7 @@ import { bayOf, highOf } from './racks';
 import { rebuildSeats } from './seats';
 import { collectRequiredReachable, findSpawnSpot } from './spawnSpot';
 import { rebuildStands } from './stands';
+import { bindWarehouseDoc, logsOf } from './warehouseDoc';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x: number, z: number, rot: Rot = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable: true });
@@ -81,7 +82,7 @@ const seen = (...ids: string[]) => ids.map((id) => {
 
 beforeEach(() => {
   doc = new Y.Doc();
-  for (const bind of [bindFloorPlan, bindDoorLayoutDoc, bindFurnitureDoc, bindCratesDoc]) bind(doc); // 12 × 12 m
+  for (const bind of [bindFloorPlan, bindDoorLayoutDoc, bindFurnitureDoc, bindCratesDoc, bindWarehouseDoc]) bind(doc); // 12 × 12 m
   bindModuleBuildDoc(doc, 'home');
   setRoomEditPermission(() => ({ ok: true }));
   for (const item of [piece('rack', 'cargo-rack', 0, 0), piece('other', 'cargo-rack', 3, 3), piece('computer', 'wall-computer', 5, 5.97, 2)]) writeFurnitureItem(item);
@@ -299,7 +300,11 @@ describe('what stands in a rack', () => {
     expect(remove('crate-a')).toBe('The empty crate is gone.');
     expect([remove('rack'), readAllFurniture().has('crate-a')]).toEqual(['CAN\'T REMOVE — there are crates in this rack. Take them out first.', false]);
     remove('crate-b');
+    // (Its log says who took them out, and goes with it.)
+    const log = (): unknown[] => logsOf('rack').map(({ by, lines }) => [by.name, lines.map(({ did, crate: id, no }) => [did, id, no])]);
+    expect(log()).toEqual([['Ann', [['took', 'crate-a', 0], ['took', 'crate-b', 3]]]]);
     expect(remove('rack')).toContain('Removed rack → room inventory');
+    expect(log()).toEqual([]);
     expect([...readAllFurniture().keys()]).toEqual(['other', 'computer', 'crate-c']);
   });
 });

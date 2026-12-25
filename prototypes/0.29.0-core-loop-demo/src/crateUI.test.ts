@@ -13,11 +13,14 @@ import { createCrateUI } from './crateUI';
 import { bindCratesDoc, crateOf } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
-import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
+import { bayOf } from './racks';
+import { bindWarehouseDoc } from './warehouseDoc';
+import { askShare, letUse, roomsShare } from './warehouseHere';
 
 const bo = { key: 'bo-key', name: 'Bo' };
 const stores = new Map<string, Map<string, string>>();
@@ -52,6 +55,7 @@ beforeEach(async () => {
   bindFurnitureDoc(doc);
   bindModuleBuildDoc(doc, 'home');
   bindCratesDoc(doc);
+  bindWarehouseDoc(doc);
   writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   play({ key: 'ann-key', name: 'Ann' }, { iron: 20 });
   id = (newCrate(() => ({ x: 1, z: 2 })) as { id: string }).id;
@@ -127,4 +131,38 @@ it('gives back what somebody has just put in, until they leave', async () => {
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([12, 1]);
   await atCrate().press('out:iron');
   expect(crateOf(id)!.ore.iron).toBe(12);
+});
+
+it('🏬 gives the room its share of what goes into a crate in a rack, as the button said, and what is left back', async () => {
+  writeFurnitureItem({ id: 'rack', kind: 'cargo-rack', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  play(bo, { iron: 25 });
+  askShare(10, true);
+  const floor = atCrate();
+  expect(floor.panel.innerHTML).not.toMatch(/for this room|FOR THE ROOM/);
+  const { x, z, ...rest } = readAllFurniture().get(id)!;
+  writeFurnitureItem({ id, pos: { x, z }, ...rest, bay: bayOf('rack', 1) });
+  const { ui, panel, press } = atCrate();
+  expect(panel.innerHTML).toMatch(/Of every 10 units of ore and ice that you put in, 1 is for this room\..*\+ 25 IRON ORE \(2 FOR THE ROOM\)/s);
+  await press('in:iron');
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([28, 2, 0]);
+  await press('out:iron');
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([5, 2, 23]);
+  // Who may edit the room gives nothing.
+  expect(atCrate(true).panel.innerHTML).not.toMatch(/for this room|FOR THE ROOM/);
+  // It is as they were told, or it is not at all: somebody may ask for more while another tab has the pack.
+  let turn = (): void => undefined;
+  const wait = new Promise<void>((go) => { turn = go; });
+  vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
+  const pressed = [press('amount:1'), press('in:iron')];
+  askShare(20, true);
+  turn();
+  await Promise.all(pressed);
+  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([5, 23]);
+  vi.stubGlobal('navigator', {});
+  // Nor does anything go in once they may not.
+  letUse('nobody', true);
+  ui.update(0);
+  expect([panel.innerHTML.includes('The racks here are not for you to put something in.'), panel.innerHTML.includes('in:iron')]).toEqual([true, false]);
+  await press('in:iron');
+  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([5, 23]);
 });

@@ -9,14 +9,15 @@
  * moveCrated), and the room's records follow: right after, or on the next visit, should this
  * one be cut off in between (settleCrates). Nothing is done on a copy of the room from before
  * ('coming'). The same goes for 🎁 a sack (sacksHere.ts), 🗄️ a drawer (drawersHere.ts) and
- * 🧰 a trunk (trunksHere.ts).
+ * 🧰 a trunk (trunksHere.ts). 🏬 Of what goes into a crate in a rack the room may get a share
+ * (warehouseHere.ts).
  *
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isTrunk, mayOpen, mayTake, opened } from './crates';
+import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -30,6 +31,8 @@ import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRo
 import { eachOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
+import { bayWith } from './racksHere';
+import { dueHere, goesAway, leftIn, mayUse, noteAtRack, wentIn } from './warehouseHere';
 
 /** How much was moved; or why nothing was: the room is still on its way, or the pack can't
  *  be kept. */
@@ -75,11 +78,13 @@ export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, get
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
- *  building materials already. Those go into nothing but a crate.) */
+ *  building materials already. Those go into nothing but a crate. 🏬 And into one in a rack
+ *  nothing goes of whoever may not use that.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;
+  if (bayWith(crate.id) && !mayUse(at.editsRoom())) return 0;
   const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), part ? Infinity : at.left()));
   return Math.min(part ? spare[part] : unitsOf(pack, kind), unitsOf(crate.owes, kind) + room);
 }
@@ -115,8 +120,16 @@ export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, 
     const units = crate?.stands ? Math.min(movable(crate, way, kind, at), most) : 0;
     if (!crate || units < 1) return 0;
     const cargo: Cargo = { ...noOre(), [kind]: units };
-    if (!writeMove(crate, way, cargo, { parts: !!partOf(kind) })) return 'unsaved';
-    at.back = (way === 'in' ? moreOre : lessOre)(at.back, cargo);
+    const bay = bayWith(id);
+    const due = bay && way === 'in' ? dueHere(crate, cargo, at.editsRoom()) : noOre();
+    let share = noOre();
+    const also = (): void => {
+      if (bay && way === 'in') share = wentIn(bay, crate, 'in', cargo, due);
+      else if (bay) noteAtRack(bay, { did: 'out', crate: id, what: cargo });
+      else if (way === 'out') leftIn(id, lessOre(crate.ore, cargo));
+    };
+    if (!writeMove(crate, way, cargo, { parts: !!partOf(kind), also })) return 'unsaved';
+    at.back = way === 'in' ? moreOre(at.back, lessOre(cargo, share)) : lessOre(at.back, cargo);
     return units;
   });
 }
@@ -147,7 +160,8 @@ function thatFits(cargo: Cargo, room: number): OreCount {
   });
 }
 
-/** What came out of a sack, 🗄️ a drawer or 🧰 a trunk, and what is still in there. */
+/** What came out of a sack, 🗄️ a drawer, 🧰 a trunk or 🏬 the room's share, and what is still in
+ *  there. */
 export interface OutOf {
   took: Cargo;
   rest: Cargo;
@@ -159,11 +173,15 @@ export async function takeAll(id: string, may: (crate: Crate) => boolean, also: 
   return inTurn(() => {
     const crate = crateOf(id);
     if (!crate || !may(crate)) return { took: noOre(), rest: noOre() };
-    const took = thatFits(forMe(crate), packRoom());
+    const took = thatFits(isShare(id) ? crate.ore : forMe(crate), packRoom());
     const rest = lessOre(crate.ore, took);
     return writeMove(crate, 'out', took, { also: () => also(rest) }) ? { took, rest } : 'unsaved';
   });
 }
+
+/** 🏬 Take out what the room got as its share, as much as fits into the pack. That is for who may
+ *  edit it. */
+export const takeShare = (editsRoom: () => boolean): Promise<OutOf | 'coming' | 'unsaved'> => takeAll(shareIdOf(buildRoomId()), editsRoom);
 
 /** 🏭 What was made for this room of the ore in the player's pack is in the room's stock:
  *  right after a press at the workshop (workshopSession.ts), and with what is in crates. Never
@@ -252,7 +270,9 @@ export const mayTakeAway = (crate: Crate, editsRoom: boolean): boolean => crate.
 
 export function takeAway(id: string, editsRoom: boolean): void {
   const crate = crateOf(id);
-  if (crate && roomStateHere() && mayTakeAway(crate, editsRoom)) deleteFurnitureItem(id);
+  if (!crate || !roomStateHere() || !mayTakeAway(crate, editsRoom)) return;
+  goesAway(id);
+  deleteFurnitureItem(id);
 }
 
 /** May the player put out a crate that was put away with something in it, or owing it? Who

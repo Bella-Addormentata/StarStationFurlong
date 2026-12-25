@@ -1,0 +1,101 @@
+// warehouse.ts tests: how much of what goes into a rack is for the room, and what its log keeps.
+
+import { describe, expect, it } from 'vitest';
+import { noOre, oreOf, oreTotal } from './ore';
+import { SHARES, asLog, asShare, dueOf, dueWords, newest, noted, oreIn, outOf, shareNews, shareWords } from './warehouse';
+import type { Line } from './warehouse';
+
+describe('the room’s share', () => {
+  it('is every tenth or twentieth unit, however few go in at a time, and never more', () => {
+    expect([dueOf(20, 50, 50), dueOf(10, 50, 50), dueOf(20, 19, 19), dueOf(20, 20, 1), dueOf(20, 21, 1), dueOf(0, 50, 50)]).toEqual([2, 5, 0, 1, 0, 0]);
+    for (const share of [10, 20] as const) {
+      for (const bits of [[1], [7], [50], [3, 19, 20, 1]]) {
+        let [into, due] = [0, 0];
+        for (let i = 0; i < 100; i++) {
+          const units = bits[i % bits.length];
+          into += units;
+          const some = dueOf(share, into, units);
+          expect(some).toBeLessThanOrEqual(Math.ceil(units / share));
+          due += some;
+        }
+        expect(due).toBe(Math.floor(into / share));
+      }
+    }
+  });
+
+  it('is none of what has given it, though that be more than there is', () => {
+    expect([dueOf(10, 100, 0), dueOf(10, 100, -30), dueOf(10, 0, 0)]).toEqual([0, 0, 0]);
+  });
+
+  it('is out of what there is the most of, as far as that goes', () => {
+    const ore = oreOf({ iron: 3, ice: 8, copper: 5 });
+    expect([outOf(ore, 2), outOf(ore, 10), outOf(ore, 14), outOf(ore, 99), outOf(ore, 0)]).toEqual([
+      oreOf({ ice: 2 }), oreOf({ ice: 8, copper: 2 }), oreOf({ ice: 8, copper: 5, iron: 1 }), ore, noOre(),
+    ]);
+  });
+
+  it('is of ore and ice, and of nothing else', () => {
+    expect(oreIn({ ...oreOf({ iron: 3, ice: 4 }), beam: 5, pipe: 1 })).toBe(7);
+  });
+
+  it('is one of three, out of a record', () => {
+    expect(SHARES.map(asShare)).toEqual([0, 20, 10]);
+    expect([undefined, null, '10', 5, 1, -10, NaN, {}].map(asShare)).toEqual(Array(8).fill(0));
+  });
+
+  it('is told before anything goes in', () => {
+    expect([shareWords(0), shareWords(20)]).toEqual(['', 'Of every 20 units of ore and ice that you put in, 1 is for this room.']);
+    expect([dueWords(0, 'that'), dueWords(1, 'that'), dueWords(2, 'what you have there')]).toEqual(['', '1 unit of that is for this room.', '2 units of what you have there are for this room.']);
+    expect(shareNews(oreOf({ iron: 3, ice: 1 }))).toBe('🏬 This room got 3 iron ore and 1 ice as its share of what others put in its racks. You can take that out at any rack, or on the PACK page of your phone.');
+  });
+});
+
+const line = (over: Partial<Line> = {}): Line => ({ did: 'in', at: 1000, crate: 'crate-a', no: 0, what: oreOf({ iron: 5 }), share: 0, ...over });
+const MINUTE = 60_000;
+
+describe('what is kept of what a player did at a rack', () => {
+  it('has what goes in or out bit by bit as one line', () => {
+    const first = noted([], line({ share: 1 }));
+    expect(noted(first, line({ at: 1000 + 9 * MINUTE, what: oreOf({ iron: 1, ice: 2 }), share: 2 }))).toEqual([line({ at: 1000 + 9 * MINUTE, what: oreOf({ iron: 6, ice: 2 }), share: 3 })]);
+    // (A clock that was put back in between makes no difference.)
+    expect(noted(first, line({ at: -MINUTE }))).toHaveLength(1);
+    for (const other of [{ at: 1000 + 10 * MINUTE }, { at: 1000 - 10 * MINUTE }, { crate: 'crate-b' }, { no: 1 }, { did: 'out' }] as Array<Partial<Line>>) {
+      expect(noted(first, line(other)), JSON.stringify(other)).toEqual([...first, line(other)]);
+    }
+    const crate = noted([], line({ did: 'put' }));
+    expect([noted(crate, line({ did: 'put' })), noted(crate, line({ did: 'took' }))].map((lines) => lines.length)).toEqual([2, 2]);
+    expect(noted(noted([], line({ did: 'out' })), line({ did: 'out' }))).toEqual([line({ did: 'out', what: oreOf({ iron: 10 }) })]);
+  });
+
+  it('is what came last', () => {
+    let lines: Line[] = [];
+    for (let i = 1; i <= 20; i++) lines = noted(lines, line({ no: i }));
+    expect(lines.map(({ no }) => no)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
+  });
+});
+
+describe('what went in and out of a rack', () => {
+  const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }];
+
+  it('is told of all players together, the newest first', () => {
+    const logs = [{ by: ann, lines: [1, 4, 5, 5].map((at, no) => line({ at, no })) }, { by: bo, lines: [2, 3, 9].map((at) => line({ at })) }];
+    expect(newest(logs).map(({ by, at, no }) => [by.name, at, no])).toEqual([['Bo', 9, 0], ['Ann', 5, 3], ['Ann', 5, 2], ['Ann', 4, 1], ['Bo', 3, 0], ['Bo', 2, 0], ['Ann', 1, 0]]);
+    expect(newest(Array.from({ length: 5 }, () => ({ by: ann, lines: Array(8).fill(line()) })))).toHaveLength(12);
+    expect(newest([])).toEqual([]);
+  });
+
+  it('is read out of a record, and nothing that makes no sense', () => {
+    const good = { did: 'in', at: 5, crate: 'crate-a', no: 3, what: { iron: 2 }, share: 1 };
+    const read = (over: object): unknown => asLog({ by: ann, lines: [{ ...good, ...over }] })?.lines[0];
+    expect(asLog({ by: ann, lines: [good] })).toEqual({ by: ann, lines: [line({ at: 5, no: 3, what: oreOf({ iron: 2 }), share: 1 })] });
+    for (const did of ['out', 'put', 'took']) expect(read({ did })).toMatchObject({ did });
+    for (const over of [{ did: 'ate' }, { at: '5' }, { at: Infinity }, { crate: 7 }, { crate: 'sofa' }, { no: -1 }, { no: 1.5 }, { what: undefined }, { what: { iron: 'x' } }, { did: 'out', what: {} }]) {
+      expect(read(over), JSON.stringify(over)).toBeUndefined();
+    }
+    // A crate may well have nothing in it, and a share that makes no sense is none.
+    expect([read({ did: 'put', what: null }), read({ did: 'took', what: {} })].map((one) => oreTotal((one as Line).what))).toEqual([0, 0]);
+    for (const share of [undefined, -1, 0.5, 'x']) expect(read({ share })).toMatchObject({ share: 0 });
+    for (const none of [null, undefined, 5, {}, { by: ann }, { by: {}, lines: [] }, { by: ann, lines: 'x' }]) expect(asLog(none)).toBeNull();
+    expect(asLog({ by: ann, lines: [null, 3, ...Array.from({ length: 20 }, (_, no) => ({ ...good, no }))] })?.lines.map(({ no }) => no)).toEqual([12, 13, 14, 15, 16, 17, 18, 19]);
+  });
+});

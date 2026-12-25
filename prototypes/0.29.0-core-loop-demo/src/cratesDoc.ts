@@ -23,7 +23,7 @@
  * other's was put away. It stays away as the first leaves theirs, for that turn is over then,
  * and whoever claims it next has it in another. (Not as the other leaves it: the first may not
  * have heard of them at all.) 🧰 What is in a trunk has its label from the first use on, which
- * says in which one it is.
+ * says in which one it is. 🏬 So has what the room got as its share, which is nowhere but here.
  *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
@@ -35,7 +35,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isPiece,
-  isSack, isTrunk, mostCount, noCount,
+  isSack, isShare, isTrunk, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
@@ -44,10 +44,10 @@ import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 import { RACK, asBay } from './racks';
 
-/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer or 🧰 a trunk's has an id like theirs: whoever
- *  puts one out again writes over whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack|drawer|trunk)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack|drawer|trunk)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share has an id like
+ *  theirs: whoever puts one out again writes over whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack|drawer|trunk|share)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack|drawer|trunk|share)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
@@ -140,6 +140,7 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
+    if (isShare(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
   };

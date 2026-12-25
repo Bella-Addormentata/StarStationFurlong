@@ -8,7 +8,7 @@ import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, passOn, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -228,6 +228,23 @@ describe('the ore pack', () => {
     full = true;
     expect(move('in', 1)).toBeNull();
     expect(readPack()).toEqual(oreOf({ iron: 24, silica: 1 }));
+  });
+
+  it('🏬 has some of it go on from one crate into another, or nothing, and never has that itself', () => {
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p' }));
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const [from, to] = [{ id: 'crate-a', label }, { id: 'share-b', label: { ...label, at: 0 } }];
+    moveCrated(from, 'home', 'in', oreOf({ iron: 12 }), none);
+    expect(passOn(from, to, 'home', oreOf({ iron: 2 }), none)).toEqual({ pack: 'p', from: { in: oreOf({ iron: 12 }), out: oreOf({ iron: 2 }) }, to: { in: oreOf({ iron: 2 }), out: noOre() } });
+    // It goes on from the room's word on either, where that says more than its own.
+    const known = (id: string): CrateCount => (id === 'crate-a' ? { in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }) } : { in: oreOf({ iron: 9, ice: 1 }), out: oreOf({ iron: 9 }) });
+    const passed = { pack: 'p', from: { in: oreOf({ iron: 12 }), out: oreOf({ iron: 5, ice: 3 }) }, to: { in: oreOf({ iron: 9, ice: 4 }), out: oreOf({ iron: 9 }) } };
+    expect(passOn(from, to, 'home', oreOf({ ice: 3 }), known)).toEqual(passed);
+    expect([readPack(), [...cratedAll().crates]]).toEqual([oreOf({ iron: 18 }), [['crate-a', { ...passed.from, room: 'home', label }], ['share-b', { ...passed.to, room: 'home', label: to.label }]]]);
+    full = true;
+    expect(passOn(from, to, 'home', oreOf({ iron: 1 }), none)).toBeNull();
+    expect(cratedAll().crates.get('share-b')?.in).toEqual(passed.to.in);
   });
 
   it('counts building materials that go between a room and a crate with that crate, and by room, and never has any', () => {

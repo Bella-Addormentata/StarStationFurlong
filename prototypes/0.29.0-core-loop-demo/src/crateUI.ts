@@ -9,7 +9,8 @@
 import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import { CARGO } from './cargo';
-import type { Crate, Named } from './crates';
+import type { CargoKind } from './cargo';
+import type { Crate, CrateLabel, Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
@@ -18,7 +19,9 @@ import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { noOre } from './ore';
+import { noOre, oreTotal } from './ore';
+import { bayWith } from './racksHere';
+import { dueHere, mayUse, shareFor } from './warehouseHere';
 
 export interface CrateUIDeps {
   itemId: string;
@@ -52,7 +55,10 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
     state(crate: Crate): MovingState {
       const at = atThe(crate.id);
       const [hand, room] = [atHand(at), left()];
-      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+      const rack = bayWith(crate.id) && {
+        uses: mayUse(editsRoom()), share: shareFor(editsRoom()), due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom())),
+      };
+      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
@@ -94,11 +100,13 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       });
     },
     async press(what) {
-      await moving.press(itemId, what);
+      // (🏬 They were told what share of it is for the room.)
+      const share = shareFor(editsRoom());
+      await moving.press(itemId, what, () => shareFor(editsRoom()) === share);
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
-        const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId));
+        const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);
         if (who) letOpen(itemId, who);
       }
     },
@@ -113,9 +121,8 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
 }
 
 /** Who a button that says who may open a crate is for (cratePanel.ts letting): one of the
- *  players to pick from, or one that it has on it already. */
-export function whoIsMeant(of: string, people: readonly Named[], crate: Crate | null | undefined): 'nobody' | 'all' | Named | undefined {
+ *  players to pick from, or one of those who may already. */
+export function whoIsMeant(of: string, people: readonly Named[], opens: CrateLabel['opens'] = []): 'nobody' | 'all' | Named | undefined {
   if (of === 'nobody' || of === 'all') return of;
-  const opens = crate?.label.opens ?? [];
   return [...people, ...(opens === 'all' ? [] : opens)].find(({ key }) => key === of);
 }

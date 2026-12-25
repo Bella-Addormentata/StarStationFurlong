@@ -22,6 +22,9 @@ import { ArmsUI } from "./armsUI";
 import { packLook, type PackLook } from "./backpack";
 import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
+import { shareNews } from "./warehouse";
+import { bindWarehouseDoc } from "./warehouseDoc";
+import { tendShare } from "./warehouseHere";
 import { leftForYou } from "./cratePanel";
 import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
@@ -3271,10 +3274,10 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const [left, taken, drawer, trunk] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks()];
+    const [left, taken, drawer, trunk, share] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok)];
     // (All at once: a hint takes the place of the one before.)
     const news = [
-      left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk),
+      left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
     ].filter((words) => typeof words === "string");
     if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
     keepPackAppUp();
@@ -3989,6 +3992,7 @@ async function joinRoomAtEpoch(
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
+  bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)
   // rides the room doc too. Rebinds per join RIGHT AFTER furniture — a helm
@@ -15276,7 +15280,7 @@ async function init() {
     changed: updateLocalPlayerEntry,
   });
   world.onPickUp = (id) => arms?.pick(id);
-  world.onPutIn = (bay) => void arms?.setItDown(bay);
+  world.onPutIn = (bay, due) => void arms?.setItDown(bay, due);
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and

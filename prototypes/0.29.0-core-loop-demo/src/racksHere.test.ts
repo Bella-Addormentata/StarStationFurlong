@@ -11,7 +11,7 @@ import { MAX_CRATES } from './crates';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bayOf } from './racks';
-import { bayNumbers, freeBays, inRack } from './racksHere';
+import { bayNumbers, bayWith, freeBays, inRack } from './racksHere';
 
 const piece = (id: string, kind: FurnitureKind, x: number, z: number, rot: Rot = 0, bay?: string): FurnitureItem =>
   ({ id, kind, pos: { x, z }, rot, movable: true, ...(bay !== undefined && { bay }) });
@@ -42,8 +42,17 @@ describe('🏬 what stands in the racks', () => {
     deleteFurnitureItem('crate-a');
     expect([inRack('rack').get(2), freeBays('rack')]).toEqual(['crate-c', [1, 3]]);
     deleteFurnitureItem('rack');
-    expect([inRack('rack').size, freeBays('rack'), bayNumbers().size]).toEqual([0, [], 0]);
+    expect([inRack('rack').size, freeBays('rack'), bayNumbers().size, bayWith('crate-c')]).toEqual([0, [], 0, undefined]);
     expect(readAllFurniture().get('crate-c')).toEqual({ kind: 'cargo-crate', x: 5, z: 5, rot: 1, movable: true });
+  });
+
+  it('is found again by what it is called, in whichever rack it is', () => {
+    for (const id of ['rack', 'rack-2']) writeFurnitureItem(piece(id, 'cargo-rack', id.length, 1));
+    put('crate-a', bayOf('rack', 0));
+    put('crate-b', bayOf('rack-2', 0));
+    put('crate-c', bayOf('rack-2', 0));
+    put('crate-d');
+    expect(['crate-a', 'crate-b', 'crate-c', 'crate-d', 'rack'].map(bayWith)).toEqual([{ rack: 'rack', no: 0 }, { rack: 'rack-2', no: 0 }, { rack: 'rack-2', no: 2 }, undefined, undefined]);
   });
 
   it('moves with the rack, and takes no floor', () => {

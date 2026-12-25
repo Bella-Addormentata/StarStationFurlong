@@ -20,15 +20,28 @@ import { listed, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
+import { NOT_FOR_YOU, shareWords } from './warehouse';
+import type { Share } from './warehouse';
 
 /** How much goes at a press. */
 export type Amount = 1 | 10 | 'all';
 export const AMOUNTS: readonly Amount[] = [1, 10, 'all'];
 export const amountChips = (amount: Amount): string => panelChips(AMOUNTS.map((n) => panelChip(n === 'all' ? 'ALL' : `${n}`, `amount:${n}`, n === amount)));
 
+/** 🏬 What holds for the player at a crate in a rack (warehouseHere.ts). */
+export interface RackTerms {
+  /** May they put something in it? */
+  uses: boolean;
+  share: Share;
+  /** How many units are for the room of so many that they put in. */
+  due(kind: CargoKind, units: number): number;
+}
+
 /** What there is to know of it for whoever moves something in or out. */
 export interface MovingState {
   crate: Crate;
+  /** 🏬 If it stands in a rack. */
+  rack?: RackTerms;
   /** The player's key. */
   me: string;
   pack: OreCount;
@@ -92,9 +105,10 @@ export const moveRefusal = (why: 'coming' | 'unsaved'): string => (why === 'comi
   : 'Your pack cannot be saved in this browser, so everything stays where it is.');
 
 /** The buttons that move something one way: ore, or building materials. */
-const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
+const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits, rack }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
-  return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}`, `${way}:${info.kind}`, undefined, info.css)] : [];
+  const due = way === 'in' && units > 0 ? rack?.due(info.kind, units) ?? 0 : 0;
+  return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}`, undefined, info.css)] : [];
 });
 
 /** Why some of the building materials stay where they are: none of these can go this way. */
@@ -102,7 +116,8 @@ const recordsFull = (whose: string, kinds: readonly CargoInfo[], way: string): s
   ? panelLine(`${whose} ${listed(kinds.map((info) => cargoName(info, 2)))} cannot ${way}: there is no more space in this room’s building records.`, PANEL_BAD) : '');
 
 function puttingIn(state: MovingState): string {
-  const { crate, pack, spare, stuck, left } = state;
+  const { crate, pack, spare, stuck, left, rack } = state;
+  if (rack && !rack.uses) return panelLine(NOT_FOR_YOU, PANEL_BAD);
   const [held, parts] = [oreTotal(pack), anyMaterials(spare)];
   const stay = recordsFull('This room’s', CARGO.filter(({ part }) => part && spare[part] === 0 && stuck[part] > 0), 'go in');
   if (held === 0 && !parts) return panelLine(`Your pack is empty. Ore is dug ${whereToDig()}.`) + stay;
@@ -110,7 +125,7 @@ function puttingIn(state: MovingState): string {
   const full = panelLine(`The ${isDrawer(crate.id) ? 'drawer' : isTrunk(crate.id) ? 'trunk' : 'crate'} is full.`, PANEL_BAD);
   const heavy = panelLine('The ship can carry no more ore: that is all it can take in its crates, its robots’ hoppers and its building materials together.', PANEL_BAD);
   return [
-    held > 0 ? panelLine(`PUT IN, out of your pack (${held} / ${PACK_LIMIT})`) + (ore.length > 0 ? panelChips(ore) : oreTotal(crate.ore) >= CRATE_LIMIT || left > 0 ? full : heavy) : '',
+    held > 0 ? panelLine(`PUT IN, out of your pack (${held} / ${PACK_LIMIT})${rack?.share ? `. ${shareWords(rack.share)}` : ''}`) + (ore.length > 0 ? panelChips(ore) : oreTotal(crate.ore) >= CRATE_LIMIT || left > 0 ? full : heavy) : '',
     own.length > 0 ? panelLine('PUT IN, out of this room’s building materials') + panelChips(own) : held === 0 ? full : '',
     stay,
   ].join('');
@@ -149,7 +164,7 @@ export function movingPart(state: MovingState): string {
 
 /** To say who else may open one, or take out of it, `ask` being what is asked: the players to
  *  pick from, and those named on it already. */
-export function letting(ask: string, { opens }: CrateLabel, people: readonly Named[]): string {
+export function letting(ask: string, { opens }: Pick<CrateLabel, 'opens'>, people: readonly Named[]): string {
   const on = (key: string): boolean => opens !== 'all' && opens.some((one) => one.key === key);
   // Those already on it who are neither here nor friends, too: they can be taken off.
   const all = [...people, ...(opens === 'all' ? [] : opens.filter(({ key }) => !people.some((one) => one.key === key)))];

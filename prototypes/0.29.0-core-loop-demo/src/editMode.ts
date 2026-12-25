@@ -144,6 +144,8 @@ import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
+import { forgetLogs } from './warehouseDoc';
+import { goesAway } from './warehouseHere';
 import { standsIn } from './armsFloor';
 import { inRackAt, neededFor } from './rackFloor';
 import type { Needed } from './rackFloor';
@@ -2897,11 +2899,14 @@ class RoomEditController {
     // E4 (issue #60): drop it from the shared layout AFTER the local removal,
     // so the doc observer's reconcile sees local state already matching (a
     // self-echo no-op) while remote peers apply the removal.
+    goesAway(itemId); // 🏬 (a crate out of a rack: its log says who did that)
     deleteFurnitureItem(itemId);
     // 📌 A board's notes go with it (#315).
     if (boardKindOf(item.kind)) forgetBoard(itemId);
     // 🖍 …and a chalkboard's marks with it.
     if (isChalkboardKind(item.kind)) forgetChalkboard(itemId);
+    // 🏬 …and what a rack's log says.
+    if (item.kind === RACK) forgetLogs(itemId);
 
     if (!own) {
       showHint(crate && crated > 0

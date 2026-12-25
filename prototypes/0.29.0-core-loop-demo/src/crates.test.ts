@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isTrunk,
-  mayOpen, mayTake, mostCount, noCount, opened, toPickFrom, trunkIdOf,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk,
+  mayOpen, mayTake, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -101,8 +101,8 @@ describe('🗄️ the label of a drawer', () => {
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {
-    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'sofa', 'trunk'];
-    expect([isCrate, isSack, isDrawer, isTrunk, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['crate-a', 'sack-a']]);
+    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'share-a', 'sofa', 'trunk', 'share'];
+    expect([isCrate, isSack, isDrawer, isTrunk, isShare, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['share-a'], ['crate-a', 'sack-a']]);
   });
 
   it('is what the one in a trunk is called by every game, for each trunk and room another', () => {
@@ -110,5 +110,12 @@ describe('🗄️ the label of a drawer', () => {
     expect(trunkIdOf('home', 'storage-trunk')).toBe('trunk-05159122823e92');
     const ids = [['home', 'storage-trunk'], ['home', 'trunk-2'], ['ship', 'storage-trunk'], ['homestorage', '-trunk'], ['', '']].map(([room, piece]) => trunkIdOf(room, piece));
     expect([new Set(ids).size, ids.every((id) => /^trunk-[0-9a-f]{14}$/.test(id))]).toEqual([5, true]);
+  });
+
+  it('🏬 is what a room’s share is called by every game, for each room another', () => {
+    // (And under this, too.)
+    expect(shareIdOf('home')).toBe('share-1447ada3cf9027');
+    const ids = ['home', 'ship', ''].map(shareIdOf);
+    expect([new Set(ids).size, ids.every((id) => /^share-[0-9a-f]{14}$/.test(id))]).toEqual([3, true]);
   });
 });

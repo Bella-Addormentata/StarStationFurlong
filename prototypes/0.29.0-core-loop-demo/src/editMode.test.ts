@@ -107,6 +107,7 @@ const WRITERS = [
   'writeWindowLayout', 'deleteWindowLayout', // windowLayoutDoc
   'writeWallpaper', // wallpaperLayoutDoc
   'writeAirHockeyTheme', // airHockeyThemeDoc
+  'goesAway', 'forgetLogs', // warehouseHere, warehouseDoc
   // The one entry that is NOT a shared-doc write, listed so the exception is
   // visible rather than inferred from the name: addToRoomInventory ends at
   // localStorage.setItem plus a window event (roomInventory.ts:83-96), so no
@@ -3275,6 +3276,9 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // bunk bed; isMine compares a key.
       './cratesDoc': ['crateOf', 'fullDrawersOf'],
       './cratesHere': ['isMine'],
+      // goesAway notes how a crate got out of a rack, in the rack's log.
+      './warehouseHere': ['goesAway'],
+      './warehouseDoc': ['forgetLogs'],
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],

@@ -47,7 +47,7 @@ export function createTrunkUI({ itemId, left, people, editsRoom, wear }: TrunkUI
       else if (what === 'wear') {
         if (outfit) wear(outfit);
       } else if (verb === 'for') {
-        const who = whoIsMeant(of, [me(), ...people()], trunkAt(itemId));
+        const who = whoIsMeant(of, [me(), ...people()], trunkAt(itemId)?.label.opens);
         if (who) letTake(itemId, who, editsRoom());
       } else {
         const trunk = useTrunk(itemId);

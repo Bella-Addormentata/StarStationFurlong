@@ -285,6 +285,22 @@ export function moveCrated(
   return write({ ...pack, ore: way === 'in' ? lessOre(pack.ore, cargo) : moreOre(pack.ore, cargo), crates }) ? { pack: pack.id, all } : null;
 }
 
+/** 🏬 Note that ore goes out of one crate in this room and into another, inside withPack, and
+ *  through nobody's pack. All that ever went between this one and either of them by now, with
+ *  the pack's own name, or null when it cannot be kept. `known`: as for stowFrom. */
+export function passOn(
+  from: Pick<Crate, 'id' | 'label'>, to: Pick<Crate, 'id' | 'label'>, room: string, ore: OreCount, known: (id: string, pack: string) => CrateCount,
+): { pack: string; from: CrateCount; to: CrateCount } | null {
+  const pack = read();
+  const counted = (id: string, way: 'in' | 'out'): CrateCount => {
+    const before = mostCount(known(id, pack.id), pack.crates.get(id) ?? noCount());
+    return { ...before, [way]: moreOre(before[way], ore) };
+  };
+  const [out, into] = [counted(from.id, 'out'), counted(to.id, 'in')];
+  const crates = lastOf(lastOf(pack.crates, from.id, { ...out, room, label: from.label }, pack.moves), to.id, { ...into, room, label: to.label }, pack.moves);
+  return write({ ...pack, crates }) ? { pack: pack.id, from: out, to: into } : null;
+}
+
 /** What it knows of the crates, by crate, 🧱 and of building materials in them, by the room
  *  whose they were, with the pack's own name. */
 export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBook>; parts: ReadonlyMap<string, CrateCount> } {

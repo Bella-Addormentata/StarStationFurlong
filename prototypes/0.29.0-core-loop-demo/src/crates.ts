@@ -15,8 +15,9 @@
  * next one put in makes up for that.
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
- * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts) and
- * 🧰 the tray for ore and ice in a trunk (trunksHere.ts).
+ * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
+ * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), and 🏬 what a room got of what others
+ * put in its racks (warehouseHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -76,11 +77,13 @@ export interface Crate {
   stands: boolean;
 }
 
-/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, or 🧰 what is in a trunk? */
+/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, or 🏬 a
+ *  room's share? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
+export const isShare = (id: string): boolean => id.startsWith('share-');
 /** Is it a piece of furniture, and not a part of one? */
 export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
 
@@ -88,7 +91,9 @@ export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
  *  another in every other room. (The trunk itself may well be called the same there, and a pack
  *  has all that its player ever used in one list.) */
 export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash53(JSON.stringify([room, piece]))}`;
-/** Whose that is: the room's. */
+/** 🏬 The same for what this room got as its share. */
+export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
+/** Whose those are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
 /** 🗄️ The two drawers under a bunk bed: under its foot, where the ladder is, and under its

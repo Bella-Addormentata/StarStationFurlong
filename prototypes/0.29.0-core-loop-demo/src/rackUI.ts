@@ -1,55 +1,92 @@
 /**
  * 🏬 At a rack: a panel beside it says what stands in each of its bays, and lets the player go
- * to that, or put in a crate that they brought, or a new one.
+ * to that, or put in a crate that they brought, or a new one. It has what went in and out, and
+ * lets who may edit the room say who else uses its racks, and take out the room's share.
  *
  * What it says is rackPanel.ts's. Pinned by rackUI.test.ts.
  */
 
 import { cargo } from './arms';
 import { staysWords } from './armsBar';
-import { whyNotDown } from './armsHere';
+import { dueOf, whyNotDown } from './armsHere';
 import type { Around } from './armsHere';
+import { moveRefusal } from './cratePanel';
+import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
-import { newCrate } from './cratesHere';
+import { newCrate, takeShare } from './cratesHere';
+import { whoIsMeant } from './crateUI';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel } from './machinePanel';
-import { inArms } from './orePack';
+import { noOre, oreTotal } from './ore';
+import { inArms, packRoom } from './orePack';
 import { crateInBay } from './rackFloor';
 import { rackPanelHtml } from './rackPanel';
+import type { RackPage } from './rackPanel';
 import { bayOf } from './racks';
 import { inRack } from './racksHere';
+import { asShare, newest } from './warehouse';
+import { logsOf, shareNoted, usersNoted } from './warehouseDoc';
+import { askShare, letUse, mayUse, noteAtRack, roomsShare } from './warehouseHere';
 
 export interface RackUIDeps {
   itemId: string;
   around: Around;
+  /** The players to pick from who may use the racks. */
+  people(): readonly Named[];
   /** The player goes to this crate, and leaves the panel for that. */
   goTo(crate: string): void;
-  /** They put what they have with them in this bay, and leave the panel for that, too. */
-  putIn(bay: string): void;
+  /** They put what they have with them in this bay, and leave the panel for that, too. So much
+   *  of it is for the room, as the panel said. */
+  putIn(bay: string, due: number): void;
 }
 
-export function createRackUI({ itemId, around, goTo, putIn }: RackUIDeps): DeviceUI {
+export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps): DeviceUI {
+  let page: RackPage = 'bays';
   let refused = '';
+
+  /** So much of what they have with them is for the room. */
+  const due = (): number => oreTotal(dueOf(cargo(inArms()), around));
+
+  /** A new crate goes in this bay. */
+  function putNew(no: number): void {
+    if (!mayUse(around.editsRoom())) return;
+    const bay = bayOf(itemId, no);
+    const out = newCrate(() => {
+      const at = crateInBay(bay);
+      return at ? { ...at.pos, rot: at.rot, bay } : null;
+    });
+    if (typeof out === 'string') refused = staysWords(out === 'coming' || out === 'bare' ? out : 'gone');
+    else noteAtRack({ rack: itemId, no }, { did: 'put', crate: out.id, what: noOre() });
+  }
+
   return createMachinePanel({
     id: 'device-rack',
     html() {
-      const held = inArms();
-      const crates = new Map([...inRack(itemId)].map(([no, id]) => [no, crateOf(id) ?? null]));
-      return rackPanelHtml({ crates, me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), true), refused });
+      const [held, edits] = [inArms(), around.editsRoom()];
+      return rackPanelHtml({
+        page,
+        crates: new Map([...inRack(itemId)].map(([no, id]) => [no, crateOf(id) ?? null])),
+        me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'), due: due(), uses: mayUse(edits),
+        edits, who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
+        log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), refused,
+      });
     },
-    press(what) {
-      const [verb, no] = [what.slice(0, what.indexOf(':')), Number(what.slice(what.indexOf(':') + 1))];
-      const [crate, bay] = [inRack(itemId).get(no), bayOf(itemId, no)];
+    async press(what) {
+      const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
+      const crate = inRack(itemId).get(Number(of));
       refused = '';
-      if (verb === 'go' && crate) goTo(crate);
-      else if (verb === 'put') putIn(bay);
-      else if (verb === 'new') {
-        const out = newCrate(() => {
-          const at = crateInBay(bay);
-          return at ? { ...at.pos, rot: at.rot, bay } : null;
-        });
-        if (typeof out === 'string') refused = out === 'coming' || out === 'bare' ? staysWords(out) : staysWords('gone');
+      if (verb === 'page') page = of as RackPage;
+      else if (verb === 'go' && crate) goTo(crate);
+      else if (verb === 'put') putIn(bayOf(itemId, Number(of)), due());
+      else if (verb === 'new') putNew(Number(of));
+      else if (verb === 'share') askShare(asShare(Number(of)), around.editsRoom());
+      else if (verb === 'for') {
+        const who = whoIsMeant(of, people(), usersNoted());
+        if (who) letUse(who, around.editsRoom());
+      } else if (what === 'take') {
+        const out = await takeShare(around.editsRoom);
+        if (typeof out === 'string') refused = moveRefusal(out);
       }
     },
   });
