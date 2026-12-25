@@ -11,13 +11,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
+import { standsIn } from './armsFloor';
+import { poseFromWall } from './doorLayout';
+import { bindFloorPlan, roomHalfExtents, writeRoomDims } from './floorPlanDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
-import { bindDoorLayoutDoc, seedDoorLayoutEmpty, doorSetIsMarkedEmpty } from './doorLayoutDoc';
+import { bindDoorLayoutDoc, seedDoorLayoutEmpty, doorSetIsMarkedEmpty, writeDoorLayout, type DoorWall } from './doorLayoutDoc';
 import { bindFurnitureDoc, subscribeFurniture, readAllFurniture, peerIdTag, writeFurnitureItem } from './furnitureDoc';
 import { bindBoardDoc } from './boardDoc';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { noOre, oreOf } from './ore';
+import { computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { sidesOf } from './racks';
 import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
@@ -513,6 +517,76 @@ describe('🏬 a layout replacing the room\'s racks', () => {
       apply('party-2');
       expect([readAllFurniture().has('rack-x'), crateOf('crate-a')?.stands, logsOf('rack-x')]).toEqual([false, false, []]);
     }
+  });
+});
+
+describe('🏬 a warehouse', () => {
+  const warehouse = ROOM_TEMPLATES.find((t) => t.id === 'warehouse-1')!;
+  /** Its racks in a module of so many squares, with doors in these walls. */
+  function racks(dims: { cols: number; rows: number }, ...walls: DoorWall[]): { all: FurnitureItem[]; racks: FurnitureItem[] } {
+    bindFloorPlan(new Y.Doc());
+    bindDoorLayoutDoc(new Y.Doc());
+    writeRoomDims(dims.cols, dims.rows);
+    seedDoorLayoutEmpty();
+    for (const wall of walls) writeDoorLayout({ id: wall, wall, lateral: 0, size: 'large' });
+    const all = templateItemsFor(warehouse);
+    return { all, racks: all.filter(({ kind }) => kind === 'cargo-rack') };
+  }
+  const racksOf = (): FurnitureItem[] => templateItemsFor(warehouse);
+  const SQUARE = { cols: 2, rows: 2 };
+
+  it('has 24 racks in a standard module, less those that would stand right before a door', () => {
+    expect([racks(SQUARE).racks.length, racks(SQUARE, 'x-').racks.length, racks(SQUARE, 'x-', 'x+', 'y-', 'y+').racks.length]).toEqual([24, 24, 18]);
+    expect([racks({ cols: 1, rows: 1 }), racks({ cols: 2, rows: 3 }), racks({ cols: 3, rows: 2 })].map((room) => room.racks.length)).toEqual([2, 32, 42]);
+    // A door that is not in the middle of its wall has room before it, too.
+    bindFloorPlan(new Y.Doc());
+    bindDoorLayoutDoc(new Y.Doc());
+    writeDoorLayout({ id: 'd', wall: 'x-', lateral: 2, size: 'large' });
+    const spots = (items: FurnitureItem[]) => items.filter(({ kind }) => kind === 'cargo-rack').map(({ pos: { x, z } }) => `${x},${z}`);
+    expect(spots(racksOf()).length).toBe(22);
+  });
+
+  it('stands on the squares of the floor, with aisles of about the same width in a room of any size', () => {
+    const aisles = (rows: number): number[] => {
+      const stand = racks({ cols: 2, rows }).racks;
+      for (const { pos } of stand) expect([pos.x % 1, Math.abs(pos.z % 1)].map(Math.abs)).toEqual([0, 0.5]);
+      const rowsAt = [...new Set(stand.map(({ pos }) => pos.z))].sort((a, b) => a - b);
+      return rowsAt.slice(1).map((z, i) => z - rowsAt[i] - 1).filter((wide) => wide > 0);
+    };
+    expect([1, 2, 3, 4, 5].map(aisles)).toEqual([[4], [2, 2, 2], [3, 2, 3, 2], [2, 2, 2, 2, 2, 2], [2, 3, 2, 2, 2, 3, 2]]);
+    // (What is listed of it is what a standard module with four doors gets.)
+    expect(racks(SQUARE, 'x-', 'x+', 'y-', 'y+').all.map(({ kind }) => kind).sort()).toEqual(warehouse.items.map(({ kind }) => kind).sort());
+  });
+
+  it('has its racks back to back in rows, each with a side that a fox gets to from any door', () => {
+    for (const dims of [SQUARE, { cols: 1, rows: 1 }, { cols: 2, rows: 3 }, { cols: 4, rows: 2 }]) {
+      const walls = ['x-', 'x+', 'y-', 'y+'] as const;
+      const { all, racks: stand } = racks(dims, ...walls);
+      const boxes = boxesOf(all);
+      boxes.forEach((a, i) => { for (const b of boxes.slice(i + 1)) expect(overlaps(a, b)).toBe(false); });
+      const half = roomHalfExtents();
+      for (const wall of walls) {
+        const { front } = poseFromWall(wall, 0);
+        const reachable = computeReachable(boxes, front.x, front.z);
+        const isOpen = (at: { x: number; z: number }): boolean => Math.abs(at.x) < half.halfX && Math.abs(at.z) < half.halfZ
+          && reachable[worldToRow(at.z)][worldToCol(at.x)] && !boxes.some((box) => standsIn(box, at));
+        for (const { id, pos, rot } of stand) expect([id, sidesOf({ ...pos, rot }).some(isOpen)]).toEqual([id, true]);
+        for (const other of walls) expect([dims, wall, other, isOpen(poseFromWall(other, 0).front)]).toEqual([dims, wall, other, true]);
+      }
+    }
+  });
+
+  it('comes with a wall computer and a pallet jack that one can get hold of', () => {
+    const { all } = racks(SQUARE, 'x-');
+    expect(all.filter(({ kind }) => kind !== 'cargo-rack').map(({ kind, pos }) => [kind, pos])).toEqual([['wall-computer', { x: 3.8, z: 5.97 }], ['pallet-jack', { x: 4.5, z: -3 }]]);
+  });
+
+  it('is fitted around what stands in a room already', () => {
+    const { racks: free } = racks(SQUARE);
+    const seed: Box[] = [{ x0: -5, z0: -3, x1: -1, z1: -1.2 }];
+    const fitted = warehouse.layout!(HALF, seed).filter(({ kind }) => kind === 'cargo-rack');
+    expect(free.length - fitted.length).toBe(4);
+    for (const { pos } of fitted) expect(free.some((one) => one.pos.x === pos.x && one.pos.z === pos.z)).toBe(true);
   });
 });
 

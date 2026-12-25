@@ -14,8 +14,9 @@ import { BAYS, SHELF, bayHigh, bayLeft } from './racks';
 
 /** Its posts, m: as high as the shelf of what might be on top of it. */
 const HIGH = SHELF.low + 2 * SHELF.each - 0.12;
-/** The beams under the crates, in front of them and behind, and so high. */
-const BEAM = { z: 0.475, tall: 0.1 } as const;
+/** The beams under the crates, in front of them and behind, and so high: a little before the posts,
+ *  or the two would flicker where they cross. */
+const BEAM = { z: 0.477, tall: 0.1 } as const;
 /** (A crate is 0.92 m wide, with its rim.) */
 const BAY = { wide: 0.92, tall: 0.86 } as const;
 
