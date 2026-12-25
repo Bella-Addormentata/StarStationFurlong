@@ -103,19 +103,34 @@ describe('another player’s fox', () => {
 
 it('🎁 knows whose fox a click meets, the first of them, and one that a finger only just misses', () => {
   const fox = (x: number, z: number) => ({ rig: { masterGroup: { position: new THREE.Vector3(x, 0, z) } } });
-  const remotePlayers = new Map([['far', fox(0, -6)], ['near', fox(0, -3)], ['aside', fox(3, -3)]]);
+  const remotePlayers = new Map([['far', fox(0, -6)], ['near', fox(0, -3)], ['farther', fox(0, -8)], ['aside', fox(3, -3)]]);
   const under = (x: number, y: number, z: number) => {
     const from = new THREE.Vector3(0, 1.6, 0);
     return room.foxUnder.call({ remotePlayers } as never, new THREE.Ray(from, new THREE.Vector3(x, y, z).sub(from).normalize())) as { id: string; far: number } | null;
   };
-  // (It is met at its near side: what stands close behind it is behind it.)
-  expect(under(0, 1.6, -3)).toMatchObject({ id: 'near', far: expect.closeTo(3 - Math.sqrt(0.32 ** 2 - 0.25 ** 2), 5) });
-  expect(under(0, 0.7, -3)).toMatchObject({ id: 'near', far: expect.closeTo(Math.hypot(3, 0.9) - 0.32, 1) });
-  expect([under(0.25, 0.5, -3)?.id, under(0.4, 0.7, -3), under(3, 1.2, -3)?.id, under(0, 1.6, -9)?.id]).toEqual(['near', null, 'aside', 'near']);
+  expect([under(0, 1.6, -3)?.id, under(0, 0.7, -3)?.id, under(0.25, 0.5, -3)?.id, under(0.4, 0.7, -3), under(3, 1.2, -3)?.id, under(0, 1.6, -9)?.id]).toEqual(['near', 'near', 'near', null, 'aside', 'near']);
   // Over their heads, between them, before their feet, and behind the player.
   expect([under(0, 2, -3), under(1.5, 0.7, -3), under(0, 0, -1.5), under(0, 1, 3)]).toEqual([null, null, null, null]);
   remotePlayers.delete('near');
   expect(under(0, 0.7, -6)?.id).toBe('far');
+});
+
+it('🎁 has a click meet a fox at its near side, however steep it comes: what stands close behind it is behind it', () => {
+  const remotePlayers = new Map([['bo', { rig: { masterGroup: { position: new THREE.Vector3(2, 0, -1) } } }]]);
+  const middle = new THREE.Line3(new THREE.Vector3(2, 0, -1), new THREE.Vector3(2, 1.35, -1));
+  for (let steep = 0; steep <= 90; steep += 10) {
+    const way = new THREE.Vector3(0, -Math.sin(THREE.MathUtils.degToRad(steep)), -Math.cos(THREE.MathUtils.degToRad(steep)));
+    for (const aside of [0, 0.2]) {
+      const ray = new THREE.Ray(new THREE.Vector3(2 + aside, 0.7, -1).addScaledVector(way, -4), way);
+      // The first spot along it that is within 32 cm of the fox's middle.
+      let [far, at, near] = [0, new THREE.Vector3(), new THREE.Vector3()];
+      while (ray.at(far, at).distanceTo(middle.closestPointToPoint(at, true, near)) > 0.32) far += 0.005;
+      const met = room.foxUnder.call({ remotePlayers } as never, ray) as { id: string; far: number };
+      expect([met.id, Math.abs(met.far - far) < 0.03], `${steep}°, ${aside} m aside`).toEqual(['bo', true]);
+    }
+  }
+  // From within it, too: somebody may stand in the same spot.
+  expect(room.foxUnder.call({ remotePlayers } as never, new THREE.Ray(new THREE.Vector3(2, 1, -1), new THREE.Vector3(1, 0, 0)))).toEqual({ id: 'bo', far: expect.closeTo(0.32, 1) });
 });
 
 it('knows who sits on what: the player, and the others', () => {
@@ -193,10 +208,11 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   // there comes first, and the floor last.
   const [near, tv, devices, any, floor] = ['friendUnder(raycaster.ray, piece?.distance', '#258: a TV clicked', 'requestDeviceFocus(', 'friendUnder(raycaster.ray);', 'intersectObject(clickPlane'].map((text) => click.indexOf(text));
   expect([0 < near, near < tv, tv < devices, devices < any, any < floor]).toEqual([true, true, true, true, true]);
-  // (Nor is there anything behind a door, or a lamp, for a click that those did not want.)
-  expect(click).toContain('const firstPerson = multiScaleZoom?.getLevel() === 1;');
-  expect(click).toContain('const nearFriend = firstPerson ? friendUnder(raycaster.ray, piece?.distance ?? farToDoor(scene, raycaster)) : null;');
-  expect(click).toContain('const friend = firstPerson ? null : friendUnder(raycaster.ray);');
+  // (Nor is there anything behind a door, or a lamp, for a click that those did not want, or
+  // for one on the station from outside.)
+  expect(click).toContain('const near = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster.ray, piece?.distance ?? farToDoor(scene, raycaster)) : null;');
+  const roomView = click.slice(click.indexOf('  if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {'));
+  expect(roomView.slice(0, roomView.indexOf('\n  }\n'))).toContain('\n    const friend = friendUnder(raycaster.ray);\n    if (friend) return giveTo(friend);');
   // With nothing in the pack there is nothing to give, and a fox that two players claim is nobody's.
   expect(from('function friendUnder(')).toMatch(/^[^\n]+\n  const fox = oreTotal\(readPack\(\)\) > 0 \? world\.foxUnder\(ray\) : null;\n  return fox && fox\.far < far \? foxesHere\(\)\.get\(fox\.id\) \?\? null : null;/);
   expect(from('function foxesHere(')).toContain('foxes.set(peer, foxes.has(peer) ? null : provenPlayer(entry));');

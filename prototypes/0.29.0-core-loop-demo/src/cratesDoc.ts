@@ -31,12 +31,21 @@ import { moreOre, noOre, oreTotal } from './ore';
 const LABEL = /^crate:((?:crate|sack)-\w{1,16})$/;
 const COUNT = /^pack:((?:crate|sack)-\w{1,16}):\w{1,16}$/;
 
+/** What the records of a room say: all its crates, the oldest first, and by crate what each
+ *  pack put in and took out, with whose pack it is. */
+interface Records {
+  crates: readonly Crate[];
+  countsOf(id: string): ReadonlyArray<CrateCount & { by: unknown }>;
+}
+
 let boundDoc: Y.Doc | null = null;
 let visit = 0;
-let seen: readonly Crate[] | null = null;
+/** (Read once, for as long as nothing changes.) */
+let seen: Records | null = null;
 const listeners = new Set<(mine: boolean) => void>();
 
 const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
+const recordsHere = (): Records | null => (docAlive() ? (seen ??= recordsIn(boundDoc!)) : null);
 
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
@@ -69,26 +78,25 @@ export function subscribeCrates(listener: (mine: boolean) => void): () => void {
 export const cratesVisit = (): number => visit;
 
 /** All crates in this room, the oldest first: the same list for as long as nothing changes. */
-export function crates(): readonly Crate[] {
-  return docAlive() ? (seen ??= cratesIn(boundDoc!)) : [];
-}
+export const crates = (): readonly Crate[] => recordsHere()?.crates ?? [];
 
-function cratesIn(doc: Y.Doc): Crate[] {
+function recordsIn(doc: Y.Doc): Records {
   const labels: Array<[string, CrateLabel]> = [];
-  const counts = new Map<string, CrateCount[]>();
-  const countsOf = (id: string): CrateCount[] => counts.get(id) ?? counts.set(id, []).get(id)!;
+  const counts = new Map<string, Array<CrateCount & { by: unknown }>>();
+  const countsOf = (id: string) => counts.get(id) ?? counts.set(id, []).get(id)!;
   for (const [key, value] of doc.getMap('crates').entries()) {
     const labelled = LABEL.exec(key)?.[1];
     const label = labelled ? asCrateLabel(value) : null;
     if (label) labels.push([labelled!, label]);
     const counted = COUNT.exec(key)?.[1];
     const count = counted ? asCrateCount(value) : null;
-    if (count) countsOf(counted!).push(count);
+    if (count) countsOf(counted!).push({ ...count, by: (value as { by?: unknown }).by });
   }
   labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
-  return labels.map(([id, label]) => ({
+  const all = labels.map(([id, label]) => ({
     id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === crateKind(id),
   }));
+  return { crates: all, countsOf };
 }
 
 /** What stands there for it: a crate, or 🎁 a sack. */
@@ -103,7 +111,7 @@ export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) =>
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. */
 export const allInCrates = (doc = boundDoc): Cargo =>
-  (doc === boundDoc ? crates() : cratesIn(doc!)).reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
+  (doc === boundDoc ? crates() : recordsIn(doc!).crates).reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
 
 /** The units of all that. */
 export const unitsInCrates = (doc = boundDoc): number => Math.min(MOST_CRATED, oreTotal(allInCrates(doc)));
@@ -130,11 +138,8 @@ export function noteCrateCount(id: string, pack: string, all: CrateCount): void 
 /** All that some players ever put into a crate, and all that they took out, whichever computer
  *  they were at: those whose keys are `who`. */
 export function countBy(id: string, who: (key: unknown) => boolean): CrateCount {
-  const all = docAlive() ? [...boundDoc!.getMap('crates').entries()] : [];
-  return all.reduce<CrateCount>((sum, [key, value]) => {
-    const count = COUNT.exec(key)?.[1] === id ? asCrateCount(value) : null;
-    return count && who((value as { by?: unknown }).by) ? { in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) } : sum;
-  }, noCount());
+  const theirs = (recordsHere()?.countsOf(id) ?? []).filter(({ by }) => who(by));
+  return theirs.reduce<CrateCount>((sum, count) => ({ in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) }), noCount());
 }
 
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */

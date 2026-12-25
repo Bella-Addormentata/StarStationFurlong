@@ -437,9 +437,9 @@ interface OutsideDrawing {
   byWall: XZPoint[][] | null;
 }
 
-/** How high a fox is, m, and half its width, for who points at one. */
-const FOX_HIGH = 1.35;
-const FOX_HALF = 0.32;
+/** 🎁 Where a click is for a fox: around the middle of it, from its feet to its ears, m. It is
+ *  no part of any scene. (A click may come from within it, too.) */
+const AROUND_FOX = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.35, 6, 16).translate(0, 0.675, 0), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
 
 /**
  * A networked peer replica: a full fox rig plus interpolation state (issue #21
@@ -5595,16 +5595,14 @@ export class World {
   /** 🎁 Whose fox a ray meets, or passes near enough by for a finger, by rig id, and how
    *  far off: the first of them, or null. */
   public foxUnder(ray: THREE.Ray): { id: string; far: number } | null {
+    const raycaster = new THREE.Raycaster(ray.origin, ray.direction);
     let first: { id: string; far: number } | null = null;
-    const [top, met] = [new THREE.Vector3(), new THREE.Vector3()];
     for (const [id, { rig }] of this.remotePlayers) {
-      const foot = rig.masterGroup.position;
-      top.copy(foot).setY(foot.y + FOX_HIGH);
-      const deep = FOX_HALF ** 2 - ray.distanceSqToSegment(foot, top, met);
-      if (deep < 0) continue;
-      // (To the near side of them: what stands close behind a fox is behind it.)
-      const far = met.distanceTo(ray.origin) - Math.sqrt(deep);
-      if (!first || far < first.far) first = { id, far };
+      AROUND_FOX.position.copy(rig.masterGroup.position);
+      AROUND_FOX.updateMatrixWorld();
+      // (Its near side: what stands close behind a fox is behind it.)
+      const far = raycaster.intersectObject(AROUND_FOX).at(0)?.distance ?? Infinity;
+      if (far < (first?.far ?? Infinity)) first = { id, far };
     }
     return first;
   }
