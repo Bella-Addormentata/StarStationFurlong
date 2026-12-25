@@ -145,9 +145,9 @@ import { trunkAwayWords } from './trunks';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
 import { standsIn } from './armsFloor';
-import { inRackAt, neededFor, sidesOf } from './rackFloor';
+import { inRackAt, neededFor } from './rackFloor';
 import type { Needed } from './rackFloor';
-import { RACK, highOf } from './racks';
+import { RACK, highOf, sidesOf } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -1358,8 +1358,6 @@ class RoomEditController {
     itemId: string;
     item: FurnitureItem;
     group: THREE.Group;
-    originPos: { x: number; z: number };
-    originRot: Rot;
     /** 🛰️ Stack anchor at pickup — restored on cancel (the snap writes the
      *  CANDIDATE anchor straight onto the item so validate/commit read it). */
     originMountParent: string | undefined;
@@ -2410,8 +2408,6 @@ class RoomEditController {
       itemId,
       item,
       group,
-      originPos: { ...item.pos },
-      originRot: item.rot,
       originMountParent: item.mountParent,
       candidatePos: { ...item.pos },
       candidateRot: item.rot,
@@ -2669,7 +2665,9 @@ class RoomEditController {
   private cancelCarry(cause: 'user' | 'teardown'): void {
     const c = this.carrying;
     if (!c) return;
-    this.showCarried(c.itemId, c.group, c.originPos, c.originRot);
+    // (Where it stands. That may be another place than the one it was picked up from: somebody
+    // else moved it in the meantime, which is what ended this.)
+    this.showCarried(c.itemId, c.group, c.item.pos, c.item.rot);
     // 🛰️ Restore the stack anchor the snap may have rewritten mid-carry.
     if (c.originMountParent !== undefined) c.item.mountParent = c.originMountParent;
     else delete c.item.mountParent;

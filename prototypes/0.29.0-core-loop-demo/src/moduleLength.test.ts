@@ -158,6 +158,34 @@ describe('🏬 crates in a rack', () => {
     const { bay: _, ...onFloor } = crate('gone', 0, 0.5, 3.5);
     expect(inTheWay(room(LONG, { furniture: { a: onFloor } }), 'y+', SQUARE, nameOf)).toContain('a is in the part');
   });
+
+  it('can still be got to from one side of it', () => {
+    /** 6 m come out before the end wall at 9, and it stands at 6 then. */
+    const ask = (furniture: Record<string, FurnitureRecord>, over: Parameters<typeof room>[1] = {}, end: DoorWall = 'y+') => inTheWay(room(LONG, { furniture, ...over }), end, SQUARE, nameOf);
+    const rack = piece('cargo-rack', 0, 8.5);
+    const no = 'nobody could get to rack any more: move it first';
+    // What stays comes nearer to the only side of it that is open.
+    const near = (z: number) => ask({ rack, a: crate('rack', 0, 0.5, 8.5), lamp: piece('lamp-table', 0, z) });
+    expect([near(0), near(0.5), near(1), near(1.5)]).toEqual([null, null, no, no]);
+    expect(near(2)).toBe('lamp stands where rack would come to: move it first');
+    // (A fox stands in the middle of it: beside that there is room.)
+    expect([ask({ rack, left: piece('cargo-rack', -1, 1, 1) }), ask({ rack, left: piece('cargo-rack', -0.5, 1, 1) })]).toEqual([null, no]);
+    // One that stays has its side to the end shut by what comes along with that, and the other one, too.
+    const stays = piece('cargo-rack', 0, 1.5);
+    const row = piece('lamp-table', 0, 8.5);
+    expect([ask({ rack: stays, row }), ask({ rack: stays, row, lamp: piece('lamp-table', 0, 0) })]).toEqual([null, no]);
+    // Or it has a wall there: it goes by how it is turned.
+    expect([ask({ rack: piece('cargo-rack', 4.5, 1.5, 1), lamp: piece('lamp-table', 3, 8.5) }), ask({ rack: piece('cargo-rack', 4.5, 1.5, 1), lamp: piece('lamp-table', 3, 1.5) })]).toEqual([null, null]);
+    expect(ask({ rack: piece('cargo-rack', 5.5, 1.5, 1), lamp: piece('lamp-table', 4, 8.5), next: piece('lamp-table', 4, 0) })).toBeNull();
+    expect(ask({ rack: piece('cargo-rack', 5.5, 2, 1), lamp: piece('lamp-table', 4, 8.5) })).toBe(no);
+    // …or the glass of a cupola, which is nearer to it then.
+    const corner = { rack: piece('cargo-rack', 4.5, 1), lamp: piece('lamp-table', 4.5, -0.5) };
+    expect([ask(corner), ask(corner, { cupolas: ['y+'] })]).toEqual([null, no]);
+    // One that nobody can get to already is not what keeps the module from it.
+    expect(ask({ rack: piece('cargo-rack', 0, 0), before: piece('lamp-table', 0, -1.5), behind: piece('lamp-table', 0, 1.5) })).toBeNull();
+    // Nothing but a rack asks for that.
+    expect(ask({ sofa: piece('sofa-back', 0, 8.5), lamp: piece('lamp-table', 0, 1.5) })).toBeNull();
+  });
 });
 
 describe('what is in the way', () => {

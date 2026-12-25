@@ -26,7 +26,7 @@ import { ROT_WALL, isExteriorItem } from './hull';
 import { aFitting, fittingCount, inRun, type HullFitting } from './hullFitting';
 import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
-import { asBay } from './racks';
+import { RACK, asBay, sidesOf } from './racks';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { movedDoor, movedScript, movedSpot, movedWindow } from './roomShift';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
@@ -201,6 +201,19 @@ function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
   return boxesOverlap(onA, onB) || inFront(a, b) || inFront(b, a);
 }
 
+/** 🏬 Can a fox stand at this rack for what is in it, on one side at least? */
+function isOpen(rack: FurnitureRecord, { dims, furniture, cupolas }: RoomLayout): boolean {
+  const half = moduleHalves(dims);
+  const glass = cupolaPlans(half, cupolas);
+  return sidesOf(rack).some((at) => {
+    const { x, z } = clampToRoomWalk(at.x, at.z, half, glass);
+    return x === at.x && z === at.z && ![...furniture.values()].some((f) => {
+      const box = boxOf(f);
+      return !!box && blocksStand(box, at);
+    });
+  });
+}
+
 /** What stays, and would be in the way of what comes along with the end cap,
  *  or the other way round. */
 function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<string>, end: DoorWall, doorName: (id: string) => string): string | null {
@@ -224,5 +237,7 @@ function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<str
       if (box && (boxesOverlap(opening, box) || blocksStand(box, front))) return `${other} would be in the way of ${doorName(id)}: move it first`;
     }
   }
-  return null;
+  // 🏬 (What is in a rack may be somebody else's.)
+  const shut = inside.find(([id, f]) => f.kind === RACK && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
+  return shut ? `nobody could get to ${shut[0]} any more: move it first` : null;
 }

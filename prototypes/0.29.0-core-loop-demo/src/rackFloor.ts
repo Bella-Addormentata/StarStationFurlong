@@ -14,7 +14,7 @@ import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, rotXZ } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { OBSTACLES } from './obstacles';
-import { RACK, asBay, bayLeft, bayPlace, highOf } from './racks';
+import { RACK, asBay, bayLeft, bayPlace, highOf, sidesOf } from './racks';
 import type { Bay, Place } from './racks';
 import { freeBays } from './racksHere';
 
@@ -90,15 +90,6 @@ export function bayView(crate: FurnitureItem, from: Spot, drawn: Drawn = new Map
 export interface Needed extends Spot {
   or?: Spot;
 }
-
-/** So far before a rack, and behind it, a fox stands in the middle of it, m. */
-const MIDDLE = 1.05;
-
-/** These two places, of a rack that stands like this. */
-export const sidesOf = ({ x, z, rot }: Place): Spot[] => [-MIDDLE, MIDDLE].map((out) => {
-  const at = rotXZ(0, out, rot);
-  return { x: x + at.x, z: z + at.z };
-});
 
 /** Where a fox has to get to for this piece, if it does now: to its `front`, 🏬 but to a rack
  *  from either side of it, as long as it can. (From the one that is shut now, too: what stands

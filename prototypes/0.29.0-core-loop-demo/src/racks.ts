@@ -58,6 +58,15 @@ export function bayPlace({ x, z, rot }: Place, no: number): Place {
   return { x: x + dx, z: z + dz, rot };
 }
 
+/** So far before a rack, and behind it, a fox stands in the middle of it, m. */
+const MIDDLE = 1.05;
+
+/** These two places, of a rack that stands here. */
+export const sidesOf = ({ x, z, rot }: Place): Array<{ x: number; z: number }> => [-MIDDLE, MIDDLE].map((out) => {
+  const [dx, dz] = ([[0, out], [out, 0], [0, -out], [-out, 0]] as const)[rot];
+  return { x: x + dx, z: z + dz };
+});
+
 /** How high a piece stands: on the floor, but for a crate in a rack. */
 export function highOf({ bay }: { bay?: string }): number {
   const at = asBay(bay);

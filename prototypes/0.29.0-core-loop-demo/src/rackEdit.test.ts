@@ -109,6 +109,20 @@ describe('a rack that is moved', () => {
     expect(FURNITURE.find(({ id }) => id === 'crate-a')).toMatchObject({ pos: { x: 0.5, z: 0 }, rot: 0, bay: 'rack:0' });
   });
 
+  it('is seen with its crates where somebody else put it while one had it in hand, and not where it was', () => {
+    edit.beginCarry('rack');
+    edit.showCarried('rack', groups.get('rack')!, { x: 2, z: -3 }, 0);
+    // (As World.reconcileFurniture has it: the pieces of this room change, and that ends the carry.)
+    writeFurnitureItem(piece('rack', 'cargo-rack', -2.5, 2, 1));
+    const all = readAllFurniture();
+    for (const item of FURNITURE) {
+      const { x, z, rot } = all.get(item.id)!;
+      Object.assign(item, { pos: { x, z }, rot });
+    }
+    edit.cancelCarry('teardown');
+    expect([edit.carrying, seen('rack', 'crate-a', 'crate-b', 'crate-c')]).toEqual([null, [[-2.5, 0, 2, 1], [-2.5, 0.1, 1.5, 1], [-2.5, 1.1, 2.5, 1], [3.5, 0.1, 3, 0]]]);
+  });
+
   it('is written down alone, and its crates are where they are to be by the time that the room hears of it', () => {
     const at: unknown[] = [];
     const wrote: string[][] = [];
