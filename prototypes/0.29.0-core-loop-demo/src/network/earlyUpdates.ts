@@ -28,7 +28,8 @@ export function restsOn(update: Uint8Array, doc: Y.Doc): Map<number, number> {
   /** How far each game's writes go with what this one brings. */
   const brings = new Map<number, number>();
   const rests = (client: number, clock: number): void => {
-    if (clock > (brings.get(client) ?? Y.getState(doc.store, client))) needs.set(client, Math.max(clock, needs.get(client) ?? 0));
+    // (What it brings may be older than what the doc has.)
+    if (clock > Math.max(brings.get(client) ?? 0, Y.getState(doc.store, client))) needs.set(client, Math.max(clock, needs.get(client) ?? 0));
   };
   // (A gap in the update itself is one of these, too, and counts as if it brought that.)
   const { structs } = Y.decodeUpdate(update);
@@ -59,7 +60,7 @@ export class EarlyUpdates {
   take(update: Uint8Array, atOnce = false): void {
     const needs = atOnce ? new Map<number, number>() : restsOn(update, this.doc);
     if (needs.size > 0) {
-      const early: Early = { update, needs, timer: setTimeout(() => this.apply(this.#next(early)), EARLY_MS) };
+      const early: Early = { update, needs, timer: setTimeout(() => this.take(this.#next(early), true), EARLY_MS) };
       this.#waiting.push(early);
       return;
     }

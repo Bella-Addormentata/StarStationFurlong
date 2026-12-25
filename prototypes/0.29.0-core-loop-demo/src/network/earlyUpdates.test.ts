@@ -85,6 +85,15 @@ describe('an update that overtook the one before it', () => {
     expect(bo.room.toJSON()).toEqual({ list: ['a', 'b'] });
   });
 
+  it('does not wait for what is there, whatever else comes along with it', () => {
+    const [ann, cy] = [new Game(1), new Game(2)];
+    for (const song of ['one', 'two', 'three']) ann.writes({ song });
+    cy.hears(Y.encodeStateAsUpdate(ann.doc));
+    cy.writes({ song: 'four' });
+    // (One that has the first song in it once more, and is put after the third.)
+    expect(restsOn(Y.mergeUpdates([ann.wrote[0], cy.wrote[0]]), listener(ann).bo.doc)).toEqual(new Map());
+  });
+
   it('does not if there is a gap in it, as that is where somebody else waits', () => {
     const ann = new Game(1);
     const { bo, early } = listener();
@@ -112,6 +121,18 @@ describe('an update that overtook the one before it', () => {
     expect([bo.room.toJSON(), kept(bo.doc)]).toEqual([{ mat: 'here', lost: true, chair: 1, lamp: 1 }, false]);
     vi.advanceTimersByTime(EARLY_MS);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('lets those in that waited for what it brings, when it goes in as it is', () => {
+    const [ann, cy] = [new Game(1), new Game(2)];
+    const { bo, early } = listener();
+    ann.writes({ lost: true });
+    early.take(Y.mergeUpdates([ann.writes({ lamp: 1 }), cy.writes({ chair: 1 })]));
+    vi.advanceTimersByTime(EARLY_MS / 2);
+    early.take(cy.writes({ sofa: 1 }));
+    expect(bo.room.toJSON()).toEqual({});
+    vi.advanceTimersByTime(EARLY_MS / 2);
+    expect(bo.room.toJSON()).toEqual({ chair: 1, sofa: 1 });
   });
 
   it('goes into no doc of a room that the player has left', () => {
