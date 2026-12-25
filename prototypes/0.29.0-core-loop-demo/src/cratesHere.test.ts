@@ -298,7 +298,8 @@ describe('🧱 building materials', () => {
     letOpen(id, 'all');
     const map = room.getMap('moduleBuild');
     while (map.size < MAX_BUILD_SCAN) map.set(`junk:${map.size}`, 0);
-    expect([atHand(at()).spare, atHand(at()).takes]).toEqual([noMaterials(), noMaterials()]);
+    expect(atHand(at())).toEqual({ pack: readPack(), spare: noMaterials(), stuck: stock(), takes: noMaterials() });
+    expect(atHand(at(Infinity, noOre(), false)).stuck).toEqual(noMaterials());
     for (const way of ['in', 'out'] as const) for (const kind of ['beam', 'plate'] as const) expect(await moveCargo(id, way, kind, 1, at())).toBe(0);
     map.delete('junk:40');
     expect(await moveCargo(id, 'out', 'plate', 2, at(Infinity, cargo({ plate: 2 })))).toBe(2);

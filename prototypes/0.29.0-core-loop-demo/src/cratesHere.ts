@@ -49,17 +49,19 @@ export interface AtCrate {
 /** What there is to put into a crate: the ore in the player's pack, and what the room has of
  *  building materials that no build here will use, for who may edit it. And how many of those
  *  it `takes` out of one. Both are as many as it can still note (moduleBuildDoc.ts
- *  cratedLeft). */
+ *  cratedLeft): what is `stuck` would go in, too, but for that. */
 export interface AtHand {
   pack: OreCount;
   spare: Materials;
+  stuck: Materials;
   takes: Materials;
 }
 
 export function atHand({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand {
   const { used, back: takes } = cratedLeft(cratedAll().pack);
-  const { spare } = readRoomBuilds();
-  return { pack: readPack(), spare: editsRoom() ? eachKind((k) => Math.min(spare[k], used[k])) : noMaterials(), takes };
+  const own = editsRoom() ? readRoomBuilds().spare : noMaterials();
+  const spare = eachKind((k) => Math.min(own[k], used[k]));
+  return { pack: readPack(), spare, stuck: eachKind((k) => own[k] - spare[k]), takes };
 }
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that

@@ -7,7 +7,7 @@
 
 import { ARMS_UNITS } from './arms';
 import { CARGO, cargoList, cargoName, unitsOf } from './cargo';
-import type { CargoKind } from './cargo';
+import type { CargoInfo, CargoKind } from './cargo';
 import { CRATE_LIMIT, MAX_NAMED, isSack, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
@@ -30,8 +30,10 @@ export interface CrateState {
   /** The player's key. */
   me: string;
   pack: OreCount;
-  /** 🧱 The building materials that the player can put in, out of the room's. */
+  /** 🧱 The building materials that the player can put in, out of the room's, and those that
+   *  they can't, as the room has no way to note it (cratesHere.ts atHand). */
   spare: Materials;
+  stuck: Materials;
   /** How much of a kind can go one way or the other (cratesHere.ts movable). */
   fits(way: 'in' | 'out', kind: CargoKind): number;
   /** Units that the ship around it can still carry. */
@@ -90,29 +92,35 @@ const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits }: CrateStat
   return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}`, `${way}:${info.kind}`, undefined, info.css)] : [];
 });
 
+/** Why some of the building materials stay where they are: none of these can go this way. */
+const recordsFull = (whose: string, kinds: readonly CargoInfo[], way: string): string => (kinds.length > 0
+  ? panelLine(`${whose} ${listed(kinds.map((info) => cargoName(info, 2)))} cannot ${way}: there is no more space in this room’s building records.`, PANEL_BAD) : '');
+
 function puttingIn(state: CrateState): string {
-  const { crate, pack, spare, left } = state;
+  const { crate, pack, spare, stuck, left } = state;
   const [held, parts] = [oreTotal(pack), anyMaterials(spare)];
-  if (held === 0 && !parts) return panelLine(`Your pack is empty. Ore is dug ${whereToDig()}.`);
+  const stay = recordsFull('This room’s', CARGO.filter(({ part }) => part && spare[part] === 0 && stuck[part] > 0), 'go in');
+  if (held === 0 && !parts) return panelLine(`Your pack is empty. Ore is dug ${whereToDig()}.`) + stay;
   const [ore, own] = [chipsFor('in', false, state), chipsFor('in', true, state)];
   const full = panelLine('The crate is full.', PANEL_BAD);
   const heavy = panelLine('The ship can carry no more ore: that is all it can take in its crates, its robots’ hoppers and its building materials together.', PANEL_BAD);
   return [
     held > 0 ? panelLine(`PUT IN, out of your pack (${held} / ${PACK_LIMIT})`) + (ore.length > 0 ? panelChips(ore) : oreTotal(crate.ore) >= CRATE_LIMIT || left > 0 ? full : heavy) : '',
     own.length > 0 ? panelLine('PUT IN, out of this room’s building materials') + panelChips(own) : held === 0 ? full : '',
+    stay,
   ].join('');
 }
 
 function takingOut(state: CrateState): string {
-  const { crate: { label, ore }, me, pack } = state;
+  const { crate: { label, ore }, me, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine('TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
   const full = oreTotal(pack) >= PACK_LIMIT && CARGO.some(({ kind, part }) => !part && unitsOf(ore, kind) > 0);
-  const inIt = CARGO.some(({ kind, part }) => part && unitsOf(ore, kind) > 0);
+  const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
-    parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts)
-      : inIt ? panelLine('Its building materials cannot come out here: this room has too many building records to add them to.', PANEL_BAD) : '',
+    parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts) : '',
+    recordsFull('The crate’s', stay, 'come out here'),
   ].join('');
 }
 
