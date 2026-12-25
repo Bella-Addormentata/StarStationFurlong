@@ -216,11 +216,25 @@ describe('YjsSync', () => {
     expect([await hears(frame(2, all[4])), await hears(frame(1, all[3]))]).toEqual([
       { mat: 'with ore', ann: 'waves' }, { mat: 'empty', ann: 'waves', song: 1 },
     ]);
-    // Nothing goes into it after it was left.
-    ann.writes({ lost: 1 });
-    await hears(frame(2, ann.writes({ mat: 'gone' })));
+    expect(vi.getTimerCount()).toBe(0);
+    await sync.stop();
+  });
+
+  it('has nothing go into a room that was left, whatever is still on its way', async () => {
+    const ann = new Game(1);
+    const { sync, hears } = await session();
+    const [first, , early, late] = [{ mat: 'here' }, { lost: 1 }, { mat: 'gone' }, { chair: 1 }].map((what) => ann.writes(what));
+    expect([await hears(frame(1, first)), await hears(frame(2, early))]).toEqual([{ mat: 'here' }, { mat: 'here' }]);
     await sync.stop();
     expect(vi.getTimerCount()).toBe(0);
+    // (One that would wait, and one that needs nothing.)
+    expect(await hears(frame(2, late), frame(2, new Game(2).writes({ sofa: 1 })))).toEqual({ mat: 'here' });
+    expect(vi.getTimerCount()).toBe(0);
+    // Nor what comes right behind the one that had the player leave.
+    const other = await session();
+    other.sync.doc.on('update', () => { void other.sync.stop(); });
+    const both = [frame(1, first), frame(2, new Game(2).writes({ sofa: 1 }))];
+    expect(await other.hears(new Uint8Array(both.flatMap((one) => [...one])))).toEqual({ mat: 'here' });
   });
 
   it('has no answer wait, nor the host’s first word, as the room is read right after those', async () => {

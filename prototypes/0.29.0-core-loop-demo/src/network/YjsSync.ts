@@ -582,8 +582,9 @@ export class YjsSync {
         newBuf.set(value, buffer.length);
         buffer = newBuf;
 
-        // Parse u32 framed packets
-        while (buffer.length >= 4) {
+        // Parse u32 framed packets. (Not one more once the room is left: that may happen while
+        // they are on their way, or by the one before.)
+        while (this.#active && buffer.length >= 4) {
           const dv = new DataView(buffer.buffer, buffer.byteOffset, 4);
           const len = dv.getUint32(0, true);
 
