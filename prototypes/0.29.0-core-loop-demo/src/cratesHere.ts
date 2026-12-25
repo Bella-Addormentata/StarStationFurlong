@@ -8,14 +8,15 @@
  * What moves is written in the player's pack first, the ore and the count at once (orePack.ts
  * moveCrated), and the room's records follow: right after, or on the next visit, should this
  * one be cut off in between (settleCrates). Nothing is done on a copy of the room from before
- * ('coming'). The same goes for 🎁 a sack (sacksHere.ts) and 🗄️ a drawer (drawersHere.ts).
+ * ('coming'). The same goes for 🎁 a sack (sacksHere.ts), 🗄️ a drawer (drawersHere.ts) and
+ * 🧰 a trunk (trunksHere.ts).
  *
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, isCrate, isDrawer, isSack, mayOpen, mayTake, named } from './crates';
+import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isTrunk, mayOpen, mayTake, opened } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -64,12 +65,20 @@ export function atHand({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand {
   return { pack: readPack(), spare, stuck: eachKind((k) => own[k] - spare[k]), takes };
 }
 
+/** 🧰 What the player themselves put into it, at whatever time, and did not take out again. */
+export const ownIn = (id: string): Cargo => inCrate([countBy(id, (by) => by === getIdentityPub())]).ore;
+
+/** What of it the player may take out: all there is, or what they put in themselves; that is
+ *  as much as they did since they came to it, `back`, 🧰 but ever in a trunk, which is the
+ *  room's. */
+export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, getIdentityPub(), isTrunk(crate.id) ? ownIn(crate.id) : back);
+
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
  *  building materials already. Those go into nothing but a crate.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
   const part = partOf(kind);
-  if (way === 'out') return Math.min(unitsOf(mayTake(crate, getIdentityPub(), at.back), kind), part ? takes[part] : packRoom(pack));
+  if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;
   const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), part ? Infinity : at.left()));
   return Math.min(part ? spare[part] : unitsOf(pack, kind), unitsOf(crate.owes, kind) + room);
@@ -138,19 +147,19 @@ function thatFits(cargo: Cargo, room: number): OreCount {
   });
 }
 
-/** What came out of a sack, or 🗄️ a drawer, and what is still in there. */
+/** What came out of a sack, 🗄️ a drawer or 🧰 a trunk, and what is still in there. */
 export interface OutOf {
   took: Cargo;
   rest: Cargo;
 }
 
-/** Take out all that fits into the pack, if the player `may`, with whatever `also` writes in
- *  the room then. */
+/** Take out all that is for the player and fits into the pack, if they `may`, with whatever
+ *  `also` writes in the room then. */
 export async function takeAll(id: string, may: (crate: Crate) => boolean, also: (rest: Cargo) => void = () => {}): Promise<OutOf | 'coming' | 'unsaved'> {
   return inTurn(() => {
     const crate = crateOf(id);
     if (!crate || !may(crate)) return { took: noOre(), rest: noOre() };
-    const took = thatFits(crate.ore, packRoom());
+    const took = thatFits(forMe(crate), packRoom());
     const rest = lessOre(crate.ore, took);
     return writeMove(crate, 'out', took, { also: () => also(rest) }) ? { took, rest } : 'unsaved';
   });
@@ -230,12 +239,10 @@ export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut
 export const isMine = ({ label }: Crate): boolean => label.by.key === getIdentityPub();
 
 /** Who else may open the player's own crate: nobody, everybody, or one more player, or one
- *  fewer (crates.ts named). */
+ *  fewer (crates.ts opened). */
 export function letOpen(id: string, who: 'nobody' | 'all' | Named): void {
   const crate = crateOf(id);
-  if (!crate || !isMine(crate) || !roomStateHere()) return;
-  const opens = who === 'nobody' ? [] : who === 'all' ? 'all' : named(crate.label.opens, who);
-  writeCrate(id, { ...crate.label, opens });
+  if (crate && isMine(crate) && roomStateHere()) writeCrate(id, { ...crate.label, opens: opened(crate.label.opens, who) });
 }
 
 /** May the player take the crate itself away? An empty one: whose it is, and who may edit
@@ -251,7 +258,7 @@ export function takeAway(id: string, editsRoom: boolean): void {
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
  *  itself, as more is given in it. 🗄️ And a drawer is claimed anew: drawersHere.ts.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
-  !crate.stands && !isDrawer(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
+  !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */
@@ -263,7 +270,7 @@ export function leftForMe(): Crate[] {
   if (!roomStateHere()) return [];
   if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Map() };
   const key = getIdentityPub();
-  const theirs = crates().filter((crate) => crate.stands && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
+  const theirs = crates().filter((crate) => crate.stands && isPiece(crate.id) && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
   // (However much of it they took out in between.)
   const put = (id: string): number => (isSack(id) ? oreTotal(countBy(id, (by) => by !== key).in) : 1);
   const fresh = theirs.filter(({ id }) => put(id) > (told.of.get(id) ?? 0));

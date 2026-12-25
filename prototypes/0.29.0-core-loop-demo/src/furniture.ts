@@ -134,6 +134,7 @@ import { buildCrate } from "./crateBuild";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
 import { buildDrawers } from "./drawerBuild";
+import { buildTray } from "./trunkBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -2520,9 +2521,10 @@ const buildStorageTrunk = (ctx: BuildCtx) => {
   place(box(T, BH - T, D - 2 * T), bodyMat, -(W - T) / 2, (BH + T) / 2, 0); // left
   place(box(T, BH - T, D - 2 * T), bodyMat, (W - T) / 2, (BH + T) / 2, 0); // right
 
-  // ── Interior: dark cavity liner + a hint of a tool-tray layer
+  // ── Interior: dark cavity liner + a hint of a tool-tray layer, at the front
   place(box(W - 2 * T, 0.02, D - 2 * T), darkMat, 0, T + 0.01, 0); // dark bottom
-  place(box(W - 2 * T - 0.06, 0.03, D - 2 * T - 0.06), trayMat, 0, 0.3, 0); // tool tray
+  place(box(W - 2 * T - 0.02, 0.03, 0.2), trayMat, 0, 0.3, 0.14); // tool tray
+  buildTray(ctx); // 🧰 …and behind it what players put in
   // A few colored blocks suggesting stowed tools on the tray
   const toolBlocks: Array<[number, number, number, number]> = [
     [0xe8760a, -0.28, 0.16, 0.05], // orange driver
@@ -2531,7 +2533,7 @@ const buildStorageTrunk = (ctx: BuildCtx) => {
     [0x8899aa, 0.32, 0.08, 0.05], // gray spares tin
   ];
   toolBlocks.forEach(([color, x, w, h]) => {
-    place(box(w, h, 0.14), m(color, 0.6, 0.3), x, 0.315 + h / 2, 0.02);
+    place(box(w, h, 0.14), m(color, 0.6, 0.3), x, 0.315 + h / 2, 0.14);
   });
 
   // ── Ribs (vertical, front + back faces) and side panel lines

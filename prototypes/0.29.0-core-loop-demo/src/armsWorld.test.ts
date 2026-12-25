@@ -2,7 +2,7 @@
  * ✋ What the room makes of full arms, and 🛒 of pallet jacks: others' foxes have with them what
  * their entries say, 🎒 on their backs as well, nobody sits down with something in their arms,
  * and the page's loop, clicks and keys get there. 🎁 And to a sack, or a friend to give something
- * to, 🗄️ and to a drawer under a bunk bed.
+ * to, 🗄️ to a drawer under a bunk bed, 🧰 and to the room's trunk.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,14 +12,17 @@ import * as Y from 'yjs';
 import { JACK, type Held } from './arms';
 import type { PackLook } from './backpack';
 import { stubDom } from './computedCrapsUiKit';
-import { bindCratesDoc, writeCrate } from './cratesDoc';
+import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
 import { rebuildDevices } from './devices';
 import { drawersUnder } from './drawerBuild';
 import { FURNITURE, buildItemGroup, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { rebuildObstacles } from './obstacles';
+import { noOre, oreOf } from './ore';
 import { rebakeWalkableGrid } from './pathfinding';
 import type { Seat } from './seats';
+import { useTrunk } from './trunksHere';
 
 const said = vi.hoisted(() => ({ hints: [] as string[] }));
 vi.mock('./hud', () => ({ showHint: (text: string) => { said.hints.push(text); }, updateDebugHUD: () => undefined }));
@@ -239,7 +242,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
   // All news of a moment is told at once.
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\)\];[^\n]*\n[^\n]*\n\s+const news = \[left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\)\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\)\];[^\n]*\n[^\n]*\n\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 
@@ -327,11 +330,49 @@ describe('🗄️ a drawer under a bunk bed', () => {
     // The nearest piece has it, or a friend who stands before the bed.
     expect(from('function onBunkBed(')).toMatch(/^[^\n]+\n  const piece = pickPiece\(ray, world\.furnitureGroups\);\n  if \(!piece\?\.object\.userData\.ofBunk\) return false;\n  const friend = friendUnder\(ray, piece\.distance\);\n  if \(friend\) giveTo\(friend\);\n  return friend !== null \|\| openDrawer\(piece\) \|\| world\.sitOnPiece\(piece\.itemId, piece\.point\);\n\}/);
     expect(main).toMatch(/freeDrawer: \(\) => world && freeDrawerNear\(world\.getPlayer\(\)\.getPosition\(\)\),\s+toDrawer: \(berth\) => \{\s+putPhoneAway\(\);\s+world\.goToDrawer\(berth\);\s+\},/);
-    // All news of a moment is told at once.
-    expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\)\];[\s\S]{0,120}const news = \[left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\)\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), /);
-    expect(world).toMatch(/if \(bed\) showDrawers\(group, drawersOf\(id\)\);/);
+    expect(world).toContain('  "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),');
     // A bed goes only without anything of whoever takes it away, and they hear whose else is put away.
     expect(edit).toMatch(/const drawers = fullDrawersOf\(itemId\);\s+if \(drawers\.some\(isMine\)\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;/);
-    expect(edit).toContain('${putAwayWords(drawers)}`');
+    expect(edit).toContain('${putAwayWords(drawers)}${left}`');
+  });
+});
+
+describe('🧰 the room’s trunk', () => {
+  const item: FurnitureItem = { id: 'storage-trunk', kind: 'storage-trunk', pos: { x: 0, z: 0 }, rot: 0, movable: true };
+
+  it('shows what is in it once it stands there, and whenever that changes', () => {
+    const before = FURNITURE.splice(0, FURNITURE.length, item);
+    const doc = new Y.Doc();
+    bindFurnitureDoc(doc);
+    bindModuleBuildDoc(doc, 'home');
+    bindCratesDoc(doc);
+    writeFurnitureItem(item);
+    const lumps = (trunk: THREE.Group): number => {
+      let count = -1;
+      trunk.traverse((part) => { if (part instanceof THREE.InstancedMesh) count = part.count; });
+      return count;
+    };
+    const world = { furnitureGroups: new Map([[item.id, buildItemGroup(item)]]), cratesShown: [], cratesDrawn: new WeakSet() };
+    const look = (): number => {
+      room.updateCrates.call(world as never);
+      return lumps(world.furnitureGroups.get(item.id)!);
+    };
+    const { id } = useTrunk(item.id)!;
+    noteCrateCount(id, 'packA', { in: oreOf({ iron: 7 }), out: oreOf({ iron: 2 }) });
+    expect(look()).toBe(5);
+    noteCrateCount(id, 'packB', { in: oreOf({ ice: 3 }), out: noOre() });
+    expect(look()).toBe(8);
+    // (It may be drawn anew, as when the room has other colours.)
+    world.furnitureGroups.set(item.id, buildItemGroup(item));
+    expect(look()).toBe(8);
+    FURNITURE.splice(0, FURNITURE.length, ...before);
+  });
+
+  it('has its panel, which asks who may edit the room, and goes only without anything of whoever takes it away', () => {
+    const [world, edit, dev] = ['./world.ts', './editMode.ts', './devMenu.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
+    expect(world).toMatch(/if \(device\.kind === "storageTrunk"\) \{\s+const ui = createTrunkUI\(\{\s+itemId: deviceId, left: cargoLeft, people: \(\) => this\.peopleToName\(\), editsRoom: \(\) => canEditRoom\(\)\.ok,\s+wear: \(outfit\) => \{ this\.applyLocalOutfit\(outfit\); \},\s+\}\);/);
+    expect(edit).toMatch(/const trunk = item\.kind === 'storage-trunk' \? trunkAt\(itemId\) : null;\s+if \(trunk && oreTotal\(ownInTrunk\(trunk\)\) > 0\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;\s+\}\s+const left = trunk && oreTotal\(trunk\.ore\) > 0 \? trunkAwayWords\(trunk\.ore\) : '';/);
+    // What the DEV menu puts in there is for everybody.
+    expect(dev).toContain('const slot = addThing(trunk.id, def);');
   });
 });

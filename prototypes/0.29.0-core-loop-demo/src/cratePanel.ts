@@ -1,6 +1,7 @@
 /**
  * 📦 A crate in words: what its panel says (crateUI.ts), and the plate on it
- * (crateBuild.ts). What goes in and comes out is the same for 🗄️ a drawer (drawers.ts).
+ * (crateBuild.ts). What goes in and comes out is the same for 🗄️ a drawer (drawers.ts) and
+ * 🧰 a trunk (trunks.ts).
  *
  * Pure: strings in, HTML out. Pinned by cratePanel.test.ts.
  */
@@ -8,7 +9,7 @@
 import { ARMS_UNITS } from './arms';
 import { CARGO, cargoList, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
-import { CRATE_LIMIT, MAX_NAMED, isDrawer, isSack, mayOpen } from './crates';
+import { CRATE_LIMIT, MAX_NAMED, isDrawer, isSack, isTrunk, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
 import { escapeHtml as esc } from './htmlEscape';
@@ -106,7 +107,7 @@ function puttingIn(state: MovingState): string {
   const stay = recordsFull('This room’s', CARGO.filter(({ part }) => part && spare[part] === 0 && stuck[part] > 0), 'go in');
   if (held === 0 && !parts) return panelLine(`Your pack is empty. Ore is dug ${whereToDig()}.`) + stay;
   const [ore, own] = [chipsFor('in', false, state), chipsFor('in', true, state)];
-  const full = panelLine(`The ${isDrawer(crate.id) ? 'drawer' : 'crate'} is full.`, PANEL_BAD);
+  const full = panelLine(`The ${isDrawer(crate.id) ? 'drawer' : isTrunk(crate.id) ? 'trunk' : 'crate'} is full.`, PANEL_BAD);
   const heavy = panelLine('The ship can carry no more ore: that is all it can take in its crates, its robots’ hoppers and its building materials together.', PANEL_BAD);
   return [
     held > 0 ? panelLine(`PUT IN, out of your pack (${held} / ${PACK_LIMIT})`) + (ore.length > 0 ? panelChips(ore) : oreTotal(crate.ore) >= CRATE_LIMIT || left > 0 ? full : heavy) : '',
@@ -116,9 +117,9 @@ function puttingIn(state: MovingState): string {
 }
 
 function takingOut(state: MovingState): string {
-  const { crate: { label, ore }, me, pack, fits } = state;
+  const { crate: { id, label, ore }, me, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
-  if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine('TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
+  if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
   const full = oreTotal(pack) >= PACK_LIMIT && CARGO.some(({ kind, part }) => !part && unitsOf(ore, kind) > 0);
   const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
@@ -146,14 +147,14 @@ export function movingPart(state: MovingState): string {
   ].join('');
 }
 
-/** Whose the crate is says who else may open it. */
-function letting({ crate: { label: { by, opens } }, me, people }: CrateState): string {
-  if (by.key !== me) return '';
+/** To say who else may open one, or take out of it, `ask` being what is asked: the players to
+ *  pick from, and those named on it already. */
+export function letting(ask: string, { opens }: CrateLabel, people: readonly Named[]): string {
   const on = (key: string): boolean => opens !== 'all' && opens.some((one) => one.key === key);
   // Those already on it who are neither here nor friends, too: they can be taken off.
   const all = [...people, ...(opens === 'all' ? [] : opens.filter(({ key }) => !people.some((one) => one.key === key)))];
   const full = opens !== 'all' && opens.length >= MAX_NAMED;
-  return panelLine('WHO CAN OPEN IT, beside you?') + panelChips([
+  return panelLine(ask) + panelChips([
     panelChip('NOBODY', 'for:nobody', opens !== 'all' && opens.length === 0),
     ...all.filter(({ key }) => !full || on(key)).map(({ key, name }) => panelChip(esc(name.toUpperCase()), `for:${key}`, on(key))),
     panelChip('EVERYBODY', 'for:all', opens === 'all'),
@@ -167,14 +168,14 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate: { label, ore }, me, lift, away } = state;
+  const { crate: { label, ore }, me, people, lift, away } = state;
   return [
     panelTitle(`📦 ${esc(crateTitle(label, me))}`),
     panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
     fullBar(ore),
     insideLines(ore),
     movingPart(state),
-    letting(state),
+    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) : '',
     lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
   ].join('');

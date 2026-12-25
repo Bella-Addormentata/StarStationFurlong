@@ -26,6 +26,8 @@ import { leftForYou } from "./cratePanel";
 import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
 import { freeDrawerNear, tendDrawer } from "./drawersHere";
+import { trunkNews } from "./trunks";
+import { tendTrunks } from "./trunksHere";
 import { takenWords } from "./sacks";
 import { tendSacks } from "./sacksHere";
 import { goToSack } from "./sackUI";
@@ -3269,9 +3271,11 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const [left, taken, drawer] = [leftForMe(), tendSacks(), tendDrawer()];
+    const [left, taken, drawer, trunk] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks()];
     // (All at once: a hint takes the place of the one before.)
-    const news = [left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer)].filter((words) => typeof words === "string");
+    const news = [
+      left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk),
+    ].filter((words) => typeof words === "string");
     if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
     keepPackAppUp();
     tendMiners();
@@ -3578,10 +3582,10 @@ async function joinRoomAtEpoch(
   // usable (see the probe's comment).
   doorDocsBoundFor = null;
   roomReplicaSeeded = false;
-  // Stable room id for per-room LOCAL state (TR2 trunk stowage keys —
-  // world.ts activeRoomId). Published BEFORE the connect await (the id is
-  // known synchronously) so a trunk opened during the connect window keys
-  // the right room; sequential re-joins overwrite correctly. The bootstrap
+  // Stable room id for per-room LOCAL state (world.ts activeRoomId).
+  // Published BEFORE the connect await (the id is known synchronously) so
+  // whatever asks for it during the connect window gets the right room;
+  // sequential re-joins overwrite correctly. The bootstrap
   // roomId, NOT the editable display name.
   (window as any).__ssfRoomId = boot.roomId;
   // 🥣 The faucet dish's store listens to this room's node from here on

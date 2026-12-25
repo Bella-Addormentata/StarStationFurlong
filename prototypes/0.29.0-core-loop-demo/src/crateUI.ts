@@ -36,7 +36,8 @@ export interface CrateUIDeps {
   pickUp(): void;
 }
 
-/** What the player moves with a panel's buttons, at a crate or 🗄️ a drawer (drawerUI.ts). */
+/** What the player moves with a panel's buttons, at a crate, 🗄️ a drawer (drawerUI.ts) or 🧰 a
+ *  trunk (trunkUI.ts). */
 export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   let amount: Amount = 'all';
   let refused = '';
@@ -96,8 +97,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
-        const of = what.slice('for:'.length);
-        const who = of === 'nobody' || of === 'all' ? of : [...people(), ...namedOn(itemId)].find(({ key }) => key === of);
+        const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId));
         if (who) letOpen(itemId, who);
       }
     },
@@ -111,8 +111,10 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
   };
 }
 
-/** The players named on a crate. */
-function namedOn(id: string): readonly Named[] {
-  const opens = crateOf(id)?.label.opens;
-  return opens === undefined || opens === 'all' ? [] : opens;
+/** Who a button that says who may open a crate is for (cratePanel.ts letting): one of the
+ *  players to pick from, or one that it has on it already. */
+export function whoIsMeant(of: string, people: readonly Named[], crate: Crate | null | undefined): 'nobody' | 'all' | Named | undefined {
+  if (of === 'nobody' || of === 'all') return of;
+  const opens = crate?.label.opens ?? [];
+  return [...people, ...(opens === 'all' ? [] : opens)].find(({ key }) => key === of);
 }

@@ -15,12 +15,14 @@
  * next one put in makes up for that.
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
- * records go (sacksHere.ts), and so is 🗄️ a drawer under a bunk bed (drawersHere.ts).
+ * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts) and
+ * 🧰 the tray for ore and ice in a trunk (trunksHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
 import type { Cargo } from './cargo';
+import { hash53 } from './hash53';
 import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre } from './ore';
 import { peerName } from './peerName';
 
@@ -49,7 +51,8 @@ export interface CrateLabel {
   at: number;
   /** Who else may open it: 'all', or those named. */
   opens: 'all' | readonly Named[];
-  /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed (berthOf)… */
+  /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed, 🧰 or in which trunk
+   *  it is (berthOf)… */
   berth?: string;
   /** …and in which turn they have that: whoever claims it after the first has left it does so in
    *  the second (cratesDoc.ts turnAt). */
@@ -73,16 +76,26 @@ export interface Crate {
   stands: boolean;
 }
 
-/** By what it is called: is it a crate, 🎁 a sack, or 🗄️ a drawer? */
+/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, or 🧰 what is in a trunk? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
+export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
+/** Is it a piece of furniture, and not a part of one? */
+export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
+
+/** 🧰 What the one in this trunk of this room is called: the same in every player's game, and
+ *  another in every other room. (The trunk itself may well be called the same there, and a pack
+ *  has all that its player ever used in one list.) */
+export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash53(JSON.stringify([room, piece]))}`;
+/** Whose that is: the room's. */
+export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
 /** 🗄️ The two drawers under a bunk bed: under its foot, where the ladder is, and under its
  *  head. */
 export type DrawerNo = 0 | 1;
 export const DRAWERS: readonly DrawerNo[] = [0, 1];
-/** Which drawer of which bunk bed, as its owner's label says it… */
+/** Which drawer of which bunk bed, as its owner's label says it… (🧰 A trunk has only one.) */
 export const berthOf = (bunk: string, no: DrawerNo): string => `${bunk}:${no}`;
 /** …which bunk bed that is, and which of its two. */
 export const bunkOf = (berth: string): string => berth.slice(0, -2);
@@ -112,9 +125,10 @@ export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: strin
   return mayOpen(label, key) ? ore : leastOre(ore, back);
 }
 
-/** The label with a player's name put on it, if one more fits, or taken off if it is
- *  there. */
-export function named(opens: CrateLabel['opens'], who: Named): readonly Named[] {
+/** Who may open it from now on, as somebody says so: nobody, everybody, or one more player, if
+ *  one more fits on it, or one fewer, who is on it already. */
+export function opened(opens: CrateLabel['opens'], who: 'nobody' | 'all' | Named): CrateLabel['opens'] {
+  if (who === 'nobody' || who === 'all') return who === 'all' ? who : [];
   const list = opens === 'all' ? [] : opens;
   const rest = list.filter(({ key }) => key !== who.key);
   return rest.length < list.length ? rest : [...rest, who].slice(0, MAX_NAMED);
@@ -139,14 +153,16 @@ export function asNamed(value: unknown): Named | null {
 const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[01]$/.test(value);
 const isTurn = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
-/** A crate's label out of a room's record, or null for anything else. One that doesn't say
- *  who may open it is for its owner alone. */
+/** Who may open one, out of a room's record: nobody but whose it is where it doesn't say. */
+export const asOpens = (value: unknown): CrateLabel['opens'] =>
+  (value === 'all' ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : []);
+
+/** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
   const { by, at, opens, berth, turn } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const owner = asNamed(by);
   if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
-  const list = Array.isArray(opens) ? opens.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  return { by: owner, at, opens: opens === 'all' ? 'all' : list, ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }) };
+  return { by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }) };
 }
 
 /** A pack's count for a crate out of a record, or null for anything else. It has no upper

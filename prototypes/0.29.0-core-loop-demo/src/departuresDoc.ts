@@ -76,6 +76,7 @@ import {
 } from './shipRoute';
 import type { RouteCheckpoint, ShipRoute } from './shipRoute';
 import { isGateNumber } from './doorPolicy';
+import { hash53 } from './hash53';
 
 // ── Shapes and limits ────────────────────────────────────────────────────────
 
@@ -168,21 +169,6 @@ export function isDepartureShipId(v: unknown): v is string {
 }
 
 // ── Keys ─────────────────────────────────────────────────────────────────────
-
-/** 53 bits of a string, as 14 hex digits (cyrb53: a key discriminator, not
- *  a security hash). */
-function hash53(str: string): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
-}
 
 /** A route snapshot's key: the ferry, its publish stamp in whole ms, then a
  *  hash of the entry as stored. Two riders' different snapshots in the same

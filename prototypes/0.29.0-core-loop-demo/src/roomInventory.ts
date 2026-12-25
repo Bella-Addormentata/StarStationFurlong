@@ -3,16 +3,15 @@
  *
  * A lightweight per-room list of furniture KINDS removed from the room in
  * edit mode, waiting to be re-placed. Deliberately NOT the storage trunk's
- * TrunkState: the trunk is 8 tool + 4 outfit slots keyed to the ITEM_DEFS
- * catalogue (hand-held items with icons and flavor text) — furniture is a
- * different shape entirely (an unbounded list of FurnitureKind entries, no
- * slot layout, no catalogue ids), so squeezing it into the trunk's 12 slots
- * would be dishonest. It gets its own parallel store instead, mirroring the
- * trunk's storage conventions (per-room localStorage key, defensive parsing,
- * best-effort writes).
+ * slots: those are 8 for tools + 4 for outfits, keyed to the ITEM_DEFS
+ * catalogue (items.ts: hand-held items with icons and flavor text) —
+ * furniture is a different shape entirely (an unbounded list of
+ * FurnitureKind entries, no slot layout, no catalogue ids), so squeezing it
+ * into the trunk's 12 slots would be dishonest. It gets its own store
+ * instead (per-room localStorage key, defensive parsing, best-effort
+ * writes).
  *
- * localStorage `ssf-room-inventory:<roomId>` — one key per room, like
- * items.ts's `ssf-trunk:<roomId>:<itemId>`. LOCAL ONLY until E4 furniture
+ * localStorage `ssf-room-inventory:<roomId>` — one key per room. LOCAL ONLY until E4 furniture
  * sync, with one honest quirk to note: the ROOM LAYOUT resets on reload
  * (FURNITURE is code-defined until E4 persistence) while this inventory
  * persists, so removing a BUILT-IN piece and reloading yields both the piece
@@ -37,7 +36,7 @@ export interface RoomInventoryEntry {
 /** Fired on every add/take so open UIs can refresh (detail: { roomId }). */
 export const ROOM_INVENTORY_EVENT = 'ssf-room-inventory-changed';
 
-/** One key per room — plan mirror of items.ts trunkStorageKey. */
+/** One key per room. */
 export function roomInventoryKey(roomId: string): string {
   return `ssf-room-inventory:${roomId}`;
 }
@@ -54,7 +53,7 @@ export function activeRoomId(): string {
 
 /**
  * Load a room's furniture inventory. Unknown kinds are dropped (a catalogue
- * rename can never wedge the UI — same rule as loadTrunkState) and malformed
+ * rename can never wedge the UI — same rule as items.ts asThings) and malformed
  * payloads collapse to empty. try/catch throughout: localStorage throws in
  * some privacy modes and stowage must never take the app down.
  */

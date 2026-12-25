@@ -17,8 +17,7 @@
  *
  * Sections (scrollable):
  *  - ITEMS     : [+] per ITEM_DEFS entry → first free slot of the right tray
- *                in the room's storage trunk (local stowage, same store the
- *                trunk UI renders from).
+ *                in the room's storage trunk, for everybody (trunksHere.ts).
  *  - OUTFITS   : [EQUIP] per OUTFITS entry → main.ts __setOutfit path.
  *  - FURNITURE : [+] per movable kind → spawns a NEW FurnitureItem at the
  *                nearest valid snapped spot to the player (validatePlacement
@@ -74,6 +73,7 @@ import { roomHalfExtents } from './floorPlanDoc';
 import { rebuildSeats } from './seats';
 import { collectRequiredReachable, findSpawnSpot, floodOrigin } from './spawnSpot';
 import { rebuildStands } from './stands';
+import { addThing } from './trunksHere';
 import { isShipReady, rebuildDevices } from './devices';
 import { registerFurnitureHandles } from './furnitureHandles';
 import type { FurnitureHandleSinks } from './furnitureHandles';
@@ -85,10 +85,7 @@ import { registerAlligatorsVisual } from './alligatorsSession';
 import { registerArcadeVisual } from './arcadeNesSession';
 import { registerNativeArcadeVisual } from './arcadeNativeSession';
 import { DOORS } from './doors';
-import {
-  ITEM_DEFS, getItemDef, loadTrunkState, saveTrunkState,
-  TOOL_SLOT_COUNT, TOTAL_SLOT_COUNT,
-} from './items';
+import { ITEM_DEFS, getItemDef } from './items';
 import {
   loadRoomInventory, takeFromRoomInventory, ROOM_INVENTORY_EVENT,
 } from './roomInventory';
@@ -223,7 +220,7 @@ function activeRoomId(): string {
   return typeof id === 'string' && id.length > 0 ? id : getDefaultRoomId();
 }
 
-// ── ITEMS: add to the room trunk's local stowage ─────────────────────────────
+// ── ITEMS: add to the room's trunk, for everybody to find ────────────────────
 
 function addItemToTrunk(itemDefId: string): void {
   const def = getItemDef(itemDefId);
@@ -233,22 +230,8 @@ function addItemToTrunk(itemDefId: string): void {
     showHint('DEV: no storage trunk in this room.');
     return;
   }
-  const roomId = activeRoomId();
-  const state = loadTrunkState(roomId, trunk.id);
-  const [start, end] = def.kind === 'tool'
-    ? [0, TOOL_SLOT_COUNT]
-    : [TOOL_SLOT_COUNT, TOTAL_SLOT_COUNT];
-  let slot = -1;
-  for (let i = start; i < end; i++) {
-    if (state.slots[i] === null) { slot = i; break; }
-  }
-  if (slot === -1) {
-    showHint(`DEV: ${def.kind === 'tool' ? 'TOOLS' : 'WARDROBE'} tray is full — trunk can't take ${def.name}.`);
-    return;
-  }
-  state.slots[slot] = def.id;
-  saveTrunkState(roomId, trunk.id, state);
-  showHint(`DEV: +${def.icon} ${def.name} → storage trunk (slot ${slot + 1}).`);
+  const slot = addThing(trunk.id, def);
+  showHint(slot === null ? `DEV: no slot left for ${def.name} in the storage trunk.` : `DEV: +${def.icon} ${def.name} → storage trunk (slot ${slot + 1}).`);
 }
 
 // ── OUTFITS: equip through main.ts's boot path ───────────────────────────────

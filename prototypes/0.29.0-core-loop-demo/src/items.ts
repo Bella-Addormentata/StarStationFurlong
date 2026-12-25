@@ -1,21 +1,17 @@
 /**
- * Items — item model v1 + trunk slot state (TR2 of issue #35,
- * brainstorming/device-focus-and-storage-trunk-plan.md §3).
+ * 🧰 What there is to find in a room's trunk beside ore and ice: tools, and outfits to put on
+ * (TR2 of issue #35, brainstorming/device-focus-and-storage-trunk-plan.md §3).
  *
- * No item model existed before this file. v1 is deliberately tiny:
- *  - ItemDef        : static catalogue entry (tools + outfit items). Outfit
- *                     items reference an OutfitDef by ID (outfits.ts OUTFITS)
- *                     — the trunk UI's EQUIP button routes that id into the
- *                     TR3 rig path (setOutfit + 'ssf-outfit' persistence).
- *  - TrunkState     : the slot layout of ONE trunk — 8 tool slots followed by
- *                     4 outfit slots, each holding an item id or null.
- *  - localStorage   : `ssf-trunk:<roomId>:<itemId>`, seeded with starter
- *                     contents on first open. LOCAL ONLY (plan honesty rule:
- *                     the trunk UI is labelled 'LOCAL STOWAGE — not yet
- *                     synced'); the Yjs `trunks` map arrives with TR-sync.
+ *  - ItemDef : one of them. An outfit names an OutfitDef by its id (outfits.ts OUTFITS), which
+ *              the trunk's panel puts on the player (trunkUI.ts).
+ *  - Things  : the slots of one trunk, 8 for tools and then 4 for outfits, each with the id of
+ *              what is in it, or null. The room keeps them (cratesDoc.ts), so everybody finds
+ *              the same; a trunk that it has nothing down of holds what every trunk does at
+ *              first.
  *
- * Deferred by the plan (do NOT add here): cross-trunk transfer, world drops,
- * item stacking, per-slot CRDTs.
+ * They can be looked at and worn, and not taken out: a tool does nothing yet.
+ *
+ * Pure. Pinned by items.test.ts.
  */
 
 export type ItemKind = 'tool' | 'outfit';
@@ -32,7 +28,7 @@ export interface ItemDef {
   flavor: string;
 }
 
-/** Static catalogue — every item the v1 trunk can hold. */
+/** All of them. */
 export const ITEM_DEFS: ItemDef[] = [
   // ── Tools ────────────────────────────────────────────────────────────────
   {
@@ -91,73 +87,34 @@ export const ITEM_DEFS: ItemDef[] = [
   },
 ];
 
-export function getItemDef(id: string): ItemDef | undefined {
-  return ITEM_DEFS.find((d) => d.id === id);
+export const getItemDef = (id: string | null | undefined): ItemDef | undefined => ITEM_DEFS.find((def) => def.id === id);
+
+/** How many slots a trunk has for tools, and after those for outfits. */
+export const SLOTS: Readonly<Record<ItemKind, number>> = { tool: 8, outfit: 4 };
+
+export type Things = ReadonlyArray<string | null>;
+
+const slots = (tools: readonly string[], outfits: readonly string[]): Things => [
+  ...Array.from({ length: SLOTS.tool }, (_, i) => tools[i] ?? null), ...Array.from({ length: SLOTS.outfit }, (_, i) => outfits[i] ?? null),
+];
+/** What is in every trunk at first. */
+const AT_FIRST = slots(['wrench', 'scanner', 'multitool'], ['outfit-default', 'outfit-midnight', 'outfit-ember', 'outfit-snowdrift']);
+
+/** The slots of a trunk out of a room's record. (What nobody here knows is no more than an empty
+ *  slot, and one that makes no sense at all is a trunk as it is at first.) */
+export const asThings = (value: unknown): Things => (Array.isArray(value) ? AT_FIRST.map((_, i) => getItemDef(value[i])?.id ?? null) : AT_FIRST);
+
+/** What of one kind is in there, with the slot that each is in. */
+export function thingsOf(things: Things, kind: ItemKind): Array<{ slot: number; def: ItemDef }> {
+  return things.flatMap((id, slot) => {
+    const def = getItemDef(id);
+    return def?.kind === kind ? [{ slot, def }] : [];
+  });
 }
 
-// ── Trunk slot state ─────────────────────────────────────────────────────────
-
-/** Tool-tray capacity (slot indices 0 .. TOOL_SLOT_COUNT-1). */
-export const TOOL_SLOT_COUNT = 8;
-/** Wardrobe capacity (slot indices TOOL_SLOT_COUNT .. TOTAL_SLOT_COUNT-1). */
-export const OUTFIT_SLOT_COUNT = 4;
-export const TOTAL_SLOT_COUNT = TOOL_SLOT_COUNT + OUTFIT_SLOT_COUNT;
-
-/** Slot layout of one trunk: 8 tool slots then 4 outfit slots (plan §TR2). */
-export interface TrunkState {
-  slots: (string | null)[];
-}
-
-/** Starter contents seeded on first open: the tools + every outfit item. */
-function seedTrunkState(): TrunkState {
-  const slots: (string | null)[] = new Array(TOTAL_SLOT_COUNT).fill(null);
-  slots[0] = 'wrench';
-  slots[1] = 'scanner';
-  slots[2] = 'multitool';
-  slots[TOOL_SLOT_COUNT + 0] = 'outfit-default';
-  slots[TOOL_SLOT_COUNT + 1] = 'outfit-midnight';
-  slots[TOOL_SLOT_COUNT + 2] = 'outfit-ember';
-  slots[TOOL_SLOT_COUNT + 3] = 'outfit-snowdrift';
-  return { slots };
-}
-
-/** One key per (room, trunk item) — plan §TR2. */
-export function trunkStorageKey(roomId: string, itemId: string): string {
-  return `ssf-trunk:${roomId}:${itemId}`;
-}
-
-/**
- * Load a trunk's slot state, seeding (and persisting) starter contents when
- * the key is absent or unparseable. Unknown item ids are dropped to null so a
- * catalogue rename can never wedge the UI. try/catch throughout: localStorage
- * throws in some privacy modes and stowage must never take the app down.
- */
-export function loadTrunkState(roomId: string, itemId: string): TrunkState {
-  try {
-    const raw = localStorage.getItem(trunkStorageKey(roomId, itemId));
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<TrunkState>;
-      if (Array.isArray(parsed.slots)) {
-        const slots: (string | null)[] = new Array(TOTAL_SLOT_COUNT).fill(null);
-        for (let i = 0; i < TOTAL_SLOT_COUNT; i++) {
-          const v = parsed.slots[i];
-          slots[i] = typeof v === 'string' && getItemDef(v) ? v : null;
-        }
-        return { slots };
-      }
-    }
-  } catch {
-    /* fall through to reseed */
-  }
-  const seeded = seedTrunkState();
-  saveTrunkState(roomId, itemId, seeded);
-  return seeded;
-}
-
-export function saveTrunkState(roomId: string, itemId: string, state: TrunkState): void {
-  try {
-    localStorage.setItem(trunkStorageKey(roomId, itemId), JSON.stringify(state));
-  } catch {
-    /* local stowage is best-effort */
-  }
+/** The first empty slot for one of this kind, or null. */
+export function slotFor(things: Things, kind: ItemKind): number | null {
+  const from = kind === 'tool' ? 0 : SLOTS.tool;
+  const at = things.slice(from, from + SLOTS[kind]).indexOf(null);
+  return at < 0 ? null : from + at;
 }

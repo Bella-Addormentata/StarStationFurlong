@@ -4,7 +4,8 @@
  * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
  * One that was put away with something in it, as the room was given another set of furniture,
  * comes out again from here. 🗄️ So does what is in the player's own drawer, and it shows the
- * way to that, or to a free one (drawersHere.ts). ✋ And it is where who has no keyboard starts
+ * way to that, or to a free one (drawersHere.ts), 🧰 and what is theirs in a trunk that is gone
+ * (trunksHere.ts). ✋ And it is where who has no keyboard starts
  * to pick something up, and 🛒 where everybody gets a pallet jack (armsUI.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
@@ -15,7 +16,7 @@ import { JACK } from './arms';
 import type { Held } from './arms';
 import { withThem } from './armsBar';
 import { cargoList } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES, isCrate, isSack, mayOpen } from './crates';
+import { CRATE_LIMIT, MAX_CRATES, isCrate, isSack, isTrunk, mayOpen } from './crates';
 import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain } from './cratesHere';
@@ -35,6 +36,7 @@ import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
 import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
+import { emptyTrunk, trunksAway } from './trunksHere';
 
 export interface PackPage {
   pack: OreCount;
@@ -55,6 +57,8 @@ export interface PackPage {
    *  crates.ts berthOf calls it; null: there is none. */
   drawers: readonly Crate[];
   freeDrawer: string | null;
+  /** 🧰 What is in trunks that are gone, as far as it is for the player. */
+  trunks: readonly Crate[];
   /** The player's key. */
   me: string;
   /** May the player put out one that was put away? */
@@ -73,12 +77,10 @@ export const outRefusal = (why: NotOut, what: 'crate' | 'sack'): string => ({
 }[why]);
 
 /** A box around all there is to one of them. */
-const card = (title: string, crate: Crate, parts: readonly string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
-  panelLine(`<b>${esc(title)}</b> · ${oreTotal(crate.ore)} / ${CRATE_LIMIT}`, 'color:#f0c060;'),
-  panelLine(oreTotal(crate.ore) > 0 ? `${cargoList(crate.ore)}.` : 'It is empty.', 'color:#e0e2ee;'),
-  owesLine(crate),
-  ...parts,
-].join('')}</div>`;
+const box = (title: string, parts: readonly string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${panelLine(title, 'color:#f0c060;')}${parts.join('')}</div>`;
+const insideLine = ({ ore }: Crate): string => panelLine(oreTotal(ore) > 0 ? `${cargoList(ore)}.` : 'It is empty.', 'color:#e0e2ee;');
+const card = (title: string, crate: Crate, parts: readonly string[]): string =>
+  box(`<b>${esc(title)}</b> · ${oreTotal(crate.ore)} / ${CRATE_LIMIT}`, [insideLine(crate), owesLine(crate), ...parts]);
 
 function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
@@ -92,12 +94,17 @@ function crateCard(crate: Crate, { me, mayPutOut: may }: PackPage): string {
 
 /** 🗄️ The player's own drawer: under a bed, or put away with something in it. */
 function drawerCard(drawer: Crate, { me, pack }: PackPage): string {
-  const { id, label, ore, stands } = drawer;
+  const { label, ore, stands } = drawer;
   return card(drawerTitle(label, me), drawer, stands ? [panelLine('It is under a bunk bed here.'), panelButton('GO TO IT', `drawer:${label.berth}`)] : [
-    panelLine('It was put away.', PANEL_BAD),
-    oreTotal(ore) === 0 ? '' : packRoom(pack) > 0 ? panelButton('TAKE OUT WHAT IS IN IT', `empty:${id}`) : panelLine('Your pack is full.', PANEL_BAD),
+    panelLine('It was put away.', PANEL_BAD), oreTotal(ore) > 0 ? emptying(drawer, 'TAKE OUT WHAT IS IN IT', pack) : '',
   ]);
 }
+const emptying = ({ id }: Crate, words: string, pack: OreCount): string =>
+  (packRoom(pack) > 0 ? panelButton(words, `empty:${id}`) : panelLine('Your pack is full.', PANEL_BAD));
+
+/** 🧰 What is the player's in a trunk that is gone: there may be more in it, for others. */
+const trunkCard = (trunk: Crate, { pack }: PackPage): string =>
+  box('<b>THE ROOM’S TRUNK</b>', [insideLine(trunk), panelLine('It was put away, with this in it for you.', PANEL_BAD), emptying(trunk, 'TAKE THAT OUT', pack)]);
 
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
 function givePart({ pack, people, to, amount, gives, left, notGiven }: PackPage): string {
@@ -139,6 +146,7 @@ export function packPageHtml(page: PackPage): string {
     givePart(page),
     ...sacks.map((sack) => crateCard(sack, page)),
     ...drawers.map((drawer) => drawerCard(drawer, page)),
+    ...page.trunks.map((trunk) => trunkCard(trunk, page)),
     page.freeDrawer !== null && !drawers.some(({ stands }) => stands) ? panelButton('🗄️ GET A DRAWER UNDER A BUNK BED', `drawer:${page.freeDrawer}`) : '',
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
@@ -192,7 +200,7 @@ function page(): PackPage {
   const whom = friend(people);
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
-    crates: crates(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    crates: crates(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -204,7 +212,7 @@ async function press(what: string): Promise<void> {
   else if (verb === 'fetch') deps.fetch(of);
   else if (verb === 'drawer') deps.toDrawer(of);
   else if (verb === 'empty') {
-    const out = await emptyDrawer(of);
+    const out = await (isTrunk(of) ? emptyTrunk : emptyDrawer)(of);
     if (typeof out === 'string') refused = moveRefusal(out);
   }
   else if (verb === 'to') to = of;

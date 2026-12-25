@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isSack, mayOpen, mayTake, mostCount, named, noCount, toPickFrom,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isPiece, isSack, isTrunk,
+  mayOpen, mayTake, mostCount, noCount, opened, toPickFrom, trunkIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -46,13 +47,14 @@ describe('who may open a crate', () => {
   });
 
   it('is said by name, one more or one fewer at a time', () => {
-    expect(named([], bo)).toEqual([bo]);
-    expect(named([bo, ann], { ...bo, name: 'Bo the Second' })).toEqual([ann]);
-    expect(named('all', bo)).toEqual([bo]);
+    expect(opened([], bo)).toEqual([bo]);
+    expect(opened([bo, ann], { ...bo, name: 'Bo the Second' })).toEqual([ann]);
+    expect(opened('all', bo)).toEqual([bo]);
     const many = Array.from({ length: MAX_NAMED }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
-    expect(named(many, bo)).toEqual(many); // it is full
-    expect(named(many.slice(1), bo)).toEqual([...many.slice(1), bo]);
-    expect(named(many, many[3])).toHaveLength(MAX_NAMED - 1);
+    expect(opened(many, bo)).toEqual(many); // it is full
+    expect(opened(many.slice(1), bo)).toEqual([...many.slice(1), bo]);
+    expect(opened(many, many[3])).toHaveLength(MAX_NAMED - 1);
+    expect([opened(many, 'nobody'), opened([bo], 'all'), opened('all', 'nobody')]).toEqual([[], 'all', []]);
   });
 
   it('is picked from those who are here, and then friends, each once', () => {
@@ -99,7 +101,14 @@ describe('🗄️ the label of a drawer', () => {
   });
 
   it('is told from a crate’s and a sack’s by what it is called', () => {
-    const all = ['crate-a', 'sack-a', 'drawer-a', 'sofa'];
-    expect([isCrate, isSack, isDrawer].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a']]);
+    const all = ['crate-a', 'sack-a', 'drawer-a', 'trunk-a', 'sofa', 'trunk'];
+    expect([isCrate, isSack, isDrawer, isTrunk, isPiece].map((is) => all.filter(is))).toEqual([['crate-a'], ['sack-a'], ['drawer-a'], ['trunk-a'], ['crate-a', 'sack-a']]);
+  });
+
+  it('is what the one in a trunk is called by every game, for each trunk and room another', () => {
+    // (Rooms have it down under this for good.)
+    expect(trunkIdOf('home', 'storage-trunk')).toBe('trunk-05159122823e92');
+    const ids = [['home', 'storage-trunk'], ['home', 'trunk-2'], ['ship', 'storage-trunk'], ['homestorage', '-trunk'], ['', '']].map(([room, piece]) => trunkIdOf(room, piece));
+    expect([new Set(ids).size, ids.every((id) => /^trunk-[0-9a-f]{14}$/.test(id))]).toEqual([5, true]);
   });
 });

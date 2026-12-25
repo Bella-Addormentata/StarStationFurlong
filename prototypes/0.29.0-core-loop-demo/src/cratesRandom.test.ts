@@ -1,10 +1,11 @@
 /** 📦 Crates in one room with three players, one of them in two tabs, whose games lose touch
  *  with each other now and then. In a random order they put crates down and away, put ore and
  *  the room's building materials in and take them out, 🎁 give each other something and take
- *  that, 🗄️ claim drawers under bunk beds that come and go, and are cut off in the middle of
- *  it. Once they have all heard from each other, no unit was lost, none came from nowhere, each
- *  game reads the same, what was given stands there until somebody has it, and whatever is in a
- *  drawer its owner can have. */
+ *  that, 🗄️ claim drawers under bunk beds that come and go, 🧰 share a trunk that comes and goes,
+ *  and are cut off in the middle of it. Once they have all heard from each other, no unit was
+ *  lost, none came from nowhere, each game reads the same, what was given stands there until
+ *  somebody has it, and whatever is in a drawer its owner can have, as each can have what they
+ *  put into the trunk. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -14,8 +15,8 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.key, getPlayerName: 
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import { CARGO, unitsOf, type Cargo } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES, berthOf, bunkOf, isCrate, isDrawer, isSack } from './crates';
-import { bindCratesDoc, crateOf, crates, drawerAt, drawersOf, hasBerth } from './cratesDoc';
+import { CRATE_LIMIT, MAX_CRATES, berthOf, bunkOf, isCrate, isDrawer, isSack, mayOpen } from './crates';
+import { bindCratesDoc, countBy, crateOf, crates, drawerAt, drawersOf, hasBerth } from './cratesDoc';
 import { letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer, emptyDrawer, freeDrawer, ownDrawers, tendDrawer } from './drawersHere';
@@ -23,9 +24,10 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurn
 import { eachKind, noMaterials, type Materials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, cratedParts, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
-import { moreOre, noOre, oreTotal } from './ore';
+import { eachOre, moreOre, noOre, oreTotal } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
 import { give, sackFor, takeOut, tendSacks } from './sacksHere';
+import { emptyTrunk, letTake, ownInTrunk, tendTrunks, trunkAt, useTrunk } from './trunksHere';
 
 const RUNS = 150;
 const LIMIT_MS = 30_000;
@@ -47,6 +49,7 @@ const PEOPLE = [0, 1, 2].map((i) => ({ key: `key-${i}`, name: `Player ${i}` }));
 const OF_GAME = [0, 1, 2, 0];
 const sofa = { id: 'sofa', kind: 'sofa-back' as const, pos: { x: 3, z: 3 }, rot: 0 as const, movable: true };
 const BEDS = [0, 1].map((i) => ({ id: `bed-${i}`, kind: 'bunk-bed' as const, pos: { x: -3, z: 3 * i }, rot: 0 as const, movable: true }));
+const TRUNK = { id: 'trunk', kind: 'storage-trunk' as const, pos: { x: 0, z: -3 }, rot: 0 as const, movable: true };
 const stores = PEOPLE.map(() => new Map<string, string>());
 
 class Room {
@@ -63,6 +66,8 @@ class Room {
   readonly away = new Set<string>();
   /** 🗄️ Which drawers were claimed, in which turn, and when. */
   readonly claims: Array<{ berth: string; turn: number; at: number }> = [];
+  /** 🧰 Was anybody ever let take out of the trunk what others put in? */
+  let = false;
   game = 0;
 
   constructor(seed: number) {
@@ -76,7 +81,7 @@ class Room {
       store.set('ssf-ore-pack', JSON.stringify({ iron: this.pick(30), ice: this.pick(20), id: `pack${i}` }));
     }
     this.play(0);
-    for (const item of [sofa, ...BEDS]) writeFurnitureItem(item);
+    for (const item of [sofa, ...BEDS, TRUNK]) writeFurnitureItem(item);
     this.given = { ...noMaterials(), beam: this.pick(60), copper: this.pick(20) };
     addMaterials(this.given);
     // (Some of it is for making the room longer, in every other run.)
@@ -142,8 +147,31 @@ async function step(room: Room): Promise<void> {
     if (off) log.push('…and is cut off');
     return off;
   };
-  const what = pick(34);
-  if (what === 33) {
+  const what = pick(40);
+  if (what === 39) {
+    if (readAllFurniture().has(TRUNK.id)) deleteFurnitureItem(TRUNK.id);
+    else writeFurnitureItem(TRUNK);
+    log.push(`${game} has the trunk go, or come back`);
+  } else if (what === 38) {
+    // (One of them is a guest, who has no say about that.)
+    const [who, edits] = [(['all', 'nobody', ...PEOPLE] as const)[pick(5)], OF_GAME[game] !== 2];
+    letTake(TRUNK.id, who, edits);
+    room.let ||= edits && who !== 'nobody';
+    log.push(`${game} would let ${typeof who === 'string' ? who : who.key} take anything out of the trunk`);
+  } else if (what === 37) {
+    await orCut(async () => {
+      const out = await emptyTrunk(trunkAt(TRUNK.id)!.id);
+      if (typeof out === 'string') throw new Error(out);
+      log.push(`${game} has ${oreTotal(out.took)} of the trunk`);
+    });
+  } else if (what >= 34) {
+    const [way, kind, most] = [pick(2) === 0 ? 'in' as const : 'out' as const, (['iron', 'ice'] as const)[pick(2)], pick(3) === 0 ? Infinity : 1 + pick(12)];
+    await orCut(async () => {
+      const moved = await moveCargo(useTrunk(TRUNK.id)!.id, way, kind, most, { left: () => 60, editsRoom: () => true, back: noOre() });
+      if (typeof moved !== 'number') throw new Error(moved);
+      log.push(`${game} moves ${moved} ${kind} ${way} of ${most}, the trunk`);
+    });
+  } else if (what === 33) {
     const news = tendDrawer();
     log.push(`${game} hears ${news ? Object.keys(news) : 'nothing'} of its drawer`);
   } else if (what >= 31 && drawers.length > 0) {
@@ -244,10 +272,11 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('no unit is lost or made up, and each game reads the same once all have met', async () => {
-    let [moved, owed, over, short, given, waits, lost, had, late] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let [moved, owed, over, short, given, waits, lost, had, late, own, shared] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (let seed = 1; seed <= RUNS; seed++) {
       const room = new Room(seed);
       const start = allThereIs(room);
+      let full = false;
       for (let i = 0; i < STEPS; i++) await step(room);
       room.meetAll();
       const allLook = (look: () => unknown): void => {
@@ -266,9 +295,9 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
         expect(crates(), story).toEqual(first);
         expect(readRoomBuilds(), story).toEqual(builds);
       }
-      const own = pile(room);
-      expect(builds.stock, story).toEqual(eachKind((kind) => Math.max(0, own[kind])));
-      if (Object.values(own).some((n) => n < 0)) short++;
+      const parts = pile(room);
+      expect(builds.stock, story).toEqual(eachKind((kind) => Math.max(0, parts[kind])));
+      if (Object.values(parts).some((n) => n < 0)) short++;
       for (const { id, ore, owes, stands } of first) {
         expect(Math.min(...Object.values(ore), ...Object.values(owes)), story).toBeGreaterThanOrEqual(0);
         if (isSack(id) && oreTotal(ore) === 0) expect(stands, `${id}\n${story}`).toBe(false);
@@ -279,7 +308,7 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
         if (oreTotal(owes) > 0) owed++;
         if (oreTotal(ore) > CRATE_LIMIT) over++;
       }
-      expect(first.filter(({ id, stands }) => stands && !isSack(id)).length).toBeLessThanOrEqual(MAX_CRATES + 4);
+      expect(first.filter(({ id, stands }) => stands && !isSack(id)).length).toBeLessThanOrEqual(MAX_CRATES + 5);
       // (One sack at most for each two of them.)
       expect(new Set(first.filter(({ id }) => isSack(id)).map(({ label: { by, opens } }) => `${by.key} ${opens === 'all' ? '' : opens[0].key}`)).size).toBeLessThanOrEqual(6);
       for (const one of PEOPLE) {
@@ -321,6 +350,29 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
         if (oreTotal(mine.ore) > rest) had++;
         room.meetAll();
       }
+      // 🧰 As long as nobody was let do more, nobody took more out of the trunk than they had put
+      // in, but whoever has two tabs, who may have taken the same twice. And whether it stands
+      // there now or not, everybody can have what is for them.
+      const { id: tray } = trunkAt(TRUNK.id)!;
+      const [two, ...others] = PEOPLE.map(({ key }) => countBy(tray, (by) => by === key)).map(({ in: put, out }) => eachOre((kind) => out[kind] - put[kind]));
+      if (!room.let) expect(others.map((more) => eachOre((kind) => Math.max(0, more[kind]))), story).toEqual([noOre(), noOre()]);
+      if (seed % 3 > 0) deleteFurnitureItem(TRUNK.id);
+      room.meetAll();
+      for (const [game, { key }] of PEOPLE.entries()) {
+        room.play(game);
+        const trunk = trunkAt(TRUNK.id)!;
+        const theirs = mayOpen(trunk.label, key) ? trunk.ore : ownInTrunk(trunk);
+        const space = PACK_LIMIT - oreTotal(readPack());
+        expect(tendTrunks() ?? noOre(), story).toEqual(trunk.stands ? noOre() : theirs);
+        const out = await emptyTrunk(tray);
+        expect(typeof out === 'string' ? out : oreTotal(out.took), `${key}\n${story}`).toBe(Math.min(space, oreTotal(theirs)));
+        if (oreTotal(theirs) > space) full = true;
+        else if (oreTotal(theirs) > 0) own++;
+        room.meetAll();
+      }
+      // Then nothing is left in it, if it was all somebody's and they had room for it.
+      if (!room.let && !full && Object.values(two).every((more) => more <= 0)) expect(trunkAt(TRUNK.id)!.ore, story).toEqual(noOre());
+      if (room.let) shared++;
       room.play(0);
       expect(allThereIs(room), story).toEqual(start);
       moved += room.log.filter((line) => / moves [1-9]/.test(line)).length;
@@ -328,9 +380,10 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
     }
     // (The runs come to what they are for: things did move, some of them were taken twice, out
     // of a crate or the room's own, some crates have more in them than they hold, after two
-    // filled them at once, and some had their drawer put away, or something in it.)
+    // filled them at once, some had their drawer put away, or something in it, and some had
+    // something in the trunk, with everybody let take anything and without.)
     expect(moved).toBeGreaterThan(RUNS * 5);
     expect(given).toBeGreaterThan(RUNS);
-    expect([owed, over, short, waits, lost, had, late].every((n) => n > 0), `${[moved, owed, over, short, given, waits, lost, had, late]}`).toBe(true);
+    expect([owed, over, short, waits, lost, had, late, own, shared, RUNS - shared].every((n) => n > 0), `${[moved, owed, over, short, given, waits, lost, had, late, own, shared]}`).toBe(true);
   }, LIMIT_MS);
 });
