@@ -12,6 +12,7 @@
 
 import { ARMS_UNITS, isLight } from './arms';
 import type { Carried, Move } from './arms';
+import { hasArms } from './armsTab';
 import { MAX_CRATES, mayOpen } from './crates';
 import { crateCountOf, crateOf, crates, noteCrateCount } from './cratesDoc';
 import { settleCrates } from './cratesHere';
@@ -23,7 +24,7 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { oreTotal } from './ore';
-import { inArms, keepMoves, movePiece, movesMade, redoMoves, withPack } from './orePack';
+import { forgetMoves, inArms, movePiece, movesMade, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
 
 /** What the game knows of this room beside its records. */
@@ -37,16 +38,17 @@ export interface Around {
 }
 
 /** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
- *  the player's arms are full, somebody else has it by now, it is too big, or a crate that is
- *  too heavy or not theirs to open, the room is not theirs to change, something has to stay in
- *  it, somebody sits on it, or the pack can't be kept. */
-export type Stays = 'coming' | 'bare' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'last' | 'in use' | 'unsaved';
+ *  another tab has the player's arms, or those are full, somebody else has it by now, it is too
+ *  big, or a crate that is too heavy or not theirs to open, the room is not theirs to change,
+ *  something has to stay in it, somebody sits on it, or the pack can't be kept. */
+export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'gone' | 'big' | 'heavy' | 'shut' | 'not yours' | 'last' | 'in use' | 'unsaved';
 
 /** Why nothing at all can be picked up here just now, or null. */
 export function whyNothing(): Stays | null {
   if (!roomStateHere() || buildRoomId() === '') return 'coming';
   // (It would never get any furniture of its own, with something else written in it.)
   if (furnitureDocSize() === 0) return 'bare';
+  if (!hasArms()) return 'elsewhere';
   return inArms() ? 'full' : null;
 }
 
@@ -104,7 +106,7 @@ export async function pickUp(id: string, around: Around): Promise<Carried | Stay
   // gone to another room.)
   return withPack((): Carried | Stays => {
     if (buildRoomId() !== room) return 'gone';
-    settle();
+    settleMoves();
     const why = whyStays(id, around);
     if (why) return why;
     const { kind } = readAllFurniture().get(id)!;
@@ -115,16 +117,17 @@ export async function pickUp(id: string, around: Around): Promise<Carried | Stay
 }
 
 /** Why it stays in the arms: the room is still on its way, or not furnished yet, the arms are
- *  empty, the room is not the player's to furnish, it has as many crates as it can take, or
- *  the ship can't carry what is in this one, there is no floor left, or the pack can't be
- *  kept. */
-export type NotDown = 'coming' | 'bare' | 'empty' | 'not yours' | 'many' | 'load' | 'no floor' | 'unsaved';
+ *  empty, or another tab has them, the room is not the player's to furnish, it has as many
+ *  crates as it can take, or the ship can't carry what is in this one, there is no floor left,
+ *  or the pack can't be kept. */
+export type NotDown = 'coming' | 'bare' | 'empty' | 'elsewhere' | 'not yours' | 'many' | 'load' | 'no floor' | 'unsaved';
 
 /** Why it can't be set down in this room, wherever there is floor; or null if it can. */
 export function whyNotDown({ editsRoom, left }: Omit<Around, 'inUse'>, what = inArms()): NotDown | null {
   if (!roomStateHere() || buildRoomId() === '') return 'coming';
   if (furnitureDocSize() === 0) return 'bare';
   if (!what) return 'empty';
+  if (!hasArms()) return 'elsewhere';
   if (!what.crate) return editsRoom() ? null : 'not yours';
   if (crates().filter(({ stands }) => stands).length >= MAX_CRATES) return 'many';
   // (One that was picked up here was aboard already: the robots may have filled up what it
@@ -137,7 +140,7 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
   const room = buildRoomId();
   return withPack((): { id: string; what: Carried } | NotDown => {
     if (buildRoomId() !== room) return 'coming';
-    settle();
+    settleMoves();
     const what = inArms();
     const why = whyNotDown(around, what);
     if (why || !what) return why ?? 'empty';
@@ -152,46 +155,44 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
   });
 }
 
-/** What this player moved in this room, by whether its records have it. */
+/** What this player moved in this room, by whether its records have it. That is for the tab
+ *  that has their arms. */
 function movesHere(done: boolean): { pack: string; moves: Move[] } {
   const { pack, moves } = movesMade();
   const room = buildRoomId();
-  return { pack, moves: moves.filter((move) => move.room === room && isDone(pack, move) === done) };
+  return { pack, moves: hasArms() ? moves.filter((move) => move.room === room && isDone(pack, move) === done) : [] };
 }
 
 /** Whatever this player picked up and set down in this room is done in its records: looked
  *  at once a second (main.ts tendBuilds), and before they move anything else. */
 export function settleMoves(): void {
   if (!roomStateHere()) return;
-  if (movesHere(false).moves.length > 0) void withPack(settle);
-  else settleCrates();
-}
-
-/** The same inside withPack. */
-function settle(): void {
-  if (!roomStateHere()) return;
   const { pack, moves } = movesHere(false);
-  // (The room may have had it for good, and lost it again: that has to be asked anew.)
-  if (moves.length > 0) redoMoves(moves);
   doMoves(pack, moves, settleCrates);
   settleCrates();
 }
+
+/** Is there nothing that this tab did in the room it is in, and that may not have it for good?
+ *  (Of what it did in one that the player has left, nobody hears from this tab any more.) */
+export const isSettled = (): boolean => movesMade().moves.every(({ room }) => room !== buildRoomId());
 
 /** Whoever keeps the room is asked that often at most, ms. */
 const ASK_MS = 5_000;
 let asked = { at: -Infinity, still: false };
 
-/** What this player moved in this room may go out of their pack once the room has it for good.
+/** What this player moved in this room is no more in their pack once the room has it for good.
  *  `kept`: does whoever keeps the room have all that this game wrote in it, and all that it
- *  has of these other clients? (Another tab may have done it, and this one have heard of it
- *  first.) Looked at once a second, too. */
+ *  has of these other clients? (A tab that is closed by now may have done it.) Looked at once
+ *  a second, too. */
 export async function confirmMoves(kept: (others: readonly number[]) => Promise<boolean>, now = Date.now()): Promise<void> {
   if (!roomStateHere() || asked.still || Math.abs(now - asked.at) < ASK_MS) return;
-  const done = movesHere(true).moves.filter(({ kept }) => !kept);
-  if (done.length === 0) return;
+  const { moves } = movesHere(true);
+  if (moves.length === 0) return;
   asked = { at: now, still: true };
   try {
-    if (await kept(writersOf(done)).catch(() => false)) await withPack(() => keepMoves(done));
+    if (!await kept(writersOf(moves)).catch(() => false)) return;
+    // (The answer comes with all that the room has, and that may have undone one of them.)
+    await withPack(() => { forgetMoves(movesHere(true).moves.filter(({ n }) => moves.some((move) => move.n === n))); });
   } finally {
     asked.still = false;
   }

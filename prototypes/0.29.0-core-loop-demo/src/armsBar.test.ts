@@ -28,12 +28,12 @@ it('says why it stays there, and offers nothing that would not work', () => {
 });
 
 it('has a sentence for every reason', () => {
-  const stays: Stays[] = ['coming', 'bare', 'full', 'gone', 'big', 'heavy', 'shut', 'not yours', 'last', 'in use', 'unsaved'];
-  const down: NotDown[] = ['coming', 'bare', 'empty', 'not yours', 'many', 'load', 'no floor', 'unsaved'];
+  const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'gone', 'big', 'heavy', 'shut', 'not yours', 'last', 'in use', 'unsaved'];
+  const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'many', 'load', 'no floor', 'unsaved'];
   const all = [...stays.map(staysWords), ...down.map(notDownWords), noSeatWords('sit down')];
   for (const text of all) expect(text).toMatch(/^[A-Z][^<]+\.$/);
-  // (The first two are the same either way.)
-  expect(new Set(all).size).toBe(all.length - 2);
+  // (The first three are the same either way.)
+  expect(new Set(all).size).toBe(all.length - 3);
   expect(staysWords('heavy')).toContain('up to 25 units');
   expect(notDownWords('many')).toContain('24 crates');
 });

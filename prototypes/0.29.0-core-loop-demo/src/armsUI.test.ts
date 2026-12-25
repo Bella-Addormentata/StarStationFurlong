@@ -11,6 +11,10 @@ const said = vi.hoisted(() => ({ hints: [] as string[] }));
 vi.mock('./hud', () => ({ showHint: (text: string) => { said.hints.push(text); }, updateDebugHUD: () => undefined }));
 vi.mock('./identity', () => ({ getPlayerId: () => 'ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
+/** Which of the player's tabs has their arms (armsTab.ts), and whether this one said it is done
+ *  with them. */
+const tab = vi.hoisted(() => ({ has: true, tell: () => {}, done: [] as boolean[] }));
+vi.mock('./armsTab', () => ({ hasArms: () => tab.has, subscribeArms: (tell: () => void) => { tab.tell = tell; }, tendArms: (settled: boolean) => { tab.done.push(settled); } }));
 
 import { SLIM } from './armsFloor';
 import type { ArmsUI } from './armsUI';
@@ -44,6 +48,7 @@ let bar: { innerHTML: string; style: Record<string, string>; press(what: string)
 let [edits, atHand, vat] = [true, true, false];
 let changes = 0;
 let otherTab: (e: unknown) => void = () => undefined;
+let comesOrGoes = (): void => undefined;
 let clock = 0;
 const groups = new Map<string, THREE.Group>();
 
@@ -113,6 +118,7 @@ beforeAll(async () => {
   const paint = new Proxy({}, { get: () => () => ({ addColorStop: () => {}, width: 10 }), set: () => true });
   Object.assign(document, {
     getElementById: () => null,
+    addEventListener: (type: string, heard: typeof comesOrGoes) => { if (type === 'visibilitychange') comesOrGoes = heard; },
     createElement: (tag: string) => {
       if (tag !== 'div') return Object.assign(makeElement(tag), { getContext: () => paint });
       let on: ((e: unknown) => Promise<void>) | undefined;
@@ -133,6 +139,7 @@ beforeAll(async () => {
 beforeEach(() => {
   store.clear();
   [edits, atHand, vat, changes] = [true, true, false, 0];
+  [tab.has, tab.done] = [true, []];
   setRoomStateArrivedCheck(() => true);
   bindFloorPlan(new Y.Doc()); // 12 × 12 m
   bindDoorLayoutDoc(new Y.Doc());
@@ -405,6 +412,37 @@ describe('something in the arms', () => {
     otherTab({ key: 'ssf-ore-pack' });
     arms.update(clock += 50);
     expect([holds(), says(), arms.shown()]).toEqual([false, '', null]);
+  });
+
+  it('stays there while the player’s arms are in use in another tab', async () => {
+    await pickUpChair();
+    await run(1);
+    const [bar, spot, told] = [says(), frames(), changes];
+    expect([bar, spot.length]).toEqual([expect.stringContaining('SET IT DOWN'), 1]);
+    tab.has = false;
+    await run(1);
+    expect([says(), frames()]).toEqual(['✋ In your arms: an armchair. You are using your arms in another tab with this game. Go on there, or close that one. ↻ TURN', []]);
+    expect([holds(), arms.shown()?.kind, changes]).toEqual([true, 'armchair-left', told]);
+    arms.key();
+    await run(0.1);
+    expect([inArms()?.id, said.hints.at(-1)]).toEqual(['chair', expect.stringContaining('in another tab')]);
+    // It is its turn, and the next frame knows.
+    arms.update(clock += 500);
+    tab.has = true;
+    arms.update(clock += 50);
+    expect(frames()).toEqual([]);
+    tab.tell();
+    arms.update(clock += 50);
+    expect([says(), frames()]).toEqual([bar, spot]);
+  });
+
+  it('has another tab wait until its room has it for good, and that is looked at as the player comes and goes, too', async () => {
+    comesOrGoes();
+    arms.tend();
+    expect(tab.done).toEqual([true, true, true]);
+    await pickUpChair();
+    comesOrGoes();
+    expect(tab.done.slice(3)).toEqual([false]);
   });
 });
 

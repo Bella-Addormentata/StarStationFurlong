@@ -107,6 +107,8 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   expect(main).toMatch(/bindCratesDoc\(sync\.doc\);[\s\S]{0,200}bindMovesDoc\(sync\.doc\);|bindMovesDoc\(sync\.doc\);[\s\S]{0,200}bindCratesDoc\(sync\.doc\);/);
   const tended = from('function tendBuilds(').slice(0, 2500);
   expect(tended).toMatch(/settleMoves\(\);\s+void confirmMoves\(async \(others\) => \(await yjsSync\?\.confirmOwnWrites\(undefined, undefined, others\)\) \?\? false\);/);
+  // So is which of the player's tabs has their arms, once that is done.
+  expect(main).toMatch(/\n    tendBuilds\(\);\n    arms\?\.tend\(\);\n/);
   // And a fox that is on its way to a seat is asked once more as it gets there.
   expect(world).toContain('seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));');
   expect(world).toContain('onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));');

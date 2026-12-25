@@ -13,11 +13,13 @@ import { oreList, oreTotal } from './ore';
 
 const COMING = 'This room is still coming in: try again in a moment.';
 const BARE = 'Nobody has furnished this module yet. Its owner has to come here first.';
+const ELSEWHERE = 'You are using your arms in another tab with this game. Go on there, or close that one.';
 
 /** Why it stays where it is. */
 export const staysWords = (why: Stays): string => ({
   coming: COMING,
   bare: BARE,
+  elsewhere: ELSEWHERE,
   full: 'Your arms are full. Set down what you have in them first.',
   gone: 'Somebody else was faster.',
   big: 'That is too big to carry in your arms.',
@@ -37,6 +39,7 @@ export const notDownWords = (why: NotDown): string => ({
   coming: COMING,
   bare: BARE,
   empty: 'You have nothing in your arms.',
+  elsewhere: ELSEWHERE,
   'not yours': 'Only who may edit this room can set furniture down in it.',
   many: `There are ${MAX_CRATES} crates in this room already.`,
   load: 'The ship cannot carry what is in this crate.',

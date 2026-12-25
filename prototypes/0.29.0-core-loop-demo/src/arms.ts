@@ -6,8 +6,9 @@
  * A piece of furniture is a record in its room's doc, and nobody can write in two rooms' docs
  * at once. So what is picked up leaves the room for the player's own pack (orePack.ts), as
  * ore does, and it leaves the pack again as it is set down, there or in another room. The
- * pack counts these moves and keeps the last of them. The room has, for each piece, whose move
- * was the last on it (movesDoc.ts), and any that are missing are done on the next visit.
+ * pack counts these moves, and keeps each until its room has it for good. The room has, for
+ * each piece, whose move was the last on it (movesDoc.ts), and any that are missing are done on
+ * the next visit.
  *
  * Two who pick up the same piece without having heard of each other both have it then. What
  * is in a crate the two of them have twice, and the room's record of it owes that (crates.ts).
@@ -62,11 +63,6 @@ export interface Move {
   /** Which move of somebody else's pack was the last on this piece before, if one was: a room
    *  where it still is never heard of this one (movesDoc.ts). */
   after?: string;
-  /** Its room has it for good (armsHere.ts confirmMoves). */
-  kept?: true;
-  /** It was done there once more so many times: somebody who had lost touch had brought back
-   *  what was before it. */
-  again?: number;
   /** Where it was set down. Without this it was picked up. */
   put?: { kind: FurnitureKind; x: number; z: number; rot: Rot; label?: CrateLabel };
 }
@@ -100,9 +96,9 @@ export function asCarried(value: unknown): Carried | null {
 
 /** A move out of a pack, or null for anything else. */
 export function asMove(value: unknown): Move | null {
-  const { n, room, id, after, kept, again, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
+  const { n, room, id, after, put } = (value ?? {}) as Partial<Record<keyof Move, unknown>>;
   if (!Number.isSafeInteger(n) || !isName(room) || !isName(id)) return null;
-  const move: Move = { n: n as number, room, id, ...(isName(after) && { after }), ...(kept === true && { kept: true }), ...(Number.isSafeInteger(again) && { again: again as number }) };
+  const move: Move = { n: n as number, room, id, ...(isName(after) && { after }) };
   if (put === undefined) return move;
   const { kind, x, z, rot, label } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);

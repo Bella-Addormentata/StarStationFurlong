@@ -15,8 +15,9 @@ import { barHtml, notDownWords, staysWords } from './armsBar';
 import type { BarState } from './armsBar';
 import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy } from './armsFloor';
 import type { Spot } from './armsFloor';
-import { pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
+import { isSettled, pickUp, setDown, toPickUp, whyNotDown, whyStays } from './armsHere';
 import type { Around, NotDown } from './armsHere';
+import { subscribeArms, tendArms } from './armsTab';
 import { pickPiece } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
@@ -101,6 +102,14 @@ export class ArmsUI {
     document.body.appendChild(this.bar);
     this.showBar = showLive(this.bar, { html: () => barHtml(this.barState()), press: async (what) => { await this.press(what); } });
     subscribePack(() => { this.packLooked = false; });
+    subscribeArms(() => { this.lookedAt = -Infinity; });
+    document.addEventListener('visibilitychange', () => this.tend());
+    this.tend();
+  }
+
+  /** Once a second: the player's arms go along to whichever tab they look at (armsTab.ts). */
+  tend(): void {
+    tendArms(isSettled());
   }
 
   /** What others see in the player's arms (main.ts players entry). */

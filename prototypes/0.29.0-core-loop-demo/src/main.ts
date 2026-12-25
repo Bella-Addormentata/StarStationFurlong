@@ -4677,6 +4677,7 @@ async function joinRoomAtEpoch(
     }
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
     tendBuilds();
+    arms?.tend();
     tendPower();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and

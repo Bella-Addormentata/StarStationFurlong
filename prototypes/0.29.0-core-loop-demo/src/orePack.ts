@@ -16,7 +16,7 @@
  * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 Of each crate it knows
  * what it put in there and took out (cratesHere.ts), ✋ and it has what the player carries in
  * their arms, with the pieces that they picked up and set down, for as long as it isn't sure
- * that their rooms have heard of it (armsHere.ts).
+ * that their rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -38,11 +38,8 @@ const MAX_HOPPERS = 1024;
 /** 📦 And most crates, the last it was at. Their rooms have the same counts: this is for
  *  what a room never heard of. */
 const MAX_CRATES = 128;
-/** ✋ And most of the pieces its player moved that their rooms may not have for good. The last
- *  so many that they moved are remembered in any case: another tab of the same player that was
- *  out of touch may still turn up with what it had moved before (movesDoc.ts). */
+/** ✋ And most of the pieces its player moved that their rooms may not have for good. */
 const MAX_MOVES = 256;
-const MOVES_REMEMBERED = 64;
 
 const KEY = 'ssf-ore-pack';
 
@@ -274,27 +271,18 @@ export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBo
 /** ✋ What the player has in their arms, or null. */
 export const inArms = (): Carried | null => read().arms;
 
-/** The pieces they picked up and set down that their rooms may not have heard of, with the
+/** The pieces they picked up and set down that their rooms may not have for good, with the
  *  pack's own name. */
 export function movesMade(): { pack: string; moves: readonly Move[] } {
   const { id, moves } = read();
   return { pack: id, moves };
 }
 
-/** Their rooms have these for good (inside withPack)… */
-export const keepMoves = (moves: readonly Move[]): void => noteMoves(moves, (move) => ({ ...move, kept: true }));
-
-/** …or these were done there once more, and may not be there for good (inside withPack). */
-export const redoMoves = (moves: readonly Move[]): void => noteMoves(moves, ({ kept, ...move }) => ({ ...move, again: (move.again ?? 0) + 1 }));
-
-/** (Of one that was done once more by now, nothing is known that was said of it before.) */
-function noteMoves(moves: readonly Move[], note: (move: Move) => Move): void {
+/** Their rooms have these for good (inside withPack). */
+export function forgetMoves(done: readonly Move[]): void {
   const pack = read();
-  write({ ...pack, moves: pack.moves.map((one) => (moves.some(({ n, again }) => n === one.n && again === one.again) ? note(one) : one)) });
+  write({ ...pack, moves: pack.moves.filter(({ n }) => !done.some((move) => move.n === n)) });
 }
-
-/** The list without the older ones that nobody needs any more. */
-const lately = (moves: readonly Move[]): Move[] => moves.filter(({ kept }, i) => !kept || i >= moves.length - MOVES_REMEMBERED);
 
 /** What a room has down of a piece and a pack: the last move there out of that pack, the last
  *  on this piece if it was out of another (movesDoc.ts), and what went between the two if it
@@ -324,8 +312,8 @@ export function movePiece(
   const before = pack.moves.find((one) => one.room === where.room && one.id === where.id);
   const after = room.after ?? before?.after;
   const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
-  const moves = lately([...pack.moves.filter((one) => one !== before), move]);
-  if (moves.filter(({ kept }) => !kept).length > MAX_MOVES) return null;
+  const moves = [...pack.moves.filter((one) => one !== before), move];
+  if (moves.length > MAX_MOVES) return null;
   const way = takes ? 'out' : 'in';
   const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
   const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;

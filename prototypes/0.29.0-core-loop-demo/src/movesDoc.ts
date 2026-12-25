@@ -8,11 +8,10 @@
  * what is in it if it is a crate (cratesDoc.ts). So a game that was cut off finds out on its
  * next visit which of its moves nobody ever heard of (armsHere.ts settleMoves).
  *
- * One player may have two tabs open, which are two games with the same pack. Where two games
- * move a piece before they hear from each other, one of them has the last word in the end, and
- * in both maps it is the same one, as whatever is changed there is written here as well (what
- * somebody moves in edit mode, too: furnitureDoc.ts). So what is written here is what became of
- * the piece. If that is less than a pack knows of, it is done again.
+ * Where two players move a piece before they hear from each other, one of them has the last word
+ * in the end, and in both maps it is the same one, as whatever is changed there is written here
+ * as well (what somebody moves in edit mode, too: furnitureDoc.ts). So what is written here is
+ * what became of the piece. If that is less than a pack knows of, it is done again.
  *
  * Rebinds per join from main.ts, like furnitureDoc.
  */
