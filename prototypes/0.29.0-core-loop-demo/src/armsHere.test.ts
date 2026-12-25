@@ -12,7 +12,8 @@ const tab = vi.hoisted(() => ({ has: true }));
 vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 
 import { ARMS_UNITS, JACK } from './arms';
-import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
+import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
+import type { Cargo } from './cargo';
 import { MAX_CRATES } from './crates';
 import { bindCratesDoc, crateOf, drawerAt, unitsInCrates } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, type FindSpot } from './cratesHere';
@@ -282,6 +283,11 @@ describe('a crate', () => {
 
 describe('🏬 a rack', () => {
   const bay = (no: number): FindSpot => () => ({ x: 3, z: -2, rot: 2, bay: `rack:${no}` });
+
+  it('has a button for just what is in the crate: 5 beams are not 5 plates', () => {
+    const told = (ore: Cargo): string => quoteFor({ kind: 'cargo-crate', id: 'crate-x', room: 'other', crate: { label: { by: ann, at: 1, opens: 'all' }, ore } }, room());
+    expect(told({ ...noOre(), beam: 5 })).not.toBe(told({ ...noOre(), plate: 5 }));
+  });
 
   it('takes a crate where it says, and on the floor of a full room none', async () => {
     await pickUp(await crate(5), room());
