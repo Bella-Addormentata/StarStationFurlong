@@ -12,8 +12,8 @@
  *
  * Nothing is written while the robots simply dig. A game aboard writes the
  * book when a robot joins them or stops, when the ship reaches the rocks or
- * leaves them, when it is made longer or shorter, when a new day's rocks are up,
- * and when a hopper is emptied.
+ * leaves them, when it is made longer or shorter, when there is more or less in
+ * its crates, when a new day's rocks are up, and when a hopper is emptied.
  * With nobody aboard, whoever comes next works out what was dug meanwhile.
  *
  * Each game (every time a page joins the room) has keys of its own, and clears
@@ -28,12 +28,13 @@
  * began a book have one each, and one made of the two keeps both: then the same
  * pack may have a count for either, and all of that came out of the one hopper.
  *
- * Which robots dig is in the `robot` map (robotDoc.ts), as their routine, and
- * how big the ship is in `floorPlan` (floorPlanDoc.ts). Rebinds per join from
- * main.ts, like oreDoc.
+ * Which robots dig is in the `robot` map (robotDoc.ts), as their routine, how
+ * big the ship is in `floorPlan` (floorPlanDoc.ts), and what its crates have in
+ * them in `crates` (cratesDoc.ts). Rebinds per join from main.ts, like oreDoc.
  */
 
 import * as Y from 'yjs';
+import { unitsInCrates } from './cratesDoc';
 import { DEFAULT_DIMS, isRoomDims } from './floorPlanDoc';
 import { ORES, asOreCount, moreOre, mostOre, noOre } from './ore';
 import type { OreCount } from './ore';
@@ -235,13 +236,16 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
   return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** What the ship has in its hoppers as of now. */
+/** What the ship has in its hoppers as of now, and in its crates. */
 export function shipLoad(now = Date.now()): ShipLoad {
-  const book = digNow(now)?.book;
+  const robots = digNow(now)?.book.robots ?? {};
+  const doc = ensureMap().doc!;
+  const cargo = unitsInCrates(doc);
   return {
-    robots: Object.values(book?.robots ?? {}).filter((r) => r.works).length,
-    units: book ? loadOf(book) : 0,
-    limit: loadLimit(tilesOf(ensureMap().doc!)),
+    robots: Object.values(robots).filter((r) => r.works).length,
+    units: loadOf({ robots, cargo }),
+    cargo,
+    limit: loadLimit(tilesOf(doc)),
   };
 }
 
@@ -308,7 +312,9 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
   const { book: was, read, world } = readRecords(map, now);
-  const ship: ShipNow = { crew: crewOf(doc), stay, tiles: tilesOf(doc), hasDock: (dock) => robotDockPlaced(doc, dock) };
+  const ship: ShipNow = {
+    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo: unitsInCrates(doc), hasDock: (dock) => robotDockPlaced(doc, dock),
+  };
   const taken = owed(map, was);
   if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;
   doc.transact(() => {

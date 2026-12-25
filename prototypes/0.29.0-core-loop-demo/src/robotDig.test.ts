@@ -28,8 +28,9 @@ const ironOf = (...docks: string[]): DigCrew => new Map(docks.map((d) => [d, 'ir
 /** Where a test has the ship: at the Silent Ring, unless it says the moon. */
 type Where = Partial<NonNullable<ShipStay>> | null;
 const stayOf = (where: Where): ShipStay => where && { site: 'ring', ...where };
-/** The rest of the ship: it has all its docks, and more floor than there is ore. */
-const VAST = { tiles: 1000, hasDock: () => true };
+/** The rest of the ship: it has all its docks, more floor than there is ore, and
+ *  nothing in crates. */
+const VAST = { tiles: 1000, cargo: 0, hasDock: () => true };
 const write = (book: DigBook | null, now: number, crew: DigCrew, where: Where = {}, world = alone, ship: Partial<ShipNow> = {}): DigBook =>
   bookAt(book, now, { ...VAST, crew, stay: stayOf(where), world, name: () => 'ship1', ...ship });
 const isOld = (book: DigBook | null, crew: DigCrew, where: Where, now: number, ship: Partial<ShipNow> = {}): boolean =>
@@ -249,8 +250,11 @@ describe('the book', () => {
     expect(isOld(book, crew, null, NOW)).toBe(true);
     expect(isOld(book, crew, { until: NOW }, NOW)).toBe(true);
     expect(isOld(book, crew, {}, NOW + 13 * 60 * MIN)).toBe(true);
-    // The ship is longer now, or a dock is not aboard, or back.
+    // The ship is longer now, or has more in its crates, or less; or a dock is not
+    // aboard, or back.
     expect(isOld(book, crew, {}, NOW, { tiles: 4 })).toBe(true);
+    const stocked = write(book, NOW, crew, {}, alone, { cargo: 7 });
+    expect([isOld(book, crew, {}, NOW, { cargo: 7 }), isOld(stocked, crew, {}, NOW, { cargo: 7 }), isOld(stocked, crew, {}, NOW)]).toEqual([true, false, true]);
     const without = { hasDock: (dock: string) => dock !== 'b' };
     const left = write(book, NOW, crewOf('a'), {}, alone, without);
     expect([isOld(left, crewOf('a'), {}, NOW, without), isOld(left, crewOf('a'), {}, NOW)]).toEqual([false, true]);
@@ -331,6 +335,20 @@ describe('what the ship can carry', () => {
       const byHand = () => new Map([[id, units - (gone[id] ?? 0)]]);
       expect(digOn(book, midnight + 5 * MIN, { byHand }).dug).toEqual(gone);
     }
+  });
+
+  it('counts what is in its crates, from when that is written down', () => {
+    const crew = crewOf('a', 'b');
+    const first = digOn(on(crew), NOW + 10 * MIN, alone).book;
+    const stocked = write(first, NOW + 10 * MIN, crew, {}, alone, { ...SHIP, cargo: 60 });
+    expect([loadOf(first), stocked.cargo, loadOf(stocked)]).toEqual([20, 60, 80]);
+    const full = digOn(stocked, NOW + 40 * MIN, alone);
+    expect([loadOf(full.book), full.laden, doing(full.book)]).toEqual([100, NOW + 20 * MIN, ['laden', 'laden']]);
+    // What was dug by then stays dug, whatever is put into the crates or comes out.
+    const over = write(full.book, NOW + 40 * MIN, crew, {}, alone, { ...SHIP, cargo: 90 });
+    expect([loadOf(over), got(digOn(over, NOW + 80 * MIN, alone).book, 'a')]).toEqual([130, 20]);
+    const out = write(over, NOW + 80 * MIN, crew, {}, alone, SHIP);
+    expect([out.cargo, loadOf(out), loadOf(digOn(out, NOW + 90 * MIN, alone).book)]).toEqual([undefined, 40, 60]);
   });
 
   it('is more once the ship is made longer, and no ore is lost when it is made shorter', () => {
@@ -560,6 +578,8 @@ describe('what others wrote', () => {
 
   it('is read as it was written', () => {
     expect(asDigBook(JSON.parse(JSON.stringify(book)))).toEqual(book);
+    expect(asDigBook({ ...book, cargo: 4000 })).toEqual({ ...book, cargo: 4000 });
+    for (const cargo of [-1, 2.5, 'lots', Infinity]) expect(asDigBook({ ...book, cargo })).toEqual(book);
   });
 
   it('is nothing if it is no book', () => {

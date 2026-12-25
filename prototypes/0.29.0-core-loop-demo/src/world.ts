@@ -211,6 +211,7 @@ import {
   coinPusherGearCard,
   createRobotDockUI,
   createCloneVatUI,
+  cargoLeft,
   type CloneVatHome,
   createDeparturesBoardUI,
   readDepartureScreen,
@@ -313,6 +314,10 @@ import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
 import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
+import type { Crate, Named } from "./crates";
+import { showCrate } from "./crateBuild";
+import { crateOf, crates } from "./cratesDoc";
+import { createCrateUI } from "./crateUI";
 import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
@@ -4902,6 +4907,7 @@ export class World {
     this.updateHydrogen();
     this.updateWater(deltaTime);
     this.updatePlants(deltaTime);
+    this.updateCrates();
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc
@@ -5052,6 +5058,26 @@ export class World {
       if (rack && showPlants(rack, sownOn(id), now, deltaTime)) this.plantsGo = true;
     }
   }
+
+  /** 📦 What is in each crate and what it says on it, whenever anything about the
+   *  crates changes, and on one that has only just come to stand there. */
+  private cratesShown: readonly Crate[] = [];
+  private cratesDrawn = new WeakSet<THREE.Group>();
+  private updateCrates(): void {
+    const now = crates();
+    const same = now === this.cratesShown;
+    this.cratesShown = now;
+    for (const { id, kind } of FURNITURE) {
+      const group = kind === "cargo-crate" ? this.furnitureGroups.get(id) : undefined;
+      if (!group || (same && this.cratesDrawn.has(group))) continue;
+      this.cratesDrawn.add(group);
+      showCrate(group, crateOf(id));
+    }
+  }
+
+  /** 📦 Who there is to pick from as somebody says who else may open their crate (main.ts
+   *  sets it). */
+  public peopleToName: () => readonly Named[] = () => [];
 
   public remotePlayers: Map<string, RemoteAvatar> = new Map();
 
@@ -8249,6 +8275,16 @@ export class World {
 
     if (device.kind === "plantRack") {
       deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId, (crop) => this.eat(crop)));
+      return;
+    }
+
+    if (device.kind === "cargoCrate") {
+      deviceFocus.beginFocus(this.player, device, createCrateUI({
+        itemId: deviceId,
+        left: cargoLeft,
+        people: () => this.peopleToName(),
+        editsRoom: () => canEditRoom().ok,
+      }));
       return;
     }
 

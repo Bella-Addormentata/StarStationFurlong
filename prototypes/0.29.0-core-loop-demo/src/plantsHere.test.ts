@@ -227,7 +227,7 @@ describe('the panel of the rack', () => {
   function atRack() {
     const picked: string[] = [];
     let press: ((e: unknown) => Promise<void>) | undefined;
-    const panel = { style: {}, innerHTML: '', addEventListener: (_: string, on: typeof press) => { press = on; }, querySelector: () => null, remove: () => undefined };
+    const panel = { style: {}, innerHTML: '', addEventListener: (_: string, on: typeof press) => { press = on; }, querySelector: () => null, contains: () => false, remove: () => undefined };
     vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
     createPlantRackUI('r', (crop) => picked.push(crop)).mount({ appendChild: () => undefined } as unknown as HTMLElement);
     return { panel, picked, press: (what: string) => press!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };

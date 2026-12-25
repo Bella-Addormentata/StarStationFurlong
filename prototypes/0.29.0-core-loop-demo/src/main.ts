@@ -13,6 +13,12 @@ import { tickDigField } from "./digField";
 import { bindOreDoc } from "./oreDoc";
 import { settleMade } from "./workshopSession";
 import { bindWaterDoc } from "./waterDoc";
+import { toPickFrom, type Named } from "./crates";
+import { bindCratesDoc } from "./cratesDoc";
+import { leftForMe, settleCrates } from "./cratesHere";
+import { leftForYou } from "./cratePanel";
+import { renderPackApp } from "./packApp";
+import { spotFacingPlayer } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
@@ -3238,8 +3244,9 @@ function tellOwnerOfAsks(): void {
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
- *  water, ⛽ and the fuel made here of it in the tanks, ⛏️ and the ship's robots
- *  dig for as long as it is among the rocks.
+ *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
+ *  is in there, and they hear of one that was left for them, ⛏️ and the ship's
+ *  robots dig for as long as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3247,6 +3254,9 @@ function tendBuilds(): void {
     settleMade();
     settleWater();
     settleIceFuel();
+    settleCrates();
+    const left = leftForMe();
+    if (left.length > 0) showHint(leftForYou(left), 7000);
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3956,6 +3966,7 @@ async function joinRoomAtEpoch(
   forgetRoomPanels(); // before the furniture lands, which queues a look at them
   bindWaterDoc(sync.doc); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
+  bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)
   // rides the room doc too. Rebinds per join RIGHT AFTER furniture — a helm
@@ -7374,6 +7385,7 @@ async function accessBeamTransport(
  * (docking.ts never imports main.ts — existing callback-wiring pattern).
  */
 function wireAdapterTransit(): void {
+  world.peopleToName = peopleToName;
   world.onAdapterTransit = (seed, departureDoorId) => {
     dropVatLook();
     void transitTo(seed, departureDoorId);
@@ -11595,7 +11607,8 @@ function setupSpacePhoneOverlay() {
     | "tools"
     | "tv"
     | "camera"
-    | "plans";
+    | "plans"
+    | "pack";
   const phoneViewMeta: Record<
     PhoneViewId,
     { elId: string; title: string; subtitle: string }
@@ -11672,6 +11685,12 @@ function setupSpacePhoneOverlay() {
       elId: "phone-app-plans",
       title: "🧭 PLANS",
       subtitle: "Flight plans · share or fly them",
+    },
+    // 🎒 What the player carries, and the room's crates (packApp.ts).
+    pack: {
+      elId: "phone-app-pack",
+      title: "🎒 PACK",
+      subtitle: "Your ore · crates in this room",
     },
   };
   /** Sub-views return to their parent on BACK instead of jumping home. */
@@ -11902,6 +11921,21 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-plans");
       if (view) {
         renderPlansApp(view);
+        view.focus({ preventScroll: true });
+      }
+    }
+    // 🎒 The pack, and the crates here. One that was put down is there to see.
+    if (id === "pack") {
+      const view = document.getElementById("phone-app-pack");
+      if (view) {
+        renderPackApp(view, {
+          find: (item) => world && spotFacingPlayer(world, item),
+          editsRoom: () => canEditRoom().ok,
+          done: (text) => {
+            putPhoneAway();
+            showHint(text, 5000);
+          },
+        });
         view.focus({ preventScroll: true });
       }
     }
@@ -14075,17 +14109,31 @@ const verifiedCertCache = new Set<string>(); // memo of (keyB64|name|keySig) alr
 function harvestRoomPlayersIntoMesh(players: {
   forEach: (cb: (v: unknown) => void) => void;
 }): void {
-  players.forEach((value) => {
-    const e = value as Partial<PlayerEntry>;
-    if (!e.keyB64 || !e.keySig || !e.name) return;
-    // Memoize the Ed25519 verify so a busy players map (a name/outfit edit fires
-    // the observer) doesn't re-verify every entry each change (review perf).
-    const cacheKey = `${e.keyB64}|${e.name}|${e.keySig}`;
-    if (verifiedCertCache.has(cacheKey)) return; // verified + recorded already
-    if (!verifyNameCert(e.name, e.keyB64, e.keySig)) return;
-    verifiedCertCache.add(cacheKey);
-    recordPeer({ pub: e.keyB64, name: e.name, hints: null, trust: "room" });
-  });
+  players.forEach((value) => { provenPlayer(value); });
+}
+
+/** Whose players entry this is, by their key, if that backs the name in it. */
+function provenPlayer(value: unknown): Named | null {
+  const e = (value ?? {}) as Partial<PlayerEntry>;
+  if (!e.keyB64 || !e.keySig || !e.name) return null;
+  const player = { key: e.keyB64, name: e.name };
+  // Memoize the Ed25519 verify so a busy players map (a name/outfit edit fires
+  // the observer) doesn't re-verify every entry each change (review perf).
+  const cacheKey = `${e.keyB64}|${e.name}|${e.keySig}`;
+  if (verifiedCertCache.has(cacheKey)) return player; // verified + recorded already
+  if (!verifyNameCert(e.name, e.keyB64, e.keySig)) return null;
+  verifiedCertCache.add(cacheKey);
+  recordPeer({ pub: e.keyB64, name: e.name, hints: null, trust: "room" });
+  return player;
+}
+
+/** 📦 The players to pick from who else may open a crate (crateUI.ts): those whose fox is
+ *  in the room, as far as their key backs their name, and then friends. */
+function peopleToName(): readonly Named[] {
+  const here = new Set([...remoteLastSeen].filter(([, at]) => heardOf(at)).map(([peer]) => laneOfPeerId(peer)));
+  const entries = [...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>;
+  const near = entries.filter((e) => typeof e?.lane === "string" && here.has(e.lane)).map(provenPlayer);
+  return toPickFrom(near, listFriends().map(({ pub, name }) => ({ key: pub, name })), getIdentityPub());
 }
 
 // ── ✍️ Room chat lines, signed (chat rooms plan, slice 1) ─────────────────────

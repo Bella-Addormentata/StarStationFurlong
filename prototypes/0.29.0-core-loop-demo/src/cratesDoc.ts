@@ -1,0 +1,119 @@
+/**
+ * 📦 `crates` map binding: the crates in this room (crates.ts).
+ *
+ *   `crate:<id>`       → what it says on it: whose it is, and who may open it
+ *   `pack:<id>:<pack>` → all that ever went out of one player's pack into it, and all
+ *                        that came back
+ *
+ * Where a crate stands is in the `furniture` map, under the same id, as for any other
+ * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
+ * or as a whole new set of furniture came in. What is in it stays in it, and it can be put
+ * out again. So neither entry is ever taken out of here: a game that lost touch may
+ * still put something into a crate that everybody else saw put away.
+ *
+ * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
+ * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
+ *
+ * Rebinds per join from main.ts, like furnitureDoc.
+ */
+
+import * as Y from 'yjs';
+import { MOST_CRATED, asCrateCount, asCrateLabel, inCrate, mostCount, noCount } from './crates';
+import type { Crate, CrateCount, CrateLabel } from './crates';
+import type { FurnitureItem } from './furniture';
+import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
+import { oreTotal } from './ore';
+
+/** (Nothing but a crate has an id like a crate's: whoever puts one out again writes over
+ *  whatever has that id.) */
+const LABEL = /^crate:(crate-\w{1,16})$/;
+const COUNT = /^pack:(crate-\w{1,16}):\w{1,16}$/;
+
+let boundDoc: Y.Doc | null = null;
+let visit = 0;
+let seen: readonly Crate[] | null = null;
+const listeners = new Set<(mine: boolean) => void>();
+
+const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
+
+export function bindCratesDoc(doc: Y.Doc): void {
+  boundDoc = doc;
+  visit++;
+  const maps = ['crates', 'furniture'].map((of) => doc.getMap(of));
+  // Before anybody hears of a change, or who hears of it first would still read the old list.
+  doc.on('beforeObserverCalls', ({ changed }: Y.Transaction) => { if (maps.some((map) => (changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null; });
+  for (const map of maps) map.observe((_, { local }) => tell(local));
+  seen = null;
+  tell(false);
+}
+
+function tell(mine: boolean): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(mine);
+    } catch (err) {
+      console.error('[crates] listener threw during doc notify:', err);
+    }
+  }
+}
+
+/** Told of every change to the crates and to where they stand; `mine`: this game's own. */
+export function subscribeCrates(listener: (mine: boolean) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Which room, or visit to one, these are the crates of: another number each time. */
+export const cratesVisit = (): number => visit;
+
+/** All crates in this room, the oldest first: the same list for as long as nothing changes. */
+export function crates(): readonly Crate[] {
+  return docAlive() ? (seen ??= cratesIn(boundDoc!)) : [];
+}
+
+function cratesIn(doc: Y.Doc): Crate[] {
+  const labels: Array<[string, CrateLabel]> = [];
+  const counts = new Map<string, CrateCount[]>();
+  const countsOf = (id: string): CrateCount[] => counts.get(id) ?? counts.set(id, []).get(id)!;
+  for (const [key, value] of doc.getMap('crates').entries()) {
+    const labelled = LABEL.exec(key)?.[1];
+    const label = labelled ? asCrateLabel(value) : null;
+    if (label) labels.push([labelled!, label]);
+    const counted = COUNT.exec(key)?.[1];
+    const count = counted ? asCrateCount(value) : null;
+    if (count) countsOf(counted!).push(count);
+  }
+  labels.sort(([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1));
+  return labels.map(([id, label]) => ({
+    id, label, ...inCrate(countsOf(id)), stands: placedFurnitureIn(doc, id)?.kind === 'cargo-crate',
+  }));
+}
+
+export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
+
+/** Units in all the crates of this room together, or of the one that is given, those put away
+ *  too: they are aboard a ship like the rest. */
+export const unitsInCrates = (doc = boundDoc): number =>
+  Math.min(MOST_CRATED, (doc === boundDoc ? crates() : cratesIn(doc!)).reduce((sum, { ore }) => sum + oreTotal(ore), 0));
+
+/** What the room has down between one pack and a crate… */
+export function crateCountOf(id: string, pack: string): CrateCount {
+  return (docAlive() && asCrateCount(boundDoc!.getMap('crates').get(`pack:${id}:${pack}`))) || noCount();
+}
+
+/** …and note all there ever was, as the pack has it; written where the room has less. */
+export function noteCrateCount(id: string, pack: string, all: CrateCount): void {
+  if (!docAlive()) return;
+  const was = crateCountOf(id, pack);
+  const is = mostCount(was, all);
+  if (oreTotal(is.in) + oreTotal(is.out) > oreTotal(was.in) + oreTotal(was.out)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, is);
+}
+
+/** Write what it says on a crate, and where it stands if `item` says so, both at once. */
+export function writeCrate(id: string, label: CrateLabel, item?: FurnitureItem): void {
+  if (!docAlive()) return;
+  boundDoc!.transact(() => {
+    boundDoc!.getMap('crates').set(`crate:${id}`, label);
+    if (item) writeFurnitureItem(item);
+  });
+}

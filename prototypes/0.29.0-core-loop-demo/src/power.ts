@@ -67,7 +67,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   // These take none.
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
-  'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0,
+  'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0, 'cargo-crate': 0,
   'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
   'birthday-banner': 0, 'party-standing-table': 0, 'palm-tree': 0, 'parasol': 0, 'sun-lounger': 0, 'surfboard': 0,
   'beach-towel': 0, 'beach-ball': 0, 'beach-crate': 0, 'tiki-torch': 0, 'tiki-bar-counter': 0, 'tiki-bar-stool': 0,
@@ -186,6 +186,8 @@ export interface PowerNews {
   co2Tank?: number;
   /** 💧 The ice that was brought to it, and its pools (water.ts). */
   water?: WaterNews;
+  /** 📦 How many units there are in its crates (crates.ts). */
+  crated?: number;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */
   at?: number;
@@ -200,12 +202,13 @@ const MAX_W = 10_000_000;
 const MAX_PORTS = 64;
 const MAX_DOOR_ID = 128;
 
+/** (The units in its crates are as whole, and as few.) */
 const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_W;
 
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, crated, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
@@ -221,6 +224,7 @@ export function cleanPower(v: unknown): PowerNews | undefined {
     ...(air && { air }),
     ...(isWatts(co2Tank) && co2Tank > 0 && { co2Tank }),
     ...(water && { water }),
+    ...(isWatts(crated) && crated > 0 && { crated }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };
 }

@@ -75,7 +75,7 @@ interface BuildRoom {
   robots: readonly string[];
 }
 
-type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'outside' | 'ice' | 'blocked'>;
+type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'outside' | 'ice' | 'crated' | 'blocked'>;
 
 /** What a job of `steps` takes, and what of it the room has. */
 export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
@@ -102,7 +102,7 @@ export function apartNeedsHtml(room: BuildRoom, m: Joined): string {
   return `
     <div><b style="color:#f0c060;">🔧 ${esc(m.name)}</b>, ${sizeText(m.dims)}</div>
     ${m.blocked ? `<div style="color:${SHORT};">It can't be taken apart now: ${esc(m.blocked)}.</div>` : `
-    <div>The robots can take it apart. Its ${materialList(apartBill(m.dims, m.outside))} come back to this room${m.outside.length > 0 ? `, those of the ${fittingCount(m.outside)} on it too` : ''}, and what is inside goes with it.${m.ice > 0 ? ` So does the water of the ${m.ice.toLocaleString('en-US')} ice that went in there, unless that is taken out there first.` : ''}</div>
+    <div>The robots can take it apart. Its ${materialList(apartBill(m.dims, m.outside))} come back to this room${m.outside.length > 0 ? `, those of the ${fittingCount(m.outside)} on it too` : ''}, and what is inside goes with it.${m.ice > 0 ? ` So does the water of the ${m.ice.toLocaleString('en-US')} ice that went in there, unless that is taken out there first.` : ''}${m.crated > 0 ? ` 📦 There is something in crates there: ${m.crated.toLocaleString('en-US')} unit${m.crated === 1 ? '' : 's'}. Have that taken out first.` : ''}</div>
     ${jobNeedsHtml(room, apartSteps(m.dims, m.outside))}`}`;
 }
 

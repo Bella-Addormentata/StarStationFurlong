@@ -136,7 +136,9 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 import { readShipRoute, routeRulesFlightNow } from './shipRoute';
 import { isRouteRunning } from './pilotRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { noOre, oreTotal } from './ore';
+import { noOre, oreList, oreTotal } from './ore';
+import { crateOf } from './cratesDoc';
+import { isMine } from './cratesHere';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -2758,6 +2760,14 @@ class RoomEditController {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
       return;
     }
+    // 📦 Nor one's own crate with something in it. Somebody else's goes with all that
+    // is in it, and they can put it out again (cratesHere.ts putOutAgain).
+    const crate = crateOf(itemId);
+    const crated = oreTotal(crate?.ore ?? noOre());
+    if (crate && crated > 0 && isMine(crate)) {
+      showHint("CAN'T REMOVE — there is something in your crate. Walk up to it and take that out first.", 3200);
+      return;
+    }
     let routeRuns = false;
     try {
       routeRuns = isRouteRunning(readShipRoute());
@@ -2833,8 +2843,9 @@ class RoomEditController {
     const idx = FURNITURE.findIndex((i) => i.id === itemId);
     if (idx !== -1) FURNITURE.splice(idx, 1);
 
-    // 5. Stow in the per-room furniture inventory.
-    addToRoomInventory(activeRoomId(), item.kind);
+    // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
+    // name on it, and comes from the PACK page of a phone.
+    if (item.kind !== 'cargo-crate') addToRoomInventory(activeRoomId(), item.kind);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
     //    stands, AND devices bake world-space fronts/poses off the fresh grid).
@@ -2862,6 +2873,12 @@ class RoomEditController {
     // 🖍 …and a chalkboard's marks with it.
     if (isChalkboardKind(item.kind)) forgetChalkboard(itemId);
 
+    if (item.kind === 'cargo-crate') {
+      showHint(crate && crated > 0
+        ? `Put ${crate.label.by.name}'s crate away, with ${oreList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
+        : 'The empty crate is gone.', 4200);
+      return;
+    }
     showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).`, 3200);
   }
 

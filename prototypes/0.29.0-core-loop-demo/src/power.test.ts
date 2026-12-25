@@ -89,6 +89,11 @@ describe('the news a module gives of it', () => {
     for (const co2Tank of [0, -1, 1.5, NaN, '5', null]) expect(cleanPower({ use: 1, make: 1, co2Tank })).toEqual({ use: 1, make: 1 });
   });
 
+  it('takes along how much is in its crates, if anything', () => {
+    expect(cleanPower({ use: 1, make: 1, crated: 45 })).toEqual({ use: 1, make: 1, crated: 45 });
+    for (const crated of [0, -1, 1.5, NaN, '5', null, 1e12]) expect(cleanPower({ use: 1, make: 1, crated })).toEqual({ use: 1, make: 1 });
+  });
+
   it.each([
     null, 'x', {}, { use: 1 }, { use: -1, make: 1 }, { use: 1.5, make: 1 }, { use: NaN, make: 1 }, { use: 1, make: Infinity }, { use: 1e12, make: 1 },
   ])('%j makes no sense', (v) => {

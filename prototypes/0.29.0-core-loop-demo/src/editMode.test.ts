@@ -3271,6 +3271,9 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
       // diggerAt works out what is in a mining robot's hopper by now.
       './robotDigDoc': ['diggerAt'],
+      // crateOf adds up what is in a crate; isMine compares a key.
+      './cratesDoc': ['crateOf'],
+      './cratesHere': ['isMine'],
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],

@@ -232,17 +232,17 @@ describe("a ship's mining robots", () => {
     };
     withHelm((p) => {
       const row = { innerHTML: '' };
-      Object.assign(p, { querySelector: (sel: string) => (sel === '[data-helm-mining]' && p.innerHTML.includes('data-helm-mining') ? row : null) });
-      expect(p.innerHTML).not.toContain('MINING');
+      Object.assign(p, { querySelector: (sel: string) => (sel === '[data-helm-cargo]' && p.innerHTML.includes('data-helm-cargo') ? row : null) });
+      expect(p.innerHTML).not.toContain('CARGO');
       set('dig');
       vi.advanceTimersByTime(1000);
-      expect(p.innerHTML).toContain('1 robot · 0 of 100 units of ore');
+      expect(p.innerHTML).toContain('1 robot mining · 0 of 100 units of ore');
       set('idle');
       vi.advanceTimersByTime(1000);
-      expect(p.innerHTML).not.toContain('MINING');
+      expect(p.innerHTML).not.toContain('CARGO');
       set('dig');
       vi.advanceTimersByTime(3 * 60_000);
-      expect(row.innerHTML).toContain('1 robot · 3 of 100 units of ore');
+      expect(row.innerHTML).toContain('1 robot mining · 3 of 100 units of ore');
     });
   });
 });

@@ -1,0 +1,132 @@
+/**
+ * 📦 Crates: how players hand each other ore and ice, and where they keep what their
+ * packs have no room for.
+ *
+ * A crate stands in a room and holds CRATE_LIMIT units, any mix. Anybody there may put
+ * something in. It is opened by whoever put it down, and by those they let: players they
+ * name, or everybody. Anyone else can take back what they put in by mistake, for as long as
+ * they are still at it, and no more.
+ *
+ * What is in a crate is never written down as such. Each pack has a count of all that ever
+ * went out of it into which crate, and of all that came back (orePack.ts), the room has the
+ * counts of all packs beside each other (cratesDoc.ts), and what went in, less what came
+ * out, is in there. So no game ever writes over what another did. Two who take the last
+ * unit without having heard of each other both have it: the crate `owes` one then, and the
+ * next one put in makes up for that.
+ *
+ * Pure: no DOM, no docs. Pinned by crates.test.ts.
+ */
+
+import { asOreCount, eachOre, lessOre, moreOre, mostOre, noOre } from './ore';
+import type { OreCount } from './ore';
+import { peerName } from './peerName';
+
+/** Units a crate holds: a whole pack. */
+export const CRATE_LIMIT = 50;
+/** Most crates that stand in one room. */
+export const MAX_CRATES = 24;
+/** Most players named on one. */
+export const MAX_NAMED = 8;
+/** Most units taken for real in all the crates of a room together, whatever others wrote. */
+export const MOST_CRATED = 1_000_000;
+/** As long as a player's name may be (identity.ts). */
+const MAX_NAME = 24;
+
+/** A player, by their identity key, with the name they had. */
+export interface Named {
+  key: string;
+  name: string;
+}
+
+/** What it says on a crate. */
+export interface CrateLabel {
+  /** Whose it is: who put it down. */
+  by: Named;
+  /** When that was, ms. */
+  at: number;
+  /** Who else may open it: 'all', or those named. */
+  opens: 'all' | readonly Named[];
+}
+
+/** All that ever went out of one pack into a crate, and all that came back. */
+export interface CrateCount {
+  in: OreCount;
+  out: OreCount;
+}
+
+export interface Crate {
+  id: string;
+  label: CrateLabel;
+  /** What is in it. */
+  ore: OreCount;
+  /** What was taken out of it twice, and has to be put in before anything more is in it. */
+  owes: OreCount;
+  /** It stands in the room. One that doesn't was put away, with what is in it. */
+  stands: boolean;
+}
+
+export const noCount = (): CrateCount => ({ in: noOre(), out: noOre() });
+
+/** The higher of two counts of one pack, which only ever go up. */
+export const mostCount = (a: CrateCount, b: CrateCount): CrateCount => ({ in: mostOre(a.in, b.in), out: mostOre(a.out, b.out) });
+
+/** What is in a crate, by the counts of all packs, and what it owes. */
+export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owes'> {
+  const all = (way: 'in' | 'out'): OreCount => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
+  const [into, out] = [all('in'), all('out')];
+  return { ore: lessOre(into, out), owes: lessOre(out, into) };
+}
+
+/** May the player with this key take out whatever is in it? */
+export function mayOpen({ by, opens }: CrateLabel, key: string): boolean {
+  return by.key === key || opens === 'all' || opens.some((one) => one.key === key);
+}
+
+/** What a player may take out of it: all there is, or `back`, what they put in since they
+ *  came to it, as far as it is still there. (Not all they ever put in: that may be long
+ *  gone, and what is in there now somebody else's.) */
+export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: string, back: OreCount): OreCount {
+  return mayOpen(label, key) ? ore : eachOre((kind) => Math.min(ore[kind], back[kind]));
+}
+
+/** The label with a player's name put on it, if one more fits, or taken off if it is
+ *  there. */
+export function named(opens: CrateLabel['opens'], who: Named): readonly Named[] {
+  const list = opens === 'all' ? [] : opens;
+  const rest = list.filter(({ key }) => key !== who.key);
+  return rest.length < list.length ? rest : [...rest, who].slice(0, MAX_NAMED);
+}
+
+/** The players to pick from who else may open a crate: those who are here first, then
+ *  `friends`, each once, without the player themselves. */
+export function toPickFrom(here: readonly unknown[], friends: readonly unknown[], me: string): Named[] {
+  const all = new Map<string, Named>();
+  for (const one of [...here, ...friends].map(asNamed)) if (one && one.key !== me && !all.has(one.key)) all.set(one.key, one);
+  return [...all.values()];
+}
+
+// ── What others wrote ────────────────────────────────────────────────────────
+
+/** A player as others write them down, or null for anything else. */
+export function asNamed(value: unknown): Named | null {
+  const { key, name } = (value ?? {}) as Partial<Record<keyof Named, unknown>>;
+  return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, MAX_NAME, 'Somebody') } : null;
+}
+
+/** A crate's label out of a room's record, or null for anything else. One that doesn't say
+ *  who may open it is for its owner alone. */
+export function asCrateLabel(value: unknown): CrateLabel | null {
+  const { by, at, opens } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const owner = asNamed(by);
+  if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
+  const list = Array.isArray(opens) ? opens.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
+  return { by: owner, at, opens: opens === 'all' ? 'all' : list };
+}
+
+/** A pack's count for a crate out of a record, or null for anything else. It has no upper
+ *  limit: what a pack puts in and takes out again and again adds up. */
+export function asCrateCount(value: unknown): CrateCount | null {
+  const count = value as Partial<CrateCount> | null | undefined;
+  const [into, out] = [asOreCount(count?.in, Number.MAX_SAFE_INTEGER), asOreCount(count?.out, Number.MAX_SAFE_INTEGER)];
+  return into && out ? { in: into, out } : null;
+}

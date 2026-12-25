@@ -4,9 +4,9 @@
  *
  * A robot brings in a unit of ore a minute for as long as the ship is among the
  * rocks, whether anybody is aboard or not, and puts it in its own hopper. It
- * stops when the hopper is full, when all the hoppers together have as much in
- * them as the ship can carry, and when the rocks hold no more of its ore, until
- * the next day's arrive.
+ * stops when the hopper is full, when all the hoppers and crates (crates.ts)
+ * together have as much in them as the ship can carry, and when the rocks hold no
+ * more of its ore, until the next day's arrive.
  *
  * Nothing is written while they dig. The ship keeps a book (robotDigDoc.ts):
  * what had gone into each robot's hopper and come out of it by some moment, the
@@ -23,6 +23,7 @@
  * Pure: no DOM, no docs. Pinned by robotDig.test.ts.
  */
 
+import { MOST_CRATED } from './crates';
 import { ORES, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
@@ -81,6 +82,9 @@ export interface DigBook {
   /** Tiles of floor that the ship has: what it can carry goes by them. None in a
    *  book from before there was a limit to that. */
   tiles?: number;
+  /** 📦 Units in the ship's crates: they count towards that too. None unless it
+   *  says. */
+  cargo?: number;
   /** By their charging docks. */
   robots: Record<string, Digger>;
 }
@@ -122,22 +126,24 @@ export function inHopper({ got, out }: Pick<Digger, 'got' | 'out'>): OreCount {
 }
 
 /** Units of ore that a ship with so many tiles of floor can carry, in all its
- *  robots' hoppers together. What the players have in their packs is their own,
- *  and comes on top. */
+ *  robots' hoppers and its crates together. What the players have in their packs
+ *  is their own, and comes on top. */
 export function loadLimit(tiles: number | undefined): number {
   return tiles === undefined ? Infinity : tiles * LOAD_PER_TILE;
 }
 
-/** Units in all the hoppers aboard. */
-export function loadOf({ robots }: Pick<DigBook, 'robots'>): number {
-  return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), 0);
+/** Units in all the hoppers aboard, and in the crates. */
+export function loadOf({ robots, cargo = 0 }: Pick<DigBook, 'robots' | 'cargo'>): number {
+  return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), cargo);
 }
 
-/** What a ship has in its hoppers, of what it can carry there. */
+/** What a ship has in its hoppers and crates, of what it can carry there. */
 export interface ShipLoad {
   /** Robots set to digging. */
   robots: number;
   units: number;
+  /** How many of those are in crates. */
+  cargo: number;
   limit: number;
 }
 
@@ -283,6 +289,8 @@ export interface ShipNow {
   stay: ShipStay;
   /** Tiles of floor it has. */
   tiles: number;
+  /** 📦 Units in its crates. */
+  cargo: number;
   /** Is there a charging dock by that name aboard? */
   hasDock(dock: string): boolean;
 }
@@ -297,8 +305,9 @@ function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
 
 /** Is there something to write down: a robot that joined, left, or goes for
  *  another ore; a dock that went or came back; a ship come to the rocks, or gone
- *  from them, or of another size; or a new day's rocks? */
-export function bookIsOld(book: DigBook | null, { crew, stay, tiles, hasDock }: ShipNow, now: number): boolean {
+ *  from them, of another size, or with more or less in its crates; or a new day's
+ *  rocks? */
+export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, hasDock }: ShipNow, now: number): boolean {
   if (!book) return crew.size > 0;
   const robots = Object.entries(book.robots);
   if (robots.some(([dock, r]) => !!r.gone === hasDock(dock))) return true;
@@ -306,7 +315,8 @@ export function bookIsOld(book: DigBook | null, { crew, stay, tiles, hasDock }: 
   if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
   if (crew.size === 0) return false;
   const site = siteOf(book);
-  return site !== siteNow(book, stay) || book.tiles !== tiles || (site !== null && rockDay(book.at) < rockDay(now));
+  return site !== siteNow(book, stay) || book.tiles !== tiles || (book.cargo ?? 0) !== cargo
+    || (site !== null && rockDay(book.at) < rockDay(now));
 }
 
 /**
@@ -319,7 +329,7 @@ export function bookIsOld(book: DigBook | null, { crew, stay, tiles, hasDock }: 
  * `name` is one for a ship that has none yet.
  */
 export function bookAt(
-  book: DigBook | null, now: number, { crew, stay, tiles, hasDock, world, name }: ShipNow & { world: DigWorld; name(): string },
+  book: DigBook | null, now: number, { crew, stay, tiles, cargo, hasDock, world, name }: ShipNow & { world: DigWorld; name(): string },
 ): DigBook {
   const here = siteNow(book, stay);
   const lands = here !== null && book !== null && siteOf(book) !== here;
@@ -344,7 +354,10 @@ export function bookAt(
   for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
     if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false, ...(!hasDock(dock) && { gone: true }) }]);
   }
-  return { v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), tiles, robots: Object.fromEntries(robots) };
+  return {
+    v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), tiles, ...(cargo > 0 && { cargo }),
+    robots: Object.fromEntries(robots),
+  };
 }
 
 /** A book with all that had come out of the hoppers by then in it. */
@@ -360,7 +373,7 @@ const MAX_SEAMS = 128;
 const NAME = /^\w{1,16}$/;
 const SEAM = /^\d{1,2}:\d{1,2}$/;
 
-const isUnits = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1000;
+const isUnits = (v: unknown, most = 1000): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= most;
 const isTime = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v < Infinity;
 
 function asDigger(value: unknown): Digger | null {
@@ -405,7 +418,7 @@ export function asDigBook(value: unknown): DigBook | null {
   const left = moon ? null : b.left && Math.floor(b.left);
   return {
     v: 1, ships, at: Math.floor(b.at), left, ...(moon && { site: 'moon' as const }), ...(isUnits(b.tiles) && { tiles: b.tiles }),
-    robots: Object.fromEntries(robots),
+    ...(isUnits(b.cargo, MOST_CRATED) && { cargo: b.cargo }), robots: Object.fromEntries(robots),
   };
 }
 

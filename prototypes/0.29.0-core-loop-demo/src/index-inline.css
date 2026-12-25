@@ -718,6 +718,7 @@
         display: flex;
         flex-direction: column;
         flex: 1;
+        outline: none; /* a view takes the focus for ↑/↓; its buttons show theirs */
         min-height: 0; /* let inner scroll containers actually scroll */
         /* 📜 Scroll when content exceeds the fixed phone screen (owner report:
            VENTURES functionality was hidden below the fold). Every app view
@@ -786,7 +787,6 @@
       /* Home screen app-launcher grid */
       #phone-home-screen.active {
         padding: 18px 14px;
-        outline: none; /* it takes the focus for ↑/↓; its buttons show theirs */
       }
 
       #phone-app-grid {

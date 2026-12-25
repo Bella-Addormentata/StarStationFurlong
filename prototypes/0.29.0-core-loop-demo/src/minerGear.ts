@@ -41,12 +41,12 @@ function part(name: string, ...meshes: THREE.Mesh[]): THREE.Group {
   return group;
 }
 
-/** The colour of each lump that `ore` comes to: of every kind as many as there
- *  is of it, mixed. */
-export function heap(ore: OreCount): number[] {
+/** The colour of each lump that `ore` comes to, where `most` lumps are all that
+ *  `limit` units come to: of every kind as many as there is of it, mixed. */
+export function heap(ore: OreCount, most = LUMPS, limit = HOPPER_LIMIT): number[] {
   const total = oreTotal(ore);
   const shares = ORES.map(({ kind, color }) => ({ color, share: ore[kind] / total, lumps: 0 }));
-  return Array.from({ length: Math.min(LUMPS, Math.ceil((total / HOPPER_LIMIT) * LUMPS)) }, (_, i) => {
+  return Array.from({ length: Math.min(most, Math.ceil((total / limit) * most)) }, (_, i) => {
     // The kind that is furthest behind its share so far.
     const behind = (s: (typeof shares)[number]): number => s.share * (i + 1) - s.lumps;
     const next = shares.reduce((a, b) => (behind(b) > behind(a) ? b : a));
