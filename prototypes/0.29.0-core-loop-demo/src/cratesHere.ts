@@ -121,10 +121,9 @@ export async function moveCargo(id: string, way: 'in' | 'out', kind: CargoKind, 
     if (!crate || units < 1) return 0;
     const cargo: Cargo = { ...noOre(), [kind]: units };
     const bay = bayWith(id);
-    const due = bay && way === 'in' ? dueHere(crate, cargo, at.editsRoom()) : noOre();
     let share = noOre();
     const also = (): void => {
-      if (bay && way === 'in') share = wentIn(bay, crate, 'in', cargo, due);
+      if (bay && way === 'in') share = wentIn(bay, crate, 'in', cargo, dueHere(crate, cargo, at.editsRoom()));
       else if (bay) noteAtRack(bay, { did: 'out', crate: id, what: cargo });
       else if (way === 'out') leftIn(id, lessOre(crate.ore, cargo));
     };

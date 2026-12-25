@@ -58,6 +58,8 @@ describe('the panel at a rack', () => {
     expect(words({ share: 20, held, due: 1 })).toContain(`${says} 1 unit of what you have there is for this room. BAY 1`);
     expect(words({ share: 20, held, due: 2 })).toContain(`${says} 2 units of what you have there are for this room. BAY 1`);
     expect(words({ share: 0, held, due: 0 })).not.toContain('for this room');
+    // (Nor is there an empty line where there is nothing to say.)
+    for (const over of [{}, { held }, { share: 20 as const, edits: true }]) expect(html(over)).not.toMatch(/<div[^>]*>\s*<\/div>/);
   });
 
   it('has no button to put something in for who may not, but lets them go to what is there', () => {

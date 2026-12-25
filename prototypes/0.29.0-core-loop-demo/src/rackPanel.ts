@@ -78,7 +78,7 @@ function baysPart({ crates, me, held, why, due, uses, edits, share, got, fits }:
   return [
     has ? panelLine(withThem(has)) : panelLine('Four crates stand in it, and take no floor. Bring one in your arms or on a pallet jack, or put a new one in.'),
     has && why ? panelLine(notDownWords(why), PANEL_BAD) : !uses ? panelLine(NOT_FOR_YOU, PANEL_BAD)
-      : !edits && share > 0 ? panelLine([shareWords(share), has ? dueWords(due, 'what you have there') : ''].join(' ')) : '',
+      : !edits && share > 0 ? panelLine([shareWords(share), dueWords(due, 'what you have there')].join(' ')) : '',
     ...BAYS.map((no) => (crates.has(no) ? full([no, crates.get(no)!]) : row(bayName(no), 'free', free(no)))),
     ...all.filter(([no]) => no >= BAYS.length).map(full),
     edits && oreTotal(got) > 0 ? panelLine(`THE ROOM’S SHARE of what others put in its racks: ${oreList(got)}.`) + (fits ? panelButton('TAKE IT', 'take') : panelLine('Your pack is full.', PANEL_BAD)) : '',

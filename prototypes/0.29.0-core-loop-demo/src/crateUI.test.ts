@@ -10,7 +10,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Stays } from './armsHere';
 import { createCrateUI } from './crateUI';
-import { bindCratesDoc, crateOf } from './cratesDoc';
+import { bindCratesDoc, crateOf, writeCrate } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -131,6 +131,14 @@ it('gives back what somebody has just put in, until they leave', async () => {
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([12, 1]);
   await atCrate().press('out:iron');
   expect(crateOf(id)!.ore.iron).toBe(12);
+});
+
+it('lets the owner take somebody off again who is neither here nor a friend', async () => {
+  writeCrate(id, { ...crateOf(id)!.label, opens: [bo, { key: 'cy-key', name: 'Cy' }] });
+  const { panel, press } = atCrate();
+  expect(panel.innerHTML).toContain('for:cy-key');
+  await press('for:cy-key');
+  expect(crateOf(id)!.label.opens).toEqual([bo]);
 });
 
 it('🏬 gives the room its share of what goes into a crate in a rack, as the button said, and what is left back', async () => {

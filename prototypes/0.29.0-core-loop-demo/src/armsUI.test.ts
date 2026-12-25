@@ -1293,6 +1293,22 @@ describe('🏬 a rack', () => {
     arms.key();
     await run(0.1);
     expect([...shares(), crateIn('rack:0')]).toEqual([false, 1, undefined, 20]);
+    // On the floor none of it is, so that is all the same there.
+    askShare(10, true);
+    await heavy('arms');
+    stand(0, 3, 0);
+    await run(0.6);
+    expect(says()).toMatch(/21 iron ore\. ↻ TURN SET IT DOWN$/);
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { queue.push(() => done(what())); }) } });
+    try {
+      arms.key();
+      askShare(20, true);
+      queue.splice(0).forEach((next) => next());
+      await run(0.1);
+    } finally {
+      vi.stubGlobal('navigator', {});
+    }
+    expect(shares()).toEqual([false, 1, undefined]);
     // On the way there with a jack, too.
     askShare(10, true);
     for (const share of [20, 10] as const) {

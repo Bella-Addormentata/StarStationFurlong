@@ -17,14 +17,14 @@
 import type { Cargo } from './cargo';
 import { THE_ROOM, opened, shareIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { countBy, crateCountOf, crateOf, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
+import { crateCountOf, crateOf, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
-import { leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
+import { lessOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { passOn } from './orePack';
 import { RACK } from './racks';
@@ -32,7 +32,7 @@ import type { Bay } from './racks';
 import { bayWith } from './racksHere';
 import { dueOf, noted, oreIn, outOf } from './warehouse';
 import type { Line, Share } from './warehouse';
-import { forgetLogs, logsOf, noteLog, notePaid, noteShare, noteUsers, paidFor, shareNoted, usersNoted } from './warehouseDoc';
+import { forgetLogs, logsOf, noteLog, notePaid, noteRest, noteShare, noteUsers, paidFor, restOf, shareNoted, usersNoted } from './warehouseDoc';
 
 /** May the player put something in the racks here? */
 export function mayUse(editsRoom: boolean): boolean {
@@ -53,14 +53,19 @@ export function askShare(share: Share, editsRoom: boolean): void {
   if (editsRoom && roomStateHere()) noteShare(share);
 }
 
+/** What is for the room of what goes in, and how many units the player has put in since the last
+ *  one that was, after that. */
+export interface Due {
+  ore: OreCount;
+  rest: number;
+}
+
 /** What the room gets of this if the player puts it in that crate in a rack, or the crate in
  *  one, with this in it, of which so many units have given their share (`paid`). Nothing that
  *  the crate owes. */
-export function dueHere({ id, ore, owes }: Pick<Crate, 'id' | 'ore' | 'owes'>, puts: Cargo, editsRoom: boolean, paid = 0): OreCount {
-  const share = shareFor(editsRoom);
-  if (share === 0) return noOre();
-  const before = oreIn(countBy(id, (by) => by === getIdentityPub()).in);
-  return outOf(leastOre(puts, lessOre(moreOre(ore, puts), owes)), dueOf(share, before + oreIn(puts), oreIn(puts) - paid));
+export function dueHere({ owes }: Pick<Crate, 'owes'>, puts: Cargo, editsRoom: boolean, paid = 0): Due {
+  const { due, rest } = dueOf(shareFor(editsRoom), restOf(getIdentityPub()), oreIn(puts) - paid);
+  return { ore: outOf(lessOre(puts, owes), due), rest };
 }
 
 /** What the room got, and nobody has taken out yet. */
@@ -106,8 +111,9 @@ export function noteAtRack({ rack, no }: Bay, { share = 0, ...done }: Omit<Line,
 
 /** This went into a crate in a rack, or the crate went in one with this in it, inside withPack:
  *  the room gets what is due to it. How much that was. */
-export function wentIn(bay: Bay, crate: Pick<Crate, 'id' | 'label'>, did: 'in' | 'put', what: Cargo, due: OreCount): OreCount {
-  const share = pay(crate, due);
+export function wentIn(bay: Bay, crate: Pick<Crate, 'id' | 'label'>, did: 'in' | 'put', what: Cargo, { ore, rest }: Due): OreCount {
+  const share = pay(crate, ore);
+  noteRest(getIdentityPub(), rest);
   noteAtRack(bay, { did, crate: crate.id, what, share: oreTotal(share) });
   return share;
 }
@@ -129,7 +135,7 @@ export function goesAway(id: string): void {
 export function dropRacks(next: ReadonlyArray<Pick<FurnitureItem, 'id' | 'kind'>>): void {
   const all = [...readAllFurniture()];
   for (const [id] of all) goesAway(id);
-  for (const [id, { kind }] of all) if (kind === RACK && !next.some((item) => item.id === id && item.kind === RACK)) forgetLogs(id);
+  for (const [id] of all) if (!next.some((item) => item.id === id && item.kind === RACK)) forgetLogs(id);
 }
 
 /** This is what is left in one that stands on the floor. */

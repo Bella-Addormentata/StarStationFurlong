@@ -2906,7 +2906,7 @@ class RoomEditController {
     // 🖍 …and a chalkboard's marks with it.
     if (isChalkboardKind(item.kind)) forgetChalkboard(itemId);
     // 🏬 …and what a rack's log says.
-    if (item.kind === RACK) forgetLogs(itemId);
+    forgetLogs(itemId);
 
     if (!own) {
       showHint(crate && crated > 0

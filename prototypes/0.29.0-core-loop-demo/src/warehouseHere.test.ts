@@ -12,7 +12,7 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { dueOf, pickUp, setDown, settleMoves, whyNotDown, type Around } from './armsHere';
 import type { Cargo } from './cargo';
-import { shareIdOf } from './crates';
+import { THE_ROOM, shareIdOf } from './crates';
 import type { Named } from './crates';
 import { bindCratesDoc, crateOf, crates, isFullOfCrates, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
 import { atHand, letOpen, movable, moveCargo, newCrate, settleCrates, takeAway, takeShare, type AtCrate } from './cratesHere';
@@ -181,8 +181,9 @@ describe('the room’s share', () => {
     const [id, other] = [crate(0), crate()];
     expect([await put(id, 'iron', 10), got()]).toEqual([10, noOre()]);
     ask(20);
-    expect([await put(id, 'iron'), inIt(id), got(), readPack().iron]).toEqual([30, oreOf({ iron: 38 }), oreOf({ iron: 2 }), 0]);
-    expect([await put(other, 'ice', 5), inIt(other), got()]).toEqual([5, oreOf({ ice: 5 }), oreOf({ iron: 2 })]);
+    // (What went in before the room asked for any is none of that.)
+    expect([await put(id, 'iron'), inIt(id), got(), readPack().iron]).toEqual([30, oreOf({ iron: 39 }), oreOf({ iron: 1 }), 0]);
+    expect([await put(other, 'ice', 5), inIt(other), got()]).toEqual([5, oreOf({ ice: 5 }), oreOf({ iron: 1 })]);
     // It is a crate's worth like any other to a ship, and to nobody's eye.
     expect([unitsInCrates(), isFullOfCrates(), crates().find(({ id: one }) => one === shareIdOf('home'))]).toEqual([45, false, expect.objectContaining({ stands: true })]);
   });
@@ -194,6 +195,38 @@ describe('the room’s share', () => {
     expect([got(), inIt(id)]).toEqual([oreOf({ iron: 2 }), oreOf({ iron: 23 })]);
     play(ann);
     expect([shareFor(true), await put(id, 'iron', 20), got(), inIt(id)]).toEqual([0, 20, oreOf({ iron: 2 }), oreOf({ iron: 43 })]);
+  });
+
+  it('is every tenth unit that a player puts in, whichever crates those go in, and each has a count of their own', async () => {
+    ask(10);
+    const ids = [0, 1, 2, 3].map((bay) => crate(bay));
+    for (const id of [...ids, ...ids]) await put(id, 'iron', 4);
+    expect([oreTotal(got()), ids.map((id) => oreTotal(inIt(id)!))]).toEqual([3, [7, 8, 7, 7]]);
+    play(cy);
+    await put(ids[0], 'iron', 9);
+    expect(oreTotal(got())).toBe(3);
+    await put(ids[1], 'ice', 1);
+    expect(oreTotal(got())).toBe(4);
+    // Nor is it ever more, if they carry one out for each unit that they add on the floor.
+    play(bo, { ice: 50 });
+    const [id, had] = [ids[3], oreTotal(got())];
+    for (let i = 0; i < 18; i++) {
+      await carry(id);
+      await put(id, 'ice', 1);
+      await carry(id, 3);
+    }
+    expect([oreTotal(got()) - had, bayWith(id)?.no]).toEqual([2, 3]);
+  });
+
+  it('leaves nothing behind until there is some of it, and one crate of the room’s own after that', async () => {
+    const [id, share] = [crate(0), shareIdOf('home')];
+    ask(20);
+    await put(id, 'iron', 19);
+    expect([crateOf(share), stores.get(bo.key)!.get('ssf-ore-pack')!.includes('share-')]).toEqual([undefined, false]);
+    let written = 0;
+    room.getMap('crates').observe(({ keysChanged }) => { if (keysChanged.has(`crate:${share}`)) written++; });
+    for (const units of [1, 20]) await put(id, 'iron', units);
+    expect([got(), crateOf(share)!.label, written]).toEqual([oreOf({ iron: 2 }), { by: THE_ROOM, at: 0, opens: [] }, 1]);
   });
 
   it('goes out of a crate that comes in from the floor or from another room, of what there is the most of', async () => {
@@ -221,12 +254,13 @@ describe('the room’s share', () => {
     await put(id, 'iron', 20);
     const held = await pickUp(id, around);
     if (typeof held === 'string') throw new Error(held);
-    expect([dueOf(held, around), dueOf(null, around), dueOf({ kind: 'parasol', id: 'x', room: 'home' }, around)]).toEqual([oreOf({ iron: 2 }), noOre(), noOre()]);
-    expect(dueOf(held, { editsRoom: () => true })).toEqual(noOre());
+    const due = (what: Parameters<typeof dueOf>[0], editsRoom = edits): Cargo => dueOf(what, { editsRoom }).ore;
+    expect([due(held), due(null), due({ kind: 'parasol', id: 'x', room: 'home' })]).toEqual([oreOf({ iron: 2 }), noOre(), noOre()]);
+    expect(due(held, () => true)).toEqual(noOre());
     ask(0);
-    expect(dueOf(held, around)).toEqual(noOre());
+    expect(due(held)).toEqual(noOre());
     ask(20);
-    expect(dueOf(held, around)).toEqual(oreOf({ iron: 1 }));
+    expect(due(held)).toEqual(oreOf({ iron: 1 }));
     await down(0);
     expect(got()).toEqual(oreOf({ iron: 1 }));
   });
@@ -243,11 +277,15 @@ describe('the room’s share', () => {
     await take(id, 'iron', 12);
     expect(paidFor(id)).toBe(8);
     await put(id, 'ice', 10);
+    await put(id, 'iron', 1);
     expect(paidFor(id)).toBe(8);
     await carry(id, 3);
-    expect([got(), inIt(id), bayWith(id)?.no]).toEqual([oreOf({ ice: 1 }), oreOf({ iron: 8, ice: 9 }), 3]);
-    // With nothing left in it there is nothing that has given any.
+    expect([got(), inIt(id), bayWith(id)?.no]).toEqual([oreOf({ ice: 1 }), oreOf({ iron: 9, ice: 9 }), 3]);
+    // What is taken out of one in a rack has not given any for what goes in later.
+    await take(id, 'ice', 7);
     await carry(id);
+    expect(paidFor(id)).toBe(11);
+    // With nothing left in it there is nothing that has given any.
     for (const kind of ['iron', 'ice'] as const) await take(id, kind);
     expect(paidFor(id)).toBe(0);
     await carry(id, 0);
@@ -290,6 +328,16 @@ describe('the room’s share', () => {
     expect([inIt(id), got()]).toEqual([oreOf({ iron: 1 }), noOre()]);
     await put(id, 'iron', 14);
     expect([inIt(id), got()]).toEqual([oreOf({ iron: 13 }), oreOf({ iron: 2 })]);
+    // (Or that they took out of one which the player has in their arms by now.)
+    play(bo, { iron: 20 });
+    const [other, had] = [crate(), got()];
+    await put(other, 'iron', 20);
+    const held = await pickUp(other, around);
+    if (typeof held === 'string') throw new Error(held);
+    noteCrateCount(other, 'dee', { in: noOre(), out: oreOf({ iron: 19 }) });
+    expect(dueOf(held, around).ore).toEqual(oreOf({ iron: 1 }));
+    await down(1);
+    expect([inIt(other), oreTotal(got()) - oreTotal(had)]).toEqual([noOre(), 1]);
   });
 
   it('is there for who may edit the room, as much as fits into their pack', async () => {
@@ -368,6 +416,11 @@ describe('the room’s share', () => {
     const by = at();
     full = true;
     expect([await put(id, 'iron', 20, by), inIt(id), got(), by.back, log()]).toEqual(['unsaved', noOre(), noOre(), noOre(), []]);
+    // (Nor where it can't any more, right after what goes in. That stays in there then.)
+    full = false;
+    const { getItem, setItem } = localStorage;
+    vi.stubGlobal('localStorage', { getItem, setItem: (k: string, v: string) => { setItem(k, v); full = true; } });
+    expect([await put(id, 'iron', 20, by), inIt(id), got(), by.back, log()]).toEqual([20, oreOf({ iron: 20 }), noOre(), oreOf({ iron: 20 }), ['Bo in 0: 20']]);
   });
 });
 

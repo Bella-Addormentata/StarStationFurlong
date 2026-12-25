@@ -56,7 +56,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       const at = atThe(crate.id);
       const [hand, room] = [atHand(at), left()];
       const rack = bayWith(crate.id) && {
-        uses: mayUse(editsRoom()), share: shareFor(editsRoom()), due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom())),
+        uses: mayUse(editsRoom()), share: shareFor(editsRoom()), due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
       };
       return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },

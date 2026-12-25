@@ -6,10 +6,12 @@
  *   `share`             → how much of that is for the room: one unit in so many
  *   `paid:<crate>`      → the units of ore and ice that were in a crate as it came out of a rack,
  *                        or what is left of them: the room has its share of those
- *   `log:<rack>:<player>` → what a player did at a rack last (`<player>` is short for their
- *                        key), so that no two players write to the same one
+ *   `rest:<player>`     → how many units a player has put in since the last one of theirs that was
+ *                        for the room
+ *   `log:<rack>:<player>` → what a player did at a rack last
  *
- * What the room got is in a crate of its own (crates.ts shareIdOf).
+ * `<player>` is short for their key: no two players write to the same one of those. What the room
+ * got is in a crate of its own (crates.ts shareIdOf).
  *
  * Rebinds per join from main.ts, like cratesDoc.
  */
@@ -46,14 +48,21 @@ export const noteUsers = (who: CrateLabel['opens']): void => { racksMap()?.set('
 export const shareNoted = (): Share => asShare(racksMap()?.get('share'));
 export const noteShare = (share: Share): void => { racksMap()?.set('share', share); };
 
-/** How many units in a crate the room has its share of, once it is out of a rack. */
-export function paidFor(crate: string): number {
-  const units = racksMap()?.get(`paid:${crate}`);
+function unitsNoted(key: string): number {
+  const units = racksMap()?.get(key);
   return Number.isSafeInteger(units) ? Math.max(0, units as number) : 0;
 }
-export function notePaid(crate: string, units: number): void {
-  if (paidFor(crate) !== units) racksMap()?.set(`paid:${crate}`, units);
+function noteUnits(key: string, units: number): void {
+  if (unitsNoted(key) !== units) racksMap()?.set(key, units);
 }
+
+/** How many units in a crate the room has its share of, once it is out of a rack. */
+export const paidFor = (crate: string): number => unitsNoted(`paid:${crate}`);
+export const notePaid = (crate: string, units: number): void => noteUnits(`paid:${crate}`, units);
+
+/** How many units a player has put in since the last one of theirs that was for the room. */
+export const restOf = (player: string): number => unitsNoted(`rest:${hash53(player)}`);
+export const noteRest = (player: string, units: number): void => noteUnits(`rest:${hash53(player)}`, units);
 
 const logKey = (rack: string, player: string): string => `log:${rack}:${hash53(player)}`;
 

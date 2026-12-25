@@ -7,24 +7,27 @@ import type { Line } from './warehouse';
 
 describe('the room’s share', () => {
   it('is every tenth or twentieth unit, however few go in at a time, and never more', () => {
-    expect([dueOf(20, 50, 50), dueOf(10, 50, 50), dueOf(20, 19, 19), dueOf(20, 20, 1), dueOf(20, 21, 1), dueOf(0, 50, 50)]).toEqual([2, 5, 0, 1, 0, 0]);
+    const all = [dueOf(20, 0, 50), dueOf(10, 0, 50), dueOf(20, 0, 19), dueOf(20, 19, 1), dueOf(20, 0, 1), dueOf(20, 18, 23)];
+    expect(all.map(({ due, rest }) => [due, rest])).toEqual([[2, 10], [5, 0], [0, 19], [1, 0], [0, 1], [2, 1]]);
     for (const share of [10, 20] as const) {
       for (const bits of [[1], [7], [50], [3, 19, 20, 1]]) {
-        let [into, due] = [0, 0];
+        let [into, got, rest] = [0, 0, 0];
         for (let i = 0; i < 100; i++) {
           const units = bits[i % bits.length];
-          into += units;
-          const some = dueOf(share, into, units);
-          expect(some).toBeLessThanOrEqual(Math.ceil(units / share));
-          due += some;
+          const now = dueOf(share, rest, units);
+          [into, got, rest] = [into + units, got + now.due, now.rest];
+          expect(got).toBe(Math.floor(into / share));
         }
-        expect(due).toBe(Math.floor(into / share));
       }
     }
   });
 
-  it('is none of what has given it, though that be more than there is', () => {
-    expect([dueOf(10, 100, 0), dueOf(10, 100, -30), dueOf(10, 0, 0)]).toEqual([0, 0, 0]);
+  it('is none of what has given it, though that be more than there is, and none where nothing is asked', () => {
+    expect([dueOf(10, 9, 0), dueOf(10, 9, -30), dueOf(0, 9, 50)]).toEqual([{ due: 0, rest: 9 }, { due: 0, rest: 9 }, { due: 0, rest: 9 }]);
+  });
+
+  it('is one more at most where more is asked than before, or whatever somebody wrote down', () => {
+    expect([dueOf(10, 19, 0), dueOf(10, 19, 1), dueOf(10, 19, 11), dueOf(10, 1e15, 1)]).toEqual([{ due: 0, rest: 9 }, { due: 1, rest: 0 }, { due: 2, rest: 0 }, { due: 1, rest: 0 }]);
   });
 
   it('is out of what there is the most of, as far as that goes', () => {
@@ -89,7 +92,7 @@ describe('what went in and out of a rack', () => {
     const read = (over: object): unknown => asLog({ by: ann, lines: [{ ...good, ...over }] })?.lines[0];
     expect(asLog({ by: ann, lines: [good] })).toEqual({ by: ann, lines: [line({ at: 5, no: 3, what: oreOf({ iron: 2 }), share: 1 })] });
     for (const did of ['out', 'put', 'took']) expect(read({ did })).toMatchObject({ did });
-    for (const over of [{ did: 'ate' }, { at: '5' }, { at: Infinity }, { crate: 7 }, { crate: 'sofa' }, { no: -1 }, { no: 1.5 }, { what: undefined }, { what: { iron: 'x' } }, { did: 'out', what: {} }]) {
+    for (const over of [{ did: 'ate' }, { at: '5' }, { at: Infinity }, { crate: 7 }, { crate: 'sofa' }, { no: -1 }, { no: 1.5 }, { what: undefined }, { what: { iron: 'x' } }, { what: { iron: 1_000_001 } }, { did: 'out', what: {} }]) {
       expect(read(over), JSON.stringify(over)).toBeUndefined();
     }
     // A crate may well have nothing in it, and a share that makes no sense is none.

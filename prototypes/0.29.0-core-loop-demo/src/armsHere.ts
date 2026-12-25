@@ -26,12 +26,12 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { noOre, oreTotal } from './ore';
-import type { OreCount } from './ore';
 import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
 import { asBay } from './racks';
 import { bayWith, inRack } from './racksHere';
 import { cameOut, dueHere, mayUse, wentIn } from './warehouseHere';
+import type { Due } from './warehouseHere';
 import { paidFor } from './warehouseDoc';
 
 /** What the game knows of this room beside its records. */
@@ -190,10 +190,10 @@ const isAgain = ({ room, id }: Carried): boolean => room === buildRoomId() && !r
 
 /** 🏬 What the room gets of what is in a crate that the player has with them, if they put it in
  *  a rack here. */
-export function dueOf(what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): OreCount {
-  if (!what?.crate) return noOre();
-  const { ore = noOre(), owes = noOre() } = (isAgain(what) && crateOf(what.id)) || {};
-  return dueHere({ id: isAgain(what) ? what.id : '', ore, owes }, what.crate.ore, editsRoom(), isAgain(what) ? paidFor(what.id) : 0);
+export function dueOf(what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): Due {
+  const { id = '', crate } = what ?? {};
+  // (A room that has never heard of the crate has got nothing for it yet.)
+  return dueHere(crateOf(id) ?? { owes: noOre() }, crate?.ore ?? noOre(), editsRoom(), paidFor(id));
 }
 
 /** Write this down where there is floor for it: what is in the player's arms, or on their jack,

@@ -46,7 +46,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
   let refused = '';
 
   /** So much of what they have with them is for the room. */
-  const due = (): number => oreTotal(dueOf(cargo(inArms()), around));
+  const due = (): number => oreTotal(dueOf(cargo(inArms()), around).ore);
 
   /** A new crate goes in this bay. */
   function putNew(no: number): void {

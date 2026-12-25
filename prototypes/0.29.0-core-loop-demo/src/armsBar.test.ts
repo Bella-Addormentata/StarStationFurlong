@@ -53,6 +53,8 @@ it('🏬 says how much of it is for the room then, or that the racks are not for
   const state = { held: crate(oreOf({ iron: 20 })), why: null, bay: 2 };
   expect([words({ ...state, due: 1 }), words({ ...state, due: 2 }), words({ ...state, due: 0 })].map((said) => said.replace('✋ In your arms: a crate with 20 iron ore. ', ''))).toEqual([
     '1 unit of that is for this room. ↻ ANOTHER BAY PUT IT IN BAY 3', '2 units of that are for this room. ↻ ANOTHER BAY PUT IT IN BAY 3', '↻ ANOTHER BAY PUT IT IN BAY 3']);
+  // (Nor is there an empty line where there is nothing to say.)
+  expect([barHtml({ ...state, due: 1 }).includes('<br>'), barHtml({ ...state, due: 0 }).includes('<br>')]).toEqual([true, false]);
   const not = { held: state.held, why: 'racks', due: 2 } as const;
   expect([words(not), buttons(not)]).toEqual([expect.stringMatching(/20 iron ore\. The racks here are not for you to put something in\. This room’s owner says who may\. ↻ TURN$/), ['turn']]);
 });

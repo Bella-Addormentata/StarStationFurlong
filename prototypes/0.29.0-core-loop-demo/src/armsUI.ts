@@ -513,7 +513,7 @@ export class ArmsUI {
 
   /** 🏬 How much of what they have with them is for the room, if it goes in a rack here. */
   private due(): number {
-    return oreTotal(dueOf(cargo(this.held), this.deps.around));
+    return oreTotal(dueOf(cargo(this.held), this.deps.around).ore);
   }
 
   /** Nobody picks anything out, or walks up to it, and nothing is lifted any more. */

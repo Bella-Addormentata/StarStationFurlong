@@ -25,10 +25,14 @@ export const asShare = (value: unknown): Share => SHARES.find((share) => share =
  *  room's already. */
 export const oreIn = (cargo: Cargo): number => ORES.reduce((sum, { kind }) => sum + cargo[kind], 0);
 
-/** How many units are for the room of so many, the last of `into` in all that a player ever put
- *  into a crate. (So it is every twentieth, whether they put them in one by one or at once.) */
-export const dueOf = (share: Share, into: number, units: number): number =>
-  (share === 0 ? 0 : Math.floor(into / share) - Math.floor((into - Math.max(0, units)) / share));
+/** How many units are for the room if a player puts in so many, and how many they have put in
+ *  since the last one of those, before (`rest`) and after that. (So it is every twentieth, whether
+ *  they put them in one by one or at once, and into however many crates.) */
+export function dueOf(share: Share, rest: number, units: number): { due: number; rest: number } {
+  if (share === 0) return { due: 0, rest };
+  const all = Math.min(rest, share - 1) + Math.max(0, units);
+  return { due: Math.floor(all / share), rest: all % share };
+}
 
 /** So many units out of this, of the ore that there is the most of first. */
 export function outOf(ore: OreCount, units: number): OreCount {

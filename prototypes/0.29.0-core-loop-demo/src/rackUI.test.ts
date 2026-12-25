@@ -62,7 +62,7 @@ function open() {
 describe('at a rack', () => {
   it('a new crate of the player’s own goes in the bay that they pick', async () => {
     open();
-    expect(reads()).toContain('BAY 3 free NEW CRATE');
+    expect(reads()).toMatch(/BAY 3 free NEW CRATE BAY 4 free NEW CRATE $/);
     await press('new:2');
     const [crate] = crates();
     expect([crates().length, crate.label.by, crate.stands]).toEqual([1, { key: 'ann-key', name: 'Ann' }, true]);
@@ -169,6 +169,10 @@ describe('at a rack', () => {
     await press('take');
     expect(readPack()).toEqual(noOre());
     edits = true;
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', copper: 50 }));
+    ui.update(0);
+    expect(reads()).toContain('4 iron ore and 3 ice. Your pack is full.');
+    store.clear();
     ui.update(0);
     expect(reads()).toContain('THE ROOM’S SHARE of what others put in its racks: 4 iron ore and 3 ice. TAKE IT');
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error('quota'); } });

@@ -245,6 +245,11 @@ describe('the ore pack', () => {
     full = true;
     expect(passOn(from, to, 'home', oreOf({ iron: 1 }), none)).toBeNull();
     expect(cratedAll().crates.get('share-b')?.in).toEqual(passed.to.in);
+    // It forgets no crate for it that a room may not have for good yet, however many there are.
+    full = false;
+    store.set(KEY, JSON.stringify({ id: 'p', crates: wasAt(1024), moves: [1, 2].map((n) => ({ n, room: 'home', id: `crate-${n - 1}` })) }));
+    passOn(from, to, 'home', oreOf({ iron: 1 }), none);
+    expect([...cratedAll().crates.keys()].slice(0, 3)).toEqual(['crate-0', 'crate-1', 'crate-2']);
   });
 
   it('counts building materials that go between a room and a crate with that crate, and by room, and never has any', () => {
