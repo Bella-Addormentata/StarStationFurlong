@@ -35,6 +35,11 @@ describe('the floor under a piece', () => {
     expect(long.x1 - long.x0).toBeGreaterThan(long.z1 - long.z0);
   });
 
+  it('is where it is seen, also where foxes bump into it somewhere else', () => {
+    const lamp = { ...piece('a', 'lamp-table', 4.5, 3.5), footprintOverride: { x0: 4, z0: 4, x1: 5, z1: 5 } };
+    expect(pieceBox(lamp)).toEqual({ x0: 4, x1: 5, z0: 3, z1: 4 });
+  });
+
   it('has a spot in it, or so far from its edge', () => {
     const box = { x0: 0, x1: 2, z0: 0, z1: 1 };
     expect([{ x: 1, z: 0.5 }, { x: 2.05, z: 0.5 }, { x: 1, z: -0.05 }, { x: 0, z: 0.5 }].map((at) => [inBox(at, box), inBox(at, box, 0.06)])).toEqual([[true, true], [false, true], [false, true], [false, true]]);

@@ -5,7 +5,7 @@
  * Pinned by armsFloor.test.ts.
  */
 
-import { footprintAabb, itemAabb } from './furniture';
+import { footprintAabb } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { playerFitsAt, resolveObstacles } from './obstacles';
 import { CELL_SIZE, canWalkTo, colToWorld, rowToWorld, walkCanEndAt, worldToCol, worldToRow } from './pathfinding';
@@ -23,11 +23,12 @@ const CLOSE = 0.3;
 
 const around = ({ x, z }: Spot, half: number): Box => ({ x0: x - half, x1: x + half, z0: z - half, z1: z + half });
 
-/** The floor under a piece. */
-export const pieceBox = (item: FurnitureItem): Box => itemAabb(item) ?? around(item.pos, SLIM);
-
-/** The same for one that doesn't stand there yet. */
+/** The floor under a piece that stands there, or would. */
 export const boxAt = (kind: FurnitureKind, at: Spot, rot: Rot): Box => footprintAabb(kind, at, rot) ?? around(at, SLIM);
+
+/** The floor under this one: right where it is seen, which isn't where foxes bump into it
+ *  for a lamp table of the first room (furniture.ts footprintOverride). */
+export const pieceBox = ({ kind, pos, rot }: FurnitureItem): Box => boxAt(kind, pos, rot);
 
 export const inBox = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box, more = 0): boolean => x > x0 - more && x < x1 + more && z > z0 - more && z < z1 + more;
 
