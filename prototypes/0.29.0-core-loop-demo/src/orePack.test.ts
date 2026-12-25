@@ -14,6 +14,10 @@ const store = new Map<string, string>();
 let full = false;
 const KEY = 'ssf-ore-pack';
 const beams = (beam: number): Materials => ({ ...noMaterials(), beam });
+/** Its count of so many crates that it was at. */
+const wasAt = (many: number) => Object.fromEntries(Array.from({ length: many }, (_, i) => [
+  `crate-${i}`, { in: { iron: 1 }, out: { iron: 1 }, room: 'home', label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] } },
+]));
 
 beforeEach(() => {
   store.clear();
@@ -258,12 +262,25 @@ describe('the ore pack', () => {
   });
 
   it('remembers the crates it was at last, and no end of them', () => {
-    store.set(KEY, JSON.stringify({ iron: 1 }));
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
     const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
-    for (let i = 0; i <= 128; i++) for (const way of ['in', 'out'] as const) moveCrated({ id: `crate-${i}`, label }, 'home', way, oreOf({ iron: 1 }), none);
+    store.set(KEY, JSON.stringify({ iron: 2, id: 'a1', crates: wasAt(1024) }));
+    for (const id of ['crate-0', 'new']) moveCrated({ id, label }, 'home', 'in', oreOf({ iron: 1 }), none);
     const { crates } = cratedAll();
-    expect([crates.size, crates.has('crate-0'), crates.has('crate-128')]).toEqual([128, false, true]);
+    expect([crates.size, crates.get('crate-0')?.in.iron, crates.has('crate-1'), crates.get('crate-2')?.in.iron, crates.get('new')?.in.iron]).toEqual([1024, 2, false, 1, 1]);
+  });
+
+  it('is read anew only once there is something else in it, from another tab too', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    store.set(KEY, JSON.stringify({ iron: 1, id: 'a1' }));
+    for (let i = 0; i < 5; i++) expect([readPack().iron, packRoom(), inArms()]).toEqual([1, PACK_LIMIT - 1, null]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    stowOre('iron');
+    expect([readPack().iron, readPack().iron]).toEqual([2, 2]);
+    store.set(KEY, JSON.stringify({ ice: 3, id: 'a1' }));
+    expect([readPack(), readPack()]).toEqual([oreOf({ ice: 3 }), oreOf({ ice: 3 })]);
+    expect(parse).toHaveBeenCalledTimes(3);
+    parse.mockRestore();
   });
 
   it('remembers a crate for as long as it does where that went', () => {
@@ -275,15 +292,17 @@ describe('the ore pack', () => {
     store.set(KEY, JSON.stringify({ iron: 1 }));
     carry('crate-up', 'home', false);
     carry('crate-down', 'next', true);
-    // Then it is at more crates than it remembers: with ore, and carrying those.
-    for (let i = 0; i < 128; i++) for (const way of ['in', 'out'] as const) moveCrated({ id: `crate-${i}`, label }, 'home', way, oreOf({ iron: 1 }), () => none);
+    // Then it is at as many crates as it remembers: with ore, and carrying those.
+    const { crates, ...rest } = JSON.parse(store.get(KEY)!);
+    store.set(KEY, JSON.stringify({ ...rest, crates: { ...crates, ...wasAt(1023) } }));
+    moveCrated({ id: 'crate-1023', label }, 'home', 'in', oreOf({ iron: 1 }), () => none);
     const count = (id: string) => { const book = cratedAll().crates.get(id); return book && [oreTotal(book.in), oreTotal(book.out)]; };
-    expect([cratedAll().crates.size, count('crate-up'), count('crate-down')]).toEqual([130, [0, 7], [7, 0]]);
+    expect([cratedAll().crates.size, count('crate-up'), count('crate-down')]).toEqual([1026, [0, 7], [7, 0]]);
     for (let i = 0; i < 20; i++) carry(`other-${i % 2}`, 'home', i % 2 === 1);
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], [7, 0]]);
     // The room next door has it by now, and its player goes on to other things.
     forgetMoves(movesMade().moves.filter(({ room }) => room === 'next'));
-    moveCrated({ id: 'crate-127', label }, 'home', 'in', oreOf({ iron: 1 }), () => none);
+    moveCrated({ id: 'crate-1023', label }, 'home', 'out', oreOf({ iron: 1 }), () => none);
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], undefined]);
   });
 

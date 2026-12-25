@@ -14,8 +14,8 @@
 import { ARMS_UNITS, JACK, cargo, isLight, isLiftable } from './arms';
 import type { Carried, Move } from './arms';
 import { hasArms } from './armsTab';
-import { MAX_CRATES, mayOpen } from './crates';
-import { crateCountOf, crateOf, crates, noteCrateCount } from './cratesDoc';
+import { mayOpen } from './crates';
+import { crateCountOf, crateOf, isFullOfCrates, noteCrateCount } from './cratesDoc';
 import { settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -69,11 +69,11 @@ export function whyNothing(): Stays | null {
 
 /** Something has to stay in every room, as each game takes one with nothing in it for one that
  *  nobody has furnished yet: the computer on the wall, that nobody can take away, or else the
- *  same piece for everybody, and no crate or jack, as those are put away, too. (Whoever takes
- *  one of the last two may not have heard yet that somebody took the other.) */
+ *  same piece for everybody, and no crate, sack or jack, as those are put away, too. (Whoever
+ *  takes one of the last two may not have heard yet that somebody took the other.) */
 function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boolean {
   if ([...all.values()].some(({ kind }) => kind === 'wall-computer')) return false;
-  const furniture = [...all].filter(([, { kind }]) => kind !== 'cargo-crate' && kind !== JACK).map(([other]) => other).sort();
+  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gift-sack', JACK].includes(kind)).map(([other]) => other).sort();
   return furniture.length === 0 || furniture[0] === id;
 }
 
@@ -150,7 +150,7 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
   if (!what) return 'empty';
   if (!hasArms()) return 'elsewhere';
   if (!what.crate) return !editsRoom() ? 'not yours' : barred(what.kind) ? 'route' : null;
-  if (crates().filter(({ stands }) => stands).length >= MAX_CRATES) return 'many';
+  if (isFullOfCrates()) return 'many';
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)
   return what.room === buildRoomId() || oreTotal(what.crate.ore) <= left() ? null : 'load';

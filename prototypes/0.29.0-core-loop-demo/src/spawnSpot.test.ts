@@ -17,14 +17,15 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAtHand, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
 const me = { x: 0, z: 0 };
 let others: Array<{ x: number; z: number }> = [];
+let facing = 0;
 const world = {
-  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me }),
+  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing }),
   getRemotePlayerPositions: () => others,
 } as unknown as World;
 const FLUSH = [{ margin: 0, within: 3 }];
@@ -94,7 +95,7 @@ it('has room around it for what nobody bumps into, if that is asked for', () => 
 it('is not where flowers stand, or a ball lies, for anything', () => {
   const near = { x: 2.5, z: 1.5 };
   const off = (at: { x: number; z: number } | null) => Math.max(Math.abs(at!.x - near.x), Math.abs(at!.z - near.z));
-  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp'] as const) {
+  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack'] as const) {
     furnish(piece('small', small, 2.5, 1.5));
     expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.7);
     expect(off(spot('lamp-table', { near }))).toBeGreaterThanOrEqual(0.85);
@@ -120,4 +121,33 @@ it('is not in the sea, nor in a pool or a river, for what nobody bumps into', ()
       expect(at === null || OBSTACLES.every((b) => at.x + 0.35 <= b.x0 || at.x - 0.35 >= b.x1 || at.z + 0.35 <= b.z0 || at.z - 0.35 >= b.z1), `${water} ${JSON.stringify([near, at])}`).toBe(true);
     }
   }
+});
+
+describe('something that one player gives another', () => {
+  const sack = piece('new', 'gift-sack');
+  /** How far off it is, and how far from the way that the player means. */
+  const lies = (to?: { x: number; z: number }) => {
+    const at = spotAtHand(world, sack, to)!;
+    const way = to ? Math.atan2(to.x, to.z) : facing;
+    const turn = Math.atan2(at.x, at.z) - way;
+    return { far: Math.hypot(at.x, at.z), aside: Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) };
+  };
+
+  it('is put down right before them, whichever way they look, or towards who it is for', () => {
+    for (const [way, to] of [[0], [Math.PI / 2], [2.5], [-2], [0, { x: 4, z: 0 }], [0, { x: -3, z: -3 }], [0, { x: 1, z: -5 }]] as const) {
+      facing = way;
+      const { far, aside } = lies(to);
+      expect([far > 0.6, far < 1.5, aside < 0.5], `${way} ${JSON.stringify(to)} ${far} ${aside}`).toEqual([true, true, true]);
+    }
+  });
+
+  it('is beside what stands there, where one gets to it, and no further off than a few steps if there is room', () => {
+    facing = 0;
+    furnish(piece('sofa', 'sofa-back', 0, 1.5));
+    const { x, z } = spotAtHand(world, sack)!;
+    expect([Math.abs(x) > 1.8 || z < 0.7, Math.hypot(x, z) < 3]).toEqual([true, true]);
+    // Right behind a rail across the whole room there would be floor enough, but no way to it.
+    furnish({ ...piece('rail', 'sofa-back', 0, 0.6), footprintOverride: { x0: -6, x1: 6, z0: 0.45, z1: 0.75 } });
+    expect(spotAtHand(world, sack)!.z).toBeLessThan(0.5);
+  });
 });

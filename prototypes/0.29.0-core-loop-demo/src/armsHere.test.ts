@@ -149,11 +149,13 @@ describe('a piece of furniture', () => {
     // …or the computer on the wall, that nobody can take away, whatever it is called.
     writeFurnitureItem(piece('panel', 'wall-computer'));
     expect(toPickUp(room())).toEqual(['stool', 'lamp', 'chair', 'table']);
-    // It is no crate, which may be put away as well, as long as there is something else.
+    // It is no crate, which may be put away as well, as long as there is something else, 🎁 nor
+    // a sack, which is gone once somebody has what is in it, and nobody carries around.
     enter(new Y.Doc(), 'store');
     writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
+    writeFurnitureItem(piece('sack-a', 'gift-sack'));
     const id = await crate();
-    expect(toPickUp(room())).toEqual([id]);
+    expect([toPickUp(room()), whyStays('sack-a', room())]).toEqual([[id], 'fixed']);
     deleteFurnitureItem('stool');
     expect([toPickUp(room()), whyStays(id, room())]).toEqual([[], 'last']);
   });

@@ -310,6 +310,7 @@ import { workshopHandleOf } from "./workshopBuild";
 import { createWorkshopUI } from "./workshopSession";
 import { IA_SEATS } from "./games/alligators";
 import { deviceFocus } from "./deviceFocus";
+import { pickPiece } from "./firstPersonPick";
 import { FADE_S, Dimmer, LAMP_LEFT, MACHINE_LEFT, ROOM_LEFT } from "./powerDim";
 import { powerName, whenShort } from "./power";
 import { gridHere, lastRounds, lowPower } from "./powerState";
@@ -317,6 +318,8 @@ import { showPlants } from "./plantRackBuild";
 import { createPlantRackUI } from "./plantRackUI";
 import type { Crate, Named } from "./crates";
 import { showCrate } from "./crateBuild";
+import { showSack } from "./sackBuild";
+import { goToSack } from "./sackUI";
 import { crateOf, crates } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import type { Held } from "./arms";
@@ -5033,8 +5036,8 @@ export class World {
     }
   }
 
-  /** 📦 What is in each crate and what it says on it, whenever anything about the
-   *  crates changes, and on one that has only just come to stand there. */
+  /** 📦 What is in each crate and 🎁 sack and what it says on it, whenever anything about
+   *  them changes, and on one that has only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
@@ -5042,10 +5045,11 @@ export class World {
     const same = now === this.cratesShown;
     this.cratesShown = now;
     for (const { id, kind } of FURNITURE) {
-      const group = kind === "cargo-crate" ? this.furnitureGroups.get(id) : undefined;
+      const show = kind === "cargo-crate" ? showCrate : kind === "gift-sack" ? showSack : null;
+      const group = show && this.furnitureGroups.get(id);
       if (!group || (same && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
-      showCrate(group, crateOf(id));
+      show(group, crateOf(id));
     }
   }
 
@@ -5583,6 +5587,13 @@ export class World {
       positions.push({ x: pos.x, z: pos.z });
     }
     return positions;
+  }
+
+  /** 🎁 Whose fox a ray meets, wherever on it, by rig id, and how far off: the first of
+   *  them, or null. */
+  public foxUnder(ray: THREE.Raycaster): { id: string; far: number } | null {
+    const fox = pickPiece(ray, new Map([...this.remotePlayers].map(([id, { rig }]) => [id, rig.masterGroup])));
+    return fox && { id: fox.itemId, far: fox.distance };
   }
 
   /** Despawn every remote player replica (room re-bootstrap). */
@@ -8029,6 +8040,12 @@ export class World {
     // 🛒 A jack has no panel: whoever clicks it has it by the handle.
     if (device.kind === "palletJack") {
       this.onPickUp?.(deviceId);
+      return;
+    }
+
+    // 🎁 Nor has a sack: whoever it is for takes out what is in it.
+    if (device.kind === "giftSack") {
+      goToSack(deviceId, this.player);
       return;
     }
 

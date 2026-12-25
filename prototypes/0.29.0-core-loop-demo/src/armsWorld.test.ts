@@ -101,6 +101,47 @@ describe('another player’s fox', () => {
   });
 });
 
+describe('🎁 a click on a friend’s fox', () => {
+  /** Foxes that stand here, by whose they are, and which of them somebody meets who looks from
+   *  one spot at another. */
+  const foxes = (...stand: Array<[id: string, x: number, z: number]>) => {
+    const rigs = new Map(stand.map(([id, x, z]) => {
+      const rig = new VoxelCharacter(new THREE.Scene());
+      // (The paint on its face is not there to look at in a test.)
+      rig.masterGroup.traverse((part) => { const { material } = part as THREE.Mesh; if ((material as THREE.MeshStandardMaterial | undefined)?.map) (material as THREE.MeshStandardMaterial).map = null; });
+      rig.masterGroup.position.set(x, 0, z);
+      rig.masterGroup.updateMatrixWorld(true);
+      return [id, { rig }] as const;
+    }));
+    const under = (x: number, y: number, z: number, from = new THREE.Vector3(0, 1.6, 0)) =>
+      room.foxUnder.call({ remotePlayers: rigs } as never, new THREE.Raycaster(from, new THREE.Vector3(x, y, z).sub(from).normalize())) as { id: string; far: number } | null;
+    return { rigs, under };
+  };
+
+  it('meets it wherever on it that is, from its feet to its ears', () => {
+    const { rigs, under } = foxes(['bo', 0, -4]);
+    const on = { feet: [0.17, 0.08], body: [0, 0.9], face: [0, 1.9], cheek: [0.6, 1.9], ear: [-0.4, 2.7] };
+    for (const [part, [x, y]] of Object.entries(on)) expect(under(x, y, -3.9)?.id, part).toBe('bo');
+    // In the room view, too, from high up.
+    for (const [part, [x, y]] of Object.entries(on)) expect(under(x, y, -4, new THREE.Vector3(6, 9, 4))?.id, part).toBe('bo');
+    // Beside it, over its head and between its ears, and before its feet; and behind the player.
+    for (const [x, y, z] of [[1.2, 0.9, -4], [0, 3.4, -4], [0, 2.9, -4], [0, 0, -2], [0, 1.6, 3]]) expect(under(x, y, z)).toBeNull();
+    // Nor one that is not to be seen.
+    rigs.get('bo')!.rig.masterGroup.visible = false;
+    expect(under(0, 0.9, -4)).toBeNull();
+  });
+
+  it('meets the first of several, at its near side: what stands close behind a fox is behind it', () => {
+    const { rigs, under } = foxes(['far', 0, -6], ['near', 0, -3], ['farther', 0, -8], ['aside', 3, -3]);
+    const [front, other] = [under(0, 1.6, -3), under(3, 1.2, -3)];
+    expect([front?.id, other?.id]).toEqual(['near', 'aside']);
+    expect(front!.far).toBeGreaterThan(2.2);
+    expect(front!.far).toBeLessThan(2.7);
+    rigs.delete('near');
+    expect(under(0, 1.6, -3)?.id).toBe('far');
+  });
+});
+
 it('knows who sits on what: the player, and the others', () => {
   const at = { player: { getSeatedSeatId: () => 'chair:0' }, seatsTakenByOthers: () => new Set(['sofa:1', 'bunk-2:0']) };
   expect(['chair', 'sofa', 'bunk-2', 'bunk', 'chair:0', 'lamp'].map((id) => room.isInUse.call(at as never, id))).toEqual([true, true, true, false, false, false]);
@@ -166,4 +207,31 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   // And a fox that is on its way to a seat is asked once more as it gets there.
   expect(world).toContain('seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));');
   expect(world).toContain('onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));');
+});
+
+it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on a sack go there', () => {
+  const [main, world] = ['./main.ts', './world.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
+  const from = (text: string): string => main.slice(main.indexOf(text));
+  const click = from('function onCanvasClick(');
+  // In first person whatever is nearer has the click. In the room view the TV and the like come
+  // first, and then the nearer of a fox and a machine, and the floor last.
+  const [near, tv, keypad, any, floor] = ['friendUnder(raycaster, piece?.distance', '#258: a TV clicked', 'const keypadHits', 'friendUnder(raycaster, deviceHits', 'intersectObject(clickPlane'].map((text) => click.indexOf(text));
+  expect([0 < near, near < tv, tv < keypad, keypad < any, any < floor]).toEqual([true, true, true, true, true]);
+  // (Nor is there anything behind a door, or a lamp, for a click that those did not want, or
+  // for one on the station from outside.)
+  expect(click).toContain('const near = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster, piece?.distance ?? farToDoor(scene, raycaster)) : null;');
+  const roomView = click.slice(click.indexOf('  if (!multiScaleZoom || multiScaleZoom.getLevel() === 2) {'));
+  expect(roomView.slice(0, roomView.indexOf('\n  }\n'))).toMatch(
+    /\n    const deviceHits = raycaster\.intersectObjects\(deviceMeshes, false\);\n    const friend = friendUnder\(raycaster, deviceHits\[0\]\?\.distance\);\n    if \(friend\) return giveTo\(friend\);\n    if \(\n      deviceHits/,
+  );
+  // With nothing in the pack there is nothing to give, and a fox that two players claim is nobody's.
+  expect(from('function friendUnder(')).toMatch(/^[^\n]+\n  const fox = oreTotal\(readPack\(\)\) > 0 \? world\.foxUnder\(ray\) : null;\n  return fox && fox\.far < far \? foxesHere\(\)\.get\(fox\.id\) \?\? null : null;/);
+  expect(from('function foxesHere(')).toContain('foxes.set(peer, foxes.has(peer) ? null : provenPlayer(entry));');
+  expect(from('.__ssfGiveTo = (key) =>')).toMatch(/^[\s\S]{0,250}giveTo = key;[\s\S]{0,150}showPhoneView\("pack"\);/);
+  // The page is told once whom it opens on.
+  expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
+  expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
+  // All news of a moment is told at once.
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken\] = \[leftForMe\(\), tendSacks\(\)\];[^\n]*\n[^\n]*\n\s+const news = \[left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\)\]\.filter\(\(words\) => typeof words === "string"\);\s+if \(news\.length > 0\) showHint\(news\.join\(" "\), [^\n]*\n\s+keepPackAppUp\(\);/);
+  expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });

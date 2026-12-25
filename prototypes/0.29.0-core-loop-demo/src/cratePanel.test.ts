@@ -20,7 +20,7 @@ const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...mo
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], lift: false, away: false, refused: '', ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], lift: false, away: false, refused: '', ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
@@ -52,6 +52,10 @@ describe('whose it is and who opens it', () => {
   it('is a friend’s to hear of as they come in', () => {
     expect(leftForYou([crate({ iron: 20, ice: 1 }, [bo])])).toBe('📦 Ann left a crate here for you: 20 iron ore and 1 ice.');
     expect(leftForYou([crate({ iron: 1 }, [bo]), crate({ iron: 2 }, [bo])])).toBe('📦 2 crates here have your name on them.');
+    // 🎁 Sacks have words of their own, but for those that they hear of together with a crate.
+    const sack = { ...crate({ iron: 3 }, [bo]), id: 'sack-a' };
+    expect(leftForYou([sack])).toBe('🎁 Ann has something for you: 3 iron ore. Click the sack with your name on it to take it.');
+    expect(leftForYou([crate({ iron: 1 }, [bo]), sack])).toBe('📦 2 crates and sacks here have your name on them.');
   });
 });
 
@@ -93,11 +97,22 @@ describe('the panel', () => {
     // The ship has them aboard already, and so they go in when no ore does; a full pack is no matter to them.
     expect(words({ ...bare, pack: oreOf({ ice: 50 }), left: 0 })).toContain('building materials together. PUT IN, out of this room’s building materials + 30 STEEL BEAMS WHO');
     expect(words({ crate: crate({ beam: 5 }), pack: oreOf({ ice: 50 }) })).not.toContain('Your pack is full.');
-    // Where the room can't note any more of them they stay in there, and it says why to who could take them out.
-    const why = 'Its building materials cannot come out here: this room has too many building records to add them to.';
-    expect(words({ crate: crate({ iron: 2, beam: 5 }), fits: fits({}, { iron: 2 }) })).toContain(`− 2 IRON ORE ${why} WHO`);
+  });
+
+  it('says which building materials stay where they are, as the room can note no more of them', () => {
+    const why = 'there is no more space in this room’s building records.';
+    // In the crate, to who could take them out: all of them, or some.
+    expect(words({ crate: crate({ iron: 2, beam: 5 }), fits: fits({}, { iron: 2 }) })).toContain(`− 2 IRON ORE The crate’s steel beams cannot come out here: ${why} WHO`);
+    expect(words({ crate: crate({ beam: 5, plate: 2, pipe: 1 }), fits: fits({}, { plate: 1 }) })).toContain(`− 1 HULL PLATE The crate’s steel beams and copper pipes cannot come out here: ${why} WHO`);
     expect(words({ crate: crate({ beam: 5 }), me: 'cy-key' })).not.toContain(why);
     expect(words({ crate: crate({ iron: 2 }) })).not.toContain(why);
+    // In the room, to who could put them in, though there is nothing else to.
+    const stay = `This room’s steel beams cannot go in: ${why}`;
+    expect(words({ stuck: mats({ beam: 30 }) })).toMatch(new RegExp(`Your pack is empty\\. Ore is dug [^.]+\\. ${stay} WHO`));
+    expect(words({ stuck: mats({ beam: 30 }), spare: mats({ plate: 1 }), fits: fits({ plate: 1 }) })).toContain(`+ 1 HULL PLATE ${stay} WHO`);
+    expect(words({ stuck: mats({ beam: 30 }), pack: oreOf({ iron: 1 }), fits: fits({ iron: 1 }) })).toContain(`+ 1 IRON ORE ${stay} WHO`);
+    // (Some of them still go in.)
+    expect(words({ stuck: mats({ beam: 30 }), spare: mats({ beam: 4 }), fits: fits({ beam: 4 }) })).not.toContain(why);
   });
 
   it('says why nothing more goes in or out', () => {

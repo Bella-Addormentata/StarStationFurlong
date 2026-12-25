@@ -11,7 +11,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
   atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
@@ -183,10 +183,14 @@ describe('ore between the pack and a crate', () => {
     expect(await moveCargo(id, 'in', 'iron', 5, at())).toBe('unsaved');
     full = false;
     expect([crateOf(id)?.ore, readPack()]).toEqual([noOre(), oreOf({ iron: 20, ice: 5 })]);
-    // Another tab has the pack, and the player walks out meanwhile.
-    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(new Y.Doc()); return run(); } } });
-    expect(await moveCargo(id, 'in', 'iron', 5, at())).toBe(0);
-    expect(readPack().iron).toBe(20);
+    // Another tab has the pack, and the player walks out meanwhile, or even comes back.
+    const here = room;
+    for (const next of [() => {}, () => enter(here)]) {
+      vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { enter(new Y.Doc()); next(); return run(); } } });
+      expect([await moveCargo(id, 'in', 'iron', 5, at()), readPack().iron]).toEqual(['coming', 20]);
+      enter(here);
+    }
+    expect(crateOf(id)?.ore).toEqual(noOre());
   });
 
   it('is in the room’s record on the next visit where the last one was cut off in between', async () => {
@@ -286,6 +290,7 @@ describe('🧱 building materials', () => {
     addMaterials(mats({ beam: 50 }));
     const all = (): number[] => [crateOf(id)!.ore.beam!, stock().beam, crateOf(id)!.ore.plate!, stock().plate];
     const before = all();
+    expect([atHand(at()).spare.beam, atHand(at()).stuck.beam, atHand(at()).stuck.insulation]).toEqual([4, stock().beam - 4, 0]);
     expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(4);
     expect(await moveCargo(id, 'in', 'beam', Infinity, at())).toBe(0);
     expect(await moveCargo(id, 'out', 'plate', Infinity, at())).toBe(1);
@@ -297,7 +302,8 @@ describe('🧱 building materials', () => {
     letOpen(id, 'all');
     const map = room.getMap('moduleBuild');
     while (map.size < MAX_BUILD_SCAN) map.set(`junk:${map.size}`, 0);
-    expect([atHand(at()).spare, atHand(at()).takes]).toEqual([noMaterials(), noMaterials()]);
+    expect(atHand(at())).toEqual({ pack: readPack(), spare: noMaterials(), stuck: stock(), takes: noMaterials() });
+    expect(atHand(at(Infinity, noOre(), false)).stuck).toEqual(noMaterials());
     for (const way of ['in', 'out'] as const) for (const kind of ['beam', 'plate'] as const) expect(await moveCargo(id, way, kind, 1, at())).toBe(0);
     map.delete('junk:40');
     expect(await moveCargo(id, 'out', 'plate', 2, at(Infinity, cargo({ plate: 2 })))).toBe(2);
@@ -598,6 +604,11 @@ describe('a crate itself', () => {
     letOpen(other, bo);
     play(bo);
     expect(names()).toEqual([other]);
+    // Not again as it is emptied, and filled once more.
+    await moveCargo(id, 'out', 'iron', 5, at());
+    expect(names()).toEqual([]);
+    await moveCargo(id, 'in', 'iron', 5, at());
+    expect(names()).toEqual([]);
     await moveCargo(id, 'out', 'iron', 5, at());
     enter(room);
     expect([names(), names()]).toEqual([[other], []]);
@@ -625,6 +636,23 @@ describe('a crate itself', () => {
     expect(crateOf(id)?.ore.iron).toBe(16);
     noteCrateCount(id, 'p', { in: noOre(), out: oreOf({ iron: 4 }) });
     expect(crateOf(id)?.ore.iron).toBe(16);
+  });
+
+  it('has counts of who moved what, whichever computer they were at', () => {
+    const [id, other] = [crate(), crate()];
+    const all = { in: oreOf({ iron: 9, ice: 2 }), out: oreOf({ iron: 4 }) };
+    const by = (who: typeof ann) => countBy(id, (key) => key === who.key);
+    expect(by(ann)).toEqual({ in: noOre(), out: noOre() });
+    noteCrateCount(id, 'p', all);
+    noteCrateCount(id, 'q', all);
+    noteCrateCount(other, 'p', all);
+    play(bo, {});
+    noteCrateCount(id, 'r', { in: oreOf({ iron: 1 }), out: oreOf({ ice: 1 }) });
+    room.getMap('crates').set(`pack:${id}:s`, 'nonsense');
+    expect([by(ann), by(bo)]).toEqual([{ in: oreOf({ iron: 18, ice: 4 }), out: oreOf({ iron: 8 }) }, { in: oreOf({ iron: 1 }), out: oreOf({ ice: 1 }) }]);
+    // (Any note of a pack’s has whose it is, by now.)
+    noteCrateCount(id, 'r', { in: oreOf({ iron: 2 }), out: noOre() });
+    expect([by(bo).in, room.getMap('crates').get(`pack:${id}:r`)]).toEqual([oreOf({ iron: 2 }), { in: oreOf({ iron: 2 }), out: oreOf({ ice: 1 }), by: bo.key }]);
   });
 
   it('is nothing else that has a record under its name', () => {

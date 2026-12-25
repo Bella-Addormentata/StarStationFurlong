@@ -1,8 +1,9 @@
 /** 📦 Crates in one room with three players, one of them in two tabs, whose games lose touch
  *  with each other now and then. In a random order they put crates down and away, put ore and
- *  the room's building materials in and take them out, and are cut off in the middle of it.
- *  Once they have all heard from each other, no unit was lost, none came from nowhere, and each
- *  game reads the same. */
+ *  the room's building materials in and take them out, 🎁 give each other something and take
+ *  that, and are cut off in the middle of it. Once they have all heard from each other, no unit
+ *  was lost, none came from nowhere, each game reads the same, and what was given stands there
+ *  until somebody has it. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -12,7 +13,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.key, getPlayerName: 
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import { CARGO, unitsOf, type Cargo } from './cargo';
-import { CRATE_LIMIT, MAX_CRATES } from './crates';
+import { CRATE_LIMIT, MAX_CRATES, isSack } from './crates';
 import { bindCratesDoc, crates } from './cratesDoc';
 import { letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
@@ -22,6 +23,7 @@ import { addMaterials, bindModuleBuildDoc, cratedParts, readRoomBuilds, startMod
 import { lengthSteps } from './moduleSize';
 import { moreOre, noOre, oreTotal } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
+import { give, sackFor, takeOut, tendSacks } from './sacksHere';
 
 const RUNS = 150;
 const LIMIT_MS = 30_000;
@@ -52,6 +54,10 @@ class Room {
   readonly given: Materials;
   /** What each game's player put into the crate they are at since they came to it. */
   readonly backs = OF_GAME.map(() => new Map<string, Cargo>());
+  /** 🎁 The sacks that may be away with something in them: somebody put them away, or the room
+   *  never heard of a gift as whoever gave it was cut off, or it was to make up for something,
+   *  or two tabs of one player had put the same one out, each without the other. */
+  readonly away = new Set<string>();
   game = 0;
 
   constructor(seed: number) {
@@ -121,11 +127,39 @@ async function step(room: Room): Promise<void> {
   const { pick, log } = room;
   room.play(pick(4));
   const { game } = room;
-  const all = crates();
+  const [all, sacks] = [false, true].map((sack) => crates().filter(({ id }) => isSack(id) === sack));
   const crate = all[pick(all.length)];
   const beside = () => ({ x: pick(9), z: pick(9) });
-  const what = pick(20);
-  if (what < 1) {
+  /** Do this, or be cut off in the middle of it. */
+  const orCut = async (what: () => Promise<void>): Promise<boolean> => {
+    const off = pick(6) === 0;
+    await (off ? room.cut(what) : what());
+    if (off) log.push('…and is cut off');
+    return off;
+  };
+  const what = pick(26);
+  if (what >= 24) {
+    const friends = tendSacks();
+    log.push(`${game} looks after the sacks, and hears that ${friends.map(({ name }) => name)} took theirs`);
+  } else if (what >= 22 && sacks.length > 0) {
+    const { id } = sacks[pick(sacks.length)];
+    await orCut(async () => {
+      const out = await takeOut(id);
+      if (typeof out === 'string') throw new Error(out);
+      log.push(`${game} takes ${oreTotal(out.took)} out of ${id}`);
+    });
+  } else if (what >= 20) {
+    const friend = PEOPLE.filter(({ key }) => key !== player.me.key)[pick(2)];
+    const owed = oreTotal(sackFor(friend.key)?.owes ?? noOre()) > 0;
+    let id = '';
+    const cut = await orCut(async () => {
+      const given = await give(friend, (['iron', 'ice'] as const)[pick(2)], 1 + pick(9), () => 60, beside, log.length);
+      if (typeof given !== 'number') throw new Error(given);
+      id = sackFor(friend.key)?.id ?? '';
+      log.push(`${game} gives ${given} to ${friend.key} in ${id}`);
+    });
+    if (cut || owed || OF_GAME[game] === 0) room.away.add(id);
+  } else if (what < 1) {
     const put = newCrate(beside, log.length);
     if (typeof put !== 'string' && pick(3) > 0) letOpen(put.id, 'all');
     log.push(`${game} puts ${typeof put === 'string' ? put : put.id} down`);
@@ -141,10 +175,7 @@ async function step(room: Room): Promise<void> {
       if (typeof moved !== 'number') throw new Error(moved);
       room.backs[game].set(crate.id, at.back);
     };
-    if (pick(6) === 0) {
-      await room.cut(move);
-      log.push('…and is cut off');
-    } else await move();
+    await orCut(move);
   } else if (what < 15) {
     const who = (['all', 'all', 'nobody', ...PEOPLE] as const)[pick(6)];
     letOpen(crate.id, who);
@@ -153,12 +184,15 @@ async function step(room: Room): Promise<void> {
     takeAway(crate.id, pick(2) === 0);
     log.push(`${game} takes ${crate.id} away`);
   } else if (what === 16) {
-    if (pick(2) === 0) deleteFurnitureItem(crate.id);
+    const put = [crate, ...sacks][pick(1 + sacks.length)].id;
+    if (pick(2) === 0) deleteFurnitureItem(put);
     else replaceAllFurniture([sofa]);
-    log.push(`${game} puts ${crate.id} away, or all of them`);
+    for (const { id } of sacks) room.away.add(id);
+    log.push(`${game} puts ${put} away, or all of them`);
   } else if (what === 17) {
-    if (mayPutOut(crate, pick(2) === 0)) putOutAgain(crate.id, beside);
-    log.push(`${game} puts ${crate.id} out again`);
+    const put = [crate, ...sacks][pick(1 + sacks.length)];
+    if (mayPutOut(put, pick(2) === 0)) putOutAgain(put.id, beside);
+    log.push(`${game} puts ${put.id} out again`);
   } else {
     const other = pick(6);
     if (other > 3) room.meetAll();
@@ -177,17 +211,19 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('no unit is lost or made up, and each game reads the same once all have met', async () => {
-    let [moved, owed, over, short] = [0, 0, 0, 0];
+    let [moved, owed, over, short, given, waits] = [0, 0, 0, 0, 0, 0];
     for (let seed = 1; seed <= RUNS; seed++) {
       const room = new Room(seed);
       const start = allThereIs(room);
       for (let i = 0; i < STEPS; i++) await step(room);
       room.meetAll();
-      for (const game of [0, 1, 2, 3]) {
-        room.play(game);
-        settleCrates();
+      for (const look of [settleCrates, tendSacks]) {
+        for (const game of [0, 1, 2, 3]) {
+          room.play(game);
+          look();
+        }
+        room.meetAll();
       }
-      room.meetAll();
       room.play(0);
       const [first, builds, story] = [crates(), readRoomBuilds(), room.log.join('\n')];
       expect(allThereIs(room), story).toEqual(start);
@@ -199,22 +235,31 @@ describe('📦 crates in a room of players who lose touch now and then', () => {
       const own = pile(room);
       expect(builds.stock, story).toEqual(eachKind((kind) => Math.max(0, own[kind])));
       if (Object.values(own).some((n) => n < 0)) short++;
-      for (const { ore, owes } of first) {
+      for (const { id, ore, owes, stands } of first) {
         expect(Math.min(...Object.values(ore), ...Object.values(owes)), story).toBeGreaterThanOrEqual(0);
+        if (isSack(id) && oreTotal(ore) === 0) expect(stands, `${id}\n${story}`).toBe(false);
+        if (isSack(id) && oreTotal(ore) > 0 && !room.away.has(id)) {
+          expect(stands, `${id}\n${story}`).toBe(true);
+          waits++;
+        }
         if (oreTotal(owes) > 0) owed++;
         if (oreTotal(ore) > CRATE_LIMIT) over++;
       }
-      expect(first.filter(({ stands }) => stands).length).toBeLessThanOrEqual(MAX_CRATES + 4);
+      expect(first.filter(({ id, stands }) => stands && !isSack(id)).length).toBeLessThanOrEqual(MAX_CRATES + 4);
+      // (One sack at most for each two of them.)
+      expect(new Set(first.filter(({ id }) => isSack(id)).map(({ label: { by, opens } }) => `${by.key} ${opens === 'all' ? '' : opens[0].key}`)).size).toBeLessThanOrEqual(6);
       for (const one of PEOPLE) {
         player.me = one;
         expect(oreTotal(readPack()), story).toBeLessThanOrEqual(PACK_LIMIT);
       }
       moved += room.log.filter((line) => / moves [1-9]/.test(line)).length;
+      given += room.log.filter((line) => / takes [1-9]\d* out/.test(line)).length;
     }
     // (The runs come to what they are for: things did move, some of them were taken twice, out
     // of a crate or the room's own, and some crates have more in them than they hold, after two
     // filled them at once.)
     expect(moved).toBeGreaterThan(RUNS * 5);
-    expect([owed, over, short].every((n) => n > 0), `${[moved, owed, over, short]}`).toBe(true);
+    expect(given).toBeGreaterThan(RUNS);
+    expect([owed, over, short, waits].every((n) => n > 0), `${[moved, owed, over, short, given, waits]}`).toBe(true);
   }, LIMIT_MS);
 });

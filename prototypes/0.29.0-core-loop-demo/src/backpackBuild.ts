@@ -34,6 +34,26 @@ const STRAP = [
   [0.36, -0.02, 0.27], [0.43, -0.11, 0.17], [0.46, -0.14, 0], [0.42, -0.14, -0.15], [0.33, -0.14, -0.25], [0.24, -0.12, -0.44],
 ] as const;
 
+/** Lumps of ore that look out of the top of a sack, none of them shown yet. `deep`: how much
+ *  deeper it is than a backpack. */
+export function lumpsAtTop(material: THREE.Material, deep = 1): THREE.InstancedMesh {
+  const lumps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.085, 0), material, LUMPS);
+  for (const [i, [x, y, z]] of TOP.entries()) {
+    lumps.setMatrixAt(i, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(i * 1.7, i * 2.4, 0)).setPosition(x, y, z * deep));
+    lumps.setColorAt(i, new THREE.Color());
+  }
+  // As far as all of them go: that is worked out once, however few there are then.
+  lumps.computeBoundingSphere();
+  lumps.count = 0;
+  return lumps;
+}
+
+export function showLumps(lumps: THREE.InstancedMesh, look: PackLook): void {
+  lumps.count = look.length;
+  for (const [i, kind] of look.entries()) lumps.setColorAt(i, new THREE.Color(oreInfo(kind).color));
+  lumps.instanceColor!.needsUpdate = true;
+}
+
 export class Backpack {
   readonly group = new THREE.Group();
   private readonly sack = new THREE.Group();
@@ -49,13 +69,7 @@ export class Backpack {
     this.sack.add(new THREE.Mesh(canvas, toon(CANVAS)), outline);
     this.sack.position.set(0, FOOT_Y, BACK_Z);
 
-    this.lumps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.085, 0), toon(0xffffff), LUMPS);
-    for (const [i, [x, y, z]] of TOP.entries()) {
-      this.lumps.setMatrixAt(i, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(i * 1.7, i * 2.4, 0)).setPosition(x, y, z));
-      this.lumps.setColorAt(i, new THREE.Color());
-    }
-    // As far as all of them go: that is worked out once, however few there are then.
-    this.lumps.computeBoundingSphere();
+    this.lumps = lumpsAtTop(toon(0xffffff));
     this.top.add(new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.035, 8, 28).rotateX(Math.PI / 2).scale(1, 1, 0.52), toon(ROPE)), this.lumps);
 
     const strap = (side: 1 | -1): THREE.BufferGeometry => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(STRAP.map(([x, y, z]) => new THREE.Vector3(side * x, y, z))), 48, 0.035, 8);
@@ -66,9 +80,7 @@ export class Backpack {
     const high = THREE.MathUtils.lerp(...HIGH, look.length / LUMPS);
     this.sack.scale.y = high;
     this.top.position.set(0, FOOT_Y + high, BACK_Z);
-    this.lumps.count = look.length;
-    for (const [i, kind] of look.entries()) this.lumps.setColorAt(i, new THREE.Color(oreInfo(kind).color));
-    this.lumps.instanceColor!.needsUpdate = true;
+    showLumps(this.lumps, look);
   }
 
   dispose(): void {

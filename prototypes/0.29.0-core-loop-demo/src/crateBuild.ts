@@ -135,7 +135,7 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
     say(words) {
       if (words.join('\n') === shown) return;
       shown = words.join('\n');
-      paintPlate(canvas.getContext('2d')!, words);
+      paintPlate(canvas.getContext('2d')!, PLATE, words);
       map.needsUpdate = true;
     },
   };
@@ -143,13 +143,18 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   plates.userData.crateLook = look;
 }
 
-function paintPlate(c2d: CanvasRenderingContext2D, [whose, forWhom]: readonly [string, string]): void {
-  const { w, h } = PLATE;
-  c2d.fillStyle = '#14181e';
+/** Two lines of words on a plate: the first big, or all there is. */
+export function paintPlate(
+  c2d: CanvasRenderingContext2D, { w, h }: { w: number; h: number }, [first, then]: readonly [string, string],
+  { ground, edge, ink, small }: { ground: string; edge?: string; ink: string; small: string } = { ground: '#14181e', edge: '#e8760a', ink: '#f3e6c8', small: '#ffb454' },
+): void {
+  c2d.fillStyle = ground;
   c2d.fillRect(0, 0, w, h);
-  c2d.strokeStyle = '#e8760a';
-  c2d.lineWidth = 6;
-  c2d.strokeRect(5, 5, w - 10, h - 10);
+  if (edge) {
+    c2d.strokeStyle = edge;
+    c2d.lineWidth = 6;
+    c2d.strokeRect(5, 5, w - 10, h - 10);
+  }
   c2d.textAlign = 'center';
   c2d.textBaseline = 'middle';
   const write = (text: string, y: number, most: number, color: string): void => {
@@ -158,8 +163,8 @@ function paintPlate(c2d: CanvasRenderingContext2D, [whose, forWhom]: readonly [s
     c2d.fillStyle = color;
     c2d.fillText(text, w / 2, y, w - 36);
   };
-  write(whose, forWhom ? h * 0.36 : h / 2, 46, '#f3e6c8');
-  if (forWhom) write(forWhom, h * 0.72, 32, '#ffb454');
+  write(first, then ? h * 0.36 : h / 2, 46, ink);
+  if (then) write(then, h * 0.72, 32, small);
 }
 
 /** Show what is in a crate, and whose it is; nothing in it and a blank plate for one that

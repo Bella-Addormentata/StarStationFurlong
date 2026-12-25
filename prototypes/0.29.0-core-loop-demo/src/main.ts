@@ -10,6 +10,7 @@ import { updateDebugHUD, showHint } from "./hud";
 import { renderWithFarPass, setFarEyeDistance, setFarPassSkyOnly } from "./farOrbitView";
 import { cutterShot } from "./cutterView";
 import { tickDigField } from "./digField";
+import { oreTotal } from "./ore";
 import { bindOreDoc } from "./oreDoc";
 import { bindWaterDoc } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
@@ -22,8 +23,11 @@ import { packLook, type PackLook } from "./backpack";
 import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
 import { leftForYou } from "./cratePanel";
-import { renderPackApp } from "./packApp";
-import { spotFacingPlayer } from "./spawnSpot";
+import { keepPackAppUp, renderPackApp } from "./packApp";
+import { takenWords } from "./sacks";
+import { tendSacks } from "./sacksHere";
+import { goToSack } from "./sackUI";
+import { spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
@@ -192,6 +196,7 @@ import {
 // funnels the current-room owner predicate into the device UI.
 import {
   arrivalNoteHere,
+  cargoLeft,
   clearShipArrivalNote,
   findDevice,
   isShipReady,
@@ -425,7 +430,7 @@ import {
 } from "./stations";
 // 🛰️ #30 SH3: ship destinations read the station record through this seam.
 import { adriftPlace, directoryFromStationRecords, flightCapable, groundedBy, setStationDirectory, setStationRoomCheck } from "./stationDirectory";
-import type { RoomTheme } from "./furniture";
+import type { FurnitureItem, RoomTheme } from "./furniture";
 import {
   addToLedger,
   removeFromLedger,
@@ -3251,8 +3256,9 @@ function tellOwnerOfAsks(): void {
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
- *  they hear of a crate that was left for them, ⛏️ and the ship's robots dig for as
- *  long as it is among the rocks.
+ *  they hear of a crate that was left for them, 🎁 or a sack, and of friends who took
+ *  what they gave them, ⛏️ and the ship's robots dig for as long as it is among the
+ *  rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3261,8 +3267,11 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const left = leftForMe();
-    if (left.length > 0) showHint(leftForYou(left), 7000);
+    const [left, taken] = [leftForMe(), tendSacks()];
+    // (All at once: a hint takes the place of the one before.)
+    const news = [left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken)].filter((words) => typeof words === "string");
+    if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
+    keepPackAppUp();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -11978,7 +11987,15 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             void arms?.getJack();
           },
-        });
+          people: othersToGive,
+          findFor: spotForSack,
+          left: cargoLeft,
+          fetch: (sack) => {
+            putPhoneAway();
+            goToSack(sack, world.getPlayer());
+          },
+        }, giveTo);
+        giveTo = null;
         view.focus({ preventScroll: true });
       }
     }
@@ -11997,6 +12014,8 @@ function setupSpacePhoneOverlay() {
     }
   };
 
+  // 🎁 Whom the PACK view opens on next, to give them something.
+  let giveTo: string | null = null;
   // 📷 #319: what the CAMERA view opens on next (a shot just taken).
   let cameraOpen: { focusShot?: string; notice?: string } = {};
   /** The shutter: the next frame drawn, printed onto the roll, and the
@@ -12090,6 +12109,17 @@ function setupSpacePhoneOverlay() {
     closeMiniChat();
     container?.classList.add("active");
     showPhoneView("treasury");
+  };
+  // 🎁 And a friend's fox clicked (onCanvasClick) opens it on the PACK page, to give
+  // them something.
+  (
+    window as unknown as { __ssfGiveTo?: (key: string) => void }
+  ).__ssfGiveTo = (key) => {
+    phoneOpener = null; // the room is where this came from
+    giveTo = key;
+    closeMiniChat();
+    container?.classList.add("active");
+    showPhoneView("pack");
   };
   // 📡 #258: a TV clicked (onCanvasClick, or walked up to: world.ts) or T
   // pressed while its picture is up aims the IR blaster at that set and
@@ -14179,13 +14209,38 @@ function provenPlayer(value: unknown): Named | null {
   return player;
 }
 
-/** 📦 The players to pick from who else may open a crate (crateUI.ts): those whose fox is
- *  in the room, as far as their key backs their name, and then friends. */
-function peopleToName(): readonly Named[] {
-  const here = new Set([...remoteLastSeen].filter(([, at]) => heardOf(at)).map(([peer]) => laneOfPeerId(peer)));
-  const entries = [...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>;
-  const near = entries.filter((e) => typeof e?.lane === "string" && here.has(e.lane)).map(provenPlayer);
-  return toPickFrom(near, listFriends().map(({ pub, name }) => ({ key: pub, name })), getIdentityPub());
+/** 🦊 The others in the room, by their fox's rig, as far as their key backs their name. (A fox
+ *  that two entries claim may be either's, so it is nobody's: peerLooks.ts.) */
+function foxesHere(): Map<string, Named> {
+  const lanes = new Map([...remoteLastSeen].filter(([, at]) => heardOf(at)).map(([peer]) => [laneOfPeerId(peer), peer]));
+  const foxes = new Map<string, Named | null>();
+  for (const entry of (yjsSync?.doc.getMap("players").values() ?? []) as Iterable<Partial<PlayerEntry> | null>) {
+    const peer = typeof entry?.lane === "string" ? lanes.get(entry.lane) : undefined;
+    if (peer) foxes.set(peer, foxes.has(peer) ? null : provenPlayer(entry));
+  }
+  return new Map([...foxes].filter((fox): fox is [string, Named] => fox[1] !== null));
+}
+
+/** 🎁 Those to give something to (packApp.ts)… */
+const othersToGive = (): readonly Named[] => toPickFrom([...foxesHere().values()], [], getIdentityPub());
+
+/** 📦 …and those to pick from who else may open a crate (crateUI.ts): friends, too. */
+const peopleToName = (): readonly Named[] =>
+  toPickFrom(othersToGive(), listFriends().map(({ pub, name }) => ({ key: pub, name })), getIdentityPub());
+
+/** 🎁 Where a sack for one of them goes: beside the player, who turns to it. */
+const spotForSack = (friend?: Named) => (item: FurnitureItem): SpawnSpot | null => {
+  const rig = [...foxesHere()].find(([, { key }]) => key === friend?.key)?.[0];
+  const spot = spotAtHand(world, item, world.remotePlayers.get(rig ?? "")?.rig.masterGroup.position);
+  if (spot) world.getPlayer().faceToward(spot.x, spot.z);
+  return spot;
+};
+
+/** 🎁 The player whose fox a click meets, no further off than `far`, if there is something in
+ *  the pack to give them. */
+function friendUnder(ray: THREE.Raycaster, far = Infinity): Named | null {
+  const fox = oreTotal(readPack()) > 0 ? world.foxUnder(ray) : null;
+  return fox && fox.far < far ? foxesHere().get(fox.id) ?? null : null;
 }
 
 // ── ✍️ Room chat lines, signed (chat rooms plan, slice 1) ─────────────────────
@@ -16131,6 +16186,13 @@ function onCanvasClick(event: MouseEvent): void {
   const piece = firstPersonPiece(scene, raycaster);
   const inReach = (itemId: string): boolean => !piece || piece.itemId === itemId;
 
+  // ── 🎁 A friend's fox: give them something out of the pack. In first person whatever is
+  //    nearer has the click, 🚪 a door or a keypad, too. In the room view a fox comes after
+  //    those and the small things below, and has the click if it stands in front of a machine.
+  const giveTo = (friend: Named): void => (window as unknown as { __ssfGiveTo?: (key: string) => void }).__ssfGiveTo?.(friend.key);
+  const near = multiScaleZoom?.getLevel() === 1 ? friendUnder(raycaster, piece?.distance ?? farToDoor(scene, raycaster)) : null;
+  if (near) return giveTo(near);
+
   // ── 📡 #258: a TV clicked is the SpacePhone's IR blaster aimed at it, in
   //    first person too (no walk-over, no panel). With the blaster up and
   //    a click on anything else, that click only puts it down.
@@ -16296,6 +16358,8 @@ function onCanvasClick(event: MouseEvent): void {
     });
 
     const deviceHits = raycaster.intersectObjects(deviceMeshes, false);
+    const friend = friendUnder(raycaster, deviceHits[0]?.distance);
+    if (friend) return giveTo(friend);
     if (
       deviceHits.length > 0 &&
       deviceHits[0].object.userData.skipDeviceHit
