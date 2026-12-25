@@ -25,13 +25,18 @@ export const asShare = (value: unknown): Share => SHARES.find((share) => share =
  *  room's already. */
 export const oreIn = (cargo: Cargo): number => ORES.reduce((sum, { kind }) => sum + cargo[kind], 0);
 
-/** How many units are for the room if a player puts in so many, and how many they have put in
- *  since the last one of those, before (`rest`) and after that. (So it is every twentieth, whether
- *  they put them in one by one or at once, and into however many crates.) */
-export function dueOf(share: Share, rest: number, units: number): { due: number; rest: number } {
-  if (share === 0) return { due: 0, rest };
-  const all = Math.min(rest, share - 1) + Math.max(0, units);
-  return { due: Math.floor(all / share), rest: all % share };
+/** What a unit is for the room is counted in so many parts of one: a whole number of them for each
+ *  share. */
+export const PARTS = 20;
+
+/** How many units are for the room if a player puts in so many, and for how many parts that
+ *  counts. `tally`: what came to it of all that they put in before, in such parts, and `gave`: the
+ *  units that it got of that. (So it is every twentieth, whether they put them in one by one or at
+ *  once, and into however many crates. What they gave twice, at two computers that had lost touch
+ *  with each other, goes off what comes next. What they gave too little of nobody asks for.) */
+export function dueOf(share: Share, { tally, gave }: { tally: number; gave: number }, units: number): { due: number; parts: number } {
+  const parts = share === 0 ? 0 : Math.max(0, units) * PARTS / share;
+  return { due: Math.max(0, Math.floor((tally + parts) / PARTS) - Math.max(gave, Math.floor(tally / PARTS))), parts };
 }
 
 /** So many units out of this, of the ore that there is the most of first. */

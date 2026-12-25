@@ -18,7 +18,7 @@ import { bindFurnitureDoc, subscribeFurniture, readAllFurniture, peerIdTag, writ
 import { bindBoardDoc } from './boardDoc';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { noOre, oreOf } from './ore';
-import { bindWarehouseDoc, logsOf, noteLog, paidFor } from './warehouseDoc';
+import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
 import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, type PlacementSpec } from './roomTemplates';
@@ -511,7 +511,7 @@ describe('🏬 a layout replacing the room\'s racks', () => {
       noteCrateCount('crate-a', 'p', { in: oreOf({ iron: 7 }), out: noOre() });
       noteLog('rack-x', { by, lines: [{ did: 'put', at: 1, crate: 'crate-a', no: 2, what: oreOf({ iron: 7 }), share: 0 }] });
       apply('party-2');
-      expect([readAllFurniture().has('rack-x'), crateOf('crate-a')?.stands, paidFor('crate-a'), logsOf('rack-x')]).toEqual([false, false, 7, []]);
+      expect([readAllFurniture().has('rack-x'), crateOf('crate-a')?.stands, logsOf('rack-x')]).toEqual([false, false, []]);
     }
   });
 });

@@ -30,9 +30,9 @@ import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from '.
 import type { KnownOfPiece } from './orePack';
 import { asBay } from './racks';
 import { bayWith, inRack } from './racksHere';
-import { cameOut, dueHere, mayUse, wentIn } from './warehouseHere';
+import { oreIn } from './warehouse';
+import { alongIn, alongOut, dueHere, mayUse, noteAtRack, noteGiven, unsettled } from './warehouseHere';
 import type { Due } from './warehouseHere';
-import { paidFor } from './warehouseDoc';
 
 /** What the game knows of this room beside its records. */
 export interface Around {
@@ -119,9 +119,10 @@ export function toPickUp(around: Omit<Around, 'left'>): string[] | Stays {
 /** Have the room's records follow a move that the pack has, with whatever `also` writes there. */
 function follow(moved: ReturnType<typeof movePiece>, also: () => void): boolean {
   if (!moved) return false;
-  const { pack, move, all } = moved;
+  const { pack, move, all, gave } = moved;
   doMoves(pack, [move], () => {
     if (all) noteCrateCount(move.id, pack, all);
+    noteGiven(pack, gave);
     also();
   });
   return true;
@@ -143,9 +144,11 @@ export async function pickUp(id: string, around: Around, still = (): boolean => 
     if (why) return why;
     const { kind } = readAllFurniture().get(id)!;
     const crate = kind === 'cargo-crate' ? crateOf(id)! : null;
-    const what: Carried = { kind, id, room, ...(crate && { crate: { label: crate.label, ore: crate.ore } }) };
+    const settled = crate ? oreIn(crate.ore) - unsettled(id) : 0;
+    const what: Carried = { kind, id, room, ...(crate && { crate: { label: crate.label, ore: crate.ore } }), ...(settled > 0 && { settled }) };
     const bay = bayWith(id);
-    return follow(movePiece(what, { room, id }, known(id)), () => { if (crate && bay) cameOut(bay, crate); }) ? what : 'unsaved';
+    const also = (): void => { if (crate && bay) noteAtRack(bay, { did: 'took', crate: id, what: crate.ore }); };
+    return follow(movePiece(what, { room, id }, known(id), crate ? alongOut(id, crate.ore) : undefined), also) ? what : 'unsaved';
   });
 }
 
@@ -188,13 +191,12 @@ export async function setDown(find: FindSpot, around: Around): Promise<{ id: str
 /** Where it stood before it is the same piece again, unless something has its name by now. */
 const isAgain = ({ room, id }: Carried): boolean => room === buildRoomId() && !readAllFurniture().has(id);
 
-/** 🏬 What the room gets of what is in a crate that the player has with them, if they put it in
- *  a rack here. */
-export function dueOf(what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): Due {
-  const { id = '', crate } = what ?? {};
-  // (A room that has never heard of the crate has got nothing for it yet.)
-  return dueHere(crateOf(id) ?? { owes: noOre() }, crate?.ore ?? noOre(), editsRoom(), paidFor(id));
-}
+/** 🏬 For how many units in a crate that the player has with them this room has had its share. */
+const settledHere = (what: Carried | null): number => (what?.room === buildRoomId() ? what.settled ?? 0 : 0);
+
+/** 🏬 What the room gets of what is in it, if they put it in a rack here. */
+export const dueOf = (what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): Due =>
+  dueHere(crateOf(what?.id ?? '') ?? { owes: noOre() }, what?.crate?.ore ?? noOre(), editsRoom(), settledHere(what));
 
 /** Write this down where there is floor for it: what is in the player's arms, or on their jack,
  *  or that itself. */
@@ -207,8 +209,10 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   if (!spot) return 'no floor';
   if (bay && !mayUse(around.editsRoom())) return 'racks';
   const put: Move['put'] = { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0, ...(crate && { label: crate.label }), ...(spot.bay !== undefined && { bay: spot.bay }) };
-  const due = dueOf(what, around);
-  return follow(movePiece(null, { room, id, put }, known(id)), () => { if (crate && bay) wentIn(bay, { id, label: crate.label }, 'put', crate.ore, due); }) ? { id, what } : 'unsaved';
+  const due = crate && bay ? dueOf(what, around) : null;
+  const along = crate && alongIn(crateOf(id) ?? { id, owes: noOre() }, crate.ore, due, settledHere(what));
+  const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: crate.ore, share: oreTotal(due.ore) }); };
+  return follow(movePiece(null, { room, id, put }, known(id), along), also) ? { id, what } : 'unsaved';
 }
 
 const newName = (): string => Math.random().toString(36).slice(2, 12);

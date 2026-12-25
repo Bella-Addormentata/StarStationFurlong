@@ -8,16 +8,18 @@
  * So it counts for a ship's load like the rest. Who may edit the room takes it out from there, at
  * any rack or on the PACK page of their phone.
  *
- * What was in a rack and is put in one again has given its share: as a crate comes out of a
- * rack the room notes how much is in it, and on the floor, how much of that is left.
+ * What was in a rack and is put in one again has given its share. For how many units in a crate
+ * that is so is counted along with what goes in and comes out (crates.ts CrateCount), and so is
+ * what each player has put in racks: no game that is cut off, and no two computers of a player's
+ * that have lost touch with each other, make it more than was asked for in the end.
  *
  * Pinned by warehouseHere.test.ts, and with several games by armsRandom.test.ts.
  */
 
 import type { Cargo } from './cargo';
 import { THE_ROOM, opened, shareIdOf } from './crates';
-import type { Crate, Named } from './crates';
-import { crateCountOf, crateOf, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
+import type { Crate, CrateCount, Named } from './crates';
+import { countBy, crateCountOf, crateOf, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem } from './furniture';
 import { readAllFurniture } from './furnitureDoc';
@@ -26,13 +28,13 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import { passOn } from './orePack';
+import type { Along } from './orePack';
 import { RACK } from './racks';
 import type { Bay } from './racks';
 import { bayWith } from './racksHere';
 import { dueOf, noted, oreIn, outOf } from './warehouse';
 import type { Line, Share } from './warehouse';
-import { forgetLogs, logsOf, noteLog, notePaid, noteRest, noteShare, noteUsers, paidFor, restOf, shareNoted, usersNoted } from './warehouseDoc';
+import { forgetLogs, logsOf, noteLog, noteShare, noteUsers, shareNoted, usersNoted } from './warehouseDoc';
 
 /** May the player put something in the racks here? */
 export function mayUse(editsRoom: boolean): boolean {
@@ -53,20 +55,50 @@ export function askShare(share: Share, editsRoom: boolean): void {
   if (editsRoom && roomStateHere()) noteShare(share);
 }
 
-/** What is for the room of what goes in, and how many units the player has put in since the last
- *  one that was, after that. */
+/** What is for the room of what goes in, and for how many PARTS all of that counts. */
 export interface Due {
   ore: OreCount;
-  rest: number;
+  parts: number;
 }
 
 /** What the room gets of this if the player puts it in that crate in a rack, or the crate in
- *  one, with this in it, of which so many units have given their share (`paid`). Nothing that
- *  the crate owes. */
-export function dueHere({ owes }: Pick<Crate, 'owes'>, puts: Cargo, editsRoom: boolean, paid = 0): Due {
-  const { due, rest } = dueOf(shareFor(editsRoom), restOf(getIdentityPub()), oreIn(puts) - paid);
-  return { ore: outOf(lessOre(puts, owes), due), rest };
+ *  one, with this in it, of which so many units are `settled`. Nothing for what makes up for
+ *  something that came out twice: that isn't in there. */
+export function dueHere({ owes }: Pick<Crate, 'owes'>, puts: Cargo, editsRoom: boolean, settled = 0): Due {
+  const there = lessOre(puts, owes);
+  const { in: gave, tally = 0 } = countBy(shareIdOf(buildRoomId()), (by) => by === getIdentityPub());
+  const { due, parts } = dueOf(shareFor(editsRoom), { tally, gave: oreTotal(gave) }, oreIn(there) - settled);
+  return { ore: outOf(there, due), parts };
 }
+
+/** For how many of the units in a crate the share is not settled yet: those that went in on the
+ *  floor. */
+export function unsettled(id: string): number {
+  const { in: all, tally = 0 } = countBy(id, () => true);
+  return Math.max(0, Math.min(oreIn(all) - tally, oreIn(crateOf(id)?.ore ?? noOre())));
+}
+
+/** What there is to count for that, so that it is not settled for so many units, and no more, once
+ *  this many have gone in. (Two who took out the same while they had lost touch with each other
+ *  may have left more than that, of units that are not there.) */
+function settling(id: string, puts: number, open: number): number {
+  const { in: all, tally = 0 } = countBy(id, () => true);
+  return Math.max(0, oreIn(all) + puts - tally - open);
+}
+
+/** What is counted along with this as it goes into a crate. With so much `due` that is in a rack:
+ *  all of it is settled then, and what is for the room goes on into its own. On the floor nothing
+ *  of it is, but for so many units that were `settled` before. */
+export function alongIn({ id, owes }: Pick<Crate, 'id' | 'owes'>, puts: Cargo, due: Due | null, settled = 0): Along {
+  const open = unsettled(id) + (due ? 0 : Math.max(0, oreIn(lessOre(puts, owes)) - settled));
+  const settles = settling(id, oreIn(puts), open);
+  if (!due || due.parts === 0) return { settles };
+  const share = roomsShare();
+  return { settles, gives: { ...share, ore: due.ore, parts: due.parts, known: (pack) => crateCountOf(share.id, pack) } };
+}
+
+/** The same for what comes out of one: what is not settled comes out first. */
+export const alongOut = (id: string, takes: Cargo): Along => ({ settles: settling(id, 0, Math.max(0, unsettled(id) - oreIn(takes))) });
 
 /** What the room got, and nobody has taken out yet. */
 export function roomsShare(): Crate {
@@ -90,16 +122,12 @@ export function tendShare(editsRoom: boolean): OreCount | null {
   return ore;
 }
 
-/** It gets this out of a crate, inside withPack. How much it did get: nothing, if that cannot be
- *  kept. */
-function pay(crate: Pick<Crate, 'id' | 'label'>, due: OreCount): OreCount {
-  const room = roomsShare();
-  const passed = oreTotal(due) > 0 ? passOn(crate, room, buildRoomId(), due, crateCountOf) : null;
-  if (!passed) return noOre();
-  if (!crateOf(room.id)) writeCrate(room.id, room.label);
-  noteCrateCount(crate.id, passed.pack, passed.from);
-  noteCrateCount(room.id, passed.pack, passed.to);
-  return due;
+/** The room has it down, too, what this pack's player ever gave. */
+export function noteGiven(pack: string, all: CrateCount | undefined): void {
+  if (!all) return;
+  const { id, label } = roomsShare();
+  if (!crateOf(id)) writeCrate(id, label);
+  noteCrateCount(id, pack, all);
 }
 
 /** Note what the player did at a rack. */
@@ -109,25 +137,10 @@ export function noteAtRack({ rack, no }: Bay, { share = 0, ...done }: Omit<Line,
   noteLog(rack, { by: { key, name: getPlayerName() }, lines: noted(was, { ...done, at, no, share }) });
 }
 
-/** This went into a crate in a rack, or the crate went in one with this in it, inside withPack:
- *  the room gets what is due to it. How much that was. */
-export function wentIn(bay: Bay, crate: Pick<Crate, 'id' | 'label'>, did: 'in' | 'put', what: Cargo, { ore, rest }: Due): OreCount {
-  const share = pay(crate, ore);
-  noteRest(getIdentityPub(), rest);
-  noteAtRack(bay, { did, crate: crate.id, what, share: oreTotal(share) });
-  return share;
-}
-
-/** A crate came out of a rack, with all that is in it. */
-export function cameOut(bay: Bay, { id, ore }: Pick<Crate, 'id' | 'ore'>): void {
-  notePaid(id, oreIn(ore));
-  noteAtRack(bay, { did: 'took', crate: id, what: ore });
-}
-
-/** The same for one that is about to be put away, if it stands in one. */
+/** A crate is about to be put away: out of the rack that it is in, if it is in one. */
 export function goesAway(id: string): void {
   const [bay, crate] = [bayWith(id), crateOf(id)];
-  if (bay && crate) cameOut(bay, crate);
+  if (bay && crate) noteAtRack(bay, { did: 'took', crate: id, what: crate.ore });
 }
 
 /** 🛋️ Another set of furniture is about to take the place of all there is in the room: the crates
@@ -136,9 +149,4 @@ export function dropRacks(next: ReadonlyArray<Pick<FurnitureItem, 'id' | 'kind'>
   const all = [...readAllFurniture()];
   for (const [id] of all) goesAway(id);
   for (const [id] of all) if (!next.some((item) => item.id === id && item.kind === RACK)) forgetLogs(id);
-}
-
-/** This is what is left in one that stands on the floor. */
-export function leftIn(crate: string, ore: Cargo): void {
-  if (paidFor(crate) > oreIn(ore)) notePaid(crate, oreIn(ore));
 }

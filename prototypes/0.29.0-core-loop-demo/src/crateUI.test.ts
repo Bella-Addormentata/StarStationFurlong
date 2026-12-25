@@ -151,26 +151,47 @@ it('🏬 gives the room its share of what goes into a crate in a rack, as the bu
   writeFurnitureItem({ id, pos: { x, z }, ...rest, bay: bayOf('rack', 1) });
   const { ui, panel, press } = atCrate();
   expect(panel.innerHTML).toMatch(/Of every 10 units of ore and ice that you put in, 1 is for this room\..*\+ 25 IRON ORE \(2 FOR THE ROOM\)/s);
-  await press('in:iron');
+  // (It does what it says, or nothing: a press that knows of none for the room does not.)
+  for (const other of ['in:iron', 'in:iron:1/25', 'in:iron:2/24']) await press(other);
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([5, 0, 25]);
+  await press('in:iron:2/25');
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([28, 2, 0]);
   await press('out:iron');
   expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([5, 2, 23]);
   // Who may edit the room gives nothing.
   expect(atCrate(true).panel.innerHTML).not.toMatch(/for this room|FOR THE ROOM/);
   // It is as they were told, or it is not at all: somebody may ask for more while another tab has the pack.
-  let turn = (): void => undefined;
-  const wait = new Promise<void>((go) => { turn = go; });
-  vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
-  const pressed = [press('amount:1'), press('in:iron')];
-  askShare(20, true);
-  turn();
-  await Promise.all(pressed);
+  const meanwhile = async (what: string, then: () => unknown): Promise<void> => {
+    let turn = (): void => undefined;
+    const wait = new Promise<void>((go) => { turn = go; });
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
+    const pressed = press(what);
+    vi.stubGlobal('navigator', {});
+    await then();
+    turn();
+    await pressed;
+  };
+  await press('amount:1');
+  expect(panel.innerHTML).toContain('+ 1 IRON ORE<');
+  await meanwhile('in:iron', () => askShare(20, true));
   expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([5, 23]);
-  vi.stubGlobal('navigator', {});
+  // Or that other tab puts in so many units that the next one would be for the room.
+  const byHand = (most: number) => moveCargo(id, 'in', 'iron', most, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+  await meanwhile('in:iron', () => byHand(9));
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 2, 14]);
+  // Or the crate, that was on the floor, stands in a rack by then, or the other way round.
+  const [inRack, onFloor] = [bayOf('rack', 1), undefined].map((bay) => ({ id, pos: { x, z }, ...rest, ...(bay && { bay }) }));
+  ui.update(0);
+  expect(panel.innerHTML).toContain('+ 1 IRON ORE (1 FOR THE ROOM)');
+  await meanwhile('in:iron:1/1', () => writeFurnitureItem(onFloor));
+  await meanwhile('in:iron', () => writeFurnitureItem(inRack));
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 2, 14]);
+  await press('in:iron:1/1');
+  expect([crateOf(id)!.ore.iron, roomsShare().ore.iron, readPack().iron]).toEqual([14, 3, 13]);
   // Nor does anything go in once they may not.
   letUse('nobody', true);
   ui.update(0);
   expect([panel.innerHTML.includes('The racks here are not for you to put something in.'), panel.innerHTML.includes('in:iron')]).toEqual([true, false]);
   await press('in:iron');
-  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([5, 23]);
+  expect([crateOf(id)!.ore.iron, readPack().iron]).toEqual([14, 13]);
 });

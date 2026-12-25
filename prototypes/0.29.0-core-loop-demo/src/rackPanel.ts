@@ -68,7 +68,7 @@ const row = (name: string, says: string, chip: string): string => `<div style="d
 
 function baysPart({ crates, me, held, why, due, uses, edits, share, got, fits }: RackState): string {
   const has = cargo(held)?.crate ? held : null;
-  const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}`, undefined, '#2fe6a0'));
+  const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${due}`, undefined, '#2fe6a0'));
   const full = ([no, crate]: [number, Crate | null]): string => row(
     bayName(no),
     crate ? `${esc(crateTitle(crate.label, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',

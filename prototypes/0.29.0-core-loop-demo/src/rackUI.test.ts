@@ -107,7 +107,7 @@ describe('at a rack', () => {
     expect(reads()).toContain('In your arms: an empty crate. BAY 1 free PUT IT HERE');
     await press('go:3');
     await press('go:1');
-    await press('put:1');
+    await press('put:1:0');
     expect([goTo.mock.calls, putIn.mock.calls, crates().length]).toEqual([[['crate-b']], [['rack:1', 0]], 1]);
   });
 
@@ -136,12 +136,14 @@ describe('at a rack', () => {
     bring({ iron: 25 });
     await press('page:bays');
     expect(reads()).not.toContain('for this room');
-    await press('put:0');
+    await press('put:0:0');
     edits = false;
     await press('page:bays');
     expect(reads()).toContain('In your arms: a crate with 25 iron ore. Of every 10 units of ore and ice that you put in, 1 is for this room. 2 units of what you have there are for this room. BAY 1');
-    await press('put:0');
-    expect(putIn.mock.calls).toEqual([['rack:0', 0], ['rack:0', 2]]);
+    // (As the button said, whatever it may be by now.)
+    await press('put:0:2');
+    await press('put:0:1');
+    expect(putIn.mock.calls).toEqual([['rack:0', 0], ['rack:0', 2], ['rack:0', 1]]);
   });
 
   it('has nothing put in by who may not', async () => {

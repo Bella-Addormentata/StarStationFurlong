@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 
 import { noOre, oreOf } from './ore';
 import type { Line } from './warehouse';
-import { bindWarehouseDoc, forgetLogs, logsOf, noteLog, notePaid, noteRest, paidFor, restOf } from './warehouseDoc';
+import { bindWarehouseDoc, forgetLogs, logsOf, noteLog } from './warehouseDoc';
 
 const ann = { key: `ann-${'k'.repeat(80)}`, name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
@@ -23,27 +23,6 @@ beforeEach(() => {
 });
 
 describe('the records of the racks', () => {
-  it('have what a crate has given its share of once, and nothing where that is nothing', () => {
-    notePaid('crate-a', 0);
-    notePaid('crate-a', 7);
-    notePaid('crate-a', 7);
-    notePaid('crate-a', 0);
-    notePaid('crate-a', 0);
-    expect([changes, paidFor('crate-a')]).toEqual([[['paid:crate-a'], ['paid:crate-a']], 0]);
-  });
-
-  it('have what a player has put in since the last share of it, under a short name of theirs, once', () => {
-    for (const units of [0, 7, 7]) noteRest(ann.key, units);
-    noteRest(bo.key, 2);
-    expect([changes.length, changes.flat().every((key) => /^rest:\w{1,16}$/.test(key))]).toEqual([2, true]);
-    expect([restOf(ann.key), restOf(bo.key), restOf('cy-key')]).toEqual([7, 2, 0]);
-    // (Whatever makes no sense there is nothing.)
-    for (const wrong of ['7', -7, 1.5, null]) {
-      doc.getMap('racks').set(changes[0][0], wrong);
-      expect(restOf(ann.key)).toBe(0);
-    }
-  });
-
   it('say briefly who did something, and only what there was some of', () => {
     noteLog('rack', { by: ann, lines: [line(), line({ did: 'put', what: noOre() })] });
     const [[key, value]] = [...doc.getMap('racks').entries()] as Array<[string, { lines: Line[] }]>;

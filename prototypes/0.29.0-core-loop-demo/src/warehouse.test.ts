@@ -2,32 +2,54 @@
 
 import { describe, expect, it } from 'vitest';
 import { noOre, oreOf, oreTotal } from './ore';
-import { SHARES, asLog, asShare, dueOf, dueWords, newest, noted, oreIn, outOf, shareNews, shareWords } from './warehouse';
+import { PARTS, SHARES, asLog, asShare, dueOf, dueWords, newest, noted, oreIn, outOf, shareNews, shareWords } from './warehouse';
 import type { Line } from './warehouse';
 
 describe('the room’s share', () => {
   it('is every tenth or twentieth unit, however few go in at a time, and never more', () => {
-    const all = [dueOf(20, 0, 50), dueOf(10, 0, 50), dueOf(20, 0, 19), dueOf(20, 19, 1), dueOf(20, 0, 1), dueOf(20, 18, 23)];
-    expect(all.map(({ due, rest }) => [due, rest])).toEqual([[2, 10], [5, 0], [0, 19], [1, 0], [0, 1], [2, 1]]);
+    const none = { tally: 0, gave: 0 };
+    const all = [dueOf(20, none, 50), dueOf(10, none, 50), dueOf(20, none, 19), dueOf(20, { tally: 19, gave: 0 }, 1), dueOf(20, none, 1), dueOf(20, { tally: 38, gave: 1 }, 23)];
+    expect(all.map(({ due, parts }) => [due, parts])).toEqual([[2, 50], [5, 100], [0, 19], [1, 1], [0, 1], [2, 23]]);
     for (const share of [10, 20] as const) {
       for (const bits of [[1], [7], [50], [3, 19, 20, 1]]) {
-        let [into, got, rest] = [0, 0, 0];
+        let [into, gave, tally] = [0, 0, 0];
         for (let i = 0; i < 100; i++) {
           const units = bits[i % bits.length];
-          const now = dueOf(share, rest, units);
-          [into, got, rest] = [into + units, got + now.due, now.rest];
-          expect(got).toBe(Math.floor(into / share));
+          const now = dueOf(share, { tally, gave }, units);
+          [into, gave, tally] = [into + units, gave + now.due, tally + now.parts];
+          expect(gave).toBe(Math.floor(into / share));
         }
       }
     }
   });
 
   it('is none of what has given it, though that be more than there is, and none where nothing is asked', () => {
-    expect([dueOf(10, 9, 0), dueOf(10, 9, -30), dueOf(0, 9, 50)]).toEqual([{ due: 0, rest: 9 }, { due: 0, rest: 9 }, { due: 0, rest: 9 }]);
+    const before = { tally: 19, gave: 0 };
+    expect([dueOf(10, before, 0), dueOf(10, before, -30), dueOf(0, before, 50)]).toEqual(Array(3).fill({ due: 0, parts: 0 }));
   });
 
-  it('is one more at most where more is asked than before, or whatever somebody wrote down', () => {
-    expect([dueOf(10, 19, 0), dueOf(10, 19, 1), dueOf(10, 19, 11), dueOf(10, 1e15, 1)]).toEqual([{ due: 0, rest: 9 }, { due: 1, rest: 0 }, { due: 2, rest: 0 }, { due: 1, rest: 0 }]);
+  it('goes on from what was asked before, as that changes', () => {
+    // Nine units at one in ten, or eighteen at one in twenty, come to the same.
+    expect([dueOf(20, { tally: 18, gave: 0 }, 1).due, dueOf(20, { tally: 18, gave: 0 }, 2).due, dueOf(10, { tally: 18, gave: 0 }, 1).due]).toEqual([0, 1, 1]);
+  });
+
+  it('makes up for what was given twice, and asks for nothing that was not given when it was due', () => {
+    // Two units went at the same time for one that was due. The next that would be is free then.
+    const twice = { tally: 22, gave: 2 };
+    expect([dueOf(10, twice, 9).due, dueOf(10, twice, 18).due, dueOf(10, twice, 19).due]).toEqual([0, 0, 1]);
+    // Two computers that had lost touch with each other put in nineteen each, and none was due.
+    const none = { tally: 38, gave: 0 };
+    expect([dueOf(20, none, 1).due, dueOf(20, none, 2).due, dueOf(20, none, 22).due]).toEqual([0, 1, 2]);
+  });
+
+  it('is never more than the share of what goes in, and one, whatever somebody wrote down', () => {
+    for (const { tally, gave } of [{ tally: 1e15, gave: 0 }, { tally: 0, gave: 1e15 }, { tally: Number.MAX_SAFE_INTEGER * 3, gave: 1 }]) {
+      for (const units of [1, 10, 15]) {
+        const { due } = dueOf(10, { tally, gave }, units);
+        expect([due >= 0, due <= Math.ceil(units / 10)]).toEqual([true, true]);
+      }
+    }
+    expect(SHARES.filter((share) => share > 0).every((share) => Number.isInteger(PARTS / share))).toBe(true);
   });
 
   it('is out of what there is the most of, as far as that goes', () => {

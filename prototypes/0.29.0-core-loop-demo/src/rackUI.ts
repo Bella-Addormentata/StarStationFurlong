@@ -45,9 +45,6 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
   let page: RackPage = 'bays';
   let refused = '';
 
-  /** So much of what they have with them is for the room. */
-  const due = (): number => oreTotal(dueOf(cargo(inArms()), around).ore);
-
   /** A new crate goes in this bay. */
   function putNew(no: number): void {
     if (!mayUse(around.editsRoom())) return;
@@ -67,7 +64,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
       return rackPanelHtml({
         page,
         crates: new Map([...inRack(itemId)].map(([no, id]) => [no, crateOf(id) ?? null])),
-        me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'), due: due(), uses: mayUse(edits),
+        me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'), due: oreTotal(dueOf(cargo(held), around).ore), uses: mayUse(edits),
         edits, who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
         log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), refused,
       });
@@ -78,7 +75,11 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
       refused = '';
       if (verb === 'page') page = of as RackPage;
       else if (verb === 'go' && crate) goTo(crate);
-      else if (verb === 'put') putIn(bayOf(itemId, Number(of)), due());
+      else if (verb === 'put') {
+        // (As they were told: so much of it is for the room.)
+        const [no, told] = of.split(':').map(Number);
+        putIn(bayOf(itemId, no), told);
+      }
       else if (verb === 'new') putNew(Number(of));
       else if (verb === 'share') askShare(asShare(Number(of)), around.editsRoom());
       else if (verb === 'for') {

@@ -6,7 +6,8 @@
  *  other, no unit of all that was lost or made up, no chair or sofa was lost, neither room is
  *  bare, and each game reads the same. 🏬 In some of the stories there is a rack in each room,
  *  too: crates go in and out of its bays, and it is moved about or lifted by others meanwhile.
- *  The room gets a share of what goes in there, and not everybody may use it all the time. */
+ *  The room gets a share of what goes in there, once for each unit, and not everybody may use it
+ *  all the time. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -32,7 +33,7 @@ import { noOre, oreOf, oreTotal } from './ore';
 import { PACK_LIMIT, inArms, movesMade, readPack } from './orePack';
 import { BAYS, asBay, bayOf, bayPlace } from './racks';
 import { freeBays } from './racksHere';
-import { SHARES, oreIn } from './warehouse';
+import { PARTS, SHARES, oreIn } from './warehouse';
 import { bindWarehouseDoc, logsOf, shareNoted, usersNoted } from './warehouseDoc';
 import { askShare, letUse } from './warehouseHere';
 
@@ -88,6 +89,8 @@ class Station {
   /** Who has lost touch with the station, in all of their tabs. */
   readonly out = PEOPLE.map(() => false);
   game = 0;
+  /** 🏬 With racks: could whoever did something last edit the room? */
+  edits = false;
 
   constructor(seed: number, readonly racks = false) {
     const draw = draws(seed);
@@ -221,14 +224,18 @@ function allThereIs(station: Station): All {
   return { units, chairs: count(pieces, 'armchair-left'), sofas: count(pieces, 'sofa-back'), racks: count(pieces, 'cargo-rack') };
 }
 
-async function step(station: Station): Promise<void> {
+/** What the steps are, in a story that is about the crates and the racks alone (as `what` has it, in
+ *  step). */
+const CRATES_ONLY = [0, 0, 0, 0, 10, 14, 14, 14, 14, 19, 20, 23, 26, 39, 41];
+
+async function step(station: Station, ofCrates = false): Promise<void> {
   const { pick, log } = station;
   const who = pick(PEOPLE.length);
   const tabs = GAMES.filter((one) => OF_GAME[one] === who);
   // (Two windows side by side are both looked at.)
   const game = pick(6) === 0 ? tabs[pick(tabs.length)] : station.looks[who];
   station.play(game);
-  const all = crates().filter(({ id }) => !isShare(id));
+  const all = crates().filter(({ id, stands }) => !isShare(id) && (stands || !ofCrates));
   const crate = all[pick(all.length)];
   const onFloor: FindSpot = () => (pick(12) === 0 ? null : { x: pick(9), z: pick(9), rot: pick(4) as 0 | 1 | 2 | 3 });
   const beside: FindSpot = (item) => {
@@ -238,7 +245,8 @@ async function step(station: Station): Promise<void> {
     // (Most take the first one, so that two who are out of touch often have the same in mind.)
     return bays.length > 0 ? { ...spot, bay: bayOf(rack, bays[pick(3) === 0 ? pick(bays.length) : 0]) } : spot;
   };
-  const around = { editsRoom: () => pick(station.racks ? 5 : 9) > 0, inUse: () => pick(12) === 0, kept: () => null, barred: () => false, left: () => (pick(9) === 0 ? 0 : 60) };
+  station.edits = station.racks && pick(5) > 1;
+  const around = { editsRoom: () => (station.racks ? station.edits : pick(9) > 0), inUse: () => pick(12) === 0, kept: () => null, barred: () => false, left: () => (pick(9) === 0 ? 0 : 60) };
   const here = `, in ${station.at[game]}`;
   const orCut = async (what: () => Promise<void>): Promise<void> => {
     if (pick(6) === 0) await station.cut(what);
@@ -248,7 +256,7 @@ async function step(station: Station): Promise<void> {
     }
   };
   // (There is nothing to do in a room that hasn't come in yet, but to go on.)
-  const what = station.there[game] ? pick(station.racks ? 42 : 33) : 25 + pick(8);
+  const what = !station.there[game] ? 25 + pick(8) : ofCrates ? CRATES_ONLY[pick(CRATES_ONLY.length)] : pick(station.racks ? 42 : 33);
   if (what > 40) {
     if (pick(3) === 0) askShare(SHARES[pick(3)], true);
     else letUse((['all', 'all', 'nobody', ...PEOPLE] as const)[pick(6)], true);
@@ -265,8 +273,8 @@ async function step(station: Station): Promise<void> {
         log.push(`${game} sets down: ${typeof put === 'string' ? put : `${put.what.id} as ${put.id}`}${here}`);
         return;
       }
-      const pieces = [...readAllFurniture().keys()];
-      const id = pieces[pick(pieces.length)];
+      const pieces = [...readAllFurniture().keys()].filter((id) => !ofCrates || id.startsWith('crate-'));
+      const id = pieces[pick(pieces.length)] ?? 'none';
       const got = await pickUp(id, around);
       const heaped = typeof got !== 'string' && oreTotal(got.crate?.ore ?? noOre()) > CRATE_LIMIT;
       log.push(`${game} ${jackInHand() ? 'lifts' : 'picks up'} ${id}${heaped ? ', heaped' : ''}: ${typeof got === 'string' ? got : 'has it'}${here}`);
@@ -278,9 +286,10 @@ async function step(station: Station): Promise<void> {
   } else if (what < 19 || what > 32) {
     if (!crate) return;
     const way = pick(2) === 0 ? 'in' : 'out';
-    const kind = (['iron', 'ice', 'beam', 'pipe'] as const)[pick(4)];
+    const kind = (['iron', 'ice', 'beam', 'pipe'] as const)[pick(ofCrates ? 2 : 4)];
     const most = 1 + pick(pick(3) === 0 ? 50 : 12);
     const edits = !station.racks || pick(6) === 0;
+    station.edits = edits;
     await orCut(async () => {
       const moved = await moveCargo(crate.id, way, kind, most, { left: () => 60, editsRoom: () => edits, back: noOre() });
       log.push(`${game} moves ${moved} ${kind} ${way}, crate ${crate.id}`);
@@ -291,7 +300,7 @@ async function step(station: Station): Promise<void> {
     log.push(`${game} puts ${typeof put === 'string' ? put : put.id} down${here}`);
   } else if (what === 20) {
     if (crate?.stands) deleteFurnitureItem(crate.id);
-    else if (crate && mayPutOut(crate, true)) putOutAgain(crate.id, beside);
+    else if (crate && mayPutOut(crate, true)) putOutAgain(crate.id, onFloor);
     log.push(`${game} puts ${crate?.id} away, or out again${here}`);
   } else if (what === 21) {
     // Edit mode moves something.
@@ -319,6 +328,20 @@ async function step(station: Station): Promise<void> {
   }
 }
 
+/** Whoever did something last is back in touch, and if they were `cutOff` they look into both rooms,
+ *  and all the others hear of it. */
+async function settleLast(station: Station, cutOff: boolean): Promise<void> {
+  station.out.fill(false);
+  station.tell(station.game);
+  const game = station.arms[OF_GAME[station.game]];
+  for (const room of cutOff ? [1 - station.at[game], station.at[game]] : []) {
+    station.enter(game, room);
+    await station.tick(game);
+  }
+  await station.tick(game);
+  for (const one of GAMES) station.tell(one);
+}
+
 /** Everybody is back in touch, and looks into both rooms, and they all hear of it. */
 async function settleAll(station: Station): Promise<void> {
   station.out.fill(false);
@@ -331,6 +354,32 @@ async function settleAll(station: Station): Promise<void> {
   }
   for (const game of GAMES) station.tell(game);
 }
+/** 🏬 Of the crates in each room, by what they are called there, and of the one that each player has
+ *  with them: how many units of ore and ice are in it, and for how many of those the room that it
+ *  is in, or comes from, has had its share. And what each room asks for, and what it got. */
+interface Shared {
+  rooms: Array<{ crates: Map<string, { units: number; settled: number; inRack: boolean }>; asks: number; gave: number; tally: number }>;
+  arms: Array<{ id: string; room: number; units: number; settled: number } | null>;
+}
+function shares(station: Station): Shared {
+  const rooms = station.rooms.map((doc, room) => {
+    bind(doc, room);
+    const furniture = readAllFurniture();
+    const all = crates().filter(({ id }) => !isShare(id)).map(({ id, ore }) => {
+      const [units, { in: into, tally = 0 }] = [oreIn(ore), countBy(id, () => true)];
+      return [id, { units, settled: units - Math.min(units, Math.max(0, oreIn(into) - tally)), inRack: asBay(furniture.get(id)?.bay) !== null }] as const;
+    });
+    const { in: gave, tally = 0 } = countBy(shareIdOf(`room-${room}`), () => true);
+    return { crates: new Map(all), asks: shareNoted(), gave: oreTotal(gave), tally };
+  });
+  const arms = PEOPLE.map((one) => {
+    player.me = one;
+    const what = cargo(inArms());
+    return what?.crate ? { id: what.id, room: Number(what.room.slice('room-'.length)), units: oreIn(what.crate.ore), settled: what.settled ?? 0 } : null;
+  });
+  return { rooms, arms };
+}
+
 /** Both rooms as whoever keeps them has them. */
 const read = (station: Station) => station.rooms.map((doc, room) => {
   bind(doc, room);
@@ -432,6 +481,11 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
         const wentIn = (id: string): number => oreIn(countBy(id, () => true).in);
         const [share, all] = [wentIn(shareIdOf(`room-${room}`)), crates().filter(({ id }) => id.startsWith('crate-')).reduce((sum, { id }) => sum + wentIn(id), 0)];
         expect(share * 10, story).toBeLessThanOrEqual(all);
+        // (Every tenth or twentieth of each player's, wherever they were cut off, and at whichever tab.)
+        for (const { key } of PEOPLE) {
+          const { in: gave, tally = 0 } = countBy(shareIdOf(`room-${room}`), (by) => by === key);
+          expect(oreTotal(gave), story).toBe(Math.floor(tally / PARTS));
+        }
         seen.shared += share;
         seen.noted += [...last[room].logs.values()].flatMap((log) => [...log.values()].flat()).length;
       }
@@ -442,6 +496,47 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
     }
     for (const often of [seen.in, seen.lifted, seen.full, seen.shared, seen.noted]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 20);
     expect([seen.beside, seen.fell, seen.took, seen.kept].every((n) => n > 0), JSON.stringify(seen)).toBe(true);
+  }, LIMIT_MS);
+
+  it('🏬 each unit gives its share once, as it goes in a rack, of players who hear of each other at once, wherever they are cut off', async () => {
+    const seen = { gave: 0, again: 0, late: 0 };
+    for (let seed = 7000; seed < 7000 + RUNS / 5; seed++) {
+      const station = new Station(seed, true);
+      let was = shares(station);
+      for (let i = 0; i < STEPS; i++) {
+        const from = station.log.length;
+        await step(station, true);
+        const last = station.log.slice(from).join('\n');
+        const cutOff = last.includes('and is cut off');
+        await settleLast(station, cutOff);
+        const [now, story] = [shares(station), station.log.join('\n')];
+        /** The crate that somebody had with them until now, and what it is called where it is. */
+        const put = was.arms.find((arms, who) => arms && !now.arms[who]);
+        const [, id, into] = / sets down: \S+ as (\S+), in (\d)/.exec(last) ?? [];
+        for (const [who, arms] of now.arms.entries()) {
+          if (arms) expect(arms.settled, story).toBe((was.arms[who] ?? was.rooms[arms.room].crates.get(arms.id))?.settled);
+        }
+        for (const [room, { crates, tally, gave }] of now.rooms.entries()) {
+          const { asks, ...then } = was.rooms[room];
+          let fresh = gave - then.gave;
+          for (const [of, { units, settled, inRack }] of crates) {
+            const { units: had, settled: before } = then.crates.get(of) ?? { units: 0, settled: 0 };
+            const along = put?.room === room && of === id && Number(into) === room ? put.settled : 0;
+            // What goes in has given it if that is in a rack, and on the floor only what had before.
+            // What has not goes out again first.
+            expect(settled, `${story}\n${of}`).toBe(units < had ? Math.min(before, units) : before + (inRack ? units - had : along));
+            if (!inRack || units < had) continue;
+            fresh += units - had - along;
+            if (along > 0) seen.again++;
+          }
+          expect(tally - then.tally, story).toBe(asks === 0 || station.edits ? 0 : fresh * PARTS / asks);
+          seen.gave += gave - then.gave;
+          if (gave > then.gave && cutOff) seen.late++;
+        }
+        was = now;
+      }
+    }
+    expect([seen.gave > RUNS / 15, seen.again > RUNS / 15, seen.late > 0], JSON.stringify(seen)).toEqual([true, true, true]);
   }, LIMIT_MS);
 
   it('nothing at all is doubled among players who hear of each other at once', async () => {

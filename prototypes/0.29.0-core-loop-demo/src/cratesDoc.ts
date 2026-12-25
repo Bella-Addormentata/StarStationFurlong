@@ -3,7 +3,8 @@
  *
  *   `crate:<id>`       → what it says on it: whose it is, and who may open it
  *   `pack:<id>:<pack>` → all that the player with this pack ever put into it, and all
- *                        that they took out, and who that is
+ *                        that they took out, and who that is; 🏬 and for how much of that a
+ *                        room has had its share, or what they gave it (CrateCount `tally`)
  *   `heard:<id>`       → 🗄️ what each of the others had put into a drawer when its owner last
  *                        heard of it
  *   `left:<id>:<berth>:<n>:<at>` → 🗄️ what it said on a drawer that somebody claimed there in
@@ -35,7 +36,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isPiece,
-  isSack, isShare, isTrunk, mostCount, noCount,
+  isSack, isShare, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
@@ -212,14 +213,14 @@ export function noteCrateCount(id: string, pack: string, all: CrateCount): void 
   if (!docAlive()) return;
   const was = crateCountOf(id, pack);
   const is = mostCount(was, all);
-  if (oreTotal(is.in) + oreTotal(is.out) > oreTotal(was.in) + oreTotal(was.out)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
+  const sum = ({ in: into, out, tally = 0 }: CrateCount): number => oreTotal(into) + oreTotal(out) + tally;
+  if (sum(is) > sum(was)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
 }
 
 /** All that some players ever put into a crate, and all that they took out, whichever computer
  *  they were at: those whose keys are `who`. */
 export function countBy(id: string, who: (key: unknown) => boolean): CrateCount {
-  const theirs = (recordsHere()?.countsOf(id) ?? []).filter(({ by }) => who(by));
-  return theirs.reduce<CrateCount>((sum, count) => ({ in: moreOre(sum.in, count.in), out: moreOre(sum.out, count.out) }), noCount());
+  return (recordsHere()?.countsOf(id) ?? []).filter(({ by }) => who(by)).reduce<CrateCount>(moreCount, noCount());
 }
 
 /** What each player put into a crate and did not take out again themselves, by their keys. */

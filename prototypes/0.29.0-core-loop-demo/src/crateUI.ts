@@ -14,7 +14,7 @@ import type { Crate, CrateLabel, Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
-import { AMOUNTS, cratePanelHtml, moveRefusal } from './cratePanel';
+import { AMOUNTS, cratePanelHtml, dueMark, moveRefusal } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
@@ -63,13 +63,15 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
     async press(id: string, what: string, still = (): boolean => true): Promise<void> {
-      const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
+      const [verb, of] = what.split(':');
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = CARGO.find(({ kind }) => kind === of);
         const before = gone;
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), () => gone === before && still()) : 0;
+        // (🏬 They were told how much of it is for the room, and that may have changed by now.)
+        const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${dueMark(due, units)}`;
+        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
       }
     },

@@ -38,9 +38,9 @@ describe('the panel at a rack', () => {
   it('takes the crate that the player brought in place of a new one, in their arms or on a jack', () => {
     const crates = new Map([[0, crate()]]);
     expect(words({ crates, held })).toMatch(/^🏬 RACK BAYS LOG ✋ In your arms: a crate with 7 iron ore\. BAY 1 .* BAY 2 free PUT IT HERE/);
-    expect(buttons({ crates, held })).toEqual(['go:0', 'put:1', 'put:2', 'put:3']);
+    expect(buttons({ crates, held })).toEqual(['go:0', 'put:1:0', 'put:2:0', 'put:3:0']);
     const jack: Held = { kind: 'pallet-jack', load: held };
-    expect([words({ held: jack }), buttons({ held: jack })]).toEqual([expect.stringContaining('🛒 On your pallet jack: a crate with 7 iron ore.'), ['put:0', 'put:1', 'put:2', 'put:3']]);
+    expect([words({ held: jack }), buttons({ held: jack })]).toEqual([expect.stringContaining('🛒 On your pallet jack: a crate with 7 iron ore.'), ['put:0:0', 'put:1:0', 'put:2:0', 'put:3:0']]);
     // Nothing else goes in: with that a new one can be had.
     for (const other of [{ kind: 'parasol' }, { kind: 'pallet-jack' }, { kind: 'pallet-jack', load: { kind: 'sofa-back' } }] as Held[]) expect(buttons({ held: other, why: 'empty' })).toEqual(['new:0', 'new:1', 'new:2', 'new:3']);
   });
@@ -57,6 +57,7 @@ describe('the panel at a rack', () => {
     expect(words({ share: 20, held, due: 0 })).toContain(`${says} BAY 1 free PUT IT HERE`);
     expect(words({ share: 20, held, due: 1 })).toContain(`${says} 1 unit of what you have there is for this room. BAY 1`);
     expect(words({ share: 20, held, due: 2 })).toContain(`${says} 2 units of what you have there are for this room. BAY 1`);
+    expect(buttons({ share: 20, held, due: 2 })[0]).toBe('put:0:2');
     expect(words({ share: 0, held, due: 0 })).not.toContain('for this room');
     // (Nor is there an empty line where there is nothing to say.)
     for (const over of [{}, { held }, { share: 20 as const, edits: true }]) expect(html(over)).not.toMatch(/<div[^>]*>\s*<\/div>/);

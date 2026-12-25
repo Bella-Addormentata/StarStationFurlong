@@ -66,6 +66,11 @@ describe('what somebody has in their arms, as they wrote it', () => {
       expect(asHeld(JSON.parse(JSON.stringify(held)))).toEqual(held);
       expect(asCarried({ ...held, id: 'a', room: 'b', more: 1 })).toEqual({ ...held, id: 'a', room: 'b' });
     }
+    // 🏬 For how many units in it the room has had its share: whole ones, or none.
+    const carried = { ...crate(oreOf({ iron: 4 })), id: 'a', room: 'b' };
+    expect([asCarried({ ...carried, settled: 3 }), asCarried({ kind: JACK, id: 'jack', room: 'c', load: { ...carried, settled: 3 } })])
+      .toEqual([{ ...carried, settled: 3 }, { kind: JACK, id: 'jack', room: 'c', load: { ...carried, settled: 3 } }]);
+    for (const settled of [0, -3, 1.5, '3', null]) expect(asCarried({ ...carried, settled })).toStrictEqual(carried);
   });
 
   it('is nothing at all if it makes no sense, or can not be carried', () => {

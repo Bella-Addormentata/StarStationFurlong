@@ -14,7 +14,7 @@ import { dueOf, pickUp, setDown, settleMoves, whyNotDown, type Around } from './
 import type { Cargo } from './cargo';
 import { THE_ROOM, shareIdOf } from './crates';
 import type { Named } from './crates';
-import { bindCratesDoc, crateOf, crates, isFullOfCrates, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateCountOf, crateOf, crates, isFullOfCrates, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
 import { atHand, letOpen, movable, moveCargo, newCrate, settleCrates, takeAway, takeShare, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import type { FurnitureItem } from './furniture';
@@ -23,14 +23,17 @@ import { addMaterials, bindModuleBuildDoc } from './moduleBuildDoc';
 import { noMaterials } from './moduleBuild';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal } from './ore';
-import { readPack } from './orePack';
+import { inArms, readPack } from './orePack';
 import { bayOf } from './racks';
 import { bayWith } from './racksHere';
-import { newest } from './warehouse';
-import { bindWarehouseDoc, forgetLogs, logsOf, paidFor, shareNoted, usersNoted } from './warehouseDoc';
-import { askShare, dropRacks, goesAway, letUse, mayUse, roomsShare, shareFor, tendShare } from './warehouseHere';
+import { useTrunk } from './trunksHere';
+import { newest, oreIn } from './warehouse';
+import { bindWarehouseDoc, forgetLogs, logsOf, shareNoted, usersNoted } from './warehouseDoc';
+import { alongIn, alongOut, askShare, dropRacks, goesAway, letUse, mayUse, roomsShare, shareFor, tendShare, unsettled } from './warehouseHere';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
+/** Bo at another computer, which has a pack of its own. */
+const bo2 = { ...bo, at: 'Bo2' };
 const stores = new Map<string, Map<string, string>>();
 let full = false;
 let arrived = true;
@@ -38,11 +41,13 @@ let clock = 0;
 let room: Y.Doc;
 
 /** This player's browser, with so much in their pack. Ann may edit the room. */
-function play(who: Named, ore?: Parameters<typeof oreOf>[0]): void {
+function play(who: Named & { at?: string }, ore?: Parameters<typeof oreOf>[0]): void {
   player.me = who;
-  if (!stores.has(who.key)) stores.set(who.key, new Map());
-  if (ore) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(who.key)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: who.name }));
+  const at = who.at ?? who.name;
+  if (!stores.has(at)) stores.set(at, new Map());
+  if (ore) stores.get(at)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(at)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: at }));
 }
+const store = (who: Named & { at?: string } = player.me): Map<string, string> => stores.get(who.at ?? who.name)!;
 const edits = (): boolean => player.me === ann;
 function enter(doc: Y.Doc, of = 'home'): void {
   room = doc;
@@ -82,6 +87,8 @@ async function carry(id: string, bay?: number): Promise<unknown> {
 const down = (bay?: number): Promise<unknown> => setDown(() => (bay === undefined ? { x: 2, z: 2 } : { x: 0, z: 0, bay: bayOf('rack', bay) }), around);
 const inIt = (id: string): Cargo | undefined => crateOf(id)?.ore;
 const got = (): Cargo => roomsShare().ore;
+/** For how many of the units in it the room has had its share. */
+const settled = (id: string): number => oreIn(inIt(id)!) - unsettled(id);
 /** What the log says, the newest first. */
 const log = (rack = 'rack'): string[] => newest(logsOf(rack)).map(({ by, did, no, what, share }) => `${by.name} ${did} ${no}: ${oreTotal(what)}${share > 0 ? ` (${share})` : ''}`);
 
@@ -89,10 +96,10 @@ beforeEach(() => {
   stores.clear();
   [full, arrived] = [false, true];
   vi.stubGlobal('localStorage', {
-    getItem: (k: string) => stores.get(player.me.key)!.get(k) ?? null,
+    getItem: (k: string) => store().get(k) ?? null,
     setItem: (k: string, v: string) => {
       if (full) throw new Error('quota');
-      stores.get(player.me.key)!.set(k, v);
+      store().set(k, v);
     },
   });
   vi.stubGlobal('navigator', {});
@@ -184,6 +191,8 @@ describe('the room’s share', () => {
     // (What went in before the room asked for any is none of that.)
     expect([await put(id, 'iron'), inIt(id), got(), readPack().iron]).toEqual([30, oreOf({ iron: 39 }), oreOf({ iron: 1 }), 0]);
     expect([await put(other, 'ice', 5), inIt(other), got()]).toEqual([5, oreOf({ ice: 5 }), oreOf({ iron: 1 })]);
+    await carry(other);
+    expect([bayWith(other), inIt(other), settled(other), got()]).toEqual([undefined, oreOf({ ice: 5 }), 0, oreOf({ iron: 1 })]);
     // It is a crate's worth like any other to a ship, and to nobody's eye.
     expect([unitsInCrates(), isFullOfCrates(), crates().find(({ id: one }) => one === shareIdOf('home'))]).toEqual([45, false, expect.objectContaining({ stands: true })]);
   });
@@ -218,15 +227,18 @@ describe('the room’s share', () => {
     expect([oreTotal(got()) - had, bayWith(id)?.no]).toEqual([2, 3]);
   });
 
-  it('leaves nothing behind until there is some of it, and one crate of the room’s own after that', async () => {
+  it('leaves nothing behind where none is asked, and one crate of the room’s own from the first unit on that counts', async () => {
     const [id, share] = [crate(0), shareIdOf('home')];
+    await put(id, 'iron', 5);
+    expect([crateOf(share), store().get('ssf-ore-pack')!.includes('share-')]).toEqual([undefined, false]);
     ask(20);
-    await put(id, 'iron', 19);
-    expect([crateOf(share), stores.get(bo.key)!.get('ssf-ore-pack')!.includes('share-')]).toEqual([undefined, false]);
     let written = 0;
     room.getMap('crates').observe(({ keysChanged }) => { if (keysChanged.has(`crate:${share}`)) written++; });
-    for (const units of [1, 20]) await put(id, 'iron', units);
-    expect([got(), crateOf(share)!.label, written]).toEqual([oreOf({ iron: 2 }), { by: THE_ROOM, at: 0, opens: [] }, 1]);
+    await put(id, 'iron', 19);
+    // (There is nothing in it yet.)
+    expect([got(), crateOf(share)!.label, tendShare(true)]).toEqual([noOre(), { by: THE_ROOM, at: 0, opens: [] }, null]);
+    for (const units of [1, 15]) await put(id, 'iron', units);
+    expect([got(), written, tendShare(true)]).toEqual([oreOf({ iron: 1 }), 1, oreOf({ iron: 1 })]);
   });
 
   it('goes out of a crate that comes in from the floor or from another room, of what there is the most of', async () => {
@@ -273,21 +285,25 @@ describe('the room’s share', () => {
     expect([got(), inIt(id), bayWith(id)?.no]).toEqual([noOre(), oreOf({ iron: 20 }), 2]);
     // On the floor some of it goes out, and some more comes in: that is new.
     await carry(id);
-    expect(paidFor(id)).toBe(20);
+    expect(settled(id)).toBe(20);
     await take(id, 'iron', 12);
-    expect(paidFor(id)).toBe(8);
+    expect(settled(id)).toBe(8);
     await put(id, 'ice', 10);
     await put(id, 'iron', 1);
-    expect(paidFor(id)).toBe(8);
+    expect(settled(id)).toBe(8);
+    // (Of what goes out again there, that goes first which has not given any.)
+    await take(id, 'iron', 1);
+    await put(id, 'iron', 1);
+    expect(settled(id)).toBe(8);
     await carry(id, 3);
     expect([got(), inIt(id), bayWith(id)?.no]).toEqual([oreOf({ ice: 1 }), oreOf({ iron: 9, ice: 9 }), 3]);
     // What is taken out of one in a rack has not given any for what goes in later.
     await take(id, 'ice', 7);
     await carry(id);
-    expect(paidFor(id)).toBe(11);
+    expect(settled(id)).toBe(11);
     // With nothing left in it there is nothing that has given any.
     for (const kind of ['iron', 'ice'] as const) await take(id, kind);
-    expect(paidFor(id)).toBe(0);
+    expect(settled(id)).toBe(0);
     await carry(id, 0);
     expect([oreTotal(got()), bayWith(id)?.no]).toEqual([1, 0]);
   });
@@ -302,7 +318,7 @@ describe('the room’s share', () => {
     ask(10);
     play(bo);
     // (With a pallet jack: it is too heavy for one's arms.)
-    stores.get(bo.key)!.set('ssf-ore-pack', JSON.stringify({ id: 'Bo', arms: { kind: 'pallet-jack', id: 'jack', room: 'home' } }));
+    store().set('ssf-ore-pack', JSON.stringify({ id: 'Bo', arms: { kind: 'pallet-jack', id: 'jack', room: 'home' } }));
     expect(await carry(id, 0)).toMatchObject({ id });
     expect([inIt(id), got()]).toEqual([{ ...oreOf({ iron: 9 }), beam: 30 }, oreOf({ iron: 1 })]);
   });
@@ -326,18 +342,169 @@ describe('the room’s share', () => {
     expect([inIt(id), got()]).toEqual([noOre(), noOre()]);
     await put(id, 'iron', 6);
     expect([inIt(id), got()]).toEqual([oreOf({ iron: 1 }), noOre()]);
+    // (One of fifteen that there are to share.)
     await put(id, 'iron', 14);
-    expect([inIt(id), got()]).toEqual([oreOf({ iron: 13 }), oreOf({ iron: 2 })]);
-    // (Or that they took out of one which the player has in their arms by now.)
+    expect([inIt(id), got()]).toEqual([oreOf({ iron: 14 }), oreOf({ iron: 1 })]);
+    // Or that they took out of one which the player has in their arms by now.
     play(bo, { iron: 20 });
     const [other, had] = [crate(), got()];
     await put(other, 'iron', 20);
     const held = await pickUp(other, around);
     if (typeof held === 'string') throw new Error(held);
-    noteCrateCount(other, 'dee', { in: noOre(), out: oreOf({ iron: 19 }) });
+    noteCrateCount(other, 'dee', { in: noOre(), out: oreOf({ iron: 16 }) });
+    expect(dueOf(held, around).ore).toEqual(noOre());
+    noteCrateCount(other, 'cy', { in: oreOf({ iron: 1 }), out: noOre() });
     expect(dueOf(held, around).ore).toEqual(oreOf({ iron: 1 }));
     await down(1);
-    expect([inIt(other), oreTotal(got()) - oreTotal(had)]).toEqual([noOre(), 1]);
+    expect([inIt(other), oreTotal(got()) - oreTotal(had)]).toEqual([oreOf({ iron: 4 }), 1]);
+  });
+
+  it('goes out of what is really in there', async () => {
+    ask(10);
+    const id = crate();
+    await put(id, 'iron', 14);
+    await put(id, 'ice', 10);
+    const held = await pickUp(id, around);
+    if (typeof held === 'string') throw new Error(held);
+    noteCrateCount(id, 'dee', { in: noOre(), out: oreOf({ iron: 10 }) });
+    expect(dueOf(held, around).ore).toEqual(oreOf({ ice: 1 }));
+    await down(0);
+    expect([inIt(id), got()]).toEqual([oreOf({ iron: 4, ice: 9 }), oreOf({ ice: 1 })]);
+  });
+
+  it('is not asked for again of some, as others make up for what came out twice', async () => {
+    const [id, other] = [crate(0), crate(1)];
+    for (const one of [id, other]) {
+      await put(one, 'ice', one === id ? 10 : 0);
+      await put(one, 'iron', 10);
+      await carry(one);
+      expect(settled(one)).toBe(oreIn(inIt(one)!));
+    }
+    // Ten of iron are gone twice over. The next ten are not in it: the ice is, as before.
+    await take(id, 'iron');
+    noteCrateCount(id, 'dee', { in: noOre(), out: oreOf({ iron: 10 }) });
+    await put(id, 'iron', 10);
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ ice: 10 }), 10]);
+    // The same goes for some that are in the player's arms by then. Five more on the floor are new.
+    await put(id, 'iron', 10);
+    expect(settled(id)).toBe(10);
+    await pickUp(id, around);
+    noteCrateCount(id, 'eve', { in: noOre(), out: oreOf({ iron: 10 }), tally: 10 });
+    await down();
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ ice: 10 }), 10]);
+    await pickUp(other, around);
+    noteCrateCount(other, 'dee', { in: noOre(), out: oreOf({ iron: 5 }) });
+    await down();
+    expect([inIt(other), settled(other)]).toEqual([oreOf({ iron: 5 }), 5]);
+    play(bo, { iron: 5 });
+    await put(other, 'iron', 5);
+    expect([inIt(other), settled(other)]).toEqual([oreOf({ iron: 10 }), 5]);
+  });
+
+  it('is asked for once, or what was put in on the floor since, though two took out the same while they had lost touch', async () => {
+    ask(10);
+    /** They take out all that is in it. */
+    const both = async (id: string): Promise<void> => {
+      letOpen(id, cy);
+      const [here, other] = [room, copyOf(room)];
+      await take(id, 'iron');
+      play(cy, {});
+      enter(other);
+      await take(id, 'iron');
+      meet(here, other);
+      enter(here);
+      play(bo, { iron: 50 });
+      expect([inIt(id), oreTotal(crateOf(id)!.owes) > 0]).toEqual([noOre(), true]);
+    };
+    const [id, other] = [crate(0), crate()];
+    await put(id, 'iron', 20);
+    await carry(id);
+    await both(id);
+    // Eighteen units make up for that, and four are in it. The room had its share of all the others.
+    await put(id, 'iron', 22);
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ iron: 4 }), 0]);
+    for (const bay of [1, undefined, 2]) await carry(id, bay);
+    expect([inIt(id), got(), settled(id)]).toEqual([oreOf({ iron: 4 }), oreOf({ iron: 2 }), 4]);
+    // The same goes for some that it had not had any of.
+    await put(other, 'iron', 10);
+    await both(other);
+    // (More is settled by then than ever went in, and nothing is taken off that.)
+    expect([alongIn(crateOf(other)!, oreOf({ iron: 1 }), null), alongOut(other, noOre())]).toEqual([{ settles: 0 }, { settles: 0 }]);
+    for (const units of [10, 8]) await put(other, 'iron', units);
+    expect([inIt(other), settled(other)]).toEqual([oreOf({ iron: 8 }), 0]);
+  });
+
+  it('is not asked for each time of what somebody put in for what another had taken by then', async () => {
+    const id = crate(0);
+    await put(id, 'iron', 20);
+    await carry(id);
+    const [here, other] = [room, copyOf(room)];
+    await take(id, 'iron');
+    await put(id, 'iron', 10);
+    letOpen(id, cy);
+    enter(other);
+    letOpen(id, cy);
+    play(cy, {});
+    await take(id, 'iron');
+    meet(here, other);
+    enter(here);
+    play(bo);
+    // Those ten are gone, and ten more make up for the rest. So there are five that the room had none of.
+    await put(id, 'iron', 10);
+    expect([inIt(id), oreTotal(crateOf(id)!.owes)]).toEqual([noOre(), 0]);
+    play(bo, { iron: 5 });
+    await put(id, 'iron', 5);
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ iron: 5 }), 0]);
+    for (const bay of [1, undefined]) {
+      await carry(id, bay);
+      expect([inIt(id), settled(id)]).toEqual([oreOf({ iron: 5 }), 5]);
+    }
+  });
+
+  it('is given for what comes in late, while somebody carries the crate, and stays given', async () => {
+    ask(10);
+    const id = crate();
+    letOpen(id, cy);
+    /** Cy puts something in there, and has not heard of this. */
+    const meanwhile = async (what: () => Promise<unknown>, units: number): Promise<void> => {
+      const [here, other] = [room, copyOf(room)];
+      await what();
+      enter(other);
+      play(cy);
+      await put(id, 'iron', units);
+      meet(here, other);
+      enter(here);
+      play(bo);
+    };
+    // Five go in while it still stands on the floor, as far as Cy knows, and then ten into the rack.
+    await meanwhile(() => carry(id, 0), 5);
+    expect([bayWith(id)?.no, inIt(id), settled(id), got()]).toEqual([0, oreOf({ iron: 5 }), 0, noOre()]);
+    await meanwhile(() => pickUp(id, around), 10);
+    expect([inArms()?.crate?.ore, inIt(id), settled(id), got()]).toEqual([oreOf({ iron: 5 }), oreOf({ iron: 9 }), 9, oreOf({ iron: 1 })]);
+    await down();
+    expect([inIt(id), settled(id), got()]).toEqual([oreOf({ iron: 14 }), 9, oreOf({ iron: 1 })]);
+  });
+
+  it('goes on from what the room has down, where the pack has forgotten', async () => {
+    ask(10);
+    const id = crate(0);
+    await put(id, 'iron', 20);
+    const { crates: book, ...pack } = JSON.parse(store().get('ssf-ore-pack')!);
+    delete book[shareIdOf('home')];
+    store().set('ssf-ore-pack', JSON.stringify({ ...pack, crates: book }));
+    await put(id, 'iron', 10);
+    expect([inIt(id), got()]).toEqual([oreOf({ iron: 27 }), oreOf({ iron: 3 })]);
+  });
+
+  it('is counted for crates, and for nothing else', async () => {
+    writeFurnitureItem(piece('trunk', 'storage-trunk', 3, 3));
+    const [id, { id: tray }] = [crate(), useTrunk('trunk')!];
+    for (const one of [id, tray]) {
+      await put(one, 'iron', 5);
+      await take(one, 'iron');
+    }
+    const flow = { in: oreOf({ iron: 5 }), out: oreOf({ iron: 5 }) };
+    expect([crateCountOf(id, 'Bo'), crateCountOf(tray, 'Bo')]).toEqual([{ ...flow, tally: 5 }, flow]);
   });
 
   it('is there for who may edit the room, as much as fits into their pack', async () => {
@@ -400,6 +567,64 @@ describe('the room’s share', () => {
     expect([inIt(one), got()]).toEqual([oreOf({ iron: 36 }), oreOf({ iron: 4, ice: 1 })]);
   });
 
+  it('is given once for each unit, wherever in all that the game is cut off', async () => {
+    ask(10);
+    const id = crate(0);
+    /** The room hears no more of this than what the pack has of it, on the next visit. */
+    const cutOff = async (what: () => Promise<unknown>): Promise<unknown> => {
+      const before = copyOf(room);
+      const came = await what();
+      enter(before);
+      settleMoves();
+      return came;
+    };
+    await cutOff(() => put(id, 'iron', 20));
+    expect([inIt(id), got(), settled(id)]).toEqual([oreOf({ iron: 18 }), oreOf({ iron: 2 }), 18]);
+    // As the crate comes out of the rack, as it goes down on the floor, and as some goes out of it there, and in.
+    await cutOff(() => pickUp(id, around));
+    expect([bayWith(id), inIt(id), dueOf(inArms(), around).ore]).toEqual([undefined, noOre(), noOre()]);
+    await cutOff(() => down());
+    await cutOff(() => take(id, 'iron', 8));
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ iron: 10 }), 10]);
+    await cutOff(() => put(id, 'iron', 4));
+    expect([inIt(id), settled(id)]).toEqual([oreOf({ iron: 14 }), 10]);
+    // Four units are new as it goes in a rack again. They come to nothing yet, and nor do five more, but the next one has all of them count.
+    await cutOff(() => carry(id, 1));
+    await cutOff(() => put(id, 'ice', 5));
+    expect([bayWith(id)?.no, got(), settled(id)]).toEqual([1, oreOf({ iron: 2 }), 19]);
+    await cutOff(() => put(id, 'ice', 1));
+    expect([inIt(id), got(), settled(id)]).toEqual([oreOf({ iron: 14, ice: 5 }), oreOf({ iron: 2, ice: 1 }), 19]);
+    // Nor is any of it asked for again for the crate, that way or this.
+    for (const bay of [undefined, 3]) await cutOff(() => carry(id, bay));
+    expect([inIt(id), got(), bayWith(id)?.no]).toEqual([oreOf({ iron: 14, ice: 5 }), oreOf({ iron: 2, ice: 1 }), 3]);
+  });
+
+  it('is no more than was asked for in the end, though a player gave it twice, at two computers that had lost touch', async () => {
+    ask(10);
+    const id = crate(0);
+    await put(id, 'iron', 9);
+    const [here, other] = [room, copyOf(room)];
+    await put(id, 'iron', 1);
+    enter(other);
+    play(bo2, { ice: 40 });
+    await put(id, 'ice', 1);
+    meet(here, other);
+    expect(got()).toEqual(oreOf({ iron: 1, ice: 1 }));
+    // Two of eleven units. So it is no more than two until there are thirty, at either of them.
+    await put(id, 'ice', 9);
+    meet(here, other);
+    enter(here);
+    play(bo);
+    await put(id, 'iron', 9);
+    expect(oreTotal(got())).toBe(2);
+    await put(id, 'iron', 1);
+    expect(got()).toEqual(oreOf({ iron: 2, ice: 1 }));
+    // (Another player has a count of their own.)
+    play(cy);
+    await put(id, 'iron', 9);
+    expect(oreTotal(got())).toBe(3);
+  });
+
   it('is not lost with a room that never heard of any of it', async () => {
     const empty = copyOf(room);
     ask(10);
@@ -410,17 +635,25 @@ describe('the room’s share', () => {
     expect([inIt(id), got(), crateOf(id)?.stands]).toEqual([oreOf({ iron: 18 }), oreOf({ iron: 2 }), false]);
   });
 
-  it('is not taken where the pack cannot be kept', async () => {
+  it('is not taken where the pack cannot be kept, which has it together with what it is of', async () => {
     ask(10);
-    const id = crate(0);
+    const [id, other] = [crate(0), crate()];
     const by = at();
     full = true;
     expect([await put(id, 'iron', 20, by), inIt(id), got(), by.back, log()]).toEqual(['unsaved', noOre(), noOre(), noOre(), []]);
-    // (Nor where it can't any more, right after what goes in. That stays in there then.)
+    // (It is kept once for both, so that nothing can come in between.)
     full = false;
+    let kept = 0;
     const { getItem, setItem } = localStorage;
-    vi.stubGlobal('localStorage', { getItem, setItem: (k: string, v: string) => { setItem(k, v); full = true; } });
-    expect([await put(id, 'iron', 20, by), inIt(id), got(), by.back, log()]).toEqual([20, oreOf({ iron: 20 }), noOre(), oreOf({ iron: 20 }), ['Bo in 0: 20']]);
+    vi.stubGlobal('localStorage', { getItem, setItem: (k: string, v: string) => { setItem(k, v); kept++; } });
+    expect([await put(id, 'iron', 20, by), kept, inIt(id), got(), by.back, log()]).toEqual([20, 1, oreOf({ iron: 18 }), oreOf({ iron: 2 }), oreOf({ iron: 18 }), ['Bo in 0: 20 (2)']]);
+    // The same goes for a crate that goes in.
+    await put(other, 'iron', 15);
+    await pickUp(other, around);
+    full = true;
+    expect([await down(1), bayWith(other), inArms()?.crate?.ore, got()]).toEqual(['unsaved', undefined, oreOf({ iron: 15 }), oreOf({ iron: 2 })]);
+    [full, kept] = [false, 0];
+    expect([await down(1), kept, bayWith(other)?.no, inIt(other), got()]).toEqual([expect.objectContaining({ id: other }), 1, 1, oreOf({ iron: 14 }), oreOf({ iron: 3 })]);
   });
 });
 
@@ -448,11 +681,11 @@ describe('the log of a rack', () => {
     await put(onFloor, 'iron', 5);
     await take(onFloor, 'iron', 2);
     goesAway(onFloor);
-    expect([log(), paidFor(onFloor)]).toEqual([[], 0]);
+    expect([log(), settled(onFloor)]).toEqual([[], 0]);
     await put(id, 'ice', 4);
     goesAway(id);
     deleteFurnitureItem(id);
-    expect([log(), paidFor(id)]).toEqual([['Bo took 1: 4', 'Bo in 1: 4'], 4]);
+    expect([log(), settled(id)]).toEqual([['Bo took 1: 4', 'Bo in 1: 4'], 4]);
     const empty = crate(2);
     takeAway(empty, false);
     expect([log().at(0), readAllFurniture().has(empty)]).toEqual(['Bo took 2: 0', false]);
@@ -521,7 +754,7 @@ describe('a rack that is gone', () => {
     dropRacks([{ id: 'rack', kind: 'cargo-rack' }, { id: 'third', kind: 'sofa-back' }]);
     expect([log(), log('other'), log('third')]).toEqual([['Ann took 0: 18', 'Bo in 0: 20 (2)'], [], []]);
     // The room had its share of what was in them.
-    expect([id, 'crate-b', 'crate-c', onFloor].map(paidFor)).toEqual([18, 3, 4, 0]);
+    expect([id, 'crate-b', 'crate-c', onFloor].map(settled)).toEqual([18, 3, 4, 0]);
   });
 });
 
@@ -536,10 +769,6 @@ describe('what others wrote about the racks', () => {
       map.set('share', share);
       expect(shareNoted()).toBe(is);
     }
-    for (const [paid, is] of [[7, 7], [-7, 0], ['7', 0], [1.5, 0], [null, 0]] as const) {
-      map.set('paid:crate-a', paid);
-      expect(paidFor('crate-a')).toBe(is);
-    }
   });
 
   it('is nothing where there is no room', () => {
@@ -547,6 +776,6 @@ describe('what others wrote about the racks', () => {
     bindWarehouseDoc(doc);
     letUse('nobody', true);
     doc.destroy();
-    expect([usersNoted(), shareNoted(), logsOf('rack'), paidFor('crate-a')]).toEqual(['all', 0, [], 0]);
+    expect([usersNoted(), shareNoted(), logsOf('rack')]).toEqual(['all', 0, []]);
   });
 });
