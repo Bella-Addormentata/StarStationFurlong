@@ -5,6 +5,7 @@
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
 
+import type { Stays } from './armsHere';
 import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
 import { isMine, letOpen, mayTakeAway, movable, moveOre, takeAway } from './cratesHere';
@@ -26,9 +27,13 @@ export interface CrateUIDeps {
   people(): readonly Named[];
   /** May the player edit the room? */
   editsRoom(): boolean;
+  /** Why the player can't pick it up, crate and all, or null if they can (armsHere.ts). */
+  stays(): Stays | null;
+  /** They pick it up, and leave the panel for that. */
+  pickUp(): void;
 }
 
-export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps): DeviceUI {
+export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
   let amount: Amount = 'all';
   let refused = '';
   const at: AtCrate = { left, back: noOre() };
@@ -40,11 +45,12 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
       // (Somebody else took it away, or its record makes no sense.)
       if (!crate) return panelTitle('📦 CRATE') + panelLine('Nothing says whose this one is, so it stays shut.');
       // (Read once: this is asked for in every frame.)
-      const [pack, room] = [readPack(), left()];
+      const [pack, room, why] = [readPack(), left(), stays()];
       return cratePanelHtml({
         crate, me: getIdentityPub(), pack, left: room, amount, refused,
         fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, pack),
         people: isMine(crate) ? people() : [],
+        lift: why === 'heavy' ? why : why === null,
         away: mayTakeAway(crate, editsRoom()),
       });
     },
@@ -53,6 +59,7 @@ export function createCrateUI({ itemId, left, people, editsRoom }: CrateUIDeps):
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (what === 'away') takeAway(itemId, editsRoom());
+      else if (what === 'lift') pickUp();
       else if (verb === 'for') {
         const who = of === 'nobody' || of === 'all' ? of : [...people(), ...namedOn(itemId)].find(({ key }) => key === of);
         if (who) letOpen(itemId, who);

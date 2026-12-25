@@ -100,6 +100,7 @@ import {
   FURNITURE_DEFS,
   authoredFootprint,
   buildItemGroup,
+  disposeItemGroup,
   furnitureVisualYaw,
   BUNK_TOP_Y,
   POOL_FLOOR_Y,
@@ -318,6 +319,11 @@ import type { Crate, Named } from "./crates";
 import { showCrate } from "./crateBuild";
 import { crateOf, crates } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
+import type { Held } from "./arms";
+import { whyStays, type Around } from "./armsHere";
+import { noSeatWords } from "./armsBar";
+import { buildHeld } from "./heldView";
+import { inArms } from "./orePack";
 import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
@@ -366,6 +372,8 @@ export interface PeerDressParts {
   phone?: boolean;
   /** 🍅 What it is eating, while it does (snack.ts). */
   snack?: Eating;
+  /** ✋ What it has in its arms (arms.ts). */
+  arms?: Held;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -467,6 +475,8 @@ interface RemoteAvatar {
   look?: string | null;
   /** 🍅 When it began to eat what its entry says, while that says so. */
   ateAt?: number;
+  /** ✋ What its entry says is in its arms, as text; "" for nothing. */
+  arms?: string;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -887,8 +897,9 @@ export class World {
     };
     // 🪑 One person per seat: the walk re-checks on arrival, because someone
     // can sit down while we are on the way.
-    this.player.seatGate = (seat) => this.freeSeatForLocal(seat);
-    this.player.onSeatRefused = (seat) => showHint(World.seatTakenHint(seat));
+    // ✋ And another tab can have put something in the player's arms by then.
+    this.player.seatGate = (seat) => (World.armsHint(seat) ? null : this.freeSeatForLocal(seat));
+    this.player.onSeatRefused = (seat) => showHint(World.armsHint(seat) ?? World.seatTakenHint(seat));
 
     // Furniture layout sync (issue #60 E4): reconcile the local room to the
     // shared `furniture` map whenever it changes. Subscribed ONCE here (not per
@@ -3850,12 +3861,7 @@ export class World {
    * → seats → devices → replan) are the CALLER's responsibility, mirroring
    * how commitCarry/spawnFurniture own that pipeline around their mutation.
    *
-   * Disposal follows the removeRemotePlayer discipline: dedupe geometries
-   * and materials (one material serves many meshes), never dispose the
-   * shared OUTLINE_MAT (furniture groups don't contain it, but guard anyway
-   * — #27's lesson), and dispose .map textures explicitly (the wall
-   * computer's live screen CanvasTexture, the trunk's stencil decal) —
-   * Material.dispose() does NOT free them.
+   * What it was drawn with goes by disposeItemGroup (furniture.ts).
    *
    * Deleting from wallScreens/trunkLids/holoSpinners is what stops update()
    * driving freed handles: the 1 Hz screen redraw, the per-frame lid ease
@@ -3960,55 +3966,15 @@ export class World {
       this.activeVatId = null;
     }
 
-    const groupMeshes = new Set<THREE.Object3D>();
-    const groupLights = new Set<THREE.PointLight>();
-    const disposed = new Set<THREE.BufferGeometry | THREE.Material>();
-    group.traverse((obj) => {
-      // 🧹 Any `dispose*` entry on userData is a teardown hook (a doc
-      // subscription, a timer). Scanning by PREFIX instead of naming each one
-      // means a new prop that subscribes to the room doc cannot leak a live
-      // listener just because nobody remembered to add its key here — which is
-      // exactly the drift furnitureHandles.ts was written to stop.
-      for (const key of Object.keys(obj.userData)) {
-        if (!key.startsWith("dispose")) continue;
-        const hook = obj.userData[key];
-        if (typeof hook === "function") hook();
-      }
-      if (obj instanceof THREE.PointLight) {
-        groupLights.add(obj);
-        obj.dispose();
-        return;
-      }
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      groupMeshes.add(mesh);
-      if (mesh.geometry && !disposed.has(mesh.geometry)) {
-        disposed.add(mesh.geometry);
-        mesh.geometry.dispose();
-      }
-      const mats = Array.isArray(mesh.material)
-        ? mesh.material
-        : [mesh.material];
-      for (const mat of mats) {
-        if (!mat || mat === OUTLINE_MAT || disposed.has(mat)) continue;
-        disposed.add(mat);
-        // 📸 cached photo-décor textures are SHARED across instances
-        // (furniture.ts keyedPhotoTexCache) — disposing one item's map would
-        // yank the GPU texture from every surviving copy. They live for the
-        // session (bounded: one per photo).
-        const map = (mat as THREE.MeshBasicMaterial).map;
-        if (map && !map.userData.sharedCache) map.dispose();
-        mat.dispose();
-      }
-    });
-    this.furnitureMeshes = this.furnitureMeshes.filter(
-      (m) => !groupMeshes.has(m),
-    );
+    const parts = new Set<THREE.Object3D>();
+    group.traverse((obj) => parts.add(obj));
+    disposeItemGroup(group);
+    this.furnitureMeshes = this.furnitureMeshes.filter((m) => !parts.has(m));
     this.furnitureLights = this.furnitureLights.filter(
-      ({ light }) => !groupLights.has(light),
+      ({ light }) => !parts.has(light),
     );
     this.holoSpinners = this.holoSpinners.filter(
-      ({ mesh }) => !groupMeshes.has(mesh),
+      ({ mesh }) => !parts.has(mesh),
     );
     return true;
   }
@@ -5079,6 +5045,11 @@ export class World {
    *  sets it). */
   public peopleToName: () => readonly Named[] = () => [];
 
+  /** ✋ What picking something up here, or setting it down, asks of the room (armsHere.ts). */
+  public readonly around: Around = { editsRoom: () => canEditRoom().ok, inUse: (id) => this.isInUse(id), left: cargoLeft };
+  /** ✋ The player wants to pick this crate up, from its panel (main.ts sets it). */
+  public onPickUp: ((itemId: string) => void) | null = null;
+
   public remotePlayers: Map<string, RemoteAvatar> = new Map();
 
   // ── 🦊 Remote foxes in their players' outfits (peerLooks.ts) ───────────────
@@ -5114,6 +5085,11 @@ export class World {
       const gone = snack && avatar.look === undefined ? (Date.now() - snack.at) / 1000 : 0;
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
+    }
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : "";
+    if (arms !== (avatar.arms ?? "")) {
+      avatar.rig.hold(dress?.arms ? buildHeld(dress.arms) : null);
+      avatar.arms = arms;
     }
     const look = dress ? `${dress.outfit ? dress.outfit.id : ""}|${dress.look ? JSON.stringify(dress.look) : ""}|${dress.phone ? "phone" : ""}` : null;
     if (avatar.look === look) return;
@@ -5160,6 +5136,11 @@ export class World {
     return seat.lie
       ? "Someone is already in that bunk."
       : "Someone is already sitting there.";
+  }
+
+  /** ✋ Does anybody sit or lie on this piece? */
+  public isInUse(itemId: string): boolean {
+    return [this.player.getSeatedSeatId(), ...this.seatsTakenByOthers()].some((seat) => seat?.startsWith(`${itemId}:`));
   }
 
   /** Seats other players are in or sliding onto. */
@@ -5534,6 +5515,7 @@ export class World {
     console.log(`👋 Despawning remote player fox avatar: ${id}`);
     const root = avatar.rig.masterGroup;
     root.parent?.remove(root);
+    avatar.rig.hold(null);
     // VoxelCharacter has no dispose(): free geometries/materials by hand.
     // Dedupe (outline shells share their host's geometry; one material serves
     // many meshes) and NEVER dispose the shared OUTLINE_MAT.
@@ -5621,8 +5603,18 @@ export class World {
     return true;
   }
 
+  /** ✋ Why the player can't take this seat with what is in their arms, or null. */
+  private static armsHint(seat: Seat): string | null {
+    return inArms() && noSeatWords(seat.swim ? "get in" : seat.lie ? "lie down" : "sit down");
+  }
+
   private takeSeat(seat: Seat): void {
     if (this.notFilled(seat)) return;
+    const full = World.armsHint(seat);
+    if (full) {
+      showHint(full);
+      return;
+    }
     const free = this.freeSeatForLocal(seat);
     if (free) this.player.navigateToSeat(free);
     else showHint(World.seatTakenHint(seat));
@@ -8284,6 +8276,8 @@ export class World {
         left: cargoLeft,
         people: () => this.peopleToName(),
         editsRoom: () => canEditRoom().ok,
+        stays: () => whyStays(deviceId, this.around),
+        pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
       }));
       return;
     }

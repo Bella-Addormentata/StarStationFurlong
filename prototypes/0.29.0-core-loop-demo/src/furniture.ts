@@ -15058,3 +15058,26 @@ export function buildItemGroup(item: FurnitureItem): THREE.Group {
   group.rotation.y = furnitureVisualYaw(item);
   return group;
 }
+
+/**
+ * Let go of all that an item was drawn with, and stop whatever it listens to: the inverse of
+ * buildItemGroup. Any `dispose*` entry on userData is a teardown hook (a doc subscription, a
+ * timer, a sound); going by the PREFIX means a new prop that subscribes to the room doc can't
+ * leak a live listener because nobody added its key here. A `.map` texture is freed by hand
+ * (Material.dispose() does not), but for the photos that all copies of a prop share.
+ */
+export function disposeItemGroup(group: THREE.Object3D): void {
+  const maps = new Set<THREE.Texture>();
+  group.traverse((obj) => {
+    for (const [key, hook] of Object.entries(obj.userData)) if (key.startsWith("dispose") && typeof hook === "function") hook();
+    if (obj instanceof THREE.PointLight) obj.dispose();
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry.dispose();
+    for (const mat of [obj.material].flat() as THREE.Material[]) {
+      const { map } = mat as THREE.MeshBasicMaterial;
+      if (map && !map.userData.sharedCache) maps.add(map);
+      mat.dispose();
+    }
+  });
+  for (const map of maps) map.dispose();
+}

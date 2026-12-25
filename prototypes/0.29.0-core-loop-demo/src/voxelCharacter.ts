@@ -68,6 +68,7 @@ export interface CallFace {
   smile: number;
 }
 import type { EyeShape, FoxLookParts } from './foxLook';
+import type { HeldView } from './heldView';
 import { Snack, type Bite, type SnackKind } from './snack';
 import { vatPallorHex } from './vatGauge';
 
@@ -265,6 +266,12 @@ function tmat(hex: number, opts: { emissiveBoost?: number } = {}): THREE.MeshToo
 function bmat(hex: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ color: hex });
 }
+
+/** The torso's origin over the floor as the fox stands, m. */
+const STANDING_Y = 1.03;
+/** Where its right shoulder is then, and how far a paw is from its shoulder. */
+export const SHOULDER = { x: 0.42, y: STANDING_Y + 0.26 } as const;
+export const PAW_REACH = 0.47;
 
 // Shared outline material — ONE instance shared across every outline shell of
 // EVERY VoxelCharacter instance. Exported so despawn/tint code can skip it:
@@ -585,10 +592,10 @@ export class VoxelCharacter {
     // cycle / seat animations still land right, but the visual meshes attached
     // to each joint are re-sized so the head visually dominates and the limbs
     // read as short stubs.
-    this.torso.position.y = 1.03;             // idle rootY (1.18) − 0.15 chibi offset — feet flush at spawn
+    this.torso.position.y = STANDING_Y;       // idle rootY (1.18) − 0.15 chibi offset — feet flush at spawn
     this.head.position.y  = 0.46;             // head sits ON the body (sheet has no neck — skull bottom overlaps the pear top by ~0.12)
-    this.leftArm.position.set(-0.42, 0.26, 0);// shoulders — snug to the pear; paws must clear the belly (¾ views buried them at 0.40)
-    this.rightArm.position.set( 0.42, 0.26, 0);
+    this.leftArm.position.set(-SHOULDER.x, SHOULDER.y - STANDING_Y, 0);// shoulders — snug to the pear; paws must clear the belly (¾ views buried them at 0.40)
+    this.rightArm.position.set(SHOULDER.x, SHOULDER.y - STANDING_Y, 0);
     this.leftLeg.position.set(-0.17, -0.30, 0); // hips — narrow stance; the sheet's feet nearly touch
     this.rightLeg.position.set( 0.17, -0.30, 0);
 
@@ -1399,7 +1406,7 @@ export class VoxelCharacter {
       // keeps the plain (0,-0.47,0) anchor — offsets are inside the
       // drink-hold tolerance.
       const pawG = new THREE.Group();
-      pawG.position.set(side * -0.022, -0.47, 0.012);
+      pawG.position.set(side * -0.022, -PAW_REACH, 0.012);
       group.add(pawG);
 
       const pawGeo = new THREE.SphereGeometry(0.135, 32, 24);
@@ -2104,12 +2111,45 @@ export class VoxelCharacter {
   private stepSnack(): Bite | null {
     if (!this.snack) return null;
     const bite = this.snack.step();
-    // (With a phone or a drink in that paw there is nothing to be seen of it.)
-    const seen = !this.phoneToEar && this.drinkHold === null;
+    // (With something else in that paw there is nothing to be seen of it.)
+    const seen = !this.phoneToEar && this.drinkHold === null && !this.held;
     this.snack.group.visible = seen;
     if (bite) return seen ? bite : null;
     this.endSnack();
     return null;
+  }
+
+  /** ✋ What it has in its arms, and how far out they hung before. */
+  private held: HeldView | null = null;
+  private armsHung: [left: number, right: number] = [0, 0];
+
+  /** It has this in its arms from now on, and nothing with null. It can walk with it: while
+   *  it does anything else there is nothing to be seen of it. */
+  public hold(held: HeldView | null): void {
+    if (this.held) this.held.dispose();
+    else this.armsHung = [this.leftArm.rotation.z, this.rightArm.rotation.z];
+    this.held = held;
+    if (!held) [this.leftArm.rotation.z, this.rightArm.rotation.z] = this.armsHung;
+    else {
+      held.group.position.y = -STANDING_Y;
+      this.torso.add(held.group);
+    }
+  }
+
+  /** Its arms at what it holds, from where they were before this frame. */
+  private stepHold(were: readonly [left: number, right: number], delta: number): void {
+    if (!this.held) return;
+    this.held.group.visible = this.currentState === 'idle' || this.currentState === 'walk';
+    if (!this.held.group.visible) return;
+    const k = Math.min(14 * delta, 1);
+    for (const [i, arm] of [this.leftArm, this.rightArm].entries()) {
+      const pose = this.held.arms[i];
+      // (The phone keeps the paw that has it at the ear.)
+      if (arm === this.rightArm && this.phoneToEar) continue;
+      // (One that holds nothing just now hangs as before, and swings.)
+      if (pose) arm.rotation.x = THREE.MathUtils.lerp(were[i], pose.x, k);
+      arm.rotation.z = THREE.MathUtils.lerp(arm.rotation.z, pose?.z ?? this.armsHung[i], k);
+    }
   }
 
   /** 📞 On a phone call: a small phone held to the ear, the paw raised. */
@@ -2173,7 +2213,7 @@ export class VoxelCharacter {
    *  -0.47 = the mitten-paw centre in the reference-sheet arm build. */
   public getPawWorldPos(target: THREE.Vector3): THREE.Vector3 {
     this.rightArm.updateWorldMatrix(true, false);
-    return this.rightArm.localToWorld(target.set(0, -0.47, 0));
+    return this.rightArm.localToWorld(target.set(0, -PAW_REACH, 0));
   }
 
   update(): void {
@@ -2188,7 +2228,7 @@ export class VoxelCharacter {
     const state = STATES[this.currentState];
 
     const lerpSpeed = Math.min(10 * delta, 1);
-    const armWas = this.rightArm.rotation.x;
+    const armsWere = [this.leftArm.rotation.x, this.rightArm.rotation.x] as const;
 
     // ── 1. Root height interpolation (for sitting states) ────────────────────
     this.torso.position.y = THREE.MathUtils.lerp(
@@ -2332,9 +2372,10 @@ export class VoxelCharacter {
     } else if (bite) {
       // 🍅 Held out, and in to the muzzle for each bite, whatever the state had
       // the arm do.
-      this.rightArm.rotation.x = THREE.MathUtils.lerp(armWas, -0.9 * (bite.out + bite.raise), Math.min(14 * delta, 1));
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(armsWere[1], -0.9 * (bite.out + bite.raise), Math.min(14 * delta, 1));
       this.rightArm.rotation.z = this.armHung - bite.raise * (this.armHung + 0.48);
     }
+    this.stepHold(armsWere, delta);
 
     // Face expression — blink + smile. Asleep ⇒ eyes held fully closed (the
     // blink squash at its max) with a soft contented smile.

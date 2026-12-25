@@ -67,6 +67,7 @@ import { InputManager } from "./input";
 import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
+import type { HeldView } from "./heldView";
 import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
@@ -828,6 +829,12 @@ export class Player {
     return this.devicePhase;
   }
 
+  /** Is the player still on the way to the device that they were sent to with
+   *  these hooks, or at it? */
+  isBoundFor(hooks: DeviceFocusHooks): boolean {
+    return this.deviceHooks === hooks || this.pendingDevice?.hooks === hooks;
+  }
+
   /**
    * 👁️ #328: where first person looks on the way to something that was
    * clicked, or null when on the way to nothing: at the device or the seat
@@ -1193,6 +1200,11 @@ export class Player {
   /** 🍅 The fox eats something out of its paw (snack.ts). */
   public eat(kind: SnackKind): void {
     this.character.eat(kind);
+  }
+
+  /** ✋ The fox has this in its arms from now on, or nothing (armsUI.ts). */
+  public hold(held: HeldView | null): void {
+    this.character.hold(held);
   }
 
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */

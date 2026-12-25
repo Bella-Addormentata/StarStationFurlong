@@ -13,13 +13,16 @@
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
  * ⛽ how much fuel was made of it in which, 💧 how much ice came back out of the water
  * of which, and how much its player made there of the water, the same way
- * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 And of each crate it knows
- * what it put in there and took out (cratesHere.ts).
+ * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 Of each crate it knows
+ * what it put in there and took out (cratesHere.ts), ✋ and it has what the player carries in
+ * their arms, with the pieces that they picked up and set down, for as long as it isn't sure
+ * that their rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
  */
 
+import { asCarried, asMove, type Carried, type Move } from './arms';
 import { asCrateCount, asCrateLabel, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
@@ -35,6 +38,8 @@ const MAX_HOPPERS = 1024;
 /** 📦 And most crates, the last it was at. Their rooms have the same counts: this is for
  *  what a room never heard of. */
 const MAX_CRATES = 128;
+/** ✋ And most of the pieces its player moved that their rooms may not have for good. */
+const MAX_MOVES = 256;
 
 const KEY = 'ssf-ore-pack';
 
@@ -69,6 +74,12 @@ interface Pack {
   split: ReadonlyMap<string, SplitWater>;
   /** All that ever went out of it into a crate and came back, by crate. */
   crates: ReadonlyMap<string, CrateBook>;
+  /** What its player has in their arms… */
+  arms: Carried | null;
+  /** …how often they ever picked something up or set it down, … */
+  moved: number;
+  /** …and what became of each piece, for the rooms that may not have heard of it. */
+  moves: readonly Move[];
 }
 
 const listeners = new Set<() => void>();
@@ -120,15 +131,19 @@ function asCrateBook(value: unknown): CrateBook | null {
   return count && label && typeof room === 'string' ? { ...count, room, label } : null;
 }
 
-/** A list with one entry written anew: it is the last on it now, and the one that was
- *  written longest ago goes where there would be more than `most`. */
-const lastOf = <T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number): Map<string, T> =>
-  new Map([...[...list].filter(([other]) => other !== name).slice(1 - most), [name, is]]);
+/** A list with one entry written anew: it is the last on it now, and the ones that were
+ *  written longest ago go where there would be more than `most`, but for those that something
+ *  still needs. */
+function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number, needed: readonly { id: string }[] = []): Map<string, T> {
+  const others = [...list].filter(([other]) => other !== name);
+  const old = others.length + 1 - most;
+  return new Map([...others.filter(([other], i) => i >= old || needed.some(({ id }) => id === other)), [name, is]]);
+}
 
 function read(): Pack {
   const ore = noOre();
   try {
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, arms, moved, moves: last, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -140,9 +155,11 @@ function read(): Pack {
     }
     // What was made, or taken, is counted under the name it was by, or not at all.
     if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
+      const moves = (Array.isArray(last) ? last : []).map(asMove).filter((move) => move !== null);
       return {
         ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook),
+        arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves,
       };
     }
   } catch {
@@ -150,15 +167,15 @@ function read(): Pack {
   }
   return {
     ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
-    crates: new Map(),
+    crates: new Map(), arms: null, moved: 0, moves: [],
   };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split, crates }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates, arms, moved, moves }: Pack): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
-      fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates),
+      fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), arms, moved, moves,
     }));
   } catch {
     return false;
@@ -242,13 +259,66 @@ export function moveCrated(
   const before = mostCount(known(pack.id), pack.crates.get(id) ?? noCount());
   const all = { ...before, [way]: moreOre(before[way], ore) };
   const next = way === 'in' ? lessOre(pack.ore, ore) : moreOre(pack.ore, ore);
-  return write({ ...pack, ore: next, crates: lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES) }) ? { pack: pack.id, all } : null;
+  return write({ ...pack, ore: next, crates: lastOf(pack.crates, id, { ...all, room, label }, MAX_CRATES, pack.moves) }) ? { pack: pack.id, all } : null;
 }
 
 /** What it knows of the crates, by crate, with the pack's own name. */
 export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBook> } {
   const { id, crates } = read();
   return { pack: id, crates };
+}
+
+/** ✋ What the player has in their arms, or null. */
+export const inArms = (): Carried | null => read().arms;
+
+/** The pieces they picked up and set down that their rooms may not have for good, with the
+ *  pack's own name. */
+export function movesMade(): { pack: string; moves: readonly Move[] } {
+  const { id, moves } = read();
+  return { pack: id, moves };
+}
+
+/** Their rooms have these for good (inside withPack). */
+export function forgetMoves(done: readonly Move[]): void {
+  const pack = read();
+  write({ ...pack, moves: pack.moves.filter(({ n }) => !done.some((move) => move.n === n)) });
+}
+
+/** What a room has down of a piece and a pack: the last move there out of that pack, the last
+ *  on this piece if it was out of another (movesDoc.ts), and what went between the two if it
+ *  is a crate. */
+export interface KnownOfPiece {
+  last: number;
+  after?: string;
+  count: CrateCount;
+}
+
+/** ✋ Note that the player picks up `takes`, or, with null, that they set down what they have
+ *  in their arms, inside withPack. What is in a crate goes with it, and is counted out of
+ *  that crate or into it, as by moveCrated. The move with its number, the pack's own name,
+ *  and the crate's count; or null when their arms are full, or empty, or the change cannot
+ *  be kept, or there is too much already that their rooms may not have for good. `known`: the
+ *  room's own word. */
+export function movePiece(
+  takes: Carried | null, where: Pick<Move, 'room' | 'id' | 'put'>, known: (pack: string) => KnownOfPiece,
+): { pack: string; move: Move; all: CrateCount | null } | null {
+  const pack = read();
+  const what = takes ?? pack.arms;
+  if (!what || (takes && pack.arms)) return null;
+  const room = known(pack.id);
+  // (No player ever gets that far: whoever wrote it down there was somebody else.)
+  const last = room.last < 2 ** 40 ? room.last : 0;
+  // (Where a piece got to in the end is all that its room has to hear of.)
+  const before = pack.moves.find((one) => one.room === where.room && one.id === where.id);
+  const after = room.after ?? before?.after;
+  const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
+  const moves = [...pack.moves.filter((one) => one !== before), move];
+  if (moves.length > MAX_MOVES) return null;
+  const way = takes ? 'out' : 'in';
+  const count = mostCount(room.count, pack.crates.get(move.id) ?? noCount());
+  const all = what.crate ? { ...count, [way]: moreOre(count[way], what.crate.ore) } : null;
+  const crates = all && what.crate ? lastOf(pack.crates, move.id, { ...all, room: move.room, label: what.crate.label }, MAX_CRATES, moves) : pack.crates;
+  return write({ ...pack, crates, arms: takes, moves }) ? { pack: pack.id, move, all } : null;
 }
 
 /** Take ore out, all of it or none, and note what it became and for which room

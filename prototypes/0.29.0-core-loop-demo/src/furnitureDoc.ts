@@ -219,14 +219,22 @@ function kindsNow(): Map<string, FurnitureKind> {
 }
 
 /** Change the layout, in one transaction, and note the pools that came or went
- *  with it: a new one is empty (waterDoc.ts). */
+ *  with it: a new one is empty (waterDoc.ts). For a piece that was there before
+ *  and still is, who picked it up or set it down last is written once more
+ *  (movesDoc.ts): of two changes that did not hear of each other the same one
+ *  has the last word in both maps then. */
 function changeLayout(change: (map: Y.Map<unknown>) => void): void {
   if (!docAlive()) return;
   boundDoc!.transact((made) => {
     const before = kindsNow();
     change(furnitureMap!);
-    const written = (made.changed as ReadonlyMap<unknown, ReadonlySet<string | null>>).get(furnitureMap) ?? [];
-    notePools(boundDoc!, before, kindsNow(), [...written].filter((id) => id !== null));
+    const changed = made.changed as ReadonlyMap<unknown, ReadonlySet<string | null>>;
+    const written = [...(changed.get(furnitureMap) ?? [])].filter((id) => id !== null);
+    const now = kindsNow();
+    notePools(boundDoc!, before, now, written);
+    const moves = boundDoc!.getMap('moves');
+    const noted = changed.get(moves);
+    for (const id of written) if (before.has(id) && now.has(id) && !noted?.has(id)) moves.set(id, moves.get(id) ?? '');
   });
 }
 

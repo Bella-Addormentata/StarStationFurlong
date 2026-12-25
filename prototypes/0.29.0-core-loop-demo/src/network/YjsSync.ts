@@ -305,9 +305,11 @@ export class YjsSync {
    * False on timeout — and the deadline covers the flush as well: a transport
    * whose write never completes must not hold the caller (a far session, and
    * with it that room's queue) past `timeoutMs`. Additive: no other path
-   * changes behaviour.
+   * changes behaviour. Without `since` it is all that this doc wrote so far that
+   * is asked for, and nothing that others did, but for `others`: of those clients
+   * the node has to have all that this doc has.
    */
-  async confirmOwnWrites(since: Uint8Array, timeoutMs = 5000): Promise<boolean> {
+  async confirmOwnWrites(since: Uint8Array = Y.encodeStateVector(this.doc), timeoutMs = 5000, others: readonly number[] = []): Promise<boolean> {
     if (!this.#active || !this.#writer) return false;
     const deadline = Date.now() + timeoutMs;
     if (!(await settlesWithin(this.flush(), timeoutMs))) return false;
@@ -318,6 +320,8 @@ export class YjsSync {
     const deleted = Y.createDeleteSetFromStructStore(this.doc.store);
     if (from > 0) known.set(me, from);
     else known.delete(me);
+    const theirs = others.filter((client) => client !== me).map((client) => ({ client, clock: Y.getState(this.doc.store, client) }));
+    for (const { client } of theirs) known.delete(client);
     const probe = Y.encodeStateVector(known);
     return new Promise<boolean>((resolve) => {
       let settled = false;
@@ -342,7 +346,8 @@ export class YjsSync {
         let mine = false;
         try {
           const { structs, ds } = Y.decodeUpdate(update);
-          mine = carriedTo(structs, me, from) >= clock && coversDeletes(ds, deleted);
+          mine = carriedTo(structs, me, from) >= clock && coversDeletes(ds, deleted)
+            && theirs.every((they) => carriedTo(structs, they.client, 0) >= they.clock);
         } catch {
           /* undecodable — not an ack */
         }

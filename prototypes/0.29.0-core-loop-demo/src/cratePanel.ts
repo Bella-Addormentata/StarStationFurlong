@@ -5,6 +5,7 @@
  * Pure: strings in, HTML out. Pinned by cratePanel.test.ts.
  */
 
+import { ARMS_UNITS } from './arms';
 import { CRATE_LIMIT, MAX_NAMED, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { whereToDig } from './digSites';
@@ -30,6 +31,8 @@ export interface CrateState {
   amount: Amount;
   /** The players to pick from who else may open it. */
   people: readonly Named[];
+  /** Can the player pick it up as it is (arms.ts), or would they if there were less in it? */
+  lift: boolean | 'heavy';
   /** May the player take the crate away? */
   away: boolean;
   /** Why nothing came of the last button, if so. */
@@ -107,7 +110,7 @@ function letting({ crate: { label: { by, opens } }, me, people }: CrateState): s
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, pack, amount, away, refused } = state;
+  const { crate, me, pack, amount, lift, away, refused } = state;
   const { label, ore } = crate;
   const held = oreTotal(ore);
   const moves = held + oreTotal(pack) > 0;
@@ -122,6 +125,7 @@ export function cratePanelHtml(state: CrateState): string {
     takingOut(state),
     refused ? panelLine(refused, PANEL_BAD) : '',
     letting(state),
+    lift === 'heavy' ? panelLine(`You can carry it in your arms with up to ${ARMS_UNITS} units in it.`) : lift ? panelButton('✋ PICK IT UP', 'lift') : '',
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
   ].join('');
 }

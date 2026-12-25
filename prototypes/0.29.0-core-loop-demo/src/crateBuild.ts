@@ -133,7 +133,7 @@ function paintPlate(c2d: CanvasRenderingContext2D, [whose, forWhom]: readonly [s
 
 /** Show what is in a crate, and whose it is; nothing in it and a blank plate for one that
  *  says nothing of itself. */
-export function showCrate(item: THREE.Object3D, crate: Crate | undefined): void {
+export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined): void {
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
     look?.fill(crate?.ore ?? noOre());
