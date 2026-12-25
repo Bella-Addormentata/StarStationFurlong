@@ -8,6 +8,7 @@ import * as Y from 'yjs';
 const me = vi.hoisted(() => ({ id: 'ann' }));
 vi.mock('./identity', () => ({ getPlayerId: () => me.id }));
 
+import { MOST_CRATED } from './crates';
 import { setRoomStateArrivedCheck } from './croupier';
 import { ORES, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
@@ -41,6 +42,12 @@ const FLIGHT_MS = 90_000;
  *  most tests are about. */
 const BIGGEST = { cols: 5, rows: 5 };
 const resize = (doc: Y.Doc, cols: number, rows: number): void => { doc.getMap('floorPlan').set('dims', { cols, rows }); };
+
+/** So many units in the ship's one crate (cratesDoc.ts). */
+function stock(doc: Y.Doc, units: number): void {
+  doc.getMap('crates').set('crate:crate-1', { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: 'all' });
+  doc.getMap('crates').set('pack:crate-1:p', { in: { iron: units }, out: {} });
+}
 
 /** Each player's browser has its own storage. */
 const stores = new Map<string, Map<string, string>>();
@@ -212,11 +219,11 @@ describe('the robots of a ship', () => {
 
   it('stop when the ship can carry no more, and dig on once ore is taken out, or the ship is bigger', async () => {
     resize(ship, 1, 2);
-    expect(shipLoad()).toEqual({ robots: 0, units: 0, limit: 50 });
+    expect(shipLoad()).toEqual({ robots: 0, units: 0, cargo: 0, limit: 50 });
     for (const id of 'ab') dock(ship, id, { ore: 'iron' });
     tendRobotDig(HERE);
     at(NOON + 60 * MIN);
-    expect([shipLoad(), diggerAt('a')!.doing, robotsDigging().size]).toEqual([{ robots: 2, units: 50, limit: 50 }, 'laden', 0]);
+    expect([shipLoad(), diggerAt('a')!.doing, robotsDigging().size]).toEqual([{ robots: 2, units: 50, cargo: 0, limit: 50 }, 'laden', 0]);
     expect(await take('a', 'iron')).toBe(25);
     expect([shipLoad().units, diggerAt('b')!.doing]).toEqual([25, 'digging']);
     at(NOON + 90 * MIN);
@@ -229,12 +236,37 @@ describe('the robots of a ship', () => {
       at(NOON + (90 + m) * MIN);
       tendRobotDig(HERE);
     }
-    expect([shipLoad(), wrote.mock.calls.length]).toEqual([{ robots: 2, units: 75, limit: 75 }, 1]);
+    expect([shipLoad(), wrote.mock.calls.length]).toEqual([{ robots: 2, units: 75, cargo: 0, limit: 75 }, 1]);
     // One that is told to do something else keeps what it has, and its place.
     writeRobotConfig('b', { routine: 'dance' });
     tendRobotDig(HERE);
     at(NOON + 200 * MIN);
-    expect([shipLoad(), held('b'), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 75, limit: 75 }, 50, 'laden']);
+    expect([shipLoad(), held('b'), diggerAt('a')!.doing]).toEqual([{ robots: 1, units: 75, cargo: 0, limit: 75 }, 50, 'laden']);
+  });
+
+  it('stop when it can carry no more with what is in its crates, and that is written down once', () => {
+    resize(ship, 1, 2);
+    stock(ship, 20);
+    expect(shipLoad()).toEqual({ robots: 0, units: 20, cargo: 20, limit: 50 });
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + 40 * MIN);
+    expect([shipLoad(), diggerAt('a')!.doing, held('a')]).toEqual([{ robots: 1, units: 50, cargo: 20, limit: 50 }, 'laden', 30]);
+    // Somebody takes ore out of the crate: there is room from then on, not before.
+    stock(ship, 12);
+    const wrote = vi.fn();
+    ship.on('update', wrote);
+    for (let m = 40; m < 60; m++) {
+      at(NOON + m * MIN);
+      tendRobotDig(HERE);
+    }
+    expect([shipLoad(), held('a'), wrote.mock.calls.length]).toEqual([{ robots: 1, units: 50, cargo: 12, limit: 50 }, 38, 1]);
+    expect(fullAt('a')).toEqual({});
+    // However much somebody says there is in it, that too is written down once.
+    stock(ship, 9e15);
+    wrote.mockClear();
+    for (let s = 0; s < 5; s++) tendRobotDig(HERE);
+    expect([shipLoad().cargo, wrote.mock.calls.length]).toEqual([MOST_CRATED, 1]);
   });
 
   it('have the ship at the size that it says itself, or the usual one while it says none that makes sense', () => {
@@ -505,7 +537,8 @@ describe('days on end', () => {
           await emptyHopper(each, draw() < 0.8 ? ore : 'iron', () => true, () => stay);
           useUp();
         }
-      } else if (what < 0.94) resize(doc, ...size());
+      } else if (what < 0.93) resize(doc, ...size());
+      else if (what < 0.96) stock(doc, Math.floor(draw() * 120));
       else stay = stay ? null : { site: draw() < 0.8 ? home : pick(SITES) };
       if (what >= 0.5 || draw() < 0.3) tendRobotDig(stay);
       for (let i = 0; i < 2; i++) meet(games[0].doc, games[1].doc);
@@ -673,6 +706,7 @@ describe('games aboard that lost touch', () => {
         const ore = ORES[Math.floor(draw() * ORES.length)].kind;
         const what = draw();
         if (draw() < 0.08) resize(game.doc, 1 + Math.floor(draw() * 3), 1);
+        if (draw() < 0.08) stock(game.doc, Math.floor(draw() * 60));
         if (what < 0.35) dock(game.doc, id, { parked: draw() < 0.3, ...(draw() < 0.6 && { ore }) });
         else if (what < 0.45 && held(id) === 0) game.doc.getMap('furniture').delete(id);
         else if (what > 0.9) fly(game.doc);

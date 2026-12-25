@@ -15,6 +15,7 @@ vi.hoisted(() => {
 
 import * as Y from 'yjs';
 import { CO2_UNIT } from './co2';
+import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
 import { bindDoorPolicy, readDoorPolicy, readShorePorts, writeDoorPolicy, writeShorePower } from './doorPolicy';
 import { bindExteriorDoc, putOnHull } from './exteriorDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
@@ -24,6 +25,7 @@ import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
 import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
 import { noMaterials } from './moduleBuild';
+import { oreOf } from './ore';
 import { bindWaterDoc, noteMelted, noteTook } from './waterDoc';
 
 let doc: Y.Doc;
@@ -96,6 +98,15 @@ it('🌫️ tells of the CO₂ tanks it has', () => {
   expect(powerNewsHere()).not.toHaveProperty('co2Tank');
   putOnHull(doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'co2', took: noMaterials(), job: 'hub@2' });
   expect(powerNewsHere().co2Tank).toBe(48 * CO2_UNIT);
+});
+
+it('📦 tells of what is in its crates', () => {
+  bindCratesDoc(doc);
+  const ann = { key: 'ann', name: 'Ann' };
+  writeCrate('crate-a', { by: ann, at: 1, opens: [] });
+  expect(powerNewsHere()).not.toHaveProperty('crated');
+  noteCrateCount('crate-a', 'p', { in: oreOf({ iron: 9, ice: 3 }), out: oreOf({ iron: 2 }) });
+  expect(powerNewsHere().crated).toBe(10);
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {

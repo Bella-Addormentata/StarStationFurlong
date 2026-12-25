@@ -26,6 +26,7 @@
  */
 
 import * as Y from 'yjs';
+import { peerName } from './peerName';
 
 /** How long an ask nobody answered stays on the station's list. */
 export const ASK_MS = 24 * 3600_000;
@@ -69,14 +70,6 @@ function isMoment(v: unknown, now: number): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= now + MAX_SKEW_MS;
 }
 
-/** A peer-written name as one short line, or `fallback`. */
-function cleanName(v: unknown, fallback: string): string {
-  if (typeof v !== 'string') return fallback;
-  // Cut before the replace: a name may be megabytes long.
-  const line = v.slice(0, 4 * MAX_NAME).replace(/[\p{C}\s]+/gu, ' ').trim();
-  return [...line].slice(0, MAX_NAME).join('') || fallback;
-}
-
 /** When an ask, or its answer, stops counting. */
 export function askEndsAt(a: Pick<DockAsk, 'at' | 'answer' | 'answeredAt'>): number {
   return a.answer !== undefined && a.answeredAt !== undefined ? a.answeredAt + CLEARED_MS : a.at + ASK_MS;
@@ -91,9 +84,9 @@ function readRecord(key: string, v: unknown, now: number): DockAsk | null {
   const out: DockAsk = {
     doorId: r.doorId,
     ship: r.ship,
-    shipName: cleanName(r.shipName, 'Unnamed ship'),
+    shipName: peerName(r.shipName, MAX_NAME, 'Unnamed ship'),
     pub: isId(r.pub) ? r.pub : '',
-    captain: cleanName(r.captain, 'Unknown captain'),
+    captain: peerName(r.captain, MAX_NAME, 'Unknown captain'),
     at: r.at,
   };
   if (r.answer === undefined) return out;
@@ -166,9 +159,9 @@ export function askForGate(
   const ask: DockAsk = {
     doorId: who.doorId,
     ship: who.ship,
-    shipName: cleanName(who.shipName, 'Unnamed ship'),
+    shipName: peerName(who.shipName, MAX_NAME, 'Unnamed ship'),
     pub: isId(who.pub) ? who.pub : '',
-    captain: cleanName(who.captain, 'Unknown captain'),
+    captain: peerName(who.captain, MAX_NAME, 'Unknown captain'),
     at: now,
     ...(owner ? { answer: 'cleared' as const, answeredAt: now } : {}),
   };

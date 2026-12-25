@@ -130,6 +130,7 @@ import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
+import { buildCrate } from "./crateBuild";
 import { dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -222,6 +223,7 @@ export type FurnitureKind =
   | "fuel-cell"
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
+  | "cargo-crate"
   | "faucet-dish"
   | "roulette-table"
   | "craps-table"
@@ -5465,6 +5467,22 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left.)
       eye: { x: 0.42, y: 1.5, z: -2.2 },
       anchor: { x: 0.38, y: 1.02, z: 0 },
+    },
+  },
+  // 📦 A crate that players put ore in for each other (crates.ts). Not in the DEV
+  // menu: whoever puts one down does it from the PACK page of their SpacePhone.
+  "cargo-crate": {
+    kind: "cargo-crate",
+    build: buildCrate,
+    footprint: { w: 1, d: 1 },
+    functions: ["cargoCrate"],
+    device: {
+      kind: "cargoCrate",
+      front: { x: 0, z: -1.0 },
+      faceAngle: 0,
+      // (Its panel is at the left, and one looks down into it.)
+      eye: { x: 0.42, y: 1.8, z: -1.35 },
+      anchor: { x: 0.36, y: 0.42, z: 0 },
     },
   },
   // 🔋 The fuel cell: power of the hydrogen in the station's tanks, while it is

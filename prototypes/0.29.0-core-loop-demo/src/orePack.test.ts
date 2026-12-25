@@ -2,10 +2,11 @@
 // and what storage may hold.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CrateCount } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { PACK_LIMIT, drawIce, drawnFor, fuelFor, madeFor, meltedFor, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fuelFor, madeFor, meltedFor, moveCrated, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -196,6 +197,36 @@ describe('the ore pack', () => {
       .toEqual([null, { pack: 'a1', all: { ice: 7, fuel: 140 } }, { pack: 'a1', all: { ice: 5, fuel: 100 } }, null, null, null, null]);
     full = true;
     expect(splitWater(1, 'home', known, 20)).toBeNull();
+  });
+
+  it('puts all of it into a crate or nothing, takes it out likewise, and keeps count of both', () => {
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p' }));
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const move = (way: 'in' | 'out', iron: number, known = none) => moveCrated('crate-a', way, oreOf({ iron }), known);
+    expect(move('in', 31)).toBeNull();
+    expect(move('in', 12)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: noOre() } });
+    expect(move('out', 5)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }) });
+    expect(readPack().iron).toBe(23);
+    expect(move('out', PACK_LIMIT - 22)).toBeNull();
+    // It goes on from the room's word where that says more than its own.
+    const all = { in: oreOf({ iron: 12 }), out: oreOf({ iron: 9, ice: 2 }) };
+    expect(move('out', 1, () => all)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }) });
+    // Whatever else is written meanwhile, and whatever makes no sense beside it.
+    stowOre('silica');
+    expect(cratedAll()).toEqual({ pack: 'p', crates: new Map([['crate-a', { in: oreOf({ iron: 12 }), out: oreOf({ iron: 10, ice: 2 }) }]]) });
+    store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY)!), crates: { 'crate-b': 7, 'crate-c': { in: { iron: 2 }, out: {} } } }));
+    expect([...cratedAll().crates.keys()]).toEqual(['crate-c']);
+    full = true;
+    expect(move('in', 1)).toBeNull();
+    expect(readPack()).toEqual(oreOf({ iron: 24, silica: 1 }));
+  });
+
+  it('remembers the crates it was at last, and no end of them', () => {
+    store.set(KEY, JSON.stringify({ iron: 1 }));
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    for (let i = 0; i <= 1024; i++) for (const way of ['in', 'out'] as const) moveCrated(`crate-${i}`, way, oreOf({ iron: 1 }), none);
+    const { crates } = cratedAll();
+    expect([crates.size, crates.has('crate-0'), crates.has('crate-1024')]).toEqual([1024, false, true]);
   });
 
   it('says so when a change cannot be kept', () => {

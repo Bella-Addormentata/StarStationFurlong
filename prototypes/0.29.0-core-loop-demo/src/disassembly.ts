@@ -41,6 +41,8 @@ export interface DisassemblyCandidate {
   /** 💧 How much ice went in there whose water has not been taken out again
    *  (water.ts), as far as known: that goes with it. */
   ice: number;
+  /** 📦 How many units there are in the crates in it, as far as known: they go with it. */
+  crated: number;
   /** Why it can't be taken apart now, or null. */
   blocked: string | null;
 }
@@ -223,6 +225,7 @@ export function disassemblyCandidates(input: CandidateInput): DisassemblyCandida
     const mine = !!entry?.owner && ownerIsMe(entry.owner, input);
     if (!mine && doors.every((d) => isBerth(d.record) && !d.record.farDims)) continue;
     const dims = dimsBehind(input.atlas, { targetRoomId: roomId, farDims: record.farDims });
+    const news = cleanPower(entry?.power);
     out.push({
       roomId,
       name: (entry?.name || 'Module').slice(0, MAX_NAME),
@@ -230,7 +233,8 @@ export function disassemblyCandidates(input: CandidateInput): DisassemblyCandida
       doorIds: doors.map((d) => d.doorId),
       dims: isRoomDims(dims) ? { cols: dims.cols, rows: dims.rows } : DEFAULT_DIMS,
       outside: fittingsOf(entry ?? {}),
-      ice: cleanPower(entry?.power)?.water?.brought ?? 0,
+      ice: news?.water?.brought ?? 0,
+      crated: news?.crated ?? 0,
       blocked: removalBlocker(input, roomId),
     });
   }

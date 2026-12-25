@@ -485,7 +485,10 @@ describe('taking a module apart', () => {
     garden();
     expect(modulesToTakeApart('room-a')[0].ice).toBe(0);
     garden({ water: { brought: 34, pools: [] } });
-    expect(modulesToTakeApart('room-a')[0].ice).toBe(34);
+    expect(modulesToTakeApart('room-a')[0]).toMatchObject({ ice: 34, crated: 0 });
+    // 📦 …and how much is in the crates there.
+    garden({ crated: 45 });
+    expect(modulesToTakeApart('room-a')[0]).toMatchObject({ ice: 0, crated: 45 });
   });
 
   it('waits for what its own robots are at', () => {

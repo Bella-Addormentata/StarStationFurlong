@@ -249,6 +249,7 @@ import { emptyHopper } from './oreHaul';
 import { packRoom, readPack, subscribePack } from './orePack';
 import { rockDay, seamOn } from './oreRocks';
 import type { ShipStay } from './robotDig';
+import { subscribeCrates } from './cratesDoc';
 import { diggerAt, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
 import { digConsoleHtml, helmLoadHtml } from './robotDigPanel';
 import { isRobotVoiceEnabled, setRobotVoiceEnabled } from './robotVoice';
@@ -351,7 +352,7 @@ function stationFliesFree(stationId: string, now: number): boolean {
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis' | 'cargoCrate';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -2265,13 +2266,22 @@ export function tendMiners(): void {
 }
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
- *  takes its dock away, sends the ship off or docks it, or makes it longer or
- *  shorter: a second later there may be nobody aboard to do it, and the robots
- *  would seem to have gone on as before all the while. */
+ *  takes its dock away, sends the ship off or docks it, makes it longer or
+ *  shorter, or puts ore in a crate or takes it out: a second later there may be
+ *  nobody aboard to do it, and the robots would seem to have gone on as before
+ *  all the while. */
 export function watchMiners(): () => void {
   const now = (mine: boolean): void => { if (mine) tendMiners(); };
-  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now), subscribeFloorPlan(now)];
+  const offs = [subscribeRobot(now), subscribeShip(now), subscribeDoors(now), subscribeFloorPlan(now), subscribeCrates(now)];
   return () => { for (const off of offs) off(); };
+}
+
+/** 📦 Units of ore that can still be put into the crates here: as many as the ship
+ *  can carry yet, or any number in a module that is none. */
+export function cargoLeft(): number {
+  if (!flightCapable(isShipReady())) return Infinity;
+  const { units, limit } = shipLoad();
+  return Math.max(0, limit - units);
 }
 
 /** ⛏️ What a pilot goes there for, and what to keep in the tank, where there is
@@ -2825,7 +2835,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
               : 'ALL SYSTEMS FITTED — the module is free: nothing holds it. Pick a destination and DEPART, or DOCK back to a berth.';
 
     // ⛏️ Kept up by the tick as the robots dig.
-    const mining = helmLoadHtml(shipLoad(now));
+    const cargo = helmLoadHtml(shipLoad(now));
 
     // 🚏 The checklist's ROUTE line (§5).
     const routeStatus = routeStatusLine(savedRoute, routeRun, now);
@@ -3106,7 +3116,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ${row('CHAINED', chained.length === 0
         ? `${check(true)} <span style="color:#00E676;">clear</span>`
         : `${check(false)} ${chained.length} permanent link${chained.length === 1 ? '' : 's'} — cannot fly`)}
-      ${mining ? row('MINING', `<span data-helm-mining>${mining}</span>`) : ''}
+      ${cargo ? row('CARGO', `<span data-helm-cargo>${cargo}</span>`) : ''}
       ${row('ROUTE', routeRow)}
       ${row('PROVISIONS', '— <span style="color:rgba(212,168,75,0.45);">galley update coming</span>')}
       <div style="margin-top:10px;">
@@ -4764,12 +4774,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         wasHeld = held;
         if (changed) render();
         else if (f.status === 'in-flight' && !writeFlightFigures(f, now)) render();
-        // ⛏️ What the mining robots have, by the clock. The row comes and goes
-        // with them.
-        const mining = panel?.querySelector<HTMLElement>('[data-helm-mining]');
+        // ⛏️📦 What the mining robots have, by the clock, and the crates. The row
+        // comes and goes with them.
+        const cargo = panel?.querySelector<HTMLElement>('[data-helm-cargo]');
         const load = helmLoadHtml(shipLoad(now));
-        if (!mining !== !load) render();
-        else if (mining && mining.innerHTML !== load) mining.innerHTML = load;
+        if (!cargo !== !load) render();
+        else if (cargo && cargo.innerHTML !== load) cargo.innerHTML = load;
       }, HELM_TICK_MS);
       // The first draw and the flight and route it shows (what the tick
       // compares against) share one read of the station list.

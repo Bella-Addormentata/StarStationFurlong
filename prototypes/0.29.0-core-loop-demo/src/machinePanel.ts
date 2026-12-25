@@ -30,50 +30,60 @@ export const panelBar = (name: string, says: string, full: number, color: string
 /** `what`: which button it is, where there are more than one. */
 export const panelButton = (text: string, what = ''): string => `<button type="button" data-press="${what}" style="padding:11px 12px; border:1px solid rgba(47,230,160,0.75); border-radius:7px; background:rgba(47,230,160,0.14); color:#F0C060; font-family:inherit; font-size:12px; font-weight:800; cursor:pointer;">${text}</button>`;
 
-export interface MachinePanel {
-  id: string;
+/** Smaller buttons, side by side. */
+export const panelChips = (chips: readonly string[]): string => `<div style="display:flex; flex-wrap:wrap; gap:6px;">${chips.join('')}</div>`;
+
+/** One of them; `on` says whether it is what holds now, where one of them does. */
+export const panelChip = (text: string, what: string, on?: boolean, color = '#d4a84b'): string => `<button type="button" data-press="${what}"${on === undefined ? '' : ` aria-pressed="${on}"`} style="min-height:36px; padding:6px 10px; border:1px solid ${on ? 'rgba(47,230,160,0.9)' : 'rgba(212,168,75,0.4)'}; border-radius:7px; background:${on ? 'rgba(47,230,160,0.18)' : 'rgba(212,168,75,0.08)'}; color:${on ? '#2fe6a0' : color}; font:inherit; font-size:11px; font-weight:800; letter-spacing:0.4px; cursor:pointer;">${text}</button>`;
+
+export interface LivePanel {
   /** All of it, as things are now. */
   html(): string;
   /** A button of it was pressed: `what` it is (panelButton). */
-  press(what: string): Promise<void>;
+  press(what: string): void | Promise<void>;
 }
 
-export function createMachinePanel({ id, html, press }: MachinePanel): DeviceUI {
-  let panel: HTMLDivElement | null = null;
-  let shown = '';
-
+/** Have an element show it, with its buttons. What it gives back brings that up to date,
+ *  where there is something new to say. */
+export function showLive(host: HTMLElement, { html, press }: LivePanel): () => void {
+  let shown: string | null = null;
   const show = (): void => {
-    if (!panel) return;
     const next = html();
     if (next === shown) return;
-    const on = document.activeElement?.getAttribute('data-press') ?? null;
+    const on = host.contains(document.activeElement) ? document.activeElement!.getAttribute('data-press') : null;
     shown = next;
-    panel.innerHTML = next;
+    host.innerHTML = next;
     // Who was on a button by the keyboard is on the new one, or on what is left.
-    if (on !== null) (panel.querySelector<HTMLElement>(`[data-press="${on}"]`) ?? panel.querySelector<HTMLElement>('[data-press]'))?.focus({ preventScroll: true });
+    if (on !== null) (host.querySelector<HTMLElement>(`[data-press="${on}"]`) ?? host.querySelector<HTMLElement>('[data-press]'))?.focus({ preventScroll: true });
   };
+  host.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const button = (e.target as HTMLElement).closest('[data-press]');
+    if (!button) return;
+    await press(button.getAttribute('data-press')!);
+    show();
+  });
+  show();
+  return show;
+}
+
+export function createMachinePanel({ id, ...live }: LivePanel & { id: string }): DeviceUI {
+  let panel: HTMLDivElement | null = null;
+  let show: (() => void) | null = null;
 
   return {
     mount(host) {
       panel = document.createElement('div');
       panel.id = id;
       panel.style.cssText = PANEL_CSS;
-      panel.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const button = (e.target as HTMLElement).closest('[data-press]');
-        if (!button) return;
-        await press(button.getAttribute('data-press')!);
-        show();
-      });
       host.appendChild(panel);
-      show();
+      show = showLive(panel, live);
     },
     unmount() {
       panel?.remove();
-      panel = null;
-      shown = '';
+      panel = show = null;
     },
     // (Things go on by themselves, and others bring ice.)
-    update: show,
+    update: () => show?.(),
   };
 }

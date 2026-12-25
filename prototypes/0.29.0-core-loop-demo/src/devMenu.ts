@@ -49,10 +49,7 @@
  */
 
 import * as THREE from 'three';
-import {
-  FURNITURE, FURNITURE_DEFS, buildItemGroup, snapItemPos, snapInteriorWall,
-  footprintAabb, itemAabb, itemOccupancyBox,
-} from './furniture';
+import { FURNITURE, FURNITURE_DEFS, buildItemGroup, itemOccupancyBox } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { PLAYER_R } from './player';
 // 🛰️ Hull space (exterior anchors + stacking) — moved out of furniture.ts.
@@ -71,14 +68,13 @@ import { subscribeShip, writeFuelLevel } from './shipDoc';
 import { tanksLockedByRoute, templateSwapLockedByRoute, TANKS_LOCK_REFUSAL, TEMPLATE_SWAP_REFUSAL } from './routeParts';
 import { getDefaultRoomId } from './identity';
 import { isDeviceFocusActive } from './deviceFocus';
-import { OBSTACLES, rebuildObstacles } from './obstacles';
-import {
-  computeReachable, rebakeWalkableGrid, GRID_SIZE, worldToCol, worldToRow,
-} from './pathfinding';
-import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
-import { SEATS, rebuildSeats } from './seats';
+import { rebuildObstacles } from './obstacles';
+import { rebakeWalkableGrid } from './pathfinding';
+import { roomHalfExtents } from './floorPlanDoc';
+import { rebuildSeats } from './seats';
+import { collectRequiredReachable, findSpawnSpot, floodOrigin } from './spawnSpot';
 import { rebuildStands } from './stands';
-import { DEVICES, isShipReady, rebuildDevices } from './devices';
+import { isShipReady, rebuildDevices } from './devices';
 import { registerFurnitureHandles } from './furnitureHandles';
 import type { FurnitureHandleSinks } from './furnitureHandles';
 // 🏒 #115: a DEV-spawned air-hockey table must register with the session layer
@@ -114,7 +110,6 @@ import { tanksHere } from './iceFuelHere';
 import { writeRobotConfig } from './robotDoc';
 import { showHint } from './hud';
 import type { World } from './world';
-import type { Player } from './player';
 import { isFormFieldTarget } from './typingFocus';
 import { MAX_BOARDS_PER_ROOM, boardKindOf, countBoards } from './boardDoc';
 import { MAX_CHALKBOARDS_PER_ROOM, countChalkboards, isChalkboardKind } from './chalkDoc';
@@ -126,9 +121,10 @@ const DEV_BG = 'rgba(12, 9, 2, 0.94)';
 /** Below the phone (#spacephone-container z-index 5000). */
 const DEV_Z = 4500;
 
-/** Fixed room structure — everything else in FURNITURE_DEFS is spawnable. */
+/** Fixed room structure, and 📦 crates, each of which has somebody's name on it
+ *  (cratesHere.ts) — everything else in FURNITURE_DEFS is spawnable. */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate',
 ]);
 
 /** 🤖 Friendly dev-menu labels for kinds whose id doesn't read obviously. The
@@ -227,44 +223,6 @@ function activeRoomId(): string {
   return typeof id === 'string' && id.length > 0 ? id : getDefaultRoomId();
 }
 
-/** Same seated-player fallback as editMode.localFloodOrigin. */
-function floodOrigin(player: Player): { x: number; z: number } {
-  const seatedId = player.getSeatedSeatId();
-  if (seatedId) {
-    const seat = SEATS.find((s) => s.id === seatedId);
-    if (seat) return { x: seat.front.x, z: seat.front.z };
-  }
-  const pos = player.getPosition();
-  return { x: pos.x, z: pos.z };
-}
-
-/**
- * Front points currently reachable from the origin that a spawn must keep
- * reachable (same set editMode.collectRequiredReachable guards for moves:
- * seat fronts, enabled door fronts, device fronts).
- */
-function collectRequiredReachable(
-  origin: { x: number; z: number },
-): Array<{ x: number; z: number }> {
-  const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
-  const isReachable = (p: { x: number; z: number }): boolean => {
-    const row = worldToRow(p.z);
-    const col = worldToCol(p.x);
-    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
-  };
-  const pts: Array<{ x: number; z: number }> = [];
-  for (const seat of SEATS) {
-    if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
-  }
-  for (const door of DOORS) {
-    if (door.enabled && isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
-  }
-  for (const device of DEVICES) {
-    if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
-  }
-  return pts;
-}
-
 // ── ITEMS: add to the room trunk's local stowage ─────────────────────────────
 
 function addItemToTrunk(itemDefId: string): void {
@@ -346,122 +304,6 @@ function uniqueSpawnId(kind: FurnitureKind, prefix = 'dev'): string {
     id = `${prefix}-${kind}-${spawnCounter}`;
   } while (FURNITURE.some((i) => i.id === id));
   return id;
-}
-
-/**
- * Would the candidate footprint keep `margin` metres of breathing room from
- * every other obstacle box AND the walkable boundary? The A* grid bakes RAW
- * boxes while the player collides against boxes inflated by PLAYER_R, so a
- * flush spawn can put the new piece's own seat/device front in a
- * grid-walkable but physically impassable seam (the wedge trap documented at
- * furniture.ts's map-table entry). E3's drop gate deliberately allows flush
- * placement (the player chooses those seams consciously); a blind spawner
- * should not create them.
- */
-function clearanceOk(item: FurnitureItem, pos: { x: number; z: number }, margin: number): boolean {
-  if (margin <= 0) return true;
-  const box = footprintAabb(item.kind, pos, item.rot);
-  if (!box) return true; // decorative — never an obstacle, no seams to cause
-  // Placement box: the shared furniture-placement box (default 2×2 ⇒ ±5).
-  const { boundX: bX, boundZ: bZ } = roomPlaceBounds();
-  if (box.x0 - margin < -bX || box.x1 + margin > bX || box.z0 - margin < -bZ || box.z1 + margin > bZ) {
-    return false;
-  }
-  for (const other of FURNITURE) {
-    const ob = itemAabb(other);
-    if (!ob) continue;
-    if (
-      box.x0 - margin < ob.x1 && box.x1 + margin > ob.x0 &&
-      box.z0 - margin < ob.z1 && box.z1 + margin > ob.z0
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** 🤖 Half of a charging dock's round pad, in metres (buildChargingDock). */
-const PAD_HALF = 0.62;
-
-/** A charging dock has no footprint, so the drop gate lets one stand in a sofa,
- *  in another dock or where a player is. The spawner keeps its pad clear of all
- *  three: a crew of robots gets a dock each to be seen on. */
-function padTaken(item: FurnitureItem, at: { x: number; z: number }, players: PlacementContext['playerPositions']): boolean {
-  if (item.kind !== 'charging-dock') return false;
-  const over = (x0: number, x1: number, z0: number, z1: number) =>
-    at.x - PAD_HALF < x1 && at.x + PAD_HALF > x0 && at.z - PAD_HALF < z1 && at.z + PAD_HALF > z0;
-  const near = ({ x, z }: { x: number; z: number }, r: number) => over(x - r, x + r, z - r, z + r);
-  return players.some((p) => near(p, PLAYER_R)) || FURNITURE.some((other) => {
-    if (other.kind === 'charging-dock') return near(other.pos, PAD_HALF);
-    const box = itemAabb(other);
-    return !!box && over(box.x0, box.x1, box.z0, box.z1);
-  });
-}
-
-/**
- * Search outward from the player over the kind's snap lattice for the first
- * position validatePlacement approves (bounds → overlap → player clearance →
- * connectivity — the exact E3 drop gate). Three nearest-first passes relax a
- * breathing-room preference (1 m keeps derived fronts physically standable —
- * see clearanceOk — then 0.5 m, then flush) so the common spawn lands in open
- * space but a crowded room still fills up before rejecting. Returns null when
- * the room is genuinely full.
- *
- * 🚏 A WALL-MOUNTED kind (the departures board, a climbing rose) is hung on
- * the wall nearest each probe point instead — on its flush plane, facing
- * into the room, exactly as edit mode's drag snaps it (snapInteriorWall) —
- * and the spot carries that wall's rot. The floor lattice alone could only
- * put such a piece about half a metre out from the north wall, in mid-air.
- */
-function findSpawnSpot(world: World, item: FurnitureItem): { x: number; z: number; rot?: Rot } | null {
-  const player = world.getPlayer();
-  const p = player.getPosition();
-  const ctx: PlacementContext = {
-    playerPositions: [{ x: p.x, z: p.z }, ...world.getRemotePlayerPositions()],
-    floodFrom: floodOrigin(player),
-    requiredReachable: collectRequiredReachable(floodOrigin(player)),
-  };
-  // Dedupe raw probe points onto the snap lattice, then try nearest-first.
-  // Probe range spans the whole room from any in-bounds player pos (≈2·half);
-  // the spawn bound is 0.5 m inside each wall — a deliberately LOOSER
-  // pre-filter than validatePlacement's placement box, which then rejects the
-  // extra candidates. 🧱 #66 R1 — default 2×2 room ⇒ ±5.5.
-  const { halfX, halfZ } = roomHalfExtents();
-  const probeX = Math.ceil(2 * halfX), probeZ = Math.ceil(2 * halfZ);
-  const bX = halfX - 0.5, bZ = halfZ - 0.5;
-  const seen = new Set<string>();
-  const candidates: Array<{ x: number; z: number; rot?: Rot; d: number }> = [];
-  const wallMounted = !!FURNITURE_DEFS[item.kind].wallMount;
-  for (let dx = -probeX; dx <= probeX; dx += 0.5) {
-    for (let dz = -probeZ; dz <= probeZ; dz += 0.5) {
-      if (wallMounted) {
-        const w = snapInteriorWall(item.kind, p.x + dx, p.z + dz);
-        if (!w) continue;
-        const key = `${w.x},${w.z},${w.rot}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        candidates.push({ x: w.x, z: w.z, rot: w.rot, d: (w.x - p.x) ** 2 + (w.z - p.z) ** 2 });
-        continue;
-      }
-      const s = snapItemPos(item.kind, item.rot, p.x + dx, p.z + dz);
-      if (s.x < -bX || s.x > bX || s.z < -bZ || s.z > bZ) continue;
-      const key = `${s.x},${s.z}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      candidates.push({ x: s.x, z: s.z, d: (s.x - p.x) ** 2 + (s.z - p.z) ** 2 });
-    }
-  }
-  candidates.sort((a, b) => a.d - b.d);
-  for (const margin of [1.0, 0.5, 0]) {
-    for (const c of candidates) {
-      const probe = c.rot === undefined ? item : { ...item, rot: c.rot };
-      if (!clearanceOk(probe, { x: c.x, z: c.z }, margin) || padTaken(probe, c, ctx.playerPositions)) continue;
-      if (validatePlacement(probe, { x: c.x, z: c.z }, probe.rot, ctx).ok) {
-        return c.rot === undefined ? { x: c.x, z: c.z } : { x: c.x, z: c.z, rot: c.rot };
-      }
-    }
-  }
-  return null;
 }
 
 /**

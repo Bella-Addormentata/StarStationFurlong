@@ -13,12 +13,14 @@
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
  * ⛽ how much fuel was made of it in which, 💧 how much ice came back out of the water
  * of which, and how much its player made there of the water, the same way
- * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel).
+ * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 And of each crate it knows
+ * what it put in there and took out (cratesHere.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
  */
 
+import { asCrateCount, mostCount, noCount, type CrateCount } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
@@ -30,6 +32,8 @@ export const PACK_LIMIT = 50;
  *  as many robots as dig from one. There has to be an end to them, as nobody can
  *  tell which it will never see again. */
 const MAX_HOPPERS = 1024;
+/** 📦 And most crates, in the same way. */
+const MAX_CRATES = 1024;
 
 const KEY = 'ssf-ore-pack';
 
@@ -55,6 +59,8 @@ interface Pack {
   fuel: ReadonlyMap<string, number>;
   /** All the water that its player ever made fuel of, by room. */
   split: ReadonlyMap<string, SplitWater>;
+  /** All that ever went out of it into a crate and came back, by crate. */
+  crates: ReadonlyMap<string, CrateCount>;
 }
 
 const listeners = new Set<() => void>();
@@ -91,10 +97,24 @@ function byRoom<T>(value: unknown, makesSense: (v: unknown) => v is T): Map<stri
   return new Map(Object.entries((value ?? {}) as object).filter((m): m is [string, T] => makesSense(m[1])));
 }
 
+/** What was counted for a hopper or a crate, by its name, as it was stored: whatever
+ *  `asCount` can read. */
+function byName<T>(value: unknown, asCount: (v: unknown) => T | null): Map<string, T> {
+  return new Map(Object.entries((value ?? {}) as object).flatMap(([name, all]): Array<[string, T]> => {
+    const count = asCount(all);
+    return count ? [[name, count]] : [];
+  }));
+}
+
+/** A list with one entry written anew: it is the last on it now, and the one that was
+ *  written longest ago goes where there would be more than `most`. */
+const lastOf = <T>(list: ReadonlyMap<string, T>, name: string, is: T, most: number): Map<string, T> =>
+  new Map([...[...list].filter(([other]) => other !== name).slice(1 - most), [name, is]]);
+
 function read(): Pack {
   const ore = noOre();
   try {
-    const { id, made: from, took: out, melted, drawn, fuel, split, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, ...held } = (JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -106,26 +126,25 @@ function read(): Pack {
     }
     // What was made, or taken, is counted under the name it was by, or not at all.
     if (typeof id === 'string' && /^\w{1,16}$/.test(id)) {
-      const took = Object.entries((out ?? {}) as object).flatMap(([hopper, all]): Array<[string, OreCount]> => {
-        const count = asOreCount(all);
-        return count ? [[hopper, count]] : [];
-      });
       return {
-        ore, id, made: byRoom(from, isMaterials), took: new Map(took), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
-        fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit),
+        ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
+        fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateCount),
       };
     }
   } catch {
     /* no storage, or not ours: an empty pack */
   }
-  return { ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map() };
+  return {
+    ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
+    crates: new Map(),
+  };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates }: Pack): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
-      fuel: Object.fromEntries(fuel), split: Object.fromEntries(split),
+      fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates),
     }));
   } catch {
     return false;
@@ -193,9 +212,27 @@ export function stowFrom(hopper: string, ore: OreCount, known: (pack: string) =>
   if (packRoom(pack.ore) < oreTotal(ore)) return null;
   const before = mostOre(known(pack.id), pack.took.get(hopper) ?? noOre());
   const all = moreOre(before, ore);
-  // The one it took from last is the last on the list.
-  const took = [...pack.took].filter(([name]) => name !== hopper).slice(1 - MAX_HOPPERS);
-  return write({ ...pack, ore: moreOre(pack.ore, ore), took: new Map([...took, [hopper, all]]) }) ? all : null;
+  return write({ ...pack, ore: moreOre(pack.ore, ore), took: lastOf(pack.took, hopper, all, MAX_HOPPERS) }) ? all : null;
+}
+
+/** 📦 Put ore into a crate ('in'), or take it out of there ('out'), all of it or none,
+ *  inside withPack. All that ever went either way between the two by now, with the pack's
+ *  own name; or null when the pack does not hold that much, or has no room for it, or
+ *  the change cannot be kept. `known`: as for stowFrom. */
+export function moveCrated(crate: string, way: 'in' | 'out', ore: OreCount, known: (pack: string) => CrateCount): { pack: string; all: CrateCount } | null {
+  const pack = read();
+  const fits = way === 'in' ? oreTotal(lessOre(ore, pack.ore)) === 0 : packRoom(pack.ore) >= oreTotal(ore);
+  if (!fits) return null;
+  const before = mostCount(known(pack.id), pack.crates.get(crate) ?? noCount());
+  const all = { ...before, [way]: moreOre(before[way], ore) };
+  const next = way === 'in' ? lessOre(pack.ore, ore) : moreOre(pack.ore, ore);
+  return write({ ...pack, ore: next, crates: lastOf(pack.crates, crate, all, MAX_CRATES) }) ? { pack: pack.id, all } : null;
+}
+
+/** All that ever went between it and the crates, by crate, with the pack's own name. */
+export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateCount> } {
+  const { id, crates } = read();
+  return { pack: id, crates };
 }
 
 /** Take ore out, all of it or none, and note what it became and for which room

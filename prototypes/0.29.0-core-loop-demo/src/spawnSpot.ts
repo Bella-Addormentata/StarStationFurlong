@@ -1,0 +1,202 @@
+/**
+ * 📍 Where a new piece of furniture can stand near the player, for whatever puts one there
+ * without the player choosing the spot: the DEV menu (devMenu.ts), and a crate that is put
+ * down (cratesHere.ts).
+ */
+
+import { SEATS } from './seats';
+import { DEVICES } from './devices';
+import { DOORS } from './doors';
+import { validatePlacement } from './editMode';
+import type { PlacementContext } from './editMode';
+import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
+import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
+import type { FurnitureItem, Rot } from './furniture';
+import { OBSTACLES } from './obstacles';
+import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { PLAYER_R } from './player';
+import type { Player } from './player';
+import type { World } from './world';
+
+/** What is looked for, one after the other: a spot with so many metres of room around it, no
+ *  further from the player than `within`. */
+type Pass = Readonly<{ margin: number; within?: number }>;
+const ANYWHERE: readonly Pass[] = [{ margin: 1 }, { margin: 0.5 }, { margin: 0 }];
+/** For what the player means to walk up to next. */
+const CLOSE_BY: readonly Pass[] = [{ margin: 1, within: 2.5 }, { margin: 0.5, within: 2.5 }, ...ANYWHERE];
+
+/** Where it stands, and which way it is turned, if that isn't as it was. */
+export interface SpawnSpot {
+  x: number;
+  z: number;
+  rot?: Rot;
+}
+
+/** Same seated-player fallback as editMode.localFloodOrigin. */
+export function floodOrigin(player: Player): { x: number; z: number } {
+  const seatedId = player.getSeatedSeatId();
+  if (seatedId) {
+    const seat = SEATS.find((s) => s.id === seatedId);
+    if (seat) return { x: seat.front.x, z: seat.front.z };
+  }
+  const pos = player.getPosition();
+  return { x: pos.x, z: pos.z };
+}
+
+/**
+ * Front points currently reachable from the origin that a spawn must keep
+ * reachable (same set editMode.collectRequiredReachable guards for moves:
+ * seat fronts, enabled door fronts, device fronts).
+ */
+export function collectRequiredReachable(
+  origin: { x: number; z: number },
+): Array<{ x: number; z: number }> {
+  const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
+  const isReachable = (p: { x: number; z: number }): boolean => {
+    const row = worldToRow(p.z);
+    const col = worldToCol(p.x);
+    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
+  };
+  const pts: Array<{ x: number; z: number }> = [];
+  for (const seat of SEATS) {
+    if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
+  }
+  for (const door of DOORS) {
+    if (door.enabled && isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
+  }
+  for (const device of DEVICES) {
+    if (isReachable(device.front)) pts.push({ x: device.front.x, z: device.front.z });
+  }
+  return pts;
+}
+
+/**
+ * Would the candidate footprint keep `margin` metres of breathing room from
+ * every other obstacle box AND the walkable boundary? The A* grid bakes RAW
+ * boxes while the player collides against boxes inflated by PLAYER_R, so a
+ * flush spawn can put the new piece's own seat/device front in a
+ * grid-walkable but physically impassable seam (the wedge trap documented at
+ * furniture.ts's map-table entry). E3's drop gate deliberately allows flush
+ * placement (the player chooses those seams consciously); a blind spawner
+ * should not create them.
+ */
+function clearanceOk(item: FurnitureItem, pos: { x: number; z: number }, margin: number): boolean {
+  if (margin <= 0) return true;
+  const box = footprintAabb(item.kind, pos, item.rot);
+  if (!box) return true; // decorative — never an obstacle, no seams to cause
+  // Placement box: the shared furniture-placement box (default 2×2 ⇒ ±5).
+  const { boundX: bX, boundZ: bZ } = roomPlaceBounds();
+  if (box.x0 - margin < -bX || box.x1 + margin > bX || box.z0 - margin < -bZ || box.z1 + margin > bZ) {
+    return false;
+  }
+  for (const other of FURNITURE) {
+    const ob = itemAabb(other);
+    if (!ob) continue;
+    if (
+      box.x0 - margin < ob.x1 && box.x1 + margin > ob.x0 &&
+      box.z0 - margin < ob.z1 && box.z1 + margin > ob.z0
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 🤖 Half of a charging dock's round pad, in metres (buildChargingDock). */
+const PAD_HALF = 0.62;
+
+/** A charging dock has no footprint, so the drop gate lets one stand in a sofa,
+ *  in another dock or where a player is. The spawner keeps its pad clear of all
+ *  three: a crew of robots gets a dock each to be seen on. */
+function padTaken(item: FurnitureItem, at: { x: number; z: number }, players: PlacementContext['playerPositions']): boolean {
+  if (item.kind !== 'charging-dock') return false;
+  const over = (x0: number, x1: number, z0: number, z1: number) =>
+    at.x - PAD_HALF < x1 && at.x + PAD_HALF > x0 && at.z - PAD_HALF < z1 && at.z + PAD_HALF > z0;
+  const near = ({ x, z }: { x: number; z: number }, r: number) => over(x - r, x + r, z - r, z + r);
+  return players.some((p) => near(p, PLAYER_R)) || FURNITURE.some((other) => {
+    if (other.kind === 'charging-dock') return near(other.pos, PAD_HALF);
+    const box = itemAabb(other);
+    return !!box && over(box.x0, box.x1, box.z0, box.z1);
+  });
+}
+
+/**
+ * Search outward from the player over the kind's snap lattice for the first
+ * position validatePlacement approves (bounds → overlap → player clearance →
+ * connectivity — the exact E3 drop gate). Three nearest-first passes relax a
+ * breathing-room preference (1 m keeps derived fronts physically standable —
+ * see clearanceOk — then 0.5 m, then flush) so the common spawn lands in open
+ * space but a crowded room still fills up before rejecting. Returns null when
+ * the room is genuinely full.
+ *
+ * 🚏 A WALL-MOUNTED kind (the departures board, a climbing rose) is hung on
+ * the wall nearest each probe point instead — on its flush plane, facing
+ * into the room, exactly as edit mode's drag snaps it (snapInteriorWall) —
+ * and the spot carries that wall's rot. The floor lattice alone could only
+ * put such a piece about half a metre out from the north wall, in mid-air.
+ */
+export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHERE): SpawnSpot | null {
+  const player = world.getPlayer();
+  const p = player.getPosition();
+  const ctx: PlacementContext = {
+    playerPositions: [{ x: p.x, z: p.z }, ...world.getRemotePlayerPositions()],
+    floodFrom: floodOrigin(player),
+    requiredReachable: collectRequiredReachable(floodOrigin(player)),
+  };
+  // Dedupe raw probe points onto the snap lattice, then try nearest-first.
+  // Probe range spans the whole room from any in-bounds player pos (≈2·half);
+  // the spawn bound is 0.5 m inside each wall — a deliberately LOOSER
+  // pre-filter than validatePlacement's placement box, which then rejects the
+  // extra candidates. 🧱 #66 R1 — default 2×2 room ⇒ ±5.5.
+  const { halfX, halfZ } = roomHalfExtents();
+  const probeX = Math.ceil(2 * halfX), probeZ = Math.ceil(2 * halfZ);
+  const bX = halfX - 0.5, bZ = halfZ - 0.5;
+  const seen = new Set<string>();
+  const candidates: Array<SpawnSpot & { d: number }> = [];
+  const wallMounted = !!FURNITURE_DEFS[item.kind].wallMount;
+  for (let dx = -probeX; dx <= probeX; dx += 0.5) {
+    for (let dz = -probeZ; dz <= probeZ; dz += 0.5) {
+      if (wallMounted) {
+        const w = snapInteriorWall(item.kind, p.x + dx, p.z + dz);
+        if (!w) continue;
+        const key = `${w.x},${w.z},${w.rot}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({ x: w.x, z: w.z, rot: w.rot, d: (w.x - p.x) ** 2 + (w.z - p.z) ** 2 });
+        continue;
+      }
+      const s = snapItemPos(item.kind, item.rot, p.x + dx, p.z + dz);
+      if (s.x < -bX || s.x > bX || s.z < -bZ || s.z > bZ) continue;
+      const key = `${s.x},${s.z}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push({ x: s.x, z: s.z, d: (s.x - p.x) ** 2 + (s.z - p.z) ** 2 });
+    }
+  }
+  candidates.sort((a, b) => a.d - b.d);
+  for (const { margin, within = Infinity } of passes) {
+    for (const c of candidates) {
+      if (c.d > within ** 2) break;
+      const probe = c.rot === undefined ? item : { ...item, rot: c.rot };
+      if (!clearanceOk(probe, { x: c.x, z: c.z }, margin) || padTaken(probe, c, ctx.playerPositions)) continue;
+      if (validatePlacement(probe, { x: c.x, z: c.z }, probe.rot, ctx).ok) {
+        return c.rot === undefined ? { x: c.x, z: c.z } : { x: c.x, z: c.z, rot: c.rot };
+      }
+    }
+  }
+  return null;
+}
+
+/** The same for a piece that is as wide as it is deep: close by if there is room, and with
+ *  its front to the player. */
+export function spotFacingPlayer(world: World, item: FurnitureItem): SpawnSpot | null {
+  const spot = findSpawnSpot(world, item, CLOSE_BY);
+  const front = FURNITURE_DEFS[item.kind].device?.front;
+  if (!spot || !front) return spot;
+  const p = world.getPlayer().getPosition();
+  const far = (rot: Rot): number => {
+    const { x, z } = rotXZ(front.x, front.z, rot);
+    return Math.hypot(spot.x + x - p.x, spot.z + z - p.z);
+  };
+  return { ...spot, rot: ([0, 1, 2, 3] as const).reduce((best, rot) => (far(rot) < far(best) ? rot : best)) };
+}

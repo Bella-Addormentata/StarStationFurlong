@@ -3,12 +3,15 @@
  * again for the right to program the robot, which may have gone since the
  * screen was drawn. ⛏️ And a mining robot's: the ore out of its hopper.
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
-import { createRobotDockUI, tendMiners, watchMiners } from './devices';
+import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
+import { cargoLeft, createRobotDockUI, tendMiners, watchMiners } from './devices';
 import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
+import { FURNITURE } from './furniture';
+import { bindFurnitureDoc } from './furnitureDoc';
 import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
@@ -134,7 +137,26 @@ it('has its mining robots go by the ship\'s new size from the moment that is cha
   off();
   vi.setSystemTime(NOON + 60 * 60_000);
   expect(diggerAt('d1')?.doing).toBe('laden');
-  expect(shipLoad()).toEqual({ robots: 1, units: 25, limit: 25 });
+  expect(shipLoad()).toEqual({ robots: 1, units: 25, cargo: 0, limit: 25 });
+});
+
+it('counts what is in the crates aboard with the robots’ ore, from the moment something is put into one', () => {
+  const { ship } = atRingTenMinutes();
+  bindCratesDoc(ship);
+  bindFurnitureDoc(ship);
+  const off = watchMiners();
+  writeCrate('crate-a', { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] });
+  expect(cargoLeft()).toBe(Infinity); // in a module that is no ship
+  const fitted = (['helm-console', 'engine-block', 'fuel-tank'] as const).map((kind) => ({ id: kind, kind, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true }));
+  FURNITURE.push(...fitted);
+  onTestFinished(() => { FURNITURE.splice(FURNITURE.length - fitted.length); });
+  expect(cargoLeft()).toBe(90);
+  noteCrateCount('crate-a', 'p', { in: oreOf({ iron: 50, silica: 30 }), out: oreOf({ iron: 5 }) });
+  off();
+  expect([shipLoad(), cargoLeft()]).toEqual([{ robots: 1, units: 85, cargo: 75, limit: 100 }, 15]);
+  // The robot goes on for as long as there is room beside them.
+  vi.setSystemTime(NOON + 60 * 60_000);
+  expect([diggerAt('d1')?.doing, shipLoad().units, cargoLeft()]).toEqual(['laden', 100, 0]);
 });
 
 it('leaves a flight home to the game that began it, for a second', () => {
