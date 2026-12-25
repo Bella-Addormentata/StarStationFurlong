@@ -1,11 +1,11 @@
 name: "🧪 testnet11 fork check (probe branch, never to merge)"
 
-# Two payments of exactly half a test coin were seen on Chia's test network
-# testnet11 on 2026-12-25, after days with none. Who made them, a faucet or a
-# person, and has Chia's own faucet paid anybody since the network's fork? It
-# only READS: no wallet, no coin, no write to any chain, no mainnet connection,
-# and it never runs on a player's computer. It says counts, amounts and heights
-# alone. (The daily look is an older run of this workflow, started again.)
+# Once a day, for as long as the new lobby dish on Chia's test network testnet11
+# is empty: does it hold coins by now, and which public faucet has paid anybody
+# there in the newest blocks? It only READS: no wallet, no coin, no write to any
+# chain, no mainnet connection, and it never runs on a player's computer. It
+# says counts, amounts and heights alone. The same run is started again each
+# day, so nothing is pushed for it.
 #
 # It lives on the branch claude/testnet11-fork-check alone, is not meant to
 # reach main, and adds no host to any build.
@@ -17,7 +17,7 @@ on:
     branches: [claude/testnet11-fork-check]
 
 concurrency:
-  group: testnet11-half-coins
+  group: testnet11-daily-look
   cancel-in-progress: true
 
 permissions:
@@ -28,7 +28,7 @@ env:
 
 jobs:
   look:
-    name: Who pays half a coin, reads only
+    name: The dish and the faucets today, reads only
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -44,14 +44,28 @@ jobs:
           cargo test --locked --features chia-publish --bin ssf-p2p-node --no-run --message-format=json --manifest-path "$NODE_DIR/Cargo.toml" \
             | jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' | tail -1 > path.txt
           cp "$(cat path.txt)" look && ls -la look
-      - name: Who paid half a coin lately?
+      - name: Does the new dish hold coins?
+        # An empty dish is an answer, not a fault: its line says so.
+        continue-on-error: true
         env:
-          SSF_HALF_TRACE: "1"
+          SSF_DISH_WATCH: "1"
+          SSF_LIVE_MINUTES: "4"
         run: |
           set -o pipefail
           cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
-          ./look live_who_paid_half_a_coin_lately --nocapture 2>&1 | cut_short | cut -c1-520
-      - name: Has the faucet that filled the old dish paid since the fork?
+          ./look live_watch_of_the_new_dish --nocapture 2>&1 | cut_short | cut -c1-520
+      - name: Which faucet has paid lately?
+        if: ${{ !cancelled() }}
+        env:
+          SSF_FAUCET_TRACE: "1"
+          T11_OLD_DISH_PH: beff638c986f5ccf22f30373c7967c5255f27d51d549a1938f53554922a4395f
+        run: |
+          set -o pipefail
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_payments_of_the_community_faucet_lately --nocapture 2>&1 | cut_short | cut -c1-520
+      - name: Has Chia's own faucet paid since the fork?
+        # The old dish was filled by it once, and by the community's faucet once:
+        # the coins of both are followed from there.
         if: ${{ !cancelled() }}
         env:
           SSF_FAUCET_TRACE: "1"
@@ -60,3 +74,11 @@ jobs:
           set -o pipefail
           cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
           ./look live_has_the_faucet_paid_since_the_fork --nocapture 2>&1 | cut_short | cut -c1-520
+      - name: Who paid half a coin lately, a faucet or a person?
+        if: ${{ !cancelled() }}
+        env:
+          SSF_HALF_TRACE: "1"
+        run: |
+          set -o pipefail
+          cut_short() { sed -uE 's/\b([0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b/\1.x.x/g; s/\[?([0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F:]*\]?/v6/g; s/([0-9a-fA-F]{8})[0-9a-fA-F]{24,}/\1…/g; s/[A-Za-z0-9+\/_=-]{40,}/<long>/g'; }
+          ./look live_who_paid_half_a_coin_lately --nocapture 2>&1 | cut_short | cut -c1-520

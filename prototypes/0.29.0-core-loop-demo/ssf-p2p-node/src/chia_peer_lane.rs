@@ -5249,7 +5249,7 @@ mod tests {
         let (mut end, mut asked, mut blocks) = (peak, 0u32, 0u32);
         let mut oldest = None::<u64>;
         let mut halves: Vec<(u32, u64, Coin)> = Vec::new();
-        while blocks < 5000 && asked < 2400 && halves.len() < 24 && t0.elapsed() < Duration::from_secs(900) {
+        while blocks < 1700 && asked < 1200 && halves.len() < 24 && t0.elapsed() < Duration::from_secs(900) {
             let start = end.saturating_sub(31);
             let mut headers = None;
             for c in &lane.live_conns().await {
@@ -5305,12 +5305,12 @@ mod tests {
         for (n, (height, at, coin)) in halves.iter().enumerate() {
             let (mut payer, mut spends) = (coin.parent_coin_info, Vec::<(u32, Vec<f64>)>::new());
             let mut end = "not followed further";
-            for _ in 0..80 {
-                if t0.elapsed() > Duration::from_secs(2400) {
+            for _ in 0..40 {
+                if t0.elapsed() > Duration::from_secs(1500) {
                     break;
                 }
                 if let Some(other) = seen.insert(payer, n).filter(|other| *other != n) {
-                    println!("HALF {}: after {} spends back it meets the coins that paid number {}: one wallet paid both", n + 1, spends.len(), other + 1);
+                    println!("HALF {}: after {} spends back it meets the coins behind number {}: one wallet, or one faucet behind both", n + 1, spends.len(), other + 1);
                     end = "met";
                     break;
                 }
@@ -5340,6 +5340,10 @@ mod tests {
             for (h, made) in spends.iter().take(10) {
                 println!("HALF {}:   height {h}: made {:?} TXCH", n + 1, made.iter().take(8).collect::<Vec<_>>());
             }
+            // A faucet makes the same payment again and again. Somebody who got 2
+            // coins from the community's faucet and passes half a one on does not.
+            let again = spends.iter().take(10).filter(|(_, made)| made.iter().any(|a| (a - 0.5).abs() < 1e-9)).count();
+            println!("HALF {}: {}", n + 1, if again >= 3 { "A FAUCET'S WAY: its last ten spends gave half a coin three times or more" } else { "a person's payment, no faucet" });
         }
         let _ = std::fs::remove_file(&store);
         println!("HALF done after {:.0} s", t0.elapsed().as_secs_f32());
