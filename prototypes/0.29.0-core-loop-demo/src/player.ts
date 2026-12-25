@@ -68,6 +68,7 @@ import { updateDebugHUD, showHint } from "./hud";
 import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import type { HeldView } from "./heldView";
+import type { PackLook } from "./backpack";
 import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
@@ -1205,6 +1206,11 @@ export class Player {
   /** ✋ The fox has this in its arms from now on, or nothing (armsUI.ts). */
   public hold(held: HeldView | null): void {
     this.character.hold(held);
+  }
+
+  /** 🎒 The fox has a backpack on with this at its top, or none (backpack.ts). */
+  public wearPack(look: PackLook | null): void {
+    this.character.wearPack(look);
   }
 
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */
@@ -3061,7 +3067,13 @@ export class Player {
       const distance = Math.hypot(pos.x - this.vatCentre.x, pos.z - this.vatCentre.z);
       if (vatClearOfDoorAt(distance, this.character.getLookSize())) this.shapeHeldTillClear = false;
     }
-    this.character.holdStandardShape(this.isVatBound() || this.shapeHeldTillClear);
+    this.character.holdStandardShape(this.isShapeHeld());
+  }
+
+  /** 🧬 Is the fox in the vat's own shape, and 🎒 without its backpack: in there, or not clear
+   *  of its door yet? */
+  public isShapeHeld(): boolean {
+    return this.isVatBound() || this.shapeHeldTillClear;
   }
 
   /** 🧬 Ease a released clone's colours back from the pallor grey. */

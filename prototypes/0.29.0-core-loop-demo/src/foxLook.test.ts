@@ -414,7 +414,8 @@ describe('the wiring', () => {
     const player = readFileSync(fileURLToPath(new URL('./player.ts', import.meta.url)), 'utf8');
     const hold = player.slice(player.indexOf('private _holdShapeInVat(): void {'), player.indexOf('private _updatePallor(): void {'));
     expect(hold).toContain('if (vatClearOfDoorAt(distance, this.character.getLookSize())) this.shapeHeldTillClear = false;');
-    expect(hold).toContain('this.character.holdStandardShape(this.isVatBound() || this.shapeHeldTillClear);');
+    expect(hold).toContain('this.character.holdStandardShape(this.isShapeHeld());');
+    expect(hold).toContain('public isShapeHeld(): boolean {\n    return this.isVatBound() || this.shapeHeldTillClear;\n  }');
     const update = player.slice(player.indexOf('update(deltaTime: number, inputManager: InputManager): void {'));
     expect(update.slice(0, 800)).toContain('this._holdShapeInVat();');
     const spawn = player.slice(player.indexOf('public beginVatSpawn('), player.indexOf('public walkOutOfVat('));
@@ -433,10 +434,10 @@ describe('the wiring', () => {
 
   it('dresses a remote fox in the look its entry names, with or without an outfit this game knows', () => {
     const resolver = main.indexOf('world.setPeerLooks((peerId) => {');
-    const body = main.slice(resolver, resolver + 600);
+    const body = main.slice(resolver, main.indexOf('\n  });\n', resolver));
     expect(body).toContain('const look = found.look ? lookParts(found.look) : null;');
-    // A fox on a phone call (calls.ts) holds its phone to its ear, one that eats does, and one that carries something (arms.ts) has it in its arms, even in no outfit or look.
-    expect(body).toContain('const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}) };');
+    // A fox on a phone call (calls.ts) holds its phone to its ear, one that eats does, one that carries something (arms.ts) has it in its arms, and one with something in its pack (backpack.ts) has a backpack on, even in no outfit or look.
+    expect(body).toContain('const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}) };');
     expect(body).toContain('return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;');
     const dress = world.indexOf('private dressPeer(avatar: RemoteAvatar, id: string): void {');
     const dressed = world.slice(dress, world.indexOf('\n  }\n', dress));

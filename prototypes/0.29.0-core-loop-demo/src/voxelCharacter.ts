@@ -53,6 +53,8 @@
  */
 
 import * as THREE from 'three';
+import type { PackLook } from './backpack';
+import { Backpack } from './backpackBuild';
 import { tintFur, type OutfitDef, type PaletteRole, type AccessoryKind } from './outfits';
 
 /** 📞 A face from a call (callCore.ts FacePose's drawn part): head angles in
@@ -2154,6 +2156,22 @@ export class VoxelCharacter {
     }
   }
 
+  /** 🎒 The backpack on its back, while there is one. */
+  private backpack: Backpack | null = null;
+
+  /** It wears a backpack with this at its top from now on, or none (backpack.ts). Only while it
+   *  stands or walks: it takes it off to sit, to lie down and to swim, and has none in the
+   *  clone vat, where its shape is held. */
+  public wearPack(look: PackLook | null): void {
+    if (!look) {
+      this.backpack?.dispose();
+      this.backpack = null;
+      return;
+    }
+    if (!this.backpack) this.torso.add((this.backpack = new Backpack(tmat, OUTLINE_MAT)).group);
+    this.backpack.show(look);
+  }
+
   /** 📞 On a phone call: a small phone held to the ear, the paw raised. */
   private phoneToEar: THREE.Group | null = null;
 
@@ -2378,6 +2396,7 @@ export class VoxelCharacter {
       this.rightArm.rotation.z = this.armHung - bite.raise * (this.armHung + 0.48);
     }
     this.stepHold(armsWere, delta);
+    if (this.backpack) this.backpack.group.visible = !this.sizeHeld && (this.currentState === 'idle' || this.currentState === 'walk');
 
     // Face expression — blink + smile. Asleep ⇒ eyes held fully closed (the
     // blink squash at its max) with a soft contented smile.

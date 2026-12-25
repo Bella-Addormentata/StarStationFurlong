@@ -18,6 +18,8 @@ import { leftForMe } from "./cratesHere";
 import type { Held } from "./arms";
 import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
+import { packLook, type PackLook } from "./backpack";
+import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
 import { leftForYou } from "./cratePanel";
 import { renderPackApp } from "./packApp";
@@ -4676,6 +4678,7 @@ async function joinRoomAtEpoch(
     tellOwnerOfAsks(); // 🛂 A ship asked for a gate here
     tendBuilds();
     arms?.tend();
+    showOwnPack(); // 🎒 …as our fox comes out of the clone vat
     tendPower();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
@@ -7603,10 +7606,27 @@ interface PlayerEntry {
   snack?: Eating;
   /** ✋ What the fox has in its arms (arms.ts). */
   arms?: Held;
+  /** 🎒 What there is to see of its backpack (backpack.ts). */
+  pack?: PackLook;
 }
 
 /** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
 let arms: ArmsUI | null = null;
+
+/** 🎒 What there is to see of the player's pack: nothing while the clone vat has our fox, on
+ *  the room's other pages either. */
+const ownPack = (): PackLook | null => (world?.getPlayer().isShapeHeld() ? null : packLook(readPack()));
+
+/** 🎒 That as text: our fox wears it, and our players entry tells those pages, whenever it
+ *  changes. */
+let packSeen = "";
+function showOwnPack(): void {
+  const look = ownPack();
+  if ((look?.join() ?? "") === packSeen) return;
+  packSeen = look?.join() ?? "";
+  world.getPlayer().wearPack(look);
+  updateLocalPlayerEntry();
+}
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
  *  computer and mirrored into our players entry for the room's other pages.
@@ -7652,6 +7672,7 @@ function updateLocalPlayerEntry(): void {
   const name = getPlayerName();
   const savedLook = loadSavedLook();
   const held = arms?.shown();
+  const pack = ownPack();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
@@ -7665,6 +7686,7 @@ function updateLocalPlayerEntry(): void {
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
     ...(held ? { arms: held } : {}),
+    ...(pack ? { pack } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -15170,10 +15192,12 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
+  subscribePack(showOwnPack);
+  showOwnPack();
   arms = new ArmsUI({
     world, scene, around: world.around,
     // (Not in the airlock either, where the room on screen is a stand-in.)
