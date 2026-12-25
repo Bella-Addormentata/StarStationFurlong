@@ -26,6 +26,7 @@ import * as Y from 'yjs';
 import type { ByteDuplex } from './protocol.ts';
 import { canonicalSignBytes } from './signBytes';
 import { nodeProofSigner } from './nodeProof';
+import { EarlyUpdates } from './earlyUpdates';
 
 export interface YjsSyncOptions {
   roomId: string;
@@ -207,9 +208,12 @@ export class YjsSync {
   #ackWaiters: Array<(update: Uint8Array) => void> = [];
   /** How far a reply has shown the node to hold what this doc wrote itself. */
   #ackedTo = 0;
+  /** What came before an update that it rests on, and waits for it. */
+  readonly #early: EarlyUpdates;
 
   constructor(private readonly opts: YjsSyncOptions) {
     this.doc = new Y.Doc();
+    this.#early = new EarlyUpdates(this.doc, (update) => Y.applyUpdate(this.doc, update, 'server-origin'));
     this.whenServerSynced = new Promise<void>((resolve) => {
       this.#resolveServerSynced = resolve;
     });
@@ -266,6 +270,7 @@ export class YjsSync {
 
   async stop(): Promise<void> {
     this.#active = false;
+    this.#early.stop();
     if (this.#writer) {
       try {
         await this.#writer.close();
@@ -671,8 +676,9 @@ export class YjsSync {
       console.log(`📤 YjsSync -> SyncStep2 difference blocks sent to hrs Tauri node`);
 
     } else if (subtype === 1 || subtype === 2) {
-      // Received SyncStep2 or Update
-      Y.applyUpdate(this.doc, data, 'server-origin');
+      // Received SyncStep2 or Update. (Not one of them waits before the host's first word: the
+      // room is read right after that, with all that is in it.)
+      this.#early.take(data, subtype === 1 || (this.#peerLinked && !this.#linkedSynced));
       // The first SyncStep2 (initial state) marks convergence with the node.
       if (subtype === 1 && !this.#serverSynced) {
         this.#serverSynced = true;
