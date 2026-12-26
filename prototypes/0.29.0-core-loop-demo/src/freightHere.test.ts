@@ -26,7 +26,7 @@ import type { Place } from './crates';
 import { bindCratesDoc, crateOf, crates, isOnItsWay, toldFreight, whoFreighted } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
-import { isAt, isDockedAt, stopsHere, takenAlong, tendFreight } from './freightHere';
+import { dockReader, isAt, stopsHere, takenAlong, tendFreight } from './freightHere';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc, doMoves } from './movesDoc';
@@ -55,9 +55,10 @@ const place = (station: string, name: string, room = `${station}-dock`): Place =
 const moon = place('moon', 'Moon base');
 const rider: Around = { editsRoom: () => false, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt };
 
-/** Ann's, with this much in it, sent to the Moon. */
+/** Ann's, with this much in it, sent to the Moon. (Each is a little younger than the one before.) */
+let made = 0;
 async function sentCrate(units = 10, at = 9): Promise<string> {
-  const put = newCrate(() => ({ x: 1, z: 1 }), 7);
+  const put = newCrate(() => ({ x: 1, z: 1 }), ++made);
   if (typeof put === 'string') throw new Error(put);
   if (units > 0) await moveCargo(put.id, 'in', 'iron', units, { left: () => Infinity, editsRoom: () => false, back: noOre() });
   sendTo(put.id, moon, at);
@@ -92,7 +93,7 @@ beforeEach(() => {
   setRoomStateArrivedCheck(() => true);
   play(ann);
   enter('home');
-  tendFreight(() => false);
+  tendFreight(() => () => false);
 });
 
 describe('the stops to pick from', () => {
@@ -127,11 +128,11 @@ describe('the stops to pick from', () => {
 
 it('is in that station in any of its rooms, and docked there at any of them', () => {
   said.rooms = { moon: ['moon-dock', 'moon-store'] };
-  expect([isAt(moon), isDockedAt(moon)]).toEqual([false, false]);
+  expect([isAt(moon), dockReader()(moon)]).toEqual([false, false]);
   said.docks = ['mars-dock'];
-  expect(isDockedAt(moon)).toBe(false);
+  expect(dockReader()(moon)).toBe(false);
   said.docks = ['mars-dock', 'moon-store'];
-  expect([isAt(moon), isDockedAt(moon)]).toEqual([false, true]);
+  expect([isAt(moon), dockReader()(moon)]).toEqual([false, true]);
   enter('moon-store');
   expect([isAt(moon), isAt(place('mars', 'Mars'))]).toEqual([true, false]);
 });

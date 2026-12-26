@@ -165,7 +165,7 @@ class Station {
       return !this.out[OF_GAME[game]];
     }, clock += 6_000);
     this.tell(game);
-    for (const news of this.freight ? tendFreight(() => false) : []) {
+    for (const news of this.freight ? tendFreight(() => () => false) : []) {
       if (news.kind === 'here') throw new Error('It is no ship.');
       this.trips.heard.push(`${news.kind} ${news.place.name} ${news.who.key}`);
       this.log.push(`${game} hears that ${news.who.key} ${news.kind} ${news.place.name}`);

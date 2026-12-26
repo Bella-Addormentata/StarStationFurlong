@@ -33,10 +33,10 @@ const asStop = ({ station, room }: Place): StopPlace => ({ stationId: station, b
 /** Is this room in that station? */
 export const isAt = (place: Place): boolean => sameStationReader<StopPlace>()(asStop(place), buildRoomId());
 
-/** Is the ship that this room is in docked there? */
-export function isDockedAt(place: Place): boolean {
-  const same = sameStationReader<StopPlace>();
-  return liveBerthDocks().some(({ roomId }) => same(asStop(place), roomId));
+/** "Is the ship that this room is in docked there?", as things are now. */
+export function dockReader(): (place: Place) => boolean {
+  const [same, docks] = [sameStationReader<StopPlace>(), liveBerthDocks()];
+  return (place) => docks.some(({ roomId }) => same(asStop(place), roomId));
 }
 
 let looked: { at: number; room: string; stops: readonly Place[] } = { at: -Infinity, room: '', stops: [] };
@@ -68,13 +68,15 @@ let told: ReadonlySet<string> = new Set();
 
 /** Looked at once a second (main.ts tendBuilds): what the player hears of such crates, each thing
  *  once. And the room gets to know from them what arrived. */
-export function tendFreight(isDocked = isDockedAt): FreightNews[] {
+export function tendFreight(docked = dockReader): FreightNews[] {
   if (!roomStateHere()) return [];
   const news: FreightNews[] = [];
-  for (const crate of crates().filter(isOnItsWay)) {
+  const away = crates().filter(isOnItsWay);
+  // (What is on a crate in a pack is what was on it as its player last had to do with it.)
+  const known = away.length > 0 ? [...cratedAll().crates.values()] : [];
+  for (const crate of away) {
     const [{ label }, there, heard] = [crate, whoFreighted('there', crate), toldFreight(crate)];
-    // (What is on a crate in a pack is what was on it as its player last had to do with it.)
-    const came = [...cratedAll().crates.values()].find((one) => one.label.came && isSameTrip(one.label, label))?.label.came;
+    const came = known.find((one) => one.label.came && isSameTrip(one.label, label))?.label.came;
     if (!isMine(crate)) {
       if (came && !there) noteFreighted('there', crate, came);
       continue;
@@ -85,7 +87,9 @@ export function tendFreight(isDocked = isDockedAt): FreightNews[] {
     if (!came) news.push({ kind, place: label.to!, who });
     noteToldFreight(crate, kind, who);
   }
-  const here = crates().filter(({ label, stands }) => stands && goesTo(label) && isDocked(goesTo(label)!));
+  const going = crates().filter(({ label, stands }) => stands && goesTo(label));
+  const isDocked = going.length > 0 ? docked() : () => false;
+  const here = going.filter(({ label }) => isDocked(goesTo(label)!));
   const fresh = here.filter(({ id }) => !told.has(id));
   told = new Set(here.map(({ id }) => id));
   if (fresh.length > 0) news.push({ kind: 'here', place: goesTo(fresh[0].label)!, crates: fresh });
