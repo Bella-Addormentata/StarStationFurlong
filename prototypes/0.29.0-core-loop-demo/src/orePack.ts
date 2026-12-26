@@ -25,7 +25,7 @@
 
 import { JACK, asCarried, asMove, type Carried, type Move } from './arms';
 import type { Cargo } from './cargo';
-import { asCrateCount, asCrateLabel, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
+import { asCrateCount, asCrateLabel, isSwap, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
@@ -140,11 +140,11 @@ function asCrateBook(value: unknown): CrateBook | null {
 
 /** A list with one entry written anew: it is the last on it now, and the ones that were
  *  written longest ago go where there would be too many, but for those that something still
- *  needs. */
-function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, needed: readonly { id: string }[] = []): Map<string, T> {
+ *  needs. (Those stay beside all the others.) */
+function lastOf<T>(list: ReadonlyMap<string, T>, name: string, is: T, isNeeded = (_name: string): boolean => false): Map<string, T> {
   const others = [...list].filter(([other]) => other !== name);
-  const old = others.length + 1 - MAX_COUNTED;
-  return new Map([...others.filter(([other], i) => i >= old || needed.some(({ id }) => id === other)), [name, is]]);
+  const old = new Set(others.filter(([other]) => !isNeeded(other)).slice(0, 1 - MAX_COUNTED).map(([other]) => other));
+  return new Map([...others.filter(([other]) => !old.has(other)), [name, is]]);
 }
 
 /** What was stored when it was read last, and the pack that came to: it is asked for many times
@@ -275,17 +275,19 @@ export interface Along {
 
 /** What a pack has down of its crates once this went into one of them, or came out: all that ever
  *  did by now, 🏬 and all that the one with the share ever got. `known`: the room's word for the
- *  first of these. None of those that the `moves` are about is forgotten for it. */
+ *  first of these. None of those that the `moves` are about is forgotten for it, 🤝 nor any side
+ *  of a mat: what the player put there would be theirs again without the swaps it went by. */
 function crated(
   { id: pack, crates }: Pack, { id, label }: Pick<Crate, 'id' | 'label'>, room: string, way: 'in' | 'out', cargo: Cargo, known: CrateCount, moves: readonly Move[],
   { settles = 0, gives, made }: Along = {},
 ): { crates: ReadonlyMap<string, CrateBook>; all: CrateCount; gave?: CrateCount } {
   const counted = (of: string, there: CrateCount, more: CrateCount): CrateCount => moreCount(mostCount(there, crates.get(of) ?? noCount()), more);
   const all = counted(id, known, { in: noOre(), out: gives?.ore ?? noOre(), [way]: cargo, tally: settles });
-  const book = lastOf(crates, id, { ...all, room, label, ...(made && { made }) }, moves);
+  const isNeeded = (one: string): boolean => isSwap(one) || moves.some((move) => move.id === one);
+  const book = lastOf(crates, id, { ...all, room, label, ...(made && { made }) }, isNeeded);
   if (!gives) return { crates: book, all };
   const gave = counted(gives.id, gives.known(pack), { in: gives.ore, out: noOre(), tally: gives.parts });
-  return { crates: lastOf(book, gives.id, { ...gave, room, label: gives.label }, moves), all, gave };
+  return { crates: lastOf(book, gives.id, { ...gave, room, label: gives.label }, isNeeded), all, gave };
 }
 
 /** 📦 Put ore into a crate in this room ('in'), or take it out of there ('out'), all of it or

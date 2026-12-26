@@ -94,7 +94,7 @@ export const outRefusal = (why: NotOut, what: 'crate' | 'sack' | 'mat'): string 
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
   many: MANY_CRATES,
-  'no floor': `There is no free floor for a ${what} here.`,
+  'no floor': what === 'mat' ? 'There is no free floor for a mat that both of you can get to.' : `There is no free floor for a ${what} here.`,
 }[why]);
 
 /** A box around all there is to one of them. */

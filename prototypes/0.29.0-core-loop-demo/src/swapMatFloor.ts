@@ -12,9 +12,10 @@ import { roomHalfExtents } from './floorPlanDoc';
 import { rotXZ } from './furniture';
 import type { FurnitureItem, Rot } from './furniture';
 import { canWalkTo } from './pathfinding';
+import { findSeatAt } from './seats';
 import { findSpawnSpot, floodOrigin, padTaken } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
-import { MAT } from './swaps';
+import { MAT, otherSide } from './swaps';
 import type { Side } from './swaps';
 import type { World } from './world';
 
@@ -65,8 +66,8 @@ export function matView(mat: FurnitureItem, side: Side, from: Spot): MatView | n
 }
 
 /** Where the mat of the player and somebody who is over `there` goes: between the two, with the
- *  end of each toward them, and where both can stand at it. Players may stand on it as it is laid
- *  out: nobody bumps into it. */
+ *  end of each toward them, and where both get to it. Null if there is no such place. Players may
+ *  stand on it as it is laid out: nobody bumps into it. */
 export function spotForMat(world: World, item: FurnitureItem, side: Side, there?: Spot): SpawnSpot | null {
   const player = world.getPlayer();
   const [from, way] = [player.getPosition(), player.getFacing()];
@@ -89,7 +90,11 @@ export function spotForMat(world: World, item: FurnitureItem, side: Side, there?
         return !smallThere(box) && !padTaken(box) && (['a', 'b'] as const).every((one) => canWalkTo(origin, endOf({ pos: at, rot }, one)));
       };
       const spot = findSpawnSpot(world, { ...item, rot }, [{ margin: 0, within }], { near, ok: fits });
-      if (spot) return { ...spot, rot };
+      if (!spot) continue;
+      // The player gets to both ends of whatever it finds. So if the other doesn't get to their
+      // own here, from in front of the seat that they may be on, they don't anywhere.
+      const start = there && (findSeatAt(there.x, there.z)?.front ?? there);
+      return !start || canWalkTo(start, endOf({ pos: spot, rot }, otherSide(side))) ? { ...spot, rot } : null;
     }
   }
   return null;

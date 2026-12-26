@@ -581,6 +581,30 @@ describe('🤝 the swap', () => {
     expect((await bo.tend()).map(({ is }) => is)).toEqual(['done']);
   });
 
+  it('is down in every pack of the two that hears of it, whether any of it fits or not: whichever is back first, a room that has lost all of it has it again', async () => {
+    // Either has put something there at two computers, and Bo has no room for what they get.
+    [ann2, bo].forEach((one) => one.has({ iron: 40, ice: 10 }));
+    bo2.has({ ice: 10 });
+    await laid();
+    expect([await ann2.put('iron', 1), await bo2.put('ice', 1), await ann.put('iron', 1)]).toEqual([1, 1, 1]);
+    await bo.alone((m) => { for (let i = 0; i < 3; i++) m.stowOre('iron'); });
+    for (const one of [ann, bo]) await one.ok();
+    const [gave, got] = [oreOf({ iron: 10 }), oreOf({ ice: 4 })];
+    expect([(await ann.tend()).map(({ is }) => is), await bo.tend()]).toEqual([['done'], [{ other: ANN, is: 'done', gave: got, got: gave, rest: gave }]]);
+    for (const one of [ann2, bo2]) expect((await one.tend()).filter(({ is }) => is !== 'waits')).toEqual([]);
+    const none = { a: noOre(), b: noOre() };
+    for (const one of [bo, bo2, ann2, ann]) {
+      one.enter(new Y.Doc());
+      await one.alone((m) => m.settleCrates());
+      expect([one.swap.deal.gave, one.swap.lie], one.at).toEqual([{ a: gave, b: got }, none]);
+    }
+    // And as they meet nobody has anything twice, nor owes anything.
+    tell();
+    for (const one of all()) await one.does((m) => m.settleCrates());
+    const { lie, waits, owes } = ann.swap;
+    expect([lie, waits, owes, bo.swap.owes]).toEqual([none, { a: gave, b: noOre() }, { put: noOre(), get: noOre() }, { put: noOre(), get: noOre() }]);
+  });
+
   it('is counted once however many follow it, at whichever computer, and whoever hears of them in what order', async () => {
     // Ann is at one computer and at the other, and Bo as well, and the two pairs have not heard of each other.
     for (const one of [ann, ann2]) one.has({ iron: 40 });
@@ -740,6 +764,16 @@ describe('🤝 what a player hears', () => {
     expect([turns, ann.swap.out]).toEqual([3, false]);
     for (const one of [ann, bo]) await one.tend();
     expect(turns).toBe(3);
+    // Nor once a swap is made and both have it down, though Bo has no room for theirs.
+    ann.has({ iron: 20 });
+    bo.has({ iron: 40, ice: 10 });
+    await laid();
+    await bo.alone((m) => { for (let i = 0; i < 3; i++) m.stowOre('iron'); });
+    for (const one of [ann, bo]) await one.ok();
+    for (const one of [ann, bo]) expect((await one.tend()).map(({ is }) => is)).toEqual(['done']);
+    turns = 0;
+    for (const one of [ann, bo, ann, bo]) await one.tend();
+    expect([turns, bo.swap.waits.a]).toEqual([0, oreOf({ iron: 8 })]);
     vi.stubGlobal('navigator', {});
   });
 });
@@ -758,9 +792,10 @@ it('🤝 is not put off by records that make no sense', async () => {
   expect([await ann.tend(), ann.looks, ann.pack]).toEqual([[], [8, 3, true, true], [12, 0]]);
   await ann.not();
   ann.has({ iron: 20 });
-  records.delete(`crate:${on.a}`);
   const ice3 = oreOf({ ice: 3 });
   ann.doc.getMap('swaps').set(`made:${mat}:p`, { n: 0, a: oreOf({ iron: 8 }), b: ice3, before: { a: noOre(), b: noOre() } });
+  expect([await ann.tend(), ann.m.cratedAll().crates.get(on.b)]).toEqual([[], undefined]);
+  records.delete(`crate:${on.a}`);
   tell();
   expect([ann.swap.out, await ann.put('iron', 1), await ann.take(), ann.pack]).toEqual([true, 0, { took: noOre(), rest: ice3 }, [20, 0]]);
 });

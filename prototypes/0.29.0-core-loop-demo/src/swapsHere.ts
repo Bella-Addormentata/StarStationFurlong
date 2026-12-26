@@ -7,9 +7,10 @@
  * there is written in the player's pack first, and the room follows. It is there whether the mat
  * is or not. As the swap is made nothing moves at all: what lies on either side is the other's
  * from then on. The game in which they said OK puts it into their pack as it hears of the swap,
- * as much as there is room for, and they take the rest themselves. The pack has the swap down
- * along with that, and that of the one who makes it has it before anybody hears: whoever is cut
- * off right then tells the room of both on their next visit.
+ * as much as there is room for, and they take the rest themselves. The pack of the one who makes
+ * it has the swap down before anybody hears of it, and every other pack of the two as soon as its
+ * game does, whether any of it fits or not. So whichever is back first tells a room that has not
+ * heard of all of their swaps, or has lost them.
  *
  * A swap is only made while both are in the room, and see each other there. If the one who
  * decides has gone, the other's OK is off as soon as they take it back.
@@ -236,16 +237,24 @@ const ALONE_MS = 30_000;
 /** A game that has not looked for so long, ms, was asleep, and can't say what was there meanwhile. */
 const ASLEEP_MS = 5_000;
 
+/** Does the player's pack have all the swaps down that this room knows of? */
+const areDown = ({ on, side, deal: { made } }: Swap): boolean => {
+  const own = cratedAll().crates.get(on[otherSide(side)])?.made;
+  return [...made].every(([pack, { n }]) => (own?.[pack]?.n ?? -1) >= n);
+};
+
 /** What there is for this game to do about one: to decide, or to let the player go themselves if
  *  they asked for it and the one who decides has left; as their OK is over to take that off, with
- *  what came of it; or to roll up a mat that nobody has any use of. */
-function next(swap: Swap, { isHere, amHere, isAt }: Around, now: number): 'swap' | 'let go' | 'over' | 'roll up' | null {
-  const { mat, out, other, side, deal, said, lie, waits, asked } = swap;
+ *  what came of it; to write down what was swapped, if the pack has not heard of all of it; or to
+ *  roll up a mat that nobody has any use of. */
+function next(swap: Swap, { isHere, amHere, isAt }: Around, now: number): 'swap' | 'let go' | 'over' | 'write down' | 'roll up' | null {
+  const { mat, on, out, other, side, deal, said, lie, waits, asked } = swap;
   const what = side === 'a' ? decided(swap, said) : asked && !isHere(other.key) ? 'let go' : null;
   if (what === 'let go' || (what === 'swap' && isHere(other.key) && amHere())) return what;
   const own = said[side];
   // (At another computer they may still be about to take what they got.)
   if (own && isFromHere(own) && (side === 'a' ? own.to && !isOk(own, swap) : own.n < deal.n)) return 'over';
+  if (!areDown(swap) && crateOf(on[otherSide(side)])) return 'write down';
   const isEmpty = [lie, waits].every(({ a, b }) => oreTotal(a) + oreTotal(b) === 0);
   return out && isEmpty && !isAt(mat, other) && now - aloneSince(mat, now) >= ALONE_MS ? 'roll up' : null;
 }
@@ -263,9 +272,10 @@ function tend(other: Named, around: Around, now: number): SwapNews[] {
   const news: SwapNews[] = [];
   for (let step = 0; step < 2; step++) {
     const swap = swapWith(other);
-    const { mat, side, deal, said, lie, waits } = swap;
+    const { mat, on, side, deal, said, lie, waits } = swap;
     const what = next(swap, around, now);
     if (what === 'roll up') deleteFurnitureItem(mat);
+    else if (what === 'write down') writeMove(crateOf(on[otherSide(side)])!, 'out', noOre(), { along: { made: Object.fromEntries(deal.made) } });
     else if (what === 'swap') {
       const out = make(swap);
       if (out) news.push({ other, is: 'done', gave: lie.a, got: lie.b, rest: out.rest });

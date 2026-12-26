@@ -340,6 +340,21 @@ describe('the ore pack', () => {
     expect([crates.size, crates.get('crate-0')?.in.iron, crates.has('crate-1'), crates.get('crate-2')?.in.iron, crates.get('new')?.in.iron]).toEqual([1024, 2, false, 1, 1]);
   });
 
+  it('🤝 forgets neither side of a mat, however many crates it was at since, and none of those for that', () => {
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const made = { p: { n: 0, a: oreOf({ iron: 1 }), b: oreOf({ ice: 2 }), before: { a: noOre(), b: noOre() } } };
+    const sides = { 'swap-1a': { ...none(), room: 'home', label }, 'swap-1b': { ...none(), room: 'home', label, made } };
+    store.set(KEY, JSON.stringify({ iron: 9, id: 'p', crates: { ...sides, ...wasAt(1024) } }));
+    for (const id of ['crate-a', 'crate-b']) moveCrated({ id, label }, 'home', 'in', oreOf({ iron: 1 }), none);
+    const { crates } = cratedAll();
+    expect([crates.size, [...crates.keys()].slice(0, 3), crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-2'], sides['swap-1b']]);
+    // (Nor as ore goes on into a second one, or for another mat.)
+    moveCrated({ id: 'crate-c', label }, 'home', 'in', oreOf({ iron: 2 }), none, undefined, { gives: { id: 'share-x', label, ore: oreOf({ iron: 1 }), parts: 1, known: none } });
+    moveCrated({ id: 'swap-2a', label }, 'home', 'in', oreOf({ iron: 1 }), none);
+    expect([cratedAll().crates.size, [...cratedAll().crates.keys()].slice(0, 3), cratedAll().crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-5'], sides['swap-1b']]);
+  });
+
   it('is read anew only once there is something else in it, from another tab too', () => {
     const parse = vi.spyOn(JSON, 'parse');
     store.set(KEY, JSON.stringify({ iron: 1, id: 'a1' }));
@@ -372,7 +387,7 @@ describe('the ore pack', () => {
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], [7, 0]]);
     // The room next door has it by now, and its player goes on to other things.
     forgetMoves(movesMade().moves.filter(({ room }) => room === 'next'));
-    moveCrated({ id: 'crate-1023', label }, 'home', 'out', oreOf({ iron: 1 }), () => none);
+    moveCrated({ id: 'crate-1024', label }, 'home', 'out', oreOf({ iron: 1 }), () => none);
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], undefined]);
   });
 

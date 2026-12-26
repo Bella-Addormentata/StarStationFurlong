@@ -165,7 +165,7 @@ describe('giving some of what is in the pack to somebody', () => {
     const on = { ...swap, lie: { a: oreOf({ iron: 4 }), b: oreOf({ ice: 2 }) }, waits: { a: oreOf({ copper: 1 }), b: oreOf({ silica: 3 }) } };
     expect(words({ swaps: [{ ...on, out: false }] })).toContain(
       'You put down 2 ice. Bo &lt;b&gt; put down 4 iron ore. 1 copper ore on Bo &lt;b&gt;’s side: that is yours now. Bo &lt;b&gt; still has to take 3 silica. LAY THE MAT OUT AGAIN');
-    expect(words({ ...to, to: cy, noMat: outRefusal('no floor', 'mat') })).toContain('SWAP SOMETHING WITH CY There is no free floor for a mat here. ✋');
+    expect(words({ ...to, to: cy, noMat: outRefusal('no floor', 'mat') })).toContain('SWAP SOMETHING WITH CY There is no free floor for a mat that both of you can get to. ✋');
   });
 
   it('lists the sacks that are the player’s, or for them, and none between others', () => {
@@ -439,7 +439,7 @@ describe('the page as it is on the phone', () => {
       for (const what of ['swap:cy-key', 'swap:dee-key']) await press(what);
       expect(reads()).not.toContain('no free floor');
       await press('swap:cy-key');
-      expect([reads().includes('There is no free floor for a mat here.'), deps.toMat.mock.calls, swaps()]).toEqual([true, [], []]);
+      expect([reads().includes('There is no free floor for a mat that both of you can get to.'), deps.toMat.mock.calls, swaps()]).toEqual([true, [], []]);
       show();
       expect(reads()).not.toContain('no free floor');
     });
