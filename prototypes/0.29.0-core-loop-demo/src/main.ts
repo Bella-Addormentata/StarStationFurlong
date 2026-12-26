@@ -3304,6 +3304,8 @@ async function tendMats(): Promise<void> {
   try {
     const news = await tendSwaps({
       isHere: isPlayerHere,
+      // (Not for as long as the others think so, or a swap might only reach them after that.)
+      amHere: () => performance.now() - lastTickSent < PLAYER_QUIET_MS / 3,
       isAt(mat, { key }) {
         const at = FURNITURE.find(({ id }) => id === mat)?.pos;
         const near = (spot?: { x: number; z: number }): boolean => !!at && !!spot && Math.hypot(spot.x - at.x, spot.z - at.z) < AT_MAT;

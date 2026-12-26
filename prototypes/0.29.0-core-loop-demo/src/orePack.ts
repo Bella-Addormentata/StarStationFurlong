@@ -53,7 +53,8 @@ export interface SplitWater {
 
 /** 📦 What it knows of a crate: what its player put in there and took out, and which room that
  *  is in and what it says on it, for a room that never heard of it. 🤝 Of the other's side of a
- *  mat it also knows the last swap there, by which they took something out of that. */
+ *  mat it also knows the last swap there, with all that was swapped before it, by which they
+ *  took something out of that. */
 export interface CrateBook extends CrateCount {
   room: string;
   label: CrateLabel;

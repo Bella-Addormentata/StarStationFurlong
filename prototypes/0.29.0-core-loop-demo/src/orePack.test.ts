@@ -265,7 +265,7 @@ describe('the ore pack', () => {
     expect([keepPack(), cratedAll().pack, readPack()]).toEqual([own, own, noOre()]);
     const label = { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] };
     const take = (iron: number, made?: Round) => moveCrated({ id: 'swap-1b', label }, 'home', 'out', oreOf({ iron }), () => ({ in: oreOf({ iron: 9 }), out: noOre() }), undefined, { made });
-    const round = (n: number): Round => ({ n, a: oreOf({ ice: 2 }), b: oreOf({ iron: 3 }) });
+    const round = (n: number): Round => ({ n, a: oreOf({ ice: 2 }), b: oreOf({ iron: 3 }), before: { a: oreOf({ ice: n }), b: noOre() } });
     const made = () => cratedAll().crates.get('swap-1b')!.made;
     take(2, round(1));
     expect(made()).toEqual(round(1));
@@ -275,7 +275,7 @@ describe('the ore pack', () => {
     expect('made' in cratedAll().crates.get('crate-a')!).toBe(false);
     // What makes no sense as one is none, and all the rest holds.
     const kept = JSON.parse(store.get(KEY)!);
-    for (const junk of [7, null, {}, { ...round(4), n: -1 }, { ...round(4), n: '4' }, { n: 4, a: {} }]) {
+    for (const junk of [7, null, {}, { ...round(4), n: -1 }, { ...round(4), n: '4' }, { n: 4, a: {} }, { ...round(4), before: 1 }]) {
       store.set(KEY, JSON.stringify({ ...kept, crates: { 'swap-1b': { ...kept.crates['swap-1b'], made: junk } } }));
       expect([...cratedAll().crates]).toEqual([['swap-1b', { in: oreOf({ iron: 9 }), out: oreOf({ iron: 3 }), room: 'home', label }]]);
     }

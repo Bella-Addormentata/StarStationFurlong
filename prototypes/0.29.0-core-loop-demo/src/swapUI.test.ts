@@ -59,7 +59,7 @@ const okOf = (panel: Panel): string => panel.find('ok:');
 async function tend(): Promise<void> {
   for (const me of [ann, bo, ann, bo]) {
     player.me = me;
-    await tendSwaps({ isHere: () => here, isAt: () => true });
+    await tendSwaps({ isHere: () => here, amHere: () => true, isAt: () => true });
   }
 }
 const packOf = (me: Named) => {

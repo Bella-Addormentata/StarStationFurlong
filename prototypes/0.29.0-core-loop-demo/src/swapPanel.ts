@@ -13,6 +13,7 @@ import { ORES, oreList, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { canSwap, otherSide } from './swaps';
+import type { Offer } from './swaps';
 import type { Swap, SwapNews } from './swapsHere';
 
 export interface SwapState {
@@ -38,7 +39,7 @@ export function lies(ore: OreCount): string {
 
 /** The button that says OK has all of what that is to in its name: it is to that, or to nothing
  *  (swapUI.ts). */
-export const okTo = ({ deal, lie }: Pick<Swap, 'deal' | 'lie'>): string => `ok:${deal.n}:${JSON.stringify([lie.a, lie.b])}`;
+export const okTo = ({ deal, lie, put }: Offer): string => `ok:${deal.n}:${put}:${JSON.stringify([lie.a, lie.b])}`;
 
 /** All of a side in a line of its own. */
 const sideLine = (ore: OreCount): string => panelLine(oreTotal(ore) > 0 ? `${lies(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;');

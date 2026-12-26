@@ -9,7 +9,7 @@
  * take their OK back, but have to wait for the game of `a` to let them go.
  *
  * What lies there is counted as in two crates (crates.ts), one for each side. What was swapped
- * is written down beside that, by the round in which it was, and nothing is ever taken off that.
+ * is written down beside that, by the round in which it was, and never gets less.
  * What is whose there comes of what each of the two did themselves. So whoever had something
  * twice, at two computers that had not heard of each other, makes up for that, and never the
  * other.
@@ -17,9 +17,9 @@
  * Pure: no DOM, no docs. Pinned by swaps.test.ts, and with several games by swapsRandom.test.ts.
  */
 
-import type { CrateCount } from './crates';
+import type { Crate, CrateCount } from './crates';
 import { hash53 } from './hash53';
-import { asOreCount, lessOre, moreOre, noOre, oreTotal } from './ore';
+import { asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 
 export type Side = 'a' | 'b';
@@ -32,17 +32,27 @@ export type Sides = Record<Side, OreCount>;
  *  and `a` has the one at its front. */
 export const MAT = { w: 1, d: 1.7 } as const;
 
-/** What changed hands in the `n`th round. */
-export type Round = Sides & { n: number };
+/** What changed hands in the `n`th round, and all that had `before` it: a room that has lost
+ *  everything knows of all of it again as soon as it hears of the last one. */
+export type Round = Sides & { n: number; before: Sides };
 
 /** What came of all that the two ever said. */
 export interface Deal {
   /** The round that is on. It is over as the swap is made, or `b` is let go. */
   n: number;
-  /** What changed hands, by the round in which it did… */
-  made: ReadonlyMap<number, Sides>;
+  /** The last few rounds in which something changed hands, in order… */
+  made: readonly Round[];
   /** …and all that either has given for good. */
   gave: Sides;
+}
+
+/** What there is to say OK to: what lies on either side in the round that is on, and how many
+ *  units the two ever `put` there. (So any change ends an OK, though the same may lie there again
+ *  right after: something had to be put there for that.) */
+export interface Offer {
+  deal: Pick<Deal, 'n'>;
+  lie: Sides;
+  put: number;
 }
 
 /** What one of them said in the `n`th round: OK `to` these two sides, or that they take that
@@ -50,6 +60,7 @@ export interface Deal {
 export interface Said {
   n: number;
   to: Sides | null;
+  put: number;
   pack: string;
 }
 
@@ -64,8 +75,9 @@ export function sidesOf(mat: string): Record<Side, string> {
   const id = mat.slice('mat-'.length);
   return { a: `swap-${id}a`, b: `swap-${id}b` };
 }
-/** Which mat this is a side of. */
-export const matOf = (side: string): string => `mat-${side.slice('swap-'.length, -1)}`;
+/** Which mat this is a side of, and which one. */
+export const matOf = (id: string): string => `mat-${id.slice('swap-'.length, -1)}`;
+export const sideOf = (id: string): Side => (id.endsWith('a') ? 'a' : 'b');
 /** Which side of it is this player's. */
 export const sideFor = (me: string, other: string): Side => (me < other ? 'a' : 'b');
 
@@ -89,23 +101,26 @@ export function shared({ in: put, out }: Pick<CrateCount, 'in' | 'out'>, given: 
   const gone = moreOre(out, given);
   return { lies: lessOre(put, gone), theirs: lessOre(given, took), back: lessOre(gone, put), twice: lessOre(took, given) };
 }
+/** All that lies there, whosever it is by now, and what is owed there, as for any other crate. */
+export const allOn = ({ lies, theirs, back, twice }: Shared): Pick<Crate, 'ore' | 'owes'> => ({ ore: moreOre(lies, theirs), owes: moreOre(back, twice) });
 
 /** Is there anything to swap? Something for nothing is a present, and there are sacks for
  *  that (sacks.ts). */
 export const canSwap = ({ a, b }: Sides): boolean => oreTotal(a) > 0 && oreTotal(b) > 0;
 
-/** Is this an OK to what lies there now? */
-export const isOk = (said: Said | undefined, { n }: Pick<Deal, 'n'>, lie: Sides): boolean => said?.n === n && said.to !== null && canSwap(lie) && sameSides(said.to, lie);
+/** Is this an OK to what lies there now, and has lain there ever since? */
+export const isOk = (said: Said | undefined, { deal: { n }, lie, put }: Offer): boolean =>
+  said?.n === n && said.to !== null && said.put === put && canSwap(lie) && sameSides(said.to, lie);
 
 /** Can `b` not touch their side? Not once they said OK, until that round is over. */
 export const isBound = (said: Said | undefined, { n }: Pick<Deal, 'n'>): boolean => said?.n === n;
 
 /** What the game of `a` makes of it: the swap, if both say OK to what lies there; that `b` is let
  *  go, if they take their OK back or it was to something else; or null, nothing yet. */
-export function decided(deal: Pick<Deal, 'n'>, lie: Sides, said: Partial<Record<Side, Said>>): 'swap' | 'let go' | null {
-  if (!isBound(said.b, deal)) return null;
-  if (!isOk(said.b, deal, lie)) return 'let go';
-  return isOk(said.a, deal, lie) ? 'swap' : null;
+export function decided(now: Offer, said: Partial<Record<Side, Said>>): 'swap' | 'let go' | null {
+  if (!isBound(said.b, now.deal)) return null;
+  if (!isOk(said.b, now)) return 'let go';
+  return isOk(said.a, now) ? 'swap' : null;
 }
 
 // ── What others wrote ────────────────────────────────────────────────────────
@@ -121,19 +136,23 @@ export function asSides(value: unknown): Sides | null {
 
 /** What changed hands in a round, or null for anything else. */
 export function asRound(value: unknown): Round | null {
-  const [{ n }, sides] = [(value ?? {}) as { n?: unknown }, asSides(value)];
-  return sides && isNumber(n) ? { n, ...sides } : null;
+  const round = (value ?? {}) as Partial<Record<keyof Round, unknown>>;
+  const [sides, before] = [asSides(round), asSides(round.before)];
+  return sides && before && isNumber(round.n) ? { n: round.n, ...sides, before } : null;
 }
 
-/** What came of it so far: `made` is all that was swapped, by the round, and in the rounds that
- *  are `off` nothing was, as `b` was let go. The one after all of those is on. */
-export function dealOf(made: ReadonlyMap<number, Sides> = new Map(), off: Iterable<number> = []): Deal {
-  const gave = (side: Side): OreCount => [...made.values()].reduce((sum, sides) => moreOre(sum, sides[side]), noOre());
-  return { n: Math.max(-1, ...made.keys(), ...off) + 1, made, gave: { a: gave('a'), b: gave('b') } };
+/** What came of it so far: something was swapped in these rounds, and in those that are `off`
+ *  nothing was, as `b` was let go. The one after all of them is on. (All that had changed hands
+ *  before a round is what its record says, but if the rounds before it come to more: whoever
+ *  decides may have done so at two computers that had not heard of each other.) */
+export function dealOf(rounds: readonly Round[] = [], off: readonly number[] = []): Deal {
+  const made = [...rounds].sort((one, other) => one.n - other.n);
+  const gave = (side: Side): OreCount => made.reduce((sum, { [side]: ore, before }) => moreOre(mostOre(sum, before[side]), ore), noOre());
+  return { n: Math.max(-1, ...made.map(({ n }) => n), ...off) + 1, made, gave: { a: gave('a'), b: gave('b') } };
 }
 
 /** What one of them said, or undefined for anything else. */
 export function asSaid(value: unknown): Said | undefined {
-  const { n, to, pack } = (value ?? {}) as Partial<Record<keyof Said, unknown>>;
-  return isNumber(n) && typeof pack === 'string' ? { n, to: asSides(to), pack } : undefined;
+  const { n, to, put, pack } = (value ?? {}) as Partial<Record<keyof Said, unknown>>;
+  return isNumber(n) && isNumber(put) && typeof pack === 'string' ? { n, to: asSides(to), put, pack } : undefined;
 }

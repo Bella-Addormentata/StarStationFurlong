@@ -10,14 +10,14 @@
  * as much as there is room for, and they take the rest themselves. The pack has the swap down
  * along with that: whoever is cut off right then tells the room of both on their next visit.
  *
- * A swap is only made while both are in the room. If the one who decides has gone, the other's
- * OK is off as soon as they take it back.
+ * A swap is only made while both are in the room, and see each other there. If the one who
+ * decides has gone, the other's OK is off as soon as they take it back.
  *
  * Pinned by swapsHere.test.ts, and with several games by swapsRandom.test.ts.
  */
 
 import { CRATE_LIMIT, isSwap } from './crates';
-import type { Named } from './crates';
+import type { CrateCount, Named } from './crates';
 import { atOnce, countBy, crateOf, crates, cratesVisit, standOn, writeCrate } from './cratesDoc';
 import { inTurn, me, thatFits, whereToStand, writeMove } from './cratesHere';
 import type { AtCrate, FindSpot, Moved, NotOut, OutOf } from './cratesHere';
@@ -29,11 +29,11 @@ import { lessOre, moreOre, noOre, oreList, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { cratedAll, keepPack, packRoom, readPack } from './orePack';
 import { canSwap, decided, isBound, isOk, otherSide, sameSides, shared, sideFor, sidesOf, swapIds } from './swaps';
-import type { Deal, Said, Shared, Side, Sides } from './swaps';
+import type { Deal, Offer, Said, Shared, Side, Sides } from './swaps';
 import { dealAt, noteMade, noteOff, noteSaid, saidAt } from './swapsDoc';
 
 /** What there is between the player and somebody else, as this room has it. */
-export interface Swap {
+export interface Swap extends Offer {
   mat: string;
   /** What either side is called (crates.ts). */
   on: Record<Side, string>;
@@ -63,26 +63,27 @@ export function swapWith(other: Named): Swap {
   const own = getIdentityPub();
   const side = sideFor(own, other.key);
   const { mat, ...on } = swapIds(buildRoomId(), own, other.key);
-  const { deal, said, are } = whatIsOn(mat, on, side === 'a' ? { a: own, b: other.key } : { a: other.key, b: own });
-  const [lie, waits] = [{ a: are.a.lies, b: are.b.lies }, { a: are.a.theirs, b: are.b.theirs }];
+  const { are, said, ...offer } = whatIsOn(mat, on, side === 'a' ? { a: own, b: other.key } : { a: other.key, b: own });
   // (Whoever decides does so at the computer where they said OK. At another they have not.)
   if (side === 'a' && !isFromHere(said.a)) delete said.a;
-  const bound = side === 'b' && isBound(said.b, deal);
+  const bound = side === 'b' && isBound(said.b, offer.deal);
   return {
-    mat, on, out: readAllFurniture().has(mat), other, side, deal, said, lie, waits, owes: { put: are[side].back, get: are[otherSide(side)].twice },
-    ok: whoSaysOk(said, deal, lie), bound, asked: bound && said.b!.to === null,
+    mat, on, out: readAllFurniture().has(mat), other, side, said, ...offer, waits: { a: are.a.theirs, b: are.b.theirs },
+    owes: { put: are[side].back, get: are[otherSide(side)].twice }, ok: whoSaysOk(said, offer), bound, asked: bound && said.b!.to === null,
   };
 }
 const isFromHere = (said: Said | undefined): boolean => said?.pack === cratedAll().pack;
-const whoSaysOk = ({ a, b }: Swap['said'], deal: Deal, lie: Sides): Swap['ok'] => ({ a: isOk(a, deal, lie), b: isOk(b, deal, lie) });
+const whoSaysOk = ({ a, b }: Swap['said'], offer: Offer): Swap['ok'] => ({ a: isOk(a, offer), b: isOk(b, offer) });
 
 /** What there is on either side of a mat between the players with these `keys`, and what they
  *  said last. */
-function whatIsOn(mat: string, on: Record<Side, string>, keys: Record<Side, string>): Pick<Swap, 'deal' | 'said'> & { are: Record<Side, Shared> } {
+function whatIsOn(mat: string, on: Record<Side, string>, keys: Record<Side, string>): Offer & Pick<Swap, 'deal' | 'said'> & { are: Record<Side, Shared> } {
   const deal = dealAt(mat);
-  const by = (side: Side, whose: Side) => countBy(on[side], (key) => key === keys[whose]);
-  const are = (side: Side): Shared => shared(by(side, side), deal.gave[side], by(side, otherSide(side)).out);
-  return { deal, said: { a: saidAt(mat, 'a'), b: saidAt(mat, 'b') }, are: { a: are('a'), b: are('b') } };
+  const by = (side: Side, whose: Side): CrateCount => countBy(on[side], (key) => key === keys[whose]);
+  const own = { a: by('a', 'a'), b: by('b', 'b') };
+  const [a, b] = (['a', 'b'] as const).map((side) => shared(own[side], deal.gave[side], by(side, otherSide(side)).out));
+  const put = oreTotal(own.a.in) + oreTotal(own.b.in);
+  return { deal, lie: { a: a.lies, b: b.lies }, put, said: { a: saidAt(mat, 'a'), b: saidAt(mat, 'b') }, are: { a, b } };
 }
 
 /** What everybody sees of a mat: whose sides they are, all that is on them, and who says OK. Null
@@ -92,9 +93,8 @@ export function onMat(mat: string): { of: Record<Side, Named>; ore: Sides; ok: R
   const [a, b] = [crateOf(on.a), crateOf(on.b)];
   if (!a || !b) return null;
   const of = { a: a.label.by, b: b.label.by };
-  const { deal, said, are } = whatIsOn(mat, on, { a: of.a.key, b: of.b.key });
-  const all = ({ lies, theirs }: Shared): OreCount => moreOre(lies, theirs);
-  return { of, ore: { a: all(are.a), b: all(are.b) }, ok: whoSaysOk(said, deal, { a: are.a.lies, b: are.b.lies }) };
+  const { said, ...offer } = whatIsOn(mat, on, { a: of.a.key, b: of.b.key });
+  return { of, ore: { a: a.ore, b: b.ore }, ok: whoSaysOk(said, offer) };
 }
 
 /** What a player hears who has cleared a mat away: whose it was, and all that lies there. */
@@ -132,10 +132,12 @@ export function layOut(other: Named, find: FindSpot, now = Date.now()): { mat: s
   return { mat };
 }
 
-/** How many units of a kind the player can put on their side, none for less than 1… */
-export function puttable({ out, bound, on, side, lie, waits }: Swap, kind: OreKind, left: AtCrate['left']): number {
+/** How many units of a kind the player can put on their side… (What makes up for some that they
+ *  took back though they were given takes no room there, nor aboard the ship.) */
+export function puttable({ out, bound, on, side, lie, waits, owes }: Swap, kind: OreKind, left: AtCrate['left']): number {
   if (!out || bound || !crateOf(on[side])) return 0;
-  return Math.min(readPack()[kind], CRATE_LIMIT - oreTotal(lie[side]) - oreTotal(waits[side]), left());
+  const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(lie[side]) - oreTotal(waits[side]), left()));
+  return Math.min(readPack()[kind], owes.put[kind] + room);
 }
 /** …and take back from there. */
 export const takeable = ({ bound, side, lie }: Swap, kind: OreKind): number => (bound ? 0 : Math.min(lie[side][kind], packRoom()));
@@ -156,15 +158,15 @@ export async function movePart(other: Named, way: 'in' | 'out', kind: OreKind, m
   });
 }
 
-/** Say OK to what the player saw there, in the round that was on then. False if that is not what
- *  lies there any more, or they have said so already. */
-export async function sayOk(other: Named, saw: Pick<Swap, 'lie' | 'deal'>, still = (): boolean => true): Promise<boolean | 'coming' | 'unsaved'> {
+/** Say OK to what the player saw there, in the round that was on then. False if anything has
+ *  changed there since, or they have said so already. */
+export async function sayOk(other: Named, saw: Offer, still = (): boolean => true): Promise<boolean | 'coming' | 'unsaved'> {
   return inTurn(() => {
-    const { mat, side, deal, lie, bound } = swapWith(other);
-    if (!still() || bound || deal.n !== saw.deal.n || !sameSides(lie, saw.lie) || !canSwap(lie)) return false;
+    const { mat, side, deal: { n }, lie, put, bound } = swapWith(other);
+    if (!still() || bound || n !== saw.deal.n || put !== saw.put || !sameSides(lie, saw.lie) || !canSwap(lie)) return false;
     const pack = keepPack();
     if (!pack) return 'unsaved';
-    noteSaid(mat, side, { n: deal.n, to: lie, pack });
+    noteSaid(mat, side, { n, to: lie, put, pack });
     return true;
   });
 }
@@ -187,9 +189,7 @@ function takeTheirs(other: Named): OutOf | null {
   const [crate, all] = [crateOf(on[otherSide(side)]), waits[otherSide(side)]];
   const took = crate ? thatFits(all, packRoom()) : noOre();
   if (!crate || oreTotal(took) === 0) return { took, rest: all };
-  // (The swaps before the last are known to the room: the two went on from there.)
-  const n = Math.max(...made.keys());
-  return writeMove(crate, 'out', took, { along: { made: { n, ...made.get(n)! } } }) ? { took, rest: lessOre(all, took) } : null;
+  return writeMove(crate, 'out', took, { along: { made: made.at(-1) } }) ? { took, rest: lessOre(all, took) } : null;
 }
 
 /** What the player hears of: that somebody wants to swap something with them; that their OK is
@@ -202,6 +202,9 @@ export type SwapNews = { other: Named } & ({ is: 'wants' } | { is: 'off' } | { i
 export interface Around {
   /** Is this player in the room? */
   isHere(key: string): boolean;
+  /** Do the others see this player here, too, and will for a while yet? They don't once the
+   *  game is in the background. */
+  amHere(): boolean;
   /** Is either of the two at this mat, or right beside it? */
   isAt(mat: string, other: Named): boolean;
 }
@@ -209,12 +212,13 @@ export interface Around {
 /** What there is for this game to do about one: to decide, or to let the player go themselves if
  *  they asked for it and the one who decides has left; as their OK is over to take that off, with
  *  what came of it; or to roll up a mat that nobody has any use of. */
-function next({ mat, out, other, side, deal, said, lie, waits, asked }: Swap, { isHere, isAt }: Around): 'swap' | 'let go' | 'over' | 'roll up' | null {
-  const what = side === 'a' ? decided(deal, lie, said) : asked && !isHere(other.key) ? 'let go' : null;
-  if (what === 'let go' || (what === 'swap' && isHere(other.key))) return what;
+function next(swap: Swap, { isHere, amHere, isAt }: Around): 'swap' | 'let go' | 'over' | 'roll up' | null {
+  const { mat, out, other, side, deal, said, lie, waits, asked } = swap;
+  const what = side === 'a' ? decided(swap, said) : asked && !isHere(other.key) ? 'let go' : null;
+  if (what === 'let go' || (what === 'swap' && isHere(other.key) && amHere())) return what;
   const own = said[side];
   // (At another computer they may still be about to take what they got.)
-  if (own && isFromHere(own) && (own.n < deal.n || (side === 'a' && !isOk(own, deal, lie)))) return 'over';
+  if (own && isFromHere(own) && (own.n < deal.n || (side === 'a' && !isOk(own, swap)))) return 'over';
   return out && [lie, waits].every(({ a, b }) => oreTotal(a) + oreTotal(b) === 0) && !isAt(mat, other) ? 'roll up' : null;
 }
 
@@ -234,7 +238,7 @@ function tend(other: Named, around: Around): SwapNews[] {
     const { mat, side, deal, said, lie, waits } = swap;
     const what = next(swap, around);
     if (what === 'roll up') deleteFurnitureItem(mat);
-    else if (what === 'swap') noteMade(mat, { n: deal.n, ...lie });
+    else if (what === 'swap') noteMade(mat, { n: deal.n, ...lie, before: deal.gave });
     else if (what === 'let go') {
       atOnce(() => {
         noteOff(mat, deal.n);
@@ -244,7 +248,7 @@ function tend(other: Named, around: Around): SwapNews[] {
     } else if (what === 'over') {
       const { n, to } = said[side]!;
       noteSaid(mat, side, null);
-      const made = deal.made.get(n);
+      const made = deal.made.find((round) => round.n === n);
       if (made) news.push({ other, is: 'done', gave: made[side], got: made[otherSide(side)], rest: (takeTheirs(other) ?? { rest: waits[otherSide(side)] }).rest });
       else if (to) news.push({ other, is: 'off' });
     }

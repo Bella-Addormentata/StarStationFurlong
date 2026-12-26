@@ -1,9 +1,9 @@
 /** 🤝 Three players in one room who swap ore and ice with each other, one of them at two computers
  *  or in two tabs, whose games lose touch with each other now and then. In a random order they lay
  *  out mats, put something down and take it back, say OK and take that back, and are cut off in
- *  the middle of it. A swap is only ever made of what both said OK to. And once they have all heard
- *  from each other, each has all that they had, less what they gave in those swaps, and all that
- *  they got. */
+ *  the middle of it, and now and then their room loses all that it knew. A swap is only ever made
+ *  of what both said OK to, with nothing moved since. And once they have all heard from each
+ *  other, each has all that they had, less what they gave in those swaps, and all that they got. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -20,7 +20,7 @@ import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreTotal, type OreCount } from './ore';
 import { PACK_LIMIT, packRoom, readPack } from './orePack';
 import { canSwap, otherSide, sameSides, swapIds, type Side, type Sides } from './swaps';
-import { bindSwapsDoc, dealAt } from './swapsDoc';
+import { KEPT, bindSwapsDoc, dealAt } from './swapsDoc';
 import { layOut, movePart, sayOk, swapWith, swaps, takeOkBack, takeWaiting, tendSwaps, type SwapNews } from './swapsHere';
 
 const RUNS = 150;
@@ -50,6 +50,13 @@ const matOfPair = (pair: readonly [number, number]) => swapIds('room', PEOPLE[pa
 type Both = [iron: number, ice: number];
 const both = ({ iron, ice }: OreCount): Both => [iron, ice];
 const plus = ([a, b]: Both, [c, d]: Both, times = 1): Both => [a + times * c, b + times * d];
+const sum = (all: readonly Both[]): Both => all.reduce((so, one) => plus(so, one), [0, 0]);
+/** All that the two of a mat ever moved to their sides of it and back, as this game has it. */
+function movedAt(pair: readonly [number, number]): number {
+  const { a, b } = matOfPair(pair);
+  const by = (id: string, of: number): number => Object.values(countBy(id, (key) => key === PEOPLE[of].key)).reduce((all, ore) => all + oreTotal(ore as OreCount), 0);
+  return by(a, pair[0]) + by(b, pair[1]);
+}
 
 class Room {
   readonly pick: (n: number) => number;
@@ -64,11 +71,14 @@ class Room {
   readonly games: readonly number[];
   /** What everybody had at first. */
   readonly start: Both[];
-  /** Which sides somebody said OK to at a mat, in which round, and out of which browser. */
-  readonly said: Array<{ mat: string; side: Side; n: number; to: Sides; browser: number }> = [];
+  /** Which sides somebody said OK to at a mat, in which round, and how much was ever moved there
+   *  by then. */
+  readonly said: Array<{ mat: string; side: Side; n: number; to: Sides; moved: number }> = [];
   /** What the one who decides says OK to by now, by mat and browser: nothing, once they took that
    *  back, or changed something. */
-  readonly stands = new Map<string, Sides>();
+  readonly stands = new Map<string, { to: Sides; moved: number }>();
+  /** Does the room lose all that it knew now and then? */
+  readonly loses: boolean;
   game = 0;
 
   constructor(readonly seed: number) {
@@ -77,6 +87,7 @@ class Room {
     this.pair = PAIRS[this.pick(3)];
     const more = this.pair[this.pick(2)];
     this.games = seed % 3 === 0 ? [0, 1, 2] : GAMES;
+    this.loses = seed % 5 === 0;
     this.who = [0, 1, 2, more];
     this.browser = [0, 1, 2, seed % 3 === 1 ? 3 : more];
     const ids = [11, 22, 33, 44];
@@ -88,8 +99,20 @@ class Room {
     }
     this.play(0);
     this.start = PEOPLE.map((_, i) => this.packs(i));
+    this.furnish();
+  }
+  furnish(): void {
     writeFurnitureItem(sofa);
     this.meetAll();
+  }
+  /** Nobody was there for a while, and the room has nothing of all that any more: whoever comes in
+   *  brings what their pack has down. */
+  lose(): void {
+    for (const [i, { clientID }] of this.docs.entries()) this.docs[i] = Object.assign(new Y.Doc(), { clientID: clientID + 1000 });
+    this.stands.clear();
+    this.play(this.game);
+    this.furnish();
+    this.log.push('the room has lost everything');
   }
 
   /** All that a player has in their packs. */
@@ -140,19 +163,22 @@ const show = ({ a, b }: Sides): string => `${both(a)} for ${both(b)}`;
 
 async function step(room: Room): Promise<void> {
   const { pick, log, pair: two } = room;
-  const mostly = pick(4) > 0;
+  const mostly = room.loses || pick(4) > 0;
   const games = room.games.filter((one) => !mostly || two.includes(room.who[one]));
   room.play(games[pick(games.length)]);
   const { game } = room;
   const other = PEOPLE[mostly ? two[0] + two[1] - room.who[game] : (room.who[game] + 1 + pick(2)) % 3];
-  const { mat, side, deal, lie, ok: says, bound } = swapWith(other);
+  const saw = swapWith(other);
+  const { mat, side, deal, lie, ok: says, bound } = saw;
   const at = `${mat} ${room.browser[game]}`;
   const [kind, most] = [KINDS[pick(2)], pick(4) === 0 ? Infinity : 1 + pick(8)];
   const told = (what: string): void => { log.push(`${game} (${other.key}) ${what}`); };
-  // (Every other time they do what leads to a swap.)
+  // (Every other time they do what leads to a swap, and more often where the room may lose that.)
   const next = oreTotal(lie[side]) === 0 ? 3 : canSwap(lie) && !says[side] && !bound ? 10 : pick(2) === 0 ? 21 : 33;
-  const what = pick(2) === 0 ? next : pick(34);
-  if (what === 0) {
+  const what = pick(room.loses ? 5 : 2) > 0 ? next : pick(34);
+  // (Mostly once there is more to that than the last swap.)
+  if (room.loses && pick(deal.made.length > 1 ? 5 : 90) === 0) room.lose();
+  else if (what === 0) {
     if (pick(3) === 0) replaceAllFurniture([sofa]);
     else deleteFurnitureItem(mat);
     told('has the mat go');
@@ -169,7 +195,6 @@ async function step(room: Room): Promise<void> {
     if (typeof moved !== 'number') throw new Error(moved);
     if (moved > 0) room.stands.delete(at);
   } else if (what < 18) {
-    const saw = { lie, deal };
     let ok: boolean | string = false;
     const off = await room.orCut(async () => {
       ok = await sayOk(other, saw);
@@ -177,8 +202,9 @@ async function step(room: Room): Promise<void> {
     });
     if (typeof ok !== 'boolean') throw new Error(ok);
     if (ok && !off) {
-      room.said.push({ mat, side, n: deal.n, to: saw.lie, browser: room.browser[game] });
-      if (side === 'a') room.stands.set(at, saw.lie);
+      const is = { to: lie, moved: movedAt(PAIRS.find((pair) => matOfPair(pair).mat === mat)!) };
+      room.said.push({ mat, side, n: deal.n, ...is });
+      if (side === 'a') room.stands.set(at, is);
     }
   } else if (what === 18) {
     const off = await room.orCut(async () => {
@@ -194,26 +220,27 @@ async function step(room: Room): Promise<void> {
     });
   } else if (what < 28) {
     // (Who is out of touch may think anything of who is where.)
-    const [here, near] = [pick(4) > 0, pick(2) > 0];
+    const [here, near, seen] = [pick(4) > 0, pick(2) > 0, pick(6) > 0];
     let news: SwapNews[] = [];
     await room.orCut(async () => {
       // (What their pack knows of is no news.)
       settleCrates();
-      const before = PAIRS.map((pair) => dealAt(matOfPair(pair).mat).made.size);
-      news = await tendSwaps({ isHere: () => here, isAt: () => near });
+      const before = PAIRS.map((pair) => dealAt(matOfPair(pair).mat).made.length);
+      news = await tendSwaps({ isHere: () => here, amHere: () => seen, isAt: () => near });
       told(`looks after the swaps, and hears of ${news.map((one) => `${one.is} ${one.other.key}`)}`);
       // Whoever makes one still says OK to that, at this very computer.
       for (const [i, pair] of PAIRS.entries()) {
         const [ids, own] = [matOfPair(pair), room.who[game]];
         const { made } = dealAt(ids.mat);
-        if (made.size === before[i]) continue;
-        const [n, sides] = [...made].at(-1)!;
-        log.push(`…so round ${n} of ${ids.mat} is ${show(sides)}`);
+        if (made.length === before[i]) continue;
+        const [{ n, a, b }, moved] = [made.at(-1)!, movedAt(pair)];
+        log.push(`…so round ${n} of ${ids.mat} is ${show({ a, b })}`);
         const story = log.join('\n');
-        expect([here, pair[0]], story).toEqual([true, own]);
-        const now = room.stands.get(`${ids.mat} ${room.browser[game]}`);
+        expect([here, seen, pair[0]], story).toEqual([true, true, own]);
+        const isTo = (one?: { to: Sides; moved: number }): boolean => one !== undefined && one.moved === moved && sameSides(one.to, { a, b });
+        expect(room.said.some((one) => one.mat === ids.mat && one.side === 'b' && one.n === n && isTo(one)), story).toBe(true);
         // (Another tab may have taken it back that this one has not heard of.)
-        if (room.seed % 3 !== 2) expect(now && sameSides(now, sides), story).toBe(true);
+        if (room.seed % 3 !== 2) expect(isTo(room.stands.get(`${ids.mat} ${room.browser[game]}`)), story).toBe(true);
       }
     });
     if (news.some(({ is }) => is === 'done')) room.log.push('…that is, swapped');
@@ -234,7 +261,7 @@ describe('🤝 swaps in a room of players who lose touch now and then', () => {
   afterAll(() => { vi.unstubAllGlobals(); });
 
   it('each has what they had, less what they gave, and what they got for it, and nothing was swapped that both had not said OK to', async () => {
-    let [made, again, owed, waits] = [0, 0, 0, 0];
+    let [made, again, owed, waits, lost] = [0, 0, 0, 0, 0];
     for (let seed = 1; seed <= RUNS; seed++) {
       const room = new Room(seed);
       for (let i = 0; i < STEPS; i++) await step(room);
@@ -249,7 +276,7 @@ describe('🤝 swaps in a room of players who lose touch now and then', () => {
       room.meetAll();
       await allDo(settleCrates);
       // Everybody is here again, and does what there is still to do.
-      for (let i = 0; i < 3; i++) await allDo(() => tendSwaps({ isHere: () => true, isAt: () => true }));
+      for (let i = 0; i < 3; i++) await allDo(() => tendSwaps({ isHere: () => true, amHere: () => true, isAt: () => true }));
       await allDo(async () => { for (const other of PEOPLE) if (other !== player.me) await takeWaiting(other); });
       room.play(0);
       const [first, story] = [crates(), room.log.join('\n')];
@@ -268,8 +295,9 @@ describe('🤝 swaps in a room of players who lose touch now and then', () => {
           const had = oreTotal(swap.owes.put) + oreTotal(swap.owes.get);
           if (had > 0) owed++;
           // (Who only plays in one browser never has anything twice, but where they left the one who
-          // decides alone with their OK.)
-          if (alone && swap.side === 'a') expect(had, story).toBe(0);
+          // decides alone with their OK, or came back first into a room that had lost everything,
+          // and had not taken anything yet by which they would know of the swap.)
+          if (alone && swap.side === 'a' && !room.loses) expect(had, story).toBe(0);
           if (alone) expect(oreTotal(swap.owes.get), story).toBe(0);
         }
       }
@@ -286,18 +314,25 @@ describe('🤝 swaps in a room of players who lose touch now and then', () => {
           came[own] = plus(came[own], gave, -1);
           came[other] = plus(came[other], gave);
         }
-        for (const [n, sides] of deals[i].made) {
+        for (const sides of deals[i].made) {
+          const [{ n }, { mat }] = [sides, matOfPair(pair)];
           made++;
-          const mat = matOfPair(pair).mat;
           const okTo = (side: Side, at: (round: number) => boolean) => room.said.some((one) => one.mat === mat && one.side === side && at(one.n) && sameSides(one.to, sides));
           // (The OK of the one who decides goes over into the next round, if only the other's is off.)
           expect([okTo('a', (round) => round <= n), okTo('b', (round) => round === n), oreTotal(sides.a) > 0, oreTotal(sides.b) > 0], `${mat} ${n}\n${story}`).toEqual([true, true, true, true]);
         }
-        if (deals[i].made.size > 1) again++;
+        if (deals[i].made.length > 1) again++;
+        // Nobody has given anything but in those. (A room that has lost some of them knows it all the same.)
+        const [all, { gave }] = [(side: Side) => sum(deals[i].made.map((one) => both(one[side]))), deals[i]];
+        if (!room.loses && deals[i].made.length < KEPT) expect([both(gave.a), both(gave.b)], story).toEqual([all('a'), all('b')]);
+        else if (`${both(gave.a)}` !== `${all('a')}`) lost++;
       }
       expect(has, story).toEqual(came);
+      // Every unit of it is in a pack or on a mat, and nowhere twice, but for what is owed there.
+      const [lies, owes] = [sum(crates().map(({ ore }) => both(ore))), sum(crates().map((crate) => both(crate.owes)))];
+      expect(plus(plus(sum(PEOPLE.map((_, i) => room.packs(i))), lies), owes, -1), story).toEqual(sum(room.start));
     }
     // (And all of that did happen.)
-    expect([made > RUNS / 2, again > RUNS / 15, owed > 0, waits > 0], `${[made, again, owed, waits]}`).toEqual([true, true, true, true]);
+    expect([made > RUNS / 2, again > RUNS / 15, owed > 0, waits > 0, lost > 0], `${[made, again, owed, waits, lost]}`).toEqual([true, true, true, true, true]);
   }, LIMIT_MS);
 });

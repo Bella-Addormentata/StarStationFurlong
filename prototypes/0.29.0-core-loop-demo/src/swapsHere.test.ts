@@ -21,7 +21,9 @@ let full = false;
 const gone = new Set<string>();
 /** Is one of the two at the mat? */
 let near = true;
-const around: Around = { isHere: (key) => !gone.has(key), isAt: () => near };
+/** Do the others see the player whose game is at work? */
+let seen = (): boolean => true;
+const around: Around = { isHere: (key) => !gone.has(key), amHere: () => seen(), isAt: () => near };
 
 const sofa = { id: 'sofa', kind: 'sofa-back' as const, pos: { x: 3, z: 3 }, rot: 0 as const, movable: true };
 const beside: FindSpot = () => ({ x: 1, z: 2 });
@@ -122,6 +124,19 @@ async function laid(): Promise<void> {
   for (const one of all()) await one.tend();
 }
 
+/** Those are swapped, and Bo has theirs twice, at two computers that had not heard of each other. */
+async function tookTwice(): Promise<void> {
+  await laid();
+  for (const one of [ann, bo]) await one.ok();
+  await ann.tend();
+  bo2.has({});
+  await cut(bo, (m) => m.tendSwaps(around));
+  tell();
+  // (Bo's other computer can't know of that.)
+  expect([bo.pack, await bo2.take()]).toEqual([[8, 7], { took: oreOf({ iron: 8 }), rest: noOre() }]);
+  await bo.does((m) => m.settleCrates());
+}
+
 beforeAll(async () => {
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => stores.get(browser)?.get(k) ?? null,
@@ -141,7 +156,7 @@ beforeAll(async () => {
 beforeEach(() => {
   stores.clear();
   gone.clear();
-  [full, near] = [false, true];
+  [full, near, seen] = [false, true, () => true];
   for (const one of all()) {
     one.has({});
     one.enter(new Y.Doc());
@@ -266,6 +281,20 @@ describe('🤝 what goes on it', () => {
     await laid();
     expect(cy.m.unitsInCrates()).toBe(11);
   });
+
+  it('is aboard with every unit of it, though somebody had some twice before, and in a room that nobody here is in, too', async () => {
+    await tookTwice();
+    expect(ann.m.unitsInCrates()).toBe(0);
+    await ann.put('iron', 10);
+    await bo.put('ice', 1);
+    cy.enter(new Y.Doc(), 'lab');
+    expect([ann.m.unitsInCrates(), cy.m.unitsInCrates(), cy.m.unitsInCrates(ann.doc)]).toEqual([11, 0, 11]);
+    for (const one of [ann, bo]) await one.ok();
+    // As they swap that, what Bo had twice goes off it. (Ann has no room for the ice.)
+    ann.has({ iron: PACK_LIMIT });
+    await ann.tend();
+    expect([ann.swap.waits, ann.m.unitsInCrates(), cy.m.unitsInCrates(ann.doc)]).toEqual([{ a: oreOf({ iron: 2 }), b: oreOf({ ice: 1 }) }, 3, 3]);
+  });
 });
 
 describe('🤝 the swap', () => {
@@ -299,7 +328,8 @@ describe('🤝 the swap', () => {
   it('is of what the player saw, or they did not say OK', async () => {
     await laid();
     const saw = bo.swap;
-    const okThen = () => bo.does((m) => m.sayOk(ANN, saw));
+    const okThen = (over = {}) => bo.does((m) => m.sayOk(ANN, { ...saw, ...over }));
+    for (const over of [{ deal: { n: 1 } }, { lie: { ...saw.lie, a: oreOf({ iron: 7 }) } }, { put: 10 }]) expect(await okThen(over)).toBe(false);
     await ann.back('iron', 1);
     expect(await okThen()).toBe(false);
     // The same lies there again, but another swap was made in between.
@@ -312,6 +342,10 @@ describe('🤝 the swap', () => {
   });
 
   it('is off if one of them changes something, and the other hears of that', async () => {
+    // (And not that it was made, though another one was before.)
+    await laid();
+    for (const one of [ann, bo]) await one.ok();
+    for (const one of [ann, bo]) await one.tend();
     await laid();
     await ann.ok();
     await bo.back('ice', 1);
@@ -326,6 +360,18 @@ describe('🤝 the swap', () => {
     await ann.ok();
     await ann.put('iron', 1);
     expect([ann.looks, await ann.tend()]).toEqual([[10, 3, false, false], []]);
+  });
+
+  it('is off with any change, though there is the same there again before anybody’s game has had a look', async () => {
+    await laid();
+    await ann.ok();
+    for (const way of ['back', 'put'] as const) await bo[way]('ice', 1);
+    await bo.ok();
+    expect([ann.looks, await ann.tend(), ann.looks]).toEqual([[8, 3, false, true], [{ other: BO, is: 'off' }], [8, 3, false, true]]);
+    // The same the other way round.
+    for (const way of ['back', 'put'] as const) await ann[way]('iron', 1);
+    await ann.ok();
+    expect([ann.looks, await ann.tend(), await bo.tend(), ann.looks]).toEqual([[8, 3, true, false], [], [{ other: ANN, is: 'off' }], [8, 3, true, false]]);
   });
 
   it('binds the one who doesn’t decide from their OK on, until the other’s game lets them go', async () => {
@@ -362,6 +408,23 @@ describe('🤝 the swap', () => {
     await ann.ok();
     expect([await ann.tend(), ann.looks]).toEqual([[], [8, 3, true, true]]);
     gone.clear();
+    expect((await ann.tend()).map(({ is }) => is)).toEqual(['done']);
+  });
+
+  it('is not made by a game that the others don’t see any more: they may think by now that it won’t be', async () => {
+    await laid();
+    for (const one of [bo, ann]) await one.ok();
+    seen = () => false;
+    expect([await ann.tend(), ann.looks]).toEqual([[], [8, 3, true, true]]);
+    // Nor if that is so by the time it is its turn at the pack.
+    let looks = 0;
+    seen = () => ++looks === 1;
+    expect([await ann.tend(), looks > 1, ann.looks]).toEqual([[], true, [8, 3, true, true]]);
+    // (But it does let the other go.)
+    await bo.not();
+    expect([await ann.tend(), await bo.tend(), bo.swap.bound]).toEqual([[], [], false]);
+    seen = () => true;
+    await bo.ok();
     expect((await ann.tend()).map(({ is }) => is)).toEqual(['done']);
   });
 
@@ -433,10 +496,12 @@ describe('🤝 the swap', () => {
     expect([(await ann.tend()).map(({ is }) => is), await ann.tend(), ann.pack]).toEqual([['done'], [], [12, 3]]);
   });
 
-  it('is known again to a room that has lost all of it as soon as one of the two is back, and to no other room', async () => {
-    await laid();
-    for (const one of [ann, bo]) await one.ok();
-    for (const one of [ann, bo]) await one.tend();
+  it('is known again to a room that has lost all of it as soon as one of the two is back, with every one before it, and to no other room', async () => {
+    for (let i = 0; i < 2; i++) {
+      await laid();
+      for (const one of [ann, bo]) await one.ok();
+      for (const one of [ann, bo]) await one.tend();
+    }
     const visit = async (one: Game, doc: Y.Doc, room?: string): Promise<void> => {
       one.enter(doc, room);
       await one.alone((m) => m.settleCrates());
@@ -446,7 +511,7 @@ describe('🤝 the swap', () => {
     expect(['crates', 'swaps'].map((map) => lab.getMap(map).size)).toEqual([0, 0]);
     await visit(ann, home);
     // The iron ore is not Ann's again, though Bo has yet to say that they took it.
-    expect([ann.looks, ann.swap.waits.a, await ann.back('iron')]).toEqual([[0, 0, false, false], iron8, 0]);
+    expect([ann.looks, ann.swap.waits.a, ann.swap.owes, await ann.back('iron')]).toEqual([[0, 0, false, false], oreOf({ iron: 16 }), { put: noOre(), get: noOre() }, 0]);
     await visit(bo, home);
     expect([ann.looks, ann.swap.waits, ann.swap.owes, bo.swap.owes]).toEqual([[0, 0, false, false], { a: noOre(), b: noOre() }, { put: noOre(), get: noOre() }, { put: noOre(), get: noOre() }]);
   });
@@ -478,19 +543,15 @@ describe('🤝 the swap', () => {
     tell();
     // Both have what the swap was for. What Bo puts there next makes up for the ice.
     expect([await bo.take(), bo.pack, bo.swap.owes]).toEqual([{ took: iron8, rest: noOre() }, [8, 10], { put: ice3, get: noOre() }]);
+    // (That is as good as there already, so there is always room for it, and aboard a ship.)
+    const { swap, m: { puttable } } = bo;
+    const laden = { ...swap, lie: { ...swap.lie, b: oreOf({ ice: CRATE_LIMIT - 1 }) } };
+    expect([puttable(swap, 'ice', () => 0), puttable(swap, 'iron', () => 0), puttable(swap, 'ice', () => -4), puttable(swap, 'ice', () => 2), puttable(laden, 'ice', endless)]).toEqual([3, 0, 3, 5, 4]);
     expect([await bo.put('ice', 5), bo.looks, ann.looks, bo.swap.owes.put, ann.swap.waits.b]).toEqual([5, [0, 2, false, false], [0, 2, false, false], noOre(), noOre()]);
   });
 
   it('costs nobody anything that the other took theirs twice, at two computers: it goes off what they get next', async () => {
-    await laid();
-    for (const one of [ann, bo]) await one.ok();
-    await ann.tend();
-    bo2.has({});
-    await cut(bo, (m) => m.tendSwaps(around));
-    tell();
-    // (Bo's other computer can't know of that.)
-    expect([bo.pack, await bo2.take()]).toEqual([[8, 7], { took: iron8, rest: noOre() }]);
-    await bo.does((m) => m.settleCrates());
+    await tookTwice();
     expect([bo.swap.owes, bo2.swap.owes.get]).toEqual([{ put: noOre(), get: iron8 }, iron8]);
     // Ann's side is as good as new…
     expect([await ann.put('iron', 10), await bo.put('ice', 1), ann.looks]).toEqual([10, 1, [10, 1, false, false]]);
@@ -589,7 +650,7 @@ it('🤝 is not put off by records that make no sense', async () => {
   await ann.layOut();
   for (const side of ['a', 'b'] as const) records.delete(`crate:${on[side]}`);
   const ice3 = oreOf({ ice: 3 });
-  ann.doc.getMap('swaps').set(`made:${mat}:0`, { a: oreOf({ iron: 8 }), b: ice3 });
+  ann.doc.getMap('swaps').set(`made:${mat}:0`, { a: oreOf({ iron: 8 }), b: ice3, before: { a: noOre(), b: noOre() } });
   tell();
   expect([ann.swap.out, await ann.put('iron', 1), await ann.take(), ann.pack]).toEqual([true, 0, { took: noOre(), rest: ice3 }, [20, 0]]);
 });

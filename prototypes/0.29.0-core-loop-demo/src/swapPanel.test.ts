@@ -11,8 +11,8 @@ import type { Swap } from './swapsHere';
 const bo = { key: 'bo-key', name: 'Bo <b>' };
 const none = noOre();
 const swapOf = (over: Partial<Swap> = {}): Swap => ({
-  mat: 'mat-x', on: { a: 'swap-xa', b: 'swap-xb' }, out: true, other: bo, side: 'a', deal: { n: 3, made: new Map(), gave: { a: none, b: none } }, said: {},
-  lie: { a: none, b: none }, waits: { a: none, b: none }, owes: { put: none, get: none }, ok: { a: false, b: false }, bound: false, asked: false, ...over,
+  mat: 'mat-x', on: { a: 'swap-xa', b: 'swap-xb' }, out: true, other: bo, side: 'a', deal: { n: 3, made: [], gave: { a: none, b: none } }, said: {},
+  put: 6, lie: { a: none, b: none }, waits: { a: none, b: none }, owes: { put: none, get: none }, ok: { a: false, b: false }, bound: false, asked: false, ...over,
 });
 const state = (swap: Partial<Swap> = {}, over: Partial<SwapState> = {}): SwapState =>
   ({ swap: swapOf(swap), here: true, pack: none, fits: () => 0, left: Infinity, amount: 10, refused: '', ...over });
@@ -50,8 +50,8 @@ describe('the panel at a mat', () => {
     expect(words({ lie, side: 'b' })).toContain('OK: 2 ICE FOR 4 IRON ORE');
     expect(buttons({ lie })).toEqual([okTo(swap)]);
     expect(words({ lie, ok: { a: false, b: true } })).toContain('Bo &lt;b&gt; says OK to this. If you do, too, both sides change hands.');
-    const other = [{ lie: { ...lie, b: oreOf({ ice: 3 }) } }, { lie: { a: lie.b, b: lie.a } }, { deal: { ...swap.deal, n: 4 } }].map((over) => okTo(swapOf({ lie, ...over })));
-    expect(new Set([okTo(swap), ...other]).size).toBe(4);
+    const other = [{ lie: { ...lie, b: oreOf({ ice: 3 }) } }, { lie: { a: lie.b, b: lie.a } }, { deal: { ...swap.deal, n: 4 } }, { put: 8 }].map((over) => okTo(swapOf({ lie, ...over })));
+    expect(new Set([okTo(swap), ...other]).size).toBe(5);
     // Nor is there one while only one of them gives something.
     for (const one of ['a', 'b'] as const) expect(buttons({ lie: { ...lie, [one]: none } })).toEqual([]);
   });

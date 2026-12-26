@@ -45,6 +45,8 @@ import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 import { RACK, asBay } from './racks';
+import { allOn, matOf, shared, sideOf } from './swaps';
+import { dealsIn } from './swapsDoc';
 
 /** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, or 🤝 a side of a
  *  swap has an id like theirs: whoever puts one out again writes over whatever has that id.) */
@@ -77,7 +79,7 @@ const recordsHere = (): Records | null => (docAlive() ? (seen ??= recordsIn(boun
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
-  const maps = ['crates', 'furniture'].map((of) => doc.getMap(of));
+  const maps = ['crates', 'furniture', 'swaps'].map((of) => doc.getMap(of));
   // Before anybody hears of a change, or who hears of it first would still read the old list.
   doc.on('beforeObserverCalls', ({ changed }: Y.Transaction) => { if (maps.some((map) => (changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null; });
   for (const map of maps) map.observe((_, { local }) => tell(local));
@@ -95,7 +97,8 @@ function tell(mine: boolean): void {
   }
 }
 
-/** Told of every change to the crates and to where they stand; `mine`: this game's own. */
+/** Told of every change to the crates, to where they stand, 🤝 and to what was swapped; `mine`:
+ *  this game's own. */
 export function subscribeCrates(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -148,8 +151,14 @@ function recordsIn(doc: Y.Doc): Records {
   };
   // (Nobody but whose it is ever opens a drawer.)
   const opens = (id: string, label: CrateLabel): CrateLabel['opens'] => (isDrawer(id) ? [] : isTrunk(id) ? asOpens(doc.getMap('crates').get(`lets:${id}`)) : label.opens);
+  // 🤝 (What lies on a side of a mat goes by who did what there, and by what was swapped.)
+  const deals = dealsIn(doc);
+  const onSide = (id: string, owner: string): Pick<Crate, 'ore' | 'owes'> => {
+    const [own, others] = [true, false].map((mine) => countsOf(id).filter(({ by }) => (by === owner) === mine).reduce<CrateCount>(moreCount, noCount()));
+    return allOn(shared(own, deals.get(matOf(id))?.gave[sideOf(id)] ?? noOre(), others.out));
+  };
   const all = labels.map(([id, label]) => ({
-    id, label: { ...label, opens: opens(id, label) }, ...inCrate(countsOf(id)), stands: stands(id, label),
+    id, label: { ...label, opens: opens(id, label) }, ...(isSwap(id) ? onSide(id, label.by.key) : inCrate(countsOf(id))), stands: stands(id, label),
   }));
   return { crates: all, countsOf, turnAt };
 }
