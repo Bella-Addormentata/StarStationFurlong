@@ -20,7 +20,7 @@
  * Pure: no DOM, no docs. Pinned by swaps.test.ts, and with several games by swapsRandom.test.ts.
  */
 
-import type { Crate, CrateCount } from './crates';
+import type { Crate, CrateCount, CrateLabel } from './crates';
 import { hash53 } from './hash53';
 import { asOreCount, lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -84,6 +84,10 @@ export function sidesOf(mat: string): Record<Side, string> {
 /** Which mat this is a side of, and which one. */
 export const matOf = (id: string): string => `mat-${id.slice('swap-'.length, -1)}`;
 export const sideOf = (id: string): Side => (id.endsWith('a') ? 'a' : 'b');
+/** What it says on the other one, going by what it says on this. */
+export function twinOf(id: string, { by, at, opens }: CrateLabel): Pick<Crate, 'id' | 'label'> | null {
+  return opens !== 'all' && opens[0] ? { id: sidesOf(matOf(id))[otherSide(sideOf(id))], label: { by: opens[0], at, opens: [by] } } : null;
+}
 /** Which side of it is this player's. */
 export const sideFor = (me: string, other: string): Side => (me < other ? 'a' : 'b');
 

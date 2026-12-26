@@ -248,7 +248,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
   // All news of a moment is told at once.
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\)\];\s+const news = \[\s+left\.length > 0 && leftForYou\(left\), taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\s+void tendMats\(\);\s+keepPackAppUp\(\);/);
+  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share, pay\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\), tendPay\(\)\];\s+const news = \[\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\s+void tendMats\(\);\s+keepPackAppUp\(\);/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 

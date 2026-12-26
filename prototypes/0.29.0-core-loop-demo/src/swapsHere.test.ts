@@ -605,6 +605,38 @@ describe('🤝 the swap', () => {
     expect([lie, waits, owes, bo.swap.owes]).toEqual([none, { a: gave, b: noOre() }, { put: noOre(), get: noOre() }, { put: noOre(), get: noOre() }]);
   });
 
+  it('is there for both of them again in a room that has lost all of it, though the computer that is back knows of one side alone', async () => {
+    // Ann puts something there at one computer, and the swap is made at the other. Bo hears of it at one that had
+    // nothing to do with any of it, and has no room for it there.
+    for (const one of [ann2, bo2]) one.has({ ice: 50 });
+    await laid();
+    expect([await ann2.put('ice', 2), await ann2.back('ice')]).toEqual([2, 2]);
+    for (const one of [ann2, bo]) await one.ok();
+    expect((await ann2.tend()).map(({ is }) => is)).toEqual(['done']);
+    await bo2.tend();
+    const got = oreOf({ iron: 8 });
+    for (const back of [[ann, bo2], [bo2, ann], [bo2]]) {
+      const doc = new Y.Doc();
+      for (const one of back) {
+        one.enter(doc);
+        await one.alone((m) => m.settleCrates());
+      }
+      bo2.enter(doc);
+      const { on, mat, waits } = bo2.swap;
+      expect([bo2.m.swaps().map((swap) => [swap.mat, swap.waits.a]), waits.a, bo2.m.onMat(mat)?.of]).toEqual([[[mat, got]], got, { a: ANN, b: BO }]);
+      expect([on.a, on.b].map((id) => bo2.m.crateOf(id)?.label)).toMatchObject([{ by: ANN, opens: [BO] }, { by: BO, opens: [ANN] }]);
+      // From then on there is nothing more to write.
+      const wrote = vi.fn();
+      doc.on('update', wrote);
+      await bo2.alone((m) => m.settleCrates());
+      expect(wrote).not.toHaveBeenCalled();
+    }
+    // (So is all that anybody put there and took back, though that comes to nothing.)
+    ann2.enter(new Y.Doc());
+    await ann2.alone((m) => m.settleCrates());
+    expect(ann2.m.countBy(ann2.swap.on.a, () => true)).toEqual({ in: oreOf({ ice: 2 }), out: oreOf({ ice: 2 }) });
+  });
+
   it('is counted once however many follow it, at whichever computer, and whoever hears of them in what order', async () => {
     // Ann is at one computer and at the other, and Bo as well, and the two pairs have not heard of each other.
     for (const one of [ann, ann2]) one.has({ iron: 40 });
@@ -776,6 +808,16 @@ describe('🤝 what a player hears', () => {
     expect([turns, bo.swap.waits.a]).toEqual([0, oreOf({ iron: 8 })]);
     vi.stubGlobal('navigator', {});
   });
+
+  it('is looked up without going into the mats of others, or through all the furniture', async () => {
+    await laid();
+    await cy.alone((m) => m.crates());
+    const [get, entries] = [vi.spyOn(Y.Map.prototype, 'get'), vi.spyOn(Y.Map.prototype, 'entries')];
+    expect([await cy.alone((m) => m.swaps()), get.mock.calls, entries.mock.calls]).toEqual([[], [], []]);
+    expect((await ann.alone((m) => m.swaps())).map(({ mat, out }) => [mat, out])).toEqual([[ann.swap.mat, true]]);
+    expect(entries).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
 });
 
 it('🤝 is not put off by records that make no sense', async () => {
@@ -785,15 +827,17 @@ it('🤝 is not put off by records that make no sense', async () => {
     records.set(`crate:${on.a}`, { by: ANN, at: 1, opens });
     expect([ann.m.swaps(), await ann.tend()]).toEqual([[], []]);
   }
-  // Nothing can be put where nothing says whose it is, nor swapped, nor taken from there.
+  // One side alone is no mat, and the other is there again for whoever's pack knows of either.
   await laid();
   for (const one of [ann, bo]) await one.ok();
   records.delete(`crate:${on.b}`);
-  expect([await ann.tend(), ann.looks, ann.pack]).toEqual([[], [8, 3, true, true], [12, 0]]);
-  await ann.not();
+  expect(ann.m.onMat(mat)).toBeNull();
+  expect([(await ann.tend()).map(({ is }) => is), ann.looks, ann.pack]).toEqual([['done'], [0, 0, false, false], [12, 3]]);
+  // Nothing can be put where nothing says whose it is, nor taken from there.
   ann.has({ iron: 20 });
   const ice3 = oreOf({ ice: 3 });
   ann.doc.getMap('swaps').set(`made:${mat}:p`, { n: 0, a: oreOf({ iron: 8 }), b: ice3, before: { a: noOre(), b: noOre() } });
+  records.delete(`crate:${on.b}`);
   expect([await ann.tend(), ann.m.cratedAll().crates.get(on.b)]).toEqual([[], undefined]);
   records.delete(`crate:${on.a}`);
   tell();

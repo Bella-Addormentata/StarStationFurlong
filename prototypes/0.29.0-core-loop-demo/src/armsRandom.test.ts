@@ -26,7 +26,7 @@ import { CRATE_LIMIT, isCrate, isPay, payIdOf, shareIdOf } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, isOnItsWay, noteCrateCount, whoFreighted } from './cratesDoc';
 import { isMine, letOpen, mayPutOut, moveCargo, newCrate, payFor, putOutAgain, sendTo, takeShare, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
-import { goesTo, paysNow } from './freight';
+import { goesTo, isSameTrip, paysNow } from './freight';
 import { tendFreight } from './freightHere';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { eachKind, noMaterials, type Materials } from './moduleBuild';
@@ -603,6 +603,12 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       /** (Whoever has lost touch may not know that the one they lift is sent somewhere by now. The room
        *  does, and tells whose it is that they have it.) */
       const lifts = (trip: string, key: string): number => times(lifted, `${of.get(trip)} ${key}`);
+      /** Every one that hasn't arrived, or not for now. (Two who are out of touch may both have taken it
+       *  along. Then one can be there, and the other still on its way.) */
+      const going = [...last.flatMap(({ crates: all }) => all.filter(({ stands }) => stands)), ...PEOPLE.flatMap((one) => {
+        player.me = one;
+        return cargo(inArms())?.crate ?? [];
+      })].map(({ label }) => label).filter((label) => goesTo(label));
       // Nobody hears of what nobody did, nor more often than it was done, in each of their games.
       for (const one of new Set(heard)) {
         const [what, trip, key] = one.split(' ');
@@ -633,7 +639,7 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
             if (!crate.stands) continue;
             const from = last[1 - room].crates.find((other) => other.label.to?.at === to.at && other.label.by.key === by.key && !other.stands);
             bind(station.rooms[1 - room], 1 - room);
-            if (from) expect(isOnItsWay(from), `${from.id}\n${story}`).toBe(false);
+            if (from && !going.some((label) => isSameTrip(label, crate.label))) expect(isOnItsWay(from), `${from.id}\n${story}`).toBe(false);
             const known = heard.includes(`there ${to.name} ${came.key}`);
             seen[known ? 'heardThere' : 'own']++;
           }
