@@ -18,7 +18,7 @@ import { FURNITURE } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
-import { rebuildSeats } from './seats';
+import { SEATS, rebuildSeats } from './seats';
 import { endOf, matView, spotForMat } from './swapMatFloor';
 import { otherSide } from './swaps';
 import type { World } from './world';
@@ -187,6 +187,24 @@ describe('where a new mat goes', () => {
     const [from, there] = [{ x: -1, z: step / 2 }, { x: 1, z: step / 2 }];
     expect(canWalkTo(from, there)).toBe(true);
     expect(apart(lies(from, there)!, { x: 0, z: step / 2 })).toBeGreaterThan(3);
+  });
+
+  it('is nowhere if there is no way for the other to where the player gets to, wherever they sit', () => {
+    // A row of sofas from wall to wall, each with its front to where `z` is less, or more.
+    const wall = (rot: Rot): FurnitureItem[] => [-5, -3, -1, 1, 3, 5].map((x) => piece(`s${x}`, 'sofa-back', x, 0, rot));
+    for (const rot of [0, 2] as const) {
+      furnish(...wall(rot));
+      const seat = SEATS.find(({ id }) => id.startsWith('s-1:'))!;
+      const front = Math.sign(seat.front.z);
+      const from = { x: 0, z: front * 3 };
+      const [near, far] = [{ x: 2, z: front * 4 }, { x: 0, z: front * -3 }];
+      expect([canWalkTo(from, near), canWalkTo(from, far)]).toEqual([true, false]);
+      for (const side of SIDES) {
+        const told = `rot ${rot}, side ${side}`;
+        expect([lies(from, near, side), lies(from, seat.sit, side), lies(from, undefined, side)].map((at) => at && Math.sign(at.z)), told).toEqual([front, front, front]);
+        expect([lies(from, far, side), lies(far, seat.sit, side)], told).toEqual([null, null]);
+      }
+    }
   });
 
   it('is nowhere in a room that has no floor left for it', () => {

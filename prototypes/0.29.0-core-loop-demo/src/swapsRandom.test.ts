@@ -2,7 +2,7 @@
  *  or in two tabs, whose games lose touch with each other now and then. In a random order they lay
  *  out mats, put something down and take it back, say OK and take that back, and are cut off in
  *  the middle of it, and now and then their room loses all that it knew. A swap is only ever made
- *  of what both said OK to, with nothing moved since, and once for each OK. And once they have all
+ *  of what both said OK to, with nothing put there since, and once for each OK. And once they have all
  *  heard from each other, each has all that they had, less what they gave in those swaps, and all
  *  that they got. */
 
@@ -19,7 +19,7 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreTotal, type OreCount } from './ore';
-import { PACK_LIMIT, packRoom, readPack } from './orePack';
+import { PACK_LIMIT, cratedAll, packRoom, readPack } from './orePack';
 import { canSwap, otherSide, sameSides, swapIds, type Side, type Sides } from './swaps';
 import { bindSwapsDoc, dealAt } from './swapsDoc';
 import { layOut, movePart, sayOk, swapWith, swaps, takeOkBack, takeWaiting, tendSwaps, type Around, type SwapNews } from './swapsHere';
@@ -52,10 +52,12 @@ type Both = [iron: number, ice: number];
 const both = ({ iron, ice }: OreCount): Both => [iron, ice];
 const plus = ([a, b]: Both, [c, d]: Both, times = 1): Both => [a + times * c, b + times * d];
 const sum = (all: readonly Both[]): Both => all.reduce((so, one) => plus(so, one), [0, 0]);
-/** All that the two of a mat ever moved to their sides of it and back, as this game has it. */
-function movedAt(pair: readonly [number, number]): number {
+/** All that the two of a mat ever put on their sides of it, as this game has it. (Not what they took
+ *  back: somebody may have taken the same back at another computer, and what lies there is no
+ *  other for that.) */
+function putAt(pair: readonly [number, number]): number {
   const { a, b } = matOfPair(pair);
-  const by = (id: string, of: number): number => Object.values(countBy(id, (key) => key === PEOPLE[of].key)).reduce((all, ore) => all + oreTotal(ore as OreCount), 0);
+  const by = (id: string, of: number): number => oreTotal(countBy(id, (key) => key === PEOPLE[of].key).in);
   return by(a, pair[0]) + by(b, pair[1]);
 }
 
@@ -72,15 +74,15 @@ class Room {
   readonly games: readonly number[];
   /** What everybody had at first. */
   readonly start: Both[];
-  /** Which sides somebody said OK to at a mat, in which round, and how much was ever moved there
+  /** Which sides somebody said OK to at a mat, in which round, and how much was ever put there
    *  by then. `used`: something was swapped by that. */
-  readonly said: Array<{ mat: string; side: Side; n: number; to: Sides; moved: number; used?: boolean }> = [];
+  readonly said: Array<{ mat: string; side: Side; n: number; to: Sides; put: number; used?: boolean }> = [];
   /** All that was ever swapped, and at how many mats that was forgotten since by the room. */
   readonly made: Array<Sides & { mat: string }> = [];
   lost = 0;
   /** What the one who decides says OK to by now, by mat and browser: nothing, once they took that
    *  back, or changed something. */
-  readonly stands = new Map<string, { to: Sides; moved: number }>();
+  readonly stands = new Map<string, { to: Sides; put: number }>();
   /** Does the room lose all that it knew now and then? */
   readonly loses: boolean;
   game = 0;
@@ -180,12 +182,12 @@ async function look(room: Room, around: Around): Promise<SwapNews[]> {
   for (const [i, { pair, mat }] of mine.entries()) {
     const is = lastAt(mat);
     if (!is || is.n === before[i]) continue;
-    const [{ n, a, b }, moved] = [is, movedAt(pair)];
+    const [{ n, a, b }, put] = [is, putAt(pair)];
     room.made.push({ mat, a, b });
     room.log.push(`…so round ${n} of ${mat} is ${show({ a, b })}`);
     const story = room.log.join('\n');
     expect([around.isHere(''), around.amHere(), pair[0]], story).toEqual([true, true, own]);
-    const isTo = (one?: { to: Sides; moved: number }): boolean => one !== undefined && one.moved === moved && sameSides(one.to, { a, b });
+    const isTo = (one?: { to: Sides; put: number }): boolean => one !== undefined && one.put === put && sameSides(one.to, { a, b });
     const by = room.said.find((one) => one.mat === mat && one.side === 'b' && one.n === n && !one.used && isTo(one));
     expect(by, story).toBeDefined();
     by!.used = true;
@@ -203,13 +205,14 @@ async function step(room: Room): Promise<void> {
   const { game } = room;
   const other = PEOPLE[mostly ? two[0] + two[1] - room.who[game] : (room.who[game] + 1 + pick(2)) % 3];
   const saw = swapWith(other);
-  const { mat, side, deal, lie, ok: says, bound } = saw;
+  const { mat, side, deal, lie, waits, ok: says, bound } = saw;
   const swapped = room.made.filter((one) => one.mat === mat).length;
   const at = `${mat} ${room.browser[game]}`;
   const [kind, most] = [KINDS[pick(2)], pick(4) === 0 ? Infinity : 1 + pick(8)];
   const told = (what: string): void => { log.push(`${game} (${other.key}) ${what}`); };
-  // (Every other time they do what leads to a swap, and more often where the room may lose that.)
-  const next = oreTotal(lie[side]) === 0 ? 3 : canSwap(lie) && !says[side] && !bound ? 10 : pick(2) === 0 ? 21 : 33;
+  // (Every other time they do what leads to a swap, or take what waits for them, and more often
+  // where the room may lose that.)
+  const next = oreTotal(waits[otherSide(side)]) > 0 && pick(2) === 0 ? 20 : oreTotal(lie[side]) === 0 ? 3 : canSwap(lie) && !says[side] && !bound ? 10 : pick(2) === 0 ? 21 : 33;
   const what = pick(room.loses ? 5 : 2) > 0 ? next : pick(34);
   // (Mostly once there is more to that than the last swap.)
   if (room.loses && pick(swapped > 1 ? 5 : 90) === 0) room.lose();
@@ -237,7 +240,7 @@ async function step(room: Room): Promise<void> {
     });
     if (typeof ok !== 'boolean') throw new Error(ok);
     if (ok && !off) {
-      const is = { to: lie, moved: movedAt(PAIRS.find((pair) => matOfPair(pair).mat === mat)!) };
+      const is = { to: lie, put: putAt(PAIRS.find((pair) => matOfPair(pair).mat === mat)!) };
       room.said.push({ mat, side, n: deal.n, ...is });
       if (side === 'a') room.stands.set(at, is);
     }
@@ -309,10 +312,12 @@ describe('🤝 swaps in a room of players who lose touch now and then', () => {
           else if (oreTotal(swap.waits[others]) > 0) waits++;
           const had = oreTotal(swap.owes.put) + oreTotal(swap.owes.get);
           if (had > 0) owed++;
+          // Their pack has every swap down that they heard of.
+          const down = cratedAll().crates.get(swap.on[others])?.made;
+          expect(Object.fromEntries([...swap.deal.made].map(([pack, { n }]) => [pack, (down?.[pack]?.n ?? -1) >= n])), story).toEqual(Object.fromEntries([...swap.deal.made].map(([pack]) => [pack, true])));
           // (Who only plays in one browser never has anything twice, but where they left the one who
           // decides alone with their OK, or came back first into a room that had lost everything,
-          // and had not taken anything yet by which they would know of the swap. The one who decides
-          // always knows.)
+          // and had not heard of the swap yet. The one who decides always knows.)
           if (alone && swap.side === 'a') expect(had, story).toBe(0);
           if (alone) expect(oreTotal(swap.owes.get), story).toBe(0);
         }
