@@ -677,12 +677,14 @@ describe('a crate itself', () => {
     sendTo(id, null, 12);
     expect(pays()).toBeUndefined();
     sendTo(id, moon, 13);
-    // Once it is there it says what it paid, and nobody else can come for more.
-    writeCrate(id, { ...crateOf(id)!.label, pays: oreOf({ iron: 3 }), came: bo });
+    // Once it is there it says who got what, and nobody else can come for more, until it is sent on.
+    const paid = { who: bo, ore: oreOf({ iron: 3 }) };
+    writeCrate(id, { ...crateOf(id)!.label, came: bo, paid });
     payFor(id, five);
-    expect(pays()).toEqual(oreOf({ iron: 3 }));
-    sendTo(id, { ...moon, room: 'mars-dock' }, 14);
+    expect(crateOf(id)?.label).toMatchObject({ came: bo, paid });
     expect(pays()).toBeUndefined();
+    sendTo(id, { ...moon, room: 'mars-dock' }, 14);
+    expect([pays(), crateOf(id)?.label.paid]).toEqual([undefined, undefined]);
     deleteFurnitureItem(id);
     payFor(id, five);
     payFor('crate-none', five);

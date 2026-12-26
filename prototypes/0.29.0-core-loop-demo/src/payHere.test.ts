@@ -108,13 +108,14 @@ describe('what a crate pays', () => {
     const { id: there, came, got, rest } = await bring(id, cy, { ice: 3 });
     expect([came, got, rest, readPack()]).toEqual([true, oreOf({ iron: 5 }), noOre(), oreOf({ iron: 5, ice: 3 })]);
     expect(crateOf(there)).toMatchObject({ ore: oreOf({ iron: 15 }), owes: noOre(), label: { by: ann, came: cy } });
-    // (It says there what it paid.)
-    expect([crateOf(there)!.label.pays, earned().ore, counted('Cy')]).toEqual([oreOf({ iron: 5 }), noOre(), { in: oreOf({ iron: 5 }), out: oreOf({ iron: 5 }) }]);
-    // On its way again, and there again, it has nothing more for Cy.
+    // (It says there who got what.)
+    const paid = { who: cy, ore: oreOf({ iron: 5 }) };
+    expect([crateOf(there)!.label.paid, earned().ore, counted('Cy')]).toEqual([paid, noOre(), { in: oreOf({ iron: 5 }), out: oreOf({ iron: 5 }) }]);
+    // On its way again, and there again, it has nothing more for Cy, and still says that.
     await pickUp(there, rider);
-    expect(inArms()!.crate!.label.pays).toBe(undefined);
+    expect([inArms()!.crate!.label.pays, inArms()!.crate!.label.paid]).toEqual([undefined, paid]);
     expect(await down()).toMatchObject({ came: true, got: noOre(), rest: noOre() });
-    expect([crateOf(there)?.ore, readPack()]).toEqual([oreOf({ iron: 15 }), oreOf({ iron: 5, ice: 3 })]);
+    expect([crateOf(there)?.ore, crateOf(there)?.label.paid, readPack()]).toEqual([oreOf({ iron: 15 }), paid, oreOf({ iron: 5, ice: 3 })]);
   });
 
   it('is only there where that is, and is for whoever may open it, too, but not for whose it is', async () => {
@@ -126,14 +127,15 @@ describe('what a crate pays', () => {
     expect(crateOf(id)).toMatchObject({ ore: oreOf({ iron: 20 }), label: { pays: oreOf({ iron: 5 }) } });
     expect(await bring(id, bo, {})).toMatchObject({ came: true, got: oreOf({ iron: 5 }) });
     const { id: there, came, got } = await bring(await sentCrate(20, 5), ann, {});
-    expect([came, got, crateOf(there)?.ore, crateOf(there)?.label.pays, readPack()]).toEqual([false, noOre(), oreOf({ iron: 20 }), undefined, noOre()]);
+    expect([came, got, crateOf(there)?.ore, readPack()]).toEqual([false, noOre(), oreOf({ iron: 20 }), noOre()]);
+    expect([crateOf(there)?.label.pays, crateOf(there)?.label.paid]).toEqual([undefined, undefined]);
   });
 
   it('is no more than there is in it by then', async () => {
     const id = await sentCrate(20, 5);
     await moveCargo(id, 'out', 'iron', 17, { left: () => Infinity, editsRoom: () => false, back: noOre() });
     const { id: there, got } = await bring(id, cy, {});
-    expect([got, crateOf(there)?.ore, crateOf(there)?.label.pays]).toEqual([oreOf({ iron: 3 }), noOre(), oreOf({ iron: 3 })]);
+    expect([got, crateOf(there)?.ore, crateOf(there)?.label.paid?.ore]).toEqual([oreOf({ iron: 3 }), noOre(), oreOf({ iron: 3 })]);
   });
 
   it('is there in one go with the crate, or neither is', async () => {

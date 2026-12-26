@@ -72,10 +72,12 @@ export interface CrateLabel {
   /** 📮 Where it is sent, and since when, ms, and how often who had brought it there has taken it
    *  up again since… */
   to?: Place & { at: number; again?: number };
-  /** …what whoever takes it there gets of what is in it, or, once they have, what they got… */
+  /** …what whoever takes it there gets of what is in it… */
   pays?: OreCount;
-  /** …and who brought it there: with that it has arrived. */
+  /** …who brought it there: with that it has arrived… */
   came?: Named;
+  /** …and who got what for that, this time or before. */
+  paid?: { who: Named; ore: OreCount };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -204,15 +206,22 @@ function asSent(value: unknown): CrateLabel['to'] | null {
   return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at, ...(isTurn(again) && { again }) } : null;
 }
 
+/** …and who got what for bringing it there. */
+function asPaid(value: unknown): CrateLabel['paid'] | null {
+  const { who, ore } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['paid']>, unknown>>;
+  const [named, got] = [asNamed(who), asOreCount(ore, CRATE_LIMIT)];
+  return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
+}
+
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [asNamed(by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const [pay, brought] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came)];
+  const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
   return {
     by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
-    ...(sent && { to: sent }), ...(pay && oreTotal(pay) > 0 && { pays: pay }), ...(brought && { came: brought }),
+    ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }),
   };
 }
 
