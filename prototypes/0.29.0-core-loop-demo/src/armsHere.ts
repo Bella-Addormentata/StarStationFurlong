@@ -51,8 +51,8 @@ export interface Around {
   barred(kind: FurnitureKind): boolean;
   /** Units that the ship around it can still carry; no end to them where it is no ship. */
   left(): number;
-  /** 📮 Is it in this station (freightHere.ts)? */
-  isAt(place: Place): boolean;
+  /** 📮 Is it in this station, `isNow`: whatever it was a moment ago (freightHere.ts)? */
+  isAt(place: Place, isNow?: boolean): boolean;
 }
 
 /** What of that matters for picking something up. */
@@ -209,6 +209,9 @@ export async function setDown(find: FindSpot, around: Around): Promise<Down | No
     // (Whether that is in a rack is known once there is a spot.)
     const why = whyNotDown(around, what, 'either');
     if (why || !what) return why ?? 'empty';
+    // (📮 From here on it goes by how things are now, also what `find` compares.)
+    const to = what.crate && goesTo(what.crate.label);
+    if (to) around.isAt(to, true);
     return down(what, find, room, around);
   });
 }

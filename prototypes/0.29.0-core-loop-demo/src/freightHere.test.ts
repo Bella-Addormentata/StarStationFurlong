@@ -149,6 +149,20 @@ it('is in that station in any of its rooms, and docked there at any of them', ()
   expect([isAt(moon), isAt(place('mars', 'Mars'))]).toEqual([true, false]);
 });
 
+it('has arrived where that turns out to be the station in the very moment that it is set down', async () => {
+  const id = await sentCrate();
+  play(cy);
+  await pickUp(id, rider);
+  enter('moon-store');
+  expect(isAt(moon)).toBe(false);
+  said.rooms = { moon: ['moon-store'] };
+  expect(isAt(moon)).toBe(false);
+  // (Whatever `find` asks goes by that, too.)
+  const seen: boolean[] = [];
+  expect(await setDown(() => { seen.push(isAt(moon)); return { x: 2, z: 2 }; }, rider)).toMatchObject({ came: true });
+  expect(seen).toEqual([true]);
+});
+
 it('looks up which rooms that station has once a second, and at once for another, or in another room', () => {
   let now = 50_000;
   vi.spyOn(performance, 'now').mockImplementation(() => now);

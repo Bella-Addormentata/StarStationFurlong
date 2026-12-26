@@ -38,11 +38,11 @@ const asStop = ({ station, room }: Place): StopPlace => ({ stationId: station, b
 
 let asked = { at: -Infinity, about: '', is: false };
 
-/** Is this room in that station? */
-export function isAt(place: Place): boolean {
+/** Is this room in that station? As it was a second ago at most, or, with `isNow`, as it is now. */
+export function isAt(place: Place, isNow = false): boolean {
   const [now, room] = [performance.now(), buildRoomId()];
   const about = JSON.stringify([place.station, place.room, room]);
-  if (asked.about !== about || now - asked.at >= LOOK_MS) asked = { at: now, about, is: sameStationReader<StopPlace>()(asStop(place), room) };
+  if (isNow || asked.about !== about || now - asked.at >= LOOK_MS) asked = { at: now, about, is: sameStationReader<StopPlace>()(asStop(place), room) };
   return asked.is;
 }
 
