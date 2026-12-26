@@ -42,9 +42,7 @@ describe('a crate that is sent somewhere', () => {
 
   it('pays whoever sets it down there, but for whose it is, as much as they said and is still in it, and once', () => {
     const five = { ...going, pays: oreOf({ iron: 5 }) };
-    expect([priced(going, oreOf({ iron: 5 })), priced(five, oreOf({ ice: 1 })), priced(five, null)]).toEqual([five, { ...going, pays: oreOf({ ice: 1 }) }, going]);
-    // (Only one that is on its way has anywhere to be taken.)
-    expect([priced(label, oreOf({ iron: 5 })), priced(there, oreOf({ iron: 5 }))]).toEqual([label, there]);
+    expect([priced(going, oreOf({ iron: 5 })), priced(five, oreOf({ ice: 1 })), priced(five, noOre())]).toEqual([five, { ...going, pays: oreOf({ ice: 1 }) }, going]);
     const pay = (says: CrateLabel, iron: number) => paysNow({ label: says, ore: oreOf({ iron, ice: 3 }) }).iron;
     expect([pay(five, 30), pay(five, 5), pay(five, 2), pay(going, 30), pay({ ...five, came: cy }, 30)]).toEqual([5, 5, 2, 0, 0]);
     expect(['cy-key', 'bo-key', 'ann-key'].map((key) => paysTo({ label: five, ore: oreOf({ iron: 30 }) }, key))).toEqual([oreOf({ iron: 5 }), oreOf({ iron: 5 }), noOre()]);

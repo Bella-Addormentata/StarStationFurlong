@@ -303,7 +303,7 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
     station.trips.of.set(`trip-${log.length}`, whichOne(id)!);
     // (Most pay something of what there is in it.)
     const { iron, ice } = crateOf(id)!.ore;
-    if (pick(6) > 0) payFor(id, pick(9) === 0 ? null : oreOf({ [iron > ice ? 'iron' : 'ice']: 1 + pick(30) }));
+    if (pick(6) > 0) payFor(id, pick(9) === 0 ? noOre() : oreOf({ [iron > ice ? 'iron' : 'ice']: 1 + pick(30) }));
     log.push(`${game} sends ${id}: ${crateOf(id)?.label.to?.name}, for ${oreTotal(crateOf(id)?.label.pays ?? noOre())}${here}`);
   } else if (what > 40) {
     if (pick(3) === 0) askShare(SHARES[pick(3)], true);

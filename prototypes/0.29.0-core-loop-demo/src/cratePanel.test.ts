@@ -228,6 +228,7 @@ describe('the panel', () => {
     const [all, on] = [buttons, picked].map((which) => (over: Partial<CrateState>): string[] => which(over).filter((what) => what.startsWith('pay:')));
     expect(all(pays({ iron: 12, ice: 5, silica: 4, beam: 30 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);
     expect(words(pays({ iron: 12, ice: 5 }))).toMatch(/to who may not open it\. WHOEVER TAKES IT THERE GETS, out of it NOTHING 5 IRON ORE 10 IRON ORE 5 ICE$/);
+    expect(all(pays({ iron: 50 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:iron:20']);
     expect([on(pays({ iron: 20 })), on(pays({ iron: 20 }, { iron: 5 })), on(pays({ iron: 20, ice: 5 }, { ice: 5 }))]).toEqual([['pay:'], ['pay:iron:5'], ['pay:ice:5']]);
     // Of what it says by now there may be less, or it may be what a later version of the game lets one say.
     expect([all(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 20, ice: 5 }, { iron: 5, ice: 5 })), on(pays({ iron: 20 }, { iron: 7 }))]).toEqual([['pay:'], [], [], []]);

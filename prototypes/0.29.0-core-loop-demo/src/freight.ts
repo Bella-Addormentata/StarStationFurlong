@@ -37,10 +37,8 @@ export function sent({ to: _to, came, pays, ...label }: CrateLabel, place: Place
   return place ? { ...label, to: { ...place, at }, ...(pays && !came && { pays }) } : label;
 }
 
-/** …and once they say what whoever takes it there gets, or, with null, that it pays nothing. */
-export function priced({ pays: _pays, ...label }: CrateLabel, pays: OreCount | null): CrateLabel {
-  return pays && goesTo(label) ? { ...label, pays } : label;
-}
+/** …and with this for whoever takes it there, or, once they have, with what they got. */
+export const priced = ({ pays: _pays, ...label }: CrateLabel, pays: OreCount): CrateLabel => (oreTotal(pays) > 0 ? { ...label, pays } : label);
 /** What that comes to: no more than there is in it by then. */
 export const paysNow = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): OreCount => (goesTo(label) && label.pays ? leastOre(label.pays, ore) : noOre());
 /** …for the player with this key: nobody pays themselves. */
@@ -56,9 +54,7 @@ export function lifted(label: CrateLabel, key: string): CrateLabel {
 
 /** …and once they have set it down where it goes, and it has paid them this. (Nobody has to tell the
  *  owner that they brought it themselves.) */
-export function broughtBy({ pays: _pays, ...label }: CrateLabel, who: Named, paid: OreCount): CrateLabel {
-  return who.key === label.by.key ? sent(label, null, 0) : { ...label, ...(oreTotal(paid) > 0 && { pays: paid }), came: who };
-}
+export const broughtBy = (label: CrateLabel, who: Named, paid: OreCount): CrateLabel => (who.key === label.by.key ? sent(label, null, 0) : { ...priced(label, paid), came: who });
 
 /** Is it the same crate on the same way there, wherever it is by now, and whatever it is called
  *  there? */

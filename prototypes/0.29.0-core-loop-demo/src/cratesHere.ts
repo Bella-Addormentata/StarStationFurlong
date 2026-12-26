@@ -282,8 +282,8 @@ export function sendTo(id: string, place: Place | null, now = Date.now()): void 
   if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)?.room !== place?.room) writeCrate(id, sent(crate.label, place, now));
 }
 
-/** 📮 And let whoever takes it there have so much of what is in it, or, with null, nothing. */
-export function payFor(id: string, pays: OreCount | null): void {
+/** 📮 And let whoever takes it there have so much of what is in it. */
+export function payFor(id: string, pays: OreCount): void {
   const crate = crateOf(id);
   if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)) writeCrate(id, priced(crate.label, pays));
 }

@@ -671,12 +671,18 @@ describe('a crate itself', () => {
     // It stays that for another stop, and is over with being sent, or once they take it back.
     sendTo(id, { ...moon, room: 'mars-dock' }, 11);
     expect(pays()).toEqual(oreOf({ ice: 2 }));
-    payFor(id, null);
+    payFor(id, noOre());
     expect(crateOf(id)?.label).not.toHaveProperty('pays');
     payFor(id, five);
     sendTo(id, null, 12);
     expect(pays()).toBeUndefined();
     sendTo(id, moon, 13);
+    // Once it is there it says what it paid, and nobody else can come for more.
+    writeCrate(id, { ...crateOf(id)!.label, pays: oreOf({ iron: 3 }), came: bo });
+    payFor(id, five);
+    expect(pays()).toEqual(oreOf({ iron: 3 }));
+    sendTo(id, { ...moon, room: 'mars-dock' }, 14);
+    expect(pays()).toBeUndefined();
     deleteFurnitureItem(id);
     payFor(id, five);
     payFor('crate-none', five);

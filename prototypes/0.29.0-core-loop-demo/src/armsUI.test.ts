@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import * as Y from 'yjs';
 import { stubDom } from './computedCrapsUiKit';
 
-const said = vi.hoisted(() => ({ hints: [] as string[] }));
-vi.mock('./hud', () => ({ showHint: (text: string) => { said.hints.push(text); }, updateDebugHUD: () => undefined }));
+/** What the player was told last, and for how long, ms. */
+const said = vi.hoisted(() => ({ hints: [] as string[], long: 0 }));
+vi.mock('./hud', () => ({ showHint: (text: string, ms: number) => { said.hints.push(text); said.long = ms; }, updateDebugHUD: () => undefined }));
 vi.mock('./identity', () => ({ getPlayerId: () => 'ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 /** Which of the player's tabs has their arms (armsTab.ts), and whether this one said it is done
@@ -649,7 +650,7 @@ describe('📮 a crate that somebody sends to a stop', () => {
     said.hints.length = 0;
     await down();
     const [there] = [...readAllFurniture()].flatMap(([id, { kind }]) => (kind === 'cargo-crate' ? [id] : []));
-    expect([crateOf(there)?.label.came, said.hints, says()]).toEqual([{ key: 'ann-key', name: 'Ann' }, ["📮 Bo's crate has arrived. Thank you for bringing it!"], '']);
+    expect([crateOf(there)?.label.came, said.hints, said.long, says()]).toEqual([{ key: 'ann-key', name: 'Ann' }, ["📮 Bo's crate has arrived. Thank you for bringing it!"], 5000, '']);
     // The next thing in their arms goes nowhere.
     writeFurnitureItem(piece('chair', 'armchair-left', 2.5, 0.5));
     edits = true;
@@ -674,7 +675,7 @@ describe('📮 a crate that somebody sends to a stop', () => {
     said.hints.length = 0;
     await down();
     expect(said.hints).toEqual(["📮 Bo's crate has arrived. Thank you for bringing it! You got 2 iron ore for that. Your pack is full: 3 iron ore that you earned wait for you here, on the PACK page of your phone."]);
-    expect(readPack()).toEqual(oreOf({ iron: 2, ice: 48 }));
+    expect([readPack(), said.long]).toEqual([oreOf({ iron: 2, ice: 48 }), 8000]);
   });
 });
 

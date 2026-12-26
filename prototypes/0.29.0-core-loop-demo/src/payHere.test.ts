@@ -172,7 +172,7 @@ describe('what the pack has no room for', () => {
     expect([got, rest, readPack(), earned().ore]).toEqual([oreOf({ iron: 7 }), oreOf({ iron: 3 }), oreOf({ iron: 7, ice: 43 }), oreOf({ iron: 3 })]);
     expect(await takePay()).toEqual({ took: noOre(), rest: oreOf({ iron: 3 }) });
     // (It is in the room, and counts as such.)
-    expect(unitsInCrates()).toBe(13);
+    expect([unitsInCrates(), earned().stands]).toEqual([13, true]);
     play(bo, {});
     expect([earned().ore, await takePay(), leftForMe()]).toEqual([noOre(), { took: noOre(), rest: noOre() }, []]);
     play(cy, { ice: 48 });
@@ -183,6 +183,15 @@ describe('what the pack has no room for', () => {
     expect([earned().ore, earned().owes]).toEqual([oreOf({ iron: 6 }), noOre()]);
     enter(home);
     expect(earned().ore).toEqual(noOre());
+  });
+
+  it('is still there with what they earn next, though the pack has forgotten all about it', async () => {
+    await bring(await sentCrate(20, 10), cy, { ice: 46 });
+    // (It keeps the last thousand of such books.)
+    const { crates: _, ...pack } = JSON.parse(store().get('ssf-ore-pack')!) as Record<string, unknown>;
+    store().set('ssf-ore-pack', JSON.stringify(pack));
+    expect(await bring(await sentCrate(20, 5))).toMatchObject({ got: noOre(), rest: oreOf({ iron: 5 }) });
+    expect(earned().ore).toEqual(oreOf({ iron: 11 }));
   });
 
   it('is what they hear of when they come by again, once a visit', async () => {

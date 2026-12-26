@@ -120,7 +120,7 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
         if (place !== undefined) sendTo(itemId, place);
       } else if (what.startsWith('pay:')) {
         const [, kind, n] = what.split(':');
-        payFor(itemId, kind ? asOreCount({ [kind]: Number(n) }) : null);
+        payFor(itemId, asOreCount({ [kind]: Number(n) }) ?? noOre());
       }
     },
   });

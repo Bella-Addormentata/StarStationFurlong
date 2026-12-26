@@ -150,6 +150,7 @@ it('looks up which rooms that station has once a second, and at once for another
   expect([looks(moon), looks(mars), looks(moon), looks(moon)]).toEqual([[true, 2], [false, 3], [true, 4], [true, 4]]);
   enter('elsewhere');
   expect(looks(moon)).toEqual([false, 5]);
+  expect([looks({ ...moon, station: 'mars' }), looks({ ...mars, room: moon.room }), looks(mars)]).toEqual([[false, 6], [false, 6], [false, 7]]);
   vi.mocked(performance.now).mockRestore();
 });
 
