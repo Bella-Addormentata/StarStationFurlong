@@ -3,7 +3,8 @@
  * floor round what can be picked up, the walk up to it, the bar at the top of the screen, and
  * a frame where the piece would stand that the fox has in its arms. 🛒 And the same for big
  * ones with a pallet jack: getting one, lifting with it (jackLift.ts), and letting go of it.
- * 🏬 A crate goes in the bay of a rack that the fox stands before, and comes out of one.
+ * 🏬 A crate goes in the bay of a rack that the fox stands before, and comes out of one. 📮 The bar
+ * says where one goes that is sent somewhere, and that it has come there.
  *
  * armsHere.ts does it, and armsBar.ts has the words. One of these is kept for as long as the
  * game runs (main.ts), and looks at everything once a frame.
@@ -25,6 +26,7 @@ import type { DeviceFocusHooks } from './devices';
 import { pickPiece } from './firstPersonPick';
 import type { PieceHit } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
+import { arrivedWords, goesTo } from './freight';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { frontToFox, lengthwise } from './heldView';
@@ -149,6 +151,8 @@ export class ArmsUI {
   private free: string[] = [];
   private spot: Down | null = null;
   private why: NotDown | null = null;
+  /** 📮 Is this the station that the crate goes to? */
+  private there = false;
   /** 🏬 The bay of a rack that it would stand in, or that this is about, and all that the bar said
    *  of that as it was last seen (armsHere.ts quoteFor): the next press is for that. */
   private into: InBay | undefined;
@@ -406,6 +410,7 @@ export class ArmsUI {
       }, this.deps.around);
       if (typeof down !== 'string') {
         if (was) this.glides.push(new Glide(down.id, was));
+        if (down.came) showHint(arrivedWords(down.what.crate!.label), 5000);
       } else if (still()) showHint(into && down === 'no floor' ? staysWords('gone') : notDownWords(down));
     } finally {
       this.busy = false;
@@ -516,7 +521,7 @@ export class ArmsUI {
     const [jack, into, bay] = [jackInHand(this.held), asBay(this.way?.into?.bay), asBay(this.spot?.bay)];
     if (into) return { putting: into.no };
     if (this.way && jack) return { lifting: { kind: this.way.item.kind } };
-    return this.held && !this.choosing ? { held: this.held, why: this.why, ...(bay && { bay: bay.no, due: oreTotal(dueOf(cargo(this.held), this.deps.around).ore) }) } : { choosing: jack ? 'jack' : 'arms' };
+    return this.held && !this.choosing ? { held: this.held, why: this.why, there: this.there, ...(bay && { bay: bay.no, due: oreTotal(dueOf(cargo(this.held), this.deps.around).ore) }) } : { choosing: jack ? 'jack' : 'arms' };
   }
 
   /** Nobody picks anything out, or walks up to it, and nothing is lifted any more. */
@@ -565,6 +570,8 @@ export class ArmsUI {
     if (!look && (stood === this.stood || now - this.steppedAt < STEP_MS)) return;
     this.steppedAt = now;
     this.stood = stood;
+    const to = what.crate && goesTo(what.crate.label);
+    if (look) this.there = !!to && this.deps.around.isAt(to);
     const into = this.bayAhead(what);
     if (!into) this.bay = 0;
     this.into = into;

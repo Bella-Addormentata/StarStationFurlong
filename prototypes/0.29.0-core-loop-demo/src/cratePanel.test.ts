@@ -14,13 +14,16 @@ const ann = { key: 'ann-key', name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
 const cy = { key: 'cy-key', name: 'Cy <3' };
 const label = (opens: CrateLabel['opens'] = [], by = ann): CrateLabel => ({ by, at: 1, opens });
+/** The same on its way to the Moon. */
+const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
+const going = (opens?: CrateLabel['opens']): CrateLabel => ({ ...label(opens), to: { ...moon, at: 9 } });
 const crate = (cargo: Partial<Cargo> = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
   ({ id: 'crate-a', label: label(opens), ore: { ...noOre(), ...cargo }, owes: noOre(), stands: true, ...more });
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], lift: false, away: false, refused: '', ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], stops: [], lift: false, away: false, refused: '', ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
@@ -37,6 +40,12 @@ describe('the plate on a crate', () => {
     expect(plateWords(label([bo, cy]))).toEqual(['ANN', 'FOR BO and CY <3']);
     expect(plateWords(label([bo, cy, ann]))).toEqual(['ANN', 'FOR BO, CY <3 +1']);
   });
+
+  it('📮 has where it goes on it first, and then whose it is, until it is there', () => {
+    expect(plateWords(going())).toEqual(['MOON BASE', 'FROM ANN']);
+    expect([plateWords(going([bo])), plateWords(going('all'))]).toEqual([['MOON BASE', 'FROM ANN, FOR BO'], ['MOON BASE', 'FROM ANN, FOR EVERYBODY']]);
+    expect(plateWords({ ...going([bo]), came: cy })).toEqual(['ANN', 'FOR BO']);
+  });
 });
 
 describe('whose it is and who opens it', () => {
@@ -50,12 +59,16 @@ describe('whose it is and who opens it', () => {
   });
 
   it('is a friend’s to hear of as they come in', () => {
-    expect(leftForYou([crate({ iron: 20, ice: 1 }, [bo])])).toBe('📦 Ann left a crate here for you: 20 iron ore and 1 ice.');
-    expect(leftForYou([crate({ iron: 1 }, [bo]), crate({ iron: 2 }, [bo])])).toBe('📦 2 crates here have your name on them.');
+    expect(leftForYou([crate({ iron: 20, ice: 1 }, [bo])], 'bo-key')).toBe('📦 Ann left a crate here for you: 20 iron ore and 1 ice.');
+    expect(leftForYou([crate({ iron: 1 }, [bo]), crate({ iron: 2 }, [bo])], 'bo-key')).toBe('📦 2 crates here have your name on them.');
     // 🎁 Sacks have words of their own, but for those that they hear of together with a crate.
     const sack = { ...crate({ iron: 3 }, [bo]), id: 'sack-a' };
-    expect(leftForYou([sack])).toBe('🎁 Ann has something for you: 3 iron ore. Click the sack with your name on it to take it.');
-    expect(leftForYou([crate({ iron: 1 }, [bo]), sack])).toBe('📦 2 crates and sacks here have your name on them.');
+    expect(leftForYou([sack], 'bo-key')).toBe('🎁 Ann has something for you: 3 iron ore. Click the sack with your name on it to take it.');
+    expect(leftForYou([crate({ iron: 1 }, [bo]), sack], 'bo-key')).toBe('📦 2 crates and sacks here have your name on them.');
+    // 📮 And one that was sent has more to say.
+    const sent = crate({ iron: 1 }, [], { label: { ...going([bo]), came: cy } });
+    expect([leftForYou([sent], 'bo-key'), leftForYou([sent], 'ann-key'), leftForYou([sent, sent], 'bo-key')]).toEqual([
+      '📮 Cy <3 brought you a crate from Ann: 1 iron ore.', '📮 Cy <3 brought your crate here: 1 iron ore.', '📦 2 crates here have your name on them.']);
   });
 });
 
@@ -179,6 +192,32 @@ describe('the panel', () => {
     expect([mine([]), mine([bo, cy]), mine('all')].map(picked)).toEqual([['for:nobody'], ['for:bo-key', 'for:cy-key'], ['for:all']]);
     expect(cratePanelHtml(at(mine([cy])))).toMatch(/Only you and Cy &lt;3 can open it.*CY &lt;3/s);
     expect(words(mine([cy]))).not.toContain('names fit on it');
+  });
+
+  it('📮 has its owner send it to a stop, if there is one to pick, or keep it here', () => {
+    const mars = { station: 'mars', room: 'mars-dock', name: 'Mars <b>' };
+    const sends = (over: Partial<CrateState>): string[] => buttons(over).filter((what) => what.startsWith('send:'));
+    expect(sends({})).toEqual([]);
+    expect(sends({ stops: [moon, mars] })).toEqual(['send:', 'send:moon-dock', 'send:mars-dock']);
+    expect(picked({ stops: [moon, mars] })).toEqual(['for:nobody', 'send:']);
+    expect(words({ stops: [moon, mars] })).toMatch(/SEND IT TO a stop of a ferry\? NOWHERE MOON BASE MARS &lt;B&gt; Then anybody who goes there can take it along for you\.$/);
+    const sent = { crate: crate({}, [], { label: going() }) };
+    expect(picked({ ...sent, stops: [mars, moon] })).toEqual(['for:nobody', 'send:moon-dock']);
+    expect(words({ ...sent, stops: [mars, moon] })).toMatch(/MOON BASE Anybody can pick it up now, to take it there\. It stays shut to who may not open it\.$/);
+    // It was sent there from somewhere else, and there is no such stop here.
+    expect([sends({ ...sent, stops: [mars] }), sends(sent)]).toEqual([['send:', 'send:mars-dock', 'send:moon-dock'], ['send:', 'send:moon-dock']]);
+    // Once it is there it goes nowhere any more.
+    const there = { crate: crate({}, [], { label: { ...going(), came: bo } }) };
+    expect([sends(there), picked({ ...there, stops: [mars] })]).toEqual([[], ['for:nobody', 'send:']]);
+    // That is for nobody else to say.
+    expect(sends({ ...sent, me: 'bo-key', stops: [mars, moon] })).toEqual([]);
+  });
+
+  it('📮 says where it goes, or who brought it', () => {
+    const says = (over: Partial<CrateLabel>): string => words({ me: 'bo-key', crate: crate({}, [], { label: { ...going([bo]), ...over } }) });
+    expect(says({})).toContain('Only you and Ann can open it. 📮 It goes to Moon base. Whoever goes there can take it along. IT IS EMPTY');
+    expect(says({ came: cy })).toContain('Only you and Ann can open it. 📮 Cy &lt;3 brought it here. IT IS EMPTY');
+    expect(says({ to: undefined })).toContain('Only you and Ann can open it. IT IS EMPTY');
   });
 
   it('has only those on it to take off once no more names fit', () => {

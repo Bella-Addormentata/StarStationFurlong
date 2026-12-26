@@ -49,6 +49,21 @@ it('🏬 has a crate put in the bay of a rack, or in another one', () => {
   expect([words({ putting: 0 }), buttons({ putting: 0 })]).toEqual(['🏬 Putting it in bay 1… CANCEL', ['cancel']]);
 });
 
+it('📮 says where a crate goes that somebody sends, and that this is it', () => {
+  const to = { station: 'moon', room: 'moon-dock', name: 'Moon <b>', at: 9 };
+  const { kind, crate: { label, ore } } = crate(oreOf({ iron: 3 })) as Required<Held>;
+  const sent: Held = { kind, crate: { label: { ...label, to }, ore } };
+  expect([withThem(sent), withThem(jack(sent))]).toEqual(['✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;.', '🛒 On your pallet jack: a crate with 3 iron ore for Moon &lt;b&gt;.']);
+  const state = { held: sent, why: null, there: true };
+  expect([words(state), words({ ...state, there: false })]).toEqual([
+    '✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;. It goes here: set it down anywhere in this station. ↻ TURN SET IT DOWN',
+    '✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;. ↻ TURN SET IT DOWN']);
+  // What keeps it there comes first.
+  expect(words({ ...state, why: 'many' })).not.toContain('It goes here');
+  // Who may open it has it, once it is there.
+  expect(withThem({ kind, crate: { label: { ...label, to, came: { key: 'cy', name: 'Cy' } }, ore } })).toBe('✋ In your arms: a crate with 3 iron ore.');
+});
+
 it('🏬 says how much of it is for the room then, or that the racks are not for the player', () => {
   const state = { held: crate(oreOf({ iron: 20 })), why: null, bay: 2 };
   expect([words({ ...state, due: 1 }), words({ ...state, due: 2 }), words({ ...state, due: 0 })].map((said) => said.replace('✋ In your arms: a crate with 20 iron ore. ', ''))).toEqual([
@@ -61,7 +76,7 @@ it('🏬 says how much of it is for the room then, or that the racks are not for
 
 it('has a sentence for every reason', () => {
   const stays: Stays[] = ['coming', 'bare', 'elsewhere', 'full', 'loaded', 'second', 'gone', 'fixed', 'big', 'heavy', 'shut', 'not yours', 'drawers', 'crates', 'last', 'in use', 'route', 'unsaved'];
-  const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'route', 'many', 'racks', 'load', 'no floor', 'unsaved'];
+  const down: NotDown[] = ['coming', 'bare', 'elsewhere', 'empty', 'not yours', 'route', 'many', 'racks', 'share', 'load', 'no floor', 'unsaved'];
   const seats = [{ kind: 'parasol' } as const, jack(), jack({ kind: 'sofa-back' })].map((held) => noSeatWords(held, 'sit down'));
   const all = [...stays.map(staysWords), ...down.map(notDownWords), ...seats];
   for (const text of all) expect(text).toMatch(/^[A-Z][^<]+\.$/);

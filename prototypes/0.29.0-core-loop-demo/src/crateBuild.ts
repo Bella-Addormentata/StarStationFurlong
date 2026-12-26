@@ -13,6 +13,7 @@ import { CARGO, unitsOf } from './cargo';
 import type { Cargo } from './cargo';
 import type { Crate } from './crates';
 import { plateWords } from './cratePanel';
+import { goesTo } from './freight';
 import type { BuildCtx } from './furniture';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { heap } from './minerGear';
@@ -62,9 +63,12 @@ const PLATE_THICK = 2.3;
 
 interface CrateLook {
   fill(cargo: Cargo): void;
-  /** What the plate says, in two lines. */
-  say(words: readonly [string, string]): void;
+  /** What the plate says, in two lines, 📮 and whether that is where it goes. */
+  say(words: readonly [string, string], sent: boolean): void;
 }
+
+/** 📮 The plate of one that is sent somewhere is seen from afar. */
+const SENT = { ground: '#f5c518', edge: '#14181e', ink: '#14181e', small: '#4a3a00' } as const;
 
 export function buildCrate({ m, place, attach }: BuildCtx): void {
   const [half, sideY] = [WIDE / 2, (TALL + FLOOR_Y) / 2];
@@ -132,10 +136,10 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
       ore.instanceColor!.needsUpdate = true;
     },
-    say(words) {
+    say(words, sent) {
       if (words.join('\n') === shown) return;
       shown = words.join('\n');
-      paintPlate(canvas.getContext('2d')!, PLATE, words);
+      paintPlate(canvas.getContext('2d')!, PLATE, words, sent ? SENT : undefined);
       map.needsUpdate = true;
     },
   };
@@ -173,6 +177,6 @@ export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'or
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
     look?.fill(crate?.ore ?? noOre());
-    look?.say(crate ? plateWords(crate.label) : ['', '']);
+    look?.say(crate ? plateWords(crate.label) : ['', ''], !!crate && goesTo(crate.label) !== null);
   });
 }

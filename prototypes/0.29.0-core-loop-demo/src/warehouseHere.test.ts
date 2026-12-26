@@ -68,7 +68,7 @@ function meet(one: Y.Doc, other: Y.Doc): void {
   Y.applyUpdate(other, Y.encodeStateAsUpdate(one));
 }
 const piece = (id: string, kind: FurnitureItem['kind'], x: number, z: number): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
-const around: Around = { editsRoom: edits, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity };
+const around: Around = { editsRoom: edits, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt: () => false };
 const at = (over: Partial<AtCrate> = {}): AtCrate => ({ left: () => Infinity, editsRoom: edits, back: noOre(), ...over });
 /** A crate of this player's, in this bay or on the floor. */
 function crate(bay?: number): string {

@@ -142,6 +142,7 @@ import {
   readShipRoute,
   writeRouteCheckpoint,
   type HoldCheckpoint,
+  type RouteBerth,
   type RouteCheckpoint,
   type RouteStop,
   type ShipRoute,
@@ -949,6 +950,12 @@ export interface RouteKeeper {
   reset(): void;
 }
 
+/** What tells one station from another in a stop of a route. */
+export interface StopPlace {
+  stationId: string;
+  berth: Pick<RouteBerth, 'roomId'>;
+}
+
 /**
  * "Is this room part of the stop's station?", as the keeper and the
  * timetable's live-dock reader (main.ts) both ask it: the stop's berth room,
@@ -958,10 +965,10 @@ export interface RouteKeeper {
  * stop's set is worked out once per predicate: make one per read. `atlasAt`
  * gives the atlas to go by around a room, where not this game's own.
  */
-export function sameStationReader(
-  stationOf: (stop: RouteStop) => Pick<StationDestination, 'berth' | 'berths'> | null = directoryStationFor,
+export function sameStationReader<Stop extends StopPlace = RouteStop>(
+  stationOf: (stop: Stop) => Pick<StationDestination, 'berth' | 'berths'> | null = directoryStationFor,
   atlasAt?: (roomId: string) => ReturnType<typeof readAtlas>,
-): (stop: RouteStop, roomId: string) => boolean {
+): (stop: Stop, roomId: string) => boolean {
   const rooms = new Map<string, Set<string>>();
   let atlas: ReturnType<typeof readAtlas> | null = null;
   return (stop, roomId) => {
@@ -990,7 +997,7 @@ export function sameStationReader(
 
 /** The stop's station in this game's directory: by the stop's own id (read
  *  as this install's), else by the station its berth room belongs to. */
-export function directoryStationFor(stop: RouteStop): StationDestination | null {
+export function directoryStationFor(stop: StopPlace): StationDestination | null {
   const list = listStations();
   const id = localStationId(stop.stationId);
   if (isKnownStation(id)) return list.find((s) => s.id === id) ?? null;
@@ -1003,7 +1010,7 @@ export function directoryStationFor(stop: RouteStop): StationDestination | null 
  *  room's own doors, each read past the snapshot's cap
  *  (doorsDoc.readPhysicalDoors): a peer's flood can neither hide a dock from
  *  the keeper nor pass for one. */
-function liveBerthDocks(): Array<{ doorId: string; roomId: string; dockedAt: number }> {
+export function liveBerthDocks(): Array<{ doorId: string; roomId: string; dockedAt: number }> {
   const out: Array<{ doorId: string; roomId: string; dockedAt: number }> = [];
   for (const [doorId, rec] of readPhysicalDoors()) {
     if (rec.paired !== true || !rec.connectedRoomAddress) continue;

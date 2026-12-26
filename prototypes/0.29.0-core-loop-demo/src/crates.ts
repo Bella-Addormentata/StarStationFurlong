@@ -18,7 +18,8 @@
  * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
  * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
  * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
- * (swapsHere.ts).
+ * (swapsHere.ts). 📮 A crate can be sent somewhere, for whoever goes there to take it along
+ * (freight.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -36,12 +37,20 @@ export const MAX_CRATES = 24;
 export const MAX_NAMED = 8;
 /** Most units taken for real in all the crates of a room together, whatever others wrote. */
 export const MOST_CRATED = 1_000_000;
-/** As long as a player's name may be (identity.ts). */
+/** As long as a player's name may be (identity.ts), and a station's (stations.ts). */
 const MAX_NAME = 24;
+const MAX_PLACE = 64;
 
 /** A player, by their identity key, with the name they had. */
 export interface Named {
   key: string;
+  name: string;
+}
+
+/** 📮 A station: its id, the room that ferries dock at there, and the name it had. */
+export interface Place {
+  station: string;
+  room: string;
   name: string;
 }
 
@@ -59,6 +68,11 @@ export interface CrateLabel {
   /** …and in which turn they have that: whoever claims it after the first has left it does so in
    *  the second (cratesDoc.ts turnAt). */
   turn?: number;
+  /** 📮 Where it is sent, and since when, ms, and how often who had brought it there has taken it
+   *  up again since… */
+  to?: Place & { at: number; again?: number };
+  /** …and who brought it there: with that it has arrived. */
+  came?: Named;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -175,12 +189,24 @@ const isTurn = (value: unknown): value is number => Number.isSafeInteger(value) 
 export const asOpens = (value: unknown): CrateLabel['opens'] =>
   (value === 'all' ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : []);
 
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 128;
+const isTime = (value: unknown): value is number => Number.isFinite(value);
+
+/** 📮 Where one is sent, or null for anything else. */
+function asSent(value: unknown): CrateLabel['to'] | null {
+  const { station, room, name, at, again } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
+  return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at, ...(isTurn(again) && { again }) } : null;
+}
+
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
-  const owner = asNamed(by);
-  if (!owner || typeof at !== 'number' || !Number.isFinite(at)) return null;
-  return { by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }) };
+  const { by, at, opens, berth, turn, to, came } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const [owner, sent] = [asNamed(by), asSent(to)];
+  if (!owner || !isTime(at)) return null;
+  const brought = sent && asNamed(came);
+  return {
+    by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }), ...(sent && { to: sent }), ...(brought && { came: brought }),
+  };
 }
 
 /** A pack's count for a crate out of a record, or null for anything else. It has no upper

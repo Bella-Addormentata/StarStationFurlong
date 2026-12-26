@@ -12,6 +12,10 @@
  *   `lets:<id>`        → 🧰 who may take out whatever is in a trunk, as who may edit the room
  *                        says. (What it says on that is the same whoever uses it first.)
  *   `things:<trunk>`   → 🧰 the tools and outfits in a trunk (items.ts)
+ *   `took:<id>`, `there:<id>`
+ *                      → 📮 who took a crate along from here that was sent somewhere, and who set
+ *                        it down there, as far as anybody here knows
+ *   `told:<id>`        → 📮 which of those its owner heard of last
  *
  * Where a crate stands is in the `furniture` map, under the same id, as for any other
  * piece (furnitureDoc.ts). One that has no place there was put away: by the room's owner,
@@ -36,12 +40,14 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isMat,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isMat,
   isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
-import type { Crate, CrateCount, CrateLabel } from './crates';
+import type { Crate, CrateCount, CrateLabel, Named } from './crates';
+import { goesTo, wayOf } from './freight';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
+import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 import { RACK, asBay } from './racks';
@@ -53,6 +59,7 @@ import { dealsIn } from './swapsDoc';
 const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16})$/;
 const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
+const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
  *  heard of the claim may have written it down again, as of later. cratesHere.ts settleCrates) */
@@ -265,6 +272,57 @@ export const thingsNoted = (piece: string): unknown => (docAlive() ? boundDoc!.g
 export function noteThings(piece: string, things: ReadonlyArray<string | null>): void {
   if (docAlive()) boundDoc!.getMap('crates').set(`things:${piece}`, things);
 }
+
+/** 📮 What somebody did with a crate that was sent somewhere (freight.ts): they took it along from
+ *  here, or set it down there. */
+export type Freighted = 'took' | 'there';
+
+/** What the room has down of one on the way that its label has it on. (Whoever sends it once more,
+ *  or has another crate that is called the same, starts anew.) Each is a record of its own, as
+ *  players who are out of touch may write them at the same time. */
+function freightNote(what: Freighted | 'told', { id, label: { to } }: Pick<Crate, 'id' | 'label'>): { who?: unknown; last?: unknown } | null {
+  const note = ((docAlive() && boundDoc!.getMap('crates').get(`${what}:${id}`)) || {}) as { who?: unknown; last?: unknown; at?: unknown };
+  return to && note.at === to.at ? note : null;
+}
+
+/** 📮 Who did that with it, as far as the room knows, or null… */
+export const whoFreighted = (what: Freighted, crate: Pick<Crate, 'id' | 'label'>): Named | null => asNamed(freightNote(what, crate)?.who);
+/** …write that down, or that nobody did… */
+export function noteFreighted(what: Freighted, { id, label: { to } }: Pick<Crate, 'id' | 'label'>, who: Named | null): void {
+  if (!docAlive()) return;
+  if (who && to) boundDoc!.getMap('crates').set(`${what}:${id}`, { who, at: to.at });
+  else boundDoc!.getMap('crates').delete(`${what}:${id}`);
+}
+/** …and that this player took it along, if anybody sends it somewhere, but for its owner. (By what
+ *  it says on it at this very moment: movesDoc.ts may have written that just now.) */
+export function takeAlong(id: string): void {
+  const label = docAlive() ? asCrateLabel(boundDoc!.getMap('crates').get(`crate:${id}`)) : null;
+  if (!label || !goesTo(label)) return;
+  const who: Named = { key: getIdentityPub(), name: getPlayerName() };
+  noteFreighted('took', { id, label }, who.key === label.by.key ? null : who);
+}
+
+/** …and that it is here again, whatever it was called here before: nobody has it with them any more.
+ *  (Whatever became of it in here after that, it would be on its way for good otherwise.) */
+export function noteBack(label: CrateLabel): void {
+  const [map, way] = [boundDoc!.getMap('crates'), wayOf(label)];
+  for (const id of way ? [...map.keys()].flatMap((key) => TOOK.exec(key)?.[1] ?? []) : []) {
+    const was = asCrateLabel(map.get(`crate:${id}`));
+    if (was && wayOf(was) === way) for (const what of ['took', 'there', 'told']) map.delete(`${what}:${id}`);
+  }
+}
+
+/** 📮 What its owner heard of that last, and the key of who did it; or null for nothing… */
+export function toldFreight(crate: Pick<Crate, 'id' | 'label'>): { last: Freighted; who: string } | null {
+  const { last, who } = freightNote('told', crate) ?? {};
+  return (last === 'took' || last === 'there') && typeof who === 'string' ? { last, who } : null;
+}
+/** …and write that down. */
+export function noteToldFreight({ id, label: { to } }: Pick<Crate, 'id' | 'label'>, last: Freighted, { key: who }: Named): void {
+  if (docAlive() && to) boundDoc!.getMap('crates').set(`told:${id}`, { last, who, at: to.at });
+}
+/** 📮 Somebody took it along from here, and its owner has not heard yet that it got there. */
+export const isOnItsWay = (crate: Crate): boolean => !crate.stands && whoFreighted('took', crate) !== null && toldFreight(crate)?.last !== 'there';
 
 /** Write what it says on a crate, and where it stands if `item` says so, both at once. */
 export function writeCrate(id: string, label: CrateLabel, item?: FurnitureItem): void {

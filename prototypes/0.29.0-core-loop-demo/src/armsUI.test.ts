@@ -57,7 +57,7 @@ let scene: THREE.Scene;
 let arms: ArmsUI;
 let bar: { innerHTML: string; style: Record<string, string>; press(what: string): Promise<void> };
 /** What this game's room is like for the player. */
-let [edits, atHand, vat] = [true, true, false];
+let [edits, atHand, vat, isThere] = [true, true, false, false];
 let changes = 0;
 let otherTab: (e: unknown) => void = () => undefined;
 let comesOrGoes = (): void => undefined;
@@ -155,7 +155,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   store.clear();
-  [edits, atHand, vat, changes] = [true, true, false, 0];
+  [edits, atHand, vat, isThere, changes] = [true, true, false, false, 0];
   [tab.has, tab.done] = [true, []];
   setRoomStateArrivedCheck(() => true);
   bindFloorPlan(new Y.Doc()); // 12 × 12 m
@@ -167,7 +167,7 @@ beforeEach(() => {
   const world = { getPlayer: () => player, getRemotePlayerPositions: () => [], furnitureGroups: groups } as unknown as World;
   arms = new Arms({
     world, scene, atHand: () => atHand, changed: () => { changes++; },
-    around: { editsRoom: () => edits, inUse: (id) => id === 'taken', kept: () => null, barred: () => false, left: () => Infinity },
+    around: { editsRoom: () => edits, inUse: (id) => id === 'taken', kept: () => null, barred: () => false, left: () => Infinity, isAt: () => isThere },
   });
   arms.update(clock);
   said.hints.length = 0;
@@ -557,7 +557,7 @@ describe('something in the arms', () => {
     await pickUpChair();
     const before = arms.shown();
     const { world } = (arms as unknown as { deps: { world: World } }).deps;
-    arms = new Arms({ world, scene, atHand: () => true, changed: () => {}, around: { editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => 0 } });
+    arms = new Arms({ world, scene, atHand: () => true, changed: () => {}, around: { editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => 0, isAt: () => false } });
     arms.update(clock += 50);
     expect(arms.shown()).toEqual(before);
     expect(before?.turn).toBe(frontToFox('armchair-left'));
@@ -616,6 +616,63 @@ describe('the key', () => {
     arms.key();
     await run(0.1);
     expect(crateOf(id)).toMatchObject({ stands: true, ore: { iron: 9 } });
+  });
+});
+
+describe('📮 a crate that somebody sends to a stop', () => {
+  const to = { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 };
+  const bo = { key: 'bo-key', name: 'Bo' };
+  const down = async (): Promise<void> => {
+    await run(0.6, () => player.getDevicePhase() === 'NONE');
+    arms.key();
+    await run(0.1);
+  };
+
+  it('is carried there by anybody, who is told as they come there, and thanked', async () => {
+    writeCrate('crate-b', { by: bo, at: 1, opens: [], to }, piece('crate-b', 'cargo-crate', 0.5, 0.5));
+    edits = false;
+    standAt(-0.6, 0.5, Math.PI / 2);
+    arms.key();
+    await run(4, () => holds());
+    expect(arms.shown()).toMatchObject({ kind: 'cargo-crate', crate: { label: { by: bo, to } } });
+    await run(0.6);
+    expect(says()).toBe('✋ In your arms: an empty crate for Moon base. ↻ TURN SET IT DOWN');
+    said.hints.length = 0;
+    await down();
+    expect([crateOf('crate-b')?.label.came, said.hints]).toEqual([undefined, []]);
+    arms.key();
+    await run(4, () => holds());
+    enter('moon-dock', piece('sofa', 'sofa-back', 0, -4));
+    isThere = true;
+    await run(0.6);
+    expect(says()).toBe('✋ In your arms: an empty crate for Moon base. It goes here: set it down anywhere in this station. ↻ TURN SET IT DOWN');
+    said.hints.length = 0;
+    await down();
+    const [there] = [...readAllFurniture()].flatMap(([id, { kind }]) => (kind === 'cargo-crate' ? [id] : []));
+    expect([crateOf(there)?.label.came, said.hints, says()]).toEqual([{ key: 'ann-key', name: 'Ann' }, ["📮 Bo's crate has arrived. Thank you for bringing it!"], '']);
+    // The next thing in their arms goes nowhere.
+    writeFurnitureItem(piece('chair', 'armchair-left', 2.5, 0.5));
+    edits = true;
+    arms.pick('chair');
+    await run(6, () => holds());
+    await run(0.6);
+    expect(says()).toBe('✋ In your arms: an armchair. ↻ TURN SET IT DOWN');
+  });
+
+  it('is asked for only twice a second whether this is the place', async () => {
+    writeCrate('crate-b', { by: bo, at: 1, opens: [], to }, piece('crate-b', 'cargo-crate', 0.5, 0.5));
+    standAt(-0.6, 0.5, Math.PI / 2);
+    arms.key();
+    await run(4, () => holds());
+    await run(0.6);
+    const { around } = (arms as unknown as { deps: { around: { isAt(place: unknown): boolean } } }).deps;
+    const asked = vi.spyOn(around, 'isAt');
+    for (let i = 0; i < 20; i++) {
+      standAt(-0.6 - i * 0.2, 0.5, Math.PI / 2);
+      await run(0.1);
+    }
+    expect(asked.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(asked).toHaveBeenCalledWith(to);
   });
 });
 
