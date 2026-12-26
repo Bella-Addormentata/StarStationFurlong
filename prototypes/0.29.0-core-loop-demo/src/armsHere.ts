@@ -202,7 +202,7 @@ export const dueOf = (what: Carried | null, { editsRoom }: Pick<Around, 'editsRo
  *  quoteOf). '' for anything else: that goes in none. */
 export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom'>): string {
   if (!what?.crate) return '';
-  return quoteOf([what.id, ...Object.values(what.crate.ore)].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
+  return quoteOf([what.id, ...Object.entries(what.crate.ore).flat()].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
 }
 
 /** Write this down where there is floor for it: what is in the player's arms, or on their jack,

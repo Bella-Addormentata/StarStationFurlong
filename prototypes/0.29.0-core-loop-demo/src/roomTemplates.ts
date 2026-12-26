@@ -57,7 +57,8 @@ export type TemplateCategory =
   | "casino"
   | "pool"
   | "deck"
-  | "party";
+  | "party"
+  | "warehouse";
 
 export interface RoomTemplate {
   /** Unique variant id, `${category}-${n}` (e.g. "casino-1", "pool-2"). */
@@ -187,12 +188,15 @@ function pointInAny(x: number, z: number, boxes: readonly Box[]): boolean {
  *  fitted set lands, so no piece stands in a doorway or its approach in a
  *  room whose doors were moved (Copilot review, PR #169). The doors come
  *  from the room's layout, not from a wall's centre. */
-function doorLanes(halfX: number, halfZ: number): Box[] {
-  const HALF_W = 1.12; // the 2 m opening + a post each side
-  const LANE = 0.8; // metres into the room kept clear — the doorway and its
+function doorLanes(
+  halfX: number,
+  halfZ: number,
+  HALF_W = 1.12, // the 2 m opening + a post each side
+  LANE = 0.8, // metres into the room kept clear — the doorway and its
   // threshold. Deeper lanes evicted the pergola's near post and, in a 2×2
   // room, the sea; the door FRONTS themselves are protected as stand-points
   // (+ ADD boxes them, PLACE keeps the lane), which is what reachability needs.
+): Box[] {
   return roomDoorPoints().map((d) => {
     const onZ = Math.abs(Math.abs(d.z) - halfZ) < Math.abs(Math.abs(d.x) - halfX); // a north/south wall
     if (onZ) {
@@ -467,6 +471,29 @@ function layoutBeachParty(half: { halfX: number; halfZ: number }, seed: readonly
   return placeFitting(ordered, halfX, halfZ, "beach", seed);
 }
 
+/**
+ * 🏬 A warehouse, fitted to its room: a row of racks along either long side, and between them rows
+ * that stand back to back, with aisles that are as wide as those or wider. One can walk round the
+ * rows at both ends, and at one of them a pallet jack stands and has room to turn. A module of
+ * 12 × 12 m has 24 racks that way, less what would stand right before a door.
+ */
+function layoutWarehouse({ halfX, halfZ }: { halfX: number; halfZ: number }, seed: readonly Box[] = []): FurnitureItem[] {
+  const TO_WALK = 1;
+  const TO_TURN = 3;
+  const pairs = Math.floor(halfZ / 2) - 1;
+  const aisle = (2 * halfZ - 2 - 2 * pairs) / (pairs + 1);
+  // (On the squares of the floor, as EDIT ROOM puts them.)
+  const middles = Array.from({ length: pairs }, (_, i) => Math.round(2 - halfZ + aisle * (i + 1) + 2 * i));
+  const rows = [0.5 - halfZ, ...middles.flatMap((z) => [z - 0.5, z + 0.5]), halfZ - 0.5];
+  const specs: PlacementSpec[] = [];
+  for (const z of rows) {
+    for (let x = 1 + TO_WALK - halfX; x + 1 <= halfX - TO_TURN; x += 2) specs.push({ kind: "cargo-rack", off: [x, z], hugWall: true });
+  }
+  // A fox has to be able to stand at each door.
+  const doors = doorLanes(halfX, halfZ, 0.5, 2);
+  return placeFitting([{ kind: "pallet-jack", at: [1, -1], off: [-1.5, 3] }, ...specs], halfX, halfZ, "warehouse", [...seed, ...doors]);
+}
+
 /** Clone so applying a template never aliases the shared manifest arrays. */
 function cloneItems(items: FurnitureItem[]): FurnitureItem[] {
   return items.map((i) => ({
@@ -675,6 +702,19 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
     ],
 
     theme: "outdoor-deck",
+  },
+  {
+    id: "warehouse-1",
+    category: "warehouse",
+    name: "Warehouse",
+    description:
+      "Racks for up to 96 crates, back to back with aisles between them, and a pallet jack. Whoever may edit the room says who else uses them.",
+    items: [
+      { id: "warehouse-computer", kind: "wall-computer", pos: { x: 4.3, z: 5.97 }, rot: 2, movable: true },
+      ...layoutWarehouse({ halfX: 6, halfZ: 6 }),
+    ],
+    layout: layoutWarehouse,
+    theme: "interior",
   },
   // Planned variants (author via EXPORT, then paste here):
   //   casino-2 "Neon Slots Hall", casino-3 "High-Roller Salon",
