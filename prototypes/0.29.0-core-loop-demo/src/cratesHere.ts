@@ -17,7 +17,7 @@
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -33,7 +33,7 @@ import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
-import { matOf } from './swaps';
+import { matOf, twinOf } from './swaps';
 import { noteMade as noteSwap } from './swapsDoc';
 import { alongIn, alongOut, dueHere, goesAway, mayUse, noteAtRack, noteGiven } from './warehouseHere';
 
@@ -201,7 +201,8 @@ export function settleMade(): void {
  *  as another tab of theirs may have filled up the ship by then. One that the room never
  *  heard of, as this player's game was cut off, or that it lost, is written down again as
  *  put away, with what they put in it and took out. (🗄️ A drawer is where it was, unless
- *  somebody has claimed that one since.) */
+ *  somebody has claimed that one since. 🤝 And a mat has both of its sides again, though their
+ *  pack may know of one alone.) */
 export function settleCrates(now = Date.now()): void {
   if (!roomStateHere()) return;
   settleMade();
@@ -209,10 +210,12 @@ export function settleCrates(now = Date.now()): void {
   const here = new Set(crates().map(({ id }) => id));
   atOnce(() => {
     for (const [id, { room: of, label, made: swapped, ...all }] of mine) {
-      const lost = !here.has(id) && room !== '' && of === room && (isShare(id) || !!swapped || oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0);
+      const lost = !here.has(id) && room !== '' && of === room && (isShare(id) || isSwap(id) || oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0);
       if (lost) writeCrate(id, isDrawer(id) ? { ...label, at: now } : label);
       if (!lost && !here.has(id)) continue;
       noteCrateCount(id, pack, all);
+      const twin = isSwap(id) ? twinOf(id, label) : null;
+      if (twin && !here.has(twin.id)) writeCrate(twin.id, twin.label);
       for (const [by, round] of Object.entries(swapped ?? {})) noteSwap(matOf(id), by, round);
     }
     const own = parts.get(room);

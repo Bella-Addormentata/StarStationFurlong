@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { noOre, oreOf } from './ore';
 import {
-  allOn, asRound, asSaid, asSides, canSwap, dealOf, decided, isBound, isOk, matOf, otherSide, sameSides, shared, sideFor, sideOf, sidesOf, swapIds, swapped,
+  allOn, asRound, asSaid, asSides, canSwap, dealOf, decided, isBound, isOk, matOf, otherSide, sameSides, shared, sideFor, sideOf, sidesOf, swapIds, swapped, twinOf,
   type Offer, type Round, type Said, type Sides,
 } from './swaps';
 
@@ -21,6 +21,14 @@ describe('the mat of two players', () => {
     for (const id of all) expect(id).toMatch(/^(mat|swap)-\w{1,16}$/);
     const { mat, ...sides } = ids;
     expect([sidesOf(mat), matOf(sides.a), matOf(sides.b), sideOf(sides.a), sideOf(sides.b)]).toEqual([sides, mat, mat, 'a', 'b']);
+  });
+
+  it('says on either side whose the other one is, if it says who that is', () => {
+    const { a, b } = sidesOf('mat-1');
+    const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }];
+    const label = { by: ann, at: 7, opens: [bo] };
+    expect([twinOf(a, label), twinOf(b, { ...label, by: bo, opens: [ann] })]).toEqual([{ id: b, label: { by: bo, at: 7, opens: [ann] } }, { id: a, label }]);
+    expect([twinOf(a, { ...label, opens: 'all' }), twinOf(a, { ...label, opens: [] })]).toEqual([null, null]);
   });
 
   it('has a side for each of them, by their keys', () => {
