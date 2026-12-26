@@ -152,12 +152,14 @@ describe('a piece of furniture', () => {
     writeFurnitureItem(piece('panel', 'wall-computer'));
     expect(toPickUp(room())).toEqual(['stool', 'lamp', 'chair', 'table']);
     // It is no crate, which may be put away as well, as long as there is something else, 🎁 nor
-    // a sack, which is gone once somebody has what is in it, and nobody carries around.
+    // a sack, which is gone once somebody has what is in it, 🤝 nor a mat that two players swap
+    // something on, and nobody carries those around.
     enter(new Y.Doc(), 'store');
     writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
     writeFurnitureItem(piece('sack-a', 'gift-sack'));
+    writeFurnitureItem(piece('mat-a', 'swap-mat'));
     const id = await crate();
-    expect([toPickUp(room()), whyStays('sack-a', room())]).toEqual([[id], 'fixed']);
+    expect([toPickUp(room()), whyStays('sack-a', room()), whyStays('mat-a', room())]).toEqual([[id], 'fixed', 'fixed']);
     deleteFurnitureItem('stool');
     expect([toPickUp(room()), whyStays(id, room())]).toEqual([[], 'last']);
   });

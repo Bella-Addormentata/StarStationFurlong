@@ -8,7 +8,8 @@ import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import type { Round } from './swaps';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, keepPack, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -257,6 +258,32 @@ describe('the ore pack', () => {
     expect([...cratedAll().crates.keys()].slice(0, 3)).toEqual(['crate-0', 'crate-1', 'crate-2']);
   });
 
+  it('🤝 has the swaps down with what it took by them, though that is nothing, and says what it is called for good', () => {
+    // (A pack that was never kept has another name each time that it is read.)
+    expect(cratedAll().pack).not.toBe(cratedAll().pack);
+    const own = keepPack()!;
+    expect([keepPack(), cratedAll().pack, readPack()]).toEqual([own, own, noOre()]);
+    const label = { by: { key: 'bo-key', name: 'Bo' }, at: 1, opens: [] };
+    const take = (iron: number, made?: Record<string, Round>) => moveCrated({ id: 'swap-1b', label }, 'home', 'out', oreOf({ iron }), () => ({ in: oreOf({ iron: 9 }), out: noOre() }), undefined, { made });
+    const round = (n: number): Round => ({ n, a: oreOf({ ice: 2 }), b: oreOf({ iron: 3 }), before: { a: oreOf({ ice: n }), b: noOre() } });
+    const made = () => cratedAll().crates.get('swap-1b')!.made;
+    take(2, { p: round(1) });
+    expect(made()).toEqual({ p: round(1) });
+    expect([take(1, { p: round(1), q: round(4) })?.all.out, made()]).toEqual([oreOf({ iron: 3 }), { p: round(1), q: round(4) }]);
+    expect([take(0, { p: round(5) })?.all.out, made()]).toEqual([oreOf({ iron: 3 }), { p: round(5) }]);
+    // (There is none where there was no swap.)
+    moveCrated({ id: 'crate-a', label }, 'home', 'in', oreOf({ iron: 1 }), () => ({ in: noOre(), out: noOre() }));
+    expect('made' in cratedAll().crates.get('crate-a')!).toBe(false);
+    // What makes no sense as one is none, and all the rest holds.
+    const kept = JSON.parse(store.get(KEY)!);
+    for (const junk of [7, null, {}, round(4), ...[7, null, {}, { ...round(4), n: -1 }, { ...round(4), n: '4' }, { n: 4, a: {} }, { ...round(4), before: 1 }].map((p) => ({ p }))]) {
+      store.set(KEY, JSON.stringify({ ...kept, crates: { 'swap-1b': { ...kept.crates['swap-1b'], made: junk } } }));
+      expect([...cratedAll().crates]).toEqual([['swap-1b', { in: oreOf({ iron: 9 }), out: oreOf({ iron: 3 }), room: 'home', label }]]);
+    }
+    full = true;
+    expect([keepPack(), take(1, { p: round(6) })]).toEqual([null, null]);
+  });
+
   it('🏬 counts the same along with a crate that is set down, with all that is in it, and for how much the share is settled as it is carried', () => {
     const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
     const crate = { kind: 'cargo-crate' as const, id: 'crate-a', room: 'home', crate: { label, ore: oreOf({ ice: 20 }) }, settled: 5 };
@@ -313,6 +340,21 @@ describe('the ore pack', () => {
     expect([crates.size, crates.get('crate-0')?.in.iron, crates.has('crate-1'), crates.get('crate-2')?.in.iron, crates.get('new')?.in.iron]).toEqual([1024, 2, false, 1, 1]);
   });
 
+  it('🤝 forgets neither side of a mat, however many crates it was at since, and none of those for that', () => {
+    const none = (): CrateCount => ({ in: noOre(), out: noOre() });
+    const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
+    const made = { p: { n: 0, a: oreOf({ iron: 1 }), b: oreOf({ ice: 2 }), before: { a: noOre(), b: noOre() } } };
+    const sides = { 'swap-1a': { ...none(), room: 'home', label }, 'swap-1b': { ...none(), room: 'home', label, made } };
+    store.set(KEY, JSON.stringify({ iron: 9, id: 'p', crates: { ...sides, ...wasAt(1024) } }));
+    for (const id of ['crate-a', 'crate-b']) moveCrated({ id, label }, 'home', 'in', oreOf({ iron: 1 }), none);
+    const { crates } = cratedAll();
+    expect([crates.size, [...crates.keys()].slice(0, 3), crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-2'], sides['swap-1b']]);
+    // (Nor as ore goes on into a second one, or for another mat.)
+    moveCrated({ id: 'crate-c', label }, 'home', 'in', oreOf({ iron: 2 }), none, undefined, { gives: { id: 'share-x', label, ore: oreOf({ iron: 1 }), parts: 1, known: none } });
+    moveCrated({ id: 'swap-2a', label }, 'home', 'in', oreOf({ iron: 1 }), none);
+    expect([cratedAll().crates.size, [...cratedAll().crates.keys()].slice(0, 3), cratedAll().crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-5'], sides['swap-1b']]);
+  });
+
   it('is read anew only once there is something else in it, from another tab too', () => {
     const parse = vi.spyOn(JSON, 'parse');
     store.set(KEY, JSON.stringify({ iron: 1, id: 'a1' }));
@@ -345,7 +387,7 @@ describe('the ore pack', () => {
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], [7, 0]]);
     // The room next door has it by now, and its player goes on to other things.
     forgetMoves(movesMade().moves.filter(({ room }) => room === 'next'));
-    moveCrated({ id: 'crate-1023', label }, 'home', 'out', oreOf({ iron: 1 }), () => none);
+    moveCrated({ id: 'crate-1024', label }, 'home', 'out', oreOf({ iron: 1 }), () => none);
     expect([count('crate-up'), count('crate-down')]).toEqual([[0, 7], undefined]);
   });
 

@@ -3279,6 +3279,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // goesAway notes how a crate got out of a rack, in the rack's log.
       './warehouseHere': ['goesAway'],
       './warehouseDoc': ['forgetLogs'],
+      // matAwayWords adds up what lies on a mat.
+      './swapsHere': ['matAwayWords'],
       // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
       './moduleBuildDoc': ['doorHeldBy'],

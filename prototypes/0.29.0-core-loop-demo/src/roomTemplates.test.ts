@@ -25,7 +25,7 @@ import { sidesOf } from './racks';
 import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
-import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, type PlacementSpec } from './roomTemplates';
+import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, exportCurrentRoomAsTemplate, type PlacementSpec } from './roomTemplates';
 import { FURNITURE, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
 
 const HALF = { halfX: 6, halfZ: 6 }; // the default 2×2 module
@@ -434,6 +434,16 @@ describe('the dancer', () => {
     expect(addedDocks).toHaveLength(1);
     expect(addedDocks[0]).not.toBe(placedDocks[0]);
     expect(readRobotConfig(addedDocks[0])?.routine).toBe('dance');
+  });
+});
+
+describe('a room copied as a template', () => {
+  it('leaves out what is somebody\'s: crates, sacks and mats', () => {
+    bindFurnitureDoc(new Y.Doc());
+    for (const [i, kind] of (['armchair-left', 'cargo-crate', 'gift-sack', 'swap-mat'] as const).entries()) writeFurnitureItem({ id: `it-${i}`, kind, pos: { x: i, z: 0 }, rot: 0, movable: true });
+    const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(exportCurrentRoomAsTemplate('mine')).toBe(1);
+    said.mockRestore();
   });
 });
 

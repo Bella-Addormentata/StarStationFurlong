@@ -142,6 +142,7 @@ import { crateOf, fullDrawersOf } from './cratesDoc';
 import { isMine } from './cratesHere';
 import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
+import { matAwayWords } from './swapsHere';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
 import { forgetLogs } from './warehouseDoc';
@@ -2875,8 +2876,8 @@ class RoomEditController {
     if (idx !== -1) FURNITURE.splice(idx, 1);
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
-    // name on it, and comes from the PACK page of a phone.
-    const own = item.kind !== 'cargo-crate' && item.kind !== 'gift-sack';
+    // name on it, and comes from the PACK page of a phone. (🎁 So does a sack, 🤝 or a mat.)
+    const own = !['cargo-crate', 'gift-sack', 'swap-mat'].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
@@ -2909,7 +2910,7 @@ class RoomEditController {
     forgetLogs(itemId);
 
     if (!own) {
-      showHint(crate && crated > 0
+      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : crate && crated > 0
         ? `Put ${whoseWords(crate)} away, with ${cargoList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
         : `The empty ${isSack(itemId) ? 'sack' : 'crate'} is gone.`, 4200);
       return;

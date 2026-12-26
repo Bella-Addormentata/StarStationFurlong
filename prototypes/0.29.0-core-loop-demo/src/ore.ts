@@ -98,6 +98,12 @@ export function listed(parts: readonly string[]): string {
 export function oreList(ore: OreCount): string {
   return listed(ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`));
 }
+/** …and how much there is of what nobody here can say the name of: ore that only a later version
+ *  of the game knows. */
+export function oreAndMore(ore: OreCount): string {
+  const more = oreTotal(ore) - ORES.reduce((sum, { kind }) => sum + ore[kind], 0);
+  return [oreList(ore), more > 0 ? `${more} ${more === 1 ? 'unit' : 'units'} of something that your game does not know yet` : ''].filter(Boolean).join(' and ');
+}
 
 /** The lumps that `ore` comes to in a heap, where `most` of them are all that `limit` units
  *  come to: of every kind as many as there is of it, mixed. (Nobody can draw an ore that only

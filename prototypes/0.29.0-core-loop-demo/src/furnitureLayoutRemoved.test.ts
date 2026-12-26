@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { bindFurnitureDoc, layoutKeeps, layoutRemoved, layoutRemovedHere, readAllFurniture } from './furnitureDoc';
+import { bindFurnitureDoc, hasPiece, layoutKeeps, layoutRemoved, layoutRemovedHere, readAllFurniture } from './furnitureDoc';
 
 const TABLE = 'casino-roulette';
 const record = { kind: 'roulette-table', x: 0, z: 0, rot: 0, movable: true };
@@ -268,5 +268,17 @@ describe("World's frame", () => {
     expect(kit).toContain('if (p.table.tableFrame(tables.length)) p.croupier.noteTablesRunning(now);');
     const sim = readFileSync(new URL('./computedSim.ts', import.meta.url), 'utf8');
     expect(sim).toContain('if (table.tableFrame(tables.length)) croupier.noteTablesRunning(now);');
+  });
+});
+
+describe('hasPiece', () => {
+  it('says of one piece if it is in the room that this page is in: none is in a room that it left', () => {
+    const doc = new Y.Doc();
+    doc.getMap('furniture').set(TABLE, record);
+    doc.getMap('furniture').set('no-table', { kind: 'roulette-table' });
+    bindFurnitureDoc(doc);
+    expect([TABLE, 'no-table', 'elsewhere'].map(hasPiece)).toEqual([true, false, false]);
+    doc.destroy();
+    expect(hasPiece(TABLE)).toBe(false);
   });
 });

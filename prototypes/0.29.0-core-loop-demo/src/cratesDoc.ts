@@ -24,7 +24,8 @@
  * other's was put away. It stays away as the first leaves theirs, for that turn is over then,
  * and whoever claims it next has it in another. (Not as the other leaves it: the first may not
  * have heard of them at all.) 🧰 What is in a trunk has its label from the first use on, which
- * says in which one it is. 🏬 So has what the room got as its share, which is nowhere but here.
+ * says in which one it is. 🏬 So has what the room got as its share, which is nowhere but here,
+ * 🤝 and what a player puts down to swap it: that is there whether the mat for it is or not.
  *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
@@ -35,8 +36,8 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isPiece,
-  isSack, isShare, isTrunk, moreCount, mostCount, noCount,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isMat,
+  isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel } from './crates';
 import type { FurnitureItem, FurnitureKind } from './furniture';
@@ -44,11 +45,13 @@ import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 import { RACK, asBay } from './racks';
+import { allOn, matOf, shared, sideOf } from './swaps';
+import { dealsIn } from './swapsDoc';
 
-/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share has an id like
- *  theirs: whoever puts one out again writes over whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack|drawer|trunk|share)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack|drawer|trunk|share)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, or 🤝 a side of a
+ *  swap has an id like theirs: whoever puts one out again writes over whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
@@ -76,7 +79,7 @@ const recordsHere = (): Records | null => (docAlive() ? (seen ??= recordsIn(boun
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
-  const maps = ['crates', 'furniture'].map((of) => doc.getMap(of));
+  const maps = ['crates', 'furniture', 'swaps'].map((of) => doc.getMap(of));
   // Before anybody hears of a change, or who hears of it first would still read the old list.
   doc.on('beforeObserverCalls', ({ changed }: Y.Transaction) => { if (maps.some((map) => (changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null; });
   for (const map of maps) map.observe((_, { local }) => tell(local));
@@ -94,7 +97,8 @@ function tell(mine: boolean): void {
   }
 }
 
-/** Told of every change to the crates and to where they stand; `mine`: this game's own. */
+/** Told of every change to the crates, to where they stand, 🤝 and to what was swapped; `mine`:
+ *  this game's own. */
 export function subscribeCrates(listener: (mine: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -141,20 +145,26 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
-    if (isShare(id)) return true;
+    if (isShare(id) || isSwap(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
   };
   // (Nobody but whose it is ever opens a drawer.)
   const opens = (id: string, label: CrateLabel): CrateLabel['opens'] => (isDrawer(id) ? [] : isTrunk(id) ? asOpens(doc.getMap('crates').get(`lets:${id}`)) : label.opens);
+  // 🤝 (What lies on a side of a mat goes by who did what there, and by what was swapped.)
+  const deals = dealsIn(doc);
+  const onSide = (id: string, owner: string): Pick<Crate, 'ore' | 'owes'> => {
+    const [own, others] = [true, false].map((mine) => countsOf(id).filter(({ by }) => (by === owner) === mine).reduce<CrateCount>(moreCount, noCount()));
+    return allOn(shared(own, deals.get(matOf(id))?.gave[sideOf(id)] ?? noOre(), others.out));
+  };
   const all = labels.map(([id, label]) => ({
-    id, label: { ...label, opens: opens(id, label) }, ...inCrate(countsOf(id)), stands: stands(id, label),
+    id, label: { ...label, opens: opens(id, label) }, ...(isSwap(id) ? onSide(id, label.by.key) : inCrate(countsOf(id))), stands: stands(id, label),
   }));
   return { crates: all, countsOf, turnAt };
 }
 
-/** What stands there for it: a crate, 🎁 a sack, or 🧰 the trunk that it is in. */
-export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : 'cargo-crate');
+/** What stands there for it: a crate, 🎁 a sack, 🧰 the trunk that it is in, 🤝 or a mat. */
+export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isMat(id) ? 'swap-mat' : 'cargo-crate');
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 

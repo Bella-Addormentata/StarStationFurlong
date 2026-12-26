@@ -34,6 +34,12 @@ import { tendTrunks } from "./trunksHere";
 import { takenWords } from "./sacks";
 import { tendSacks } from "./sacksHere";
 import { goToSack } from "./sackUI";
+import { swapWords } from "./swapPanel";
+import { tellNews } from "./tellNews";
+import { bindSwapsDoc, subscribeSwaps } from "./swapsDoc";
+import { tendSwaps } from "./swapsHere";
+import { spotForMat } from "./swapMatFloor";
+import { sideFor } from "./swaps";
 import { spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { settleIceFuel } from "./iceFuelHere";
@@ -3275,11 +3281,11 @@ function tendBuilds(): void {
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
     const [left, taken, drawer, trunk, share] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok)];
-    // (All at once: a hint takes the place of the one before.)
     const news = [
       left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
     ].filter((words) => typeof words === "string");
-    if (news.length > 0) showHint(news.join(" "), 3000 + 4000 * news.length);
+    tellNews(news.map((says) => ({ says })));
+    void tendMats();
     keepPackAppUp();
     tendMiners();
     tendModuleBuilds();
@@ -3288,6 +3294,31 @@ function tendBuilds(): void {
     console.warn("[build] tending the builds failed:", err);
   }
 }
+
+/** 🤝 So near to a mat somebody is there for what is on it, m. */
+const AT_MAT = 3;
+
+/** 🤝 What two players swap at a mat changes hands, or is let go again, and they hear of it:
+ *  once a second, and whenever either of them says something. */
+async function tendMats(): Promise<void> {
+  try {
+    const news = await tendSwaps({
+      isHere: isPlayerHere,
+      // (Not for as long as the others think so, or a swap might only reach them after that.)
+      amHere: () => performance.now() - lastTickSent < PLAYER_QUIET_MS / 3,
+      isAt(mat, { key }) {
+        const at = FURNITURE.find(({ id }) => id === mat)?.pos;
+        const near = (spot?: { x: number; z: number }): boolean => !!at && !!spot && Math.hypot(spot.x - at.x, spot.z - at.z) < AT_MAT;
+        return near(world?.getPlayer().getPosition()) || near(foxOf(key));
+      },
+    });
+    tellNews(news.map((one) => ({ says: swapWords(one), about: `swap:${one.other.key}` })));
+  } catch (err) {
+    console.warn("[swap] tending the swaps failed:", err);
+  }
+}
+// (Not in the middle of what the room is just being told.)
+subscribeSwaps(() => { setTimeout(() => void tendMats(), 0); });
 
 /** ⚡ What the station was last told of this room's power; "" before that. */
 let powerTold = "";
@@ -3993,6 +4024,7 @@ async function joinRoomAtEpoch(
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
+  bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)
   // rides the room doc too. Rebinds per join RIGHT AFTER furniture — a helm
@@ -7414,6 +7446,7 @@ async function accessBeamTransport(
  */
 function wireAdapterTransit(): void {
   world.peopleToName = peopleToName;
+  world.isPlayerHere = isPlayerHere;
   world.onAdapterTransit = (seed, departureDoorId) => {
     dropVatLook();
     void transitTo(seed, departureDoorId);
@@ -11999,6 +12032,11 @@ function setupSpacePhoneOverlay() {
           },
           people: othersToGive,
           findFor: spotForSack,
+          findMat: (friend) => (item) => world && spotForMat(world, item, sideFor(getIdentityPub(), friend.key), foxOf(friend.key)),
+          toMat: (mat) => {
+            putPhoneAway();
+            world.requestDeviceFocus(mat);
+          },
           left: cargoLeft,
           fetch: (sack) => {
             putPhoneAway();
@@ -14247,10 +14285,18 @@ const othersToGive = (): readonly Named[] => toPickFrom([...foxesHere().values()
 const peopleToName = (): readonly Named[] =>
   toPickFrom(othersToGive(), listFriends().map(({ pub, name }) => ({ key: pub, name })), getIdentityPub());
 
+/** 🤝 Is the player with this key in the room? */
+const isPlayerHere = (player: string): boolean => [...foxesHere().values()].some(({ key }) => key === player);
+
+/** Where the fox of the player with this key is, if they are here. */
+function foxOf(player?: string): { x: number; z: number } | undefined {
+  const rig = [...foxesHere()].find(([, { key }]) => key === player)?.[0];
+  return world?.remotePlayers.get(rig ?? "")?.rig.masterGroup.position;
+}
+
 /** 🎁 Where a sack for one of them goes: beside the player, who turns to it. */
 const spotForSack = (friend?: Named) => (item: FurnitureItem): SpawnSpot | null => {
-  const rig = [...foxesHere()].find(([, { key }]) => key === friend?.key)?.[0];
-  const spot = spotAtHand(world, item, world.remotePlayers.get(rig ?? "")?.rig.masterGroup.position);
+  const spot = spotAtHand(world, item, foxOf(friend?.key));
   if (spot) world.getPlayer().faceToward(spot.x, spot.z);
   return spot;
 };
