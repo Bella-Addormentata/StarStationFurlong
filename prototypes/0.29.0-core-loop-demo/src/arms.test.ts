@@ -15,7 +15,7 @@ const crate = (ore = noOre()): Held => ({ kind: 'cargo-crate', crate: { label, o
 describe('what fits in the arms', () => {
   it('is small pieces that stand on the floor, none of them bigger than a tile', () => {
     const light = KINDS.filter(isLight);
-    expect(light).toHaveLength(23);
+    expect(light).toHaveLength(26);
     for (const kind of light) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];
       expect([kind, !footprint || (footprint.w <= 1 && footprint.d <= 1), wallMount, mount]).toEqual([kind, true, undefined, undefined]);
@@ -34,7 +34,7 @@ describe('what a pallet jack can lift', () => {
   const heavy = KINDS.filter((kind) => isLiftable(kind) && !isLight(kind));
 
   it('is whatever fits in the arms, and what stands on the floor and goes through a door of 2 m', () => {
-    expect(heavy).toHaveLength(26);
+    expect(heavy).toHaveLength(30);
     expect(KINDS.filter((kind) => isLight(kind) && !isLiftable(kind))).toEqual([]);
     for (const kind of heavy) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];
@@ -49,7 +49,7 @@ describe('what a pallet jack can lift', () => {
   });
 
   it('has a name, each of them', () => {
-    for (const kind of heavy) expect(armsWords({ kind })).toMatch(/^an? [a-zA-Z ]+$/);
+    for (const kind of heavy) expect(armsWords({ kind })).toMatch(/^an? [a-zA-Z -]+$/);
     // (A jack is nothing that anybody carries.)
     expect(armsWords({ kind: JACK })).toBe('something');
   });

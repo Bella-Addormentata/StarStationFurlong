@@ -16435,8 +16435,10 @@ function onCanvasClick(event: MouseEvent): void {
   //    a rug is still the chair).
   if (piece) {
     if (openDrawer(piece)) return;
-    if (!piece.object.userData.skipDeviceHit && findDevice(piece.itemId)) {
-      world.requestDeviceFocus(piece.itemId, piece);
+    // (🗄️ A machine in a rack that is no device itself is a part of that: buildItemGroup.)
+    const deviceId = [piece.itemId, piece.object.userData.deviceId as string].find(findDevice);
+    if (!piece.object.userData.skipDeviceHit && deviceId !== undefined) {
+      world.requestDeviceFocus(deviceId, piece);
       return;
     }
     if (world.sitOnPiece(piece.itemId, piece.point)) return;

@@ -37,7 +37,7 @@ function clear<M extends THREE.Material>(material: M, opacity: number): M {
 
 /** The big words of a screen that nobody works at: what it does and for how
  *  many, and what else. */
-function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string, more: readonly string[] = []): void {
+export function paintWords(c2d: CanvasRenderingContext2D, name: string, does: string, enough: string, more: readonly string[] = []): void {
   paintFrame(c2d, name);
   c2d.textAlign = 'center';
   const [first, second] = more.length > 0 ? [0.31, 0.51] : [0.42, 0.66];

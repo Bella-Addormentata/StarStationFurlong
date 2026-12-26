@@ -21,7 +21,10 @@ import { bindBoardDoc } from './boardDoc';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { noOre, oreOf } from './ore';
 import { computeReachable, worldToCol, worldToRow } from './pathfinding';
-import { sidesOf } from './racks';
+import { airNews } from './air';
+import { modulePower } from './power';
+import { asBay, settleBays, sidesOf, waysTo } from './racks';
+import { machineOf } from './stationMachines';
 import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
@@ -597,6 +600,104 @@ describe('🏬 a warehouse', () => {
     const fitted = warehouse.layout!(HALF, seed).filter(({ kind }) => kind === 'cargo-rack');
     expect(free.length - fitted.length).toBe(4);
     for (const { pos } of fitted) expect(free.some((one) => one.pos.x === pos.x && one.pos.z === pos.z)).toBe(true);
+  });
+});
+
+describe('🗄️ a data center', () => {
+  const center = ROOM_TEMPLATES.find((t) => t.id === 'data-center-1')!;
+  const SQUARE = { cols: 2, rows: 2 };
+  const WALLS = ['x-', 'x+', 'y-', 'y+'] as const;
+  /** What is in a module of so many squares, with doors in these walls. */
+  function room(dims: { cols: number; rows: number }, ...walls: DoorWall[]): FurnitureItem[] {
+    bindFloorPlan(new Y.Doc());
+    bindDoorLayoutDoc(new Y.Doc());
+    writeRoomDims(dims.cols, dims.rows);
+    seedDoorLayoutEmpty();
+    for (const wall of walls) writeDoorLayout({ id: wall, wall, lateral: 0, size: 'large' });
+    return templateItemsFor(center);
+  }
+  const racksOf = (all: FurnitureItem[]): FurnitureItem[] => all.filter(({ kind }) => kind === 'machine-rack');
+  const machinesOf = (all: FurnitureItem[]): FurnitureItem[] => all.filter(({ kind }) => machineOf(kind));
+
+  it('has 40 racks in a standard module, less those that would stand right before a door', () => {
+    expect([room(SQUARE), room(SQUARE, 'x-'), room(SQUARE, ...WALLS)].map((all) => racksOf(all).length)).toEqual([40, 40, 36]);
+    expect([{ cols: 1, rows: 1 }, { cols: 2, rows: 3 }, { cols: 3, rows: 2 }].map((dims) => racksOf(room(dims)).length)).toEqual([2, 56, 70]);
+    for (const { pos } of racksOf(room({ cols: 2, rows: 3 }))) expect([pos.x % 1, pos.z % 1].map(Math.abs)).toEqual([0.5, 0.5]);
+    // (What is listed of it is what a standard module with four doors gets.)
+    expect(room(SQUARE, ...WALLS).map(({ kind }) => kind).sort()).toEqual(center.items.map(({ kind }) => kind).sort());
+    expect(center.items.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['pallet-jack', 'wall-computer']));
+  });
+
+  it('has a fox get to the front of every rack, and to every door, from any of them', () => {
+    for (const dims of [SQUARE, { cols: 1, rows: 1 }, { cols: 2, rows: 3 }, { cols: 4, rows: 2 }]) {
+      const all = room(dims, ...WALLS);
+      const boxes = boxesOf(all);
+      boxes.forEach((a, i) => { for (const b of boxes.slice(i + 1)) expect(overlaps(a, b)).toBe(false); });
+      const half = roomHalfExtents();
+      for (const wall of WALLS) {
+        const { front } = poseFromWall(wall, 0);
+        const reachable = computeReachable(boxes, front.x, front.z);
+        const isOpen = (at: { x: number; z: number }): boolean => Math.abs(at.x) < half.halfX && Math.abs(at.z) < half.halfZ
+          && reachable[worldToRow(at.z)][worldToCol(at.x)] && !boxes.some((box) => standsIn(box, at));
+        for (const { id, kind, pos, rot } of racksOf(all)) expect([id, waysTo(kind, { ...pos, rot }).every(isOpen)]).toEqual([id, true]);
+        for (const other of WALLS) expect([dims, wall, other, isOpen(poseFromWall(other, 0).front)]).toEqual([dims, wall, other, true]);
+      }
+    }
+  });
+
+  it('comes with machines in some of its racks that have the power they need, and are of use together', () => {
+    for (const dims of [SQUARE, { cols: 1, rows: 1 }, { cols: 1, rows: 2 }, { cols: 3, rows: 2 }]) {
+      const all = room(dims, 'x-');
+      const kinds = machinesOf(all).map(({ kind }) => kind);
+      const news = airNews(dims, kinds, 0, 0);
+      expect([dims, news.oxygen === news.scrubs]).toEqual([dims, true]);
+      const { use, make } = modulePower(dims, all.map(({ kind }) => kind), 0);
+      expect([dims, use < make]).toEqual([dims, true]);
+      // They are where the records will have them, each in slots of its own.
+      const settled = new Map(all.map(({ id, pos, ...item }) => [id, { ...item, ...pos }]));
+      settleBays(settled);
+      for (const { id, pos, bay, rot } of machinesOf(all)) expect(settled.get(id)).toMatchObject({ ...pos, rot, bay });
+      // Small, medium and full ones: that is what one gets to see of it.
+      if (dims !== SQUARE) continue;
+      expect(new Set(kinds.map((kind) => machineOf(kind)!.size))).toEqual(new Set(['small', 'medium', 'full']));
+      expect(news.oxygen).toBe(16);
+      expect(kinds).toContain('fuel-cell-full');
+    }
+  });
+
+  it('is written down with its machines in their racks, also as one that is added to what is in the room', () => {
+    const inRacks = (): string[] => [...readAllFurniture()].filter(([, { bay }]) => bay !== undefined).map(([id, { bay }]) => {
+      const { rack } = asBay(bay)!;
+      return `${readAllFurniture().get(rack)?.kind} ${id.split('~')[1] === rack.split('~')[1]}`;
+    });
+    const many = machinesOf(room(SQUARE)).length;
+    bindFurnitureDoc(new Y.Doc());
+    applyRoomTemplate('data-center-1');
+    expect(inRacks()).toEqual(Array(many).fill('machine-rack true'));
+    bindFurnitureDoc(new Y.Doc());
+    const sofa: FurnitureItem = { id: 'sofa', kind: 'sofa-back', pos: { x: 0, z: -5 }, rot: 0, movable: true };
+    writeFurnitureItem(sofa);
+    const before = FURNITURE.splice(0, FURNITURE.length, sofa);
+    expect(addRoomTemplateItems('data-center-1')!.placed).toBeGreaterThan(40);
+    FURNITURE.splice(0, FURNITURE.length, ...before);
+    expect(inRacks()).toEqual(Array(many).fill('machine-rack true'));
+    expect([...readAllFurniture().keys()].filter((id) => id !== 'sofa').every((id) => id.includes('~'))).toBe(true);
+    // And the list of what is in a room says which machine is where.
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+    exportCurrentRoomAsTemplate();
+    expect(String(said.mock.lastCall![0]).match(/"bay": "[^"]+:\d"/g)).toHaveLength(many);
+    said.mockRestore();
+  });
+
+  it('leaves out a rack whose front would be shut by what stands in the room already', () => {
+    room(SQUARE);
+    // (A row of these has its fronts to −z, from −1.5 to 3.)
+    const sofa: Box = { x0: -2, z0: 0.9, x1: 0, z1: 1.9 };
+    const fitted = racksOf(center.layout!(HALF, [sofa]));
+    const [free, now] = [racksOf(center.layout!(HALF)), fitted.map(({ pos: { x, z } }) => `${x},${z}`)];
+    const gone = free.map(({ pos: { x, z } }) => `${x},${z}`).filter((at) => !now.includes(at));
+    expect(gone.length).toBeGreaterThan(1);
+    for (const at of gone) expect(at).toMatch(/^-?[\d.]+,2\.5$/);
   });
 });
 

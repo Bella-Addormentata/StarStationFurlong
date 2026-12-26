@@ -25,6 +25,8 @@ export interface ElectrolysisState {
   water?: Pick<WaterHere, 'left' | 'tanks' | 'own' | 'elsewhere'> & { may: boolean };
   /** How much ice went in when it was last tried, or why it did not. */
   last: number | string;
+  /** 🗄️ Does it stand in a rack? */
+  inRack?: boolean;
 }
 
 const units = (n: number): string => Math.floor(n).toLocaleString('en-US');
@@ -80,5 +82,6 @@ export function electrolysisPanelHtml(state: ElectrolysisState, now: number): st
     panelLine(`It splits the water of ice into hydrogen and oxygen, which together are rocket fuel: ${FUEL_PER_ICE} out of each ice.`, PANEL_GOOD),
     state.capacity > 0 ? tanks(state, now) : panelLine(noTank(state.propellants)),
     panelLine('It makes air too, with an air scrubber on the station, and keeps hydrogen for a fuel cell while there is power to spare.'),
+    state.inRack ? panelButton('GO TO ITS RACK', 'rack') : '',
   ].join('');
 }

@@ -34,8 +34,9 @@ const STROKES: Readonly<Record<string, readonly [x: number, y: number, along: bo
 const NUMBERS = ['bc', 'abged', 'abgcd', 'fgbc'] as const;
 const NUMBER = { wide: 0.036, tall: 0.066, line: 0.0105, deep: 0.004 } as const;
 
-/** A number, as one reads it who looks along −z. */
-function numberOf(no: number): THREE.BufferGeometry[] {
+/** The number on this bay, as one reads it who looks along −z. (🗄️ It is on the slots of a rack for
+ *  machines, too.) */
+export function numberOf(no: number): THREE.BufferGeometry[] {
   const { wide, tall, line, deep } = NUMBER;
   return [...NUMBERS[no]].map((stroke) => {
     const [x, y, along] = STROKES[stroke];

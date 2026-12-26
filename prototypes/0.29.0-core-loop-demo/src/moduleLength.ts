@@ -26,7 +26,7 @@ import { ROT_WALL, isExteriorItem } from './hull';
 import { aFitting, fittingCount, inRun, type HullFitting } from './hullFitting';
 import { endWallsOf, lengthOf, metresLonger } from './moduleSize';
 import type { RobotConfig } from './robotDoc';
-import { RACK, asBay, sidesOf } from './racks';
+import { asBay, isRack, waysTo } from './racks';
 import { blocksStand, boxesOverlap, cupolaClearsItem, doorClearOfCupola, doorOpeningAabb, windowInRun } from './roomFit';
 import { movedDoor, movedScript, movedSpot, movedWindow } from './roomShift';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
@@ -201,11 +201,12 @@ function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
   return boxesOverlap(onA, onB) || inFront(a, b) || inFront(b, a);
 }
 
-/** 🏬 Can a fox stand at this rack for what is in it, on one side at least? */
+/** 🏬 Can a fox stand at this rack for what is in it, on one side at least, 🗄️ or before one for
+ *  machines? */
 function isOpen(rack: FurnitureRecord, { dims, furniture, cupolas }: RoomLayout): boolean {
   const half = moduleHalves(dims);
   const glass = cupolaPlans(half, cupolas);
-  return sidesOf(rack).some((at) => {
+  return waysTo(rack.kind, rack).some((at) => {
     const { x, z } = clampToRoomWalk(at.x, at.z, half, glass);
     return x === at.x && z === at.z && ![...furniture.values()].some((f) => {
       const box = boxOf(f);
@@ -238,6 +239,6 @@ function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<str
     }
   }
   // 🏬 (What is in a rack may be somebody else's.)
-  const shut = inside.find(([id, f]) => f.kind === RACK && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
+  const shut = inside.find(([id, f]) => isRack(f.kind) && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
   return shut ? `nobody could get to ${shut[0]} any more: move it first` : null;
 }

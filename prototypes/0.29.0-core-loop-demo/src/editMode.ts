@@ -150,7 +150,7 @@ import { goesAway } from './warehouseHere';
 import { standsIn } from './armsFloor';
 import { inRackAt, neededFor } from './rackFloor';
 import type { Needed } from './rackFloor';
-import { RACK, highOf, sidesOf } from './racks';
+import { RACK, highOf, isRack, waysTo } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
 import { doorHeldBy } from './moduleBuildDoc';
@@ -467,8 +467,9 @@ export function validatePlacement(
       return { ok: false, reason: 'would seal off part of the room' };
     }
   }
-  // 5a. 🏬 …and a rack itself is open on one of its sides, or nothing gets in there.
-  if (item.kind === RACK && !sidesOf({ ...pos, rot }).some(isOpen)) {
+  // 5a. 🏬 …and a rack itself is open on one of its sides, or nothing gets in there. (🗄️ One for
+  // machines has one only, its front.)
+  if (isRack(item.kind) && !waysTo(item.kind, { ...pos, rot }).some(isOpen)) {
     return { ok: false, reason: 'nobody could get to it there' };
   }
 
@@ -2390,7 +2391,7 @@ class RoomEditController {
       showHint("CAN'T MOVE — something is mounted on it. Remove the outer layers first.", 2600);
       return;
     }
-    // 🏬 A crate in a rack goes where that goes.
+    // 🏬 A crate in a rack goes where that goes, 🗄️ and so does a machine.
     if (item.bay !== undefined) {
       showHint("CAN'T MOVE — it stands in a rack. Take it out in your arms, or with a pallet jack.", 3200);
       return;
@@ -2814,9 +2815,9 @@ class RoomEditController {
       return;
     }
     const left = trunk && oreTotal(trunk.ore) > 0 ? trunkAwayWords(trunk.ore) : '';
-    // 🏬 Nor a rack with crates in it.
+    // 🏬 Nor a rack with crates in it, 🗄️ or machines.
     if (inRackAt(itemId, { ...item.pos, rot: item.rot }).length > 0) {
-      showHint("CAN'T REMOVE — there are crates in this rack. Take them out first.", 3200);
+      showHint(`CAN'T REMOVE — there are ${item.kind === RACK ? 'crates' : 'machines'} in this rack. Take them out first.`, 3200);
       return;
     }
     // 🚏 Nor what the ship's route needs aboard, or flies on.

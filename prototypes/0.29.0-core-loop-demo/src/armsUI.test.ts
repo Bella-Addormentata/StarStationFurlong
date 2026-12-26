@@ -1477,6 +1477,80 @@ describe('🏬 a rack', () => {
     expect(inArms()?.id).toBe('crate-a');
   });
 
+  describe('🗄️ for machines', () => {
+    const slots = piece('slots', 'machine-rack', 0.5, 0.5);
+    const inSlot = (id: string, kind: FurnitureItem['kind'], no: number): void => writeFurnitureItem({ ...piece(id, kind, 0, 0), bay: bayOf('slots', no) });
+    /** What is in the slots from this one up. (It has another name, coming from another room.) */
+    const from = (no: number): string | undefined => [...readAllFurniture()].find(([, { bay }]) => bay === bayOf('slots', no))?.[0];
+    const hold = async (arms_: object): Promise<void> => {
+      store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: arms_ }));
+      otherTab({ key: null });
+      await run(0.1);
+    };
+    beforeEach(() => {
+      enter('home', slots, piece('sofa', 'sofa-back', 0, -5));
+      stand(3, -2.5);
+      arms.update(clock += 500);
+    });
+
+    it('has a small one from the arms in whichever slot is free, and out of that again', async () => {
+      inSlot('cell', 'fuel-cell', 0);
+      await hold({ kind: 'scrubber-small', id: 'x', room: 'other' });
+      stand(0.5, -0.7, 0);
+      await run(0.6);
+      expect([boxes(), says()]).toEqual([[`0.5,1.34,0.5 ${GREEN}`], '✋ In your arms: a small air scrubber. ↻ ANOTHER SLOT PUT IT IN SLOT 3']);
+      await bar.press('turn');
+      await run(0.1);
+      expect([boxes(), says().slice(-6)]).toEqual([[`0.5,1.84,0.5 ${GREEN}`], 'SLOT 4']);
+      arms.key();
+      await run(0.1);
+      const id = from(3)!;
+      expect([inArms(), readAllFurniture().get(id)]).toEqual([null, { kind: 'scrubber-small', x: 0.5, z: 0.5, rot: 0, movable: true, bay: 'slots:3' }]);
+      // Behind the rack it goes on the floor.
+      await hold({ kind: 'scrubber-small', id: 'y', room: 'other' });
+      stand(0.5, 1.7, Math.PI);
+      await run(0.6);
+      expect(says()).toMatch(/↻ TURN SET IT DOWN$|There is no room/);
+      await hold({});
+      // Out it comes from the front, too, whichever side the fox is on.
+      stand(0.5, 1.7, Math.PI);
+      arms.pick(id);
+      await run(9, () => holds());
+      expect([inArms()?.id, readAllFurniture().has(id), player.getPosition().z < 0]).toEqual([id, false, true]);
+    });
+
+    it('has a bigger one on a jack in the slots that are free together, and in no others', async () => {
+      inSlot('small', 'fuel-cell-small', 1);
+      await hold({ kind: JACK, id: 'jack', room: 'home', load: { kind: 'air-scrubber', id: 'x', room: 'other' } });
+      stand(0.5, -0.8, 0);
+      await run(0.6);
+      expect(says()).toBe('🛒 On your pallet jack: an air scrubber. ↻ ANOTHER SLOT PUT IT IN SLOTS 3 TO 4');
+      void arms.setItDown('slots:0');
+      await run(0.1);
+      expect([last(), inArms()?.load?.id]).toEqual(['Somebody else was faster.', 'x']);
+      void arms.setItDown('slots:2');
+      await run(0.2);
+      expect(says()).toBe('🏬 Putting it in slots 3 to 4… CANCEL');
+      await run(12, () => inArms()?.load === undefined);
+      expect([inArms()?.load, readAllFurniture().get(from(2)!)?.kind, from(1)]).toEqual([undefined, 'air-scrubber', 'small']);
+    });
+
+    it('is not lifted itself with something in it, and one of its machines not without a jack, if that is too big', async () => {
+      inSlot('cell', 'fuel-cell', 0);
+      arms.pick('cell');
+      await run(0.1);
+      expect([last(), inArms()]).toEqual([TOO_BIG, null]);
+      await hold({ kind: JACK, id: 'jack', room: 'home' });
+      arms.pick('slots');
+      await run(0.1);
+      expect(last()).toBe('There is something in that rack. Take that out first.');
+      deleteFurnitureItem('cell');
+      arms.pick('slots');
+      await run(12, () => inArms()?.load !== undefined);
+      expect([inArms()?.load?.kind, readAllFurniture().has('slots')]).toEqual(['machine-rack', false]);
+    });
+  });
+
   it('lets a click on one of its bars through to what is right behind that, if it has to stay itself', async () => {
     crate('crate-a', 0);
     writeFurnitureItem(piece('trunk', 'storage-trunk', -0.5, 2));

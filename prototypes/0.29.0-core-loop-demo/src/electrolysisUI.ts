@@ -14,13 +14,15 @@ import { readPack } from './orePack';
 import { waterHere } from './waterHere';
 import { meltRefusal } from './waterPanel';
 
-/** `mayChange`: may the player change the module? */
-export function createElectrolysisUI(mayChange: () => boolean): DeviceUI {
+/** `mayChange`: may the player change the module? 🗄️ `toRack`: they go to the rack that it stands
+ *  in, if it does, and leave the panel for that. */
+export function createElectrolysisUI(mayChange: () => boolean, toRack?: () => void): DeviceUI {
   let last: number | string = 0;
   return createMachinePanel({
     id: 'device-electrolysis',
-    html: () => electrolysisPanelHtml({ ...tanksHere(), ice: readPack().ice, water: { ...waterHere(), may: mayChange() }, last }, Date.now()),
+    html: () => electrolysisPanelHtml({ ...tanksHere(), ice: readPack().ice, water: { ...waterHere(), may: mayChange() }, last, inRack: toRack !== undefined }, Date.now()),
     async press(what) {
+      if (what === 'rack') return toRack?.();
       const put = await (what === 'water' ? fuelFromWater(mayChange) : fuelFromIce());
       last = typeof put === 'string' ? meltRefusal(put) : put;
     },

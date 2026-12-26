@@ -14,6 +14,7 @@ import type { JackPose } from './jackTrail';
 import { OBSTACLES } from './obstacles';
 import { WHEELS_Z } from './palletJackBuild';
 import { canWalkTo, walkCanEndAt } from './pathfinding';
+import { MACHINE_RACK, rackFor } from './racks';
 
 /** What is on the forks begins so far from the big wheels, m. */
 const LOAD_Z = 0.36;
@@ -56,8 +57,9 @@ export function standToLift(item: Pick<FurnitureItem, 'kind' | 'pos' | 'rot' | '
   const under = boxAt(item.kind, item.pos, item.rot);
   const middle = { x: (under.x0 + under.x1) / 2, z: (under.z0 + under.z1) / 2 };
   const out = item.bay === undefined ? 0 : BEFORE_RACK;
-  // (A rack is open before it and behind it, and not at its ends.)
-  const places = [0, 1, 2, 3].filter((quarter) => out === 0 || (quarter - item.rot) % 2 === 0).map((quarter): LiftFrom & { way: number } => {
+  // (A rack is open before it and behind it, and not at its ends, 🗄️ and one for machines only
+  // before it: the fox looks the other way than its front there.)
+  const places = [0, 1, 2, 3].filter((quarter) => out === 0 || (rackFor(item.kind) === MACHINE_RACK ? quarter === item.rot : (quarter - item.rot) % 2 === 0)).map((quarter): LiftFrom & { way: number } => {
     const a = (quarter * Math.PI) / 2;
     const turn = ((item.rot - quarter + 4) % 4) as Rot;
     const wheels = ahead(middle, a + Math.PI, loadFar(item.kind, turn) + out);

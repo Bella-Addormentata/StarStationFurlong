@@ -18,8 +18,8 @@ import { gridHere } from './powerState';
 /** The colour of what has to do with hydrogen, here and on the machine that
  *  makes it. */
 const HYDROGEN = '#ff6b5e';
-const PLATE_IDLE = new THREE.Color(0x24506a);
-const PLATE_WORKS = new THREE.Color(0x7fe3ff);
+export const PLATE_IDLE = new THREE.Color(0x24506a);
+export const PLATE_WORKS = new THREE.Color(0x7fe3ff);
 
 const sentence = (words = ''): string => words.charAt(0).toUpperCase() + words.slice(1);
 

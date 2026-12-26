@@ -132,7 +132,9 @@ import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
 import { buildRack } from "./rackBuild";
-import { highOf } from "./racks";
+import { asBay, highOf } from "./racks";
+import { buildMachineRack } from "./machineRackBuild";
+import { buildRackMachine } from "./rackMachineBuild";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
 import { buildSwapMat } from "./swapMatBuild";
@@ -229,6 +231,14 @@ export type FurnitureKind =
   | "air-scrubber"
   // 🔋 Power of the hydrogen that machine keeps (hydrogen.ts).
   | "fuel-cell"
+  // 🗄️ The same three smaller and larger, and the rack for all of them (stationMachines.ts).
+  | "electrolysis-small"
+  | "electrolysis-full"
+  | "scrubber-small"
+  | "scrubber-full"
+  | "fuel-cell-small"
+  | "fuel-cell-full"
+  | "machine-rack"
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
   | "cargo-crate"
@@ -408,6 +418,9 @@ export interface StandSlot {
 /** Build-time helpers bound to the item's group (all coordinates local). */
 export interface BuildCtx {
   itemId: string;
+  kind: FurnitureKind;
+  /** 🗄️ Does it stand in a rack? A machine looks another way there (rackMachineBuild.ts). */
+  racked: boolean;
   m: (
     color: number,
     rough?: number,
@@ -4916,6 +4929,15 @@ const buildAlligatorsTable = (ctx: BuildCtx): void => {
   cabinet.userData.alligators = handle; // collected by World.registerFurnitureGroup
 };
 
+/** 🫧 Where one stands at an electrolysis machine, and what one sees. (Its panel is at the left.) */
+const ELECTROLYSIS_DEVICE: DeviceTemplate = {
+  kind: "electrolysis",
+  front: { x: 0, z: -1.0 },
+  faceAngle: 0,
+  eye: { x: 0.42, y: 1.5, z: -2.0 },
+  anchor: { x: 0.38, y: 0.95, z: 0 },
+};
+
 export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   "fireplace-wall": {
     kind: "fireplace-wall",
@@ -5457,21 +5479,19 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   },
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
   // ⛽ One of them makes fuel of ice, too, for the tanks of its module.
+  // 🗄️ In a rack they look like the small and the full ones, further down.
   "electrolysis-machine": {
     kind: "electrolysis-machine",
-    build: buildElectrolysisMachine,
+    build: (ctx) => (ctx.racked ? buildRackMachine : buildElectrolysisMachine)(ctx),
     footprint: { w: 1, d: 1 },
     functions: ["electrolysis"],
-    device: {
-      kind: "electrolysis",
-      front: { x: 0, z: -1.0 },
-      faceAngle: 0,
-      // (Its panel is at the left.)
-      eye: { x: 0.42, y: 1.5, z: -2.0 },
-      anchor: { x: 0.38, y: 0.95, z: 0 },
-    },
+    device: ELECTROLYSIS_DEVICE,
   },
-  "air-scrubber": { kind: "air-scrubber", build: buildAirScrubber, footprint: { w: 1, d: 1 } },
+  "air-scrubber": {
+    kind: "air-scrubber",
+    build: (ctx) => (ctx.racked ? buildRackMachine : buildAirScrubber)(ctx),
+    footprint: { w: 1, d: 1 },
+  },
   // 🌱 Plants that make air for one more, by their lights (plants.ts).
   "plant-rack": {
     kind: "plant-rack",
@@ -5568,8 +5588,41 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
   // short (hydrogen.ts, stationPower.ts). It works by itself.
   "fuel-cell": {
     kind: "fuel-cell",
-    build: buildFuelCell,
+    build: (ctx) => (ctx.racked ? buildRackMachine : buildFuelCell)(ctx),
     footprint: { w: 1, d: 1 },
+  },
+  // 🗄️ Those three in two more sizes (stationMachines.ts)…
+  "electrolysis-small": {
+    kind: "electrolysis-small",
+    build: buildRackMachine,
+    footprint: { w: 1, d: 1 },
+    functions: ["electrolysis"],
+    device: { ...ELECTROLYSIS_DEVICE, eye: { x: 0.42, y: 1.35, z: -1.8 }, anchor: { x: 0.36, y: 0.4, z: 0 } },
+  },
+  "electrolysis-full": {
+    kind: "electrolysis-full",
+    build: buildRackMachine,
+    footprint: { w: 1, d: 1 },
+    functions: ["electrolysis"],
+    device: { ...ELECTROLYSIS_DEVICE, eye: { x: 0.45, y: 1.6, z: -2.4 }, anchor: { x: 0.42, y: 1.1, z: 0 } },
+  },
+  "scrubber-small": { kind: "scrubber-small", build: buildRackMachine, footprint: { w: 1, d: 1 } },
+  "scrubber-full": { kind: "scrubber-full", build: buildRackMachine, footprint: { w: 1, d: 1 } },
+  "fuel-cell-small": { kind: "fuel-cell-small", build: buildRackMachine, footprint: { w: 1, d: 1 } },
+  "fuel-cell-full": { kind: "fuel-cell-full", build: buildRackMachine, footprint: { w: 1, d: 1 } },
+  // …and the rack that all of them go in: four slots, open at its front (racks.ts).
+  "machine-rack": {
+    kind: "machine-rack",
+    build: buildMachineRack,
+    footprint: { w: 1, d: 1 },
+    functions: ["machineRack"],
+    device: {
+      kind: "machineRack",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      eye: { x: 0.6, y: 1.65, z: -2.7 },
+      anchor: { x: 0.55, y: 1.08, z: 0 },
+    },
   },
   // 🖼️ #80 S6: the old freestanding brick-wall / window-wall SEGMENTS retired —
   // the octagon hull is the wall now, re-skinnable via the wallpaper editor
@@ -15077,6 +15130,8 @@ export function buildItemGroup(item: FurnitureItem): THREE.Group {
   const group = new THREE.Group();
   const ctx: BuildCtx = {
     itemId: item.id,
+    kind: item.kind,
+    racked: item.bay !== undefined,
     m: (color, rough = 0.72, metal = 0.06, em = 0x000000, emI = 0) =>
       new THREE.MeshStandardMaterial({
         color,
@@ -15140,11 +15195,13 @@ export function buildItemGroup(item: FurnitureItem): THREE.Group {
   }
   // Device items: tag every mesh so the main.ts raycast pass can route a
   // click anywhere on the prop into world.requestDeviceFocus(item.id).
-  if (def.device) {
+  // (🗄️ What is no device itself and stands in a rack is a part of that.)
+  const deviceId = def.device ? item.id : asBay(item.bay)?.rack;
+  if (deviceId !== undefined) {
     group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh && !obj.userData.skipDeviceHit) {
         obj.userData.isDevice = true;
-        obj.userData.deviceId = item.id;
+        obj.userData.deviceId = deviceId;
       }
     });
   }

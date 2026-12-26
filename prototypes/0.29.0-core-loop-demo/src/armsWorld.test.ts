@@ -332,7 +332,7 @@ describe('🗄️ a drawer under a bunk bed', () => {
     const [main, world, edit] = ['./main.ts', './world.ts', './editMode.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
     const from = (text: string): string => main.slice(main.indexOf(text));
     const click = from('function onCanvasClick(');
-    const order = ['if (openDrawer(piece)) return;', 'world.requestDeviceFocus(piece.itemId, piece);', 'if (onBunkBed(raycaster, giveTo)) return;', 'const deviceMeshes: THREE.Object3D[] = [];'].map((text) => click.indexOf(text));
+    const order = ['if (openDrawer(piece)) return;', 'world.requestDeviceFocus(deviceId, piece);', 'if (onBunkBed(raycaster, giveTo)) return;', 'const deviceMeshes: THREE.Object3D[] = [];'].map((text) => click.indexOf(text));
     expect([order[0] > 0, order]).toEqual([true, [...order].sort((a, b) => a - b)]);
     expect(from('function openDrawer(')).toMatch(/^[^\n]+\n  const berth = object\.userData\.drawer as string \| undefined;\n  if \(berth\) world\.goToDrawer\(berth\);\n  return berth !== undefined;\n\}/);
     // The nearest piece has it, or a friend who stands before the bed.

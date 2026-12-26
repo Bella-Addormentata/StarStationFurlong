@@ -3,7 +3,8 @@
  * floor round what can be picked up, the walk up to it, the bar at the top of the screen, and
  * a frame where the piece would stand that the fox has in its arms. 🛒 And the same for big
  * ones with a pallet jack: getting one, lifting with it (jackLift.ts), and letting go of it.
- * 🏬 A crate goes in the bay of a rack that the fox stands before, and comes out of one. 📮 The bar
+ * 🏬 A crate goes in the bay of a rack that the fox stands before, and comes out of one, 🗄️ and a
+ * machine in the slots of one for those. 📮 The bar
  * says where one goes that is sent somewhere, and that it has come there.
  *
  * armsHere.ts does it, and armsBar.ts has the words. One of these is kept for as long as the
@@ -40,9 +41,9 @@ import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { oreTotal } from './ore';
 import { inArms, subscribePack } from './orePack';
-import { bayView, baysAhead, crateInBay } from './rackFloor';
+import { bayView, baysAhead, pieceInBay } from './rackFloor';
 import type { InBay } from './rackFloor';
-import { RACK, asBay, bayOf, highOf } from './racks';
+import { asBay, bayOf, highOf, isRack, rackFor, tallInRack } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import type { World } from './world';
@@ -115,7 +116,7 @@ function standAtBay(item: FurnitureItem, from: Spot): Stand | null {
 /** Is this still there, where it was? Somebody else may have moved it, or have it by now, 🏬 or
  *  have moved the rack that it is in, or have put something in the bay that it is. */
 function isThere({ item, into }: Pick<Way, 'item' | 'into'>): boolean {
-  const is = into ? crateInBay(into.bay) : FURNITURE.find(({ id }) => id === item.id);
+  const is = into ? pieceInBay(into.bay, into.kind) : FURNITURE.find(({ id }) => id === item.id);
   return is !== undefined && is.pos.x === item.pos.x && is.pos.z === item.pos.z && is.rot === item.rot;
 }
 
@@ -378,9 +379,10 @@ export class ArmsUI {
     if (this.busy) return;
     // (The bay as the player sees it, and no other: by now somebody else may have put something
     // in there, or have moved the rack.)
-    const into = bay === undefined ? this.into : crateInBay(bay);
+    const what = cargo(this.held);
+    const into = bay === undefined ? this.into : pieceInBay(bay, what?.kind);
     if (bay !== undefined && !into) return showHint(staysWords('gone'));
-    const stand = into && this.holding.jack && !whyNotDown(this.deps.around, cargo(this.held), 'rack') && standToLift(into, this.deps.world.getPlayer().getPosition());
+    const stand = into && this.holding.jack && !whyNotDown(this.deps.around, what, 'rack') && standToLift(into, this.deps.world.getPlayer().getPosition());
     if (!stand) return this.putDown(into, quote);
     this.stop();
     this.frame(into, GREEN);
@@ -432,7 +434,7 @@ export class ArmsUI {
   }
 
   /** What is in the arms, or on the jack, is turned by a quarter: the bar's button, and a key.
-   *  🏬 A crate that has its frame in a rack goes in the next of the bays there instead. */
+   *  🏬 What has its frame in a rack goes in the next of the bays there instead. */
   turnIt(): void {
     if (!this.held || this.way || !this.deps.atHand()) return;
     if (this.spot?.bay === undefined) this.turn = ((this.turn + 1) % 4) as Rot;
@@ -469,7 +471,7 @@ export class ArmsUI {
    *  click on one of its bars is for what can be picked up right behind that.) */
   private hit(ray: THREE.Raycaster): PieceHit | null {
     const all = this.deps.world.furnitureGroups;
-    const racks = FURNITURE.filter(({ id, kind }) => kind === RACK && !this.free.includes(id)).map(({ id }) => id);
+    const racks = FURNITURE.filter(({ id, kind }) => isRack(kind) && !this.free.includes(id)).map(({ id }) => id);
     const hit = pickPiece(ray, new Map([...all].filter(([id]) => !racks.includes(id))));
     return hit && this.free.includes(hit.itemId) ? hit : pickPiece(ray, all);
   }
@@ -517,7 +519,7 @@ export class ArmsUI {
 
   private barState(): BarState {
     const [jack, into, bay] = [jackInHand(this.held), asBay(this.way?.into?.bay), asBay(this.spot?.bay)];
-    if (into) return { putting: into.no };
+    if (into) return { putting: into.no, kind: this.way!.item.kind };
     if (this.way && jack) return { lifting: { kind: this.way.item.kind } };
     if (!this.held || this.choosing) return { choosing: jack ? 'jack' : 'arms' };
     const [what, { around }] = [cargo(this.held), this.deps];
@@ -538,7 +540,7 @@ export class ArmsUI {
 
   private frame(item: FurnitureItem, color: number): void {
     if (!this.frames.has(item.id)) this.frames.set(item.id, new FloorFrame(this.deps.scene));
-    this.frames.get(item.id)!.show(pieceBox(item), color, item.bay === undefined ? undefined : highOf(item));
+    this.frames.get(item.id)!.show(pieceBox(item), color, item.bay === undefined ? undefined : { from: highOf(item), tall: tallInRack(item.kind) });
   }
 
   /** Frames round whatever can be picked up now. */
@@ -576,17 +578,17 @@ export class ArmsUI {
     this.why = whyNotDown(this.deps.around, what, into ? 'rack' : 'floor');
     this.spot = this.why ? null : this.ahead(what.kind, into);
     if (!this.why && !this.spot) this.why = 'no floor';
-    if (this.spot) this.downFrame.show(boxAt(what.kind, this.spot, this.spot.rot), GREEN, this.spot.bay === undefined ? undefined : highOf(this.spot));
+    if (this.spot) this.downFrame.show(boxAt(what.kind, this.spot, this.spot.rot), GREEN, this.spot.bay === undefined ? undefined : { from: highOf({ kind: what.kind, bay: this.spot.bay }), tall: tallInRack(what.kind) });
     else this.downFrame.hide();
   }
 
-  /** 🏬 The bay of a rack before the fox that this goes in, if it is a crate: the next one with
-   *  each press of the key that turns things. */
-  private bayAhead(what: Held): InBay | undefined {
+  /** 🏬 The bay of a rack before the fox that this goes in, if it is a crate, 🗄️ or a machine: the
+   *  next one with each press of the key that turns things. */
+  private bayAhead({ kind }: Held): InBay | undefined {
     const player = this.deps.world.getPlayer();
-    const bays = what.crate ? baysAhead(player.getPosition(), player.getFacing()) : [];
+    const bays = rackFor(kind) ? baysAhead(player.getPosition(), player.getFacing(), kind) : [];
     const bay = bays.at(this.bay % Math.max(1, bays.length));
-    return bay && crateInBay(bayOf(bay.rack, bay.no));
+    return bay && pieceInBay(bayOf(bay.rack, bay.no), kind);
   }
 
   /** Where a piece like this goes: 🏬 in this bay of a rack, or right before the fox, or under

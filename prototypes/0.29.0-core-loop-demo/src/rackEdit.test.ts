@@ -154,6 +154,26 @@ describe('a rack that is moved', () => {
     expect(itemAabb(crate_)).toBeNull();
   });
 
+  it('🗄️ has its machines with it, too, and stays as long as there are any in it', () => {
+    writeFurnitureItem(piece('slots', 'machine-rack', -3.5, 3.5));
+    for (const [id, kind, no] of [['a', 'air-scrubber', 0], ['b', 'fuel-cell-small', 3]] as const) writeFurnitureItem({ ...piece(id, kind, 0, 0), bay: bayOf('slots', no) });
+    follow();
+    edit.beginCarry('slots');
+    edit.showCarried('slots', groups.get('slots')!, { x: -2.5, z: 3.5 }, 0);
+    expect(seen('slots', 'a', 'b')).toEqual([[-2.5, 0, 3.5, 0], [-2.5, 0.1, 3.5, 0], [-2.5, 1.6, 3.5, 0]]);
+    edit.cancelCarry('user');
+    expect(seen('slots', 'a', 'b')).toEqual([[-3.5, 0, 3.5, 0], [-3.5, 0.1, 3.5, 0], [-3.5, 1.6, 3.5, 0]]);
+    said.hints.length = 0;
+    edit.selectedId = 'slots';
+    edit.removeSelected();
+    expect([readAllFurniture().has('slots'), last()]).toEqual([true, expect.stringMatching(/machine/)]);
+    for (const id of ['a', 'b']) deleteFurnitureItem(id);
+    follow();
+    edit.selectedId = 'slots';
+    edit.removeSelected();
+    expect(readAllFurniture().has('slots')).toBe(false);
+  });
+
   it('need not leave itself or its crates within reach where it was', () => {
     const places = (id: string): string[] => {
       edit.beginCarry(id);
@@ -236,6 +256,19 @@ describe('a warehouse', () => {
       stand(piece('rack', 'cargo-rack', 0, 0), piece('behind', 'cargo-rack', 0, 1), { ...piece('third', 'cargo-rack', 0, 0), pos: { x: 0, z } });
       expect([z, moved(-1)]).toEqual([z, shut ? 'would seal off part of the room' : true]);
     }
+  });
+
+  it('🗄️ or a data center has its racks for machines so, too, but each with its front open', () => {
+    const slots = (id: string, z: number, rot: Rot = 0): FurnitureItem => piece(id, 'machine-rack', 0.5, z, rot);
+    stand(slots('rack', 0.5));
+    // Back to back, and side by side, whichever way that one looks.
+    expect([goes(slots('next', 1.5, 2)), goes({ ...slots('next', 0.5), pos: { x: 1.5, z: 0.5 } }), goes(slots('next', -0.5, 2))]).toEqual([true, true, 'would block a stand-point']);
+    // Its own front may not be to the back of the next, nor the front of that shut.
+    expect([goes(slots('next', 1.5, 0)), goes(slots('next', -0.5, 0)), goes(piece('next', 'sofa-back', 0.5, -0.5))])
+      .toEqual(['nobody could get to it there', 'would block a stand-point', 'would block a stand-point']);
+    // Nor is it to a wall.
+    const byTheWall = (rot: Rot): FurnitureItem => ({ ...slots('next', -5.5, rot), pos: { x: 3.5, z: -5.5 } });
+    expect([goes(byTheWall(0)), goes(byTheWall(2))]).toEqual(['nobody could get to it there', true]);
   });
 
   it('has none that nobody could get to', () => {

@@ -17,7 +17,7 @@ import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
-import { bayView, baysAhead, crateInBay, inRackAt, neededFor, rackView } from './rackFloor';
+import { bayView, baysAhead, inRackAt, neededFor, pieceInBay, rackView } from './rackFloor';
 import { BAYS, SHELF, bayHigh, bayLeft, bayOf } from './racks';
 import { rebuildSeats } from './seats';
 
@@ -272,8 +272,8 @@ describe('a crate in a bay', () => {
   it('stands where the rack has that, as long as it is free', () => {
     const of = rack(3, 2, 1);
     furnish(of, crate(1));
-    expect([2, 3].map((no) => crateInBay(`rack:${no}`))).toEqual([piece('rack', 'cargo-crate', 3, 1.5, 1, 'rack:2'), piece('rack', 'cargo-crate', 3, 2.5, 1, 'rack:3')]);
-    for (const bay of ['rack:1', 'rack:4', 'gone:0', 'nonsense']) expect(crateInBay(bay), bay).toBeUndefined();
+    expect([2, 3].map((no) => pieceInBay(`rack:${no}`))).toEqual([piece('rack', 'cargo-crate', 3, 1.5, 1, 'rack:2'), piece('rack', 'cargo-crate', 3, 2.5, 1, 'rack:3')]);
+    for (const bay of ['rack:1', 'rack:4', 'gone:0', 'nonsense']) expect(pieceInBay(bay), bay).toBeUndefined();
   });
 
   it('goes where the rack goes', () => {
@@ -283,5 +283,64 @@ describe('a crate in a bay', () => {
     // (Which says nothing about where it is now.)
     expect(there[0].item.pos).toEqual({ x: -0.5, z: 0 });
     expect(inBox({ x: 1.5, z: -2 }, pieceBox(rack(1, -2, 2)))).toBe(true);
+  });
+});
+
+describe('🗄️ a rack for machines', () => {
+  const slots = (x = 0, z = 0, rot: Rot = 0, id = 'rack'): FurnitureItem => piece(id, 'machine-rack', x, z, rot);
+  const inSlot = (kind: FurnitureKind, no: number, of = 'rack'): FurnitureItem => piece(`${kind}-${no}`, kind, 5, 5, 0, bayOf(of, no));
+
+  it('is looked at from its front only, and so is a machine in it, whichever way the fox comes', () => {
+    for (const rot of ROTS) {
+      const of = slots(0.5, -0.5, rot);
+      furnish(of, inSlot('electrolysis-small', 0), inSlot('electrolysis-machine', 2));
+      for (const side of SIDES) {
+        const from = at(of, 0.3, side * 3);
+        for (const view of [rackView(of, from)!, bayView(find('electrolysis-small-0'), from)!, bayView(find('electrolysis-machine-2'), from)!]) {
+          const [fox, eye, to] = [view.front, view.eye, view.anchor].map((p) => seen(of, p));
+          const told = `rot ${rot}, side ${side}`;
+          expect([fox.z < -0.5, eye.z < -1, Math.abs(fox.x) < 0.7, canWalkTo(from, view.front)], told).toEqual([true, true, true, true]);
+          // (It is to the right on the screen, as the panel is to the left.)
+          expect([to.x > 0.1, to.x < 0.7], told).toEqual([true, true]);
+        }
+      }
+    }
+    // One sees a machine higher up from higher up.
+    furnish(slots(), inSlot('electrolysis-small', 0), inSlot('electrolysis-small', 3));
+    const [low, high] = [0, 3].map((no) => bayView(find(`electrolysis-small-${no}`), { x: 0, z: -3 })!);
+    expect([high.anchor.y - low.anchor.y > 1, high.eye.y > low.eye.y]).toEqual([true, true]);
+  });
+
+  it('can’t be got at if its front is shut, however open it is behind', () => {
+    const of = slots(0, -5.4);
+    furnish(of);
+    expect([rackView(of, { x: 0, z: 0 }), rackView(slots(0, -5.4, 2), { x: 0, z: 0 })!.front.z > -5]).toEqual([null, true]);
+  });
+
+  it('has a fox put in what it has from the front, where there is room for that', () => {
+    const of = slots();
+    furnish(of, inSlot('fuel-cell-small', 1));
+    const ahead = (kind: FurnitureKind, side = -1): number[] => baysAhead(at(of, 0.2, side * 1.3), side < 0 ? 0 : Math.PI, kind).map(({ no }) => no);
+    expect([ahead('scrubber-small'), ahead('air-scrubber'), ahead('scrubber-full'), ahead('cargo-crate')]).toEqual([[0, 2, 3], [2], [], []]);
+    expect(ahead('scrubber-small', 1)).toEqual([]);
+    // And a crate goes in none of its slots, nor a machine in a rack for crates.
+    furnish(rack());
+    expect([ahead('scrubber-small'), ahead('cargo-crate').length]).toEqual([[], 4]);
+  });
+
+  it('has its machine where it stands, in the slots that are free', () => {
+    furnish(slots(3, 2, 1), inSlot('fuel-cell-small', 1));
+    expect([0, 1, 2].map((no) => pieceInBay(`rack:${no}`, 'air-scrubber'))).toEqual([undefined, undefined, piece('rack', 'air-scrubber', 3, 2, 1, 'rack:2')]);
+    expect([pieceInBay('rack:3', 'air-scrubber'), pieceInBay('rack:3', 'scrubber-small')?.bay, pieceInBay('rack:2')]).toEqual([undefined, 'rack:3', undefined]);
+    // It goes where the rack goes.
+    expect(inRackAt('rack', { x: 1, z: -2, rot: 2 }).map(({ item, place }) => [item.id, place])).toEqual([['fuel-cell-small-1', { x: 1, z: -2, rot: 2 }]]);
+  });
+
+  it('has to stay open at its front, while what is behind it doesn’t matter', () => {
+    const of = slots(1, -1, 1);
+    furnish(of);
+    const front = at(of, 0, -1.05);
+    const all = neededFor('rack', front, () => true);
+    expect([all.length, Math.hypot(all[0].x - front.x, all[0].z - front.z) < 1e-6, all[0].or]).toEqual([1, true, undefined]);
   });
 });
