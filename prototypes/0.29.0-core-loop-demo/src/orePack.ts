@@ -375,7 +375,7 @@ export function movePiece(
   const moves = [...pack.moves.filter((one) => one !== before), move];
   if (moves.length > MAX_MOVES) return null;
   const { crates, all, gave } = what.crate
-    ? crated(pack, { id: move.id, label: what.crate.label }, move.room, takes ? 'out' : 'in', what.crate.ore, room.count, moves, along) : { crates: pack.crates, all: null };
+    ? crated(pack, { id: move.id, label: where.put?.label ?? what.crate.label }, move.room, takes ? 'out' : 'in', what.crate.ore, room.count, moves, along) : { crates: pack.crates, all: null };
   const { load, ...bare } = jack ?? {};
   const arms = !jack || (!takes && !load) ? takes : { ...(bare as Carried), ...(takes && { load: takes }) };
   return write({ ...pack, crates, arms, moves }) ? { pack: pack.id, move, all, gave } : null;

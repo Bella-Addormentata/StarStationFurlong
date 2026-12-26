@@ -11,6 +11,8 @@ import type { Held } from './arms';
 import type { NotDown, Stays } from './armsHere';
 import { cargoList } from './cargo';
 import { MAX_CRATES } from './crates';
+import { goesTo } from './freight';
+import { escapeHtml as esc } from './htmlEscape';
 import { oreTotal } from './ore';
 import { NOT_FOR_YOU, dueWords } from './warehouse';
 
@@ -52,6 +54,7 @@ export const notDownWords = (why: NotDown): string => ({
   route: 'The route of this ship is flying on the tanks it has. Pause it at the helm first.',
   many: MANY_CRATES,
   racks: NOT_FOR_YOU,
+  share: 'This room gets a share of what goes in its racks, and this crate is not yours to open. Set it down on the floor.',
   load: 'The ship cannot carry what is in this crate.',
   'no floor': 'There is no room for it here.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays with you.',
@@ -63,10 +66,15 @@ export function noSeatWords(held: Held, what: string): string {
   return `${held.load ? 'Set down what is on your pallet jack, and let go of it,' : 'Let go of your pallet jack'} before you ${what}.`;
 }
 
-/** What there is to know of the thing in one's arms: a crate with what is in it. */
-const carriedWords = (held: Held): string => armsWords(held) + (held.crate && oreTotal(held.crate.ore) > 0 ? ` with ${cargoList(held.crate.ore)}` : '');
+/** What there is to know of the thing in one's arms: a crate with what is in it, 📮 and where it
+ *  goes. */
+function carriedWords(held: Held): string {
+  const { ore, label } = held.crate ?? {};
+  const to = label && goesTo(label);
+  return armsWords(held) + (ore && oreTotal(ore) > 0 ? ` with ${cargoList(ore)}` : '') + (to ? ` for ${esc(to.name)}` : '');
+}
 
-/** What a player has with them, and how. */
+/** What a player has with them, and how. (HTML.) */
 export function withThem(held: Held): string {
   const what = cargo(held);
   if (held.kind !== JACK) return `✋ In your arms: ${carriedWords(held)}.`;
@@ -76,8 +84,9 @@ export function withThem(held: Held): string {
 /** What the bar is about: a player who picks something out, for their arms or their jack, who
  *  is just lifting something with that, 🏬 or putting it in the bay of a rack, or who has
  *  something with them. That stays there for now, as `why` says, or goes in this bay, and so
- *  many units of it are `due` to the room then (warehouse.ts). */
-export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number; due?: number };
+ *  many units of it are `due` to the room then (warehouse.ts); 📮 or it has come to where it
+ *  `goes`. */
+export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number; due?: number; there?: boolean };
 
 const button = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
   strong ? 'background:#2fe6a0; border:1px solid #2fe6a0; color:#04101a; font-weight:bold;' : 'background:rgba(240,192,96,0.12); border:1px solid rgba(240,192,96,0.6); color:#f0c060;'}">${label}</button>`;
@@ -89,8 +98,9 @@ export function barHtml(state: BarState): string {
   if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
   if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
   if ('putting' in state) return bar(`🏬 Putting it in bay ${state.putting + 1}…`, button('CANCEL', 'cancel', 'Esc'));
-  const { held, why, bay, due = 0 } = state;
+  const { held, why, bay, due = 0, there = false } = state;
   if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
-  return bar(withThem(held) + (why ? `<br><span style="color:#ff9a7a;">${notDownWords(why)}</span>` : due > 0 ? `<br>${dueWords(due, 'that')}` : ''),
+  const more = why ? `<span style="color:#ff9a7a;">${notDownWords(why)}</span>` : due > 0 ? dueWords(due, 'that') : there ? '<span style="color:#2fe6a0;">It goes here: set it down anywhere in this station.</span>' : '';
+  return bar([withThem(held), ...(more ? [more] : [])].join('<br>'),
     button(bay === undefined ? '↻ TURN' : '↻ ANOTHER BAY', 'turn', 'R'), ...(why ? [] : [button(bay === undefined ? 'SET IT DOWN' : `PUT IT IN BAY ${bay + 1}`, 'down', 'G', true)]));
 }

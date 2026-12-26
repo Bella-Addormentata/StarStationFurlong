@@ -11,9 +11,9 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, noteTook, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
-  atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, settleCrates, takeAway, type AtCrate, type FindSpot,
+  atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, sendTo, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -615,6 +615,69 @@ describe('a crate itself', () => {
     replaceAllFurniture([sofa]);
     enter(room);
     expect(names()).toEqual([]);
+  });
+
+  it('📮 is sent somewhere by its owner alone, from where it stands, until they keep it', () => {
+    const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
+    const id = crate();
+    const { label } = crateOf(id)!;
+    play(bo);
+    letOpen(id, 'all');
+    sendTo(id, moon, 9);
+    expect(crateOf(id)?.label).toEqual(label);
+    play(ann);
+    setRoomStateArrivedCheck(() => false);
+    sendTo(id, moon, 9);
+    expect(crateOf(id)?.label).toEqual(label);
+    setRoomStateArrivedCheck(() => true);
+    sendTo(id, moon, 9);
+    letOpen(id, bo);
+    expect(crateOf(id)?.label).toEqual({ ...label, opens: [bo], to: { ...moon, at: 9 } });
+    // Once more there is nothing new; somewhere else is.
+    sendTo(id, { ...moon, name: 'The Moon' }, 10);
+    expect(crateOf(id)?.label.to).toEqual({ ...moon, at: 9 });
+    sendTo(id, { ...moon, room: 'mars-dock' }, 11);
+    expect(crateOf(id)?.label.to).toEqual({ ...moon, room: 'mars-dock', at: 11 });
+    sendTo(id, null, 12);
+    expect(crateOf(id)?.label).toEqual({ ...label, opens: [bo] });
+    // One that is put away goes nowhere.
+    deleteFurnitureItem(id);
+    sendTo(id, moon, 13);
+    expect(crateOf(id)?.label).toEqual({ ...label, opens: [bo] });
+    sendTo('crate-none', moon, 14);
+    expect(crates()).toHaveLength(1);
+  });
+
+  it('📮 is used again for the next only once its owner knows what became of it', () => {
+    const id = crate();
+    sendTo(id, { station: 'moon', room: 'moon-dock', name: 'Moon base' }, 9);
+    deleteFurnitureItem(id);
+    noteTook(id, { who: bo, at: 9 });
+    const other = crate();
+    expect(other).not.toBe(id);
+    noteTook(id, null);
+    expect(crate()).toBe(id);
+  });
+
+  it('📮 is told to who it is for, and to its owner, where somebody brought it, but not to those', async () => {
+    const [cy, moon] = [{ key: 'cy-key', name: 'Cy' }, { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 }];
+    const [id, empty] = [crate(), crate()];
+    await moveCargo(id, 'in', 'iron', 5, at());
+    for (const one of [id, empty]) writeCrate(one, { by: ann, at: 5, opens: [bo, cy], to: moon, came: cy });
+    const names = (): string[] => leftForMe().map((one) => one.id);
+    expect([names(), names()]).toEqual([[id], []]);
+    for (const [who, hears] of [[bo, [id]], [cy, []]] as const) {
+      play(who, {});
+      enter(room);
+      expect(names()).toEqual(hears);
+    }
+    // On its way it is told to who it is for, too, but not to its owner.
+    writeCrate(id, { by: ann, at: 5, opens: [bo], to: moon });
+    for (const [who, hears] of [[bo, [id]], [ann, []]] as const) {
+      play(who);
+      enter(room);
+      expect(names()).toEqual(hears);
+    }
   });
 
   it('is listed with the others of this room, the oldest first, and with none of the last one’s', () => {

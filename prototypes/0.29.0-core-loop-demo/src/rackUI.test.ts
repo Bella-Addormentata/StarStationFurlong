@@ -54,7 +54,7 @@ function open() {
   people = [bo];
   const deps = {
     itemId: 'rack', goTo: vi.fn(), putIn: vi.fn(), people: () => people,
-    around: { editsRoom: () => edits, inUse: () => false, left: () => Infinity, kept: () => null, barred: () => false },
+    around: { editsRoom: () => edits, inUse: () => false, left: () => Infinity, kept: () => null, barred: () => false, isAt: () => false },
   };
   const ui = createRackUI(deps);
   ui.mount({ appendChild: () => {} } as unknown as HTMLElement);

@@ -14,17 +14,19 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import type { Cargo } from './cargo';
-import { MAX_CRATES } from './crates';
-import { bindCratesDoc, crateOf, drawerAt, unitsInCrates } from './cratesDoc';
-import { letOpen, moveCargo, newCrate, type FindSpot } from './cratesHere';
+import { MAX_CRATES, type Place } from './crates';
+import { bindCratesDoc, crateOf, drawerAt, tookOf, unitsInCrates } from './cratesDoc';
+import { letOpen, moveCargo, newCrate, sendTo, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer } from './drawersHere';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { bindModuleBuildDoc, buildRoomId } from './moduleBuildDoc';
 import { bindMovesDoc, lastMove } from './movesDoc';
 import { noOre, oreOf } from './ore';
-import { inArms, movesMade } from './orePack';
+import { cratedAll, inArms, movesMade } from './orePack';
+import { bindWarehouseDoc } from './warehouseDoc';
+import { askShare } from './warehouseHere';
 
 const ann = { key: 'ann-key', name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
@@ -41,12 +43,13 @@ function enter(doc: Y.Doc, id = doc === home ? 'home' : 'next'): void {
   bindFurnitureDoc(doc);
   bindModuleBuildDoc(doc, id);
   bindCratesDoc(doc);
+  bindWarehouseDoc(doc);
   bindMovesDoc(doc);
 }
 const piece = (id: string, kind: FurnitureItem['kind'], over: Partial<FurnitureItem> = {}): FurnitureItem => ({ id, kind, pos: { x: 1, z: 1 }, rot: 0, movable: true, ...over });
 const here: FindSpot = () => ({ x: 3, z: -2, rot: 2 });
 /** The room as it is for who may change it, unless told otherwise. */
-const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, ...over });
+const room = (over: Partial<Around> = {}): Around => ({ editsRoom: () => true, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt: () => false, ...over });
 const guest = room({ editsRoom: () => false });
 const there = (id: string) => readAllFurniture().get(id);
 /** What was moved, and its room may not have for good. */
@@ -91,7 +94,7 @@ describe('a piece of furniture', () => {
     // Nothing else fits in the arms with it.
     writeFurnitureItem(piece('lamp', 'lamp-table'));
     expect([await pickUp('lamp', room()), toPickUp(room())]).toEqual(['full', 'full']);
-    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' } });
+    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' }, came: false });
     expect([there('chair'), inArms(), lastMove('Ann')]).toEqual([{ ...was, x: 3, z: -2, rot: 2 }, null, 2]);
     expect(await setDown(here, room())).toBe('empty');
   });
@@ -280,6 +283,151 @@ describe('a crate', () => {
     writeFurnitureItem(piece('chair', 'armchair-left'));
     await pickUp('chair', room());
     expect([whyNotDown(room()), await setDown(here, room())]).toMatchObject([null, { id: 'chair' }]);
+  });
+});
+
+describe('📮 a crate that is sent somewhere', () => {
+  const cy = { key: 'cy-key', name: 'Cy' };
+  const moon: Place = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
+  const to = { ...moon, at: 9 };
+  /** To somebody who can change nothing in either room, and `next` is where it goes. */
+  const rider = room({ editsRoom: () => false, isAt: (place) => place.room === 'moon-dock' && buildRoomId() === 'next' });
+  /** Ann's, for Bo, with so much in it, and sent there. */
+  async function sentCrate(units = 20): Promise<string> {
+    const id = await crate(units);
+    letOpen(id, bo);
+    sendTo(id, moon, 9);
+    return id;
+  }
+  async function down(find: FindSpot = here): Promise<string> {
+    const put = await setDown(find, rider);
+    if (typeof put === 'string') throw new Error(put);
+    return put.id;
+  }
+
+  it('goes along with anybody who can carry it, shut as it was, till it is there', async () => {
+    const id = await sentCrate();
+    const { label } = crateOf(id)!;
+    play(cy);
+    expect([whyStays(id, rider), toPickUp(rider)]).toEqual([null, [id]]);
+    expect(await pickUp(id, rider)).toMatchObject({ id, crate: { label, ore: oreOf({ iron: 20 }) } });
+    // Set down on the way it goes on from there, with whoever comes by next.
+    expect(await setDown(here, rider)).toMatchObject({ id, came: false });
+    expect(crateOf(id)).toMatchObject({ stands: true, label, ore: oreOf({ iron: 20 }) });
+    play(bo);
+    await pickUp(id, rider);
+    await setDown(here, rider);
+    play(cy);
+    await pickUp(id, rider);
+    enter(next);
+    const put = await setDown(here, rider);
+    expect(put).toMatchObject({ came: true, what: { crate: { label } } });
+    const there = crateOf((put as { id: string }).id)!;
+    expect(there).toMatchObject({ stands: true, ore: oreOf({ iron: 20 }) });
+    expect(there.label).toEqual({ ...label, came: cy });
+    // Now it is Ann's and Bo's again, and Cy may still move it.
+    play({ key: 'dee-key', name: 'Dee' });
+    expect(whyStays(there.id, rider)).toBe('shut');
+    play(cy);
+    expect(await pickUp(there.id, rider)).toMatchObject({ crate: { label } });
+    const again = await down();
+    expect([again, crateOf(again)?.label]).toEqual([there.id, { ...label, came: cy }]);
+    // Bo has it with that, and it goes nowhere any more.
+    play(bo);
+    expect(await pickUp(again, rider)).toMatchObject({ crate: { label: { by: ann, at: 7, opens: [bo] } } });
+    enter(home);
+    const kept = await down();
+    expect(crateOf(kept)?.label).toEqual({ by: ann, at: 7, opens: [bo] });
+    play(cy);
+    expect(whyStays(kept, rider)).toBe('shut');
+  });
+
+  it('is on its way again if whoever brought it takes it away from there', async () => {
+    const id = await sentCrate();
+    play(cy);
+    await pickUp(id, rider);
+    enter(next);
+    await pickUp(await down(), rider);
+    enter(home);
+    const back = await down();
+    expect(crateOf(back)?.label).toEqual({ by: ann, at: 7, opens: [bo], to });
+  });
+
+  it('has arrived without a word where its owner brings it themselves', async () => {
+    const id = await sentCrate();
+    await pickUp(id, rider);
+    enter(next);
+    const put = await setDown(here, rider);
+    expect(put).toMatchObject({ came: false });
+    expect(crateOf((put as { id: string }).id)?.label).toEqual({ by: ann, at: 7, opens: [bo] });
+  });
+
+  it('leaves a note of who took it where it stood, for its owner, and none of them or of any other crate', async () => {
+    const [id, other] = [await sentCrate(), await crate()];
+    const { label } = crateOf(id)!;
+    letOpen(other, 'all');
+    for (const [who, took] of [[ann, null], [bo, { who: bo, at: 9 }], [cy, { who: cy, at: 9 }], [ann, null]] as const) {
+      play(who);
+      await pickUp(id, rider);
+      expect([who.name, tookOf({ id, label })]).toEqual([who.name, took]);
+      await setDown(here, rider);
+    }
+    play(cy);
+    await pickUp(other, rider);
+    expect(home.getMap('crates').has(`took:${other}`)).toBe(false);
+    // Nor of one that had arrived there.
+    await setDown(here, rider);
+    await pickUp(id, rider);
+    enter(next);
+    const there = await down();
+    await pickUp(there, rider);
+    expect(next.getMap('crates').has(`took:${there}`)).toBe(false);
+  });
+
+  it('leaves that note, and arrives, on the next visit where the last one was cut off in between', async () => {
+    const id = await sentCrate();
+    const label = crateOf(id)!.label;
+    const lost = (doc: Y.Doc): Y.Doc => { const copy = new Y.Doc(); Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc)); return copy; };
+    play(cy);
+    // (Nobody ever hears of what is done in these copies of the two rooms.)
+    enter(lost(home), 'home');
+    await pickUp(id, rider);
+    enter(lost(next), 'next');
+    const there = await down();
+    enter(home);
+    expect(tookOf({ id, label })).toBeNull();
+    settleMoves();
+    expect([tookOf({ id, label }), crateOf(id)?.stands]).toEqual([{ who: cy, at: 9 }, false]);
+    enter(next);
+    settleMoves();
+    expect(crateOf(there)).toMatchObject({ stands: true, label: { ...label, came: cy }, ore: oreOf({ iron: 20 }) });
+  });
+
+  it('is known by the pack of whoever brought it to have arrived', async () => {
+    const id = await sentCrate();
+    play(cy);
+    await pickUp(id, rider);
+    enter(next);
+    const there = await down();
+    expect([cratedAll().crates.get(id)?.label, cratedAll().crates.get(there)?.label]).toEqual([{ by: ann, at: 7, opens: [bo], to }, { by: ann, at: 7, opens: [bo], to, came: cy }]);
+  });
+
+  it('🏬 goes in no rack that gives the room a share of what is not theirs to give', async () => {
+    const bay: FindSpot = () => ({ x: 3, z: -2, rot: 2, bay: 'rack:1' });
+    const id = await sentCrate();
+    writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
+    play(cy);
+    await pickUp(id, rider);
+    expect([whyNotDown(rider, undefined, 'rack'), await setDown(bay, rider), await setDown(here, rider)]).toMatchObject([null, { id }, 'empty']);
+    await pickUp(id, rider);
+    askShare(10, true);
+    expect([whyNotDown(rider, undefined, 'rack'), await setDown(bay, rider), inArms()?.id, whyNotDown(rider)]).toEqual(['share', 'share', id, null]);
+    // It is for who may edit the room, who gives none, and for who may open the crate.
+    expect(whyNotDown({ ...rider, editsRoom: () => true }, undefined, 'rack')).toBeNull();
+    await setDown(here, rider);
+    play(bo);
+    await pickUp(id, rider);
+    expect([whyNotDown(rider, undefined, 'rack'), await setDown(bay, rider)]).toMatchObject([null, { id }]);
   });
 });
 

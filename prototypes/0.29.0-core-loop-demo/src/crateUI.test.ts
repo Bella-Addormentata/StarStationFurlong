@@ -9,6 +9,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Stays } from './armsHere';
+import type { Place } from './crates';
 import { createCrateUI } from './crateUI';
 import { bindCratesDoc, crateOf, writeCrate } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
@@ -26,6 +27,7 @@ const bo = { key: 'bo-key', name: 'Bo' };
 const stores = new Map<string, Map<string, string>>();
 let id = '';
 let why: Stays | null = 'shut';
+let stops: Place[] = [];
 const pickUp = vi.fn();
 
 /** This player's browser, with this in their pack. */
@@ -39,7 +41,7 @@ function atCrate(edits = false, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], editsRoom: () => edits, stays: () => why, pickUp });
+  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, editsRoom: () => edits, stays: () => why, pickUp });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }
@@ -139,6 +141,29 @@ it('lets the owner take somebody off again who is neither here nor a friend', as
   expect(panel.innerHTML).toContain('for:cy-key');
   await press('for:cy-key');
   expect(crateOf(id)!.label.opens).toEqual([bo]);
+});
+
+it('📮 lets the owner send it to one of the stops, and keep it again', async () => {
+  const [moon, mars] = [{ station: 'moon', room: 'moon-dock', name: 'Moon base' }, { station: 'mars', room: 'mars-dock', name: 'Mars' }];
+  stops = [moon, mars];
+  const { panel, press } = atCrate();
+  const to = () => crateOf(id)!.label.to;
+  expect(panel.innerHTML).toContain('SEND IT TO');
+  await press('send:mars-dock');
+  expect([to(), panel.innerHTML.includes('It goes to Mars.')]).toEqual([{ ...mars, at: expect.any(Number) }, true]);
+  // A ferry has other stops by now.
+  stops = [mars];
+  await press('send:moon-dock');
+  expect(to()?.room).toBe('mars-dock');
+  await press('send:');
+  expect(to()).toBeUndefined();
+  // Nobody else has these, and nothing comes of it either.
+  play(bo, {});
+  const other = atCrate();
+  expect(other.panel.innerHTML).not.toContain('SEND IT TO');
+  await other.press('send:mars-dock');
+  expect(to()).toBeUndefined();
+  stops = [];
 });
 
 it('🏬 gives the room its share of what goes into a crate in a rack, as the button said, and what is left back', async () => {

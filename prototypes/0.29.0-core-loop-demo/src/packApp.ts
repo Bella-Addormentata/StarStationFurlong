@@ -4,7 +4,8 @@
  * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
  * 🤝 It is where a player asks a friend here to swap something (swapsHere.ts), too.
  * One that was put away with something in it, as the room was given another set of furniture,
- * comes out again from here. 🏬 It shows the way to those in racks. 🗄️ And to the player's own
+ * comes out again from here. 🏬 It shows the way to those in racks, 📮 and to those that are sent
+ * somewhere, and says who took one of the player's own along (freight.ts). 🗄️ And to the player's own
  * drawer, or to a free one, and what is in one that is gone comes out here (drawersHere.ts), 🧰 as
  * does what is theirs in a trunk that is gone (trunksHere.ts), 🏬 and what the room got of what
  * others put in its racks, for who may edit it (warehouseHere.ts). ✋ And it is where who has no
@@ -23,11 +24,13 @@ import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain, takeShare } from './cratesHere';
 import type { FindSpot, NotOut } from './cratesHere';
-import { AMOUNTS, amountChips, crateTitle, moveRefusal, opensLine, owesLine } from './cratePanel';
+import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, owesLine } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { whereToDig } from './digSites';
 import { drawerTitle } from './drawers';
 import { emptyDrawer, ownDrawers } from './drawersHere';
+import { freightWords, goesTo } from './freight';
+import { takenAlong } from './freightHere';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
@@ -65,6 +68,8 @@ export interface PackPage {
    *  racks (racksHere.ts bayNumbers). */
   crates: readonly Crate[];
   bays: ReadonlyMap<string, number>;
+  /** 📮 What the player hears of those of their own that somebody took along from here. */
+  along: readonly string[];
   /** 🗄️ The player's own drawers here (drawersHere.ts), and the nearest that nobody has, as
    *  crates.ts berthOf calls it; null: there is none. */
   drawers: readonly Crate[];
@@ -103,7 +108,9 @@ function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string
   const [held, sack, bay] = [oreTotal(ore), isSack(id), bays.get(id)];
   return card((sack ? sackTitle : crateTitle)(label, me), crate, [
     stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
-    bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`) + panelButton('GO TO IT', `go:${id}`),
+    goesLine(label),
+    bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
+    bay !== undefined || (stands && goesTo(label)) ? panelButton('GO TO IT', `go:${id}`) : '',
     sack && stands ? panelButton(label.by.key === me ? 'TAKE IT BACK' : 'TAKE IT', `fetch:${id}`) : '',
     may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
   ]);
@@ -166,7 +173,7 @@ export function packPageHtml(page: PackPage): string {
   // (An empty one that was put away is of no interest to anybody.)
   const here = page.crates.filter((crate) => isCrate(crate.id) && (crate.stands || page.mayPutOut(crate)));
   // (🏬 Of those in racks that the player can't open there may be a great many.)
-  const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me));
+  const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me) && !goesTo(label));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
   const sacks = page.crates.filter((crate) => isSack(crate.id) && (page.mayPutOut(crate)
     || (mayOpen(crate.label, me) && (crate.stands || (crate.label.by.key === me && oreTotal(crate.owes) > 0)))));
@@ -186,6 +193,7 @@ export function packPageHtml(page: PackPage): string {
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. Fill it for yourself or for a friend: you say who can open it.`),
+    ...page.along.map((words) => panelLine(esc(words), 'color:#f5c518;')),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
     ...here.filter((crate) => !shut.includes(crate)).map((crate) => crateCard(crate, page)),
     shut.length > 0 ? panelLine(`${shut.length} of them ${shut.length === 1 ? 'stands' : 'stand'} in a rack and ${shut.length === 1 ? 'is' : 'are'} not yours to open.`) : '',
@@ -243,7 +251,7 @@ function page(): PackPage {
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
-    crates: crates(), bays: bayNumbers(), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 

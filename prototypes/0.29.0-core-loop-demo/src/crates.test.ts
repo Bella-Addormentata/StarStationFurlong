@@ -89,6 +89,18 @@ describe('what others wrote', () => {
     expect(asCrateLabel({ ...label(), opens: crowd })?.opens).toHaveLength(MAX_NAMED);
   });
 
+  it('📮 is read as where it is sent, and who brought it there, or as neither', () => {
+    const to = { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 };
+    const going = { ...label(), to };
+    expect([asCrateLabel(going), asCrateLabel({ ...going, came: bo }), asCrateLabel({ ...going, came: 'bo' })]).toEqual([going, { ...going, came: bo }, going]);
+    // Nobody brought one that goes nowhere.
+    for (const junk of [undefined, null, 'moon', {}, { ...to, station: '' }, { ...to, room: 7 }, { ...to, room: 'x'.repeat(129) }, { ...to, at: 'now' }, { ...to, at: Infinity }]) {
+      expect(asCrateLabel({ ...label(), to: junk, came: bo })).toEqual(label());
+    }
+    expect(asCrateLabel({ ...going, to: { ...to, name: ` Moon\n base ${'x'.repeat(500)}`, more: 1 } })?.to).toEqual({ ...to, name: `Moon base ${'x'.repeat(54)}` });
+    expect(asCrateLabel({ ...going, to: { ...to, name: 7 } })?.to?.name).toBe('a station');
+  });
+
   it('is read as a count, however high, with a later version’s ore in it', () => {
     expect(asCrateCount(count({ iron: 3_000_000 }, { iron: 2_999_950 }))).toEqual(count({ iron: 3_000_000 }, { iron: 2_999_950 }));
     expect(asCrateCount({ in: { iron: 2, helium: 4 }, out: {} })).toEqual({ in: { ...oreOf({ iron: 2 }), helium: 4 }, out: noOre() });

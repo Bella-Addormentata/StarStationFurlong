@@ -1,7 +1,7 @@
 /**
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
  * between it and the player's pack, 🧱 and building materials between it and the room's, and
- * lets whose it is say who else can.
+ * lets whose it is say who else can, 📮 and where it is sent.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
@@ -10,9 +10,9 @@ import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
-import type { Crate, CrateLabel, Named } from './crates';
+import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
-import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
+import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, sendTo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
@@ -31,6 +31,8 @@ export interface CrateUIDeps {
   left(): number;
   /** The players to pick from who else may open it. */
   people(): readonly Named[];
+  /** 📮 The stops to pick from where it goes (freightHere.ts). */
+  stops(): readonly Place[];
   /** May the player edit the room? */
   editsRoom(): boolean;
   /** Why the player can't pick it up, crate and all, in their arms or with their jack, or null
@@ -87,7 +89,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   };
 }
 
-export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
   const moving = movingAt({ left, editsRoom });
 
   const panel = createMachinePanel({
@@ -100,6 +102,7 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       return cratePanelHtml({
         ...moving.state(crate),
         people: isMine(crate) ? people() : [],
+        stops: isMine(crate) ? stops() : [],
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
@@ -111,6 +114,10 @@ export function createCrateUI({ itemId, left, people, editsRoom, stays, pickUp }
       else if (what.startsWith('for:')) {
         const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);
         if (who) letOpen(itemId, who);
+      } else if (what.startsWith('send:')) {
+        const room = what.slice('send:'.length);
+        const place = room === '' ? null : stops().find((one) => one.room === room);
+        if (place !== undefined) sendTo(itemId, place);
       }
     },
   });

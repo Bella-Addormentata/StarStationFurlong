@@ -332,6 +332,7 @@ import { RACK, highOf } from "./racks";
 import { freeBays } from "./racksHere";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
+import { isAt, stopsHere } from "./freightHere";
 import { createSwapUI } from "./swapUI";
 import { matView } from "./swapMatFloor";
 import { showMat } from "./swapMatBuild";
@@ -5094,7 +5095,7 @@ export class World {
 
   /** ✋ What picking something up here, or setting it down, asks of the room (armsHere.ts). */
   public readonly around: Around = {
-    editsRoom: () => canEditRoom().ok, inUse: (id) => this.isInUse(id), left: cargoLeft,
+    editsRoom: () => canEditRoom().ok, inUse: (id) => this.isInUse(id), left: cargoLeft, isAt,
     kept(id) {
       const item = FURNITURE.find((one) => one.id === id);
       return item && isExteriorItem(item) ? "fixed" : routeKeeps(id) ? "route" : null;
@@ -8438,6 +8439,7 @@ export class World {
         itemId: deviceId,
         left: cargoLeft,
         people: () => this.peopleToName(),
+        stops: stopsHere,
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),

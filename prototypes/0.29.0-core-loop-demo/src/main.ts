@@ -26,6 +26,8 @@ import { shareNews } from "./warehouse";
 import { bindWarehouseDoc } from "./warehouseDoc";
 import { tendShare } from "./warehouseHere";
 import { leftForYou } from "./cratePanel";
+import { freightWords } from "./freight";
+import { tendFreight } from "./freightHere";
 import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
 import { freeDrawerNear, tendDrawer } from "./drawersHere";
@@ -3270,8 +3272,8 @@ function tellOwnerOfAsks(): void {
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
  *  they hear of a crate that was left for them, 🎁 or a sack, of friends who took what
- *  they gave them, 🗄️ and of what is new about their drawer, ⛏️ and the ship's robots
- *  dig for as long as it is among the rocks.
+ *  they gave them, 🗄️ of what is new about their drawer, 📮 and of crates that are sent
+ *  somewhere, ⛏️ and the ship's robots dig for as long as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3282,7 +3284,8 @@ function tendBuilds(): void {
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
     const [left, taken, drawer, trunk, share] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok)];
     const news = [
-      left.length > 0 && leftForYou(left), taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
+      left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
+      taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
     ].filter((words) => typeof words === "string");
     tellNews(news.map((says) => ({ says })));
     void tendMats();

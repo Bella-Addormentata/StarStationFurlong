@@ -12,14 +12,15 @@ import type { BuildCtx } from './furniture';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { noOre, oreInfo } from './ore';
 
-/** What is written on the plate, with the size of each line. */
+/** What is written on the plate, with the size of each line, and what colour it is. */
 let written: string[] = [];
+const c2d: Record<string, unknown> = {
+  font: '', fillRect: () => { ground = c2d.fillStyle; }, strokeRect: () => {},
+  measureText: (text: string) => ({ width: text.length * 0.6 * Number(/(\d+)px/.exec(c2d.font as string)![1]) }),
+  fillText: (text: string) => { written.push(`${text} ${/\d+px/.exec(c2d.font as string)![0]}`); },
+};
+let ground: unknown;
 beforeAll(() => {
-  const c2d: Record<string, unknown> = {
-    font: '', fillRect: () => {}, strokeRect: () => {},
-    measureText: (text: string) => ({ width: text.length * 0.6 * Number(/(\d+)px/.exec(c2d.font as string)![1]) }),
-    fillText: (text: string) => { written.push(`${text} ${/\d+px/.exec(c2d.font as string)![0]}`); },
-  };
   vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => c2d }) });
 });
 beforeEach(() => { written = []; });
@@ -147,4 +148,20 @@ it('says whose it is and for whom, long names smaller, and is painted again only
   written = [];
   showCrate(group, undefined);
   expect(written).toEqual([' 46px']);
+});
+
+it('📮 has another plate as long as it is on its way, with where it goes on it', () => {
+  const group = build();
+  const plain = crate({});
+  showCrate(group, plain);
+  const dark = ground;
+  written = [];
+  const to = { station: 'moon', room: 'moon-dock', name: 'Ann', at: 9 };
+  showCrate(group, { ...plain, label: { ...plain.label, to } });
+  expect(written).toEqual(['ANN 46px', 'FROM ANN 32px']);
+  expect(ground).not.toBe(dark);
+  // (Painted anew, though it might say the same.)
+  written = [];
+  showCrate(group, { ...plain, label: { ...plain.label, to, came: { key: 'bo-key', name: 'Bo' } } });
+  expect([written, ground]).toEqual([['ANN 46px'], dark]);
 });

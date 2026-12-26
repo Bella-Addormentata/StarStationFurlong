@@ -10,7 +10,7 @@ vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
 import { shareIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, noteTook, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
@@ -27,7 +27,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -88,6 +88,24 @@ describe('the PACK page', () => {
     expect(said).not.toContain('9 ice');
     expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'go:crate-a', 'go:crate-b', 'go:crate-e']);
     expect(words({ crates: others.slice(0, 1), bays })).toMatch(/CRATES IN THIS ROOM · 1 1 of them stands in a rack and is not yours to open\.$/);
+  });
+
+  it('📮 says where one goes, and shows the way to it, or who took one along', () => {
+    const to = { station: 'moon', room: 'moon-dock', name: 'Moon <b>', at: 9 };
+    const crates = [
+      crate('crate-a', { label: { by: bo, at: 1, opens: [], to } }), crate('crate-b', { label: { by: bo, at: 2, opens: [], to } }),
+      crate('crate-c', { label: { by: ann, at: 3, opens: [], to, came: { key: 'cy-key', name: 'Cy' } } }),
+    ];
+    const bays = new Map([['crate-b', 1]]);
+    const said = words({ crates, bays });
+    expect(said).toMatch(/You can put something in\. 📮 It goes to Moon &lt;b&gt;\. Whoever goes there can take it along\. GO TO IT BO/);
+    // Also one in a rack that isn't the player's to open.
+    expect(said).toMatch(/Whoever goes there can take it along\. It stands in a rack, in bay 2\. GO TO IT YOUR CRATE · 0 \/ 50 It is empty\. Only you can open it\. 📮 Cy brought it here\.$/);
+    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'go:crate-a', 'go:crate-b']);
+    // One that is put away with something in it is nowhere to be picked up.
+    const away = { crates: [crate('crate-a', { ore: oreOf({ ice: 1 }), stands: false, label: { by: ann, at: 1, opens: [], to } })], mayPutOut: () => true };
+    expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'out:crate-a']);
+    expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
   });
 
   it('puts one out again that was put away, for who may; one it cannot is left out, as is an empty one', () => {
@@ -299,6 +317,13 @@ describe('the page as it is on the phone', () => {
     expect(reads()).toContain('It stands in a rack, in bay 4. GO TO IT');
     await press('go:crate-a');
     expect([deps.toCrate.mock.calls, deps.fetch.mock.calls.length]).toEqual([[['crate-a']], 0]);
+  });
+
+  it('📮 has who took a crate along that was sent somewhere', () => {
+    writeCrate('crate-a', { by: ann, at: 1, opens: [], to: { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 } });
+    noteTook('crate-a', { who: bo, at: 9 });
+    phone().show();
+    expect(reads()).toContain('📮 Bo &lt;b&gt; took your crate for Moon base along.');
   });
 
   it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {

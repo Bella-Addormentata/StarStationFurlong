@@ -18,9 +18,10 @@
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
-import type { Crate, CrateCount, CrateLabel, Named } from './crates';
-import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, writeCrate } from './cratesDoc';
+import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
+import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, tookOf, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
+import { goesTo, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
@@ -228,10 +229,10 @@ export type FindSpot = (item: FurnitureItem) => { x: number; z: number; rot?: Ro
 export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
 
 /** Put a crate down: an empty one of the player's own that was put away, or a new one. Its
- *  id. */
+ *  id. (📮 One that somebody took along is not to be forgotten before they hear of it.) */
 export function newCrate(find: FindSpot, now = Date.now()): { id: string } | NotOut {
   const by = me();
-  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0);
+  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !tookOf(crate));
   const id = again?.id ?? `crate-${Math.random().toString(36).slice(2, 12)}`;
   return putOut(id, { by, at: now, opens: [] }, find);
 }
@@ -270,6 +271,13 @@ export function letOpen(id: string, who: 'nobody' | 'all' | Named): void {
   if (crate && isMine(crate) && roomStateHere()) writeCrate(id, { ...crate.label, opens: opened(crate.label.opens, who) });
 }
 
+/** 📮 Send the player's own crate there, for anybody who goes there to take it along, or, with
+ *  null, no longer (freight.ts). */
+export function sendTo(id: string, place: Place | null, now = Date.now()): void {
+  const crate = crateOf(id);
+  if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)?.room !== place?.room) writeCrate(id, sent(crate.label, place, now));
+}
+
 /** May the player take the crate itself away? An empty one: whose it is, and who may edit
  *  the room. */
 export const mayTakeAway = (crate: Crate, editsRoom: boolean): boolean => crate.stands && oreTotal(crate.ore) === 0 && (isMine(crate) || editsRoom);
@@ -292,12 +300,14 @@ export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
 let told = { visit: -1, of: new Map<string, number>() };
 
 /** Those that stand here with something in them and the player's name on them, beside
- *  their own: each crate once a visit, 🎁 and a sack whenever more was put in for them. */
+ *  their own, 📮 or their own that somebody brought here: each crate once a visit, 🎁 and a sack
+ *  whenever more was put in for them. */
 export function leftForMe(): Crate[] {
   if (!roomStateHere()) return [];
   if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Map() };
   const key = getIdentityPub();
-  const theirs = crates().filter((crate) => crate.stands && isPiece(crate.id) && !isMine(crate) && oreTotal(crate.ore) > 0 && crate.label.opens !== 'all' && mayOpen(crate.label, key));
+  const isForThem = (crate: Crate): boolean => (isMine(crate) ? crate.label.came !== undefined : crate.label.opens !== 'all' && mayOpen(crate.label, key));
+  const theirs = crates().filter((crate) => crate.stands && isPiece(crate.id) && oreTotal(crate.ore) > 0 && isForThem(crate) && crate.label.came?.key !== key);
   // (However much of it they took out in between.)
   const put = (id: string): number => (isSack(id) ? oreTotal(countBy(id, (by) => by !== key).in) : 1);
   const fresh = theirs.filter(({ id }) => put(id) > (told.of.get(id) ?? 0));

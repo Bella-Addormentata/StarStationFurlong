@@ -1,0 +1,76 @@
+// freight.ts tests: who may carry a crate that is sent somewhere, what it says on it as it goes,
+// and what the players hear.
+
+import { describe, expect, it } from 'vitest';
+import type { Crate, CrateLabel } from './crates';
+import { arrivedWords, freightWords, goesTo, goesWords, isSameTrip, lifted, mayCarry, sent, sentWords, setDownBy } from './freight';
+import { noOre, oreOf } from './ore';
+
+const [ann, bo, cy] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }, { key: 'cy-key', name: 'Cy' }];
+const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
+/** Ann's, and Bo may open it. */
+const label: CrateLabel = { by: ann, at: 7, opens: [bo] };
+const going: CrateLabel = { ...label, to: { ...moon, at: 9 } };
+const there: CrateLabel = { ...going, came: cy };
+
+describe('a crate that is sent somewhere', () => {
+  it('goes there until it has arrived, and no other goes anywhere', () => {
+    expect([goesTo(label), goesTo(going), goesTo(there)]).toEqual([null, { ...moon, at: 9 }, null]);
+    expect(sent(label, moon, 9)).toEqual(going);
+    // Sent on from there, or kept.
+    expect(sent(there, { ...moon, name: 'Moon' }, 12)).toEqual({ ...label, to: { ...moon, name: 'Moon', at: 12 } });
+    expect([sent(going, null, 12), sent(there, null, 12)]).toEqual([label, label]);
+  });
+
+  it('is carried by anybody on its way, and before and after that by who may open it', () => {
+    const who = (one: CrateLabel): boolean[] => ['ann-key', 'bo-key', 'cy-key', 'dee-key'].map((key) => mayCarry(one, key));
+    expect(who(label)).toEqual([true, true, false, false]);
+    expect(who(going)).toEqual([true, true, true, true]);
+    // (Cy brought it, and may not like where it stands.)
+    expect(who(there)).toEqual([true, true, true, false]);
+  });
+
+  it('still goes there as somebody has it, unless it had arrived and is theirs to open', () => {
+    expect([lifted(label, 'ann-key'), lifted(going, 'cy-key'), lifted(going, 'bo-key')]).toEqual([label, going, going]);
+    expect(lifted(there, 'cy-key')).toEqual(going);
+    expect([lifted(there, 'bo-key'), lifted(there, 'ann-key')]).toEqual([label, label]);
+  });
+
+  it('has arrived where it is set down there, and says who did that, but for whose it is', () => {
+    const asked: unknown[] = [];
+    const isThere = (yes: boolean) => (place: unknown): boolean => { asked.push(place); return yes; };
+    expect([setDownBy(going, cy, isThere(false)), setDownBy(going, cy, isThere(true)), setDownBy(going, ann, isThere(true))]).toEqual([going, there, label]);
+    expect(asked).toEqual([going.to, going.to, going.to]);
+    // One that nobody sends has nowhere to arrive.
+    expect([setDownBy(label, cy, isThere(true)), asked.length]).toEqual([label, 3]);
+  });
+
+  it('is the same one on the same way, whatever else it says on it', () => {
+    expect([isSameTrip(there, { ...going, opens: 'all' }), isSameTrip(going, { ...going, to: { ...moon, at: 10 } }), isSameTrip(going, { ...going, by: bo })]).toEqual([true, false, false]);
+    expect([isSameTrip(label, label), isSameTrip(going, label), isSameTrip(label, going)]).toEqual([false, false, false]);
+  });
+});
+
+describe('what players hear of it', () => {
+  const crate = (says: CrateLabel): Crate => ({ id: 'crate-1', label: says, ore: oreOf({ iron: 30 }), owes: noOre(), stands: true });
+
+  it('at the crate, and as they set it down', () => {
+    expect([label, going, there].map(goesWords)).toEqual(['', 'It goes to Moon base. Whoever goes there can take it along.', 'Cy brought it here.']);
+    expect(arrivedWords(there)).toBe("📮 Ann's crate has arrived. Thank you for bringing it!");
+  });
+
+  it('if it is for them, or theirs', () => {
+    expect([sentWords(crate(label), 'bo-key'), sentWords(crate(going), 'bo-key'), sentWords(crate(there), 'bo-key'), sentWords(crate(there), 'ann-key')]).toEqual([
+      '', '📮 Ann sends you a crate to Moon base: 30 iron ore.', '📮 Cy brought you a crate from Ann: 30 iron ore.', '📮 Cy brought your crate here: 30 iron ore.',
+    ]);
+  });
+
+  it('as the ship docks where it goes, and once it was taken along, or is there', () => {
+    const here = (...crates: Crate[]) => freightWords({ kind: 'here', place: moon, crates }, 'ann-key');
+    expect(here(crate(going))).toBe('📮 Your crate is for this stop, Moon base. Take it along as you go out.');
+    expect(here(crate({ ...going, by: bo }))).toBe("📮 Bo's crate is for this stop, Moon base. Take it along as you go out.");
+    expect(here(crate(going), crate(going))).toBe('📮 2 crates in here are for this stop, Moon base. Take one along as you go out.');
+    expect(freightWords({ kind: 'took', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy took your crate for Moon base along.');
+    expect(freightWords({ kind: 'there', place: moon, who: cy }, 'ann-key')).toBe('📮 Your crate is at Moon base: Cy brought it there.');
+  });
+});
