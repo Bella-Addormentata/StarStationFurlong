@@ -835,14 +835,14 @@
         text-transform: uppercase;
       }
 
-      /* 🧬 BACK TO MY CLONE VAT, over the tiles (vatTrip.ts), which are a little
-         lower for it: the whole home screen fits an 800 px window. */
+      /* The home screen's tiles are a little lower than square, so that all of
+         it fits an 800 px window. */
       #phone-app-grid .phone-app-tile {
         aspect-ratio: 4 / 3;
       }
 
+      /* 🧬 BACK TO MY CLONE VAT, at the top of ACCESS (vatTrip.ts). */
       #phone-vat-trip {
-        margin-bottom: 12px;
         text-align: center;
         font-family: monospace;
       }
@@ -878,6 +878,74 @@
         line-height: 1.4;
         color: rgba(224, 226, 238, 0.6);
         overflow-wrap: anywhere;
+      }
+
+      /* 🧬 …and the page that asks before it takes anybody there. */
+      #phone-app-vat-ask.active {
+        align-items: center;
+        justify-content: safe center;
+        gap: 12px;
+        padding: 24px 22px;
+        font-family: monospace;
+        text-align: center;
+      }
+
+      #vat-ask-icon {
+        font-size: 40px;
+        line-height: 1;
+      }
+
+      #vat-ask-title {
+        font-size: 15px;
+        font-weight: 800;
+        letter-spacing: 1px;
+        color: #d4a84b;
+      }
+
+      #vat-ask-text {
+        margin-bottom: 6px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: rgba(224, 226, 238, 0.85);
+        overflow-wrap: anywhere;
+      }
+
+      #vat-ask-yes,
+      #vat-ask-no {
+        width: 100%;
+        padding: 11px 8px;
+        flex-shrink: 0;
+        border: 1px solid rgba(224, 226, 238, 0.25);
+        border-radius: 10px;
+        background: rgba(224, 226, 238, 0.06);
+        color: #e0e2ee;
+        font-family: monospace;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        cursor: pointer;
+        transition: background 0.2s, border-color 0.2s;
+      }
+
+      #vat-ask-no:hover {
+        background: rgba(224, 226, 238, 0.14);
+        border-color: rgba(224, 226, 238, 0.45);
+      }
+
+      #vat-ask-yes {
+        background: rgba(0, 230, 118, 0.1);
+        border-color: rgba(0, 230, 118, 0.35);
+        color: #69f0ae;
+      }
+
+      #vat-ask-yes:hover:not(:disabled) {
+        background: rgba(0, 230, 118, 0.22);
+        border-color: rgba(0, 230, 118, 0.6);
+      }
+
+      #vat-ask-yes:disabled {
+        opacity: 0.45;
+        cursor: default;
       }
 
       /* 🧑‍🚀 Identity row — 'YOU: <name> [✎ EDIT]' (issue #20 S2) */

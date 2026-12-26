@@ -1,7 +1,9 @@
-/** 🧬 BACK TO MY CLONE VAT on the SpacePhone: what a press does, and what the button says. */
+/** 🧬 BACK TO MY CLONE VAT on the SpacePhone: what a press does, what the button says, and what it asks first. */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { vatButtonView, vatTripStep, type VatTripFacts } from './vatTrip';
+import { vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from './vatTrip';
+
+const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
 
 const facts = (f: Partial<VatTripFacts> = {}): VatTripFacts => ({
   home: { name: 'The Den' },
@@ -50,8 +52,57 @@ describe('BACK TO MY CLONE VAT', () => {
   });
 });
 
+describe('what the phone asks before the trip', () => {
+  it('says where the player goes, and how', () => {
+    expect(vatAskView(facts({ hosted: true, pass: false }))).toEqual({
+      text: 'You leave this room and wake up in your clone vat in The Den.', off: false });
+    expect(vatAskView(facts())).toEqual({
+      text: 'The phone looks for The Den. Once it answers, you leave this room and wake up in your clone vat there.', off: false });
+    expect(vatAskView(facts({ here: true }))).toEqual({
+      text: 'Your clone vat is in this module. You wake up in it again.', off: false });
+    expect(vatAskView(facts({ home: { name: '' }, hosted: true })).text).toBe('You leave this room and wake up in your clone vat in your home.');
+  });
+
+  it('leaves only NO once nothing leads there any more', () => {
+    expect(vatAskView(facts({ pass: false }))).toEqual({ text: 'This computer has no pass to The Den.', off: true });
+    expect(vatAskView(facts({ home: null, pass: false }))).toMatchObject({ off: true });
+  });
+});
+
+describe('the button and its question, on the phone', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const wiring = main.slice(main.indexOf('let vatAskedAt = 0;'), main.indexOf('subscribePasses(paintVatButton);'));
+  const view = (id: string): string => {
+    const at = html.indexOf(`<div id="${id}"`);
+    expect(at, id).toBeGreaterThan(0);
+    return html.slice(at, html.indexOf('\n        </div>\n', at));
+  };
+
+  it('stands at the top of ACCESS, and no longer on the home screen', () => {
+    expect(view('phone-home-screen')).not.toContain('phone-vat-btn');
+    const access = view('phone-app-access');
+    expect(access.indexOf('id="phone-vat-btn"')).toBeGreaterThan(0);
+    expect(access.indexOf('id="phone-vat-btn"')).toBeLessThan(access.indexOf('MY PASS'));
+  });
+
+  it('asks before the trip, but stops a look at once', () => {
+    const press = wiring.slice(0, wiring.indexOf('for (const yes of'));
+    expect(press).toContain('if (vatTripStep(vatTripNow()) === "stop") return void backToMyVat(putPhoneAway);');
+    expect(press.indexOf('showPhoneView("vatask")')).toBeGreaterThan(press.indexOf('return void backToMyVat'));
+    expect(view('phone-app-vat-ask')).toMatch(/id="vat-ask-yes"[\s\S]*id="vat-ask-no"/);
+    expect(main).toContain('vatask: "access",'); // BACK is a no
+  });
+
+  it('takes no double-click for a yes, and goes only on YES', () => {
+    const answer = wiring.slice(wiring.indexOf('for (const yes of'));
+    const fresh = answer.indexOf('if (!freshTap(e.detail, performance.now(), vatAskedAt)) return;');
+    expect(fresh).toBeGreaterThan(0);
+    expect(answer.indexOf('if (yes) void backToMyVat(putPhoneAway);')).toBeGreaterThan(fresh);
+    expect(main.split('backToMyVat(').length - 1).toBe(3); // STOP LOOKING, YES and the function itself
+  });
+});
+
 describe('the look for the home, in main.ts', () => {
-  const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
   const body = (from: string, to = '\n}'): string => {
     const at = main.indexOf(from);
     expect(at, from).toBeGreaterThan(0);

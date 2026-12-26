@@ -284,12 +284,6 @@
             <button type="button" id="phone-player-name-edit" aria-label="Edit your clone name" title="Edit your clone name">✎ EDIT</button>
             <span id="phone-identity-key" title="Your cryptographic identity fingerprint">🔑 --------</span>
           </div>
-          <!-- 🧬 Back to the clone vat the player chose (vatTrip.ts); main.ts
-               paintVatButton writes both lines. -->
-          <div id="phone-vat-trip">
-            <button type="button" id="phone-vat-btn" aria-describedby="phone-vat-line">🧬 BACK TO MY CLONE VAT</button>
-            <div id="phone-vat-line" role="status"></div>
-          </div>
           <div id="phone-app-grid">
             <button type="button" class="phone-app-tile" data-phone-app="chat" aria-label="Open Clone Chat app">
               <span class="phone-app-tile-icon">💬</span>
@@ -442,7 +436,17 @@
            no treasury key and decides nothing. Plain-language rule applies. -->
       <div id="phone-app-treasury" class="phone-app-view"></div>
 
-        <div id="phone-app-access" class="phone-app-view">
+        <div id="phone-app-access" class="phone-app-view" tabindex="-1" data-stick-aside="list">
+          <!-- 🧬 Back to the clone vat the player chose (vatTrip.ts); main.ts
+               paintVatButton writes both lines. A press asks first, on the
+               phone-app-vat-ask page. -->
+          <div class="phone-access-section">
+            <div class="phone-access-header">CLONE VAT</div>
+            <div id="phone-vat-trip">
+              <button type="button" id="phone-vat-btn" aria-describedby="phone-vat-line">🧬 BACK TO MY CLONE VAT</button>
+              <div id="phone-vat-line" role="status"></div>
+            </div>
+          </div>
           <div class="phone-access-section">
             <div class="phone-access-header">MY PASS</div>
             <div class="phone-access-room-row">
@@ -494,6 +498,16 @@
               <button type="button" id="find-me-later" aria-label="Not now: turn nothing on, and do not offer this again">NOT NOW</button>
             </div>
           </div>
+        </div>
+
+        <!-- 🧬 BACK TO MY CLONE VAT asks before it takes anybody away
+             (vatTrip.ts vatAskView). Any other way off this page is a no. -->
+        <div id="phone-app-vat-ask" class="phone-app-view" tabindex="-1" data-stick-aside="list" role="alertdialog" aria-labelledby="vat-ask-title" aria-describedby="vat-ask-text">
+          <div id="vat-ask-icon" aria-hidden="true">🧬</div>
+          <div id="vat-ask-title">ARE YOU SURE?</div>
+          <div id="vat-ask-text"></div>
+          <button type="button" id="vat-ask-yes">YES, TAKE ME THERE</button>
+          <button type="button" id="vat-ask-no">NO, STAY HERE</button>
         </div>
 
         <!-- ⚙️ Settings app view — sub-menu into NETWORK / STATS. The actual

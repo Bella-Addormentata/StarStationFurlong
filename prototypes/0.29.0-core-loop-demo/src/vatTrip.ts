@@ -1,7 +1,8 @@
 /**
- * 🧬 BACK TO MY CLONE VAT, on the SpacePhone's home screen (owner, 2026-12-22:
+ * 🧬 BACK TO MY CLONE VAT, in the SpacePhone's ACCESS app (owner, 2026-12-22:
  * "a button in the space phone to be transported back to your chosen clone
- * vat").
+ * vat"; and 2026-12-26: "move the button to the access menu. and add an are you
+ * sure menu to the spacephone screen after clicking it").
  *
  * The vat is the one the player chose with ⭐ WAKE UP HERE in the module that is
  * their home (playerHome.ts, spawnPoint.ts), and the trip there is the ACCESS
@@ -50,6 +51,28 @@ export function vatTripStep(f: VatTripFacts): VatTripStep {
   if (f.looking) return 'stop';
   if (f.hosted) return 'beam';
   return f.pass ? 'look' : 'none';
+}
+
+/** What the phone asks before a trip. */
+export interface VatAskView {
+  text: string;
+  /** Nothing leads there any more: only NO is left. */
+  off: boolean;
+}
+
+export function vatAskView(f: VatTripFacts): VatAskView {
+  const step = vatTripStep(f);
+  const home = f.home?.name || 'your home';
+  switch (step) {
+    case 'wake':
+      return { text: 'Your clone vat is in this module. You wake up in it again.', off: false };
+    case 'beam':
+      return { text: `You leave this room and wake up in your clone vat in ${home}.`, off: false };
+    case 'look':
+      return { text: `The phone looks for ${home}. Once it answers, you leave this room and wake up in your clone vat there.`, off: false };
+    default:
+      return { text: vatButtonView(f).line, off: true };
+  }
 }
 
 export interface VatButtonView {

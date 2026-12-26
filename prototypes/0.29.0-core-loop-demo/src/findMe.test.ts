@@ -1207,7 +1207,7 @@ describe('main.ts, roomPasses.ts and index.html wire LET FRIENDS FIND ME', () =>
     expect(block).toContain(`<button type="button" id="${FIND_ME_BUTTON_ID}" aria-describedby="find-me-text find-me-warning"></button>`);
     expect(block).toContain(`<button type="button" id="${FIND_ME_LATER_ID}" aria-label="Not now: turn nothing on, and do not offer this again">NOT NOW</button>`);
     // It is inside the ACCESS view, and there is one of each in the page.
-    const view = html.indexOf('<div id="phone-app-access" class="phone-app-view">');
+    const view = html.indexOf('<div id="phone-app-access" class="phone-app-view" tabindex="-1" data-stick-aside="list">');
     expect(view).toBeGreaterThan(0);
     expect(panel).toBeGreaterThan(view);
     for (const id of ['access-find-me', 'find-me-text', 'find-me-warning', 'find-me-error', 'find-me-switch', 'find-me-later']) {
