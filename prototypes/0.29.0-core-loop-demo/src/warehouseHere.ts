@@ -18,7 +18,7 @@
 
 import type { Cargo } from './cargo';
 import { THE_ROOM, opened, shareIdOf } from './crates';
-import type { Crate, CrateCount, Named } from './crates';
+import type { Crate, Named } from './crates';
 import { countBy, crateCountOf, crateOf, cratesVisit, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import type { FurnitureItem } from './furniture';
@@ -28,7 +28,7 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import type { Along } from './orePack';
+import type { Along, Gave } from './orePack';
 import { RACK } from './racks';
 import type { Bay } from './racks';
 import { bayWith } from './racksHere';
@@ -93,8 +93,8 @@ export function alongIn({ id, owes }: Pick<Crate, 'id' | 'owes'>, puts: Cargo, d
   const open = unsettled(id) + (due ? 0 : Math.max(0, oreIn(lessOre(puts, owes)) - settled));
   const settles = settling(id, oreIn(puts), open);
   if (!due || due.parts === 0) return { settles };
-  const share = roomsShare();
-  return { settles, gives: { ...share, ore: due.ore, parts: due.parts, known: (pack) => crateCountOf(share.id, pack) } };
+  const { id: into, label } = roomsShare();
+  return { settles, gives: [{ id: into, label, ore: due.ore, parts: due.parts, known: (pack) => crateCountOf(into, pack) }] };
 }
 
 /** The same for what comes out of one: what is not settled comes out first. */
@@ -122,12 +122,12 @@ export function tendShare(editsRoom: boolean): OreCount | null {
   return ore;
 }
 
-/** The room has it down, too, what this pack's player ever gave. */
-export function noteGiven(pack: string, all: CrateCount | undefined): void {
-  if (!all) return;
-  const { id, label } = roomsShare();
-  if (!crateOf(id)) writeCrate(id, label);
-  noteCrateCount(id, pack, all);
+/** The room has it down, too, what this pack's player ever gave, 📮 or earned. */
+export function noteGiven(pack: string, gave: readonly Gave[]): void {
+  for (const { id, label, all } of gave) {
+    if (!crateOf(id)) writeCrate(id, label);
+    noteCrateCount(id, pack, all);
+  }
 }
 
 /** Note what the player did at a rack. */

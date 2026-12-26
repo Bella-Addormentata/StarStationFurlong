@@ -177,6 +177,6 @@ export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'or
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
     look?.fill(crate?.ore ?? noOre());
-    look?.say(crate ? plateWords(crate.label) : ['', ''], !!crate && goesTo(crate.label) !== null);
+    look?.say(crate ? plateWords(crate) : ['', ''], !!crate && goesTo(crate.label) !== null);
   });
 }

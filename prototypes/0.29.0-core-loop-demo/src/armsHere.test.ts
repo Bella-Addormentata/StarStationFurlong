@@ -95,7 +95,7 @@ describe('a piece of furniture', () => {
     // Nothing else fits in the arms with it.
     writeFurnitureItem(piece('lamp', 'lamp-table'));
     expect([await pickUp('lamp', room()), toPickUp(room())]).toEqual(['full', 'full']);
-    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' }, came: false });
+    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' }, came: false, got: noOre(), rest: noOre() });
     expect([there('chair'), inArms(), lastMove('Ann')]).toEqual([{ ...was, x: 3, z: -2, rot: 2 }, null, 2]);
     expect(await setDown(here, room())).toBe('empty');
   });
@@ -360,8 +360,8 @@ describe('📮 a crate that is sent somewhere', () => {
     enter(next);
     const put = await setDown(here, rider);
     expect(put).toMatchObject({ came: false });
-    const { label } = crateOf((put as { id: string }).id)!;
-    expect([label, goesWords(label)]).toEqual([{ by: ann, at: 7, opens: [bo], to, came: ann }, '']);
+    const crate = crateOf((put as { id: string }).id)!;
+    expect([crate.label, goesWords(crate)]).toEqual([{ by: ann, at: 7, opens: [bo], to, came: ann }, '']);
     // It is on no way any more, and nobody else's to move.
     play(cy);
     expect(whyStays((put as { id: string }).id, rider)).toBe('shut');

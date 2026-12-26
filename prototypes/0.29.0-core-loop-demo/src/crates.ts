@@ -19,14 +19,15 @@
  * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
  * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
  * (swapsHere.ts). 📮 A crate can be sent somewhere, for whoever goes there to take it along
- * (freight.ts).
+ * (freight.ts), and what they get for that is in one of their own, too (payHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
 import type { Cargo } from './cargo';
 import { hash53 } from './hash53';
-import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre } from './ore';
+import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
+import type { OreCount } from './ore';
 import { peerName } from './peerName';
 
 /** Units a crate holds: a whole pack. */
@@ -71,6 +72,8 @@ export interface CrateLabel {
   /** 📮 Where it is sent, and since when, ms, and how often who had brought it there has taken it
    *  up again since… */
   to?: Place & { at: number; again?: number };
+  /** …what whoever takes it there gets of what is in it, or, once they have, what they got… */
+  pays?: OreCount;
   /** …and who brought it there: with that it has arrived. */
   came?: Named;
 }
@@ -98,12 +101,13 @@ export interface Crate {
 }
 
 /** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, 🏬 a
- *  room's share, or 🤝 one side of a swap? */
+ *  room's share, 📮 what a player earned in a room, or 🤝 one side of a swap? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 export const isShare = (id: string): boolean => id.startsWith('share-');
+export const isPay = (id: string): boolean => id.startsWith('pay-');
 export const isSwap = (id: string): boolean => id.startsWith('swap-');
 /** 🤝 The mat itself, which nothing is ever in. */
 export const isMat = (id: string): boolean => id.startsWith('mat-');
@@ -116,6 +120,8 @@ export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
 export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash53(JSON.stringify([room, piece]))}`;
 /** 🏬 The same for what this room got as its share. */
 export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
+/** 📮 And for what the player with this key earned in it. */
+export const payIdOf = (room: string, key: string): string => `pay-${hash53(JSON.stringify([room, key]))}`;
 /** Whose those are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
@@ -200,12 +206,13 @@ function asSent(value: unknown): CrateLabel['to'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, came } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [asNamed(by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const brought = sent && asNamed(came);
+  const [pay, brought] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came)];
   return {
-    by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }), ...(sent && { to: sent }), ...(brought && { came: brought }),
+    by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
+    ...(sent && { to: sent }), ...(pay && oreTotal(pay) > 0 && { pays: pay }), ...(brought && { came: brought }),
   };
 }
 

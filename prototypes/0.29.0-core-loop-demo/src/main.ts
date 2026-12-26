@@ -26,8 +26,9 @@ import { shareNews } from "./warehouse";
 import { bindWarehouseDoc } from "./warehouseDoc";
 import { tendShare } from "./warehouseHere";
 import { leftForYou } from "./cratePanel";
-import { freightWords } from "./freight";
+import { freightWords, restWords } from "./freight";
 import { tendFreight } from "./freightHere";
+import { tendPay } from "./payHere";
 import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
 import { freeDrawerNear, tendDrawer } from "./drawersHere";
@@ -3293,14 +3294,15 @@ function tendBuilds(): void {
 
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
- *  room got as its share, 📮 and what became of crates that are sent somewhere. (Not for as long as the
- *  title is up: they would read none of it, and it is told only once.) */
+ *  room got as its share, 📮 what became of crates that are sent somewhere, and what still waits for them
+ *  of what they earned with these. (Not for as long as the title is up: they would read none of it,
+ *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
-  const [left, taken, drawer, trunk, share] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok)];
+  const [left, taken, drawer, trunk, share, pay] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay()];
   const news = [
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
-    taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
+    taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
