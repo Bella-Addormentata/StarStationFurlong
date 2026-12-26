@@ -3272,11 +3272,8 @@ function tellOwnerOfAsks(): void {
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
- *  they hear of a crate that was left for them, 🎁 or a sack, of friends who took what
- *  they gave them, 🗄️ of what is new about their drawer, 📮 of crates that are sent
- *  somewhere, and of what they earned with them, ⛏️ and the ship's robots dig for as long
- *  as it is among the rocks.
- *  Never from a stale replica. */
+ *  they hear what is new for them, ⛏️ and the ship's robots dig for as long as it is
+ *  among the rocks. Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
   try {
@@ -3284,12 +3281,7 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const [left, taken, drawer, trunk, share, pay] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay()];
-    const news = [
-      left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
-      taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    ].filter((words) => typeof words === "string");
-    tellNews(news.map((says) => ({ says })));
+    tellWhatIsNew();
     void tendMats();
     keepPackAppUp();
     tendMiners();
@@ -3300,12 +3292,28 @@ function tendBuilds(): void {
   }
 }
 
+/** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
+ *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
+ *  room got as its share, 📮 what became of crates that are sent somewhere, and what still waits for them
+ *  of what they earned with these. (Not for as long as the title is up: they would read none of it,
+ *  and it is told only once.) */
+function tellWhatIsNew(): void {
+  if (document.body.classList.contains("pre-entry")) return;
+  const [left, taken, drawer, trunk, share, pay] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay()];
+  const news = [
+    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
+    taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
+  ].filter((words) => typeof words === "string");
+  tellNews(news.map((says) => ({ says })));
+}
+
 /** 🤝 So near to a mat somebody is there for what is on it, m. */
 const AT_MAT = 3;
 
 /** 🤝 What two players swap at a mat changes hands, or is let go again, and they hear of it:
- *  once a second, and whenever either of them says something. */
+ *  once a second, and whenever either of them says something. (Who has the title up isn't here yet.) */
 async function tendMats(): Promise<void> {
+  if (document.body.classList.contains("pre-entry")) return;
   try {
     const news = await tendSwaps({
       isHere: isPlayerHere,

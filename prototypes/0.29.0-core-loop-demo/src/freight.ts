@@ -15,12 +15,14 @@
  * Where it goes and who brought it is on its label (crates.ts), and so goes wherever the crate
  * does. Who took it along is written down in the room that they took it from, for whose it is to
  * hear of, and so is that it arrived, by the next one who comes there and knows (freightHere.ts).
+ * That it is over their pack knows (orePack.ts), as nothing on the crate says so any more once
+ * somebody has it whom it is for.
  *
  * Pure: no DOM, no docs. Pinned by freight.test.ts.
  */
 
 import { cargoList } from './cargo';
-import { mayOpen } from './crates';
+import { asNamed, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { leastOre, noOre, oreAndMore, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -45,27 +47,52 @@ export const paysNow = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): OreCount 
 export const paysTo = (crate: Pick<Crate, 'label' | 'ore'>, key: string): OreCount => (crate.label.by.key === key ? noOre() : paysNow(crate));
 
 /** …once this player has picked it up. If it had arrived, who may open it has got it; and if not
- *  those, it was who brought it, and has been paid. */
+ *  those, it was who brought it, and has been paid, and it is on its way once more. */
 export function lifted(label: CrateLabel, key: string): CrateLabel {
-  const { came, pays: _paid, ...going } = label;
-  if (!came) return label;
-  return mayOpen(label, key) ? sent(label, null, 0) : going;
+  const { to, came, pays: _paid, ...rest } = label;
+  if (!to || !came) return label;
+  return mayOpen(label, key) ? rest : { ...rest, to: { ...to, again: (to.again ?? 0) + 1 } };
 }
 
-/** …and once they have set it down where it goes, and it has paid them this. (Nobody has to tell the
- *  owner that they brought it themselves.) */
-export const broughtBy = (label: CrateLabel, who: Named, paid: OreCount): CrateLabel => (who.key === label.by.key ? sent(label, null, 0) : { ...priced(label, paid), came: who });
+/** …and once they have set it down where it goes, and it has paid them this. */
+export const broughtBy = (label: CrateLabel, who: Named, paid: OreCount): CrateLabel => ({ ...priced(label, paid), came: who });
 
-/** Is it the same crate on the same way there, wherever it is by now, and whatever it is called
- *  there? */
-export const isSameTrip = (a: CrateLabel, b: CrateLabel): boolean => a.by.key === b.by.key && a.to !== undefined && a.to.at === b.to?.at;
+/** Which way of whose crate this is, wherever that is by now, and whatever it is called there: a
+ *  name for it, or '' for one that nobody sends. */
+export const wayOf = ({ by, to }: CrateLabel): string => (to ? `${to.at} ${by.key}` : '');
+
+/** A way that is over: who ended it, and how often it had left there again before. (Who saw it
+ *  there knows nothing of one that has left once more since.) */
+export interface Ended {
+  who: Named;
+  again: number;
+}
+
+/** What there is to keep of that, once this player has ended the way that it is on… */
+export const endOf = (label: CrateLabel, who: Named): [string, Ended] => [wayOf(label), { who, again: label.to?.again ?? 0 }];
+
+/** …and who it was, as far as this list of them goes; or null. */
+export function whoEnded(label: CrateLabel, over: ReadonlyMap<string, Ended>): Named | null {
+  const end = over.get(wayOf(label));
+  return end && end.again >= (label.to?.again ?? 0) ? end.who : null;
+}
+
+/** One of them as it was stored, or null for anything else. */
+export function asEnded(value: unknown): Ended | null {
+  const { who, again } = (value ?? {}) as Partial<Record<keyof Ended, unknown>>;
+  const named = asNamed(who);
+  return named && Number.isSafeInteger(again) ? { who: named, again: again as number } : null;
+}
 
 // ── In words ─────────────────────────────────────────────────────────────────
+
+/** Was it somebody else who brought it there? (Nobody has to be told that whose it is did.) */
+export const isBrought = ({ by, came }: CrateLabel): boolean => came !== undefined && came.key !== by.key;
 
 /** What there is to know of that for whoever is at the crate; '' for one that nobody sends. */
 export function goesWords(crate: Pick<Crate, 'label' | 'ore'>): string {
   const [{ to, came, pays = noOre() }, pay] = [crate.label, oreAndMore(paysNow(crate))];
-  if (came) return `${came.name} brought it here${oreTotal(pays) > 0 ? `, and got ${oreAndMore(pays)} out of it for that` : ''}.`;
+  if (came) return isBrought(crate.label) ? `${came.name} brought it here${oreTotal(pays) > 0 ? `, and got ${oreAndMore(pays)} out of it for that` : ''}.` : '';
   return to ? `It goes to ${to.name}. Whoever ${pay ? `takes it there gets ${pay} out of it.` : 'goes there can take it along.'}` : '';
 }
 
@@ -78,7 +105,7 @@ export type FreightNews =
 
 export function freightWords(news: FreightNews, me: string): string {
   const { name } = news.place;
-  if (news.kind !== 'here') return news.kind === 'took' ? `📮 ${news.who.name} took your crate for ${name} along.` : `📮 Your crate is at ${name}: ${news.who.name} brought it there.`;
+  if (news.kind !== 'here') return news.kind === 'took' ? `📮 ${news.who.name} took your crate for ${name} along.` : `📮 ${news.who.name} brought your crate to ${name}.`;
   const [{ label: { by } }, ...more] = news.crates;
   const pays = news.crates.map((crate) => oreAndMore(paysTo(crate, me))).filter((pay) => pay !== '');
   return more.length > 0
@@ -99,6 +126,7 @@ export const restWords = (rest: OreCount): string => `${oreAndMore(rest)} that y
  *  or that is on its way somewhere else; '' for any other. */
 export function sentWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, me: string): string {
   const { by, to, came, pays } = label;
+  if (came && !isBrought(label)) return '';
   if (came) return `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.${pays ? ` ${came.name} got ${oreAndMore(pays)} out of it for that.` : ''}`;
   return to ? `📮 ${by.name} sends you a crate to ${to.name}: ${cargoList(ore)}.` : '';
 }

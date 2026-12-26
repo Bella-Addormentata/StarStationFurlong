@@ -23,15 +23,16 @@ vi.mock('./routeKeeper', () => ({
 
 import { pickUp, setDown, type Around } from './armsHere';
 import type { Place } from './crates';
-import { bindCratesDoc, crateOf, crates, isOnItsWay, toldFreight, whoFreighted } from './cratesDoc';
-import { letOpen, moveCargo, newCrate, sendTo } from './cratesHere';
+import { bindCratesDoc, crateOf, crates, isOnItsWay, noteFreighted, toldFreight, whoFreighted } from './cratesDoc';
+import { leftForMe, letOpen, moveCargo, newCrate, sendTo, takeAway } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { dockReader, isAt, stopsHere, takenAlong, tendFreight } from './freightHere';
-import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
+import { goesTo } from './freight';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc, doMoves } from './movesDoc';
-import { noOre } from './ore';
-import { movesMade } from './orePack';
+import { noOre, oreTotal } from './ore';
+import { movesMade, noteOver, waysOver } from './orePack';
 
 const [ann, bo, cy] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }, { key: 'cy-key', name: 'Cy' }];
 const stores = new Map<string, Map<string, string>>();
@@ -105,12 +106,23 @@ describe('the stops to pick from', () => {
     said.route = { stops: [stop('moon', 'Moon base'), stop('mars', 'Mars'), stop('moon', 'Moon base again', 'moon-other')] };
     expect(names()).toEqual(['Moon base', 'Mars']);
     said.route = null;
-    said.ferries = [{ route: { stops: [stop('port', 'Port', 'home'), stop('moon', 'Moon base')] } }, { route: { stops: [stop('mars', 'Mars'), stop('luna', 'The same dock', 'moon-dock')] } }];
+    const port = stop('port', 'Port', 'home');
+    const ferry = (...stops: unknown[]) => ({ route: { startedAt: 1, stops } });
+    said.ferries = [ferry(port, stop('moon', 'Moon base')), ferry(stop('mars', 'Mars'), port, stop('luna', 'The same dock', 'moon-dock'))];
     expect(names()).toEqual(['Moon base', 'Mars']);
     expect(stopsHere(now)[0]).toEqual(moon);
     // This room is in one of them, though it isn't where ferries dock.
     said.rooms = { mars: ['home', 'mars-dock'] };
     expect(names()).toEqual(['Moon base']);
+  });
+
+  it('are not those of a ferry whose route has ended, or that calls here no longer', () => {
+    const [port, mars, pluto] = [stop('port', 'Port', 'home'), stop('mars', 'Mars'), stop('pluto', 'Pluto')];
+    said.ferries = [{ route: { stops: [port, mars] } }, { route: { startedAt: 1, stops: [mars, pluto] } }, { route: { startedAt: 1, stops: [pluto, port] } }];
+    expect(names()).toEqual(['Pluto']);
+    // (The ship that this is has them before it leaves, too.)
+    said.route = { stops: [mars] };
+    expect(names()).toEqual(['Mars', 'Pluto']);
   });
 
   it('are a dozen at most, looked at once a second, and in the next room at once', () => {
@@ -177,6 +189,18 @@ describe('whose crate it is', () => {
     rooms.home.on('update', () => wrote++);
     hears();
     expect(wrote).toBe(0);
+    // Bo comes by where it is now, who can't open it, and Ann, who can.
+    const kept: number[] = [];
+    for (const who of [bo, ann]) {
+      play(who);
+      enter('moon-dock');
+      const set = vi.spyOn(localStorage, 'setItem');
+      for (let i = 0; i < 3; i++) hears();
+      kept.push(set.mock.calls.length, waysOver().size);
+      set.mockRestore();
+    }
+    expect(kept).toEqual([0, 0, 1, 1]);
+    stores.delete(ann.key);
     play(ann);
     enter('home');
     expect([hears(), hears(), takenAlong()]).toEqual([[{ kind: 'there', place, who }], [], []]);
@@ -209,17 +233,203 @@ describe('whose crate it is', () => {
     expect(hears()).toEqual([{ kind: 'there', place: { ...moon, at: 9 }, who: cy }]);
   });
 
-  it.each([['and who brought it was here again', true], ['and nobody was here again', false]])('hears nothing any more if they have been at it there themselves, %s', async (_, again) => {
+  const out = (id: string): Promise<unknown> => moveCargo(id, 'out', 'iron', 1, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+  /** What its owner did where it had arrived. */
+  const been: Array<[string, (id: string) => unknown]> = [
+    ['took something out of it', out], ['saw it', () => hears()],
+    ['took it with them', async (id) => { hears(); await bring(id, 'home'); }], ['moved it about', async (id) => { hears(); await bring(id, 'moon-dock'); }],
+    ['sent it on', (id) => { hears(); sendTo(id, place('mars', 'Mars'), 30); }],
+  ];
+  it.each(been.flatMap(([what, did]) => [true, false].map((again) => [what, again ? 'and who brought it was here again' : 'and nobody was here again', did, again] as const)))(
+    'hears nothing any more once they %s there, %s', async (_what, _again, did, again) => {
+      const id = await sentCrate();
+      play(cy);
+      const there = await bring(id, 'moon-dock');
+      enter('home');
+      if (again) hears();
+      play(ann);
+      enter('moon-dock');
+      await did(there);
+      enter('home');
+      expect([hears(), takenAlong(), isOnItsWay(crateOf(id)!)]).toEqual([[], [], false]);
+    });
+
+  it('hears of it from who brought it, though they can open it, and have moved it about since', async () => {
     const id = await sentCrate();
+    letOpen(id, 'all');
     play(cy);
     const there = await bring(id, 'moon-dock');
+    await bring(there, 'moon-dock');
+    expect(crateOf(there)?.label.to).toBeUndefined();
     enter('home');
-    if (again) hears();
+    hears();
+    play(ann);
+    enter('home');
+    expect(hears()).toEqual([{ kind: 'there', place: { ...moon, at: 9 }, who: cy }]);
+  });
+
+  it('hears nothing if they went the last part of the way themselves, at whichever computer, and whoever says so', async () => {
+    const id = await sentCrate(0);
+    letOpen(id, bo);
+    play(cy);
+    const half = await bring(id, 'ferry');
+    play(ann);
+    enter('ferry');
+    await bring(half, 'moon-dock');
+    // Bo sees it there, and is at home before Ann is.
+    play(bo);
+    enter('moon-dock');
+    hears();
+    enter('home');
+    hears();
+    expect(notes(id)).toEqual([cy, ann, null]);
+    const before = Y.encodeStateAsUpdate(rooms.home);
+    play(ann);
+    enter('home');
+    expect([hears(), takenAlong(), notes(id)]).toEqual([[], [], [cy, ann, { last: 'there', who: ann.key }]]);
+    // Their other computer has another pack, which knows nothing of it.
+    enter('again');
+    Y.applyUpdate(rooms.again, before);
+    stores.set(ann.key, new Map([['ssf-ore-pack', JSON.stringify({ iron: 1, id: 'other' })]]));
+    enter('again');
+    expect([waysOver().size, hears(), takenAlong()]).toEqual([0, [], []]);
+    enter('moon-dock');
+    expect([hears(), waysOver().size]).toEqual([[], 1]);
+  });
+
+  it('knows who brought it, too, where they send it on, or put it away, as soon as they get there', async () => {
+    const [id, other] = [await sentCrate(), await sentCrate(0, 11)];
+    play(cy);
+    const there = [await bring(id, 'moon-dock')];
+    enter('home');
+    there.push(await bring(other, 'moon-dock'));
     play(ann);
     enter('moon-dock');
-    await moveCargo(there, 'out', 'iron', 1, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+    sendTo(there[0], place('mars', 'Mars'), 30);
+    takeAway(there[1], false);
+    expect([...waysOver()]).toEqual([['9 ann-key', { who: cy, again: 0 }], ['11 ann-key', { who: cy, again: 0 }]]);
+  });
+
+  it.each([
+    ['send it somewhere else', (id: string) => sendTo(id, place('mars', 'Mars'), 30)], ['keep it', (id: string) => sendTo(id, null, 30)],
+    ['put it away, as it is empty', (id: string) => takeAway(id, false)],
+  ])('hears nothing any more of a way that it does not go on, as they %s on the way', async (_, change) => {
+    const id = await sentCrate(0);
+    play(cy);
+    const half = await bring(id, 'ferry');
+    play(ann);
+    enter('home');
+    expect([hears().length, takenAlong().length]).toEqual([1, 1]);
+    enter('ferry');
+    change(half);
+    expect(goesTo(crateOf(half)!.label)?.name === 'Moon base' && crateOf(half)!.stands).toBe(false);
+    expect([...waysOver().values()]).toEqual([{ who: ann, again: 0 }]);
     enter('home');
     expect([hears(), takenAlong(), isOnItsWay(crateOf(id)!)]).toEqual([[], [], false]);
+  });
+
+  it('hears nothing of a way that goes on, or never began, where somebody else puts away what is empty', async () => {
+    const id = await sentCrate(0);
+    play(cy);
+    const half = await bring(id, 'ferry');
+    takeAway(half, true);
+    expect([crateOf(half)?.stands, waysOver().size]).toEqual([false, 0]);
+    play(ann);
+    sendTo('crate-none', moon, 40);
+    const own = await sentCrate(0, 11);
+    sendTo(own, moon, 41);
+    expect(waysOver().size).toBe(0);
+  });
+
+  it.each([['under another name', true], ['where it stood', false]])('hears nothing any more of one that is back here, %s, whatever becomes of it then', async (_, around) => {
+    const id = await sentCrate(0);
+    play(cy);
+    const back = await bring(around ? await bring(id, 'ferry') : id, 'home');
+    expect(back === id).toBe(!around);
+    play(ann);
+    enter('home');
+    expect([hears(), takenAlong(), notes(id)]).toEqual([[], [], [null, null, null]]);
+    deleteFurnitureItem(back);
+    expect([hears(), takenAlong(), crates().filter(isOnItsWay)]).toEqual([[], [], []]);
+  });
+
+  it('hears it once more if whoever took it brought it back, and takes it along again', async () => {
+    const id = await sentCrate();
+    const way = { ...moon, at: 9 };
+    // (Another one is on its way all the while, and stays so.)
+    const other = await sentCrate(1, 12);
+    play(cy);
+    await bring(other, 'ferry');
+    for (let i = 0; i < 2; i++) {
+      play(cy);
+      enter('home');
+      await pickUp(id, rider);
+      play(ann);
+      expect(hears()).toEqual([way, ...(i === 0 ? [{ ...moon, at: 12 }] : [])].map((to) => ({ kind: 'took', place: to, who: cy })));
+      expect(takenAlong()).toEqual([{ place: way, who: cy }, { place: { ...moon, at: 12 }, who: cy }]);
+      play(cy);
+      await setDown(() => ({ x: 1, z: 1 }), rider);
+      expect(notes(other)).toEqual([cy, null, { last: 'took', who: cy.key }]);
+    }
+  });
+
+  it('hears of the next one who takes it, where who had brought it there took it back home, though they, and a friend, knew it was there', async () => {
+    const [dee, id, way] = [{ key: 'dee-key', name: 'Dee' }, await sentCrate(), { ...moon, at: 9 }];
+    letOpen(id, bo);
+    const look = (who: typeof ann, room: string) => { play(who); enter(room); return hears(); };
+    play(cy);
+    const there = await bring(id, 'moon-dock');
+    // Ann sees it there, and so does Bo, but where Cy has it back already.
+    expect([look(ann, 'moon-dock'), look(cy, 'home'), look(ann, 'home')]).toEqual([[], [], []]);
+    expect(notes(id)).toEqual([cy, cy, { last: 'there', who: cy.key }]);
+    look(cy, 'moon-dock');
+    await pickUp(there, rider);
+    expect(look(bo, 'moon-dock')).toEqual([]);
+    look(cy, 'home');
+    const back = await setDown(() => ({ x: 2, z: 2 }), rider) as { id: string };
+    expect(notes(id)).toEqual([null, null, null]);
+    look(dee, 'home');
+    await bring(back.id, 'ferry');
+    for (const who of [cy, bo, ann]) look(who, 'moon-dock');
+    expect([look(cy, 'home'), look(bo, 'home'), notes(back.id)]).toEqual([[], [], [dee, null, null]]);
+    expect([look(ann, 'home'), takenAlong()]).toEqual([[{ kind: 'took', place: { ...way, again: 1 }, who: dee }], [{ place: { ...way, again: 1 }, who: dee }]]);
+    // Now it is there once more.
+    look(dee, 'ferry');
+    await bring(crates().find(({ stands }) => stands)!.id, 'moon-dock');
+    look(dee, 'home');
+    expect([look(ann, 'home'), takenAlong()]).toEqual([[{ kind: 'there', place: { ...way, again: 1 }, who: dee }], []]);
+  });
+
+  it('hears where it was brought to who did that, once, if there is nothing in it, or it has left since', async () => {
+    const [empty, other, full, away] = [await sentCrate(0, 9), await sentCrate(10, 10), await sentCrate(10, 11), await sentCrate(10, 12)];
+    letOpen(other, bo);
+    const there: string[] = [];
+    for (const id of [empty, other, full, away]) {
+      play(cy);
+      enter('home');
+      there.push(await bring(id, 'moon-dock'));
+    }
+    play(bo);
+    enter('moon-dock');
+    expect(hears()).toEqual([]);
+    await bring(there[1], 'elsewhere');
+    play(ann);
+    enter('moon-dock');
+    // (Whoever may edit the room put the last one away.)
+    deleteFurnitureItem(there[3]);
+    expect(oreTotal(crateOf(there[3])!.ore)).toBe(10);
+    // (Of the third, which is there with something in it, cratesHere.ts tells them.)
+    const said = [9, 10, 12].map((at) => ({ kind: 'there', place: { ...moon, at }, who: cy }));
+    const none = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    expect([hears(), hears(), waysOver().size]).toEqual([said, [], 0]);
+    none.mockRestore();
+    expect([hears(), waysOver().size, leftForMe().map(({ id }) => id)]).toEqual([[], 4, [there[2]]]);
+    enter('home');
+    expect([hears(), takenAlong()]).toEqual([[], []]);
+    // At another computer they are told no more either.
+    stores.set(ann.key, new Map([['ssf-ore-pack', JSON.stringify({ iron: 1, id: 'other' })]]));
+    enter('moon-dock');
+    expect(hears()).toEqual([]);
   });
 
   it('hears nothing of one that was set down on the way, or here again, or that nobody took', async () => {
@@ -247,6 +457,18 @@ describe('whose crate it is', () => {
     play(ann);
     enter('home');
     expect([hears(), takenAlong().length]).toEqual([[], 1]);
+  });
+
+  it('hears nothing at their other computer of what they know at one, whoever else brought it once more', async () => {
+    const id = await sentCrate();
+    play(cy);
+    await pickUp(id, rider);
+    noteFreighted('there', crateOf(id)!, cy);
+    play(ann);
+    noteOver([['9 ann-key', { who: bo, again: 1 }]]);
+    expect([hears(), notes(id)]).toEqual([[], [cy, cy, { last: 'there', who: cy.key }]]);
+    stores.set(ann.key, new Map([['ssf-ore-pack', JSON.stringify({ iron: 1, id: 'other' })]]));
+    expect([hears(), waysOver().size]).toEqual([[], 0]);
   });
 
   it('hears nothing of an earlier way of the same crate', async () => {
@@ -302,6 +524,9 @@ describe('whose crate it is', () => {
     await pickUp(id, rider);
     play(ann);
     expect([hears(), hears()]).toEqual([[{ kind: 'took', place: { ...moon, at: 9 }, who: bo }], []]);
+    // (Dee, who had lost touch, took it, too.)
+    noteFreighted('took', crateOf(id)!, { key: 'dee-key', name: 'Dee' });
+    expect([hears().map((one) => one.kind === 'took' && one.who.name), hears()]).toEqual([['Dee'], []]);
     // …and then its owner: nobody else has it now.
     play(bo);
     await setDown(() => ({ x: 1, z: 1 }), rider);

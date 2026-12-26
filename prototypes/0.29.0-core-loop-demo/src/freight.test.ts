@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Crate, CrateLabel } from './crates';
-import { arrivedWords, broughtBy, freightWords, goesTo, goesWords, isSameTrip, lifted, mayCarry, paysNow, paysTo, priced, restWords, sent, sentWords } from './freight';
+import { arrivedWords, asEnded, broughtBy, endOf, freightWords, goesTo, goesWords, isBrought, lifted, mayCarry, paysNow, paysTo, priced, restWords, sent, sentWords, wayOf, whoEnded } from './freight';
 import { noOre, oreOf } from './ore';
 
 const [ann, bo, cy] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }, { key: 'cy-key', name: 'Cy' }];
@@ -32,12 +32,14 @@ describe('a crate that is sent somewhere', () => {
 
   it('still goes there as somebody has it, unless it had arrived and is theirs to open', () => {
     expect([lifted(label, 'ann-key'), lifted(going, 'cy-key'), lifted(going, 'bo-key')]).toEqual([label, going, going]);
-    expect(lifted(there, 'cy-key')).toEqual(going);
     expect([lifted(there, 'bo-key'), lifted(there, 'ann-key')]).toEqual([label, label]);
+    // (Once more, for who brought it.)
+    const more = (again: number): CrateLabel => ({ ...going, to: { ...moon, at: 9, again } });
+    expect([lifted(there, 'cy-key'), lifted({ ...more(1), came: cy }, 'cy-key'), lifted(more(2), 'bo-key')]).toEqual([more(1), more(2), more(2)]);
   });
 
-  it('says who brought it once it is there, but for whose it is', () => {
-    expect([broughtBy(going, cy, noOre()), broughtBy(going, ann, noOre())]).toEqual([there, label]);
+  it('says who brought it once it is there, whoever that was', () => {
+    expect([broughtBy(going, cy, noOre()), broughtBy(going, ann, noOre())]).toEqual([there, { ...going, came: ann }]);
   });
 
   it('pays whoever sets it down there, but for whose it is, as much as they said and is still in it, and once', () => {
@@ -48,7 +50,7 @@ describe('a crate that is sent somewhere', () => {
     expect(['cy-key', 'bo-key', 'ann-key'].map((key) => paysTo({ label: five, ore: oreOf({ iron: 30 }) }, key))).toEqual([oreOf({ iron: 5 }), oreOf({ iron: 5 }), noOre()]);
     // It stays that as it is lifted, or sent elsewhere, and is over as it is no longer sent, or there.
     expect([lifted(five, 'cy-key'), sent(five, { ...moon, name: 'Moon' }, 12)]).toEqual([five, { ...five, to: { ...moon, name: 'Moon', at: 12 } }]);
-    expect([sent(five, null, 12), broughtBy(five, cy, noOre()), broughtBy(five, ann, noOre())]).toEqual([label, there, label]);
+    expect([sent(five, null, 12), broughtBy(five, cy, noOre()), broughtBy(five, ann, noOre())]).toEqual([label, there, { ...going, came: ann }]);
   });
 
   it('says what they got for it once it is there, and pays that once', () => {
@@ -56,12 +58,25 @@ describe('a crate that is sent somewhere', () => {
     expect(broughtBy(five, cy, oreOf({ iron: 4 }))).toEqual(paid);
     expect(paysNow({ label: paid, ore: oreOf({ iron: 30 }) })).toEqual(noOre());
     // Picked up again by who brought it, or by who may open it, or sent on by whose it is.
-    expect([lifted(paid, 'cy-key'), lifted(paid, 'bo-key'), sent(paid, moon, 9)]).toEqual([going, label, going]);
+    expect([lifted(paid, 'cy-key'), lifted(paid, 'bo-key'), sent(paid, moon, 9)]).toEqual([{ ...going, to: { ...moon, at: 9, again: 1 } }, label, going]);
   });
 
-  it('is the same one on the same way, whatever else it says on it', () => {
-    expect([isSameTrip(there, { ...going, opens: 'all' }), isSameTrip(going, { ...going, to: { ...moon, at: 10 } }), isSameTrip(going, { ...going, by: bo })]).toEqual([true, false, false]);
-    expect([isSameTrip(label, label), isSameTrip(going, label), isSameTrip(label, going)]).toEqual([false, false, false]);
+  it('is on the same way, whatever else it says on it, until it is sent once more', () => {
+    const way = wayOf(going);
+    expect([there, { ...going, opens: 'all' as const }, { ...going, at: 8 }].map(wayOf)).toEqual([way, way, way]);
+    expect(new Set([way, wayOf({ ...going, to: { ...moon, at: 10 } }), wayOf({ ...going, by: bo })]).size).toBe(3);
+    expect([wayOf(label), wayOf(lifted(there, 'cy-key')), way]).toEqual(['', way, '9 ann-key']);
+  });
+
+  it('has ended that way for whoever knows, but not once it has left there again since', () => {
+    const [once, twice] = [lifted(there, 'cy-key'), lifted({ ...lifted(there, 'cy-key'), came: cy }, 'cy-key')];
+    const by = (...over: Array<ReturnType<typeof endOf>>) => [label, going, once, twice].map((one) => whoEnded(one, new Map(over))?.name);
+    expect(endOf(there, cy)).toEqual(['9 ann-key', { who: cy, again: 0 }]);
+    expect([by(), by(endOf(there, cy)), by(endOf({ ...once, came: bo }, bo)), by(endOf({ ...there, by: bo }, cy))]).toEqual([
+      [undefined, undefined, undefined, undefined], [undefined, 'Cy', undefined, undefined], [undefined, 'Bo', 'Bo', undefined], [undefined, undefined, undefined, undefined],
+    ]);
+    for (const [, end] of [endOf(there, cy), endOf(twice, bo)]) expect(asEnded(JSON.parse(JSON.stringify(end)))).toEqual(end);
+    for (const junk of [null, 'cy', cy, { who: cy }, { who: 'Cy', again: 0 }, { who: cy, again: '0' }, { who: cy, again: 0.5 }]) expect(asEnded(junk)).toBeNull();
   });
 });
 
@@ -71,6 +86,9 @@ describe('what players hear of it', () => {
   it('at the crate, and as they set it down', () => {
     expect([label, going, there, { ...there, pays: oreOf({ iron: 5 }) }].map((says) => goesWords(crate(says)))).toEqual([
       '', 'It goes to Moon base. Whoever goes there can take it along.', 'Cy brought it here.', 'Cy brought it here, and got 5 iron ore out of it for that.']);
+    // (Nobody has to know that whose it is did that themselves.)
+    expect([label, going, there, { ...going, came: ann }].map(isBrought)).toEqual([false, false, true, false]);
+    expect(goesWords(crate({ ...going, came: ann }))).toBe('');
     expect(arrivedWords(there)).toBe("📮 Ann's crate has arrived. Thank you for bringing it!");
   });
 
@@ -89,6 +107,7 @@ describe('what players hear of it', () => {
       '', '📮 Ann sends you a crate to Moon base: 30 iron ore.', '📮 Cy brought you a crate from Ann: 30 iron ore.', '📮 Cy brought your crate here: 30 iron ore.',
     ]);
     expect(sentWords(crate({ ...there, pays: oreOf({ iron: 5 }) }), 'ann-key')).toBe('📮 Cy brought your crate here: 30 iron ore. Cy got 5 iron ore out of it for that.');
+    expect(sentWords(crate({ ...going, came: ann }), 'bo-key')).toBe('');
   });
 
   it('as the ship docks where it goes, and once it was taken along, or is there', () => {
@@ -102,6 +121,6 @@ describe('what players hear of it', () => {
       '📮 Your crate is for this stop, Moon base. Take it along as you go out.', "📮 Bo's crate is for this stop, Moon base. Take it along as you go out, and you get 5 iron ore."]);
     expect([here(own, pays), here(own, pays, pays), here(pays, pays)].map((says) => says.split('as you go out')[1])).toEqual([': one of them pays something.', ': 2 of them pay something.', ': they all pay something.']);
     expect(freightWords({ kind: 'took', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy took your crate for Moon base along.');
-    expect(freightWords({ kind: 'there', place: moon, who: cy }, 'ann-key')).toBe('📮 Your crate is at Moon base: Cy brought it there.');
+    expect(freightWords({ kind: 'there', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy brought your crate to Moon base.');
   });
 });

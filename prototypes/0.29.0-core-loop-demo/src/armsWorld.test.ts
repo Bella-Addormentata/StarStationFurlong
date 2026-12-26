@@ -247,8 +247,10 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   // The page is told once whom it opens on.
   expect(main).toMatch(/\}, giveTo\);\s+giveTo = null;/);
   expect(main).toMatch(/fetch: \(sack\) => \{\s+putPhoneAway\(\);\s+goToSack\(sack, world\.getPlayer\(\)\);\s+\},/);
-  // All news of a moment is told at once.
-  expect(from('function tendBuilds(').slice(0, 2500)).toMatch(/const \[left, taken, drawer, trunk, share, pay\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\), tendPay\(\)\];\s+const news = \[\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\s+void tendMats\(\);\s+keepPackAppUp\(\);/);
+  // All news of a moment is told at once, and while the title is up none: it is told only once.
+  expect(from('function tendBuilds(').slice(0, 900)).toMatch(/\n    tellWhatIsNew\(\);\n    void tendMats\(\);\n    keepPackAppUp\(\);/);
+  expect(from('async function tendMats(')).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n/);
+  expect(from('function tellWhatIsNew(').slice(0, 1200)).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n  const \[left, taken, drawer, trunk, share, pay\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(canEditRoom\(\)\.ok\), tendPay\(\)\];\s+const news = \[\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\n\}/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 

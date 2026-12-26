@@ -18,7 +18,7 @@
 
 import * as Y from 'yjs';
 import type { Move } from './arms';
-import { takeAlong, writeCrate } from './cratesDoc';
+import { noteBack, takeAlong, writeCrate } from './cratesDoc';
 import type { FurnitureItem } from './furniture';
 import { deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 
@@ -75,8 +75,10 @@ export function doMoves(pack: string, moves: readonly Move[], andAlso: () => voi
       if (put) {
         const { kind, x, z, rot, bay } = put;
         const item: FurnitureItem = { id, kind, pos: { x, z }, rot, movable: true, ...(bay !== undefined && { bay }) };
-        if (put.label) writeCrate(id, put.label, item);
-        else writeFurnitureItem(item);
+        if (put.label) {
+          noteBack(put.label);
+          writeCrate(id, put.label, item);
+        } else writeFurnitureItem(item);
       } else {
         // (Nothing is written where something is only deleted: that has no last word.)
         boundDoc!.getMap('furniture').set(id, null);

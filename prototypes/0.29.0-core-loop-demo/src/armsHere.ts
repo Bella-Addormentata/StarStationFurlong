@@ -20,7 +20,7 @@ import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } 
 import { me, settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { broughtBy, goesTo, lifted, mayCarry, paysTo } from './freight';
+import { broughtBy, goesTo, isBrought, lifted, mayCarry, paysTo } from './freight';
 import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
@@ -256,7 +256,7 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   const along = crate && alongIn(crateOf(id) ?? { id, owes: noOre() }, crate.ore, due, settledHere(what));
   const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: lessOre(crate.ore, pay ?? noOre()), share: oreTotal(due.ore) }); };
   if (!follow(movePiece(null, { room, id, put }, known(id), along && { ...along, gives: [...along.gives ?? [], ...(paid ? [paid.along] : [])] }), also)) return 'unsaved';
-  return { id, what, came: label?.came !== undefined, got: paid?.got ?? noOre(), rest: paid?.rest ?? noOre() };
+  return { id, what, came: !!label && isBrought(label), got: paid?.got ?? noOre(), rest: paid?.rest ?? noOre() };
 }
 
 const newName = (): string => Math.random().toString(36).slice(2, 12);

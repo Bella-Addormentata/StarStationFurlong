@@ -99,6 +99,8 @@ describe('what others wrote', () => {
     }
     expect(asCrateLabel({ ...going, to: { ...to, name: ` Moon\n base ${'x'.repeat(500)}`, more: 1 } })?.to).toEqual({ ...to, name: `Moon base ${'x'.repeat(54)}` });
     expect(asCrateLabel({ ...going, to: { ...to, name: 7 } })?.to?.name).toBe('a station');
+    expect(asCrateLabel({ ...going, to: { ...to, again: 2 } })?.to).toEqual({ ...to, again: 2 });
+    for (const again of [0, -1, 1.5, '3', null, NaN]) expect(asCrateLabel({ ...going, to: { ...to, again } })).toEqual(going);
     // And what it pays, of as much as a crate holds, if anything.
     const pays = (some: unknown, more = {}) => asCrateLabel({ ...going, pays: some, ...more })?.pays;
     expect([pays({ iron: 5 }), pays({ iron: 50, helium: 2 }), pays({ iron: 51, ice: 1 })]).toEqual([oreOf({ iron: 5 }), { ...oreOf({ iron: 50 }), helium: 2 }, oreOf({ ice: 1 })]);
