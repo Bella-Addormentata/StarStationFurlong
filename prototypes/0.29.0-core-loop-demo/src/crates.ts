@@ -71,7 +71,7 @@ export interface CrateLabel {
   turn?: number;
   /** 📮 Where it is sent, and since when, ms… */
   to?: Place & { at: number };
-  /** …what whoever takes it there gets of what is in it, until they have… */
+  /** …what whoever takes it there gets of what is in it, or, once they have, what they got… */
   pays?: OreCount;
   /** …and who brought it there: with that it has arrived. */
   came?: Named;

@@ -249,7 +249,7 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   const no = crate && bay && whyNoRack(crate.label, around.editsRoom());
   if (no) return no;
   const pay = payOf(what, around);
-  const label = crate && (pay ? broughtBy(crate.label, me()) : crate.label);
+  const label = crate && (pay ? broughtBy(crate.label, me(), pay) : crate.label);
   const put: Move['put'] = { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0, ...(label && { label }), ...(spot.bay !== undefined && { bay: spot.bay }) };
   const due = crate && bay ? dueOf(what, around) : null;
   const paid = pay && oreTotal(pay) > 0 ? payAlong(pay) : null;

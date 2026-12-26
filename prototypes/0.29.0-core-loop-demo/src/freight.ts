@@ -33,8 +33,8 @@ export const goesTo = ({ to, came }: CrateLabel): Place | null => (to && !came ?
 export const mayCarry = (label: CrateLabel, key: string): boolean => mayOpen(label, key) || goesTo(label) !== null || label.came?.key === key;
 
 /** What it says on it once whose it is sends it there, or, with null, no longer sends it. */
-export function sent({ to: _to, came: _came, pays, ...label }: CrateLabel, place: Place | null, at: number): CrateLabel {
-  return place ? { ...label, to: { ...place, at }, ...(pays && { pays }) } : label;
+export function sent({ to: _to, came, pays, ...label }: CrateLabel, place: Place | null, at: number): CrateLabel {
+  return place ? { ...label, to: { ...place, at }, ...(pays && !came && { pays }) } : label;
 }
 
 /** …and once they say what whoever takes it there gets, or, with null, that it pays nothing. */
@@ -47,15 +47,18 @@ export const paysNow = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): OreCount 
 export const paysTo = (crate: Pick<Crate, 'label' | 'ore'>, key: string): OreCount => (crate.label.by.key === key ? noOre() : paysNow(crate));
 
 /** …once this player has picked it up. If it had arrived, who may open it has got it; and if not
- *  those, it was who brought it. */
+ *  those, it was who brought it, and has been paid. */
 export function lifted(label: CrateLabel, key: string): CrateLabel {
-  const { came, ...going } = label;
-  return came && mayOpen(label, key) ? sent(label, null, 0) : going;
+  const { came, pays: _paid, ...going } = label;
+  if (!came) return label;
+  return mayOpen(label, key) ? sent(label, null, 0) : going;
 }
 
-/** …and once they have set it down where it goes: it has paid them then. (Nobody has to tell the
+/** …and once they have set it down where it goes, and it has paid them this. (Nobody has to tell the
  *  owner that they brought it themselves.) */
-export const broughtBy = (label: CrateLabel, who: Named): CrateLabel => (who.key === label.by.key ? sent(label, null, 0) : { ...priced(label, null), came: who });
+export function broughtBy({ pays: _pays, ...label }: CrateLabel, who: Named, paid: OreCount): CrateLabel {
+  return who.key === label.by.key ? sent(label, null, 0) : { ...label, ...(oreTotal(paid) > 0 && { pays: paid }), came: who };
+}
 
 /** Is it the same crate on the same way there, wherever it is by now, and whatever it is called
  *  there? */
@@ -65,8 +68,8 @@ export const isSameTrip = (a: CrateLabel, b: CrateLabel): boolean => a.by.key ==
 
 /** What there is to know of that for whoever is at the crate; '' for one that nobody sends. */
 export function goesWords(crate: Pick<Crate, 'label' | 'ore'>): string {
-  const [{ to, came }, pay] = [crate.label, oreAndMore(paysNow(crate))];
-  if (came) return `${came.name} brought it here.`;
+  const [{ to, came, pays = noOre() }, pay] = [crate.label, oreAndMore(paysNow(crate))];
+  if (came) return `${came.name} brought it here${oreTotal(pays) > 0 ? `, and got ${oreAndMore(pays)} out of it for that` : ''}.`;
   return to ? `It goes to ${to.name}. Whoever ${pay ? `takes it there gets ${pay} out of it.` : 'goes there can take it along.'}` : '';
 }
 
@@ -99,7 +102,7 @@ export const restWords = (rest: OreCount): string => `${oreAndMore(rest)} that y
 /** What a player is told of a crate that is for them, or their own, which somebody brought here,
  *  or that is on its way somewhere else; '' for any other. */
 export function sentWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, me: string): string {
-  const { by, to, came } = label;
-  if (came) return `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.`;
+  const { by, to, came, pays } = label;
+  if (came) return `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.${pays ? ` ${came.name} got ${oreAndMore(pays)} out of it for that.` : ''}`;
   return to ? `📮 ${by.name} sends you a crate to ${to.name}: ${cargoList(ore)}.` : '';
 }

@@ -26,7 +26,7 @@ import { CRATE_LIMIT, isCrate, isPay, payIdOf, shareIdOf } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, isOnItsWay, noteCrateCount, whoFreighted } from './cratesDoc';
 import { isMine, letOpen, mayPutOut, moveCargo, newCrate, payFor, putOutAgain, sendTo, takeShare, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
-import { goesTo } from './freight';
+import { goesTo, paysNow } from './freight';
 import { tendFreight } from './freightHere';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { eachKind, noMaterials, type Materials } from './moduleBuild';
@@ -621,14 +621,14 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
           expect(eachOre((kind) => Math.max(told[kind], own[kind])), `${one.key} in ${room}\n${story}`).toEqual(eachOre((kind) => due[kind]));
         }
         for (const crate of here) {
-          const { by, to, came, pays } = crate.label;
+          const { by, to, came } = crate.label;
           if (!to) continue;
           bind(station.rooms[room], room);
           const [isThere, note] = [to.room === `room-${room}`, whoFreighted('took', crate)];
           // Whatever is where it goes says who brought it, and that was somebody else, who did.
           if (crate.stands || came) expect(came !== undefined, `${crate.id}\n${story}`).toBe(isThere);
           if (came) {
-            expect([came.key === by.key, there.includes(`there ${to.name} ${came.key}`), pays], story).toEqual([false, true, undefined]);
+            expect([came.key === by.key, there.includes(`there ${to.name} ${came.key}`), oreTotal(paysNow(crate))], story).toEqual([false, true, 0]);
             // Its owner has heard of that by now, or was at it there themselves.
             if (!crate.stands) continue;
             const from = last[1 - room].crates.find((other) => other.label.to?.at === to.at && other.label.by.key === by.key && !other.stands);

@@ -108,9 +108,11 @@ describe('what a crate pays', () => {
     const { id: there, came, got, rest } = await bring(id, cy, { ice: 3 });
     expect([came, got, rest, readPack()]).toEqual([true, oreOf({ iron: 5 }), noOre(), oreOf({ iron: 5, ice: 3 })]);
     expect(crateOf(there)).toMatchObject({ ore: oreOf({ iron: 15 }), owes: noOre(), label: { by: ann, came: cy } });
-    expect([crateOf(there)!.label.pays, earned().ore, counted('Cy')]).toEqual([undefined, noOre(), { in: oreOf({ iron: 5 }), out: oreOf({ iron: 5 }) }]);
+    // (It says there what it paid.)
+    expect([crateOf(there)!.label.pays, earned().ore, counted('Cy')]).toEqual([oreOf({ iron: 5 }), noOre(), { in: oreOf({ iron: 5 }), out: oreOf({ iron: 5 }) }]);
     // On its way again, and there again, it has nothing more for Cy.
     await pickUp(there, rider);
+    expect(inArms()!.crate!.label.pays).toBe(undefined);
     expect(await down()).toMatchObject({ came: true, got: noOre(), rest: noOre() });
     expect([crateOf(there)?.ore, readPack()]).toEqual([oreOf({ iron: 15 }), oreOf({ iron: 5, ice: 3 })]);
   });
@@ -131,7 +133,7 @@ describe('what a crate pays', () => {
     const id = await sentCrate(20, 5);
     await moveCargo(id, 'out', 'iron', 17, { left: () => Infinity, editsRoom: () => false, back: noOre() });
     const { id: there, got } = await bring(id, cy, {});
-    expect([got, crateOf(there)?.ore]).toEqual([oreOf({ iron: 3 }), noOre()]);
+    expect([got, crateOf(there)?.ore, crateOf(there)?.label.pays]).toEqual([oreOf({ iron: 3 }), noOre(), oreOf({ iron: 3 })]);
   });
 
   it('is there in one go with the crate, or neither is', async () => {
