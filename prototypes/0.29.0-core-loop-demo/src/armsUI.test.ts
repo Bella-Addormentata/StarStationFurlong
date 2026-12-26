@@ -1535,6 +1535,25 @@ describe('🏬 a rack', () => {
       expect([inArms()?.load, readAllFurniture().get(from(2)!)?.kind, from(1)]).toEqual([undefined, 'air-scrubber', 'small']);
     });
 
+    it('lets no click through to what is behind it: it is closed there', async () => {
+      writeFurnitureItem(piece('chair', 'armchair-left', 0.5, 3));
+      const click = async (): Promise<unknown[]> => {
+        arms.choose();
+        arms.update(clock);
+        const at = new THREE.Raycaster(new THREE.Vector3(0.3, 0.5, -3), new THREE.Vector3(0, 0, 1));
+        const did = [clickOn(at), player.getDevicePhase()];
+        arms.cancel();
+        return [...did, last()];
+      };
+      groups.get('slots')!.children[0].scale.setScalar(1.2);
+      groups.get('slots')!.updateMatrixWorld(true);
+      expect(await click()).toEqual([true, 'NONE', TOO_BIG]);
+      // (There it stands, for whoever clicks past the rack.)
+      groups.get('slots')!.children[0].scale.setScalar(0.01);
+      groups.get('slots')!.updateMatrixWorld(true);
+      expect((await click())[1]).not.toBe('NONE');
+    });
+
     it('is not lifted itself with something in it, and one of its machines not without a jack, if that is too big', async () => {
       inSlot('cell', 'fuel-cell', 0);
       arms.pick('cell');

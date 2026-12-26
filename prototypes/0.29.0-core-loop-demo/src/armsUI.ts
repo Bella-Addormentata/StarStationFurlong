@@ -43,7 +43,7 @@ import { oreTotal } from './ore';
 import { inArms, subscribePack } from './orePack';
 import { bayView, baysAhead, pieceInBay } from './rackFloor';
 import type { InBay } from './rackFloor';
-import { asBay, bayOf, highOf, isRack, rackFor, tallInRack } from './racks';
+import { RACK, asBay, bayOf, highOf, rackFor, tallInRack } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import type { World } from './world';
@@ -471,7 +471,7 @@ export class ArmsUI {
    *  click on one of its bars is for what can be picked up right behind that.) */
   private hit(ray: THREE.Raycaster): PieceHit | null {
     const all = this.deps.world.furnitureGroups;
-    const racks = FURNITURE.filter(({ id, kind }) => isRack(kind) && !this.free.includes(id)).map(({ id }) => id);
+    const racks = FURNITURE.filter(({ id, kind }) => kind === RACK && !this.free.includes(id)).map(({ id }) => id);
     const hit = pickPiece(ray, new Map([...all].filter(([id]) => !racks.includes(id))));
     return hit && this.free.includes(hit.itemId) ? hit : pickPiece(ray, all);
   }
