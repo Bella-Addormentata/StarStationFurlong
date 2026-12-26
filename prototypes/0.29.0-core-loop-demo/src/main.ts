@@ -694,7 +694,8 @@ import {
 } from "./firstRunSteps";
 import type { FirstRunFacts, ReportLog } from "./firstRunSteps";
 import { focusInView, mountFoxChooser, nextTabStop, startingLook, type FoxChooser } from "./foxChooser";
-import { ArrivalSequence, domArrivalScreen } from "./arrivalSequence";
+import { ArrivalSequence, domArrivalScreen, waitingLine, type ArrivalFilm } from "./arrivalSequence";
+import { CloningFilm, type FromRect } from "./cloningFilm";
 // 🚶 FP click model: bare-floor clicks toggle free look, but seats stay
 // clickable — the floor branch needs the seat hit test.
 import { findSeatAt } from "./seats";
@@ -890,7 +891,7 @@ let fpsUpdateTime = 0;
 let hasEntered = false;
 let controlsHintShown = false;
 let multiScaleZoom: MultiScaleZoomView;
-/** 🎬 The arrival a new player sees after ENTER NOW (arrivalSequence.ts),
+/** 🎬 The arrival a new player sees after BEGIN CLONING (arrivalSequence.ts),
  *  while it plays; null otherwise. */
 let arrival: ArrivalSequence | null = null;
 
@@ -7463,7 +7464,8 @@ async function accessBeamTransport(
 function wireAdapterTransit(): void {
   world.peopleToName = peopleToName;
   world.isPlayerHere = isPlayerHere;
-  world.vatTurn = () => vatPlaceHere()?.ask();
+  // 🎬 A new player's clone is still in the film of its making: no turn yet.
+  world.vatTurn = () => (arrival?.holdsVat() ? null : vatPlaceHere()?.ask());
   world.onVatStep = onVatStep;
   world.vatGuests = vatGuests;
   world.onAdapterTransit = (seed, departureDoorId) => {
@@ -15838,8 +15840,15 @@ function arrivalRoomHere(): boolean {
   return room !== null && room !== DEFAULT_STATION.welcomeRoomId;
 }
 
-function startArrival(onDone: () => void): void {
+function startArrival(from: FromRect | null, onDone: () => void): void {
   document.body.classList.add("arrival-playing");
+  // 🧬 The film of the cloning over it (cloningFilm.ts), of the fox they chose.
+  let film: ArrivalFilm | null = null;
+  try {
+    film = new CloningFilm(loadSavedLook() ?? DEFAULT_LOOK, from);
+  } catch (err) {
+    console.warn("🎬 the film of the cloning could not be made", err);
+  }
   const size = new THREE.Vector2();
   arrival = new ArrivalSequence({
     camera: () => window.gameRenderer.camera,
@@ -15858,11 +15867,25 @@ function startArrival(onDone: () => void): void {
     isPlanetView: () => isExteriorOrbitView(),
     farPass: { setSkyOnly: setFarPassSkyOnly, setEyeDistance: setFarEyeDistance },
     isoOffset: (level, out) => rotatedLevelOffset(level, out),
-    vatCentre: () => world?.getSpawnVatCentre() ?? null,
+    vat: () => world?.getSpawnVatCentre() ?? null,
+    setInside: (on) => {
+      world.seenFromInside = on;
+    },
+    vatTurn: () => {
+      if (!world.waitsForVat()) return "over";
+      const place = vatPlaceHere();
+      return !place || place.ask() !== null ? "theirs" : "waits";
+    },
+    vatLine: () => {
+      const place = vatPlaceHere();
+      return place ? waitLine(place.where()) : "";
+    },
+    film,
+    roomLine: waitingLine(DEFAULT_STATION.name),
     roomHere: arrivalRoomHere,
     moduleZoom: exteriorModuleZoom,
     stationZoom: exteriorStationZoom,
-    screen: domArrivalScreen(() => arrival?.skip(), DEFAULT_STATION.name),
+    screen: domArrivalScreen(() => arrival?.skip()),
     onDone: () => {
       arrival = null;
       document.body.classList.remove("arrival-playing");
@@ -15886,6 +15909,8 @@ function setupClickToEnter() {
   /** 🎬 The player entered from the fox chooser (a first start's NEW
    *  PLAYER): the arrival plays (arrivalSequence.ts). */
   let arrivalChosen = false;
+  /** …and where on the title their fox stood. */
+  let foxStood: FromRect | null = null;
   /** 🏠 A returning player's choice of where to start (titleStart.ts). */
   let titleStart: TitleStart | null = null;
 
@@ -15923,7 +15948,7 @@ function setupClickToEnter() {
       }, 950);
     }
     if (playArrival) {
-      startArrival(() => {
+      startArrival(foxStood, () => {
         endPreEntry();
         armPointer();
       });
@@ -15980,7 +16005,7 @@ function setupClickToEnter() {
       const btnEnter = document.createElement("button");
       btnEnter.type = "button";
       btnEnter.id = "first-run-enter";
-      btnEnter.textContent = "ENTER NOW";
+      btnEnter.textContent = "🧬  BEGIN CLONING";
       btnEnter.style.cssText = secondary;
       btnEnter.style.display = "none";
       /** When NEW PLAYER was chosen and the title began to wait for the room;
@@ -15999,6 +16024,7 @@ function setupClickToEnter() {
         // 🦊 The fox the player chose is theirs from here on.
         if (chooser) {
           arrivalChosen = true;
+          foxStood = chooser.previewRect();
           applyOwnLook(chooser.look());
           chooser.dispose();
           chooser = null;
@@ -16956,6 +16982,7 @@ function animate() {
   if (airlock) renderer.render(airlock, drawCamera);
   else if (cutter) cutter.draw(renderer, scene);
   else renderWithFarPass(renderer, scene, drawCamera);
+  if (arrivalThisFrame) arrival?.drawOver(renderer);
   // 📷 #319: a shot reads the frame just drawn, before the browser shows it
   // (the drawing buffer isn't kept).
   if (shotPending()) servePendingShot(renderer.domElement);

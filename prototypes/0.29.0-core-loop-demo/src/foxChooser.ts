@@ -4,8 +4,10 @@
  *
  * A new player picks their fox while the game looks for the welcome room
  * behind the title: fur, markings, eyes, eye colour, ears and size, with a
- * preview of the fox turning gently and a RANDOM button. The search's lines
- * stay under it (firstRunSteps.ts), and ENTER lights when the room answers
+ * preview of the fox turning gently and a RANDOM button. The preview is an empty
+ * tank with the fox in it as a figure of light, since the clone is yet to be made
+ * (cloneLight.ts): what they choose is what it will be made of. The search's lines
+ * stay under it (firstRunSteps.ts), and BEGIN CLONING lights when the room answers
  * instead of pulling the player in mid-choice (main.ts).
  *
  * The rows are pure data (`CHOICE_ROWS`) over foxLook.ts's lists; the DOM
@@ -20,11 +22,12 @@
  *
  * A keyboard moves as through any set of radio buttons: each row is one tab
  * stop (its chosen option), the arrow keys choose within a row, and Tab goes
- * row to row, on to RANDOM and to ENTER (main.ts, `nextTabStop`), since the
+ * row to row, on to RANDOM and to BEGIN CLONING (main.ts, `nextTabStop`), since the
  * game's own Tab is the phone's toggle.
  */
 
 import * as THREE from 'three';
+import { lightUniforms, lightUp, tankGlass } from './cloneLight';
 import { VoxelCharacter } from './voxelCharacter';
 import { VOICES, loadVoice, saveVoice, type VoiceId } from './voiceChange';
 import {
@@ -172,6 +175,9 @@ export interface FoxChooser {
   /** The chooser's tab stops in order: each row's chosen option, then
    *  RANDOM. */
   tabStops(): HTMLElement[];
+  /** Where the preview is on the screen, or null without one: the film of the
+   *  cloning goes on from there (cloningFilm.ts). */
+  previewRect(): DOMRect | null;
   /** Stop the preview and free its drawing context. */
   dispose(): void;
 }
@@ -191,12 +197,12 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
     'display:flex; flex-wrap:wrap; gap:14px 18px; justify-content:center; align-items:center; ' +
     'max-width:min(720px, 94vw); margin:4px auto 2px;';
 
-  // ── The preview: the game's own fox, turning gently ─────────────────────
+  // ── The preview: the game's own fox, turning gently, still only light ────
   const W = 200;
   const H = 230;
   const preview = document.createElement('div');
   preview.style.cssText = `width:${W}px; height:${H}px; flex:0 0 auto; border-radius:14px; ` +
-    'background:radial-gradient(ellipse at 50% 70%, rgba(240,180,41,0.16), rgba(10,14,24,0.0) 70%);';
+    'background:radial-gradient(ellipse at 50% 60%, rgba(18,58,74,0.9), rgba(3,9,16,0.92) 72%);';
   let renderer: THREE.WebGLRenderer | null = null;
   let rig: VoxelCharacter | null = null;
   try {
@@ -220,7 +226,19 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
     scene.add(rim);
     rig = new VoxelCharacter(scene);
     rig.setState('idle', 0);
+    const lit = lightUniforms();
+    lightUp(rig, lit); // before its first look, which its colours are counted from
     rig.setLook(lookParts(look));
+    const glass = tankGlass(1.5, 3.86);
+    glass.position.y = 1.72;
+    glass.renderOrder = 5;
+    scene.add(glass);
+    for (const y of [-0.2, 3.62]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.53, 0.022, 8, 72), new THREE.MeshBasicMaterial({ color: 0x5dffa0 }));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
+      scene.add(ring);
+    }
     const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 50);
     camera.position.set(0, 2.1, 7.6);
     camera.lookAt(0, 1.6, 0);
@@ -229,6 +247,7 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
     const gl = renderer;
     renderer.setAnimationLoop(() => {
       r.update();
+      lit.uTime.value = clock.getElapsedTime();
       // A slow sway between three-quarter views, so ears and tail show. After
       // the rig's update, which sets this rotation from its own heading.
       r.masterGroup.rotation.y = Math.sin(clock.getElapsedTime() * 0.6) * 0.55;
@@ -424,6 +443,7 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
       random,
     ],
     voice: () => voice,
+    previewRect: () => (renderer ? preview.getBoundingClientRect() : null),
     dispose: () => {
       if (renderer) releaseRenderer(renderer);
       renderer = null;
