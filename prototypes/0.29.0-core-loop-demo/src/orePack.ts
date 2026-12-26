@@ -53,12 +53,12 @@ export interface SplitWater {
 
 /** 📦 What it knows of a crate: what its player put in there and took out, and which room that
  *  is in and what it says on it, for a room that never heard of it. 🤝 Of the other's side of a
- *  mat it also knows the last swap there, with all that was swapped before it, by which they
- *  took something out of that. */
+ *  mat it also knows all that was swapped there by the time they last took something out of
+ *  it, by the packs that this was made with (swaps.ts). */
 export interface CrateBook extends CrateCount {
   room: string;
   label: CrateLabel;
-  made?: Round;
+  made?: Readonly<Record<string, Round>>;
 }
 
 interface Pack {
@@ -134,8 +134,8 @@ function byName<T>(value: unknown, asCount: (v: unknown) => T | null): Map<strin
 
 function asCrateBook(value: unknown): CrateBook | null {
   const { room, label: says, made: was } = (value ?? {}) as Partial<Record<keyof CrateBook, unknown>>;
-  const [count, label, made] = [asCrateCount(value), asCrateLabel(says), asRound(was)];
-  return count && label && typeof room === 'string' ? { ...count, room, label, ...(made && { made }) } : null;
+  const [count, label, made] = [asCrateCount(value), asCrateLabel(says), byName(was, asRound)];
+  return count && label && typeof room === 'string' ? { ...count, room, label, ...(made.size > 0 && { made: Object.fromEntries(made) }) } : null;
 }
 
 /** A list with one entry written anew: it is the last on it now, and the ones that were
@@ -269,8 +269,8 @@ export interface Along {
   /** And so much of what goes in goes right on into the crate that has the share, through
    *  nobody's pack, and counts for so many PARTS there. `known`: as for stowFrom. */
   gives?: Pick<Crate, 'id' | 'label'> & { ore: OreCount; parts: number; known: (pack: string) => CrateCount };
-  /** 🤝 Or the swap by which it is the player's (swapsHere.ts). */
-  made?: Round;
+  /** 🤝 Or all the swaps by which it is the player's (swapsHere.ts). */
+  made?: CrateBook['made'];
 }
 
 /** What a pack has down of its crates once this went into one of them, or came out: all that ever

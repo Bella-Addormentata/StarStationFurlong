@@ -160,6 +160,24 @@ it('does nothing any more once the player has left it, while another tab has the
   }
 });
 
+it('takes an OK back all the same, though they have left it by then: they would think that they are out of it', async () => {
+  await atAnns.press(atAnns.find('in:iron'));
+  await atBos.press(atBos.find('in:ice'));
+  for (const [me, other, panel] of [[ann, bo, atAnns], [bo, ann, atBos]] as const) {
+    await panel.press(okOf(panel));
+    const side = me === ann ? 'a' : 'b';
+    expect(swapWith(other).ok[side]).toBe(true);
+    let turn = (): void => {};
+    vi.stubGlobal('navigator', { locks: { request: (_: string, run: () => unknown) => new Promise((done) => { turn = () => done(run()); }) } });
+    const pressed = panel.press(panel.find('not'));
+    panel.ui.unmount();
+    turn();
+    await pressed;
+    vi.stubGlobal('navigator', {});
+    expect(swapWith(other).ok[side]).toBe(false);
+  }
+});
+
 it('has them take what they got once there is room for it, and says why nothing came of a button', async () => {
   stores.set(ann.key, new Map([['ssf-ore-pack', JSON.stringify({ ...oreOf({ iron: 50 }), id: 'ann' })]]));
   await atAnns.press('amount:1');

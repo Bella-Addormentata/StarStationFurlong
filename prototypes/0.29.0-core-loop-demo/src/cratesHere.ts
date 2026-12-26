@@ -210,10 +210,11 @@ export function settleCrates(now = Date.now()): void {
   const here = new Set(crates().map(({ id }) => id));
   atOnce(() => {
     for (const [id, { room: of, label, made: swapped, ...all }] of mine) {
-      const lost = !here.has(id) && room !== '' && of === room && (isShare(id) || oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0);
+      const lost = !here.has(id) && room !== '' && of === room && (isShare(id) || !!swapped || oreTotal(lessOre(all.in, all.out)) + oreTotal(lessOre(all.out, all.in)) > 0);
       if (lost) writeCrate(id, isDrawer(id) ? { ...label, at: now } : label);
-      if (lost || here.has(id)) noteCrateCount(id, pack, all);
-      if (swapped && (lost || here.has(id))) noteSwap(matOf(id), swapped);
+      if (!lost && !here.has(id)) continue;
+      noteCrateCount(id, pack, all);
+      for (const [by, round] of Object.entries(swapped ?? {})) noteSwap(matOf(id), by, round);
     }
     const own = parts.get(room);
     if (own) noteParts(pack, own);

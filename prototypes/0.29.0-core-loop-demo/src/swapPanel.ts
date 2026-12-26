@@ -9,7 +9,7 @@ import { amountChips } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
-import { ORES, oreList, oreTotal } from './ore';
+import { ORES, oreAndMore, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { canSwap, otherSide } from './swaps';
@@ -30,19 +30,12 @@ export interface SwapState {
   refused: string;
 }
 
-/** What lies there, and how much of it nobody can say the name of: ore that only a later version
- *  of the game knows. */
-export function lies(ore: OreCount): string {
-  const more = oreTotal(ore) - ORES.reduce((sum, { kind }) => sum + ore[kind], 0);
-  return [oreList(ore), more > 0 ? `${more} ${more === 1 ? 'unit' : 'units'} of something that your game does not know yet` : ''].filter(Boolean).join(' and ');
-}
-
 /** The button that says OK has all of what that is to in its name: it is to that, or to nothing
  *  (swapUI.ts). */
-export const okTo = ({ deal, lie, put }: Offer): string => `ok:${deal.n}:${put}:${JSON.stringify([lie.a, lie.b])}`;
+export const okTo = ({ deal, lie, put }: Omit<Offer, 'at'>): string => `ok:${deal.n}:${put}:${JSON.stringify([lie.a, lie.b])}`;
 
 /** All of a side in a line of its own. */
-const sideLine = (ore: OreCount): string => panelLine(oreTotal(ore) > 0 ? `${lies(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;');
+const sideLine = (ore: OreCount): string => panelLine(oreTotal(ore) > 0 ? `${oreAndMore(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;');
 const heading = (text: string): string => `<div style="font-size:11px; font-weight:800; letter-spacing:1px; color:#F0C060;">${text}</div>`;
 
 function chips(way: 'in' | 'out', { fits, amount }: SwapState): string[] {
@@ -77,7 +70,7 @@ function agreeing({ swap, here }: SwapState): string[] {
   if (bound) return [panelLine(`${name} has changed something.`, PANEL_BAD), back];
   if (!canSwap(lie)) return [panelLine('Once there is something on both sides, both of you say OK to it. Then they change hands at the same moment.')];
   return [
-    panelButton(`OK: ${esc(oreList(lie[side]).toUpperCase())} FOR ${esc(oreList(lie[theirs]).toUpperCase())}`, okTo(swap)),
+    panelButton(`OK: ${esc(oreAndMore(lie[side]).toUpperCase())} FOR ${esc(oreAndMore(lie[theirs]).toUpperCase())}`, okTo(swap)),
     panelLine(ok[theirs] ? `${name} says OK to this. If you do, too, both sides change hands.` : 'Nothing changes hands until both of you have said OK to the same.', ok[theirs] ? PANEL_GOOD : undefined),
   ];
 }
@@ -87,10 +80,10 @@ function agreeing({ swap, here }: SwapState): string[] {
 function waiting({ swap: { waits, side, other, owes: { put, get } }, pack }: Pick<SwapState, 'swap' | 'pack'>): string[] {
   const [own, theirs] = [waits[otherSide(side)], waits[side]];
   return [
-    oreTotal(own) > 0 ? panelLine(`${lies(own)} on ${esc(other.name)}’s side: that is yours now.`, PANEL_GOOD) + (oreTotal(pack) < PACK_LIMIT ? panelButton('TAKE IT', 'take') : panelLine('Your pack is full.', PANEL_BAD)) : '',
-    oreTotal(theirs) > 0 ? panelLine(`${esc(other.name)} still has to take ${lies(theirs)} from your side.`) : '',
-    oreTotal(put) > 0 ? panelLine(`You took back ${lies(put)} that you had given away by then. What you put down makes up for that first.`, PANEL_BAD) : '',
-    oreTotal(get) > 0 ? panelLine(`You took ${lies(get)} from ${esc(other.name)}’s side twice. That goes off what you get next.`, PANEL_BAD) : '',
+    oreTotal(own) > 0 ? panelLine(`${oreAndMore(own)} on ${esc(other.name)}’s side: that is yours now.`, PANEL_GOOD) + (oreTotal(pack) < PACK_LIMIT ? panelButton('TAKE IT', 'take') : panelLine('Your pack is full.', PANEL_BAD)) : '',
+    oreTotal(theirs) > 0 ? panelLine(`${esc(other.name)} still has to take ${oreAndMore(theirs)} from your side.`) : '',
+    oreTotal(put) > 0 ? panelLine(`You took back ${oreAndMore(put)} that you had given away by then. What you put down makes up for that first.`, PANEL_BAD) : '',
+    oreTotal(get) > 0 ? panelLine(`You took ${oreAndMore(get)} from ${esc(other.name)}’s side twice. That goes off what you get next.`, PANEL_BAD) : '',
   ];
 }
 
@@ -116,10 +109,10 @@ export function swapPanelHtml(state: SwapState): string {
 export function swapLines({ swap: { other, side, lie, waits } }: Pick<SwapState, 'swap'>): string[] {
   const [name, theirs] = [esc(other.name), otherSide(side)];
   return [
-    oreTotal(lie[side]) > 0 ? `You put down ${lies(lie[side])}.` : '',
-    oreTotal(lie[theirs]) > 0 ? `${name} put down ${lies(lie[theirs])}.` : '',
-    oreTotal(waits[theirs]) > 0 ? `${lies(waits[theirs])} on ${name}’s side: that is yours now.` : '',
-    oreTotal(waits[side]) > 0 ? `${name} still has to take ${lies(waits[side])}.` : '',
+    oreTotal(lie[side]) > 0 ? `You put down ${oreAndMore(lie[side])}.` : '',
+    oreTotal(lie[theirs]) > 0 ? `${name} put down ${oreAndMore(lie[theirs])}.` : '',
+    oreTotal(waits[theirs]) > 0 ? `${oreAndMore(waits[theirs])} on ${name}’s side: that is yours now.` : '',
+    oreTotal(waits[side]) > 0 ? `${name} still has to take ${oreAndMore(waits[side])}.` : '',
   ].filter(Boolean);
 }
 
@@ -131,7 +124,7 @@ export function swapWords(one: SwapNews): string {
   const { name } = one.other;
   if (one.is === 'wants') return `🤝 ${name} wants to swap something with you. Click the mat on the floor.`;
   if (one.is === 'off') return `🤝 ${name} has changed something at your swap, so your OK is off.`;
-  const waits = oreTotal(one.rest) > 0 ? lies(one.rest) : '';
+  const waits = oreTotal(one.rest) > 0 ? oreAndMore(one.rest) : '';
   if (one.is === 'waits') return `🤝 There is something for you on the mat from your swap with ${name}: ${waits}.`;
-  return `🤝 You gave ${name} ${lies(one.gave)} and got ${lies(one.got)}.${waits ? ` Your pack is full, so ${waits} ${oreTotal(one.rest) === 1 ? 'waits' : 'wait'} on the mat.` : ''}`;
+  return `🤝 You gave ${name} ${oreAndMore(one.gave)} and got ${oreAndMore(one.got)}.${waits ? ` Your pack is full, so ${waits} ${oreTotal(one.rest) === 1 ? 'waits' : 'wait'} on the mat.` : ''}`;
 }

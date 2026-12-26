@@ -3,14 +3,14 @@
 import { describe, expect, it } from 'vitest';
 import { noOre, oreOf } from './ore';
 import {
-  allOn, asRound, asSaid, asSides, canSwap, dealOf, decided, isBound, isOk, matOf, otherSide, sameSides, shared, sideFor, sideOf, sidesOf, swapIds,
+  allOn, asRound, asSaid, asSides, canSwap, dealOf, decided, isBound, isOk, matOf, otherSide, sameSides, shared, sideFor, sideOf, sidesOf, swapIds, swapped,
   type Offer, type Round, type Said, type Sides,
 } from './swaps';
 
 const lie: Sides = { a: oreOf({ iron: 10 }), b: oreOf({ ice: 5 }) };
 const less: Sides = { ...lie, a: oreOf({ iron: 9 }) };
-const now: Offer = { deal: { n: 3 }, lie, put: 40 };
-const ok = (to: Sides | null = lie, n = 3, put = 40): Said => ({ n, to, put, pack: 'p' });
+const now: Offer = { deal: { n: 3 }, lie, put: 40, at: 'p' };
+const ok = (to: Sides | null = lie, n = 3, put = 40, at = 'p'): Said => ({ n, to, put, pack: 'q', at });
 
 describe('the mat of two players', () => {
   it('is called the same in both their games, and otherwise in every other room, and for every other two', () => {
@@ -73,44 +73,52 @@ describe('the swap', () => {
   });
 
   it('is not made as long as one of them has not said so, or has to something else', () => {
-    for (const a of [undefined, ok(less), ok(null), ok(lie, 2), ok(lie, 4), ok(lie, 3, 38)]) expect(decided(now, { a, b: ok() })).toBeNull();
+    for (const a of [undefined, ok(less), ok(null), ok(lie, 2), ok(lie, 4), ok(lie, 3, 38), ok(lie, 3, 40, 'x')]) expect(decided(now, { a, b: ok() })).toBeNull();
     for (const b of [undefined, ok(lie, 2), ok(lie, 4)]) expect(decided(now, { a: ok(), b })).toBeNull();
   });
 
-  it('is off for the one who doesn’t decide once they take their OK back, or anything has changed since, or it was to nothing', () => {
-    for (const b of [ok(null), ok(less), ok(lie, 3, 38)]) expect(decided(now, { a: ok(), b })).toBe('let go');
+  it('is off for the one who doesn’t decide once they take their OK back, or anything has changed since, or the other is at another computer by now, or it was to nothing', () => {
+    for (const b of [ok(null), ok(less), ok(lie, 3, 38), ok(lie, 3, 40, 'x')]) expect(decided(now, { a: ok(), b })).toBe('let go');
     const none = { ...lie, b: noOre() };
     expect(decided({ ...now, lie: none }, { a: ok(none), b: ok(none) })).toBe('let go');
   });
 
   it('knows an OK that holds from one that doesn’t any more', () => {
-    const all = [ok(), ok(less), ok(null), ok(lie, 3, 38), ok(lie, 2), undefined];
-    expect(all.map((said) => isOk(said, now))).toEqual([true, false, false, false, false, false]);
-    expect(all.map((said) => isBound(said, now.deal))).toEqual([true, true, true, true, false, false]);
+    const all = [ok(), ok(less), ok(null), ok(lie, 3, 38), ok(lie, 3, 40, 'x'), ok(lie, 2), undefined];
+    expect(all.map((said) => isOk(said, now))).toEqual([true, false, false, false, false, false, false]);
+    expect(all.map((said) => isBound(said, now.deal))).toEqual([true, true, true, true, true, false, false]);
   });
 });
 
 describe('what came of it', () => {
   const none: Sides = { a: noOre(), b: noOre() };
-  const [first, next]: Round[] = [{ n: 2, ...lie, before: none }, { n: 5, a: oreOf({ iron: 1, copper: 2 }), b: oreOf({ ice: 7 }), before: lie }];
+  const first: Round = { n: 2, ...lie, before: none };
+  const next: Sides = { a: oreOf({ iron: 1, copper: 2 }), b: oreOf({ ice: 7 }) };
   const both: Sides = { a: oreOf({ iron: 11, copper: 2 }), b: oreOf({ ice: 12 }) };
 
   it('is all that was ever swapped, and the round after the last of it', () => {
-    expect(dealOf()).toEqual({ n: 0, made: [], gave: none });
-    for (const rounds of [[first, next], [next, first]]) expect(dealOf(rounds)).toEqual({ n: 6, made: [first, next], gave: both });
+    expect(dealOf()).toEqual({ n: 0, made: new Map(), gave: none });
+    const one = dealOf(new Map([['p', first]]));
+    expect(one).toEqual({ n: 3, made: new Map([['p', first]]), gave: lie });
+    // What was made before at the same computer goes on counting with what is made there now.
+    expect(swapped({ ...one, n: 5 }, 'p', next)).toEqual({ n: 6, made: new Map([['p', { n: 5, ...next, before: lie }]]), gave: both });
+    // (Nothing of what was there has changed.)
+    expect(one.gave).toEqual(lie);
   });
 
-  it('is all of it, too, where nobody knows of the rounds before the last', () => {
-    expect(dealOf([next])).toEqual({ n: 6, made: [next], gave: both });
-  });
-
-  it('is no less for a round that whoever decided the next one, at another computer, had not heard of', () => {
-    expect(dealOf([first, { ...next, before: none }]).gave).toEqual(both);
-    expect(dealOf([first, { ...next, before: { a: oreOf({ copper: 1 }), b: oreOf({ ice: 6 }) } }]).gave).toEqual({ a: oreOf({ iron: 11, copper: 3 }), b: oreOf({ ice: 13 }) });
+  it('is all that was made at each computer, though they had not heard of each other, and in the same round, too', () => {
+    const [here, there] = [swapped(dealOf(), 'p', lie), swapped(dealOf(), 'q', next)];
+    const all = dealOf(new Map([...here.made, ...there.made]));
+    expect([here.n, there.n, all.n, all.gave]).toEqual([1, 1, 1, both]);
+    // Each goes on with a count of its own.
+    const more = swapped(all, 'q', lie);
+    expect([more.made.get('p'), more.made.get('q'), more.gave]).toEqual([
+      { n: 0, ...lie, before: none }, { n: 1, ...lie, before: next }, { a: oreOf({ iron: 21, copper: 2 }), b: oreOf({ ice: 17 }) }]);
   });
 
   it('is in the round after those that are off, too', () => {
-    expect([dealOf([first, next], [3]).n, dealOf([first], [8, 7]).n, dealOf(undefined, [0]).n]).toEqual([6, 9, 1]);
+    const made = new Map([['p', first], ['q', { ...first, n: 5 }]]);
+    expect([dealOf(made, [3]).n, dealOf(made, [8, 7]).n, dealOf(undefined, [0]).n]).toEqual([6, 9, 1]);
   });
 });
 
@@ -125,7 +133,7 @@ describe('what others wrote', () => {
       expect([asSides(wrong), asRound(wrong && { n: 1, ...wrong as object, before: lie }), asRound({ n: 1, ...lie, before: wrong })]).toEqual([null, null, null]);
     }
     for (const n of [undefined, '1', -1, 0.5, null]) expect(asRound({ n, ...lie, before: lie })).toBeNull();
-    for (const wrong of [undefined, null, 5, {}, ...['n', 'put', 'pack'].flatMap((key) => [-1, 0.5, undefined].map((value) => ({ ...ok(), [key]: value })))]) expect(asSaid(wrong)).toBeUndefined();
+    for (const wrong of [undefined, null, 5, {}, ...['n', 'put', 'pack', 'at'].flatMap((key) => [-1, 0.5, undefined].map((value) => ({ ...ok(), [key]: value })))]) expect(asSaid(wrong)).toBeUndefined();
     for (const to of [undefined, 5, { a: lie.a }, 'x']) expect(asSaid({ ...ok(), to })).toEqual(ok(null));
   });
 });
