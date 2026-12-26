@@ -808,6 +808,16 @@ describe('🤝 what a player hears', () => {
     expect([turns, bo.swap.waits.a]).toEqual([0, oreOf({ iron: 8 })]);
     vi.stubGlobal('navigator', {});
   });
+
+  it('is looked up without going into the mats of others, or through all the furniture', async () => {
+    await laid();
+    await cy.alone((m) => m.crates());
+    const [get, entries] = [vi.spyOn(Y.Map.prototype, 'get'), vi.spyOn(Y.Map.prototype, 'entries')];
+    expect([await cy.alone((m) => m.swaps()), get.mock.calls, entries.mock.calls]).toEqual([[], [], []]);
+    expect((await ann.alone((m) => m.swaps())).map(({ mat, out }) => [mat, out])).toEqual([[ann.swap.mat, true]]);
+    expect(entries).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
 });
 
 it('🤝 is not put off by records that make no sense', async () => {

@@ -24,7 +24,7 @@ import { atOnce, countBy, crateOf, crates, cratesVisit, standOn, writeCrate } fr
 import { inTurn, me, thatFits, whereToStand, writeMove } from './cratesHere';
 import type { AtCrate, FindSpot, Moved, NotOut, OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { deleteFurnitureItem, hasPiece, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreAndMore, oreTotal } from './ore';
@@ -73,7 +73,7 @@ export function swapWith(other: Named, deal?: Deal): Swap {
   if (side === 'a' && !isFromHere(said.a)) delete said.a;
   const bound = side === 'b' && isBound(said.b, offer.deal);
   return {
-    mat, on, out: readAllFurniture().has(mat), other, side, said, ...offer, waits: { a: are.a.theirs, b: are.b.theirs },
+    mat, on, out: hasPiece(mat), other, side, said, ...offer, waits: { a: are.a.theirs, b: are.b.theirs },
     owes: { put: are[side].back, get: are[otherSide(side)].twice }, ok: whoSaysOk(said, side === 'a' ? { ...offer, at: cratedAll().pack } : offer),
     bound, asked: bound && said.b!.to === null,
   };
@@ -114,10 +114,12 @@ export function matAwayWords(mat: string): string {
   return `Rolled up ${whose}, with ${oreAndMore(all)} on it. It comes out again from the PACK page of ${phone}.`;
 }
 
-/** All that there is between the player and others here. */
+/** All that there is between the player and others here. (The records of every mat that anybody
+ *  ever laid here stay, and this is asked for all the time: only the player's own are gone into.) */
 export function swaps(): Swap[] {
-  return crates().flatMap(({ id, label: { opens } }) => {
-    const swap = isSwap(id) && opens !== 'all' && opens[0] ? swapWith(opens[0]) : null;
+  const own = getIdentityPub();
+  return crates().flatMap(({ id, label: { by, opens } }) => {
+    const swap = isSwap(id) && by.key === own && opens !== 'all' && opens[0] ? swapWith(opens[0]) : null;
     return swap?.on[swap.side] === id ? [swap] : [];
   });
 }
