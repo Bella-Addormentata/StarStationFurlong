@@ -32,6 +32,11 @@ it('says that what REFUEL gives is free', () => {
   expect(words({ ice: 1 }, Date.UTC(2026, 11, 26))).toContain('REFUEL at the helm fills the tanks for free.');
 });
 
+it('🗄️ has a way back to the rack that it stands in, if it does', () => {
+  const press = (over: Partial<ElectrolysisState>): boolean => /data-press="rack"[^>]*>GO TO ITS RACK</.test(html(over));
+  expect([press({ inRack: true }), press({ inRack: true, capacity: 0 }), press({})]).toEqual([true, true, false]);
+});
+
 it('has no button where nothing fits', () => {
   expect(words({ fuel: 600, ice: 5 })).toBe('FUEL 600 of 600 The tanks are full.');
   expect(words({ fuel: 590, ice: 5 })).toBe('FUEL 590 of 600 The tanks have no room for another ice.');

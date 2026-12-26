@@ -38,6 +38,7 @@ const LIGHT: Partial<Record<FurnitureKind, string>> = {
   'lavender-bouquet': 'a bunch of lavender', 'birthday-balloons': 'a bunch of balloons', 'beach-ball': 'a beach ball', 'beach-crate': 'a wooden box',
   cooler: 'a cooler', surfboard: 'a surfboard', parasol: 'a parasol', 'tiki-parasol': 'a parasol', 'beach-towel': 'a towel',
   'cargo-crate': 'a crate',
+  'electrolysis-small': 'a small electrolysis machine', 'scrubber-small': 'a small air scrubber', 'fuel-cell-small': 'a small fuel cell',
 };
 
 /** 🛒 What it takes a pallet jack for. All of it goes through a door, one way or the other. */
@@ -48,6 +49,8 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
   'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop',
   'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
+  'machine-rack': 'a machine rack', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
+  'fuel-cell-full': 'a full-size fuel cell',
 };
 
 export const JACK = 'pallet-jack';

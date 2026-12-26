@@ -32,7 +32,7 @@ import type { OreCount } from './ore';
 import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
 import { payAlong } from './payHere';
-import { asBay } from './racks';
+import { asBay, rackFor } from './racks';
 import { bayWith, inRack } from './racksHere';
 import { oreIn, quoteOf } from './warehouse';
 import { alongIn, alongOut, dueHere, mayUse, noteAtRack, noteGiven, shareFor, unsettled } from './warehouseHere';
@@ -234,9 +234,10 @@ export const dueOf = (what: Carried | null, around: Pick<Around, 'editsRoom' | '
   dueHere(crateOf(what?.id ?? '') ?? { owes: noOre() }, lessOre(what?.crate?.ore ?? noOre(), payOf(what, around) ?? noOre()), around.editsRoom(), settledHere(what));
 
 /** 🏬 And all that they are told of that, with which crate it is and what is in it (warehouse.ts
- *  quoteOf), 📮 and what they get. '' for anything else: that goes in none. */
+ *  quoteOf), 📮 and what they get. 🗄️ Of a machine only which it is; '' for anything else: that goes
+ *  in none. */
 export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom' | 'isAt'>): string {
-  if (!what?.crate) return '';
+  if (!what?.crate) return what && rackFor(what.kind) ? what.id : '';
   return quoteOf([what.id, ...Object.entries(what.crate.ore).flat(), oreTotal(payOf(what, around) ?? noOre())].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
 }
 

@@ -112,8 +112,10 @@ describe('the news a module gives of it', () => {
 describe('🔋 what a module can do with hydrogen', () => {
   it('goes by its fuel cells and its electrolysis machines, and is told of only where it has any', () => {
     expect(hydrogenGear(['slot-machine', 'workshop'])).toEqual({});
-    expect(hydrogenGear(['fuel-cell', 'slot-machine', 'fuel-cell'])).toEqual({ fuelCells: 2 * FUEL_CELL_W });
-    expect(hydrogenGear(['electrolysis-machine', 'fuel-cell', 'electrolysis-machine'])).toEqual({ fuelCells: FUEL_CELL_W, split: 2 * SPLIT_W, tank: 2 * TANK_WH });
+    expect(hydrogenGear(['fuel-cell', 'slot-machine', 'fuel-cell'])).toEqual({ fuelCells: 4 * FUEL_CELL_W });
+    expect(hydrogenGear(['electrolysis-machine', 'fuel-cell', 'electrolysis-machine'])).toEqual({ fuelCells: 2 * FUEL_CELL_W, split: 4 * SPLIT_W, tank: 4 * TANK_WH });
+    // 🗄️ Each by its size: one, two or four slots' worth.
+    expect(hydrogenGear(['fuel-cell-small', 'fuel-cell-full', 'electrolysis-small', 'electrolysis-full'])).toEqual({ fuelCells: 5 * FUEL_CELL_W, split: 5 * SPLIT_W, tank: 5 * TANK_WH });
   });
 
   it('is read back as written, and left out where it makes no sense', () => {

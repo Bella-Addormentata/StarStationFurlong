@@ -19,8 +19,8 @@ describe('the bays of a rack', () => {
 
   it('are two next to each other, and two over them', () => {
     expect(BAYS.map((no) => [bayLeft(no), bayHigh(no)])).toEqual([[0.5, 0.1], [-0.5, 0.1], [0.5, 1.1], [-0.5, 1.1]]);
-    expect(BAYS.map((no) => highOf({ bay: bayOf('rack', no) }))).toEqual(BAYS.map(bayHigh));
-    expect([highOf({}), highOf({ bay: 'nonsense' })]).toEqual([0, 0]);
+    expect(BAYS.map((no) => highOf({ kind: 'cargo-crate', bay: bayOf('rack', no) }))).toEqual(BAYS.map(bayHigh));
+    expect([highOf({ kind: 'cargo-crate' }), highOf({ kind: 'cargo-crate', bay: 'nonsense' })]).toEqual([0, 0]);
     // (And whatever is on top of all that goes up from there.)
     expect(bayHigh(4)).toBe(SHELF.low + 2 * SHELF.each);
   });

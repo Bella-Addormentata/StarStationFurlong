@@ -47,10 +47,10 @@ it('AIR LOW in red, what it does, that it harms nobody, and what helps', () => {
 
 it('with more of one of the two machines it says which is missing, also while there is air enough', () => {
   expect(text(airSectionHtml(air({ scarcer: 'scrubs' })))).toBe(
-    'AIR for 2 players, 1 is here. The module comes with air for 2. There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing for the air: add a scrubber.');
+    'AIR for 2 players, 1 is here. The module comes with air for 2. The machines make oxygen for more players than the air scrubbers take the carbon of, and that alone does nothing for the air: add a scrubber.');
   const short = { players: 4, here: 4, lack: 2, takes: 4000 };
-  expect(text(airSectionHtml(air({ ...short, scarcer: 'scrubs' })))).toMatch(/alone it does nothing for the air: add a scrubber\. AIR for 2 players, 4 are here\. The module comes with air for 2\.$/);
-  expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing for the air: add one.');
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'scrubs' })))).toMatch(/that alone does nothing for the air: add a scrubber\. AIR for 2 players, 4 are here\. The module comes with air for 2\.$/);
+  expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('The air scrubbers take the carbon of more players than the machines make oxygen for, and that alone does nothing for the air: add an electrolysis machine.');
 });
 
 const co2 = (over: Partial<Co2Here> = {}): Co2Here => ({ tanks: [], held: 12_000, hold: 48_000, scrubs: 4, rate: 1000, ...over });

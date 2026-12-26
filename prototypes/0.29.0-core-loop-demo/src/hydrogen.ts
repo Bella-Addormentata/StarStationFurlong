@@ -19,15 +19,17 @@
 
 import { gasWords, heldAt as gasAt, inTank as gasIn, type GasTank, type GasWord } from './gasWords';
 
-/** The most power one electrolysis machine takes for hydrogen, in watts. */
-export const SPLIT_W = 4000;
+/** The most power an electrolysis machine takes for hydrogen, in watts for each
+ *  slot of a rack that it is worth (stationMachines.ts): one of today's, a medium
+ *  one, 4 kW. */
+export const SPLIT_W = 2000;
 /** What a fuel cell makes of hydrogen for each watt that went into it. */
 export const GIVES_BACK = 0.5;
-/** What the tank of one electrolysis machine holds, in the watt-hours a fuel
- *  cell makes of it: five hours to fill, and an evening's worth. */
-export const TANK_WH = 10_000;
-/** The most power one fuel cell gives, in watts. */
-export const FUEL_CELL_W = 10_000;
+/** What its tank holds for each slot, in the watt-hours a fuel cell makes of it:
+ *  five hours to fill, and of a medium one an evening's worth. */
+export const TANK_WH = 5000;
+/** The most power a fuel cell gives for each slot, in watts. */
+export const FUEL_CELL_W = 5000;
 
 /** What one module's tanks held at a time, in the watt-hours a fuel cell makes of
  *  it, and how that changes since, in watts: what goes in, less than nothing for

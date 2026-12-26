@@ -14,8 +14,8 @@
  * stationPower.ts; powerHere.ts reads the room the player is in. How many players
  * the air is enough for is in air.ts.
  *
- * Pure, and of the game's other files it takes types, air.ts, hydrogen.ts and
- * water.ts only: the station's atlas loads it for the news a module gives of
+ * Pure, and of the game's other files it takes types, air.ts, hydrogen.ts,
+ * stationMachines.ts and water.ts only: the station's atlas loads it for the news a module gives of
  * itself. Pinned by power.test.ts.
  */
 
@@ -23,6 +23,7 @@ import { cleanAir, type AirNews } from './air';
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
+import { machineName, machineOf, slotsFor } from './stationMachines';
 import { cleanWater, type WaterNews } from './water';
 
 /** What a module needs for each of its 6 by 6 m tiles before anything stands in
@@ -61,13 +62,14 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
   // Air, with nobody to make it for (air.ts has the rest), and the lights that
   // plants make it by.
-  'electrolysis-machine': 500, 'air-scrubber': 500, 'plant-rack': 1500,
+  'electrolysis-small': 250, 'electrolysis-machine': 500, 'electrolysis-full': 1000,
+  'scrubber-small': 250, 'air-scrubber': 500, 'scrubber-full': 1000, 'plant-rack': 1500,
   // (What it takes for hydrogen is only what is to spare: stationPower.ts.)
-  'fuel-cell': 0,
+  'fuel-cell-small': 0, 'fuel-cell': 0, 'fuel-cell-full': 0,
   // These take none.
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
-  'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0, 'cargo-crate': 0, 'cargo-rack': 0, 'gift-sack': 0, 'swap-mat': 0, 'pallet-jack': 0,
+  'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0, 'cargo-crate': 0, 'cargo-rack': 0, 'machine-rack': 0, 'gift-sack': 0, 'swap-mat': 0, 'pallet-jack': 0,
   'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
   'birthday-banner': 0, 'party-standing-table': 0, 'palm-tree': 0, 'parasol': 0, 'sun-lounger': 0, 'surfboard': 0,
   'beach-towel': 0, 'beach-ball': 0, 'beach-crate': 0, 'tiki-torch': 0, 'tiki-bar-counter': 0, 'tiki-bar-stool': 0,
@@ -89,8 +91,8 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
  *  who holds the players' chips. And life support, "which gets first
  *  priority" (Dorkmo 2026-12-24). */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-machine', 'air-scrubber',
-  'plant-rack',
+  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-small', 'electrolysis-machine',
+  'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'plant-rack',
 ]);
 
 /** What becomes of a thing while there is too little power. */
@@ -110,7 +112,10 @@ const NAMES: Partial<Record<FurnitureKind, string>> = {
   'classic-hot-tub': 'hot tub',
 };
 
-export const powerName = (kind: FurnitureKind): string => NAMES[kind] ?? kind.replace(/-/g, ' ');
+export function powerName(kind: FurnitureKind): string {
+  const machine = machineOf(kind);
+  return NAMES[kind] ?? (machine ? machineName(machine) : kind.replace(/-/g, ' '));
+}
 
 /** One line of what a module uses or makes. */
 export interface PowerLine {
@@ -157,9 +162,7 @@ export function modulePower({ cols, rows }: RoomDims, kinds: readonly FurnitureK
 
 /** What a module can do with hydrogen, with these things in it. */
 export function hydrogenGear(kinds: readonly FurnitureKind[]): Pick<PowerNews, 'fuelCells' | 'split' | 'tank'> {
-  const count = (kind: FurnitureKind): number => kinds.filter((k) => k === kind).length;
-  const cells = count('fuel-cell');
-  const machines = count('electrolysis-machine');
+  const [cells, machines] = [slotsFor('power', kinds), slotsFor('oxygen', kinds)];
   return {
     ...(cells > 0 && { fuelCells: cells * FUEL_CELL_W }),
     ...(machines > 0 && { split: machines * SPLIT_W, tank: machines * TANK_WH }),

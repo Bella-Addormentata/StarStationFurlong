@@ -30,11 +30,12 @@ function sources({ modules, builtIn, plants, machines, enoughFor }: AirHere): st
   ].join(', ');
 }
 
-/** What would help. One of the two machines without the other does nothing. */
+/** What would help. What one of the two machines does for more players than the other does
+ *  nothing. */
 const HELPS = {
-  scrubs: 'There is an electrolysis machine with no air scrubber to go with it, and alone it does nothing for the air: add a scrubber.',
-  oxygen: 'There is an air scrubber with no electrolysis machine to go with it, and alone it does nothing for the air: add one.',
-  both: 'An electrolysis machine and an air scrubber together give air for 4 more, in whichever module they stand, and a plant rack for 1 more.',
+  scrubs: 'The machines make oxygen for more players than the air scrubbers take the carbon of, and that alone does nothing for the air: add a scrubber.',
+  oxygen: 'The air scrubbers take the carbon of more players than the machines make oxygen for, and that alone does nothing for the air: add an electrolysis machine.',
+  both: 'An electrolysis machine and an air scrubber together give air for 4 more, small ones for 2, and full-size ones for 8, in whichever module they stand, and a plant rack for 1 more.',
 };
 
 /** 🌫️ The line on the CO₂ of a station or a ship that has a tank for it. */
