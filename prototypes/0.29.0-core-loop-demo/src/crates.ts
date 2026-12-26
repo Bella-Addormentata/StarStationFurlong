@@ -68,8 +68,9 @@ export interface CrateLabel {
   /** …and in which turn they have that: whoever claims it after the first has left it does so in
    *  the second (cratesDoc.ts turnAt). */
   turn?: number;
-  /** 📮 Where it is sent, and since when, ms… */
-  to?: Place & { at: number };
+  /** 📮 Where it is sent, and since when, ms, and how often who had brought it there has taken it
+   *  up again since… */
+  to?: Place & { at: number; again?: number };
   /** …and who brought it there: with that it has arrived. */
   came?: Named;
 }
@@ -193,8 +194,8 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 📮 Where one is sent, or null for anything else. */
 function asSent(value: unknown): CrateLabel['to'] | null {
-  const { station, room, name, at } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
-  return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at } : null;
+  const { station, room, name, at, again } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
+  return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at, ...(isTurn(again) && { again }) } : null;
 }
 
 /** A crate's label out of a room's record, or null for anything else. */

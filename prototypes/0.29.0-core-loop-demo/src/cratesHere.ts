@@ -21,7 +21,7 @@ import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isSw
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
-import { goesTo, sent, wayOf } from './freight';
+import { endOf, goesTo, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
@@ -288,7 +288,7 @@ export function sendTo(id: string, place: Place | null, now = Date.now()): void 
  *  way. (They would read for good where somebody took it along from before that it is on its way,
  *  otherwise.) */
 function callOff({ label }: Crate): void {
-  if (label.to) void withPack(() => noteOver([[wayOf(label), label.came ?? me()]]));
+  if (label.to) void withPack(() => noteOver([endOf(label, label.came ?? me())]));
 }
 
 /** May the player take the crate itself away? An empty one: whose it is, and who may edit

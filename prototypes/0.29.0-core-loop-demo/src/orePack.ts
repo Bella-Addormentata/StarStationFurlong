@@ -26,8 +26,8 @@
 
 import { JACK, asCarried, asMove, type Carried, type Move } from './arms';
 import type { Cargo } from './cargo';
-import { asCrateCount, asCrateLabel, asNamed, isSwap, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel, type Named } from './crates';
-import { wayOf } from './freight';
+import { asCrateCount, asCrateLabel, isSwap, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
+import { asEnded, endOf, whoEnded, type Ended } from './freight';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
@@ -89,9 +89,8 @@ interface Pack {
   moved: number;
   /** …and what became of each piece, for the rooms that may not have heard of it. */
   moves: readonly Move[];
-  /** 📮 The ways of crates (freight.ts wayOf) that are over, as far as its player knows, and who
-   *  ended each of them. */
-  over: ReadonlyMap<string, Named>;
+  /** 📮 The ways of crates (freight.ts wayOf) that are over, as far as its player knows. */
+  over: ReadonlyMap<string, Ended>;
 }
 
 const listeners = new Set<() => void>();
@@ -177,7 +176,7 @@ function read(): Pack {
       const pack = {
         ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
-        arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asNamed),
+        arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asEnded),
       };
       seen = { text, pack };
       return pack;
@@ -280,8 +279,8 @@ export interface Along {
 }
 
 /** What a pack has down of its crates once this went into one of them, or came out: all that ever
- *  did by now, 🏬 and all that the one with the share ever got, 📮 and whether it has arrived, as it
- *  says. `known`: the room's word for the first of these. None of those that the `moves` are about is
+ *  did by now, 🏬 and all that the one with the share ever got, 📮 and that it has arrived if it says
+ *  so. `known`: the room's word for the first of these. None of those that the `moves` are about is
  *  forgotten for it, 🤝 nor any side of a mat: what the player put there would be theirs again
  *  without the swaps it went by. */
 function crated(
@@ -292,8 +291,7 @@ function crated(
   const all = counted(id, known, { in: noOre(), out: gives?.ore ?? noOre(), [way]: cargo, tally: settles });
   const isNeeded = (one: string): boolean => isSwap(one) || moves.some((move) => move.id === one);
   const book = lastOf(crates, id, { ...all, room, label, ...(made && { made }) }, isNeeded);
-  const others = new Map([...before].filter(([one]) => one !== wayOf(label)));
-  const over = label.came ? lastOf(others, wayOf(label), label.came) : others;
+  const over = label.came && !whoEnded(label, before) ? lastOf(before, ...endOf(label, label.came)) : before;
   if (!gives) return { book: { crates: book, over }, all };
   const gave = counted(gives.id, gives.known(pack), { in: gives.ore, out: noOre(), tally: gives.parts });
   return { book: { crates: lastOf(book, gives.id, { ...gave, room, label: gives.label }, isNeeded), over }, all, gave };
@@ -329,12 +327,12 @@ export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBo
   return { pack: id, crates, parts };
 }
 
-/** 📮 The ways of crates that are over, and who ended each of them, as far as the player knows… */
-export const waysOver = (): ReadonlyMap<string, Named> => read().over;
+/** 📮 The ways of crates that are over, as far as the player knows… */
+export const waysOver = (): ReadonlyMap<string, Ended> => read().over;
 /** …and that these are, too (inside withPack). */
-export function noteOver(ways: ReadonlyArray<readonly [string, Named]>): void {
+export function noteOver(ways: ReadonlyArray<readonly [string, Ended]>): void {
   const pack = read();
-  write({ ...pack, over: ways.reduce((all, [way, who]) => lastOf(all, way, who), pack.over) });
+  write({ ...pack, over: ways.reduce((all, [way, end]) => lastOf(all, way, end), pack.over) });
 }
 
 /** 🤝 The pack's own name, for as long as there is this pack: one that was never kept is now. Or

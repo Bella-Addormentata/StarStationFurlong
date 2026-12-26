@@ -23,6 +23,7 @@ import { ARMS_UNITS, cargo } from './arms';
 import { confirmMoves, getJack, isSettled, jackInHand, letGo, pickUp, setDown, settleMoves } from './armsHere';
 import { CARGO, unitsOf, type Cargo } from './cargo';
 import { CRATE_LIMIT, isShare, shareIdOf } from './crates';
+import type { Crate } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, isOnItsWay, noteCrateCount, whoFreighted } from './cratesDoc';
 import { isMine, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, sendTo, takeShare, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
@@ -96,9 +97,9 @@ class Station {
   edits = false;
   /** 📮 With crates that are sent somewhere: which one each trip was about, whatever that is called
    *  by now, and what it was called then; and every time that somebody lifted one, or set it down
-   *  where it goes, or heard of either. And which trips ended, that way or as whose crate it is
+   *  where it goes, or heard of either. And each time that one ended, that way or as whose crate it is
    *  wanted something else. */
-  readonly trips = { of: new Map<string, readonly [string, string]>(), lifted: [] as Array<{ crate: string; id: string; key: string }>, there: [] as string[], heard: [] as string[], ended: new Set<string>() };
+  readonly trips = { of: new Map<string, readonly [string, string]>(), lifted: [] as Array<{ crate: string; id: string; key: string }>, there: [] as string[], heard: [] as string[], arrived: [] as string[], off: new Set<string>() };
 
   constructor(seed: number, readonly racks = false, readonly freight = false) {
     const draw = draws(seed);
@@ -291,7 +292,7 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
     sendTo(id, pick(5) === 0 ? null : { station: room, room, name: `trip-${log.length}` }, log.length);
     station.trips.of.set(`trip-${log.length}`, [whichOne(id)!, id]);
     const was = goesTo(label);
-    if (was && wayOf(crateOf(id)!.label) !== wayOf(label)) station.trips.ended.add(was.name);
+    if (was && wayOf(crateOf(id)!.label) !== wayOf(label)) station.trips.off.add(was.name);
     log.push(`${game} sends ${id}: ${crateOf(id)?.label.to?.name}${here}`);
   } else if (what > 40) {
     if (pick(3) === 0) askShare(SHARES[pick(3)], true);
@@ -308,7 +309,7 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
         const put = await setDown(beside, around);
         log.push(`${game} sets down: ${typeof put === 'string' ? put : `${put.what.id} as ${put.id}`}${here}`);
         const { to: goes } = typeof put === 'string' ? {} : crateOf(put.id)?.label.came ? crateOf(put.id)!.label : {};
-        if (goes) station.trips.ended.add(goes.name);
+        if (goes) station.trips.arrived.push(goes.name);
         if (typeof put !== 'string' && put.came) station.trips.there.push(`there ${goes!.name} ${player.me.key}`);
         return;
       }
@@ -581,11 +582,11 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
   }, LIMIT_MS);
 
   it('📮 a crate that is sent to the other room gets there with whoever takes it along, and whose it is hears who did', async () => {
-    const seen = { took: 0, there: 0, heardTook: 0, heardThere: 0, own: 0, self: 0, again: 0, away: 0 };
+    const seen = { took: 0, there: 0, heardTook: 0, heardThere: 0, own: 0, self: 0, again: 0, away: 0, still: 0 };
     for (let seed = 9000; seed < 9000 + RUNS; seed++) {
       const station = new Station(seed, seed % 3 === 0, true);
       const { story, last } = await play(station);
-      const { of, lifted, there, heard, ended } = station.trips;
+      const { of, lifted, there, heard, arrived, off } = station.trips;
       const times = (all: readonly string[], one: string): number => all.filter((other) => other === one).length;
       /** (Whoever has lost touch may not know that the one they lift is sent somewhere by now. The room
        *  does, and tells whose it is that they have it. Nor may they know that it is another one that is
@@ -599,7 +600,8 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       const going = [...last.flatMap(({ crates: all }) => all.filter(({ stands }) => stands)), ...PEOPLE.flatMap((one) => {
         player.me = one;
         return cargo(inArms())?.crate ?? [];
-      })].map(({ label }) => label).filter((label) => goesTo(label)).map(wayOf);
+      })].map(({ label }) => label).filter((label) => goesTo(label));
+      const isGoing = ({ label }: Crate): boolean => going.some((one) => wayOf(one) === wayOf(label));
       // Nobody hears of what nobody did, nor more often than it was done, in each of their games.
       for (const one of new Set(heard)) {
         const [what, trip, key] = one.split(' ');
@@ -619,11 +621,19 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
             seen[heard.includes(`there ${to.name} ${came.key}`) ? 'heardThere' : 'own']++;
           }
           if (note) expect([note.key === by.key, lifts(to.name, note.key) > 0], story).toEqual([false, true]);
+          // One that never got there, or left there again each time, is on its way still, whoever was here
+          // and knew it was there before.
+          const again = to.again ?? 0;
+          if (note && !crate.stands && going.some((one) => wayOf(one) === wayOf(crate.label) && (one.to?.again ?? 0) === again)
+            && times(arrived, to.name) === again && !off.has(to.name)) {
+            expect(isOnItsWay(crate), `${crate.id}\n${story}`).toBe(true);
+            seen.still++;
+          }
           // What somebody took along is on its way for its owner until it is there, or here again, whoever
           // has it by then, and whatever they do with it.
           if (!isOnItsWay(crate)) continue;
           expect(here.filter((one) => one.stands && wayOf(one.label) === wayOf(crate.label)), `${crate.id}\n${story}`).toEqual([]);
-          if (!going.includes(wayOf(crate.label))) expect(ended, `${crate.id}\n${story}`).not.toContain(to.name);
+          if (!isGoing(crate)) expect([times(arrived, to.name), off.has(to.name)], `${crate.id}\n${story}`).toEqual([0, false]);
           seen.away++;
         }
       }

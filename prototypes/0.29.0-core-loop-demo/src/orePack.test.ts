@@ -232,24 +232,31 @@ describe('the ore pack', () => {
   });
 
   it('📮 knows which ways of crates are over, as soon as it has to do with one that says so, the last 1024 of them', () => {
-    const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name}-key`, name }));
-    store.set(KEY, JSON.stringify({ iron: 30, id: 'p', over: { '5 Ann-key': bo, '6 Ann-key': 'Bo', '7 Ann-key': { name: 'Bo' } } }));
-    noteOver([['8 Ann-key', cy], ['9 Cy-key', ann]]);
-    expect([...waysOver()]).toEqual([['5 Ann-key', bo], ['8 Ann-key', cy], ['9 Cy-key', ann]]);
+    const [ann, cy] = ['Ann', 'Cy'].map((name) => ({ key: `${name}-key`, name }));
+    const [byAnn, byCy, again] = [{ who: ann, again: 0 }, { who: cy, again: 0 }, { who: cy, again: 2 }];
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p', over: { '5 Ann-key': again, '6 Ann-key': cy, '7 Ann-key': 'Cy' } }));
+    noteOver([['8 Ann-key', byCy], ['9 Cy-key', byAnn]]);
+    expect([...waysOver()]).toEqual([['5 Ann-key', again], ['8 Ann-key', byCy], ['9 Cy-key', byAnn]]);
     const label = { by: ann, at: 1, opens: [], to: { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 3 } };
     const move = (id: string, says: CrateLabel, way: 'in' | 'out') => moveCrated({ id, label: says }, 'home', way, oreOf({ iron: 1 }), () => ({ in: noOre(), out: noOre() }));
     move('crate-a', label, 'in');
     expect(waysOver().size).toBe(3);
     move('crate-b', { ...label, came: cy }, 'out');
-    expect([...waysOver()].at(-1)).toEqual(['3 Ann-key', cy]);
+    expect([...waysOver()].at(-1)).toEqual(['3 Ann-key', byCy]);
+    // (It doesn't forget what it knows better already, and learns what is newer.)
+    const gone = (n: number, who: typeof ann): void => { move('crate-b', { ...label, to: { ...label.to, at: 5, again: n }, came: who }, 'out'); };
+    gone(1, ann);
+    expect(waysOver().get('5 Ann-key')).toEqual(again);
+    gone(3, ann);
+    expect([...waysOver()].at(-1)).toEqual(['5 Ann-key', { who: ann, again: 3 }]);
     // Those stay whatever else is written, and where these can't be, there is no word of them.
     stowOre('silica');
     full = true;
-    noteOver([['4 Ann-key', bo]]);
+    noteOver([['4 Ann-key', byCy]]);
     full = false;
-    expect([...waysOver().keys()]).toEqual(['5 Ann-key', '8 Ann-key', '9 Cy-key', '3 Ann-key']);
-    noteOver(Array.from({ length: 1021 }, (_, i) => [`${100 + i} Bo-key`, bo] as const));
-    expect([waysOver().size, [...waysOver().keys()].slice(0, 2)]).toEqual([1024, ['8 Ann-key', '9 Cy-key']]);
+    expect([...waysOver().keys()]).toEqual(['8 Ann-key', '9 Cy-key', '3 Ann-key', '5 Ann-key']);
+    noteOver(Array.from({ length: 1021 }, (_, i) => [`${100 + i} Bo-key`, byCy] as const));
+    expect([waysOver().size, [...waysOver().keys()].slice(0, 2)]).toEqual([1024, ['9 Cy-key', '3 Ann-key']]);
   });
 
   it('🏬 has some of what goes into a crate go right on into another, in one go, and what that counts for', () => {

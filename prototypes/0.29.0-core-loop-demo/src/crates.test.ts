@@ -99,6 +99,8 @@ describe('what others wrote', () => {
     }
     expect(asCrateLabel({ ...going, to: { ...to, name: ` Moon\n base ${'x'.repeat(500)}`, more: 1 } })?.to).toEqual({ ...to, name: `Moon base ${'x'.repeat(54)}` });
     expect(asCrateLabel({ ...going, to: { ...to, name: 7 } })?.to?.name).toBe('a station');
+    expect(asCrateLabel({ ...going, to: { ...to, again: 2 } })?.to).toEqual({ ...to, again: 2 });
+    for (const again of [0, -1, 1.5, '3', null, NaN]) expect(asCrateLabel({ ...going, to: { ...to, again } })).toEqual(going);
   });
 
   it('is read as a count, however high, with a later version’s ore in it', () => {

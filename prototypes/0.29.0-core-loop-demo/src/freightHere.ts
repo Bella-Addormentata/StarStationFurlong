@@ -12,15 +12,17 @@
  */
 
 import { mayOpen } from './crates';
-import type { Named, Place } from './crates';
+import type { Crate, Named, Place } from './crates';
 import { crates, isOnItsWay, noteFreighted, noteToldFreight, toldFreight, whoFreighted } from './cratesDoc';
+import type { Freighted } from './cratesDoc';
 import { isMine } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { readDepartureFerries } from './departuresDoc';
-import { goesTo, wayOf } from './freight';
-import type { FreightNews } from './freight';
+import { endOf, goesTo, isBrought, whoEnded } from './freight';
+import type { Ended, FreightNews } from './freight';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
+import { oreTotal } from './ore';
 import { noteOver, waysOver, withPack } from './orePack';
 import { isRouteRunning } from './pilotRoute';
 import { liveBerthDocks, sameStationReader } from './routeKeeper';
@@ -76,22 +78,26 @@ let told: ReadonlySet<string> = new Set();
  *  once. And the room gets to know from them what arrived. */
 export function tendFreight(docked = dockReader): FreightNews[] {
   if (!roomStateHere()) return [];
-  const [news, me, over]: [FreightNews[], string, ReadonlyMap<string, Named>] = [[], getIdentityPub(), waysOver()];
-  // (Nothing on it says so any more as soon as somebody has it whom it is for.)
-  const arrived = crates().flatMap(({ label }) => (label.came && mayOpen(label, me) && !over.has(wayOf(label)) ? [[wayOf(label), label.came] as const] : []));
-  if (arrived.length > 0) void withPack(() => noteOver(arrived));
-  for (const crate of crates().filter(isOnItsWay)) {
-    const [{ label }, there, heard] = [crate, whoFreighted('there', crate), toldFreight(crate)];
-    const came = over.get(wayOf(label));
-    if (!isMine(crate)) {
-      if (came && !there) noteFreighted('there', crate, came);
-      continue;
-    }
-    const [kind, who] = came || there ? ['there', came ?? there!] as const : ['took', whoFreighted('took', crate)!] as const;
-    if (heard?.last === kind && heard.who === who.key) continue;
-    // (Whoever was at it there already knows, and so does who brought it.)
-    if (!came && who.key !== me) news.push({ kind, place: label.to!, who });
+  const [news, me, over]: [FreightNews[], string, ReadonlyMap<string, Ended>] = [[], getIdentityPub(), waysOver()];
+  const tell = (crate: Crate, kind: Freighted, who: Named, isKnown: boolean): void => {
+    const heard = toldFreight(crate);
+    if (heard?.last === kind && heard.who === who.key) return;
+    if (!isKnown) news.push({ kind, place: crate.label.to!, who });
     noteToldFreight(crate, kind, who);
+  };
+  // (Nothing on it says so any more as soon as somebody has it whom it is for.)
+  const arrived = crates().filter(({ label }) => label.came && mayOpen(label, me) && !whoEnded(label, over));
+  if (arrived.length > 0) void withPack(() => noteOver(arrived.map(({ label }) => endOf(label, label.came!))));
+  for (const crate of arrived.filter((one) => isMine(one) && isBrought(one.label))) {
+    // (One that stands here with something in it is told of anyway: cratesHere.ts leftForMe.)
+    if (!crate.stands || oreTotal(crate.ore) === 0) tell(crate, 'there', crate.label.came!, false);
+  }
+  for (const crate of crates().filter(isOnItsWay)) {
+    const [came, there] = [whoEnded(crate.label, over), whoFreighted('there', crate)];
+    const [end, took] = [there ?? came, whoFreighted('took', crate)!];
+    // (Whoever was at it there already knows, and so does who brought it.)
+    if (isMine(crate)) tell(crate, end ? 'there' : 'took', end ?? took, came !== null || end?.key === me);
+    else if (came && !there) noteFreighted('there', crate, came);
   }
   const going = crates().filter(({ label, stands }) => stands && goesTo(label));
   const isDocked = going.length > 0 ? docked() : () => false;

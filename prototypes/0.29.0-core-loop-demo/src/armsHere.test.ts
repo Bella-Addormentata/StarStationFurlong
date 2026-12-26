@@ -330,9 +330,9 @@ describe('📮 a crate that is sent somewhere', () => {
     play({ key: 'dee-key', name: 'Dee' });
     expect(whyStays(there.id, rider)).toBe('shut');
     play(cy);
-    expect(await pickUp(there.id, rider)).toMatchObject({ crate: { label } });
+    expect(await pickUp(there.id, rider)).toMatchObject({ crate: { label: { ...label, to: { ...to, again: 1 } } } });
     const again = await down();
-    expect([again, crateOf(again)?.label]).toEqual([there.id, { ...label, came: cy }]);
+    expect([again, crateOf(again)?.label]).toEqual([there.id, { ...label, to: { ...to, again: 1 }, came: cy }]);
     // Bo has it with that, and it goes nowhere any more.
     play(bo);
     expect(await pickUp(again, rider)).toMatchObject({ crate: { label: { by: ann, at: 7, opens: [bo] } } });
@@ -351,7 +351,7 @@ describe('📮 a crate that is sent somewhere', () => {
     await pickUp(await down(), rider);
     enter(home);
     const back = await down();
-    expect(crateOf(back)?.label).toEqual({ by: ann, at: 7, opens: [bo], to });
+    expect(crateOf(back)?.label).toEqual({ by: ann, at: 7, opens: [bo], to: { ...to, again: 1 } });
   });
 
   it('has arrived without a word where its owner brings it themselves', async () => {
@@ -419,7 +419,7 @@ describe('📮 a crate that is sent somewhere', () => {
     expect(waysOver().size).toBe(0);
     enter(next);
     const there = await down();
-    expect([...waysOver()]).toEqual([[way, cy]]);
+    expect([...waysOver()]).toEqual([[way, { who: cy, again: 0 }]]);
     expect([cratedAll().crates.get(id)?.label, cratedAll().crates.get(there)?.label]).toEqual([{ by: ann, at: 7, opens: [bo], to }, { by: ann, at: 7, opens: [bo], to, came: cy }]);
   });
 

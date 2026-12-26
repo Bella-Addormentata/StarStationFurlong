@@ -19,7 +19,7 @@
  */
 
 import { cargoList } from './cargo';
-import { mayOpen } from './crates';
+import { asNamed, mayOpen } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 
 /** Where it is on its way to, or null. */
@@ -35,10 +35,11 @@ export function sent({ to: _to, came: _came, ...label }: CrateLabel, place: Plac
 }
 
 /** …once this player has picked it up. If it had arrived, who may open it has got it; and if not
- *  those, it was who brought it. */
+ *  those, it was who brought it, and it is on its way once more. */
 export function lifted(label: CrateLabel, key: string): CrateLabel {
-  const { came, ...going } = label;
-  return came && mayOpen(label, key) ? sent(label, null, 0) : going;
+  const { to, came, ...rest } = label;
+  if (!to || !came) return label;
+  return mayOpen(label, key) ? rest : { ...rest, to: { ...to, again: (to.again ?? 0) + 1 } };
 }
 
 /** …and once they have set it down, there or elsewhere. */
@@ -47,6 +48,29 @@ export const setDownBy = (label: CrateLabel, who: Named, isThere: (place: Place)
 /** Which way of whose crate this is, wherever that is by now, and whatever it is called there: a
  *  name for it, or '' for one that nobody sends. */
 export const wayOf = ({ by, to }: CrateLabel): string => (to ? `${to.at} ${by.key}` : '');
+
+/** A way that is over: who ended it, and how often it had left there again before. (Who saw it
+ *  there knows nothing of one that has left once more since.) */
+export interface Ended {
+  who: Named;
+  again: number;
+}
+
+/** What there is to keep of that, once this player has ended the way that it is on… */
+export const endOf = (label: CrateLabel, who: Named): [string, Ended] => [wayOf(label), { who, again: label.to?.again ?? 0 }];
+
+/** …and who it was, as far as this list of them goes; or null. */
+export function whoEnded(label: CrateLabel, over: ReadonlyMap<string, Ended>): Named | null {
+  const end = over.get(wayOf(label));
+  return end && end.again >= (label.to?.again ?? 0) ? end.who : null;
+}
+
+/** One of them as it was stored, or null for anything else. */
+export function asEnded(value: unknown): Ended | null {
+  const { who, again } = (value ?? {}) as Partial<Record<keyof Ended, unknown>>;
+  const named = asNamed(who);
+  return named && Number.isSafeInteger(again) ? { who: named, again: again as number } : null;
+}
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
@@ -69,7 +93,7 @@ export type FreightNews =
 
 export function freightWords(news: FreightNews, me: string): string {
   const { name } = news.place;
-  if (news.kind !== 'here') return news.kind === 'took' ? `📮 ${news.who.name} took your crate for ${name} along.` : `📮 Your crate is at ${name}: ${news.who.name} brought it there.`;
+  if (news.kind !== 'here') return news.kind === 'took' ? `📮 ${news.who.name} took your crate for ${name} along.` : `📮 ${news.who.name} brought your crate to ${name}.`;
   const [{ label: { by } }, ...more] = news.crates;
   return more.length > 0
     ? `📮 ${news.crates.length} crates in here are for this stop, ${name}. Take one along as you go out.`
