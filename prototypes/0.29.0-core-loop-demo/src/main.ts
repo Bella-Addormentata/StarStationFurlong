@@ -618,7 +618,7 @@ import {
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import { playerAskedAt, playerAskedFor, playerIsIn, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
-import { VAT_LOOK_MS, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
+import { VAT_LOOK_MS, vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
   refreshExteriorView,
   setExteriorRoomId,
@@ -11708,7 +11708,8 @@ function setupSpacePhoneOverlay() {
     | "tv"
     | "camera"
     | "plans"
-    | "pack";
+    | "pack"
+    | "vatask";
   const phoneViewMeta: Record<
     PhoneViewId,
     { elId: string; title: string; subtitle: string }
@@ -11792,6 +11793,12 @@ function setupSpacePhoneOverlay() {
       title: "🎒 PACK",
       subtitle: "Your ore · crates in this room",
     },
+    // 🧬 What BACK TO MY CLONE VAT asks before the trip (vatTrip.ts).
+    vatask: {
+      elId: "phone-app-vat-ask",
+      title: "🧬 CLONE VAT",
+      subtitle: "Access · Back to my clone vat",
+    },
   };
   /** Sub-views return to their parent on BACK instead of jumping home. */
   const phoneViewParent: Partial<Record<PhoneViewId, PhoneViewId>> = {
@@ -11800,6 +11807,7 @@ function setupSpacePhoneOverlay() {
     // 🏦 The treasury opens from VENTURES (plan §11), so BACK returns there.
     treasury: "ventures",
     tv: "tools",
+    vatask: "access",
   };
 
   // 📦 De-overlay (owner request): the Network Details, stats and room-info
@@ -11886,13 +11894,13 @@ function setupSpacePhoneOverlay() {
     if (appSubtitle) appSubtitle.textContent = phoneViewMeta[id].subtitle;
     // Back chevron only makes sense inside an app view
     if (backBtn) backBtn.style.display = id === "home" ? "none" : "flex";
-    if (id === "home") {
+    if (id === "home" || id === "access" || id === "vatask") {
       paintVatButton();
-      // Land focus in the view so its ↑/↓ traversal reaches the vat button and
-      // the tiles without a pointer (Tab is the app's phone toggle, not a tab
+      // Land focus in the view so its ↑/↓ traversal reaches the tiles and the
+      // buttons without a pointer (Tab is the app's phone toggle, not a tab
       // stop). A phone put in a dock leaves the keys to the computer there.
-      const home = document.getElementById("phone-home-screen");
-      if (!isPhoneDocked() || container?.contains(document.activeElement)) home?.focus({ preventScroll: true });
+      const view = document.getElementById(phoneViewMeta[id].elId);
+      if (!isPhoneDocked() || container?.contains(document.activeElement)) view?.focus({ preventScroll: true });
     }
     // Chat input focus lives in the chat-view-open path (was: on phone open)
     if (id === "chat") {
@@ -12681,23 +12689,41 @@ function setupSpacePhoneOverlay() {
     closeMiniChat(); // the quick chat is the phone too, peeking
     container?.classList.remove("active");
   };
-  document.getElementById("phone-vat-btn")?.addEventListener("click", (e) => {
-    e.stopPropagation(); // a click on a phone that was put away takes it out again (#223)
-    void backToMyVat(putPhoneAway);
+  // 🧬 The vat button asks first, on a page of its own; STOP LOOKING doesn't.
+  let vatAskedAt = 0;
+  document.getElementById("phone-vat-btn")?.addEventListener("click", () => {
+    if (vatTripStep(vatTripNow()) === "stop") return void backToMyVat(putPhoneAway);
+    vatAskedAt = performance.now();
+    showPhoneView("vatask");
   });
+  for (const yes of [true, false]) {
+    document.getElementById(yes ? "vat-ask-yes" : "vat-ask-no")?.addEventListener("click", (e) => {
+      e.stopPropagation(); // a click on a phone that was put away takes it out again (#223)
+      // The second click of a double-click on the button is no answer.
+      if (!freshTap(e.detail, performance.now(), vatAskedAt)) return;
+      showPhoneView("access");
+      if (yes) void backToMyVat(putPhoneAway);
+      else document.getElementById("phone-vat-btn")?.focus({ preventScroll: true });
+    });
+  }
   subscribePasses(paintVatButton);
-  // 🏠 The home screen by keyboard: ↑/↓ step through its buttons, as in the
-  // Network view, and Space presses the one in focus: none of the three goes on
-  // to the room (Space drops a chip at the coin pusher). A held Enter is one
-  // press: the vat button's second press calls off what the first began.
-  const homeScreen = document.getElementById("phone-home-screen");
-  homeScreen?.addEventListener("keydown", (e) => {
-    const held = e.repeat && (e.key === "Enter" || e.key === " ");
-    if (isFormFieldTarget(e.target as HTMLElement | null)) return; // the name being edited
-    if (held && e.target instanceof HTMLButtonElement) e.preventDefault();
-    else networkViewKeydown(homeScreen, e);
-    if (["ArrowUp", "ArrowDown", " "].includes(e.key)) e.stopPropagation();
-  });
+  // 🏠 The home screen, ACCESS and the vat's question by keyboard: ↑/↓ step
+  // through their buttons, as in the Network view, and Space presses the one in
+  // focus: none of the three goes on to the room (Space drops a chip at the coin
+  // pusher). A held Enter is one press: the vat button's second press calls off
+  // what the first began.
+  for (const id of ["home", "access", "vatask"] as const) {
+    const view = document.getElementById(phoneViewMeta[id].elId);
+    view?.addEventListener("keydown", (e) => {
+      const held = e.repeat && (e.key === "Enter" || e.key === " ");
+      const target = e.target as HTMLElement | null;
+      // A name being edited, the player's or the room's: leaving it would save it.
+      if (isFormFieldTarget(target) && target?.closest("#phone-identity-row, #room-info-hud")) return;
+      if (held && target instanceof HTMLButtonElement) e.preventDefault();
+      else networkViewKeydown(view, e);
+      if (["ArrowUp", "ArrowDown", " "].includes(e.key)) e.stopPropagation();
+    });
+  }
 
   // Auto-enter driver: when the just-added pass finishes warming, take the user
   // in (and close the phone so the room is right there). OFFLINE surfaces a
@@ -14648,7 +14674,7 @@ function vatTripNow(home: PlayerHome | null = homeAtVat()): VatTripFacts {
   };
 }
 
-/** The button on the phone's home screen, as things stand. */
+/** The button in ACCESS, and what a press of it asks, as things stand. */
 function paintVatButton(): void {
   const btn = document.getElementById("phone-vat-btn") as HTMLButtonElement | null;
   const line = document.getElementById("phone-vat-line");
@@ -14659,9 +14685,14 @@ function paintVatButton(): void {
   btn.textContent = view.label;
   btn.disabled = view.off;
   if (line.textContent !== view.line) line.textContent = view.line;
+  const ask = vatAskView(now);
+  const text = document.getElementById("vat-ask-text");
+  const yes = document.getElementById("vat-ask-yes") as HTMLButtonElement | null;
+  if (text && text.textContent !== ask.text) text.textContent = ask.text;
+  if (yes) yes.disabled = ask.off;
 }
 
-/** 🧬 The button's press: the player goes back to the clone vat they chose. */
+/** 🧬 They said yes: the player goes back to the clone vat they chose. */
 async function backToMyVat(putPhoneAway: () => void): Promise<void> {
   const home = homeAtVat();
   const step = vatTripStep(vatTripNow(home));
@@ -14709,8 +14740,7 @@ async function backToMyVat(putPhoneAway: () => void): Promise<void> {
 function vatIsSilent(roomId: string): void {
   vatTripSilentId = roomId;
   paintVatButton();
-  const screen = document.getElementById("phone-home-screen");
-  if (!screen || !treasuryViewOnScreen(screen)) showHint(vatButtonView(vatTripNow()).line, 6000);
+  if (!accessViewOnScreen()) showHint(vatButtonView(vatTripNow()).line, 6000);
 }
 
 /** The player is off to another room, or has another home now: the look for
