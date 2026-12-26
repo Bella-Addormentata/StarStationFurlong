@@ -151,6 +151,7 @@
 
 ## 🔁 Recurring / process
 
+- [ ] **Security fixes that need a bigger step** ([#554](https://github.com/Bella-Addormentata/StarStationFurlong/pull/554)): **(1)** iroh 1.0.1 brings `noq-proto` 1.0.1, which keeps any number of loose pieces of a stream (what [RUSTSEC-2026-0185](https://rustsec.org/advisories/RUSTSEC-2026-0185) is about in quinn; no advisory names noq). The limit is there from 1.4.0 on, so with iroh 1.4 or later: a pull request of its own, tried between two real computers. **(2)** rquickjs 0.15 for the engine that recomputes the tables (it only runs the game's own code). **(3)** Before every release, ask [osv.dev](https://osv.dev) for the packages of the three lock files. `cargo update --precise` also moves libraries that nobody asked about: compare the lock files afterwards.
 - [ ] **Hand off v006 + plans to the reviewer panel** for the implementation-readiness pass (impending)
 - [ ] **Re-verify [BrowserSupportMatrix.md](docs/TDD/BrowserSupportMatrix.md) before every networking sprint** and stamp the `Checked` column (P‑11 — the LNA row rotted in one day once already)
 - [ ] **Re-verify the [External infrastructure register](docs/TDD/ExternalInfrastructureRegister.md) before every release** with its §6 commands and stamp its `Checked` columns; any new outside host a build can contact gets a row in the same PR (the register's own rule, 2026‑10‑12)
