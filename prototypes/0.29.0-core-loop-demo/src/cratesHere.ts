@@ -19,7 +19,7 @@ import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
-import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, noteCrateCount, tookOf, writeCrate } from './cratesDoc';
+import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import { goesTo, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
@@ -232,7 +232,7 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
  *  id. (📮 One that somebody took along is not to be forgotten before they hear of it.) */
 export function newCrate(find: FindSpot, now = Date.now()): { id: string } | NotOut {
   const by = me();
-  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !tookOf(crate));
+  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   const id = again?.id ?? `crate-${Math.random().toString(36).slice(2, 12)}`;
   return putOut(id, { by, at: now, opens: [] }, find);
 }

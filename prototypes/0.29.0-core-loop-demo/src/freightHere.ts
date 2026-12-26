@@ -11,7 +11,7 @@
  */
 
 import type { Named, Place } from './crates';
-import { crates, noteTook, tookOf } from './cratesDoc';
+import { crates, isOnItsWay, noteFreighted, noteToldFreight, toldFreight, whoFreighted } from './cratesDoc';
 import { isMine } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { readDepartureFerries } from './departuresDoc';
@@ -59,8 +59,8 @@ export function stopsHere(now = performance.now()): readonly Place[] {
 /** The player's own crates that somebody took along from here, and that aren't known to have
  *  arrived. */
 export const takenAlong = (): Array<{ place: Place; who: Named }> => crates().flatMap((crate) => {
-  const [took, place] = [!crate.stands && isMine(crate) && tookOf(crate), crate.label.to];
-  return took && place && !took.there ? [{ place, who: took.who }] : [];
+  const [who, place] = [isMine(crate) && isOnItsWay(crate) && whoFreighted('took', crate), crate.label.to];
+  return who && place ? [{ place, who }] : [];
 });
 
 /** The crates in here that the player was told to take along, as the ship docked. */
@@ -71,22 +71,19 @@ let told: ReadonlySet<string> = new Set();
 export function tendFreight(isDocked = isDockedAt): FreightNews[] {
   if (!roomStateHere()) return [];
   const news: FreightNews[] = [];
-  for (const crate of crates()) {
-    const { id, label, stands } = crate;
-    const took = stands ? null : tookOf(crate);
-    if (!took || !label.to) continue;
+  for (const crate of crates().filter(isOnItsWay)) {
+    const [{ label }, there, heard] = [crate, whoFreighted('there', crate), toldFreight(crate)];
     // (What is on a crate in a pack is what was on it as its player last had to do with it.)
     const came = [...cratedAll().crates.values()].find((one) => one.label.came && isSameTrip(one.label, label))?.label.came;
     if (!isMine(crate)) {
-      if (came && !took.there) noteTook(id, { ...took, there: came });
-    } else if (came || took.there) {
-      // (Whoever was at it there already knows.)
-      if (took.there && !came) news.push({ kind: 'there', place: label.to, who: took.there });
-      noteTook(id, null);
-    } else if (!took.told) {
-      news.push({ kind: 'took', place: label.to, who: took.who });
-      noteTook(id, { ...took, told: true });
+      if (came && !there) noteFreighted('there', crate, came);
+      continue;
     }
+    const [kind, who] = came || there ? ['there', came ?? there!] as const : ['took', whoFreighted('took', crate)!] as const;
+    if (heard?.last === kind && heard.who === who.key) continue;
+    // (Whoever was at it there already knows.)
+    if (!came) news.push({ kind, place: label.to!, who });
+    noteToldFreight(crate, kind, who);
   }
   const here = crates().filter(({ label, stands }) => stands && goesTo(label) && isDocked(goesTo(label)!));
   const fresh = here.filter(({ id }) => !told.has(id));

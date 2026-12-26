@@ -10,7 +10,7 @@ vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
 import { shareIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, noteTook, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, noteFreighted, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
@@ -321,7 +321,7 @@ describe('the page as it is on the phone', () => {
 
   it('📮 has who took a crate along that was sent somewhere', () => {
     writeCrate('crate-a', { by: ann, at: 1, opens: [], to: { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 } });
-    noteTook('crate-a', { who: bo, at: 9 });
+    noteFreighted('took', crateOf('crate-a')!, bo);
     phone().show();
     expect(reads()).toContain('📮 Bo &lt;b&gt; took your crate for Moon base along.');
   });

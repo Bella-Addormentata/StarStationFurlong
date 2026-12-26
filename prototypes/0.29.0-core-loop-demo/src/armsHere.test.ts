@@ -15,7 +15,7 @@ import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import type { Cargo } from './cargo';
 import { MAX_CRATES, type Place } from './crates';
-import { bindCratesDoc, crateOf, drawerAt, tookOf, unitsInCrates } from './cratesDoc';
+import { bindCratesDoc, crateOf, drawerAt, unitsInCrates, whoFreighted } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer } from './drawersHere';
@@ -366,10 +366,10 @@ describe('📮 a crate that is sent somewhere', () => {
     const [id, other] = [await sentCrate(), await crate()];
     const { label } = crateOf(id)!;
     letOpen(other, 'all');
-    for (const [who, took] of [[ann, null], [bo, { who: bo, at: 9 }], [cy, { who: cy, at: 9 }], [ann, null]] as const) {
+    for (const [who, took] of [[ann, null], [bo, bo], [cy, cy], [ann, null]] as const) {
       play(who);
       await pickUp(id, rider);
-      expect([who.name, tookOf({ id, label })]).toEqual([who.name, took]);
+      expect([who.name, whoFreighted('took', { id, label })]).toEqual([who.name, took]);
       await setDown(here, rider);
     }
     play(cy);
@@ -395,9 +395,9 @@ describe('📮 a crate that is sent somewhere', () => {
     enter(lost(next), 'next');
     const there = await down();
     enter(home);
-    expect(tookOf({ id, label })).toBeNull();
+    expect(whoFreighted('took', { id, label })).toBeNull();
     settleMoves();
-    expect([tookOf({ id, label }), crateOf(id)?.stands]).toEqual([{ who: cy, at: 9 }, false]);
+    expect([whoFreighted('took', { id, label }), crateOf(id)?.stands]).toEqual([cy, false]);
     enter(next);
     settleMoves();
     expect(crateOf(there)).toMatchObject({ stands: true, label: { ...label, came: cy }, ore: oreOf({ iron: 20 }) });

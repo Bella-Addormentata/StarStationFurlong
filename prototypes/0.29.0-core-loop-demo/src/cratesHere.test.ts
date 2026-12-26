@@ -11,7 +11,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
-import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, noteTook, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, noteFreighted, noteToldFreight, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
   atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, sendTo, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
@@ -652,10 +652,11 @@ describe('a crate itself', () => {
     const id = crate();
     sendTo(id, { station: 'moon', room: 'moon-dock', name: 'Moon base' }, 9);
     deleteFurnitureItem(id);
-    noteTook(id, { who: bo, at: 9 });
+    noteFreighted('took', crateOf(id)!, bo);
+    noteToldFreight(crateOf(id)!, 'took', bo);
     const other = crate();
     expect(other).not.toBe(id);
-    noteTook(id, null);
+    noteToldFreight(crateOf(id)!, 'there', bo);
     expect(crate()).toBe(id);
   });
 
