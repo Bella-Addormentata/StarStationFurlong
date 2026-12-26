@@ -137,9 +137,8 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       ore.instanceColor!.needsUpdate = true;
     },
     say(words, sent) {
-      const says = [sent, ...words].join('\n');
-      if (says === shown) return;
-      shown = says;
+      if (words.join('\n') === shown) return;
+      shown = words.join('\n');
       paintPlate(canvas.getContext('2d')!, PLATE, words, sent ? SENT : undefined);
       map.needsUpdate = true;
     },

@@ -155,6 +155,11 @@ describe('whose crate it is', () => {
     enter('home');
     expect([hears(), takenAlong()]).toEqual([[], []]);
     expect([notes(id), isOnItsWay(crateOf(id)!)]).toEqual([[cy, cy, { last: 'took', who: cy.key }], true]);
+    // (That is written down once, however often they look.)
+    let wrote = 0;
+    rooms.home.on('update', () => wrote++);
+    hears();
+    expect(wrote).toBe(0);
     play(ann);
     enter('home');
     expect([hears(), hears(), takenAlong()]).toEqual([[{ kind: 'there', place, who }], [], []]);
@@ -187,17 +192,17 @@ describe('whose crate it is', () => {
     expect(hears()).toEqual([{ kind: 'there', place: { ...moon, at: 9 }, who: cy }]);
   });
 
-  it('hears nothing any more if they have been at it there themselves', async () => {
+  it.each([['and who brought it was here again', true], ['and nobody was here again', false]])('hears nothing any more if they have been at it there themselves, %s', async (_, again) => {
     const id = await sentCrate();
     play(cy);
     const there = await bring(id, 'moon-dock');
     enter('home');
-    hears();
+    if (again) hears();
     play(ann);
     enter('moon-dock');
     await moveCargo(there, 'out', 'iron', 1, { left: () => Infinity, editsRoom: () => false, back: noOre() });
     enter('home');
-    expect([hears(), isOnItsWay(crateOf(id)!)]).toEqual([[], false]);
+    expect([hears(), takenAlong(), isOnItsWay(crateOf(id)!)]).toEqual([[], [], false]);
   });
 
   it('hears nothing of one that was set down on the way, or here again, or that nobody took', async () => {
@@ -297,6 +302,11 @@ it('tells whoever is aboard which crates are for the stop, as the ship docks the
   play(cy);
   enter('ferry');
   expect(here()).toEqual([]);
+  // (Where nothing is sent anywhere, nobody has to ask what is docked.)
+  enter('elsewhere');
+  const asked = said.asked;
+  expect([here(), said.asked]).toEqual([[], asked]);
+  enter('ferry');
   said.docks = ['moon-dock'];
   expect([here(), here()]).toEqual([[['Moon base', [id]]], []]);
   // One more is put down for it, while the ship is there.

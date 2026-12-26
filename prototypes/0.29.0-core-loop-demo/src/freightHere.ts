@@ -89,7 +89,7 @@ export function tendFreight(docked = dockReader): FreightNews[] {
   }
   const going = crates().filter(({ label, stands }) => stands && goesTo(label));
   const isDocked = going.length > 0 ? docked() : () => false;
-  const here = going.filter(({ label }) => isDocked(goesTo(label)!));
+  const here = going.filter(({ label }) => isDocked(label.to!));
   const fresh = here.filter(({ id }) => !told.has(id));
   told = new Set(here.map(({ id }) => id));
   if (fresh.length > 0) news.push({ kind: 'here', place: goesTo(fresh[0].label)!, crates: fresh });

@@ -667,7 +667,10 @@ describe('📮 a crate that somebody sends to a stop', () => {
     await run(0.6);
     const { around } = (arms as unknown as { deps: { around: { isAt(place: unknown): boolean } } }).deps;
     const asked = vi.spyOn(around, 'isAt');
-    await run(2);
+    for (let i = 0; i < 20; i++) {
+      standAt(-0.6 - i * 0.2, 0.5, Math.PI / 2);
+      await run(0.1);
+    }
     expect(asked.mock.calls.length).toBeLessThanOrEqual(5);
     expect(asked).toHaveBeenCalledWith(to);
   });

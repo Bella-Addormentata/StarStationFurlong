@@ -102,7 +102,7 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
       return cratePanelHtml({
         ...moving.state(crate),
         people: isMine(crate) ? people() : [],
-        stops: isMine(crate) ? stops() : [],
+        stops: stops(),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
