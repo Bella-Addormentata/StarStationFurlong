@@ -29,7 +29,8 @@
  * and whoever claims it next has it in another. (Not as the other leaves it: the first may not
  * have heard of them at all.) 🧰 What is in a trunk has its label from the first use on, which
  * says in which one it is. 🏬 So has what the room got as its share, which is nowhere but here,
- * 🤝 and what a player puts down to swap it: that is there whether the mat for it is or not.
+ * 📮 what a player earned in it, as far as they have not taken that yet, 🤝 and what a player puts
+ * down to swap it: that is there whether the mat for it is or not.
  *
  * A pack has its own count too, and this one follows it (cratesHere.ts), so no two games
  * write to the same entry, and what one of a player's tabs wrote over the other's comes back.
@@ -41,7 +42,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isMat,
-  isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
+  isPay, isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo } from './freight';
@@ -54,10 +55,11 @@ import { RACK, asBay } from './racks';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
 
-/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, or 🤝 a side of a
- *  swap has an id like theirs: whoever puts one out again writes over whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what somebody
+ *  earned, or 🤝 a side of a swap has an id like theirs: whoever puts one out again writes over
+ *  whatever has that id.) */
+const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|pay|swap)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|pay|swap)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
@@ -151,7 +153,7 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
-    if (isShare(id) || isSwap(id)) return true;
+    if (isShare(id) || isPay(id) || isSwap(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
   };

@@ -266,7 +266,7 @@ describe('the room’s share', () => {
     await put(id, 'iron', 20);
     const held = await pickUp(id, around);
     if (typeof held === 'string') throw new Error(held);
-    const due = (what: Parameters<typeof dueOf>[0], editsRoom = edits): Cargo => dueOf(what, { editsRoom }).ore;
+    const due = (what: Parameters<typeof dueOf>[0], editsRoom = edits): Cargo => dueOf(what, { editsRoom, isAt: () => false }).ore;
     expect([due(held), due(null), due({ kind: 'parasol', id: 'x', room: 'home' })]).toEqual([oreOf({ iron: 2 }), noOre(), noOre()]);
     expect(due(held, () => true)).toEqual(noOre());
     ask(0);

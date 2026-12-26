@@ -94,7 +94,7 @@ describe('a piece of furniture', () => {
     // Nothing else fits in the arms with it.
     writeFurnitureItem(piece('lamp', 'lamp-table'));
     expect([await pickUp('lamp', room()), toPickUp(room())]).toEqual(['full', 'full']);
-    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' }, came: false });
+    expect(await setDown(here, room())).toEqual({ id: 'chair', what: { kind: 'armchair-left', id: 'chair', room: 'home' }, came: false, got: noOre(), rest: noOre() });
     expect([there('chair'), inArms(), lastMove('Ann')]).toEqual([{ ...was, x: 3, z: -2, rot: 2 }, null, 2]);
     expect(await setDown(here, room())).toBe('empty');
   });

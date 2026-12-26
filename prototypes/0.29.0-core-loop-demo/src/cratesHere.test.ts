@@ -13,7 +13,7 @@ import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, noteFreighted, noteToldFreight, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
-  atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, putOutAgain, sendTo, settleCrates, takeAway, type AtCrate, type FindSpot,
+  atHand, leftForMe, letOpen, mayPutOut, mayTakeAway, movable, moveCargo, newCrate, payFor, putOutAgain, sendTo, settleCrates, takeAway, type AtCrate, type FindSpot,
 } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -646,6 +646,41 @@ describe('a crate itself', () => {
     expect(crateOf(id)?.label).toEqual({ ...label, opens: [bo] });
     sendTo('crate-none', moon, 14);
     expect(crates()).toHaveLength(1);
+  });
+
+  it('📮 pays what its owner says, and nobody else, for as long as it is on its way', () => {
+    const [moon, five] = [{ station: 'moon', room: 'moon-dock', name: 'Moon base' }, oreOf({ iron: 5 })];
+    const id = crate();
+    const pays = () => crateOf(id)?.label.pays;
+    payFor(id, five);
+    expect(pays()).toBeUndefined();
+    sendTo(id, moon, 9);
+    play(bo);
+    payFor(id, five);
+    expect(pays()).toBeUndefined();
+    play(ann);
+    setRoomStateArrivedCheck(() => false);
+    payFor(id, five);
+    expect(pays()).toBeUndefined();
+    setRoomStateArrivedCheck(() => true);
+    payFor(id, five);
+    letOpen(id, bo);
+    expect([pays(), crateOf(id)?.label.opens]).toEqual([five, [bo]]);
+    payFor(id, oreOf({ ice: 2 }));
+    expect(pays()).toEqual(oreOf({ ice: 2 }));
+    // It stays that for another stop, and is over with being sent, or once they take it back.
+    sendTo(id, { ...moon, room: 'mars-dock' }, 11);
+    expect(pays()).toEqual(oreOf({ ice: 2 }));
+    payFor(id, null);
+    expect(crateOf(id)?.label).not.toHaveProperty('pays');
+    payFor(id, five);
+    sendTo(id, null, 12);
+    expect(pays()).toBeUndefined();
+    sendTo(id, moon, 13);
+    deleteFurnitureItem(id);
+    payFor(id, five);
+    payFor('crate-none', five);
+    expect([pays(), crates().length]).toEqual([undefined, 1]);
   });
 
   it('📮 is used again for the next only once its owner knows what became of it', () => {

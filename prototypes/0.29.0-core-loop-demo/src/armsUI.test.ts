@@ -41,8 +41,8 @@ import { bindMovesDoc } from './movesDoc';
 import { NOT_FOR_YOU } from './warehouse';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { askShare, letUse, roomsShare } from './warehouseHere';
-import { noOre } from './ore';
-import { inArms } from './orePack';
+import { noOre, oreOf } from './ore';
+import { inArms, readPack } from './orePack';
 import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { bayOf, highOf } from './racks';
@@ -659,20 +659,22 @@ describe('📮 a crate that somebody sends to a stop', () => {
     expect(says()).toBe('✋ In your arms: an armchair. ↻ TURN SET IT DOWN');
   });
 
-  it('is asked for only twice a second whether this is the place', async () => {
-    writeCrate('crate-b', { by: bo, at: 1, opens: [], to }, piece('crate-b', 'cargo-crate', 0.5, 0.5));
+  it('pays them there, as they are told before, and what they have no room for waits', async () => {
+    writeCrate('crate-b', { by: bo, at: 1, opens: [], to, pays: oreOf({ iron: 5 }) }, piece('crate-b', 'cargo-crate', 0.5, 0.5));
+    noteCrateCount('crate-b', 'packBo', { in: oreOf({ iron: 9 }), out: noOre() });
     standAt(-0.6, 0.5, Math.PI / 2);
     arms.key();
     await run(4, () => holds());
+    expect(says()).toBe('✋ In your arms: a crate with 9 iron ore for Moon base. ↻ TURN SET IT DOWN');
+    enter('moon-dock', piece('sofa', 'sofa-back', 0, -4));
+    isThere = true;
     await run(0.6);
-    const { around } = (arms as unknown as { deps: { around: { isAt(place: unknown): boolean } } }).deps;
-    const asked = vi.spyOn(around, 'isAt');
-    for (let i = 0; i < 20; i++) {
-      standAt(-0.6 - i * 0.2, 0.5, Math.PI / 2);
-      await run(0.1);
-    }
-    expect(asked.mock.calls.length).toBeLessThanOrEqual(5);
-    expect(asked).toHaveBeenCalledWith(to);
+    expect(says()).toBe('✋ In your arms: a crate with 9 iron ore for Moon base. It goes here: set it down anywhere in this station. You get 5 iron ore for bringing it. ↻ TURN SET IT DOWN');
+    localStorage.setItem('ssf-ore-pack', JSON.stringify({ ...JSON.parse(localStorage.getItem('ssf-ore-pack')!), ice: 48 }));
+    said.hints.length = 0;
+    await down();
+    expect(said.hints).toEqual(["📮 Bo's crate has arrived. Thank you for bringing it! You got 2 iron ore for that. Your pack is full: 3 iron ore that you earned wait for you here, on the PACK page of your phone."]);
+    expect(readPack()).toEqual(oreOf({ iron: 2, ice: 48 }));
   });
 });
 
@@ -1332,7 +1334,7 @@ describe('🏬 a rack', () => {
     expect(says()).toMatch(/21 iron ore\. 2 units of that are for this room\. ↻ ANOTHER BAY PUT IT IN BAY 1$/);
     const shares = (): unknown[] => [inArms() !== null, roomsShare().ore.iron, last()];
     // The panel said so, and then somebody asked for less, or while another tab has the pack.
-    const told = quoteFor(inArms(), { editsRoom: () => edits });
+    const told = quoteFor(inArms(), { editsRoom: () => edits, isAt: () => false });
     askShare(20, true);
     await run(0.1);
     void arms.setItDown('rack:0', told);

@@ -54,12 +54,18 @@ it('📮 says where a crate goes that somebody sends, and that this is it', () =
   const { kind, crate: { label, ore } } = crate(oreOf({ iron: 3 })) as Required<Held>;
   const sent: Held = { kind, crate: { label: { ...label, to }, ore } };
   expect([withThem(sent), withThem(jack(sent))]).toEqual(['✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;.', '🛒 On your pallet jack: a crate with 3 iron ore for Moon &lt;b&gt;.']);
-  const state = { held: sent, why: null, there: true };
-  expect([words(state), words({ ...state, there: false })]).toEqual([
+  const state = { held: sent, why: null, there: noOre() };
+  expect([words(state), words({ ...state, there: null })]).toEqual([
     '✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;. It goes here: set it down anywhere in this station. ↻ TURN SET IT DOWN',
     '✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;. ↻ TURN SET IT DOWN']);
+  // And what they get for it, in a rack beside what the room gets.
+  const pays = { ...state, there: oreOf({ iron: 2 }) };
+  expect([words(pays), words({ ...pays, bay: 1, due: 1 }), words({ ...state, bay: 1, due: 1 })].map((says) => says.slice('✋ In your arms: a crate with 3 iron ore for Moon &lt;b&gt;. '.length))).toEqual([
+    'It goes here: set it down anywhere in this station. You get 2 iron ore for bringing it. ↻ TURN SET IT DOWN',
+    '1 unit of that is for this room. You get 2 iron ore for bringing it. ↻ ANOTHER BAY PUT IT IN BAY 2',
+    '1 unit of that is for this room. ↻ ANOTHER BAY PUT IT IN BAY 2']);
   // What keeps it there comes first.
-  expect(words({ ...state, why: 'many' })).not.toContain('It goes here');
+  expect(words({ ...pays, why: 'many' })).not.toMatch(/It goes here|You get/);
   // Who may open it has it, once it is there.
   expect(withThem({ kind, crate: { label: { ...label, to, came: { key: 'cy', name: 'Cy' } }, ore } })).toBe('✋ In your arms: a crate with 3 iron ore.');
 });

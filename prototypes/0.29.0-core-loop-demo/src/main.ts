@@ -26,8 +26,9 @@ import { shareNews } from "./warehouse";
 import { bindWarehouseDoc } from "./warehouseDoc";
 import { tendShare } from "./warehouseHere";
 import { leftForYou } from "./cratePanel";
-import { freightWords } from "./freight";
+import { freightWords, restWords } from "./freight";
 import { tendFreight } from "./freightHere";
+import { tendPay } from "./payHere";
 import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
 import { freeDrawerNear, tendDrawer } from "./drawersHere";
@@ -3272,8 +3273,9 @@ function tellOwnerOfAsks(): void {
  *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
  *  they hear of a crate that was left for them, 🎁 or a sack, of friends who took what
- *  they gave them, 🗄️ of what is new about their drawer, 📮 and of crates that are sent
- *  somewhere, ⛏️ and the ship's robots dig for as long as it is among the rocks.
+ *  they gave them, 🗄️ of what is new about their drawer, 📮 of crates that are sent
+ *  somewhere, and of what they earned with them, ⛏️ and the ship's robots dig for as long
+ *  as it is among the rocks.
  *  Never from a stale replica. */
 function tendBuilds(): void {
   if (!roomStateArrivedNow()) return;
@@ -3282,10 +3284,10 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    const [left, taken, drawer, trunk, share] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok)];
+    const [left, taken, drawer, trunk, share, pay] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay()];
     const news = [
       left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
-      taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share),
+      taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     ].filter((words) => typeof words === "string");
     tellNews(news.map((says) => ({ says })));
     void tendMats();

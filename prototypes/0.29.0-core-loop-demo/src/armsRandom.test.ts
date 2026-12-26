@@ -8,7 +8,7 @@
  *  too: crates go in and out of its bays, and it is moved about or lifted by others meanwhile.
  *  The room gets a share of what goes in there, once for each unit, and not everybody may use it
  *  all the time. 📮 In others they send their crates to the other room, for whoever goes there to
- *  take along, and hear who did. */
+ *  take along, and hear who did, and those get what the crate pays, each time, and no more. */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -22,9 +22,9 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 import { ARMS_UNITS, cargo } from './arms';
 import { confirmMoves, getJack, isSettled, jackInHand, letGo, pickUp, setDown, settleMoves } from './armsHere';
 import { CARGO, unitsOf, type Cargo } from './cargo';
-import { CRATE_LIMIT, isShare, shareIdOf } from './crates';
+import { CRATE_LIMIT, isCrate, isPay, payIdOf, shareIdOf } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, isOnItsWay, noteCrateCount, whoFreighted } from './cratesDoc';
-import { isMine, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, sendTo, takeShare, type FindSpot } from './cratesHere';
+import { isMine, letOpen, mayPutOut, moveCargo, newCrate, payFor, putOutAgain, sendTo, takeShare, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { goesTo } from './freight';
 import { tendFreight } from './freightHere';
@@ -32,8 +32,9 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurniture
 import { eachKind, noMaterials, type Materials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, cratedParts } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
-import { noOre, oreOf, oreTotal } from './ore';
-import { PACK_LIMIT, inArms, movesMade, readPack } from './orePack';
+import { eachOre, moreOre, noOre, oreOf, oreTotal, type OreCount } from './ore';
+import { PACK_LIMIT, cratedAll, inArms, movesMade, readPack } from './orePack';
+import { earned, takePay } from './payHere';
 import { BAYS, asBay, bayOf, bayPlace } from './racks';
 import { freeBays } from './racksHere';
 import { PARTS, SHARES, oreIn } from './warehouse';
@@ -96,8 +97,10 @@ class Station {
   edits = false;
   /** 📮 With crates that are sent somewhere: which one each trip was about, whatever that is called
    *  by now; and every time that somebody lifted one, or set it down where it goes, or heard of
-   *  either. */
-  readonly trips = { of: new Map<string, string>(), lifted: [] as string[], there: [] as string[], heard: [] as string[] };
+   *  either; and what it had to pay whom in which room then, and what they had no room for. */
+  readonly trips = {
+    of: new Map<string, string>(), lifted: [] as string[], there: [] as string[], heard: [] as string[], paid: [] as Array<{ key: string; room: number; due: OreCount; rest: OreCount }>,
+  };
 
   constructor(seed: number, readonly racks = false, readonly freight = false) {
     const draw = draws(seed);
@@ -241,7 +244,7 @@ function allThereIs(station: Station): All {
  *  step). */
 const CRATES_ONLY = [0, 0, 0, 0, 10, 14, 14, 14, 14, 19, 20, 23, 26, 39, 41];
 /** …or about crates that go from one room to the other. */
-const FREIGHT = [0, 0, 0, 0, 0, 10, 10, 14, 19, 20, 23, 25, 26, 28, 28, 50, 50];
+const FREIGHT = [0, 0, 0, 0, 0, 10, 10, 14, 19, 20, 23, 25, 26, 28, 28, 50, 50, 60];
 
 /** Whose that crate is and since when, which stays the same wherever it goes. */
 const whichOne = (id: string): string | undefined => {
@@ -256,7 +259,7 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
   // (Two windows side by side are both looked at.)
   const game = pick(6) === 0 ? tabs[pick(tabs.length)] : station.looks[who];
   station.play(game);
-  const all = crates().filter(({ id, stands }) => !isShare(id) && (stands || !ofCrates));
+  const all = crates().filter(({ id, stands }) => isCrate(id) && (stands || !ofCrates));
   const crate = all[pick(all.length)];
   const onFloor: FindSpot = () => (pick(12) === 0 ? null : { x: pick(9), z: pick(9), rot: pick(4) as 0 | 1 | 2 | 3 });
   const beside: FindSpot = (item) => {
@@ -282,14 +285,26 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
   const to = held && goesTo(held.label);
   // (Whoever has one with them that is sent somewhere goes there with it, more often than not.)
   const onTheirWay = to && pick(3) > 0 ? (around.isAt(to) ? 0 : 10) : null;
-  const what = !station.there[game] ? 25 + pick(8) : onTheirWay ?? (ofCrates ? only[pick(only.length)] : pick(station.racks ? 42 : 33));
-  if (what === 50) {
+  // (And who has something to get takes it now and then.)
+  const due = station.freight && oreTotal(earned().ore) > 0 && pick(3) === 0 ? 60 : null;
+  const what = !station.there[game] ? 25 + pick(8) : onTheirWay ?? due ?? (ofCrates ? only[pick(only.length)] : pick(station.racks ? 42 : 33));
+  if (what === 60) {
+    await orCut(async () => {
+      // (They make room for it first.)
+      if (crate) await moveCargo(crate.id, 'in', pick(2) === 0 ? 'iron' : 'ice', 20, { left: () => 60, editsRoom: () => true, back: noOre() });
+      const took = await takePay();
+      log.push(`${game} takes what they earned: ${typeof took === 'string' ? took : oreTotal(took.took)}${here}`);
+    });
+  } else if (what === 50) {
     const own = all.filter((one) => isMine(one));
     if (own.length === 0) return;
     const [{ id }, room] = [own[pick(own.length)], `room-${1 - station.at[game]}`];
     sendTo(id, pick(5) === 0 ? null : { station: room, room, name: `trip-${log.length}` }, log.length);
     station.trips.of.set(`trip-${log.length}`, whichOne(id)!);
-    log.push(`${game} sends ${id}: ${crateOf(id)?.label.to?.name}${here}`);
+    // (Most pay something of what there is in it.)
+    const { iron, ice } = crateOf(id)!.ore;
+    if (pick(6) > 0) payFor(id, pick(9) === 0 ? null : oreOf({ [iron > ice ? 'iron' : 'ice']: 1 + pick(30) }));
+    log.push(`${game} sends ${id}: ${crateOf(id)?.label.to?.name}, for ${oreTotal(crateOf(id)?.label.pays ?? noOre())}${here}`);
   } else if (what > 40) {
     if (pick(3) === 0) askShare(SHARES[pick(3)], true);
     else letUse((['all', 'all', 'nobody', ...PEOPLE] as const)[pick(6)], true);
@@ -304,7 +319,10 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
       if (cargo(inArms())) {
         const put = await setDown(beside, around);
         log.push(`${game} sets down: ${typeof put === 'string' ? put : `${put.what.id} as ${put.id}`}${here}`);
-        if (typeof put !== 'string' && put.came) station.trips.there.push(`there ${put.what.crate!.label.to!.name} ${player.me.key}`);
+        if (typeof put === 'string' || !put.came) return;
+        const { what: { crate }, rest } = put;
+        station.trips.there.push(`there ${crate!.label.to!.name} ${player.me.key}`);
+        station.trips.paid.push({ key: player.me.key, room: station.at[game], due: eachOre((kind) => Math.min(crate!.label.pays?.[kind] ?? 0, crate!.ore[kind])), rest });
         return;
       }
       const pieces = [...readAllFurniture().keys()].filter((id) => !ofCrates || id.startsWith('crate-'));
@@ -401,7 +419,7 @@ function shares(station: Station): Shared {
   const rooms = station.rooms.map((doc, room) => {
     bind(doc, room);
     const furniture = readAllFurniture();
-    const all = crates().filter(({ id }) => !isShare(id)).map(({ id, ore }) => {
+    const all = crates().filter(({ id }) => isCrate(id)).map(({ id, ore }) => {
       const [units, { in: into, tally = 0 }] = [oreIn(ore), countBy(id, () => true)];
       return [id, { units, settled: units - Math.min(units, Math.max(0, oreIn(into) - tally)), inRack: asBay(furniture.get(id)?.bay) !== null }] as const;
     });
@@ -576,11 +594,11 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
   }, LIMIT_MS);
 
   it('📮 a crate that is sent to the other room gets there with whoever takes it along, and whose it is hears who did', async () => {
-    const seen = { took: 0, there: 0, heardTook: 0, heardThere: 0, own: 0, again: 0 };
+    const seen = { took: 0, there: 0, heardTook: 0, heardThere: 0, own: 0, again: 0, paid: 0, waited: 0, tookIt: 0 };
     for (let seed = 9000; seed < 9000 + RUNS; seed++) {
       const station = new Station(seed, seed % 3 === 0, true);
       const { story, last } = await play(station);
-      const { of, lifted, there, heard } = station.trips;
+      const { of, lifted, there, heard, paid } = station.trips;
       const times = (all: readonly string[], one: string): number => all.filter((other) => other === one).length;
       /** (Whoever has lost touch may not know that the one they lift is sent somewhere by now. The room
        *  does, and tells whose it is that they have it.) */
@@ -591,15 +609,26 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
         expect(times(heard, one), `${one}\n${story}`).toBeLessThanOrEqual((what === 'took' ? lifts(trip, key) : times(there, one)) * 3);
       }
       for (const [room, { crates: here }] of last.entries()) {
+        // Each player has got what the crates that they brought here had to pay, or it waits for them.
+        const owes = here.filter(({ id }) => isPay(id)).map((one) => oreTotal(one.owes));
+        expect(Math.max(0, ...owes), story).toBe(0);
+        for (const one of PEOPLE) {
+          player.me = one;
+          bind(station.rooms[room], room);
+          const [id, due] = [payIdOf(`room-${room}`, one.key), paid.filter(({ key, room: at }) => key === one.key && at === room).reduce((sum, { due: more }) => moreOre(sum, more), noOre())];
+          // (The room needn't hear of what went straight on into the pack, as nothing lies there then.)
+          const [{ in: told }, own] = [countBy(id, () => true), cratedAll().crates.get(id)?.in ?? noOre()];
+          expect(eachOre((kind) => Math.max(told[kind], own[kind])), `${one.key} in ${room}\n${story}`).toEqual(eachOre((kind) => due[kind]));
+        }
         for (const crate of here) {
-          const { by, to, came } = crate.label;
+          const { by, to, came, pays } = crate.label;
           if (!to) continue;
           bind(station.rooms[room], room);
           const [isThere, note] = [to.room === `room-${room}`, whoFreighted('took', crate)];
           // Whatever is where it goes says who brought it, and that was somebody else, who did.
           if (crate.stands || came) expect(came !== undefined, `${crate.id}\n${story}`).toBe(isThere);
           if (came) {
-            expect([came.key === by.key, there.includes(`there ${to.name} ${came.key}`)], story).toEqual([false, true]);
+            expect([came.key === by.key, there.includes(`there ${to.name} ${came.key}`), pays], story).toEqual([false, true, undefined]);
             // Its owner has heard of that by now, or was at it there themselves.
             if (!crate.stands) continue;
             const from = last[1 - room].crates.find((other) => other.label.to?.at === to.at && other.label.by.key === by.key && !other.stands);
@@ -614,6 +643,9 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       seen.took += [...of].filter(([, one]) => lifted.some((other) => other.startsWith(`${one} `))).length;
       seen.there += there.length;
       seen.heardTook += heard.filter((one) => one.startsWith('took')).length;
+      seen.paid += paid.filter(({ due }) => oreTotal(due) > 0).length;
+      seen.waited += paid.filter(({ rest }) => oreTotal(rest) > 0).length;
+      seen.tookIt += station.log.filter((line) => /takes what they earned: [1-9]/.test(line)).length;
       if (new Set(there).size < there.length) seen.again++;
     }
     expect(Object.values(seen).every((n) => n > 0), JSON.stringify(seen)).toBe(true);

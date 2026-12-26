@@ -20,16 +20,18 @@ import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } 
 import { me, settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { lifted, mayCarry, setDownBy } from './freight';
+import { broughtBy, goesTo, lifted, mayCarry, paysTo } from './freight';
 import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
-import { noOre, oreTotal } from './ore';
+import { lessOre, noOre, oreTotal } from './ore';
+import type { OreCount } from './ore';
 import { forgetMoves, holdJack, inArms, movePiece, movesMade, withPack } from './orePack';
 import type { KnownOfPiece } from './orePack';
+import { payAlong } from './payHere';
 import { asBay } from './racks';
 import { bayWith, inRack } from './racksHere';
 import { oreIn, quoteOf } from './warehouse';
@@ -187,11 +189,14 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
 const whyNoRack = (label: CrateLabel, editsRoom: boolean): 'racks' | 'share' | null =>
   (!mayUse(editsRoom) ? 'racks' : shareFor(editsRoom) > 0 && !mayOpen(label, getIdentityPub()) ? 'share' : null);
 
-/** What was set down, what it is called there, 📮 and whether it has arrived with that. */
+/** What was set down, what it is called there, 📮 whether it has arrived with that, and what the
+ *  player `got` for bringing it, and the `rest` that their pack had no room for. */
 export interface Down {
   id: string;
   what: Carried;
   came: boolean;
+  got: OreCount;
+  rest: OreCount;
 }
 
 /** Set it down. What that was; or why it stays in the arms. */
@@ -214,15 +219,22 @@ const isAgain = ({ room, id }: Carried): boolean => room === buildRoomId() && !r
 /** 🏬 For how many units in a crate that the player has with them this room has had its share. */
 const settledHere = (what: Carried | null): number => (what?.room === buildRoomId() ? what.settled ?? 0 : 0);
 
-/** 🏬 What the room gets of what is in it, if they put it in a rack here. */
-export const dueOf = (what: Carried | null, { editsRoom }: Pick<Around, 'editsRoom'>): Due =>
-  dueHere(crateOf(what?.id ?? '') ?? { owes: noOre() }, what?.crate?.ore ?? noOre(), editsRoom(), settledHere(what));
+/** 📮 What the player gets of what is in it as they set it down here, where it goes; null: this is
+ *  not where it goes. */
+export function payOf(what: Carried | null, { isAt }: Pick<Around, 'isAt'>): OreCount | null {
+  const to = what?.crate && goesTo(what.crate.label);
+  return to && isAt(to) ? paysTo(what.crate!, getIdentityPub()) : null;
+}
+
+/** 🏬 What the room gets of what is in it then, if they put it in a rack here. */
+export const dueOf = (what: Carried | null, around: Pick<Around, 'editsRoom' | 'isAt'>): Due =>
+  dueHere(crateOf(what?.id ?? '') ?? { owes: noOre() }, lessOre(what?.crate?.ore ?? noOre(), payOf(what, around) ?? noOre()), around.editsRoom(), settledHere(what));
 
 /** 🏬 And all that they are told of that, with which crate it is and what is in it (warehouse.ts
- *  quoteOf). '' for anything else: that goes in none. */
-export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom'>): string {
+ *  quoteOf), 📮 and what they get. '' for anything else: that goes in none. */
+export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom' | 'isAt'>): string {
   if (!what?.crate) return '';
-  return quoteOf([what.id, ...Object.entries(what.crate.ore).flat()].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
+  return quoteOf([what.id, ...Object.entries(what.crate.ore).flat(), oreTotal(payOf(what, around) ?? noOre())].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
 }
 
 /** Write this down where there is floor for it: what is in the player's arms, or on their jack,
@@ -236,12 +248,15 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   if (!spot) return 'no floor';
   const no = crate && bay && whyNoRack(crate.label, around.editsRoom());
   if (no) return no;
-  const label = crate && setDownBy(crate.label, me(), around.isAt);
+  const pay = payOf(what, around);
+  const label = crate && (pay ? broughtBy(crate.label, me()) : crate.label);
   const put: Move['put'] = { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0, ...(label && { label }), ...(spot.bay !== undefined && { bay: spot.bay }) };
   const due = crate && bay ? dueOf(what, around) : null;
+  const paid = pay && oreTotal(pay) > 0 ? payAlong(pay) : null;
   const along = crate && alongIn(crateOf(id) ?? { id, owes: noOre() }, crate.ore, due, settledHere(what));
-  const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: crate.ore, share: oreTotal(due.ore) }); };
-  return follow(movePiece(null, { room, id, put }, known(id), along), also) ? { id, what, came: label?.came !== undefined } : 'unsaved';
+  const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: lessOre(crate.ore, pay ?? noOre()), share: oreTotal(due.ore) }); };
+  if (!follow(movePiece(null, { room, id, put }, known(id), along && { ...along, gives: [...along.gives ?? [], ...(paid ? [paid.along] : [])] }), also)) return 'unsaved';
+  return { id, what, came: label?.came !== undefined, got: paid?.got ?? noOre(), rest: paid?.rest ?? noOre() };
 }
 
 const newName = (): string => Math.random().toString(36).slice(2, 12);

@@ -1,7 +1,7 @@
 /**
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
  * between it and the player's pack, 🧱 and building materials between it and the room's, and
- * lets whose it is say who else can, 📮 and where it is sent.
+ * lets whose it is say who else can, 📮 where it is sent, and what that pays.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
@@ -12,14 +12,14 @@ import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
-import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, sendTo, takeAway } from './cratesHere';
+import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, payFor, sendTo, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { noOre, oreTotal } from './ore';
+import { asOreCount, noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
@@ -118,6 +118,9 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
         const room = what.slice('send:'.length);
         const place = room === '' ? null : stops().find((one) => one.room === room);
         if (place !== undefined) sendTo(itemId, place);
+      } else if (what.startsWith('pay:')) {
+        const [, kind, n] = what.split(':');
+        payFor(itemId, kind ? asOreCount({ [kind]: Number(n) }) : null);
       }
     },
   });

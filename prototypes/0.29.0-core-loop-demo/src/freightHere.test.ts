@@ -137,6 +137,22 @@ it('is in that station in any of its rooms, and docked there at any of them', ()
   expect([isAt(moon), isAt(place('mars', 'Mars'))]).toEqual([true, false]);
 });
 
+it('looks up which rooms that station has once a second, and at once for another, or in another room', () => {
+  let now = 50_000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const [mars, asked] = [place('mars', 'Mars'), said.asked];
+  const looks = (one: Place): [boolean, number] => [isAt(one), said.asked - asked];
+  expect([looks(moon), looks({ ...moon, name: 'The Moon' })]).toEqual([[false, 1], [false, 1]]);
+  said.rooms = { moon: ['home'] };
+  now += 999;
+  expect(looks(moon)).toEqual([false, 1]);
+  now += 1;
+  expect([looks(moon), looks(mars), looks(moon), looks(moon)]).toEqual([[true, 2], [false, 3], [true, 4], [true, 4]]);
+  enter('elsewhere');
+  expect(looks(moon)).toEqual([false, 5]);
+  vi.mocked(performance.now).mockRestore();
+});
+
 describe('whose crate it is', () => {
   it('hears once who took it along, and once that it is there, from whoever brought it', async () => {
     const id = await sentCrate();

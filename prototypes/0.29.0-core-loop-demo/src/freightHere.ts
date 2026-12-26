@@ -25,13 +25,20 @@ import { readShipRoute } from './shipRoute';
 
 /** Most stops to pick from. */
 const MOST_STOPS = 12;
-/** So long they stay the same, ms: a panel asks in every frame. */
+/** So long they stay the same, and which rooms a station has, ms: a panel asks in every frame. */
 const LOOK_MS = 1000;
 
 const asStop = ({ station, room }: Place): StopPlace => ({ stationId: station, berth: { roomId: room } });
 
+let asked = { at: -Infinity, about: '', is: false };
+
 /** Is this room in that station? */
-export const isAt = (place: Place): boolean => sameStationReader<StopPlace>()(asStop(place), buildRoomId());
+export function isAt(place: Place): boolean {
+  const [now, room] = [performance.now(), buildRoomId()];
+  const about = JSON.stringify([place.station, place.room, room]);
+  if (asked.about !== about || now - asked.at >= LOOK_MS) asked = { at: now, about, is: sameStationReader<StopPlace>()(asStop(place), room) };
+  return asked.is;
+}
 
 /** "Is the ship that this room is in docked there?", as things are now. */
 export function dockReader(): (place: Place) => boolean {
