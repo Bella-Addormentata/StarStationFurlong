@@ -239,6 +239,8 @@ import {
   tickCoinPusherTeardowns,
 } from "./pusherCroupier";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
+import { ROOM_WAIT_MS, type VatGuest } from "./vatLine";
+import { VAT_EXIT_ALONG, VAT_GLASS_R, VAT_HOLD_ALONG, vatFloorY, vatPallorAt, vatSqueezeAt } from "./vatGauge";
 import { registerFurnitureHandles } from "./furnitureHandles";
 import type { MapHologramHandle } from './mapHologram';
 import { commitRoomSplatsFrame } from './mapHologramSplats';
@@ -480,6 +482,8 @@ interface RemoteAvatar {
   elevY: number;
   /** Last known 8-way facing (radians, π/4 steps). */
   heading: number;
+  /** 🧬 When it was last seen in a clone vat, while it is pale from that. */
+  paleFrom?: number;
   /** 🏊 sender-reported swim flag (tick flags bit4) — 'swim' pose in the pool. */
   swimming: boolean;
   /** 🏊‍♂️ sender-reported dive flag (tick flags bit5) — mid parabolic arc. */
@@ -806,6 +810,19 @@ export class World {
   /** 🧬 The vat item the clone is bound to (its ceremony, or its pending
    *  seal) — the clone follows it if the vat is moved mid-ceremony. */
   private activeVatId: string | null = null;
+  /** 🧬 The line at the vats (vatLine.ts), which main.ts keeps: the vat that is
+   *  the player's now, null while they wait for one, undefined where the room
+   *  has no line. */
+  public vatTurn: (() => string | null | undefined) | null = null;
+  /** 🧬 …what becomes of their turn: the tank drains around them, they are clear
+   *  of its door, or they went without one after all. */
+  public onVatStep: ((step: "in" | "out" | "gone", vatId: string) => void) | null = null;
+  /** 🧬 …and the others who have a vat of this room. */
+  public vatGuests: (() => readonly VatGuest[]) | null = null;
+  /** 🧬 Seconds left of the player's wait for a vat in this room, unseen; 0 for none. */
+  private vatWait = 0;
+  /** 🧬 Whose turn each vat plays that another player comes out of. */
+  private readonly guestTurns = new Map<string, string>();
   /** 🧬 True once the queued spawn has seen the exterior boot view (zoom ≥ 3)
    *  — the PRIMARY arming signal: the reveal then fires on the zoom-in
    *  transition, however long the v0.32.20 auto-boot's join-under-intro takes
@@ -4460,6 +4477,7 @@ export class World {
     // join-under-intro flip takes; the long grace is a fallback for boots
     // that never flip to the exterior at all.
     if (this.pendingVatSpawn && !this.isMorphing) {
+      this.player.keepHeldInVat();
       if (zoomLevel >= 3) this.vatSawExterior = true;
       this.pendingVatSpawnGrace -= deltaTime;
       if (
@@ -4470,6 +4488,7 @@ export class World {
         this.respawnAtVat();
       }
     }
+    if (this.vatWait > 0) this.waitForVat(deltaTime);
 
     if (zoomLevel >= 3) {
       // Hide interior furniture so it is not visible through walls or wastes render power
@@ -4674,6 +4693,7 @@ export class World {
     // Advance game-table top flips (#45 — same update-loop-driven idiom)
     for (const top of this.gameTableTops.values()) top.update(deltaTime);
 
+    this.playGuestTurns();
     // 🧬 Advance clone-vat drain / door-spin cycles (same idiom)
     for (const vat of this.cloneVats.values()) vat.update(deltaTime);
 
@@ -5463,7 +5483,8 @@ export class World {
       foxSquish(at, facing, foxes.filter((f) => f.rig !== rig), size);
     const mine = squishOf(null, me.position, this.player.getDrawnFacing(), this.player.getDrawnSize());
     this.player.squishTo(mine.width, mine.shift);
-    for (const avatar of this.remotePlayers.values()) {
+    const guests = this.vatGuests?.() ?? [];
+    for (const [id, avatar] of this.remotePlayers) {
       const pos = avatar.rig.masterGroup.position;
       avatar.lastX = pos.x;
       avatar.lastZ = pos.z;
@@ -5486,6 +5507,7 @@ export class World {
         avatar.seated ? avatar.elevY : avatar.swimming ? Math.max(POOL_FLOOR_Y, afloatY) : groundY,
         factor,
       );
+      this.poseInVat(avatar, guests.find((g) => g.peer === id));
 
       // 🏊‍♂️ Mid dive arc (flags bit5): x/z keep following the sender's 20 Hz
       // samples via the normal lerp above; y is replayed locally with the SAME
@@ -6747,6 +6769,7 @@ export class World {
 
   /** Any device, edit session or door walk under way ends here. */
   private dropWhatPlayerDoes(): void {
+    this.endVatWait();
     deviceFocus.forceRelease();
     roomEdit.forceExit();
     this.endTransitVestibule();
@@ -8792,11 +8815,10 @@ export class World {
   /** My preferred vat when saved (spawnPoint.ts — the vat panel's "wake up
    *  here"), else the first clone-vat item with a live handle, else null
    *  (vat-less room). */
-  private findSpawnVat(): {
+  private findSpawnVat(prefId = preferredSpawnVat(World.activeRoomId())): {
     item: FurnitureItem;
     handle: CloneVatHandle;
   } | null {
-    const prefId = preferredSpawnVat(World.activeRoomId());
     if (prefId) {
       const item = FURNITURE.find(
         (i) => i.kind === "clone-vat" && i.id === prefId,
@@ -8828,28 +8850,118 @@ export class World {
    * it is clear of the door, the vat shuts and slowly refills behind it. Used
    * at boot (deferred via pendingVatSpawn), by the DEV RESPAWN button, and by
    * any future death flow. Returns false when the room has no vat (legacy
-   * spawn applies).
+   * spawn applies). While others come out of the vats first (vatLine.ts), the
+   * clone waits, unseen, and this is asked again each frame (waitForVat).
    */
   public respawnAtVat(): boolean {
-    const found = this.findSpawnVat();
-    if (!found || this.isMorphing) return false;
-    const { item, handle } = found;
+    if (this.isMorphing || !this.findSpawnVat()) return false;
+    const turn = this.vatTurn?.();
+    const { item, handle } = this.findSpawnVat(turn ?? undefined)!;
+    if (turn === null) {
+      if (this.vatWait > 0) return true;
+      this.vatWait = ROOM_WAIT_MS / 1000;
+      this.player.beginVatSpawn({ x: item.pos.x, z: item.pos.z }, item.rot * (Math.PI / 2));
+      this.activeVatId = item.id;
+      this.player.mesh.visible = false;
+      return true;
+    }
+    this.endVatWait();
     // The door faces local +z, rotated with the item: rot quarter-turns CCW
     // map onto facing angles (atan2(x, z)) one-for-one. The seal is armed
     // with the hold, so a cycle abandoned mid-drain shuts down at once.
-    const seal = () => handle.closeAndRefill();
+    const seal = () => {
+      handle.closeAndRefill();
+      this.onVatStep?.("out", item.id);
+    };
     this.player.beginVatSpawn(
       { x: item.pos.x, z: item.pos.z },
       item.rot * (Math.PI / 2),
       seal,
     );
     this.activeVatId = item.id;
+    this.guestTurns.delete(item.id);
+    this.onVatStep?.("in", item.id);
     handle.beginSpawnCycle(() => {
       // A released clone has already sealed the vat (which drops this
       // callback); belt and braces — never leave the door open and dry.
       if (!this.player.walkOutOfVat()) seal();
     });
     return true;
+  }
+
+  /** 🧬 The vats of this room, in the order in which they are taken. */
+  public vatIds(): string[] {
+    return FURNITURE.filter((i) => i.kind === "clone-vat" && this.cloneVats.has(i.id)).map((i) => i.id);
+  }
+
+  /** 🧬 The player is in the room, and unseen until a vat is free. */
+  public waitsForVat(): boolean {
+    return this.vatWait > 0;
+  }
+
+  /** 🧬 Is it the player's turn now? One who has waited for too long steps out
+   *  beside the vat: the line keeps nobody out of the game. */
+  private waitForVat(deltaTime: number): void {
+    this.player.mesh.visible = false; // the zoom shows it again on its way out of first person
+    const left = this.vatWait - deltaTime;
+    if (left > 0) {
+      this.vatWait = left;
+      if (this.respawnAtVat()) return;
+    }
+    this.endVatWait();
+    this.player.stepOutBesideVat();
+    this.onVatStep?.("gone", "");
+  }
+
+  private endVatWait(): void {
+    if (this.vatWait === 0) return;
+    this.vatWait = 0;
+    this.player.mesh.visible = (window as any).multiScaleZoom?.getLevel?.() !== 1 && !deviceFocus.isActive();
+  }
+
+  /** 🧬 The tanks that others come out of drain, open, shut and fill here too. */
+  private playGuestTurns(): void {
+    const guests = this.vatGuests?.() ?? [];
+    for (const [vatId, handle] of this.cloneVats) {
+      const own = vatId === this.activeVatId && this.vatWait === 0 && !this.pendingVatSpawn;
+      const guest = own ? undefined : guests.find((g) => g.vat === vatId && g.step === "in");
+      const plays = this.guestTurns.get(vatId);
+      if (guest && guest.who !== plays) {
+        this.guestTurns.set(vatId, guest.who);
+        handle.beginSpawnCycle(() => {});
+      } else if (!guest && plays !== undefined) {
+        this.guestTurns.delete(vatId);
+        if (!own) handle.closeAndRefill();
+      }
+    }
+  }
+
+  /** 🧬 Another player's fox in a vat, as their own game draws it (Player's
+   *  _applyVatPose): squeezed to fit the tank and its door, and pale for a while
+   *  after. One in a tank without its turn there waits for it, or its player
+   *  hasn't looked into the room yet: it is not seen. */
+  private poseInVat(avatar: RemoteAvatar, guest: VatGuest | undefined): void {
+    const { position: pos, scale } = avatar.rig.masterGroup;
+    const far = (i: FurnitureItem): number => Math.hypot(pos.x - i.pos.x, pos.z - i.pos.z);
+    const vat = FURNITURE.find((i) => i.kind === "clone-vat" && far(i) < VAT_EXIT_ALONG);
+    if (vat && guest?.step === "in" && guest.vat === vat.id) {
+      const face = vat.rot * (Math.PI / 2);
+      const along = Math.max(VAT_HOLD_ALONG, (pos.x - vat.pos.x) * Math.sin(face) + (pos.z - vat.pos.z) * Math.cos(face));
+      const squeeze = vatSqueezeAt(along);
+      avatar.rig.holdStandardShape(true);
+      avatar.rig.setPallor(1);
+      scale.set(squeeze.horizontal, squeeze.vertical, squeeze.horizontal);
+      pos.y = vatFloorY(along);
+      avatar.paleFrom = performance.now();
+      return;
+    }
+    if (vat && far(vat) < VAT_GLASS_R) avatar.rig.masterGroup.visible = false;
+    if (avatar.paleFrom === undefined) return;
+    scale.set(1, 1, 1);
+    avatar.rig.holdStandardShape(false);
+    const pallor = vatPallorAt((performance.now() - avatar.paleFrom) / 1000);
+    avatar.rig.setPallor(pallor);
+    if (pallor <= 0) avatar.paleFrom = undefined;
   }
 
   isPlayerActive(): boolean {
@@ -8869,7 +8981,8 @@ export class World {
       zoomView.getLevel() === 1;
     return (
       (this.player.mesh.visible || deviceFocus.isActive() || firstPerson) &&
-      !this.isMorphing
+      !this.isMorphing &&
+      this.vatWait === 0
     );
   }
 

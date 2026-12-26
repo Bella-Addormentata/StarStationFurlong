@@ -40,6 +40,14 @@ describe('BACK TO MY CLONE VAT', () => {
     expect(vatButtonView(facts({ here: true })).line).toBe('In this module.');
   });
 
+  it('calls the wait for a busy vat off, whichever vat that is', () => {
+    const waiting = "Waiting for the clone vat in Kim's Lab: 1 ahead of you, about 10 seconds.";
+    for (const f of [facts({ waiting }), facts({ waiting, here: true, hosted: true }), facts({ waiting, home: null, pass: false })]) {
+      expect(vatTripStep(f)).toBe('stop');
+      expect(vatButtonView(f)).toEqual({ label: '✕ STOP WAITING', line: waiting, off: false });
+    }
+  });
+
   it('is off without a home, and says how to get one', () => {
     const none = facts({ home: null, pass: false });
     expect(vatTripStep(none)).toBe('none');
@@ -102,12 +110,39 @@ describe('the button and its question, on the phone', () => {
   });
 });
 
+const body = (from: string, to = '\n}', text = main): string => {
+  const at = text.indexOf(from);
+  expect(at, from).toBeGreaterThan(0);
+  return text.slice(at, text.indexOf(to, at));
+};
+
+describe('the line at the clone vats (vatLine.ts), in main.ts and world.ts', () => {
+  const world = readFileSync(new URL('./world.ts', import.meta.url), 'utf8');
+
+  it('is asked before every trip into another room, and before the player goes back into the vat at home', () => {
+    expect(body('async function enterRoomFromPass(')).toMatch(/if \(roomId && !\(await turnAtVatOf\(roomId, seed\)\)\) return;\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
+    expect(body('async function backToMyVat(')).toContain('if (await turnAtVatHere()) await wakeInThisRoom();');
+  });
+
+  it('can be left with STOP WAITING, also by a player without a home', () => {
+    const trip = body('async function backToMyVat(');
+    expect(trip.indexOf('vatQueue?.stop();')).toBeGreaterThan(0);
+    expect(trip.indexOf('vatQueue?.stop();')).toBeLessThan(trip.indexOf('if (!home || step === "none")'));
+  });
+
+  it('hears it when a player leaves the room', () => {
+    expect(body('async function leaveRoomNow(')).toContain('vatPlace?.place.drop();');
+  });
+
+  it('keeps nobody out of a room for longer than its limit', () => {
+    const wait = body('private waitForVat(', '\n  }', world);
+    expect(wait).toMatch(/const left = this\.vatWait - deltaTime;\s+if \(left > 0\) \{\s+this\.vatWait = left;\s+if \(this\.respawnAtVat\(\)\) return;\s+\}\s+this\.endVatWait\(\);\s+this\.player\.stepOutBesideVat\(\);/);
+    // Asked again while it waits, it doesn't start the wait over.
+    expect(body('public respawnAtVat(', '\n  }', world)).toMatch(/if \(turn === null\) \{\s+if \(this\.vatWait > 0\) return true;\s+this\.vatWait = ROOM_WAIT_MS \/ 1000;/);
+  });
+});
+
 describe('the look for the home, in main.ts', () => {
-  const body = (from: string, to = '\n}'): string => {
-    const at = main.indexOf(from);
-    expect(at, from).toBeGreaterThan(0);
-    return main.slice(at, main.indexOf(to, at));
-  };
 
   it('is over once the player walks through a door or makes another module their home', () => {
     expect(body('world.onAdapterTransit = (seed, departureDoorId) => {', '};')).toMatch(/dropVatLook\(\);\s+void transitTo\(/);

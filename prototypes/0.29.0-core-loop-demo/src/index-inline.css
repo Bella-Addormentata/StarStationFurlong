@@ -880,6 +880,31 @@
         overflow-wrap: anywhere;
       }
 
+      /* 🧬 Waiting for a clone vat (vatLine.ts): over the hints, which come and go. */
+      #vat-wait-note {
+        position: fixed;
+        bottom: 96px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: 70vw;
+        padding: 10px 18px;
+        background: rgba(4, 22, 14, 0.95);
+        border: 1px solid rgba(0, 230, 118, 0.35);
+        border-radius: 8px;
+        color: #69f0ae;
+        font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+        font-size: 12px;
+        letter-spacing: 0.5px;
+        text-align: center;
+        z-index: 6500;
+        pointer-events: none;
+      }
+
+      #vat-wait-note[hidden],
+      body.pre-entry #vat-wait-note {
+        display: none;
+      }
+
       /* 🧬 …and the page that asks before it takes anybody there. */
       #phone-app-vat-ask.active {
         align-items: center;
