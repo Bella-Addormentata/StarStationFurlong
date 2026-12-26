@@ -207,6 +207,9 @@ export function placedFurnitureIn(doc: Y.Doc, id: string): FurnitureRecord | nul
   return isFurnitureRecord(value) ? placeNow(doc, value, pieceNow) : null;
 }
 
+/** Is there such a piece in this room? (Without going through all that there is.) */
+export const hasPiece = (id: string): boolean => docAlive() && placedFurnitureIn(boundDoc!, id) !== null;
+
 /** Number of entries currently in the map (0 ⇒ unseeded — keep local defaults). */
 export function furnitureDocSize(): number {
   return docAlive() ? furnitureMap!.size : 0;
