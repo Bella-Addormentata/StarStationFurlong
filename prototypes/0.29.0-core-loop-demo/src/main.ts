@@ -52,6 +52,7 @@ import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
 import type * as Y from "yjs";
+import { encodeStateVector } from "yjs";
 import { NetworkProvider } from "./network/NetworkProvider";
 import { clearFaucetRoom, closeFaucetRoom, failFaucetRequest, formatMojos, latestFaucetStatus, latestWalletError, openFaucetRoom, parseFaucetReply, setFaucetReply, subscribeFaucet } from "./faucetDish";
 import { qrSvg } from "./qrCode";
@@ -618,6 +619,7 @@ import {
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import { playerAskedAt, playerAskedFor, playerIsIn, playerWaitsFor } from "./roomAsked";
 import { RoomWait } from "./roomWait";
+import { SETTLE_MS, VAT_LINE_MAP, VatPlace, vatHolders, waitLine, type LineMap, type VatGuest } from "./vatLine";
 import { VAT_LOOK_MS, vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
 import {
   refreshExteriorView,
@@ -5538,6 +5540,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   } catch (err) {
     console.warn("[robots] what they dug till now is not written down:", err);
   }
+  vatPlace?.place.drop(); // 🧬 the next in line needn't wait for them
   // 🫧 The station hears that there is one player less in here, or it would count
   // them here and in the next module.
   try {
@@ -7460,6 +7463,9 @@ async function accessBeamTransport(
 function wireAdapterTransit(): void {
   world.peopleToName = peopleToName;
   world.isPlayerHere = isPlayerHere;
+  world.vatTurn = () => vatPlaceHere()?.ask();
+  world.onVatStep = onVatStep;
+  world.vatGuests = vatGuests;
   world.onAdapterTransit = (seed, departureDoorId) => {
     dropVatLook();
     void transitTo(seed, departureDoorId);
@@ -14637,6 +14643,8 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRo
     );
     return;
   }
+  const roomId = decodeBootstrapInput(seed)?.roomId;
+  if (roomId && !(await turnAtVatOf(roomId, seed))) return;
   setAccessFeedback("Entering room…");
   const result = await accessBeamTransport(seed, toRoomView);
   if (result === "busy") {
@@ -14657,6 +14665,154 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRo
   refreshAccessRoomRow();
 }
 
+// ── 🧬 The line at the clone vats (vatLine.ts) ────────────────────────────────
+
+/** The player's place in the line of the room they are in. */
+let vatPlace: { doc: Y.Doc; place: VatPlace } | null = null;
+
+/** They wait for a vat, in this room or another one, and go on playing meanwhile. */
+let vatQueue: { says: string; stop: () => void } | null = null;
+
+const vatLineIn = (doc: Y.Doc | undefined): LineMap | undefined => doc?.getMap(VAT_LINE_MAP) as LineMap | undefined;
+
+/** Undefined while nothing of the room has reached this page: no line then. */
+function vatPlaceHere(): VatPlace | undefined {
+  const sync = yjsSync;
+  if (!sync || (!sync.serverSynced && sync.doc.getMap("furniture").size === 0)) return undefined;
+  if (vatPlace?.doc !== sync.doc) {
+    vatPlace = {
+      doc: sync.doc,
+      place: new VatPlace({
+        me: getPlayerId(),
+        map: () => vatLineIn(sync.doc),
+        vats: () => world.vatIds(),
+        prefer: () => preferredSpawnVat(sync.roomId),
+        settleMs: SETTLE_MS,
+        now: () => performance.now(),
+        wall: () => Date.now(),
+      }),
+    };
+  }
+  return vatPlace.place;
+}
+
+function onVatStep(step: "in" | "out" | "gone", vatId: string): void {
+  const place = vatPlaceHere();
+  if (step === "in") place?.enter(vatId);
+  else if (step === "out") place?.leave();
+  else place?.drop();
+}
+
+/** The others who have a vat of this room, for world.ts to show. */
+function vatGuests(): VatGuest[] {
+  const place = vatPlaceHere();
+  if (!place) return [];
+  const line = place.line();
+  const players = vatPlace!.doc.getMap("players");
+  return [...vatHolders(line)].filter(([, who]) => who !== getPlayerId()).map(([vat, who]) => {
+    const lane = (players.get(who) as Partial<PlayerEntry> | undefined)?.lane;
+    return { who, vat, peer: lane ? `peer-${lane}` : null, step: line.get(who)?.step };
+  });
+}
+
+/** How long the look at another room's line may hold a trip up. */
+const VAT_LINE_LOOK_MS = 2_500;
+
+/** The turn at a vat of the room the player beams to. They wait for it where they
+ *  are. False: they called it off. A room that has no vat, or whose line can't be
+ *  read from here, is entered at once, and they wait there if they have to. */
+async function turnAtVatOf(roomId: string, seed: string): Promise<boolean> {
+  vatQueue?.stop();
+  if (activeBootstrap?.roomId === roomId) return true;
+  let doc = (): Y.Doc | undefined => passDoc(roomId);
+  let hangUp = async (): Promise<void> => {};
+  if (passState(roomId) !== "ready" || !doc()) {
+    if (!roomHostedHere(roomId) || !roomSessionDeps) return true;
+    const opening = openRoomSession(roomSessionDeps, seed);
+    const session = await Promise.race([opening, new Promise<null>((late) => setTimeout(late, VAT_LINE_LOOK_MS, null))]);
+    if (!session) {
+      void opening.then((late) => late?.close());
+      return true;
+    }
+    doc = () => (session.closed ? undefined : session.doc);
+    const before = encodeStateVector(session.doc);
+    hangUp = async () => {
+      await session.confirm(before, 1_000); // the place is kept for the way there
+      session.close();
+    };
+  }
+  const place = new VatPlace({
+    me: getPlayerId(),
+    map: () => vatLineIn(doc()),
+    vats: () => [...(doc()?.getMap("furniture") ?? [])].filter(([, item]) => (item as { kind?: unknown } | null)?.kind === "clone-vat").map(([id]) => id),
+    prefer: () => preferredSpawnVat(roomId),
+    settleMs: 0, // of two who go at the same moment, one waits there
+    now: () => performance.now(),
+    wall: () => Date.now(),
+  });
+  const goes = await vatTurnComes(place, knownRoomName(roomId), () => !doc() || place.vatless, () => activeBootstrap?.roomId === roomId);
+  await hangUp();
+  return goes;
+}
+
+/** …and at one of the room they are in. */
+async function turnAtVatHere(): Promise<boolean> {
+  vatQueue?.stop();
+  const place = vatPlaceHere();
+  const doc = yjsSync?.doc;
+  return !place || world.getPlayer().isVatBound() || vatTurnComes(place, "", () => place.vatless, () => yjsSync?.doc !== doc);
+}
+
+/** Waits, with the notice up, until a vat is the player's: true. `free`: there is
+ *  nothing to wait for after all. `over`: they went by another way meanwhile. */
+function vatTurnComes(place: VatPlace, room: string, free: () => boolean, over: () => boolean): Promise<boolean> {
+  if (free() || place.ask()) return Promise.resolve(true);
+  return new Promise((done) => {
+    const end = (goes: boolean): void => {
+      clearInterval(timer);
+      if (vatQueue === queue) vatQueue = null;
+      if (!goes) place.drop();
+      paintVatWait();
+      done(goes);
+    };
+    const queue = { says: waitLine(place.where(), room), stop: () => end(false) };
+    const timer = setInterval(() => {
+      if (over()) return end(false);
+      if (free()) return end(true);
+      // One who walks through a door just now goes once they are through.
+      if (place.ask() && !transitInProgress && !world.getPlayer().isInAdapterTransit()) return end(true);
+      queue.says = waitLine(place.where(), room);
+      paintVatWait();
+    }, 250);
+    vatQueue = queue;
+    paintVatWait();
+  });
+}
+
+/** The notice, on the screen and in ACCESS. */
+function paintVatWait(): void {
+  paintVatButton();
+  const place = world.waitsForVat() ? vatPlaceHere() : undefined;
+  const says = vatQueue?.says || (place && waitLine(place.where()));
+  let note = document.getElementById("vat-wait-note");
+  if (!note) {
+    if (!says) return;
+    note = document.createElement("div");
+    note.id = "vat-wait-note";
+    note.setAttribute("role", "status");
+    document.body.appendChild(note);
+  }
+  note.hidden = !says;
+  const text = says ? `🧬 ${says}` : "";
+  if (note.textContent !== text) note.textContent = text;
+}
+
+window.setInterval(() => {
+  if (!world) return;
+  vatPlace?.place.step();
+  if (vatQueue || world.waitsForVat() || document.getElementById("vat-wait-note")?.hidden === false) paintVatWait();
+}, 250);
+
 // ── 🧬 BACK TO MY CLONE VAT (vatTrip.ts) ─────────────────────────────────────
 
 /** The home that gave no answer to the last look. */
@@ -14671,6 +14827,7 @@ function vatTripNow(home: PlayerHome | null = homeAtVat()): VatTripFacts {
     pass: !!home?.pass || wayInto(roomId) !== null,
     looking: roomWait.forVat && roomWait.roomId === roomId,
     silent: vatTripSilentId === roomId && passState(roomId) !== "ready", // it may have answered since
+    ...(vatQueue ? { waiting: vatQueue.says } : {}),
   };
 }
 
@@ -14696,11 +14853,12 @@ function paintVatButton(): void {
 async function backToMyVat(putPhoneAway: () => void): Promise<void> {
   const home = homeAtVat();
   const step = vatTripStep(vatTripNow(home));
-  if (!home || step === "none") return paintVatButton();
   if (step === "stop") {
     roomWait.clear();
+    vatQueue?.stop();
     return paintVatButton();
   }
+  if (!home || step === "none") return paintVatButton();
   if (transitInProgress || world.getPlayer().isInAdapterTransit()) {
     showHint("You are between two rooms. Try again once you are through.", 4000);
     return;
@@ -14711,7 +14869,8 @@ async function backToMyVat(putPhoneAway: () => void): Promise<void> {
   const say = (msg: string) => showHint(msg, 4000);
   if (step === "wake") {
     putPhoneAway();
-    return wakeInThisRoom();
+    if (await turnAtVatHere()) await wakeInThisRoom();
+    return;
   }
   if (step === "look") {
     const added = addPass(vatTripPass(home), home.name);

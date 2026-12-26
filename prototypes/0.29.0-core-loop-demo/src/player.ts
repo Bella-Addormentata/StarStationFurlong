@@ -3004,6 +3004,29 @@ export class Player {
     );
   }
 
+  /**
+   * Out of a vat that did not open, or that others had for too long: the held
+   * clone stands on a free spot in the room, rather than soft-locking the
+   * session (or being left inside the glass); the vat, still shut, seals. With
+   * nowhere free in the room it stays held and the watchdog re-arms.
+   */
+  public stepOutBesideVat(): void {
+    if (this.vatPhase !== "HOLD") return;
+    const spot = this._spotClearOfVat();
+    this.vatHoldTimer = 0;
+    if (!spot) return;
+    this.mesh.position.x = spot.x;
+    this.mesh.position.z = spot.z;
+    this._releaseVat();
+    this._sealVat();
+  }
+
+  /** The hold goes on for as long as the player has not looked into the room:
+   *  that is no vat that fails to open. */
+  public keepHeldInVat(): void {
+    this.vatHoldTimer = 0;
+  }
+
   /** True while the spawn choreography owns the avatar. */
   public isVatSpawning(): boolean {
     return this.vatPhase !== "NONE";
@@ -3199,21 +3222,8 @@ export class Player {
     if (this.vatPhase === "HOLD") {
       this.character.setState("idle", this.vatFacing);
       this.vatHoldTimer += deltaTime;
-      if (this.vatHoldTimer >= this.VAT_HOLD_TIMEOUT) {
-        // Watchdog: the vat never opened (handle lost mid-cycle?) — step the
-        // clone out to a free spot rather than soft-locking the session (or
-        // leaving it inside the glass); the vat, still shut, seals. With
-        // nowhere free in the room it stays held and the watchdog re-arms.
-        const spot = this._spotClearOfVat();
-        if (spot) {
-          this.mesh.position.x = spot.x;
-          this.mesh.position.z = spot.z;
-          this._releaseVat();
-          this._sealVat();
-        } else {
-          this.vatHoldTimer = 0;
-        }
-      }
+      // Watchdog: the vat never opened (handle lost mid-cycle?).
+      if (this.vatHoldTimer >= this.VAT_HOLD_TIMEOUT) this.stepOutBesideVat();
       return;
     }
     if (this.vatPhase === "WAIT_CLEAR") {

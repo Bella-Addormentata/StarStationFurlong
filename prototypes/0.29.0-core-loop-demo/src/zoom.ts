@@ -842,7 +842,8 @@ export class MultiScaleZoomView {
           // Render dynamic avatar mesh fading (opacity reduces as we approach)
           const playerChar = (window as any).world?.getPlayer();
           if (playerChar && playerChar.mesh) {
-            playerChar.mesh.visible = true; // keep visible during transition
+            // Seen until the view is there, unless the clone waits for a vat, unseen.
+            playerChar.mesh.visible = !(window as any).world?.waitsForVat?.();
             const opacity = Math.max(0.0, 1.0 - ratio);
             playerChar.mesh.traverse((child: any) => {
               if (child instanceof THREE.Mesh && child.material) {

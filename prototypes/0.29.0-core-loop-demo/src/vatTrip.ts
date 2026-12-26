@@ -35,17 +35,21 @@ export interface VatTripFacts {
   looking: boolean;
   /** The last look ended without an answer. */
   silent: boolean;
+  /** The player waits for a vat, there or in another room (vatLine.ts): what the
+   *  notice says. */
+  waiting?: string;
 }
 
 /** What a press does.
  *  - `none`: nothing leads there (the button is off);
- *  - `stop`: the look is called off;
+ *  - `stop`: the look, or the wait for a vat, is called off;
  *  - `wake`: the player is home: back into the vat;
  *  - `beam`: straight there;
  *  - `look`: the home is asked for, and the player goes once it answers. */
 export type VatTripStep = 'none' | 'stop' | 'wake' | 'beam' | 'look';
 
 export function vatTripStep(f: VatTripFacts): VatTripStep {
+  if (f.waiting) return 'stop';
   if (!f.home) return 'none';
   if (f.here) return 'wake';
   if (f.looking) return 'stop';
@@ -86,8 +90,9 @@ export function vatButtonView(f: VatTripFacts): VatButtonView {
   const step = vatTripStep(f);
   const home = f.home?.name || 'your home';
   return {
-    label: step === 'stop' ? '✕ STOP LOOKING' : '🧬 BACK TO MY CLONE VAT',
+    label: f.waiting ? '✕ STOP WAITING' : step === 'stop' ? '✕ STOP LOOKING' : '🧬 BACK TO MY CLONE VAT',
     line: ((): string => {
+      if (f.waiting) return f.waiting;
       if (!f.home) return 'You have none yet: press WAKE UP HERE on a clone vat.';
       switch (step) {
         case 'none':
