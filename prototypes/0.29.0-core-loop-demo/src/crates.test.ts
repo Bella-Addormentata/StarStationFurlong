@@ -101,6 +101,18 @@ describe('what others wrote', () => {
     expect(asCrateLabel({ ...going, to: { ...to, name: 7 } })?.to?.name).toBe('a station');
     expect(asCrateLabel({ ...going, to: { ...to, again: 2 } })?.to).toEqual({ ...to, again: 2 });
     for (const again of [0, -1, 1.5, '3', null, NaN]) expect(asCrateLabel({ ...going, to: { ...to, again } })).toEqual(going);
+    // And what it pays, of as much as a crate holds, if anything.
+    const pays = (some: unknown, more = {}) => asCrateLabel({ ...going, pays: some, ...more })?.pays;
+    expect([pays({ iron: 5 }), pays({ iron: 50, helium: 2 }), pays({ iron: 51, ice: 1 })]).toEqual([oreOf({ iron: 5 }), { ...oreOf({ iron: 50 }), helium: 2 }, oreOf({ ice: 1 })]);
+    expect([pays({ iron: 0 }), pays({}), pays(7), pays(null), pays({ iron: '5' }), pays({ iron: 5 }, { to: undefined })]).toEqual(Array(6).fill(undefined));
+    expect(asCrateLabel({ ...going, pays: 7 })).not.toHaveProperty('pays');
+    // (That is over once somebody has brought it.) And who got what for that, the same way.
+    expect(asCrateLabel({ ...going, came: bo, pays: { iron: 5 } })).toEqual({ ...going, came: bo });
+    const paid = (some: unknown, more = {}) => asCrateLabel({ ...going, paid: some, ...more });
+    const five = { who: bo, ore: oreOf({ iron: 5 }) };
+    expect([paid(five), paid(five, { came: bo }), paid({ who: bo, ore: { iron: 5, ice: 51 }, more: 1 })]).toEqual([{ ...going, paid: five }, { ...going, came: bo, paid: five }, { ...going, paid: five }]);
+    expect([paid(five, { to: undefined }), ...[7, null, bo, { who: bo }, { ore: five.ore }, { who: 'bo', ore: five.ore }, { who: bo, ore: {} }, { who: bo, ore: 5 }].map((junk) => paid(junk))])
+      .toEqual([label(), ...Array(8).fill(going)]);
   });
 
   it('is read as a count, however high, with a later version’s ore in it', () => {

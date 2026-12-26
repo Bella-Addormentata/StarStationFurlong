@@ -8,8 +8,9 @@
  * somewhere, and says who took one of the player's own along (freight.ts). 🗄️ And to the player's own
  * drawer, or to a free one, and what is in one that is gone comes out here (drawersHere.ts), 🧰 as
  * does what is theirs in a trunk that is gone (trunksHere.ts), 🏬 and what the room got of what
- * others put in its racks, for who may edit it (warehouseHere.ts). ✋ And it is where who has no
- * keyboard starts to pick something up, and 🛒 where everybody gets a pallet jack (armsUI.ts).
+ * others put in its racks, for who may edit it (warehouseHere.ts), 📮 and what the player earned
+ * here (payHere.ts). ✋ And it is where who has no keyboard starts to pick something up, and 🛒 where
+ * everybody gets a pallet jack (armsUI.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
  * What it says is pinned by packApp.test.ts.
@@ -37,6 +38,7 @@ import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, pan
 import { ORES, noOre, oreList, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
+import { earned, takePay } from './payHere';
 import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
 import { BAYS } from './racks';
@@ -78,6 +80,8 @@ export interface PackPage {
   trunks: readonly Crate[];
   /** 🏬 What the room got as its share, for a player who may take that out. */
   share: OreCount;
+  /** 📮 What they earned here by bringing crates, and have not taken yet. */
+  earned: Crate;
   /** The player's key. */
   me: string;
   /** May the player put out one that was put away? */
@@ -108,7 +112,7 @@ function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string
   const [held, sack, bay] = [oreTotal(ore), isSack(id), bays.get(id)];
   return card((sack ? sackTitle : crateTitle)(label, me), crate, [
     stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
-    goesLine(label),
+    goesLine(crate),
     bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
     bay !== undefined || (stands && goesTo(label)) ? panelButton('GO TO IT', `go:${id}`) : '',
     sack && stands ? panelButton(label.by.key === me ? 'TAKE IT BACK' : 'TAKE IT', `fetch:${id}`) : '',
@@ -133,6 +137,11 @@ const trunkCard = (trunk: Crate, { pack }: PackPage): string =>
 /** 🏬 What the room got of what others put in its racks. */
 const shareCard = ({ share, pack }: PackPage): string => box('<b>THIS ROOM’S SHARE</b>', [
   panelLine(`${oreList(share)}.`, 'color:#e0e2ee;'), panelLine('It is out of what others put in the racks here.'), emptying({ id: 'share' }, 'TAKE IT', pack),
+]);
+
+/** 📮 What the player earned here, and their pack had no room for. */
+const payCard = ({ earned, pack }: PackPage): string => box('<b>WHAT YOU EARNED HERE</b>', [
+  insideLine(earned), owesLine(earned), ...(oreTotal(earned.ore) > 0 ? [panelLine('It is for the crates that you brought.'), emptying({ id: 'pay' }, 'TAKE IT', pack)] : []),
 ]);
 
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
@@ -189,6 +198,7 @@ export function packPageHtml(page: PackPage): string {
     ...drawers.map((drawer) => drawerCard(drawer, page)),
     ...page.trunks.map((trunk) => trunkCard(trunk, page)),
     oreTotal(page.share) > 0 ? shareCard(page) : '',
+    oreTotal(page.earned.ore) + oreTotal(page.earned.owes) > 0 ? payCard(page) : '',
     page.freeDrawer !== null && !drawers.some(({ stands }) => stands) ? panelButton('🗄️ GET A DRAWER UNDER A BUNK BED', `drawer:${page.freeDrawer}`) : '',
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
@@ -251,7 +261,7 @@ function page(): PackPage {
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
-    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -264,7 +274,7 @@ async function press(what: string): Promise<void> {
   else if (verb === 'go') deps.toCrate(of);
   else if (verb === 'drawer') deps.toDrawer(of);
   else if (verb === 'empty') {
-    const out = await (of === 'share' ? takeShare(deps.editsRoom) : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
+    const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
     if (typeof out === 'string') refused = moveRefusal(out);
   }
   else if (verb === 'to') to = of;

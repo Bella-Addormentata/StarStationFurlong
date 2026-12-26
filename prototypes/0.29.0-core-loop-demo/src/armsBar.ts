@@ -13,7 +13,8 @@ import { cargoList } from './cargo';
 import { MAX_CRATES } from './crates';
 import { goesTo } from './freight';
 import { escapeHtml as esc } from './htmlEscape';
-import { oreTotal } from './ore';
+import { oreAndMore, oreTotal } from './ore';
+import type { OreCount } from './ore';
 import { NOT_FOR_YOU, dueWords } from './warehouse';
 
 const COMING = 'This room is still coming in: try again in a moment.';
@@ -84,9 +85,9 @@ export function withThem(held: Held): string {
 /** What the bar is about: a player who picks something out, for their arms or their jack, who
  *  is just lifting something with that, 🏬 or putting it in the bay of a rack, or who has
  *  something with them. That stays there for now, as `why` says, or goes in this bay, and so
- *  many units of it are `due` to the room then (warehouse.ts); 📮 or it has come to where it
- *  `goes`. */
-export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number; due?: number; there?: boolean };
+ *  many units of it are `due` to the room then (warehouse.ts); 📮 or it is `there`, where it goes,
+ *  and they get this for bringing it. */
+export type BarState = { choosing: 'arms' | 'jack' } | { lifting: Held } | { putting: number } | { held: Held; why: NotDown | null; bay?: number; due?: number; there?: OreCount | null };
 
 const button = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
   strong ? 'background:#2fe6a0; border:1px solid #2fe6a0; color:#04101a; font-weight:bold;' : 'background:rgba(240,192,96,0.12); border:1px solid rgba(240,192,96,0.6); color:#f0c060;'}">${label}</button>`;
@@ -98,9 +99,11 @@ export function barHtml(state: BarState): string {
   if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
   if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
   if ('putting' in state) return bar(`🏬 Putting it in bay ${state.putting + 1}…`, button('CANCEL', 'cancel', 'Esc'));
-  const { held, why, bay, due = 0, there = false } = state;
+  const { held, why, bay, due = 0, there } = state;
   if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
-  const more = why ? `<span style="color:#ff9a7a;">${notDownWords(why)}</span>` : due > 0 ? dueWords(due, 'that') : there ? '<span style="color:#2fe6a0;">It goes here: set it down anywhere in this station.</span>' : '';
-  return bar([withThem(held), ...(more ? [more] : [])].join('<br>'),
+  const [arrives, pays] = [there && due === 0 ? 'It goes here: set it down anywhere in this station.' : '', there && oreTotal(there) > 0 ? `You get ${oreAndMore(there)} for bringing it.` : ''];
+  const good = [arrives, pays].filter(Boolean).join(' ');
+  const more = why ? [`<span style="color:#ff9a7a;">${notDownWords(why)}</span>`] : [...(due > 0 ? [dueWords(due, 'that')] : []), ...(good ? [`<span style="color:#2fe6a0;">${good}</span>`] : [])];
+  return bar([withThem(held), ...more].join('<br>'),
     button(bay === undefined ? '↻ TURN' : '↻ ANOTHER BAY', 'turn', 'R'), ...(why ? [] : [button(bay === undefined ? 'SET IT DOWN' : `PUT IT IN BAY ${bay + 1}`, 'down', 'G', true)]));
 }

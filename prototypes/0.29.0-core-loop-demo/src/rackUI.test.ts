@@ -139,7 +139,7 @@ describe('at a rack', () => {
     await press('page:bays');
     expect(reads()).not.toContain('for this room');
     const said = (): string => /data-press="put:0:([^"]*)"/.exec(host.innerHTML)![1];
-    const quote = (): string => quoteFor(inArms(), { editsRoom: () => edits });
+    const quote = (): string => quoteFor(inArms(), { editsRoom: () => edits, isAt: () => false });
     const told = [said()];
     expect(told).toEqual([quote()]);
     edits = false;

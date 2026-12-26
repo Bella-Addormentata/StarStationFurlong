@@ -8,7 +8,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 // (It watches the phone's own class names.)
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
-import { shareIdOf } from './crates';
+import { payIdOf, shareIdOf } from './crates';
 import type { Crate, Named } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, noteFreighted, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
@@ -27,7 +27,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -106,6 +106,16 @@ describe('the PACK page', () => {
     const away = { crates: [crate('crate-a', { ore: oreOf({ ice: 1 }), stands: false, label: { by: ann, at: 1, opens: [], to } })], mayPutOut: () => true };
     expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'out:crate-a']);
     expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
+  });
+
+  it('📮 has what the player earned here, as far as they have not taken it', () => {
+    expect(words()).not.toContain('EARNED');
+    const [pay, box] = [crate('pay-1', { ore: oreOf({ iron: 3, ice: 1 }) }), (said: string): string => /WHAT YOU EARNED HERE.*?(?= ✋)/.exec(said)![0]];
+    expect(box(words({ earned: pay }))).toBe('WHAT YOU EARNED HERE 3 iron ore and 1 ice. It is for the crates that you brought. TAKE IT');
+    expect(buttons({ earned: pay })).toEqual(['empty:pay', 'pick', 'jack', 'new']);
+    expect(box(words({ earned: pay, pack: oreOf({ iron: 50 }) }))).toBe('WHAT YOU EARNED HERE 3 iron ore and 1 ice. It is for the crates that you brought. Your pack is full.');
+    // Or what they took twice, and why they get nothing for the next one.
+    expect(box(words({ earned: crate('pay-1', { owes: oreOf({ iron: 2 }) }) }))).toBe('WHAT YOU EARNED HERE It is empty. 2 iron ore came out of it twice. What goes in next makes up for that first.');
   });
 
   it('puts one out again that was put away, for who may; one it cannot is left out, as is an empty one', () => {
@@ -324,6 +334,17 @@ describe('the page as it is on the phone', () => {
     noteFreighted('took', crateOf('crate-a')!, bo);
     phone().show();
     expect(reads()).toContain('📮 Bo &lt;b&gt; took your crate for Moon base along.');
+  });
+
+  it('📮 lets the player take what they earned here', async () => {
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 48 }));
+    const pay = payIdOf('home', ann.key);
+    writeCrate(pay, { by: ann, at: 0, opens: [] });
+    noteCrateCount(pay, 'other', { in: oreOf({ ice: 5 }), out: oreOf({ ice: 1 }) });
+    phone().show();
+    expect(reads()).toContain('WHAT YOU EARNED HERE');
+    await press('empty:pay');
+    expect([readPack(), crateOf(pay)?.ore, reads().includes('WHAT YOU EARNED HERE 2 ice.')]).toEqual([oreOf({ iron: 48, ice: 2 }), oreOf({ ice: 2 }), true]);
   });
 
   it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {

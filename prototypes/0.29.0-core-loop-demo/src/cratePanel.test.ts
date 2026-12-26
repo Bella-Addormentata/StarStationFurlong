@@ -33,18 +33,27 @@ const buttons = (over?: Partial<CrateState>): string[] => [...cratePanelHtml(at(
 const picked = (over: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)" aria-pressed="true"/g)].map(([, what]) => what);
 
 describe('the plate on a crate', () => {
+  const plate = (says: CrateLabel, ore: Partial<Cargo> = {}): [string, string] => plateWords(crate(ore, undefined, { label: says }));
+
   it('has its owner on it, and who else it is for, two of them by name', () => {
-    expect(plateWords(label())).toEqual(['ANN', '']);
-    expect(plateWords(label('all'))).toEqual(['ANN', 'FOR EVERYBODY']);
-    expect(plateWords(label([bo]))).toEqual(['ANN', 'FOR BO']);
-    expect(plateWords(label([bo, cy]))).toEqual(['ANN', 'FOR BO and CY <3']);
-    expect(plateWords(label([bo, cy, ann]))).toEqual(['ANN', 'FOR BO, CY <3 +1']);
+    expect(plate(label())).toEqual(['ANN', '']);
+    expect(plate(label('all'))).toEqual(['ANN', 'FOR EVERYBODY']);
+    expect(plate(label([bo]))).toEqual(['ANN', 'FOR BO']);
+    expect(plate(label([bo, cy]))).toEqual(['ANN', 'FOR BO and CY <3']);
+    expect(plate(label([bo, cy, ann]))).toEqual(['ANN', 'FOR BO, CY <3 +1']);
   });
 
   it('📮 has where it goes on it first, and then whose it is, until it is there', () => {
-    expect(plateWords(going())).toEqual(['MOON BASE', 'FROM ANN']);
-    expect([plateWords(going([bo])), plateWords(going('all'))]).toEqual([['MOON BASE', 'FROM ANN, FOR BO'], ['MOON BASE', 'FROM ANN, FOR EVERYBODY']]);
-    expect(plateWords({ ...going([bo]), came: cy })).toEqual(['ANN', 'FOR BO']);
+    expect(plate(going())).toEqual(['MOON BASE', 'FROM ANN']);
+    expect([plate(going([bo])), plate(going('all'))]).toEqual([['MOON BASE', 'FROM ANN, FOR BO'], ['MOON BASE', 'FROM ANN, FOR EVERYBODY']]);
+    expect(plate({ ...going([bo]), came: cy })).toEqual(['ANN', 'FOR BO']);
+  });
+
+  it('📮 has on it what whoever takes it there gets, as far as that is in it', () => {
+    const pays = { ...going(), pays: oreOf({ iron: 5, ice: 2 }) };
+    expect([plate(pays, { iron: 9, ice: 1 }), plate(pays), plate({ ...pays, opens: [bo] }, { iron: 5 })]).toEqual([
+      ['MOON BASE', 'FROM ANN, PAYS 5 IRON ORE AND 1 ICE'], ['MOON BASE', 'FROM ANN'], ['MOON BASE', 'FROM ANN, FOR BO, PAYS 5 IRON ORE']]);
+    expect(plate({ ...pays, came: cy }, { iron: 9 })).toEqual(['ANN', '']);
   });
 });
 
@@ -211,6 +220,21 @@ describe('the panel', () => {
     expect([sends(there), picked({ ...there, stops: [mars] })]).toEqual([[], ['for:nobody', 'send:']]);
     // That is for nobody else to say.
     expect(sends({ ...sent, me: 'bo-key', stops: [mars, moon] })).toEqual([]);
+  });
+
+  it('📮 has its owner say what whoever takes it there gets, of what there is enough of in it', () => {
+    const pays = (cargo: Partial<Cargo>, pay?: Partial<Cargo>, more: Partial<CrateLabel> = {}): Partial<CrateState> =>
+      ({ crate: crate(cargo, [], { label: { ...going(), ...(pay && { pays: oreOf(pay) }), ...more } }) });
+    const [all, on] = [buttons, picked].map((which) => (over: Partial<CrateState>): string[] => which(over).filter((what) => what.startsWith('pay:')));
+    expect(all(pays({ iron: 12, ice: 5, silica: 4, beam: 30 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);
+    expect(words(pays({ iron: 12, ice: 5 }))).toMatch(/to who may not open it\. WHOEVER TAKES IT THERE GETS, out of it NOTHING 5 IRON ORE 10 IRON ORE 5 ICE$/);
+    expect(all(pays({ iron: 50 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:iron:20']);
+    expect([on(pays({ iron: 20 })), on(pays({ iron: 20 }, { iron: 5 })), on(pays({ iron: 20, ice: 5 }, { ice: 5 }))]).toEqual([['pay:'], ['pay:iron:5'], ['pay:ice:5']]);
+    // Of what it says by now there may be less, or it may be what a later version of the game lets one say.
+    expect([all(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 20, ice: 5 }, { iron: 5, ice: 5 })), on(pays({ iron: 20 }, { iron: 7 }))]).toEqual([['pay:'], [], [], []]);
+    expect(words(pays({ iron: 2 }, { iron: 5 }))).toContain('📮 It goes to Moon base. Whoever takes it there gets 2 iron ore out of it. IN IT');
+    // There is nothing to say as long as there is not enough in it, or it goes nowhere, or by anybody else.
+    expect([all(pays({ iron: 4 })), all({ stops: [moon], crate: crate({ iron: 20 }) }), all(pays({ iron: 20 }, undefined, { came: bo })), all({ ...pays({ iron: 20 }, { iron: 5 }), me: 'bo-key' })]).toEqual([[], [], [], []]);
   });
 
   it('📮 says where it goes, or who brought it', () => {

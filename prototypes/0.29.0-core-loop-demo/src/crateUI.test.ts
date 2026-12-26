@@ -151,6 +151,12 @@ it('📮 lets the owner send it to one of the stops, and keep it again', async (
   expect(panel.innerHTML).toContain('SEND IT TO');
   await press('send:mars-dock');
   expect([to(), panel.innerHTML.includes('It goes to Mars.')]).toEqual([{ ...mars, at: expect.any(Number) }, true]);
+  // What that pays, of what is in it, and then nothing.
+  await moveCargo(id, 'in', 'iron', 12, { left: () => Infinity, editsRoom: () => false, back: noOre() });
+  await press('pay:iron:10');
+  expect([crateOf(id)!.label.pays, panel.innerHTML.includes('Whoever takes it there gets 10 iron ore out of it.')]).toEqual([oreOf({ iron: 10 }), true]);
+  await press('pay:');
+  expect(crateOf(id)!.label.pays).toBeUndefined();
   // A ferry has other stops by now.
   stops = [mars];
   await press('send:moon-dock');
@@ -163,6 +169,11 @@ it('📮 lets the owner send it to one of the stops, and keep it again', async (
   expect(other.panel.innerHTML).not.toContain('SEND IT TO');
   await other.press('send:mars-dock');
   expect(to()).toBeUndefined();
+  play({ key: 'ann-key', name: 'Ann' }, {});
+  await press('send:mars-dock');
+  play(bo, {});
+  await other.press('pay:iron:10');
+  expect(crateOf(id)!.label.pays).toBeUndefined();
   stops = [];
 });
 

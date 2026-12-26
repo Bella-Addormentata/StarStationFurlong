@@ -212,7 +212,7 @@ describe('the ore pack', () => {
     const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
     const move = (way: 'in' | 'out', iron: number, known = none) => moveCrated({ id: 'crate-a', label }, 'home', way, oreOf({ iron }), known);
     expect(move('in', 31)).toBeNull();
-    expect(move('in', 12)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: noOre() } });
+    expect(move('in', 12)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: noOre() }, gave: [] });
     expect(move('out', 5)?.all).toEqual({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }) });
     expect(readPack().iron).toBe(23);
     expect(move('out', PACK_LIMIT - 22)).toBeNull();
@@ -265,19 +265,26 @@ describe('the ore pack', () => {
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
     const [from, to] = [{ id: 'crate-a', label }, { id: 'share-b', label: { ...label, at: 0 } }];
     const put = (iron: number, gives: number, known = none, toKnown = none) =>
-      moveCrated(from, 'home', 'in', oreOf({ iron }), known, undefined, { settles: iron, gives: { ...to, ore: oreOf({ iron: gives }), parts: iron * 2, known: toKnown } });
-    expect(put(12, 1)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: oreOf({ iron: 1 }), tally: 12 }, gave: { in: oreOf({ iron: 1 }), out: noOre(), tally: 24 } });
+      moveCrated(from, 'home', 'in', oreOf({ iron }), known, undefined, { settles: iron, gives: [{ ...to, ore: oreOf({ iron: gives }), parts: iron * 2, known: toKnown }] });
+    expect(put(12, 1)).toEqual({ pack: 'p', all: { in: oreOf({ iron: 12 }), out: oreOf({ iron: 1 }), tally: 12 }, gave: [{ ...to, all: { in: oreOf({ iron: 1 }), out: noOre(), tally: 24 } }] });
     expect(readPack()).toEqual(oreOf({ iron: 18 }));
     // It goes on from the room's word on either, where that says more than its own.
     const passed = put(3, 1, () => ({ in: oreOf({ iron: 12 }), out: oreOf({ iron: 5 }), tally: 9 }), () => ({ in: oreOf({ iron: 9, ice: 1 }), out: oreOf({ iron: 9 }), tally: 100 }))!;
-    expect(passed).toEqual({ pack: 'p', all: { in: oreOf({ iron: 15 }), out: oreOf({ iron: 6 }), tally: 15 }, gave: { in: oreOf({ iron: 10, ice: 1 }), out: oreOf({ iron: 9 }), tally: 106 } });
-    const book = [['crate-a', { ...passed.all, room: 'home', label }], ['share-b', { ...passed.gave, room: 'home', label: to.label }]];
+    expect(passed).toEqual({ pack: 'p', all: { in: oreOf({ iron: 15 }), out: oreOf({ iron: 6 }), tally: 15 }, gave: [{ ...to, all: { in: oreOf({ iron: 10, ice: 1 }), out: oreOf({ iron: 9 }), tally: 106 } }] });
+    const book = [['crate-a', { ...passed.all, room: 'home', label }], ['share-b', { ...passed.gave[0].all, room: 'home', label: to.label }]];
     expect([readPack(), [...cratedAll().crates]]).toEqual([oreOf({ iron: 15 }), book]);
     // Where it cannot be kept, there is nothing of either.
     full = true;
     expect([put(5, 1), readPack(), [...cratedAll().crates]]).toEqual([null, oreOf({ iron: 15 }), book]);
-    // What is taken out again counts for as much as it says.
+    // 📮 Some of it may come out of there again, right into the pack, and it may go on into more than one.
     full = false;
+    const pay = { id: 'pay-c', label: { ...label, at: 0 }, ore: oreOf({ iron: 4 }), fits: oreOf({ iron: 3 }), known: () => ({ in: oreOf({ iron: 9 }), out: oreOf({ iron: 9 }) }) };
+    const both = moveCrated(from, 'home', 'in', oreOf({ iron: 9 }), none, undefined, { settles: 9, gives: [{ ...to, ore: oreOf({ iron: 1 }), parts: 18, known: none }, pay] })!;
+    expect([both.all, both.gave.map(({ id, all }) => [id, all])]).toEqual([{ in: oreOf({ iron: 24 }), out: oreOf({ iron: 11 }), tally: 24 }, [
+      ['share-b', { in: oreOf({ iron: 11, ice: 1 }), out: oreOf({ iron: 9 }), tally: 124 }], ['pay-c', { in: oreOf({ iron: 13 }), out: oreOf({ iron: 12 }) }]]]);
+    expect([readPack(), [...cratedAll().crates].map(([id, { out }]) => [id, out.iron])]).toEqual([oreOf({ iron: 9 }), [['crate-a', 11], ['share-b', 9], ['pay-c', 12]]]);
+    store.set(KEY, JSON.stringify({ iron: 15, id: 'p', crates: Object.fromEntries(book) }));
+    // What is taken out again counts for as much as it says.
     expect(moveCrated(from, 'home', 'out', oreOf({ iron: 4 }), none, undefined, { settles: 2 })?.all.tally).toBe(17);
     expect(moveCrated(from, 'home', 'out', oreOf({ iron: 4 }), none)?.all.tally).toBe(17);
     // It forgets no crate for it that a room may not have for good yet, however many there are.
@@ -319,12 +326,13 @@ describe('the ore pack', () => {
     expect(inArms()).toEqual(crate);
     const put = { kind: 'cargo-crate' as const, x: 1, z: 2, rot: 0 as const, label, bay: 'rack:1' };
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
-    const gives = { id: 'share-b', label: { ...label, at: 0 }, ore: oreOf({ ice: 1 }), parts: 30, known: none };
+    const to = { id: 'share-b', label: { ...label, at: 0 } };
+    const gives = [{ ...to, ore: oreOf({ ice: 1 }), parts: 30, known: none }];
     full = true;
     expect([movePiece(null, { room: 'home', id: 'crate-a', put }, () => ({ last: 0, count: none() }), { settles: 20, gives }), inArms(), cratedAll().crates.size]).toEqual([null, crate, 0]);
     full = false;
     const down = movePiece(null, { room: 'home', id: 'crate-a', put }, () => ({ last: 0, count: none() }), { settles: 20, gives });
-    expect(down).toMatchObject({ all: { in: oreOf({ ice: 20 }), out: oreOf({ ice: 1 }), tally: 20 }, gave: { in: oreOf({ ice: 1 }), out: noOre(), tally: 30 } });
+    expect(down).toMatchObject({ all: { in: oreOf({ ice: 20 }), out: oreOf({ ice: 1 }), tally: 20 }, gave: [{ ...to, all: { in: oreOf({ ice: 1 }), out: noOre(), tally: 30 } }] });
     expect([inArms(), [...cratedAll().crates].map(([id, { tally }]) => [id, tally]), readPack()]).toEqual([null, [['crate-a', 20], ['share-b', 30]], oreOf({ iron: 30 })]);
   });
 
@@ -334,7 +342,7 @@ describe('the ore pack', () => {
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
     const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
     const move = (id: string, room: string, way: 'in' | 'out', more: Partial<Cargo>, parts = none) => moveCrated({ id, label }, room, way, cargo(more), none, parts);
-    expect(move('crate-a', 'home', 'in', { beam: 60 })).toEqual({ pack: 'p', all: { in: cargo({ beam: 60 }), out: noOre() }, parts: { in: cargo({ beam: 60 }), out: noOre() } });
+    expect(move('crate-a', 'home', 'in', { beam: 60 })).toEqual({ pack: 'p', all: { in: cargo({ beam: 60 }), out: noOre() }, gave: [], parts: { in: cargo({ beam: 60 }), out: noOre() } });
     // (The pack is full, and that is all the same to them.)
     expect(move('crate-b', 'home', 'out', { pipe: 9 })?.parts).toEqual({ in: cargo({ beam: 60 }), out: cargo({ pipe: 9 }) });
     move('crate-a', 'barn', 'out', { beam: 5 });
@@ -378,7 +386,7 @@ describe('the ore pack', () => {
     const { crates } = cratedAll();
     expect([crates.size, [...crates.keys()].slice(0, 3), crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-2'], sides['swap-1b']]);
     // (Nor as ore goes on into a second one, or for another mat.)
-    moveCrated({ id: 'crate-c', label }, 'home', 'in', oreOf({ iron: 2 }), none, undefined, { gives: { id: 'share-x', label, ore: oreOf({ iron: 1 }), parts: 1, known: none } });
+    moveCrated({ id: 'crate-c', label }, 'home', 'in', oreOf({ iron: 2 }), none, undefined, { gives: [{ id: 'share-x', label, ore: oreOf({ iron: 1 }), parts: 1, known: none }] });
     moveCrated({ id: 'swap-2a', label }, 'home', 'in', oreOf({ iron: 1 }), none);
     expect([cratedAll().crates.size, [...cratedAll().crates.keys()].slice(0, 3), cratedAll().crates.get('swap-1b')]).toEqual([1026, ['swap-1a', 'swap-1b', 'crate-5'], sides['swap-1b']]);
   });
@@ -425,7 +433,7 @@ describe('the ore pack', () => {
     const chair: Carried = { kind: 'armchair-left', id: 'chair', room: 'home' };
     const put = { kind: 'armchair-left' as const, x: 1, z: 2, rot: 3 as const };
     expect([inArms(), movePiece(null, { room: 'home', id: 'chair', put }, new_)]).toEqual([null, null]);
-    expect(movePiece(chair, { room: 'home', id: 'chair' }, new_)).toEqual({ pack: 'p', move: { n: 1, room: 'home', id: 'chair' }, all: null });
+    expect(movePiece(chair, { room: 'home', id: 'chair' }, new_)).toEqual({ pack: 'p', move: { n: 1, room: 'home', id: 'chair' }, all: null, gave: [] });
     expect([inArms(), movePiece({ ...chair, id: 'other' }, { room: 'home', id: 'other' }, new_)]).toEqual([chair, null]);
     // Whatever else is written meanwhile.
     stowOre('iron');
@@ -443,11 +451,11 @@ describe('the ore pack', () => {
     // The room knows of more than the pack does.
     const known = () => ({ last: 6, count: { in: oreOf({ iron: 12 }), out: oreOf({ ice: 1 }) } });
     const up = { in: oreOf({ iron: 12 }), out: oreOf({ iron: 9, ice: 1 }) };
-    expect(movePiece(what, { room: 'home', id: 'crate-a' }, known)).toEqual({ pack: 'p', move: { n: 7, room: 'home', id: 'crate-a' }, all: up });
+    expect(movePiece(what, { room: 'home', id: 'crate-a' }, known)).toEqual({ pack: 'p', move: { n: 7, room: 'home', id: 'crate-a' }, all: up, gave: [] });
     expect(cratedAll().crates).toEqual(new Map([['crate-a', { ...up, room: 'home', label }]]));
     const put = { kind: 'cargo-crate' as const, x: 1, z: 2, rot: 0 as const, label };
     const down = { in: oreOf({ iron: 9 }), out: noOre() };
-    expect(movePiece(null, { room: 'next', id: 'crate-b', put }, () => ({ last: 0, count: { in: noOre(), out: noOre() } }))).toEqual({ pack: 'p', move: { n: 8, room: 'next', id: 'crate-b', put }, all: down });
+    expect(movePiece(null, { room: 'next', id: 'crate-b', put }, () => ({ last: 0, count: { in: noOre(), out: noOre() } }))).toEqual({ pack: 'p', move: { n: 8, room: 'next', id: 'crate-b', put }, all: down, gave: [] });
     expect(cratedAll().crates.get('crate-b')).toEqual({ ...down, room: 'next', label });
     expect(readPack().iron).toBe(4);
     // And the pack knows of more than the room does.

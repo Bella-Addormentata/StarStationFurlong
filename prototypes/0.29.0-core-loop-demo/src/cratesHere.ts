@@ -21,7 +21,7 @@ import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isSw
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
-import { endOf, goesTo, sent } from './freight';
+import { endOf, goesTo, priced, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
@@ -289,6 +289,12 @@ export function sendTo(id: string, place: Place | null, now = Date.now()): void 
  *  otherwise.) */
 function callOff({ label }: Crate): void {
   if (label.to) void withPack(() => noteOver([endOf(label, label.came ?? me())]));
+}
+
+/** 📮 And let whoever takes it there have so much of what is in it. */
+export function payFor(id: string, pays: OreCount): void {
+  const crate = crateOf(id);
+  if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)) writeCrate(id, priced(crate.label, pays));
 }
 
 /** May the player take the crate itself away? An empty one: whose it is, and who may edit

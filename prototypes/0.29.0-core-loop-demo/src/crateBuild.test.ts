@@ -10,7 +10,7 @@ import type { Crate } from './crates';
 import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
 import { MATERIAL_LOOKS } from './materialShapes';
-import { noOre, oreInfo } from './ore';
+import { noOre, oreInfo, oreOf } from './ore';
 
 /** What is written on the plate, with the size of each line, and what colour it is. */
 let written: string[] = [];
@@ -164,4 +164,11 @@ it('📮 has another plate as long as it is on its way, with where it goes on it
   written = [];
   showCrate(group, { ...plain, label: { ...plain.label, to, came: { key: 'bo-key', name: 'Bo' } } });
   expect([written, ground]).toEqual([['ANN 46px'], dark]);
+  // What it pays is on there too, as long as there is that much in it.
+  const pays = (iron: number): string => {
+    written = [];
+    showCrate(group, { ...crate({ iron }), label: { ...plain.label, to, pays: oreOf({ iron: 5 }) } });
+    return written[1].replace(/ \d+px$/, '');
+  };
+  expect([pays(9), pays(2), pays(0)]).toEqual(['FROM ANN, PAYS 5 IRON ORE', 'FROM ANN, PAYS 2 IRON ORE', 'FROM ANN']);
 });
