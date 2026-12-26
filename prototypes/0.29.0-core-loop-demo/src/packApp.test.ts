@@ -137,7 +137,7 @@ describe('giving some of what is in the pack to somebody', () => {
   it('is one way of two: 🤝 the other is a swap, and one that is on has a box with what lies there and the way to it', () => {
     const [none, sides] = [noOre(), { a: 'swap-xa', b: 'swap-xb' }];
     const swap: Swap = {
-      mat: 'mat-x', on: sides, out: true, other: bo, side: 'b', deal: { n: 0, made: [], gave: { a: none, b: none } }, put: 0, said: {},
+      mat: 'mat-x', on: sides, out: true, other: bo, side: 'b', deal: { n: 0, made: new Map(), gave: { a: none, b: none } }, put: 0, at: 'p', said: {},
       lie: { a: none, b: none }, waits: { a: none, b: none }, owes: { put: none, get: none }, ok: { a: false, b: false }, bound: false, asked: false,
     };
     const to = { pack, people: [bo, cy], gives };
@@ -403,7 +403,7 @@ describe('the page as it is on the phone', () => {
       doc.getMap('crates').set(`pack:${on.b}:cy`, { in: oreOf({ ice: 3 }), out: noOre(), by: 'cy-key' });
       alone.show();
       expect(reads()).toMatch(/YOUR SWAP WITH CY Cy put down 3 ice\. LAY THE MAT OUT AGAIN/);
-      noteMade(mat, { n: 0, a: noOre(), b: oreOf({ ice: 3 }), before: { a: noOre(), b: noOre() } });
+      noteMade(mat, 'p', { n: 0, a: noOre(), b: oreOf({ ice: 3 }), before: { a: noOre(), b: noOre() } });
       alone.show();
       expect(reads()).toMatch(/YOUR SWAP WITH CY 3 ice on Cy’s side: that is yours now\. LAY THE MAT OUT AGAIN/);
     });

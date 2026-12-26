@@ -3,14 +3,14 @@
  * of it (swaps.ts).
  *
  *   `said:<mat>:<side>` → what the player on that side said last: OK to what lay there, or that
- *                        they take that back. Nobody else writes that
- *   `made:<mat>:<n>`    → what changed hands in the `n`th round, and all that had before it.
- *                        Written by the game of the one who decides, and never again: it is what
- *                        the other had said OK to, so two computers of theirs would write the
- *                        same. (The last few are enough, as they have down what was before them.
- *                        The others are taken out)
- *   `off:<mat>:<n>`     → nothing did in that round, as the other was let go. (Only the last of
- *                        these matters. The others are taken out.)
+ *                        they don't, or not any more. Nobody else writes that. For the one who
+ *                        decides it also says at which computer they are
+ *   `made:<mat>:<pack>` → what changed hands in the last round that the one who decides made with
+ *                        this pack of theirs, and all that did in those they made with it before.
+ *                        Only the game with that pack writes this, and it has it down as well
+ *                        (orePack.ts), so it is the same or more each time
+ *   `off:<mat>:<n>`     → nothing did in the `n`th round, as the other was let go. (Only the last
+ *                        of these matters. The others are taken out.)
  *
  * What lies on either side is in a crate of its own (cratesDoc.ts), and where the mat is in the
  * `furniture` map.
@@ -22,9 +22,7 @@ import type * as Y from 'yjs';
 import { asRound, asSaid, dealOf } from './swaps';
 import type { Deal, Round, Said, Side } from './swaps';
 
-const ROUND = /^(made|off):(mat-\w{1,16}):(\d{1,15})$/;
-/** So many rounds back the room has down what changed hands in each. */
-export const KEPT = 8;
+const ROUND = /^(?:made:(mat-\w{1,16}):(\w{1,16})|off:(mat-\w{1,16}):(\d{1,15}))$/;
 
 let boundDoc: Y.Doc | null = null;
 /** What came of it at each mat. (Read once, for as long as nothing changes.) */
@@ -58,27 +56,22 @@ export function subscribeSwaps(listener: () => void): () => void {
 
 /** What came of it at each mat of the room that has this doc. */
 export function dealsIn(doc: Y.Doc): ReadonlyMap<string, Deal> {
-  const all = new Map<string, { made: Round[]; off: number[] }>();
+  const all = new Map<string, { made: Map<string, Round>; off: number[] }>();
+  const at = (mat: string) => all.get(mat) ?? all.set(mat, { made: new Map(), off: [] }).get(mat)!;
   for (const [key, value] of doc.getMap('swaps').entries()) {
-    const [, what, mat, n] = ROUND.exec(key) ?? [];
-    if (!what) continue;
-    const at = all.get(mat) ?? all.set(mat, { made: [], off: [] }).get(mat)!;
-    const round = asRound({ ...value as object, n: Number(n) });
-    if (what === 'off') at.off.push(Number(n));
-    else if (round) at.made.push(round);
+    const [, mat, pack, over, n] = ROUND.exec(key) ?? [];
+    const round = mat ? asRound(value) : null;
+    if (round) at(mat).made.set(pack, round);
+    if (over) at(over).off.push(Number(n));
   }
   return new Map([...all].map(([mat, { made, off }]) => [mat, dealOf(made, off)]));
 }
 
 export const dealAt = (mat: string): Deal => (swapsMap() && (seen ??= dealsIn(boundDoc!)).get(mat)) ?? dealOf();
-/** This changed hands. (Said again, by a pack that isn't sure that the room has heard, it is no
- *  news, nor if it was too long ago.) */
-export function noteMade(mat: string, { n, ...what }: Round): void {
-  const [map, known] = [swapsMap(), dealAt(mat).made.map((round) => round.n)];
-  const old = Math.max(n, ...known) - KEPT;
-  if (!map || n <= old || known.includes(n)) return;
-  map.set(`made:${mat}:${n}`, what);
-  for (const one of known) if (one <= old) map.delete(`made:${mat}:${one}`);
+/** This was the last to be made with that pack. (Said again, by one that isn't sure that the room
+ *  has heard, it is no news, nor if more was made with it since.) */
+export function noteMade(mat: string, pack: string, round: Round): void {
+  if ((dealAt(mat).made.get(pack)?.n ?? -1) < round.n) swapsMap()?.set(`made:${mat}:${pack}`, round);
 }
 /** Nothing did in this round, and it is over. */
 export function noteOff(mat: string, n: number): void {

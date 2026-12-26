@@ -5,11 +5,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { noOre, oreOf } from './ore';
 import type { Round, Said, Sides } from './swaps';
-import { KEPT, bindSwapsDoc, dealAt, dealsIn, noteMade, noteOff, noteSaid, saidAt, subscribeSwaps, swapsChanged } from './swapsDoc';
+import { bindSwapsDoc, dealAt, dealsIn, noteMade, noteOff, noteSaid, saidAt, subscribeSwaps, swapsChanged } from './swapsDoc';
 
 const sides: Sides = { a: oreOf({ iron: 10 }), b: oreOf({ ice: 5 }) };
 const none: Sides = { a: noOre(), b: noOre() };
-const said: Said = { n: 2, to: sides, put: 15, pack: 'p' };
+const said: Said = { n: 2, to: sides, put: 15, pack: 'p', at: 'q' };
 const round = (n: number, before = none, of = sides): Round => ({ n, ...of, before });
 let doc: Y.Doc;
 
@@ -27,12 +27,12 @@ describe('what two players said', () => {
 
 describe('what came of it', () => {
   it('is all that changed hands at that mat, and which round is on', () => {
-    expect(dealAt('mat-x')).toEqual({ n: 0, made: [], gave: none });
-    const more = round(4, sides, { a: oreOf({ copper: 1 }), b: oreOf({ ice: 1 }) });
-    noteMade('mat-x', round(0));
-    noteMade('mat-x', more);
-    noteMade('mat-y', round(9));
-    const deal = { n: 5, made: [round(0), more], gave: { a: oreOf({ iron: 10, copper: 1 }), b: oreOf({ ice: 6 }) } };
+    expect(dealAt('mat-x')).toEqual({ n: 0, made: new Map(), gave: none });
+    const more = round(4, none, { a: oreOf({ copper: 1 }), b: oreOf({ ice: 1 }) });
+    noteMade('mat-x', 'p', round(0));
+    noteMade('mat-x', 'q', more);
+    noteMade('mat-y', 'p', round(9));
+    const deal = { n: 5, made: new Map([['p', round(0)], ['q', more]]), gave: { a: oreOf({ iron: 10, copper: 1 }), b: oreOf({ ice: 6 }) } };
     expect([dealAt('mat-x'), dealsIn(doc).get('mat-x')]).toEqual([deal, deal]);
     noteOff('mat-x', 7);
     expect([dealAt('mat-x').n, dealAt('mat-y').n, dealAt('mat-z').n]).toEqual([8, 10, 0]);
@@ -57,29 +57,30 @@ describe('what came of it', () => {
     expect([...other.getMap('swaps').keys()].sort()).toEqual(['off:mat-x:5', 'off:mat-y:1']);
   });
 
-  it('is written down once', () => {
-    noteMade('mat-x', round(3));
+  it('is one record for each computer that any was made at, which is only ever written anew with more', () => {
+    noteMade('mat-x', 'p', round(3));
+    noteMade('mat-x', 'q', round(1));
     const before = Y.encodeStateVector(doc);
-    noteMade('mat-x', round(3));
+    // A pack says so again that was there last when that was made: that is no news…
+    for (const n of [3, 1]) noteMade('mat-x', 'p', round(n));
     expect(Y.encodeStateVector(doc)).toEqual(before);
+    // …but it is if more was made with it since.
+    noteMade('mat-x', 'p', round(7, sides));
+    expect([doc.getMap('swaps').size, dealAt('mat-x').n, dealAt('mat-x').gave]).toEqual([2, 8, { a: oreOf({ iron: 30 }), b: oreOf({ ice: 15 }) }]);
   });
 
-  it('is kept for the last few rounds, and with them all that was swapped before those', () => {
-    const made = (mat = 'mat-x'): number[] => dealAt(mat).made.map(({ n }) => n);
-    const one: Sides = { a: oreOf({ iron: 1 }), b: oreOf({ ice: 2 }) };
-    noteMade('mat-y', round(0));
-    // (One of the rounds was off.)
-    for (let n = 1; n <= KEPT + 4; n++) if (n !== 2) noteMade('mat-x', round(n, dealAt('mat-x').gave, one));
-    const [last, left] = [KEPT + 4, Array.from({ length: KEPT }, (_, i) => i + 5)];
-    expect([made(), dealAt('mat-x').gave, made('mat-y')]).toEqual([left, { a: oreOf({ iron: last - 1 }), b: oreOf({ ice: 2 * (last - 1) }) }, [0]]);
-    // A pack says so again that was there last when one of the others was made: that is no news.
-    noteMade('mat-x', round(3, none, one));
-    expect([made(), doc.getMap('swaps').has('made:mat-x:3')]).toEqual([left, false]);
-    // But it is, wherever a room has lost all but the first few.
-    bindSwapsDoc(doc = new Y.Doc());
-    noteMade('mat-x', round(1, none, one));
-    noteMade('mat-x', round(last, { a: oreOf({ iron: last - 2 }), b: oreOf({ ice: 2 * (last - 2) }) }, one));
-    expect([made(), dealAt('mat-x').gave.a.iron]).toEqual([[last], last - 1]);
+  it('forgets none of what was made at two computers without each other, nor counts any twice, whoever hears of what first', () => {
+    const other = new Y.Doc();
+    noteMade('mat-x', 'p', round(0));
+    bindSwapsDoc(other);
+    // (Many more at the one than at the other.)
+    for (let n = 0; n < 20; n++) noteMade('mat-x', 'q', round(n, { a: oreOf({ iron: 10 * n }), b: oreOf({ ice: 5 * n }) }));
+    for (const [to, from] of [[doc, other], [other, doc]]) Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
+    for (const one of [doc, other]) {
+      bindSwapsDoc(one);
+      noteMade('mat-x', 'q', round(4, { a: oreOf({ iron: 40 }), b: oreOf({ ice: 20 }) }));
+      expect([dealAt('mat-x').n, dealAt('mat-x').gave, one.getMap('swaps').size]).toEqual([20, { a: oreOf({ iron: 210 }), b: oreOf({ ice: 105 }) }, 2]);
+    }
   });
 
   it('is what the room has by now, for whoever hears of a change first', () => {
@@ -89,7 +90,7 @@ describe('what came of it', () => {
     expect(dealAt('mat-x').n).toBe(0);
     doc.transact(() => {
       doc.getMap('furniture').set('x', 1);
-      noteMade('mat-x', round(0));
+      noteMade('mat-x', 'p', round(0));
     });
     expect(heard).toEqual([1]);
     // (It is read once, for as long as nothing changes.)
@@ -102,13 +103,12 @@ describe('what came of it', () => {
   it('is nothing where it makes no sense', () => {
     const map = doc.getMap('swaps');
     for (const what of ['made', 'off']) for (const key of ['mat-x:', 'mat-x:-1', 'mat-x:1.5', 'mat-x:1:2', 'sack-x:1', ':1', `mat-${'x'.repeat(17)}:1`]) map.set(`${what}:${key}`, round(1));
-    map.set('xmade:mat-x:1', round(1));
-    for (const [i, wrong] of [{ ...round(1), a: 5 }, sides, 5, 'x', null].entries()) map.set(`made:mat-x:${i}`, wrong);
+    for (const key of ['xmade:mat-x:1', `made:mat-x:${'p'.repeat(17)}`, 'off:mat-x:p', 'off:mat-x:1p']) map.set(key, round(1));
+    for (const [i, wrong] of [{ ...round(1), a: 5 }, { ...round(1), n: -1 }, sides, 5, 'x', null].entries()) map.set(`made:mat-x:${i}`, wrong);
     map.set('said:mat-x:a', 'x');
-    expect([dealAt('mat-x'), saidAt('mat-x', 'a')]).toEqual([{ n: 0, made: [], gave: none }, undefined]);
-    // (Its number is in its name, whatever else it says.)
+    expect([dealAt('mat-x'), saidAt('mat-x', 'a')]).toEqual([{ n: 0, made: new Map(), gave: none }, undefined]);
     map.set('made:mat-x:1', round(7));
-    expect(dealAt('mat-x').n).toBe(2);
+    expect(dealAt('mat-x').n).toBe(8);
   });
 });
 
@@ -117,7 +117,7 @@ describe('whoever listens', () => {
     let heard = 0;
     const stop = subscribeSwaps(() => { heard++; });
     noteSaid('mat-x', 'a', said);
-    noteMade('mat-x', round(0));
+    noteMade('mat-x', 'p', round(0));
     noteOff('mat-x', 3);
     expect(heard).toBe(3);
     stop();
@@ -135,10 +135,10 @@ describe('whoever listens', () => {
   });
 
   it('hears nothing of a room that is gone', () => {
-    noteMade('mat-y', round(0));
+    noteMade('mat-y', 'p', round(0));
     expect(dealAt('mat-y').n).toBe(1);
     doc.destroy();
-    noteMade('mat-x', round(0));
+    noteMade('mat-x', 'p', round(0));
     noteSaid('mat-x', 'a', said);
     noteOff('mat-x', 2);
     expect([dealAt('mat-x').n, dealAt('mat-y').n, saidAt('mat-x', 'a')]).toEqual([0, 0, undefined]);

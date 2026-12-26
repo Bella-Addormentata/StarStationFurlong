@@ -3,15 +3,15 @@
 
 import { describe, expect, it } from 'vitest';
 import type { OreCount } from './ore';
-import { noOre, oreOf } from './ore';
-import { betweenTwo, lies, okTo, swapLines, swapPanelHtml, swapWords } from './swapPanel';
+import { noOre, oreAndMore, oreOf } from './ore';
+import { betweenTwo, okTo, swapLines, swapPanelHtml, swapWords } from './swapPanel';
 import type { SwapState } from './swapPanel';
 import type { Swap } from './swapsHere';
 
 const bo = { key: 'bo-key', name: 'Bo <b>' };
 const none = noOre();
 const swapOf = (over: Partial<Swap> = {}): Swap => ({
-  mat: 'mat-x', on: { a: 'swap-xa', b: 'swap-xb' }, out: true, other: bo, side: 'a', deal: { n: 3, made: [], gave: { a: none, b: none } }, said: {},
+  mat: 'mat-x', on: { a: 'swap-xa', b: 'swap-xb' }, out: true, other: bo, side: 'a', deal: { n: 3, made: new Map(), gave: { a: none, b: none } }, said: {}, at: 'p',
   put: 6, lie: { a: none, b: none }, waits: { a: none, b: none }, owes: { put: none, get: none }, ok: { a: false, b: false }, bound: false, asked: false, ...over,
 });
 const state = (swap: Partial<Swap> = {}, over: Partial<SwapState> = {}): SwapState =>
@@ -87,10 +87,12 @@ describe('the panel at a mat', () => {
     expect(words({}, { refused: 'Your pack cannot be saved.' })).toContain('Your pack cannot be saved. YOUR PACK');
   });
 
-  it('names what only a later version of the game knows as that', () => {
-    const more = { ...oreOf({ iron: 4 }), helium: 3 } as OreCount;
-    expect([lies(more), lies({ ...none, helium: 1 } as OreCount), lies(none)]).toEqual([
+  it('names what only a later version of the game knows as that, and never says OK to it unsaid', () => {
+    const [more, only] = [{ ...oreOf({ iron: 4 }), helium: 3 } as OreCount, { ...none, helium: 1 } as OreCount];
+    expect([oreAndMore(more), oreAndMore(only), oreAndMore(none)]).toEqual([
       '4 iron ore and 3 units of something that your game does not know yet', '1 unit of something that your game does not know yet', '']);
+    expect(words({ lie: { a: more, b: only } })).toContain(
+      'OK: 4 IRON ORE AND 3 UNITS OF SOMETHING THAT YOUR GAME DOES NOT KNOW YET FOR 1 UNIT OF SOMETHING THAT YOUR GAME DOES NOT KNOW YET');
     expect(okTo(swapOf({ lie: { ...lie, a: more } }))).not.toBe(okTo(swapOf({ lie })));
   });
 });
