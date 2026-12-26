@@ -19,12 +19,13 @@ import { bindCratesDoc, crateOf, drawerAt, unitsInCrates, whoFreighted } from '.
 import { letOpen, moveCargo, newCrate, sendTo, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer } from './drawersHere';
+import { goesWords, wayOf } from './freight';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc, buildRoomId } from './moduleBuildDoc';
 import { bindMovesDoc, lastMove } from './movesDoc';
 import { noOre, oreOf } from './ore';
-import { cratedAll, inArms, movesMade } from './orePack';
+import { cratedAll, inArms, movesMade, waysOver } from './orePack';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { askShare } from './warehouseHere';
 
@@ -359,7 +360,11 @@ describe('📮 a crate that is sent somewhere', () => {
     enter(next);
     const put = await setDown(here, rider);
     expect(put).toMatchObject({ came: false });
-    expect(crateOf((put as { id: string }).id)?.label).toEqual({ by: ann, at: 7, opens: [bo] });
+    const { label } = crateOf((put as { id: string }).id)!;
+    expect([label, goesWords(label)]).toEqual([{ by: ann, at: 7, opens: [bo], to, came: ann }, '']);
+    // It is on no way any more, and nobody else's to move.
+    play(cy);
+    expect(whyStays((put as { id: string }).id, rider)).toBe('shut');
   });
 
   it('leaves a note of who took it where it stood, for its owner, and none of them or of any other crate', async () => {
@@ -405,10 +410,16 @@ describe('📮 a crate that is sent somewhere', () => {
 
   it('is known by the pack of whoever brought it to have arrived', async () => {
     const id = await sentCrate();
+    const way = wayOf(crateOf(id)!.label);
     play(cy);
     await pickUp(id, rider);
+    // (Set down on the way it has not.)
+    await down();
+    await pickUp(id, rider);
+    expect(waysOver().size).toBe(0);
     enter(next);
     const there = await down();
+    expect([...waysOver()]).toEqual([[way, cy]]);
     expect([cratedAll().crates.get(id)?.label, cratedAll().crates.get(there)?.label]).toEqual([{ by: ann, at: 7, opens: [bo], to }, { by: ann, at: 7, opens: [bo], to, came: cy }]);
   });
 

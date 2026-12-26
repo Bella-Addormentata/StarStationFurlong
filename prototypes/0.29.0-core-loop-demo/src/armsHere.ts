@@ -20,7 +20,7 @@ import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } 
 import { me, settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { lifted, mayCarry, setDownBy } from './freight';
+import { isBrought, lifted, mayCarry, setDownBy } from './freight';
 import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
@@ -241,7 +241,7 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   const due = crate && bay ? dueOf(what, around) : null;
   const along = crate && alongIn(crateOf(id) ?? { id, owes: noOre() }, crate.ore, due, settledHere(what));
   const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: crate.ore, share: oreTotal(due.ore) }); };
-  return follow(movePiece(null, { room, id, put }, known(id), along), also) ? { id, what, came: label?.came !== undefined } : 'unsaved';
+  return follow(movePiece(null, { room, id, put }, known(id), along), also) ? { id, what, came: !!label && isBrought(label) } : 'unsaved';
 }
 
 const newName = (): string => Math.random().toString(36).slice(2, 12);

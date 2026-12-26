@@ -12,6 +12,8 @@
  * Where it goes and who brought it is on its label (crates.ts), and so goes wherever the crate
  * does. Who took it along is written down in the room that they took it from, for whose it is to
  * hear of, and so is that it arrived, by the next one who comes there and knows (freightHere.ts).
+ * That it is over their pack knows (orePack.ts), as nothing on the crate says so any more once
+ * somebody has it whom it is for.
  *
  * Pure: no DOM, no docs. Pinned by freight.test.ts.
  */
@@ -39,22 +41,22 @@ export function lifted(label: CrateLabel, key: string): CrateLabel {
   return came && mayOpen(label, key) ? sent(label, null, 0) : going;
 }
 
-/** …and once they have set it down, there or elsewhere. (Nobody has to tell the owner that they
- *  brought it themselves.) */
-export function setDownBy(label: CrateLabel, who: Named, isThere: (place: Place) => boolean): CrateLabel {
-  if (!label.to || !isThere(label.to)) return label;
-  return who.key === label.by.key ? sent(label, null, 0) : { ...label, came: who };
-}
+/** …and once they have set it down, there or elsewhere. */
+export const setDownBy = (label: CrateLabel, who: Named, isThere: (place: Place) => boolean): CrateLabel => (label.to && isThere(label.to) ? { ...label, came: who } : label);
 
-/** Is it the same crate on the same way there, wherever it is by now, and whatever it is called
- *  there? */
-export const isSameTrip = (a: CrateLabel, b: CrateLabel): boolean => a.by.key === b.by.key && a.to !== undefined && a.to.at === b.to?.at;
+/** Which way of whose crate this is, wherever that is by now, and whatever it is called there: a
+ *  name for it, or '' for one that nobody sends. */
+export const wayOf = ({ by, to }: CrateLabel): string => (to ? `${to.at} ${by.key}` : '');
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
+/** Was it somebody else who brought it there? (Nobody has to be told that whose it is did.) */
+export const isBrought = ({ by, came }: CrateLabel): boolean => came !== undefined && came.key !== by.key;
+
 /** What there is to know of that for whoever is at the crate; '' for one that nobody sends. */
-export function goesWords({ to, came }: CrateLabel): string {
-  if (came) return `${came.name} brought it here.`;
+export function goesWords(label: CrateLabel): string {
+  const { to, came } = label;
+  if (came) return isBrought(label) ? `${came.name} brought it here.` : '';
   return to ? `It goes to ${to.name}. Whoever goes there can take it along.` : '';
 }
 
@@ -81,6 +83,6 @@ export const arrivedWords = ({ by }: CrateLabel): string => `📮 ${by.name}'s c
  *  or that is on its way somewhere else; '' for any other. */
 export function sentWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, me: string): string {
   const { by, to, came } = label;
-  if (came) return `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.`;
+  if (came) return isBrought(label) ? `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.` : '';
   return to ? `📮 ${by.name} sends you a crate to ${to.name}: ${cargoList(ore)}.` : '';
 }

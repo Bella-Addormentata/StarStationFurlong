@@ -44,7 +44,7 @@ import {
   isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
-import { goesTo } from './freight';
+import { goesTo, wayOf } from './freight';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { getPlayerName } from './identity';
@@ -59,6 +59,7 @@ import { dealsIn } from './swapsDoc';
 const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16})$/;
 const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|swap)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
+const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
 /** (By when it was claimed, too, so that no such entry is ever written over: a tab that had not
  *  heard of the claim may have written it down again, as of later. cratesHere.ts settleCrates) */
@@ -299,6 +300,16 @@ export function takeAlong(id: string): void {
   if (!label || !goesTo(label)) return;
   const who: Named = { key: getIdentityPub(), name: getPlayerName() };
   noteFreighted('took', { id, label }, who.key === label.by.key ? null : who);
+}
+
+/** …and that it is here again, whatever it was called here before: nobody has it with them any more.
+ *  (Whatever became of it in here after that, it would be on its way for good otherwise.) */
+export function noteBack(label: CrateLabel): void {
+  const [map, way] = [boundDoc!.getMap('crates'), wayOf(label)];
+  for (const id of way ? [...map.keys()].flatMap((key) => TOOK.exec(key)?.[1] ?? []) : []) {
+    const was = asCrateLabel(map.get(`crate:${id}`));
+    if (was && wayOf(was) === way) for (const what of ['took', 'there', 'told']) map.delete(`${what}:${id}`);
+  }
 }
 
 /** 📮 What its owner heard of that last, and the key of who did it; or null for nothing… */

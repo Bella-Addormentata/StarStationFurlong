@@ -21,7 +21,7 @@ import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isSw
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
-import { goesTo, sent } from './freight';
+import { goesTo, sent, wayOf } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
 import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
 import { getPlayerName } from './identity';
@@ -31,7 +31,7 @@ import type { Materials } from './moduleBuild';
 import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
 import { eachOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import { cratedAll, madeFor, moveCrated, packRoom, readPack, withPack } from './orePack';
+import { cratedAll, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
 import { matOf, twinOf } from './swaps';
@@ -279,7 +279,16 @@ export function letOpen(id: string, who: 'nobody' | 'all' | Named): void {
  *  null, no longer (freight.ts). */
 export function sendTo(id: string, place: Place | null, now = Date.now()): void {
   const crate = crateOf(id);
-  if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)?.room !== place?.room) writeCrate(id, sent(crate.label, place, now));
+  if (!crate?.stands || !isMine(crate) || !roomStateHere() || goesTo(crate.label)?.room === place?.room) return;
+  callOff(crate);
+  writeCrate(id, sent(crate.label, place, now));
+}
+
+/** 📮 That is over which it was sent on, as whose it is wants something else with it, there or on the
+ *  way. (They would read for good where somebody took it along from before that it is on its way,
+ *  otherwise.) */
+function callOff({ label }: Crate): void {
+  if (label.to) void withPack(() => noteOver([[wayOf(label), label.came ?? me()]]));
 }
 
 /** May the player take the crate itself away? An empty one: whose it is, and who may edit
@@ -289,6 +298,7 @@ export const mayTakeAway = (crate: Crate, editsRoom: boolean): boolean => crate.
 export function takeAway(id: string, editsRoom: boolean): void {
   const crate = crateOf(id);
   if (!crate || !roomStateHere() || !mayTakeAway(crate, editsRoom)) return;
+  if (isMine(crate)) callOff(crate);
   goesAway(id);
   deleteFurnitureItem(id);
 }

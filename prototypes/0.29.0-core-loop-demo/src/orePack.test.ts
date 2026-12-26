@@ -3,13 +3,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cargo } from './cargo';
-import type { CrateCount } from './crates';
+import type { CrateCount, CrateLabel } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
 import type { Round } from './swaps';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, keepPack, madeFor, meltedFor, moveCrated, movePiece, movesMade, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, keepPack, madeFor, meltedFor, moveCrated, movePiece, movesMade, noteOver, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, waysOver, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -229,6 +229,27 @@ describe('the ore pack', () => {
     full = true;
     expect(move('in', 1)).toBeNull();
     expect(readPack()).toEqual(oreOf({ iron: 24, silica: 1 }));
+  });
+
+  it('📮 knows which ways of crates are over, as soon as it has to do with one that says so, the last 1024 of them', () => {
+    const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name}-key`, name }));
+    store.set(KEY, JSON.stringify({ iron: 30, id: 'p', over: { '5 Ann-key': bo, '6 Ann-key': 'Bo', '7 Ann-key': { name: 'Bo' } } }));
+    noteOver([['8 Ann-key', cy], ['9 Cy-key', ann]]);
+    expect([...waysOver()]).toEqual([['5 Ann-key', bo], ['8 Ann-key', cy], ['9 Cy-key', ann]]);
+    const label = { by: ann, at: 1, opens: [], to: { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 3 } };
+    const move = (id: string, says: CrateLabel, way: 'in' | 'out') => moveCrated({ id, label: says }, 'home', way, oreOf({ iron: 1 }), () => ({ in: noOre(), out: noOre() }));
+    move('crate-a', label, 'in');
+    expect(waysOver().size).toBe(3);
+    move('crate-b', { ...label, came: cy }, 'out');
+    expect([...waysOver()].at(-1)).toEqual(['3 Ann-key', cy]);
+    // Those stay whatever else is written, and where these can't be, there is no word of them.
+    stowOre('silica');
+    full = true;
+    noteOver([['4 Ann-key', bo]]);
+    full = false;
+    expect([...waysOver().keys()]).toEqual(['5 Ann-key', '8 Ann-key', '9 Cy-key', '3 Ann-key']);
+    noteOver(Array.from({ length: 1021 }, (_, i) => [`${100 + i} Bo-key`, bo] as const));
+    expect([waysOver().size, [...waysOver().keys()].slice(0, 2)]).toEqual([1024, ['8 Ann-key', '9 Cy-key']]);
   });
 
   it('🏬 has some of what goes into a crate go right on into another, in one go, and what that counts for', () => {
