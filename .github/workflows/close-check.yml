@@ -1,6 +1,6 @@
 name: Close check (temporary)
 
-# Temporary, on this branch only: does this branch's game end however it is asked to close?
+# Temporary, on this branch only: what becomes of the node when a player updates while the game runs?
 on:
   push:
     branches: [claude/project-thread-x6c9zs]
@@ -9,37 +9,22 @@ on:
 permissions:
   contents: read
 
-env:
-  FRONTEND: prototypes/0.29.0-core-loop-demo
-
 jobs:
-  this-branch:
+  update:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [silently, by hand]
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '${{ env.FRONTEND }}/src-tauri -> target'
-      - name: The released node, for the new app to start
+      - name: v0.60.0 runs, v0.61.0 is installed
         shell: pwsh
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          New-Item -ItemType Directory -Force "$env:FRONTEND/src-tauri/binaries" | Out-Null
-          Invoke-WebRequest https://github.com/Bella-Addormentata/StarStationFurlong/releases/download/v0.61.0/ssf-p2p-node.exe -OutFile "$env:FRONTEND/src-tauri/binaries/ssf-p2p-node-x86_64-pc-windows-msvc.exe"
-      - name: The page
-        shell: bash
-        working-directory: ${{ env.FRONTEND }}
-        run: npm ci --no-audit --no-fund && npx vite build 2>&1 | tail -3
-      - name: The app
-        shell: bash
-        run: |
-          cargo build --release --features chia-mainnet,tauri/custom-protocol --manifest-path $FRONTEND/src-tauri/Cargo.toml
-          cp $FRONTEND/src-tauri/binaries/ssf-p2p-node-x86_64-pc-windows-msvc.exe $FRONTEND/src-tauri/target/release/ssf-p2p-node.exe
-      - name: Closed in three ways
-        shell: pwsh
-        run: ./.github/close-check/close.ps1 -Dir "$env:GITHUB_WORKSPACE\prototypes\0.29.0-core-loop-demo\src-tauri\target\release"
+        run: ./.github/close-check/update.ps1 -How '${{ matrix.how }}'
+      - uses: actions/upload-artifact@v4
+        if: matrix.how == 'by hand'
+        with:
+          name: screen
+          path: C:\screen.png
+          retention-days: 1
