@@ -1,10 +1,9 @@
-# Temporary: installs the released game on this throwaway machine, cuts it off from the
-# internet, asks it to close as a script does and says what is left running.
-param([string]$Way)
+# Temporary: cuts the game in $Dir off from the internet on this throwaway machine, asks it to
+# close in three ways and says what is left running.
+param([string]$Dir)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$dir = 'C:\ssfgame'
 Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class U {
@@ -37,17 +36,14 @@ public static class U {
 }
 '@
 function Say($t) { Write-Host ("[{0:HH:mm:ss.f}] {1}" -f (Get-Date), $t) }
-$tag = 'v0.61.0'
-Invoke-WebRequest "https://github.com/Bella-Addormentata/StarStationFurlong/releases/download/$tag/StarStationFurlong_0.61.0_x64-setup.exe" -OutFile C:\setup.exe
-Start-Process C:\setup.exe -ArgumentList '/S', "/D=$dir" -Wait
 # No packet of this test leaves the machine: the game must not reach anybody's room.
-foreach ($exe in Get-ChildItem $dir -Filter *.exe) {
+foreach ($exe in Get-ChildItem $Dir -Filter *.exe) {
   New-NetFirewallRule -DisplayName "cut $($exe.Name)" -Direction Outbound -Program $exe.FullName -Action Block -Profile Any | Out-Null
 }
 Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled True
 $env:SSF_NO_DHT = '1'
-$app = "$dir\ssf-node.exe"
-Say "installed; $((Get-NetFirewallRule -DisplayName 'cut *' | Where-Object Enabled -eq True | Measure-Object).Count) rules cut the game off"
+$app = "$Dir\ssf-node.exe"
+Say "$((Get-NetFirewallRule -DisplayName 'cut *' | Where-Object Enabled -eq True | Measure-Object).Count) rules cut the game off"
 
 function Left { (Get-CimInstance Win32_Process -Filter "Name='ssf-node.exe' OR Name='ssf-p2p-node.exe' OR Name='msedgewebview2.exe'" | Group-Object Name | ForEach-Object { "$($_.Count)x $($_.Name)" }) -join ', ' }
 function Windows($p) { foreach ($w in [U]::List($p.Id)) { Say "   window $w" } }
@@ -62,38 +58,29 @@ function Watch($p, $h, $seconds, $what) {
   Say "RESULT ${what}: after $dt s the game's window is $(if ($null -ne $gone) { 'gone since {0:n1} s' -f $gone } else { 'still there' }); app $(if ($p.HasExited) { "ended ($($p.ExitCode))" } else { 'STILL RUNS' }); left: $(Left)"
 }
 
-$p = Start-Process $app -PassThru
-$t = Get-Date
-$h = [IntPtr]::Zero
-while (((Get-Date) - $t).TotalSeconds -lt 60 -and $h -eq [IntPtr]::Zero) {
-  $line = [U]::List($p.Id) | Where-Object { $_ -match "title 'StarStation" } | Select-Object -First 1
-  if ($line) { $h = [IntPtr][long]($line -split ' ')[0] } else { Start-Sleep -Milliseconds 300 }
-}
-$ui = [U]::ThreadOf($h)
-Start-Sleep 25
-Say "started, the game's window is $h on thread $ui; first thread of the process $($p.Threads[0].Id); left: $(Left)"
-Windows $p
-
-if ($Way -eq 'minimized') {
-  [U]::ShowWindowAsync($h, 6) | Out-Null; Start-Sleep 5
-  Say 'minimized:'; Windows $p
-  $p.Refresh(); Say ".NET takes $($p.MainWindowHandle) for the main window"
-  Say "CloseMainWindow: $($p.CloseMainWindow())"
-  Watch $p $h 15 'CloseMainWindow while minimized'
-  Windows $p
-  if (-not $p.HasExited) {
-    [U]::ShowWindowAsync($h, 9) | Out-Null; Start-Sleep 1
-    Say "restored; SC_CLOSE to the game's own window: $([U]::PostMessageW($h, 0x0112, 0xF060, 0))"
-    Watch $p $h 20 'then the X'
+foreach ($way in 'CloseMainWindow while minimized', 'the X', 'taskkill without /F') {
+  Say "--- $way"
+  $p = Start-Process $app -PassThru
+  $t = Get-Date
+  $h = [IntPtr]::Zero
+  while (((Get-Date) - $t).TotalSeconds -lt 60 -and $h -eq [IntPtr]::Zero) {
+    $line = [U]::List($p.Id) | Where-Object { $_ -match "title 'StarStation" } | Select-Object -First 1
+    if ($line) { $h = [IntPtr][long]($line -split ' ')[0] } else { Start-Sleep -Milliseconds 300 }
   }
-} else {
-  & taskkill /IM ssf-node.exe 2>&1 | ForEach-Object { Say "   $_" }
-  Watch $p $h 20 'taskkill without /F'
+  Start-Sleep 20
+  $http = try { (Invoke-WebRequest http://127.0.0.1:8080/api/fingerprint -TimeoutSec 3).StatusCode } catch { 'no answer' }
+  Say "started, the game's window is $h, its node says $http; left: $(Left)"
+  if ($way -eq 'the X') {
+    Say "SC_CLOSE to the game's own window: $([U]::PostMessageW($h, 0x0112, 0xF060, 0))"
+  } elseif ($way -match 'taskkill') {
+    & taskkill /IM ssf-node.exe 2>&1 | ForEach-Object { Say "   $_" }
+  } else {
+    [U]::ShowWindowAsync($h, 6) | Out-Null; Start-Sleep 4; Windows $p
+    $p.Refresh(); Say ".NET takes $($p.MainWindowHandle) for the main window; CloseMainWindow: $($p.CloseMainWindow())"
+  }
+  Watch $p $h 20 $way
+  if (-not $p.HasExited) { Windows $p; Stop-Process -Id $p.Id -Force; Get-Process ssf-p2p-node -ErrorAction SilentlyContinue | Stop-Process -Force }
+  Start-Sleep 3
 }
-if (-not $p.HasExited) {
-  Windows $p
-  $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-  if (Test-Path $cdb) { & $cdb -pv -p $p.Id -c '~0k 30; q' 2>&1 | Select-Object -Last 45 | Out-Host } else { Say 'no cdb here' }
-  Say "WM_QUIT to thread ${ui}: $([U]::PostThreadMessageW($ui, 0x0012, 0, 0))"
-  Watch $p $h 15 'then WM_QUIT'
-}
+$log = "$env:LOCALAPPDATA\StarStationFurlong\logs\game.log"
+if (Test-Path $log) { Get-Content $log -Encoding utf8 | Select-String '🚪|🛑|🏠' | ForEach-Object { Say "log: $_" } }

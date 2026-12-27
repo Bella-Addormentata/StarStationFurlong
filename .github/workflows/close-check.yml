@@ -1,6 +1,6 @@
 name: Close check (temporary)
 
-# Temporary, on this branch only: does the released game end when its window is closed?
+# Temporary, on this branch only: does this branch's game end however it is asked to close?
 on:
   push:
     branches: [claude/project-thread-x6c9zs]
@@ -9,16 +9,35 @@ on:
 permissions:
   contents: read
 
+env:
+  FRONTEND: prototypes/0.29.0-core-loop-demo
+
 jobs:
-  released:
+  this-branch:
     runs-on: windows-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [minimized, taskkill]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: The released game, asked to close
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '${{ env.FRONTEND }}/src-tauri -> target'
+      - name: The released node, for the new app to start
         shell: pwsh
-        run: ./.github/close-check/close.ps1 -Way ${{ matrix.way }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force "$env:FRONTEND/src-tauri/binaries" | Out-Null
+          Invoke-WebRequest https://github.com/Bella-Addormentata/StarStationFurlong/releases/download/v0.61.0/ssf-p2p-node.exe -OutFile "$env:FRONTEND/src-tauri/binaries/ssf-p2p-node-x86_64-pc-windows-msvc.exe"
+      - name: The page
+        shell: bash
+        working-directory: ${{ env.FRONTEND }}
+        run: npm ci --no-audit --no-fund && npx vite build 2>&1 | tail -3
+      - name: The app
+        shell: bash
+        run: cargo build --release --features chia-mainnet,tauri/custom-protocol --manifest-path $FRONTEND/src-tauri/Cargo.toml
+      - name: Closed in three ways
+        shell: pwsh
+        run: ./.github/close-check/close.ps1 -Dir "$env:GITHUB_WORKSPACE\prototypes\0.29.0-core-loop-demo\src-tauri\target\release"
