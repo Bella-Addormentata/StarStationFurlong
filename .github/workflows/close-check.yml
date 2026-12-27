@@ -37,7 +37,9 @@ jobs:
         run: npm ci --no-audit --no-fund && npx vite build 2>&1 | tail -3
       - name: The app
         shell: bash
-        run: cargo build --release --features chia-mainnet,tauri/custom-protocol --manifest-path $FRONTEND/src-tauri/Cargo.toml
+        run: |
+          cargo build --release --features chia-mainnet,tauri/custom-protocol --manifest-path $FRONTEND/src-tauri/Cargo.toml
+          cp $FRONTEND/src-tauri/binaries/ssf-p2p-node-x86_64-pc-windows-msvc.exe $FRONTEND/src-tauri/target/release/ssf-p2p-node.exe
       - name: Closed in three ways
         shell: pwsh
         run: ./.github/close-check/close.ps1 -Dir "$env:GITHUB_WORKSPACE\prototypes\0.29.0-core-loop-demo\src-tauri\target\release"
