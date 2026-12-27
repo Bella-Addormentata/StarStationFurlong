@@ -56,9 +56,12 @@ is a whole station with people in it. The room is one constant — `WELCOME_ROOM
 — and the station's layout ships beside it as
 [`defaultStation.atlas.json`](prototypes/0.29.0-core-loop-demo/src/defaultStation.atlas.json),
 so the whole station renders from space before the room has even synced. The
-file header explains how to point a build at a new station (GENERATE PASS in the
-new welcome room, paste the link, re-export the atlas from the devtools console).
-Keep the host node running: until an install has reached the welcome room once,
+file header explains how to point a build at a new station (`exportWelcomeLink()`
+in the devtools console of the new welcome room, paste the link, re-export the
+atlas the same way). The link names the room and its key and no computer. No
+particular computer has to be on, only one that has been in the room: a
+newcomer's node reads the room's list in the public DHT and dials the computers
+on it. Until an install has reached the welcome room once,
 every start with no other room to go back to docks there, and if nobody answers
 it stays docked in an empty copy of the room and keeps asking (the rules are in
 [`welcomeOnly.ts`](prototypes/0.29.0-core-loop-demo/src/welcomeOnly.ts)). On a
@@ -68,15 +71,13 @@ the room answers, BEGIN CLONING lights after 45 seconds without an answer, and i
 there throughout
 ([`firstRunSteps.ts`](prototypes/0.29.0-core-loop-demo/src/firstRunSteps.ts)). A link
 to the welcome room that another player hands a newcomer (`?seed=`) is used as
-given, with the bundled pass's routes beside its own, so the newcomer's computer
-also dials the node that link names, and on arrival it is that pass, with both
-sets of routes, that MY ROOMS keeps for the room. It no
+given, so the newcomer's computer also dials the node that link names, and on
+arrival it is that pass that MY ROOMS keeps for the room. It no
 longer falls back to a module of its own, so a new player's first room depends
-on a computer that holds the room being in reach: the one the bundled pass
-names and, on a test network, a holder found by its beacon (that path has not
-been run on two real computers yet). The
-[External Infrastructure Register](docs/TDD/ExternalInfrastructureRegister.md)
-§2 lists it with the work that ends it. Once reached, the station stays one tap
+on a computer that holds the room being in reach: any one on the room's list
+([`room_list.rs`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/src/room_list.rs)) and,
+on a test network, a holder found by its beacon (that path has not been run on two
+real computers yet). Once reached, the station stays one tap
 away in SpacePhone → ACCESS → DEFAULT STATION.
 
 ### Every other start (back to the last room)
