@@ -1,0 +1,20 @@
+name: Close check (temporary)
+
+# Temporary, on this branch only: does the released game end when its window is closed?
+on:
+  push:
+    branches: [claude/project-thread-x6c9zs]
+    paths: ['.github/workflows/close-check.yml', '.github/close-check/**']
+
+permissions:
+  contents: read
+
+jobs:
+  released:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: The released game, closed in several ways
+        shell: pwsh
+        run: ./.github/close-check/close.ps1
