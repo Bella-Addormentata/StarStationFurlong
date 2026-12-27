@@ -923,12 +923,12 @@ async fn status_under_turn(ctx: &FaucetContext<'_>, client: &impl ChainAccess, p
 /// empty-wallet check must read the owned view: a funded wallet with a heartbeat
 /// in flight is not empty, and must not TAKE a mojo (#245 review, round 2).
 #[cfg(feature = "chia-publish")]
-struct WalletView {
-    owned: Vec<Coin>,
-    spendable: Vec<Coin>,
+pub(crate) struct WalletView {
+    pub(crate) owned: Vec<Coin>,
+    pub(crate) spendable: Vec<Coin>,
     /// The height each owned coin was seen confirmed at, by coin id: what the
-    /// parking of the coins a GIVE spends records.
-    seen_at: HashMap<Bytes32, u32>,
+    /// parking of the coins a GIVE or a payment (`chia_pay`) spends records.
+    pub(crate) seen_at: HashMap<Bytes32, u32>,
     /// The listing was cut short at [`MAX_FAUCET_PAGES`]: `owned` and
     /// `spendable` are what the pages read hold, not the whole wallet.
     partial: bool,
@@ -958,6 +958,17 @@ fn dish_spending(lease: &crate::chia_publish::WalletLease, sk: &chia_bls::Secret
 
 #[cfg(feature = "chia-publish")]
 async fn wallet_view(client: &impl ChainAccess, sk: &chia_bls::SecretKey) -> Result<WalletView> {
+    wallet_view_on(&crate::chia_publish::WALLET_LEASE, client, sk).await
+}
+
+/// [`wallet_view`] against a given lease: the process-wide one in production,
+/// the test's own in a test.
+#[cfg(feature = "chia-publish")]
+pub(crate) async fn wallet_view_on(
+    lease: &crate::chia_publish::WalletLease,
+    client: &impl ChainAccess,
+    sk: &chia_bls::SecretKey,
+) -> Result<WalletView> {
     let ph = crate::chia_publish::our_puzzle_hash(sk);
     let listing = unspent_at(client, ph).await?;
     let seen_at: HashMap<Bytes32, u32> = listing.coins.iter().map(|c| (c.coin.coin_id(), c.confirmed_height)).collect();
@@ -965,7 +976,7 @@ async fn wallet_view(client: &impl ChainAccess, sk: &chia_bls::SecretKey) -> Res
     let spendable = owned
         .iter()
         .copied()
-        .filter(|c| !crate::chia_publish::WALLET_LEASE.is_taken(&c.coin_id()))
+        .filter(|c| !lease.is_taken(&c.coin_id()))
         .collect();
     Ok(WalletView { owned, spendable, seen_at, partial: listing.partial })
 }
