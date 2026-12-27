@@ -153,7 +153,7 @@ import {
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
 // 🔧 taken apart there again; ↔️ this one they make longer or shorter, and
 // 🛢️ ☀️ put fuel tanks and solar panels on its outside.
-import { CANCEL_WORDS, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, jobIdOf, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+import { CANCEL_WORDS, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, isVatBuild, jobIdOf, onHull, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
 import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined, takenApartFrom } from "./disassemblyDoc";
 import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
@@ -163,6 +163,7 @@ import { isPanel, viewedFrom, type HullFitting } from "./hullFitting";
 import type { HullPicks } from "./hullFittingSection";
 import { hullGhosts } from "./hullGhosts";
 import { endHullJob, fittingInWay, fittingsToBe, wallTaken } from "./hullJob";
+import { endVatJob } from "./vatJob";
 import { panelReach } from "./hullPanel";
 import { PANEL_SECTION_HTML, PanelSection } from "./hullPanelSection";
 import { tanksReach } from "./hullTank";
@@ -3231,6 +3232,7 @@ export class DoorDockingPortSystem {
       case "tanksOff": return this.tankRefusal({ off: inHand(job) }) ?? endHullJob(this.roomNow(), job);
       case "panels":
       case "panelsOff": return this.moduleRefusal() ?? endHullJob(this.roomNow(), job);
+      case "vat": return canEditRoom().ok ? endVatJob(job) : "that takes someone who may change this room";
     }
   }
 
@@ -3395,7 +3397,7 @@ export class DoorDockingPortSystem {
     show("docking-build-needs", placing, "flex");
     show("docking-build-box", !!build, "flex");
     show("docking-apart-box", !!module, "flex");
-    this.ownLength.render(room, canEditRoom().ok && room.builds.every(isDoorBuild), paint);
+    this.ownLength.render(room, canEditRoom().ok && room.builds.every((b) => isDoorBuild(b) || isVatBuild(b)), paint);
     for (const own of [this.ownTanks, this.ownPanels]) own.render(room, canEditRoom().ok && !room.builds.some(isLengthBuild), paint);
     // 🔭 The view stays pulled back on the module they work on, as it was on
     // the placement ghost.
@@ -3409,7 +3411,7 @@ export class DoorDockingPortSystem {
       paint("docking-build-state", buildBoxHtml(build, {
         blocked: this.buildBlocker(job),
         busyWith: busyWith(room.builds),
-        about: atDoor(record) ? undefined : atEnd(record) ? lengthText(record, endName(record.end)) : hullText(record, this.sidesSeenFrom()),
+        about: atEnd(record) ? lengthText(record, endName(record.end)) : onHull(record) ? hullText(record, this.sidesSeenFrom()) : undefined,
       }));
       show("docking-build-cancel", this.mayCancelBuild(job));
       const cancel = document.getElementById("docking-build-cancel");

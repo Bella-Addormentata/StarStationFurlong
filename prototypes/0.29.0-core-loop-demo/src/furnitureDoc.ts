@@ -20,11 +20,13 @@
  */
 
 import * as Y from 'yjs';
+import { clonesCost } from './cloneCost';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { pieceNow } from './moduleLength';
 import { settleBays } from './racks';
+import { isVat } from './water';
 import { notePools } from './waterDoc';
 
 /** Serializable placement — one per furniture item id. Plain JSON (no nested
@@ -278,11 +280,16 @@ export function seedFurnitureDefaults(): void {
   boundDoc!.transact(() => {
     // The frozen manifest — NOT the live FURNITURE array, which mirrors the
     // room you came from (see DEFAULT_LOBBY_FURNITURE).
-    for (const item of DEFAULT_LOBBY_FURNITURE) {
+    for (const item of DEFAULT_LOBBY_FURNITURE.filter(isGiven)) {
       furnitureMap!.set(item.id, toRecord(item));
     }
   });
 }
+
+/** 🧬 Does a room get this piece of the default layout for nothing? From the day on that
+ *  clones take anything it gets no clone vat: its robots build one (vatJob.ts). One that
+ *  it has is its own. */
+const isGiven = ({ id, kind }: FurnitureItem): boolean => !isVat(kind) || !clonesCost() || furnitureMap!.has(id);
 
 /**
  * 🏗️ Room templates (dev tool): atomically REPLACE the whole room layout with
@@ -352,7 +359,7 @@ export function replaceAllFurniture(items: FurnitureItem[]): void {
 export function migrateDefaultLayout(): void {
   if (!docAlive()) return;
   boundDoc!.transact(() => {
-    for (const item of DEFAULT_LOBBY_FURNITURE) {
+    for (const item of DEFAULT_LOBBY_FURNITURE.filter(isGiven)) {
       if (item.kind !== 'wall-computer') furnitureMap!.set(item.id, toRecord(item));
     }
   });

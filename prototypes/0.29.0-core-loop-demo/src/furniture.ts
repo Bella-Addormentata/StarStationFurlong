@@ -134,6 +134,7 @@ import { buildCrate } from "./crateBuild";
 import { buildRack } from "./rackBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
+import { buildVatSite } from "./vatSiteBuild";
 import { buildRackMachine } from "./rackMachineBuild";
 import { buildPalletJack } from "./palletJackBuild";
 import { buildSack } from "./sackBuild";
@@ -265,6 +266,7 @@ export type FurnitureKind =
   | "classic-hot-tub"
   | "bunk-bed"
   | "clone-vat"
+  | "vat-site"
   | "slot-machine"
   | "coin-pusher"
   | "arcade-cabinet"
@@ -5737,6 +5739,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: Math.PI,
       eye: { x: 0, y: 1.9, z: 1.45 },
       anchor: { x: 0, y: 1.6, z: 0 },
+    },
+  },
+  // …and the place where the robots build one (vatJob.ts), with as much floor
+  // and the same front, so that the vat finds everything free that it needs.
+  // Its panel says how far they are.
+  "vat-site": {
+    kind: "vat-site",
+    build: buildVatSite,
+    footprint: { w: 2, d: 2 },
+    device: {
+      kind: "vatSite",
+      front: { x: 0, z: 1.5 },
+      faceAngle: Math.PI,
+      eye: { x: -0.55, y: 2.0, z: 3.4 },
+      anchor: { x: -0.55, y: 1.45, z: 0 },
     },
   },
   // 🛏️ Bunk bed — two lie-down berths (SeatTemplates with sitY + lie), no

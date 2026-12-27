@@ -5,7 +5,7 @@ import { DEFAULT_DIMS } from './floorPlanDoc';
 import type { HullTank } from './hullTank';
 import { noMaterials, progressAt, reachOf, type ModuleBuild } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, hullSteps } from './moduleSize';
+import { VAT_STEPS, apartSteps, buildSteps, lengthSteps, moduleBill, hullSteps } from './moduleSize';
 import type { AtlasEntry } from './stationAtlas';
 
 const build = (roomId: string, name: string, doorId: string, over: Partial<ModuleBuild> = {}): ModuleBuild => ({
@@ -82,6 +82,23 @@ describe('BUILD on the computer desk', () => {
     ]);
     // Two jobs of one kind there are two rows.
     expect(new Set(elsewhere.map((r) => r.job)).size).toBe(3);
+  });
+
+  it('🧬 lists a clone vat going up inside this module, and at another one', () => {
+    const steps = [...VAT_STEPS];
+    const inside: ModuleBuild = {
+      ...build('hub', 'Hub', ''), progress: progressAt(steps, 14), hours: 14, have: noMaterials(), reach: reachOf(steps, noMaterials()),
+      record: { kind: 'vat', roomId: 'hub', name: 'a clone vat', dims: DEFAULT_DIMS, site: 'site-1', steps, startedAt: 9 },
+    };
+    const [row] = rowsHere({ builds: [inside] }, names);
+    expect(row).toMatchObject({
+      job: 'hub#vat:site-1@9', kind: 'vat', name: 'BUILDING a clone vat', where: 'INSIDE THIS MODULE', percent: 58, now: 2,
+      steps: ['BASE AND POSTS', 'TANK', 'PIPES', 'INSULATION AND WIRING'],
+      materials: ['STEEL BEAMS 0/8', 'HULL PLATES 0/8', 'INSULATION BLANKETS 0/8', 'COPPER PIPES 0/16'],
+    });
+    const told: BuildNews = { ...news('docks', 'a clone vat', ''), kind: 'vat', doorId: undefined, steps: [6, 8, 6, 4], done: 0, crew: 0 };
+    const atlas = { hub: entry('hub', 'Hub', { n: 'docks' }), docks: entry('docks', 'Docks', { s: 'hub' }, [told]) };
+    expect(rowsElsewhere(atlas, 'hub', 0).map((r) => `${r.name} ${r.where}`)).toEqual(['BUILDING a clone vat AT DOCKS']);
   });
 
   it("lists the rest of the station's, wherever the desk stands, and no other station's", () => {

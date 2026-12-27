@@ -39,6 +39,7 @@ import { collectRequiredReachable, findSpawnSpot } from './spawnSpot';
 import { rebuildStands } from './stands';
 import { swapIds } from './swaps';
 import { bindSwapsDoc } from './swapsDoc';
+import { startVat } from './vatJob';
 import { bindWarehouseDoc, logsOf } from './warehouseDoc';
 import type { World } from './world';
 
@@ -343,6 +344,19 @@ describe('what stands in a rack', () => {
     expect(log()).toEqual([]);
     expect([...readAllFurniture().keys()]).toEqual(['other', 'computer', 'crate-c']);
   });
+});
+
+it('🧬 has the place where robots build a clone vat moved like any piece, and leaves calling that off to its panel', () => {
+  startVat('home', 'site', { x: -3, z: 3, rot: 0 });
+  follow();
+  edit.selectedId = 'site';
+  edit.removeSelected();
+  expect([last(), readAllFurniture().has('site')]).toEqual(["CAN'T REMOVE — the robots build a clone vat here. Click it outside EDIT ROOM to call that off.", true]);
+  edit.selectedId = null;
+  edit.beginCarry('site');
+  Object.assign(edit.carrying!, { candidatePos: { x: 3, z: -3 }, candidateRot: 1 });
+  edit.commitCarry();
+  expect([last(), readAllFurniture().get('site')]).toEqual(['Placed.', { kind: 'vat-site', x: 3, z: -3, rot: 1, movable: true }]);
 });
 
 it('has a mat of two players cleared away, and says what was on it', () => {

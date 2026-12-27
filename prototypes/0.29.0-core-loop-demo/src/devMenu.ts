@@ -105,7 +105,9 @@ import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDi
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
 import { writeRobotConfig } from './robotDoc';
+import { clonesCost } from './cloneCost';
 import { showHint } from './hud';
+import { isVat } from './water';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
 import { MAX_BOARDS_PER_ROOM, boardKindOf, countBoards } from './boardDoc';
@@ -118,12 +120,14 @@ const DEV_BG = 'rgba(12, 9, 2, 0.94)';
 /** Below the phone (#spacephone-container z-index 5000). */
 const DEV_Z = 4500;
 
-/** Fixed room structure, and 📦 crates, 🎁 sacks and 🤝 mats, each of which has somebody's name
- *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts) — everything else in FURNITURE_DEFS is
- *  spawnable. */
+/** Fixed room structure, 📦 crates, 🎁 sacks and 🤝 mats, each of which has somebody's name
+ *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts), and 🧬 the place where robots build a
+ *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the vat
+ *  itself from the day on that clones take anything. */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gift-sack', 'swap-mat',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gift-sack', 'swap-mat', 'vat-site',
 ]);
+const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost();
 
 /** 🤖 Friendly dev-menu labels for kinds whose id doesn't read obviously. The
  *  charging dock IS how you place a robot — a placed dock spawns one robot at it
@@ -411,6 +415,11 @@ function spawnFurniture(kind: FurnitureKind): string | null {
   const world = getWorld();
   if (!world || !world.getClickPlane() || !world.isPlayerActive()) {
     showHint('DEV: enter the room first.');
+    return null;
+  }
+  // (The day may have come since the menu was drawn.)
+  if (vatIsBuilt(kind)) {
+    showHint('DEV: robots build a clone vat now: at the dock of one set to Construction.');
     return null;
   }
   const item: FurnitureItem = {
@@ -751,7 +760,7 @@ async function provisionStation(): Promise<void> {
   try {
     const ok = await fn();
     showHint(ok
-      ? 'DEV: 🛰️ jumped into a fresh blank room you OWN — author it (add a clone-vat, keep one door), then Copy Invite to share it.'
+      ? 'DEV: 🛰️ jumped into a fresh blank room you OWN — author it (add a clone-vat, or have robots build one, and keep one door), then Copy Invite to share it.'
       : 'DEV: new-station jump failed (busy or offline) — see console.');
   } catch (e) {
     console.warn('[devMenu] new-station provisioning failed:', e);
@@ -876,13 +885,14 @@ function buildPanel(): HTMLDivElement {
   `);
 
   const spawnableKinds = (Object.keys(FURNITURE_DEFS) as FurnitureKind[])
-    .filter((kind) => !NON_SPAWNABLE.has(kind));
+    .filter((kind) => !NON_SPAWNABLE.has(kind) && !vatIsBuilt(kind));
   const furnitureRows = spawnableKinds.map((kind) => `
     <div style="${ROW_STYLE}">
       <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${KIND_LABELS[kind] ?? kind.toUpperCase()}</span>
       <button type="button" data-dev-action="spawn-furniture" data-kind="${kind}" style="${BTN_STYLE}">+</button>
     </div>
   `);
+  if (vatIsBuilt('clone-vat')) furnitureRows.unshift(rowOf('🧬 CLONE VAT', '<span style="color:rgba(255,179,0,0.4);">robots build one: at their dock</span>'));
   // 🖥️ Rescue row: the wall computer is fixed structure (NON_SPAWNABLE), but a
   // room that lost it needs a way back into EDIT ROOM.
   furnitureRows.unshift(`

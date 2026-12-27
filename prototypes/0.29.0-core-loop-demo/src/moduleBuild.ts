@@ -10,7 +10,8 @@
  * a module apart is the same steps undone, and its materials come back. In
  * between, with an end cap off, a module can be made longer or shorter, and
  * fuel tanks and solar panels can be put on its outside (hullTank.ts,
- * hullPanel.ts). moduleSize.ts has the sizes and what each job costs.
+ * hullPanel.ts). moduleSize.ts has the sizes and what each job costs. And in
+ * the room itself they build a clone vat (vatJob.ts).
  *
  * A module goes up, or comes down, at a door of the room it hangs on, and the
  * job belongs to that room; its length and what is on its outside are changed
@@ -116,9 +117,10 @@ export interface BuildStepCost {
  *  - `apart`: a finished one at a door, taken apart;
  *  - `longer`, `shorter`: the room's own module, at one of its ends;
  *  - `tanks`, `tanksOff`: fuel tanks on the outside of the room's own module;
- *  - `panels`, `panelsOff`: solar panels there.
+ *  - `panels`, `panelsOff`: solar panels there;
+ *  - `vat`: a clone vat in the room.
  */
-export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff';
+export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff' | 'vat';
 
 export interface StepWords {
   name: string;
@@ -186,6 +188,12 @@ export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
     { name: 'FRAMES OFF', does: 'taking the frames apart' },
     { name: 'MOUNTS OFF', does: 'unbolting the mounts from the hull' },
   ],
+  vat: [
+    { name: 'BASE AND POSTS', does: 'bolting the base down and putting the posts up' },
+    { name: 'TANK', does: 'bringing the tank in ring by ring and sealing it' },
+    { name: 'PIPES', does: 'running the pipes for water, carbon and hydrogen' },
+    { name: 'INSULATION AND WIRING', does: 'wrapping the tank up warm and wiring its door' },
+  ],
 };
 
 export function stepName(kind: BuildKind, step: number): string {
@@ -197,7 +205,8 @@ export function jobTitle(kind: BuildKind, name: string): string {
   switch (kind) {
     case 'new':
     case 'tanks':
-    case 'panels': return `BUILDING ${name}`;
+    case 'panels':
+    case 'vat': return `BUILDING ${name}`;
     case 'apart': return `TAKING ${name} APART`;
     case 'longer': return `MAKING ${name} LONGER`;
     case 'shorter': return `MAKING ${name} SHORTER`;
@@ -216,6 +225,7 @@ export const CANCEL_WORDS: Record<BuildKind, { press: string; sure: string }> = 
   tanksOff: { press: 'LEAVE THEM ON', sure: 'PRESS AGAIN: THE WORK IS LOST, THE TANKS STAY' },
   panels: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
   panelsOff: { press: 'LEAVE THEM ON', sure: 'PRESS AGAIN: THE WORK IS LOST, THE PANELS STAY' },
+  vat: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
 };
 
 export function totalHours(steps: readonly Pick<BuildStepCost, 'hours'>[]): number {
@@ -246,7 +256,7 @@ interface JobRecord {
   /** The module's room id. */
   roomId: string;
   /** What the work is on: the module (one to be built has a room template's
-   *  name), or "4 fuel tanks". A label. */
+   *  name), or "4 fuel tanks", or "a clone vat". A label. */
   name: string;
   /** Its size as the job starts, for good across. */
   dims: RoomDims;
@@ -314,15 +324,24 @@ export type PanelBuild = PanelsUp | PanelsOff;
 /** A job on what is on the outside of the module. */
 export type HullBuild = TankBuild | PanelBuild;
 
+/** 🧬 A clone vat, built in the room. */
+export interface VatBuild extends JobRecord {
+  kind: 'vat';
+  /** The piece in the room's layout that keeps its place and shows how far it
+   *  is (vatJob.ts): where that is moved to, the vat will stand. */
+  site: string;
+}
+
 /** The jobs that hold doors of the room while they are on (holdText). */
 export type HoldingBuild = DoorBuild | LengthBuild;
 
 /** An open job of the construction robots, as the room doc keeps it. */
-export type ModuleBuildRecord = HoldingBuild | HullBuild;
+export type ModuleBuildRecord = HoldingBuild | HullBuild | VatBuild;
 
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 export const atEnd = (b: ModuleBuildRecord): b is LengthBuild => b.kind === 'longer' || b.kind === 'shorter';
 export const onHull = (b: ModuleBuildRecord): b is HullBuild => 'tanks' in b || 'panels' in b;
+export const inRoom = (b: ModuleBuildRecord): b is VatBuild => b.kind === 'vat';
 
 /** Does a job put them on the hull, and not take them off? */
 export const goesUp = (b: HullBuild): b is TanksUp | PanelsUp => b.kind === 'tanks' || b.kind === 'panels';
@@ -340,13 +359,19 @@ export function inHandOf(b: HullBuild, there: ReadonlyArray<{ side: HullSurface;
 }
 
 /** What a job is at, as its records name it: a module, and for what goes on
- *  its hull or off it the numbers of the sides, after a p for panels. Two
- *  players who are out of touch may each begin one in the same millisecond,
- *  and what is at different sides is two. */
+ *  its hull or off it the numbers of the sides, after a p for panels, and for
+ *  a vat the piece that keeps its place. Two players who are out of touch may
+ *  each begin one in the same millisecond, and what is at different sides is
+ *  two. */
 export function siteOf(b: ModuleBuildRecord): string {
+  if (inRoom(b)) return `${b.roomId}#vat:${b.site}`;
   if (!onHull(b)) return b.roomId;
   return `${b.roomId}#${'panels' in b ? 'p' : ''}${fittingsOn(b).map(({ side }) => SURFACES.indexOf(side)).sort().join('')}`;
 }
+
+/** What the vat is called that comes of one: another piece than the one that
+ *  kept its place, and the same in every game that puts it there. */
+export const vatOf = ({ site }: Pick<VatBuild, 'site'>): string => `clone-${site}`;
 
 /** What a job's records are filed under. A module is built once, and its room
  *  id is new; the other jobs can come round again. */
@@ -449,7 +474,7 @@ export function progressAt(steps: readonly Pick<BuildStepCost, 'hours'>[], hours
  *  - `queued`: the room's robots are on another build;
  *  - `built`: all its labor is done, and what it was for is still to happen:
  *    the new module joined to its door, the one taken apart off the station,
- *    the room its new size, the tanks or panels theirs or gone. */
+ *    the room its new size, the tanks or panels theirs or gone, the vat there. */
 export type BuildState = 'working' | 'materials' | 'robots' | 'queued' | 'built';
 
 /** A build as read at one moment. */
@@ -468,12 +493,18 @@ export interface ModuleBuild<R extends ModuleBuildRecord = ModuleBuildRecord> {
   since: { at: number; hours: number };
 }
 
+/** How many of its four steps a build has behind it, the one under way in part. (A job of a
+ *  later game may have more or fewer: then it is as much of four as of those.) */
+export const stepsDone = ({ record: { steps }, progress: { step, part, whole } }: ModuleBuild): number => (steps.length === 4 ? step + part : whole * 4);
+
 /** A module going up or coming down at one of the room's doors. */
 export const isDoorBuild = (b: ModuleBuild): b is ModuleBuild<DoorBuild> => atDoor(b.record);
 /** The room's own module getting longer or shorter. */
 export const isLengthBuild = (b: ModuleBuild): b is ModuleBuild<LengthBuild> => atEnd(b.record);
 /** Tanks or panels going up on the room's own module, or coming off it. */
 export const isHullBuild = (b: ModuleBuild): b is ModuleBuild<HullBuild> => onHull(b.record);
+/** A clone vat going up in the room. */
+export const isVatBuild = (b: ModuleBuild): b is ModuleBuild<VatBuild> => inRoom(b.record);
 
 /** What a room's open jobs are still short of, all together: nothing where its records can't
  *  all be read, and so none of them goes on. */
@@ -532,6 +563,7 @@ const ENDS: Record<BuildKind, { done: string; next: string; not: string }> = {
   tanksOff: { done: 'Off the hull.', next: 'Clearing up.', not: "They can't be cleared away yet" },
   panels: { done: 'Built.', next: 'Turning them to the light.', not: "They can't be finished yet" },
   panelsOff: { done: 'Off the hull.', next: 'Clearing up.', not: "They can't be cleared away yet" },
+  vat: { done: 'Built.', next: 'Opening its door.', not: "It can't be used yet" },
 };
 
 /** The build a room's robots are on, for the ones waiting their turn. */
