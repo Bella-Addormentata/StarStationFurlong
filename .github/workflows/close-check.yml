@@ -12,9 +12,13 @@ permissions:
 jobs:
   released:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [minimized, taskkill]
     steps:
       - uses: actions/checkout@v5
-      - name: The released game, closed in several ways
+      - name: The released game, asked to close
         shell: pwsh
-        run: ./.github/close-check/close.ps1
+        run: ./.github/close-check/close.ps1 -Way ${{ matrix.way }}
