@@ -17,7 +17,7 @@
  * Pure. Pinned by hydrogen.test.ts.
  */
 
-import { gasWords, heldAt as gasAt, inTank as gasIn, type GasTank, type GasWord } from './gasWords';
+import { gasWords, heldAt as gasAt, inTank as gasIn, takenOut, type GasTank, type GasWord } from './gasWords';
 
 /** The most power an electrolysis machine takes for hydrogen, in watts for each
  *  slot of a rack that it is worth (stationMachines.ts): one of today's, a medium
@@ -43,3 +43,4 @@ export type Tank = GasTank;
 export const heldAt = (word: HydrogenWord, now: number): number => gasAt(word, now, 'out');
 export const inTank = (tank: Tank, now: number): number => gasIn(tank, now, 'out');
 export const hydrogenWords = (tanks: readonly Tank[], rate: number, now: number): Record<string, HydrogenWord> => gasWords(tanks, rate, now, 'out');
+export const hydrogenOut = (tanks: readonly Tank[], amount: number, now: number): Record<string, HydrogenWord> | null => takenOut(tanks, amount, now, 'out');

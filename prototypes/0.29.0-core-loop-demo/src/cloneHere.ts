@@ -1,20 +1,101 @@
 /**
- * 🧬 What the station the player is on has for clones (cloneCost.ts), added up from its
- * water (waterHere.ts), CO₂ (co2Here.ts) and hydrogen (hydrogenHere.ts).
+ * 🧬 What a station has for clones (cloneCost.ts), added up from its water (water.ts), CO₂
+ * (co2.ts) and hydrogen (hydrogen.ts): the one that the player is on, or one that they are
+ * about to beam to, out of the copy that this computer has of a room of it. And the station
+ * gives what a clone takes: the one who comes out sees to that, in the room they are in then.
+ *
+ * What a clone takes of the water is counted under the name of its player's pack, as
+ * `took:<pack>.vat` (waterDoc.ts). Of the gases only the latest word on a tank counts
+ * (gasWords.ts), so two who come out at the very same moment may use up the gas of one.
  *
  * Pinned by cloneHere.test.ts.
  */
 
-import type { CloneStores } from './cloneCost';
-import { co2Here } from './co2Here';
+import type * as Y from 'yjs';
+import { CLONE_TAKES, cloneTerms, type CloneStores, type CloneTerms } from './cloneCost';
+import { wholeCo2 } from './co2';
+import { co2Here, takeCo2 } from './co2Here';
 import { roomStateHere } from './croupier';
-import { hydrogenHere } from './hydrogenHere';
-import { vatsHere } from './waterDoc';
-import { waterHere } from './waterHere';
+import { isOfficialRoom } from './defaultStation';
+import { hydrogenHere, takeHydrogen } from './hydrogenHere';
+import { getIdentityPub } from './keypair';
+import { buildRoomId } from './moduleBuildDoc';
+import { keepPack, withPack } from './orePack';
+import { cleanPower } from './power';
+import { airAndPowerAt } from './stationAir';
+import { atlasComponent, readAtlas, withSharedAtlasOf } from './stationAtlas';
+import { clonePaidAt, noteClonePaid } from './vatHistory';
+import { shareWater } from './water';
+import { noteEmptied, noteTook, tookOf, vatsHere, vatsIn, waterOf } from './waterDoc';
+import { waterBeside, waterHere } from './waterHere';
 
-/** Null while the room, its air or its power is not known yet. */
+/** Null while the room, its air or its power is not known yet. (`vats`: those in it. Whoever
+ *  asks stands at one, or came out here.) */
 export function cloneStoresHere(): CloneStores | null {
   const [co2, hydrogen] = [co2Here(), hydrogenHere()];
   if (!roomStateHere() || co2 === undefined || hydrogen === undefined) return null;
-  return { ...vatsHere(), ice: waterHere().forClones, co2: co2 ?? 0, hydrogen: hydrogen ?? 0 };
+  const { vats, full } = vatsHere();
+  return { vats: vats.length, full: full.length, ice: waterHere().forClones, co2: co2 ?? 0, hydrogen: hydrogen ?? 0 };
+}
+
+/** The same for the station around the room that `doc` is a copy of, where the player isn't. */
+export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now()): CloneStores {
+  const atlas = withSharedAtlasOf(doc, readAtlas(), roomId);
+  const beside = [...atlasComponent(atlas, roomId)].filter((id) => id !== roomId);
+  const { vats, full } = vatsIn(doc);
+  // (How big the room is, and who is in it, matters for its air, not for what is in the tanks.)
+  const { air, power } = airAndPowerAt(atlas, roomId, { cols: 2, rows: 2 }, 0, now);
+  return {
+    vats: vats.length + beside.reduce((sum, id) => sum + (cleanPower(atlas[id]?.power)?.vats ?? 0), 0),
+    full: full.length,
+    ice: shareWater([...waterBeside(atlas, roomId), { roomId, water: waterOf(doc) }], roomId).forClones,
+    co2: air?.co2?.hold ? wholeCo2(air.co2.held) : 0,
+    hydrogen: power?.hydrogen?.hold ? power.hydrogen.held : 0,
+  };
+}
+
+/** What a beam to that room comes to for the player, and what there is. */
+export function beamTerms(doc: Y.Doc, roomId: string, now = Date.now()): { terms: CloneTerms; stores: CloneStores } {
+  const stores = cloneStoresOf(doc, roomId, now);
+  return { terms: cloneTerms({ how: 'beam', official: isOfficialRoom(roomId), paidAt: clonePaidAt(getIdentityPub(), roomId), stores }, now), stores };
+}
+
+/** What was given for a clone. `full`: the water in a vat that stood full from before the first
+ *  day, and nothing else. */
+export interface CloneTook {
+  ice: number;
+  co2: number;
+  hydrogen: number;
+  full?: true;
+}
+
+/**
+ * The player beamed here, and their station gives what the clone takes that they are now: what
+ * that was. Null while it is not known yet what there is, or where they are in another room by
+ * now. `vat`: the one that they came out of, as far as that is known.
+ *
+ * Whatever somebody else was faster with it goes without: they are here, and nobody is sent
+ * back. What the plants hold is not touched.
+ */
+export function payForClone(roomId: string, vat: string | null, now = Date.now()): Promise<CloneTook | null> {
+  return withPack(() => {
+    const has = buildRoomId() === roomId ? cloneStoresHere() : null;
+    if (!has) return null;
+    noteClonePaid(getIdentityPub(), roomId, now);
+    const { full } = vatsHere();
+    if (full.length > 0) {
+      noteEmptied(vat !== null && full.includes(vat) ? vat : full[0], now);
+      return { ice: 0, co2: 0, hydrogen: 0, full: true };
+    }
+    const ice = Math.min(CLONE_TAKES.ice, has.ice);
+    // (A pack that can't be kept has another name each time, which counts as well.)
+    const name = `${keepPack() ?? getIdentityPub().slice(0, 16)}.vat`;
+    if (ice > 0) noteTook(name, tookOf(name) + ice);
+    const some = (take: (amount: number) => boolean, amount: number): number => (amount > 0 && take(amount) ? amount : 0);
+    return {
+      ice,
+      co2: some(takeCo2, Math.min(CLONE_TAKES.co2, has.co2)),
+      hydrogen: some(takeHydrogen, Math.min(CLONE_TAKES.hydrogen, Math.floor(has.hydrogen))),
+    };
+  });
 }

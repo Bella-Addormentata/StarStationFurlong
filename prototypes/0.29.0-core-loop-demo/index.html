@@ -501,13 +501,19 @@
         </div>
 
         <!-- 🧬 BACK TO MY CLONE VAT asks before it takes anybody away
-             (vatTrip.ts vatAskView). Any other way off this page is a no. -->
+             (vatTrip.ts vatAskView). Any other way off this page is a no. Where
+             the vat at home isn't ready, it has others to go to (cloneTrip.ts). -->
         <div id="phone-app-vat-ask" class="phone-app-view" tabindex="-1" data-stick-aside="list" role="alertdialog" aria-labelledby="vat-ask-title" aria-describedby="vat-ask-text">
           <div id="vat-ask-icon" aria-hidden="true">🧬</div>
           <div id="vat-ask-title">ARE YOU SURE?</div>
           <div id="vat-ask-text"></div>
+          <div id="vat-ask-others" hidden>
+            <div id="vat-ask-or">Or wake up in another vat:</div>
+            <div id="vat-ask-list" role="list" aria-labelledby="vat-ask-or"></div>
+          </div>
           <button type="button" id="vat-ask-yes">YES, TAKE ME THERE</button>
           <button type="button" id="vat-ask-no">NO, STAY HERE</button>
+          <div id="vat-ask-note" hidden>START AT HOME, when you next start the game, takes you home for nothing.</div>
         </div>
 
         <!-- ⚙️ Settings app view — sub-menu into NETWORK / STATS. The actual

@@ -22,6 +22,9 @@ export function preferredSpawnVat(roomId: string): string | null {
   return typeof v === 'string' && v ? v : null;
 }
 
+/** The rooms where I chose one, the latest first. */
+export const roomsWithSpawnVat = (): string[] => Object.keys(readAll()).filter((roomId) => preferredSpawnVat(roomId) !== null).reverse();
+
 /** Set (or clear, with null) my spawn-point vat for a room. */
 export function setPreferredSpawnVat(roomId: string, itemId: string | null): void {
   try {
