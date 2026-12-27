@@ -51,7 +51,7 @@ export function openFoxEditor(): void {
   const blurb = document.createElement('div');
   blurb.textContent = 'Friends see this fox on a call, and hear this voice.';
   blurb.style.cssText = 'font-size:11px; text-align:center; margin:4px 0 2px; color:rgba(240,208,144,0.8);';
-  let chooser: FoxChooser | null = mountFoxChooser(loadSavedLook() ?? { ...DEFAULT_LOOK }, (v) => host?.voicePicked(v));
+  let chooser: FoxChooser | null = mountFoxChooser(loadSavedLook() ?? { ...DEFAULT_LOOK }, { onVoicePicked: (v) => host?.voicePicked(v) });
   const row = document.createElement('div');
   row.style.cssText = 'display:flex; gap:10px; justify-content:center; margin-top:10px;';
   const mk = (label: string, gold: boolean) => {
