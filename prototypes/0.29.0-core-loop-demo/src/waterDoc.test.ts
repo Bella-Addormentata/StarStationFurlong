@@ -2,8 +2,9 @@
  * 💧 The ice that was brought to a module, and which of its pools stood empty
  * (waterDoc.ts), as the layout changes (furnitureDoc.ts).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { tryCloneRules } from './cloneCost';
 import { putOnHull, takeOffHull, type MountedTank } from './exteriorDoc';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { addFurniture, bindFurnitureDoc, deleteFurnitureItem, deleteFurnitureItems, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
@@ -11,9 +12,9 @@ import { noMaterials } from './moduleBuild';
 import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteShelves, noteSown, noteTook, ownWater, sownOn, tookOf } from './waterDoc';
 
 let doc: Y.Doc;
-const enter = (next: Y.Doc): void => {
+const enter = (next: Y.Doc, free = false): void => {
   doc = next;
-  bindWaterDoc(doc);
+  bindWaterDoc(doc, free);
   bindFurnitureDoc(doc);
 };
 const item = (id: string, kind: FurnitureKind, x = 0): FurnitureItem => ({ id, kind, pos: { x, z: 0 }, rot: 0, movable: true });
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.setSystemTime(1000);
   enter(new Y.Doc());
 });
+afterEach(() => tryCloneRules(false));
 
 describe('a pool', () => {
   it('stands empty when it is put in, and says when that was; so does each of a set', () => {
@@ -214,6 +216,51 @@ describe('a plant rack', () => {
       expect(doc.getMap('furniture').get('r')).toMatchObject({ x: isOld ? 3 : 0 });
       expect(sownOn('r')).toEqual(isOld ? { tomatoes: 3000, basil: 9000, lettuce: 1000 } : since(30000));
     }
+  });
+});
+
+describe('🧬 a clone vat', () => {
+  const NONE = { brought: 0, ids: [], pools: [] };
+  const records = () => [...doc.getMap('water').keys()];
+
+  it('has no part in the water until a clone takes anything, put in, moved or taken out', () => {
+    writeFurnitureItem(item('v', 'clone-vat'));
+    writeFurnitureItem(item('w', 'clone-vat', 3));
+    deleteFurnitureItem('w');
+    expect([ownWater(), records()]).toEqual([NONE, []]);
+  });
+
+  it('that stood there before is full from that day on, also once it is moved; one put in later stands empty', () => {
+    writeFurnitureItem(item('old', 'clone-vat'));
+    expect(ownWater()).toEqual(NONE);
+    tryCloneRules(true);
+    writeFurnitureItem(item('old', 'clone-vat', 3));
+    expect(ownWater()).toEqual(NONE);
+    writeFurnitureItem(item('new', 'clone-vat', 6));
+    expect(ownWater()).toEqual({ brought: 0, ids: ['new'], pools: [{ needs: 5, at: 1000, vat: true }] });
+    // The water of the one that was full stays, as a pool's does.
+    deleteFurnitureItems(['old', 'new']);
+    expect(ownWater()).toEqual({ ...NONE, brought: 5 });
+    // The day is called off again: a vat has as little part in it as before.
+    writeFurnitureItem(item('v', 'clone-vat'));
+    tryCloneRules(false);
+    expect(ownWater().ids).toEqual([]);
+  });
+
+  it('has no part in it on the official station, whatever the day', () => {
+    tryCloneRules(true);
+    enter(new Y.Doc(), true);
+    writeFurnitureItem(item('v', 'clone-vat'));
+    writeFurnitureItem(item('t', 'hot-tub'));
+    doc.getMap('water').set('pool:v', 5);
+    expect(ownWater()).toEqual({ brought: 0, ids: ['t'], pools: [{ needs: 4, at: 1000 }] });
+    asBefore('w', 'clone-vat');
+    deleteFurnitureItem('w');
+    expect(ownWater().brought).toBe(0);
+    // (The next room is one like any other.)
+    enter(new Y.Doc());
+    writeFurnitureItem(item('v', 'clone-vat'));
+    expect(ownWater().ids).toEqual(['v']);
   });
 });
 

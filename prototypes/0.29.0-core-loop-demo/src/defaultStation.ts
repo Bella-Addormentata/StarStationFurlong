@@ -193,6 +193,12 @@ export function defaultStationAtlas(): BundledAtlasEntry[] {
   return defaultStationAtlasFor(DEFAULT_STATION.welcomeRoomLink, bundledAtlasJson);
 }
 
+const OFFICIAL: ReadonlySet<string> = new Set([DEFAULT_STATION.welcomeRoomId, ...defaultStationAtlas().map(({ roomId }) => roomId)].filter((id) => id !== ''));
+
+/** Is it a module of the official station? (One that was joined to it later is only once
+ *  the file beside this has it. So nobody's own module ever counts as one.) */
+export const isOfficialRoom = (roomId: string): boolean => OFFICIAL.has(roomId);
+
 /**
  * What a client exports for the bundle (the devtools helper in the header):
  * the CONNECTED COMPONENT of `welcomeRoomId` in its local atlas — the station,

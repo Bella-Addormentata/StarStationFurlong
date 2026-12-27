@@ -6,6 +6,7 @@
  * Pure: strings in, strings out. Pinned by waterPanel.test.ts.
  */
 
+import { CLONE_TAKES, clonesCost } from './cloneCost';
 import { whereToDig } from './digSites';
 import { listed } from './hullFitting';
 import { powerName } from './power';
@@ -23,6 +24,9 @@ export interface PackHere {
 
 const button = (what: 'melt' | 'take', text: string): string => `<button type="button" data-ice="${what}" style="margin:4px 6px 6px 0; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">${text}</button>`;
 
+/** …the clone vats among it only once clones take anything. */
+const orVats = (what: readonly string[], vats: string): string => listed(clonesCost() ? [...what, vats] : what);
+
 /** What there is in the pools and tanks of these modules, sentence by sentence. */
 function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): string[] {
   const of = modules === 1 ? 'here' : `in the ${modules} modules that share it`;
@@ -30,12 +34,12 @@ function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): s
   const over = left - inTanks;
   return [
     ...(needs === 0 ? [] : [lacks > 0
-      ? `${brought} of ${needs} ice is in for the pools, hot tubs and plant racks ${of}. ${lacks} more fills them. It is dug ${whereToDig('ice')}`
-      : `Every pool, hot tub and plant rack ${of} is full`]),
+      ? `${brought} of ${needs} ice is in for the ${orVats(['pools', 'hot tubs', 'plant racks'], 'clone vats')} ${of}. ${lacks} more fills them. It is dug ${whereToDig('ice')}`
+      : `Every ${orVats(['pool', 'hot tub', 'plant rack'], 'clone vat')} ${of} is full`]),
     ...(tanks > 0 ? [`${inTanks} of ${tanks} ice is in the water tanks${needs === 0 ? ` ${of}` : ''}`] : []),
     ...(over > 0 ? [`${over} ice ${tanks > 0 ? 'more ' : ''}has melted ${of}, and waits for something to fill`] : []),
     ...(needs === 0 && left === 0 && tanks === 0 ? [`None ${of} yet`] : []),
-    ...(needs === 0 ? [`A pool takes ${iceToFill('lazy-pool')} ice, a hot tub ${iceToFill('hot-tub')} and a plant rack ${iceToFill('plant-rack')}`] : []),
+    ...(needs === 0 ? [orVats([`A pool takes ${iceToFill('lazy-pool')} ice`, `a hot tub ${iceToFill('hot-tub')}`, `a plant rack ${iceToFill('plant-rack')}`], `a clone vat ${CLONE_TAKES.ice}`)] : []),
   ];
 }
 
@@ -76,8 +80,9 @@ export const meltRefusal = (why: 'coming' | 'unsaved'): string => (why === 'comi
 export function fillingLine(kind: FurnitureKind, put: number, { has, needs, wants }: { has: number; needs: number; wants: number }): string {
   const name = powerName(kind);
   if (wants === 0) return `${put > 0 ? `${put} ice goes in and melts. ` : ''}The ${name} fills up: one moment.`;
-  // Plants, and pools and hot tubs that were put in before this one, come first.
+  // Plants, clone vats, and pools and hot tubs that were put in before this one, come first.
   const last = wants > needs - has;
-  if (put > 0) return `${put} ice melts. ${last ? `Plants and older pools get theirs first: ${wants} more ice until this one is full.` : `The ${name} has ${has} of the ${needs} it takes.`}`;
-  return `The ${name} is ${has === 0 ? 'empty' : 'not full yet'}. ${last ? 'Plants and older pools get theirs first, so it' : 'It'} takes ${wants} ${has > 0 ? 'more ' : ''}ice, which is dug ${whereToDig('ice')}. Bring it here in your pack.`;
+  const first = `Plants${clonesCost() ? ', clone vats' : ''} and older pools get theirs first`;
+  if (put > 0) return `${put} ice melts. ${last ? `${first}: ${wants} more ice until this one is full.` : `The ${name} has ${has} of the ${needs} it takes.`}`;
+  return `The ${name} is ${has === 0 ? 'empty' : 'not full yet'}. ${last ? `${first}, so it` : 'It'} takes ${wants} ${has > 0 ? 'more ' : ''}ice, which is dug ${whereToDig('ice')}. Bring it here in your pack.`;
 }

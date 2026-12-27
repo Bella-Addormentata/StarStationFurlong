@@ -1,8 +1,11 @@
 /**
  * 💧 What pools take, and how a station's modules share the water (water.ts).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { tryCloneRules } from './cloneCost';
 import { cleanWater, iceToFill, shareWater, type WaterNews } from './water';
+
+afterEach(() => tryCloneRules(false));
 
 const module = (roomId: string, brought: number, ...pools: Array<[needs: number, at: number]>): { roomId: string; water: WaterNews } => (
   { roomId, water: { brought, pools: pools.map(([needs, at]) => ({ needs, at })) } });
@@ -13,17 +16,23 @@ it('a pool takes thirty ice and a hot tub four; a river has its water, and a sof
   expect(iceToFill('plant-rack')).toBe(1);
 });
 
+it('🧬 a clone vat takes five from the day on that a clone takes anything, and none before', () => {
+  expect(iceToFill('clone-vat')).toBe(0);
+  tryCloneRules(true);
+  expect(iceToFill('clone-vat')).toBe(5);
+});
+
 describe('the water of a module', () => {
   it('fills the pool that was put in first, and then the next', () => {
     const at = (brought: number) => shareWater([module('hub', brought, [30, 100], [4, 200])], 'hub');
-    expect(at(0)).toEqual({ modules: 1, brought: 0, needs: 34, lacks: 34, left: 0, tanks: 0, room: 34, own: 0, elsewhere: [], has: [0, 0], wants: [30, 34] });
+    expect(at(0)).toEqual({ modules: 1, brought: 0, needs: 34, lacks: 34, left: 0, tanks: 0, room: 34, forClones: 0, own: 0, elsewhere: [], has: [0, 0], wants: [30, 34] });
     expect(at(12)).toMatchObject({ lacks: 22, left: 0, has: [12, 0], wants: [18, 22] });
     expect(at(32)).toMatchObject({ lacks: 2, left: 0, has: [30, 2], wants: [0, 2] });
     expect(at(40)).toMatchObject({ lacks: 0, left: 6, has: [30, 4] });
   });
 
   it('waits where there is no pool', () => {
-    expect(shareWater([module('hub', 7)], 'hub')).toEqual({ modules: 1, brought: 7, needs: 0, lacks: 0, left: 7, tanks: 0, room: 0, own: 7, elsewhere: [], has: [], wants: [] });
+    expect(shareWater([module('hub', 7)], 'hub')).toEqual({ modules: 1, brought: 7, needs: 0, lacks: 0, left: 7, tanks: 0, room: 0, forClones: 7, own: 7, elsewhere: [], has: [], wants: [] });
   });
 });
 
@@ -69,7 +78,7 @@ describe('the water tanks', () => {
 
   it('that were emptied by two at once have the next ice made good first', () => {
     const twice = { roomId: 'spa', water: { brought: 0, owes: 7, tanks: 20, pools: [{ needs: 30, at: 1 }] } };
-    expect(shareWater([twice], 'spa')).toEqual({ modules: 1, brought: 0, needs: 30, lacks: 37, left: 0, tanks: 20, room: 57, own: 0, elsewhere: [], has: [0], wants: [37] });
+    expect(shareWater([twice], 'spa')).toEqual({ modules: 1, brought: 0, needs: 30, lacks: 37, left: 0, tanks: 20, room: 57, forClones: 0, own: 0, elsewhere: [], has: [0], wants: [37] });
     expect(shareWater([twice, module('lab', 7)], 'spa')).toMatchObject({ brought: 0, lacks: 30, room: 50, has: [0], wants: [30] });
     expect(shareWater([twice, module('lab', 8)], 'spa')).toMatchObject({ brought: 1, has: [1] });
   });
@@ -80,8 +89,8 @@ describe('the water of a station', () => {
   const spa = module('spa', 5, [30, 100], [4, 300]);
 
   it('is for the pools of all its modules, whichever it was brought to', () => {
-    expect(shareWater([lab, spa], 'spa')).toEqual({ modules: 2, brought: 35, needs: 34, lacks: 0, left: 1, tanks: 0, room: 0, own: 1, elsewhere: [], has: [30, 4], wants: [0, 0] });
-    expect(shareWater([lab, spa], 'lab')).toEqual({ modules: 2, brought: 35, needs: 34, lacks: 0, left: 1, tanks: 0, room: 0, own: 1, elsewhere: [], has: [], wants: [] });
+    expect(shareWater([lab, spa], 'spa')).toEqual({ modules: 2, brought: 35, needs: 34, lacks: 0, left: 1, tanks: 0, room: 0, forClones: 35, own: 1, elsewhere: [], has: [30, 4], wants: [0, 0] });
+    expect(shareWater([lab, spa], 'lab')).toEqual({ modules: 2, brought: 35, needs: 34, lacks: 0, left: 1, tanks: 0, room: 0, forClones: 35, own: 1, elsewhere: [], has: [], wants: [] });
   });
 
   it('goes to the oldest pool first, so that a new one takes nothing out of it, and it is the same seen from anywhere', () => {
@@ -102,6 +111,18 @@ describe('the water of a station', () => {
     expect(shareWater([{ ...green, water: { ...green.water, brought: 1 } }], 'green')).toMatchObject({ has: [0, 1], wants: [1, 0] });
   });
 
+  it('🧬 goes to clone vats after the plants and before any pool, and clones may use all that no plant holds', () => {
+    const vats = { roomId: 'vats', water: { brought: 0, pools: [{ needs: 5, at: 900, vat: true as const }, { needs: 5, at: 800, vat: true as const }, { needs: 1, at: 999, first: true as const }] } };
+    expect(shareWater([lab, spa, vats], 'vats')).toMatchObject({ has: [5, 5, 1], forClones: 34 });
+    expect(shareWater([lab, spa, vats], 'spa')).toMatchObject({ has: [24, 0], forClones: 34 });
+    // The older vat first, and none of what the plants hold.
+    expect(shareWater([module('lab', 7), vats], 'vats')).toMatchObject({ has: [1, 5, 1], wants: [4, 0, 0], forClones: 6 });
+    expect(shareWater([module('lab', 1), vats], 'vats').forClones).toBe(0);
+    expect(shareWater([vats], 'vats').forClones).toBe(0);
+    // Nor what two took out at once.
+    expect(shareWater([module('lab', 9), { roomId: 'b', water: { brought: 0, owes: 3, pools: [] } }], 'lab').forClones).toBe(6);
+  });
+
   it('two put in at the same moment are told apart alike in every game', () => {
     const [a, b] = [module('a', 10, [30, 100]), module('b', 0, [30, 100])];
     for (const order of [[a, b], [b, a]]) expect([shareWater(order, 'a').has, shareWater(order, 'b').has]).toEqual([[10], [0]]);
@@ -115,6 +136,8 @@ it('takes no word that makes no sense', () => {
   expect(cleanWater({ brought: 3, pools: [null, { needs: 'x', at: 1 }, { needs: 4, at: -1 }, good.pools[0]] })).toEqual(good);
   const rack = { needs: 1, at: 5, first: true };
   expect(cleanWater({ brought: 0, pools: [rack, { ...rack, first: 'yes' }] })!.pools).toEqual([rack, { needs: 1, at: 5 }]);
+  const vat = { needs: 5, at: 5, vat: true };
+  expect(cleanWater({ brought: 0, pools: [vat, { ...vat, vat: 1 }] })!.pools).toEqual([vat, { needs: 5, at: 5 }]);
   expect(cleanWater({ brought: 0, pools: Array(900).fill(good.pools[0]) })!.pools).toHaveLength(500);
   expect(cleanWater({ ...good, owes: 4, tanks: 80 })).toEqual({ ...good, owes: 4, tanks: 80 });
   for (const no of [0, -1, 1.5, '4', null, 1e9, NaN]) expect(cleanWater({ ...good, owes: no, tanks: no })).toStrictEqual(good);

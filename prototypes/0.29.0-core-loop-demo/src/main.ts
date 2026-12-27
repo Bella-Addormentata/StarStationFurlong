@@ -574,6 +574,7 @@ import {
   savedHome,
   type PlayerHome,
 } from "./playerHome";
+import { noteVatUsed } from "./vatHistory";
 import {
   backupInWords,
   backupPass,
@@ -661,6 +662,7 @@ import {
   DEFAULT_STATION,
   atlasForBundle,
   defaultStationAtlas,
+  isOfficialRoom,
 } from "./defaultStation";
 import {
   bootRoute,
@@ -4035,7 +4037,7 @@ async function joinRoomAtEpoch(
   // sync burst that gives a joiner the host's arrangement). Rebinds per join
   // like players/games/roomInfo (T0 seam).
   forgetRoomPanels(); // before the furniture lands, which queues a look at them
-  bindWaterDoc(sync.doc); // 💧 how full the pools in it are
+  bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
@@ -6277,14 +6279,18 @@ function fileInMyRooms({ roomId, name, pass }: PlayerHome): void {
   if (pass && !roomHostedHere(roomId) && passSeed(roomId) === null) addPass(pass, name, { byItself: true });
 }
 
+/** A room's name as the room itself has it, where that is the one open now, else as
+ *  this computer knows it; '' for none. */
+function roomNameNow(roomId: string): string {
+  const live = activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;
+  return givenName(roomId, String(live?.get("name") ?? "")) || knownRoomName(roomId);
+}
+
 /** The module the player stands in, `roomId`, is their home from now on. `way`
  *  is the way into it that this computer has, null for none. */
 function makeThisHome(roomId: string, way: string | null): void {
   const pub = getIdentityPub();
-  // The room open now, unless the player is being taken to the next one.
-  const live = activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;
-  const name = givenName(roomId, String(live?.get("name") ?? ""));
-  saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });
+  saveHome(pub, { roomId, name: roomNameNow(roomId), pass: way });
   dropVatLook(); // the phone was after the home from before
   // …and the pass as this computer would hand it out now, when it is made: the
   // player chose the room, whether its own state is here yet or not.
@@ -14700,9 +14706,19 @@ function vatPlaceHere(): VatPlace | undefined {
 
 function onVatStep(step: "in" | "out" | "gone", vatId: string): void {
   const place = vatPlaceHere();
-  if (step === "in") place?.enter(vatId);
-  else if (step === "out") place?.leave();
+  if (step === "in") {
+    place?.enter(vatId);
+    noteVatHere();
+  } else if (step === "out") place?.leave();
   else place?.drop();
+}
+
+/** The player comes out of a vat of the room they are in: one more they can go back to. */
+function noteVatHere(): void {
+  const roomId = activeBootstrap?.roomId;
+  // (Not of the one a player sees who has come to no room yet: world.playerHome.)
+  if (!roomId || (roomId === getDefaultRoomId() && !ownModuleMade())) return;
+  noteVatUsed(getIdentityPub(), { roomId, name: roomNameNow(roomId), pass: wayInto(roomId), at: Date.now() });
 }
 
 /** The others who have a vat of this room, for world.ts to show. */

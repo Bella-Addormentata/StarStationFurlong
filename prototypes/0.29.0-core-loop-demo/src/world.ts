@@ -357,6 +357,8 @@ import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { SWIM_FROM, iceToFill } from "./water";
+import { isOfficialRoom } from "./defaultStation";
+import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
 import { fillingLine, meltRefusal } from "./waterPanel";
@@ -5076,6 +5078,13 @@ export class World {
       const to = pool ? pool.has / pool.needs : 1;
       const was = this.waterShown.get(group);
       const isNew = was === undefined && pool !== null && Math.abs(Date.now() - pool.at) < 5000;
+      const vat = this.cloneVats.get(id);
+      if (vat) {
+        if (isNew) vat.stand(0, true);
+        vat.stand(to, was === undefined && !isNew);
+        this.waterShown.set(group, to);
+        continue;
+      }
       const from = was ?? (isNew ? 0 : to);
       const step = deltaTime / FILLS_IN_S;
       const now = Math.min(from + step, Math.max(from - step, to));
@@ -8406,6 +8415,7 @@ export class World {
           home?.tankPicked(on);
         },
         home,
+        stock: vatStock(deviceId, isOfficialRoom(roomId)),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

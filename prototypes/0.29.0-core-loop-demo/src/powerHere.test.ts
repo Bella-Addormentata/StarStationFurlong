@@ -109,6 +109,13 @@ it('📦 tells of what is in its crates', () => {
   expect(powerNewsHere().crated).toBe(10);
 });
 
+it('🧬 tells how many clone vats stand in it, from before their first day on', () => {
+  expect(powerNewsHere()).not.toHaveProperty('vats');
+  addFurniture([0, 6].map((x): FurnitureItem => ({ id: `v${x}`, kind: 'clone-vat', pos: { x, z: 0 }, rot: 0, movable: true })));
+  expect(powerNewsHere()).toMatchObject({ vats: 2 });
+  expect(powerNewsHere()).not.toHaveProperty('water');
+});
+
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {
   port('east', 2);
   port('north', 1);

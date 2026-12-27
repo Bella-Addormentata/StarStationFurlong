@@ -307,6 +307,32 @@ describe('the vat handle: drain, hold empty, open; then close, then refill', () 
     expect(opened).toBe(1);
   });
 
+  it('stands as full as there is water for it, and fills up or empties to that', () => {
+    const { handle, door, level } = rig();
+    const run = (s: number): void => { for (let i = 0; i < s / DT; i++) handle.update(DT); };
+    handle.stand(0.4, true);
+    expect(level()).toBeCloseTo(0.4, 6);
+    handle.stand(1);
+    expect(level()).toBeCloseTo(0.4, 6);
+    run(2);
+    expect([level() > 0.41, level() < 0.99]).toEqual([true, true]);
+    run(12);
+    expect(level()).toBeCloseTo(1, 6);
+    // A clone comes out of a full tank all the same, and then it fills only as far as it stands.
+    handle.stand(0);
+    run(14);
+    expect([level() < drained, door()]).toEqual([true, 0]);
+    let opened = 0;
+    handle.beginSpawnCycle(() => opened++);
+    expect(level()).toBe(1);
+    run(8);
+    handle.closeAndRefill();
+    handle.stand(0.6);
+    run(6);
+    expect([opened, door()]).toEqual([1, 0]);
+    expect(level()).toBeCloseTo(0.6, 6);
+  });
+
   it('cut short mid-drain: never opens, refills from where the level stands', () => {
     const { handle, door, level } = rig();
     let opened = 0;

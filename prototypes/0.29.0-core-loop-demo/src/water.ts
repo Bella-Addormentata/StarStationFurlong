@@ -1,5 +1,5 @@
 /**
- * 💧 Water: what pools, hot tubs and plant racks take, and where it comes from.
+ * 💧 Water: what pools, hot tubs, plant racks and clone vats take, and where it comes from.
  *
  * Dorkmo (2026-12-24): "The pool would require a certain amount of resources to
  * fill up", and "the whole station can share life support resources similar to
@@ -11,7 +11,9 @@
  * is one lot, and it stands in their pools, the one that was put in first
  * filled first. What is over is in the water tanks outside (hullTank.ts). Only
  * plants come before every pool: they make air (plants.ts), and life support
- * "gets first priority". A pool taken out leaves its water behind for the others,
+ * "gets first priority". 🧬 Clone vats come next, once a clone takes anything
+ * (cloneCost.ts); what it takes, whoever makes it takes out, and the vat fills up
+ * again of what there is. A pool taken out leaves its water behind for the others,
  * and one from before there was any ice is full and has no part in all this
  * (waterDoc.ts has how they are told apart).
  *
@@ -26,10 +28,11 @@
  * So it follows from what was brought, what was taken out and which pools stand
  * there, and every game with the same station atlas gets the same answer.
  *
- * Pure, and of the game's other files it takes types only: power.ts loads it
- * for the news a module gives of itself. Pinned by water.test.ts.
+ * Pure, and of the game's other files it takes types and cloneCost.ts only: power.ts
+ * loads it for the news a module gives of itself. Pinned by water.test.ts.
  */
 
+import { CLONE_TAKES, clonesCost } from './cloneCost';
 import type { FurnitureKind } from './furniture';
 
 /** The ice it takes to fill one. (A pool's water is 8.5 by 5.8 m and 0.6 m
@@ -43,20 +46,30 @@ const TAKES: Partial<Record<FurnitureKind, number>> = {
  *  take none of the fun. */
 export const SWIM_FROM = 0.8;
 
+export const isVat = (kind: FurnitureKind): boolean => kind === 'clone-vat';
+
 /** How much ice a thing takes to fill; 0: it holds no water, or always has it. */
-export const iceToFill = (kind: FurnitureKind): number => (Object.prototype.hasOwnProperty.call(TAKES, kind) ? TAKES[kind]! : 0);
+export const iceToFill = (kind: FurnitureKind): number =>
+  (isVat(kind) ? (clonesCost() ? CLONE_TAKES.ice : 0) : Object.prototype.hasOwnProperty.call(TAKES, kind) ? TAKES[kind]! : 0);
 
 /** Does it get its water before every pool? */
 export const comesFirst = (kind: FurnitureKind): boolean => kind === 'plant-rack';
 
-/** A pool, a hot tub or a rack that stood empty when it was put in. */
+/** A pool, a hot tub, a rack or a clone vat that stood empty when it was put in. (A vat
+ *  that a clone came out of since the first day counts as put in at that time.) */
 export interface PoolNews {
   needs: number;
   /** When it was put in, in ms. */
   at: number;
   /** Set for plants (comesFirst). */
   first?: true;
+  /** 🧬 Set for clone vats. (A game from before that leaves it out as it passes the
+   *  news on: the vat is a small pool like others then.) */
+  vat?: true;
 }
+
+/** Whose turn it is with the water. */
+const turnOf = ({ first, vat }: PoolNews): number => (first ? 0 : vat ? 1 : 2);
 
 /** What a module says of its water: all the ice that ever melted in it, less what
  *  was taken out there, and its pools in the order they were put in. */
@@ -83,6 +96,8 @@ export interface WaterHere {
   tanks: number;
   /** …and how much ice can melt before everything is full. */
   room: number;
+  /** 🧬 How much there is for clones: all but what the plants hold. */
+  forClones: number;
   /** How much of what is left can be taken out in the player's own module… */
   own: number;
   /** …and the names of the others where the rest of it can. */
@@ -110,7 +125,7 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string): Wat
   const all = sum(({ brought, owes = 0 }) => brought - owes);
   const brought = Math.max(0, all);
   const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
-    .sort((a, b) => Number(b.first ?? false) - Number(a.first ?? false) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
+    .sort((a, b) => turnOf(a) - turnOf(b) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
   const has: number[] = [];
   const wants: number[] = [];
   let left = brought;
@@ -122,10 +137,11 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string): Wat
     if (id === roomId) [has[index], wants[index]] = [gets, missing];
   }
   const needs = pools.reduce((total, pool) => total + pool.needs, 0);
+  const plants = pools.reduce((total, pool) => total + (pool.first ? pool.needs : 0), 0);
   const tanks = sum((water) => water.tanks ?? 0);
   const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
   const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
-  return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), own, elsewhere, has, wants };
+  return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), forClones: Math.max(0, all - plants), own, elsewhere, has, wants };
 }
 
 /** More than there ever is in one module: 450 racks, wall to wall, in the biggest,
@@ -150,6 +166,7 @@ export function cleanWater(v: unknown): WaterNews | undefined {
     ...(isIce(owes) && owes > 0 && { owes }),
     ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
-      pool && isIce(pool.needs) && isWhen(pool.at) ? [{ needs: pool.needs, at: pool.at, ...(pool.first === true && { first: true as const }) }] : [])),
+      pool && isIce(pool.needs) && isWhen(pool.at)
+        ? [{ needs: pool.needs, at: pool.at, ...(pool.first === true && { first: true as const }), ...(pool.vat === true && { vat: true as const }) }] : [])),
   };
 }
