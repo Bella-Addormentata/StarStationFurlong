@@ -36,6 +36,15 @@
 //!   goes on, with others, until it is linked and has a copy its page takes
 //!   for the room ([`Copy::counts`]). Then it lists itself, and the next
 //!   newcomer may pick it.
+//! - **A computer whose clock is wrong** finds nobody that way: an entry says
+//!   by a clock until when it stands, and the hour says where the list is. So
+//!   one that waits for its room and has nobody left to dial takes the lists
+//!   as they were when they were written last ([`as_written`]), and reads those
+//!   of the hours around too, up to [`FURTHEST`] either way, a few at a time
+//!   ([`further_hours`]). Where it finds others there it knocks on them by
+//!   their clock ([`crate::dht_knock::KnockDht::note_ahead`]). And a list is
+//!   written back with the entries that have ended still on it, where there is
+//!   room ([`joined`]): they may have ended by the writer's clock alone.
 //! - **A computer with the room open and few links** ([`crate::D_LOW`]) dials
 //!   two listed ones it has no link with whenever it renews its entry, and of
 //!   a group whose members have more about two do, one each ([`wanted`]). One
@@ -136,6 +145,16 @@ const LOOK_SOON: Duration = Duration::from_secs(30);
 const LOOK_SOON_FOR: Duration = Duration::from_secs(5 * 60);
 /// and then this often ([`Turn::look_again`]).
 const LOOK_LATER: Duration = Duration::from_secs(60);
+/// The hours around this one whose lists are read for a computer that finds
+/// nobody by its own clock: a clock set to another time zone's time is up to 26
+/// hours off, and one set to the day before or after 24.
+const FURTHEST: u64 = 26;
+/// So many of them at one look, beside those of [`hours_to_read`]: a home
+/// router keeps a line open for every DHT node that is asked.
+const FURTHER_AT_ONCE: usize = 8;
+/// Two clocks this far apart at most are taken for the same one: what a list
+/// says of its writers' clock is that rough ([`as_written`]).
+const SAME_CLOCK: u64 = STANDS.as_secs();
 /// Computers dialed from the first read, and from each one after it.
 const PICKS_FIRST: usize = 3;
 const PICKS_NEXT: usize = 2;
@@ -264,6 +283,15 @@ pub(crate) fn hours_to_read(now: u64) -> Vec<u64> {
     out
 }
 
+/// The hours around `now` whose lists are read beside those of
+/// [`hours_to_read`], the nearest first, from the `from`th on:
+/// [`FURTHER_AT_ONCE`] of them, and none past [`FURTHEST`].
+fn further_hours(now: u64, from: usize) -> Vec<u64> {
+    let near = hours_to_read(now);
+    let either_way = (1..=FURTHEST).flat_map(|by| [Some(bucket_of(now) + by), bucket_of(now).checked_sub(by)]);
+    either_way.skip(from).take(FURTHER_AT_ONCE).flatten().filter(|hour| !near.contains(hour)).collect()
+}
+
 /// The hours whose lists a computer is taken off at `now`: those of
 /// [`hours_standing`], and the next two, where it may have written itself in
 /// before its clock was put back. What it wrote into a later one the DHT has
@@ -316,8 +344,14 @@ pub(crate) fn open_list(key: &[u8; 32], value: &[u8]) -> Option<Vec<Listed>> {
 /// mark that it was taken off, its earlier entries are gone with it, in
 /// whatever older version they still are.
 fn standing(lists_key: &[u8; 32], entries: impl IntoIterator<Item = Listed>, now: u64) -> Vec<Listed> {
+    latest(lists_key, entries, now).into_iter().filter(|entry| entry.stands(now)).collect()
+}
+
+/// The same with those whose time is up at `now`, for a clock that may be
+/// ahead of the ones they were written by.
+fn latest(lists_key: &[u8; 32], entries: impl IntoIterator<Item = Listed>, now: u64) -> Vec<Listed> {
     let mut out: Vec<([u8; 32], Listed)> = Vec::new();
-    for entry in entries.into_iter().filter(|entry| entry.stands(now)) {
+    for entry in entries.into_iter().filter(|entry| entry.until <= now + STANDS_MOST.as_secs()) {
         let whose = if entry.off { entry.node } else { off_name(lists_key, &entry.node) };
         match out.iter_mut().find(|(kept, _)| *kept == whose) {
             Some((_, kept)) if (kept.until, kept.off) < (entry.until, entry.off) => *kept = entry,
@@ -340,12 +374,15 @@ fn computers(entries: Vec<Listed>) -> Vec<Listed> {
     entries.into_iter().filter(|entry| !entry.off).collect()
 }
 
-/// The list with `mine` on it, where `others` are the other computers that
-/// stand on it, and the marks of those taken off; `None` where the list is
-/// full and it is nobody's turn to go.
+/// The list with `mine` on it, where `others` are the other computers on it,
+/// and the marks of those taken off; `None` where the list is full and it is
+/// nobody's turn to go.
 ///
-/// Who gives way on a full list: a computer that is only waiting for the
-/// room, to one that holds it, at once; otherwise the one whose entry was
+/// Who gives way on a full list: first whoever's time is up, at once. They stay
+/// while there is room, since it may be this clock that is ahead: a list that
+/// kept only what stands by such a clock would lose everybody else, and a
+/// reader passes over what has ended by its own. Then a computer that is only
+/// waiting for the room, to one that holds it, at once; otherwise the one whose entry was
 /// written longest ago, once it has had its place for [`TURN`], and a holder
 /// never to one that is waiting. So in a room with more computers online than
 /// the list has places they take turns, and the list is written at most
@@ -358,18 +395,18 @@ fn computers(entries: Vec<Listed>) -> Vec<Listed> {
 /// this clock is behind, and could end before a mark that it counts over. So a
 /// computer whose clock is ahead keeps its place on a full list for longer.
 pub(crate) fn joined(mut others: Vec<Listed>, mine: Listed, now: u64) -> Option<Vec<Listed>> {
-    // Those that go first at the end: the waiting ones, then the oldest. The
-    // marks go last.
-    others.sort_by_key(|entry| (!entry.off, !entry.holds, std::cmp::Reverse(entry.until)));
+    // Those that go first at the end: the ones that have ended, the waiting
+    // ones, then the oldest. The marks that stand go last.
+    others.sort_by_key(|entry| (!entry.stands(now), !entry.off, !entry.holds, std::cmp::Reverse(entry.until)));
     // Two versions taken together can hold more than one list does.
-    if others.get(LIST_MAX - 1).is_some_and(|entry| entry.off) {
+    if others.get(LIST_MAX - 1).is_some_and(|entry| entry.off && entry.stands(now)) {
         return None;
     }
     others.truncate(LIST_MAX);
     if others.len() == LIST_MAX {
         let last = others.last().expect("a full list");
         let gives_way = match (mine.holds, last.holds) {
-            _ if mine.off => true,
+            _ if mine.off || !last.stands(now) => true,
             (true, false) => true,
             (false, true) => false,
             _ => last.had_its_turn(now),
@@ -452,7 +489,8 @@ impl SharedNote for RoomNote<'_> {
         let wrote = self.wrote().map(|wrote| wrote.until);
         let before = listed.max(last_until(versions, &mark, now)).max(wrote).map_or(0, |until| until + 1);
         let until = mine.until.max(before.min(now + STANDS_MOST.as_secs()));
-        let others = self.standing(versions, now).into_iter().filter(|entry| entry.node != self.me && entry.node != mark);
+        let others = latest(&self.lists_key, versions.iter().flat_map(|(_, entries)| entries.iter().copied()), now);
+        let others = others.into_iter().filter(|entry| entry.node != self.me && entry.node != mark);
         let list = joined(others.collect(), Listed { until, ..mine }, now);
         if mine.off && list.is_none() {
             return Err("it is full of the marks of computers that were taken off".to_string());
@@ -504,16 +542,68 @@ impl SharedNote for RoomNote<'_> {
     }
 }
 
-/// Every computer that stands now on the lists of the room of `lists_key` for
-/// `hours`, as far as the DHT answered in time.
-async fn read_list(dht: &Dht, lists_key: &[u8; 32], hours: Vec<u64>) -> Vec<Listed> {
+/// The lists of a room that a look found, that of the latest hour first: the
+/// hour of each, and what is on it in all its versions. A list with nothing on
+/// it is none.
+type Lists = Vec<(u64, Vec<Listed>)>;
+
+/// The lists of the room of `lists_key` for `hours`, as far as the DHT
+/// answered in time.
+async fn read_lists(dht: &Dht, lists_key: &[u8; 32], mut hours: Vec<u64>) -> Lists {
+    hours.sort_unstable_by_key(|hour| std::cmp::Reverse(*hour));
+    hours.dedup();
     let reads = hours.into_iter().map(|hour| async move {
         let public = list_signer(lists_key, hour).verifying_key().to_bytes();
         let key = list_seal(lists_key, hour);
         let read = read_versions(dht, &public, READ_WAIT).await;
-        read.into_iter().flat_map(|read| read.items).filter_map(|item| open_list(&key, item.value())).flatten().collect()
+        let entries: Vec<Listed> =
+            read.into_iter().flat_map(|read| read.items).filter_map(|item| open_list(&key, item.value())).flatten().collect();
+        (hour, entries)
     });
-    on_any(lists_key, n0_future::join_all(reads).await, crate::chia_resolve::unix_now())
+    n0_future::join_all(reads).await.into_iter().filter(|(_, entries)| !entries.is_empty()).collect()
+}
+
+/// A look at the lists of the room of `lists_key` at `now`: those of
+/// [`hours_to_read`], by this clock and by that of the others, where this one is
+/// known to be `ahead` of it, and the [`further_hours`] from the `further`th on,
+/// where there is one.
+///
+/// Of a list among those further ones, the lists of the hours after it are
+/// read too, until there is none: the DHT keeps a list for two hours after its
+/// last write, and the computers that are online now are on the latest.
+async fn look(dht: &Dht, lists_key: &[u8; 32], now: u64, ahead: i64, further: Option<usize>) -> Lists {
+    let mut hours = hours_to_read(now);
+    hours.extend(hours_to_read(now.saturating_add_signed(ahead.saturating_neg())));
+    hours.extend(further.into_iter().flat_map(|from| further_hours(now, from)));
+    let mut lists = read_lists(dht, lists_key, hours.clone()).await;
+    while let Some((latest, _)) = lists.first().filter(|_| further.is_some()) {
+        let after: Vec<u64> = [latest + 1, latest + 2].into_iter().filter(|hour| !hours.contains(hour)).collect();
+        hours.extend(&after);
+        let mut later = read_lists(dht, lists_key, after).await;
+        if later.is_empty() {
+            break;
+        }
+        later.append(&mut lists);
+        lists = later;
+    }
+    lists
+}
+
+/// The other computers than `me` on the list of the hour `hour`, `entries` in all its
+/// versions, as they stood just after its last write, and by how much this
+/// clock, which says `now`, is ahead of the one it was written by if that write
+/// was a moment ago. `None` with no other computer on it.
+///
+/// A computer that is online writes every [`RENEW`], so the last write is half
+/// of that ago as a rule. Where they have all gone off meanwhile, the list says
+/// that this clock is ahead when it is not.
+fn as_written(lists_key: &[u8; 32], hour: u64, entries: &[Listed], me: &[u8; 32], now: u64) -> Option<(Vec<Listed>, i64)> {
+    // Nobody writes into the list of an hour that is over by their clock.
+    let end = (hour + 1) * BUCKET_SECS - 1;
+    let others = || computers(latest(lists_key, entries.iter().copied(), end)).into_iter().filter(|entry| entry.node != *me);
+    let last = others().map(|entry| entry.until.saturating_sub(STANDS.as_secs())).max()?.min(end);
+    let theirs = last + RENEW.as_secs() / 2;
+    Some((others().filter(|entry| entry.stands(theirs)).collect(), now as i64 - theirs as i64))
 }
 
 /// The computers that stand at `now` on any of `lists`, the room's lists of
@@ -773,6 +863,15 @@ pub(crate) fn nudge() {
     NUDGE.notify_one();
 }
 
+/// A dial toward a computer from the list.
+#[derive(Clone, Copy)]
+struct Dialed {
+    at: Instant,
+    /// By how much this clock was known to be ahead then: the dial knocks by
+    /// this clock and by that one.
+    ahead: i64,
+}
+
 /// What the loop remembers of one room between its looks.
 struct Turn {
     /// When this computer's entry is written next.
@@ -801,10 +900,17 @@ struct Turn {
     looking: bool,
     /// How often it dialed some from the list since its page began to wait.
     batches: usize,
-    /// The computers dialed from the list, and when last. One it was linked
-    /// with since is dropped: it can be reached, and is worth another dial
-    /// before the rest.
-    tried: HashMap<PublicKey, Instant>,
+    /// The computers dialed from the list, and the last dial of each. One it
+    /// was linked with since is dropped: it can be reached, and is worth
+    /// another dial before the rest.
+    tried: HashMap<PublicKey, Dialed>,
+    /// The last look found nobody to dial that was not dialed just now.
+    nobody: bool,
+    /// The look under way reads [`further_hours`] too, from which one on the
+    /// next that does goes on, and when it may.
+    looking_further: bool,
+    further: usize,
+    next_further: Instant,
     /// The room's copy here, and whether it was linked with any other
     /// computer, at the last look.
     copy: Copy,
@@ -826,6 +932,10 @@ impl Turn {
             looking: false,
             batches: 0,
             tried: HashMap::new(),
+            nobody: false,
+            looking_further: false,
+            further: 0,
+            next_further: now,
             copy: Copy::default(),
             linked: false,
         }
@@ -857,6 +967,69 @@ impl Turn {
     fn looks(&self, here: bool, listed: bool, now: Instant) -> bool {
         let renews = listed && self.copy.holds();
         here && (self.seeking.is_some() || !renews) && !self.looking && now >= self.next_look
+    }
+
+    /// From which of the [`further_hours`] on the look at `now` reads them, if
+    /// it does: for a page that has nothing of its room yet, once a look found
+    /// it nobody left to dial.
+    fn looks_further(&self, now: Instant) -> Option<usize> {
+        (self.seeking.is_some() && !self.copy.state && self.nobody && now >= self.next_further).then_some(self.further)
+    }
+
+    /// A look ended at `now`, and `found` tells whether it found somebody to
+    /// dial. Once all the further hours were read they rest for [`RENEW`].
+    fn note_look(&mut self, found: bool, now: Instant) {
+        self.looking = false;
+        self.nobody = !found;
+        if std::mem::take(&mut self.looking_further) {
+            self.further += FURTHER_AT_ONCE;
+            if self.further >= 2 * FURTHEST as usize {
+                (self.further, self.next_further) = (0, now + RENEW);
+            }
+        }
+    }
+
+    /// Was `node` dialed just now, with a knock that a computer sees whose
+    /// clock this one is `ahead` of?
+    fn just_dialed(&self, node: &PublicKey, ahead: i64, now: Instant) -> bool {
+        let same = |by: i64| ahead.abs_diff(by) <= SAME_CLOCK;
+        self.tried.get(node).is_some_and(|dialed| now < dialed.at + TRIED_FOR && (same(0) || same(dialed.ahead)))
+    }
+
+    /// Whom the `lists` name that a look at `unix_now` found. Where there is
+    /// somebody among them to dial, also by how much this clock is ahead of
+    /// the one they go by: 0 for those that stand by this one. The computer
+    /// `me` is `linked` with these in the room already.
+    ///
+    /// Those that stand by this clock come first. Where a page has nothing of
+    /// its room yet and they were all dialed just now, or there are none, this
+    /// clock may be wrong: then it is those of the latest list with somebody on
+    /// it that was not, as the list was written last ([`as_written`]).
+    fn heed(
+        &self,
+        lists: &Lists,
+        lists_key: &[u8; 32],
+        me: PublicKey,
+        linked: &[PublicKey],
+        unix_now: u64,
+        now: Instant,
+    ) -> (Vec<Listed>, Option<i64>) {
+        let near = hours_to_read(unix_now);
+        let by_ours = lists.iter().filter(|(hour, _)| near.contains(hour)).map(|(_, entries)| entries.clone()).collect();
+        let by_ours = on_any(lists_key, by_ours, unix_now);
+        let somebody = |found: &[Listed], ahead: i64| {
+            let nodes = found.iter().filter_map(|entry| PublicKey::from_bytes(&entry.node).ok());
+            nodes.into_iter().any(|node| node != me && !linked.contains(&node) && !self.just_dialed(&node, ahead, now))
+        };
+        if somebody(&by_ours, 0) {
+            return (by_ours, Some(0));
+        }
+        let written = |(hour, entries): &(u64, Vec<Listed>)| as_written(lists_key, *hour, entries, me.as_bytes(), unix_now);
+        let waits = self.seeking.is_some() && !self.copy.state;
+        match lists.iter().filter(|_| waits).filter_map(written).find(|(found, ahead)| somebody(found, *ahead)) {
+            Some((found, ahead)) => (found, Some(ahead)),
+            None => (by_ours, None),
+        }
     }
 
     /// How long after a read of the list at `now` it is read again: every
@@ -925,17 +1098,20 @@ impl Turn {
 
     /// Whom to dial at `now` of the computers `found` on the room's list, for
     /// the computer `me`, whose page has the room open, which is `linked`
-    /// with these in it and is `dialing` those already. Noted as dialed.
+    /// with these in it and is `dialing` those already. A dial now knocks by
+    /// this clock and by one that it is `ahead` of. Noted as dialed.
+    #[allow(clippy::too_many_arguments)]
     fn pick(
         &mut self,
         me: PublicKey,
         found: &[Listed],
         linked: &[PublicKey],
         dialing: &HashSet<PublicKey>,
+        ahead: i64,
         now: Instant,
         rng: &mut impl Rng,
     ) -> Vec<PublicKey> {
-        self.tried.retain(|node, at| now < *at + TRIED_KEPT && !linked.contains(node));
+        self.tried.retain(|node, dialed| now < dialed.at + TRIED_KEPT && !linked.contains(node));
         let whom = match self.seeking {
             None => Whom::OpenOnly,
             Some(_) if self.batches % 2 == 0 => Whom::OpenFirst,
@@ -943,15 +1119,13 @@ impl Turn {
         };
         let running = self.tried.keys().filter(|node| dialing.contains(*node)).count();
         let want = wanted(self.seeking.is_some(), self.batches > 0, linked.len(), rng).min(DIALS_AT_ONCE.saturating_sub(running));
-        let dialed = |node: &PublicKey| self.tried.get(node).copied();
-        let skip = |node: &PublicKey| {
-            *node == me || linked.contains(node) || dialing.contains(node) || dialed(node).is_some_and(|at| now < at + TRIED_FOR)
-        };
+        let dialed = |node: &PublicKey| self.tried.get(node).map(|dialed| dialed.at);
+        let skip = |node: &PublicKey| *node == me || linked.contains(node) || dialing.contains(node) || self.just_dialed(node, ahead, now);
         let picked = picks(found, want, whom, skip, dialed, rng);
         if self.seeking.is_some() && !picked.is_empty() {
             self.batches += 1;
         }
-        self.tried.extend(picked.iter().map(|node| (*node, now)));
+        self.tried.extend(picked.iter().map(|node| (*node, Dialed { at: now, ahead })));
         picked
     }
 }
@@ -985,18 +1159,18 @@ fn held_rooms(hub: &SharedHub) -> Vec<Held> {
         .collect()
 }
 
-/// What a task of the loop did for a room, and the computers it found on the
-/// room's list: a write reads it too.
+/// What a task of the loop did for a room.
 struct Done {
     room: String,
     did: Did,
-    found: Result<Vec<Listed>, String>,
 }
 
 enum Did {
-    Looked,
-    /// Wrote this computer's entry, as its two flags; `None`: took it off.
-    Wrote(Option<(bool, bool)>),
+    /// Read the room's lists, whose key this is.
+    Looked { lists_key: [u8; 32], lists: Lists },
+    /// Wrote this computer's entry, as its two flags; `None`: took it off. And
+    /// the computers it found on the list: a write reads it too.
+    Wrote(Option<(bool, bool)>, Result<Vec<Listed>, String>),
 }
 
 /// List this computer in the rooms it holds and find the way into those it
@@ -1026,7 +1200,7 @@ pub(crate) async fn run(hub: SharedHub, endpoint: IrohEndpoint) {
                     Err(e) => {
                         eprintln!("🤝 Room list: a task failed ({e})");
                         // It does not say which room it was for.
-                        turns.values_mut().for_each(|turn| (turn.writing, turn.looking) = (false, false));
+                        turns.values_mut().for_each(|turn| (turn.writing, turn.looking, turn.looking_further) = (false, false, false));
                     }
                 }
                 continue;
@@ -1042,6 +1216,8 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
     let on = hub.room_list.on();
     let mut rooms = held_rooms(hub);
     turns.retain(|id, _| rooms.iter().any(|room| room.id == *id));
+    // The hours around are read for one room at a time.
+    let mut further_free = !turns.values().any(|turn| turn.looking_further);
     rooms.sort_by_key(|room| {
         let filed_at = turns.get(&room.id).and_then(|turn| turn.copy.filed_at);
         std::cmp::Reverse((room.here, crate::chia_rooms::is_bundled_room_key(&room.key), filed_at))
@@ -1073,13 +1249,20 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
             turn.seeking = Some(now);
             turn.next_look = now;
             turn.batches = 0;
+            turn.nobody = false;
         }
         let lists_key = lists_key(&room.id, &room.key);
         let listed = on && place < MAX_ROOMS;
         if turn.looks(room.here, listed, now) {
             turn.looking = true;
-            let (dht, id) = (dht.clone(), room.id.clone());
-            tasks.spawn(async move { Done { room: id, did: Did::Looked, found: Ok(read_list(&dht, &lists_key, hours_to_read(unix_now)).await) } });
+            let further = turn.looks_further(now).filter(|_| further_free);
+            turn.looking_further = further.is_some();
+            further_free &= further.is_none();
+            let (dht, id, ahead) = (dht.clone(), room.id.clone(), clock_ahead(hub));
+            tasks.spawn(async move {
+                let lists = look(&dht, &lists_key, unix_now, ahead, further).await;
+                Done { room: id, did: Did::Looked { lists_key, lists } }
+            });
         }
 
         // This computer's entry; with the switch off, off every list it may
@@ -1091,7 +1274,7 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
             let (hub, dht, writes) = (hub.clone(), dht.clone(), writes.clone());
             tasks.spawn(async move {
                 let (wrote, found) = write_in_turn(&dht, &writes, &hub.room_list, &lists_key, *me.as_bytes(), due).await;
-                Done { room: room.id, did: Did::Wrote(wrote), found }
+                Done { room: room.id, did: Did::Wrote(wrote, found) }
             });
         } else if on && !room.here && now >= turn.next_write && turn.may_write(now) {
             // Nothing to say of this room: it is looked into again later.
@@ -1123,19 +1306,45 @@ async fn write_in_turn(
     (says, write_list(dht, switch, lists_key, me, entry, now).await)
 }
 
+/// By how many seconds this computer's clock is ahead of the others', as far as
+/// a room's list has said (dht_knock.rs, which knocks by it).
+fn clock_ahead(hub: &SharedHub) -> i64 {
+    hub.dht_knock.as_ref().map_or(0, crate::dht_knock::KnockDht::ahead)
+}
+
+/// The computers `room` has a link with here, or none where it is gone.
+fn linked_in(hub: &SharedHub, room: &str) -> Vec<PublicKey> {
+    hub.rooms.lock().unwrap().get(room).map_or_else(Vec::new, |room| room.remote_peers.keys().copied().collect())
+}
+
 /// A read or a write ended: note it for its room, then dial some of the
 /// computers it found on the list.
 fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<String, Turn>, done: Done) {
-    let Done { room, did, found } = done;
+    let Done { room, did } = done;
+    let further_free = !turns.iter().any(|(id, turn)| *id != room && turn.looking_further);
     let Some(turn) = turns.get_mut(&room) else { return };
     let (me, now) = (*endpoint.id().as_bytes(), Instant::now());
-    match did {
-        Did::Looked => {
-            let others = found.as_ref().is_ok_and(|found| found.iter().any(|entry| entry.node != me));
-            turn.looking = false;
-            turn.next_look = now + turn.look_again(others, now);
+    let found = match did {
+        Did::Looked { lists_key, lists } => {
+            let (found, ahead) = turn.heed(&lists, &lists_key, endpoint.id(), &linked_in(hub, &room), crate::chia_resolve::unix_now(), now);
+            if let (Some(ahead), Some(knock)) = (ahead.filter(|ahead| *ahead != 0), hub.dht_knock.as_ref()) {
+                if ahead.abs_diff(knock.ahead()) > SAME_CLOCK {
+                    println!(
+                        "🤝 Room list: room {room}: nobody is left to dial by this computer's clock; going by the list as it was last written, as if the clock were {}",
+                        clock_words(ahead)
+                    );
+                }
+                knock.note_ahead(ahead);
+            }
+            let others = found.iter().any(|entry| entry.node != me);
+            turn.note_look(ahead.is_some(), now);
+            // The hours around are read at once where they are next: all the
+            // others may be on their lists.
+            let further = further_free && turn.looks_further(now).is_some();
+            turn.next_look = if further { now } else { now + turn.look_again(others, now) };
+            Ok(found)
         }
-        Did::Wrote(wrote) => {
+        Did::Wrote(wrote, found) => {
             let (said, failed) = (turn.says(), turn.rests_until.is_some());
             turn.note_write(wrote, found.as_ref().ok().map(|found| found.iter().any(|entry| entry.node == me)), now);
             match &found {
@@ -1146,9 +1355,16 @@ fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<Strin
                 }
                 _ => {}
             }
+            found
         }
-    }
+    };
     dial_some(hub, endpoint, turn, &room, &found.unwrap_or_default());
+}
+
+/// What a node says of its clock where a room's list is by another one.
+fn clock_words(ahead: i64) -> String {
+    let minutes = ahead.unsigned_abs() / 60;
+    format!("{} h {:02} min {}", minutes / 60, minutes % 60, if ahead > 0 { "ahead" } else { "behind" })
 }
 
 /// How many computers on a room's list to dial now, for a room with `links`
@@ -1188,7 +1404,7 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
         tokio::spawn(async move { crate::report_unasked(&hub, &room, &holders).await });
     }
     let mut dialing = hub.dialing.lock().unwrap();
-    let picked = turn.pick(endpoint.id(), found, &linked, &dialing, Instant::now(), &mut rand::thread_rng());
+    let picked = turn.pick(endpoint.id(), found, &linked, &dialing, clock_ahead(hub), Instant::now(), &mut rand::thread_rng());
     if picked.is_empty() {
         return;
     }
@@ -1300,6 +1516,22 @@ mod tests {
         // Where its clock was put back since, it stands on a later one.
         assert_eq!(hours_to_leave(500_000 * BUCKET_SECS + 19 * 60), [500_000, 499_999, 500_001, 500_002]);
         assert_eq!(hours_to_leave(500_000 * BUCKET_SECS + 58 * 60), [500_000, 500_001, 500_002]);
+    }
+
+    /// All the hours a computer reads that finds nobody: each once, the
+    /// nearest first, and few at a time.
+    #[test]
+    fn the_hours_around_are_read_a_few_at_a_time_and_the_nearest_first() {
+        let now = 500_000 * BUCKET_SECS + 30 * 60;
+        assert_eq!(further_hours(now, 0), [500_001, 499_999, 500_002, 499_998, 500_003, 499_997, 500_004, 499_996]);
+        assert_eq!(further_hours(now, FURTHER_AT_ONCE)[..2], [500_005, 499_995]);
+        let all: Vec<u64> = (0..2 * FURTHEST as usize).step_by(FURTHER_AT_ONCE).flat_map(|from| further_hours(now, from)).collect();
+        assert_eq!((all.len(), all.iter().collect::<HashSet<_>>().len()), (52, 52));
+        assert!(all.iter().all(|hour| (1..=FURTHEST).contains(&hour.abs_diff(500_000))));
+        assert!(further_hours(now, 52).is_empty());
+        // Not one that is read anyway.
+        assert_eq!(further_hours(500_000 * BUCKET_SECS, 0)[..2], [500_001, 500_002]);
+        assert_eq!(further_hours(0, 0), [1, 2, 3, 4]);
     }
 
     /// A computer renews every eleven minutes at the latest, so a reader
@@ -1597,6 +1829,57 @@ mod tests {
         assert!((0..LIST_MAX as u16 - 1).all(|n| list.iter().any(|entry| entry.node == node(n))), "the ones written last stay");
     }
 
+    /// A computer whose clock is half an hour ahead writes itself in: to it,
+    /// everybody else's time is up. They stay on the list, for the others.
+    #[test]
+    fn what_has_ended_stays_on_the_list_while_there_is_room() {
+        let on = switched(true);
+        let ahead = NOW + 30 * 60;
+        let there = vec![holder(1, 30), written(2, 60, true, true), mark(3, 90)];
+        let mine = Listed { until: ahead + STAND, ..holder(9, 0) };
+        let list = note(9, Some(mine), &on).merged(&[(1, there.clone())], ahead).unwrap().expect("there is room");
+        assert!(there.iter().all(|entry| list.contains(entry)), "{list:?}");
+        assert_eq!(computers(standing(&ROOM, list.clone(), NOW)).len(), 3);
+        // By its own clock it is alone there.
+        assert_eq!(standing(&ROOM, list, ahead), [mine]);
+
+        // On a full list they go first, marks too, and one goes for one. So
+        // they take nobody's place.
+        let mut full: Vec<Listed> = (0..LIST_MAX as u16 - 2).map(|n| holder(n, 0)).collect();
+        full.extend([mark(90, STAND + 60), holder(91, STAND + 5)]);
+        let list = joined(full.clone(), written(99, 0, true, false), NOW).expect("one that ended gives way");
+        assert!(list.len() == LIST_MAX && list.contains(&holder(91, STAND + 5)) != list.contains(&mark(90, STAND + 60)));
+        let list = joined(list, holder(98, 0), NOW).expect("so does the other");
+        assert!(list.iter().all(|entry| entry.stands(NOW)) && list.len() == LIST_MAX);
+        // An entry that a mark covers does not come back with them.
+        let old = [(1, vec![holder(1, STAND + 60)]), (2, vec![mark(1, STAND + 30)])];
+        let list = note(9, Some(holder(9, 0)), &on).merged(&old, NOW).unwrap().expect("there is room");
+        assert_eq!(list, [holder(9, 0), mark(1, STAND + 30)].into_iter().rev().collect::<Vec<_>>());
+    }
+
+    /// What a list says of the clock of those who wrote it.
+    #[test]
+    fn a_list_is_taken_as_it_was_written_last() {
+        let (hour, me) = (bucket_of(NOW), node(99));
+        assert_eq!(NOW % BUCKET_SECS, 0);
+        let written_at = NOW + 40 * 60;
+        let by = |n: u16, minutes_ago: u64| Listed { until: written_at - 60 * minutes_ago + STAND, ..holder(n, 0) };
+        // Two are renewing, one went off a while ago.
+        let entries = [by(1, 0), by(2, 9), by(3, 16)];
+        let nodes = |found: &[Listed]| found.iter().map(|entry| entry.node).collect::<Vec<_>>();
+        for (off, reader) in [(0, written_at + 300), (3 * 3600, written_at + 300 + 3 * 3600), (-7200, written_at + 300 - 7200)] {
+            let (found, ahead) = as_written(&ROOM, hour, &entries, &me, reader).expect("others are on it");
+            assert_eq!((nodes(&found), ahead), (vec![node(1), node(2)], off));
+        }
+        // This computer's own entry says nothing, nor does a mark.
+        assert_eq!(as_written(&ROOM, hour, &[by(99, 0), Listed { until: by(1, 0).until, ..mark(1, 0) }], &me, NOW), None);
+        assert_eq!(as_written(&ROOM, hour, &[], &me, NOW), None);
+        // An entry that stands longer, over one from before a clock was put
+        // back, moves the last write to the end of the hour at most.
+        let (_, ahead) = as_written(&ROOM, hour, &[Listed { until: written_at + 2 * 3600, ..holder(1, 0) }], &me, NOW).expect("one is on it");
+        assert_eq!(ahead, -(3599 + 300));
+    }
+
     #[test]
     fn a_newcomer_is_sent_to_those_in_the_room_first_and_to_a_different_few_each_time() {
         let mut rng = rand::thread_rng();
@@ -1661,7 +1944,7 @@ mod tests {
                 let now = start + Duration::from_secs(secs);
                 let dialing: HashSet<PublicKey> =
                     dials.iter().filter(|(_, at)| now < start + Duration::from_secs(*at) + UNANSWERED).map(|(node, _)| *node).collect();
-                let picked = turn.pick(key(99), &found, &[], &dialing, now, &mut rand::thread_rng());
+                let picked = turn.pick(key(99), &found, &[], &dialing, 0, now, &mut rand::thread_rng());
                 assert!(dialing.len() + picked.len() <= DIALS_AT_ONCE);
                 dials.extend(picked.into_iter().map(|node| (node, secs)));
             }
@@ -1672,13 +1955,118 @@ mod tests {
         }
     }
 
+    /// Whom a newcomer dials whose clock is `ahead` seconds ahead, look by
+    /// look, where the room's lists by the right clock are `lists`: whom each
+    /// look finds to dial, and by which clock it knocks.
+    fn looks_of_a_newcomer(ahead: i64, right_now: u64, lists: &Lists, looks: usize) -> Vec<(Vec<PublicKey>, Option<i64>)> {
+        let me = PublicKey::from_bytes(&node(99)).expect("a node id");
+        let start = Instant::now();
+        let mut turn = Turn { seeking: Some(start), ..Turn::new(start) };
+        let mut known = 0;
+        (0..looks as u64)
+            .map(|look| {
+                let (now, unix_now) = (start + Duration::from_secs(5 * look), right_now.saturating_add_signed(ahead) + 5 * look);
+                let further = turn.looks_further(now);
+                turn.looking_further = further.is_some();
+                let mut hours = hours_to_read(unix_now);
+                hours.extend(further.into_iter().flat_map(|from| further_hours(unix_now, from)));
+                let found: Lists = lists.iter().filter(|(hour, _)| hours.contains(hour)).cloned().collect();
+                let (found, by) = turn.heed(&found, &ROOM, me, &[], unix_now, now);
+                known = by.filter(|by| *by != 0).unwrap_or(known);
+                turn.note_look(by.is_some(), now);
+                (turn.pick(me, &found, &[], &HashSet::new(), known, now, &mut rand::thread_rng()), by)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_newcomer_whose_clock_is_wrong_finds_the_others_and_knocks_by_their_clock() {
+        let key = |n: u16| PublicKey::from_bytes(&node(n)).expect("a node id");
+        // The first computer renewed its entry at 5:35, and it is 5:40.
+        let right_now = 500_005 * BUCKET_SECS + 40 * 60;
+        let entry = Listed { until: right_now - 300 + STAND, ..holder(1, 0) };
+        let an_hour_ago = Listed { until: entry.until - 3600, ..entry };
+        let lists: Lists = vec![(500_005, vec![entry]), (500_004, vec![an_hour_ago])];
+        let first = |ahead_by: i64| {
+            let looks = looks_of_a_newcomer(ahead_by, right_now, &lists, 8);
+            looks.into_iter().enumerate().find(|(_, (picked, _))| !picked.is_empty()).map(|(look, (picked, by))| (look, picked, by))
+        };
+        // A clock that is right, or nearly, needs no more than one look.
+        for ahead in [0, 9 * 60, -9 * 60] {
+            assert_eq!(first(ahead), Some((0, vec![key(1)], Some(0))), "{ahead} s");
+        }
+        // Half an hour ahead, everybody's time is up on the list of the hour,
+        // and of the one before.
+        assert_eq!(first(18 * 60), Some((0, vec![key(1)], Some(18 * 60))));
+        for ahead in [30 * 60, 3 * 3600, 14 * 3600, 26 * 3600, -3 * 3600, -12 * 3600, -26 * 3600] {
+            let (look, picked, by) = first(ahead).unwrap_or_else(|| panic!("nobody found by a clock {ahead} s ahead"));
+            // Looks are five seconds apart here.
+            assert_eq!((picked, by), (vec![key(1)], Some(ahead + 5 * look as i64)));
+            assert!(look <= 1 + (ahead.unsigned_abs() / 3600 / 4) as usize, "{ahead} s: found at look {look}");
+        }
+        // Further off than that, it is not found.
+        assert_eq!(first(40 * 3600), None);
+
+        // An hour behind, it takes the list of the hour before for this one's,
+        // and knocks in that. The next looks find the latest list, and it
+        // knocks there too.
+        let looks = looks_of_a_newcomer(-3600, right_now, &lists, 3);
+        assert_eq!(looks[..2], [(vec![key(1)], Some(0)), (vec![], None)]);
+        assert_eq!(looks[2], (vec![key(1)], Some(-3600 + 10)));
+    }
+
+    /// Everybody went off three quarters of an hour ago, and this computer's
+    /// clock is right. It tries them all the same, and whoever comes is found
+    /// by this clock at once.
+    #[test]
+    fn a_list_everybody_left_misleads_nobody_for_long() {
+        let key = |n: u16| PublicKey::from_bytes(&node(n)).expect("a node id");
+        let (me, start, now) = (key(99), Instant::now(), NOW + 55 * 60);
+        let gone = (bucket_of(NOW), vec![Listed { until: now - 45 * 60 + STAND, ..holder(1, 0) }]);
+        let mut turn = Turn { seeking: Some(start), ..Turn::new(start) };
+        let (found, ahead) = turn.heed(&vec![gone.clone()], &ROOM, me, &[], now, start);
+        assert_eq!(ahead, Some(40 * 60));
+        assert_eq!(turn.pick(me, &found, &[], &HashSet::new(), 40 * 60, start, &mut rand::thread_rng()), [key(1)]);
+        // The same one is on, and another: both have entries that stand.
+        let on = |n: u16| Listed { until: now + STAND, ..holder(n, 0) };
+        let lists = vec![(gone.0, vec![gone.1[0], on(1), on(2)])];
+        let (found, ahead) = turn.heed(&lists, &ROOM, me, &[], now, start + LOOK_SOON);
+        assert_eq!((found.len(), ahead), (2, Some(0)));
+        // A page that has its room goes by this clock alone.
+        for turn in [Turn { copy: Copy { state: true, ..Copy::default() }, ..turn }, Turn::new(start)] {
+            assert_eq!(turn.heed(&vec![gone.clone()], &ROOM, me, &[], now, start), (vec![], None));
+        }
+    }
+
+    /// The hours around are read once somebody was looked for in vain, then
+    /// all of them in a row, and then not for a while.
+    #[test]
+    fn the_hours_around_rest_once_all_were_read() {
+        let start = Instant::now();
+        let mut turn = Turn { seeking: Some(start), ..Turn::new(start) };
+        assert_eq!(turn.looks_further(start), None);
+        turn.note_look(false, start);
+        for from in (0..52).step_by(FURTHER_AT_ONCE) {
+            assert_eq!(turn.looks_further(start), Some(from));
+            turn.looking_further = true;
+            turn.note_look(false, start);
+        }
+        assert_eq!((turn.looks_further(start + RENEW - LOOK_SOON), turn.looks_further(start + RENEW)), (None, Some(0)));
+        // Not where somebody is left to dial, nor for a page that has its room.
+        turn.note_look(true, start + RENEW);
+        assert_eq!(turn.looks_further(start + RENEW), None);
+        turn.note_look(false, start + RENEW);
+        turn.copy.state = true;
+        assert_eq!(turn.looks_further(start + RENEW), None);
+    }
+
     #[test]
     fn a_computer_that_was_reached_does_not_come_after_those_never_dialed() {
         let key = |n: u16| PublicKey::from_bytes(&node(n)).expect("a node id");
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
         let (mut turn, mut rng) = (Turn { seeking: Some(start), ..Turn::new(start) }, rand::thread_rng());
-        let mut pick = |found: &[Listed], linked: &[PublicKey], secs: u64| turn.pick(key(99), found, linked, &HashSet::new(), at(secs), &mut rng);
+        let mut pick = |found: &[Listed], linked: &[PublicKey], secs: u64| turn.pick(key(99), found, linked, &HashSet::new(), 0, at(secs), &mut rng);
         let (first, second) = (written(1, 0, true, true), written(2, 0, true, true));
         assert_eq!(pick(&[first], &[], 0), [key(1)]);
         assert!(pick(&[first], &[], 30).is_empty(), "it was dialed just now");
@@ -1993,6 +2381,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Every computer that stands now on the lists of the room of `lists_key`
+    /// for `hours`.
+    async fn read_list(dht: &Dht, lists_key: &[u8; 32], hours: Vec<u64>) -> Vec<Listed> {
+        let lists = read_lists(dht, lists_key, hours).await;
+        on_any(lists_key, lists.into_iter().map(|(_, entries)| entries).collect(), crate::chia_resolve::unix_now())
+    }
+
     /// A client on the DHT `testnet`, which is this process's own.
     async fn client(testnet: &n0_mainline::Testnet) -> Dht {
         let mut builder = n0_mainline::DhtBuilder::default();
@@ -2092,6 +2487,38 @@ mod tests {
             let left = lines().await;
             assert!(left.len() == 1 && left[0].off && left[0].until > ahead.until, "{back} s: {left:?}");
         }
+    }
+
+    /// A holder online now, and newcomers on the same DHT whose clocks are
+    /// wrong: each finds it, by its own clock's hours and those around.
+    #[tokio::test]
+    async fn a_newcomer_whose_clock_is_wrong_finds_the_list_on_the_dht() {
+        let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
+        let (holds, newcomer) = tokio::join!(client(&testnet), client(&testnet));
+        let (on, now) = (switched(true), crate::chia_resolve::unix_now());
+        let me = PublicKey::from_bytes(&node(99)).expect("a node id");
+        let mine = Listed { node: node(1), until: now + STAND, here: true, holds: true, off: false };
+        write_list(&holds, &on, &ROOM, node(1), Some(mine), now).await.expect("it is written");
+        // One that found the list of an hour that is over looks on for the
+        // latest, as from two hours behind.
+        for (ahead, further) in [(0i64, None), (3 * 3600, Some(0)), (-3 * 3600, Some(0)), (7 * 3600, Some(FURTHER_AT_ONCE))] {
+            let by_mine = now.saturating_add_signed(ahead);
+            let start = Instant::now();
+            let turn = Turn { seeking: Some(start), ..Turn::new(start) };
+            let lists = look(&newcomer, &ROOM, by_mine, 0, further).await;
+            let (found, by) = turn.heed(&lists, &ROOM, me, &[], by_mine, start);
+            assert_eq!(found.iter().map(|entry| entry.node).collect::<Vec<_>>(), [node(1)], "{ahead} s ahead");
+            assert!(by.is_some_and(|by| by.abs_diff(ahead) <= RENEW.as_secs() / 2 + 5), "{ahead} s ahead: {by:?}");
+            // Known, it takes one look by their clock.
+            let lists = look(&newcomer, &ROOM, by_mine, by.unwrap(), None).await;
+            assert_eq!(turn.heed(&lists, &ROOM, me, &[], by_mine, start).0.len(), 1, "{ahead} s ahead");
+        }
+        // The list of an hour ago is there too: the latest one counts.
+        let before = now - BUCKET_SECS;
+        let mine = Listed { until: before + STAND, ..mine };
+        write_list(&holds, &on, &ROOM, node(1), Some(mine), before).await.expect("it is written");
+        let lists = look(&newcomer, &ROOM, now - 5 * BUCKET_SECS, 0, Some(0)).await;
+        assert_eq!(lists.iter().map(|(hour, _)| *hour).collect::<Vec<_>>(), [bucket_of(now), bucket_of(before)]);
     }
 
     /// A room's list on which every read finds `there`, whatever was written:

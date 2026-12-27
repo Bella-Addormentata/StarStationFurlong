@@ -711,7 +711,7 @@ function syncShareLink() {
   
   // Best-effort LAN host extraction (will swap out loopbacks with inputted ones if present)
   let bestLan = "192.168.1.15"; // standard generic LAN subnet hint
-  let bestWan = "24.254.75.160"; // standard generic internet subnet hint
+  let bestWan = "203.0.113.5"; // a documentation address (RFC 5737), nobody's
 
   const addressInput = document.getElementById('network-bootstrap-address') as HTMLInputElement | null;
   const rawAddress = addressInput?.value?.trim();
