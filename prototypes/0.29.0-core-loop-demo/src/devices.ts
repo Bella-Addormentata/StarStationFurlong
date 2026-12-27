@@ -264,6 +264,7 @@ import { airSectionHtml, screenAir } from './airPanel';
 import { airHere } from './airState';
 import { powerSectionHtml, screenPower, type ScreenLine } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
+import { showLive, type LivePanel } from './machinePanel';
 import { meltIce, takeIce, waterHere } from './waterHere';
 import { meltRefusal, waterSectionHtml } from './waterPanel';
 import { rowText } from './departuresBoard';
@@ -664,6 +665,9 @@ export interface CloneVatHandle {
    *  (idle attract state) — the tank never refills behind an open door. A
    *  pending onOpen is dropped; a no-op when already sealed or sealing. */
   closeAndRefill(): void;
+  /** So full it stands while nobody comes out of it, 0 to 1 (water.ts); full where nothing says.
+   *  It fills up, or empties, to that; `atOnce`: it was so before anybody looked. */
+  stand(full: number, atOnce?: boolean): void;
   /** Drive from World.update — NOT a detached rAF loop (PR #29's doors). */
   update(deltaTime: number): void;
 }
@@ -4655,6 +4659,8 @@ export interface CloneVatUIDeps {
   /** Save / clear this vat as my spawn point. */
   setMySpawn: (on: boolean) => void;
   home: CloneVatHome | null;
+  /** 🧬 What the station has for clones (vatStock.ts); null while they take nothing. */
+  stock?: LivePanel | null;
 }
 
 /**
@@ -4666,6 +4672,7 @@ export interface CloneVatUIDeps {
  */
 export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
+  let showStock: (() => void) | null = null;
 
   const render = (): void => {
     if (!panel) return;
@@ -4698,7 +4705,8 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
         <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
       </div>
       <div style="font-size:11px; line-height:1.6; margin-top:10px;">${status}</div>${home && `
-      <div style="font-size:11px; line-height:1.6; margin-top:6px;">${home}</div>`}
+      <div style="font-size:11px; line-height:1.6; margin-top:6px;">${home}</div>`}${deps.stock ? `
+      <div id="vat-stock" style="display:flex; flex-direction:column; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid rgba(212,168,75,0.18);"></div>` : ''}
       <div style="margin-top:12px;">${mine && deps.home && !picked ? button('vat-home-set', '🏠 MAKE THIS MY HOME', false) : ''}${
         button('vat-spawn-toggle', mine ? '✗ FORGET THIS TANK' : '⭐ WAKE UP HERE', mine)}
       </div>
@@ -4717,6 +4725,8 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
       deps.home?.set();
       render();
     });
+    const stock = panel.querySelector<HTMLElement>('#vat-stock');
+    showStock = stock && deps.stock ? showLive(stock, deps.stock) : null;
   };
 
   return {
@@ -4738,9 +4748,10 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
     },
     unmount(): void {
       panel?.remove();
-      panel = null;
+      panel = showStock = null;
     },
-    update(): void { /* nothing per-frame */ },
+    // (Others put ice in, and the tanks fill by themselves.)
+    update: () => showStock?.(),
   };
 }
 

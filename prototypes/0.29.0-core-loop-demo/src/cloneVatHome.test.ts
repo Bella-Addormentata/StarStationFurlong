@@ -1,11 +1,14 @@
 /** 🧬🏠 What the clone vat's panel says of the player's home, and which button it has for it (#79). */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { CloneVatHome } from './devices';
+import type { LivePanel } from './machinePanel';
 
 const { createCloneVatUI } = await import('./devices');
 
 /** The panel as it is drawn once: its text, and its buttons' ids. */
-function panel(home: Partial<Record<'here' | 'picked', boolean>> & { elsewhere?: string } | null, mine = false): { text: string; buttons: string[] } {
+function panel(
+  home: Partial<Record<'here' | 'picked', boolean>> & { elsewhere?: string } | null, mine = false, stock: LivePanel | null = null,
+): { text: string; buttons: string[]; places: string[] } {
   const el = { id: '', innerHTML: '', style: { cssText: '' }, addEventListener: () => {}, querySelector: () => null, remove: () => {} };
   vi.stubGlobal('document', { createElement: () => el });
   const deps: CloneVatHome | null = home && {
@@ -15,15 +18,21 @@ function panel(home: Partial<Record<'here' | 'picked', boolean>> & { elsewhere?:
     set: () => {},
     tankPicked: () => {},
   };
-  createCloneVatUI({ isMySpawn: () => mine, isEffectiveSpawn: () => false, setMySpawn: () => {}, home: deps })
+  createCloneVatUI({ isMySpawn: () => mine, isEffectiveSpawn: () => false, setMySpawn: () => {}, home: deps, stock })
     .mount({ appendChild: () => {} } as unknown as HTMLElement);
   return {
     text: el.innerHTML.replace(/<[^>]*>/g, '').replace(/\s+/g, ' '),
     buttons: [...el.innerHTML.matchAll(/<button type="button" id="([^"]*)"/g)].map((m) => m[1]),
+    places: [...el.innerHTML.matchAll(/<div id="([^"]*)"/g)].map((m) => m[1]),
   };
 }
 
 afterAll(() => vi.unstubAllGlobals());
+
+it('🧬 has a place for what there is for clones only from the day on that they take anything', () => {
+  expect(panel({}).places).toEqual([]);
+  expect(panel({}, false, { html: () => 'Ready for 1 clone', press: () => {} }).places).toEqual(['vat-stock']);
+});
 
 describe('the home on the clone vat\'s panel', () => {
   it('is this module, once the player picked it', () => {
@@ -52,6 +61,6 @@ describe('the home on the clone vat\'s panel', () => {
 
   it('is not spoken of where there is none', () => {
     expect(panel({}).text).not.toMatch(/\bhome\b/i);
-    expect(panel(null, true)).toEqual({ text: expect.not.stringMatching(/\bhome\b/i), buttons: ['vat-spawn-toggle'] });
+    expect(panel(null, true)).toEqual({ text: expect.not.stringMatching(/\bhome\b/i), buttons: ['vat-spawn-toggle'], places: [] });
   });
 });

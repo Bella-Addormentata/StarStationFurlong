@@ -1,7 +1,7 @@
 /**
  * 💧 `water` map binding — the ice that was brought to this module and what was
- * taken out of its water again, and which of its pools, hot tubs and plant racks
- * stood empty when they were put in (water.ts).
+ * taken out of its water again, and which of its pools, hot tubs, plant racks and
+ * clone vats stood empty when they were put in (water.ts).
  *
  *   `pack:<pack>` → all the ice that ever came out of that player's pack here
  *   `took:<pack>` → all that ever went back into it here
@@ -18,6 +18,10 @@
  * it leaves its water to the module, once, whoever says so and how often; and
  * not while it stands there full after all, as somebody else moved it at the
  * same moment.
+ *
+ * 🧬 A clone vat has a part in this only from the day on which a clone takes anything
+ * (cloneCost.ts), and none on the official station, where that is never so. One that
+ * stands there on that day is full, and gets its `pool:` as its first clone comes out.
  *
  * What is noted of a rack's plants is neither cleared nor written again as racks move, go
  * and come: it counts only while the one stands there that was put in at that time. So
@@ -37,11 +41,12 @@
  */
 
 import * as Y from 'yjs';
+import { clonesCost } from './cloneCost';
 import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
 import { SHELVES, type Sown } from './plants';
-import { comesFirst, iceToFill, isTally, isWhen, type PoolNews, type WaterNews } from './water';
+import { comesFirst, iceToFill, isTally, isVat, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
   /** The pools by item id, in the same order. */
@@ -51,13 +56,20 @@ export interface OwnWater extends WaterNews {
 const NONE: OwnWater = { brought: 0, pools: [], ids: [] };
 
 let boundDoc: Y.Doc | null = null;
+let vatsFree = false;
 let own: OwnWater | null = null;
+let cost = false;
 let visit = 0;
 
 const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
 
-export function bindWaterDoc(doc: Y.Doc): void {
+/** How much ice a thing takes to fill in this module. */
+const fills = (kind: FurnitureKind): number => (vatsFree && isVat(kind) ? 0 : iceToFill(kind));
+
+/** `free`: 🧬 clones take nothing here, whatever the day (cloneCost.ts). */
+export function bindWaterDoc(doc: Y.Doc, free = false): void {
   boundDoc = doc;
+  vatsFree = free;
   own = null;
   visit++;
   const old = (): void => { own = null; };
@@ -78,7 +90,8 @@ function ensureMap(): Y.Map<unknown> {
  *  something else in another game, which has them in another order. */
 export function ownWater(): OwnWater {
   if (!docAlive()) return NONE;
-  if (own) return own;
+  if (own && cost === clonesCost()) return own;
+  cost = clonesCost();
   const layout = boundDoc!.getMap('furniture');
   const water = boundDoc!.getMap('water');
   const kindOf = (id: string): FurnitureKind => (layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind);
@@ -86,11 +99,11 @@ export function ownWater(): OwnWater {
   const pools: Array<PoolNews & { id: string }> = [];
   for (const [key, value] of water.entries()) {
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
-    const isLeft = what === 'was' && (iceToFill(kindOf(id)) === 0 || water.has(`pool:${id}`));
+    const kind = kindOf(id);
+    const isLeft = what === 'was' && (fills(kind) === 0 || water.has(`pool:${id}`));
     if ((what === 'pack' || isLeft) && isTally(value)) all += value;
     if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
-    const kind = kindOf(id);
-    if (what === 'pool' && isWhen(value) && iceToFill(kind) > 0) pools.push({ id, needs: iceToFill(kind), at: value, ...(comesFirst(kind) && { first: true }) });
+    if (what === 'pool' && isWhen(value) && fills(kind) > 0) pools.push({ id, needs: fills(kind), at: value, ...(comesFirst(kind) && { first: true }), ...(isVat(kind) && { vat: true }) });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const tanks = waterRoom(tanksIn(boundDoc!));
@@ -99,6 +112,15 @@ export function ownWater(): OwnWater {
     ids: pools.map(({ id }) => id),
   };
   return own;
+}
+
+/** 🧬 How many clone vats stand in this module, and how many of them still do so full from
+ *  before their first day. */
+export function vatsHere(): { vats: number; full: number } {
+  if (!docAlive()) return { vats: 0, full: 0 };
+  const water = boundDoc!.getMap('water');
+  const ids = [...boundDoc!.getMap('furniture')].flatMap(([id, item]) => (isVat((item as { kind: FurnitureKind }).kind) ? [id] : []));
+  return { vats: ids.length, full: ids.filter((id) => !water.has(`pool:${id}`)).length };
 }
 
 function counted(key: string): number {
@@ -170,11 +192,11 @@ export function noteShelves(rack: string, sown: Sown): void {
 export function notePools(doc: Y.Doc, before: ReadonlyMap<string, FurnitureKind>, after: ReadonlyMap<string, FurnitureKind>, written: Iterable<string>, now = Date.now()): void {
   const map = doc.getMap('water');
   for (const [id, kind] of before) {
-    if (after.get(id) === kind || iceToFill(kind) === 0) continue;
+    if (after.get(id) === kind || fills(kind) === 0) continue;
     if (map.has(`pool:${id}`)) map.delete(`pool:${id}`);
-    else map.set(`was:${id}`, iceToFill(kind));
+    else map.set(`was:${id}`, fills(kind));
   }
   // One moved while somebody else takes it out stays, and so does this.
   for (const id of written) if (before.get(id) === after.get(id) && map.has(`pool:${id}`)) map.set(`pool:${id}`, map.get(`pool:${id}`));
-  for (const [id, kind] of after) if (before.get(id) !== kind && iceToFill(kind) > 0) map.set(`pool:${id}`, now);
+  for (const [id, kind] of after) if (before.get(id) !== kind && fills(kind) > 0) map.set(`pool:${id}`, now);
 }

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { FURNITURE, FURNITURE_DEFS, type FurnitureKind } from './furniture';
 import { FUEL_CELL_W, SPLIT_W, TANK_WH } from './hydrogen';
-import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, hydrogenGear, kw, lineName, modulePower, powerName, whenShort } from './power';
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, SOLAR_W, cleanPower, hydrogenGear, kw, laterPower, lineName, modulePower, powerName, whenShort } from './power';
 import { ROOM_TEMPLATES } from './roomTemplates';
 
 const DIMS = { cols: 2, rows: 2 };
@@ -92,6 +92,19 @@ describe('the news a module gives of it', () => {
   it('takes along how much is in its crates, if anything', () => {
     expect(cleanPower({ use: 1, make: 1, crated: 45 })).toEqual({ use: 1, make: 1, crated: 45 });
     for (const crated of [0, -1, 1.5, NaN, '5', null, 1e12]) expect(cleanPower({ use: 1, make: 1, crated })).toEqual({ use: 1, make: 1 });
+  });
+
+  it('🧬 takes along how many clone vats it has, if any, and keeps that where a game that knows of none passed the same word on', () => {
+    const told = { use: 1, make: 1, vats: 2, at: 5 };
+    expect(cleanPower(told)).toEqual(told);
+    const { vats: _, ...less } = told;
+    for (const [a, b] of [[told, less], [less, told], [told, undefined], [undefined, told]]) expect(laterPower(a, b)).toBe(told);
+    // (The later word counts all the same: the vat may be gone.)
+    const later = { ...less, at: 6 };
+    for (const [a, b] of [[told, later], [later, told]]) expect(laterPower(a, b)).toBe(later);
+    const same = { ...told };
+    expect(laterPower(told, same)).toBe(told);
+    for (const vats of [0, -1, 1.5, NaN, '5', null, 1e12]) expect(cleanPower({ use: 1, make: 1, vats })).toEqual({ use: 1, make: 1 });
   });
 
   it.each([

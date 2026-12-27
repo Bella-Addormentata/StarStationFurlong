@@ -372,7 +372,7 @@ describe('the backup in the game (main.ts)', () => {
     expect(vat).toContain('const home = homeAtVat();');
     expect(vat).toContain('else if (mine || !homeAtVat()) makeThisHome(roomId, way);');
     expect(bodyOf('function homeAtVat(')).toContain('return picked && !isDismantled(picked.roomId) ? picked : homeNow();');
-    expect(bodyOf('function makeThisHome(')).toContain('activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;');
+    expect(bodyOf('function roomNameNow(')).toContain('activeBootstrap?.roomId === roomId ? yjsSync?.doc.getMap("roomInfo") : undefined;');
   });
 
   it('is picked with the way into it, also once the next room has taken the place of the last one', () => {
@@ -382,6 +382,6 @@ describe('the backup in the game (main.ts)', () => {
     expect(vat).toMatch(/\n    const way = wayInto\(roomId\);\n    return \{/);
     expect(vat).toContain('set: () => makeThisHome(roomId, way),');
     expect(vat.match(/wayInto|heldSeed|cameBySeed/g)).toHaveLength(1);
-    expect(bodyOf('function makeThisHome(')).toContain('saveHome(pub, { roomId, name: name || knownRoomName(roomId), pass: way });');
+    expect(bodyOf('function makeThisHome(')).toContain('saveHome(pub, { roomId, name: roomNameNow(roomId), pass: way });');
   });
 });

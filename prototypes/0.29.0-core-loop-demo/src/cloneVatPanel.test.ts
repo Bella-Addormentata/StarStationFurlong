@@ -1,0 +1,55 @@
+/**
+ * 🧬 What the panel of a clone vat says of the clones it can make (cloneVatPanel.ts).
+ */
+import { expect, it } from 'vitest';
+import type { CloneStores } from './cloneCost';
+import { vatStockHtml, type VatStock } from './cloneVatPanel';
+
+const stores = (over: Partial<CloneStores> = {}): CloneStores => ({ vats: 1, full: 0, ice: 5, co2: 8, hydrogen: 5000, ...over });
+const stock = (over: Partial<VatStock> = {}): VatStock => ({ free: false, stores: stores(), tanks: { co2: true, hydrogen: true }, wants: 0, ice: 0, refused: '', ...over });
+const words = (over: Partial<VatStock> = {}): string => vatStockHtml(stock(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const TAKES = "Whoever beams here has their clone made of 5 ice, 8 CO₂ and 5 kWh of hydrogen, out of what the station's modules share. Who starts the game here wakes up for free.";
+
+it('ready, it says for how many, and what there is of each', () => {
+  expect(words()).toBe(`Ready for 1 clone WATER 5 ice, for 1 CO₂ 8, for 1 HYDROGEN 5 kWh, for 1 ${TAKES}`);
+  expect(words({ stores: stores({ ice: 12, co2: 20, hydrogen: 14_990 }) })).toBe(`Ready for 2 clones WATER 12 ice, for 2 CO₂ 20, for 2 HYDROGEN 14.9 kWh, for 2 ${TAKES}`);
+});
+
+it('short of something, it says of what, and where that comes from', () => {
+  expect(words({ stores: stores({ co2: 3 }) })).toBe(`Needs 5 CO₂ WATER 5 ice, for 1 CO₂ 3 of 8 HYDROGEN 5 kWh, for 1 The CO₂ tanks outside fill with what the players aboard breathe out, where there is an air scrubber. ${TAKES}`);
+  expect(words({ stores: stores({ hydrogen: 1250 }) })).toContain('Needs 3.8 kWh of hydrogen');
+  expect(words({ stores: stores({ hydrogen: 1250 }) })).toContain('HYDROGEN 1.2 of 5 kWh The electrolysis machine makes hydrogen while there is power to spare.');
+  expect(vatStockHtml(stock({ stores: stores({ co2: 2, ice: 0 }) }))).toMatch(/width:0\.0%.*width:25\.0%.*width:100\.0%/s);
+});
+
+it('without the tanks and the ice, it says what it takes', () => {
+  const none = words({ stores: stores({ ice: 0, co2: 0, hydrogen: 0 }), tanks: { co2: false, hydrogen: false }, wants: 5 });
+  expect(none).toContain('Needs 5 ice, 8 CO₂ and 5 kWh of hydrogen');
+  expect(none).toContain('Ice is dug at the Silent Ring. Bring it here in your pack. It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber. It takes an electrolysis machine, which makes hydrogen while there is power to spare.');
+});
+
+it('with ice in the pack it has a button for as much as goes in, ready or not', () => {
+  const short = { stores: stores({ ice: 2 }), wants: 3 };
+  expect(words({ ...short, ice: 40 })).toContain('PUT IN 3 ICE');
+  expect(words({ ...short, ice: 40 })).not.toContain('is dug');
+  expect(words({ ...short, ice: 1 })).toContain('PUT IN 1 ICE');
+  expect(words(short)).toContain('Ice is dug at the Silent Ring');
+  expect(words({ ice: 40 })).not.toContain('PUT IN');
+  expect(vatStockHtml(stock({ ...short, ice: 40 }))).toContain('data-press="ice"');
+  expect(words({ ...short, ice: 40, refused: 'Not now.' })).toContain('PUT IN 3 ICE Not now.');
+});
+
+it('one that is full from before says that this takes nothing', () => {
+  const before = { ice: 0, co2: 0, hydrogen: 0 };
+  expect(words({ stores: stores({ ...before, full: 1 }) })).toContain('Ready for 1 clone');
+  expect(words({ stores: stores({ ...before, full: 1 }) })).toContain('One vat stands full here from before: the first clone out of it takes nothing.');
+  expect(words({ stores: stores({ full: 2 }) })).toContain('2 vats stand full here from before: the first clone out of each takes nothing.');
+});
+
+it('on the official station it says that clones are free, and nothing else', () => {
+  for (const known of [null, stores()]) expect(words({ free: true, stores: known, ice: 40, wants: 5 })).toBe('Clones are free here, for everybody.');
+});
+
+it('while the room comes in it says nothing of what there is', () => {
+  expect(words({ stores: null, ice: 40, wants: 5 })).toBe('What there is for clones here is still being counted.');
+});

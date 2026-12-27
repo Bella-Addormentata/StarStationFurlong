@@ -1,7 +1,8 @@
 /**
  * 💧 Water in words (waterPanel.ts).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { tryCloneRules } from './cloneCost';
 import { shareWater, type WaterHere } from './water';
 import { fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
 
@@ -12,6 +13,8 @@ const water = (brought = 0, needs: readonly number[] = [], tanks = 0, modules = 
 const html = (here: WaterHere, pack: Partial<PackHere> = {}, refused?: string): string => waterSectionHtml(here, { ice: 0, room: 50, may: false, ...pack }, refused);
 const words = (...of: Parameters<typeof html>): string => html(...of).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const TAKES = 'A pool takes 30 ice, a hot tub 4 and a plant rack 1.';
+
+afterEach(() => tryCloneRules(false));
 
 describe("the wall computer's line", () => {
   it('is not there while there is no pool to fill, no tank, no water and no ice', () => {
@@ -79,4 +82,13 @@ it.each([
   ['classic-hot-tub', 0, 4, 4, 0, 'The hot tub fills up: one moment.'],
 ] as const)('a %s with %i ice just put in, %i of %i in it and %i to come says so', (kind, put, has, needs, wants, says) => {
   expect(fillingLine(kind, put, { has, needs, wants })).toBe(says);
+});
+
+it('🧬 clone vats are spoken of from the day on that a clone takes anything', () => {
+  tryCloneRules(true);
+  expect(words(water(12, [30, 5]))).toBe('WATER 12 of 35 ice is in for the pools, hot tubs, plant racks and clone vats here. 23 more fills them. It is dug at the Silent Ring.');
+  expect(words(water(30, [30]))).toBe('WATER Every pool, hot tub, plant rack and clone vat here is full.');
+  expect(words(water(0, [], 80))).toContain('A pool takes 30 ice, a hot tub 4, a plant rack 1 and a clone vat 5.');
+  expect(fillingLine('hot-tub', 0, { has: 0, needs: 4, wants: 22 })).toContain('Plants, clone vats and older pools get theirs first, so it takes 22 ice');
+  expect(fillingLine('hot-tub', 12, { has: 0, needs: 4, wants: 10 })).toContain('Plants, clone vats and older pools get theirs first: 10 more');
 });

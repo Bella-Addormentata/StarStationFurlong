@@ -12,6 +12,7 @@
 
 import { gasTeller } from './gasTeller';
 import { hydrogenWords, type HydrogenWord } from './hydrogen';
+import { gridHere } from './powerState';
 import type { GridPower } from './stationPower';
 
 const tell = gasTeller(hydrogenWords);
@@ -21,4 +22,12 @@ const tell = gasTeller(hydrogenWords);
 export function hydrogenToTell(grid: GridPower | null, now?: number, clock?: number): Record<string, { hydrogen: HydrogenWord }> | null {
   const words = tell(grid ? [...(grid.hydrogen ? [grid.hydrogen] : []), ...(grid.docked ?? [])] : [], now, clock);
   return words && Object.fromEntries(Object.entries(words).map(([roomId, hydrogen]) => [roomId, { hydrogen }]));
+}
+
+/** How much is in the tanks of the station the player is on, in watt-hours; null where it
+ *  has none for it, and undefined while its power is not known. */
+export function hydrogenHere(): number | null | undefined {
+  const grid = gridHere();
+  if (!grid) return undefined;
+  return grid.hydrogen?.hold ? grid.hydrogen.held : null;
 }

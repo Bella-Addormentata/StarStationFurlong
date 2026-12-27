@@ -191,27 +191,34 @@ export interface PowerNews {
   water?: WaterNews;
   /** 📦 How many units there are in its crates (crates.ts). */
   crated?: number;
+  /** 🧬 How many clone vats stand in it: one serves the whole station (cloneCost.ts). */
+  vats?: number;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */
   at?: number;
 }
 
-/** The later of two words on one module's power, `a` where neither is. */
-export const laterPower = (a: PowerNews | undefined, b: PowerNews | undefined): PowerNews | undefined =>
-  (a && (!b || (b.at ?? 0) <= (a.at ?? 0)) ? a : b);
+/** The later of two words on one module's power, `a` where neither is. (Of two copies of the
+ *  same word, the one that still tells of its vats: v0.60.0 leaves out what it doesn't know as
+ *  it passes a word on.) */
+export function laterPower(a: PowerNews | undefined, b: PowerNews | undefined): PowerNews | undefined {
+  if (!a || !b) return a ?? b;
+  const later = (b.at ?? 0) - (a.at ?? 0);
+  return later > 0 || (later === 0 && a.vats === undefined && b.vats !== undefined) ? b : a;
+}
 
 /** The most one module can use or make: more than any there is. */
 const MAX_W = 10_000_000;
 const MAX_PORTS = 64;
 const MAX_DOOR_ID = 128;
 
-/** (The units in its crates are as whole, and as few.) */
+/** (The units in its crates, and its vats, are as whole, and as few.) */
 const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_W;
 
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, crated, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, crated, vats, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
@@ -228,6 +235,7 @@ export function cleanPower(v: unknown): PowerNews | undefined {
     ...(isWatts(co2Tank) && co2Tank > 0 && { co2Tank }),
     ...(water && { water }),
     ...(isWatts(crated) && crated > 0 && { crated }),
+    ...(isWatts(vats) && vats > 0 && { vats }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };
 }

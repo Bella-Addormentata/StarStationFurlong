@@ -141,7 +141,7 @@ import { buildSwapMat } from "./swapMatBuild";
 import { MAT } from "./swaps";
 import { buildDrawers } from "./drawerBuild";
 import { buildTray } from "./trunkBuild";
-import { dries, inWater } from "./poolWater";
+import { FILLS_IN_S, dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
 // highlight come in the view; the page of library titles is worked out here.
@@ -8388,6 +8388,7 @@ function buildCloneVat(ctx: BuildCtx) {
   let phase: VatPhase = "IDLE_FULL";
   let t = 0;
   let level = 1; // liquid fill 0..1
+  let rest = 1; // …and where it stands between two clones
   let doorAngle = 0; // 0 closed → VAT_DOOR_OPEN tucked behind
   // Where CLOSE / REFILL start from: a cycle cut short mid-drain or mid-spin
   // eases home from where it is instead of snapping wide open first.
@@ -8412,6 +8413,11 @@ function buildCloneVat(ctx: BuildCtx) {
     hideIfDrained();
     doorGroup.rotation.y = doorAngle;
   };
+  const glow = () => {
+    bathLight.intensity =
+      ((bathLight.userData.targetIntensity as number) ?? 1.6) *
+      (0.2 + 0.8 * level);
+  };
 
   const handle: CloneVatHandle = {
     beginSpawnCycle(onOpen: () => void): void {
@@ -8432,7 +8438,21 @@ function buildCloneVat(ctx: BuildCtx) {
       closeFrom = doorAngle;
       onOpenCb = null; // a pending open is superseded — never fire it late
     },
+    stand(full: number, atOnce = false): void {
+      rest = full;
+      if (!atOnce || phase !== "IDLE_FULL" || level === rest) return;
+      level = rest;
+      glow();
+      applyPose();
+    },
     update(deltaTime: number): void {
+      if (phase === "IDLE_FULL" && level !== rest) {
+        const step = Math.max(0, deltaTime) / FILLS_IN_S;
+        level = Math.min(level + step, Math.max(level - step, rest));
+        glow();
+        applyPose();
+        return;
+      }
       if (phase === "IDLE_FULL" || phase === "IDLE_OPEN") {
         hideIfDrained();
         return;
@@ -8484,18 +8504,16 @@ function buildCloneVat(ctx: BuildCtx) {
         case "REFILL":
           level =
             refillFrom +
-            (1 - refillFrom) * smooth(Math.min(1, t / VAT_REFILL_TIME));
+            (rest - refillFrom) * smooth(Math.min(1, t / VAT_REFILL_TIME));
           if (t >= VAT_REFILL_TIME) {
-            level = 1;
+            level = rest;
             phase = "IDLE_FULL";
           }
           break;
       }
       // Bath glow follows the liquid (idle phases return early above, so the
       // morph fade-in owns the light until a spawn cycle actually runs).
-      bathLight.intensity =
-        ((bathLight.userData.targetIntensity as number) ?? 1.6) *
-        (0.2 + 0.8 * level);
+      glow();
       applyPose();
       fireOnOpen?.();
     },
