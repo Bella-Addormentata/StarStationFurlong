@@ -1,7 +1,8 @@
 /**
  * 🧬 What a clone vat's panel says of the clones it can make, from the day on that they
  * take anything (cloneCost.ts): how many it is ready for or what is missing, and where that
- * comes from. (vatStock.ts shows it, under what the panel had to say before.)
+ * comes from. Until then, that it is to come. (vatStock.ts shows it, under what the panel had
+ * to say before.)
  *
  * Pure: strings in, HTML out. Pinned by cloneVatPanel.test.ts.
  */
@@ -36,14 +37,29 @@ function bar(name: string, has: number, takes: number, unit: string, color: stri
   return panelBar(name, enough > 0 ? `${shown}${unit}, for ${enough}` : `${shown} of ${takes}${unit}`, Math.min(1, has / takes), color);
 }
 
+const co2From = (hasTank: boolean): string =>
+  `${hasTank ? 'The CO₂ tanks outside fill' : 'It takes a CO₂ tank outside, which fills'} with what the players aboard breathe out, where there is an air scrubber.`;
+const hydrogenFrom = (hasTank: boolean): string =>
+  `${hasTank ? 'The electrolysis machine makes hydrogen' : 'It takes an electrolysis machine, which makes hydrogen'} while there is power to spare.`;
+
 /** Where to have from what is missing. */
 function sources({ stores, tanks, wants, ice }: VatStock & { stores: CloneStores }): string[] {
   const lacks = clonesLack(stores);
   return [
     ...(lacks.ice > 0 && (ice === 0 || wants === 0) ? [`Ice is dug ${whereToDig('ice')}. Bring it here in your pack.`] : []),
-    ...(lacks.co2 > 0 ? [`${tanks.co2 ? 'The CO₂ tanks outside fill' : 'It takes a CO₂ tank outside, which fills'} with what the players aboard breathe out, where there is an air scrubber.`] : []),
-    ...(lacks.hydrogen > 0 ? [`${tanks.hydrogen ? 'The' : 'It takes an'} electrolysis machine${tanks.hydrogen ? ' makes hydrogen' : ', which makes hydrogen'} while there is power to spare.`] : []),
+    ...(lacks.co2 > 0 ? [co2From(tanks.co2)] : []),
+    ...(lacks.hydrogen > 0 ? [hydrogenFrom(tanks.hydrogen)] : []),
   ];
+}
+
+/** Before the first day, so that whoever has a vat can get ready for it. `from`: when it begins. */
+export function vatNoticeHtml(from: string, tanks: VatStock['tanks']): string {
+  return [
+    `<b>From ${from} on a clone takes something.</b>`,
+    `Whoever beams here then has theirs made of ${amounts(CLONE_TAKES)}, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.`,
+    ...(tanks.co2 ? [] : [co2From(false)]),
+    ...(tanks.hydrogen ? [] : [hydrogenFrom(false)]),
+  ].map((line) => panelLine(line)).join('');
 }
 
 export function vatStockHtml(stock: VatStock): string {

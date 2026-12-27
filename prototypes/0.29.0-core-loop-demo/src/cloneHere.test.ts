@@ -16,8 +16,9 @@ const packs = vi.hoisted(() => {
 
 import * as Y from 'yjs';
 import { leaveAir, setAirHere, setAirLook } from './airState';
-import { RETURN_MS, tryCloneRules } from './cloneCost';
+import { CLONE_DAY, RETURN_MS, tryCloneRules } from './cloneCost';
 import { beamTerms, cloneStoresHere, cloneStoresOf, payForClone } from './cloneHere';
+import { BEFORE_CLONES_COST, playBeforeClonesCost } from './cloneTestKit';
 import { setRoomStateArrivedCheck } from './croupier';
 import type { FurnitureKind } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
@@ -57,6 +58,7 @@ const enter = (free = false): Y.Doc => {
 };
 const words = (id: string, free = false): string => vatStock(id, free)!.html().replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 
+playBeforeClonesCost();
 beforeEach(() => {
   packs.clear();
   vi.stubGlobal('navigator', {});
@@ -103,10 +105,12 @@ it('is not known while the room is still coming in, or its air or power', () => 
   expect(cloneStoresHere()).toBeNull();
 });
 
-it('there is nothing to say of it until the first day, and on the official station only that it is free', () => {
+it('until the first day all there is to say of it is when that is, and on the official station that it is free from then on', () => {
   expect(words('old', true)).toContain('Clones are free here');
   tryCloneRules(false);
-  expect(vatStock('old', false)).toBeNull();
+  expect(vatStock('old', true)).toBeNull();
+  if (CLONE_DAY === null) expect(vatStock('old', false)).toBeNull();
+  else expect(words('old')).toMatch(/^ From January .* on a clone takes something\. /);
 });
 
 it('ice goes in at the vat, as much as it takes, out of the pack', async () => {
@@ -127,7 +131,7 @@ it('ice goes in at the vat, as much as it takes, out of the pack', async () => {
   expect(other.html()).toContain('still coming in');
 });
 
-const NOW = Date.now();
+const NOW = BEFORE_CLONES_COST;
 const HOUR = 3_600_000;
 const word = (held: number, hold: number, rate = 0): GasWord => ({ held, hold, rate, at: NOW });
 /** A module as the station's map has it, joined to these. */

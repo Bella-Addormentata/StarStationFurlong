@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { standsIn } from './armsFloor';
 import { tryCloneRules } from './cloneCost';
+import { playBeforeClonesCost } from './cloneTestKit';
 import { poseFromWall } from './doorLayout';
 import { bindFloorPlan, roomHalfExtents, writeRoomDims } from './floorPlanDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
@@ -40,6 +41,8 @@ const overlaps = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.z0
 const boxesOf = (items: FurnitureItem[]): Box[] => buildObstacleList(items);
 const kinds = (items: FurnitureItem[]): string[] => items.map((i) => i.kind);
 
+// (The sets come with their clone vats, as long as that is so.)
+playBeforeClonesCost();
 beforeEach(() => {
   bindFloorPlan(new Y.Doc());
   bindDoorLayoutDoc(new Y.Doc()); // unseeded ⇒ the four default doors

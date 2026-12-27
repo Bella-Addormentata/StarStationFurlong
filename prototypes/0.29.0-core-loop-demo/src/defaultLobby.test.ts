@@ -6,10 +6,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { playBeforeClonesCost } from './cloneTestKit';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, seedFurnitureDefaults } from './furnitureDoc';
 import { bindDoorLayoutDoc, seedDoorLayoutSingle } from './doorLayoutDoc';
 import { ROOM_TEMPLATES, applyRoomTemplate } from './roomTemplates';
+
+// (With its clone vat, which a new room has only until then.)
+playBeforeClonesCost();
 
 describe('the frozen lobby manifest', () => {
   it('is the 34-piece lobby and does not follow FURNITURE', () => {

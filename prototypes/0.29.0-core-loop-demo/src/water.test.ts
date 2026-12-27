@@ -3,8 +3,10 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { tryCloneRules } from './cloneCost';
+import { playBeforeClonesCost } from './cloneTestKit';
 import { cleanWater, iceToFill, shareWater, type WaterNews } from './water';
 
+playBeforeClonesCost();
 afterEach(() => tryCloneRules(false));
 
 const module = (roomId: string, brought: number, ...pools: Array<[needs: number, at: number]>): { roomId: string; water: WaterNews } => (

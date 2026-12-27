@@ -3,6 +3,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { tryCloneRules } from './cloneCost';
+import { playBeforeClonesCost } from './cloneTestKit';
 import { shareWater, type WaterHere } from './water';
 import { fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
 
@@ -14,6 +15,7 @@ const html = (here: WaterHere, pack: Partial<PackHere> = {}, refused?: string): 
 const words = (...of: Parameters<typeof html>): string => html(...of).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const TAKES = 'A pool takes 30 ice, a hot tub 4 and a plant rack 1.';
 
+playBeforeClonesCost();
 afterEach(() => tryCloneRules(false));
 
 describe("the wall computer's line", () => {

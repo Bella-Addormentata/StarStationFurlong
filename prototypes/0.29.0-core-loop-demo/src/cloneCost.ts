@@ -19,17 +19,19 @@
  * a stuck player out. Every vat of the official station is free, and uses nothing
  * up. A vat that stands somewhere on the first day is full once.
  *
- * Until CLONE_DAY none of this holds, and nothing of it is written or shown.
+ * Until CLONE_DAY none of this holds, and nothing of it is written. All that is shown
+ * is when it begins, on the panel of a clone vat (cloneVatPanel.ts).
  *
  * Pure, and it imports nothing: water.ts loads it. Pinned by cloneCost.test.ts,
  * which goes through all that a new player does.
  */
 
 /** The first day on which a clone takes anything, in days since 1970 (UTC), as the
- *  one of the first ice was given (oreRocks.ts ICE_DAY). It has to lie well after the
- *  release that brings it, so that hardly anybody still plays an older game by then.
- *  Null: no day is set. To switch it all off again, set it back to that. */
-export const CLONE_DAY: number | null = null;
+ *  one of the first ice was given (oreRocks.ts ICE_DAY): January 11, 2027. It has to
+ *  lie well after the release that brings it, so that hardly anybody still plays an
+ *  older game by then. Null: no day is set. To switch it all off again, set it back to
+ *  that. */
+export const CLONE_DAY: number | null = 20_829;
 
 const DAY_MS = 86_400_000;
 const TRIAL = 'ssf-clone-rules';
@@ -127,6 +129,14 @@ export function cloneTerms({ how, official, paidAt, stores }: CloneTrip, now = D
 }
 
 // ── Words ────────────────────────────────────────────────────────────────────
+
+/** When that day begins by the player's own clock: "January 11, 01:00", and without the
+ *  time where that is at midnight. */
+export function cloneDayWords(day: number): string {
+  const at = new Date(day * DAY_MS);
+  const time = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  return at.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + (time === '00:00' ? '' : `, ${time}`);
+}
 
 /** "2.5 kWh of hydrogen". (Rounded up: what is lacking is not to look like less.) */
 const kwh = (wattHours: number): string => `${Math.ceil(wattHours / 100 - 1e-6) / 10} kWh of hydrogen`;

@@ -2,8 +2,8 @@
  * 🧬 What the panel of a clone vat says of the clones it can make (cloneVatPanel.ts).
  */
 import { expect, it } from 'vitest';
-import type { CloneStores } from './cloneCost';
-import { vatStockHtml, type VatStock } from './cloneVatPanel';
+import { cloneDayWords, type CloneStores } from './cloneCost';
+import { vatNoticeHtml, vatStockHtml, type VatStock } from './cloneVatPanel';
 
 const stores = (over: Partial<CloneStores> = {}): CloneStores => ({ vats: 1, full: 0, ice: 5, co2: 8, hydrogen: 5000, ...over });
 const stock = (over: Partial<VatStock> = {}): VatStock => ({ free: false, stores: stores(), tanks: { co2: true, hydrogen: true }, wants: 0, ice: 0, refused: '', price: '', ...over });
@@ -52,4 +52,13 @@ it('on the official station it says that clones are free, and nothing else', () 
 
 it('while the room comes in it says nothing of what there is', () => {
   expect(words({ stores: null, ice: 40, wants: 5 })).toBe('What there is for clones here is still being counted.');
+});
+
+it('before the first day it says when that is, and what there is to get by then', () => {
+  const notice = (co2: boolean, hydrogen: boolean): string => vatNoticeHtml('January 11', { co2, hydrogen }).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const says = "From January 11 on a clone takes something. Whoever beams here then has theirs made of 5 ice, 8 CO₂ and 5 kWh of hydrogen, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.";
+  expect(notice(true, true)).toBe(says);
+  expect(notice(false, false)).toBe(`${says} It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber. It takes an electrolysis machine, which makes hydrogen while there is power to spare.`);
+  // (By the clock of whoever reads it: that day begins at midnight in Greenwich.)
+  expect(cloneDayWords(20_829)).toMatch(/^January 1[01](, \d\d:\d\d)?$/);
 });
