@@ -2799,8 +2799,20 @@ pub fn memo_bundle(net: crate::chia_network::ChiaNet, chia_sk: &SecretKey, coin:
 /// for one network is not valid on another) and bundle them. Shared by the
 /// presence publisher and the faucet dish's GIVE spend.
 pub fn sign_standard_spends(net: crate::chia_network::ChiaNet, chia_sk: &SecretKey, coin_spends: Vec<CoinSpend>) -> Result<SpendBundle> {
-    let synthetic_sk: SecretKey = chia_sk.derive_synthetic();
-    let synthetic_pk: PublicKey = synthetic_sk.public_key();
+    sign_spends_of(net, &[chia_sk], coin_spends)
+}
+
+/// [`sign_standard_spends`] for coins of several of our keys: each spend is
+/// signed with the one of `chia_sks` whose synthetic key it asks for. A
+/// spend that asks for any other is refused, and nothing is signed.
+pub fn sign_spends_of(net: crate::chia_network::ChiaNet, chia_sks: &[&SecretKey], coin_spends: Vec<CoinSpend>) -> Result<SpendBundle> {
+    let synthetic: Vec<(PublicKey, SecretKey)> = chia_sks
+        .iter()
+        .map(|sk| {
+            let synthetic_sk: SecretKey = sk.derive_synthetic();
+            (synthetic_sk.public_key(), synthetic_sk)
+        })
+        .collect();
     let mut allocator = Allocator::new();
     let constants = AggSigConstants::from(net.constants());
     let required = RequiredSignature::from_coin_spends(&mut allocator, &coin_spends, &constants)
@@ -2811,13 +2823,13 @@ pub fn sign_standard_spends(net: crate::chia_network::ChiaNet, chia_sk: &SecretK
             RequiredSignature::Bls(bls) => {
                 // Standard-puzzle coins require the SYNTHETIC key; chia_bls::sign
                 // augments with sk.public_key(), so sign with the synthetic sk.
-                if bls.public_key != synthetic_pk {
+                let Some((_, synthetic_sk)) = synthetic.iter().find(|(pk, _)| *pk == bls.public_key) else {
                     return Err(anyhow!(
                         "spend requires an unexpected signer key {:?}",
                         bls.public_key
                     ));
-                }
-                sigs.push(sign(&synthetic_sk, bls.message()));
+                };
+                sigs.push(sign(synthetic_sk, bls.message()));
             }
             RequiredSignature::Secp(_) => {
                 return Err(anyhow!("unexpected secp signature on a standard spend"));
@@ -4302,7 +4314,7 @@ const TAKES_NO_WRITES: &str = "NO_TRANSACTIONS_WHILE_SYNCING";
 /// Why the chain takes no write of ours just now ([`chain_wait`]). Nothing is
 /// wrong with the write: made again later, it can go out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChainWait {
+pub(crate) enum ChainWait {
     /// The peers' mempools are full, and what they hold pays more
     /// ([`MEMPOOL_FULL`]).
     Busy,
@@ -4337,7 +4349,7 @@ impl ChainWait {
 /// them names [`MEMPOOL_FULL`] or [`TAKES_NO_WRITES`]: any other, a final
 /// one such as a lost race's DOUBLE_SPEND or a policy one such as
 /// UNKNOWN_UNSPENT, says the push may fail for more than the chain's state.
-fn refusal_waits(reason: &str) -> Option<ChainWait> {
+pub(crate) fn refusal_waits(reason: &str) -> Option<ChainWait> {
     let mut wait = ChainWait::Busy;
     for peer in reason.split("; ") {
         if peer.contains(TAKES_NO_WRITES) {

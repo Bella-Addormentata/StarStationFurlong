@@ -729,6 +729,72 @@ describe('NetworkProvider — the faucet request stream', () => {
   });
 });
 
+describe('NetworkProvider — the node\'s part in a payment (requestPay)', () => {
+  const answer = (over: object = {}) => ({ ...faucetEnvelope({ op: 'key', ok: true, net: 'testnet11', key: 'ab' }), kind: 'pay', ...over });
+  async function connected(...more: FakeTransport[]): Promise<{ wt: FakeTransport; provider: NetworkProvider }> {
+    const wt = new FakeTransport();
+    for (const one of [wt, ...more]) one.acceptHandshake();
+    queueTransports(wt, ...more);
+    const provider = new NetworkProvider();
+    await provider.connect(BOOT);
+    return { wt, provider };
+  }
+
+  it('sends one framed request for the room it is about, then FIN, and has the answer on that stream', async () => {
+    const { wt, provider } = await connected();
+    const dish: unknown[] = [];
+    provider.onFaucetReply((env) => dish.push(env));
+    const asked = provider.requestPay('the-spa', { op: 'send', coin: 'cd' });
+    await vi.waitFor(() => expect(wt.opened[0]?.closed).toBe(true));
+    const [sent] = unframe(wt.opened[0].written);
+    expect(sent).toMatchObject({ v: 1, kind: 'pay', room: 'the-spa', author: '' });
+    expect(JSON.parse(atob(sent.payload as string))).toEqual({ op: 'send', coin: 'cd' });
+    // What else a stream holds is no answer to it.
+    wt.opened[0].reply(faucetEnvelope({ op: 'status', ok: true }));
+    wt.opened[0].reply(answer());
+    expect(await asked).toBe(answer().payload);
+    expect(dish).toEqual([]);
+    // It is numbered together with the dish's own.
+    expect(provider.requestFaucet('status').seq).toBe((sent.seq as number) + 1);
+    await provider.disconnect();
+  });
+
+  it('comes to nothing where the node ends the stream, or takes too long, or there is none', async () => {
+    const { wt, provider } = await connected();
+    const ended = provider.requestPay('spa', { op: 'key' });
+    await vi.waitFor(() => expect(wt.opened).toHaveLength(1));
+    wt.opened[0].end();
+    expect(await ended).toBeNull();
+    vi.useFakeTimers();
+    try {
+      let answered: unknown = 'not yet';
+      void provider.requestPay('spa', { op: 'key' }).then((is) => { answered = is; });
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(answered).toBe('not yet');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(answered).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    await provider.disconnect();
+    expect(await provider.requestPay('spa', { op: 'key' })).toBeNull();
+    expect(wt.opened).toHaveLength(2);
+  });
+
+  it('has no answer from a stream that the node opened, or that others could write to', async () => {
+    const { wt, provider } = await connected();
+    const asked = provider.requestPay('spa', { op: 'key' });
+    await vi.waitFor(() => expect(wt.opened).toHaveLength(1));
+    const forwarded = wt.nodeOpens();
+    forwarded.reply(answer());
+    forwarded.end();
+    await settle();
+    wt.opened[0].end();
+    expect(await asked).toBeNull();
+    await provider.disconnect();
+  });
+});
+
 describe('NetworkProvider — the link lost under a live session (whenLinkLost)', () => {
   /** A fake whose `closed` is the real transport's promise; the test settles it. */
   const closable = () => {

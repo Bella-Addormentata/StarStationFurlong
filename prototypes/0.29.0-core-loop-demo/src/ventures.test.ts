@@ -15,6 +15,7 @@ import {
   refreshVentureLink,
   removeVentureLink,
   upsertVentureLedger,
+  ventureIn,
   ventureLedger,
   ventureRecord,
   writeVentureLink,
@@ -78,6 +79,16 @@ describe('snapshotAt bounds (#143)', () => {
   it('accepts an ordinary stamp', () => {
     plant(link(Date.now() - 60_000, { [OWNER]: 100 }));
     expect(ventureRecord()?.shares).toEqual({ [OWNER]: 100 });
+  });
+
+  it('reads the record of another room by the same rules', () => {
+    const other = new Y.Doc();
+    expect(ventureIn(other)).toBeNull();
+    other.getMap('venture').set('v', link(Date.now() - 60_000, { [OWNER]: 40 }));
+    expect(ventureIn(other)?.shares).toEqual({ [OWNER]: 40 });
+    expect([isVentureShareholder(OWNER, ventureIn(other)), isVentureShareholder(OWNER), isVentureShareholder('nobody', ventureIn(other))]).toEqual([true, false, false]);
+    other.getMap('venture').set('v', link(Date.now() + 365 * 86_400_000, { [OWNER]: 40 }));
+    expect(ventureIn(other)).toBeNull();
   });
 
   it('tolerates honest clock skew inside the window', () => {

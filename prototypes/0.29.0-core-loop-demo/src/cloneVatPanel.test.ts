@@ -6,7 +6,7 @@ import type { CloneStores } from './cloneCost';
 import { vatStockHtml, type VatStock } from './cloneVatPanel';
 
 const stores = (over: Partial<CloneStores> = {}): CloneStores => ({ vats: 1, full: 0, ice: 5, co2: 8, hydrogen: 5000, ...over });
-const stock = (over: Partial<VatStock> = {}): VatStock => ({ free: false, stores: stores(), tanks: { co2: true, hydrogen: true }, wants: 0, ice: 0, refused: '', ...over });
+const stock = (over: Partial<VatStock> = {}): VatStock => ({ free: false, stores: stores(), tanks: { co2: true, hydrogen: true }, wants: 0, ice: 0, refused: '', price: '', ...over });
 const words = (over: Partial<VatStock> = {}): string => vatStockHtml(stock(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const TAKES = "Whoever beams here has their clone made of 5 ice, 8 CO₂ and 5 kWh of hydrogen, out of what the station's modules share. Who starts the game here wakes up for free.";
 

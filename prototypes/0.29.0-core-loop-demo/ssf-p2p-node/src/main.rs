@@ -112,6 +112,10 @@ mod public_v4;
 // and — in a publish build — the keyless claim and the give spend.
 #[cfg(feature = "chia-read")]
 mod chia_faucet;
+// Paying another player, and being paid (the clone vat's fee): a payment
+// signed before what it is for and sent after it, on a test network only.
+#[cfg(feature = "chia-read")]
+mod chia_pay;
 // 📌 #315: sealed room-board bundles any connected node carries and only the
 // room's pass holders read (the ChiaHub seal and hint, reused).
 #[cfg(feature = "chia-read")]
@@ -3673,17 +3677,7 @@ async fn handle_wt_connection_inner(
                             #[cfg(feature = "chia-read")]
                             {
                                 let reply = if chia_rooms::cap_source_is_local(&remote_addr_inner) {
-                                    let ctx = chia_faucet::FaucetContext {
-                                        net: chia_network::net(),
-                                        chia_off: chia_strict::strict(),
-                                        rooms: &hub_clone.chia_rooms,
-                                        #[cfg(feature = "chia-publish")]
-                                        wallet: hub_clone.chia_wallet.lock().unwrap().clone(),
-                                        #[cfg(feature = "chia-publish")]
-                                        env: chia_wallet_switch::env_switch(),
-                                        #[cfg(feature = "chia-publish")]
-                                        turnable: bank_can_turn_on(chia_network::net()),
-                                    };
+                                    let ctx = faucet_context(&hub_clone);
                                     chia_faucet::handle_request(&ctx, &envelope.room, &envelope.payload).await
                                 } else {
                                     eprintln!(
@@ -3692,7 +3686,7 @@ async fn handle_wt_connection_inner(
                                     chia_faucet::FaucetReply::refused("faucet requests are the LOCAL browser's alone")
                                 };
                                 let mut s = send.lock().await;
-                                let _ = write_faucet_reply(&mut *s, &envelope.room, envelope.seq, &reply).await;
+                                let _ = write_local_reply(&mut *s, "faucet", &envelope.room, envelope.seq, &reply).await;
                                 // One request per stream: FIN our side after the reply so the
                                 // browser's reader ends cleanly; its own FIN ends this loop at the
                                 // next read (it closes its writer after the single frame).
@@ -3701,10 +3695,32 @@ async fn handle_wt_connection_inner(
                             continue;
                         }
 
+                        // ⛓️💳 A `pay` request from the LOCAL browser (chia_pay.rs): sign,
+                        // send or look up a payment between players. One per stream and
+                        // loopback-only, as `faucet`: it spends from THIS node's wallet.
+                        if envelope.kind == "pay" {
+                            #[cfg(feature = "chia-read")]
+                            {
+                                let reply = if chia_rooms::cap_source_is_local(&remote_addr_inner) {
+                                    let ctx = faucet_context(&hub_clone);
+                                    chia_pay::handle_request(&ctx, &envelope.room, &envelope.payload).await
+                                } else {
+                                    eprintln!(
+                                        "⛓️💳 pay: refusing a request from a non-loopback browser session ({remote_addr_inner})"
+                                    );
+                                    chia_pay::PayReply::refused(chia_network::net(), "pay requests are the LOCAL browser's alone")
+                                };
+                                let mut s = send.lock().await;
+                                let _ = write_local_reply(&mut *s, "pay", &envelope.room, envelope.seq, &reply).await;
+                                let _ = s.finish().await;
+                            }
+                            continue;
+                        }
+
                         // 🦊 The page is told, once, the lane id its own ticks carry to
                         // the room's other pages, so it can say in the room doc which
                         // fox on the wire is its player's. On the sync stream only:
-                        // a `cap` or `faucet` stream reads its one reply and closes.
+                        // a `cap`, `faucet` or `pay` stream reads its one reply and closes.
                         if envelope.kind == "ysync" && !lane_told {
                             lane_told = true;
                             let mut s = send.lock().await;
@@ -4399,7 +4415,7 @@ mod dial_status_tests {
     #[test]
     fn a_lane_is_node_local() {
         assert!(is_local_lane_kind("lane"));
-        for kind in ["cap", "faucet", "bridge", "card", "board"] {
+        for kind in ["cap", "faucet", "pay", "bridge", "card", "board"] {
             assert!(is_local_lane_kind(kind), "{kind}");
         }
         assert!(!is_local_lane_kind("ysync"));
@@ -4407,8 +4423,8 @@ mod dial_status_tests {
     }
 
     /// 🦊 The lane is told on a page's sync stream, once, and it is the id
-    /// the page's own ticks are tagged with (`tab_lane_id`); a `cap` or
-    /// `faucet` stream reads one reply and closes, so it is never told. The
+    /// the page's own ticks are tagged with (`tab_lane_id`); a `cap`, `faucet`
+    /// or `pay` stream reads one reply and closes, so it is never told. The
     /// real binary's side is tests/dial_landed.rs.
     #[test]
     fn the_lane_is_told_once_on_the_sync_stream() {
@@ -4419,7 +4435,8 @@ mod dial_status_tests {
         assert!(block.contains(&["write_lane_", "envelope(&mut *s, &envelope.room, &tab_lane_id)"].concat()));
         let cap = src.find("if envelope.kind == \"cap\" {").expect("the cap branch");
         let faucet = src.find("if envelope.kind == \"faucet\" {").expect("the faucet branch");
-        assert!(cap < told && faucet < told, "after the one-reply streams have gone their way");
+        let pay = src.find("if envelope.kind == \"pay\" {").expect("the pay branch");
+        assert!(cap < told && faucet < told && pay < told, "after the one-reply streams have gone their way");
         assert_eq!(src.matches(&["write_lane_", "envelope(&mut"].concat()).count(), 1, "told nowhere else");
     }
 }
@@ -7422,21 +7439,40 @@ async fn send_house_update(hub: &SharedHub, room_id: &str, update: Vec<u8>, acke
     sends
 }
 
-/// ⛓️🥣 Answer a `faucet` request on the stream it came in on (same framing as
-/// every browser lane message: `[u32-LE len][JSON SsfEnvelope]`, JSON payload).
-/// The request's `seq` is echoed so the browser can drop a status answered
-/// out of order (its polls run on independent streams).
+/// ⛓️ What a `faucet` or a `pay` request of the local browser works with:
+/// this node's network, rooms and wallet as they are now.
 #[cfg(feature = "chia-read")]
-async fn write_faucet_reply<W: AsyncWriteExt + Unpin>(
+fn faucet_context(hub: &HubState) -> chia_faucet::FaucetContext<'_> {
+    chia_faucet::FaucetContext {
+        net: chia_network::net(),
+        chia_off: chia_strict::strict(),
+        rooms: &hub.chia_rooms,
+        #[cfg(feature = "chia-publish")]
+        wallet: hub.chia_wallet.lock().unwrap().clone(),
+        #[cfg(feature = "chia-publish")]
+        env: chia_wallet_switch::env_switch(),
+        #[cfg(feature = "chia-publish")]
+        turnable: bank_can_turn_on(chia_network::net()),
+    }
+}
+
+/// ⛓️🥣 Answer a `faucet` or a `pay` request on the stream it came in on, as
+/// `kind` (same framing as every browser lane message: `[u32-LE len][JSON
+/// SsfEnvelope]`, JSON payload). The request's `seq` is echoed so the browser
+/// can drop a status answered out of order (its polls run on independent
+/// streams).
+#[cfg(feature = "chia-read")]
+async fn write_local_reply<W: AsyncWriteExt + Unpin>(
     writer: &mut W,
+    kind: &str,
     room_id: &str,
     seq: u32,
-    reply: &chia_faucet::FaucetReply,
+    reply: &impl Serialize,
 ) -> Result<()> {
     let env = SsfEnvelope {
         v: 1,
         room: room_id.to_string(),
-        kind: "faucet".to_string(),
+        kind: kind.to_string(),
         seq,
         author: vec![],
         payload: serde_json::to_vec(reply)?,
@@ -7583,13 +7619,13 @@ fn is_control_kind(kind: &str) -> bool {
     )
 }
 
-/// Kinds this node speaks only with its own browser tabs (`cap` and `faucet`
-/// in from the loopback browser, `faucet`, `bridge` and `lane` out to the tabs). They
+/// Kinds this node speaks only with its own browser tabs (`cap`, `faucet` and
+/// `pay` in from the loopback browser, `faucet`, `pay`, `bridge` and `lane` out to the tabs). They
 /// are consumed or authored locally and never relayed, so one arriving from a
 /// remote peer is dropped at the iroh ingress before it can be forwarded to
 /// the tabs as if the node had said it.
 fn is_local_lane_kind(kind: &str) -> bool {
-    matches!(kind, "cap" | "faucet" | "bridge" | "card" | "board" | "lane")
+    matches!(kind, "cap" | "faucet" | "pay" | "bridge" | "card" | "board" | "lane")
 }
 
 /// M5.0 STRICT admission: a control envelope must be sig-Valid. Unlike

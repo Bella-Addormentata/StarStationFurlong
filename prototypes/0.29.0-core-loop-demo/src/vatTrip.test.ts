@@ -1,6 +1,7 @@
 /** 🧬 BACK TO MY CLONE VAT on the SpacePhone: what a press does, what the button says, and what it asks first. */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { TESTNET11 } from './chiaNetwork';
 import type { CloneStores, CloneTerms } from './cloneCost';
 import { vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from './vatTrip';
 
@@ -107,6 +108,17 @@ describe('the question from the day on that a clone takes something', () => {
       title: 'NO ANSWER', text: "The Den doesn't answer. Try again once a computer that has it is on.", off: true, others: true });
   });
 
+  it('says what the owner of that module asks for it, and what that takes', () => {
+    const fee = { net: TESTNET11, key: 'k', amount: 20_000_000_000, owed: 0 };
+    const ask = vatAskView(facts(), { ...vat('paid'), fee });
+    expect(ask).toEqual({ text: expect.stringMatching(/for your clone\. Its owner asks 0\.02 TXCH for it\. Your wallet pays that once you are there, .* Only the owner can give it back\.$/), off: false, fee });
+    const dear = vatAskView(facts(), { ...vat('paid'), unpayable: '0.02 TXCH' });
+    expect(dear).toEqual({
+      title: "YOU CAN'T PAY THERE",
+      text: 'A clone in The Den costs 0.02 TXCH, which no wallet on this computer can pay. You can still go there by ship, by ferry or through a door.',
+      off: true, others: true });
+  });
+
   it('has them too while the home takes its time to answer, but not at once', () => {
     const asking = { title: 'ONE MOMENT', text: 'Asking The Den whether its clone vat is ready.', off: true };
     expect(vatAskView(facts(), 'asking')).toEqual(asking);
@@ -155,7 +167,8 @@ describe('the button and its question, on the phone', () => {
     const answer = wiring.slice(wiring.indexOf('for (const yes of'), wiring.indexOf('"vat-ask-list"'));
     const fresh = answer.indexOf('if (!freshTap(e.detail, performance.now(), vatAskedAt)) return;');
     expect(fresh).toBeGreaterThan(0);
-    expect(answer.indexOf('if (yes) void backToMyVat(putPhoneAway);')).toBeGreaterThan(fresh);
+    // (With the price that the button had, and no other.)
+    expect(answer.indexOf('pays: vatAskPays, at: performance.now() };\n        void backToMyVat(putPhoneAway);')).toBeGreaterThan(fresh);
     expect(main.split('backToMyVat(').length - 1).toBe(3); // STOP LOOKING, YES and the function itself
   });
 
@@ -167,12 +180,24 @@ describe('the button and its question, on the phone', () => {
     const list = wiring.slice(wiring.indexOf('"vat-ask-list"'));
     const ready = list.indexOf('if (vat.getAttribute("aria-disabled") === "true" || !freshTap(e.detail, performance.now(), vatAskedAt)) return;');
     expect(ready).toBeGreaterThan(0);
-    expect(list.indexOf('void goToOtherVat(vat.dataset.room ?? "", putPhoneAway);')).toBeGreaterThan(ready);
+    expect(list.indexOf('pays: Number(vat.dataset.pays), at: performance.now() };\n    void goToOtherVat(vat.dataset.room ?? "", putPhoneAway);')).toBeGreaterThan(ready);
     expect(view('phone-app-vat-ask')).toMatch(/id="vat-ask-others" hidden>[\s\S]*id="vat-ask-list"[\s\S]*id="vat-ask-note" hidden>/);
   });
 
   it('counts a press as fresh only once the page has stood as it is for a moment', () => {
-    expect(body('function paintVatPage(')).toContain('if (title.textContent !== says || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();');
+    expect(body('function paintVatPage(')).toContain('if (title.textContent !== says || yes.textContent !== label || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();');
+    expect(body('function paintOtherVats(')).toContain('if (rows.some(({ roomId, pays }) => pays > (paid.get(roomId) ?? 0))) vatAskedAt = performance.now();');
+  });
+
+  it('has the price on YES, and on each of the others', () => {
+    const page = body('function paintVatPage(');
+    expect(page).toContain('const label = ask.fee ? `YES, PAY ${coinsOf(ask.fee.amount, ask.fee.net)}` : "YES, TAKE ME THERE";');
+    expect(page).toContain('vatAskPays = ask.fee?.amount ?? 0;');
+    expect(html).toContain('>YES, TAKE ME THERE</button>');
+    const others = body('function paintOtherVats(');
+    expect(others).toContain('button.dataset.pays = String(pays);');
+    expect(others).toContain('document.getElementById("vat-ask-pays")!.hidden = !rows.some(({ pays }) => pays > 0);');
+    expect(html).toMatch(/id="vat-ask-pays" hidden>[^<]* Only the owner of that vat can give it back\.</);
   });
 });
 
@@ -181,17 +206,38 @@ describe('the line at the clone vats (vatLine.ts), in main.ts and world.ts', () 
 
   it('is asked before every trip into another room, and before the player goes back into the vat at home', () => {
     const trip = body('async function enterRoomFromPass(');
-    expect(trip).toMatch(/const turn = roomId \? await turnAtVatOf\(roomId, seed\) : "free";\s+if \(!turn\) return;\s+if \(typeof turn === "object"\) \{\s+setAccessFeedback\(turn\.refused\);\s+showHint\(turn\.refused, 9000\);[^\n]*\s+return;\s+\}\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
+    expect(trip).toMatch(/const turn = roomId \? await turnAtVatOf\(roomId, seed\) : \{\};\s+if \(!turn\) return;\s+if \(turn\.refused\) \{\s+setAccessFeedback\(turn\.refused\);\s+showHint\(turn\.refused, 9000\);[^\n]*\s+return;\s+\}\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
     expect(body('async function backToMyVat(')).toContain('if (await turnAtVatHere()) await wakeInThisRoom();');
   });
 
   it('finds out why there is no clone to be had before it hangs up: a line that is closed says nothing', () => {
     const turn = body('async function turnAtVatOf(');
-    expect(turn).toMatch(/let refused = why\(\);\s+if \(refused\) \{\s+await hangUp\(\);/);
-    const again = turn.indexOf('refused = goes ? why() : "";');
+    expect(turn).toMatch(/let refused = why\(\);\s+if \(refused\) return stay\(refused\);/);
+    const again = turn.indexOf('  refused = why();');
     expect(again).toBeGreaterThan(turn.indexOf('await vatTurnComes('));
-    expect(turn.indexOf('await hangUp();', again)).toBeGreaterThan(again);
-    expect(turn.indexOf('const last = answer();')).toBeLessThan(again);
+    expect(turn).toMatch(/const last = answer\(\);\s+await hangUp\(\);/);
+    expect(turn.indexOf('const last = answer();')).toBeGreaterThan(again);
+  });
+
+  it('🏷️ has what the owner asks signed before the wait, never for more than they said yes to, and sent only once they are there', () => {
+    const turn = body('async function turnAtVatOf(');
+    const [yes, signs, waits] = ['const most = yesTo(roomId);', 'const unpaid = await pay();', 'await vatTurnComes('].map((part) => turn.indexOf(part));
+    expect(yes).toBeGreaterThan(0);
+    expect(signs).toBeGreaterThan(yes);
+    expect(waits).toBeGreaterThan(signs);
+    // Whichever way they stay, it is called off; and so it is where the trip breaks off.
+    expect(turn).toMatch(/const stay = async \(refused\?: string\): Promise<VatTurn \| null> => \{\s+if \(buys\) callOff\(buys\);/);
+    const waited = turn.slice(waits);
+    expect(waited).not.toContain('return null');
+    expect(waited).not.toContain('return { refused');
+    expect(waited).toMatch(/if \(isPaid && last\.fee\) return \{ isPaid, buys \};\s+if \(buys\) callOff\(buys\);/);
+    expect(body('async function signedFor(')).toMatch(/if \(fee\.amount > most\) return \{ refused: dearerWords\(fee, name\) \};\s+const signing = signFor\(/);
+    expect(body('async function signedFor(')).toContain('if (!signed || signed === "stopped") void signing.then((late) => { if (isPurchase(late)) callOff(late); });');
+    expect(body('async function enterRoomFromPass(')).toMatch(/const result = await accessBeamTransport\(seed, toRoomView\);\s+if \(turn\.buys && result !== "ok"\) callOff\(turn\.buys\);/);
+    const tends = body('async function tendClone(');
+    expect(tends.indexOf('void payNow(yjsSync.doc, buys)')).toBeGreaterThan(tends.indexOf('if (!took) return;'));
+    expect(tends).toMatch(/cloneOwed = null;\s+if \(buys\) callOff\(buys\);/);
+    expect(main.split('payNow(').length - 1).toBe(1);
   });
 
   it('can be left with STOP WAITING, also by a player without a home', () => {

@@ -98,7 +98,7 @@ function keyOf(doc: Y.Doc, playerId: string): string | undefined {
 const verdicts = new Map<string, boolean>();
 const VERDICTS_MAX = 20_000;
 
-function verifyOnce(pub: string, bytes: Uint8Array, sig: string): boolean {
+export function verifyOnce(pub: string, bytes: Uint8Array, sig: string): boolean {
   const key = `${pub}|${sig}|${sha256(bytes).join()}`;
   let ok = verdicts.get(key);
   if (ok === undefined) {

@@ -24,6 +24,7 @@
 
 import { askingWords, costWords, isReady, whyNoClone, type VatAnswer } from './cloneTrip';
 import { upper } from './ore';
+import type { Fee } from './purchases';
 
 /** How long a home may take to answer, from the press: setting up the line to
  *  it has no limit of its own, and once it stands MY ROOMS waits 25 s. */
@@ -73,6 +74,8 @@ export interface VatAskView {
   off: boolean;
   /** …or one of the other vats, which the page has then. */
   others?: true;
+  /** 🏷️ What YES pays for it. */
+  fee?: Fee;
 }
 
 /** `vat`: 🧬 what the home says of its vat; undefined while clones take nothing. `slow`: it has
@@ -90,8 +93,8 @@ function askView(f: VatTripFacts, step: VatTripStep, vat: VatAnswer | undefined,
     const others = { off: true, others: true } as const;
     if (vat === 'asking') return { title: 'ONE MOMENT', text: askingWords(home), ...(slow ? others : { off: true }) };
     if (vat === 'silent') return { title: 'NO ANSWER', text: upper(whyNoClone(vat, home)), ...others };
-    if (!isReady(vat)) return { title: 'YOUR VAT IS NOT READY', text: upper(whyNoClone(vat, home)), ...others };
-    return { text: `You leave this room and wake up in your clone vat in ${home}.${costWords(vat)}`, off: false };
+    if (!isReady(vat)) return { title: vat.unpayable === undefined ? 'YOUR VAT IS NOT READY' : "YOU CAN'T PAY THERE", text: upper(whyNoClone(vat, home)), ...others };
+    return { text: `You leave this room and wake up in your clone vat in ${home}.${costWords(vat)}`, off: false, ...(vat.fee && { fee: vat.fee }) };
   }
   switch (step) {
     case 'wake':

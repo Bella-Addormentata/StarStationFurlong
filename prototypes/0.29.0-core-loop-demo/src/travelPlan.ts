@@ -14,10 +14,11 @@
  */
 
 import { CLONE_TAKES, amounts, clonesLack } from './cloneCost';
-import { askingWords, isReady, type VatAnswer } from './cloneTrip';
+import { askingWords, feeWords, isReady, type VatAnswer } from './cloneTrip';
 import type { FerryRide } from './ferryRide';
 import { formatRouteSpan } from './helmRoute';
 import { upper } from './ore';
+import type { Fee } from './purchases';
 import { speakClock, speakLeft } from './shipPilot';
 
 /** How a ship gets there, or why it doesn't. */
@@ -86,7 +87,8 @@ export interface TravelView {
   /** Each part is left out where it has nothing to say. */
   ferries: { rides: RideView[]; none: string } | null;
   ship: { text: string; button: 'none' | 'plan' | 'planned' } | null;
-  clone: { text: string; button: 'none' | 'off' | 'on' } | null;
+  /** 🏷️ `fee`: what the button pays for it. */
+  clone: { text: string; button: 'none' | 'off' | 'on'; fee?: Fee } | null;
 }
 
 const gateWords = (gate: number | undefined): string => (gate === undefined ? 'its gate' : `gate ${gate}`);
@@ -142,7 +144,7 @@ function shipView(ship: ShipWay, f: TravelFacts): TravelView['ship'] {
 /** What it says beside CLONE THERE. */
 function cloneView(f: TravelFacts): TravelView['clone'] {
   const { vat } = f;
-  const on = (text: string): TravelView['clone'] => ({ text: [text, f.stays].filter(Boolean).join(' '), button: 'on' });
+  const on = (text: string, fee?: Fee): TravelView['clone'] => ({ text: [text + feeWords(fee), f.stays].filter(Boolean).join(' '), button: 'on', ...(fee && { fee }) });
   const off = (text: string): TravelView['clone'] => ({ text, button: 'off' });
   if (f.isOfficial) return on('Free, like every clone vat of that station.');
   if (vat === 'asking') return off(askingWords(f.name));
@@ -150,7 +152,8 @@ function cloneView(f: TravelFacts): TravelView['clone'] {
   if (vat.terms === 'no vat') return { text: 'There is no clone vat there, so nobody can beam over.', button: 'none' };
   if (vat.terms === 'free') return on('Free, as you were there just now.');
   if (vat.terms !== 'paid') return off(`The clone vat there needs ${amounts(clonesLack(vat.stores))} for a clone.`);
-  return on(vat.stores.full > 0 ? 'The clone vat there stands full, so your clone takes nothing else.' : `Their station gives ${amounts(CLONE_TAKES)} for your clone.`);
+  if (vat.unpayable !== undefined) return off(`A clone there costs ${vat.unpayable}, which no wallet on this computer can pay.`);
+  return on(vat.stores.full > 0 ? 'The clone vat there stands full, so your clone takes nothing else.' : `Their station gives ${amounts(CLONE_TAKES)} for your clone.`, vat.fee);
 }
 
 export function travelView(f: TravelFacts, now: number): TravelView {

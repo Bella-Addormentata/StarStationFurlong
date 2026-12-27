@@ -24,9 +24,13 @@ import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { readPack } from './orePack';
 import { setGridHere } from './powerState';
+import { TESTNET11 } from './chiaNetwork';
 import { DEFAULT_STATION } from './defaultStation';
 import type { GasWord } from './gasWords';
+import { getIdentityPub, importRecoveryKey } from './keypair';
+import { setPayLane } from './pay';
 import type { PowerNews } from './power';
+import { writeTag } from './salesDoc';
 import { airAndPowerAt, type AirHere } from './stationAir';
 import { readAtlas, type AtlasEntry } from './stationAtlas';
 import type { GridPower } from './stationPower';
@@ -177,6 +181,23 @@ describe('another station', () => {
     used.getMap('water').set('pack:start', 5);
     expect(terms(used)).toBe('paid');
     expect(terms(copyOf({}, module('den', FULL, has)))).toBe('no vat');
+  });
+
+  it('🏷️ costs the player what its owner asks, unless it is free of itself', () => {
+    const doc = copyOf({ old: 'clone-vat' }, module('den', {}));
+    doc.getMap('players').set('me', { name: 'Kim', keyB64: getIdentityPub() });
+    doc.getMap('roomInfo').set('owner', 'me');
+    writeTag(doc, 'den', 'clone', { prices: [{ coin: 'xch', net: 'testnet11', amount: 20_000_000_000, key: 'ab'.repeat(48) }], free: [] });
+    expect(beamTerms(doc, 'den', NOW)).toEqual({ terms: 'paid', stores: expect.anything() }); // (their own)
+    const seen = new Y.Doc();
+    Y.applyUpdate(seen, Y.encodeStateAsUpdate(doc));
+    importRecoveryKey(Buffer.alloc(32, 7).toString('base64url')); // (somebody else)
+    expect(beamTerms(seen, 'den', NOW)).toMatchObject({ terms: 'paid', unpayable: '0.02 TXCH' });
+    setPayLane({ net: () => TESTNET11, ask: async () => null });
+    expect(beamTerms(seen, 'den', NOW)).toMatchObject({ terms: 'paid', fee: { net: TESTNET11, key: 'ab'.repeat(48), amount: 20_000_000_000, owed: 0 } });
+    seen.getMap('furniture').delete('old');
+    expect(beamTerms(seen, 'den', NOW)).toEqual({ terms: 'no vat', stores: expect.anything() });
+    setPayLane(null);
   });
 
   it('is the official one, or was paid a moment ago: free', () => {

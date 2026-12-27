@@ -12,7 +12,8 @@
  */
 
 import type * as Y from 'yjs';
-import { CLONE_TAKES, cloneTerms, type CloneStores, type CloneTerms } from './cloneCost';
+import { CLONE_TAKES, cloneTerms, type CloneStores } from './cloneCost';
+import type { VatTerms } from './cloneTrip';
 import { wholeCo2 } from './co2';
 import { co2Here, takeCo2 } from './co2Here';
 import { roomStateHere } from './croupier';
@@ -22,6 +23,7 @@ import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { keepPack, withPack } from './orePack';
 import { cleanPower } from './power';
+import { feeOf } from './purchases';
 import { airAndPowerAt } from './stationAir';
 import { atlasComponent, readAtlas, withSharedAtlasOf } from './stationAtlas';
 import { clonePaidAt, noteClonePaid } from './vatHistory';
@@ -54,10 +56,13 @@ export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now()): Clo
   };
 }
 
-/** What a beam to that room comes to for the player, and what there is. */
-export function beamTerms(doc: Y.Doc, roomId: string, now = Date.now()): { terms: CloneTerms; stores: CloneStores } {
+/** What a beam to that room comes to for the player, and what there is. 🏷️ Its owner may ask
+ *  something of them, but not for one that is free of itself. */
+export function beamTerms(doc: Y.Doc, roomId: string, now = Date.now()): VatTerms {
   const stores = cloneStoresOf(doc, roomId, now);
-  return { terms: cloneTerms({ how: 'beam', official: isOfficialRoom(roomId), paidAt: clonePaidAt(getIdentityPub(), roomId), stores }, now), stores };
+  const terms = cloneTerms({ how: 'beam', official: isOfficialRoom(roomId), paidAt: clonePaidAt(getIdentityPub(), roomId), stores }, now);
+  const fee = terms === 'paid' ? feeOf(doc, roomId, 'clone') : undefined;
+  return { terms, stores, ...(fee && ('unpayable' in fee ? fee : { fee })) };
 }
 
 /** What was given for a clone. `full`: the water in a vat that stood full from before the first

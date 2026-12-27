@@ -2,9 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CloneStores, CloneTerms } from './cloneCost';
 import {
-  MOST_OFFERED, askingWords, costWords, isReady, offerLine, stayedThere, staysHere, staysThere, tookWords, vatsToOffer, waitsHere, waitsThere, whyNoClone,
+  MOST_OFFERED, askingWords, costWords, dearerWords, feeWords, isReady, missedWords, offerLine, paysWords, signsWords, stayedThere, staysHere, staysThere, tookWords, unpaidWords, vatsToOffer, waitsHere,
+  waitsThere, whyNoClone,
 } from './cloneTrip';
+import { TESTNET11 } from './chiaNetwork';
 import { noOre, oreOf } from './ore';
+import type { Fee, Purchase } from './purchases';
 
 const answer = (terms: CloneTerms, stores: Partial<CloneStores> = {}) =>
   ({ terms, stores: { vats: 1, full: 0, ice: 11, co2: 40, hydrogen: 12_000, ...stores } });
@@ -60,6 +63,37 @@ it('tells what stays behind, before and after, and where it is', () => {
   expect([waitsThere(ice, 'Spa'), waitsThere(both, '')]).toEqual(['12 ice waits for you in Spa.', '3 iron ore, 12 ice and an armchair wait for you in a module without a name.']);
   expect([waitsHere(ice), waitsHere(both)]).toEqual([
     'You left 12 ice here. Take it back on the PACK page of your phone.', 'You left 3 iron ore, 12 ice and an armchair here. Take them back on the PACK page of your phone.']);
+});
+
+describe('what the owner of a vat asks for a clone', () => {
+  const fee: Fee = { net: TESTNET11, key: 'k', amount: 20_000_000_000, owed: 0 };
+  const bought = { amount: 20_000_000_000, net: 'testnet11' } as Purchase;
+
+  it('is told before the trip, with what else it takes and what is owed', () => {
+    expect(costWords({ ...answer('paid', { full: 1 }), fee })).toBe(
+      ' The vat there stands full, so your clone takes nothing else. Its owner asks 0.02 TXCH for it. Your wallet pays that once you are there, and about 0.0001 TXCH to the network. Only the owner can give it back.');
+    expect(feeWords({ ...fee, amount: 30_000_000_000, owed: 10_000_000_000 })).toMatch(
+      /^ Its owner asks 0\.03 TXCH for it: 0\.01 TXCH of that is for one before, whose payment never arrived\. Your wallet pays/);
+    expect(feeWords(undefined)).toBe('');
+    expect(offerLine({ ...answer('paid'), fee })).toBe('Ready for 2 clones, at 0.02 TXCH');
+  });
+
+  it('keeps out who has no wallet for it, and says so', () => {
+    const dear = { ...answer('paid'), unpayable: '0.02 TXCH' };
+    expect(isReady(dear)).toBe(false);
+    expect(whyNoClone(dear, 'Spa')).toBe('A clone in Spa costs 0.02 TXCH, which no wallet on this computer can pay. You can still go there by ship, by ferry or through a door.');
+    expect(whyNoClone(dear, '')).toMatch(/^A clone in that module costs/);
+    expect(offerLine(dear)).toBe("Costs 0.02 TXCH, which you can't pay");
+  });
+
+  it('is told as it is signed, sent, or neither', () => {
+    expect(signsWords(fee, 'Spa')).toBe('Your wallet signs a payment of 0.02 TXCH for a clone in Spa.');
+    expect(dearerWords(fee, 'Spa')).toBe('A clone in Spa costs 0.02 TXCH now, so you stay here, and nothing was paid. Ask again to go at that price.');
+    expect(unpaidWords(fee, '', { ok: false, why: 'empty' })).toBe('A clone in that module costs 0.02 TXCH. Your wallet is empty.');
+    expect(paysWords(bought)).toBe('You pay 0.02 TXCH for your clone.');
+    expect(missedWords(bought, 'Spa')).toBe('Your payment of 0.02 TXCH for a clone in Spa never arrived. Your next one there costs that much more.');
+    expect(missedWords(bought, '')).toContain('in a module without a name');
+  });
 });
 
 describe('the list of other vats', () => {
