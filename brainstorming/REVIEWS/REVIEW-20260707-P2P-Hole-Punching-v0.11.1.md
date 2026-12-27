@@ -150,7 +150,7 @@ checklist in §8 passes on two machines on different networks.
 | B4 | **Blocker** | Outbound iroh connections get no read loop → even with B2/B3 fixed, the bridge is half-duplex (dialer transmits, never receives) | `main.rs` |
 | S1 | **Security** | Fingerprint HTTP API: `Access-Control-Allow-Origin: *` leaks a permanent device super-cookie to every website, and hands out connect capability | `main.rs` |
 | S2 | **Security** | Rooms are unauthenticated: first envelope joins any room; `RoomBootstrap.challenge` exists in the protocol but is never used | both |
-| S3 | **Bug/Security** | Share links fabricate hardcoded IPs (`192.168.1.15`, `24.254.75.160` — a real stranger's routable address) when no address is entered | `main.ts` `syncShareLink()` |
+| S3 | **Bug/Security** | Share links fabricate hardcoded IPs (a LAN address and a routable public one, a real stranger's; both left out here) when no address is entered | `main.ts` `syncShareLink()` |
 | C1 | **Correctness** | "Long-lived public key" (§4.1) is false: the node generates a fresh iroh key **and** fresh WT cert every launch → all previously shared seed links die on restart | `main.rs` |
 | C2 | **Correctness** | `?seed=` URL imports bypass the loopback-swap logic; only the "Use" button gets it. Clicking a shared link with a loopback seed dials your own node with the *friend's* certhash → guaranteed handshake failure | `main.ts` |
 | C3 | **Correctness** | The dual LAN/WAN share links are built from `activeBootstrap` (default boot, **no `irohNodeId`**); `generateBootstrapLink()` — the only minting path that attaches the Dial Key — is orphaned (zero call sites) | `main.ts` |
@@ -383,7 +383,7 @@ wire them: node issues/verifies the room challenge before inserting the connecti
 signature verification (currently `sig` is never checked) belongs.
 
 **S3 — fabricated share addresses.** `syncShareLink()` falls back to
-`bestLan = "192.168.1.15"` and `bestWan = "24.254.75.160"`. The second is a real,
+a fixed `bestLan` and a fixed `bestWan`. The second is a real,
 routable stranger's address: players who never typed an address happily copy a "WAN
 seed" that sends their friends dialing an arbitrary internet host with our certhash.
 Never fabricate; if no address is known, render the field disabled with instructions —
