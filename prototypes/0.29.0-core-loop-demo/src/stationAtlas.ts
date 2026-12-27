@@ -887,14 +887,22 @@ export interface BundledAtlasEntry {
  *     the pull's `prior.lastSeen >= updatedAt` check and it evicts before any
  *     visited room — and it is flagged `bundled`, which is what keeps
  *     pushAtlasToDoc from ever publishing it as something we observed.
- * Returns the number of entries written.
+ * The one thing it changes in an entry that stays: a seed that `current` has
+ * another for, the pass of an earlier build (defaultStation.withoutFormerPass).
+ * Returns the number of entries filled.
  */
-export function seedAtlasDefaults(bundle: BundledAtlasEntry[]): number {
+export function seedAtlasDefaults(bundle: BundledAtlasEntry[], current: (seed: string) => string = (seed) => seed): number {
   const atlas = readStoredAtlas();
   let written = 0;
+  let changed = false;
   for (const b of bundle) {
     if (!b.roomId) continue;
     const prior = atlas[b.roomId];
+    const seed = prior?.seed && current(prior.seed);
+    if (prior && seed !== prior.seed) {
+      prior.seed = seed;
+      changed = true;
+    }
     // 🔧 …and a module known to be taken apart stays gone.
     if (prior && (prior.localSeenAt !== undefined || Object.keys(prior.doors).length > 0
       || prior.dismantledAt !== undefined)) continue;
@@ -931,7 +939,7 @@ export function seedAtlasDefaults(bundle: BundledAtlasEntry[]): number {
     };
     written++;
   }
-  if (written) writeAtlas(atlas);
+  if (written || changed) writeAtlas(atlas);
   return written;
 }
 

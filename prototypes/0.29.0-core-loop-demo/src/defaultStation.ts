@@ -17,22 +17,22 @@
  * again.
  *
  * ── Changing the default station ──────────────────────────────────────────
- * Edit WELCOME_ROOM_LINK below — ONE constant. It is an ordinary room pass:
- * stand in the new welcome room, SpacePhone → ACCESS → GENERATE PASS, and
- * paste the ssf://room?seed=… link here. The pass carries the room id, the
- * room KEY and the host node's iroh hints, so anyone holding this build can
- * enter the welcome room — that is the point; set the room's ROOM ACCESS to
- * PUBLIC so the shared atlas may carry its seed as well. The loopback wtUrl
- * inside the pass is harmless on other machines: the browser always dials its
- * OWN local node, and the node bridges to the pass's iroh member hints
- * (main.ts resolveBridgeBootstrap). An empty link ships without a default
- * station — first runs boot home, as before, and nothing is seeded whatever
- * the atlas file holds. The node this pass names is one way in and not the
- * only one: a new install's node also reads the welcome room's list and dials
- * any computer on it (ssf-p2p-node/src/room_list.rs), so its first room is
- * there while anyone who has been in it is online. The pass is to name no node
- * at all once that has worked in a release: no computer is this room's host
- * (owner, 2026-12-23; docs/TDD/ExternalInfrastructureRegister.md §2).
+ * Edit WELCOME_ROOM_LINK below — ONE constant. It is a room pass that names
+ * the room and its key and nothing else: no computer, no address. No computer
+ * is this room's host (owner, 2026-12-23 and 2026-12-27). A new install's node
+ * reads the welcome room's list in the public DHT and dials the computers on it
+ * (ssf-p2p-node/src/room_list.rs), so its first room is there while anyone who
+ * has been in it is online. Anyone holding this build can enter the welcome
+ * room — that is the point; set the room's ROOM ACCESS to PUBLIC so the shared
+ * atlas may carry its seed as well. To change it, stand in the new welcome
+ * room, open the devtools console, run
+ *     copy(window.__ssfMesh.exportWelcomeLink())
+ * and paste the ssf://room?seed=… link here. A pass from ACCESS → GENERATE PASS
+ * will NOT do: it names the computer it was made on, with its addresses, and
+ * this file is public (defaultStation.test.ts refuses one). The room's key goes
+ * into BUNDLED_ROOM_KEYS_B64 of ssf-p2p-node/src/chia_rooms.rs too. An empty
+ * link ships without a default station — first runs boot home, as before, and
+ * nothing is seeded whatever the atlas file holds.
  *
  * defaultStation.atlas.json beside this file is the station's LAYOUT —
  * geometry, names and the connection graph, never seeds — exported from a
@@ -58,9 +58,9 @@ import { MAX_DOORS_PER_ENTRY, MAX_ENTRIES, atlasComponent, berthDoorIds, roomIdF
 import type { AtlasEntry, BundledAtlasEntry } from './stationAtlas';
 import bundledAtlasJson from './defaultStation.atlas.json';
 
-/** The welcome room's pass — the ONE thing to change (see the header). */
+/** The welcome room's link — the ONE thing to change (see the header). */
 const WELCOME_ROOM_LINK =
-  'ssf://room?seed=eyJ2IjoyLCJyb29tSWQiOiJob21lLWZhYTIyMmExNDg5OCIsInJvb21LZXlCNjQiOiI5Y0ZvSmNsWUlocmFpZGhQNGpkVkg4Rzl1WTJrY1ZDcDhlZEZjUFVSUDU4Iiwid3RVcmwiOiJodHRwczovLzEyNy4wLjAuMTo0NDQzIiwiY2VydEhhc2hlc0I2NCI6WyIyUjAzaVhjS3U0UW9aNHRYcUE4U3Z4a1ZBN3ptTlpzdkR5bFpPK0hXQzJJPSJdLCJtZW1iZXJIaW50cyI6W3siaXJvaE5vZGVJZCI6Ijg3NmQ5ZjY0NDZhMGM2NGM1OTM3MzY4ODI2OGNjMmJjNjEwMmNkZjQ4MzVmNWI2MmMzMGQ4OTBmMTBlMDA2N2UiLCJpcm9oRGlyZWN0QWRkcnMiOlsiMjQuMjU0Ljc1LjE2MDozMzM1OSIsIjI0LjI1NC43NS4xNjA6NDQ0NDIiLCIxOTIuMTY4LjcuMTUxOjQ0NDQyIiwiWzI2MDA6ODgwNDo2NjAwOjk4OjM4N2Q6YTVmOTpmNDhlOjIxNzddOjQ0NDQyIiwiWzI2MDA6ODgwNDo2NjAwOjk4OjQ1NzY6ODUwMDo3N2I3OmU3YmFdOjQ0NDQyIl19XSwiaXJvaE5vZGVJZCI6Ijg3NmQ5ZjY0NDZhMGM2NGM1OTM3MzY4ODI2OGNjMmJjNjEwMmNkZjQ4MzVmNWI2MmMzMGQ4OTBmMTBlMDA2N2UiLCJpcm9oRGlyZWN0QWRkcnMiOlsiMjQuMjU0Ljc1LjE2MDozMzM1OSIsIjI0LjI1NC43NS4xNjA6NDQ0NDIiLCIxOTIuMTY4LjcuMTUxOjQ0NDQyIiwiWzI2MDA6ODgwNDo2NjAwOjk4OjM4N2Q6YTVmOTpmNDhlOjIxNzddOjQ0NDQyIiwiWzI2MDA6ODgwNDo2NjAwOjk4OjQ1NzY6ODUwMDo3N2I3OmU3YmFdOjQ0NDQyIl0sImlzc3VlZEF0IjoxNzg5NDgzNDM4MDE2fQ%3D%3D';
+  'ssf://room?seed=eyJ2IjoyLCJyb29tSWQiOiJob21lLWZhYTIyMmExNDg5OCIsInJvb21LZXlCNjQiOiI5Y0ZvSmNsWUlocmFpZGhQNGpkVkg4Rzl1WTJrY1ZDcDhlZEZjUFVSUDU4In0%3D';
 
 export const DEFAULT_STATION = {
   /** Display name for boot messages, before the room's own doc has synced. */
@@ -69,6 +69,40 @@ export const DEFAULT_STATION = {
   /** Parsed from the link; '' when this build ships no default station. */
   welcomeRoomId: roomIdFromSeed(WELCOME_ROOM_LINK),
 } as const;
+
+/** When the pass was made that the builds up to v0.61.0 carried in place of the
+ *  link above. It named one computer, and installs have kept it since. */
+const FORMER_PASS_ISSUED_AT = 1789483438016;
+
+/** A pass or a bare seed as it is written, or null when it is neither. */
+function readPass(pass: string): Record<string, unknown> | null {
+  try {
+    const seed = pass.includes('?') ? new URL(pass).searchParams.get('seed') : pass;
+    const boot: unknown = JSON.parse(atob(seed ?? ''));
+    return typeof boot === 'object' && boot !== null ? boot as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The link to `pass`'s room that names the room and its key alone: no computer
+ *  and no address. Empty for what is no pass, or one without a key. */
+export function linkNamingNobody(pass: string): string {
+  const { roomId, roomKeyB64 } = readPass(pass) ?? {};
+  if (typeof roomId !== 'string' || !roomId || typeof roomKeyB64 !== 'string' || !roomKeyB64) return '';
+  return `ssf://room?seed=${encodeURIComponent(btoa(JSON.stringify({ v: 2, roomId, roomKeyB64 })))}`;
+}
+
+/** Is `boot`, a pass as it is written, the one that the builds up to v0.61.0
+ *  carried? Whoever still goes by it dials the computer it named. */
+export function isFormerWelcomePass(boot: { roomId?: unknown; issuedAt?: unknown }): boolean {
+  return boot.roomId === DEFAULT_STATION.welcomeRoomId && boot.issuedAt === FORMER_PASS_ISSUED_AT;
+}
+
+/** `pass`, or this build's link in place of the one that earlier builds carried. */
+export function withoutFormerPass(pass: string): string {
+  return isFormerWelcomePass(readPass(pass) ?? {}) ? DEFAULT_STATION.welcomeRoomLink : pass;
+}
 
 /** Geometry bounds the validator applies — pullSharedAtlas's lateral bound,
  *  and a generous chain length. The bundle is build data, but it is still JSON

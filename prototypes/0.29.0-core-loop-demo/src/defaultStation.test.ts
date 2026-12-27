@@ -12,7 +12,10 @@ import {
   atlasForBundle,
   defaultStationAtlas,
   defaultStationAtlasFor,
+  isFormerWelcomePass,
+  linkNamingNobody,
   parseBundledAtlas,
+  withoutFormerPass,
 } from './defaultStation';
 import { roomIdFromSeed } from './stationAtlas';
 import type { AtlasEntry } from './stationAtlas';
@@ -25,6 +28,9 @@ describe('the empty configuration (WELCOME_ROOM_LINK = "")', () => {
     expect(atlasForBundle({}, '')).toEqual({});
   });
 });
+
+/** The shipped link as it is written. */
+const shipped = () => JSON.parse(atob(new URL(DEFAULT_STATION.welcomeRoomLink).searchParams.get('seed')!)) as { v: number; roomId: string; roomKeyB64: string };
 
 // The shipped configuration is either empty (covered above) or self-consistent.
 describe.skipIf(!DEFAULT_STATION.welcomeRoomId)('the shipped default station', () => {
@@ -40,20 +46,18 @@ describe.skipIf(!DEFAULT_STATION.welcomeRoomId)('the shipped default station', (
     for (const e of atlas) if (e !== welcome) expect(e.seed).toBeUndefined();
   });
 
-  it('is a v2 pass with a room key and iroh member hints (bridgeable from any machine)', () => {
-    const seed = new URL(DEFAULT_STATION.welcomeRoomLink).searchParams.get('seed');
-    expect(seed).toBeTruthy();
-    const parsed = JSON.parse(atob(seed!));
+  it('names the room and its key and nothing else: no computer, no address', () => {
+    const parsed = shipped();
+    // Fields and shapes alone: a pass that names a computer would print its addresses here.
+    expect(Object.keys(parsed).sort()).toEqual(['roomId', 'roomKeyB64', 'v']);
     expect(parsed.v).toBe(2);
-    expect(parsed.roomId).toBe(DEFAULT_STATION.welcomeRoomId);
-    expect(typeof parsed.roomKeyB64).toBe('string');
-    expect(parsed.memberHints?.[0]?.irohNodeId).toMatch(/^[0-9a-f]{64}$/);
-    expect(parsed.memberHints[0].irohDirectAddrs.length).toBeGreaterThan(0);
+    expect(parsed.roomId === DEFAULT_STATION.welcomeRoomId).toBe(true);
+    expect(/^[A-Za-z0-9_+/-]{43}=?$/.test(parsed.roomKeyB64)).toBe(true);
+    expect(linkNamingNobody(DEFAULT_STATION.welcomeRoomLink) === DEFAULT_STATION.welcomeRoomLink).toBe(true);
   });
 
   it('is listed by the node as a bundled key, so no address is ever published under it (#231 N8)', () => {
-    const seed = new URL(DEFAULT_STATION.welcomeRoomLink).searchParams.get('seed')!;
-    const { roomKeyB64 } = JSON.parse(atob(seed)) as { roomKeyB64: string };
+    const { roomKeyB64 } = shipped();
     const rs = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/chia_rooms.rs', import.meta.url)), 'utf8');
     const list = rs.match(/BUNDLED_ROOM_KEYS_B64: &\[&str\] = &\[([^\]]*)\]/);
     expect(list, 'chia_rooms.rs declares BUNDLED_ROOM_KEYS_B64').not.toBeNull();
@@ -97,6 +101,44 @@ describe.skipIf(!DEFAULT_STATION.welcomeRoomId)('the shipped default station', (
     }
     expect(pairings).toBeGreaterThan(0);
     expect(pairings % 2).toBe(0);
+  });
+});
+
+describe('the pass of earlier builds, which named one computer', () => {
+  const seedOf = (boot: object) => btoa(JSON.stringify(boot));
+  const linkOf = (boot: object) => `ssf://room?seed=${encodeURIComponent(seedOf(boot))}`;
+  const hints = { irohNodeId: 'ab'.repeat(32), irohDirectAddrs: ['203.0.113.5:44442'] };
+  const former = { ...shipped(), wtUrl: 'https://127.0.0.1:4443', memberHints: [hints], ...hints, issuedAt: 1789483438016 };
+
+  it('gives way to the link of this build, as a link and as a bare seed', () => {
+    expect(isFormerWelcomePass(former)).toBe(true);
+    expect(withoutFormerPass(linkOf(former))).toBe(DEFAULT_STATION.welcomeRoomLink);
+    expect(withoutFormerPass(seedOf(former))).toBe(DEFAULT_STATION.welcomeRoomLink);
+  });
+
+  it('is told apart from every other pass, which stays as it is', () => {
+    const others = [{ ...former, issuedAt: 1789483438017 }, { ...former, roomId: 'home-0123456789ab' }, shipped()];
+    for (const other of others) {
+      expect(isFormerWelcomePass(other)).toBe(false);
+      expect(withoutFormerPass(linkOf(other))).toBe(linkOf(other));
+    }
+    for (const none of ['', 'no pass', 'ssf://room?seed=%%%', 'ssf://station#room=home-1', seedOf([]), btoa('null')]) {
+      expect(withoutFormerPass(none)).toBe(none);
+    }
+  });
+
+  it('is read as its room and key alone wherever the page reads a pass, and leaves MY ROOMS and the atlas at every start', () => {
+    const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
+    expect(main).toContain('if (isFormerWelcomePass(parsed)) parsed = { v: 2, roomId: parsed.roomId, roomKeyB64: parsed.roomKeyB64 };');
+    expect(main).toContain('      renew: withoutFormerPass,\n');
+    expect(main).toContain('seedAtlasDefaults(defaultStationAtlas(), withoutFormerPass);');
+  });
+
+  it('any pass can be made one that names nobody, and what is no pass, or has no key, makes none', () => {
+    expect(linkNamingNobody(linkOf(former))).toBe(DEFAULT_STATION.welcomeRoomLink);
+    expect(linkNamingNobody(seedOf(former))).toBe(DEFAULT_STATION.welcomeRoomLink);
+    expect(linkNamingNobody(seedOf({ v: 2, roomId: 'home-1' }))).toBe('');
+    expect(linkNamingNobody('')).toBe('');
   });
 });
 

@@ -6,8 +6,8 @@
 //! they have visited." The second half has been so since #438: every computer
 //! that loaded a room keeps it and serves it, and the room's doc names them
 //! (src/roomHolders.ts). But a newcomer reads that only once they are in the
-//! room. Until then they knew the computers their pass names, and the pass to
-//! the welcome room, which ships in the game, names one.
+//! room. Until then they know the computers their pass names, and the pass to
+//! the welcome room, which ships in the game, names none.
 //!
 //! So each room has a **list** on the BitTorrent Mainline DHT, where whoever
 //! has the room's key finds it with no server and no coin:

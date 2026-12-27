@@ -508,6 +508,14 @@ describe("seedAtlasDefaults — a build's bundled station (defaultStation.ts)", 
     expect(seedAtlasDefaults(bundle())).toBe(0);
   });
 
+  it("changes the pass of an earlier build that an entry holds, a visited one's too, and nothing else of it", () => {
+    harvestIntoAtlas({ roomId: 'module-welcome', name: 'WELCOME', seed: 'the-former', dims: { cols: 3, rows: 2 }, doors: [] });
+    harvestIntoAtlas({ roomId: 'module-hub', name: 'MY HUB', seed: 'mine', dims: { cols: 3, rows: 2 }, doors: [] });
+    const before = readAtlas();
+    expect(seedAtlasDefaults(bundle(), (seed) => (seed === 'the-former' ? 'ssf://room?seed=welcome' : seed))).toBe(0);
+    expect(readAtlas()).toEqual({ ...before, 'module-welcome': { ...before['module-welcome'], seed: 'ssf://room?seed=welcome' } });
+  });
+
   it('never touches a visited room or one with real geometry, but fills a doorless stub', () => {
     harvestIntoAtlas({ roomId: 'module-hub', name: 'MY HUB', dims: { cols: 3, rows: 2 }, doors: [] });
     // A neighbour stub exactly as harvestIntoAtlas mints them: placeholder name, the door's seed, no doors.

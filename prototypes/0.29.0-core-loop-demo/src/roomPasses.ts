@@ -73,6 +73,9 @@ export interface RoomPassDeps {
   /** Rewrite an imported bootstrap onto the LOCAL node (wtUrl + cert), with its
    *  host memberHints and the key to ask for its room by — resolveBridgeBootstrap. */
   resolve: (boot: RoomBootstrap) => Promise<RoomBootstrap>;
+  /** The pass to keep in the place of this one, where this build has another
+   *  for it (defaultStation.ts withoutFormerPass). */
+  renew?: (seed: string) => string;
 }
 
 const STORAGE_KEY = 'ssf-room-passes';
@@ -137,6 +140,10 @@ export function onPassChange(teller: typeof tell): void {
 export function initRoomPasses(d: RoomPassDeps): void {
   deps = d;
   passes = load();
+  if (d.renew) {
+    for (const p of passes) p.seed = d.renew(p.seed);
+    persist();
+  }
   notify();
   for (const p of passes) startPrefetch(p);
 }
@@ -195,20 +202,21 @@ export function addPass(
   { byItself = false } = {},
 ): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
-  const boot = deps.decode(seed.trim());
+  const kept = deps.renew?.(seed.trim()) ?? seed.trim();
+  const boot = deps.decode(kept);
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
   const roomId = boot.roomId;
   const existing = passes.find((p) => p.roomId === roomId);
   if (existing) {
     // Refresh the seed (newer hints) and re-warm rather than duplicate.
-    existing.seed = seed.trim();
+    existing.seed = kept;
     persist();
     if (roomId !== activeRoomId) startPrefetch(existing);
     notify();
     if (!byItself) tell(roomId, existing);
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
+  const pass: RoomPass = { seed: kept, roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);
