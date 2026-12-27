@@ -49,7 +49,6 @@ import { bindIceFuelDoc } from "./iceFuelDoc";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
-import type { DoorId } from "./doors";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
 import type * as Y from "yjs";
@@ -279,6 +278,7 @@ import { createRouteKeeper, routeRoomReady, sameStationReader } from "./routeKee
 // 🚏🤖 …and a station's gate keeper: a gate set to AUTO-DOCK FERRIES docks
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
+import { ferryBerthIn, noteFerryBerth } from "./ferryBerths";
 import { createGateKeeper } from "./gateKeeper";
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
@@ -641,6 +641,7 @@ import { playerAskedAt, playerAskedFor, playerIsIn, playerWaitsFor } from "./roo
 import { RoomWait } from "./roomWait";
 import { SETTLE_MS, VAT_LINE_MAP, VatPlace, vatHolders, waitLine, type LineMap, type VatGuest } from "./vatLine";
 import { VAT_LOOK_MS, vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from "./vatTrip";
+import { addressBehind, type WayBack } from "./wayBack";
 import {
   refreshExteriorView,
   setExteriorRoomId,
@@ -1361,20 +1362,8 @@ let transitInProgress = false;
 /** Settles when the swap under way ends (performRoomSwap); settled while none
  *  is. For what must wait a swap out instead of giving up (transitEnded). */
 let transitEnds: Promise<void> = Promise.resolve();
-/**
- * 🪃 Session return route (owner bug: "the lobby I return to from the casino
- * is an OLD lobby"). Shared hub rooms (casino / pool) keep ONE back-pointing
- * pairing in their synced doc — whoever mirrored it first wins, so later
- * visitors were returned to a STALE home room. This records, per successful
- * transit, where THIS traveler actually came from; walking back out through
- * the same arrival door prefers it over the doc record. In-memory only —
- * scoped to the session, keyed to the exact room+door it was captured in.
- */
-let sessionReturnRoute: {
-  roomId: string;
-  doorId: DoorId;
-  seed: string;
-} | null = null;
+/** 🪃 Where the player last walked in, and from where (wayBack.ts). In memory only. */
+let wayBack: WayBack | null = null;
 /**
  * 🚪🩹 A near-side record correction owed to a room we just LEFT. When the
  * arrival lands on a different door than the departure record named (the
@@ -1384,7 +1373,7 @@ let sessionReturnRoute: {
  * wrong door of the far room until it is fixed. Only one room doc is bound at
  * a time, so the fix waits here until the traveler is back in that room, then
  * rewrites farDoor/farWall/farLateral — and nothing else — if the record still
- * points at the room they arrived in. Session-scoped, like sessionReturnRoute.
+ * points at the room they arrived in. Session-scoped, like wayBack.
  *
  * Keyed by `${roomId}:${doorId}`, never a single slot: a correction owed to
  * room A must survive a later mismatched transit out of room B before the
@@ -3209,6 +3198,11 @@ const gateKeeper = createGateKeeper({
   doors: readAllDoorsIfComplete,
   door: readDoor,
   ferries: readDepartureFerries,
+  noted: (ship) => (yjsSync ? ferryBerthIn(yjsSync.doc, ship) : undefined),
+  noteBerth: (ship, dock) => {
+    const calls = new Set(readDepartureFerries().map(({ shipRoomId }) => shipRoomId));
+    if (yjsSync) noteFerryBerth(yjsSync.doc, ship, dock, (id) => calls.has(id));
+  },
   open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
   ownAddress: resolveOwnRoomAddress,
   doorPose: (doorId) => world?.dockingSystem?.doorWallLateral(doorId) ?? null,
@@ -7181,11 +7175,10 @@ async function transitTo(
     dockedAt: depState?.dockedAt,
   };
   const depRoomId = activeBootstrap?.roomId ?? null;
-  const returnRoute =
-    sessionReturnRoute?.roomId === depRoomId &&
-    sessionReturnRoute.doorId === departureDoorId
-      ? sessionReturnRoute
-      : null;
+  const behind = addressBehind(
+    { roomId: depRoomId, doorId: departureDoorId, seed: seedString, isDock: depTransient === true || depDock.isDock },
+    wayBack,
+  );
 
   // Vestibule-findings fix (root cause 2): the rooms that this computer hosts are
   // as a rule not in its pass list, so passSeed alone silently killed most
@@ -7200,7 +7193,7 @@ async function transitTo(
   const airlockEligible =
     multiScaleZoom?.getLevel() === 1 &&
     readDoorPolicy(departureDoorId).passage === "public";
-  const result = await performRoomSwap(returnRoute?.seed ?? seedString, {
+  const result = await performRoomSwap(behind, {
     // 🩹 Birth-door healing (owner ask): a room whose door doc was lost — node
     // data loss, or the doorless claim that replaced the lobby-contamination
     // path — arrives marked-authoritative-EMPTY, but the DEPARTURE pairing still
@@ -7380,7 +7373,7 @@ async function transitTo(
     }
   }
   if (depPaired && depAddress && arrivalRoomId) {
-    sessionReturnRoute = {
+    wayBack = {
       roomId: arrivalRoomId,
       doorId: arrivalDoorId,
       seed: depAddress,

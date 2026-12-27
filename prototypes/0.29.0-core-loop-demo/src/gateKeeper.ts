@@ -77,9 +77,11 @@
  * The gate's record needs the ferry's address and its port's pose (the far
  * wall and lateral): both come from a record in this room that names the
  * ferry through its route port (ferryBerthingIn): a dock made here before,
- * live or remembered. So a ferry docks automatically at a station once it has
- * docked in that room with someone aboard (a gate change to any free
- * auto-dock gate of the room included). The keeper docks and casts off
+ * live or remembered, by a door or in the room's notes (ferryBerths.ts: a
+ * door forgets the ferry as soon as another ship docks there, so the keeper
+ * notes each ferry that calls). So a ferry docks automatically at a station
+ * once it has docked in that room with someone aboard (a gate change to any
+ * free auto-dock gate of the room included). The keeper docks and casts off
  * only while the ferry's own route names the port that the departures entry
  * here names: a newer route on another port waits until this board has heard
  * of it (the session tells it).
@@ -149,7 +151,7 @@
  * (each address is decoded once), and while this room's own address is
  * longer, no session is held.
  *
- * Pure decisions (ferryBerthingIn, dockableGates, stationLook,
+ * Pure decisions (ferryBerthingIn, berthToNote, dockableGates, stationLook,
  * gateSessionWanted, ferryLook, gateMove, gateFixes) over the departures
  * entry, this room's records and the ferry's doc; the two-ended writes
  * (stationDock, stationCastOff) over a session; and a thin loop
@@ -303,18 +305,13 @@ export interface FerryBerthing {
   farLateral?: number;
 }
 
-/**
- * The newest record of this room that names the ferry through its route
- * port (an unnamed far door included, as holdsFerry reads it): a dock to it,
- * or a dock tombstone that remembers it. Null when there is none (the ferry
- * never docked in this room with someone aboard): then nothing here can
- * address it or pose its port. Pure.
- */
-export function ferryBerthingIn(
-  doors: ReadonlyMap<string, DoorRecord>,
+/** The newest of these records that names the ferry through its route port,
+ *  and when it was written (ferryBerthingIn). Pure. */
+function newestBerthing(
+  records: Iterable<DoorRecord>,
   shipRoomId: string,
   shipPort: string,
-): FerryBerthing | null {
+): { at: number; b: FerryBerthing } | null {
   let best: { at: number; b: FerryBerthing } | null = null;
   const take = (at: number, address: string, farWall?: DoorWall, farLateral?: number): void => {
     if (best && best.at >= at) return;
@@ -323,7 +320,7 @@ export function ferryBerthingIn(
       b: { address, ...(farWall ? { farWall } : {}), ...(farLateral !== undefined ? { farLateral } : {}) },
     };
   };
-  for (const rec of doors.values()) {
+  for (const rec of records) {
     if (rec.paired) {
       if (!holdsFerry(rec, shipRoomId, shipPort)) continue;
       take(rec.dockedAt ?? 0, rec.connectedRoomAddress, rec.farWall, rec.farLateral);
@@ -331,7 +328,41 @@ export function ferryBerthingIn(
       take(rec.dock.undockedAt, rec.retiredAddress, rec.dock.farWall, rec.dock.farLateral);
     }
   }
-  return best === null ? null : (best as { b: FerryBerthing }).b;
+  return best;
+}
+
+/**
+ * The newest record of this room that names the ferry through its route
+ * port (an unnamed far door included, as holdsFerry reads it): a dock to it,
+ * a dock tombstone that remembers it, or the room's `note` of its last dock
+ * (ferryBerths.ts: a door remembers only the ship that was there last). Null
+ * when there is none (the ferry never docked in this room with someone
+ * aboard): then nothing here can address it or pose its port. Pure.
+ */
+export function ferryBerthingIn(
+  doors: ReadonlyMap<string, DoorRecord>,
+  shipRoomId: string,
+  shipPort: string,
+  note?: DoorRecord,
+): FerryBerthing | null {
+  return newestBerthing(note ? [...doors.values(), note] : doors.values(), shipRoomId, shipPort)?.b ?? null;
+}
+
+/** What the room should note of the ferry's last dock: what its doors say of
+ *  it now, where that is newer than the note and not the same. Null: nothing.
+ *  Pure. */
+export function berthToNote(
+  doors: ReadonlyMap<string, DoorRecord>,
+  shipRoomId: string,
+  shipPort: string,
+  note?: DoorRecord,
+): DoorTombstone | null {
+  const last = newestBerthing(doors.values(), shipRoomId, shipPort);
+  const noted = newestBerthing(note ? [note] : [], shipRoomId, shipPort);
+  if (!last || (noted && (noted.at >= last.at || JSON.stringify(noted.b) === JSON.stringify(last.b)))) return null;
+  const { address, farWall, farLateral } = last.b;
+  // (An older writer's dock has no stamp, and a memory without one is none.)
+  return buildDoorTombstone(address, { farDoor: shipPort, farWall, farLateral, undockedAt: Math.max(1, last.at) });
 }
 
 /** Does the gate admit the ferry (open, or reserved for it)? A gate for
@@ -1182,6 +1213,10 @@ export interface GateKeeperDeps {
   door?: (doorId: string) => DoorRecord | undefined;
   /** The ferries this room's departures map holds. */
   ferries: () => readonly DepartureFerry[];
+  /** The room's note of a ferry's last dock here (ferryBerths.ts), and a new
+   *  one of it. Default: none, and the doors alone say. */
+  noted?: (shipRoomId: string) => DoorRecord | undefined;
+  noteBerth?: (shipRoomId: string, dock: DoorTombstone) => void;
   /** Open a session to the room `address` reaches (roomSession). */
   open: (address: string) => Promise<FerrySession | null>;
   /** An address other rooms reach this room by. */
@@ -1897,8 +1932,12 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
   ): boolean => {
     if (w.busy || w.dialing) return true;
     const shipPort = w.port;
-    const berthing = ferryBerthingIn(doors, w.ship, shipPort);
+    const noted = safe(() => deps.noted?.(w.ship), undefined);
+    const berthing = ferryBerthingIn(doors, w.ship, shipPort, noted);
     const running = ferry !== null && isRouteRunning(ferry.route);
+    // Another ship at the same gate would make this room forget the ferry.
+    const toNote = running ? berthToNote(doors, w.ship, shipPort, noted) : null;
+    if (toNote) safe(() => deps.noteBerth?.(w.ship, toNote), undefined);
     // Gates this ferry is any business of: holding it, or (its route
     // running) admitting it, free or not: one may free just before the
     // ferry arrives, and a session dialled only then could open after its

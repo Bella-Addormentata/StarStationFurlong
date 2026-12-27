@@ -26,12 +26,13 @@
  * planet) is the natural next step once ship travel needs it.
  */
 
-import { MAX_GOSSIP_SKEW_MS, atlasComponent, atlasComponents, isBerthDoor, readAtlas, roomIdFromSeed, stationGates } from './stationAtlas';
+import { MAX_GOSSIP_SKEW_MS, atlasComponent, atlasComponents, isBerthDoor, ownValue, readAtlas, roomIdFromSeed, stationGates } from './stationAtlas';
 import type { AtlasEntry } from './stationAtlas';
 import { DEFAULT_STATION } from './defaultStation';
 import { MIN_ALTITUDE_KM, isUsableOrbit, maxAltitudeKm, orbitForSlot } from './orbits';
 import { isAcceptableDoorKey } from './doorsDoc';
 import type { DoorRecord } from './doorsDoc';
+import { givenName } from './playerHome';
 
 export interface PlanetRecord {
   /** Matches the solar map's planet body id (map.ts). */
@@ -896,6 +897,16 @@ export function listStations(
   return placeStations(atlas, records, nowMs).listed.map((st) => withBerths(st, atlas));
 }
 
+/** What a record's station is called. One that nobody named has its welcome
+ *  room's id for a name: the room had no name yet when the station was first
+ *  published, and that word stands (planetSummary.ts, mergeStation). It is
+ *  called what this install knows its welcome room by. */
+function recordName(r: StationRecord, atlas: Record<string, AtlasEntry>): string {
+  if (givenName(r.welcomeRoomId, r.name)) return r.name;
+  const room: unknown = ownValue(atlas, r.welcomeRoomId)?.name;
+  return (typeof room === 'string' && givenName(r.welcomeRoomId, room).slice(0, MAX_NAME_LENGTH)) || r.name;
+}
+
 /** listStations, with where it settled the stations heard of (`heard`:
  *  never listed, but holding their slots all the same). */
 function placeStations(
@@ -979,13 +990,14 @@ function placeStations(
     ids.add(r.id);
     if (where) places.add(where);
     const { move: _stale, orbit: _derived, ...rest } = r;
+    const name = recordName(r, atlas);
     candidates.push({
       id: r.id,
       welcomeRoomId: r.welcomeRoomId,
       base: { planetId: planetById(r.planetId).id, orbitSlot: r.orbitSlot },
       move: moveOf(r),
       listed: true,
-      make: (planetId, orbitSlot, move, orbit) => ({ ...rest, planetId, orbitSlot, ...(move ? { move } : {}), ...(orbit ? { orbit } : {}) }),
+      make: (planetId, orbitSlot, move, orbit) => ({ ...rest, name, planetId, orbitSlot, ...(move ? { move } : {}), ...(orbit ? { orbit } : {}) }),
     });
   }
 

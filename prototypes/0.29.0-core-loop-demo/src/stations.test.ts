@@ -239,6 +239,22 @@ describe('listStations', () => {
     expect(stationForRoom('yard-a', twoStations(), stations)?.id).toBe('aris-forge');
   });
 
+  it('calls a station that nobody named what its welcome room is called', () => {
+    const called = (name: string, atlas: Record<string, AtlasEntry>, welcomeRoomId = 'home-7cc6'): string | undefined =>
+      listStations(atlas, [{ id: 'theirs', name, planetId: DEFAULT_PLANET_ID, orbitSlot: 1, welcomeRoomId }]).find((s) => s.id === 'theirs')?.name;
+    const den = atlasOf(room('home-7cc6', [], "Robin's Den"));
+    expect(called('home-7cc6', den)).toBe("Robin's Den");
+    // A module that was built has the beginning of its id for a name at first.
+    const built = `module-${'b'.repeat(26)}`;
+    expect(called(built.slice(0, 13), atlasOf(room(built, [], 'THE SHUTTLE')), built)).toBe('THE SHUTTLE');
+    // A name that somebody gave the station stays, and so does the id while the room has no name either.
+    expect(called('ARIS FORGE', den)).toBe('ARIS FORGE');
+    expect(called('home-7cc6', {})).toBe('home-7cc6');
+    expect(called('home-7cc6', atlasOf(room('home-7cc6', [], 'home-7cc6')))).toBe('home-7cc6');
+    expect(called('constructor', {}, 'constructor')).toBe('constructor');
+    expect(called('home-7cc6', atlasOf(room('home-7cc6', [], 'x'.repeat(99))))).toHaveLength(64);
+  });
+
   it('settles a slot clash the same way on every install, whatever order it saved its records in', () => {
     // Two installs, each with its own station first and the other's learned
     // record second, both wanting slot 1.

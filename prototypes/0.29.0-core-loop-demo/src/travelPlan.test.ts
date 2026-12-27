@@ -16,6 +16,7 @@ const hop: ShipWay = { kind: 'hop', fuel: 14, waitMs: 3 * MIN, flightMs: 2 * MIN
 
 const ride = (over: Partial<RideFacts> = {}): RideFacts => ({
   shipRoomId: 'ship-1',
+  shipPort: 'x-',
   ferry: 'The Night Ferry',
   from: { roomId: 'home', doorId: 'x+', gate: 3, anyGate: false },
   to: { roomId: 'there', doorId: 'x-', gate: 1, anyGate: false },
@@ -52,15 +53,16 @@ describe('the ferries', () => {
   });
 
   it('says where to wait for it', () => {
-    expect(one({ stops: true }).gate).toBe('Wait at gate 3: it stops there for you.');
-    expect(one({ stops: true, module: 'The Dock' }).gate).toBe('Wait at gate 3 of The Dock: it stops there for you.');
+    expect(one({ stops: 'yes' }).gate).toBe('Wait at gate 3: it stops there for you.');
+    expect(one({ stops: 'yes', module: 'The Dock' }).gate).toBe('Wait at gate 3 of The Dock: it stops there for you.');
     expect(one({ docked: true })).toMatchObject({ gate: 'It is at gate 3 now.', isPast: false });
     expect(one({ docked: true, waits: true }).gate).toBe('It is at gate 3 now, and leaves once somebody is aboard.');
-    expect(one({ docked: true, stops: false }).isPast).toBe(false);
+    expect(one({ docked: true, stops: 'no' }).isPast).toBe(false);
   });
 
   it('marks one that would fly past', () => {
-    expect(one({ stops: false })).toMatchObject({ isPast: true, gate: 'It flies past gate 3 unless somebody is aboard, as that gate has no AUTO-DOCK.' });
+    expect(one({ stops: 'no' })).toMatchObject({ isPast: true, gate: 'It flies past gate 3 unless somebody is aboard, as that gate has no AUTO-DOCK.' });
+    expect(one({ stops: 'not yet' })).toMatchObject({ isPast: true, gate: "It flies past gate 3 unless somebody is aboard, as that gate doesn't know it yet." });
     // …and says what it depends on where that isn't known here.
     expect(one({ module: 'The Dock' })).toMatchObject({ isPast: false, gate: 'It stops at gate 3 of The Dock if somebody is aboard, or if that gate has AUTO-DOCK.' });
   });
