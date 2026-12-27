@@ -170,7 +170,7 @@ import {
 import { ferryDocksHere, type BoardDock } from './departuresBoard';
 import { MAX_CAPACITY, publishRoomOrder, type DepartureFerry, type DeparturesPublish } from './departuresDoc';
 import type { DoorWall } from './doorLayoutDoc';
-import { dockPortFlagIn, type GateAccess } from './doorPolicy';
+import { dockPortFlagIn, takesGuestsIn, type GateAccess } from './doorPolicy';
 import {
   buildDoorPairing,
   buildDoorTombstone,
@@ -1461,8 +1461,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     w.ackBackoffMs = Math.min(Math.max(w.ackBackoffMs * 2, GATE_REDIAL_MS), GATE_REDIAL_MAX_MS);
   };
 
-  /** Publish the ferry as its doc has it now, with the tanks' `capacity` act
-   *  read there this tick: here, and (after this keeper's own checkpoint
+  /** Publish the ferry as its doc has it now (🚪 its door too), with the
+   *  tanks' `capacity` act read there this tick: here, and (after this keeper's own checkpoint
    *  write) to every other stop's room. A finished route goes
    *  with the run it ended (🏁 endedRun), as its riders' finish does, so a
    *  board ranks it above every snapshot of that run. */
@@ -1475,6 +1475,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       shipRoomId: ferry.shipRoomId,
       name: ferry.name,
       capacity,
+      ...(takesGuestsIn(w.session.doc, news.route.shipPort) ? {} : { guests: false as const }),
       route: news.route,
       checkpoints: [...news.checkpoints],
       at: now,
@@ -1679,14 +1680,15 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     // keeper dial on it. Route news this board lacks may be missing at every
     // stop (a checkpoint of a keeper that reset before the ferry's room
     // acknowledged it, which nothing here remembers), so every stop is told;
-    // tanks this board has wrong are only its own. After a write of this
-    // keeper's that was never acknowledged, every stop is told too (it may
-    // have landed after all), even when this board has it already (another
-    // game told it).
+    // tanks (🚪 or a door) this board has wrong are only its own. After a
+    // write of this keeper's that was never acknowledged, every stop is told
+    // too (it may have landed after all), even when this board has it already
+    // (another game told it).
     if (!w.refreshed) {
       w.refreshed = true;
       const missed = !sameNews(news, ferry);
-      if (w.unpublished !== null || missed || capacity !== ferry.capacity) {
+      if (w.unpublished !== null || missed || capacity !== ferry.capacity
+        || takesGuestsIn(session.doc, news.route.shipPort) !== (ferry.guests !== false)) {
         publish(w, ferry, w.unpublished !== null || missed, w.unpublished, capacity);
       }
       w.unpublished = null;

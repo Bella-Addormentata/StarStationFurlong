@@ -561,7 +561,7 @@ export function orbitAfterMove(move: StationMove | null | undefined, nowMs: numb
  *  destination once it has arrived, else where it left from (a move names
  *  where it leaves, so it supersedes any earlier one). An altitude change
  *  goes nowhere in the list, but sets the orbit the station flies. */
-function placeWithMove(
+export function placeWithMove(
   r: { planetId: string; orbitSlot: number },
   move: StationMove | null,
   nowMs: number,

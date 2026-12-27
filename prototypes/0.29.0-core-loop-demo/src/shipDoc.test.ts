@@ -41,6 +41,7 @@ import {
   holdUndock,
   isFlightRecord,
   isLegalFlightTransition,
+  isShipIn,
   pairingAllowedByFlight,
   readCastOffHold,
   readFlightRecord,
@@ -906,6 +907,8 @@ describe('a ship by her own record', () => {
     expect(hasShipRecord()).toBe(false);
     expect(writeRestPlace({ at, since: 5 })).toBe(true);
     expect(hasShipRecord()).toBe(true);
+    // (As it is asked of another room's copy: travelHere.ts.)
+    expect([isShipIn(doc), isShipIn(new Y.Doc())]).toEqual([true, false]);
     // An arrival whose station had gone leaves her where it was, with no rest.
     expect(writeRestPlace(null)).toBe(true);
     expect(hasShipRecord()).toBe(false);

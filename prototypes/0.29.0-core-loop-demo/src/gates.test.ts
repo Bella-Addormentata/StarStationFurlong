@@ -8,6 +8,7 @@ import * as Y from 'yjs';
 import {
   MAX_AUTO_FERRY_LAYOUT_KEYS,
   MAX_GATE,
+  autoFerryGatesIn,
   bindDoorPolicy,
   dockGatesIn,
   dockPortsIn,
@@ -28,6 +29,7 @@ import {
   removeDoorGrant,
   subscribeDoorPolicy,
   subscribeDoorPolicyRecords,
+  takesGuestsIn,
   writeDoorGrant,
   writeDoorPolicy,
   writeDoorRequest,
@@ -176,6 +178,9 @@ describe('the gate on a dock port', () => {
     expect(readDoorPolicy('east').autoFerry).toBeUndefined();
     expect(readDoorPolicy('west').autoFerry).toBeUndefined();
     expect(readAutoFerryGates()).toEqual([{ doorId: 'north', policy: readDoorPolicy('north') }]);
+    // …as in any other room's copy.
+    expect(autoFerryGatesIn(doc)).toEqual(readAutoFerryGates());
+    expect(autoFerryGatesIn(new Y.Doc())).toEqual([]);
     // Renumbering and the gate's access keep it; removing the port drops it.
     writeDoorPolicy('north', { ...readDoorPolicy('north'), gate: 4, gateAccess: 'closed' });
     expect(readDoorPolicy('north')).toMatchObject({ gate: 4, gateAccess: 'closed', autoFerry: true });
@@ -205,6 +210,15 @@ describe('the gate on a dock port', () => {
     bindDoorPolicy(legacy);
     legacy.getMap('doorPolicy').set('south', { passage: 'public', construction: 'owner', adapter: true, gate: 1, autoFerry: true });
     expect(readAutoFerryGates()).toEqual([{ doorId: 'south', policy: readDoorPolicy('south') }]);
+  });
+
+  it('lets guests aboard by a door that is open to all, both ways', () => {
+    const ferry = new Y.Doc();
+    expect(takesGuestsIn(ferry, 'west')).toBe(true); // (as a door is that nobody set)
+    for (const [policy, takes] of [[{ passage: 'public' }, true], [{ passage: 'owner' }, false], [{ passage: 'public', oneWay: 'in' }, false], [{ passage: 'public', oneWay: 'out' }, false]] as const) {
+      ferry.getMap('doorPolicy').set('west', { ...policy, construction: 'owner', adapter: true });
+      expect(takesGuestsIn(ferry, 'west')).toBe(takes);
+    }
   });
 
   it('is given to a port a DOCK fits in the far room', () => {

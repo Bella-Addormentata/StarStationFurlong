@@ -468,7 +468,7 @@
             <div class="phone-access-header">ADD A PASS</div>
             <input type="text" id="access-pass-input" placeholder="Paste a pass (link or seed)" autocomplete="off" aria-label="Pass to add">
             <button type="button" id="access-use-btn" aria-label="Add the pasted pass to your rooms and start loading it">🚪 ADD PASS</button>
-            <div class="phone-access-note">Adds the room below and loads it in the background — enter once it's ready.</div>
+            <div class="phone-access-note" id="access-use-note">Adds the room below and loads it in the background — enter once it's ready.</div>
           </div>
           <!-- 🛰️ Default station (src/defaultStation.ts): one tap adds the
                welcome room's pass and takes you there — the same path as ADD
@@ -514,6 +514,30 @@
           <button type="button" id="vat-ask-yes">YES, TAKE ME THERE</button>
           <button type="button" id="vat-ask-no">NO, STAY HERE</button>
           <div id="vat-ask-note" hidden>START AT HOME, when you next start the game, takes you home for nothing.</div>
+        </div>
+
+        <!-- 🧭 The ways to a module that the player has a pass to: through its
+             clone vat, by ferry and by ship (travelPlan.ts), from the day on that
+             a clone takes anything. travelPage.ts fills it in. -->
+        <div id="phone-app-travel" class="phone-app-view" tabindex="-1" data-stick-aside="list">
+          <div id="travel-name"></div>
+          <div id="travel-where"></div>
+          <div id="travel-note" role="status"></div>
+          <div class="phone-access-section" id="travel-clone" hidden>
+            <div class="phone-access-header">CLONE VAT</div>
+            <div id="travel-clone-text"></div>
+            <button type="button" id="travel-clone-btn" aria-describedby="travel-clone-text">🧬 CLONE THERE</button>
+          </div>
+          <div class="phone-access-section" id="travel-ferries" hidden>
+            <div class="phone-access-header">PASSENGER FERRY</div>
+            <div id="travel-ferry-list" role="list"></div>
+            <div id="travel-ferry-none"></div>
+          </div>
+          <div class="phone-access-section" id="travel-ship" hidden>
+            <div class="phone-access-header">YOUR OWN SHIP</div>
+            <div id="travel-ship-text"></div>
+            <button type="button" id="travel-route-btn" aria-describedby="travel-ship-text">🧭 PLAN ROUTE</button>
+          </div>
         </div>
 
         <!-- ⚙️ Settings app view — sub-menu into NETWORK / STATS. The actual

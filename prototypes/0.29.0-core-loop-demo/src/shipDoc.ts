@@ -1450,9 +1450,15 @@ export function readRestPlace(): RestPlace | null {
  *  which are read off the station list, so the list may ask it too
  *  (planetSummary.isShipsStandIn). */
 export function hasShipRecord(): boolean {
-  if (!docAlive()) return false;
-  if (isRestPlace(shipMap!.get('rest'))) return true;
-  const flight = shipMap!.get('flight');
+  return docAlive() && isShipIn(boundDoc!);
+}
+
+/** 🚀 hasShipRecord for ANY doc: is that room a ship's? */
+export function isShipIn(doc: Y.Doc): boolean {
+  if ((doc as { isDestroyed?: boolean }).isDestroyed) return false;
+  const ship = doc.getMap('ship');
+  if (isRestPlace(ship.get('rest'))) return true;
+  const flight = ship.get('flight');
   return isFlightRecord(flight) && adriftPlace(flight.locationId) !== null;
 }
 

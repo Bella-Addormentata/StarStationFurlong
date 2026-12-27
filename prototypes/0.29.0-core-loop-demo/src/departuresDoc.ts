@@ -105,6 +105,9 @@ export interface DepartureFerry {
   /** The tanks' derived capacity when it was published (the timetable ends a
    *  route where its fuel runs out). */
   capacity: number;
+  /** 🚪 False: its door at the gates is not open to guests (doorPolicy.ts takesGuestsIn), so
+   *  the travel plan (ferryRide.ts) shows it to nobody. Games from before that say nothing. */
+  guests?: false;
   route: ShipRoute;
   /** The publisher's clock when it was published. */
   at: number;
@@ -122,6 +125,7 @@ export interface DeparturesPublish {
   shipRoomId: string;
   name: string;
   capacity: number;
+  guests?: false;
   route: ShipRoute;
   /** The ship map's checkpoints of the current run (none after a finish). */
   checkpoints: readonly RouteCheckpoint[];
@@ -175,7 +179,7 @@ export function isDepartureShipId(v: unknown): v is string {
  *  millisecond get different keys (a tie would otherwise go to CRDT client
  *  order, not departureRouteNewer); the same snapshot gets the same key and
  *  the same value, so that tie is harmless. */
-export function departureRouteKey(f: Pick<DepartureFerry, 'shipRoomId' | 'name' | 'capacity' | 'route' | 'at' | 'endedRun'>): string {
+export function departureRouteKey(f: Omit<DepartureFerry, 'checkpoints'>): string {
   const stamp = Math.max(0, Math.floor(f.at));
   return `${f.shipRoomId}${ROUTE_TAG}${stamp}:${hash53(JSON.stringify(departureRouteToWire(f)))}`;
 }
@@ -211,9 +215,10 @@ export function parseDepartureKey(key: unknown): DepartureKey | null {
 // ── The route entry ──────────────────────────────────────────────────────────
 
 /** The route entry as stored (🏁 `endedRun` only on a route with no run). */
-export function departureRouteToWire(f: Pick<DepartureFerry, 'shipRoomId' | 'name' | 'capacity' | 'route' | 'at' | 'endedRun'>): Record<string, unknown> {
+export function departureRouteToWire(f: Omit<DepartureFerry, 'checkpoints'>): Record<string, unknown> {
   return {
     shipRoomId: f.shipRoomId, name: f.name, capacity: f.capacity, at: f.at, route: routeToWire(f.route),
+    ...(f.guests === false ? { guests: false } : {}),
     ...(f.route.startedAt === undefined && isRunId(f.endedRun) ? { endedRun: f.endedRun } : {}),
   };
 }
@@ -231,7 +236,11 @@ export function departureRouteFromWire(v: unknown, ship: string, now = Date.now(
   if (!route || !routeInSkew(route, now)) return null;
   // 🏁 A bad or misplaced endedRun is dropped, never the entry.
   const endedRun = route.startedAt === undefined && isRunId(v.endedRun) && inSkew(v.endedRun, now) ? v.endedRun : undefined;
-  return { shipRoomId: ship, name: v.name, capacity: v.capacity, at: v.at, route, ...(endedRun !== undefined ? { endedRun } : {}) };
+  return {
+    shipRoomId: ship, name: v.name, capacity: v.capacity, at: v.at, route,
+    ...(v.guests === false ? { guests: false as const } : {}),
+    ...(endedRun !== undefined ? { endedRun } : {}),
+  };
 }
 
 /** Does route entry `a` replace `b`? 🏁 A finish that names its run beats
@@ -363,6 +372,7 @@ export function cleanDeparturesPublish(pub: DeparturesPublish, now: number): Dep
   const endedRun = run === undefined && isRunId(pub.endedRun) && inSkew(pub.endedRun, now) ? pub.endedRun : undefined;
   return {
     shipRoomId: pub.shipRoomId, name: name || 'FERRY', capacity: pub.capacity, route, checkpoints, at: pub.at,
+    ...(pub.guests === false ? { guests: false as const } : {}),
     ...(endedRun !== undefined ? { endedRun } : {}),
   };
 }

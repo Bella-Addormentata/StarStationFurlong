@@ -8,7 +8,8 @@
  * it flies (a ship's hop round one planet, or a station move between
  * planets) and what it cost when it was made. The window and the price are
  * worked out again wherever it is loaded: launch windows come round, so a
- * plan is the course, not a timetable.
+ * plan is the course, not a timetable. One made of an invite (travelHere.ts)
+ * says where to, and is flown from wherever the ship is by then.
  *
  * The phone keeps the last PLANS_MAX plans in localStorage
  * (`ssf-flight-plans`), local to this browser like the camera's film roll;
@@ -52,6 +53,9 @@ export interface FlightPlan {
   dvKmS: number;
   /** Real ms in flight. */
   flightMs: number;
+  /** 🧭 It holds from any station around that planet: `from` is only where it
+   *  was made. (A game that doesn't know this flies it from there alone.) */
+  anyStart?: true;
 }
 
 const str = (v: unknown, max: number): string | null =>
@@ -86,7 +90,7 @@ export function parseFlightPlan(raw: unknown): FlightPlan | null {
   const flightMs = num(r.flightMs, 0, 1e12);
   if (!id || made === null || by === null || !from || !to || !mode || fuel === null || dvKmS === null || flightMs === null) return null;
   if (from.id === to.id) return null;
-  return { v: 1, id, made, by, from, to, mode, fuel: Math.round(fuel), dvKmS, flightMs };
+  return { v: 1, id, made, by, from, to, mode, fuel: Math.round(fuel), dvKmS, flightMs, ...(r.anyStart === true ? { anyStart: true } : {}) };
 }
 
 /** "FURLONG LOBBY STATION → ARIS PRIME". */
@@ -278,7 +282,7 @@ export function planForHelm(
   if (plan.mode !== 'hop') return { ok: false, why: 'A station move plan: a ship\'s helm flies hops between stations round one planet.' };
   if (plan.from.kind !== 'station') return { ok: false, why: `This plan starts in low orbit around ${plan.from.name}: a ship flies from a station.` };
   if (plan.to.kind !== 'station') return { ok: false, why: `This plan ends in low orbit around ${plan.to.name}: a ship flies to a station.` };
-  if (localId(plan.from.id) !== at.id) return { ok: false, why: `This plan starts at ${plan.from.name}, and the ship is at ${at.name}.` };
+  if (!plan.anyStart && localId(plan.from.id) !== at.id) return { ok: false, why: `This plan starts at ${plan.from.name}, and the ship is at ${at.name}.` };
   const destId = localId(plan.to.id);
   if (!choices.includes(destId)) return { ok: false, why: `${plan.to.name} isn't a destination from here right now.` };
   return { ok: true, destId };

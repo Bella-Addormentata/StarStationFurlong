@@ -55,7 +55,7 @@ import { isNewerTrim, isOrbitTrim, setSharedTrimSource, trimFor, trimmedOrbit } 
 import type { OrbitTrim } from './stationKeeping';
 import { MAX_SUMMARY_CLAIMS, cleanMove, compareMoves, decidingClaimsOf, isPlausibleMove, isStationMove, readRememberedMoves, rejectionOf, rememberMove, rememberedMoveFor, standingInsteadOf } from './stationMove';
 import { isUsableOrbit, setStationTrimResolver } from './orbits';
-import { MAX_BERTHS, MAX_ORBIT_SLOTS, MAX_ROOM_TOMBSTONES, cleanBerths, currentRoomId, isSummaryHead, listStations, planetById, readStationRecords, registerStation, removeStation, roomAdriftPlace, setKnownPlacesResolver, setShipStandInCheck, stationLeftPlanet, summaryGates } from './stations';
+import { MAX_BERTHS, MAX_ORBIT_SLOTS, MAX_ROOM_TOMBSTONES, cleanBerths, currentRoomId, isSummaryHead, listStations, placeWithMove, planetById, readStationRecords, registerStation, removeStation, roomAdriftPlace, setKnownPlacesResolver, setShipStandInCheck, stationLeftPlanet, summaryGates } from './stations';
 import type { KnownPlace, StationBerthRecord, StationMove, StationOrbit, StationRecord } from './stations';
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -1970,6 +1970,52 @@ export function systemStationNames(planetId: string, now = Date.now()): Array<{ 
     .map((s) => ({ name: s.name, planetId: settledPlanet(s, now, listedAt) }))
     .filter((s) => s.planetId !== planet)
     .sort((a, b) => (a.planetId === b.planetId ? a.name.localeCompare(b.name) : a.planetId.localeCompare(b.planetId)));
+}
+
+// ── 🧭 A station that the player hasn't been to (travelHere.ts) ───────────────
+
+/** The one of these that `rooms` are the modules of: its welcome room is among them, or else a
+ *  gate of its. Of two, one that somebody saved, and then as admittedAt ranks them. */
+function stationAround(rooms: ReadonlySet<string>, all: Iterable<StationSummary>): StationSummary | null {
+  const ranked = [...all].sort((a, b) => Number(b.ownerId !== undefined) - Number(a.ownerId !== undefined)
+    || (a.welcomeRoomId < b.welcomeRoomId ? -1 : 1));
+  return ranked.find((s) => rooms.has(s.welcomeRoomId))
+    ?? ranked.find(({ berths }) => berths?.some(({ roomId }) => rooms.has(roomId))) ?? null;
+}
+
+/** What another room's doc says of the station of these modules, put to what this install knows. */
+function heardIn(doc: Y.Doc, rooms: ReadonlySet<string>, store: Store, now: number): StationSummary | null {
+  const said: StationSummary[] = [];
+  let scanned = 0;
+  for (const [k, v] of doc.getMap('stationSummaries').entries()) {
+    if (++scanned > MAX_STATIONS * 4) break;
+    const s = cleanStationSummary(v, now);
+    if (s && s.welcomeRoomId === k) said.push(s);
+  }
+  const found = stationAround(rooms, said);
+  return found && (mergeStation(store.stations[found.welcomeRoomId], found, now) ?? store.stations[found.welcomeRoomId]);
+}
+
+/** The station of these modules, as another room's doc has it (or, where that says nothing, as
+ *  this install heard of it): where it is now, by its latest move. Null: nothing is known of it. */
+export function stationHeard(rooms: ReadonlySet<string>, doc?: Y.Doc, now = Date.now()): StationRecord | null {
+  const store = readStore(now);
+  const s = (doc && heardIn(doc, rooms, store, now)) ?? stationAround(rooms, Object.values(store.stations));
+  const record = s && learnedRecord(s);
+  return record && { ...record, ...placeWithMove(s, s.stands ?? s.move ?? null, now) };
+}
+
+/** From now on this install lists it, as if the player had been there, so that a helm can fly to it. */
+export function learnStation(rooms: ReadonlySet<string>, doc: Y.Doc, now = Date.now()): void {
+  const store = readStore(now);
+  const s = heardIn(doc, rooms, store, now);
+  if (!s) return;
+  store.stations[s.welcomeRoomId] = s;
+  const pins = firstHandKeys(store);
+  store.stations = capped(store.stations, MAX_STATIONS, pins.stations, pins.planet, (st) => stationRecency(st, now), (st) => summaryPlanet(st, now));
+  writeStore(store);
+  applyLearned(store);
+  notify();
 }
 
 /** Test seam: forget the binding. */

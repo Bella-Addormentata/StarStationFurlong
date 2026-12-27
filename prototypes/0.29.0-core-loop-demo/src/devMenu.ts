@@ -28,6 +28,8 @@
  *  - INVENTORY : pieces removed in edit mode (#53 — roomInventory.ts store),
  *                each with a PLACE button that re-spawns through the same
  *                machinery as FURNITURE and pops the inventory entry.
+ *  - CLONE     : the vat's ceremony once more, and what a clone takes before
+ *                its day (cloneCost.ts), on this computer only.
  *  - MODULES   : provision a module seed IF a transit build exposes
  *                window.__ssfProvisionModule (T1 of #30 — not on every
  *                branch); resilient either way.
@@ -105,7 +107,7 @@ import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDi
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
 import { writeRobotConfig } from './robotDoc';
-import { clonesCost } from './cloneCost';
+import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
 import { isVat } from './water';
 import type { World } from './world';
@@ -937,6 +939,14 @@ function buildPanel(): HTMLDivElement {
       <button type="button" data-dev-action="respawn-vat" style="${BTN_STYLE}">RESPAWN</button>
     </div>
   `;
+  // 🧬 What a clone takes (cloneCost.ts), before its day: on this computer only.
+  const onTrial = cloneTrial();
+  const cloneRulesRow = onTrial === null ? '' : `
+    <div style="${ROW_STYLE}">
+      <span>WHAT A CLONE TAKES: ${onTrial ? 'ON' : 'OFF'} <span style="color:rgba(255,179,0,0.5);">· this computer only</span></span>
+      <button type="button" data-dev-action="try-clone-rules" title="Clones take ice, CO₂ and hydrogen from now on, invites open the travel plan, and robots build vats, on this computer only. The game starts again." style="${BTN_STYLE}">${onTrial ? 'STOP' : 'TRY IT'}</button>
+    </div>
+  `;
 
   // 🏗️ Room templates — one-click place a whole authored room (RCT-style), or
   // EXPORT the current layout to the console to seed a new template in code.
@@ -971,7 +981,7 @@ function buildPanel(): HTMLDivElement {
       ${sectionHtml('OUTFITS', null, outfitRows)}
       ${sectionHtml('FURNITURE', 'synced to the room (E4)', furnitureRows)}
       ${sectionHtml('INVENTORY', 'removed furniture · local only', ['<div id="dev-inventory-rows"></div>'])}
-      ${sectionHtml('CLONE', 'respawn at the vat (🧬)', [cloneRow])}
+      ${sectionHtml('CLONE', 'respawn at the vat (🧬)', [cloneRow, cloneRulesRow])}
       ${sectionHtml('MODULES', null, [moduleRow, stationRow])}
       ${sectionHtml('BUILDING', 'new modules, in this room', ['<div id="dev-build-rows"></div>'])}
       ${sectionHtml('MINING', 'ore, ice and fuel', ['<div id="dev-dig-rows"></div>'])}
@@ -1100,6 +1110,10 @@ function buildPanel(): HTMLDivElement {
           : 'DEV: no clone vat in this room — spawn one from FURNITURE first.');
         break;
       }
+      case 'try-clone-rules':
+        tryCloneRules(!cloneTrial());
+        location.reload();
+        break;
       case 'provision-module': void provisionModule(); break;
       case 'provision-station': void provisionStation(); break;
       case 'toggle-vestibule': void toggleVestibule(); break;

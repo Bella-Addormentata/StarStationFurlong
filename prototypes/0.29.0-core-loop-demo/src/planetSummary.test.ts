@@ -19,6 +19,7 @@ import {
   foldOwnStation,
   hostStationsFor,
   installKnownPlacesResolver,
+  learnStation,
   installTrimResolver,
   learnedRecord,
   legEndFields,
@@ -32,6 +33,7 @@ import {
   routeLegEnds,
   routeStayPlace,
   shipsAroundPlanet,
+  stationHeard,
   subscribePlanetSummary,
   summaryForStation,
   summaryLegEnds,
@@ -829,6 +831,69 @@ function install(stationId: string | null, over: Partial<PlanetSummaryContext> =
 function sync(from: Y.Doc, to: Y.Doc): void {
   Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
 }
+
+describe('🧭 a station that the player has not been to', () => {
+  /** Another room's doc, with this news of stations in it. */
+  const roomWith = (...news: StationSummary[]): Y.Doc => {
+    const doc = new Y.Doc();
+    for (const s of news) doc.getMap('stationSummaries').set(s.welcomeRoomId, s);
+    return doc;
+  };
+  const far = summary({ welcomeRoomId: 'room-far', name: 'FAR RING', orbitSlot: 5 });
+  /** Nobody is at a station: the room that the player is in is not placed yet. */
+  const nowhere: PlanetSummaryContext = { currentStation: () => null, localTrim: () => null, ship: () => null };
+
+  it('is the one that the modules are part of, by its welcome room or else by a gate', () => {
+    const doc = roomWith(summary(), far);
+    expect(stationHeard(new Set(['room-lab', 'room-far']), doc, T0)).toMatchObject({ id: `${LEARNED_PREFIX}room-far`, name: 'FAR RING', planetId: SOV, orbitSlot: 5 });
+    expect(stationHeard(new Set(['room-lab']), doc, T0)).toBeNull();
+    const withGate = roomWith(summary(), { ...far, berths: [{ roomId: 'room-lab', doorId: 'north', gate: 1 }], berthsAt: T0 });
+    expect(stationHeard(new Set(['room-lab']), withGate, T0)?.name).toBe('FAR RING');
+    // Of two, the one that somebody saved, whichever came first.
+    for (const news of [[far, summary({ ownerId: 'hab' })], [summary({ ownerId: 'hab' }), far]]) {
+      expect(stationHeard(new Set(['room-hab', 'room-far']), roomWith(...news), T0)?.name).toBe('HAB RING');
+    }
+  });
+
+  it('is where its latest move took it, or left it so far', () => {
+    const move: StationMove = {
+      stationId: 'far', welcomeRoomId: 'room-far', fromPlanetId: SOV, fromSlot: 5, toPlanetId: ARIS, toSlot: 1,
+      departAt: T0 + 1000, arriveAt: T0 + 60_000, mode: 'thrusters', bookedAt: T0, fuel: 1, fuelDrawn: 1,
+    };
+    const rooms = new Set(['room-far']);
+    expect(stationHeard(rooms, roomWith({ ...far, move }), T0 + 30_000)).toMatchObject({ planetId: SOV, orbitSlot: 5, move });
+    expect(stationHeard(rooms, roomWith({ ...far, move }), T0 + 60_000)).toMatchObject({ planetId: ARIS, orbitSlot: 1 });
+    expect(stationHeard(rooms, roomWith({ ...far, move }), T0 + 60_000)).not.toHaveProperty('move');
+  });
+
+  it('is read out of what this install heard, without the room', () => {
+    expect(stationHeard(new Set(['room-far']), undefined, T0)).toBeNull();
+    store.set('ssf-planet-summary', JSON.stringify({ stations: { 'room-far': far }, ships: {} }));
+    expect(stationHeard(new Set(['room-far']), undefined, T0)?.name).toBe('FAR RING');
+    // …and that is put to what the room says.
+    const later = roomWith({ ...far, name: 'FARTHER RING', orbitSlot: 6, updatedAt: T0 + 1000 });
+    expect(stationHeard(new Set(['room-far']), later, T0 + 1000)).toMatchObject({ name: 'FAR RING', orbitSlot: 5 }); // (nobody owns it: the first stands)
+  });
+
+  it('is on the list once it is learned, and changes nothing in that room', () => {
+    vi.useFakeTimers({ now: T0 });
+    const doc = roomWith(far, summary({ welcomeRoomId: 'room-other', name: 'OTHER', orbitSlot: 7 }));
+    const before = JSON.stringify(doc.getMap('stationSummaries').toJSON());
+    bindPlanetSummaryDoc(new Y.Doc(), nowhere);
+    let told = 0;
+    subscribePlanetSummary(() => { told++; });
+    expect(listStations().map(({ name }) => name)).not.toContain('FAR RING');
+    learnStation(new Set(['room-far']), doc, T0);
+    const names = listStations().map(({ name }) => name);
+    expect(names).toContain('FAR RING');
+    expect(names).not.toContain('OTHER');
+    expect(listStations().find(({ name }) => name === 'FAR RING')).toMatchObject({ orbitSlot: 5, welcomeRoomId: 'room-far' });
+    expect(told).toBe(1);
+    expect(JSON.stringify(doc.getMap('stationSummaries').toJSON())).toBe(before);
+    learnStation(new Set(['room-nobody']), doc, T0);
+    expect(told).toBe(1);
+  });
+});
 
 describe('sharing through the room doc', () => {
   it('spreads a trim its room took back, to an older one and to none', () => {

@@ -160,6 +160,11 @@ describe('a plan at a ship\'s helm', () => {
     expect(why(plan(), [])).toBe('HIGH isn\'t a destination from here right now.');
     expect(why(plan({ from: { ...plan().from, id: 'shared:room-far', name: 'FAR' } }))).toBe('This plan starts at FAR, and the ship is at HOME.');
     expect(why(plan({ mode: 'move' }))).toContain('station move');
+    // 🧭 …but one made of an invite holds from any station, and says so on the phone and in chat.
+    const anywhere = plan({ from: { ...plan().from, id: 'shared:room-far', name: 'FAR' }, anyStart: true });
+    expect(planForHelm(parseFlightPlan(JSON.parse(JSON.stringify(anywhere)))!, at, ['high'], local)).toEqual({ ok: true, destId: 'high' });
+    expect(why(anywhere, [])).toBe('HIGH isn\'t a destination from here right now.');
+    expect(parseFlightPlan({ ...plan(), anyStart: 'yes' })).toEqual(plan());
     expect(why(plan({ to: { kind: 'planet', id: 'planet-aris', name: 'ARIS PRIME', planetId: 'planet-aris' } }))).toContain('low orbit around ARIS PRIME');
   });
 });

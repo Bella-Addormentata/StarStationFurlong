@@ -471,6 +471,7 @@ import {
   mayNumberNewPort,
   readUnnumberedPorts,
   readDoorPolicy,
+  takesGuestsIn,
   writeDoorPolicy,
 } from "./doorPolicy";
 import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
@@ -582,6 +583,12 @@ import {
   askingWords, isReady, offerLine, stayedThere, staysHere, staysThere, tookWords, vatsToOffer, waitsHere, whyNoClone, type VatAnswer, type VatToOffer,
 } from "./cloneTrip";
 import { VatAsker } from "./vatAsk";
+import { moduleUnderWayIn } from "./ferryDoc";
+import { planRoute, travelFacts, type TravelHere, type TravelTarget } from "./travelHere";
+import { TravelLine } from "./travelLine";
+import { paintTravel } from "./travelPage";
+import { travelView, type TravelView } from "./travelPlan";
+import { giveWelcomeGate } from "./welcomeGate";
 import {
   backupInWords,
   backupPass,
@@ -646,6 +653,7 @@ import {
   cleanAtlasOwner,
   freeGateNumberHere,
   readAtlas,
+  moduleOnDoor,
   moduleOverlapAt,
   atlasComponent,
   bindStationAtlasDoc,
@@ -3539,31 +3547,9 @@ function planetShipStatus(): ShipStatusInput | null {
   return out;
 }
 
-/** 🚏📋 One route-walk cache per ferry for this room's boards (by ship room). */
-const boardWalkCaches = new Map<string, RouteWalkCache>();
-
-/**
- * 🚏📋 A departures board's view (devices.setDepartureBoardSource, read once
- * a second per board screen and by an open console): the ferries that
- * published to THIS room (departuresDoc), worked out from the clock, then
- * the ship summaries heard around this planet for ferries the map does not
- * hold, "as of" their time. Here is this room's station: this room, its
- * welcome room and its berth rooms, or the stop's station by the keeper's
- * own test. A ferry is docked here by this room's own docks (the far dock
- * write puts a ship's DOCK in the berth room's doc): its route port's
- * pairing gives the gate, and a pairing on another of its doors holds it.
- * Only this room's own doors, each read past the snapshot's cap
- * (doorsDoc.readPhysicalDoors), so a flood never hides a ferry's dock.
- */
-function departureBoardFor(itemId: string): BoardView {
-  const now = Date.now();
-  const roomId = activeBootstrap?.roomId ?? "";
-  const station = currentStation();
-  const hereRooms = new Set<string>(
-    [roomId, station?.welcomeRoomId ?? "", ...(station?.berths ?? []).map((b) => b.roomId)].filter(Boolean),
-  );
-  const same = sameStationReader();
-  const gates = readDockGates();
+/** 🚏📋 The ships docked in this room, by its own docks. Only its own doors, each read past the
+ *  snapshot's cap (doorsDoc.readPhysicalDoors), so a flood never hides a ferry's dock. */
+function docksHere(gates = readDockGates()): Map<string, BoardDock[]> {
   const docks = new Map<string, BoardDock[]>();
   for (const [doorId, rec] of readPhysicalDoors()) {
     if (rec.paired !== true || !rec.connectedRoomAddress) continue;
@@ -3584,6 +3570,33 @@ function departureBoardFor(itemId: string): BoardView {
     if (typeof rec.farDoor === "string" && rec.farDoor) d.farDoor = rec.farDoor;
     docks.set(ship, [...(docks.get(ship) ?? []), d]);
   }
+  return docks;
+}
+
+/** 🚏📋 One route-walk cache per ferry for this room's boards (by ship room). */
+const boardWalkCaches = new Map<string, RouteWalkCache>();
+
+/**
+ * 🚏📋 A departures board's view (devices.setDepartureBoardSource, read once
+ * a second per board screen and by an open console): the ferries that
+ * published to THIS room (departuresDoc), worked out from the clock, then
+ * the ship summaries heard around this planet for ferries the map does not
+ * hold, "as of" their time. Here is this room's station: this room, its
+ * welcome room and its berth rooms, or the stop's station by the keeper's
+ * own test. A ferry is docked here by this room's own docks (the far dock
+ * write puts a ship's DOCK in the berth room's doc): its route port's
+ * pairing gives the gate, and a pairing on another of its doors holds it.
+ */
+function departureBoardFor(itemId: string): BoardView {
+  const now = Date.now();
+  const roomId = activeBootstrap?.roomId ?? "";
+  const station = currentStation();
+  const hereRooms = new Set<string>(
+    [roomId, station?.welcomeRoomId ?? "", ...(station?.berths ?? []).map((b) => b.roomId)].filter(Boolean),
+  );
+  const same = sameStationReader();
+  const gates = readDockGates();
+  const docks = docksHere(gates);
   const ferries = readDepartureFerries();
   for (const k of [...boardWalkCaches.keys()]) {
     if (!ferries.some((f) => f.shipRoomId === k)) boardWalkCaches.delete(k);
@@ -4700,6 +4713,7 @@ async function joinRoomAtEpoch(
       shipRoomId: () => activeBootstrap?.roomId ?? "",
       shipName: () => ferryName(yjsSync?.doc.getMap("roomInfo").get("name"), activeBootstrap?.roomId ?? ""),
       capacity: shipFuelCapacity,
+      takesGuests: (port) => !yjsSync || takesGuestsIn(yjsSync.doc, port),
       route: readShipRoute,
       checkpoints: readRouteCheckpoints,
       // 🎫 The passes the helm's "no pass" check counts (berthPassFor): this
@@ -4713,9 +4727,11 @@ async function joinRoomAtEpoch(
       editsShip: isLocalHelmCommander,
     });
     onRouteWritten((n) => departures.routeWritten(n));
-    // ⛽ …and a tank fitted or taken off while the route runs.
-    subscribeFurniture(() => departures.tanksChanged());
-    subscribeExterior(() => departures.tanksChanged());
+    // ⛽ …and a tank fitted or taken off while the route runs, 🚪 and who may
+    // come aboard.
+    subscribeFurniture(() => departures.shipChanged());
+    subscribeExterior(() => departures.shipChanged());
+    subscribeDoorPolicyRecords(() => departures.shipChanged());
     // …and every board in the room reads its rows here.
     setDepartureBoardSource(departureBoardFor);
   }
@@ -7570,7 +7586,11 @@ function wireAdapterTransit(): void {
         roomWait.clear();
       },
       afterStepBack,
-      enter: (s) => void enterRoomFromPass(s, (msg) => showHint(msg, 4000)),
+      enter: (s) => {
+        const to = decodeBootstrapInput(s)?.roomId;
+        if (to && tripIsPlanned(to)) planTrip(to, s);
+        else void enterRoomFromPass(s, (msg) => showHint(msg, 4000));
+      },
     });
   const provisionModuleSeed = async (
     templateId = "empty",
@@ -8153,6 +8173,11 @@ function harvestStationAtlas(): void {
           : {}),
       }];
     });
+  // 🚏 The welcome center gets its gate as its owner is in it. (It has no
+  // number yet, and gets one right below.)
+  if (roomId === DEFAULT_STATION.welcomeRoomId && isLocalHelmCommander()) {
+    giveWelcomeGate(sync.doc, (doorId) => !moduleOverlapAt(roomId, moduleOnDoor(doorId, { segments: dockChain() })));
+  }
   // ⚓🚦 A port fitted before gates existed, or while the room's gates were
   // not known (mayNumberNewPort), has no number: the owner numbers it here,
   // once. Until then (anyone else here) the room's gates are not known, and
@@ -11798,7 +11823,8 @@ function setupSpacePhoneOverlay() {
     | "camera"
     | "plans"
     | "pack"
-    | "vatask";
+    | "vatask"
+    | "travel";
   const phoneViewMeta: Record<
     PhoneViewId,
     { elId: string; title: string; subtitle: string }
@@ -11888,6 +11914,12 @@ function setupSpacePhoneOverlay() {
       title: "🧬 CLONE VAT",
       subtitle: "Access · Back to my clone vat",
     },
+    // 🧭 The ways to a module that the player has a pass to (travelPlan.ts).
+    travel: {
+      elId: "phone-app-travel",
+      title: "🧭 TRAVEL",
+      subtitle: "Access · The ways there",
+    },
   };
   /** Sub-views return to their parent on BACK instead of jumping home. */
   const phoneViewParent: Partial<Record<PhoneViewId, PhoneViewId>> = {
@@ -11897,6 +11929,7 @@ function setupSpacePhoneOverlay() {
     treasury: "ventures",
     tv: "tools",
     vatask: "access",
+    travel: "access",
   };
 
   // 📦 De-overlay (owner request): the Network Details, stats and room-info
@@ -11984,7 +12017,8 @@ function setupSpacePhoneOverlay() {
     // Back chevron only makes sense inside an app view
     if (backBtn) backBtn.style.display = id === "home" ? "none" : "flex";
     if (id !== "vatask") vatAsker.stop();
-    if (id === "home" || id === "access" || id === "vatask") {
+    if (id === "travel") tendTravel();
+    if (id === "home" || id === "access" || id === "vatask" || id === "travel") {
       paintVatButton();
       // Land focus in the view so its ↑/↓ traversal reaches the tiles and the
       // buttons without a pointer (Tab is the app's phone toggle, not a tab
@@ -12720,6 +12754,11 @@ function setupSpacePhoneOverlay() {
         );
         return;
       }
+      if (tripIsPlanned(result.roomId)) {
+        setAccessFeedback("");
+        planTrip(result.roomId, raw);
+        return;
+      }
       roomWait.forPass(result.roomId);
       setAccessFeedback(
         `🛰️ Connecting to that room — you'll be taken in automatically once it's ready. ` +
@@ -12727,6 +12766,8 @@ function setupSpacePhoneOverlay() {
       );
     });
   }
+  const accessUseNote = document.getElementById("access-use-note");
+  if (accessUseNote && clonesCost()) accessUseNote.textContent = "Adds the room below and shows you the ways there.";
 
   // 🛰️ DEFAULT STATION (defaultStation.ts): one tap adds the welcome room's
   // pass and auto-enters it — the ADD PASS path with the bundled link. The
@@ -12791,12 +12832,35 @@ function setupSpacePhoneOverlay() {
     void goToOtherVat(vat.dataset.room ?? "", putPhoneAway);
   });
   subscribePasses(paintVatButton);
-  // 🏠 The home screen, ACCESS and the vat's question by keyboard: ↑/↓ step
+  // 🧭 The travel plan, from here on the phone and from outside of it.
+  showTravelPage = () => {
+    if (!container?.classList.contains("active")) phoneOpener = null; // the room is where this came from
+    closeMiniChat();
+    container?.classList.add("active");
+    showPhoneView("travel");
+  };
+  document.getElementById("travel-route-btn")?.addEventListener("click", (e) => {
+    if (!travelTo || !freshTap(e.detail, performance.now(), travelChangedAt)) return;
+    if (travelShown?.ship?.button === "planned") return showPhoneView("plans");
+    const isPlanned = planRoute(travelTarget(travelTo.roomId), travelHereNow());
+    tendTravel();
+    if (!isPlanned && travelShown?.ship?.button === "plan") {
+      showHint("All the orbits around that planet are taken on your maps, so no helm of yours can list that station.", 7000);
+    }
+  });
+  document.getElementById("travel-clone-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!travelTo || travelShown?.clone?.button !== "on" || !freshTap(e.detail, performance.now(), travelChangedAt)) return;
+    roomWait.clear();
+    putPhoneAway();
+    void enterRoomFromPass(travelTo.seed, (msg) => showHint(msg, 4000), /* toRoomView */ true);
+  });
+  // 🏠 The home screen, ACCESS and its two pages by keyboard: ↑/↓ step
   // through their buttons, as in the Network view, and Space presses the one in
-  // focus: none of the three goes on to the room (Space drops a chip at the coin
+  // focus: none of the four goes on to the room (Space drops a chip at the coin
   // pusher). A held Enter is one press: the vat button's second press calls off
   // what the first began.
-  for (const id of ["home", "access", "vatask"] as const) {
+  for (const id of ["home", "access", "vatask", "travel"] as const) {
     const view = document.getElementById(phoneViewMeta[id].elId);
     view?.addEventListener("keydown", (e) => {
       const held = e.repeat && (e.key === "Enter" || e.key === " ");
@@ -13777,7 +13841,9 @@ function setupNetworkDetailsPanel() {
   const urlSeed = new URL(window.location.href).searchParams.get("seed");
   if (urlSeed) {
     const imported = decodeBootstrapSeed(urlSeed);
-    if (imported) {
+    if (imported && isPlannedLink(imported.roomId)) {
+      linkedTo = { roomId: imported.roomId, seed: urlSeed };
+    } else if (imported) {
       // Registered SYNCHRONOUSLY, then refined: the boot reads the override
       // before this resolution can settle (it awaits the local node), so the
       // raw pass claims the slot at once — an explicit link outranks the
@@ -15267,6 +15333,86 @@ function lookIntoRoom(): void {
   for (let i = 0; i < 8 && multiScaleZoom && multiScaleZoom.getLevel() > 2; i++) multiScaleZoom.stepIn();
 }
 
+// ── 🧭 The travel plan (travelPlan.ts) ────────────────────────────────────────
+
+/** From the day on that a clone takes anything, whoever wants to go to another module sees all
+ *  the ways there first. (One of their own that nobody has been in yet they just enter.) */
+const tripIsPlanned = (roomId: string): boolean => clonesCost() && !mintedRoomIds.has(roomId);
+
+/** The module that the plan is about, and the way in. */
+let travelTo: { roomId: string; seed: string } | null = null;
+/** What the page shows, and since when its buttons do what they do now (freshTap). */
+let travelShown: TravelView | null = null;
+let travelChangedAt = 0;
+const travelLine = new TravelLine(() => tendTravel());
+/** Takes the phone out with that page up (setupSpacePhoneOverlay). */
+let showTravelPage: () => void = () => {};
+
+function planTrip(roomId: string, seed: string): void {
+  roomWait.clear();
+  if (passState(roomId) !== "ready") askForRoom(roomId);
+  travelTo = { roomId, seed };
+  travelShown = null;
+  travelChangedAt = performance.now();
+  showTravelPage();
+}
+
+const travelTarget = (roomId: string): TravelTarget => ({ roomId, name: knownRoomName(roomId), reach: travelLine.reach });
+
+function travelHereNow(): TravelHere {
+  const roomId = activeBootstrap?.roomId ?? "";
+  const doc = yjsSync?.doc;
+  const station = currentStation();
+  // (A ship that is docked nowhere has one listed for it that is only made up.)
+  const isLoose = !doc || moduleUnderWayIn(doc) || (station?.derived === true && station.welcomeRoomId === roomId && isShipReady());
+  return {
+    roomId,
+    station: isLoose ? null : station,
+    copyOf: (id) => {
+      if (id === roomId) return doc;
+      const heard = id === travelTo?.roomId ? travelLine.doc : undefined;
+      return heard ?? (passState(id) === "ready" ? passDoc(id) : undefined);
+    },
+    docks: docksHere(),
+    stays: staysHere(carriedNow()),
+    playerName: getPlayerName(),
+  };
+}
+
+/** Once a second, and as the module answers. It is called for as long as the page is up. */
+function tendTravel(): void {
+  const page = document.getElementById("phone-app-travel");
+  if (!travelTo || !page || !treasuryViewOnScreen(page)) return travelLine.stop();
+  const { roomId, seed } = travelTo;
+  travelLine.start(roomId, async () => (roomSessionDeps && roomId !== activeBootstrap?.roomId ? openRoomSession(roomSessionDeps, seed) : null));
+  const now = Date.now();
+  const view = travelView(travelFacts(travelTarget(roomId), travelHereNow(), now), now);
+  if (view.ship?.button !== travelShown?.ship?.button || view.clone?.button !== travelShown?.clone?.button) travelChangedAt = performance.now();
+  travelShown = view;
+  paintTravel(view);
+}
+window.setInterval(() => {
+  planLinkedTrip();
+  tendTravel();
+}, 1000);
+
+/** A link that the page was opened with leads to a new player's first room. Whoever was in one
+ *  before starts there, and gets the plan for the trip to the other. */
+let linkedTo: { roomId: string; seed: string } | null = null;
+
+function isPlannedLink(roomId: string): boolean {
+  const last = lastRoomNow();
+  return tripIsPlanned(roomId) && !isOfficialRoom(roomId) && last !== null && last.roomId !== roomId;
+}
+
+/** …once they stand in it. */
+function planLinkedTrip(): void {
+  if (!linkedTo || !roomPassesInited || !world?.isPlayerActive() || !document.body.classList.contains("in-room")) return;
+  const { roomId, seed } = linkedTo;
+  linkedTo = null;
+  if (addPass(seed).ok) planTrip(roomId, seed);
+}
+
 function passStatusLabel(state: PassState): string {
   switch (state) {
     case "connecting":
@@ -15396,12 +15542,15 @@ function buildRoomRow(e: RoomEntry): HTMLElement {
   actions.className = "access-room-actions";
   if (e.state !== "current") {
     const enter = document.createElement("button");
-    enter.className =
-      "access-room-btn" + (e.state === "ready" ? "" : " is-disabled");
+    // 🧭 The plan says itself where the room doesn't answer.
+    const isPlanned = tripIsPlanned(e.roomId);
+    const isOn = isPlanned || e.state === "ready";
+    enter.className = "access-room-btn" + (isOn ? "" : " is-disabled");
     enter.textContent = "ENTER";
-    enter.setAttribute("aria-label", `Enter ${e.name}`);
-    if (e.state === "ready") {
+    enter.setAttribute("aria-label", isPlanned ? `The ways to ${e.name}` : `Enter ${e.name}`);
+    if (isOn) {
       enter.addEventListener("click", () => {
+        if (isPlanned) return planTrip(e.roomId, e.seed);
         roomWait.clear();
         void enterRoomFromPass(e.seed);
       });
