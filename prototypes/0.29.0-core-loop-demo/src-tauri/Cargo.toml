@@ -21,7 +21,7 @@ chia-mainnet = []
 tauri = { version = "=2.11.5", features = [] }
 tauri-build = { version = "=2.6.3", optional = true }
 
-# Sovereign real-time stack (v006 Â§12.1 pins)
+# Sovereign real-time stack (v006 §12.1 pins)
 wtransport = { version = "0.6", features = ["quinn"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync"] }
 yrs = { version = "0.27", features = ["sync"] }
@@ -38,6 +38,10 @@ zeroize = "1"
 # prctl(PR_SET_DUMPABLE, 0) before the node is spawned (shell_channel.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+# The outputs of an app without a console (log_file.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3" }

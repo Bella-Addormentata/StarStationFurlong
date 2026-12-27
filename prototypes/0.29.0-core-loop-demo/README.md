@@ -74,10 +74,10 @@ This installs the project dependencies defined in `package.json`, including:
 - `three`
 - `vite`
 - `typescript`
-- `yjs` (+ `y-protocols`, `y-indexeddb` â€” Sprint 3 sync/awareness)
+- `yjs` (+ `y-protocols`, `y-indexeddb` — Sprint 3 sync/awareness)
 - `msgpackr`
 
-> Networking note: the transport is **raw WebTransport with `serverCertificateHashes`** per [STUDY-Architecture v006](../../brainstorming/AI%20BRAINSTORMING/STUDY-Architecture%20v006.md) â€” `simple-peer` was removed with the v005/v006 revisions. The typed port seams live in `src/network/` (`protocol.ts` defines the contracts; Sprint 3 implements them).
+> Networking note: the transport is **raw WebTransport with `serverCertificateHashes`** per [STUDY-Architecture v006](../../brainstorming/AI%20BRAINSTORMING/STUDY-Architecture%20v006.md) — `simple-peer` was removed with the v005/v006 revisions. The typed port seams live in `src/network/` (`protocol.ts` defines the contracts; Sprint 3 implements them).
 
 ## 4. Run the Demo in Development Mode
 
@@ -102,10 +102,10 @@ If the browser does not open automatically:
 After the page loads:
 
 1. The station appears as a Mars-like planet suspended in space.
-2. Click `Click to Enter` â€” the planet morphs into the lobby platform (the camera stays locked).
+2. Click `Click to Enter` — the planet morphs into the lobby platform (the camera stays locked).
 3. Use `W`, `A`, `S`, `D` to move the character around the lounge.
 4. Or click anywhere on the floor to navigate there automatically (A* pathfinding). Any WASD input immediately cancels the waypoint path.
-5. Click a chair or sofa cushion â€” the avatar walks to its front, turns around, and sits down. Click elsewhere or press WASD to stand back up and continue.
+5. Click a chair or sofa cushion — the avatar walks to its front, turns around, and sits down. Click elsewhere or press WASD to stand back up and continue.
 6. Press `Tab` to open and close the SpacePhone chat overlay.
 
 ## 6. Build the Project
@@ -143,24 +143,24 @@ Key files and folders:
 
 ```text
 0.29.0-core-loop-demo/
-â”œâ”€â”€ public/              # Static assets such as textures
-â”œâ”€â”€ src/                 # Game source files
-â”‚   â”œâ”€â”€ main.ts          # Entry point, one-click entry flow, networking bootstrap
-â”‚   â”œâ”€â”€ renderer.ts      # Three.js renderer, locked orthographic camera, lighting
-â”‚   â”œâ”€â”€ world.ts         # Station planet, platform morph, click plane, world logic
-â”‚   â”œâ”€â”€ player.ts        # Hybrid MANUAL/WAYPOINT player navigation state machine
-â”‚   â”œâ”€â”€ pathfinding.ts   # A* grid pathfinding (8-directional, octile heuristic)
-â”‚   â”œâ”€â”€ obstacles.ts     # Shared obstacle AABBs (collision + pathfinding)
-â”‚   â”œâ”€â”€ waypoint.ts      # Animated destination reticle
-â”‚   â”œâ”€â”€ hud.ts           # Debug HUD updater (shared, no circular imports)
-â”‚   â”œâ”€â”€ input.ts         # Keyboard input handling
-â”‚   â”œâ”€â”€ map.ts           # 2D Solar System map (elliptical, Kepler, Lagrange)
-â”‚   â”œâ”€â”€ zoom.ts          # multi-scale 8 zoom levels + first person perspective camera + pointer locked mouse look + eye blinking
-â”‚   â””â”€â”€ network/         # WebTransport + Yjs sync networking (Sprint 3)
-â”œâ”€â”€ ssf-p2p-node/        # Standalone Rust direct Iroh Swarm P2P node
-â”œâ”€â”€ index.html           # Main page shell and UI overlay
-â”œâ”€â”€ package.json         # Scripts and dependencies
-â””â”€â”€ vite.config.ts       # Vite configuration
+├── public/              # Static assets such as textures
+├── src/                 # Game source files
+│   ├── main.ts          # Entry point, one-click entry flow, networking bootstrap
+│   ├── renderer.ts      # Three.js renderer, locked orthographic camera, lighting
+│   ├── world.ts         # Station planet, platform morph, click plane, world logic
+│   ├── player.ts        # Hybrid MANUAL/WAYPOINT player navigation state machine
+│   ├── pathfinding.ts   # A* grid pathfinding (8-directional, octile heuristic)
+│   ├── obstacles.ts     # Shared obstacle AABBs (collision + pathfinding)
+│   ├── waypoint.ts      # Animated destination reticle
+│   ├── hud.ts           # Debug HUD updater (shared, no circular imports)
+│   ├── input.ts         # Keyboard input handling
+│   ├── map.ts           # 2D Solar System map (elliptical, Kepler, Lagrange)
+│   ├── zoom.ts          # multi-scale 8 zoom levels + first person perspective camera + pointer locked mouse look + eye blinking
+│   └── network/         # WebTransport + Yjs sync networking (Sprint 3)
+├── ssf-p2p-node/        # Standalone Rust direct Iroh Swarm P2P node
+├── index.html           # Main page shell and UI overlay
+├── package.json         # Scripts and dependencies
+└── vite.config.ts       # Vite configuration
 ```
 
 ## 10. Troubleshooting

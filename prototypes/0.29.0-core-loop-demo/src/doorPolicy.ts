@@ -351,16 +351,15 @@ export function dockPortFlagIn(doc: Y.Doc, doorId: string): boolean {
  * ⚓ #163: fit a docking-adapter PORT on a door of ANY doc — the far room's
  * end of a DOCK (farDoorWrite.ts holds that doc for a moment; it is not the
  * bound one). Its other policy fields are kept exactly as stored; the caller
- * has already checked the door exists in that room's layout. `autoFerry`:
- * scheduled ferries dock there by themselves from the start.
+ * has already checked the door exists in that room's layout.
  */
-export function fitDockPortIn(doc: Y.Doc, doorId: string, gate?: number | null, autoFerry = false): void {
+export function fitDockPortIn(doc: Y.Doc, doorId: string, gate?: number | null): void {
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return;
   const map = doc.getMap('doorPolicy');
   const current = sanitizePolicy(map.get(doorId));
   if (current.adapter) return;
   doc.transact(() => {
-    map.set(doorId, policyShape({ ...current, adapter: true, ...(isGateNumber(gate) ? { gate } : {}), ...(autoFerry ? { autoFerry } : {}) }));
+    map.set(doorId, policyShape({ ...current, adapter: true, ...(isGateNumber(gate) ? { gate } : {}) }));
   });
 }
 

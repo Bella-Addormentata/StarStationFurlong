@@ -3,9 +3,9 @@
  *
  * With nobody aboard, a gate with AUTO-DOCK docks a ferry only if its room knows how to reach the
  * ferry, and where its port is (gateKeeper.ts). Both stand in the record of its last dock, but a
- * door keeps only that of the ship which was there last. So at a station with one gate, as
- * SSF-WELCOME has, any visitor's ship made the gate forget the ferry, and from then on it flew
- * past whoever waited for it.
+ * door keeps only that of the ship which was there last. So at a station with one gate any
+ * visitor's ship made the gate forget the ferry, and from then on it flew past whoever waited for
+ * it.
  *
  * So the gate keeper notes the dock here as well, as a door that let go of the ferry remembers it
  * (doorsDoc.ts DoorTombstone): under the ship's room id, one for each. Games from before that go
