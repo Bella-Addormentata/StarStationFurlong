@@ -113,6 +113,14 @@ describe('the question from the day on that a clone takes something', () => {
     expect(vatAskView(facts(), 'asking', true)).toEqual({ ...asking, others: true });
   });
 
+  it('says what stays here, wherever they go, but not where they go nowhere', () => {
+    const stays = '12 ice stays here until you come back.';
+    expect(vatAskView(facts({ hosted: true }), undefined, false, stays).text).toBe(`You leave this room and wake up in your clone vat in The Den. ${stays}`);
+    expect(vatAskView(facts(), undefined, false, stays).text).toMatch(new RegExp(` ${stays}$`));
+    for (const its of ['asking', 'silent', vat('paid'), vat('short')] as const) expect(vatAskView(facts(), its, false, stays).text).toMatch(new RegExp(`\\. ${stays}$`));
+    for (const f of [facts({ here: true, hosted: true }), facts({ home: null, pass: false }), facts({ pass: false })]) expect(vatAskView(f, undefined, false, stays).text).not.toContain('12 ice');
+  });
+
   it('is as before in the home itself, which takes nothing, and where nothing leads there', () => {
     expect(vatAskView(facts({ here: true }), 'silent')).toEqual(vatAskView(facts({ here: true })));
     expect(vatAskView(facts({ pass: false }), 'silent')).toEqual(vatAskView(facts({ pass: false })));

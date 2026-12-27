@@ -17,7 +17,7 @@
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -234,11 +234,39 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
 
 /** Put a crate down: an empty one of the player's own that was put away, or a new one. Its
  *  id. (📮 One that somebody took along is not to be forgotten before they hear of it.) */
-export function newCrate(find: FindSpot, now = Date.now()): { id: string } | NotOut {
-  const by = me();
+export const newCrate = (find: FindSpot, now = Date.now()): { id: string } | NotOut => putOut(freeCrate(), { by: me(), at: now, opens: [] }, find);
+
+function freeCrate(): string {
   const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
-  const id = again?.id ?? `crate-${Math.random().toString(36).slice(2, 12)}`;
-  return putOut(id, { by, at: now, opens: [] }, find);
+  return again?.id ?? newName();
+}
+export const newName = (): string => `crate-${Math.random().toString(36).slice(2, 12)}`;
+
+/** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
+ *  one that they left here before if there is room in it, or else a new one. Where there is no
+ *  floor for that, or with no `find`, it is one that was put away. Null for an empty pack. */
+export function leavePack(find: FindSpot | null, now = Date.now()): { id: string; ore: OreCount } | 'unsaved' | null {
+  const ore = readPack();
+  const units = oreTotal(ore);
+  if (units === 0) return null;
+  const hasRoom = ({ ore: has, owes, label }: Crate): boolean => oreTotal(has) + units <= CRATE_LIMIT && oreTotal(owes) === 0 && label.opens.length === 0;
+  const again = crates().find((crate) => mayTakeBack(crate) && hasRoom(crate));
+  const id = again?.id ?? freeCrate();
+  const label: CrateLabel = again?.label ?? { by: me(), at: now, opens: [], left: true };
+  if (!writeMove({ id, label }, 'in', ore)) return 'unsaved';
+  if (!again && (!find || typeof putOut(id, label, find) === 'string')) writeCrate(id, label);
+  return { id, ore };
+}
+
+/** Is it something that the player left here as they beamed out? */
+export const mayTakeBack = (crate: Crate): boolean => isLeftBy(crate, getIdentityPub());
+
+/** …which they take back into their pack from wherever they are here, as much as fits. The crate
+ *  goes with it once there is nothing more in it. */
+export async function takeBack(id: string): Promise<OutOf | 'coming' | 'unsaved'> {
+  const out = await takeAll(id, mayTakeBack);
+  if (typeof out !== 'string' && oreTotal(out.took) > 0) takeAway(id, false);
+  return out;
 }
 
 /** Put a crate out again that was put away with something in it. */

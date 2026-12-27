@@ -17,7 +17,7 @@ import { claimDrawer, freeDrawerNear } from './drawersHere';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
-import { readPack } from './orePack';
+import { inArms, readPack, waiting } from './orePack';
 import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
 import { bindSwapsDoc, noteMade } from './swapsDoc';
@@ -27,7 +27,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), waits: [], elsewhere: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -268,6 +268,43 @@ describe('🏬 the room’s share of what others put in its racks', () => {
   });
 });
 
+describe('🧬 what the player left as they beamed out', () => {
+  const left = (over: Partial<Crate> = {}): Crate => crate('crate-l', { label: { by: ann, at: 1, opens: [], left: true }, ore: oreOf({ ice: 12 }), ...over });
+  const chair = { n: 3, room: 'home', what: { kind: 'armchair-left' as const, id: 'chair', room: 'home' } };
+
+  it('is right below their pack, and comes back at a press, whether the crate stands there or not', () => {
+    for (const stands of [true, false]) {
+      expect(words({ crates: [left({ stands })] })).toMatch(/Ore is dug [^.]+\. YOU LEFT THIS HERE · 12 \/ 50 12 ice\. TAKE IT BACK ✋ /);
+      expect([buttons({ crates: [left({ stands })] }), words({ crates: [left({ stands })] }).includes('CRATES IN')]).toEqual([['back:crate-l', 'pick', 'jack', 'new'], false]);
+    }
+    // One that was put away can be put out as well, which is the only way for who has a full pack.
+    const away = { crates: [left({ stands: false })], mayPutOut: () => true };
+    expect(buttons(away)).toEqual(['back:crate-l', 'out:crate-l', 'pick', 'jack', 'new']);
+    const full = { ...away, pack: oreOf({ iron: 50 }) };
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('12 ice. Your pack is full. PUT IT OUT IN A CRATE ✋'), ['out:crate-l', 'pick', 'jack', 'new']]);
+  });
+
+  it('is an ordinary crate once nothing of it is left, and for anybody else', () => {
+    expect(words({ crates: [left({ ore: { ...noOre(), beam: 2 } })] })).toMatch(/CRATES IN THIS ROOM · 1 YOUR CRATE · 2 \/ 50 2 steel beams\./);
+    expect(words({ crates: [left()], me: bo.key })).toMatch(/CRATES IN THIS ROOM · 1 ANN’S CRATE · 12 \/ 50 12 ice\./);
+  });
+
+  it('is what they had in their arms, too, for as soon as those are empty', () => {
+    expect(words({ waits: [chair] })).toMatch(/Ore is dug [^.]+\. YOU LEFT THIS HERE ✋ An armchair\. TAKE IT BACK ✋ PICK/);
+    expect(buttons({ waits: [chair, { ...chair, n: 4 }] })).toEqual(['wait:3', 'wait:4', 'pick', 'jack', 'new']);
+    const jack = { kind: 'pallet-jack' as const, id: 'jack', room: 'home' };
+    const sofa = { ...chair, what: { ...jack, load: { kind: 'sofa-back' as const, id: 'sofa', room: 'home' } } };
+    expect(words({ waits: [sofa] })).toContain('YOU LEFT THIS HERE 🛒 A sofa. TAKE IT BACK');
+    expect([chair.what, jack, sofa.what].map((arms) => /YOU LEFT THIS HERE ✋ An armchair\. (.*?) (✋ In|🛒 You|🛒 On)/.exec(words({ waits: [chair], arms }))?.[1])).toEqual([
+      'Your arms are full. Set down what you have in them first.', 'You have a pallet jack already.', 'There is something on your pallet jack. Set that down first.']);
+    expect(buttons({ waits: [chair], arms: chair.what })).toEqual(['new']);
+  });
+
+  it('says where else something waits for them', () => {
+    expect(words({ elsewhere: ['12 ice waits for you in The <b>.'] })).toMatch(/Ore is dug [^.]+\. 🧬 12 ice waits for you in The &lt;b&gt;\. ✋ /);
+  });
+});
+
 describe('the page as it is on the phone', () => {
   const store = new Map<string, string>();
   let doc: Y.Doc;
@@ -298,7 +335,7 @@ describe('the page as it is on the phone', () => {
     const deps = {
       editsRoom: () => edits, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
-      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(),
+      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(), roomName: (id: string) => ({ annex: 'The Annex' })[id] ?? '',
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -317,6 +354,26 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('🧬 gives back what they left here as they beamed out, and says where else something is', async () => {
+    phone().show();
+    const by = { by: ann, at: 1, opens: [] };
+    store.set('ssf-ore-pack', JSON.stringify({
+      id: 'p',
+      crates: Object.fromEntries([['crate-l', 'home', 12], ['crate-m', 'annex', 5], ['crate-n', 'shed', 1]].map(([id, room, ice]) => [id, { in: oreOf({ ice: ice as number }), out: noOre(), room, label: { ...by, left: true } }])),
+      waits: [['parasol', 'home'], ['cooler', 'annex']].map(([kind, room], i) => ({ n: i + 1, room, what: { kind, id: kind, room } })),
+    }));
+    writeCrate('crate-l', { ...by, left: true });
+    noteCrateCount('crate-l', 'p', { in: oreOf({ ice: 12 }), out: noOre() });
+    phone().show();
+    expect(reads()).toMatch(/YOU LEFT THIS HERE · 12 \/ 50 12 ice\. TAKE IT BACK PUT IT OUT IN A CRATE YOU LEFT THIS HERE ✋ A parasol\. TAKE IT BACK 🧬 5 ice and a cooler wait for you in The Annex\. 🧬 1 ice waits for you in a module without a name\. ✋/);
+    await press('back:crate-l');
+    await press('wait:1');
+    expect([readPack(), inArms()?.kind, waiting().map(({ room }) => room), reads().includes('YOU LEFT')]).toEqual([oreOf({ ice: 12 }), 'parasol', ['annex'], false]);
+    // Another tab was first.
+    await press('wait:1');
+    expect(reads()).toContain('Your arms are full. Set down what you have in them first.');
   });
 
   it('🏬 shows the way to a crate that stands in a rack', async () => {

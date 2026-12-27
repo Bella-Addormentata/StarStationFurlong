@@ -1,7 +1,10 @@
 /** 🧬 The words around a beam, and which other vats there are (cloneTrip.ts). */
 import { describe, expect, it } from 'vitest';
 import type { CloneStores, CloneTerms } from './cloneCost';
-import { MOST_OFFERED, askingWords, costWords, isReady, offerLine, tookWords, vatsToOffer, whyNoClone } from './cloneTrip';
+import {
+  MOST_OFFERED, askingWords, costWords, isReady, offerLine, stayedThere, staysHere, staysThere, tookWords, vatsToOffer, waitsHere, waitsThere, whyNoClone,
+} from './cloneTrip';
+import { noOre, oreOf } from './ore';
 
 const answer = (terms: CloneTerms, stores: Partial<CloneStores> = {}) =>
   ({ terms, stores: { vats: 1, full: 0, ice: 11, co2: 40, hydrogen: 12_000, ...stores } });
@@ -43,6 +46,20 @@ it('tells what the station gives for a clone, before and after', () => {
   expect(tookWords({ ice: 0, co2: 0, hydrogen: 0 })).toBe('');
   expect(tookWords({ ice: 0, co2: 0, hydrogen: 0, full: true })).toBe(
     'Your clone took the water that this vat stood full of. The next one takes 5 ice, 8 CO₂ and 5 kWh of hydrogen.');
+});
+
+it('tells what stays behind, before and after, and where it is', () => {
+  const chair = { kind: 'armchair-left', id: 'chair', room: 'home' } as const;
+  const [ice, both, none] = [{ ore: oreOf({ ice: 12 }), held: [] }, { ore: oreOf({ iron: 3, ice: 12 }), held: [chair] }, { ore: noOre(), held: [] }];
+  expect([staysHere(ice), staysHere(both), staysHere({ ...none, held: [chair] }), staysHere(none)]).toEqual([
+    '12 ice stays here until you come back.', '3 iron ore, 12 ice and an armchair stay here until you come back.', 'An armchair stays here until you come back.', '']);
+  expect([staysThere(ice, 'Spa'), staysThere(both, ''), staysThere(none, 'Spa')]).toEqual([
+    '12 ice stays in Spa until you are there again.', '3 iron ore, 12 ice and an armchair stay in the room you were last in until you are there again.', '']);
+  expect([stayedThere(ice, 'Spa'), stayedThere(both, '')]).toEqual([
+    '12 ice stayed in Spa until you are there again.', '3 iron ore, 12 ice and an armchair stayed in the module that you left until you are there again.']);
+  expect([waitsThere(ice, 'Spa'), waitsThere(both, '')]).toEqual(['12 ice waits for you in Spa.', '3 iron ore, 12 ice and an armchair wait for you in a module without a name.']);
+  expect([waitsHere(ice), waitsHere(both)]).toEqual([
+    'You left 12 ice here. Take it back on the PACK page of your phone.', 'You left 3 iron ore, 12 ice and an armchair here. Take them back on the PACK page of your phone.']);
 });
 
 describe('the list of other vats', () => {

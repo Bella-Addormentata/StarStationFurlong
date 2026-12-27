@@ -18,7 +18,8 @@
  * that was its own building materials. ✋ And it has what the player carries in their arms,
  * with the pieces that they picked up and set down, for as long as it isn't sure that their
  * rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts). 📮 And it
- * knows which of the crates that were sent somewhere got there (freightHere.ts).
+ * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
+ * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -63,6 +64,14 @@ export interface CrateBook extends CrateCount {
   made?: Readonly<Record<string, Round>>;
 }
 
+/** 🧬 What was in the player's arms, or on their pallet jack, as they beamed out of this room, where
+ *  it can't stand: it waits for them there. `n`: which of these it is. */
+export interface Waiting {
+  n: number;
+  room: string;
+  what: Carried;
+}
+
 interface Pack {
   ore: OreCount;
   /** Its own name, which the rooms know it by. */
@@ -91,6 +100,8 @@ interface Pack {
   moves: readonly Move[];
   /** 📮 The ways of crates (freight.ts wayOf) that are over, as far as its player knows. */
   over: ReadonlyMap<string, Ended>;
+  /** 🧬 What waits for its player in the rooms they beamed out of, the oldest first. */
+  waits: readonly Waiting[];
 }
 
 const listeners = new Set<() => void>();
@@ -142,6 +153,12 @@ function asCrateBook(value: unknown): CrateBook | null {
   return count && label && typeof room === 'string' ? { ...count, room, label, ...(made.size > 0 && { made: Object.fromEntries(made) }) } : null;
 }
 
+function asWaiting(value: unknown): Waiting | null {
+  const { n, room, what } = (value ?? {}) as Partial<Record<keyof Waiting, unknown>>;
+  const carried = asCarried(what);
+  return isCount(n) && typeof room === 'string' && carried ? { n, room, what: carried } : null;
+}
+
 /** A list with one entry written anew: it is the last on it now, and the ones that were
  *  written longest ago go where there would be too many, but for those that something still
  *  needs. (Those stay beside all the others.) */
@@ -160,7 +177,7 @@ function read(): Pack {
   try {
     const text = localStorage.getItem(KEY) ?? 'null';
     if (text === seen?.text) return seen.pack;
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -177,6 +194,7 @@ function read(): Pack {
         ore, id, made: byRoom(from, isMaterials), took: byName(out, asOreCount), melted: byRoom(melted, isCount), drawn: byRoom(drawn, isCount),
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
         arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asEnded),
+        waits: (Array.isArray(waits) ? waits : []).map(asWaiting).filter((one) => one !== null),
       };
       seen = { text, pack };
       return pack;
@@ -186,16 +204,16 @@ function read(): Pack {
   }
   return {
     ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
-    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(),
+    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [],
   };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits }: Pack): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
-      over: Object.fromEntries(over),
+      over: Object.fromEntries(over), waits,
     }));
   } catch {
     return false;
@@ -420,6 +438,37 @@ export function holdJack(jack: Carried | null): boolean {
   const pack = read();
   if (jack ? pack.arms : pack.arms?.kind !== JACK || pack.arms.load) return false;
   return write({ ...pack, arms: jack });
+}
+
+/** 🧬 What waits for the player in the rooms that they beamed out of, the oldest first… */
+export const waiting = (): readonly Waiting[] => read().waits;
+
+/** …and now what they have in their arms waits in this one, or their pallet jack with what is on it,
+ *  inside withPack. What that is; or null for nothing, or if it cannot be kept. */
+export function leaveArms(room: string): Carried | null {
+  const pack = read();
+  const { arms: what } = pack;
+  if (!what) return null;
+  const n = Math.max(0, ...pack.waits.map((one) => one.n)) + 1;
+  return write({ ...pack, arms: null, waits: [...pack.waits, { n, room, what }] }) ? what : null;
+}
+
+/** They have it in their arms again, inside withPack. Null if those are full, or it waits there no
+ *  more, or the change cannot be kept. */
+export function fetchLeft(n: number): Carried | null {
+  const pack = read();
+  const one = pack.waits.find((waits) => waits.n === n);
+  return one && !pack.arms && write({ ...pack, arms: one.what, waits: pack.waits.filter((other) => other !== one) }) ? one.what : null;
+}
+
+/** 🧬 Nothing waits for them in this crate any more, whatever they put in it: somebody took it out
+ *  who has their key, at another computer (inside withPack). */
+export function forgetLeft(id: string): void {
+  const pack = read();
+  const book = pack.crates.get(id);
+  if (!book?.label.left) return;
+  const { left: _, ...label } = book.label;
+  write({ ...pack, crates: new Map(pack.crates).set(id, { ...book, label }) });
 }
 
 /** Take ore out, all of it or none, and note what it became and for which room

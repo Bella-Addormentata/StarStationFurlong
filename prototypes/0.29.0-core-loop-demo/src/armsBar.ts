@@ -14,7 +14,7 @@ import { MAX_CRATES } from './crates';
 import { goesTo } from './freight';
 import type { FurnitureKind } from './furniture';
 import { escapeHtml as esc } from './htmlEscape';
-import { oreAndMore, oreTotal } from './ore';
+import { oreAndMore, oreTotal, upper } from './ore';
 import type { OreCount } from './ore';
 import { MACHINE_RACK, placesOf, rackFor } from './racks';
 import { NOT_FOR_YOU, dueWords } from './warehouse';
@@ -83,6 +83,9 @@ export function withThem(held: Held): string {
   if (held.kind !== JACK) return `✋ In your arms: ${carriedWords(held)}.`;
   return what ? `🛒 On your pallet jack: ${carriedWords(what)}.` : '🛒 You have a pallet jack.';
 }
+
+/** 🧬 …or had, as they beamed out of the room (leftBehind.ts). (HTML.) */
+export const wasWithThem = (held: Held): string => `${held.kind === JACK ? '🛒 ' : '✋ '}${upper(carriedWords(cargo(held) ?? held))}.`;
 
 /** What the bar is about: a player who picks something out, for their arms or their jack, who
  *  is just lifting something with that, 🏬 or putting it in the bay of a rack, or who has

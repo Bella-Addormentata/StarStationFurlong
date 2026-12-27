@@ -58,6 +58,13 @@ describe('the offer', () => {
     expect(v.steps).toEqual([]);
   });
 
+  it('🧬 says what does not come home with the player, where home is offered', () => {
+    const stays = '12 ice stays in Casino Royale until you are there again.';
+    expect(titleView(titleState('elsewhere'), rooms({ stays }), up()).note).toBe(`Your home is Robin's Den. ${stays}`);
+    expect(titleView(titleState('elsewhere'), rooms({ stays, home: '' }), up()).note).toBe(stays);
+    for (const home of [{ home: null }, { homeAhead: true }]) expect(titleView(titleState('elsewhere'), rooms({ stays, ...home }), up()).note).toBe('');
+  });
+
   it('counts down in whole seconds and never shows none left', () => {
     let s = titleState('elsewhere');
     const seen = new Set<string>();

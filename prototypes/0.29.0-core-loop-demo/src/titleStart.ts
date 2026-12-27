@@ -91,6 +91,9 @@ export interface TitleRooms {
   homeAhead: boolean;
   /** This computer's own node keeps the home: no other one is asked. */
   homeHere: boolean;
+  /** 🧬 What the player carries does not come home with them that way (cloneTrip.ts
+   *  staysThere); '' where it does. */
+  stays?: string;
 }
 
 /** The room the player was last in on another computer. */
@@ -163,7 +166,7 @@ export function titleView(
       clock: choice && s.left > 0 ? `${Math.ceil(s.left / 1000)} s` : '',
       steps: looking ? [LOOKING] : [],
       buttons,
-      note: choice && rooms.home ? `Your home is ${rooms.home}.` : '',
+      note: choice ? [rooms.home && `Your home is ${rooms.home}.`, rooms.stays].filter(Boolean).join(' ') : '',
     };
   }
   const late = s.waited >= ENTER_PATIENCE_MS;
@@ -206,13 +209,14 @@ function onwardView(s: TitleState, rooms: TitleRooms, facts: FirstRunFacts, to: 
     clock: '',
     steps: [...waySteps(facts, to), ...(looking ? [LOOKING] : [])],
     buttons,
-    note: !late
-      ? ''
-      : `${
-          facts.node !== 'up'
-            ? `Your computer's node is not answering, and ${room} can only be reached through it.`
-            : `${Room} has not answered yet. The computer that keeps it may be off.`
-        } If that stays so, you start at ${to.instead || 'the room this computer was in'}.`,
+    note: [
+      late && `${
+        facts.node !== 'up'
+          ? `Your computer's node is not answering, and ${room} can only be reached through it.`
+          : `${Room} has not answered yet. The computer that keeps it may be off.`
+      } If that stays so, you start at ${to.instead || 'the room this computer was in'}.`,
+      buttons.some((b) => b.to === 'home') && rooms.stays && `At home: ${rooms.stays}`,
+    ].filter(Boolean).join(' '),
   };
 }
 

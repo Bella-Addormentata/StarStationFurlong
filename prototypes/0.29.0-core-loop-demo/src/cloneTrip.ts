@@ -1,17 +1,21 @@
 /**
  * 🧬 The words around a beam from the day on that a clone takes anything (cloneCost.ts):
- * why there is none to be had, what was given for one, and which other vats there are where
- * the one at home isn't ready.
+ * why there is none to be had, what was given for one, what stays behind, and which other vats
+ * there are where the one at home isn't ready.
  *
  * Dorkmo (2026-12-26): "If home vat doesn't have enough resources, they can choose another
- * vat from their history that does have resources", and "if a station doesnt have a vat
- * people will have to travel there manually."
+ * vat from their history that does have resources", "cloning should only be the player, they
+ * cant transport the inventory they are carrying", and "if a station doesnt have a vat people
+ * will have to travel there manually."
  *
  * Pure. main.ts asks the rooms (vatAsk.ts) and shows this. Pinned by cloneTrip.test.ts.
  */
 
+import { armsWords } from './arms';
 import { CLONE_TAKES, amounts, clonesLack, readyWords, type CloneStores, type CloneTerms } from './cloneCost';
 import type { CloneTook } from './cloneHere';
+import type { Things } from './leftBehind';
+import { listed, orePiles, upper } from './ore';
 
 /** What a beam to a module comes to, as far as it is known. */
 export type VatAnswer = { terms: CloneTerms; stores: CloneStores } | 'asking' | 'silent';
@@ -48,6 +52,30 @@ export function tookWords(took: CloneTook): string {
 /** What a trip home costs, for the page that asks before it. */
 export const costWords = ({ terms, stores }: { terms: CloneTerms; stores: CloneStores }): string =>
   (terms !== 'paid' ? '' : stores.full > 0 ? ' The vat there stands full, so your clone takes nothing else.' : ` The station there gives ${amounts(CLONE_TAKES)} for your clone.`);
+
+// ── What stays behind (leftBehind.ts) ────────────────────────────────────────
+
+/** "12 ice", "a sofa" and so on. */
+const partsOf = ({ ore, held }: Things): string[] => [...orePiles(ore), ...held.map(armsWords)];
+/** "12 ice and a sofa stay here", with a `verb` for one thing, and another for more. */
+function thingsSay(things: Things, one: string, more: string, rest: string): string {
+  const parts = partsOf(things);
+  return parts.length === 0 ? '' : `${upper(listed(parts))} ${parts.length > 1 ? more : one} ${rest}.`;
+}
+
+/** What the player hears of that before they beam out, or '' where they carry nothing… */
+export const staysHere = (things: Things): string => thingsSay(things, 'stays', 'stay', 'here until you come back');
+/** …before the game starts somewhere else than in the room that they were in… */
+export const staysThere = (things: Things, room: string): string => thingsSay(things, 'stays', 'stay', `in ${room || 'the room you were last in'} until you are there again`);
+/** …after that… */
+export const stayedThere = (things: Things, room: string): string => thingsSay(things, 'stayed', 'stayed', `in ${room || 'the module that you left'} until you are there again`);
+/** …as they are elsewhere… */
+export const waitsThere = (things: Things, room: string): string => thingsSay(things, 'waits', 'wait', `for you in ${room || 'a module without a name'}`);
+/** …and as they come back. */
+export function waitsHere(things: Things): string {
+  const parts = partsOf(things);
+  return `You left ${listed(parts)} here. Take ${parts.length > 1 ? 'them' : 'it'} back on the PACK page of your phone.`;
+}
 
 // ── The other vats ───────────────────────────────────────────────────────────
 

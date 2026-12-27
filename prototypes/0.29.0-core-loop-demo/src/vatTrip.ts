@@ -23,6 +23,7 @@
  */
 
 import { askingWords, costWords, isReady, whyNoClone, type VatAnswer } from './cloneTrip';
+import { upper } from './ore';
 
 /** How long a home may take to answer, from the press: setting up the line to
  *  it has no limit of its own, and once it stands MY ROOMS waits 25 s. */
@@ -75,9 +76,15 @@ export interface VatAskView {
 }
 
 /** `vat`: 🧬 what the home says of its vat; undefined while clones take nothing. `slow`: it has
- *  been asked for a while, so the page has something else meanwhile. */
-export function vatAskView(f: VatTripFacts, vat?: VatAnswer, slow = false): VatAskView {
+ *  been asked for a while, so the page has something else meanwhile. `stays`: what the player
+ *  carries stays here (cloneTrip.ts staysHere), wherever they go. */
+export function vatAskView(f: VatTripFacts, vat?: VatAnswer, slow = false, stays = ''): VatAskView {
   const step = vatTripStep(f);
+  const view = askView(f, step, vat, slow);
+  return { ...view, text: [view.text, step === 'beam' || step === 'look' ? stays : ''].filter(Boolean).join(' ') };
+}
+
+function askView(f: VatTripFacts, step: VatTripStep, vat: VatAnswer | undefined, slow: boolean): VatAskView {
   const home = f.home?.name || 'your home';
   if (vat && (step === 'beam' || step === 'look')) {
     const others = { off: true, others: true } as const;
@@ -97,8 +104,6 @@ export function vatAskView(f: VatTripFacts, vat?: VatAnswer, slow = false): VatA
       return { text: vatButtonView(f).line, off: true };
   }
 }
-
-const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export interface VatButtonView {
   label: string;

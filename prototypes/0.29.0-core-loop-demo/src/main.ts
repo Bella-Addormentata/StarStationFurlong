@@ -16,6 +16,7 @@ import { bindWaterDoc, vatsIn } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
 import { leftForMe } from "./cratesHere";
+import { carriedNow, isNothing, leaveIn, leaveThings, takeAgain, tendLeft, type Stayed } from "./leftBehind";
 import type { Held } from "./arms";
 import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
@@ -43,7 +44,7 @@ import { bindSwapsDoc, subscribeSwaps } from "./swapsDoc";
 import { tendSwaps } from "./swapsHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
@@ -577,7 +578,9 @@ import {
 import { noteVatUsed, vatsUsed } from "./vatHistory";
 import { clonesCost } from "./cloneCost";
 import { beamTerms, payForClone } from "./cloneHere";
-import { askingWords, isReady, offerLine, tookWords, vatsToOffer, whyNoClone, type VatAnswer, type VatToOffer } from "./cloneTrip";
+import {
+  askingWords, isReady, offerLine, stayedThere, staysHere, staysThere, tookWords, vatsToOffer, waitsHere, whyNoClone, type VatAnswer, type VatToOffer,
+} from "./cloneTrip";
 import { VatAsker } from "./vatAsk";
 import {
   backupInWords,
@@ -1321,6 +1324,13 @@ function setOutForWelcome(last: LastRoom | null): void {
 // 🧭 A returning player with no room to go back to, and no module of their
 // own, sets out for the welcome room too: none is made for them.
 setOutForWelcome(lastRoomNow());
+/** 🧬 The room that the player was last in on this computer, before this start: what they carry
+ *  comes from there (leaveAtStart). */
+const carriedFrom = readLastRoom({ ownRoomId: getDefaultRoomId(), ownMade: false, gone: isDismantled, decode: decodeBootstrapInput })?.roomId ?? null;
+/** …and the home that they start at instead, if they pressed START AT HOME. */
+let startsAtHome: string | null = null;
+/** They have been in a room on this page. */
+let startIsOver = false;
 // 🏠🧭 Where this page takes the player: to where they were on another computer
 // after they were here, or home, when they were just loaded from a backup. (A
 // first run has neither, and asking would mint its key.)
@@ -3290,6 +3300,7 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
+    tendTripOver();
     tellWhatIsNew();
     void tendMats();
     keepPackAppUp();
@@ -3304,12 +3315,13 @@ function tendBuilds(): void {
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
  *  room got as its share, 📮 what became of crates that are sent somewhere, and what still waits for them
- *  of what they earned with these. (Not for as long as the title is up: they would read none of it,
+ *  of what they earned with these, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
-  const [left, taken, drawer, trunk, share, pay] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay()];
+  const [left, taken, drawer, trunk, share, pay, own] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay(), tendLeft()];
   const news = [
+    own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
   ].filter((words) => typeof words === "string");
@@ -6181,18 +6193,21 @@ function mountReturningTitle(open: () => void): TitleStart | null {
       home: home && home.name,
       homeAhead: home?.roomId === ahead,
       homeHere: home !== null && roomHostedHere(home.roomId),
+      stays: clonesCost() && carriedFrom && home?.roomId !== carriedFrom ? staysThere(carriedNow(true), knownRoomName(carriedFrom)) : "",
     },
     homeward: bound?.why === "home",
     onward: bound?.why === "last" ? onward(bound) : null,
     facts: boundFactsNow,
     looking: stillLooks,
     goHome: () => {
+      startsAtHome = home && home.roomId;
       setBound(home && { ...home, why: "home" });
       // 🚪 One that was not made on this computer is waited for here.
       if (home && !roomHostedHere(home.roomId)) playerAskedFor(home.roomId);
       void startAfresh();
     },
     goAhead: () => {
+      startsAtHome = null;
       setBound(null);
       doneGoingHome(pub);
       void startAfresh(lastRoom);
@@ -6446,9 +6461,25 @@ const inRoomNow = (): boolean =>
 function noteEntered(): void {
   void furnishAroundPlayer();
   if (!yjsSync || !inRoomNow()) return;
+  leaveAtStart(yjsSync.roomId);
   lastRoomKeeper.entered(yjsSync.roomId);
   sayOfElsewhere();
   void listRoomHere();
+}
+
+/** 🧬 The player is in the first room of this start. Where they wanted it to be another one than
+ *  they were last in, by START AT HOME or a link, what they carried stays in that. Where the
+ *  game takes them itself they keep it: to where they were on another computer, say. */
+function leaveAtStart(roomId: string): void {
+  if (startIsOver) return;
+  startIsOver = true;
+  if (!clonesCost() || !carriedFrom || roomId === carriedFrom || (roomId !== startsAtHome && roomId !== suppliedUrlPass?.roomId)) return;
+  void leaveIn(carriedFrom).then((stayed) => tellStayed(stayed, knownRoomName(carriedFrom)));
+}
+
+/** …and they hear of it, as after every beam. */
+function tellStayed(stayed: Stayed, room: string): void {
+  if (!isNothing(stayed)) tellNews([{ says: `🧬 ${stayedThere(stayed, room)}` }]);
 }
 
 /** For the phone, once the player is in a room: a room that opens draws the
@@ -6716,9 +6747,13 @@ type RoomSwapResult = "ok" | "busy" | Error;
  *  the HUD shows OFFLINE and callers must not claim "returned to your room". */
 class StrandedOfflineError extends Error {}
 
-/** Per-caller choreography hooks for performRoomSwap. Both run while the
+/** Per-caller choreography hooks for performRoomSwap. All run while the
  *  transit curtain is fully opaque. */
 interface RoomSwapChoreography {
+  /** The last thing in the room the player leaves for that one (🧬 what they
+   *  carry is put down there). They go whatever becomes of it, and wait
+   *  LEAVING_MS for it at most. */
+  beforeLeave?: (roomId: string) => Promise<void>;
   /** Runs after the room state has synced but BEFORE `arrive` stages the
    *  avatar — the seam for any repair the arrival walk-in depends on (the
    *  T1 transit re-seeds a lost birth door here so completeAdapterArrival
@@ -6739,6 +6774,8 @@ interface RoomSwapChoreography {
    *  failure. */
   unseal?: () => void;
 }
+
+const LEAVING_MS = 3_000;
 
 /**
  * The curtain-covered room swap shared by the T1 adapter transit (#30) and
@@ -6788,6 +6825,12 @@ async function performRoomSwap(
     // with no fade. Anything else is covered by the curtain as before.
     sealed = (await choreography.seal?.().catch(() => false)) === true;
     if (!sealed) await transitFadeTo(true);
+    if (choreography.beforeLeave) {
+      await Promise.race([
+        choreography.beforeLeave(target.roomId).catch((err) => console.warn("The last thing to do in the room went wrong:", err)),
+        delay(LEAVING_MS),
+      ]);
+    }
     // Swap watchdog (review fix F3): a stalled leave/join would otherwise
     // hold the opaque curtain forever with all input dead. The timeout
     // throws into the catch below, whose recovery path already handles a
@@ -7446,6 +7489,8 @@ async function transitTo(
  * "beam-in"). On failure the original room is restored and the avatar stays
  * exactly where it was. `toRoomView`: a player looking at the station from
  * outside sees the room on arrival (lookIntoRoom).
+ * 🧬 From the day on that a clone takes anything, only the player goes: what
+ * they carry stays in the room that they leave (leftBehind.ts).
  * FUTURE (map slice): once the map table carries room pins, a used pass will
  * instead drop a pin at the room's location on the map with the access
  * permission attached — travel then goes through the map/doors, and this
@@ -7455,7 +7500,14 @@ async function accessBeamTransport(
   seedString: string,
   toRoomView = false,
 ): Promise<RoomSwapResult> {
-  return performRoomSwap(seedString, {
+  const from = activeBootstrap?.roomId;
+  const name = from ? roomNameNow(from) : "";
+  const left: { stayed?: Stayed } = {};
+  const result = await performRoomSwap(seedString, {
+    beforeLeave: async (to) => {
+      if (!clonesCost() || !from || to === from) return;
+      left.stayed = await leaveThings({ find: spotForThings, around: world.around, official: isOfficialRoom(from) });
+    },
     arrive: () => {
       if (toRoomView) lookIntoRoom();
       world.completeAccessBeamIn();
@@ -7464,6 +7516,23 @@ async function accessBeamTransport(
       /* the avatar never left the origin room — nothing to restage */
     },
   });
+  if (left.stayed) {
+    if (result === "ok") tellStayed(left.stayed, name);
+    else toTakeAgain = left.stayed;
+  }
+  return result;
+}
+
+/** A free spot beside the player for what they had with them. */
+const spotForThings = (item: FurnitureItem): SpawnSpot | null => (item.kind === "cargo-crate" ? spotFacingPlayer : findSpawnSpot)(world, item);
+
+/** What they put down for a trip that came to nothing. They get it back once the room
+ *  that they are in again is here (tendBuilds). */
+let toTakeAgain: Stayed | null = null;
+function tendTripOver(): void {
+  const things = toTakeAgain;
+  toTakeAgain = null;
+  if (things && things.room === activeBootstrap?.roomId) void takeAgain(things, world.around);
 }
 
 /**
@@ -12087,6 +12156,7 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             world.requestDeviceFocus(crate);
           },
+          roomName: knownRoomName,
           freeDrawer: () => world && freeDrawerNear(world.getPlayer().getPosition()),
           toDrawer: (berth) => {
             putPhoneAway();
@@ -15027,7 +15097,7 @@ function paintVatPage(now: VatTripFacts): void {
   const [title, text, yes, others, list, note] = ["title", "text", "yes", "others", "list", "note"].map((part) => document.getElementById(`vat-ask-${part}`));
   if (!title || !text || !yes || !others || !list || !note) return;
   const home = homeAtVat();
-  const ask = vatAskView(now, homeCounts(home) ? vatAsker.answer(home.roomId) : undefined, vatSlow === undefined);
+  const ask = vatAskView(now, homeCounts(home) ? vatAsker.answer(home.roomId) : undefined, vatSlow === undefined, clonesCost() ? staysHere(carriedNow()) : "");
   const says = ask.title ?? "ARE YOU SURE?";
   const off = String(ask.off);
   if (title.textContent !== says || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();

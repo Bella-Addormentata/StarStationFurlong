@@ -9,7 +9,7 @@ import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
 import type { Round } from './swaps';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, forgetMoves, fuelFor, holdJack, inArms, keepPack, madeFor, meltedFor, moveCrated, movePiece, movesMade, noteOver, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, waysOver, withPack } from './orePack';
+import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fetchLeft, forgetLeft, forgetMoves, fuelFor, holdJack, inArms, keepPack, leaveArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, noteOver, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, waiting, waysOver, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -549,6 +549,46 @@ describe('the ore pack', () => {
     // Nothing of it is lost, and there is room again as soon as one of them has.
     forgetMoves(movesMade().moves.slice(7, 8));
     expect([up(), inArms()?.id, movesMade().moves.length]).toEqual([257, 'lamp', 256]);
+  });
+
+  it('🧬 has what its player had in their arms waiting in the room that they beamed out of, until they have it again', () => {
+    const [chair, jack]: Carried[] = [{ kind: 'armchair-left', id: 'chair', room: 'home' }, { kind: 'pallet-jack', id: 'jack', room: 'home', load: { kind: 'sofa-back', id: 'sofa', room: 'home' } }];
+    expect([leaveArms('home'), waiting()]).toEqual([null, []]);
+    for (const [arms, room] of [[chair, 'home'], [jack, 'annex'], [chair, 'home']] as const) {
+      store.set(KEY, JSON.stringify({ ...JSON.parse(store.get(KEY) ?? '{"id":"p"}'), arms }));
+      expect([leaveArms(room), inArms()]).toEqual([arms, null]);
+    }
+    expect(waiting()).toEqual([{ n: 1, room: 'home', what: chair }, { n: 2, room: 'annex', what: jack }, { n: 3, room: 'home', what: chair }]);
+    expect([fetchLeft(2), inArms(), waiting().map(({ n }) => n)]).toEqual([jack, jack, [1, 3]]);
+    // Nothing goes into full arms, nor is anything fetched twice.
+    expect([fetchLeft(1), waiting().length]).toEqual([null, 2]);
+    leaveArms('home');
+    expect([fetchLeft(2), fetchLeft(4), waiting().map(({ n }) => n)]).toEqual([null, jack, [1, 3]]);
+    // And neither happens where that cannot be kept.
+    full = true;
+    expect([leaveArms('home'), inArms(), waiting().length]).toEqual([null, jack, 2]);
+  });
+
+  it('🧬 reads what waits as far as it makes sense', () => {
+    const chair = { kind: 'armchair-left', id: 'chair', room: 'home' };
+    const good = { n: 2, room: 'home', what: chair };
+    store.set(KEY, JSON.stringify({ id: 'p', waits: [null, 7, { ...good, n: 'x' }, { ...good, room: 7 }, { ...good, what: { kind: 'dragon' } }, good, { ...good, what: null }] }));
+    expect(waiting()).toEqual([good]);
+    for (const junk of ['x', {}, 7, null]) {
+      store.set(KEY, JSON.stringify({ id: 'p', iron: 3, waits: junk }));
+      expect([waiting(), readPack()]).toEqual([[], oreOf({ iron: 3 })]);
+    }
+  });
+
+  it('🧬 forgets that a crate is what its player left, and nothing else about it', () => {
+    const label: CrateLabel = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [], left: true };
+    store.set(KEY, JSON.stringify({ iron: 5 }));
+    moveCrated({ id: 'crate-1', label }, 'home', 'in', oreOf({ iron: 5 }), () => ({ in: noOre(), out: noOre() }));
+    const book = cratedAll().crates.get('crate-1')!;
+    forgetLeft('crate-1');
+    forgetLeft('crate-2');
+    const { left: _, ...rest } = label;
+    expect([book.label, [...cratedAll().crates]]).toEqual([label, [['crate-1', { ...book, label: rest }]]]);
   });
 
   it('reads nothing that makes no sense in its player’s arms, or as moved', () => {
