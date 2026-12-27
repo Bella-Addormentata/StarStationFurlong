@@ -6,12 +6,17 @@
  * the day on that a clone takes anything (cloneCost.ts); this is kept from before, so
  * that there is something to choose from by then.
  *
+ * And when a station last gave them a clone in which module: who comes back there within
+ * RETURN_MS has nothing taken again.
+ *
  * Kept on this computer under the player's key, as their home is (playerHome.ts).
  * Pinned by vatHistory.test.ts.
  */
+import { RETURN_MS } from './cloneCost';
 import type { PlayerHome } from './playerHome';
 
 const KEY = 'ssf-vats-used';
+const PAID = 'ssf-clones-paid';
 /** More than anybody looks through. */
 const MAX = 24;
 
@@ -46,5 +51,27 @@ export function noteVatUsed(pub: string, vat: VatUsed): void {
     localStorage.setItem(KEY, JSON.stringify({ v: 1, pub, vats: vats.slice(0, MAX) }));
   } catch {
     /* privacy mode: there is none to choose from */
+  }
+}
+
+function paidIn(pub: string, now: number): Array<[string, number]> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PAID) ?? 'null') as { pub?: unknown; rooms?: unknown } | null;
+    // (One of later than now is by a clock that was wrong then.)
+    return saved?.pub === pub ? Object.entries(saved.rooms ?? {}).filter((room): room is [string, number] => typeof room[1] === 'number' && room[1] <= now && now - room[1] < RETURN_MS) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** When the station of this module last gave them a clone there, if that still counts. */
+export const clonePaidAt = (pub: string, roomId: string, now = Date.now()): number | undefined => paidIn(pub, now).find(([id]) => id === roomId)?.[1];
+
+/** It does now. */
+export function noteClonePaid(pub: string, roomId: string, now = Date.now()): void {
+  try {
+    localStorage.setItem(PAID, JSON.stringify({ v: 1, pub, rooms: Object.fromEntries([...paidIn(pub, now), [roomId, now]]) }));
+  } catch {
+    /* privacy mode: it is taken again */
   }
 }

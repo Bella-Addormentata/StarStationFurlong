@@ -1,8 +1,8 @@
 /**
- * 🧬 What the station the player is on has for clones (cloneHere.ts), and ice put in at a
- * vat (vatStock.ts).
+ * 🧬 What a station has for clones and gives for one (cloneHere.ts), and ice put in at a vat
+ * (vatStock.ts).
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const packs = vi.hoisted(() => {
   const kept = new Map<string, string>();
@@ -15,18 +15,23 @@ const packs = vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
-import { leaveAir, setAirHere } from './airState';
-import { tryCloneRules } from './cloneCost';
-import { cloneStoresHere } from './cloneHere';
+import { leaveAir, setAirHere, setAirLook } from './airState';
+import { RETURN_MS, tryCloneRules } from './cloneCost';
+import { beamTerms, cloneStoresHere, cloneStoresOf, payForClone } from './cloneHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import type { FurnitureKind } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { readPack } from './orePack';
 import { setGridHere } from './powerState';
-import type { AirHere } from './stationAir';
+import { DEFAULT_STATION } from './defaultStation';
+import type { GasWord } from './gasWords';
+import type { PowerNews } from './power';
+import { airAndPowerAt, type AirHere } from './stationAir';
+import { readAtlas, type AtlasEntry } from './stationAtlas';
 import type { GridPower } from './stationPower';
-import { bindWaterDoc, noteMelted } from './waterDoc';
+import { bindWaterDoc, noteMelted, vatsHere, waterOf } from './waterDoc';
+import { iceToFill } from './water';
 import { setWaterBeside, waterIn } from './waterHere';
 import { vatStock } from './vatStock';
 
@@ -39,11 +44,12 @@ const grid = (held?: number): GridPower => ({
   ...(held !== undefined && { hydrogen: { held, hold: 10_000, gives: 0, most: 0, takes: 0, rate: 0, tanks: [] } }),
 });
 const put = (id: string, kind: FurnitureKind): void => writeFurnitureItem({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
-const enter = (free = false): void => {
+const enter = (free = false): Y.Doc => {
   const doc = new Y.Doc();
   bindModuleBuildDoc(doc, 'spa');
   bindWaterDoc(doc, free);
   bindFurnitureDoc(doc);
+  return doc;
 };
 const words = (id: string, free = false): string => vatStock(id, free)!.html().replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 
@@ -115,4 +121,145 @@ it('ice goes in at the vat, as much as it takes, out of the pack', async () => {
   setRoomStateArrivedCheck(() => true);
   expect(readPack().ice).toBe(7);
   expect(other.html()).toContain('still coming in');
+});
+
+const NOW = Date.now();
+const HOUR = 3_600_000;
+const word = (held: number, hold: number, rate = 0): GasWord => ({ held, hold, rate, at: NOW });
+/** A module as the station's map has it, joined to these. */
+const module = (roomId: string, power: Partial<PowerNews>, more: Partial<AtlasEntry> = {}, ...joined: string[]): AtlasEntry => ({
+  roomId, name: roomId, dims: { cols: 2, rows: 2 }, lastSeen: NOW, ...more,
+  doors: Object.fromEntries(joined.map((id) => [`d-${id}`, { targetRoomId: id, targetSeed: '', farDoor: `d-${roomId}` }])) as AtlasEntry['doors'],
+  power: { use: 1000, make: 9000, at: NOW, ...power },
+});
+/** With CO₂ and hydrogen in its tanks. */
+const gas = (co2: GasWord, hydrogen: GasWord): Partial<AtlasEntry> => ({ co2, hydrogen });
+const FULL = { co2Tank: 48_000, split: 2000, fuelCells: 5000, tank: 10_000 };
+
+describe('another station', () => {
+  /** A copy of a room there, with what stands in it and the modules of its station. */
+  const copyOf = (things: Record<string, FurnitureKind>, ...modules: AtlasEntry[]): Y.Doc => {
+    const doc = new Y.Doc();
+    for (const [id, kind] of Object.entries(things)) doc.getMap('furniture').set(id, { id, kind });
+    for (const { lastSeen, ...entry } of modules) doc.getMap('atlas').set(entry.roomId, { ...entry, updatedAt: lastSeen });
+    return doc;
+  };
+
+  it('has what all its joined modules have, with the vats in any of them', () => {
+    const doc = copyOf({ old: 'clone-vat', new: 'clone-vat' },
+      module('den', FULL, gas(word(9_500, 48_000), word(2000, 10_000)), 'lab'),
+      module('lab', { ...FULL, vats: 1, water: { brought: 7, pools: [] } }, gas(word(4_000, 48_000), word(3500, 10_000)), 'den'),
+      module('far', { ...FULL, vats: 5, water: { brought: 90, pools: [] } }));
+    doc.getMap('water').set('pack:start', 4);
+    doc.getMap('water').set('pool:new', 5);
+    expect(cloneStoresOf(doc, 'den', NOW)).toEqual({ vats: 3, full: 1, ice: 11, co2: 13, hydrogen: 5500 });
+  });
+
+  it('has what its tanks hold by now, and what its plants leave', () => {
+    const doc = copyOf({ rack: 'plant-rack', vat: 'clone-vat' }, module('den', FULL, gas(word(0, 48_000), word(1000, 10_000, 500))));
+    doc.getMap('water').set('pack:start', 40);
+    doc.getMap('water').set('pool:rack', 3);
+    doc.getMap('water').set('pool:vat', 1);
+    expect(cloneStoresOf(doc, 'den', NOW + 2 * HOUR)).toMatchObject({ ice: 40 - iceToFill('plant-rack'), hydrogen: 2000 });
+  });
+
+  it('is known by an empty copy to have nothing', () => {
+    expect(beamTerms(new Y.Doc(), 'den', NOW)).toEqual({ terms: 'no vat', stores: { vats: 0, full: 0, ice: 0, co2: 0, hydrogen: 0 } });
+  });
+
+  it('makes a clone where it has a vat and all that it takes, or one that stands full', () => {
+    const has = gas(word(8000, 48_000), word(5000, 10_000));
+    const terms = (doc: Y.Doc): string => beamTerms(doc, 'den', NOW).terms;
+    expect(terms(copyOf({ old: 'clone-vat' }, module('den', {})))).toBe('paid');
+    const used = copyOf({ old: 'clone-vat' }, module('den', FULL, has));
+    used.getMap('water').set('pool:old', 1);
+    expect(terms(used)).toBe('short');
+    used.getMap('water').set('pack:start', 5);
+    expect(terms(used)).toBe('paid');
+    expect(terms(copyOf({}, module('den', FULL, has)))).toBe('no vat');
+  });
+
+  it('is the official one, or was paid a moment ago: free', () => {
+    const doc = copyOf({}, module('den', {}));
+    expect(beamTerms(doc, DEFAULT_STATION.welcomeRoomId as string, NOW).terms).toBe('free');
+    packs.set('ssf-clones-paid', JSON.stringify({ v: 1, pub: '', rooms: { den: NOW - 1000 } }));
+    // (By whoever plays here: this one has another key.)
+    expect(beamTerms(doc, 'den', NOW).terms).toBe('no vat');
+  });
+});
+
+describe('the clone that the player is now', () => {
+  let doc: Y.Doc;
+  /** The station they came out on: its map, its tanks, and what is worked out of them. */
+  const arrive = (co2: number, hydrogen: number): void => {
+    packs.set('ssf-station-atlas', JSON.stringify({ spa: module('spa', FULL, gas(word(co2, 48_000), word(hydrogen, 10_000))) }));
+    const look = (): void => {
+      const { air: airIn, power } = airAndPowerAt(readAtlas(), 'spa', { cols: 2, rows: 2 }, 1, Date.now());
+      setAirHere(airIn);
+      setGridHere(power);
+    };
+    setAirLook(look);
+    look();
+  };
+  const left = (): object => cloneStoresHere()!;
+
+  beforeEach(() => {
+    doc = enter();
+    put('new', 'clone-vat');
+    arrive(20_000, 9000);
+  });
+  afterEach(() => setAirLook(() => {}));
+
+  it('is made of what its station gives, which is gone then', async () => {
+    noteMelted('a', 12);
+    expect(left()).toMatchObject({ full: 0, ice: 12, co2: 20, hydrogen: 9000 });
+    expect(await payForClone('spa', 'new')).toEqual({ ice: 5, co2: 8, hydrogen: 5000 });
+    expect(left()).toMatchObject({ vats: 1, ice: 7, co2: 12, hydrogen: 4000 });
+    // And a second one of the same player counts beside the first.
+    expect(await payForClone('spa', 'new')).toEqual({ ice: 5, co2: 8, hydrogen: 4000 });
+    expect(left()).toMatchObject({ ice: 2, co2: 4, hydrogen: 0 });
+    expect([...doc.getMap('water').keys()].filter((key) => key.startsWith('took:'))).toHaveLength(1);
+  });
+
+  it('goes without what somebody else was faster with, and leaves the plants theirs', async () => {
+    put('rack', 'plant-rack');
+    noteMelted('a', waterOf(doc).pools.find(({ first }) => first)!.needs + 2);
+    arrive(3_400, 0);
+    expect(await payForClone('spa', 'new')).toEqual({ ice: 2, co2: 3, hydrogen: 0 });
+    expect(waterIn('rack')).toMatchObject({ wants: 0 });
+    expect(await payForClone('spa', 'new')).toEqual({ ice: 0, co2: 0, hydrogen: 0 });
+  });
+
+  it('empties the vat that they came out of where it stood full from before, and takes nothing else', async () => {
+    tryCloneRules(false);
+    put('old', 'clone-vat');
+    put('older', 'clone-vat');
+    tryCloneRules(true);
+    noteMelted('a', 12);
+    expect(vatsHere()).toEqual({ vats: ['new', 'old', 'older'], full: ['old', 'older'] });
+    expect(await payForClone('spa', 'older')).toEqual({ ice: 0, co2: 0, hydrogen: 0, full: true });
+    expect(vatsHere().full).toEqual(['old']);
+    expect(left()).toMatchObject({ co2: 20, hydrogen: 9000 });
+    // Out of which one isn't known: another one that stands full.
+    expect(await payForClone('spa', null)).toMatchObject({ full: true });
+    expect([vatsHere().full, await payForClone('spa', 'old')]).toEqual([[], { ice: 5, co2: 8, hydrogen: 5000 }]);
+  });
+
+  it('is paid for once the room is there, and never by another one', async () => {
+    setRoomStateArrivedCheck(() => false);
+    expect(await payForClone('spa', 'new')).toBeNull();
+    setRoomStateArrivedCheck(() => true);
+    expect(await payForClone('den', 'new')).toBeNull();
+    leaveAir();
+    expect(await payForClone('spa', 'new')).toBeNull();
+    expect(doc.getMap('water').size).toBe(1); // (the vat's own place in the line for water)
+  });
+
+  it('comes back within ten minutes for nothing', async () => {
+    const copy = new Y.Doc();
+    const terms = (now: number): string => beamTerms(copy, 'spa', now).terms;
+    expect(terms(NOW)).toBe('no vat');
+    await payForClone('spa', 'new', NOW);
+    expect([terms(NOW + RETURN_MS - 1), terms(NOW + RETURN_MS)]).toEqual(['free', 'no vat']);
+  });
 });

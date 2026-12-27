@@ -10,7 +10,8 @@
  * does what is theirs in a trunk that is gone (trunksHere.ts), 🏬 and what the room got of what
  * others put in its racks, for who may edit it (warehouseHere.ts), 📮 and what the player earned
  * here (payHere.ts). ✋ And it is where who has no keyboard starts to pick something up, and 🛒 where
- * everybody gets a pallet jack (armsUI.ts).
+ * everybody gets a pallet jack (armsUI.ts). 🧬 What the player had with them as they beamed out of
+ * this room comes back from here, and it says where else something of theirs waits (leftBehind.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
  * What it says is pinned by packApp.test.ts.
@@ -18,12 +19,13 @@
 
 import { JACK } from './arms';
 import type { Held } from './arms';
-import { MANY_CRATES, withThem } from './armsBar';
+import { MANY_CRATES, staysWords, wasWithThem, withThem } from './armsBar';
 import { cargoList } from './cargo';
-import { CRATE_LIMIT, isCrate, isSack, isTrunk, mayOpen } from './crates';
+import { waitsThere } from './cloneTrip';
+import { CRATE_LIMIT, isCrate, isLeftBy, isSack, isTrunk, mayOpen } from './crates';
 import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
-import { mayPutOut, newCrate, putOutAgain, takeShare } from './cratesHere';
+import { mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
 import type { FindSpot, NotOut } from './cratesHere';
 import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, owesLine } from './cratePanel';
 import type { Amount } from './cratePanel';
@@ -34,10 +36,12 @@ import { freightWords, goesTo } from './freight';
 import { takenAlong } from './freightHere';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
+import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
 import { ORES, noOre, oreList, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
+import type { Waiting } from './orePack';
 import { earned, takePay } from './payHere';
 import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
@@ -82,6 +86,10 @@ export interface PackPage {
   share: OreCount;
   /** 📮 What they earned here by bringing crates, and have not taken yet. */
   earned: Crate;
+  /** 🧬 What they had in their arms as they beamed out of here, and what waits for them in other
+   *  rooms, in words. */
+  waits: readonly Waiting[];
+  elsewhere: readonly string[];
   /** The player's key. */
   me: string;
   /** May the player put out one that was put away? */
@@ -144,6 +152,17 @@ const payCard = ({ earned, pack }: PackPage): string => box('<b>WHAT YOU EARNED 
   insideLine(earned), owesLine(earned), ...(oreTotal(earned.ore) > 0 ? [panelLine('It is for the crates that you brought.'), emptying({ id: 'pay' }, 'TAKE IT', pack)] : []),
 ]);
 
+/** 🧬 What the player had in their pack as they beamed out of here… */
+const leftCard = (crate: Crate, { pack, mayPutOut: may }: PackPage): string => card('YOU LEFT THIS HERE', crate, [
+  packRoom(pack) > 0 ? panelButton('TAKE IT BACK', `back:${crate.id}`) : panelLine('Your pack is full.', PANEL_BAD),
+  may(crate) ? panelButton('PUT IT OUT IN A CRATE', `out:${crate.id}`) : '',
+]);
+/** …and in their arms, or on their pallet jack. */
+const waitCard = ({ n, what }: Waiting, { arms }: PackPage): string => box('<b>YOU LEFT THIS HERE</b>', [
+  panelLine(wasWithThem(what), 'color:#e0e2ee;'),
+  arms ? panelLine(staysWords(arms.kind !== JACK ? 'full' : arms.load ? 'loaded' : 'second'), PANEL_BAD) : panelButton('TAKE IT BACK', `wait:${n}`),
+]);
+
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
 function givePart({ pack, people, to, amount, gives, left, notGiven, swaps: on }: PackPage): string {
   if (oreTotal(pack) === 0 || people.length === 0) return '';
@@ -179,8 +198,9 @@ function armsPart(arms: Held | null): string {
 export function packPageHtml(page: PackPage): string {
   const { pack, arms, me, refused } = page;
   const held = oreTotal(pack);
+  const left = page.crates.filter((crate) => isLeftBy(crate, me));
   // (An empty one that was put away is of no interest to anybody.)
-  const here = page.crates.filter((crate) => isCrate(crate.id) && (crate.stands || page.mayPutOut(crate)));
+  const here = page.crates.filter((crate) => isCrate(crate.id) && !left.includes(crate) && (crate.stands || page.mayPutOut(crate)));
   // (🏬 Of those in racks that the player can't open there may be a great many.)
   const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me) && !goesTo(label));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
@@ -191,6 +211,9 @@ export function packPageHtml(page: PackPage): string {
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
     ...ORES.filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
+    ...left.map((crate) => leftCard(crate, page)),
+    ...page.waits.map((one) => waitCard(one, page)),
+    ...page.elsewhere.map((words) => panelLine(`🧬 ${esc(words)}`)),
     givePart(page),
     page.noMat ? panelLine(page.noMat, PANEL_BAD) : '',
     ...page.swaps.map(swapCard),
@@ -237,6 +260,9 @@ export interface PackAppDeps {
   findMat(friend: Named): FindSpot;
   /** Units that the ship around them can still carry (devices.ts cargoLeft). */
   left(): number;
+  /** 🧬 What this computer calls a room, or '' for one that it knows no name of, or null for one
+   *  that was taken apart, with all that was in it. */
+  roomName(id: string): string | null;
 }
 
 let show: (() => void) | null = null;
@@ -255,13 +281,21 @@ function friend(people: readonly Named[]): Named | null {
   return people.find(({ key }) => key === to) ?? null;
 }
 
+function waitElsewhere(): string[] {
+  return [...leftElsewhere()].flatMap(([room, things]) => {
+    const name = deps.roomName(room);
+    return name === null ? [] : [waitsThere(things, name)];
+  });
+}
+
 function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
-    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(),
+    waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -276,6 +310,14 @@ async function press(what: string): Promise<void> {
   else if (verb === 'empty') {
     const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
     if (typeof out === 'string') refused = moveRefusal(out);
+  }
+  else if (verb === 'back') {
+    const out = await takeBack(of);
+    if (typeof out === 'string') refused = moveRefusal(out);
+  }
+  else if (verb === 'wait') {
+    const why = await fetchWaiting(Number(of));
+    if (why) refused = staysWords(why);
   }
   else if (verb === 'to') to = of;
   else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;

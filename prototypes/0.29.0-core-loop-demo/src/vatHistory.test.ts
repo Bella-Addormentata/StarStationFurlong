@@ -8,7 +8,8 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { noteVatUsed, vatsUsed } = await import('./vatHistory');
+const { clonePaidAt, noteClonePaid, noteVatUsed, vatsUsed } = await import('./vatHistory');
+const { RETURN_MS } = await import('./cloneCost');
 
 const ME = 'key-of-robin';
 const vat = (roomId: string, at: number, name = '', pass: string | null = null) => ({ roomId, name, pass, at });
@@ -52,4 +53,20 @@ it('is none where it can not be kept, or makes no sense', () => {
   stored.set('full', '');
   noteVatUsed(ME, vat('den', 1));
   expect(vatsUsed(ME)).toEqual([]);
+});
+
+it('knows for ten minutes which stations gave them a clone, and when', () => {
+  noteClonePaid(ME, 'den', 1000);
+  noteClonePaid(ME, 'spa', 5000);
+  expect([clonePaidAt(ME, 'den', 5000), clonePaidAt(ME, 'spa', 5000), clonePaidAt(ME, 'lab', 5000), clonePaidAt('key-of-wren', 'den', 5000)]).toEqual([1000, 5000, undefined, undefined]);
+  expect([clonePaidAt(ME, 'den', 1000 + RETURN_MS), clonePaidAt(ME, 'spa', 1000 + RETURN_MS)]).toEqual([undefined, 5000]);
+  // What is over is not kept any longer.
+  noteClonePaid(ME, 'lab', 1000 + RETURN_MS);
+  expect(Object.keys(JSON.parse(stored.get('ssf-clones-paid')!).rooms)).toEqual(['spa', 'lab']);
+  // One of a clock that was ahead counts for nothing.
+  expect(clonePaidAt(ME, 'lab', RETURN_MS)).toBeUndefined();
+  for (const bad of ['{', '3', `{"pub":"${ME}","rooms":7}`, `{"pub":"${ME}","rooms":{"den":"x"}}`]) {
+    stored.set('ssf-clones-paid', bad);
+    expect(clonePaidAt(ME, 'den', 2000)).toBeUndefined();
+  }
 });

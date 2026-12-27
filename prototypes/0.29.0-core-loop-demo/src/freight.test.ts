@@ -38,6 +38,12 @@ describe('a crate that is sent somewhere', () => {
     expect([lifted(there, 'cy-key'), lifted({ ...more(1), came: cy }, 'cy-key'), lifted(more(2), 'bo-key')]).toEqual([more(1), more(2), more(2)]);
   });
 
+  it('🧬 is no longer what somebody left where they beamed out, once it is picked up or sent', () => {
+    const left = true as const;
+    expect([lifted({ ...label, left }, 'ann-key'), lifted({ ...there, left }, 'bo-key'), lifted({ ...there, left }, 'cy-key')]).toEqual([label, label, lifted(there, 'cy-key')]);
+    expect([sent({ ...label, left }, moon, 9), sent({ ...label, left }, null, 9)]).toEqual([going, label]);
+  });
+
   it('says who brought it once it is there, whoever that was', () => {
     expect([broughtBy(going, cy, noOre()), broughtBy(going, ann, noOre())]).toEqual([there, { ...going, came: ann }]);
   });

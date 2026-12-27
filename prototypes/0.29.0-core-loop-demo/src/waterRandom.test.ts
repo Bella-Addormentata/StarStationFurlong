@@ -3,7 +3,7 @@
  *  then, or are closed before the others heard from them. In a random order they
  *  dig ice, melt it, take some out again, make fuel of it, and put pools, racks and
  *  water tanks in and take them out. Once all have heard from each other, every ice
- *  that was dug is there once. */
+ *  that was dug is there once. And so it is where clones are made of it (cloneHere.ts). */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +18,9 @@ const packs = vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
+import { leaveAir, setAirHere } from './airState';
+import { CLONE_TAKES, tryCloneRules } from './cloneCost';
+import { payForClone } from './cloneHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindExteriorDoc, putOnHull, readHullTanks, takeOffHull } from './exteriorDoc';
 import { FURNITURE, type FurnitureItem, type FurnitureKind } from './furniture';
@@ -29,6 +32,7 @@ import { fuelFromIce, fuelFromWater, settleIceFuel, tanksHere } from './iceFuelH
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { packRoom, readPack, stowOre } from './orePack';
+import { setGridHere } from './powerState';
 import { bindShipDoc, writeFuelLevel } from './shipDoc';
 import type { WaterHere } from './water';
 import { bindWaterDoc, ownWater } from './waterDoc';
@@ -49,6 +53,8 @@ const KINDS: readonly FurnitureKind[] = ['classic-pool', 'hot-tub', 'plant-rack'
 /** What they do (Station.step) where it is about what is burnt: that, and fuel out of
  *  water, more often than not. */
 const FLYING = [0, 2, 2, 6, 6, 6, 6, 10, 10, 10, 10, 11];
+/** …and where it is about clones. */
+const CLONING = [0, 0, 2, 2, 4, 8, 8, 8, 10, 11, 12, 12];
 
 /** Numbers in [0, 1) that a seed gives, the same each time. */
 function draws(seed: number): () => number {
@@ -74,7 +80,7 @@ class Station {
   private clients = 0;
   private things = 0;
 
-  constructor(readonly seed: number, private readonly how: { inTouch?: boolean; oneFlies?: boolean } = {}) {
+  constructor(readonly seed: number, private readonly how: { inTouch?: boolean; oneFlies?: boolean; clones?: boolean } = {}) {
     const draw = draws(seed);
     this.pick = (n) => Math.floor(draw() * n);
     packs.of = PLAYER.map(() => new Map<string, string>());
@@ -133,7 +139,7 @@ class Station {
     const had = waterHere();
     const ids = ownWater().ids;
     const what = pick(12);
-    switch (this.how.oneFlies ? FLYING[what] : what) {
+    switch (this.how.oneFlies ? FLYING[what] : this.how.clones ? CLONING[what] : what) {
       case 0: case 1: {
         const units = Math.min(packRoom(), 1 + pick(50));
         for (let i = 0; i < units; i++) stowOre('ice');
@@ -159,7 +165,8 @@ class Station {
       case 7: did(`makes fuel of ${await fuelFromIce()}`); break;
       case 8: {
         const id = pick(2) === 0 ? ids[pick(ids.length || 1)] : undefined;
-        const item: FurnitureItem = { id: `t${++this.things}`, kind: KINDS[pick(3)], pos: { x: 0, z: 0 }, rot: 0, movable: true };
+        const kinds: readonly FurnitureKind[] = this.how.clones ? [...KINDS, 'clone-vat'] : KINDS;
+        const item: FurnitureItem = { id: `t${++this.things}`, kind: kinds[pick(kinds.length)], pos: { x: 0, z: 0 }, rot: 0, movable: true };
         if (id) deleteFurnitureItem(id);
         else writeFurnitureItem(item);
         did(id ? `${id} goes` : `a ${item.kind} comes, ${item.id}`);
@@ -187,6 +194,15 @@ class Station {
         settleIceFuel();
         break;
       }
+      case 12: {
+        const plants = ({ has }: WaterHere): number[] => has.filter((_, i) => ownWater().pools[i].first);
+        const theirs = plants(had);
+        const { ice } = (await payForClone(room, null))!;
+        did(`comes out as a clone of ${ice}`);
+        // (The plants keep theirs, and a clone is never made of more than there is.)
+        if (this.how.inTouch) expect([ice, waterHere().forClones, plants(waterHere())], log.join('\n')).toEqual([Math.min(CLONE_TAKES.ice, had.forClones), had.forClones - ice, theirs]);
+        break;
+      }
       default:
         if (this.how.inTouch || pick(3) > 0) {
           const other = (who + 1 + pick(3)) % 4;
@@ -207,6 +223,10 @@ class Station {
       });
     }
     this.meetAll();
+  }
+  /** …and what of it the clones are. */
+  cloned(who: number): number {
+    return sumOf(this.docs[who].flatMap((doc) => [...doc.getMap<number>('water')].map(([key, ice]) => (/^took:.*\.vat$/.test(key) ? ice : 0))));
   }
   /** Where all the ice is by now, as game `who` has it. */
   where(who: number): { packs: number[]; water: number[]; fuel: number[] } {
@@ -285,6 +305,29 @@ describe('💧 the water of a station and a ship', () => {
       burnt += sumOf(station.burnt);
     }
     expect(burnt).toBeGreaterThan(0);
+  }, LIMIT_MS);
+
+  it('has it once where clones are made of it as well, which take no more than the plants leave', async () => {
+    tryCloneRules(true);
+    setAirHere({ players: 1, here: 1, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0 });
+    setGridHere({ modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0 });
+    let cloned = 0;
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const station = new Station(seed, { clones: true, inTouch: seed % 2 === 0 });
+      for (let i = 0; i < STEPS; i++) await station.step();
+      station.meetAll();
+      station.settle();
+      station.settle();
+      const all = station.where(0);
+      const log = [...station.log, JSON.stringify({ dug: station.dug, cloned: station.cloned(0), ...all })].join('\n');
+      for (const who of [1, 2, 3]) expect(station.where(who), log).toEqual(all);
+      expect(sumOf([...all.packs, ...all.water, ...all.fuel]) + station.cloned(0), log).toBe(station.dug);
+      cloned += station.cloned(0);
+    }
+    expect(cloned).toBeGreaterThan(100);
+    tryCloneRules(false);
+    leaveAir();
+    setGridHere(null);
   }, LIMIT_MS);
 
   it('never gives out more than went in there, nor takes in more than has room, while all are in touch', async () => {

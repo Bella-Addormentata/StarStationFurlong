@@ -1,9 +1,16 @@
 /** 🧬 BACK TO MY CLONE VAT on the SpacePhone: what a press does, what the button says, and what it asks first. */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { CloneStores, CloneTerms } from './cloneCost';
 import { vatAskView, vatButtonView, vatTripStep, type VatTripFacts } from './vatTrip';
 
 const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+const body = (from: string, to = '\n}', text = main): string => {
+  const at = text.indexOf(from);
+  expect(at, from).toBeGreaterThan(0);
+  return text.slice(at, text.indexOf(to, at));
+};
+
 
 const facts = (f: Partial<VatTripFacts> = {}): VatTripFacts => ({
   home: { name: 'The Den' },
@@ -77,9 +84,52 @@ describe('what the phone asks before the trip', () => {
   });
 });
 
+describe('the question from the day on that a clone takes something', () => {
+  const vat = (terms: CloneTerms, stores: Partial<CloneStores> = {}) => ({ terms, stores: { vats: 1, full: 0, ice: 9, co2: 9, hydrogen: 9000, ...stores } });
+
+  it('says what the station at home gives for it', () => {
+    for (const at of [facts(), facts({ hosted: true })]) {
+      expect(vatAskView(at, vat('paid'))).toEqual({
+        text: 'You leave this room and wake up in your clone vat in The Den. The station there gives 5 ice, 8 CO₂ and 5 kWh of hydrogen for your clone.', off: false });
+      expect(vatAskView(at, vat('paid', { full: 1 })).text).toContain('The vat there stands full, so your clone takes nothing else.');
+      expect(vatAskView(at, vat('free'))).toEqual({ text: 'You leave this room and wake up in your clone vat in The Den.', off: false });
+    }
+  });
+
+  it('has the other vats instead where the one at home is not ready, or does not answer', () => {
+    expect(vatAskView(facts(), vat('short', { ice: 1, co2: 8, hydrogen: 0 }))).toEqual({
+      title: 'YOUR VAT IS NOT READY',
+      text: "The Den can't make a clone now: it needs 4 ice and 5 kWh of hydrogen. You can still go there by ship, by ferry or through a door.",
+      off: true, others: true });
+    expect(vatAskView(facts({ home: { name: '' } }), vat('no vat', { vats: 0 })).text).toBe(
+      'Your home has no clone vat, so nobody can beam there. Go there by ship, by ferry or through a door.');
+    expect(vatAskView(facts(), 'silent')).toEqual({
+      title: 'NO ANSWER', text: "The Den doesn't answer. Try again once a computer that has it is on.", off: true, others: true });
+  });
+
+  it('has them too while the home takes its time to answer, but not at once', () => {
+    const asking = { title: 'ONE MOMENT', text: 'Asking The Den whether its clone vat is ready.', off: true };
+    expect(vatAskView(facts(), 'asking')).toEqual(asking);
+    expect(vatAskView(facts(), 'asking', true)).toEqual({ ...asking, others: true });
+  });
+
+  it('says what stays here, wherever they go, but not where they go nowhere', () => {
+    const stays = '12 ice stays here until you come back.';
+    expect(vatAskView(facts({ hosted: true }), undefined, false, stays).text).toBe(`You leave this room and wake up in your clone vat in The Den. ${stays}`);
+    expect(vatAskView(facts(), undefined, false, stays).text).toMatch(new RegExp(` ${stays}$`));
+    for (const its of ['asking', 'silent', vat('paid'), vat('short')] as const) expect(vatAskView(facts(), its, false, stays).text).toMatch(new RegExp(`\\. ${stays}$`));
+    for (const f of [facts({ here: true, hosted: true }), facts({ home: null, pass: false }), facts({ pass: false })]) expect(vatAskView(f, undefined, false, stays).text).not.toContain('12 ice');
+  });
+
+  it('is as before in the home itself, which takes nothing, and where nothing leads there', () => {
+    expect(vatAskView(facts({ here: true }), 'silent')).toEqual(vatAskView(facts({ here: true })));
+    expect(vatAskView(facts({ pass: false }), 'silent')).toEqual(vatAskView(facts({ pass: false })));
+  });
+});
+
 describe('the button and its question, on the phone', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const wiring = main.slice(main.indexOf('let vatAskedAt = 0;'), main.indexOf('subscribePasses(paintVatButton);'));
+  const wiring = main.slice(main.indexOf('document.getElementById("phone-vat-btn")?.addEventListener("click", () => {'), main.indexOf('subscribePasses(paintVatButton);'));
   const view = (id: string): string => {
     const at = html.indexOf(`<div id="${id}"`);
     expect(at, id).toBeGreaterThan(0);
@@ -102,26 +152,46 @@ describe('the button and its question, on the phone', () => {
   });
 
   it('takes no double-click for a yes, and goes only on YES', () => {
-    const answer = wiring.slice(wiring.indexOf('for (const yes of'));
+    const answer = wiring.slice(wiring.indexOf('for (const yes of'), wiring.indexOf('"vat-ask-list"'));
     const fresh = answer.indexOf('if (!freshTap(e.detail, performance.now(), vatAskedAt)) return;');
     expect(fresh).toBeGreaterThan(0);
     expect(answer.indexOf('if (yes) void backToMyVat(putPhoneAway);')).toBeGreaterThan(fresh);
     expect(main.split('backToMyVat(').length - 1).toBe(3); // STOP LOOKING, YES and the function itself
   });
-});
 
-const body = (from: string, to = '\n}', text = main): string => {
-  const at = text.indexOf(from);
-  expect(at, from).toBeGreaterThan(0);
-  return text.slice(at, text.indexOf(to, at));
-};
+  it('asks the vats as it opens, and takes a press on one of the others only where that is ready', () => {
+    const press = wiring.slice(0, wiring.indexOf('for (const yes of'));
+    expect(press.indexOf('askVats();')).toBeGreaterThan(0);
+    expect(press.indexOf('askVats();')).toBeLessThan(press.indexOf('showPhoneView("vatask")'));
+    expect(main).toContain('if (id !== "vatask") vatAsker.stop();');
+    const list = wiring.slice(wiring.indexOf('"vat-ask-list"'));
+    const ready = list.indexOf('if (vat.getAttribute("aria-disabled") === "true" || !freshTap(e.detail, performance.now(), vatAskedAt)) return;');
+    expect(ready).toBeGreaterThan(0);
+    expect(list.indexOf('void goToOtherVat(vat.dataset.room ?? "", putPhoneAway);')).toBeGreaterThan(ready);
+    expect(view('phone-app-vat-ask')).toMatch(/id="vat-ask-others" hidden>[\s\S]*id="vat-ask-list"[\s\S]*id="vat-ask-note" hidden>/);
+  });
+
+  it('counts a press as fresh only once the page has stood as it is for a moment', () => {
+    expect(body('function paintVatPage(')).toContain('if (title.textContent !== says || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();');
+  });
+});
 
 describe('the line at the clone vats (vatLine.ts), in main.ts and world.ts', () => {
   const world = readFileSync(new URL('./world.ts', import.meta.url), 'utf8');
 
   it('is asked before every trip into another room, and before the player goes back into the vat at home', () => {
-    expect(body('async function enterRoomFromPass(')).toMatch(/if \(roomId && !\(await turnAtVatOf\(roomId, seed\)\)\) return;\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
+    const trip = body('async function enterRoomFromPass(');
+    expect(trip).toMatch(/const turn = roomId \? await turnAtVatOf\(roomId, seed\) : "free";\s+if \(!turn\) return;\s+if \(typeof turn === "object"\) \{\s+setAccessFeedback\(turn\.refused\);\s+showHint\(turn\.refused, 9000\);[^\n]*\s+return;\s+\}\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
     expect(body('async function backToMyVat(')).toContain('if (await turnAtVatHere()) await wakeInThisRoom();');
+  });
+
+  it('finds out why there is no clone to be had before it hangs up: a line that is closed says nothing', () => {
+    const turn = body('async function turnAtVatOf(');
+    expect(turn).toMatch(/let refused = why\(\);\s+if \(refused\) \{\s+await hangUp\(\);/);
+    const again = turn.indexOf('refused = goes ? why() : "";');
+    expect(again).toBeGreaterThan(turn.indexOf('await vatTurnComes('));
+    expect(turn.indexOf('await hangUp();', again)).toBeGreaterThan(again);
+    expect(turn.indexOf('const last = answer();')).toBeLessThan(again);
   });
 
   it('can be left with STOP WAITING, also by a player without a home', () => {

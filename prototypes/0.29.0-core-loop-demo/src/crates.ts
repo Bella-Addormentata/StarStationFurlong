@@ -26,7 +26,7 @@
 
 import type { Cargo } from './cargo';
 import { hash53 } from './hash53';
-import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
+import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { peerName } from './peerName';
 
@@ -78,6 +78,8 @@ export interface CrateLabel {
   came?: Named;
   /** …and who got what for that, this time or before. */
   paid?: { who: Named; ore: OreCount };
+  /** 🧬 It is what its owner had with them as they beamed out of the room (leftBehind.ts). */
+  left?: true;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -165,6 +167,11 @@ export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: strin
   return mayOpen(label, key) ? ore : leastOre(ore, back);
 }
 
+/** 🧬 Is it something that the player with this key left as they beamed out, and can take back into
+ *  their pack? (Others may have put building materials in.) */
+export const isLeftBy = ({ id, label, ore }: Pick<Crate, 'id' | 'label' | 'ore'>, key: string): boolean =>
+  label.left === true && label.by.key === key && isCrate(id) && ORES.some(({ kind }) => ore[kind] > 0);
+
 /** Who may open it from now on, as somebody says so: nobody, everybody, or one more player, if
  *  one more fits on it, or one fewer, who is on it already. */
 export function opened(opens: CrateLabel['opens'], who: 'nobody' | 'all' | Named): CrateLabel['opens'] {
@@ -215,13 +222,13 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [asNamed(by), asSent(to)];
   if (!owner || !isTime(at)) return null;
   const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
   return {
     by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
-    ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }),
+    ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }),
   };
 }
 

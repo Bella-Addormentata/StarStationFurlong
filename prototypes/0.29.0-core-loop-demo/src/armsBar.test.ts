@@ -2,7 +2,7 @@
 
 import { expect, it } from 'vitest';
 import type { Held } from './arms';
-import { barHtml, noSeatWords, notDownWords, staysWords, withThem, type BarState } from './armsBar';
+import { barHtml, noSeatWords, notDownWords, staysWords, wasWithThem, withThem, type BarState } from './armsBar';
 import type { NotDown, Stays } from './armsHere';
 import type { Cargo } from './cargo';
 import { noOre, oreOf } from './ore';
@@ -29,6 +29,8 @@ it('says what is on a pallet jack, or has the player lift something, or let go o
   const sofa = { held: jack({ kind: 'sofa-back' }), why: null } as const;
   expect([words(sofa), buttons(sofa)]).toEqual(['🛒 On your pallet jack: a sofa. ↻ TURN SET IT DOWN', ['turn', 'down']]);
   expect(withThem(jack(crate(oreOf({ iron: 50 }))))).toBe('🛒 On your pallet jack: a crate with 50 iron ore.');
+  // …or had, before they beamed out.
+  expect([crate(), jack(crate(oreOf({ iron: 50 })))].map(wasWithThem)).toEqual(['✋ An empty crate.', '🛒 A crate with 50 iron ore.']);
   // It takes a moment, and there is nothing to press then.
   expect([words({ lifting: { kind: 'bunk-bed' } }), buttons({ lifting: { kind: 'bunk-bed' } })]).toEqual(['🛒 Lifting a bunk bed… CANCEL', ['cancel']]);
 });

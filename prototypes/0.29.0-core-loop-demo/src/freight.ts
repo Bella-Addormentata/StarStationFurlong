@@ -35,7 +35,7 @@ export const goesTo = ({ to, came }: CrateLabel): Place | null => (to && !came ?
 export const mayCarry = (label: CrateLabel, key: string): boolean => mayOpen(label, key) || goesTo(label) !== null || label.came?.key === key;
 
 /** What it says on it once whose it is sends it there, or, with null, no longer sends it. */
-export function sent({ to: _to, came: _came, pays, paid: _paid, ...label }: CrateLabel, place: Place | null, at: number): CrateLabel {
+export function sent({ to: _to, came: _came, pays, paid: _paid, left: _left, ...label }: CrateLabel, place: Place | null, at: number): CrateLabel {
   return place ? { ...label, to: { ...place, at }, ...(pays && { pays }) } : label;
 }
 
@@ -48,8 +48,8 @@ export const paysTo = (crate: Pick<Crate, 'label' | 'ore'>, key: string): OreCou
 
 /** …once this player has picked it up. If it had arrived, who may open it has got it; and if not
  *  those, it was who brought it, and it is on its way once more. (That pays nothing any more, but
- *  still says who got what.) */
-export function lifted(label: CrateLabel, key: string): CrateLabel {
+ *  still says who got what.) 🧬 And it is no longer what somebody left where they beamed out. */
+export function lifted({ left: _left, ...label }: CrateLabel, key: string): CrateLabel {
   const { to, came, paid, ...rest } = label;
   if (!to || !came) return label;
   return mayOpen(label, key) ? rest : { ...rest, to: { ...to, again: (to.again ?? 0) + 1 }, ...(paid && { paid }) };

@@ -63,8 +63,10 @@ let visit = 0;
 
 const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
 
-/** How much ice a thing takes to fill in this module. */
-const fills = (kind: FurnitureKind): number => (vatsFree && isVat(kind) ? 0 : iceToFill(kind));
+/** How much ice a thing takes to fill in a module, where clones are `free` or not. */
+const fillsIn = (kind: FurnitureKind, free: boolean): number => (free && isVat(kind) ? 0 : iceToFill(kind));
+/** …and in this one. */
+const fills = (kind: FurnitureKind): number => fillsIn(kind, vatsFree);
 
 /** `free`: 🧬 clones take nothing here, whatever the day (cloneCost.ts). */
 export function bindWaterDoc(doc: Y.Doc, free = false): void {
@@ -85,42 +87,57 @@ function ensureMap(): Y.Map<unknown> {
   return boundDoc!.getMap('water');
 }
 
-/** This module's water, the same object for as long as nothing changes. Every entry is
- *  walked: a walk that left off somewhere would leave out what was taken out again, and
- *  something else in another game, which has them in another order. */
+/** This module's water, the same object for as long as nothing changes. */
 export function ownWater(): OwnWater {
   if (!docAlive()) return NONE;
   if (own && cost === clonesCost()) return own;
   cost = clonesCost();
-  const layout = boundDoc!.getMap('furniture');
-  const water = boundDoc!.getMap('water');
+  own = waterOf(boundDoc!, vatsFree);
+  return own;
+}
+
+/** The water of the module that this is a copy of. Every entry is walked: a walk that left
+ *  off somewhere would leave out what was taken out again, and something else in another game,
+ *  which has them in another order. */
+export function waterOf(doc: Y.Doc, free = false): OwnWater {
+  const layout = doc.getMap('furniture');
+  const water = doc.getMap('water');
   const kindOf = (id: string): FurnitureKind => (layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind);
   let all = 0;
   const pools: Array<PoolNews & { id: string }> = [];
   for (const [key, value] of water.entries()) {
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const kind = kindOf(id);
-    const isLeft = what === 'was' && (fills(kind) === 0 || water.has(`pool:${id}`));
+    const needs = fillsIn(kind, free);
+    const isLeft = what === 'was' && (needs === 0 || water.has(`pool:${id}`));
     if ((what === 'pack' || isLeft) && isTally(value)) all += value;
     if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
-    if (what === 'pool' && isWhen(value) && fills(kind) > 0) pools.push({ id, needs: fills(kind), at: value, ...(comesFirst(kind) && { first: true }), ...(isVat(kind) && { vat: true }) });
+    if (what === 'pool' && isWhen(value) && needs > 0) pools.push({ id, needs, at: value, ...(comesFirst(kind) && { first: true }), ...(isVat(kind) && { vat: true }) });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
-  const tanks = waterRoom(tanksIn(boundDoc!));
-  own = {
+  const tanks = waterRoom(tanksIn(doc));
+  return {
     brought: Math.max(0, all), pools: pools.map(({ id: _, ...pool }) => pool), ...(all < 0 && { owes: -all }), ...(tanks > 0 && { tanks }),
     ids: pools.map(({ id }) => id),
   };
-  return own;
 }
 
-/** 🧬 How many clone vats stand in this module, and how many of them still do so full from
+/** 🧬 The clone vats that stand in a module, and those of them that still do so full from
  *  before their first day. */
-export function vatsHere(): { vats: number; full: number } {
-  if (!docAlive()) return { vats: 0, full: 0 };
-  const water = boundDoc!.getMap('water');
-  const ids = [...boundDoc!.getMap('furniture')].flatMap(([id, item]) => (isVat((item as { kind: FurnitureKind }).kind) ? [id] : []));
-  return { vats: ids.length, full: ids.filter((id) => !water.has(`pool:${id}`)).length };
+export function vatsIn(doc: Y.Doc): { vats: string[]; full: string[] } {
+  const water = doc.getMap('water');
+  const vats = [...doc.getMap('furniture')].flatMap(([id, item]) => (isVat((item as { kind?: FurnitureKind } | null)?.kind ?? ('' as FurnitureKind)) ? [id] : []));
+  return { vats, full: vats.filter((id) => !water.has(`pool:${id}`)) };
+}
+
+/** …in this one. */
+export const vatsHere = (): { vats: string[]; full: string[] } => (docAlive() ? vatsIn(boundDoc!) : { vats: [], full: [] });
+
+/** 🧬 A clone came out of one that stood full from before: it takes its water like the others
+ *  from now on. */
+export function noteEmptied(vat: string, now = Date.now()): void {
+  const map = ensureMap();
+  if (!map.has(`pool:${vat}`)) map.set(`pool:${vat}`, now);
 }
 
 function counted(key: string): number {

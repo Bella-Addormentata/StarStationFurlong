@@ -25,6 +25,11 @@ let until = -Infinity;
 
 const isAfter = (one: News, news: readonly News[]): boolean => news.some(({ says, about }) => says === one.says || (about !== undefined && about === one.about));
 
+/** The player goes into another room: nothing that was told of this one is told again in that. */
+export function forgetNews(): void {
+  telling = [];
+}
+
 export function tellNews(news: readonly News[], now = performance.now()): void {
   if (news.length === 0) return;
   const before = now < until ? telling.filter((one) => !isAfter(one, news)) : [];

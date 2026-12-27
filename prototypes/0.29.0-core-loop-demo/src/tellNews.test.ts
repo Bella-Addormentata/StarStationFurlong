@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 const hints = vi.hoisted(() => [] as Array<[string, number]>);
 vi.mock('./hud', () => ({ showHint: (text: string, ms: number) => { hints.push([text, ms]); } }));
 
-import { tellNews } from './tellNews';
+import { forgetNews, tellNews } from './tellNews';
 
 const tell = (at: number, ...says: string[]): void => tellNews(says.map((one) => ({ says: one })), at);
 
@@ -34,6 +34,13 @@ it('says only the last of what is about the same', () => {
   swap('You gave Bo 1 ice.', 'bo', 1e6 + 3);
   tell(1e6 + 4, 'The room got 1 iron ore.');
   expect(hints.splice(0).at(-1)![0]).toBe('Cy wants to swap. Ann left you 3 ice. You gave Bo 1 ice. The room got 1 iron ore.');
+});
+
+it('says nothing again of a room that the player has left', () => {
+  tell(1.5e6, 'Ann left you 3 ice.');
+  forgetNews();
+  tell(1.5e6 + 1, 'The room got 1 iron ore.');
+  expect(hints.splice(0).at(-1)).toEqual(['The room got 1 iron ore.', 7000]);
 });
 
 it('does not go on for ever about what was before', () => {

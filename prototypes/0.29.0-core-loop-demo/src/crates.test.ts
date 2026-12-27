@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isMat, isPiece, isSack, isShare, isSwap,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isLeftBy, isMat, isPiece, isSack, isShare, isSwap,
   isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
@@ -73,6 +73,14 @@ describe('who may open a crate', () => {
     const crowd = Array.from({ length: 30 }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
     expect(toPickFrom([bo], crowd, 'ann-key')).toEqual([bo, ...crowd]);
   });
+});
+
+it('🧬 is what its owner left as they beamed out, for them alone, for as long as there is anything in it for a pack', () => {
+  const left = (over: object = {}) => ({ id: 'crate-1', label: { ...label('all'), left: true as const }, ore: { ...oreOf({ ice: 2 }), beam: 3 }, ...over });
+  expect([isLeftBy(left(), 'ann-key'), isLeftBy(left(), 'bo-key')]).toEqual([true, false]);
+  for (const over of [{ label: label() }, { ore: { ...noOre(), beam: 3 } }, { id: 'sack-1' }]) expect(isLeftBy(left(over), 'ann-key')).toBe(false);
+  expect(asCrateLabel({ ...label(), left: true })).toEqual({ ...label(), left: true });
+  for (const junk of [false, 1, 'true', null, undefined]) expect(asCrateLabel({ ...label(), left: junk })).toEqual(label());
 });
 
 describe('what others wrote', () => {

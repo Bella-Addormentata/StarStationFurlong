@@ -94,9 +94,15 @@ export function listed(parts: readonly string[]): string {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** The same words at the start of a sentence. */
+export const upper = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** "12 iron ore", "5 silica" and so on, of each kind that there is any of. */
+export const orePiles = (ore: OreCount): string[] => ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
+
 /** "12 iron ore, 5 silica and 3 copper ore"; '' for none at all. */
 export function oreList(ore: OreCount): string {
-  return listed(ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`));
+  return listed(orePiles(ore));
 }
 /** …and how much there is of what nobody here can say the name of: ore that only a later version
  *  of the game knows. */

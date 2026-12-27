@@ -15,8 +15,15 @@
  * in MY ROOMS is no answer: the node may have been restarted since. One that is
  * here answers in a third of a second.
  *
+ * From the day on that a clone takes anything (cloneCost.ts) the home is asked as
+ * the question comes up, whether its vat is ready. If it isn't, the page has the
+ * other vats that the player knows (cloneTrip.ts).
+ *
  * The rules and the words are here, pure; main.ts has the trip (backToMyVat).
  */
+
+import { askingWords, costWords, isReady, whyNoClone, type VatAnswer } from './cloneTrip';
+import { upper } from './ore';
 
 /** How long a home may take to answer, from the press: setting up the line to
  *  it has no limit of its own, and once it stands MY ROOMS waits 25 s. */
@@ -59,14 +66,33 @@ export function vatTripStep(f: VatTripFacts): VatTripStep {
 
 /** What the phone asks before a trip. */
 export interface VatAskView {
+  /** What it says over that, if it is no question. */
+  title?: string;
   text: string;
-  /** Nothing leads there any more: only NO is left. */
+  /** Nothing leads there, or not yet: only NO is left… */
   off: boolean;
+  /** …or one of the other vats, which the page has then. */
+  others?: true;
 }
 
-export function vatAskView(f: VatTripFacts): VatAskView {
+/** `vat`: 🧬 what the home says of its vat; undefined while clones take nothing. `slow`: it has
+ *  been asked for a while, so the page has something else meanwhile. `stays`: what the player
+ *  carries stays here (cloneTrip.ts staysHere), wherever they go. */
+export function vatAskView(f: VatTripFacts, vat?: VatAnswer, slow = false, stays = ''): VatAskView {
   const step = vatTripStep(f);
+  const view = askView(f, step, vat, slow);
+  return { ...view, text: [view.text, step === 'beam' || step === 'look' ? stays : ''].filter(Boolean).join(' ') };
+}
+
+function askView(f: VatTripFacts, step: VatTripStep, vat: VatAnswer | undefined, slow: boolean): VatAskView {
   const home = f.home?.name || 'your home';
+  if (vat && (step === 'beam' || step === 'look')) {
+    const others = { off: true, others: true } as const;
+    if (vat === 'asking') return { title: 'ONE MOMENT', text: askingWords(home), ...(slow ? others : { off: true }) };
+    if (vat === 'silent') return { title: 'NO ANSWER', text: upper(whyNoClone(vat, home)), ...others };
+    if (!isReady(vat)) return { title: 'YOUR VAT IS NOT READY', text: upper(whyNoClone(vat, home)), ...others };
+    return { text: `You leave this room and wake up in your clone vat in ${home}.${costWords(vat)}`, off: false };
+  }
   switch (step) {
     case 'wake':
       return { text: 'Your clone vat is in this module. You wake up in it again.', off: false };
