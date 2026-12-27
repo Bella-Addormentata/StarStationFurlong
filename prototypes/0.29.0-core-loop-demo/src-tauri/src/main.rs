@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod close_request;
 #[cfg(any(windows, test))]
 mod log_file;
 mod reveal;
@@ -369,6 +371,10 @@ fn main() {
                     }
                 })
                 .build()?;
+            #[cfg(windows)]
+            if !close_request::hand_on_to(main.hwnd()?.0) {
+                eprintln!("🚪 The event loop has no window of its own: a request to close that is sent there closes nothing");
+            }
             // The backup window goes with the game page's window: it is
             // owned by it, and is never left open on its own.
             let handle = app.handle().clone();
