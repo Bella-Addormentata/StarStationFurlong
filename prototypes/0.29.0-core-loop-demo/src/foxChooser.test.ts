@@ -155,7 +155,7 @@ describe('the chooser on the title (main.ts)', () => {
 
   it('opens on NEW PLAYER, from the saved look or a random one, above ENTER', () => {
     const handler = between('btnNew.addEventListener("click"', 'btnEnter.addEventListener("click"');
-    expect(handler).toContain('chooser = mountFoxChooser(startingLook(loadSavedLook()));');
+    expect(handler).toContain('chooser = mountFoxChooser(startingLook(loadSavedLook()), { nameNow: getPlayerName() });');
     expect(handler).toContain('wrap.insertBefore(chooser.element, btnEnter);');
     expect(handler).toContain('btnEnter.style.display = "";');
   });
@@ -176,10 +176,22 @@ describe('the chooser on the title (main.ts)', () => {
     expect(paint).toContain('lightEnter(mode, enterNote(mode, DEFAULT_STATION.name));');
   });
 
-  it('puts the focus on the first row\'s chosen option', () => {
+  it('puts the focus in the NAME box, or without one on the first row\'s chosen option', () => {
     const focus = chooser.slice(chooser.indexOf('focus: () => {'), chooser.indexOf('dispose: () => {'));
-    expect(focus).toContain('const first = buttons.get(CHOICE_ROWS[0].key)?.[look[CHOICE_ROWS[0].key]];');
-    expect(focus).toContain('if (first) focusInView(first);');
+    expect(focus).toMatch(/if \(nameBox\) focusInView\(nameBox\);\s+else focusFirstRow\(\);/);
+    expect(focus).toContain('...(nameBox ? [nameBox] : []),');
+    const first = chooser.slice(chooser.indexOf('const focusFirstRow = () => {'), chooser.indexOf('let nameBox'));
+    expect(first).toContain('const first = buttons.get(CHOICE_ROWS[0].key)?.[look[CHOICE_ROWS[0].key]];');
+    expect(first).toContain('if (first) focusInView(first);');
+  });
+
+  it('makes the typed name the player\'s when they enter, before the room hears of their fox', () => {
+    const proceed = between('const proceed = () => {', 'maybeFade();');
+    const named = proceed.indexOf('setPlayerName(chooser.name());');
+    expect(named).toBeGreaterThan(-1);
+    expect(proceed.indexOf('refreshIdentityRow();')).toBeGreaterThan(named);
+    expect(proceed.indexOf('applyOwnLook(chooser.look());')).toBeGreaterThan(named);
+    expect(between('function refreshIdentityRow(): void {', '\n}\n')).toContain('nameEl.textContent = getPlayerName();');
   });
 
   it('lets Tab go round the chooser and ENTER, not the phone, while it is open', () => {

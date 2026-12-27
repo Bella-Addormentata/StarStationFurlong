@@ -20,6 +20,11 @@
  * friends hear on a call (voiceChange.ts), saved as it is picked, with TEST
  * VOICE to hear three seconds of it.
  *
+ * 🏷️ On the title a NAME box stands over the look (Dorkmo 2026-12-27: "maybe
+ * we should also have a text box to enter a name"). It is the player's name of
+ * identity.ts, the one the phone's home screen shows and edits, and main.ts
+ * saves it with the look. Left empty, the name in grey stays theirs.
+ *
  * A keyboard moves as through any set of radio buttons: each row is one tab
  * stop (its chosen option), the arrow keys choose within a row, and Tab goes
  * row to row, on to RANDOM and to BEGIN CLONING (main.ts, `nextTabStop`), since the
@@ -29,6 +34,7 @@
 import * as THREE from 'three';
 import { lightUniforms, lightUp, tankGlass } from './cloneLight';
 import { VoxelCharacter } from './voxelCharacter';
+import { PLAYER_NAME_MAX_LENGTH } from './identity';
 import { VOICES, loadVoice, saveVoice, type VoiceId } from './voiceChange';
 import {
   CREAM_COLOURS,
@@ -168,12 +174,15 @@ export interface FoxChooser {
   element: HTMLElement;
   /** The look as chosen so far. */
   look(): FoxLook;
+  /** 🏷️ The name as typed; '' where nothing was, or without a NAME box. */
+  name(): string;
   /** 🎙️ The voice as chosen (saved as it is picked). */
   voice(): VoiceId;
-  /** Focus the selected choice of the first row (for a keyboard). */
+  /** Focus the NAME box, or without one the selected choice of the first row
+   *  (for a keyboard). */
   focus(): void;
-  /** The chooser's tab stops in order: each row's chosen option, then
-   *  RANDOM. */
+  /** The chooser's tab stops in order: the NAME box, each row's chosen
+   *  option, then RANDOM. */
   tabStops(): HTMLElement[];
   /** Where the preview is on the screen, or null without one: the film of the
    *  cloning goes on from there (cloningFilm.ts). */
@@ -186,8 +195,13 @@ const GOLD = '#f0b429';
 const LABEL_COLOUR = 'rgba(220,175,90,0.85)';
 
 /** Build the chooser: the preview, the six rows, VOICE and RANDOM.
- *  `onVoicePicked` hears each voice picked (a call on now follows it). */
-export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) => void): FoxChooser {
+ *  `onVoicePicked` hears each voice picked (a call on now follows it).
+ *  `nameNow`: a NAME box over the rows, with the name the player has until
+ *  they type one. */
+export function mountFoxChooser(
+  initial: FoxLook,
+  { onVoicePicked, nameNow }: { onVoicePicked?: (v: VoiceId) => void; nameNow?: string } = {},
+): FoxChooser {
   let look = cleanLook(initial);
   const root = document.createElement('div');
   root.id = 'fox-chooser';
@@ -284,6 +298,44 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
     }
     rig?.setLook(lookParts(look));
   };
+  const focusFirstRow = () => {
+    const first = buttons.get(CHOICE_ROWS[0].key)?.[look[CHOICE_ROWS[0].key]];
+    if (first) focusInView(first);
+  };
+  // 🏷️ The name other players see.
+  let nameBox: HTMLInputElement | null = null;
+  if (nameNow !== undefined) {
+    const line = document.createElement('div');
+    line.dataset.row = 'name';
+    line.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
+    const label = document.createElement('label');
+    label.textContent = 'NAME';
+    label.htmlFor = 'fox-chooser-name';
+    label.style.cssText = `flex:0 0 84px; font-family:inherit; font-size:10px; font-weight:600; line-height:1.2; letter-spacing:1.5px; color:${LABEL_COLOUR};`;
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.id = 'fox-chooser-name';
+    box.placeholder = nameNow;
+    box.maxLength = PLAYER_NAME_MAX_LENGTH;
+    box.autocomplete = 'off';
+    box.spellcheck = false;
+    box.title = 'The name other players see. You can change it on your SpacePhone later.';
+    box.style.cssText =
+      'flex:1 1 200px; min-width:0; max-width:260px; box-sizing:border-box; padding:6px 10px; font-family:inherit; font-size:13px; font-weight:600; line-height:1.2; ' +
+      'color:#ffe9a8; background:rgba(10,7,3,0.75); border:1px solid rgba(240,180,41,0.4); border-radius:8px;';
+    box.addEventListener('click', (e) => e.stopPropagation());
+    // Enter goes on to the look, not into the station with a fox nobody
+    // picked. (Held down since NEW PLAYER, or ending a word of an input
+    // method, it is not meant for that.)
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing) return;
+      e.preventDefault();
+      focusFirstRow();
+    });
+    line.append(label, box);
+    rows.appendChild(line);
+    nameBox = box;
+  }
   for (const row of CHOICE_ROWS) {
     const line = document.createElement('div');
     line.dataset.row = row.key;
@@ -433,11 +485,13 @@ export function mountFoxChooser(initial: FoxLook, onVoicePicked?: (v: VoiceId) =
   return {
     element: root,
     look: () => ({ ...look }),
+    name: () => nameBox?.value.trim() ?? '',
     focus: () => {
-      const first = buttons.get(CHOICE_ROWS[0].key)?.[look[CHOICE_ROWS[0].key]];
-      if (first) focusInView(first);
+      if (nameBox) focusInView(nameBox);
+      else focusFirstRow();
     },
     tabStops: () => [
+      ...(nameBox ? [nameBox] : []),
       ...CHOICE_ROWS.map((row) => buttons.get(row.key)?.[look[row.key]]).filter((b): b is HTMLButtonElement => !!b),
       ...[voiceButtons[VOICES.findIndex((v) => v.id === voice)], testVoiceBtn].filter((b): b is HTMLButtonElement => !!b),
       random,
