@@ -66,6 +66,10 @@ pub(crate) trait SharedNote {
     /// it leaves the note as it is; an error where what it has to write finds
     /// no place in it.
     fn merged(&self, versions: &[Version<Self::Entry>], now: u64) -> Result<Option<Vec<Self::Entry>>, String>;
+    /// The unix second now, by the clock the note's readers go by.
+    fn now(&self) -> u64 {
+        crate::chia_resolve::unix_now()
+    }
     /// `entries` go out now, as [`SharedNote::merged`] gave them.
     fn writes(&self, _entries: &[Self::Entry]) {}
     /// Is the note as this computer wants to leave it?
@@ -116,7 +120,7 @@ pub(crate) async fn leave<N: SharedNote>(dht: &Dht, signer: &SigningKey, note: &
         let read = read_versions(dht, &public, read_within).await.ok_or("the DHT client stopped")?;
         let versions: Vec<Version<N::Entry>> =
             read.items.iter().filter_map(|item| note.open(item.value()).map(|entries| (item.seq(), entries))).collect();
-        let now = crate::chia_resolve::unix_now();
+        let now = note.now();
         if written.is_some() && note.settled(&versions, now) {
             return Ok(note.standing(&versions, now));
         }

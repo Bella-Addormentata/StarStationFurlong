@@ -53,6 +53,11 @@
 //!   computers with IPv6 therefore link where the IPv4 knock cannot: a router
 //!   that gives every destination its own port does not matter here.
 //!
+//! The hour is each computer's own. Where a room's list shows that this
+//! computer's clock and those of the others differ (room_list.rs
+//! `Turn::heed`), it knocks in the hour of their clocks as well
+//! ([`knock_hours`]): a holder looks in the hour of its own.
+//!
 //! What it does not do: it does not find a holder's address (the dial does
 //! that, from the pass and the DHT's address record), and it reads and writes
 //! nothing of Chia. It does not help where the knocker's router gives the
@@ -83,7 +88,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -356,6 +361,20 @@ pub(crate) fn knock_port(live: &[SocketAddr], advertised: &HashSet<SocketAddr>, 
 pub(crate) struct V6Entry {
     pub(crate) addr: SocketAddrV6,
     pub(crate) until: u64,
+}
+
+/// The hours a knock goes out in at `now`, each with the unix second it is by
+/// the clock that hour is of. This computer's hour is the only one, unless its
+/// clock is known to be `ahead` of the others' by some seconds (behind them,
+/// where that is negative): then theirs is one too, and where both clocks are
+/// in the same hour it goes by theirs.
+fn knock_hours(now: u64, ahead: i64) -> Vec<(u64, u64)> {
+    let theirs = now.saturating_add_signed(ahead.saturating_neg());
+    let mut out = vec![(bucket_of(theirs), theirs)];
+    if bucket_of(now) != bucket_of(theirs) {
+        out.push((bucket_of(now), now));
+    }
+    out
 }
 
 /// The key that signs the IPv6 note for `holder` in the room of `room_key`
@@ -690,19 +709,33 @@ pub struct KnockDht {
     came_in: Mutex<CameIn>,
     /// The ways knocks go (`SSF_DHT_KNOCK`).
     ways: KnockWays,
+    /// By how many seconds this computer's clock is ahead of those of the
+    /// others, as the last room's list it had to go by says; 0 before one did.
+    ahead: AtomicI64,
 }
 
 impl KnockDht {
     /// Knock on `dht`, the node's own DHT client (main.rs `own_dht`), whose
     /// join goes on in the background.
     pub(crate) fn on(dht: Dht, ways: KnockWays) -> Self {
-        Self { dht, book: Mutex::new(OpeningBook::default()), knocks_out: AtomicUsize::new(0), came_in: Mutex::new(CameIn::default()), ways }
+        Self { dht, book: Mutex::new(OpeningBook::default()), knocks_out: AtomicUsize::new(0), came_in: Mutex::new(CameIn::default()), ways, ahead: AtomicI64::new(0) }
     }
 
     /// Join the DHT with `builder` on a client of the test's own.
     #[cfg(test)]
     pub(crate) fn start(builder: &DhtBuilder) -> std::io::Result<Self> {
         Ok(Self::on(builder.build()?, KnockWays::Both))
+    }
+
+    /// By how many seconds this computer's clock is ahead of the others'
+    /// ([`knock_hours`]), as far as it is known.
+    pub(crate) fn ahead(&self) -> i64 {
+        self.ahead.load(Ordering::Relaxed)
+    }
+
+    /// A room's list says that this computer's clock is `ahead`.
+    pub(crate) fn note_ahead(&self, ahead: i64) {
+        self.ahead.store(ahead, Ordering::Relaxed);
     }
 
     /// Is a knock of ours out now?
@@ -777,11 +810,31 @@ impl KnockDht {
         read_versions(&self.dht, public, within).await
     }
 
-    /// Leave `mine`, this computer's public IPv6 addresses, in the note for
-    /// `holder` in the room of `room_key` during the hour `bucket`, beside
-    /// what other knockers left that still stands ([`shared_note::leave`],
-    /// each read waiting `read_within` at most). The number of entries the
-    /// note holds on success; after a failure the next knock tries again.
+    /// Announce `port` at the knock point of `target` in the room of
+    /// `room_key` for each of `hours`. One that is stored is a knock.
+    async fn announce_in(&self, room_key: &[u8; 32], target: &PublicKey, hours: &[(u64, u64)], port: u16) -> Result<(), String> {
+        let all = hours.iter().map(|(hour, _)| self.announce(knock_point(room_key, target, *hour), port));
+        any_ok(n0_future::join_all(all).await)
+    }
+
+    /// Leave `mine`, this computer's public IPv6 addresses, in the notes for
+    /// `holder` in the room of `room_key` for `hours`
+    /// ([`Self::leave_v6_note_by`]). One that is stored is enough.
+    async fn leave_v6_notes(
+        &self,
+        room_key: &[u8; 32],
+        holder: &PublicKey,
+        hours: &[(u64, u64)],
+        mine: &[SocketAddrV6],
+        read_within: Duration,
+    ) -> Result<usize, String> {
+        let here = crate::chia_resolve::unix_now();
+        let all = hours.iter().map(|(hour, now)| self.leave_v6_note_by(room_key, holder, *hour, here as i64 - *now as i64, mine, read_within));
+        any_ok(n0_future::join_all(all).await)
+    }
+
+    /// [`Self::leave_v6_note_by`] this computer's own clock.
+    #[cfg(test)]
     async fn leave_v6_note(
         &self,
         room_key: &[u8; 32],
@@ -790,7 +843,25 @@ impl KnockDht {
         mine: &[SocketAddrV6],
         read_within: Duration,
     ) -> Result<usize, String> {
-        let note = V6Note { key: v6_note_key(room_key, holder, bucket), mine };
+        self.leave_v6_note_by(room_key, holder, bucket, 0, mine, read_within).await
+    }
+
+    /// Leave `mine`, this computer's public IPv6 addresses, in the note for
+    /// `holder` in the room of `room_key` during the hour `bucket`, beside
+    /// what other knockers left that still stands ([`shared_note::leave`],
+    /// each read waiting `read_within` at most), all by a clock that this
+    /// computer's is `ahead` of. The number of entries the note holds on
+    /// success; after a failure the next knock tries again.
+    async fn leave_v6_note_by(
+        &self,
+        room_key: &[u8; 32],
+        holder: &PublicKey,
+        bucket: u64,
+        ahead: i64,
+        mine: &[SocketAddrV6],
+        read_within: Duration,
+    ) -> Result<usize, String> {
+        let note = V6Note { key: v6_note_key(room_key, holder, bucket), ahead, mine };
         shared_note::leave(&self.dht, &v6_note_signer(room_key, holder, bucket), &note, read_within).await.map(|entries| entries.len())
     }
 }
@@ -799,6 +870,8 @@ impl KnockDht {
 /// addresses `mine` leaves it.
 struct V6Note<'a> {
     key: [u8; 32],
+    /// By how many seconds this computer's clock is ahead of the holder's.
+    ahead: i64,
     mine: &'a [SocketAddrV6],
 }
 
@@ -824,6 +897,15 @@ impl SharedNote for V6Note<'_> {
     fn settled(&self, versions: &[(i64, Vec<V6Entry>)], now: u64) -> bool {
         note_settled(versions, self.mine, now)
     }
+
+    fn now(&self) -> u64 {
+        crate::chia_resolve::unix_now().saturating_add_signed(self.ahead.saturating_neg())
+    }
+}
+
+/// The first of `results` that is good, or else what one of them says.
+fn any_ok<T>(results: Vec<Result<T, String>>) -> Result<T, String> {
+    results.into_iter().reduce(Result::or).unwrap_or_else(|| Err("nothing was sent".to_string()))
 }
 
 /// The versions among `items` that `key` opens, as (version, entries).
@@ -1312,8 +1394,7 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
         if !knock_wanted(linked) {
             return;
         }
-        let bucket = bucket_of(crate::chia_resolve::unix_now());
-        let point = knock_point(&room_key, &target, bucket);
+        let hours = knock_hours(crate::chia_resolve::unix_now(), knock.ahead());
         // Asked at each round: a port mapping may have come since the last.
         let live: Vec<SocketAddr> = endpoint.addr().ip_addrs().copied().collect();
         let port = knock_port(&live, &hub.reach.self_advertised.lock().unwrap(), bound, crate::ipv4_is_public);
@@ -1331,7 +1412,7 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
                 count_knock_out(&knock.knocks_out, &state);
             }
             let began = Instant::now();
-            let left = tokio::time::timeout(V6_NOTE_WAIT, knock.leave_v6_note(&room_key, &target, bucket, &mine6, LOOKUP_TIMEOUT)).await;
+            let left = tokio::time::timeout(V6_NOTE_WAIT, knock.leave_v6_notes(&room_key, &target, &hours, &mine6, LOOKUP_TIMEOUT)).await;
             if note_is_knock && !out_before && matches!(left, Ok(Err(_))) {
                 uncount_knock_out(&knock.knocks_out, &state);
             }
@@ -1342,7 +1423,7 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
             if !knock.ways.ipv4() {
                 return None;
             }
-            let how = announced(&knock.knocks_out, &state, out_before, ANNOUNCE_TIMEOUT, knock.announce(point, port)).await;
+            let how = announced(&knock.knocks_out, &state, out_before, ANNOUNCE_TIMEOUT, knock.announce_in(&room_key, &target, &hours, port)).await;
             Some((how, began.elapsed()))
         };
         let (announced_how, v6) = tokio::join!(announce, v6_note);
@@ -1593,6 +1674,29 @@ mod tests {
         }
         // The first hour of the clock has none before it.
         assert_eq!(poll_buckets(5), vec![0]);
+    }
+
+    /// Whatever a knocker's clock says: once it is known how far off it is, to
+    /// within six minutes, it knocks where the holder looks, and in its own
+    /// hour as well, for whoever goes by that.
+    #[test]
+    fn a_knocker_whose_clock_is_off_knocks_in_the_holders_hour_too() {
+        let start = 500_000 * BUCKET_SECS;
+        assert_eq!(knock_hours(start + 5, 0), [(500_000, start + 5)]);
+        for into in [5, BUCKET_SECS / 2, BUCKET_SECS - 5] {
+            let holder = start + into;
+            for ahead in [-26 * 3600, -3600, 25 * 60, 40 * 60, 3 * 3600, 26 * 3600i64] {
+                let mine = holder.saturating_add_signed(ahead);
+                for wrong_by in [-360, 0, 360] {
+                    let hours = knock_hours(mine, ahead + wrong_by);
+                    assert!(hours.iter().any(|(hour, _)| poll_buckets(holder).contains(hour)), "{ahead} s ahead at {into}");
+                    assert!(hours.iter().any(|(hour, _)| *hour == bucket_of(mine)));
+                    assert!(hours.iter().any(|(_, now)| now.abs_diff(holder) <= 360));
+                    // One knock for each hour, and no hour twice.
+                    assert_eq!(hours.len(), if bucket_of(hours[0].1) == bucket_of(mine) { 1 } else { 2 });
+                }
+            }
+        }
     }
 
     #[test]
@@ -2002,6 +2106,52 @@ mod tests {
         // Another hour's point, and another room's, list nobody.
         assert_eq!(holder.lookup(knock_point(&room, &me, 500_001), LOOKUP_TIMEOUT).await, Some(BTreeSet::new()));
         assert_eq!(holder.lookup(knock_point(&[8u8; 32], &me, 500_000), LOOKUP_TIMEOUT).await, Some(BTreeSet::new()));
+    }
+
+    /// A knocker whose clock is three hours ahead, and knows it: the holder
+    /// finds its knock and its IPv6 note in the hour of its own clock, and the
+    /// note's entry stands by that.
+    #[tokio::test]
+    async fn a_holder_finds_the_knock_of_a_computer_whose_clock_is_off() {
+        let testnet = n0_mainline::Testnet::new(8).await.expect("a DHT of our own");
+        let client = || {
+            let mut builder = DhtBuilder::default();
+            builder.bootstrap(&testnet.bootstrap);
+            KnockDht::start(&builder).expect("a DHT client")
+        };
+        let (knocker, holder) = (client(), client());
+        for dht in [&knocker, &holder] {
+            assert_eq!(dht.dht.bootstrapped().await, Ok(true));
+        }
+        assert_eq!(knocker.ahead(), 0);
+        knocker.note_ahead(3 * 3600);
+        let (room, me) = ([7u8; 32], key(1));
+        // This process has one clock: the knocker's, and the holder's is three
+        // hours behind it.
+        let mine = crate::chia_resolve::unix_now();
+        let hours = knock_hours(mine, knocker.ahead());
+        assert_eq!(hours.iter().map(|(hour, _)| *hour).collect::<Vec<_>>(), [bucket_of(mine) - 3, bucket_of(mine)]);
+        let mine6 = [pub6(1, 44442)];
+        let (knocked, noted) =
+            tokio::join!(knocker.announce_in(&room, &me, &hours, 44442), knocker.leave_v6_notes(&room, &me, &hours, &mine6, LOOKUP_TIMEOUT));
+        assert_eq!((knocked, noted), (Ok(()), Ok(1)));
+        for now in [mine - 3 * 3600, mine] {
+            let found = holder.lookup(knock_point(&room, &me, bucket_of(now)), LOOKUP_TIMEOUT).await.expect("a lookup");
+            assert_eq!(found.into_iter().map(|addr| addr.port()).collect::<Vec<_>>(), [44442]);
+            let (public, seal) = (v6_note_signer(&room, &me, bucket_of(now)).verifying_key().to_bytes(), v6_note_key(&room, &me, bucket_of(now)));
+            let read = holder.read_note(&public, LOOKUP_TIMEOUT).await.expect("a lookup");
+            let entries = note_entries(&opened_versions(&seal, &read.items), now);
+            assert_eq!(v6_openings(&entries, now, &HashSet::new(), crate::ipv6_is_public), [pub6(1, 44442)]);
+        }
+    }
+
+    #[test]
+    fn one_knock_that_is_stored_is_enough() {
+        let bad = || Err::<u8, _>("no".to_string());
+        assert_eq!(any_ok(vec![bad(), Ok(2)]), Ok(2));
+        assert_eq!(any_ok(vec![Ok(1), bad()]), Ok(1));
+        assert_eq!(any_ok(vec![bad(), bad()]), bad());
+        assert!(any_ok::<u8>(vec![]).is_err());
     }
 
     #[tokio::test]
