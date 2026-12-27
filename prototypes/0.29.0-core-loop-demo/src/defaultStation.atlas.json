@@ -178,6 +178,14 @@
             "bendDeg": 22.499999999999922
           }
         ]
+      },
+      "d:77c5423d-f3b4-459a-bd3a-ab825c5cabc0": {
+        "targetRoomId": "module-937b45",
+        "wall": "x-",
+        "lateral": 0,
+        "farDoor": "d:f2d813cc",
+        "farWall": "y-",
+        "farLateral": 0
       }
     }
   },
@@ -346,6 +354,21 @@
             "bendDeg": -22.5
           }
         ]
+      },
+      "d:a1e81d6e-1781-4b11-aa4c-d0e5bcd2c38e": {
+        "targetRoomId": "module-34e6ac",
+        "wall": "x-",
+        "lateral": 0,
+        "farDoor": "d:7b99ae5c",
+        "farWall": "x-",
+        "farLateral": 0,
+        "segments": [
+          {
+            "kind": "ext",
+            "bays": 4,
+            "skin": "solid"
+          }
+        ]
       }
     }
   },
@@ -512,6 +535,89 @@
           {
             "kind": "flex",
             "bendDeg": 22.5
+          }
+        ]
+      },
+      "d:936879b2-5dc3-4c21-ab2c-2e08faa8b41b": {
+        "targetRoomId": "module-e13b31",
+        "wall": "x-",
+        "lateral": 0,
+        "farDoor": "d:f8aaa796",
+        "farWall": "y-",
+        "farLateral": 0,
+        "segments": [
+          {
+            "kind": "ext",
+            "bays": 6,
+            "skin": "solid"
+          }
+        ]
+      }
+    }
+  },
+  "module-937b45": {
+    "roomId": "module-937b45",
+    "name": "module-937b45",
+    "dims": {
+      "cols": 2,
+      "rows": 2
+    },
+    "doors": {
+      "d:f2d813cc": {
+        "targetRoomId": "module-2c99f2",
+        "wall": "y-",
+        "lateral": 0,
+        "farDoor": "d:77c5423d-f3b4-459a-bd3a-ab825c5cabc0",
+        "farWall": "x-",
+        "farLateral": 0
+      }
+    }
+  },
+  "module-e13b31": {
+    "roomId": "module-e13b31",
+    "name": "module-e13b31",
+    "dims": {
+      "cols": 2,
+      "rows": 2
+    },
+    "doors": {
+      "d:f8aaa796": {
+        "targetRoomId": "module-ae53e6",
+        "wall": "y-",
+        "lateral": 0,
+        "farDoor": "d:936879b2-5dc3-4c21-ab2c-2e08faa8b41b",
+        "farWall": "x-",
+        "farLateral": 0,
+        "segments": [
+          {
+            "kind": "ext",
+            "bays": 6,
+            "skin": "solid"
+          }
+        ]
+      }
+    }
+  },
+  "module-34e6ac": {
+    "roomId": "module-34e6ac",
+    "name": "module-34e6ac",
+    "dims": {
+      "cols": 2,
+      "rows": 2
+    },
+    "doors": {
+      "d:7b99ae5c": {
+        "targetRoomId": "module-d3532f",
+        "wall": "x-",
+        "lateral": 0,
+        "farDoor": "d:a1e81d6e-1781-4b11-aa4c-d0e5bcd2c38e",
+        "farWall": "x-",
+        "farLateral": 0,
+        "segments": [
+          {
+            "kind": "ext",
+            "bays": 4,
+            "skin": "solid"
           }
         ]
       }
