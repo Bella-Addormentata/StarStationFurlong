@@ -372,8 +372,8 @@ fn main() {
                 })
                 .build()?;
             #[cfg(windows)]
-            if !close_request::hand_on_to(main.hwnd()?.0) {
-                eprintln!("🚪 The event loop has no window of its own: a request to close that is sent there closes nothing");
+            if !main.hwnd().is_ok_and(|game| close_request::hand_on_to(game.0)) {
+                eprintln!("🚪 The event loop's own window was not found: another program's request to close the game may get lost");
             }
             // The backup window goes with the game page's window: it is
             // owned by it, and is never left open on its own.

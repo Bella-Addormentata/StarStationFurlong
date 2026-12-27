@@ -18,9 +18,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThread
 /// The class of the loop's window (tao, `THREAD_EVENT_TARGET_WINDOW_CLASS`).
 const LOOPS_WINDOW: &str = "Tao Thread Event Target";
 
-/// Any number that tao doesn't use for the same window.
-const SUBCLASS_ID: usize = 0x55F;
-
 /// The window of the event loop that runs on this thread.
 fn loops_window() -> Option<HWND> {
     let class: Vec<u16> = LOOPS_WINDOW.encode_utf16().chain([0]).collect();
@@ -46,7 +43,7 @@ pub fn hand_on_to(game: HWND) -> bool {
     let Some(window) = loops_window() else { return false };
     // SAFETY: the window belongs to this thread, and `handed_on` takes `game` for no more than a
     // handle, which may be out of date by then.
-    unsafe { SetWindowSubclass(window, Some(handed_on), SUBCLASS_ID, game as usize) != 0 }
+    unsafe { SetWindowSubclass(window, Some(handed_on), 0, game as usize) != 0 }
 }
 
 unsafe extern "system" fn handed_on(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, game: usize) -> LRESULT {
