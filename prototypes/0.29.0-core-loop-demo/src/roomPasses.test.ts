@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
+import { DEFAULT_STATION } from './defaultStation';
 import { playerAskedFor } from './roomAsked';
 import { addPass, askAgain, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
@@ -95,6 +96,32 @@ describe('a saved pass before the list is loaded', () => {
     expect(passName('room-den')).toBe("Robin's Den");
     expect(passSeed('room-other')).toBeNull();
     expect(passName('room-other')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("the welcome room's pass of earlier builds, which named one computer", () => {
+  const link = DEFAULT_STATION.welcomeRoomLink;
+  const former = btoa(JSON.stringify({ v: 2, roomId: DEFAULT_STATION.welcomeRoomId, roomKeyB64: 'a2V5', issuedAt: 1789483438016, memberHints: [{ irohNodeId: 'ab'.repeat(32), irohDirectAddrs: ['203.0.113.5:44442'] }] }));
+  const decode = (seed: string) => JSON.parse(atob(seed.split('seed=').pop()!.replace(/%3D/g, '='))) as RoomBootstrap;
+
+  it('is this build\'s link once the list is loaded, in storage too, and when it is pasted again', () => {
+    const kept = new Map([['ssf-room-passes', JSON.stringify([
+      { seed: former, roomId: DEFAULT_STATION.welcomeRoomId, name: 'SSF-WELCOME', addedAt: 1 },
+      { seed: 'ssf://room?seed=den', roomId: 'room-den', name: "Robin's Den", addedAt: 2 },
+    ])]]);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) });
+    expect(passSeed(DEFAULT_STATION.welcomeRoomId)).toBe(link);
+    initRoomPasses({ decode, resolve: async (boot) => boot });
+    const stored = () => (JSON.parse(kept.get('ssf-room-passes')!) as { seed: string }[]).map(({ seed }) => seed);
+    expect(stored()).toEqual([link, 'ssf://room?seed=den']);
+    expect(addPass(former)).toEqual({ ok: true, roomId: DEFAULT_STATION.welcomeRoomId });
+    expect(stored()).toEqual([link, 'ssf://room?seed=den']);
+    removePass(DEFAULT_STATION.welcomeRoomId);
+    expect(addPass(former).ok).toBe(true);
+    expect(passSeed(DEFAULT_STATION.welcomeRoomId)).toBe(link);
+    removePass(DEFAULT_STATION.welcomeRoomId);
+    removePass('room-den');
     vi.unstubAllGlobals();
   });
 });

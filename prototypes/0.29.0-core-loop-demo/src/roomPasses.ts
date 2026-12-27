@@ -42,6 +42,7 @@ import { storageOf } from './playersHere';
 import { playerWaitsFor } from './roomAsked';
 import { plainRoomName } from './roomDeed';
 import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
+import { withoutFormerPass } from './defaultStation';
 
 export type PassState = 'connecting' | 'loading' | 'ready' | 'offline' | 'current';
 
@@ -99,7 +100,7 @@ function load(): RoomPass[] {
     return parsed.filter(
       (p): p is RoomPass =>
         p && typeof p.seed === 'string' && typeof p.roomId === 'string' && typeof p.name === 'string',
-    );
+    ).map((p) => ({ ...p, seed: withoutFormerPass(p.seed) }));
   } catch {
     return [];
   }
@@ -137,6 +138,7 @@ export function onPassChange(teller: typeof tell): void {
 export function initRoomPasses(d: RoomPassDeps): void {
   deps = d;
   passes = load();
+  persist(); // …as they were read: without the pass of earlier builds (withoutFormerPass)
   notify();
   for (const p of passes) startPrefetch(p);
 }
@@ -195,20 +197,21 @@ export function addPass(
   { byItself = false } = {},
 ): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
-  const boot = deps.decode(seed.trim());
+  const kept = withoutFormerPass(seed.trim());
+  const boot = deps.decode(kept);
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
   const roomId = boot.roomId;
   const existing = passes.find((p) => p.roomId === roomId);
   if (existing) {
     // Refresh the seed (newer hints) and re-warm rather than duplicate.
-    existing.seed = seed.trim();
+    existing.seed = kept;
     persist();
     if (roomId !== activeRoomId) startPrefetch(existing);
     notify();
     if (!byItself) tell(roomId, existing);
     return { ok: true, roomId };
   }
-  const pass: RoomPass = { seed: seed.trim(), roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
+  const pass: RoomPass = { seed: kept, roomId, name: name || plainRoomName(roomId), addedAt: byItself ? 0 : Date.now() };
   passes.push(pass);
   persist();
   startPrefetch(pass);

@@ -683,7 +683,10 @@ import {
   DEFAULT_STATION,
   atlasForBundle,
   defaultStationAtlas,
+  isFormerWelcomePass,
   isOfficialRoom,
+  linkNamingNobody,
+  withoutFormerPass,
 } from "./defaultStation";
 import {
   bootRoute,
@@ -1062,6 +1065,8 @@ listenToRoom();
       null,
       2,
     ),
+  // …and the link to the room you are standing in, which names no computer.
+  exportWelcomeLink: () => (activeBootstrap ? linkNamingNobody(encodeBootstrapSeed(activeBootstrap)) : ""),
 };
 let yjsSync: YjsSync | null = null;
 /** 🦊 The lane id this page's own ticks carry in the current session, as its
@@ -2622,13 +2627,12 @@ async function bootstrapNetworking() {
     // home module, with no ?seed=/Use-link override to another room. It rides
     // the imported-pass path exactly: the pass is merged with the LOCAL node
     // (resolveBridgeBootstrap), so the browser dials its own node and the node
-    // bridges to the station's iroh hints, and it is a JOIN, never a claim. An
+    // bridges to the computers on the room's list, since the bundled pass names
+    // none (defaultStation.ts), and it is a JOIN, never a claim. An
     // override that is the welcome room itself — a pass to it the player
     // supplied (?seed=, Use-link), or this docking's own, kept for Retry-node
     // — is a docking too, and that pass STANDS: its routes may name a holder
-    // of the room the bundled pass does not, or fresher addresses, so they
-    // are kept and the bundled pass's routes ride beside them
-    // (withPassRoutes). The install that HOSTS the welcome room is never
+    // of the room, so they are kept (withPassRoutes). The install that HOSTS the welcome room is never
     // seeking: its home IS that room. A welcome link no build should ship,
     // one that names a room and does not decode here, leaves the boot as it
     // was (defaultStation.test.ts parses the shipped one).
@@ -15771,7 +15775,10 @@ function encodeBootstrapSeed(boot: RoomBootstrap): string {
 
 function decodeBootstrapSeed(seed: string): RoomBootstrap | null {
   try {
-    const parsed = JSON.parse(atob(seed));
+    let parsed = JSON.parse(atob(seed));
+    // 🛰️ The welcome pass of earlier builds named one computer. An install that
+    // kept it goes by the room and its key alone, as this build's link does.
+    if (isFormerWelcomePass(parsed)) parsed = { v: 2, roomId: parsed.roomId, roomKeyB64: parsed.roomKeyB64 };
 
     // A pass MUST name its own room. The old fallback to getDefaultRoomId() —
     // OUR OWN room — meant a pass that lost its roomId was silently "added" as
@@ -16828,7 +16835,7 @@ function setupClickToEnter() {
   // 🛰️ Default station: merge the bundled layout into the local atlas (gossip
   // tier) BEFORE the first exterior frame, so a first run docked at the welcome
   // room sees the whole station from space while its doc is still syncing.
-  seedAtlasDefaults(defaultStationAtlas());
+  seedAtlasDefaults(defaultStationAtlas(), withoutFormerPass);
   // #157: startMorph above already built the first-person shells, from the
   // atlas as it stood BEFORE this seed — every atlas write re-poses them.
   world?.refreshFpNeighbourShells();
