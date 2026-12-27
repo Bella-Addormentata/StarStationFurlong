@@ -1,0 +1,2 @@
+# The same line ends in every build: a checkout on Windows would turn them round.
+* text=auto eol=lf
