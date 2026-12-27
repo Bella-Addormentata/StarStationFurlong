@@ -372,13 +372,13 @@ describe('the departures publisher', () => {
     const settle = async () => { await h.tick(); await h.tick(); };
     // Joining the room: the first reading publishes nothing, nor does a
     // furniture change that leaves the tanks alone.
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await settle();
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await settle();
     expect(h.calls).toHaveLength(0);
     cap = 200; // a second tank
-    h.p.tanksChanged();
+    h.p.shipChanged();
     expect(h.calls).toHaveLength(0); // read once the change has settled
     await settle();
     expect(h.calls.map((c) => c.address)).toEqual(['pass:room-0']);
@@ -389,14 +389,14 @@ describe('the departures publisher', () => {
     // A rider's game that does not edit the ship leaves it to the one that does.
     editor = false;
     cap = 100;
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await settle();
     expect(h.calls).toHaveLength(3);
     // With no run on, no board shows the ferry's legs.
     editor = true;
     h.setRoute({ ...running(), startedAt: undefined, startStop: undefined });
     cap = 300;
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await settle();
     expect(h.calls).toHaveLength(3);
     // A publish tells the boards the capacity it carries: no second one for it.
@@ -407,9 +407,30 @@ describe('the departures publisher', () => {
     await h.answer(3, 'written');
     for (const i of [4, 5]) await h.answer(i, 'written');
     expect(h.calls.slice(3).map((c) => c.pub.capacity)).toEqual([400, 400, 400]);
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await settle();
     expect(h.calls).toHaveLength(6);
+  });
+
+  it('🚪 its door opened to guests or closed to them republishes too', async () => {
+    let open = true;
+    const asked: string[] = [];
+    const h = harness({ takesGuests: (port) => { asked.push(port); return open; } });
+    const settle = async () => { await h.tick(); await h.tick(); };
+    h.p.shipChanged();
+    await settle();
+    expect(h.calls).toHaveLength(0);
+    open = false;
+    h.p.shipChanged();
+    await settle();
+    expect(h.calls.map((c) => c.pub.guests)).toEqual([false]);
+    expect(new Set(asked)).toEqual(new Set([running().shipPort]));
+    for (const i of [0, 1, 2]) await h.answer(i, 'written');
+    open = true;
+    h.p.shipChanged();
+    await settle();
+    // (Nothing is said of one that takes them, as by the games from before that.)
+    expect('guests' in h.calls[3].pub).toBe(false);
   });
 
   it('⛽ a page that opens on a running ferry takes the tanks it finds as its first reading', async () => {
@@ -418,7 +439,7 @@ describe('the departures publisher', () => {
     let cap = 100;
     const h = harness({ capacity: () => cap, editsShip: () => true });
     cap = 200;
-    h.p.tanksChanged();
+    h.p.shipChanged();
     await h.tick();
     await h.tick();
     expect(h.calls.map((c) => c.address)).toEqual(['pass:room-0']);

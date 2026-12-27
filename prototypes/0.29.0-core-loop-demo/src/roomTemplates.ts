@@ -31,6 +31,9 @@ import {
   seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
 } from "./furniture";
 import { replaceAllFurniture, readAllFurniture, addFurniture, deleteFurnitureItems, peerIdTag } from "./furnitureDoc";
+import { clonesCost } from "./cloneCost";
+import { activeRoomId, addToRoomInventory } from "./roomInventory";
+import { isVat } from "./water";
 import { clearRobotConfig, keepsHours, readRobotConfig, writeRobotConfig, type RobotRoutine } from "./robotDoc";
 import { boardKindOf, forgetBoard } from "./boardDoc";
 import { forgetChalkboard, isChalkboardKind } from "./chalkDoc";
@@ -844,7 +847,10 @@ export function templateItemsFor(t: RoomTemplate): FurnitureItem[] {
     // and its map table stands at the north one — and an un-migrated room
     // must not lose them to a fallback.
     const lanes = doorSetIsAuthoritative() ? doorLanes(half.halfX, half.halfZ) : [];
-    const kept = deckClearOfDoors(outToTheWalls(cloneItems(t.items), half), lanes)
+    // 🧬 A clone vat comes with no set from the day on that clones take
+    // anything: the robots build one (vatJob.ts).
+    const items = clonesCost() ? t.items.filter((i) => !isVat(i.kind)) : t.items;
+    const kept = deckClearOfDoors(outToTheWalls(cloneItems(items), half), lanes)
       .filter((i) => fitsRoom(i, half) && !inDoorLane(i, lanes));
     if (kept.some((i) => i.kind === "wall-computer")) return kept;
     return [terminalFor(t, half, buildObstacleList(kept)), ...kept];
@@ -1007,6 +1013,9 @@ export function applyRoomTemplate(id: string): RoomTemplate | null {
   releaseDroppedDocks(items);
   forgetDroppedBoards(items);
   dropRacks(items);
+  // 🧬 The vat that was built here can be placed again, as one that is removed
+  // in EDIT ROOM.
+  if (clonesCost()) for (const vat of FURNITURE) if (isVat(vat.kind)) addToRoomInventory(activeRoomId(), vat);
   replaceAllFurniture(items);
   configureTemplateDocks(t, items, items.map((i) => i.id));
   // 🌌 …and the room IS this now: stamping the theme makes the change
@@ -1152,6 +1161,7 @@ export function exportCurrentRoomAsTemplate(name = "custom"): number {
   const items: FurnitureItem[] = [];
   for (const [id, rec] of readAllFurniture()) {
     if (["cargo-crate", "gift-sack", "swap-mat"].includes(rec.kind)) continue; // 📦 somebody's, with what is in it
+    if (rec.kind === "vat-site") continue; // 🧬 the robots' work here
     const item: FurnitureItem = {
       id,
       kind: rec.kind,

@@ -17,7 +17,7 @@ import {
   tendModuleBuilds,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
-import { apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, hullSteps, hullOffSteps } from './moduleSize';
+import { VAT_STEPS, apartSteps, buildSteps, lengthSteps, moduleBill, ringsBill, hullSteps, hullOffSteps } from './moduleSize';
 import { bindRobotDoc, clearRobotConfig, releaseOrphanedDocks, writeRobotConfig } from './robotDoc';
 
 const store = new Map<string, string>();
@@ -58,6 +58,7 @@ describe('what a job takes', () => {
       new: buildSteps().length, apart: apartSteps(SIZE).length, longer: lengthSteps(SIZE, LONG).length, shorter: lengthSteps(LONG, SIZE).length,
       tanks: hullSteps([TANK]).length, tanksOff: hullOffSteps([TANK]).length,
       panels: hullSteps([PANEL]).length, panelsOff: hullOffSteps([PANEL]).length,
+      vat: VAT_STEPS.length,
     };
     for (const kind of Object.keys(steps) as BuildKind[]) expect(STEP_WORDS[kind], kind).toHaveLength(steps[kind]);
   });

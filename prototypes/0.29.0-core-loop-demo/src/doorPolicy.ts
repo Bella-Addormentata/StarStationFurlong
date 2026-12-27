@@ -332,6 +332,13 @@ export function gateAccessIn(
   return { ...a, granted };
 }
 
+/** 🚪 May anybody go in and out by this door of ANY doc? What a passenger ferry's own port is
+ *  asked for the travel plan (ferryRide.ts). */
+export function takesGuestsIn(doc: Y.Doc, doorId: string): boolean {
+  const { passage, oneWay } = sanitizePolicy(doc.getMap('doorPolicy').get(doorId));
+  return passage === 'public' && !oneWay;
+}
+
 /** ⚓ #163: does this door of ANY doc wear a docking-adapter port? (The far
  *  room's end of a DOCK reads it — dockRules.farDockPatch refuses a berth
  *  whose port was removed.) Sanitized exactly like readDoorPolicy. */
@@ -344,15 +351,16 @@ export function dockPortFlagIn(doc: Y.Doc, doorId: string): boolean {
  * ⚓ #163: fit a docking-adapter PORT on a door of ANY doc — the far room's
  * end of a DOCK (farDoorWrite.ts holds that doc for a moment; it is not the
  * bound one). Its other policy fields are kept exactly as stored; the caller
- * has already checked the door exists in that room's layout.
+ * has already checked the door exists in that room's layout. `autoFerry`:
+ * scheduled ferries dock there by themselves from the start.
  */
-export function fitDockPortIn(doc: Y.Doc, doorId: string, gate?: number | null): void {
+export function fitDockPortIn(doc: Y.Doc, doorId: string, gate?: number | null, autoFerry = false): void {
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return;
   const map = doc.getMap('doorPolicy');
   const current = sanitizePolicy(map.get(doorId));
   if (current.adapter) return;
   doc.transact(() => {
-    map.set(doorId, policyShape({ ...current, adapter: true, ...(isGateNumber(gate) ? { gate } : {}) }));
+    map.set(doorId, policyShape({ ...current, adapter: true, ...(isGateNumber(gate) ? { gate } : {}), ...(autoFerry ? { autoFerry } : {}) }));
   });
 }
 
@@ -524,12 +532,17 @@ export const MAX_AUTO_FERRY_LAYOUT_KEYS = 256;
  *  layout keys. Null when the layout holds more: the list might leave a gate
  *  out, and the gate keeper then does nothing. */
 export function readAutoFerryGates(): Array<{ doorId: string; policy: DoorPolicyRecord }> | null {
-  if (!docAlive()) return [];
-  const doc = boundDoc!;
+  return docAlive() ? autoFerryGatesIn(boundDoc!) : [];
+}
+
+/** 🚏🤖 readAutoFerryGates for ANY doc: at these gates a ferry stops for whoever waits there. */
+export function autoFerryGatesIn(doc: Y.Doc): Array<{ doorId: string; policy: DoorPolicyRecord }> | null {
+  if ((doc as { isDestroyed?: boolean }).isDestroyed) return [];
+  const policies = doc.getMap('doorPolicy');
   const held = doorsHeldIn(doc);
   const out: Array<{ doorId: string; policy: DoorPolicyRecord }> = [];
   const take = (doorId: string): void => {
-    const policy = sanitizePolicy(policyMap!.get(doorId));
+    const policy = sanitizePolicy(policies.get(doorId));
     if (!policy.adapter || policy.autoFerry !== true) return;
     out.push({ doorId, policy: held.has(doorId) ? { ...policy, gateAccess: HELD.access } : policy });
   };

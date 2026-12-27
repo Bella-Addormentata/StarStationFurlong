@@ -6,7 +6,7 @@ import type { HullTank } from './hullTank';
 import { noMaterials, progressAt, reachOf, type DoorBuild, type Materials, type ModuleBuild, type PanelsUp, type TanksUp } from './moduleBuild';
 import {
   apartNeedsHtml, buildBoxHtml, buildNeedsHtml, jobNeedsHtml, lengthNeedsHtml, lengthText, robotBuildHtml, takeApartHtml, hullOffHtml, hullText,
-  hullUpHtml,
+  hullUpHtml, vatOfferHtml,
 } from './moduleBuildPanel';
 import { apartSteps, buildSteps, lengthSteps, moduleBill, hullSteps } from './moduleSize';
 
@@ -245,5 +245,13 @@ describe("a construction robot's console", () => {
     expect(sure).toContain('PRESS AGAIN');
     // One the robots are on already has its own line above.
     expect(takeApartHtml(room, [{ ...lab, roomId: 'module-a' }], null)).toBe('');
+  });
+
+  it('🧬 offers a clone vat to be built, with what that takes and what there is of it', () => {
+    const offer = vatOfferHtml({ robots: ['a', 'b'], spare: mats({ beam: 8, copper: 4 }) });
+    expect(words(offer)).toContain('🧬 A clone vat, in this room\nBUILD IT');
+    expect(offer).toContain('data-build-vat ');
+    expect(words(offer)).toMatch(/🔩 8\/8\n🛡️ 0\/8\n🟫 0\/8\n🟠 4\/16/u);
+    expect(words(offer)).toContain('12 min');
   });
 });

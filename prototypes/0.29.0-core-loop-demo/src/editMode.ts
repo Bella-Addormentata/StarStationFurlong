@@ -2788,6 +2788,11 @@ class RoomEditController {
       showHint(`CAN'T REMOVE — ${CAPTAIN_LOCK_REFUSAL}.`, 2800);
       return;
     }
+    // 🧬 Nor the place where the robots build a clone vat: that is called off at its panel.
+    if (item.kind === 'vat-site') {
+      showHint("CAN'T REMOVE — the robots build a clone vat here. Click it outside EDIT ROOM to call that off.", 3200);
+      return;
+    }
     // ⛏️ Nor can a dock whose robot has ore in its hopper: that would go with it.
     if (oreTotal(diggerAt(itemId)?.ore ?? noOre()) > 0) {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);

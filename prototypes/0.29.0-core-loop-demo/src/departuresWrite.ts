@@ -27,9 +27,11 @@
  * helm press may write several entries), and sends one snapshot of the whole
  * route and run: the stop the change concerns first, every other stop once
  * that one has answered. ⛽ So does a tank fitted or taken off while the
- * route runs, from the game that edits the ship (tanksChanged): the boards
- * work every leg out with the capacity a snapshot carries. On-time legs
- * publish nothing: every board works the timetable out from the clock.
+ * route runs, from the game that edits the ship (shipChanged): the boards
+ * work every leg out with the capacity a snapshot carries. 🚪 And so does its
+ * door at the gates, once it is opened to guests or closed to them, which
+ * the travel plan goes by (ferryRide.ts). On-time legs publish nothing:
+ * every board works the timetable out from the clock.
  *
  * Best effort, like the far dock write: per berth room one session at a
  * time, and only each ferry's NEWEST snapshot waits behind it (a hold
@@ -241,6 +243,9 @@ export interface DeparturesPublisherDeps {
   shipName: () => string;
   /** The tanks' derived capacity. */
   capacity: () => number;
+  /** 🚪 May guests go in and out by this door of the ship's
+   *  (doorPolicy.takesGuestsIn)? Default: yes. */
+  takesGuests?: (shipPort: string) => boolean;
   route: () => ShipRoute | null;
   checkpoints: () => readonly RouteCheckpoint[];
   /** A pass this game holds for a room, or undefined. 🎫 Read for every
@@ -249,7 +254,7 @@ export interface DeparturesPublisherDeps {
   seedFor: (roomId: string) => string | undefined;
   write: (address: string, pub: DeparturesPublish) => Promise<DeparturesWriteResult>;
   /** ⛽ Does this game edit the ship's parts (the room's owner: editMode's
-   *  gate)? Only it republishes a change of the tanks (tanksChanged), so a
+   *  gate)? Only it republishes a change of them (shipChanged), so a
    *  change goes out once, not once per rider. Default: yes. */
   editsShip?: () => boolean;
   clock?: () => number;
@@ -260,9 +265,10 @@ export interface DeparturesPublisherDeps {
 export interface DeparturesPublisher {
   /** Hear one of this game's route writes (shipRoute.onRouteWritten). */
   routeWritten: (n: RouteWriteNotice) => void;
-  /** ⛽ Hear a change to the room's furniture: a tank fitted or taken off
-   *  changes the capacity every board works the timetable out with. */
-  tanksChanged: () => void;
+  /** ⛽🚪 Hear a change to the room's furniture or its doors' rules: a tank
+   *  fitted or taken off changes the capacity every board works the
+   *  timetable out with, and only guests are shown a ferry that takes them. */
+  shipChanged: () => void;
   /** Rooms with a publish in flight or waiting (tests). */
   busyRooms: () => string[];
 }
@@ -304,8 +310,14 @@ export function createDeparturesPublisher(d: DeparturesPublisherDeps): Departure
    *  room at a time. */
   const rooms = new Map<string, RoomState>();
   let pending: { ship: string; legSeq: number | null; endedRun?: number } | null = null;
-  /** ⛽ Per ferry, the capacity this game last saw (or published). */
-  const tanksSeen = new Map<string, number>();
+  /** ⛽🚪 Per ferry, the capacity and whether it takes guests, as this game
+   *  last saw them (or published). */
+  const shipSeen = new Map<string, string>();
+  const takesGuests = (): boolean => {
+    const port = d.route()?.shipPort;
+    return port === undefined || (d.takesGuests?.(port) ?? true);
+  };
+  const shipNow = (): string => `${d.capacity()} ${takesGuests()}`;
   /** Per ferry, its newest snapshot and every room it goes to. */
   const newest = new Map<string, { pub: DeparturesPublish; rooms: ReadonlySet<string> }>();
   /** 🔢 Snapshots taken so far: each one's place in their order. Not their
@@ -405,12 +417,12 @@ export function createDeparturesPublisher(d: DeparturesPublisherDeps): Departure
     if (!ship || ship !== p.ship) return;
     const route = d.route();
     if (!route) return;
-    const capacity = d.capacity();
-    tanksSeen.set(ship, capacity);
+    shipSeen.set(ship, shipNow());
     const pub: DeparturesPublish = {
       shipRoomId: ship,
       name: d.shipName(),
-      capacity,
+      capacity: d.capacity(),
+      ...(takesGuests() ? {} : { guests: false as const }),
       route,
       checkpoints: isRouteRunning(route) ? [...d.checkpoints()] : [],
       at: clock(),
@@ -455,15 +467,16 @@ export function createDeparturesPublisher(d: DeparturesPublisherDeps): Departure
    *  every leg out with it (where the fuel runs out, the home refill). A
    *  running route's timetable follows the tanks fitted now, so when they
    *  change, the game that edits the ship sends a snapshot with the new
-   *  capacity. Read once the change has settled (every furniture listener
-   *  has run); the first reading of a ferry is only noted. */
-  const checkTanks = (): void => {
+   *  capacity (🚪 or with its door as it is now). Read once the change has
+   *  settled (every furniture listener has run); the first reading of a
+   *  ferry is only noted. */
+  const checkShip = (): void => {
     const ship = d.shipRoomId();
     if (!ship) return;
-    const capacity = d.capacity();
-    const seen = tanksSeen.get(ship);
-    tanksSeen.set(ship, capacity);
-    if (seen === undefined || seen === capacity) return;
+    const now = shipNow();
+    const seen = shipSeen.get(ship);
+    shipSeen.set(ship, now);
+    if (seen === undefined || seen === now) return;
     if (!isRouteRunning(d.route()) || !(d.editsShip?.() ?? true)) return;
     want(ship, null);
   };
@@ -472,7 +485,7 @@ export function createDeparturesPublisher(d: DeparturesPublisherDeps): Departure
   // reading, so the first fit or removal after is a change.
   {
     const ship = d.shipRoomId();
-    if (ship) tanksSeen.set(ship, d.capacity());
+    if (ship) shipSeen.set(ship, shipNow());
   }
 
   return {
@@ -481,7 +494,7 @@ export function createDeparturesPublisher(d: DeparturesPublisherDeps): Departure
       if (!ship) return;
       want(ship, n.legSeq ?? null, n.kind === 'finish' && n.run !== undefined ? n.run : undefined);
     },
-    tanksChanged: () => later(checkTanks, 0),
+    shipChanged: () => later(checkShip, 0),
     busyRooms: () => [...new Set([...rooms.values()].filter((st) => st.busy || st.waiting !== null).map((st) => st.room))],
   };
 }

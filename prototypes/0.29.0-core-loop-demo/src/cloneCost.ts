@@ -55,8 +55,13 @@ export function tryCloneRules(on: boolean): void {
   }
 }
 
+const isCloneDay = (now: number): boolean => CLONE_DAY !== null && now >= CLONE_DAY * DAY_MS;
+
 /** Does a clone take anything by now? */
-export const clonesCost = (now = Date.now()): boolean => trial || (CLONE_DAY !== null && now >= CLONE_DAY * DAY_MS);
+export const clonesCost = (now = Date.now()): boolean => trial || isCloneDay(now);
+
+/** Is that on trial on this computer, or not yet? Null: its day has come, and there is nothing to try. */
+export const cloneTrial = (now = Date.now()): boolean | null => (isCloneDay(now) ? null : trial);
 
 /** What one takes: ice, whole units of CO₂, and the watt-hours that a fuel cell would
  *  make of its hydrogen. The ice is what a vat holds. */

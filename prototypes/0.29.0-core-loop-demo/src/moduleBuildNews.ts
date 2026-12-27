@@ -21,8 +21,8 @@ export interface BuildNews {
   /** The module's room id. */
   roomId: string;
   name: string;
-  /** The door of the room it hangs on; absent for the room's own module and
-   *  what is on its outside. */
+  /** The door of the room it hangs on; absent for the room's own module, what
+   *  is on its outside, and a vat in it. */
   doorId?: string;
   /** Each step's labor hours. */
   steps: number[];
@@ -49,7 +49,7 @@ const MAX_TEXT = 128;
 const MAX_HOURS = 8000;
 const MAX_CREW = 16;
 
-const KINDS: readonly unknown[] = ['new', 'apart', 'longer', 'shorter', 'tanks', 'tanksOff', 'panels', 'panelsOff'] satisfies BuildKind[];
+const KINDS: readonly unknown[] = ['new', 'apart', 'longer', 'shorter', 'tanks', 'tanksOff', 'panels', 'panelsOff', 'vat'] satisfies BuildKind[];
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_TEXT;
 const isHours = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= MAX_HOURS;
 

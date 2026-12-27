@@ -133,6 +133,20 @@ describe('the route entry', () => {
     expect(departureRouteFromWire(withAddress, SHIP)).toBeNull();
   });
 
+  it('🚪 says where the ferry takes no guests, and nothing where it does, as before', () => {
+    const doc = new Y.Doc();
+    const route = running();
+    const news = () => departureFerriesIn(doc.getMap(DEPARTURES_MAP), T0 + MIN)[0];
+    applyDeparturesPublish(doc, pub(route, [start(route)], T0, { guests: false }), T0);
+    expect(news().guests).toBe(false);
+    applyDeparturesPublish(doc, pub(route, [start(route)], T0 + SEC), T0 + SEC);
+    expect(news()).not.toHaveProperty('guests');
+    // Whatever else a peer writes there counts as nothing said.
+    const wire = departureRouteToWire({ shipRoomId: SHIP, name: 'Ferry One', capacity: 100, route, at: T0 });
+    expect(departureRouteFromWire({ ...wire, guests: true }, SHIP)).not.toHaveProperty('guests');
+    expect(departureRouteFromWire({ ...wire, guests: 'no' }, SHIP)).not.toHaveProperty('guests');
+  });
+
   it('is checked: its key’s ship, a name, a capacity, a time, a route', () => {
     const wire = departureRouteToWire({ shipRoomId: SHIP, name: 'Ferry One', capacity: 100, route: running(), at: T0 });
     expect(departureRouteFromWire(wire, 'another-ship')).toBeNull();

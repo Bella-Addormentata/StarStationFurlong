@@ -77,8 +77,8 @@ import { readRobotConfig, subscribeRobot } from "./robotDoc";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import {
-  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, jobIdOf, onHull, percentDone,
-  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type ModuleBuild,
+  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, isVatBuild, jobIdOf, onHull, percentDone, stepsDone, vatOf,
+  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type ModuleBuild, type VatBuild,
 } from "./moduleBuild";
 import { doorsHeld, inHand, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView, hullSite, moduleSite } from "./moduleBuildView";
@@ -240,7 +240,7 @@ import {
 } from "./pusherCroupier";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import { ROOM_WAIT_MS, type VatGuest } from "./vatLine";
-import { VAT_EXIT_ALONG, VAT_GLASS_R, VAT_HOLD_ALONG, vatFloorY, vatPallorAt, vatSqueezeAt } from "./vatGauge";
+import { VAT_EXIT_ALONG, VAT_FOOTPRINT_HALF, VAT_GLASS_R, VAT_HOLD_ALONG, vatFloorY, vatPallorAt, vatSqueezeAt } from "./vatGauge";
 import { registerFurnitureHandles } from "./furnitureHandles";
 import type { MapHologramHandle } from './mapHologram';
 import { commitRoomSplatsFrame } from './mapHologramSplats';
@@ -357,7 +357,11 @@ import { TASTES, type Eating, type SnackKind } from "./snack";
 import { createElectrolysisUI } from "./electrolysisUI";
 import { FILLS_IN_S, showWater } from "./poolWater";
 import { SWIM_FROM, iceToFill } from "./water";
+import { clonesCost } from "./cloneCost";
 import { isOfficialRoom } from "./defaultStation";
+import { startVat } from "./vatJob";
+import { showVatSite } from "./vatSiteBuild";
+import { createVatSiteUI } from "./vatSiteUI";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
@@ -604,6 +608,10 @@ export class World {
   private lengthJob: ModuleBuild<LengthBuild> | null = null;
   private lengthSite: { view: LengthView; key: string; footprint: XZPoint[]; opacity: number; gear: string[]; doors: ReadonlySet<string> } | null = null;
   private lengthKnown: LengthBuild | null = null;
+  /** 🧬 The clone vat that the robots build in this room, if they do, and the
+   *  one they were at when the robots last spoke. */
+  private vatJob: ModuleBuild<VatBuild> | null = null;
+  private vatKnown: VatBuild | null = null;
   /** 🛢️☀️ The fuel tanks and solar panels outside this module, for the room,
    *  which draws no hull: each that is there by its side, and those the robots
    *  have in hand by their job; and the jobs of theirs last known of. */
@@ -7135,19 +7143,17 @@ export class World {
    * 🏗️ The construction robots and what they are at (moduleBuild.ts), twice a
    * second. A robot at work stands inside the door of its module, or at the
    * end whose cap is off, or by the wall with its work outside, side by side
-   * with its crew, and runs a welding arm outside; the others wait on their
-   * docks. One of them says which step
-   * begins, what has run out, and what is done. Local to this game, like all
-   * the robots' walking: main.ts keeps the records.
+   * with its crew, and runs a welding arm outside, or round the vat that goes
+   * up in the room; the others wait on their docks. One of them says which
+   * step begins, what has run out, and what is done. Local to this game, like
+   * all the robots' walking: main.ts keeps the records.
    */
   private updateModuleBuilds(): void {
     const { builds, robots } = this.refreshBuilds();
     this.dockingSystem?.syncBuilds();
     for (const [key, bot] of this.robots) {
       const build = builds.find((b) => b.crew.includes(key));
-      const slot = build?.crew.indexOf(key) ?? 0;
-      const post = !build ? null : isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
-      bot.setWorkPost(build && isHullBuild(build) ? this.outsidePost(inHand(build.record), slot) : post && this.workPost(post, slot));
+      bot.setWorkPost(build ? this.postOn(build, build.crew.indexOf(key)) : null);
     }
     const on = builds.find((b) => b.state === "working") ?? builds.find((b) => b.state === "materials");
     const speaker = on?.crew[0] ?? robots[0];
@@ -7176,6 +7182,12 @@ export class World {
       else if (!goesUp(record) && !fittingsOn(record).some((f) => there.some(({ side, job }) => side === f.side && job === f.job))) say(`✅ ${record.name}: off the hull. What they were built of is in this room.`);
     }
     this.outsideKnown = onHull;
+    // 🧬 So is a vat, once it stands where it was built.
+    const vat = this.vatKnown;
+    if (vat && !this.vatJob && vat.roomId === World.activeRoomId() && FURNITURE.some(({ id }) => id === vatOf(vat))) {
+      say("✅ The clone vat is built. Click it for what its first clone needs.");
+    }
+    this.vatKnown = this.vatJob?.record ?? null;
     // ↔️ Said until it is heard: a room of a new size has its robots quiet.
     const changed = this.lengthKnown;
     if (this.lengthJob) this.lengthKnown = this.lengthJob.record;
@@ -7251,6 +7263,8 @@ export class World {
       this.buildSites.delete(doorId);
     }
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
+    this.vatJob = room.builds.find(isVatBuild) ?? null;
+    showVatSite(this.vatJob);
     this.refreshLengthSite();
     this.refreshOutside(room.builds.filter(isHullBuild));
     this.refreshUnderside();
@@ -7418,20 +7432,17 @@ export class World {
   /** 🏗️ Robots with nothing to put up wait at their arms, unless there is work
    *  at another place. */
   private idleArms(): number {
-    const jobs = [this.lengthJob, ...this.builds.values(), ...[...this.outside.values()].map(({ job }) => job)];
+    const jobs = [this.lengthJob, this.vatJob, ...this.builds.values(), ...[...this.outside.values()].map(({ job }) => job)];
     return jobs.some((b) => b?.state === "working") ? 0 : this.buildRobots;
   }
 
   /** 🏗️ Draw a job with four steps as far as its robots are, one that takes
    *  something off the other way round. */
   private drawWork(view: ModuleBuildView, build: ModuleBuild<DoorBuild | HullBuild>, deltaTime: number): void {
-    const { step, part, whole } = build.progress;
     const { record } = build;
-    const { steps } = record;
     const down = onHull(record) ? !goesUp(record) : record.kind === "apart";
     const working = build.state === "working";
-    // The drawing has four steps; a job of a later game may have others.
-    const done = steps.length === 4 ? step + part : whole * 4;
+    const done = stepsDone(build);
     view.update(deltaTime, down ? 4 - done : done, working ? build.crew.length : this.idleArms(), working);
   }
 
@@ -7476,6 +7487,40 @@ export class World {
     const want = narrowAxis === "x" ? { x: out, z: along } : { x: along, z: out };
     const faceAngle = narrowAxis === "x" ? (way * Math.PI) / 2 : way < 0 ? Math.PI : 0;
     return this.workPost({ ...(nearestWalkableCell(want.x, want.z, 3) ?? want), faceAngle }, Math.floor(slot / Math.max(1, walls.length)));
+  }
+
+  /** 🧬 And round a clone vat that goes up in the room: one at each side of it
+   *  that has the floor for that, the first at its front. */
+  private vatPost({ site }: VatBuild, slot: number): RobotPost | null {
+    const item = FURNITURE.find(({ id }) => id === site);
+    if (!item) return null;
+    const { pos, rot } = item;
+    const sides = [0, 1, 3, 2].flatMap((turn) => {
+      const by = rotXZ(0, VAT_FOOTPRINT_HALF + World.PILOT_HELM_SIDESTEP, ((rot + turn) % 4) as Rot);
+      const cell = nearestWalkableCell(pos.x + by.x, pos.z + by.z, 1);
+      return cell ? [{ x: cell.x, z: cell.z, faceAngle: Math.atan2(pos.x - cell.x, pos.z - cell.z) }] : [];
+    });
+    return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
+  }
+
+  /** 🏗️ Where the `slot`th robot at work on this stands. */
+  private postOn(build: ModuleBuild, slot: number): RobotPost | null {
+    if (isHullBuild(build)) return this.outsidePost(inHand(build.record), slot);
+    if (isVatBuild(build)) return this.vatPost(build.record, slot);
+    const base = isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
+    return base && this.workPost(base, slot);
+  }
+
+  /** 🧬 Put this room's robots to building a clone vat, close to the player and
+   *  with its front to them where there is room for that. Why they can't, or
+   *  null once they are at it. */
+  private buildVat(): string | null {
+    if (!canEditRoom().ok) return "that takes someone who may change this room";
+    const kind = "vat-site";
+    const id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const spot = spotFacingPlayer(this, { id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    if (!spot) return "there is no free place for it in this room, 2 by 2 m of floor";
+    return startVat(World.activeRoomId(), id, { x: spot.x, z: spot.z, rot: spot.rot ?? 0 });
   }
 
   /** 🏗️ Where the `slot`th robot of a job stands: the first at `base`, inside
@@ -8421,6 +8466,11 @@ export class World {
       return;
     }
 
+    if (device.kind === "vatSite") {
+      deviceFocus.beginFocus(this.player, device, createVatSiteUI(deviceId, this.dockingSystem));
+      return;
+    }
+
     if (device.kind === "faucetDish") {
       // ⛓️🥣 The faucet dish: status / take / give go to the local node through
       // the request path main.ts installed; without a node the screen still
@@ -8640,6 +8690,8 @@ export class World {
         canEdit: () => canEditRoom().ok,
         modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
         takeApart: (roomId) => this.dockingSystem?.takeApart(roomId) ?? null,
+        // 🧬 From the day on that clones take anything, this is how to come by a vat.
+        buildVat: clonesCost() ? () => this.buildVat() : undefined,
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

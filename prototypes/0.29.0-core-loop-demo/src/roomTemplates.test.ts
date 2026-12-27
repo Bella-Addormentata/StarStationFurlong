@@ -9,9 +9,10 @@
  * none for an authoritative-empty one), the sea/raft coupling, and the
  * keep-clear ground + ADD passes for players and stand-points.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { standsIn } from './armsFloor';
+import { tryCloneRules } from './cloneCost';
 import { poseFromWall } from './doorLayout';
 import { bindFloorPlan, roomHalfExtents, writeRoomDims } from './floorPlanDoc';
 import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
@@ -28,6 +29,7 @@ import { machineOf } from './stationMachines';
 import { bindWarehouseDoc, logsOf, noteLog } from './warehouseDoc';
 import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBuildDoc';
 import { apartSteps, moduleBill } from './moduleSize';
+import { loadRoomInventory } from './roomInventory';
 import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, exportCurrentRoomAsTemplate, type PlacementSpec } from './roomTemplates';
 import { FURNITURE, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
 
@@ -512,6 +514,46 @@ describe('a layout replacing the room\'s boards', () => {
     expect(readAllFurniture().has('cork-x')).toBe(false);
     expect([...doc.getMap('boardNotes').keys()]).toEqual(['elsewhere|' + 'b'.repeat(32)]);
     expect(doc.getMap('boardDown').size).toBe(0);
+  });
+});
+
+describe('🧬 a set of furniture and the clone vat', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', { __ssfRoomId: 'spa', dispatchEvent: () => true });
+    vi.stubGlobal('CustomEvent', class { constructor(readonly type: string) {} });
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
+    bindFurnitureDoc(new Y.Doc());
+  });
+  afterEach(() => {
+    tryCloneRules(false);
+    FURNITURE.length = 0;
+    vi.unstubAllGlobals();
+  });
+  const vats = (): string[] => [...readAllFurniture()].flatMap(([id, { kind }]) => (kind === 'clone-vat' ? [id] : []));
+
+  it('brings one until clones take anything, and none from then on', () => {
+    for (const apply of [applyRoomTemplate, seedRoomTemplate]) {
+      tryCloneRules(false);
+      bindFurnitureDoc(new Y.Doc());
+      apply('lobby-1');
+      expect(vats()).toEqual(['clone-vat']);
+      tryCloneRules(true);
+      bindFurnitureDoc(new Y.Doc());
+      apply('lobby-1');
+      expect(vats()).toEqual([]);
+    }
+  });
+
+  it('has the one that was built here kept for the player, not lost', () => {
+    const vat = { id: 'clone-site-1', kind: 'clone-vat', pos: { x: 0, z: 0 }, rot: 0, movable: true } as const;
+    for (const costs of [false, true]) {
+      tryCloneRules(costs);
+      writeFurnitureItem(vat);
+      FURNITURE.splice(0, FURNITURE.length, vat);
+      applyRoomTemplate('party-2');
+      expect([vats(), loadRoomInventory('spa').map(({ kind }) => kind)]).toEqual([[], costs ? ['clone-vat'] : []]);
+    }
   });
 });
 

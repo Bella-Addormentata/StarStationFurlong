@@ -706,7 +706,9 @@ describe('BEAM INTO (source scan)', () => {
     expect(onBeam).toContain('beamAfterStepBack(seed, {');
     expect(between(onBeam, 'cancelPending: () => {', '},')).toContain('roomWait.clear();');
     expect(onBeam).toContain('afterStepBack,');
-    expect(onBeam).toContain('enter: (s) => void enterRoomFromPass(s, (msg) => showHint(msg, 4000)),');
+    // 🧭 …to the plan of the trip, from the day on that a clone takes anything (travelPlan.ts).
+    expect(onBeam).toContain('if (to && tripIsPlanned(to)) planTrip(to, s);');
+    expect(onBeam).toContain('else void enterRoomFromPass(s, (msg) => showHint(msg, 4000));');
     const held = between(main, 'function heldPassFor(roomId: string): string | undefined {', '\n}');
     expect(held).toContain('return beamPassFor(roomId, [');
     expect(held).toContain('passSeed(roomId),');

@@ -5,7 +5,8 @@
  *
  * A build is started at the door it is built from, where its size, its tube
  * and its facing are picked, and so are taking a module apart and giving this
- * one another length. This lists every job under way: the module's own, with
+ * one another length; a clone vat is started at a robot's dock. This lists
+ * every job under way: the module's own, with
  * what each still needs and a CANCEL for whoever may call it off, and those at
  * the station's other modules, as the station atlas has them
  * (moduleBuildNews.ts). A build whose door is gone can be called off here
@@ -16,7 +17,7 @@ import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName, type DoorWall } from './doorLayoutDoc';
 import {
-  CANCEL_WORDS, MATERIALS, atDoor, atEnd, billOf, buildStatusText, busyWith, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
+  CANCEL_WORDS, MATERIALS, atDoor, atEnd, billOf, buildStatusText, busyWith, inRoom, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
   type BuildKind, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
@@ -56,8 +57,8 @@ export interface BuildRow {
   kind: BuildKind;
   /** The module being built, or what is done to one that stands. */
   name: string;
-  /** Where it is: at this module's door or end, on its outside, or at another
-   *  module. */
+  /** Where it is: at this module's door or end, on its outside, inside it, or
+   *  at another module. */
   where: string;
   percent: number;
   /** Its steps in order; `now` is the one under way (past them all: done). */
@@ -87,6 +88,7 @@ export interface BuildNames {
 
 function placeOf(job: ModuleBuildRecord, names: BuildNames): string {
   if (atDoor(job)) return `AT ${names.door(job.doorId)}`;
+  if (inRoom(job)) return 'INSIDE THIS MODULE';
   return atEnd(job) ? `AT ${names.end(job.end).toUpperCase()}` : 'OUTSIDE THIS MODULE';
 }
 

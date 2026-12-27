@@ -2,8 +2,8 @@
  * 🏗️ What the screens say about the work on a module (moduleBuild.ts): a door
  * panel shows the steps of the job under way there, or what a new module of
  * the size picked would take, or another length of this one, or fuel tanks and
- * solar panels on its outside, and a construction robot's console what its room
- * is at.
+ * solar panels on its outside, a construction robot's console what its room
+ * is at, and the place of a clone vat how far that is.
  * The markup only: the door panel's buttons and gates are docking.ts's, the
  * console is devices.ts's.
  *
@@ -17,11 +17,12 @@ import { SIDE_NAMES, fittingCount, holdText, isPanel, listed, type HullFitting }
 import { cellsText, panelSizeText } from './hullPanel';
 import { TANK_NAMES, tankKind, tankSizeText } from './hullTank';
 import { laborMsFor } from './labor';
+import { panelButton, panelLine, panelTitle } from './machinePanel';
 import {
-  MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
+  CANCEL_WORDS, MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type HullBuild, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
-import { apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
+import { VAT_STEPS, apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -186,9 +187,29 @@ export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { 
   return modules.filter((m) => !builds.some((b) => b.record.roomId === m.roomId)).map((m) => {
     const sure = pressed === m.roomId;
     const min = minutesFor(apartSteps(m.dims, m.outside), Math.max(1, robots.length));
-    const button = `<button data-take-apart="${esc(m.roomId)}" type="button" style="flex-shrink:0; border-radius:6px; border:1px solid #ff8a80; background:rgba(255,138,128,${sure ? 0.25 : 0.08}); color:#ff8a80; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${sure ? 'PRESS AGAIN' : 'TAKE APART'}</button>`;
+    const button = pressHere(`data-take-apart="${esc(m.roomId)}"`, sure ? 'PRESS AGAIN' : 'TAKE APART', sure);
     return row(`${line(`🔧 ${esc(m.name)}, ${sizeText(m.dims)}${m.blocked ? `: can't be taken apart now, ${esc(m.blocked)}.` : `, about ${min} min to take apart.${sure ? " It can't be put back afterwards, and what is inside goes with it." : ''}`}`, '#d4a84b')}${m.blocked ? '' : button}`);
   }).join('');
+}
+
+/** The button of a line on a robot's console: gold for what is built. */
+const pressHere = (attr: string, text: string, sure = false, color = '#ff8a80', wash = '255,138,128'): string =>
+  `<button ${attr} type="button" style="flex-shrink:0; border-radius:6px; border:1px solid ${color}; background:rgba(${wash},${sure ? 0.25 : 0.08}); color:${color}; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${text}</button>`;
+
+/** 🧬 A clone vat that the room's robots could build, with what it takes, and its
+ *  button (`data-build-vat`). */
+export function vatOfferHtml(room: BuildRoom): string {
+  return `${row(`${line('🧬 A clone vat, in this room', '#d4a84b')}${pressHere('data-build-vat', 'BUILD IT', false, '#2fe6a0', '47,230,160')}`)}
+    <div style="display:flex; flex-direction:column; gap:4px; font-size:9.5px; line-height:1.45; color:rgba(212,168,75,0.75);">${jobNeedsHtml(room, VAT_STEPS)}</div>`;
+}
+
+/** 🧬 Beside the place where they build one: the steps of it, and for whoever may
+ *  call it off a button that is pressed twice (`job` is what it says). */
+export function vatSiteHtml(b: ModuleBuild | undefined, o: { blocked?: string | null; busyWith?: string; mayCancel?: boolean; job?: string; sure?: boolean }): string {
+  if (!b) return `${panelTitle('🧬 CLONE VAT')}${panelLine('Nothing is being built here any more.')}`;
+  const { press, sure } = CANCEL_WORDS[b.record.kind];
+  return `<div style="display:flex; flex-direction:column; gap:8px; font-size:10.5px;">${buildBoxHtml(b, { ...o, about: "The robots build it out of this room's materials. It can be moved in EDIT ROOM meanwhile." })}</div>
+    ${o.mayCancel ? panelButton(o.sure ? sure : `✖ ${press}`, o.job) : ''}`;
 }
 
 /** A construction robot's console: each module its room is at work on, and

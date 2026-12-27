@@ -1962,6 +1962,23 @@ describe('the gate keeper over a stand-in session', () => {
     expect(keeper.sessions()).toEqual([]);
   });
 
+  it('🚪 tells the board here where the ferry takes no guests, and nothing more once it says so', async () => {
+    const { h, deps } = harness();
+    h.ferry.getMap('doorPolicy').set(PORT, { passage: 'owner', construction: 'owner', adapter: true });
+    const once = async (entry: Partial<DepartureFerry>) => {
+      h.published.length = 0;
+      h.entry = { ...h.entry, ...entry };
+      const keeper = createGateKeeper(deps);
+      await tickAt(keeper, h, ARRIVE - GATE_PRE_DIAL_MS);
+      await tickAt(keeper, h, ARRIVE - GATE_PRE_DIAL_MS + SEC);
+      return h.published.map(([room, pub]) => [room, pub.guests]);
+    };
+    expect(await once({})).toEqual([['here', false]]);
+    expect(await once({ guests: false })).toEqual([]);
+    h.ferry.getMap('doorPolicy').set(PORT, { passage: 'public', construction: 'owner', adapter: true });
+    expect(await once({ guests: false })).toEqual([['here', undefined]]);
+  });
+
   // Copilot (PR 204): planned on the board's copy, a stale or forged low one
   // ended the route before this stop, so no session opened to read the
   // tanks the ferry's room holds.

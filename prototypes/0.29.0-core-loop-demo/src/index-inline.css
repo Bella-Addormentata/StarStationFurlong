@@ -1035,6 +1035,68 @@
         color: rgba(224, 226, 238, 0.6);
       }
 
+      /* 🧭 The travel plan (travelPage.ts): a way there in each part. */
+      #phone-app-travel.active {
+        gap: 12px;
+        padding: 14px;
+        font-family: monospace;
+        font-size: 11px;
+        line-height: 1.5;
+        color: rgba(224, 226, 238, 0.85);
+        overflow-wrap: anywhere;
+      }
+
+      #phone-app-travel [hidden] {
+        display: none;
+      }
+
+      #travel-name {
+        font-size: 15px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        color: #f0c060;
+      }
+
+      #travel-where {
+        margin-top: -12px;
+        color: rgba(224, 226, 238, 0.6);
+      }
+
+      .travel-ride + .travel-ride {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(212, 168, 75, 0.18);
+      }
+
+      .travel-ride-ferry {
+        font-weight: 700;
+        color: #f0c060;
+      }
+
+      .travel-ride.is-past .travel-ride-gate {
+        color: #ffb74d;
+      }
+
+      #travel-clone-btn {
+        padding: 11px 8px;
+        border-color: rgba(0, 230, 118, 0.35);
+        background: rgba(0, 230, 118, 0.1);
+        color: #69f0ae;
+        font-size: 11px;
+      }
+
+      #travel-clone-btn:hover {
+        border-color: rgba(0, 230, 118, 0.6);
+        background: rgba(0, 230, 118, 0.22);
+      }
+
+      #travel-clone-btn[aria-disabled='true'] {
+        border-color: rgba(224, 226, 238, 0.18);
+        background: rgba(224, 226, 238, 0.04);
+        color: rgba(224, 226, 238, 0.5);
+        cursor: default;
+      }
+
       /* 🧑‍🚀 Identity row — 'YOU: <name> [✎ EDIT]' (issue #20 S2) */
       #phone-identity-row {
         display: flex;

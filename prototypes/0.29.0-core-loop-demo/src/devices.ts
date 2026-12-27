@@ -234,7 +234,8 @@ import {
 // 🏗️ What the construction robots are at, 🔧 and what they could take apart.
 import type { DisassemblyCandidate } from './disassembly';
 import { readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
-import { robotBuildHtml, takeApartHtml } from './moduleBuildPanel';
+import { isVatBuild } from './moduleBuild';
+import { robotBuildHtml, takeApartHtml, vatOfferHtml } from './moduleBuildPanel';
 import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 // ⛏️ What a mining robot digs, and the ore out of its hopper.
 import { noOre, oreTotal, oresAt } from './ore';
@@ -347,7 +348,7 @@ function stationFliesFree(stationId: string, now: number): boolean {
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -5144,6 +5145,8 @@ export interface RobotDockUIDeps {
   modulesToTakeApart?: () => DisassemblyCandidate[];
   /** 🔧 Put them to one. Why they can't be, or null. */
   takeApart?: (roomId: string) => string | null;
+  /** 🧬 Put them to building a clone vat in the room, if they can. Why not, or null. */
+  buildVat?: () => string | null;
 }
 
 /** 🏗️⛏️ How often an open screen redraws how far the robots' work is. */
@@ -5177,12 +5180,14 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   let pressedOnce: string | null = null;
   const workTitle = (text: string): string =>
     `<div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">${text}</div>`;
-  /** 🏗️ The Construction routine's part: what the room's robots are at, and
-   *  what they could take apart. */
+  /** 🏗️ The Construction routine's part: what the room's robots are at, what
+   *  they could take apart, and 🧬 a clone vat that they could build, one at a
+   *  time. */
   const buildHtml = (parked: boolean): string => {
     const room = readRoomBuilds();
     return workTitle('WORK ON MODULES') + robotBuildHtml(room.builds, deps.itemId, parked)
-      + takeApartHtml(room, deps.modulesToTakeApart?.() ?? [], pressedOnce);
+      + takeApartHtml(room, deps.modulesToTakeApart?.() ?? [], pressedOnce)
+      + (deps.buildVat && deps.canEdit() && !room.builds.some(isVatBuild) ? vatOfferHtml(room) : '');
   };
   /** ⛏️ The Mining routine's part. A robot set to anything else has it for as
    *  long as there is ore in its hopper. */
@@ -5218,6 +5223,12 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     pressedOnce = again ? null : roomId;
     const refusal = again ? deps.takeApart?.(roomId) : null;
     flash = refusal ? `That module can't be taken apart: ${refusal}` : null;
+    render();
+  };
+
+  const pressBuildVat = (): void => {
+    const refusal = deps.buildVat?.();
+    flash = refusal ? `A clone vat can't be built: ${refusal}` : null;
     render();
   };
 
@@ -5445,8 +5456,9 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       // What is redrawn on its own (redrawWork) is heard here.
       panel.addEventListener('click', (e) => {
         e.stopPropagation();
-        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-take-ore], [data-dig-ore]')?.dataset;
+        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore]')?.dataset;
         if (pressed?.takeApart) pressTakeApart(pressed.takeApart);
+        else if (pressed?.buildVat !== undefined) pressBuildVat();
         else if (pressed?.takeOre) void takeOre(pressed.takeOre as OreKind);
         else if (pressed?.digOre !== undefined) digFor(pressed.digOre as OreKind | '');
       });

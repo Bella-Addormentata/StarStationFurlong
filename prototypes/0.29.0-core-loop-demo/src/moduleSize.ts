@@ -1,6 +1,7 @@
 /**
  * 📐 A module's size, and what it takes to build it, take it apart, make it
- * longer or shorter, or put fuel tanks and solar panels on its outside.
+ * longer or shorter, or put fuel tanks and solar panels on its outside, and a
+ * clone vat in it.
  *
  * Dorkmo's ask (2026-12-22): the size is picked as a build starts and then
  * "somewhat baked in like a cake". The octagon's diameter is permanent; only
@@ -192,6 +193,11 @@ export function hullOffSteps(sizes: readonly FittingSize[]): BuildStepCost[] {
 export function hullBill(sizes: readonly FittingSize[]): Materials {
   return billOf(sizes.flatMap(partsOf));
 }
+
+/** 🧬 The four steps of a clone vat: about half of what a standard module takes,
+ *  which is a lot for a piece of furniture. Not everybody is to have one
+ *  (cloneCost.ts). */
+export const VAT_STEPS: readonly BuildStepCost[] = [cost(6, { beam: 8 }), cost(8, { plate: 8 }), cost(6, { copper: 16 }), cost(4, { insulation: 8 })];
 
 /** What went into each of `n` things that took `all` between them: as much
  *  into one as into the next, and nothing left over. */
