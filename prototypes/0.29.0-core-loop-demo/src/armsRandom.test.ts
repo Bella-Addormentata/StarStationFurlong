@@ -312,7 +312,9 @@ async function step(station: Station, ofCrates = station.freight): Promise<void>
       expect(isNothing(carriedNow()), log.join('\n')).toBe(true);
       if (fails) {
         await takeAgain(stayed, around);
-        if (stayed.down === undefined) expect(JSON.stringify(carriedNow()), log.join('\n')).toBe(was);
+        // (Somebody else may have it by now, or not let them pick it up.)
+        const now = carriedNow();
+        expect(JSON.stringify(stayed.down === undefined ? now : { ...now, held: JSON.parse(was).held }), log.join('\n')).toBe(was);
       }
       log.push(`${game} beams away${fails ? ', and not after all' : ''}, without ${was}: ${stayed.crate}, ${stayed.down}, ${stayed.waits}${here}`);
     });
@@ -743,13 +745,20 @@ describe('✋ 🛒 two rooms, and players who carry and pull things about and lo
       seen.fetched += times(/ in their arms again: yes/);
       seen.back += times(/ takes back [1-9]/);
       seen.starts += times(/ starts in /);
-      // What a player's own computer says of what waits for them in the other room is so.
+      // What a player's own computer says of what waits for them in the other room is so, where nobody
+      // else had anything to do with it.
       for (const [room, { crates: all }] of last.entries()) for (const one of PEOPLE) {
         player.me = one;
+        bind(station.rooms[room], room);
+        const byOthers = (id: string): number => {
+          const { in: into, out } = countBy(id, (by) => by !== one.key);
+          return oreTotal(into) + oreTotal(out);
+        };
+        if (all.some(({ id, label }) => label.left && label.by.key === one.key && byOthers(id) > 0)) continue;
+        const lies = all.filter(mayTakeBack).reduce((sum, { ore }) => moreOre(sum, ore), noOre());
         bind(station.rooms[1 - room], 1 - room);
-        const [there, says] = [all.filter(mayTakeBack), leftElsewhere().get(`room-${room}`)];
-        const lies = there.reduce((sum, { ore }) => moreOre(sum, ore), noOre());
-        expect(says?.ore ?? noOre(), `${one.key} in ${room}\n${story}`).toEqual(lies);
+        const says = leftElsewhere().get(`room-${room}`);
+        expect(eachOre((kind) => says?.ore[kind] ?? 0), `${one.key} in ${room}\n${story}`).toEqual(eachOre((kind) => lies[kind]));
         if (says) seen.waits++;
       }
     }

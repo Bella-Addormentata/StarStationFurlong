@@ -29,7 +29,7 @@ import { getIdentityPub } from './keypair';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
-import { eachOre, lessOre, moreOre, noOre, oreTotal } from './ore';
+import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
@@ -174,12 +174,15 @@ export interface OutOf {
 }
 
 /** Take out all that is for the player and fits into the pack, if they `may`, with whatever
- *  `also` writes in the room then. */
-export async function takeAll(id: string, may: (crate: Crate) => boolean, also: (rest: Cargo) => void = () => {}): Promise<OutOf | 'coming' | 'unsaved'> {
+ *  `also` writes in the room then. No more than `only`, if that is given. */
+export async function takeAll(
+  id: string, may: (crate: Crate) => boolean, also: (rest: Cargo) => void = () => {}, only?: OreCount,
+): Promise<OutOf | 'coming' | 'unsaved'> {
   return inTurn(() => {
     const crate = crateOf(id);
     if (!crate || !may(crate)) return { took: noOre(), rest: noOre() };
-    const took = thatFits(isShare(id) ? crate.ore : forMe(crate), packRoom());
+    const all = isShare(id) ? crate.ore : forMe(crate);
+    const took = thatFits(only ? leastOre(all, only) : all, packRoom());
     const rest = lessOre(crate.ore, took);
     return writeMove(crate, 'out', took, { also: () => also(rest) }) ? { took, rest } : 'unsaved';
   });
@@ -261,10 +264,10 @@ export function leavePack(find: FindSpot | null, now = Date.now()): { id: string
 /** Is it something that the player left here as they beamed out? */
 export const mayTakeBack = (crate: Crate): boolean => isLeftBy(crate, getIdentityPub());
 
-/** …which they take back into their pack from wherever they are here, as much as fits. The crate
- *  goes with it once there is nothing more in it. */
-export async function takeBack(id: string): Promise<OutOf | 'coming' | 'unsaved'> {
-  const out = await takeAll(id, mayTakeBack);
+/** …which they take back into their pack from wherever they are here, as much as fits, or `only`
+ *  so much of it. The crate goes with it once there is nothing more in it. */
+export async function takeBack(id: string, only?: OreCount): Promise<OutOf | 'coming' | 'unsaved'> {
+  const out = await takeAll(id, mayTakeBack, undefined, only);
   if (typeof out !== 'string' && oreTotal(out.took) > 0) takeAway(id, false);
   return out;
 }

@@ -128,9 +128,9 @@ export function leaveIn(room: string): Promise<Stayed> {
 
 /** The trip came to nothing: the player is still in the room, or in it again, and has all of it
  *  back. */
-export async function takeAgain({ crate, down, waits, jack }: Stayed, around: Around): Promise<void> {
+export async function takeAgain({ ore, crate, down, waits, jack }: Stayed, around: Around): Promise<void> {
   told = cratesVisit();
-  if (crate !== undefined) await takeBack(crate);
+  if (crate !== undefined) await takeBack(crate, ore);
   if (waits !== undefined) await withPack(() => fetchLeft(waits));
   if (jack) {
     const stands = jackHere();

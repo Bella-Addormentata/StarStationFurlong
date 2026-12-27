@@ -181,7 +181,7 @@ describe('the line at the clone vats (vatLine.ts), in main.ts and world.ts', () 
 
   it('is asked before every trip into another room, and before the player goes back into the vat at home', () => {
     const trip = body('async function enterRoomFromPass(');
-    expect(trip).toMatch(/const turn = roomId \? await turnAtVatOf\(roomId, seed\) : "free";\s+if \(!turn\) return;\s+if \(typeof turn === "object"\) \{\s+sayInAccess\(turn\.refused\);\s+showHint\(turn\.refused, 9000\);[^\n]*\s+return;\s+\}\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
+    expect(trip).toMatch(/const turn = roomId \? await turnAtVatOf\(roomId, seed\) : "free";\s+if \(!turn\) return;\s+if \(typeof turn === "object"\) \{\s+setAccessFeedback\(turn\.refused\);\s+showHint\(turn\.refused, 9000\);[^\n]*\s+return;\s+\}\s+setAccessFeedback\("Entering room…"\);\s+const result = await accessBeamTransport\(/);
     expect(body('async function backToMyVat(')).toContain('if (await turnAtVatHere()) await wakeInThisRoom();');
   });
 

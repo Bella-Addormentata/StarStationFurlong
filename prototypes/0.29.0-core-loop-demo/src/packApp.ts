@@ -260,8 +260,9 @@ export interface PackAppDeps {
   findMat(friend: Named): FindSpot;
   /** Units that the ship around them can still carry (devices.ts cargoLeft). */
   left(): number;
-  /** 🧬 What this computer calls a room, or '' for one that it knows no name of. */
-  roomName(id: string): string;
+  /** 🧬 What this computer calls a room, or '' for one that it knows no name of, or null for one
+   *  that was taken apart, with all that was in it. */
+  roomName(id: string): string | null;
 }
 
 let show: (() => void) | null = null;
@@ -280,6 +281,13 @@ function friend(people: readonly Named[]): Named | null {
   return people.find(({ key }) => key === to) ?? null;
 }
 
+function waitElsewhere(): string[] {
+  return [...leftElsewhere()].flatMap(([room, things]) => {
+    const name = deps.roomName(room);
+    return name === null ? [] : [waitsThere(things, name)];
+  });
+}
+
 function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
@@ -287,7 +295,7 @@ function page(): PackPage {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(),
-    waits: waitingHere(), elsewhere: [...leftElsewhere()].map(([room, things]) => waitsThere(things, deps.roomName(room))), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 

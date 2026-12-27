@@ -39,7 +39,7 @@ import { takenWords } from "./sacks";
 import { tendSacks } from "./sacksHere";
 import { goToSack } from "./sackUI";
 import { swapWords } from "./swapPanel";
-import { tellNews } from "./tellNews";
+import { forgetNews, tellNews } from "./tellNews";
 import { bindSwapsDoc, subscribeSwaps } from "./swapsDoc";
 import { tendSwaps } from "./swapsHere";
 import { spotForMat } from "./swapMatFloor";
@@ -4053,6 +4053,7 @@ async function joinRoomAtEpoch(
   // sync burst that gives a joiner the host's arrangement). Rebinds per join
   // like players/games/roomInfo (T0 seam).
   forgetRoomPanels(); // before the furniture lands, which queues a look at them
+  forgetNews();
   bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
@@ -12156,7 +12157,7 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             world.requestDeviceFocus(crate);
           },
-          roomName: knownRoomName,
+          roomName: (id) => (isDismantled(id) ? null : knownRoomName(id)),
           freeDrawer: () => world && freeDrawerNear(world.getPlayer().getPosition()),
           toDrawer: (berth) => {
             putPhoneAway();
@@ -14724,7 +14725,7 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRo
   const turn = roomId ? await turnAtVatOf(roomId, seed) : "free";
   if (!turn) return;
   if (typeof turn === "object") {
-    sayInAccess(turn.refused);
+    setAccessFeedback(turn.refused);
     showHint(turn.refused, 9000); // (that line may be out of sight)
     return;
   }
