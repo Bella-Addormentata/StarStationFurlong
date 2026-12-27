@@ -25,6 +25,8 @@ export interface VatStock {
   ice: number;
   /** Why nothing came of the last try to put some in, if so. */
   refused: string;
+  /** 🏷️ What the owner asks of visitors for one, or ''. */
+  price: string;
 }
 
 /** One of the three, against what the next clone takes of it. (`unit`: ' ice', or '' where the
@@ -45,7 +47,7 @@ function sources({ stores, tanks, wants, ice }: VatStock & { stores: CloneStores
 }
 
 export function vatStockHtml(stock: VatStock): string {
-  const { free, stores, wants, ice, refused } = stock;
+  const { free, stores, wants, ice, refused, price } = stock;
   if (free) return panelLine('Clones are free here, for everybody.', PANEL_GOOD);
   if (!stores) return panelLine('What there is for clones here is still being counted.');
   const put = Math.min(wants, ice);
@@ -58,6 +60,6 @@ export function vatStockHtml(stock: VatStock): string {
     ...(refused ? [panelLine(refused, PANEL_BAD)] : []),
     ...sources({ ...stock, stores }).map((line) => panelLine(line)),
     ...(stores.full > 0 ? [panelLine(`${stores.full === 1 ? 'One vat stands' : `${stores.full} vats stand`} full here from before: the first clone out of ${stores.full === 1 ? 'it' : 'each'} takes nothing.`)] : []),
-    panelLine(`Whoever beams here has their clone made of ${amounts(CLONE_TAKES)}, out of what the station's modules share. Who starts the game here wakes up for free.`),
+    panelLine(`Whoever beams here has their clone made of ${amounts(CLONE_TAKES)}, out of what the station's modules share${price && `, and pays ${price} to whose module it is`}. Who starts the game here wakes up for free.`),
   ].join('');
 }

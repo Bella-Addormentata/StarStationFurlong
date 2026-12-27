@@ -26,6 +26,10 @@ import { TICK_BYTES, ADDRESSED_TICK_BYTES, MEDIA_FIRST_BYTE, MEDIA_MIN_BYTES, ME
 import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard, withPassCards, withPassRoutes } from './roomCap.ts';
 import { sessionOnOwnNode } from '../roomHolders.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
+import type { PayAsk } from '../pay.ts';
+
+/** So long the node may take for its part in a payment: it asks full nodes for some of it. */
+const PAY_ANSWER_MS = 60_000;
 
 export interface NetworkDebugInfo {
   mode: TransportMode;
@@ -65,10 +69,11 @@ export class NetworkProvider implements NetworkProviderPort {
    *  request went out on, never from a node-opened stream (a peer's forwarded
    *  envelope must not pass for the node's answer). */
   #faucetReplyHandler: ((env: any) => void) | null = null;
-  /** Monotonic `seq` on faucet requests; the node echoes it on the reply, so
-   *  the dish can tell the reply to its pending TAKE/GIVE from any other (each
-   *  request is its own stream, and streams complete in any order). */
-  #faucetSeq = 0;
+  /** Monotonic `seq` on faucet and pay requests; the node echoes it on the
+   *  reply, so the dish can tell the reply to its pending TAKE/GIVE from any
+   *  other (each request is its own stream, and streams complete in any
+   *  order). */
+  #askSeq = 0;
   #isActive = false;
 
   #pingSent = 0;
@@ -435,26 +440,52 @@ export class NetworkProvider implements NetworkProviderPort {
    *  same room before it ends must not take that session's stale status or
    *  error as its own. */
   requestFaucet(op: FaucetOp, amount?: number, wallet?: boolean): FaucetRequestTicket {
-    const seq = ++this.#faucetSeq;
+    const seq = ++this.#askSeq;
     return { seq, sent: this.#sendFaucetRequest(op, amount, seq, wallet === true) };
   }
 
   async #sendFaucetRequest(op: FaucetOp, amount: number | undefined, seq: number, wallet: boolean): Promise<void> {
-    const boot = this.#boot;
+    const body: { op: FaucetOp; amount?: number; wallet?: true } = { op };
+    if (op === 'give') body.amount = Math.max(0, Math.floor(amount ?? 0));
+    // ⛓️ `wallet`: the asker shows the wallet's balance (the Bank's RECEIVE).
+    // Off a test network the node reads the wallet's coins only then, so
+    // the dish's own polls do not show full nodes the wallet's address.
+    if (wallet) body.wallet = true;
+    await this.#askNode('faucet', this.#boot?.roomId, body, seq, (env) => this.#faucetReplyHandler?.(env));
+  }
+
+  /** ⛓️💳 Ask the LOCAL node for its part in a payment between players
+   *  (pay.ts), for what is sold or bought in `roomId`. By the dish's rules:
+   *  one stream for each request, and its answer counts from that stream
+   *  alone, while the transport it went out on is the live one.
+   *
+   *  Resolves to what the node's envelope carries, and to null where nothing
+   *  came: no connection, a stream that ended without a word, or PAY_ANSWER_MS
+   *  gone by. The node may have done it all the same then. */
+  requestPay(roomId: string, ask: PayAsk): Promise<unknown> {
+    return new Promise((done) => {
+      const limit = setTimeout(done, PAY_ANSWER_MS, null);
+      const end = (answer: unknown): void => {
+        clearTimeout(limit);
+        done(answer);
+      };
+      this.#askNode('pay', roomId, ask, ++this.#askSeq, (env) => end(env.payload)).then(({ over }) => over.then(() => end(null)), () => end(null));
+    });
+  }
+
+  /** One request to the LOCAL node on a stream of its own. `reply` gets each
+   *  envelope of the same kind that the node answers with there. Resolves once
+   *  the request is on the wire, with `over` for the end of that stream, and
+   *  rejects when it never left. */
+  async #askNode(kind: 'faucet' | 'pay', room: string | undefined, body: object, seq: number, reply: (env: any) => void): Promise<{ over: Promise<void> }> {
     const wt = this.#wt;
-    if (!wt || this.#mode === 'offline' || !boot) {
+    if (!wt || this.#mode === 'offline' || !this.#boot) {
       throw new Error('no connection to your node');
     }
     try {
-      const body: { op: FaucetOp; amount?: number; wallet?: true } = { op };
-      if (op === 'give') body.amount = Math.max(0, Math.floor(amount ?? 0));
-      // ⛓️ `wallet`: the asker shows the wallet's balance (the Bank's RECEIVE).
-      // Off a test network the node reads the wallet's coins only then, so
-      // the dish's own polls do not show full nodes the wallet's address.
-      if (wallet) body.wallet = true;
       const payloadBytes = new TextEncoder().encode(JSON.stringify(body));
       const payloadB64 = btoa(String.fromCharCode(...payloadBytes));
-      const wire = { v: 1, room: boot.roomId, kind: 'faucet', seq, author: '', payload: payloadB64 };
+      const wire = { v: 1, room, kind, seq, author: '', payload: payloadB64 };
       const jsonBytes = new TextEncoder().encode(JSON.stringify(wire));
       const packet = new Uint8Array(4 + jsonBytes.length);
       new DataView(packet.buffer).setUint32(0, jsonBytes.length, true);
@@ -474,17 +505,19 @@ export class NetworkProvider implements NetworkProviderPort {
       try {
         await writer.close();
       } catch (e) {
-        console.warn('Faucet request stream did not close cleanly (the node may still answer):', e);
+        console.warn(`The stream of a ${kind} request did not close cleanly (the node may still answer):`, e);
       }
       // The reply comes back on THIS stream, and only a reply is accepted from
       // it: the generic envelope path never sees it, and nothing that arrives
       // on a node-opened stream can pass for it. Bound to `wt`: the drain
       // stops delivering the moment that transport is no longer the live one.
-      void this.#drainNodeStream(stream, wt, (env) => {
-        if (env?.kind === 'faucet') this.#faucetReplyHandler?.(env);
-      });
+      return {
+        over: this.#drainNodeStream(stream, wt, (env) => {
+          if (env?.kind === kind) reply(env);
+        }),
+      };
     } catch (e) {
-      console.warn('Failed to send faucet request to node:', e);
+      console.warn(`Failed to send a ${kind} request to node:`, e);
       throw e instanceof Error ? e : new Error(String(e));
     }
   }

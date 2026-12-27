@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { TESTNET11 } from './chiaNetwork';
 import { paintTravel } from './travelPage';
 import type { TravelView } from './travelPlan';
 
@@ -51,7 +52,9 @@ describe('the TRAVEL page', () => {
     const clone = parts.get('travel-clone-btn')!;
     expect([clone.hidden, clone.attributes.get('aria-disabled')]).toEqual([false, 'true']);
     paintTravel(view({ ship: { text: 'None.', button: 'none' }, clone: { text: 'Ready.', button: 'on' } }));
-    expect([text('route-btn'), clone.attributes.get('aria-disabled')]).toEqual([null, 'false']);
+    expect([text('route-btn'), text('clone-btn'), clone.attributes.get('aria-disabled')]).toEqual([null, '🧬 CLONE THERE', 'false']);
+    paintTravel(view({ clone: { text: 'Its owner asks.', button: 'on', fee: { net: TESTNET11, key: 'k', amount: 20_000_000_000, owed: 0 } } }));
+    expect(text('clone-btn')).toBe('🧬 CLONE THERE FOR 0.02 TXCH');
   });
 
   it('keeps a ferry\'s row as the times in it change', () => {
@@ -90,6 +93,7 @@ describe('the ways into it', () => {
 
   it('asks the module once more as CLONE THERE is pressed', () => {
     const press = main.slice(main.indexOf('getElementById("travel-clone-btn")'));
-    expect(press.slice(0, press.indexOf('});'))).toMatch(/travelShown\?\.clone\?\.button !== "on"[\s\S]*putPhoneAway\(\);\s*void enterRoomFromPass\(travelTo\.seed,/);
+    expect(press.slice(0, press.indexOf('});'))).toMatch(/travelShown\?\.clone\?\.button !== "on"[\s\S]*putPhoneAway\(\);\s*saidYes = \{ roomId: travelTo\.roomId, pays: travelShown\.clone\.fee\?\.amount \?\? 0, at: performance\.now\(\) \};\s*void enterRoomFromPass\(travelTo\.seed,/);
+    expect(main).toMatch(/view\.clone\?\.fee\?\.amount !== travelShown\?\.clone\?\.fee\?\.amount\) \{\s*travelChangedAt = performance\.now\(\);/);
   });
 });

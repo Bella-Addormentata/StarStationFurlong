@@ -126,8 +126,14 @@ function docAlive(): boolean {
  *  validated — a malformed peer write degrades to "no venture", never NaN
  *  authority. */
 export function ventureRecord(): VentureRecord | null {
-  if (!docAlive()) return null;
-  const raw = ventureMap!.get('v') as Partial<VentureRecord> | undefined;
+  return docAlive() ? asVenture(ventureMap!.get('v')) : null;
+}
+
+/** The same of a room that the player isn't in, out of a copy of its doc. */
+export const ventureIn = (doc: Y.Doc): VentureRecord | null => asVenture(doc.getMap('venture').get('v'));
+
+function asVenture(written: unknown): VentureRecord | null {
+  const raw = written as Partial<VentureRecord> | undefined;
   // founderPub may be EMPTY on V2 property links (display metadata only —
   // authority lives in the shares map); it must still be a string.
   if (!raw || typeof raw.id !== 'string' || !raw.id || typeof raw.name !== 'string'
@@ -184,8 +190,7 @@ export function isOfficeHere(): boolean {
 }
 
 /** ANY share ⇒ owner-equivalent access (v1 owner rule). */
-export function isVentureShareholder(pub: string): boolean {
-  const v = ventureRecord();
+export function isVentureShareholder(pub: string, v = ventureRecord()): boolean {
   return !!v && (v.shares[pub] ?? 0) > 0;
 }
 

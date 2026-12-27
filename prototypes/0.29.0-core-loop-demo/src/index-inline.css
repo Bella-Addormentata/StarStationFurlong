@@ -1029,10 +1029,15 @@
         color: rgba(224, 226, 238, 0.6);
       }
 
+      #vat-ask-pays,
       #vat-ask-note {
         font-size: 10px;
         line-height: 1.5;
         color: rgba(224, 226, 238, 0.6);
+      }
+
+      #vat-ask-pays {
+        margin-top: 8px;
       }
 
       /* 🧭 The travel plan (travelPage.ts): a way there in each part. */

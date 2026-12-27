@@ -8460,7 +8460,7 @@ export class World {
           home?.tankPicked(on);
         },
         home,
-        stock: vatStock(deviceId, isOfficialRoom(roomId)),
+        stock: vatStock(deviceId, isOfficialRoom(roomId), () => this.peopleToName()),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

@@ -3,6 +3,7 @@
  * the clone vat there, as the module answers, and where there is only one way or none.
  */
 import { describe, expect, it } from 'vitest';
+import { TESTNET11 } from './chiaNetwork';
 import type { CloneStores, CloneTerms } from './cloneCost';
 import { travelView, type RideFacts, type ShipWay, type TravelFacts } from './travelPlan';
 
@@ -124,6 +125,13 @@ describe('CLONE THERE', () => {
     expect(clone({ vat: vat('short', { ice: 2, co2: 0 }) })).toEqual({ text: 'The clone vat there needs 3 ice and 8 CO₂ for a clone.', button: 'off' });
     expect(clone({ vat: 'asking' })).toEqual({ text: "Asking Kim's Lab whether its clone vat is ready.", button: 'off' });
     for (const none of ['silent', vat('unheard')] as const) expect(clone({ vat: none }).button).toBe('off');
+  });
+
+  it('says what the owner asks for it, or that the player can not pay that', () => {
+    const fee = { net: TESTNET11, key: 'k', amount: 20_000_000_000, owed: 0 };
+    expect(clone({ vat: { ...vat('paid'), fee }, stays: '12 ice stays here.' })).toEqual({
+      text: expect.stringMatching(/^Their station gives .* for your clone\. Its owner asks 0\.02 TXCH for it\. .* Only the owner can give it back\. 12 ice stays here\.$/), button: 'on', fee });
+    expect(clone({ vat: { ...vat('paid'), unpayable: '0.02 TXCH' } })).toEqual({ text: 'A clone there costs 0.02 TXCH, which no wallet on this computer can pay.', button: 'off' });
   });
 
   it('has no button where there is no vat', () => {

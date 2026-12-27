@@ -1,32 +1,62 @@
 /**
  * 🧬 At a clone vat, from the day on that a clone takes anything (cloneCost.ts): how many
  * its station can make, and ice out of the player's pack into it. Anybody may put some in.
+ * 🏷️ Whose module it is has two more pages there: what a clone costs and who goes free, and
+ * the sales (salesHere.ts).
  *
- * What it says is cloneVatPanel.ts's. createCloneVatUI (devices.ts) has it in its panel.
+ * What it says is cloneVatPanel.ts's, and tillPanel.ts's. createCloneVatUI (devices.ts) has it in
+ * its panel.
  */
 
 import { clonesCost } from './cloneCost';
 import { cloneStoresHere } from './cloneHere';
 import { vatStockHtml } from './cloneVatPanel';
 import { co2Here } from './co2Here';
+import type { Named } from './crates';
 import { hydrogenHere } from './hydrogenHere';
 import type { LivePanel } from './machinePanel';
 import { readPack } from './orePack';
+import { collectSales, giveBack, priceHere, setPrice, tendTill, tillHere, toggleFree, type Came } from './salesHere';
+import { pageChips, pricePageHtml, salesPageHtml, type VatPage } from './tillPanel';
 import { meltIce, waterIn } from './waterHere';
 import { meltRefusal } from './waterPanel';
 
-/** `free`: clones take nothing here. Null until that day: there is nothing to say. */
-export function vatStock(itemId: string, free: boolean): LivePanel | null {
+/** `free`: clones take nothing here. `people`: the players to pick from who else goes free. Null
+ *  until that day: there is nothing to say. */
+export function vatStock(itemId: string, free: boolean, people: () => readonly Named[] = () => []): LivePanel | null {
   if (!clonesCost()) return null;
   let refused = '';
+  let page: VatPage = 'vat';
+  /** What came of the last button on the owner's pages, and whether that is still being found out. */
+  let came: Came | null = null;
+  let isAsking = false;
   const wants = (): number => waterIn(itemId)?.wants ?? 0;
+  const vat = (): string => vatStockHtml({
+    free, stores: cloneStoresHere(), tanks: { co2: typeof co2Here() === 'number', hydrogen: typeof hydrogenHere() === 'number' }, wants: wants(), ice: readPack().ice, refused,
+    price: priceHere('clone'),
+  });
+  const ask = async (does: Promise<Came | null>): Promise<void> => {
+    [came, isAsking] = [{ says: 'Asking your wallet…' }, true];
+    came = await does.finally(() => { isAsking = false; });
+  };
   return {
-    html: () => vatStockHtml({
-      free, stores: cloneStoresHere(), tanks: { co2: typeof co2Here() === 'number', hydrogen: typeof hydrogenHere() === 'number' }, wants: wants(), ice: readPack().ice, refused,
-    }),
-    async press() {
-      const put = await meltIce(wants);
-      refused = typeof put === 'string' ? meltRefusal(put) : '';
+    html() {
+      const till = free ? null : tillHere('clone');
+      if (!till) return vat();
+      return pageChips(page, till) + (page === 'price' ? pricePageHtml(till, people(), came) : page === 'sales' ? salesPageHtml(till, came, Date.now()) : vat());
+    },
+    async press(what) {
+      const [verb, of] = what.split(':');
+      if (verb === 'ice') {
+        const put = await meltIce(wants);
+        refused = typeof put === 'string' ? meltRefusal(put) : '';
+      } else if (verb === 'page') {
+        [page, came] = [of as VatPage, isAsking ? came : null];
+        void tendTill(/* all */ true);
+      } else if (verb === 'free') {
+        const who = [...people(), ...(tillHere('clone')?.free ?? [])].find(({ key }) => key === of);
+        if (who) toggleFree('clone', who);
+      } else if (!isAsking) await ask(verb === 'price' ? setPrice('clone', Number(of)) : verb === 'collect' ? collectSales() : giveBack(of));
     },
   };
 }

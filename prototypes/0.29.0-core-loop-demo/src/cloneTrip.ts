@@ -12,16 +12,27 @@
  */
 
 import { armsWords } from './arms';
+import { networkOfId } from './chiaNetwork';
 import { CLONE_TAKES, amounts, clonesLack, readyWords, type CloneStores, type CloneTerms } from './cloneCost';
 import type { CloneTook } from './cloneHere';
 import type { Things } from './leftBehind';
 import { listed, orePiles, upper } from './ore';
+import { NETWORK_FEE, coinsOf, whyWords, type PayReply } from './pay';
+import type { Fee, Purchase } from './purchases';
 
 /** What a beam to a module comes to, as far as it is known. */
-export type VatAnswer = { terms: CloneTerms; stores: CloneStores } | 'asking' | 'silent';
+export type VatAnswer = VatTerms | 'asking' | 'silent';
+export interface VatTerms {
+  terms: CloneTerms;
+  stores: CloneStores;
+  /** 🏷️ What the owner of the module asks of the player for it, beside what their station gives… */
+  fee?: Fee;
+  /** …or that in words, where no wallet on this computer can pay it. */
+  unpayable?: string;
+}
 
 /** May the player go on such an answer? */
-export const isReady = (answer: VatAnswer): boolean => typeof answer === 'object' && (answer.terms === 'free' || answer.terms === 'paid');
+export const isReady = (answer: VatAnswer): boolean => typeof answer === 'object' && (answer.terms === 'free' || (answer.terms === 'paid' && answer.unpayable === undefined));
 
 const OTHER_WAYS = 'by ship, by ferry or through a door';
 
@@ -32,10 +43,10 @@ export function whyNoClone(answer: VatAnswer, room: string, late = false): strin
   if (answer === 'asking') return askingWords(room);
   const unheard = `${name} doesn't answer. Try again once a computer that has it is on.`;
   if (answer === 'silent' || answer.terms === 'unheard') return unheard;
-  const { terms, stores } = answer;
-  if (terms === 'free' || terms === 'paid') return '';
+  if (isReady(answer)) return '';
+  const { terms, stores, unpayable } = answer;
   const says = terms === 'no vat' ? `${name} has no clone vat, so nobody can beam there. Go there ${OTHER_WAYS}.`
-    : `${name} can't make a clone now: it needs ${amounts(clonesLack(stores))}. You can still go there ${OTHER_WAYS}.`;
+    : `${unpayable === undefined ? `${name} can't make a clone now: it needs ${amounts(clonesLack(stores))}` : `A clone in ${room || 'that module'} costs ${unpayable}, which no wallet on this computer can pay`}. You can still go there ${OTHER_WAYS}.`;
   return late ? `${says} That is what it said last, as it doesn't answer now.` : says;
 }
 
@@ -50,8 +61,36 @@ export function tookWords(took: CloneTook): string {
 }
 
 /** What a trip home costs, for the page that asks before it. */
-export const costWords = ({ terms, stores }: { terms: CloneTerms; stores: CloneStores }): string =>
-  (terms !== 'paid' ? '' : stores.full > 0 ? ' The vat there stands full, so your clone takes nothing else.' : ` The station there gives ${amounts(CLONE_TAKES)} for your clone.`);
+export const costWords = ({ terms, stores, fee }: VatTerms): string =>
+  (terms !== 'paid' ? '' : ` ${stores.full > 0 ? 'The vat there stands full, so your clone takes nothing else.' : `The station there gives ${amounts(CLONE_TAKES)} for your clone.`}${feeWords(fee)}`);
+
+// ── What the owner of a vat asks for it (purchases.ts) ───────────────────────
+
+/** …for the page that asks before the trip, … */
+export function feeWords(fee: Fee | undefined): string {
+  if (!fee) return '';
+  const { net, amount, owed } = fee;
+  const before = owed > 0 ? `: ${coinsOf(owed, net)} of that is for one before, whose payment never arrived` : '';
+  return ` Its owner asks ${coinsOf(amount, net)} for it${before}. Your wallet pays that once you are there, and about ${coinsOf(NETWORK_FEE, net)} to the network. Only the owner can give it back.`;
+}
+
+/** …where that is more than what the player said yes to, … */
+export const dearerWords = ({ net, amount }: Fee, room: string): string => `A clone in ${room || 'that module'} costs ${coinsOf(amount, net)} now, so you stay here, and nothing was paid. Ask again to go at that price.`;
+
+/** …while their wallet signs the payment, … */
+export const signsWords = ({ net, amount }: Fee, room: string): string => `Your wallet signs a payment of ${coinsOf(amount, net)} for a clone in ${room || 'that module'}.`;
+
+/** …where it can't, … */
+export const unpaidWords = ({ net, amount }: Fee, room: string, why: PayReply): string => `A clone in ${room || 'that module'} costs ${coinsOf(amount, net)}. ${whyWords(why, net)}`;
+
+/** …as they come out of the vat, … */
+export const paysWords = (bought: Purchase): string => `You pay ${paidOf(bought)} for your clone.`;
+
+/** …and where that never arrived. */
+export const missedWords = (bought: Purchase, room: string): string =>
+  `Your payment of ${paidOf(bought)} for a clone in ${room || 'a module without a name'} never arrived. Your next one there costs that much more.`;
+
+const paidOf = ({ amount, net }: Purchase): string => coinsOf(amount, networkOfId(net)!);
 
 // ── What stays behind (leftBehind.ts) ────────────────────────────────────────
 
@@ -106,5 +145,7 @@ export function vatsToOffer(used: readonly VatToOffer[], picked: readonly VatToO
 export function offerLine(answer: VatAnswer): string {
   if (answer === 'asking') return 'Asking…';
   if (answer === 'silent' || answer.terms === 'unheard') return 'Not answering';
-  return answer.terms === 'free' ? 'Free, as you were there just now' : readyWords(answer.stores);
+  if (answer.terms === 'free') return 'Free, as you were there just now';
+  if (answer.unpayable !== undefined) return `Costs ${answer.unpayable}, which you can't pay`;
+  return `${readyWords(answer.stores)}${answer.terms === 'paid' && answer.fee ? `, at ${coinsOf(answer.fee.amount, answer.fee.net)}` : ''}`;
 }

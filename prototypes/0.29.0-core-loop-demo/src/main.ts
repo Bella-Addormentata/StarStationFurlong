@@ -280,7 +280,7 @@ import { createRouteKeeper, routeRoomReady, sameStationReader } from "./routeKee
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
 import { createGateKeeper } from "./gateKeeper";
-import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
+import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
 // 🛰️ Station keeping: a helm bolted into a station trims the station's orbit.
 // Its trim record rides the room doc (bound beside the ship doc) and its
@@ -580,8 +580,13 @@ import { noteVatUsed, vatsUsed } from "./vatHistory";
 import { clonesCost } from "./cloneCost";
 import { beamTerms, payForClone } from "./cloneHere";
 import {
-  askingWords, isReady, offerLine, stayedThere, staysHere, staysThere, tookWords, vatsToOffer, waitsHere, whyNoClone, type VatAnswer, type VatToOffer,
+  askingWords, dearerWords, isReady, missedWords, offerLine, paysWords, signsWords, stayedThere, staysHere, staysThere, tookWords, unpaidWords, vatsToOffer, waitsHere, whyNoClone,
+  type VatAnswer, type VatToOffer,
 } from "./cloneTrip";
+import { SILENT, coinsOf, setPayLane } from "./pay";
+import { callOff, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from "./purchases";
+import { bindSales } from "./salesDoc";
+import { tendTill } from "./salesHere";
 import { VatAsker } from "./vatAsk";
 import { moduleUnderWayIn } from "./ferryDoc";
 import { planRoute, travelFacts, type TravelHere, type TravelTarget } from "./travelHere";
@@ -4070,6 +4075,7 @@ async function joinRoomAtEpoch(
   bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
+  bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
   bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
@@ -4783,6 +4789,8 @@ async function joinRoomAtEpoch(
     showOwnPack(); // 🎒 …as our fox comes out of the clone vat
     tendPower();
     void tendClone();
+    void tendPurchases((one) => tellNews([{ says: `🧾 ${missedWords(one, knownRoomName(one.room))}` }]));
+    void tendTill();
     // 🚏📋 A9 item 7: a running route moves the ship on the clock with no
     // doc write, so nothing else would re-publish its summary (flight and
     // route fields) at a departure or an arrival. Publish when what this
@@ -12819,8 +12827,10 @@ function setupSpacePhoneOverlay() {
       // The second click of a double-click on the button is no answer.
       if (!freshTap(e.detail, performance.now(), vatAskedAt)) return;
       showPhoneView("access");
-      if (yes) void backToMyVat(putPhoneAway);
-      else document.getElementById("phone-vat-btn")?.focus({ preventScroll: true });
+      if (yes) {
+        saidYes = { roomId: homeAtVat()?.roomId ?? "", pays: vatAskPays, at: performance.now() };
+        void backToMyVat(putPhoneAway);
+      } else document.getElementById("phone-vat-btn")?.focus({ preventScroll: true });
     });
   }
   document.getElementById("vat-ask-list")?.addEventListener("click", (e) => {
@@ -12829,6 +12839,7 @@ function setupSpacePhoneOverlay() {
     e.stopPropagation();
     if (vat.getAttribute("aria-disabled") === "true" || !freshTap(e.detail, performance.now(), vatAskedAt)) return;
     showPhoneView("access");
+    saidYes = { roomId: vat.dataset.room ?? "", pays: Number(vat.dataset.pays), at: performance.now() };
     void goToOtherVat(vat.dataset.room ?? "", putPhoneAway);
   });
   subscribePasses(paintVatButton);
@@ -12853,6 +12864,7 @@ function setupSpacePhoneOverlay() {
     if (!travelTo || travelShown?.clone?.button !== "on" || !freshTap(e.detail, performance.now(), travelChangedAt)) return;
     roomWait.clear();
     putPhoneAway();
+    saidYes = { roomId: travelTo.roomId, pays: travelShown.clone.fee?.amount ?? 0, at: performance.now() };
     void enterRoomFromPass(travelTo.seed, (msg) => showHint(msg, 4000), /* toRoomView */ true);
   });
   // 🏠 The home screen, ACCESS and its two pages by keyboard: ↑/↓ step
@@ -14788,15 +14800,16 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRo
     return;
   }
   const roomId = decodeBootstrapInput(seed)?.roomId;
-  const turn = roomId ? await turnAtVatOf(roomId, seed) : "free";
+  const turn = roomId ? await turnAtVatOf(roomId, seed) : {};
   if (!turn) return;
-  if (typeof turn === "object") {
+  if (turn.refused) {
     setAccessFeedback(turn.refused);
     showHint(turn.refused, 9000); // (that line may be out of sight)
     return;
   }
   setAccessFeedback("Entering room…");
   const result = await accessBeamTransport(seed, toRoomView);
+  if (turn.buys && result !== "ok") callOff(turn.buys);
   if (result === "busy") {
     setAccessFeedback(
       "A transit is already in progress — try again in a moment.",
@@ -14811,7 +14824,7 @@ async function enterRoomFromPass(seed: string, say?: (msg: string) => void, toRo
     );
     return;
   }
-  if (roomId && turn === "paid") cloneOwed = { roomId, asking: false };
+  if (roomId && turn.isPaid) cloneOwed = { roomId, asking: false, buys: turn.buys };
   setAccessFeedback("Welcome aboard.");
   refreshAccessRoomRow();
 }
@@ -14880,16 +14893,18 @@ function vatGuests(): VatGuest[] {
 /** The last vat that they came out of. */
 let cameOutOf: { roomId: string; vatId: string } | null = null;
 
-/** The player beamed into this room, and its station has yet to give what their clone takes. */
-let cloneOwed: { roomId: string; asking: boolean } | null = null;
+/** The player beamed into this room, and its station has yet to give what their clone takes. 🏷️ `buys`:
+ *  what they have yet to pay its owner for it. */
+let cloneOwed: { roomId: string; asking: boolean; buys?: Purchase } | null = null;
 
 /** …which it does as soon as it is known what it has (cloneHere.ts): looked at once a second. */
 async function tendClone(): Promise<void> {
   const owed = cloneOwed;
   if (!owed || owed.asking) return;
-  const { roomId } = owed;
+  const { roomId, buys } = owed;
   if (activeBootstrap?.roomId !== roomId) {
     cloneOwed = null;
+    if (buys) callOff(buys); // they left again before any of it was given
     return;
   }
   owed.asking = true;
@@ -14897,7 +14912,8 @@ async function tendClone(): Promise<void> {
     const took = await payForClone(roomId, cameOutOf?.roomId === roomId ? cameOutOf.vatId : null);
     if (!took) return;
     if (cloneOwed === owed) cloneOwed = null;
-    const says = tookWords(took);
+    if (buys && yjsSync) void payNow(yjsSync.doc, buys);
+    const says = [tookWords(took), buys ? paysWords(buys) : ""].filter(Boolean).join(" ");
     if (says) tellNews([{ says: `🧬 ${says}` }]);
   } finally {
     owed.asking = false;
@@ -14917,14 +14933,12 @@ interface RoomCopy {
   hangUp(): Promise<void>;
 }
 
-/** …which a session of its own opens, for `limitMs` at most. `says`: what the notice says
- *  meanwhile, which the player can call off. Null: no answer. */
-async function askRoom(seed: string, limitMs: number, says = ""): Promise<RoomCopy | "stopped" | null> {
-  if (!roomSessionDeps) return null;
-  const opening = openRoomSession(roomSessionDeps, seed);
-  const session = await new Promise<RoomSession | "stopped" | null>((done) => {
+/** What comes of this, or null where that takes longer than `limitMs`. `says`: what the notice says
+ *  meanwhile, which the player can call off. */
+function waitNoted<T>(coming: Promise<T>, limitMs: number, says: string): Promise<T | "stopped" | null> {
+  return new Promise((done) => {
     const queue = { says: "", stop: () => end("stopped") };
-    const end = (answer: RoomSession | "stopped" | null): void => {
+    const end = (answer: T | "stopped" | null): void => {
       clearTimeout(limit);
       clearTimeout(slow);
       if (vatQueue === queue) vatQueue = null;
@@ -14937,8 +14951,15 @@ async function askRoom(seed: string, limitMs: number, says = ""): Promise<RoomCo
       paintVatWait();
     }, VAT_ASK_SHOWS_MS);
     if (says) vatQueue = queue;
-    void opening.then(end);
+    void coming.then(end);
   });
+}
+
+/** …which a session of its own opens, for `limitMs` at most, with that notice. Null: no answer. */
+async function askRoom(seed: string, limitMs: number, says = ""): Promise<RoomCopy | "stopped" | null> {
+  if (!roomSessionDeps) return null;
+  const opening = openRoomSession(roomSessionDeps, seed);
+  const session = await waitNoted(opening, limitMs, says);
   if (!session || session === "stopped") {
     void opening.then((late) => late?.close());
     return session;
@@ -14954,6 +14975,45 @@ async function askRoom(seed: string, limitMs: number, says = ""): Promise<RoomCo
   };
 }
 
+/** 🏷️ What the player last said yes to pay for a clone there, in mojos, as the page that they pressed
+ *  had it. It may cost something else by the time they go. */
+let saidYes: { roomId: string; pays: number; at: number } | null = null;
+/** …which holds for so long: the look for a home that is far off is over by then. */
+const YES_HOLDS_MS = 120_000;
+
+/** (Once.) */
+function yesTo(roomId: string): number {
+  const [yes, now] = [saidYes, performance.now()];
+  saidYes = null;
+  return yes?.roomId === roomId && now - yes.at < YES_HOLDS_MS ? yes.pays : 0;
+}
+
+/** The node gives up on a payment sooner than this. */
+const SIGN_LIMIT_MS = 65_000;
+
+/** Their wallet signs a payment of that for a clone there, if it isn't more than what they said yes
+ *  to. "stopped": they called it off. In words: why there is none. */
+async function signedFor(doc: Y.Doc, roomId: string, fee: Fee, most: number): Promise<Purchase | "stopped" | { refused: string }> {
+  const name = knownRoomName(roomId);
+  if (fee.amount > most) return { refused: dearerWords(fee, name) };
+  const signing = signFor(doc, roomId, "clone", fee);
+  const signed = await waitNoted(signing, SIGN_LIMIT_MS, signsWords(fee, name));
+  if (signed && signed !== "stopped" && isPurchase(signed)) return signed;
+  if (!signed || signed === "stopped") void signing.then((late) => { if (isPurchase(late)) callOff(late); });
+  return signed === "stopped" ? signed : { refused: unpaidWords(fee, name, signed ?? SILENT) };
+}
+
+/** How the player's turn at a vat came out. */
+interface VatTurn {
+  /** They stay where they are, and why. */
+  refused?: string;
+  /** The station there gives what their clone takes, … */
+  isPaid?: boolean;
+  /** …and they pay this to its owner. Their wallet has signed it: once they are there it is sent
+   *  (payNow), or never (callOff). */
+  buys?: Purchase;
+}
+
 /** The turn at a vat of the room the player beams to. They wait for it where they
  *  are. Null: they called it off. A room that has no vat, or whose line can't be
  *  read from here, is entered at once, and they wait there if they have to.
@@ -14962,10 +15022,14 @@ async function askRoom(seed: string, limitMs: number, says = ""): Promise<RoomCo
  *  vat that is ready, which they hear before they leave: as they ask, and once more as
  *  their turn comes. They are not turned away by what an old copy of the room says, and
  *  not let in by none. (A module of their own that nobody has been in yet is theirs to
- *  enter in any case.) */
-async function turnAtVatOf(roomId: string, seed: string): Promise<"free" | "paid" | { refused: string } | null> {
+ *  enter in any case.)
+ *
+ *  🏷️ What its owner asks for it their wallet signs before they get in line, so that nobody waits for
+ *  a vat that they can't pay. */
+async function turnAtVatOf(roomId: string, seed: string): Promise<VatTurn | null> {
   vatQueue?.stop();
-  if (activeBootstrap?.roomId === roomId) return "free";
+  const most = yesTo(roomId);
+  if (activeBootstrap?.roomId === roomId) return {};
   const name = knownRoomName(roomId);
   const counts = clonesCost() && !isOfficialRoom(roomId) && !mintedRoomIds.has(roomId);
   let copy: RoomCopy | null = passState(roomId) === "ready" && passDoc(roomId)
@@ -14977,7 +15041,7 @@ async function turnAtVatOf(roomId: string, seed: string): Promise<"free" | "paid
     if (asked === "stopped") return null;
     copy = asked;
   }
-  if (!copy) return counts ? { refused: whyNoClone("silent", name) } : "free";
+  if (!copy) return counts ? { refused: whyNoClone("silent", name) } : {};
   const answer = (): VatAnswer => {
     const at = copy?.doc();
     return at ? beamTerms(at, roomId) : "silent";
@@ -14989,12 +15053,30 @@ async function turnAtVatOf(roomId: string, seed: string): Promise<"free" | "paid
     copy = asked;
   }
   const { doc, hangUp } = copy;
+  let buys: Purchase | undefined;
+  /** They stay. (The room answers nothing after it is hung up on.) */
+  const stay = async (refused?: string): Promise<VatTurn | null> => {
+    if (buys) callOff(buys);
+    await hangUp();
+    return refused === undefined ? null : { refused };
+  };
   const why = (): string => (counts ? whyNoClone(answer(), name) : "");
   let refused = why();
-  if (refused) {
-    await hangUp(); // (which it answers nothing after)
-    return { refused };
-  }
+  if (refused) return stay(refused);
+  /** Why there is no payment for what is asked, null if they called it off, or "". */
+  const pay = async (): Promise<string | null> => {
+    const [at, vat] = [doc(), answer()];
+    if (buys) callOff(buys);
+    buys = undefined;
+    if (!counts || !at || typeof vat !== "object" || !vat.fee) return "";
+    const signed = await signedFor(at, roomId, vat.fee, most);
+    if (signed === "stopped") return null;
+    if ("refused" in signed) return signed.refused;
+    buys = signed;
+    return "";
+  };
+  const unpaid = await pay();
+  if (unpaid !== "") return stay(unpaid ?? undefined);
   const place = new VatPlace({
     me: getPlayerId(),
     map: () => vatLineIn(doc()),
@@ -15005,13 +15087,29 @@ async function turnAtVatOf(roomId: string, seed: string): Promise<"free" | "paid
     wall: () => Date.now(),
   });
   const goes = await vatTurnComes(place, name, () => !doc() || place.vatless, () => activeBootstrap?.roomId === roomId);
+  if (!goes) return stay();
   // Whoever was before them may have had the last of it.
+  refused = why();
+  if (!refused && buys && isOld(buys)) {
+    const keeps = setInterval(() => place.ask(), 1_000); // the vat is still theirs
+    const again = await pay();
+    clearInterval(keeps);
+    if (again === null) {
+      place.drop();
+      return stay();
+    }
+    refused = again || why();
+  }
+  if (refused) {
+    place.drop();
+    return stay(refused);
+  }
   const last = answer();
-  refused = goes ? why() : "";
-  if (refused) place.drop();
   await hangUp();
-  if (!goes) return null;
-  return refused ? { refused } : counts && typeof last === "object" && last.terms === "paid" ? "paid" : "free";
+  const isPaid = counts && typeof last === "object" && last.terms === "paid";
+  if (isPaid && last.fee) return { isPaid, buys };
+  if (buys) callOff(buys); // nothing is asked for it any more
+  return { isPaid };
 }
 
 /** …and at one of the room they are in. */
@@ -15118,6 +15216,8 @@ const vatAsker = new VatAsker({
 let otherVats: VatToOffer[] = [];
 /** When the page came up, or last had something else to press. */
 let vatAskedAt = 0;
+/** 🏷️ What it says that YES pays, in mojos. */
+let vatAskPays = 0;
 /** It has the other vats as well where the home takes longer than this to answer. */
 const VAT_SLOW_MS = 1_500;
 let vatSlow: ReturnType<typeof setTimeout> | undefined;
@@ -15166,8 +15266,11 @@ function paintVatPage(now: VatTripFacts): void {
   const home = homeAtVat();
   const ask = vatAskView(now, homeCounts(home) ? vatAsker.answer(home.roomId) : undefined, vatSlow === undefined, clonesCost() ? staysHere(carriedNow()) : "");
   const says = ask.title ?? "ARE YOU SURE?";
+  const label = ask.fee ? `YES, PAY ${coinsOf(ask.fee.amount, ask.fee.net)}` : "YES, TAKE ME THERE";
   const off = String(ask.off);
-  if (title.textContent !== says || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();
+  if (title.textContent !== says || yes.textContent !== label || yes.dataset.off !== off || yes.hidden !== !!ask.others) vatAskedAt = performance.now();
+  vatAskPays = ask.fee?.amount ?? 0;
+  if (yes.textContent !== label) yes.textContent = label;
   if (title.textContent !== says) title.textContent = says;
   if (text.textContent !== ask.text) text.textContent = ask.text;
   yes.dataset.off = off;
@@ -15182,23 +15285,29 @@ function paintOtherVats(list: HTMLElement, vats: readonly VatToOffer[] | null): 
   const rows = vats === null ? [] : [
     ...vats.map((vat) => {
       const answer = vatAsker.answer(vat.roomId);
-      return { roomId: vat.roomId, name: vat.name || "A module without a name", says: offerLine(answer), off: !isReady(answer) };
+      const pays = (typeof answer === "object" && answer.fee?.amount) || 0;
+      return { roomId: vat.roomId, name: vat.name || "A module without a name", says: offerLine(answer), off: !isReady(answer), pays };
     }),
     ...(DEFAULT_STATION.welcomeRoomId && activeBootstrap?.roomId !== DEFAULT_STATION.welcomeRoomId
-      ? [{ roomId: DEFAULT_STATION.welcomeRoomId as string, name: DEFAULT_STATION.name as string, says: "Free", off: false }]
+      ? [{ roomId: DEFAULT_STATION.welcomeRoomId as string, name: DEFAULT_STATION.name as string, says: "Free", off: false, pays: 0 }]
       : []),
   ];
   const drawn = JSON.stringify(rows);
   if (list.dataset.drawn === drawn) return rows.length;
   list.dataset.drawn = drawn;
   const held = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.room : undefined;
-  list.replaceChildren(...rows.map(({ roomId, name, says, off }) => {
+  // (Whoever is about to press one that just began to cost something, or costs more now, hasn't read it.)
+  const paid = new Map([...list.querySelectorAll<HTMLElement>(".vat-other")].map(({ dataset }) => [dataset.room, Number(dataset.pays)]));
+  if (rows.some(({ roomId, pays }) => pays > (paid.get(roomId) ?? 0))) vatAskedAt = performance.now();
+  document.getElementById("vat-ask-pays")!.hidden = !rows.some(({ pays }) => pays > 0);
+  list.replaceChildren(...rows.map(({ roomId, name, says, off, pays }) => {
     const row = document.createElement("div");
     row.setAttribute("role", "listitem");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "vat-other";
     button.dataset.room = roomId;
+    button.dataset.pays = String(pays);
     button.setAttribute("aria-disabled", String(off));
     const line = document.createElement("span");
     line.className = "vat-other-says";
@@ -15387,7 +15496,9 @@ function tendTravel(): void {
   travelLine.start(roomId, async () => (roomSessionDeps && roomId !== activeBootstrap?.roomId ? openRoomSession(roomSessionDeps, seed) : null));
   const now = Date.now();
   const view = travelView(travelFacts(travelTarget(roomId), travelHereNow(), now), now);
-  if (view.ship?.button !== travelShown?.ship?.button || view.clone?.button !== travelShown?.clone?.button) travelChangedAt = performance.now();
+  if (view.ship?.button !== travelShown?.ship?.button || view.clone?.button !== travelShown?.clone?.button || view.clone?.fee?.amount !== travelShown?.clone?.fee?.amount) {
+    travelChangedAt = performance.now();
+  }
   travelShown = view;
   paintTravel(view);
 }
@@ -16051,6 +16162,8 @@ async function init() {
       },
     };
   };
+  // 🏷️ The node's part in a payment between players (pay.ts).
+  setPayLane({ net: () => localFingerprint?.chia_net, ask: (roomId, ask) => networkProvider.requestPay(roomId, ask) });
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;

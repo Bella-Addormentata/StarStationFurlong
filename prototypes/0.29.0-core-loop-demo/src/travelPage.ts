@@ -6,6 +6,7 @@
  * DOM only. What its two buttons do is main.ts's.
  */
 
+import { coinsOf } from './pay';
 import type { RideView, TravelView } from './travelPlan';
 
 const part = (name: string): HTMLElement => document.getElementById(`travel-${name}`)!;
@@ -42,7 +43,7 @@ export function paintTravel({ name, where, note, ferries, ship, clone }: TravelV
 
   part('clone').hidden = !clone;
   say(part('clone-text'), clone?.text ?? '');
-  part('clone-btn').hidden = !clone || clone.button === 'none';
+  say(part('clone-btn'), !clone || clone.button === 'none' ? '' : `🧬 CLONE THERE${clone.fee ? ` FOR ${coinsOf(clone.fee.amount, clone.fee.net)}` : ''}`);
   part('clone-btn').setAttribute('aria-disabled', String(clone?.button !== 'on'));
 
   const rides = ferries?.rides ?? [];
