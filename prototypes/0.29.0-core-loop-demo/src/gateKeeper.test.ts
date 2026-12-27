@@ -53,6 +53,7 @@ import {
   createGateKeeper,
   callClose,
   dockableGates,
+  berthToNote,
   ferryBerthingIn,
   ferryLook,
   gateFixes,
@@ -70,6 +71,7 @@ import {
   type GateView,
 } from './gateKeeper';
 import type { GateAccess } from './doorPolicy';
+import { ferryBerthIn, noteFerryBerth } from './ferryBerths';
 import { noMaterials } from './moduleBuild';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
 import { GUARD_BAND_MS, legWindowAfter, pauseCheckpoint, skipCheckpoint, startCheckpoint } from './pilotRoute';
@@ -272,6 +274,33 @@ describe('which of the room\'s records names the ferry', () => {
     expect(ferryBerthingIn(doors, FERRY, PORT)).toEqual({ address: seed(FERRY) });
     doors.set('y-', buildDoorTombstone(seed(FERRY), { farWall: 'x-', farLateral: 3, undockedAt: T0 + SEC }));
     expect(ferryBerthingIn(doors, FERRY, PORT)).toEqual({ address: seed(FERRY), farWall: 'x-', farLateral: 3 });
+  });
+
+  it("goes by the room's note where that is newer than what the doors have, or all there is", () => {
+    const doors = new Map<string, DoorRecord>([['x+', dockOf(T0, { room: 'ship-2' })]]);
+    expect(ferryBerthingIn(doors, FERRY, PORT, memoryOf(T0, 1))).toEqual({ address: seed(FERRY), farWall: 'x-', farLateral: 1 });
+    // (By another of its doors it says nothing of this one.)
+    expect(ferryBerthingIn(doors, FERRY, 'y+', memoryOf(T0, 1))).toBeNull();
+    doors.set('y-', memoryOf(T0 + SEC, 2));
+    expect(ferryBerthingIn(doors, FERRY, PORT, memoryOf(T0, 1))?.farLateral).toBe(2);
+    expect(ferryBerthingIn(doors, FERRY, PORT, memoryOf(T0 + MIN, 1))?.farLateral).toBe(1);
+  });
+
+  it('is noted as it is new, and not again for every dock', () => {
+    const doors = new Map<string, DoorRecord>([['x+', dockOf(T0, { lateral: 1 })]]);
+    expect(berthToNote(new Map(), FERRY, PORT)).toBeNull();
+    const note = berthToNote(doors, FERRY, PORT)!;
+    expect(note).toEqual(memoryOf(T0, 1));
+    doors.set('x+', dockOf(T0 + MIN, { lateral: 1 }));
+    expect(berthToNote(doors, FERRY, PORT, note)).toBeNull();
+    // Its port has moved along the wall since; what an older dock had is no news.
+    doors.set('x+', dockOf(T0 + MIN, { lateral: 2 }));
+    expect(berthToNote(doors, FERRY, PORT, note)).toEqual(memoryOf(T0 + MIN, 2));
+    doors.set('x+', dockOf(T0 - MIN, { lateral: 2 }));
+    expect(berthToNote(doors, FERRY, PORT, note)).toBeNull();
+    // A dock without a stamp (an older writer's) is noted once too.
+    const old = berthToNote(new Map([['x+', buildDoorPairing(seed(FERRY), { segments: dockChain(), farDoor: PORT })]]), FERRY, PORT)!;
+    expect(old.dock?.undockedAt).toBe(1);
   });
 
   // Copilot (PR 204): door addresses are any peer's to write, and the keeper
@@ -1462,6 +1491,26 @@ describe('the gate keeper over a stand-in session', () => {
     expect(h.closes).toBe(2);
     expect(routeIn(h.ferry.getMap('ship'), t + SEC).checkpoints.map((e) => e.kind)).toEqual(['start']);
     expect(h.published).toEqual([]);
+  });
+
+  it('still knows the ferry once another ship has been at its only gate', async () => {
+    const visit = async (notes: boolean) => {
+      const { h, deps } = harness();
+      h.auto = new Set(['x+']);
+      let written = 0;
+      if (notes) {
+        deps.noted = (ship) => ferryBerthIn(h.station, ship);
+        deps.noteBerth = (ship, dock) => { written++; noteFerryBerth(h.station, ship, dock, () => true); };
+      }
+      const keeper = createGateKeeper(deps);
+      await tickAt(keeper, h, T0 + SEC);
+      h.station.getMap('doors').set('x+', buildDoorTombstone(seed('ship-2'), { farDoor: 'y+', undockedAt: T0 + 2 * SEC }));
+      for (const t of [ARRIVE - GATE_PRE_DIAL_MS, D0, D0 + SEC, DEPART - GATE_PRE_DIAL_MS + SEC, DEPART + GATE_CAST_OFF_DEFER_MS]) await tickAt(keeper, h, t);
+      return { left: readDoorFrom(h.station, 'x+'), opened: h.opened.length, written };
+    };
+    // It flew past before: the gate remembers the other ship alone.
+    expect(await visit(false)).toMatchObject({ left: { retiredAddress: seed('ship-2') }, opened: 0 });
+    expect(await visit(true)).toEqual({ left: memoryOf(DEPART + GATE_CAST_OFF_DEFER_MS), opened: 2, written: 1 });
   });
 
   // Copilot (PR 204): a session may take its whole open deadline, and a stay

@@ -36,6 +36,8 @@ export interface RideStop {
 
 export interface FerryRide {
   shipRoomId: string;
+  /** Its door at the gates. */
+  shipPort: string;
   ferry: string;
   from: RideStop;
   to: RideStop;
@@ -77,6 +79,7 @@ export function ferryRide(ferry: DepartureFerry, ends: RideEnds, now: number, ca
   const [isHere, isThere] = [calls(ends.isHere), calls(ends.isThere)];
   const ride = (on: Boarded, to: number, leg: number, arrivesAt: number | null, more: Partial<FerryRide> = {}): FerryRide => ({
     shipRoomId: ferry.shipRoomId,
+    shipPort: route.shipPort,
     ferry: ferry.name,
     from: rideStop(route.stops[on.stop]),
     to: rideStop(route.stops[to]),

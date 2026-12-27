@@ -18,17 +18,19 @@ import { isOfficialRoom } from './defaultStation';
 import type { BoardDock } from './departuresBoard';
 import { DEPARTURES_MAP, departureFerriesIn, departureRouteNewer, type DepartureFerry } from './departuresDoc';
 import { gateAdmits } from './dockRules';
-import { autoFerryGatesIn, dockPortsIn, gateAccessIn } from './doorPolicy';
-import { readDoorFrom } from './doorsDoc';
+import { autoFerryGatesIn, dockGatesIfCompleteIn, dockPortsIn, gateAccessIn } from './doorPolicy';
+import { readAllDoorsFrom, readDoorFrom } from './doorsDoc';
+import { ferryBerthIn } from './ferryBerths';
 import { ferryRide, ridesInOrder, type FerryRide } from './ferryRide';
 import { listPlans, newPlanId, savePlan, type FlightPlan, type FlightPlanEnd } from './flightPlan';
+import { ferryBerthingIn } from './gateKeeper';
 import { getIdentityPub } from './keypair';
 import type { RouteWalkCache } from './pilotRoute';
 import { learnStation, stationHeard } from './planetSummary';
 import { givenName } from './playerHome';
 import { directoryStationFor, sameStationReader } from './routeKeeper';
 import { isShipIn } from './shipDoc';
-import { atlasComponent, isBerthDoor, readAtlas, withSharedAtlasOf, type AtlasEntry } from './stationAtlas';
+import { atlasComponent, isBerthDoor, noteGatesInAtlas, readAtlas, withSharedAtlasOf, type AtlasEntry } from './stationAtlas';
 import { portableStationId } from './stationDirectory';
 import { listStations, planetById, stationInTransit, type StationRecord } from './stations';
 import type { RideFacts, ShipWay, TravelFacts } from './travelPlan';
@@ -159,16 +161,24 @@ function ferriesOf(rooms: Iterable<string>, copyOf: TravelHere['copyOf'], now: n
   return [...known.values()];
 }
 
+/** Does the ferry stop at its gate in this module with nobody aboard, as that one's own copy has it? */
+function stopsAt(doc: Y.Doc, { shipRoomId, shipPort, from: { doorId, anyGate } }: FerryRide): RideFacts['stops'] {
+  const gates = autoFerryGatesIn(doc);
+  if (!gates) return undefined;
+  const isLetIn = gates.some(({ doorId: id, policy }) => (anyGate || id === doorId)
+    && gateAdmits({ access: policy.gateAccess ?? 'open', ...(policy.reservedFor ? { reservedFor: policy.reservedFor } : {}) }, shipRoomId, false));
+  if (!isLetIn) return 'no';
+  return ferryBerthingIn(readAllDoorsFrom(doc), shipRoomId, shipPort, ferryBerthIn(doc, shipRoomId)) ? 'yes' : 'not yet';
+}
+
 /** What is known of the gate where one gets on. */
 function gateFacts(ride: FerryRide, { here, atlas }: Ends): Pick<RideFacts, 'module' | 'stops'> {
-  const { roomId, doorId, anyGate } = ride.from;
+  const { roomId } = ride.from;
   const doc = here.copyOf(roomId);
-  const gates = doc && autoFerryGatesIn(doc);
+  const stops = doc && stopsAt(doc, ride);
   return {
     ...(roomId === here.roomId ? {} : { module: atlas[roomId]?.name || 'another module' }),
-    // (With nobody aboard it docks only where there is a gate that lets it in: gateKeeper.ts.)
-    ...(gates ? { stops: gates.some(({ doorId: id, policy }) => (anyGate || id === doorId)
-      && gateAdmits({ access: policy.gateAccess ?? 'open', ...(policy.reservedFor ? { reservedFor: policy.reservedFor } : {}) }, ride.shipRoomId, false)) } : {}),
+    ...(stops ? { stops } : {}),
   };
 }
 
@@ -227,19 +237,24 @@ function planTo(there: StationRecord): FlightPlan | undefined {
 export function planRoute(target: TravelTarget, here: TravelHere, now = Date.now()): boolean {
   const ends = endsOf(target, here, now);
   if (!here.station || !ends.doc || shipWay(ends, now).kind !== 'hop') return false;
-  if (!listedOf(ends.rooms)) learnStation(ends.rooms, ends.doc, now);
+  // A game that was there before knows it as it was then, and its ship would look for the gates of
+  // that day.
+  learnStation(ends.rooms, ends.doc, now);
+  const gates = dockGatesIfCompleteIn(ends.doc);
+  if (gates) noteGatesInAtlas(target.roomId, gates);
   // (Around a planet that is full of stations it isn't listed all the same, and no helm goes there.)
   const there = listedOf(ends.rooms);
   const hop = there && hopOf({ ...ends, there }, now);
   if (!hop) return false;
-  const end = (station: StationRecord): FlightPlanEnd => ({ kind: 'station', id: portableStationId(station.id), name: station.name, planetId: station.planetId });
+  const end = (station: StationRecord, room: string | undefined): FlightPlanEnd =>
+    ({ kind: 'station', id: portableStationId(station.id), name: givenName(station.welcomeRoomId, station.name) || room || station.name, planetId: station.planetId });
   return savePlan({
     v: 1,
     id: planTo(there)?.id ?? newPlanId(),
     made: now,
     by: here.playerName.slice(0, 48),
-    from: end(here.station),
-    to: end(there),
+    from: end(here.station, givenName(here.roomId, ends.atlas[here.roomId]?.name)),
+    to: end(there, target.name),
     mode: 'hop',
     fuel: hop.fuel,
     dvKmS: hop.deltaVKmS,

@@ -19,7 +19,8 @@ import { dockChain } from './adapter';
 import { tryCloneRules } from './cloneCost';
 import { applyDeparturesPublish } from './departuresDoc';
 import type { DoorPolicyRecord } from './doorPolicy';
-import { buildDoorPairing } from './doorsDoc';
+import { buildDoorPairing, buildDoorTombstone } from './doorsDoc';
+import { noteFerryBerth } from './ferryBerths';
 import { listPlans, resetPlansForTest } from './flightPlan';
 import { startCheckpoint } from './pilotRoute';
 import { bindPlanetSummaryDoc, portableStationId, resolveStationAlias, unbindPlanetSummaryForTest, type StationSummary } from './planetSummary';
@@ -70,6 +71,10 @@ function ferryTo(doc: Y.Doc, over: { stops?: RouteStop[]; guests?: false; ship?:
     ...(over.guests === false ? { guests: false } : {}),
   }, NOW);
 }
+
+/** Its last dock, as a gate that let go of it remembers that. */
+const dockOf = (ship: string) => buildDoorTombstone(seedOf(ship), { farDoor: 'west', undockedAt: NOW - MIN });
+const letGo = (doc: Y.Doc, ship = 'room-shuttle'): void => { doc.getMap('doors').set('east', dockOf(ship)); };
 
 const target = (over: Partial<TravelTarget> = {}): TravelTarget => ({ roomId: LAB, name: "Kim's Lab", reach: 'answered', ...over });
 const here = (over: Partial<TravelHere> = {}): TravelHere => ({
@@ -196,6 +201,30 @@ describe('PLAN ROUTE', () => {
     expect(listPlans().map(({ id, made }) => [id, made])).toEqual([[plan.id, NOW + MIN]]);
   });
 
+  it('goes to where the station is by now, not to where this game knew it', () => {
+    const owned = { ...far, ownerId: 'kims-computer' };
+    lab.getMap('stationSummaries').set(HUB, owned);
+    expect(planRoute(target(), here(), NOW)).toBe(true);
+    lab.getMap('stationSummaries').set(HUB, { ...owned, name: 'FARTHER RING', orbitSlot: 9, updatedAt: NOW });
+    expect(planRoute(target(), here(), NOW)).toBe(true);
+    expect(listStations().find(({ welcomeRoomId }) => welcomeRoomId === HUB)).toMatchObject({ name: 'FARTHER RING', orbitSlot: 9 });
+    expect(listPlans().map(({ to }) => to.name)).toEqual(['FARTHER RING']);
+  });
+
+  it('looks at its gates, and at its name, for a game that was there before it had them', () => {
+    // As a player's home is before anything is named or built: listed by the id of its room, without a gate.
+    kept.set('ssf-station-atlas', JSON.stringify({ [LAB]: { roomId: LAB, name: LAB, seed: seedOf(LAB), gates: {}, lastSeen: NOW - 60 * MIN, doors: {} } }));
+    lab = new Y.Doc();
+    lab.getMap('stationSummaries').set(LAB, { ...far, welcomeRoomId: LAB, name: LAB });
+    setDoor(lab, 'west', { gate: 2 });
+    copies.set(LAB, lab);
+    const listed = () => listStations().find(({ welcomeRoomId }) => welcomeRoomId === LAB);
+    expect(listed()?.berths ?? []).toEqual([]);
+    expect(planRoute(target(), here(), NOW)).toBe(true);
+    expect(listed()?.berths).toMatchObject([{ roomId: LAB, doorId: 'west', gate: 2 }]);
+    expect(listPlans()[0].to.name).toBe("Kim's Lab");
+  });
+
   it('does nothing where there is no flight', () => {
     expect(planRoute(target(), here({ station: null }), NOW)).toBe(false);
     lab.getMap('stationSummaries').set(HUB, { ...far, planetId: ARIS });
@@ -233,22 +262,36 @@ describe('by ferry', () => {
 
   it('is there for whoever comes aboard at the gate, which it says when it knows', () => {
     ferryTo(port);
-    expect(facts().rides[0].stops).toBe(false); // (no such gate, or no AUTO-DOCK)
+    letGo(port);
+    expect(facts().rides[0].stops).toBe('no'); // (no such gate, or no AUTO-DOCK)
     setDoor(port, 'east', { gate: 1, autoFerry: true });
-    expect(facts().rides[0].stops).toBe(true);
+    expect(facts().rides[0].stops).toBe('yes');
     setDoor(port, 'east', { gate: 1, autoFerry: true, gateAccess: 'reserved', reservedFor: 'room-other' });
-    expect(facts().rides[0].stops).toBe(false);
+    expect(facts().rides[0].stops).toBe('no');
     setDoor(port, 'east', { gate: 1, autoFerry: true, gateAccess: 'reserved', reservedFor: 'room-shuttle' });
-    expect(facts().rides[0].stops).toBe(true);
+    expect(facts().rides[0].stops).toBe('yes');
     // One that takes any gate stops at any with AUTO-DOCK.
     setDoor(port, 'east', { gate: 1 });
     setDoor(port, 'west', { gate: 2, autoFerry: true });
-    expect(facts().rides[0].stops).toBe(false);
+    expect(facts().rides[0].stops).toBe('no');
     const any = new Y.Doc();
     copies.set(PORT, any);
     setDoor(any, 'west', { gate: 2, autoFerry: true });
+    letGo(any);
     ferryTo(any, { stops: [stop(0, PORT, { anyGate: true }), stop(1, HUB)] });
-    expect(facts().rides[0].stops).toBe(true);
+    expect(facts().rides[0].stops).toBe('yes');
+  });
+
+  it('stops by itself only where it docked before, also after another ship did', () => {
+    setDoor(port, 'east', { gate: 1, autoFerry: true });
+    ferryTo(port);
+    expect(facts().rides[0].stops).toBe('not yet');
+    letGo(port);
+    expect(facts().rides[0].stops).toBe('yes');
+    letGo(port, 'room-visitor');
+    expect(facts().rides[0].stops).toBe('not yet');
+    noteFerryBerth(port, 'room-shuttle', dockOf('room-shuttle'), () => true);
+    expect(facts().rides[0].stops).toBe('yes');
   });
 
   it('is found at another module of the station too, with the name of that', () => {
@@ -260,8 +303,9 @@ describe('by ferry', () => {
     expect(ride).not.toHaveProperty('stops'); // (nobody asked that module)
     const pier = new Y.Doc();
     setDoor(pier, 'east', { gate: 1, autoFerry: true });
+    letGo(pier);
     copies.set('room-pier', pier);
-    expect(facts().rides[0].stops).toBe(true);
+    expect(facts().rides[0].stops).toBe('yes');
   });
 
   it('is docked where the player sees it, and is for nobody who is under way', () => {

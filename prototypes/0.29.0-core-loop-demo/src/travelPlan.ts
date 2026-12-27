@@ -45,8 +45,9 @@ export type ShipWay =
 export interface RideFacts extends FerryRide {
   /** The module of that gate, where the player isn't in it. */
   module?: string;
-  /** It stops there for whoever waits: its gate has AUTO-DOCK. Undefined: not known here. */
-  stops?: boolean;
+  /** Does it stop there for whoever waits? Its gate must have AUTO-DOCK for that and let it in, and
+   *  know it from an earlier dock (gateKeeper.ts). Undefined: not known here. */
+  stops?: 'yes' | 'no' | 'not yet';
 }
 
 export interface TravelFacts {
@@ -97,13 +98,13 @@ function rideView(ride: RideFacts, now: number): RideView {
   const { leavesAt, arrivesAt, docked, waits, stops, module, via } = ride;
   const at = `${gateWords(ride.from.gate)}${module ? ` of ${module}` : ''}`;
   const to = `${ride.to.gate === undefined ? '' : `, gate ${ride.to.gate}`}${via > 0 ? `, after ${via} other stop${via === 1 ? '' : 's'}` : ''}`;
-  const isPast = !docked && stops === false;
+  const isPast = !docked && (stops === 'no' || stops === 'not yet');
   return {
     ferry: ride.ferry,
     times: leavesAt === null || arrivesAt === null ? 'It is held up, so nobody can tell when it leaves.'
       : `Leaves at ${speakClock(leavesAt)}, ${speakLeft(leavesAt - now)}. Arrives at ${speakClock(arrivesAt)}${to}.`,
     gate: docked ? `It is at ${at} now${waits ? ', and leaves once somebody is aboard' : ''}.`
-      : isPast ? `It flies past ${at} unless somebody is aboard, as that gate has no AUTO-DOCK.`
+      : isPast ? `It flies past ${at} unless somebody is aboard, as that gate ${stops === 'no' ? 'has no AUTO-DOCK' : "doesn't know it yet"}.`
         : stops ? `Wait at ${at}: it stops there for you.`
           : `It stops at ${at} if somebody is aboard, or if that gate has AUTO-DOCK.`,
     isPast,
