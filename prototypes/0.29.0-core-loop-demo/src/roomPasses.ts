@@ -42,7 +42,6 @@ import { storageOf } from './playersHere';
 import { playerWaitsFor } from './roomAsked';
 import { plainRoomName } from './roomDeed';
 import { deedOwnerIn, ownerKeyIn } from './roomDeedDoc';
-import { withoutFormerPass } from './defaultStation';
 
 export type PassState = 'connecting' | 'loading' | 'ready' | 'offline' | 'current';
 
@@ -74,6 +73,9 @@ export interface RoomPassDeps {
   /** Rewrite an imported bootstrap onto the LOCAL node (wtUrl + cert), with its
    *  host memberHints and the key to ask for its room by — resolveBridgeBootstrap. */
   resolve: (boot: RoomBootstrap) => Promise<RoomBootstrap>;
+  /** The pass to keep in the place of this one, where this build has another
+   *  for it (defaultStation.ts withoutFormerPass). */
+  renew?: (seed: string) => string;
 }
 
 const STORAGE_KEY = 'ssf-room-passes';
@@ -100,7 +102,7 @@ function load(): RoomPass[] {
     return parsed.filter(
       (p): p is RoomPass =>
         p && typeof p.seed === 'string' && typeof p.roomId === 'string' && typeof p.name === 'string',
-    ).map((p) => ({ ...p, seed: withoutFormerPass(p.seed) }));
+    );
   } catch {
     return [];
   }
@@ -138,7 +140,10 @@ export function onPassChange(teller: typeof tell): void {
 export function initRoomPasses(d: RoomPassDeps): void {
   deps = d;
   passes = load();
-  persist(); // …as they were read: without the pass of earlier builds (withoutFormerPass)
+  if (d.renew) {
+    for (const p of passes) p.seed = d.renew(p.seed);
+    persist();
+  }
   notify();
   for (const p of passes) startPrefetch(p);
 }
@@ -197,7 +202,7 @@ export function addPass(
   { byItself = false } = {},
 ): { ok: true; roomId: string } | { ok: false; error: string } {
   if (!deps) return { ok: false, error: 'passes not initialised' };
-  const kept = withoutFormerPass(seed.trim());
+  const kept = deps.renew?.(seed.trim()) ?? seed.trim();
   const boot = deps.decode(kept);
   if (!boot) return { ok: false, error: 'Invalid pass — paste a room link or seed.' };
   const roomId = boot.roomId;

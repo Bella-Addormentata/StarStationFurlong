@@ -120,9 +120,10 @@ describe('the pass of earlier builds, which named one computer', () => {
     }
   });
 
-  it('is read as its room and key alone wherever the page reads a pass, and leaves the atlas at every start', () => {
+  it('is read as its room and key alone wherever the page reads a pass, and leaves MY ROOMS and the atlas at every start', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8');
     expect(main).toContain('if (isFormerWelcomePass(parsed)) parsed = { v: 2, roomId: parsed.roomId, roomKeyB64: parsed.roomKeyB64 };');
+    expect(main).toContain('      renew: withoutFormerPass,\n');
     expect(main).toContain('seedAtlasDefaults(defaultStationAtlas(), withoutFormerPass);');
   });
 

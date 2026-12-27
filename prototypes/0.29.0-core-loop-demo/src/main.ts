@@ -4320,6 +4320,7 @@ async function joinRoomAtEpoch(
     initRoomPasses({
       decode: decodeBootstrapInput,
       resolve: resolveBridgeBootstrap,
+      renew: withoutFormerPass,
     });
     // Contacts (keyed identity §8): our card embeds our node reachability (the
     // same local hint passes carry) so a friend can dial us for a DM / mesh link.

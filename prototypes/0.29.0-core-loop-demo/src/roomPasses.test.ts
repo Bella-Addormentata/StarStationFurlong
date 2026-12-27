@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomBootstrap } from './network/protocol';
-import { DEFAULT_STATION } from './defaultStation';
+import { DEFAULT_STATION, withoutFormerPass } from './defaultStation';
 import { playerAskedFor } from './roomAsked';
 import { addPass, askAgain, initRoomPasses, passName, passSeed, passState, removePass } from './roomPasses';
 
@@ -111,8 +111,7 @@ describe("the welcome room's pass of earlier builds, which named one computer", 
       { seed: 'ssf://room?seed=den', roomId: 'room-den', name: "Robin's Den", addedAt: 2 },
     ])]]);
     vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) });
-    expect(passSeed(DEFAULT_STATION.welcomeRoomId)).toBe(link);
-    initRoomPasses({ decode, resolve: async (boot) => boot });
+    initRoomPasses({ decode, resolve: async (boot) => boot, renew: withoutFormerPass });
     const stored = () => (JSON.parse(kept.get('ssf-room-passes')!) as { seed: string }[]).map(({ seed }) => seed);
     expect(stored()).toEqual([link, 'ssf://room?seed=den']);
     expect(addPass(former)).toEqual({ ok: true, roomId: DEFAULT_STATION.welcomeRoomId });
