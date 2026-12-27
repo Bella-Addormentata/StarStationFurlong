@@ -17,6 +17,7 @@ const store = vi.hoisted(() => {
 });
 
 import { CLONE_TAKES, tryCloneRules } from './cloneCost';
+import { BEFORE_CLONES_COST } from './cloneTestKit';
 import { bindDoorsDoc } from './doorsDoc';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindExteriorDoc } from './exteriorDoc';
@@ -72,7 +73,7 @@ const robot = (id: string): void => {
 };
 
 // (A job goes by the moment it began in: no two of them are the same here.)
-let moment = Date.now();
+let moment = BEFORE_CLONES_COST;
 vi.spyOn(Date, 'now').mockImplementation(() => ++moment);
 
 let doc: Y.Doc;

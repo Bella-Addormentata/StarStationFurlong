@@ -15,6 +15,7 @@ vi.mock('./tellNews', () => ({ tellNews: (news: { says: string }[]) => void told
 
 import { MAINNET } from './chiaNetwork';
 import { tryCloneRules } from './cloneCost';
+import { BEFORE_CLONES_COST } from './cloneTestKit';
 import { importRecoveryKey, previewRecoveryKey } from './keypair';
 import { LEAST_PRICE, NETWORK_FEE, setPayLane } from './pay';
 import { TestChain, saleKeyOf } from './payTestKit';
@@ -45,7 +46,7 @@ async function buys(who = 'robin'): Promise<Purchase> {
   plays('kim');
   return signed;
 }
-let clock = 1_800_000_000_000;
+let clock = BEFORE_CLONES_COST - 60 * 24 * 3_600_000;
 /** Kim's game looks for what came in, some minutes later. */
 async function tends(minutes = 10): Promise<void> {
   clock += minutes * 60_000;
@@ -287,7 +288,7 @@ describe('on the panel of the vat', () => {
   const sam = { key: keyOf('sam'), name: 'Sam' };
 
   it('has a page for the price and one for the sales, for the owner alone', async () => {
-    expect(vatStock('v', false)).toBeNull();
+    expect(vatStock('v', false)?.html() ?? '').not.toContain('data-press'); // (not before clones take anything)
     tryCloneRules(true);
     const panel = vatStock('v', false, () => [sam])!;
     expect(panel.html()).toContain('data-press="page:price"');

@@ -14,6 +14,7 @@ vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
+import { playBeforeClonesCost } from './cloneTestKit';
 import { CO2_UNIT } from './co2';
 import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
 import { bindDoorPolicy, readDoorPolicy, readShorePorts, writeDoorPolicy, writeShorePower } from './doorPolicy';
@@ -31,6 +32,7 @@ import { bindWaterDoc, noteMelted, noteTook } from './waterDoc';
 let doc: Y.Doc;
 const port = (doorId: string, gate?: number) => writeDoorPolicy(doorId, { passage: 'public', construction: 'owner', adapter: true, ...(gate && { gate }) });
 
+playBeforeClonesCost();
 beforeEach(() => {
   leaveAir();
   doc = new Y.Doc();

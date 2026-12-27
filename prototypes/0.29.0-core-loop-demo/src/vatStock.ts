@@ -1,6 +1,7 @@
 /**
  * 🧬 At a clone vat, from the day on that a clone takes anything (cloneCost.ts): how many
  * its station can make, and ice out of the player's pack into it. Anybody may put some in.
+ * Until then, when that begins.
  * 🏷️ Whose module it is has two more pages there: what a clone costs and who goes free, and
  * the sales (salesHere.ts).
  *
@@ -8,9 +9,9 @@
  * its panel.
  */
 
-import { clonesCost } from './cloneCost';
+import { CLONE_DAY, cloneDayWords, clonesCost } from './cloneCost';
 import { cloneStoresHere } from './cloneHere';
-import { vatStockHtml } from './cloneVatPanel';
+import { vatNoticeHtml, vatStockHtml, type VatStock } from './cloneVatPanel';
 import { co2Here } from './co2Here';
 import type { Named } from './crates';
 import { hydrogenHere } from './hydrogenHere';
@@ -21,10 +22,16 @@ import { pageChips, pricePageHtml, salesPageHtml, type VatPage } from './tillPan
 import { meltIce, waterIn } from './waterHere';
 import { meltRefusal } from './waterPanel';
 
-/** `free`: clones take nothing here. `people`: the players to pick from who else goes free. Null
- *  until that day: there is nothing to say. */
+const tanksHere = (): VatStock['tanks'] => ({ co2: typeof co2Here() === 'number', hydrogen: typeof hydrogenHere() === 'number' });
+
+/** `free`: clones take nothing here. `people`: the players to pick from who else goes free. Null:
+ *  there is nothing to say, as no such day is set, or it changes nothing here. */
 export function vatStock(itemId: string, free: boolean, people: () => readonly Named[] = () => []): LivePanel | null {
-  if (!clonesCost()) return null;
+  if (!clonesCost()) {
+    if (free || CLONE_DAY === null) return null;
+    const from = cloneDayWords(CLONE_DAY);
+    return { html: () => vatNoticeHtml(from, tanksHere()), press: () => {} };
+  }
   let refused = '';
   let page: VatPage = 'vat';
   /** What came of the last button on the owner's pages, and whether that is still being found out. */
@@ -32,7 +39,7 @@ export function vatStock(itemId: string, free: boolean, people: () => readonly N
   let isAsking = false;
   const wants = (): number => waterIn(itemId)?.wants ?? 0;
   const vat = (): string => vatStockHtml({
-    free, stores: cloneStoresHere(), tanks: { co2: typeof co2Here() === 'number', hydrogen: typeof hydrogenHere() === 'number' }, wants: wants(), ice: readPack().ice, refused,
+    free, stores: cloneStoresHere(), tanks: tanksHere(), wants: wants(), ice: readPack().ice, refused,
     price: priceHere('clone'),
   });
   const ask = async (does: Promise<Came | null>): Promise<void> => {
