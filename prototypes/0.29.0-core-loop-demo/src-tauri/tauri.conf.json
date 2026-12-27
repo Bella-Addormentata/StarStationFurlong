@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "StarStation Furlong â€” Core Loop",
+        "title": "StarStation Furlong — Core Loop",
         "width": 1024,
         "height": 768,
         "create": false

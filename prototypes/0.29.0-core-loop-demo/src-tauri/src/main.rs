@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod log_file;
 mod reveal;
 mod shell_channel;
 mod wt_listener;
@@ -279,6 +281,11 @@ fn hello_at_spawn(channel: Arc<Channel>) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(dir) = node_data_dir() {
+        log_file::start(&dir.join("logs"));
+    }
+
     let listen_port = 4443;
 
     // The spawned node, so the exit hook can reap it. Tauri's run()
@@ -468,6 +475,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert_eq!(status.and_then(|s| s.signal()), Some(libc::SIGTERM), "the child got SIGTERM when its spawning thread ended");
+    }
+
+    /// The dash in it was garbled for a long time, in the window's title too.
+    #[test]
+    fn the_windows_title_is_whole() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["app"]["windows"][0]["title"], "StarStation Furlong — Core Loop");
     }
 
     /// A node the app did not start, or the embedded listener, gives the
