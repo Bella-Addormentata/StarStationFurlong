@@ -20,7 +20,7 @@ import { getIdentityPub } from './keypair';
 import { createMachinePanel } from './machinePanel';
 import { noOre, oreTotal } from './ore';
 import { inArms, packRoom } from './orePack';
-import { crateInBay } from './rackFloor';
+import { pieceInBay } from './rackFloor';
 import { rackPanelHtml } from './rackPanel';
 import type { RackPage } from './rackPanel';
 import { bayOf } from './racks';
@@ -50,7 +50,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
     if (!mayUse(around.editsRoom())) return;
     const bay = bayOf(itemId, no);
     const out = newCrate(() => {
-      const at = crateInBay(bay);
+      const at = pieceInBay(bay);
       return at ? { ...at.pos, rot: at.rot, bay } : null;
     });
     if (typeof out === 'string') refused = staysWords(out === 'coming' || out === 'bare' ? out : 'gone');

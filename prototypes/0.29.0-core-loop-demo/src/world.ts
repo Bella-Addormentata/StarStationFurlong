@@ -328,10 +328,14 @@ import { trunkAt } from "./trunksHere";
 import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
+import { showSlots } from "./machineRackBuild";
 import { bayView, rackView } from "./rackFloor";
 import { createRackUI } from "./rackUI";
-import { RACK, highOf } from "./racks";
-import { freeBays } from "./racksHere";
+import { createMachineRackUI } from "./machineRackUI";
+import { asBay, highOf, isRack } from "./racks";
+import { bayWith, emptySlots, freeBays } from "./racksHere";
+import { spotFacingPlayer } from "./spawnSpot";
+import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
 import { isAt, stopsHere } from "./freightHere";
@@ -537,6 +541,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id)),
+  "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
 };
 
 export class World {
@@ -3833,12 +3838,16 @@ export class World {
         existing.bay !== rec.bay
       ) {
         this.evictAndDefocusForItem(id);
+        // 🗄️ A machine looks another way in a rack than on the floor, and is a part of the one
+        // that it is in.
+        const anew = machineOf(existing.kind) !== undefined && asBay(existing.bay)?.rack !== asBay(rec.bay)?.rack;
         existing.pos = { x: rec.x, z: rec.z };
         existing.rot = rec.rot;
         if (rec.mountParent === undefined) delete existing.mountParent;
         else existing.mountParent = rec.mountParent;
         existing.bay = rec.bay;
-        this.placeFurniture(existing);
+        if (anew && this.removeFurnitureVisuals(id)) this.registerFurnitureGroup(existing, /* reveal */ true);
+        else this.placeFurniture(existing);
         changedIds.add(id);
       }
     }
@@ -5033,7 +5042,7 @@ export class World {
     const tank = grid.hydrogen?.tanks.find(({ roomId }) => roomId === World.activeRoomId());
     const full = tank && tank.hold > 0 ? inTank(tank, Date.now()) / tank.hold : 0;
     for (const { id, kind } of FURNITURE) {
-      if (kind !== "electrolysis-machine") continue;
+      if (machineOf(kind)?.job !== "oxygen") continue;
       this.furnitureGroups.get(id)?.traverse((part) => {
         if (part.userData.hydrogenLevel === true) part.scale.y = Math.max(0.001, full * (part.userData.tall as number));
       });
@@ -8142,7 +8151,7 @@ export class World {
    *  (rackFloor.ts). Null, and the player hears of it, where there is no way to either. */
   private atRack(device: DeviceTarget): DeviceTarget | null {
     const item = FURNITURE.find(({ id }) => id === device.id)!;
-    const see = item.kind === RACK ? rackView : item.bay !== undefined ? bayView : null;
+    const see = isRack(item.kind) ? rackView : item.bay !== undefined ? bayView : null;
     if (!see) return device;
     const view = see(item, this.player.getPosition(), this.furnitureGroups);
     if (!view) showHint("There is no way to get to it.");
@@ -8474,8 +8483,27 @@ export class World {
       return;
     }
 
+    if (device.kind === "machineRack") {
+      const at = this.atRack(device);
+      if (!at) return;
+      deviceFocus.beginFocus(this.player, at, createMachineRackUI({
+        itemId: deviceId,
+        around: this.around,
+        goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),
+        takeOut: (id) => deviceFocus.releaseThen(() => this.onPickUp?.(id)),
+        putIn: (bay, quote) => deviceFocus.releaseThen(() => this.onPutIn?.(bay, quote)),
+        floorFor: (item) => spotFacingPlayer(this, item),
+      }));
+      return;
+    }
+
     if (device.kind === "electrolysis") {
-      deviceFocus.beginFocus(this.player, device, createElectrolysisUI(() => canEditRoom().ok));
+      const at = this.atRack(device);
+      if (!at) return;
+      const rack = bayWith(deviceId)?.rack;
+      deviceFocus.beginFocus(this.player, at, createElectrolysisUI(
+        () => canEditRoom().ok, rack === undefined ? undefined : () => deviceFocus.releaseThen(() => this.requestDeviceFocus(rack)),
+      ));
       return;
     }
 

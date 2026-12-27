@@ -159,6 +159,15 @@ describe('🏬 crates in a rack', () => {
     expect(inTheWay(room(LONG, { furniture: { a: onFloor } }), 'y+', SQUARE, nameOf)).toContain('a is in the part');
   });
 
+  it('🗄️ go along as machines do in theirs, whose front has to stay open', () => {
+    const ask = (furniture: Record<string, FurnitureRecord>) => inTheWay(room(LONG, { furniture }), 'y+', SQUARE, nameOf);
+    const cell: FurnitureRecord = { ...piece('fuel-cell', 0, 8.5), bay: 'rack:0' };
+    const rack = (rot: Rot): FurnitureRecord => piece('machine-rack', 0, 8.5, rot);
+    expect([...withLength(room(SQUARE, { furniture: { rack: piece('machine-rack', 0, 5.5), cell: { ...cell, z: 5.5 } } }), 'y+', LONG).withCap].sort()).toEqual(['cell', 'rack']);
+    const near = piece('lamp-table', 0, 1);
+    expect([ask({ rack: rack(0), cell }), ask({ rack: rack(0), cell, near })]).toEqual([null, 'nobody could get to rack any more: move it first']);
+  });
+
   it('can still be got to from one side of it', () => {
     /** 6 m come out before the end wall at 9, and it stands at 6 then. */
     const ask = (furniture: Record<string, FurnitureRecord>, over: Parameters<typeof room>[1] = {}, end: DoorWall = 'y+') => inTheWay(room(LONG, { furniture, ...over }), end, SQUARE, nameOf);

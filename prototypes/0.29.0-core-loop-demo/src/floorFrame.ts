@@ -11,9 +11,8 @@ import type { Box } from './furniture';
 /** How wide its line is, m, and how far over the floor it lies. */
 const LINE = 0.1;
 const HIGH = 0.025;
-/** The same in a rack, and how high a frame is there. */
+/** The same in a rack. */
 const EDGE = 0.045;
-const TALL = 0.8;
 
 type Lines = readonly [line: THREE.BufferGeometry, within: THREE.BufferGeometry];
 
@@ -25,14 +24,14 @@ function onFloor(w: number, d: number): Lines {
   return [flat(ring), flat(new THREE.Shape(rect(LINE)))];
 }
 
-function inRack(w: number, d: number): Lines {
+function inRack(w: number, d: number, tall: number): Lines {
   const ends = [-1, 1] as const;
   const edges = ends.flatMap((a) => ends.flatMap((b) => [
-    new THREE.BoxGeometry(w, EDGE, EDGE).translate(0, (a * TALL) / 2, (b * d) / 2),
-    new THREE.BoxGeometry(EDGE, EDGE, d).translate((b * w) / 2, (a * TALL) / 2, 0),
-    new THREE.BoxGeometry(EDGE, TALL, EDGE).translate((a * w) / 2, 0, (b * d) / 2),
+    new THREE.BoxGeometry(w, EDGE, EDGE).translate(0, (a * tall) / 2, (b * d) / 2),
+    new THREE.BoxGeometry(EDGE, EDGE, d).translate((b * w) / 2, (a * tall) / 2, 0),
+    new THREE.BoxGeometry(EDGE, tall, EDGE).translate((a * w) / 2, 0, (b * d) / 2),
   ]));
-  return [mergeGeometries(edges), new THREE.BoxGeometry(w, TALL, d)];
+  return [mergeGeometries(edges), new THREE.BoxGeometry(w, tall, d)];
 }
 
 export class FloorFrame {
@@ -51,14 +50,14 @@ export class FloorFrame {
   }
 
   /** Round this box, a little out from it. `bay`: how high the shelf is that it is on, in a
-   *  rack. */
-  show({ x0, x1, z0, z1 }: Box, color: number, bay?: number): void {
+   *  rack, and how tall the frame is there. */
+  show({ x0, x1, z0, z1 }: Box, color: number, bay?: { from: number; tall: number }): void {
     const more = bay === undefined ? 0.12 : -0.1;
     const [w, d] = [x1 - x0 + more, z1 - z0 + more];
-    const size = `${w} ${d} ${bay !== undefined}`;
+    const size = `${w} ${d} ${bay?.tall}`;
     if (size !== this.size) {
       this.size = size;
-      const [line, within] = (bay === undefined ? onFloor : inRack)(w, d);
+      const [line, within] = bay === undefined ? onFloor(w, d) : inRack(w, d, bay.tall);
       for (const [mesh, geometry] of [[this.line, line], [this.within, within]] as const) {
         mesh.geometry.dispose();
         mesh.geometry = geometry;
@@ -67,7 +66,7 @@ export class FloorFrame {
       }
     }
     for (const mesh of [this.line, this.within]) {
-      mesh.position.set((x0 + x1) / 2, bay === undefined ? HIGH : bay + TALL / 2 + 0.02, (z0 + z1) / 2);
+      mesh.position.set((x0 + x1) / 2, bay === undefined ? HIGH : bay.from + bay.tall / 2 + 0.02, (z0 + z1) / 2);
       mesh.material.color.set(color);
       mesh.visible = true;
     }

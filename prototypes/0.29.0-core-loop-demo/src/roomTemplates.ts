@@ -37,6 +37,9 @@ import { forgetChalkboard, isChalkboardKind } from "./chalkDoc";
 import { roomHalfExtents } from "./floorPlanDoc";
 import { doorSetIsAuthoritative } from "./doorLayoutDoc";
 import { PLAYER_R } from "./player";
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from "./power";
+import { MACHINE_RACK, asBay, bayOf, bayPlace, waysTo } from "./racks";
+import { machineFor, type MachineJob, type MachineSize } from "./stationMachines";
 import { dropRacks } from "./warehouseHere";
 
 /** 🌌 Injected by main.ts (same idiom as the exterior-view hooks): writes the
@@ -58,7 +61,8 @@ export type TemplateCategory =
   | "pool"
   | "deck"
   | "party"
-  | "warehouse";
+  | "warehouse"
+  | "data-center";
 
 export interface RoomTemplate {
   /** Unique variant id, `${category}-${n}` (e.g. "casino-1", "pool-2"). */
@@ -494,6 +498,63 @@ function layoutWarehouse({ halfX, halfZ }: { halfX: number; halfZ: number }, see
   return placeFitting([{ kind: "pallet-jack", at: [1, -1], off: [-1.5, 3] }, ...specs], halfX, halfZ, "warehouse", [...seed, ...doors]);
 }
 
+/** 🗄️ What comes in the racks of a data center, of each the lowest first, as far as there is power
+ *  for it: two and two of a kind, since oxygen is no use with nothing that takes the carbon out. */
+const STOCK: ReadonlyArray<ReadonlyArray<ReadonlyArray<readonly [MachineJob, MachineSize]>>> = [
+  [[["scrubs", "medium"], ["oxygen", "medium"]]],
+  [[["power", "full"]]],
+  [[["scrubs", "small"], ["oxygen", "small"], ["scrubs", "small"], ["oxygen", "small"]]],
+  [[["oxygen", "full"]], [["scrubs", "full"]]],
+];
+
+/**
+ * 🗄️ A data center, fitted to its room: a row of machine racks along the back wall, and before it
+ * rows that stand back to back, each with its front to an aisle. As in a warehouse one can walk
+ * round the rows at both ends, and a pallet jack has room to turn at one. A few of the racks next
+ * to the middle of the room come with machines, for no more than half of the power that a module of
+ * that size has to spare; there is room for more of them in the others. A module of 12 × 12 m has
+ * 40 racks that way, less what would stand right before a door.
+ */
+function layoutDataCenter({ halfX, halfZ }: { halfX: number; halfZ: number }, seed: readonly Box[] = []): FurnitureItem[] {
+  const TO_WALK = 1;
+  const TO_TURN = 3;
+  const pairs = Math.max(0, Math.floor((2 * halfZ - 3) / 4));
+  const aisle = (2 * halfZ - 1 - 2 * pairs) / (pairs + 1);
+  // (On the squares of the floor, as EDIT ROOM puts them.)
+  const middles = Array.from({ length: pairs }, (_, i) => Math.round(2 - halfZ + aisle * (i + 1) + 2 * i));
+  const rows: Array<[number, Rot]> = [[0.5 - halfZ, 2], ...middles.flatMap((z): Array<[number, Rot]> => [[z - 0.5, 0], [z + 0.5, 2]])];
+  // (With something right before it that is in the room already, one would not get at what is in it.)
+  const isOpen = (x: number, z: number, rot: Rot): boolean =>
+    waysTo(MACHINE_RACK, { x, z, rot }).some((at) => !seed.some((b) => boxesOverlap(b, { x0: at.x - PLAYER_R, x1: at.x + PLAYER_R, z0: at.z - PLAYER_R, z1: at.z + PLAYER_R })));
+  const specs: PlacementSpec[] = [];
+  for (const [z, rot] of rows) {
+    for (let x = 0.5 + TO_WALK - halfX; x + 0.5 <= halfX - TO_TURN; x++) if (isOpen(x, z, rot)) specs.push({ kind: MACHINE_RACK, off: [x, z], rot, hugWall: true });
+  }
+  // A fox has to be able to stand at each door.
+  const doors = doorLanes(halfX, halfZ, 0.5, 2);
+  const placed = placeFitting([{ kind: "pallet-jack", at: [1, -1], off: [-1.5, 3] }, ...specs], halfX, halfZ, "data-center", [...seed, ...doors]);
+  // Those that one sees from the front, in the row next to the middle of the room.
+  const racks = placed.filter(({ kind, rot }) => kind === MACHINE_RACK && rot === 2).sort((a, b) => Math.abs(a.pos.z) - Math.abs(b.pos.z) || a.pos.x - b.pos.x);
+  const machines: FurnitureItem[] = [];
+  let watts = ((CELL_W - LIGHTS_W - AIR_W) * halfX * halfZ) / 9 / 2;
+  for (const some of STOCK) {
+    const uses = some.flat().reduce((sum, [job, size]) => sum + POWER_USE[machineFor(job, size).kind], 0);
+    if (uses > watts || some.length > racks.length) continue;
+    watts -= uses;
+    for (const inIt of some) {
+      const rack = racks.shift()!;
+      let no = 0;
+      for (const [job, size] of inIt) {
+        const { kind, slots } = machineFor(job, size);
+        const { rot, ...pos } = bayPlace({ ...rack.pos, rot: rack.rot }, no, kind);
+        machines.push({ id: `data-center-${kind}-${machines.length + 1}`, kind, pos, rot, movable: true, bay: bayOf(rack.id, no) });
+        no += slots;
+      }
+    }
+  }
+  return [...placed, ...machines];
+}
+
 /** Clone so applying a template never aliases the shared manifest arrays. */
 function cloneItems(items: FurnitureItem[]): FurnitureItem[] {
   return items.map((i) => ({
@@ -714,6 +775,19 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
       ...layoutWarehouse({ halfX: 6, halfZ: 6 }),
     ],
     layout: layoutWarehouse,
+    theme: "interior",
+  },
+  {
+    id: "data-center-1",
+    category: "data-center",
+    name: "Data Center",
+    description:
+      "Rows of racks for the station's machines, back to back with aisles between them, and a pallet jack. A few come with machines for oxygen, clean air and power, the rest are yours to fill.",
+    items: [
+      { id: "data-center-computer", kind: "wall-computer", pos: { x: 4.3, z: 5.97 }, rot: 2, movable: true },
+      ...layoutDataCenter({ halfX: 6, halfZ: 6 }),
+    ],
+    layout: layoutDataCenter,
     theme: "interior",
   },
   // Planned variants (author via EXPORT, then paste here):
@@ -1036,7 +1110,11 @@ export function addRoomTemplateItems(
   // to settle two presses that fitted the same room at the same moment
   // (Copilot review, PR #169).
   const tag = `${peerIdTag()}.${++addBatchSeq}.${Date.now().toString(36)}`;
-  const written = addFurniture(wanted.map((i) => ({ ...i, id: `${i.id}${BATCH_SEP}${tag}` })));
+  const named = (of: string): string => `${of}${BATCH_SEP}${tag}`;
+  const written = addFurniture(wanted.map((i) => {
+    const at = asBay(i.bay); // 🗄️ of a rack of this set, which has another name now, too
+    return { ...i, id: named(i.id), ...(at ? { bay: bayOf(named(at.rack), at.no) } : {}) };
+  }));
   configureTemplateDocks(t, wanted, written);
   // "Skipped" against what THIS room holds when empty — the set fitted to
   // these extents with nothing in the way — not against a 30 m room's longer
@@ -1082,6 +1160,7 @@ export function exportCurrentRoomAsTemplate(name = "custom"): number {
       movable: rec.movable,
     };
     if (rec.mountParent !== undefined) item.mountParent = rec.mountParent;
+    if (rec.bay !== undefined) item.bay = rec.bay;
     items.push(item);
   }
   console.log(

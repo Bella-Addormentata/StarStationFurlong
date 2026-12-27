@@ -46,7 +46,8 @@ it('🏬 has a crate put in the bay of a rack, or in another one', () => {
     expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. ↻ ANOTHER BAY PUT IT IN BAY 3`, ['turn', 'down']]);
   }
   expect(words({ held: crate(), why: null, bay: 0 })).toMatch(/PUT IT IN BAY 1$/);
-  expect([words({ putting: 0 }), buttons({ putting: 0 })]).toEqual(['🏬 Putting it in bay 1… CANCEL', ['cancel']]);
+  const putting = { putting: 0, kind: 'cargo-crate' } as const;
+  expect([words(putting), buttons(putting)]).toEqual(['🏬 Putting it in bay 1… CANCEL', ['cancel']]);
 });
 
 it('📮 says where a crate goes that somebody sends, and that this is it', () => {

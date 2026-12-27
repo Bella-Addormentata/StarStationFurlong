@@ -16,13 +16,16 @@
  * Nobody is ever harmed. Where the air is not enough, life support works harder,
  * and that takes power. stationAir.ts has how a station's modules share.
  *
- * Pure, and of the game's other files it takes types only: power.ts loads it
- * for the news a module gives of itself. Pinned by air.test.ts.
+ * 🗄️ How many players a machine makes it for goes by its size (stationMachines.ts).
+ *
+ * Pure, and of the game's other files it takes types and that one only: power.ts
+ * loads it for the news a module gives of itself. Pinned by air.test.ts.
  */
 
 import type { RoomDims } from './floorPlanDoc';
 import type { FurnitureKind } from './furniture';
 import type { PowerNews } from './power';
+import { PLAYERS_A_SLOT, machineOf } from './stationMachines';
 
 /** What the two machines take for each player they make air for, past what they
  *  use standing idle (power.ts POWER_USE)… */
@@ -38,11 +41,6 @@ export const builtInAir = ({ cols, rows }: RoomDims): number => Math.max(2, Math
 /** The two halves of it. */
 export type AirPart = 'oxygen' | 'scrubs';
 
-/** How many more players a thing makes oxygen for, or takes the carbon of. */
-const GIVES: Partial<Record<FurnitureKind, Partial<Record<AirPart, number>>>> = {
-  'electrolysis-machine': { oxygen: 4 },
-  'air-scrubber': { scrubs: 4 },
-};
 
 /** How many more players the plants on one rack make air for, all by
  *  themselves. What that takes of the power is what the rack uses anyway. */
@@ -68,9 +66,8 @@ export function airNews(dims: RoomDims, kinds: readonly FurnitureKind[], racks: 
   const plants = racks * PLANTS_GIVE;
   const air: AirNews = { builtIn: builtInAir(dims), oxygen: plants, scrubs: plants, plants, players };
   for (const kind of kinds) {
-    if (!Object.prototype.hasOwnProperty.call(GIVES, kind)) continue;
-    air.oxygen += GIVES[kind]!.oxygen ?? 0;
-    air.scrubs += GIVES[kind]!.scrubs ?? 0;
+    const machine = machineOf(kind);
+    if (machine && machine.job !== 'power') air[machine.job] += machine.slots * PLAYERS_A_SLOT;
   }
   return air;
 }

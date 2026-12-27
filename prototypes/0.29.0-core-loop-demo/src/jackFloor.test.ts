@@ -151,6 +151,26 @@ describe('🏬 where a fox stands to get a crate out of a rack, or into it', () 
   });
 });
 
+describe('🗄️ where a fox stands to get a machine out of its rack, or into it', () => {
+  it('is before the rack, never behind it, and with the machine turned as the rack is', () => {
+    for (const rot of ROTS) {
+      const rack = piece('rack', 'machine-rack', 0, 0, rot);
+      furnish(rack);
+      for (const [kind, no] of [['fuel-cell', 2], ['scrubber-full', 0], ['scrubber-small', 3]] as const) {
+        const machine: FurnitureItem = { ...piece('m', kind, 0, 0, rot), bay: bayOf('rack', no) };
+        for (const side of [4, -4]) {
+          const at = standToLift(machine, ahead({ x: 0, z: 0 }, (rot * Math.PI) / 2, side))!;
+          expect([kind, rot, side, Math.round(at.faceAngle / (Math.PI / 2)) % 4]).toEqual([kind, rot, side, rot]);
+        }
+      }
+    }
+    // With something right before it there is no way to, however much room is behind it.
+    const rack = piece('rack', 'machine-rack', 0, 0);
+    furnish(rack, piece('table', 'game-table', 0, -1.6));
+    expect(standToLift({ ...piece('m', 'fuel-cell', 0, 0), bay: 'rack:0' }, { x: 0, z: 4 })).toBeNull();
+  });
+});
+
 describe('a jack that stands in the room', () => {
   it('is where it was let go, to the quarter turn', () => {
     for (const rot of ROTS) {
