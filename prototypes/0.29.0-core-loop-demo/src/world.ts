@@ -824,6 +824,9 @@ export class World {
   public onVatStep: ((step: "in" | "out" | "gone", vatId: string) => void) | null = null;
   /** 🧬 …and the others who have a vat of this room. */
   public vatGuests: (() => readonly VatGuest[]) | null = null;
+  /** 🎬 The camera is in the room, though this is no first person: its walls are
+   *  all there (arrivalSequence.ts, the first look out of the vat). */
+  public seenFromInside = false;
   /** 🧬 Seconds left of the player's wait for a vat in this room, unseen; 0 for none. */
   private vatWait = 0;
   /** 🧬 Whose turn each vat plays that another player comes out of. */
@@ -4600,7 +4603,7 @@ export class World {
     }
 
     // 🛰️ From inside, in first person, there is only the barrel to be seen.
-    if (this.underside) this.underside.shell.group.visible = zoomLevel === 2 && !this.hullEditView;
+    if (this.underside) this.underside.shell.group.visible = zoomLevel === 2 && !this.hullEditView && !this.seenFromInside;
 
     // 🛑📐 Placement-view sync: the room-shell aid shows only in the iso
     // room view, and the wide framing re-arms on return to it (it releases
@@ -4670,7 +4673,8 @@ export class World {
         !this.isMorphing &&
         zoomLevel >= 2 &&
         zoomLevel <= 4 &&
-        !deviceFocus.isActive();
+        !deviceFocus.isActive() &&
+        !this.seenFromInside;
       this.dockingSystem.updateFacingFade(
         deltaTime,
         fadeEnabled,
@@ -4687,7 +4691,7 @@ export class World {
       const yaw = getCameraYaw();
       const camX = (Math.cos(yaw) + Math.sin(yaw)) * Math.SQRT1_2;
       const camZ = (Math.cos(yaw) - Math.sin(yaw)) * Math.SQRT1_2;
-      const firstPerson = zoomLevel <= 1;
+      const firstPerson = zoomLevel <= 1 || this.seenFromInside;
       this.octagonHull.updateFacing(camX, camZ, firstPerson);
       // 🪟 #80: skylight glass follows the roof cutaway — visible only in first
       // person (looking out at the sky), hidden in the iso view where the roof
@@ -8863,11 +8867,11 @@ export class World {
     return null;
   }
 
-  /** 🎬 Where the vat a spawn would use stands (the arrival frames it,
-   *  arrivalSequence.ts), or null in a room without one. */
-  public getSpawnVatCentre(): { x: number; z: number } | null {
+  /** 🎬 Where the vat a spawn would use stands, and which way its door faces
+   *  (the arrival frames it, arrivalSequence.ts), or null in a room without one. */
+  public getSpawnVatCentre(): { x: number; z: number; facing: number } | null {
     const found = this.findSpawnVat();
-    return found ? { x: found.item.pos.x, z: found.item.pos.z } : null;
+    return found ? { x: found.item.pos.x, z: found.item.pos.z, facing: found.item.rot * (Math.PI / 2) } : null;
   }
 
   /**

@@ -1,11 +1,13 @@
 /**
  * 🎬 The arrival: a new player's first look at the game (owner's storyboard,
- * 2026-11-15). It plays once, after ENTER NOW on a first start, drawn live by
+ * 2026-11-15). It plays once, after BEGIN CLONING on a first start, drawn live by
  * the game's own views, so it shows this computer's station and the
- * player's own fox at any window size:
+ * player's own fox at any window size. Over it, the film of the first cloning
+ * (owner, 2026-12-26; cloningFilm.ts) shows how the clone comes to be:
  *
- *  1. SPACE: about ten seconds looking out into space, the sky alone,
- *     turning slowly toward the planet. On a first start the arrival lands
+ *  1. SPACE: looking out into space, the sky alone, turning slowly toward the
+ *     planet, while the fox breaks up into points of light that fly out
+ *     there. On a first start the arrival lands
  *     in the welcome room, which fills in only once a computer that holds
  *     it answers; until it has, the sky holds there, drifting, for up to
  *     SPACE_HOLD_MAX_SECONDS more, with a line saying so, so the shots
@@ -15,15 +17,20 @@
  *     planet until it is large, the station just past its limb;
  *  3. ATLAS: a quick dip through black to the station from outside (the
  *     level-3 atlas view): the whole known station first, then closing in
- *     on the room's own module at its centre;
+ *     on the room's own module at its centre, into which the light goes;
  *  4. FADE and BLACK: a fade to black, and under it the step into the room;
- *  5. VAT: back from black on a close view of the clone vat, then slowly out
+ *  5. GROW: the film alone: the body is built in the vat. It goes on until the
+ *     vat of the room is the player's (vatLine.ts), when others come out of it
+ *     first, and only then does the clone take it;
+ *  6. LOOK: the eyes open, and see the room from inside the vat;
+ *  7. VAT: back from black on a close view of the clone vat, then slowly out
  *     to the normal isometric room view while the vat drains and opens and
  *     the clone steps out. The vat's own spawn runs as at any start (it
- *     begins on the first frame in the room); the camera only frames it.
+ *     begins with this shot); the camera only frames it.
  *
- * Any key, click or tap skips straight to the room. The player is a clone,
- * so nothing arrives by ship: the shots go from space to the vat.
+ * In a room without a vat, and where the film can't be drawn, GROW and LOOK are
+ * left out. Any key, click or tap skips straight to the room. The player is a
+ * clone, so nothing arrives by ship: the shots go from space to the vat.
  *
  * The camera: the sky and the approach use a perspective camera of this
  * module's own (the far pass takes its direction, farOrbitView.ts); the atlas
@@ -38,17 +45,29 @@
 import * as THREE from 'three';
 
 /** The shots, in order. */
-export type ShotName = 'space' | 'approach' | 'atlas' | 'fade' | 'black' | 'vat';
+export type ShotName = 'space' | 'approach' | 'atlas' | 'fade' | 'black' | 'grow' | 'look' | 'vat';
 
 /** Each shot's length, seconds. */
 export const SHOTS: readonly { readonly name: ShotName; readonly seconds: number }[] = [
-  { name: 'space', seconds: 10 },
-  { name: 'approach', seconds: 7 },
+  { name: 'space', seconds: 7.5 },
+  { name: 'approach', seconds: 6 },
   { name: 'atlas', seconds: 4.5 },
   { name: 'fade', seconds: 1 },
   { name: 'black', seconds: 0.4 },
-  { name: 'vat', seconds: 5.5 },
+  { name: 'grow', seconds: 8 },
+  { name: 'look', seconds: 3 },
+  { name: 'vat', seconds: 6 },
 ];
+
+/** When a shot starts, seconds into the arrival. */
+export function startOf(name: ShotName): number {
+  let t = 0;
+  for (const s of SHOTS) {
+    if (s.name === name) break;
+    t += s.seconds;
+  }
+  return t;
+}
 
 /** The whole arrival, seconds. */
 export const ARRIVAL_SECONDS = SHOTS.reduce((s, x) => s + x.seconds, 0);
@@ -80,6 +99,17 @@ export const ATLAS_ZOOM_SECONDS = 4;
 export const VAT_START_ZOOM = 3;
 export const VAT_LOOK_Y = 1;
 export const VAT_FADE_IN_SECONDS = 1;
+/** The body grows out of the black and goes back into it this quickly. */
+export const GROW_FADE_IN_SECONDS = 0.6;
+export const GROW_FADE_OUT_SECONDS = 0.5;
+/** The clone asks for the vat this long into its growing, and no sooner: until
+ *  then it is free for others. The growing goes on from GROW_HOLDS_AT, the body
+ *  whole, until it has it. */
+export const GROW_ASKS_AT = 6.5;
+export const GROW_HOLDS_AT = 7.3;
+/** The eyes of the clone in the vat: metres over the floor, and what they see. */
+export const LOOK_EYE_Y = 1.62;
+export const LOOK_FOV_DEG = 74;
 /** The sky shot turns this far (radians) onto the planet's direction. */
 export const SPACE_TURN_YAW = 0.7;
 export const SPACE_TURN_PITCH = 0.35;
@@ -181,6 +211,10 @@ export function blackAt(t: number): number {
   if (s.name === 'atlas') return s.at < CUT_DIP_IN_SECONDS ? 1 - ease(s.at / CUT_DIP_IN_SECONDS) : 0;
   if (s.name === 'fade') return ease(s.p);
   if (s.name === 'black') return 1;
+  if (s.name === 'grow') {
+    const left = SHOTS[s.index].seconds - s.at;
+    return Math.max(1 - ease(s.at / GROW_FADE_IN_SECONDS), ease(1 - left / GROW_FADE_OUT_SECONDS));
+  }
   if (s.name === 'vat') return 1 - ease(s.at / VAT_FADE_IN_SECONDS);
   return 0;
 }
@@ -210,8 +244,8 @@ export function vatFrame(p: number, vat: { x: number; z: number } | null): { loo
 export interface ArrivalScreen {
   setBlack(opacity: number): void;
   setHint(visible: boolean): void;
-  /** The line saying the sky waits for the room. */
-  setWaiting(on: boolean): void;
+  /** The line saying what the arrival waits for, or none. */
+  setWaiting(line: string | null): void;
   remove(): void;
 }
 
@@ -226,8 +260,22 @@ export interface ArrivalDeps {
   farPass: { setSkyOnly(on: boolean): void; setEyeDistance(km: number | null): void };
   /** The rig's offset for an orthographic level, turned to its yaw. */
   isoOffset(level: 2 | 3, out: THREE.Vector3): THREE.Vector3;
-  /** Where the clone vat stands, or null in a room without one. */
-  vatCentre(): { x: number; z: number } | null;
+  /** Where the clone vat stands and which way its door faces (radians, 0
+   *  toward +z), or null in a room without one. */
+  vat(): VatPlaceInRoom | null;
+  /** The room is seen from within: all its walls stand, also those that the room
+   *  view looks through. */
+  setInside(on: boolean): void;
+  /** 🧬 The turn at that vat, asked each frame from GROW_ASKS_AT on: the
+   *  player has it; others go first; or the wait is over without one, and the
+   *  player already stands in the room. */
+  vatTurn(): 'theirs' | 'waits' | 'over';
+  /** …and what the line says while others go first. */
+  vatLine(): string;
+  /** 🎬 The film drawn over the shots, or null where it can't be. */
+  film: ArrivalFilm | null;
+  /** The line while the sky waits for the room. */
+  roomLine: string;
   /** The room the arrival lands in is here: its state has reached this
    *  page, or there is nothing to wait for. */
   roomHere(): boolean;
@@ -240,6 +288,29 @@ export interface ArrivalDeps {
   screen: ArrivalScreen;
   /** Called once, when the arrival is over (played out or skipped). */
   onDone(): void;
+}
+
+export interface VatPlaceInRoom {
+  x: number;
+  z: number;
+  facing: number;
+}
+
+/** What the film (cloningFilm.ts) is told of a frame. */
+export interface FilmFrame {
+  shot: ShotName;
+  /** Seconds into the shot, its waits not counted. */
+  at: number;
+  /** The shot's length, seconds. */
+  of: number;
+  /** Seconds that have really gone by in it. */
+  runs: number;
+}
+export interface ArrivalFilm {
+  pose(frame: FilmFrame, dt: number): void;
+  /** Over the picture the game has just drawn. */
+  draw(renderer: THREE.WebGLRenderer): void;
+  dispose(): void;
 }
 
 export class ArrivalSequence {
@@ -256,11 +327,16 @@ export class ArrivalSequence {
    *  (the room is here, or the hold ran out). */
   private held = 0;
   private released = false;
-  private vat: { x: number; z: number } | null = null;
+  private vat: VatPlaceInRoom | null = null;
+  /** Seconds the body has waited in its growing for the vat. */
+  private vatHeld = 0;
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
+  private film: ArrivalFilm | null;
 
-  constructor(private readonly deps: ArrivalDeps) {}
+  constructor(private readonly deps: ArrivalDeps) {
+    this.film = deps.film;
+  }
 
   isPlaying(): boolean {
     return !this.done;
@@ -276,6 +352,30 @@ export class ArrivalSequence {
     return this.held;
   }
 
+  /** 🧬 The film shows the clone in its vat, so the room must not begin to open
+   *  it yet. */
+  holdsVat(): boolean {
+    return !this.done && this.film !== null && this.t < startOf('vat');
+  }
+
+  /** Draw the film over the frame that the game has just drawn. */
+  drawOver(renderer: THREE.WebGLRenderer): void {
+    if (this.done || !this.film) return;
+    try {
+      this.film.draw(renderer);
+    } catch (err) {
+      this.dropFilm(err);
+    }
+  }
+
+  /** On without the film: the arrival's own shots go on. */
+  private dropFilm(err?: unknown): void {
+    if (err) console.warn('🎬 arrival: the film of the cloning stopped', err);
+    const film = this.film;
+    this.film = null;
+    film?.dispose();
+  }
+
   /** One frame: advance, enter a new shot when one begins, pose its camera.
    *  Run after the camera rig and before the render. */
   update(dt: number): void {
@@ -286,7 +386,7 @@ export class ArrivalSequence {
       if (!this.released && this.t + step >= spaceEnd && this.shot === 0) {
         if (this.deps.roomHere() || this.held >= SPACE_HOLD_MAX_SECONDS) {
           this.released = true;
-          this.deps.screen.setWaiting(false);
+          this.deps.screen.setWaiting(null);
         } else {
           // The sky shot's end, held until the room is here.
           this.held += this.t + step - spaceEnd;
@@ -294,11 +394,12 @@ export class ArrivalSequence {
           this.posePersp(spaceLook(1, this.forward(), this.tmp2).applyAxisAngle(UP, holdDrift(this.held)));
           this.deps.screen.setBlack(0);
           this.deps.screen.setHint(true);
-          this.deps.screen.setWaiting(true);
+          this.deps.screen.setWaiting(this.deps.roomLine);
+          this.poseFilm('space', spaceEnd, step);
           return;
         }
       }
-      this.t += step;
+      this.t += this.growing(step);
       const s = shotAt(this.t);
       if (!s) {
         this.finish();
@@ -309,11 +410,44 @@ export class ArrivalSequence {
         this.enter(SHOTS[this.shot].name);
       }
       this.pose(s.name, s.at, s.p);
+      this.poseFilm(s.name, s.at, step);
       this.deps.screen.setBlack(blackAt(this.t));
       this.deps.screen.setHint(hintShownAt(this.t));
     } catch (err) {
       console.warn('🎬 arrival: skipped after an error', err);
       this.skip();
+    }
+  }
+
+  /** How far the timeline goes on in this frame: `step`, but over GROW and LOOK
+   *  at once where there is nothing to show in them, and not on from
+   *  GROW_HOLDS_AT until the vat is the player's. */
+  private growing(step: number): number {
+    const next = this.t + step;
+    const grow = startOf('grow');
+    const vat = startOf('vat');
+    if (next < grow || this.t >= vat) return step;
+    if (!this.film || !this.vat) return vat - this.t;
+    if (next < grow + GROW_ASKS_AT || this.t >= startOf('look')) return step;
+    const turn = this.deps.vatTurn();
+    if (turn === 'over') {
+      this.deps.screen.setWaiting(null);
+      return vat - this.t;
+    }
+    const waits = turn === 'waits' && next >= grow + GROW_HOLDS_AT;
+    this.deps.screen.setWaiting(waits ? this.deps.vatLine() : null);
+    if (!waits) return step;
+    this.vatHeld += next - (grow + GROW_HOLDS_AT);
+    return grow + GROW_HOLDS_AT - this.t;
+  }
+
+  private poseFilm(name: ShotName, at: number, dt: number): void {
+    if (!this.film) return;
+    const waited = name === 'space' ? this.held : name === 'grow' ? this.vatHeld : 0;
+    try {
+      this.film.pose({ shot: name, at, of: SHOTS.find((s) => s.name === name)!.seconds, runs: at + waited }, dt);
+    } catch (err) {
+      this.dropFilm(err);
     }
   }
 
@@ -337,10 +471,12 @@ export class ArrivalSequence {
     if (this.done) return;
     this.done = true;
     try {
+      this.deps.setInside(false);
       this.deps.farPass.setSkyOnly(false);
       this.deps.farPass.setEyeDistance(null);
       if (this.ortho && this.deps.camera() !== this.ortho) this.deps.setCamera(this.ortho);
       if (this.roomBase !== null) this.poseRoom(1);
+      this.dropFilm();
     } finally {
       this.deps.screen.remove();
       this.deps.onDone();
@@ -381,10 +517,18 @@ export class ArrivalSequence {
         if (this.ortho && this.atlasBase !== null) setZoom(this.ortho, this.atlasBase);
         if (d.zoom.getLevel() === 3) d.zoom.stepIn();
         this.roomBase = zoomOf(this.ortho);
-        this.vat = d.vatCentre();
+        this.vat = d.vat();
         break;
       }
+      case 'grow':
+        break;
+      case 'look':
+        if (this.persp) d.setCamera(this.persp);
+        d.setInside(true);
+        break;
       case 'vat':
+        if (this.ortho) d.setCamera(this.ortho);
+        d.setInside(false);
         break;
     }
   }
@@ -408,7 +552,11 @@ export class ArrivalSequence {
         this.poseAtlas(ATLAS_ZOOM_SECONDS);
         return;
       case 'black':
+      case 'grow':
         this.poseRoom(0);
+        return;
+      case 'look':
+        this.poseEyes(at);
         return;
       case 'vat':
         this.poseRoom(p);
@@ -420,7 +568,16 @@ export class ArrivalSequence {
     return this.deps.isoOffset(3, this.tmp).clone().negate().normalize();
   }
 
-  private posePersp(look: THREE.Vector3): void {
+  /** The eyes of the clone in the vat: out through its door, looking about a
+   *  little. */
+  private poseEyes(at: number): void {
+    if (!this.persp || !this.vat) return;
+    const { x, z, facing } = this.vat;
+    const yaw = facing + Math.sin(at * 1.3 - 1.2) * 0.12;
+    this.posePersp(this.tmp2.set(Math.sin(yaw), Math.sin(at * 0.9) * 0.04 - 0.1, Math.cos(yaw)), LOOK_FOV_DEG, this.tmp.set(x, LOOK_EYE_Y, z));
+  }
+
+  private posePersp(look: THREE.Vector3, fov = ARRIVAL_FOV_DEG, from?: THREE.Vector3): void {
     const cam = this.persp;
     if (!cam) return;
     const { width, height } = this.deps.viewSize();
@@ -428,10 +585,11 @@ export class ArrivalSequence {
     // The exterior view writes a zoom on the live camera now and then
     // (exteriorView.ts applyExteriorZoom): this one keeps its own.
     cam.zoom = 1;
-    cam.fov = ARRIVAL_FOV_DEG;
+    cam.fov = fov;
     cam.position.set(0, 0, 0);
     cam.up.set(0, 1, 0);
     cam.lookAt(look);
+    if (from) cam.position.copy(from);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }
@@ -524,10 +682,10 @@ export function waitingLine(roomName: string): string {
 
 /** The overlay in the page: a black layer the arrival fades, a quiet line
  *  saying how to skip (a polite status, so screen readers say it too), over
- *  it a line while the sky waits for `roomName`, and a surface that takes
+ *  it a line while the arrival waits for something, and a surface that takes
  *  every click and tap (the keys are caught on the window by `onSkip`'s
  *  listener). */
-export function domArrivalScreen(onSkip: () => void, roomName = ''): ArrivalScreen {
+export function domArrivalScreen(onSkip: () => void): ArrivalScreen {
   const root = document.createElement('div');
   root.id = 'arrival-screen';
   root.style.cssText = 'position:fixed; inset:0; z-index:9000; pointer-events:auto; cursor:default; background:transparent;';
@@ -563,7 +721,6 @@ export function domArrivalScreen(onSkip: () => void, roomName = ''): ArrivalScre
   let opacity = -1;
   let hinted: boolean | null = null;
   let worded = false;
-  let waits: boolean | null = null;
   return {
     setBlack(o) {
       const v = Math.round(Math.min(1, Math.max(0, o)) * 1000) / 1000;
@@ -584,10 +741,8 @@ export function domArrivalScreen(onSkip: () => void, roomName = ''): ArrivalScre
       }
       hint.style.opacity = visible ? '1' : '0';
     },
-    setWaiting(on) {
-      if (on === waits) return;
-      waits = on;
-      waiting.textContent = on ? waitingLine(roomName) : '';
+    setWaiting(line) {
+      if (waiting.textContent !== (line ?? '')) waiting.textContent = line;
     },
     remove() {
       root.removeEventListener('pointerdown', onPointer);

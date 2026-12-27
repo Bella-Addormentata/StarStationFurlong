@@ -182,10 +182,10 @@ describe('enterMode: ENTER is always there', () => {
   });
 
   it('says in each mode what entering now means', () => {
-    expect(enterNote('quiet', ROOM)).toContain('You can enter at any time');
+    expect(enterNote('quiet', ROOM)).toContain('You can begin at any time');
     expect(enterNote('lit', ROOM)).toContain('SSF-WELCOME is not here yet');
     expect(enterNote('lit', ROOM)).toContain('fills in by itself');
-    expect(enterNote('here', ROOM)).toBe('SSF-WELCOME is here. Enter when your fox is ready.');
+    expect(enterNote('here', ROOM)).toBe('SSF-WELCOME is here. Begin when your fox is ready.');
   });
 
   it('never says nobody answered: a computer that answered may not hold the room yet', () => {
@@ -362,7 +362,7 @@ describe('main.ts: the title is wired to the search', () => {
     return main.slice(a, b);
   };
 
-  it('ENTER NOW reveals whatever the search says: its handler asks nothing', () => {
+  it('BEGIN CLONING reveals whatever the search says: its handler asks nothing', () => {
     const handler = between('btnEnter.addEventListener("click"', '});');
     expect(handler).toContain('proceed();');
     expect(handler).not.toMatch(/\bif\b/);
@@ -456,7 +456,7 @@ describe('main.ts: the title is wired to the search', () => {
     expect(between('welcomeReachedThisPage = true;\n', 'clearWelcomePending(welcomeStore());')).toContain('firstRunRepaint?.();');
   });
 
-  it('the fox chooser takes the focus when it and ENTER NOW replace the two choices', () => {
+  it('the fox chooser takes the focus when it and BEGIN CLONING replace the two choices', () => {
     const handler = between('btnNew.addEventListener("click"', 'btnEnter.addEventListener("click"');
     const shown = handler.indexOf('btnEnter.style.display = "";');
     expect(shown).toBeGreaterThan(handler.indexOf('btnNew.style.display = "none";'));

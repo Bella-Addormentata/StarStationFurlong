@@ -9,11 +9,11 @@
  * the fox chooser that NEW PLAYER opens (foxChooser.ts), so the wait is
  * spent choosing a fox:
  *
- *  - the room answers: the ENTER button lights and says the room is here;
+ *  - the room answers: the BEGIN CLONING button lights and says the room is here;
  *    the player is never pulled in mid-choice;
- *  - it has not answered after {@link ENTER_PATIENCE_MS}: ENTER lights and
+ *  - it has not answered after {@link ENTER_PATIENCE_MS}: BEGIN CLONING lights and
  *    the title says the room is not here yet;
- *  - at any moment: ENTER is there and reveals the station as it stands. The
+ *  - at any moment: BEGIN CLONING is there and reveals the station as it stands. The
  *    room fills in by itself when a computer answers (welcomeOnly.ts's seek).
  *
  * Pure: facts in, lines out. main.ts gathers the facts (its node's
@@ -191,17 +191,17 @@ export function firstRunSteps(f: FirstRunFacts, roomName: string): StepLine[] {
 }
 
 /** How long after NEW PLAYER the title waits for the room before it lights
- *  ENTER and says the room is not here yet. ENTER is there throughout. */
+ *  BEGIN CLONING and says the room is not here yet. BEGIN CLONING is there throughout. */
 export const ENTER_PATIENCE_MS = 45_000;
 
-/** Under ENTER when the room is here, or there is no room to wait for. */
-export const ENTER_READY_NOTE = 'Enter when your fox is ready.';
+/** Under BEGIN CLONING when the room is here, or there is no room to wait for. */
+export const ENTER_READY_NOTE = 'Begin when your fox is ready.';
 
 /**
  * What the title does about entering:
- *  - `here`: the room is here, ENTER is the lit button;
- *  - `lit`: the patience is over, ENTER is the lit button;
- *  - `quiet`: still inside the patience, ENTER is there but quiet.
+ *  - `here`: the room is here, BEGIN CLONING is the lit button;
+ *  - `lit`: the patience is over, BEGIN CLONING is the lit button;
+ *  - `quiet`: still inside the patience, BEGIN CLONING is there but quiet.
  * None enters by itself: the player may be choosing their fox.
  */
 export type EnterMode = 'here' | 'lit' | 'quiet';
@@ -211,15 +211,15 @@ export function enterMode(arrived: boolean, waitedMs: number): EnterMode {
   return waitedMs >= ENTER_PATIENCE_MS ? 'lit' : 'quiet';
 }
 
-/** The line under the ENTER button. It speaks of the room, never of who
+/** The line under the BEGIN CLONING button. It speaks of the room, never of who
  *  answered: a computer may have answered that does not hold the room yet
  *  (another install still waiting for it), and the steps above say so. */
 export function enterNote(mode: EnterMode, roomName: string): string {
   if (mode === 'here') return `${roomName} is here. ${ENTER_READY_NOTE}`;
   if (mode === 'lit') {
-    return `${roomName} is not here yet. Enter now: it fills in by itself when a computer that holds it answers.`;
+    return `${roomName} is not here yet. Begin now: it fills in by itself when a computer that holds it answers.`;
   }
-  return `Finding ${roomName}. You can enter at any time; the room fills in by itself when a computer that holds it answers.`;
+  return `Finding ${roomName}. You can begin at any time; the room fills in by itself when a computer that holds it answers.`;
 }
 
 /** The title's background behind the lines (`index-inline.css`

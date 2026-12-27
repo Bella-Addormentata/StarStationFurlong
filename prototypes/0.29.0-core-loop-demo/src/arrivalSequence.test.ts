@@ -22,6 +22,9 @@ import {
   CUT_DIP_IN_SECONDS,
   CUT_DIP_OUT_SECONDS,
   FAR_EYE_KM,
+  GROW_ASKS_AT,
+  GROW_FADE_IN_SECONDS,
+  GROW_HOLDS_AT,
   HINT_FROM_SECONDS,
   MAX_STEP_SECONDS,
   PAIRED_CLICK_MS,
@@ -29,6 +32,7 @@ import {
   SPACE_DRIFT_EASE_SECONDS,
   SPACE_DRIFT_RATE,
   SPACE_HOLD_MAX_SECONDS,
+  LOOK_EYE_Y,
   VAT_FADE_IN_SECONDS,
   VAT_LOOK_Y,
   VAT_START_ZOOM,
@@ -40,33 +44,26 @@ import {
   holdDrift,
   shotAt,
   spaceLook,
+  startOf,
   swallowPairedClick,
   vatFrame,
   waitingLine,
   type ArrivalDeps,
+  type FilmFrame,
 } from './arrivalSequence';
 
-/** Where each shot starts, seconds. */
-const startOf = (name: string): number => {
-  let t = 0;
-  for (const s of SHOTS) {
-    if (s.name === name) return t;
-    t += s.seconds;
-  }
-  throw new Error(name);
-};
-
 describe('the timeline', () => {
-  it('is the storyboard, in order: ten seconds of space, the approach, the atlas, black, the vat', () => {
-    expect(SHOTS.map((s) => s.name)).toEqual(['space', 'approach', 'atlas', 'fade', 'black', 'vat']);
-    expect(SHOTS[0].seconds).toBe(10);
+  it('is the storyboard, in order: space, the approach, the atlas, black, the growing, the first look, the vat', () => {
+    expect(SHOTS.map((s) => s.name)).toEqual(['space', 'approach', 'atlas', 'fade', 'black', 'grow', 'look', 'vat']);
     expect(ARRIVAL_SECONDS).toBeCloseTo(SHOTS.reduce((a, s) => a + s.seconds, 0), 9);
-    expect(ARRIVAL_SECONDS).toBeLessThan(30);
+    expect(ARRIVAL_SECONDS).toBeLessThan(40);
+    expect(startOf('space')).toBe(0);
+    expect(startOf('vat')).toBeCloseTo(ARRIVAL_SECONDS - SHOTS[SHOTS.length - 1].seconds, 9);
   });
 
   it('names the shot and how far through it, and nothing once over', () => {
     expect(shotAt(0)).toEqual({ name: 'space', index: 0, at: 0, p: 0 });
-    expect(shotAt(5)?.p).toBeCloseTo(0.5, 9);
+    expect(shotAt(SHOTS[0].seconds / 2)?.p).toBeCloseTo(0.5, 9);
     expect(shotAt(startOf('approach'))?.name).toBe('approach');
     expect(shotAt(startOf('approach') - 1e-6)?.name).toBe('space');
     expect(shotAt(startOf('vat') + 0.1)?.name).toBe('vat');
@@ -186,6 +183,13 @@ describe('the shots', () => {
     expect(blackAt(fade)).toBe(0);
     expect(blackAt(fade + SHOTS[3].seconds / 2)).toBeCloseTo(0.5, 9);
     expect(blackAt(startOf('black'))).toBe(1);
+    // The body grows out of the black, and goes back into it before the eyes open.
+    const grow = startOf('grow');
+    expect(blackAt(grow)).toBe(1);
+    expect(blackAt(grow + GROW_FADE_IN_SECONDS)).toBe(0);
+    expect(blackAt(grow + GROW_HOLDS_AT)).toBe(0);
+    expect(blackAt(startOf('look') - 1e-6)).toBeGreaterThan(0.99);
+    expect(blackAt(startOf('look') + 1)).toBe(0);
     const vat = startOf('vat');
     expect(blackAt(vat)).toBe(1);
     expect(blackAt(vat + VAT_FADE_IN_SECONDS)).toBe(0);
@@ -206,7 +210,7 @@ describe('the shots', () => {
 const L2 = new THREE.Vector3(22, 26, 22);
 const L3 = new THREE.Vector3(34, 38, 34);
 
-function stage(opts: { failStepOut?: boolean; noVat?: boolean; roomHere?: boolean; moduleZoom?: number | null; stationZoom?: number | null } = {}) {
+function stage(opts: { failStepOut?: boolean; noVat?: boolean; roomHere?: boolean; moduleZoom?: number | null; stationZoom?: number | null; film?: boolean } = {}) {
   const ortho = new THREE.OrthographicCamera(-10, 10, 7, -7, 0.1, 1000);
   ortho.zoom = 0.42; // the station view's own zoom, as exteriorView sets it
   ortho.position.copy(L3);
@@ -215,11 +219,13 @@ function stage(opts: { failStepOut?: boolean; noVat?: boolean; roomHere?: boolea
   const black: number[] = [];
   const hints: boolean[] = [];
   const room = { here: opts.roomHere ?? true };
-  const waiting = { on: false, times: 0 };
+  const waiting = { on: false, times: 0, line: null as string | null };
+  const film = { frames: [] as FilmFrame[], pose: vi.fn((f: FilmFrame) => { film.frames.push(f); }), draw: vi.fn(), dispose: vi.fn() };
+  const vat = { turn: 'theirs' as ReturnType<ArrivalDeps['vatTurn']>, asked: 0, inside: false };
   const screen = {
     setBlack: vi.fn((o: number) => { black.push(o); }),
     setHint: vi.fn((v: boolean) => { hints.push(v); }),
-    setWaiting: vi.fn((on: boolean) => { if (on && !waiting.on) waiting.times++; waiting.on = on; }),
+    setWaiting: vi.fn((line: string | null) => { if (line && !waiting.on) waiting.times++; waiting.on = !!line; waiting.line = line; }),
     remove: vi.fn(),
   };
   const onDone = vi.fn();
@@ -248,7 +254,12 @@ function stage(opts: { failStepOut?: boolean; noVat?: boolean; roomHere?: boolea
     isPlanetView: () => view.planet,
     farPass: { setSkyOnly: (on) => { view.skyOnly = on; }, setEyeDistance: (km) => { view.eye = km; } },
     isoOffset: (level, out) => out.copy(level === 2 ? L2 : L3),
-    vatCentre: () => (opts.noVat ? null : { x: -5, z: -5 }),
+    vat: () => (opts.noVat ? null : { x: -5, z: -5, facing: 0 }),
+    vatTurn: () => { vat.asked++; return vat.turn; },
+    vatLine: () => 'Waiting for the clone vat',
+    setInside: (on) => { vat.inside = on; },
+    film: opts.film ? film : null,
+    roomLine: 'Finding the room',
     roomHere: () => room.here,
     moduleZoom: () => (opts.moduleZoom === undefined ? 0.42 : opts.moduleZoom),
     // By default none: the ortho camera's own zoom stands in.
@@ -264,7 +275,7 @@ function stage(opts: { failStepOut?: boolean; noVat?: boolean; roomHere?: boolea
   const runFor = (seconds: number) => {
     for (let i = 0; i < Math.round(seconds * 60); i++) seq.update(1 / 60);
   };
-  return { seq, view, ortho, screen, black, hints, onDone, runTo, runFor, room, waiting };
+  return { seq, view, ortho, screen, black, hints, onDone, runTo, runFor, room, waiting, film, vat };
 }
 
 describe('the arrival, played out', () => {
@@ -373,6 +384,111 @@ describe('the arrival, played out', () => {
     s.seq.update(Number.NaN);
     s.seq.update(-5);
     expect(s.seq.elapsed()).toBeCloseTo(MAX_STEP_SECONDS, 9);
+  });
+});
+
+describe('the film of the first cloning', () => {
+  it('is told of every shot, and the clone does not take the vat before its own shot', () => {
+    const s = stage({ film: true });
+    expect(s.seq.holdsVat()).toBe(true);
+    s.runTo(startOf('look') + 1);
+    expect(s.seq.holdsVat()).toBe(true);
+    // The eyes of the clone: in the vat, out through its door, and all the walls stand.
+    const eyes = s.view.camera as THREE.PerspectiveCamera;
+    expect(eyes).toBeInstanceOf(THREE.PerspectiveCamera);
+    expect(eyes.position.toArray()).toEqual([-5, LOOK_EYE_Y, -5]);
+    expect(eyes.getWorldDirection(new THREE.Vector3()).z).toBeGreaterThan(0.9);
+    expect(s.vat.inside).toBe(true);
+    s.runTo(startOf('vat') + 0.1);
+    expect(s.seq.holdsVat()).toBe(false);
+    expect(s.vat.inside).toBe(false);
+    expect(s.view.camera).toBe(s.ortho);
+    s.runTo(ARRIVAL_SECONDS + 1);
+    expect([...new Set(s.film.frames.map((f) => f.shot))]).toEqual(SHOTS.map((x) => x.name));
+    expect(s.film.dispose).toHaveBeenCalledTimes(1);
+    expect(s.ortho.position.toArray()).toEqual(L2.toArray());
+  });
+
+  it('asks for the vat only once the body is nearly whole: until then it is free for others', () => {
+    const s = stage({ film: true });
+    s.runTo(startOf('grow') + GROW_ASKS_AT - 0.1);
+    expect(s.vat.asked).toBe(0);
+    s.runTo(startOf('grow') + GROW_ASKS_AT + 0.1);
+    expect(s.vat.asked).toBeGreaterThan(0);
+  });
+
+  it('goes on growing while others come out first, says so, and goes on once it has the vat', () => {
+    const s = stage({ film: true });
+    s.vat.turn = 'waits';
+    s.runTo(startOf('grow') + GROW_HOLDS_AT - 0.1);
+    expect(s.waiting.on).toBe(false);
+    s.runFor(12);
+    expect(s.seq.elapsed()).toBeCloseTo(startOf('grow') + GROW_HOLDS_AT, 9);
+    expect(s.waiting.line).toBe('Waiting for the clone vat');
+    // The heart beats on: the film hears the time that goes by.
+    const last = s.film.frames[s.film.frames.length - 1];
+    expect(last.at).toBeCloseTo(GROW_HOLDS_AT, 9);
+    expect(last.runs).toBeGreaterThan(GROW_HOLDS_AT + 11);
+    s.vat.turn = 'theirs';
+    s.runTo(startOf('look') + 0.5);
+    expect(s.waiting.on).toBe(false);
+    expect(s.film.frames[s.film.frames.length - 1].shot).toBe('look');
+  });
+
+  it('goes straight to the room view\'s own shot when the wait is over without a vat', () => {
+    const s = stage({ film: true });
+    s.vat.turn = 'waits';
+    s.runTo(startOf('grow') + GROW_HOLDS_AT);
+    s.runFor(3);
+    s.vat.turn = 'over';
+    s.seq.update(1 / 60);
+    expect(s.seq.elapsed()).toBeCloseTo(startOf('vat'), 9);
+    expect(s.waiting.on).toBe(false);
+    expect(s.seq.holdsVat()).toBe(false);
+    expect(s.view.camera).toBe(s.ortho);
+    expect(s.film.frames.some((f) => f.shot === 'look')).toBe(false);
+  });
+
+  it('has no growing in a room without a vat, nor without a film', () => {
+    for (const opts of [{ film: true, noVat: true }, { film: false }]) {
+      const s = stage(opts);
+      s.runTo(startOf('grow') - 0.05);
+      s.seq.update(0.1);
+      expect(s.seq.elapsed()).toBeCloseTo(startOf('vat'), 9);
+      expect(s.vat.asked).toBe(0);
+    }
+    expect(stage().seq.holdsVat()).toBe(false);
+  });
+
+  it('is left out when it fails, and the arrival goes on', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = stage({ film: true });
+    s.film.draw.mockImplementation(() => { throw new Error('lost'); });
+    s.runTo(2);
+    s.seq.drawOver({} as THREE.WebGLRenderer);
+    expect(warn).toHaveBeenCalled();
+    expect(s.film.dispose).toHaveBeenCalledTimes(1);
+    expect(s.seq.holdsVat()).toBe(false);
+    s.seq.drawOver({} as THREE.WebGLRenderer);
+    expect(s.film.draw).toHaveBeenCalledTimes(1);
+    s.runTo(ARRIVAL_SECONDS + 1);
+    expect(s.onDone).toHaveBeenCalledTimes(1);
+    expect(s.view.level).toBe(2);
+    warn.mockRestore();
+  });
+
+  it('skipped in any of its shots, it leaves the room as it is for everybody', () => {
+    for (const at of [2, startOf('grow') + 3, startOf('look') + 1]) {
+      const s = stage({ film: true });
+      s.runTo(at);
+      s.seq.skip();
+      expect(s.seq.holdsVat()).toBe(false);
+      expect(s.vat.inside).toBe(false);
+      expect(s.film.dispose).toHaveBeenCalledTimes(1);
+      expect(s.view.camera).toBe(s.ortho);
+      expect(s.ortho.position.toArray()).toEqual(L2.toArray());
+      expect(s.ortho.zoom).toBe(1);
+    }
   });
 });
 
@@ -557,11 +673,11 @@ describe('the wiring', () => {
 
   it('plays only for a player who came through the fox chooser, and not when the browser asks for less motion', () => {
     const proceed = main.slice(main.indexOf('const proceed = () => {'), main.indexOf('/** Light ENTER, or keep it quiet'));
-    expect(proceed).toMatch(/if \(chooser\) \{\s*arrivalChosen = true;/);
+    expect(proceed).toMatch(/if \(chooser\) \{\s*arrivalChosen = true;\s*foxStood = chooser\.previewRect\(\);/);
     const fade = main.slice(main.indexOf('const endPreEntry = () => {'), main.indexOf('// 🆕 #79 P1: on a first run, replace'));
     expect(fade).toMatch(/^const endPreEntry = \(\) => \{\s*document\.body\.classList\.remove\("pre-entry"\);/);
     expect(fade).toContain('const playArrival = arrivalChosen && !prefersReducedMotion();');
-    expect(fade).toMatch(/if \(playArrival\) \{\s*startArrival\(\(\) => \{\s*endPreEntry\(\);\s*armPointer\(\);/);
+    expect(fade).toMatch(/if \(playArrival\) \{\s*startArrival\(foxStood, \(\) => \{\s*endPreEntry\(\);\s*armPointer\(\);/);
     // Without it, the station is revealed from space as before.
     expect(fade).toContain('if (!playArrival) endPreEntry();');
   });
@@ -571,10 +687,16 @@ describe('the wiring', () => {
     const rig = main.indexOf('  updateCameraRig(deltaTime);');
     const tick = main.indexOf('  arrival?.update(deltaTime);');
     const render = main.indexOf('else renderWithFarPass(renderer, scene, drawCamera);');
+    // The film over it, and a photo last of all.
+    expect(main.indexOf('if (arrivalThisFrame) arrival?.drawOver(renderer);')).toBeGreaterThan(render);
     expect(rig).toBeGreaterThan(0);
     expect(tick).toBeGreaterThan(rig);
     expect(render).toBeGreaterThan(tick);
     expect(main).toContain('const drawCamera = arrivalThisFrame ? window.gameRenderer.camera : camera;');
+  });
+
+  it('keeps the vat shut while the film shows the clone in it', () => {
+    expect(main).toContain('world.vatTurn = () => (arrival?.holdsVat() ? null : vatPlaceHere()?.ask());');
   });
 
   it('hides the HUD while it plays', () => {
@@ -591,7 +713,7 @@ describe('the wiring', () => {
     expect(main).toContain('    roomHere: arrivalRoomHere,');
     expect(main).toContain('    moduleZoom: exteriorModuleZoom,');
     expect(main).toContain('    stationZoom: exteriorStationZoom,');
-    expect(main).toContain('screen: domArrivalScreen(() => arrival?.skip(), DEFAULT_STATION.name),');
+    expect(main).toContain('screen: domArrivalScreen(() => arrival?.skip()),');
     const ext = src('./exteriorView.ts');
     expect(ext).toContain('return savedZoom !== null ? savedZoom * MODULE_ZOOM_FACTOR : null;');
     expect(ext).toContain('return savedZoom !== null ? savedZoom * exteriorZoomFactor() : null;');
