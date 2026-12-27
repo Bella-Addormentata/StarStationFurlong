@@ -101,6 +101,16 @@ there ([`chipsFollow.ts`](prototypes/0.29.0-core-loop-demo/src/chipsFollow.ts)).
 No start makes a module: a player asks for one at a door's keypad, and one with
 neither a last room nor a module docks at the welcome room again.
 
+### The game's log on Windows
+
+What the Windows app and its node print goes to
+`%LOCALAPPDATA%\StarStationFurlong\logs`: `game.log` is this run or the last one,
+`game-1.log` to `game-5.log` the ones before it
+([`log_file.rs`](prototypes/0.29.0-core-loop-demo/src-tauri/src/log_file.rs)). Nothing
+sends these files anywhere. They hold no secret keys, but the wallet's address and
+internet addresses, the player's own and those of others they were connected with,
+so look through one before you hand it on.
+
 ---
 
 ## Repository Structure

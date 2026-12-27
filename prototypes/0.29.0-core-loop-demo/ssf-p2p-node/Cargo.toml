@@ -7,7 +7,7 @@ license = "WTFPL"
 description = "Sovereign P2P Swarm Node & WebTransport Router (Phase 2 P2P Backbone)"
 
 [dependencies]
-# Standard sovereign realtime stack (v006 Â§12.1 pins)
+# Standard sovereign realtime stack (v006 §12.1 pins)
 wtransport = { version = "0.6", features = ["quinn"] }
 # Compile iroh with default-features = false to prevent linking a excessive number of exported DLL symbols on Windows GNU, avoiding E0432 / export ordinal overflows
 # "portmapper" restores UPnP/NAT-PMP/PCP (reachability rung 1) that default-features = false silently dropped.

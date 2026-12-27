@@ -74,6 +74,13 @@ describe.skipIf(!DEFAULT_STATION.welcomeRoomId)('the shipped default station', (
     }
   });
 
+  it('has the modules that stand out from the ring too, with the one that ships dock at', () => {
+    // GATE 1 is in module-34e6ac (the owner, 2026-12-27). A module that the file lacks is
+    // nobody's official one, so a clone into it would not be free (cloneCost.ts).
+    const ids = defaultStationAtlas().map((e) => e.roomId);
+    expect(ids).toEqual(expect.arrayContaining(['module-34e6ac', 'module-937b45', 'module-e13b31']));
+  });
+
   it('is a reciprocal graph: every pairing names a door that pairs straight back', () => {
     const atlas = defaultStationAtlas();
     const byId = new Map(atlas.map((e) => [e.roomId, e]));

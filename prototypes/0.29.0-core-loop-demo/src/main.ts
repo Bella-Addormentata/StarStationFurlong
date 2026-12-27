@@ -593,7 +593,6 @@ import { planRoute, travelFacts, type TravelHere, type TravelTarget } from "./tr
 import { TravelLine } from "./travelLine";
 import { paintTravel } from "./travelPage";
 import { travelView, type TravelView } from "./travelPlan";
-import { giveWelcomeGate } from "./welcomeGate";
 import {
   backupInWords,
   backupPass,
@@ -659,7 +658,6 @@ import {
   cleanAtlasOwner,
   freeGateNumberHere,
   readAtlas,
-  moduleOnDoor,
   moduleOverlapAt,
   atlasComponent,
   bindStationAtlasDoc,
@@ -8179,11 +8177,6 @@ function harvestStationAtlas(): void {
           : {}),
       }];
     });
-  // 🚏 The welcome center gets its gate as its owner is in it. (It has no
-  // number yet, and gets one right below.)
-  if (roomId === DEFAULT_STATION.welcomeRoomId && isLocalHelmCommander()) {
-    giveWelcomeGate(sync.doc, (doorId) => !moduleOverlapAt(roomId, moduleOnDoor(doorId, { segments: dockChain() })));
-  }
   // ⚓🚦 A port fitted before gates existed, or while the room's gates were
   // not known (mayNumberNewPort), has no number: the owner numbers it here,
   // once. Until then (anyone else here) the room's gates are not known, and

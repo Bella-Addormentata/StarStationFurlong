@@ -1,7 +1,7 @@
 name: "✅ PR Checks"
 
 # PR-time compile gate — the checks we previously only ran by hand (or that the
-# release workflow only ran at tag time). Seven lanes:
+# release workflow only ran at tag time). Eight lanes:
 #   1. Frontend `tsc --noEmit` — the repo's long-standing "tsc clean" bar.
 #   2. Frontend `npm test` (vitest) — treasury contract unit tests + the shared
 #      TS<->Rust golden vectors under test-vectors/treasury/.
@@ -36,6 +36,9 @@ name: "✅ PR Checks"
 #      window's channel, scheme and caller tests, without the `chia-mainnet`
 #      feature (a developer's build, on testnet11) and with it (the release),
 #      and the release's network guard in the app's build script.
+#   8. 🖥️ The desktop shell's `cargo test` on Windows: the game's log
+#      (log_file.rs) is there for that system alone, and only a release would
+#      otherwise compile it.
 
 on:
   pull_request:
@@ -295,3 +298,30 @@ jobs:
             *"this app is built for Chia mainnet, as SSF_RELEASE_NET asks"*) ;;
             *) echo "::error::the mainnet app built, but its build script did not say that the release's network was checked"; exit 1 ;;
           esac
+
+  tauri-shell-test-windows:
+    name: 🖥️ Desktop shell cargo test (Windows)
+    runs-on: windows-latest # MSVC, as the release builds
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v5
+
+      - name: 🦀 Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 💾 Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '${{ env.RELEASE_FRONTEND }}/src-tauri -> target'
+
+      # As on Linux above.
+      - name: 📁 Empty dist/ and a placeholder sidecar
+        shell: bash
+        run: |
+          mkdir -p "$RELEASE_FRONTEND/dist" "$RELEASE_FRONTEND/src-tauri/binaries"
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          touch "$RELEASE_FRONTEND/src-tauri/binaries/ssf-p2p-node-$triple.exe"
+
+      - name: 🧪 cargo test (src-tauri)
+        shell: bash
+        run: cargo test --manifest-path ${{ env.RELEASE_FRONTEND }}/src-tauri/Cargo.toml
