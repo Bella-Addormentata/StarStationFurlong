@@ -6,11 +6,13 @@
 
 import { afterAll, beforeEach, vi } from 'vitest';
 import * as Y from 'yjs';
+import { dockChain } from './adapter';
 import { setAirHere, setAirLook } from './airState';
 import { bindCratesDoc } from './cratesDoc';
 import type { AtCrate, FindSpot } from './cratesHere';
 import { newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
+import { buildDoorPairing, writeDoorRecordTo } from './doorsDoc';
 import { putOnHull } from './exteriorDoc';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
@@ -76,6 +78,10 @@ export function build(id: string, { engine = 3, co2 = 0 } = {}): void {
   writeFurnitureItem(piece('sofa', 'sofa-back'));
   writeFurnitureItem(piece('computer', 'wall-computer'));
 }
+export const passTo = (id: string): string => `ssf://room#room=${id}`;
+/** A module is docked to that one as its own records have it, or joined to it for good. */
+export const dockIn = (doc: Y.Doc, to: string, joined = false): void =>
+  writeDoorRecordTo(doc, `d:${to || 'none'}`, buildDoorPairing(passTo(to), joined ? {} : { segments: dockChain(), transient: true }));
 /** A water tank on its outside, for 80. */
 export const waterTankFor = (id: string): void =>
   putOnHull(rooms.get(id)!.doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });

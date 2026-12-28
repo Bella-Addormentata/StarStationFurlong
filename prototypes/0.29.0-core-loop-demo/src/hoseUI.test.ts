@@ -8,7 +8,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
-import { build, each, enter, game, playTanks, rooms } from './gasCanTestKit';
+import { build, dockIn, each, enter, game, playTanks, rooms } from './gasCanTestKit';
 import { createHoseUI, type Beyond } from './hoseUI';
 import { noteIceFuel } from './iceFuelDoc';
 import { writeFuelLevel } from './shipDoc';
@@ -49,9 +49,10 @@ beforeEach(() => {
   [behind, edits, line, answers] = [ferry, true, { state: 'live', has: true, copy: null }, null];
   want.mockClear();
   writeFuelLevel(40, 300);
-  tellTanks(true, 0, () => 0);
+  tellTanks(true, false, 0, () => 0);
   build('station', { engine: 9 });
   noteIceFuel('Zoe', 700);
+  dockIn(rooms.get('ferry')!.doc, 'station');
 });
 
 it('hangs at a door with something behind it, for who may take out of the tanks here', async () => {

@@ -3309,6 +3309,13 @@ function tellOwnerOfAsks(): void {
   );
 }
 
+/** 🛢️ Have it in the room's record what is in its tanks, with all that was poured in: a player next
+ *  door goes by that who holds a hose to them (tanksTold.ts). `leaves`: this one goes now. */
+function tellNextDoor(leaves = false): void {
+  settleCo2();
+  tellTanks([...readAllDoors().values()].some(({ paired }) => paired), leaves);
+}
+
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
@@ -3325,8 +3332,7 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    settleCo2();
-    tellTanks([...readAllDoors().values()].some(({ paired }) => paired));
+    tellNextDoor();
     hose.tend();
     world?.dockingSystem?.tendHose();
     tendTripOver();
@@ -5605,6 +5611,12 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
     if (yjsSync) tendMiners();
   } catch (err) {
     console.warn("[robots] what they dug till now is not written down:", err);
+  }
+  // 🛢️ Nobody else may be here to say what the tanks have by now.
+  try {
+    if (roomStateArrivedNow()) tellNextDoor(true);
+  } catch (err) {
+    console.warn("[hose] what the tanks have now is not written down:", err);
   }
   vatPlace?.place.drop(); // 🧬 the next in line needn't wait for them
   // 🫧 The station hears that there is one player less in here, or it would count

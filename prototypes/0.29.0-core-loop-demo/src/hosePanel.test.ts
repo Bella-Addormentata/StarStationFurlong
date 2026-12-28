@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLUIDS, type Fluid } from './gasCan';
 import type { TanksFor } from './gasCanHere';
+import type { TanksBeyond } from './hoseHere';
 import { hoseHtml, hoseShutHtml, sentWords, unitsOfShare, type HoseState } from './hosePanel';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
 import type { TanksThere } from './tanksTold';
@@ -11,8 +12,8 @@ import type { TanksThere } from './tanksTold';
 const here = (has: Partial<Record<Fluid, number>> = {}, more: Partial<Record<Fluid, Partial<TanksFor>>> = {}): TanksFor[] =>
   FLUIDS.map(({ kind }) => ({ kind, has: has[kind] ?? 0, holds: 2000, out: has[kind] ?? 0, room: 0, ...more[kind] }));
 /** And those over there, which hold 5,000 each. */
-const there = (has: Partial<Record<Fluid, number>>, route = false, more: Partial<Record<Fluid, Partial<TanksThere>>> = {}): HoseState['there'] =>
-  ({ tanks: FLUIDS.flatMap(({ kind }) => (has[kind] === undefined ? [] : [{ kind, has: has[kind], holds: 5000, room: 5000 - has[kind], ...more[kind] }])), route });
+const there = (has: Partial<Record<Fluid, number>>, route = false, more: Partial<Record<Fluid, Partial<TanksThere>>> = {}): TanksBeyond =>
+  ({ tanks: FLUIDS.flatMap(({ kind }) => (has[kind] === undefined ? [] : [{ kind, has: has[kind], holds: 5000, room: 5000 - has[kind], ...more[kind] }])), route, away: false, shares: false });
 const at = (over: Partial<HoseState> = {}): HoseState => ({ name: 'Ferry', line: 'live', there: there({}), joined: false, here: here(), share: 'all', said: null, ...over });
 const words = (over?: Partial<HoseState>): string => hoseHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<HoseState>): string[] => [...hoseHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -33,6 +34,11 @@ describe('while there is no telling what goes in over there', () => {
       'Nobody answers over there. It tries again by itself.',
       'Over there nobody has looked at the tanks yet. Go through the door once: your game does that, and then the hose knows how much goes in.']);
     for (const line of ['opening', 'failed', 'live'] as const) expect(buttons({ line, there: null, here: full })).toEqual(['shut']);
+  });
+
+  it('🚢 or that it has left', () => {
+    const away = { there: { ...there({ hydrogen: 0 }), away: true }, here: here({ hydrogen: 300 }) };
+    expect([rest(away), buttons(away)]).toEqual(['By its own log it isn’t docked here: it has left, or is on its way. If it is still at the door, go through once, and your game sets that right.', ['shut']]);
   });
 });
 
@@ -68,6 +74,26 @@ describe('with a line to the other module', () => {
     expect(rest({ here: here({ hydrogen: 300 }), there: there({}, true) })).toBe('HYDROGEN 300 here · in use there No hydrogen or oxygen now: a ferry’s timetable flies on the tanks over there.');
     // (Which is nothing to water.)
     expect(rest({ here: here({ water: 5 }), there: there({}, true) })).toBe('WATER 5 here · no tank there');
+  });
+
+  it('🚏 says so where nobody has looked at the tanks since a timetable flew on them', () => {
+    const unseen = { has: 0, holds: 0, room: 0, unseen: true as const };
+    const over = there({ hydrogen: 0, oxygen: 0, water: 0 }, false, { hydrogen: unseen, oxygen: unseen });
+    const state = { here: here({ hydrogen: 300, water: 5 }), there: over };
+    expect([rest(state), buttons(state)]).toEqual([
+      'HYDROGEN 300 here · not looked at there OXYGEN 0 here · not looked at there WATER 5 here · 0 of 5,000 there A TENTH HALF ALL THAT FITS → 5 WATER '
+      + 'Nobody has looked at the hydrogen and oxygen over there since a ferry’s timetable flew on them. Go through the door once: your game does that.',
+      [...SHARES, 'send:water:5', 'shut']]);
+    // (Where one flies on those here, that is enough to know; and who has none needs to know nothing.)
+    expect(rest({ here: here({ hydrogen: 300 }, { hydrogen: { out: 0, kept: 'route' } }), there: over })).toMatch(/there No hydrogen or oxygen now: [^:]*\.$/);
+    expect(rest({ here: here({ water: 5 }), there: over })).toMatch(/→ 5 WATER$/);
+  });
+
+  it('💧 says how old it is what it shows of the water and CO₂ that a module has together with others', () => {
+    const [shares, says] = [{ ...there({ hydrogen: 0, water: 0 }), shares: true }, 'The water and CO₂ over there are as somebody last saw them in that module. It has them together with others, where they may have changed since.'];
+    expect(rest({ here: here({ water: 5 }), there: shares })).toBe(`HYDROGEN 0 here · 0 of 5,000 there WATER 5 here · 0 of 5,000 there A TENTH HALF ALL THAT FITS → 5 WATER ${says}`);
+    // Not to who has nothing for it, or where it takes none.
+    expect([rest({ here: here({ hydrogen: 5 }), there: shares }), rest({ here: here({ carbondioxide: 5 }), there: shares })].join()).not.toContain(says);
   });
 
   it('🚏 says so where a ferry’s timetable flies on the tanks here', () => {

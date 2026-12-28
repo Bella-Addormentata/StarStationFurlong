@@ -13,12 +13,14 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 import { settleCo2 } from './co2Here';
 import { crateOf } from './cratesDoc';
 import { noteParts, settleCrates } from './cratesHere';
+import { buildDoorPairing, buildDoorTombstone, writeDoorRecordTo } from './doorsDoc';
 import * as ferryDoc from './ferryDoc';
 import { writeFurnitureItem } from './furnitureDoc';
 import { allTanks, pourOver } from './gasCanHere';
-import { ann, at, bo, build, can, co2Is, each, enter, game, piece, play, playTanks, rooms, stores, waterTankFor } from './gasCanTestKit';
+import { ann, at, bo, build, can, co2Is, dockIn, each, enter, game, passTo, piece, play, playTanks, rooms, stores, waterTankFor } from './gasCanTestKit';
 import { bringOver, isOnItsWay, sendOver, sendable, tanksBeyond, type FarSide, type Flow } from './hoseHere';
 import { noteIceFuel } from './iceFuelDoc';
+import { buildRoomId } from './moduleBuildDoc';
 import { noOre } from './ore';
 import { readFuelLevel, writeFuelLevel } from './shipDoc';
 import * as shipRoute from './shipRoute';
@@ -31,11 +33,14 @@ import { waterHere } from './waterHere';
 playTanks(player);
 
 const docOf = (id: string): Y.Doc => rooms.get(id)!.doc;
-/** A line to a module, whose node has whatever is written there at once. */
-const far = (id: string, more: Partial<FarSide> = {}): FarSide =>
-  ({ roomId: id, joined: false, doc: () => docOf(id), write: async (change) => change(docOf(id)), ...more });
+/** A line to a module that is docked here, whose node has whatever is written there at once. */
+const far = (id: string, more: Partial<FarSide> = {}): FarSide => {
+  dockIn(docOf(id), buildRoomId(), more.joined);
+  return { roomId: id, joined: false, doc: () => docOf(id), write: async (change) => change(docOf(id)), ...more };
+};
 /** A line that is cut off as something is written: nobody ever hears of it. */
 const cutOff = (id: string): FarSide => {
+  far(id);
   const copy = new Y.Doc();
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(docOf(id)));
   return far(id, { doc: () => copy, write: async (change) => { change(copy); return false; } });
@@ -43,7 +48,7 @@ const cutOff = (id: string): FarSide => {
 const send = (what: Flow, to: FarSide | string, most = Infinity, may = true) => sendOver(what, most, typeof to === 'string' ? far(to) : to, () => may);
 const gone = (units: number, there = true) => ({ units, there });
 /** A game that is in there says what the tanks have. */
-const look = (id: string): void => { enter(id); tellTanks(true, 0, () => 0); };
+const look = (id: string): void => { enter(id); tellTanks(true, false, 0, () => 0); };
 const beyond = (id: string): Record<string, number[]> => Object.fromEntries(tanksThere(docOf(id))!.map(({ kind, has, holds, room }) => [kind, [has, holds, room]]));
 
 describe('hydrogen and oxygen', () => {
@@ -89,7 +94,7 @@ describe('hydrogen and oxygen', () => {
     expect(await send('fuel', 'ferry')).toEqual(gone(0));
     here.mockReturnValue(false);
     there.mockReturnValue(true);
-    expect([await send('fuel', 'ferry'), tanksBeyond(far('ferry'), docOf('ferry'))]).toEqual([gone(0), { tanks: [], route: true }]);
+    expect([await send('fuel', 'ferry'), tanksBeyond(far('ferry'), docOf('ferry'))]).toEqual([gone(0), { tanks: [], away: false, route: true, shares: false }]);
     there.mockReturnValue(false);
     expect(await send('fuel', 'ferry')).toEqual(gone(260));
     here.mockRestore();
@@ -122,6 +127,10 @@ describe('hydrogen and oxygen', () => {
     expect(docOf('station').getMap('ship').get('fuel')).toMatchObject({ level: 640, settled: { tapped: { went: { hydrogen: 0, oxygen: 60 } } } });
   });
 
+  it('go in whole units, or the count of them would be none', async () => {
+    expect([await send('fuel', 'ferry', 60.9), await send('oxygen', 'ferry', 0.9), each()]).toEqual([gone(60), gone(0), [640, 640]]);
+  });
+
   it('leave the pack as it is where nothing goes', async () => {
     const book = (): string | undefined => stores.get(ann.key)!.get('ssf-ore-pack');
     await send('fuel', 'ferry');
@@ -134,7 +143,7 @@ describe('water and CO₂', () => {
   it('💧 fills up the pools over there first, and then the tanks', async () => {
     for (const id of ['shuttle', 'ferry']) { waterTankFor(id); look(id); }
     writeFurnitureItem(piece('p', 'hot-tub'));
-    tellTanks(true, 20_000, () => 0);
+    tellTanks(true, false, 20_000, () => 0);
     enter('shuttle');
     noteMelted('Zoe', 60);
     expect(beyond('ferry')).toMatchObject({ water: [0, 80, 84] });
@@ -143,7 +152,7 @@ describe('water and CO₂', () => {
     expect([await send('water', 'ferry'), waterHere().left, ownWater().brought]).toEqual([gone(46), 0, 0]);
     enter('ferry');
     expect([waterHere().left, waterHere().lacks, ownWater().brought]).toEqual([56, 0, 60]);
-    tellTanks(true, 40_000, () => 0);
+    tellTanks(true, false, 40_000, () => 0);
     expect(beyond('ferry').water).toEqual([56, 80, 24]);
   });
 
@@ -173,6 +182,58 @@ describe('water and CO₂', () => {
     const joined = far('shuttle', { joined: true });
     expect([await send('water', joined), await send('fuel', joined), await send('water', 'shuttle', 7)]).toEqual([gone(0), gone(50), gone(7)]);
     expect(tanksBeyond(joined, docOf('shuttle'))!.tanks.map(({ kind }) => kind)).toEqual(['hydrogen', 'oxygen']);
+  });
+});
+
+describe('🚢 a ship that this module still has at its door', () => {
+  const FLIGHT = { status: 'in-flight', locationId: 'here', destinationId: 'there', departedAt: Date.now() - 1000, etaAt: Date.now() + 600_000 };
+  let ferry: FarSide;
+  const nothing = { tanks: [], away: true, route: false, shares: false };
+  beforeEach(() => {
+    waterTankFor('ferry');
+    look('ferry');
+    build('station', { engine: 9 });
+    noteIceFuel('Zoe', 700);
+    noteMelted('Zoe', 30);
+    ferry = far('ferry');
+    expect(tanksBeyond(ferry, docOf('ferry'))).toMatchObject({ tanks: [{ kind: 'hydrogen' }, { kind: 'oxygen' }, { kind: 'water' }], away: false });
+  });
+  const getsNothing = async (): Promise<void> => {
+    expect(tanksBeyond(ferry, docOf('ferry'))).toEqual(nothing);
+    expect([await send('fuel', ferry), await send('water', ferry), each(), waterHere().left]).toEqual([gone(0), gone(0), [700, 700], 30]);
+  };
+
+  it('gets nothing once it let go, or is docked somewhere else, as its own records have it', async () => {
+    writeDoorRecordTo(docOf('ferry'), 'd:station', buildDoorTombstone(passTo('station')));
+    await getsNothing();
+    writeDoorRecordTo(docOf('ferry'), 'd:station', buildDoorPairing(passTo('harbor'), { transient: true }));
+    await getsNothing();
+    // Of what went out here before that it still hears.
+    dockIn(docOf('ferry'), 'station');
+    const cut = cutOff('ferry');
+    await send('water', cut, 7);
+    writeDoorRecordTo(docOf('ferry'), 'd:station', buildDoorTombstone(passTo('station')));
+    expect([isOnItsWay(ferry), await bringOver(ferry), isOnItsWay(ferry), beyond('ferry').water]).toEqual([true, true, false, [7, 80, 73]]);
+  });
+
+  it('🚀 gets nothing while it is under way, unless both fly as one ship', async () => {
+    docOf('ferry').getMap('ship').set('flight', FLIGHT);
+    await getsNothing();
+    docOf('ferry').getMap('ship').set('flight', { ...FLIGHT, etaAt: Date.now() - 1 });
+    expect(await send('water', ferry, 5)).toEqual(gone(5));
+    docOf('ferry').getMap('ship').set('flight', FLIGHT);
+    const joined = far('ferry', { joined: true });
+    expect([tanksBeyond(joined, docOf('ferry'))?.away, await send('fuel', joined, 40)]).toEqual([false, gone(40)]);
+  });
+
+  it('💧 tells whether it has its water together with others', () => {
+    const shares = (one: FarSide): boolean | undefined => tanksBeyond(one, docOf('ferry'))?.shares;
+    dockIn(docOf('ferry'), 'shuttle');
+    expect(shares(ferry)).toBe(false);
+    dockIn(docOf('ferry'), 'annex', true);
+    expect(shares(ferry)).toBe(true);
+    writeDoorRecordTo(docOf('ferry'), 'd:annex', buildDoorTombstone(passTo('annex')));
+    expect([shares(ferry), shares(far('ferry', { joined: true }))]).toEqual([false, false]);
   });
 });
 
@@ -212,7 +273,7 @@ describe('what was cut off on the way', () => {
   it('…as is what they took from there in a can', async () => {
     enter('ferry');
     noteIceFuel('Zoe', 200);
-    tellTanks(true, 20_000, () => 0);
+    tellTanks(true, false, 20_000, () => 0);
     const copy = new Y.Doc();
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(docOf('ferry')));
     enter('ferry', copy);

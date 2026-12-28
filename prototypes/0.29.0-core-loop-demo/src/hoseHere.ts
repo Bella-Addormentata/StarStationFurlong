@@ -24,7 +24,8 @@ import { settleCo2 } from './co2Here';
 import type { CrateCount } from './crates';
 import { atOnce } from './cratesDoc';
 import { inTurn, knownParts, noteParts } from './cratesHere';
-import { routeRulesTanksIn } from './ferryDoc';
+import { readAllDoorsFrom } from './doorsDoc';
+import { moduleUnderWayIn, roomOf, routeRulesTanksIn } from './ferryDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { tanksFor, type TanksFor } from './gasCanHere';
 import { buildRoomId } from './moduleBuildDoc';
@@ -33,6 +34,7 @@ import { cratedAll, pour } from './orePack';
 import { PROPELLANTS, capacityOf } from './propellants';
 import { refoldFuel } from './shipDoc';
 import { shipTanks } from './shipTanks';
+import { isBerthDoor } from './stationAtlas';
 import { fluidsIn, noteFluidsIn, tanksThere, type TanksThere } from './tanksTold';
 
 /** What is sent: one of them, or ⛽ hydrogen and as much oxygen, which an engine burns together. */
@@ -51,12 +53,31 @@ export interface FarSide {
   write(change: (doc: Y.Doc) => boolean): Promise<boolean>;
 }
 
-/** What the tanks over there have, of all that a hose could bring there: null where no game that was
- *  there has said yet. 'route': 🚏 a ferry's timetable flies on the engine's. */
-export function tanksBeyond({ joined }: Pick<FarSide, 'joined'>, doc: Y.Doc): { tanks: TanksThere[]; route: boolean } | null {
+/** What a hose finds on the other side. */
+export interface TanksBeyond {
+  /** The tanks there, of all that it could bring. */
+  tanks: TanksThere[];
+  /** 🚢 It isn't at this module's door any more, or not yet, as its own records have it: there is
+   *  nothing to fill. */
+  away: boolean;
+  /** 🚏 A ferry's timetable flies on the engine's. */
+  route: boolean;
+  /** 💧🌫️ It has its water and CO₂ together with other modules (tanksTold.ts). */
+  shares: boolean;
+}
+
+/** …by a copy of its records; null where no game that was there has said anything of its tanks yet. */
+export function tanksBeyond({ joined }: Pick<FarSide, 'joined'>, doc: Y.Doc): TanksBeyond | null {
   const all = tanksThere(doc);
+  if (!all) return null;
+  const doors = [...readAllDoorsFrom(doc).values()].flatMap((one) => (one.paired ? [one] : []));
+  // (This room may not have heard yet that it let go. 🚀 What is joined for good flies as one ship.)
+  const away = !doors.some((one) => roomOf(one.connectedRoomAddress) === buildRoomId()) || (!joined && moduleUnderWayIn(doc));
   const route = routeRulesTanksIn(doc);
-  return all && { tanks: all.filter(({ kind }) => (isPropellant(kind) ? !route : !joined)), route };
+  return {
+    tanks: away ? [] : all.filter(({ kind }) => (isPropellant(kind) ? !route : !joined)),
+    away, route, shares: !joined && doors.some((one) => !isBerthDoor(one)),
+  };
 }
 
 /** How much of it can go over: what may go out here, and has room there. */
@@ -79,7 +100,7 @@ export async function sendOver(what: Flow, most: number, far: FarSide, may: () =
     const beyond = doc && tanksBeyond(far, doc);
     // (Of a room with no name it could never be told whose tanks it was out of.)
     if (!doc || !beyond || !may() || room === '' || far.roomId === '' || far.roomId === room) return null;
-    const units = Math.min(most, sendable(what, partsOf(what).map(tanksFor), beyond.tanks));
+    const units = Math.floor(Math.min(most, sendable(what, partsOf(what).map(tanksFor), beyond.tanks)));
     if (units < 1) return null;
     const cargo: Cargo = { ...noOre(), ...Object.fromEntries(partsOf(what).map((kind) => [kind, units])) };
     const all = pour(cargo, { room, known: knownParts }, { room: far.roomId, known: (pack) => fluidsIn(doc, pack) });

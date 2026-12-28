@@ -42,33 +42,50 @@ describe('a game that is there', () => {
     writeFuelLevel(120.5, 300);
     noteMelted('Zoe', 30);
     writeFurnitureItem(piece('p', 'hot-tub'));
-    tellTanks(true, 0, () => 0);
+    tellTanks(true, false, 0, () => 0);
     expect(wordIn('garden')).toEqual({ hydrogen: [120, 300, 179, 0], oxygen: [120, 300, 179, 0], water: [26, 80, 54, 0], carbondioxide: [30, 47, 17, 0] });
     noteParts('Zoe', { in: { ...noOre(), hydrogen: 20, water: 6, carbondioxide: 3 }, out: { ...noOre(), oxygen: 9 } });
     settleCo2();
-    tellTanks(true, 20_000, () => 0);
+    tellTanks(true, false, 20_000, () => 0);
     expect(wordIn('garden')).toEqual({ hydrogen: [100, 300, 199, -20], oxygen: [129, 300, 170, 9], water: [20, 80, 60, -6], carbondioxide: [27, 47, 20, -3] });
   });
 
-  it('says nothing of what it has no tanks for, 🚏 or of the engine’s while a timetable flies on them', () => {
-    tellTanks(true, 0, () => 0);
+  it('says nothing of what it has no tanks for', () => {
+    tellTanks(true, false, 0, () => 0);
     expect(wordIn('ferry')).toEqual({ hydrogen: [0, 300, 300, 0], oxygen: [0, 300, 300, 0] });
-    const flies = vi.spyOn(shipRoute, 'routeRulesFlightNow').mockReturnValue(true);
-    tellTanks(true, 20_000, () => 0);
-    expect([wordIn('ferry'), there('ferry')]).toEqual([{}, {}]);
-    flies.mockRestore();
     build('hall', { engine: 0 });
-    tellTanks(true, 0, () => 0);
+    tellTanks(true, false, 0, () => 0);
+    expect([wordIn('hall'), there('hall')]).toEqual([{}, {}]);
+  });
+
+  it('🚏 says that there is no telling what is in the engine’s tanks while a timetable flies on them', () => {
+    build('garden', { co2: 48_000 });
+    noteIceFuel('Zoe', 40);
+    tellTanks(true, false, 0, () => 0);
+    const flies = vi.spyOn(shipRoute, 'routeRulesFlightNow').mockReturnValue(true);
+    tellTanks(true, false, 20_000, () => 0);
+    expect(wordIn('garden')).toEqual({ hydrogen: null, oxygen: null, carbondioxide: [0, 48, 48, 0] });
+    // It stays so when that is over, whatever is poured in, until somebody is there to look.
+    poured('garden', 'out', { hydrogen: 5 });
+    expect(tanksThere(docOf('garden'))!.slice(0, 2)).toEqual([{ kind: 'hydrogen', has: 0, holds: 0, room: 0, unseen: true }, { kind: 'oxygen', has: 0, holds: 0, room: 0, unseen: true }]);
+    flies.mockRestore();
+    tellTanks(true, false, 40_000, () => 0);
+    expect(tanksThere(docOf('garden'))!.slice(0, 2)).toEqual([{ kind: 'hydrogen', has: 45, holds: 300, room: 255 }, { kind: 'oxygen', has: 40, holds: 300, room: 260 }]);
+    // One without any has nothing to say of them, even then.
+    flies.mockReturnValue(true);
+    build('hall', { engine: 0 });
+    tellTanks(true, false, 0, () => 0);
     expect(wordIn('hall')).toEqual({});
+    flies.mockRestore();
   });
 
   it('says it where there is a door to another module, once the station’s air is known', () => {
-    tellTanks(false, 0, () => 0);
+    tellTanks(false, false, 0, () => 0);
     setAirHere(null);
-    tellTanks(true, 0, () => 0);
+    tellTanks(true, false, 0, () => 0);
     expect(wordIn('ferry')).toBeUndefined();
     look();
-    tellTanks(true, 0, () => 0);
+    tellTanks(true, false, 0, () => 0);
     expect(wordIn('ferry')).toBeDefined();
   });
 
@@ -77,7 +94,7 @@ describe('a game that is there', () => {
     docOf('ferry').on('update', () => writes++);
     const tell = (now: number, wait = 2_000): unknown => {
       writes = 0;
-      tellTanks(true, now, () => wait);
+      tellTanks(true, false, now, () => wait);
       return writes;
     };
     expect([tell(1_000), tell(2_900), tell(3_000), tell(4_000)]).toEqual([0, 0, 1, 0]);
@@ -99,11 +116,29 @@ describe('a game that is there', () => {
     expect(tell(112_500, 0)).toBe(1);
   });
 
+  it('waits for nothing when its player leaves, as there may be nobody else to say it', () => {
+    let writes = 0;
+    docOf('ferry').on('update', () => writes++);
+    noteIceFuel('Zoe', 40);
+    writes = 0;
+    tellTanks(true, true, 1_000, () => 2_000);
+    expect([writes, wordIn('ferry')]).toEqual([1, { hydrogen: [40, 300, 260, 0], oxygen: [40, 300, 260, 0] }]);
+    // Right after it wrote as well; but nothing that is there, and nothing without a door.
+    tellTanks(true, true, 1_010, () => 2_000);
+    expect(writes).toBe(1);
+    noteIceFuel('Zoe', 60);
+    writes = 0;
+    tellTanks(false, true, 1_020, () => 2_000);
+    expect(writes).toBe(0);
+    tellTanks(true, true, 1_030, () => 2_000);
+    expect([writes, there('ferry')?.oxygen]).toEqual([1, [60, 300, 240]]);
+  });
+
   it('leaves alone what a later version has in it as well', () => {
     says('ferry', { hydrogen: [0, 300, 300, 0], oxygen: [0, 300, 300, 0], helium: [1, 2, 3, 4], by: 'Bo' });
     let writes = 0;
     docOf('ferry').on('update', () => writes++);
-    tellTanks(true, 0, () => 0);
+    tellTanks(true, false, 0, () => 0);
     expect(writes).toBe(0);
   });
 });
@@ -138,7 +173,7 @@ describe('one next door', () => {
   it('hears nothing where nobody has said anything, or nothing that makes sense', () => {
     expect(there('ferry')).toBeNull();
     for (const junk of [null, 7, 'full']) { says('ferry', junk); expect(there('ferry')).toBeNull(); }
-    for (const junk of [{}, { helium: [1, 2, 3, 4] }, { hydrogen: 5 }, { hydrogen: [1, 2, 3] }, { hydrogen: [1, 2, 3, 4, 5] }, { hydrogen: [-1, 2, 3, 4] }, { hydrogen: [1, 2, '3', 4] }, { hydrogen: [1, 2, 3, NaN] }, { hydrogen: [1e13, 2, 3, 4] }]) {
+    for (const junk of [{}, { helium: [1, 2, 3, 4] }, { hydrogen: 5 }, { hydrogen: [1, 2, 3] }, { hydrogen: [1, 2, 3, 4, 5] }, { hydrogen: [-1, 2, 3, 4] }, { hydrogen: [1, 2, '3', 4] }, { hydrogen: [1, 2, 3, NaN] }, { hydrogen: [1e13, 2, 3, 4] }, { hydrogen: [1, 2, 0.5, 4] }]) {
       says('ferry', junk);
       expect(there('ferry'), JSON.stringify(junk)).toEqual({});
     }

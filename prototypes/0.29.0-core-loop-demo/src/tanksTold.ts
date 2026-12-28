@@ -9,14 +9,18 @@
  *
  *   `tanks` → { <fluid>: [has, holds, room, knew] }: what is in the tanks for it, what they hold,
  *             how much more goes in, and how much was ever poured in there by then, less what was
- *             taken out, in cans and over hoses.
+ *             taken out, in cans and over hoses; all of it in whole units. Nothing of what it has no
+ *             tanks for.
+ *             🚏 null while a ferry's timetable flies on them: nothing goes in or out (ferryDoc.ts
+ *             routeRulesTanksIn), and what is left when it no longer does is not known before
+ *             somebody is there again.
  *
  * What was poured in since then is in the packs' counts, in the same records. So a player next door
  * sees it at once, whoever did it, and whether anybody is there or not. Two games that write at the
  * same moment say the same.
  *
- * 🚏 While a ferry's timetable flies the ship, nothing is said of its engine's tanks, as nothing goes
- * in or out (ferryDoc.ts routeRulesTanksIn).
+ * 💧🌫️ Water and CO₂ are for all the modules together that are joined for good. Whoever uses some in
+ * another one of them doesn't say it here: that is as it was when somebody was last in this one.
  *
  * Pinned by tanksTold.test.ts.
  */
@@ -39,15 +43,21 @@ export interface TanksThere {
   holds: number;
   /** How much more goes in: 💧 what its pools and plants lack, too. */
   room: number;
+  /** 🚏 Nobody has looked since a timetable flew on them: there is no telling, and nothing goes in. */
+  unseen?: true;
 }
 
 type Word = [has: number, holds: number, room: number, knew: number];
 
 /** More than there ever is. */
 const MAX = 1e12;
-const isWord = (v: unknown): v is Word => Array.isArray(v) && v.length === 4 && v.every((n, i) => typeof n === 'number' && Math.abs(n) <= MAX && (n >= 0 || i === 3));
+/** (In whole units: half of one, sent there, would be no count at all in the packs of who sent it.) */
+const isWord = (v: unknown): v is Word | null =>
+  v === null || (Array.isArray(v) && v.length === 4 && v.every((n, i) => Number.isInteger(n) && Math.abs(n) <= MAX && (n >= 0 || i === 3)));
 
-function wordsOf(told: unknown): Partial<Record<Fluid, Word>> | null {
+type Words = Partial<Record<Fluid, Word | null>>;
+
+function wordsOf(told: unknown): Words | null {
   if (typeof told !== 'object' || told === null) return null;
   return Object.fromEntries(FLUIDS.flatMap(({ kind }) => {
     const word = (told as Record<string, unknown>)[kind];
@@ -71,7 +81,8 @@ export function tanksThere(doc: Y.Doc): TanksThere[] | null {
   const poured = pouredOver(doc);
   return FLUIDS.flatMap(({ kind }): TanksThere[] => {
     const word = words[kind];
-    if (!word) return [];
+    if (word === undefined) return [];
+    if (word === null) return [{ kind, has: 0, holds: 0, room: 0, unseen: true }];
     const [has, holds, room, knew] = word;
     const since = poured(kind) - knew;
     // (💧 What its pools lack is filled up first, and then the tanks.)
@@ -96,11 +107,12 @@ export function noteFluidsIn(doc: Y.Doc, pack: string, all: CrateCount): void {
 }
 
 /** What there is to say of this module's tanks now. */
-function wordsHere(): Partial<Record<Fluid, Word>> {
+function wordsHere(): Words {
   const flies = routeRulesFlightNow();
   const water = allCanned();
-  return Object.fromEntries(allTanks().flatMap(({ kind, has, holds, room }): Array<[Fluid, Word]> => {
-    if (has + holds + room === 0 || (flies && PROPELLANTS.some((one) => one === kind))) return [];
+  return Object.fromEntries(allTanks().flatMap(({ kind, has, holds, room }): Array<[Fluid, Word | null]> => {
+    if (has + holds + room === 0) return [];
+    if (flies && PROPELLANTS.some((one) => one === kind)) return [[kind, null]];
     return [[kind, [has, holds, room, kind === 'water' ? water.out - water.in : tapped('out', kind) - tapped('in', kind)]]];
   }));
 }
@@ -114,8 +126,9 @@ const APART_MS = 10_000;
 let telling = { visit: 0, from: 0, due: null as number | null };
 
 /** Write down what this module's tanks have, if it isn't: once a second (main.ts tendBuilds).
- *  `door`: is there one to another module? `now` is of a clock that nobody sets. */
-export function tellTanks(door: boolean, now = performance.now(), wait = waits): void {
+ *  `door`: is there one to another module? `leaves`: does the player go now? Then they don't wait:
+ *  there may be nobody else to do it. `now` is of a clock that nobody sets. */
+export function tellTanks(door: boolean, leaves = false, now = performance.now(), wait = waits): void {
   const visit = waterVisit();
   if (telling.visit !== visit) telling = { visit, from: 0, due: null };
   // (How much CO₂ and water there is shows only once the station's air is known.)
@@ -126,7 +139,7 @@ export function tellTanks(door: boolean, now = performance.now(), wait = waits):
     return;
   }
   telling.due ??= now + wait();
-  if (now < Math.max(telling.due, telling.from)) return;
+  if (!leaves && now < Math.max(telling.due, telling.from)) return;
   noteTanksWord(is);
   telling = { visit, from: now + APART_MS, due: null };
 }

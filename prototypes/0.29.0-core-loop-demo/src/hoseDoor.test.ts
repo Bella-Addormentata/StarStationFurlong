@@ -105,8 +105,15 @@ describe('the page', () => {
   const of = (name: string): string => main.slice(main.indexOf(`function ${name}(`)).split('\n}\n')[0];
 
   it('has each module say what its tanks have, once all that was poured is counted, and keeps the hose going', () => {
-    expect(of('tendBuilds')).toMatch(/\n    settleCo2\(\);\n    tellTanks\(\[\.\.\.readAllDoors\(\)\.values\(\)\]\.some\(\(\{ paired \}\) => paired\)\);\n    hose\.tend\(\);\n    world\?\.dockingSystem\?\.tendHose\(\);\n/);
+    expect(of('tellNextDoor')).toMatch(/\n  settleCo2\(\);\n  tellTanks\(\[\.\.\.readAllDoors\(\)\.values\(\)\]\.some\(\(\{ paired \}\) => paired\), leaves\);$/);
+    expect(of('tendBuilds')).toMatch(/\n    tellNextDoor\(\);\n    hose\.tend\(\);\n    world\?\.dockingSystem\?\.tendHose\(\);\n/);
     expect(of('wireAdapterTransit')).toContain('world.dockingSystem?.setHose(hose);');
+  });
+
+  it('has it said once more as its player leaves, while there is still a room to say it in', () => {
+    const leaves = of('leaveRoomNow');
+    expect(leaves).toMatch(/\n  try \{\n    if \(roomStateArrivedNow\(\)\) tellNextDoor\(true\);\n  \} catch \(err\) \{/);
+    expect(leaves.indexOf('tellNextDoor(true)')).toBeLessThan(leaves.indexOf('yjsSync = null;'));
   });
 
   it('has a line for it that opens other rooms as the flight computer’s does, and is hung up with that', () => {

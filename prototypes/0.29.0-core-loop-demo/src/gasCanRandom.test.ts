@@ -29,6 +29,7 @@ import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { TANKS, allTanks, pourOver, pourable } from './gasCanHere';
+import { dockIn } from './gasCanTestKit';
 import { bringOver, sendOver, sendable, tanksBeyond, type FarSide } from './hoseHere';
 import { FLOWS } from './hosePanel';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
@@ -146,6 +147,7 @@ class Station {
       for (const one of ['hydrogen', 'oxygen'] as const) this.all[one] += fuel + ice;
       this.all.water += water;
       this.all.carbondioxide += co2 / 1000;
+      dockIn(this.docs[0], roomName(1 - room));
       this.log.push(`room ${room}: ${fuel} fuel, ${ice} of ice, ${water} water`);
       for (let i = 0; i < 2; i++) letOpen((newCrate(() => ({ x: i, z: 5 }), 10 * room + i, 'can') as { id: string }).id, 'all');
       this.tell(0);
@@ -186,7 +188,7 @@ class Station {
       return !this.out[OF_GAME[game]];
     }, clock += 6_000);
     settleCo2();
-    tellTanks(true, clock, () => 0);
+    tellTanks(true, false, clock, () => 0);
     this.tell(game);
     const was = this.game;
     this.play(this.arms[OF_GAME[game]]);
