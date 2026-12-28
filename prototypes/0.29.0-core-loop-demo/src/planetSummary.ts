@@ -230,7 +230,7 @@ export function isLearnedRecord(r: { id: string; welcomeRoomId: string }): boole
   return r.id === `${LEARNED_PREFIX}${r.welcomeRoomId}`;
 }
 /** stations.ts's prefix for a station derived from an atlas component. */
-const DERIVED_PREFIX = 'station:';
+export const DERIVED_PREFIX = 'station:';
 
 const STORE_KEY = 'ssf-planet-summary';
 const MAX_STATIONS = 64;

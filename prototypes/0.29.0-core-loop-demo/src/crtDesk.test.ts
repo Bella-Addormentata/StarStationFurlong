@@ -36,7 +36,7 @@ describe('the retro computer desk', () => {
 
   it('lists PHONE LINK, MAPS and CHAT ROOMS first, then VIDEO CHAT (calls work with or without the webcam), BUILD, GAMES, and MARKET for later', () => {
     expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'market']);
-    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games']);
+    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'market']);
     expect(CRT_DESK_APPS.filter((a) => a.needs === 'webcam').map((a) => a.id)).toEqual([]);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });

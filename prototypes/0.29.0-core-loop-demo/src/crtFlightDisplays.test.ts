@@ -306,7 +306,7 @@ describe('each small monitor shows its own thing', () => {
   });
 
   it('DISPLAYS lists the apps, then the flight displays, then the photos', () => {
-    expect(DISPLAY_APPS).toEqual(['maps', 'chat', 'call', 'clock']);
+    expect(DISPLAY_APPS).toEqual(['maps', 'chat', 'call', 'market', 'clock']);
     expect(DISPLAY_FLIGHT).toEqual(['fuel', 'trajectory', 'radar']);
     // Every choice is on the page somewhere (IMAGE as the photos, OFF on the apps' row).
     for (const m of SCREEN2_MODES) expect([...DISPLAY_APPS, ...DISPLAY_FLIGHT, 'image', 'off']).toContain(m);
