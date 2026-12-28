@@ -80,6 +80,10 @@ it('has a line to the other room for as long as somebody holds it', async () => 
   line.state = 'live';
   ui.tend();
   expect([wants(), buttons()]).toEqual([['ferry'], ['share:tenth', 'share:half', 'share:all', 'send:fuel:260', 'send:hydrogen:260', 'send:oxygen:260', 'shut']]);
+  // (Everybody's lines were hung up meanwhile.)
+  want.mockClear();
+  ui.tend();
+  expect(wants()).toEqual(['ferry']);
   await ui.press('shut');
   expect([wants(), buttons()]).toEqual([[], ['open']]);
   // The panel is closed, another door's opened, or the player may no longer change anything here.
@@ -116,9 +120,39 @@ it('sends what the button says, and says when it is there', async () => {
 it('says so where it can’t', async () => {
   const { ui, words } = hose();
   await ui.press('open');
+  await ui.press('send:fuel:1');
   game.full = true;
   await ui.press('send:fuel:9');
-  expect([each(), there(), words()]).toEqual([[700, 700], [40, 40], expect.stringContaining('Your pack cannot be saved in this browser')]);
+  ui.tend();
+  expect([each(), there(), words()]).toEqual([[699, 699], [41, 41], expect.stringContaining('Your pack cannot be saved in this browser')]);
+});
+
+it('sends nothing for somebody who has walked off before it was their turn at the pack', async () => {
+  let turn = (): void => undefined;
+  vi.stubGlobal('navigator', { locks: { request: async (...given: unknown[]) => {
+    await new Promise<void>((now) => { turn = now; });
+    return (given.at(-1) as () => unknown)();
+  } } });
+  const { ui } = hose();
+  await ui.press('open');
+  const sent = ui.press('send:fuel:20');
+  behind = null;
+  turn();
+  await sent;
+  expect([each(), there()]).toEqual([[700, 700], [40, 40]]);
+});
+
+it('says nothing of it at another door', async () => {
+  const { ui, words } = hose();
+  await ui.press('open');
+  answers = [];
+  const sent = ui.press('send:fuel:20');
+  await vi.waitFor(() => expect(answers!.length).toBe(1));
+  behind = { ...ferry, roomId: 'shuttle', name: 'Shuttle' };
+  await ui.press('open');
+  answers.forEach((done) => done());
+  await sent;
+  expect([there(), words()]).toEqual([[60, 60], expect.not.stringMatching(/has it|went out/)]);
 });
 
 it('sees that what was cut off gets there', async () => {
@@ -147,6 +181,23 @@ it('sees that what was cut off gets there', async () => {
     expect(words()).toContain('Ferry has it: 60 hydrogen and 60 oxygen.');
   });
   expect([there(), answers.length]).toEqual([[100, 100], 1]);
+  // That is told once, and what is said after it stays.
+  game.full = true;
+  await ui.press('send:fuel:9');
+  ui.tend();
+  expect(words()).toContain('Your pack cannot be saved in this browser');
+});
+
+it('says of no other module that it has what was cut off', async () => {
+  const { ui, words } = hose();
+  await ui.press('open');
+  line.has = false;
+  await ui.press('send:fuel:60');
+  line.has = true;
+  behind = { ...ferry, roomId: 'shuttle', name: 'Shuttle' };
+  await ui.press('open');
+  ui.tend();
+  expect(words()).not.toContain('has it');
 });
 
 it('sends once, however often the button is pressed meanwhile', async () => {

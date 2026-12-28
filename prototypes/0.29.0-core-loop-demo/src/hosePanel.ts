@@ -55,7 +55,7 @@ function bars({ here, there, joined }: Pick<HoseState, 'here' | 'joined'> & { th
     const [has, over] = [here.find((one) => one.kind === kind)?.has ?? 0, there.tanks.find((one) => one.kind === kind)];
     if ((has < 1 && !over) || (joined && !inEngines(kind))) return '';
     const says = !over ? (there.route && inEngines(kind) ? 'in use there' : 'no tank there') : over.holds > 0 ? `${count(over.has)} of ${count(over.holds)} there` : `room for ${count(over.room)} there`;
-    return panelBar(name.toUpperCase(), `${count(has)} here · ${says}`, over && over.holds > 0 ? Math.min(1, over.has / over.holds) : 0, css);
+    return panelBar(name.toUpperCase(), `${count(has)} here · ${says}`, over && over.holds > 0 ? over.has / over.holds : 0, css);
   }).join('');
 }
 
@@ -75,7 +75,7 @@ function whyLess({ here, there, joined }: HoseState & { there: NonNullable<HoseS
     there.route && !flies && full.some(({ kind }) => inEngines(kind)) ? 'No hydrogen or oxygen now: a ferry’s timetable flies on the tanks over there.' : '',
     packed.length > 0 ? `The tanks over there have no more room for ${listed(packed)}.` : '',
     stayWords(wanted),
-    !joined && wanted.some(({ kind, out }) => kind === 'water' && out < 1) ? WATER_STAYS : '',
+    wanted.some(({ kind, out }) => kind === 'water' && out < 1) ? WATER_STAYS : '',
     joined && full.some(({ kind }) => !inEngines(kind)) ? 'Water and CO₂ need no hose here: modules that are joined for good have them together.' : '',
   ].filter(Boolean).join(' ');
 }
@@ -100,7 +100,7 @@ export function hoseHtml(state: HoseState): string {
   };
   return [
     panelTitle(`🛢️ HOSE TO ${esc(name.toUpperCase())}`),
-    panelLine('It fills the tanks over there out of this module’s. To get something from there, take it over there and hold it from that side.'),
+    panelLine('It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.'),
     ...body(),
     said ? panelLine(esc(said.text), said.good ? PANEL_GOOD : PANEL_BAD) : '',
     panelChips([panelChip('PUT IT AWAY', 'shut')]),

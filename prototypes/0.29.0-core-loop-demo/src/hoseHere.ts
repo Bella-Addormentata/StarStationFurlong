@@ -21,7 +21,7 @@
 import type * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import { settleCo2 } from './co2Here';
-import { mostCount, type CrateCount } from './crates';
+import type { CrateCount } from './crates';
 import { atOnce } from './cratesDoc';
 import { inTurn, knownParts, noteParts } from './cratesHere';
 import { routeRulesTanksIn } from './ferryDoc';
@@ -98,10 +98,8 @@ export async function sendOver(what: Flow, most: number, far: FarSide, may: () =
 /** What this player's pack has down for that module, if that has less down. */
 function owedTo(roomId: string, doc: Y.Doc): { pack: string; all: CrateCount } | null {
   const { pack, parts } = cratedAll();
-  const all = parts.get(roomId);
-  const has = fluidsIn(doc, pack);
-  const is = all && mostCount(has, all);
-  return is && FLUIDS.some(({ kind }) => fluidOf(is.in, kind) > fluidOf(has.in, kind) || fluidOf(is.out, kind) > fluidOf(has.out, kind)) ? { pack, all: is } : null;
+  const [all, has] = [parts.get(roomId), fluidsIn(doc, pack)];
+  return all && FLUIDS.some(({ kind }) => fluidOf(all.in, kind) > fluidOf(has.in, kind) || fluidOf(all.out, kind) > fluidOf(has.out, kind)) ? { pack, all } : null;
 }
 
 /** Is there something of this player's that the module over there doesn't have down yet? */

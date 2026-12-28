@@ -16,7 +16,7 @@ const there = (has: Partial<Record<Fluid, number>>, route = false, more: Partial
 const at = (over: Partial<HoseState> = {}): HoseState => ({ name: 'Ferry', line: 'live', there: there({}), joined: false, here: here(), share: 'all', said: null, ...over });
 const words = (over?: Partial<HoseState>): string => hoseHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<HoseState>): string[] => [...hoseHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
-const HEAD = '🛢️ HOSE TO FERRY It fills the tanks over there out of this module’s. To get something from there, take it over there and hold it from that side.';
+const HEAD = '🛢️ HOSE TO FERRY It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.';
 const rest = (over?: Partial<HoseState>): string => words(over).replace(HEAD, '').replace(/PUT IT AWAY$/, '').trim();
 const SHARES = ['share:tenth', 'share:half', 'share:all'];
 
@@ -66,12 +66,16 @@ describe('with a line to the other module', () => {
     const state = { here: here({ hydrogen: 300, water: 5 }), there: there({ hydrogen: 5000, water: 5000 }) };
     expect([rest(state).replace(/^.*there (?=The)/, ''), buttons(state)]).toEqual(['The tanks over there have no more room for hydrogen and water.', ['shut']]);
     expect(rest({ here: here({ hydrogen: 300 }), there: there({}, true) })).toBe('HYDROGEN 300 here · in use there No hydrogen or oxygen now: a ferry’s timetable flies on the tanks over there.');
+    // (Which is nothing to water.)
+    expect(rest({ here: here({ water: 5 }), there: there({}, true) })).toBe('WATER 5 here · no tank there');
   });
 
   it('🚏 says so where a ferry’s timetable flies on the tanks here', () => {
     const flies = { out: 0, kept: 'route' as const };
     expect(rest({ here: here({ hydrogen: 300, oxygen: 300 }, { hydrogen: flies, oxygen: flies }), there: there({ hydrogen: 0, oxygen: 0 }) })).toBe(
       `HYDROGEN 300 here · 0 of 5,000 there OXYGEN 300 here · 0 of 5,000 there No hydrogen or oxygen now: ${TANKS_LOCK_REFUSAL}.`);
+    // Of one on either side this one's is enough to know.
+    expect(rest({ here: here({ hydrogen: 300 }, { hydrogen: flies }), there: there({}, true) })).toBe(`HYDROGEN 300 here · in use there No hydrogen or oxygen now: ${TANKS_LOCK_REFUSAL}.`);
   });
 
   it('sends no water and no CO₂ to a module that is joined for good, and says why', () => {
@@ -79,6 +83,7 @@ describe('with a line to the other module', () => {
     expect([rest(state), buttons(state)]).toEqual([
       'HYDROGEN 300 here · 0 of 5,000 there A TENTH HALF ALL THAT FITS → 300 HYDROGEN Water and CO₂ need no hose here: modules that are joined for good have them together.',
       [...SHARES, 'send:hydrogen:300', 'shut']]);
+    expect(rest({ joined: true, here: here({ hydrogen: 300 }), there: there({ hydrogen: 0 }) })).toMatch(/→ 300 HYDROGEN$/);
   });
 
   it('says what came of the last button', () => {

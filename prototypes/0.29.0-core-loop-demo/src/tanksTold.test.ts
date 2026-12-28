@@ -128,6 +128,11 @@ describe('one next door', () => {
     expect(there('ferry')).toEqual({ water: [6, 80, 74] });
     poured('ferry', 'in', { water: 42 }, 'Yan');
     expect(there('ferry')).toEqual({ water: [0, 80, 116] });
+    // Where there is some in the tanks already, and where one of them was taken off since they were full.
+    says('ferry', { water: [5, 80, 100, -7] });
+    expect(there('ferry')).toEqual({ water: [5, 80, 90] });
+    says('ferry', { water: [9, 5, 10, -9] });
+    expect(there('ferry')).toEqual({ water: [11, 5, 0] });
   });
 
   it('hears nothing where nobody has said anything, or nothing that makes sense', () => {

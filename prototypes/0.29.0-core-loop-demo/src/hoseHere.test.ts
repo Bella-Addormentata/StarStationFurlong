@@ -12,13 +12,14 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { settleCo2 } from './co2Here';
 import { crateOf } from './cratesDoc';
-import { settleCrates } from './cratesHere';
+import { noteParts, settleCrates } from './cratesHere';
 import * as ferryDoc from './ferryDoc';
 import { writeFurnitureItem } from './furnitureDoc';
 import { allTanks, pourOver } from './gasCanHere';
 import { ann, at, bo, build, can, co2Is, each, enter, game, piece, play, playTanks, rooms, stores, waterTankFor } from './gasCanTestKit';
 import { bringOver, isOnItsWay, sendOver, sendable, tanksBeyond, type FarSide, type Flow } from './hoseHere';
 import { noteIceFuel } from './iceFuelDoc';
+import { noOre } from './ore';
 import { readFuelLevel, writeFuelLevel } from './shipDoc';
 import * as shipRoute from './shipRoute';
 import { readAtlas } from './stationAtlas';
@@ -102,7 +103,7 @@ describe('hydrogen and oxygen', () => {
     expect(await send('fuel', 'shuttle', 5)).toEqual(gone(5));
     // Nor into the module itself, nor out of one that has no name, nor over a line that is down.
     look('station');
-    expect([await send('fuel', 'station'), await send('fuel', far('ferry', { doc: () => null }))]).toEqual([gone(0), gone(0)]);
+    expect([await send('fuel', 'station'), await send('fuel', far('ferry', { doc: () => null })), await send('fuel', far('ferry', { roomId: '' }))]).toEqual([gone(0), gone(0), gone(0)]);
     rooms.set('', rooms.get('station')!);
     enter('');
     expect(await send('fuel', 'ferry')).toEqual(gone(0));
@@ -114,6 +115,18 @@ describe('hydrogen and oxygen', () => {
     game.full = false;
     game.arrived = false;
     expect([await send('fuel', 'ferry'), each()]).toEqual(['coming', [700, 700]]);
+  });
+
+  it('are gone from the tanks’ record at once, for a game that goes by that', async () => {
+    await send('oxygen', 'ferry', 60);
+    expect(docOf('station').getMap('ship').get('fuel')).toMatchObject({ level: 640, settled: { tapped: { went: { hydrogen: 0, oxygen: 60 } } } });
+  });
+
+  it('leave the pack as it is where nothing goes', async () => {
+    const book = (): string | undefined => stores.get(ann.key)!.get('ssf-ore-pack');
+    await send('fuel', 'ferry');
+    const was = book();
+    expect([await send('fuel', cutOff('ferry')), book()]).toEqual([gone(0), was]);
   });
 });
 
@@ -145,6 +158,12 @@ describe('water and CO₂', () => {
     enter('house');
     settleCo2();
     expect(readAtlas().house.co2).toMatchObject({ held: 19_300, cans: 15_000 });
+    // What somebody else poured in a moment ago goes on, too, as far as there was room for it.
+    build('attic', { co2: 48_000 });
+    look('attic');
+    enter('house');
+    noteParts('Zoe', { in: noOre(), out: { ...noOre(), carbondioxide: 3 } });
+    expect(await send('carbondioxide', 'attic')).toEqual(gone(20));
   });
 
   it('need no hose between modules that are joined for good, which have both together', async () => {
@@ -188,6 +207,18 @@ describe('what was cut off on the way', () => {
     expect([each(), waterHere().left]).toEqual([[60, 60], 9]);
     settleCrates();
     expect([each(), waterHere().left]).toEqual([[60, 60], 9]);
+  });
+
+  it('…as is what they took from there in a can', async () => {
+    enter('ferry');
+    noteIceFuel('Zoe', 200);
+    tellTanks(true, 20_000, () => 0);
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(docOf('ferry')));
+    enter('ferry', copy);
+    expect(await pourOver(can(), 'in', 'oxygen', 80, at())).toBe(80);
+    enter('station');
+    expect([isOnItsWay(far('ferry')), await bringOver(far('ferry')), isOnItsWay(far('ferry')), beyond('ferry').oxygen]).toEqual([true, true, false, [120, 300, 180]]);
   });
 
   it('is only the player’s own: nobody writes down what others sent', async () => {

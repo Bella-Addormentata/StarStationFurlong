@@ -50,10 +50,10 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
     return { ...there, doc: () => link.doc(there.roomId), write: (change) => link.write(there.roomId, change) };
   };
   const putAway = (): void => {
-    [held, said, under] = ['', null, ''];
+    held = '';
     link.want([]);
   };
-  const isThere = (name: string): HoseState['said'] => ({ text: `${name} has it: ${under}.`, good: true });
+  const isThere = (name: string, what: string): HoseState['said'] => ({ text: `${name} has it: ${what}.`, good: true });
 
   return {
     html() {
@@ -88,9 +88,9 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
           if (held !== on.roomId) return;
           if (typeof sent === 'string') said = { text: moveRefusal(sent), good: false };
           else if (sent.units > 0) {
-            under = sentWords(flow, sent.units);
-            said = sent.there ? isThere(on.name) : { text: `${under} went out here, and ${on.name} has not said yet that it has it. It gets there as soon as somebody answers, or when you go there.`, good: false };
-            if (sent.there) under = '';
+            const what = sentWords(flow, sent.units);
+            said = sent.there ? isThere(on.name, what) : { text: `${what} went out here, and ${on.name} has not said yet that it has it. It gets there as soon as somebody answers, or when you go there.`, good: false };
+            under = sent.there ? '' : what;
           }
         } finally {
           busy = false;
@@ -109,7 +109,7 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
         busy = true;
         void bringOver(on).finally(() => { busy = false; });
       } else if (under) {
-        said = isThere(on.name);
+        said = isThere(on.name, under);
         under = '';
       }
     },
