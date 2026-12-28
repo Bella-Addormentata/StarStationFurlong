@@ -4806,6 +4806,10 @@ fn no_knock_reason(net: chia_network::ChiaNet, publishing: bool) -> (String, Str
 /// (`chia_publish::awaited_knocks`), so the answer is the tick's, not the
 /// dial's. And of the rooms that a dial may ask for a knock in
 /// ([`waits_for_a_knock_on`]).
+/// 📞 And by the rule that says whether a computer that nobody answered for
+/// is called again (calls.rs), for a page's naming ([`may_call`]) and for
+/// the mesh's own dials: a computer of a room that is waited for is called
+/// as before.
 #[cfg(feature = "chia-read")]
 pub(crate) fn knock_awaited(hub: &HubState, room: &str) -> bool {
     if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {
@@ -9146,10 +9150,14 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
         } else {
             std::collections::HashSet::new()
         };
-        // 📞 The rooms the player waits for (`knock_awaited`), as far as a
-        // page said so: asked before the rooms' lock, as above.
+        // 📞 The rooms the player waits for, by the one rule that says so
+        // (`knock_awaited`). It is asked before the rooms' lock, as above:
+        // the rule takes that lock itself.
         #[cfg(feature = "chia-read")]
-        let awaited_rooms = hub.knock_asks.lock().unwrap().awaited_rooms(chia_knock::Moment::now());
+        let awaited_rooms: Vec<String> = {
+            let rooms: Vec<String> = hub.rooms.lock().unwrap().keys().cloned().collect();
+            rooms.into_iter().filter(|room| knock_awaited(&hub, room)).collect()
+        };
         {
             let now = std::time::Instant::now();
             let mut rooms = hub.rooms.lock().unwrap();
@@ -9188,7 +9196,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     // is looked for on the DHT instead, and takes nobody's
                     // turn here.
                     #[cfg(feature = "chia-read")]
-                    let awaited = awaited_rooms.iter().any(|awaited| awaited == room_id) && !room.is_brought() && a_page_has_open(room);
+                    let awaited = awaited_rooms.contains(room_id);
                     #[cfg(not(feature = "chia-read"))]
                     let awaited = false;
                     let mut wanted = D_LOW - neighbors_now;

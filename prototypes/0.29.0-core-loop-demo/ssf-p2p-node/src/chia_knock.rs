@@ -279,12 +279,6 @@ impl KnockAsks {
     }
 
     /// The rooms a page said within [`AWAITED_FOR_SECS`] before `now` that the
-    /// player waits for.
-    pub fn awaited_rooms(&self, now: Moment) -> Vec<String> {
-        self.asked.iter().filter(|(_, asked)| asked.at.within(now, AWAITED_FOR_SECS)).map(|(room, _)| room.clone()).collect()
-    }
-
-    /// The rooms a page said within [`AWAITED_FOR_SECS`] before `now` that the
     /// player waits for, and whose pass names the computer `host`: the one
     /// asked for last first.
     pub fn rooms_naming(&self, host: &str, now: Moment) -> Vec<String> {
@@ -1245,10 +1239,6 @@ mod tests {
         asks.ask("r", Vec::new(), t(600));
         assert!(asks.awaited("r", t(1800)));
         assert!(!asks.awaited("r", t(600 + 1800)));
-        // All that are waited for at a moment, for the mesh's own dials
-        // (main.rs `mesh_maintenance_loop`).
-        assert_eq!(asks.awaited_rooms(t(1800)), ["r"]);
-        assert!(asks.awaited_rooms(t(600 + 1800)).is_empty());
         // The wall clock was put right by two minutes, a minute after the
         // word: still waited for, and until half an hour has passed.
         assert!(asks.awaited("r", clocks(540, 660)) && asks.awaited("r", clocks(600 + 1679, 600 + 1799)));
