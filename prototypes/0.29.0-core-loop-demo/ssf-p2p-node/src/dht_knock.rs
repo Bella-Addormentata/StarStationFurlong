@@ -1172,6 +1172,8 @@ pub(crate) struct KeyedRoom {
     /// its last cap), where a page has it open; 0 where none has. The game
     /// keeps every room there is a pass to open in the background, so the one
     /// the player is in is the one with the highest number, not the open one.
+    /// 0 as well for what is everybody's (`ChiaRoomCap::commons`): that is no
+    /// room a player is in, and has its turn with the rest.
     pub(crate) entered: u64,
 }
 
@@ -1184,7 +1186,7 @@ fn rooms_to_poll(hub: &SharedHub, round: usize) -> Vec<(String, [u8; 32])> {
     let caps = hub.chia_rooms.lock().unwrap();
     let rooms = live
         .into_iter()
-        .filter_map(|(id, open)| caps.get(&id).map(|cap| KeyedRoom { id, key: cap.room_key, entered: if open { cap.seq } else { 0 } }))
+        .filter_map(|(id, open)| caps.get(&id).map(|cap| KeyedRoom { id, key: cap.room_key, entered: if open && !cap.commons { cap.seq } else { 0 } }))
         .collect();
     drop(caps);
     round_rooms(rooms, round, crate::chia_rooms::is_bundled_room_key)
@@ -2450,7 +2452,7 @@ mod tests {
     }
 
     fn cap(byte: u8) -> crate::chia_rooms::ChiaRoomCap {
-        crate::chia_rooms::ChiaRoomCap { room_key: [byte; 32], share_card: true, public_room: None, seq: 0, restored: false, pass_private: false, prefetch: false }
+        crate::chia_rooms::ChiaRoomCap { room_key: [byte; 32], share_card: true, public_room: None, seq: 0, restored: false, pass_private: false, prefetch: false, commons: false }
     }
 
     #[tokio::test]

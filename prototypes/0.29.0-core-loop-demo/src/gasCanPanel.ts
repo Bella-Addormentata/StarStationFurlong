@@ -85,14 +85,19 @@ function whyLess({ can, tanks, edits, left }: GasCanState, some: boolean): strin
   const kept = (why: TanksFor['kept']): TanksFor[] => takes.filter((one) => one.kept === why && one.out < roomFor(can, one.kind));
   if (kept('route').length > 0) return `Not now: ${TANKS_LOCK_REFUSAL}.`;
   if (!some && left < 1 && takes.some(({ out }) => out > 0)) return 'The ship can carry no more. What is in its tanks is no load, but what is in a can is.';
-  const names = (list: readonly TanksFor[]): string => listed(list.map(({ kind }) => fluidInfo(kind).name));
-  const [free, given] = [kept('free'), kept('given')];
+  return [stayWords([...kept('free'), ...kept('given')]), !some && takes.every(({ kind }) => kind === 'water') ? WATER_STAYS : ''].filter(Boolean).join(' ');
+}
+
+/** Why no more hydrogen or oxygen goes out of a module's tanks than does. */
+export function stayWords(tanks: readonly TanksFor[]): string {
+  const of = (why: TanksFor['kept']): string[] => tanks.filter(({ kept }) => kept === why).map(({ kind }) => fluidInfo(kind).name);
+  const [free, given] = [of('free'), of('given')];
   return [
-    free.length > 0 ? `The last ${FREE_FUEL} of ${names(free)} ${free.length > 1 ? 'stay' : 'stays'} in the tanks: REFUEL gives that for nothing.` : '',
-    given.length > 0 ? `Of the ${names(given)} only as much goes out as was made of ice here, or came out of a can.` : '',
-    !some && takes.every(({ kind }) => kind === 'water') ? 'The water is all for the pools and plants here, or came in at another module.' : '',
+    free.length > 0 ? `The last ${FREE_FUEL} of ${listed(free)} ${free.length > 1 ? 'stay' : 'stays'} in the tanks: REFUEL gives that for nothing.` : '',
+    given.length > 0 ? `Of the ${listed(given)} only as much goes out as was made of ice here, or came in out of a can or a hose.` : '',
   ].filter(Boolean).join(' ');
 }
+export const WATER_STAYS = 'The water is all for the pools and plants here, or came in at another module.';
 
 function filling(state: GasCanState): string {
   const chips = FLUIDS.flatMap((info) => chip('+', 'in', info, Math.min(state.fits('in', info.kind), unitsAt(state.part, info.kind))));

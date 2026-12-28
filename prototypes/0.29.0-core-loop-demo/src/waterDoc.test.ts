@@ -9,7 +9,7 @@ import { putOnHull, takeOffHull, type MountedTank } from './exteriorDoc';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { addFurniture, bindFurnitureDoc, deleteFurnitureItem, deleteFurnitureItems, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
-import { bindWaterDoc, fuelledOf, meltedOf, noteFuelled, noteMelted, noteShelves, noteSown, noteTook, ownWater, sownOn, tookOf } from './waterDoc';
+import { allCanned, allCannedIn, bindWaterDoc, cannedIn, fuelledOf, meltedOf, noteCannedIn, noteFuelled, noteMelted, noteShelves, noteSown, noteTook, ownWater, sownOn, tookOf } from './waterDoc';
 
 let doc: Y.Doc;
 const enter = (next: Y.Doc, free = false): void => {
@@ -343,4 +343,23 @@ it('💧 the water tanks outside are told of with the water, those for fuel are 
   expect(ownWater().tanks).toBe(90);
   takeOffHull(doc, tank('floor'));
   expect(ownWater().tanks).toBe(10);
+});
+
+describe('🛢️ what was carried in cans, or went over a hose', () => {
+  it('is counted by the pack, beside what came out of that, and never goes down', () => {
+    noteCannedIn(doc, 'Ann', { in: 5, out: 9 });
+    noteCannedIn(doc, 'Ann', { in: 4, out: 8 });
+    noteCannedIn(doc, 'Bo', { in: 0, out: 20 });
+    noteMelted('Ann', 100);
+    noteTook('Ann', 30);
+    expect([cannedIn(doc, 'Ann'), cannedIn(doc, 'Bo'), cannedIn(doc, 'Cy')]).toEqual([{ in: 5, out: 9 }, { in: 0, out: 20 }, { in: 0, out: 0 }]);
+    expect([allCanned(), ownWater().brought, doc.getMap('water').has('took:Bo.can')]).toEqual([{ in: 5, out: 29 }, 94, false]);
+  });
+
+  it('is read of another module, too, whatever else there is', () => {
+    const other = copyOf(doc);
+    noteCannedIn(other, 'Ann', { in: 1, out: 2 });
+    for (const [key, junk] of [['pack:x.can', 'much'], ['took:x.can', -3], ['pool:a.can', 1000], ['was:b.can', 4]] as const) other.getMap('water').set(key, junk);
+    expect([allCannedIn(other), allCanned(), cannedIn(other, 'x')]).toEqual([{ in: 1, out: 2 }, { in: 0, out: 0 }, { in: 0, out: 0 }]);
+  });
 });

@@ -80,7 +80,7 @@ describe('an empty one', () => {
     const some = (more: Parameters<typeof tanks>[1], goes: Partial<Record<Fluid, number>>, over: Partial<GasCanState> = {}): string => words({ tanks: tanks(has, more), fits: fits(goes), ...over });
     expect(some({ hydrogen: { out: 200, kept: 'free' }, oxygen: { out: 160, kept: 'free' } }, { hydrogen: 200, oxygen: 160, water: 9 })).toContain('The last 100 of hydrogen and oxygen stay in the tanks: REFUEL gives that for nothing.');
     expect(some({ hydrogen: { out: 200, kept: 'free' }, oxygen: { out: 0, kept: 'given' } }, { hydrogen: 200, water: 9 })).toContain(
-      'The last 100 of hydrogen stays in the tanks: REFUEL gives that for nothing. Of the oxygen only as much goes out as was made of ice here, or came out of a can.');
+      'The last 100 of hydrogen stays in the tanks: REFUEL gives that for nothing. Of the oxygen only as much goes out as was made of ice here, or came in out of a can or a hose.');
     // (A can that one fills to the top says nothing of what stays.)
     expect(some({ hydrogen: { has: 1500, out: 1400, kept: 'free' } }, { hydrogen: 1000 })).not.toContain('REFUEL');
     expect(some({ hydrogen: { out: 0, kept: 'route' }, oxygen: { out: 0, kept: 'route' } }, { water: 9 })).toContain(`+ 9 WATER Not now: ${TANKS_LOCK_REFUSAL}.`);

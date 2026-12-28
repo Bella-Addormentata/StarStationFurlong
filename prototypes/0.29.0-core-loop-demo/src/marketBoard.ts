@@ -1,0 +1,375 @@
+/**
+ * 📋 The market's board: the one record that all listings are on, kept and passed on by the
+ * computers of everybody who has it open.
+ *
+ * It works as the lobby chat does (chatRooms.ts): a shared document that belongs to nobody and
+ * needs no server, held by the player's node (openRecord.ts). Its key ships with the game, so a
+ * player who knows nobody finds the others that have it open through the DHT. The listings are
+ * entries signed by their sellers in the document's 'entries' map, and what comes of them is worked
+ * out in market.ts, the same way in every game.
+ *
+ * Anybody can write into the board, or delete something from it. So what a player lists is kept on
+ * their own computer as well: while they have the board open, their game puts back what is missing
+ * there. (A listing they take back stays on it as a note that it is over, so that no other copy of
+ * it comes back.)
+ *
+ * Players who are BLOCKed (chatRooms.ts) have nothing on this player's board.
+ *
+ * Pinned by marketBoard.test.ts, and with several games by marketRandom.test.ts.
+ */
+
+import { sha512 } from '@noble/hashes/sha512';
+import { bytesToHex } from '@noble/hashes/utils';
+import type * as Y from 'yjs';
+import { listBlocked } from './chatRooms';
+import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
+import {
+  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
+  type Board, type Entry, type Listing, type Signed, type Terms,
+} from './market';
+import type { RoomMemberHint } from './network/protocol';
+import { openRecord, type OpenRecord, type Resolve } from './openRecord';
+
+const DAY = 24 * 60 * 60_000;
+
+/** What the board of a region is called, and the key its node goes by. */
+function boardOf(region: string): { id: string; nodeKeyB64: string } {
+  const made = (what: string): Uint8Array => sha512(new TextEncoder().encode(`ssf-market-${what}:v1|${region}`)).subarray(0, 32);
+  return { id: `market-${bytesToHex(made('board')).slice(0, 32)}`, nodeKeyB64: btoa(String.fromCharCode(...made('key'))) };
+}
+/** One board for all of them, for now (market.ts). */
+const BOARD = boardOf('all');
+export const BOARD_ID = BOARD.id;
+const ENTRIES = 'entries';
+
+// ── What this player listed ──────────────────────────────────────────────────
+
+const STORE_KEY = 'ssf-market-mine';
+/** Where the browser keeps nothing: for this session only. */
+let memory: Signed[] | null = null;
+
+/** The last entry of each listing that was signed on this computer, as far as it is kept. */
+function stored(): Signed[] {
+  if (memory) return memory;
+  try {
+    const kept: unknown = JSON.parse(globalThis.localStorage.getItem(STORE_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.map((raw) => asEntry(entryKey((raw ?? {}) as Entry), raw)).filter((entry) => entry !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Of these entries of one player's, the last of each listing: all they have open, and the last
+ *  few that are over. */
+const lastOf = (entries: readonly Signed[], seller: string): Signed[] => {
+  const unique = new Map(entries.map((entry) => [entryKey(entry), entry]));
+  return readBoard([...unique.values()], seller, Date.now()).mine;
+};
+
+/** All of this player's own listings, the last entry of each: what they signed here, and what is on
+ *  the board, as they may play on two computers. */
+export function myEntries(): Signed[] {
+  const me = getIdentityPub();
+  const there = session?.map ? look(session, Date.now()).mine : [];
+  return lastOf([...stored(), ...there].filter(({ seller }) => seller === me), me);
+}
+
+/** Keep them, and those of other players on this computer. */
+function keep(mine: readonly Signed[]): void {
+  const me = getIdentityPub();
+  const all = [...stored().filter(({ seller }) => seller !== me), ...mine];
+  if (!memory) {
+    try {
+      const text = JSON.stringify(all);
+      if (globalThis.localStorage.getItem(STORE_KEY) !== text) globalThis.localStorage.setItem(STORE_KEY, text);
+      return;
+    } catch {
+      /* this session only */
+    }
+  }
+  memory = all;
+}
+
+// ── The open board ───────────────────────────────────────────────────────────
+
+export interface MarketDeps {
+  resolve: Resolve;
+  myName: () => string;
+  /** Computers to dial, that may have it open: friends, contacts and the mesh. */
+  hints: () => RoomMemberHint[];
+}
+
+/** How the board's document is reached: through the player's node, or (tests) anything else that
+ *  hands one back. */
+export type BoardTransport = () => Promise<Pick<OpenRecord, 'doc' | 'close'> & { lost?: Promise<void> }>;
+
+let deps: MarketDeps | null = null;
+let transport: BoardTransport | null = null;
+
+export function initMarketBoard(given: MarketDeps): void {
+  deps = given;
+}
+
+export function setBoardTransport(given: BoardTransport | null): void {
+  transport = given;
+}
+
+/** So many computers are dialed at most, as in a chat room. */
+const HINTS_MAX = 6;
+
+const viaNode: BoardTransport = () => {
+  if (!deps) return Promise.reject(new Error('THE MARKET IS NOT SET UP'));
+  return openRecord(deps.resolve, { ...BOARD, hints: deps.hints().slice(0, HINTS_MAX), commons: true });
+};
+
+export type BoardState = 'idle' | 'connecting' | 'live' | 'offline';
+
+interface Session {
+  state: BoardState;
+  error: string;
+  open: Awaited<ReturnType<BoardTransport>> | null;
+  map: Y.Map<unknown> | null;
+  /** What was found under each key, and the entry it is, or null for none. */
+  read: Map<string, { raw: unknown; entry: Signed | null }>;
+  /** The keys that are still to be looked at. */
+  unread: Set<string>;
+  reading: boolean;
+  /** All that was there when it was opened has been looked at. */
+  whole: boolean;
+  view: Board | null;
+  viewAt: number;
+  /** Which of its own entries this game put there, and when it last put one back. */
+  putAt: Map<string, number>;
+  stop: () => void;
+}
+
+let session: Session | null = null;
+let opening: Promise<void> | null = null;
+
+/** How long a view holds, as listings end by themselves. */
+const VIEW_TTL_MS = 30_000;
+/** How often what is over is cleared away, and what is missing put back, where nothing changes. */
+const TEND_EVERY_MS = 15_000;
+/** One that keeps vanishing is put back at once, and then this often. */
+const PUT_BACK_EVERY_MS = 10 * 60_000;
+/** The page is let go on after so long, and told of what there is by then every so often. */
+const SLICE_MS = 8;
+const TELL_EVERY_MS = 300;
+
+const listeners = new Set<() => void>();
+/** Told of any change: what is on the board, or its link. */
+export function onBoardChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+function tell(): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (e) {
+      console.error('[marketBoard] listener threw:', e);
+    }
+  }
+}
+
+export const boardState = (): BoardState => session?.state ?? 'idle';
+export const boardError = (): string => session?.error ?? '';
+/** How many entries are still to be looked at: what there is to see is not all yet. */
+export const boardUnread = (): number => session?.unread.size ?? 0;
+
+/** Open the board, or do nothing where it is. (Where it can't be, it is `offline`, until this is
+ *  called again.) */
+export function openBoard(): Promise<void> {
+  if (session?.state === 'live') return Promise.resolve();
+  if (opening) return opening;
+  const s: Session = {
+    state: 'connecting', error: '', open: null, map: null, read: new Map(), unread: new Set(), reading: false, whole: false,
+    view: null, viewAt: 0, putAt: new Map(), stop: () => {},
+  };
+  session = s;
+  tell();
+  const mine = (transport ?? viaNode)().then((open) => {
+    // Closed while it opened: the link is nobody's now.
+    if (session !== s) return void open.close();
+    const map = open.doc.getMap<unknown>(ENTRIES);
+    const heard = (event: Y.YMapEvent<unknown>): void => read(s, event.keysChanged);
+    map.observe(heard);
+    const timer = setInterval(() => tend(s), TEND_EVERY_MS);
+    Object.assign(s, { state: 'live', open, map });
+    s.stop = () => {
+      clearInterval(timer);
+      map.unobserve(heard);
+      void open.close();
+    };
+    void open.lost?.then(() => fail(s, 'LINK LOST'));
+    read(s, map.keys());
+  }).catch((e: unknown) => fail(s, String((e as Error)?.message ?? e ?? 'NO LINK').toUpperCase().slice(0, 80))).finally(() => {
+    if (opening === mine) opening = null;
+    tell();
+  });
+  opening = mine;
+  return mine;
+}
+
+function fail(s: Session, error: string): void {
+  if (session !== s) return;
+  s.stop();
+  session = { ...s, state: 'offline', error, open: null, map: null, view: null, read: new Map(), unread: new Set(), whole: false, stop: () => {} };
+  tell();
+}
+
+export function closeBoard(): void {
+  session?.stop();
+  session = null;
+  opening = null;
+  tell();
+}
+
+/** What there is on the board, or null until it is open. */
+export function boardView(now = Date.now()): Board | null {
+  const s = session;
+  if (!s?.map) return null;
+  const blocked = new Set(listBlocked());
+  const board = look(s, now);
+  return blocked.size ? { ...board, listings: board.listings.filter(({ seller }) => !blocked.has(seller)) } : board;
+}
+
+const entriesOf = (s: Session): Signed[] => [...s.read.values()].flatMap(({ entry }) => entry ?? []);
+
+function look(s: Session, now: number): Board {
+  if (!s.view || Math.abs(now - s.viewAt) > VIEW_TTL_MS) {
+    s.view = readBoard(entriesOf(s), getIdentityPub(), now);
+    s.viewAt = now;
+  }
+  return s.view;
+}
+
+/** Look at what is under these keys, a few at a time: a full board takes some seconds. */
+function read(s: Session, keys: Iterable<string>): void {
+  for (const key of keys) s.unread.add(key);
+  if (s.reading) return;
+  s.reading = true;
+  void readOn(s).finally(() => {
+    s.reading = false;
+    if (session !== s) return;
+    // Something may have come in just now.
+    if (s.unread.size) return read(s, []);
+    s.whole = true;
+    tend(s);
+  });
+}
+
+async function readOn(s: Session): Promise<void> {
+  let since = performance.now();
+  let told = since;
+  for (const key of s.unread) {
+    const raw = s.map?.get(key);
+    // (There may be nothing under a key and the key there all the same: that is junk as well.)
+    if (!s.map?.has(key)) {
+      if (s.read.delete(key)) s.view = null;
+    } else if (!s.read.has(key) || s.read.get(key)!.raw !== raw) {
+      const entry = asEntry(key, raw);
+      const good = entry !== null && (await isSigned(entry));
+      // (It may have been written over meanwhile, and is unread again then.)
+      s.read.set(key, { raw, entry: good ? entry : null });
+      s.view = null;
+    }
+    if (s.map?.get(key) === raw) s.unread.delete(key);
+    if (performance.now() - since > SLICE_MS) {
+      if (since - told > TELL_EVERY_MS) {
+        tell();
+        told = since;
+      }
+      await new Promise((next) => setTimeout(next));
+      since = performance.now();
+    }
+    if (session !== s) return;
+  }
+  tell();
+}
+
+/** Did its seller sign this? */
+async function isSigned(entry: Signed): Promise<boolean> {
+  const bytes = entryBytes(entry);
+  const quick = await fastStrictCheck(entry.seller, bytes, entry.sig);
+  return quick ?? verifyIdentityStrict(entry.seller, bytes, entry.sig);
+}
+
+/** Clear away what is over, and put back what is missing of this player's own; once all is read, as
+ *  what was found under a key may be something else by now. */
+function tend(s: Session): void {
+  if (session !== s || !s.open || !s.map || s.unread.size) return;
+  const now = Date.now();
+  const board = look(s, now);
+  const mine = myEntries();
+  keep(mine);
+
+  // (Not what others would clear away again for its date.)
+  const back = mine.filter((entry) => !s.map!.has(entryKey(entry)) && entry.until > now && !isTooFar(entry, now)
+    && now - (s.putAt.get(entryKey(entry)) ?? 0) > PUT_BACK_EVERY_MS);
+  const clear = [...board.prune, ...[...s.read].filter(([, { entry }]) => !entry).map(([key]) => key)];
+  if (!back.length && !clear.length) return;
+  s.open.doc.transact(() => {
+    for (const entry of back) {
+      s.putAt.set(entryKey(entry), s.putAt.has(entryKey(entry)) ? now : 0);
+      s.map!.set(entryKey(entry), entry);
+    }
+    for (const key of clear) s.map!.delete(key);
+  });
+}
+
+// ── Listing something ────────────────────────────────────────────────────────
+
+export type ListResult = { ok: true; id: string } | { ok: false; error: string };
+
+/** Sign this as the player's last word on a listing, and put it on the board: at once, however much
+ *  there is still to be read, as they may close it the next moment; or once it is open. */
+function sign(entry: Signed): ListResult {
+  const me = getIdentityPub();
+  keep(lastOf([...myEntries(), entry], me));
+  session?.putAt.set(entryKey(entry), 0);
+  session?.map?.set(entryKey(entry), entry);
+  tell();
+  return { ok: true, id: entry.id };
+}
+
+const untilIn = (days: number): number | null => (Number.isFinite(days) && days > 0 && days * DAY <= LONGEST ? Math.floor(Date.now() + days * DAY) : null);
+
+function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
+  const until = untilIn(days);
+  const error = until === null ? `A LISTING STAYS UP FOR ${LONGEST / DAY} DAYS AT MOST.` : termsProblem(terms);
+  if (until === null || error) return { ok: false, error: error! };
+  const others = myEntries().filter((entry) => entry.until > Date.now() && entry.id !== last?.id);
+  if (others.filter(isOpen).length >= MOST_OPEN) return { ok: false, error: `YOU HAVE ${MOST_OPEN} LISTINGS UP. TAKE ONE BACK FIRST.` };
+  if (others.length >= MOST_A_WEEK) return { ok: false, error: `YOU LISTED ${MOST_A_WEEK} THINGS IN A WEEK. TRY AGAIN TOMORROW.` };
+  const head = { seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from: Date.now(), until };
+  return sign(listingEntry(head, deps?.myName() ?? 'Clone', terms, signIdentity));
+}
+
+/** List something for so many days. */
+export const listOnBoard = (terms: Terms, days: number): ListResult => signTerms(terms, days);
+
+/** …change that, or let it stand for so many days from now on… (Only once the board is read: they
+ *  may have changed it at another computer, and what is signed here has to come after that.) */
+export function relist(id: string, terms: Terms, days: number): ListResult {
+  if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
+  const last = myEntries().find((entry) => entry.id === id);
+  return last && isOpen(last) ? signTerms(terms, days, last) : { ok: false, error: 'THAT LISTING IS OVER.' };
+}
+
+/** …and end it, as it was sold, or as they take it back. */
+export function endListing(id: string, how: 'sold' | 'back'): ListResult {
+  const last = myEntries().find((entry) => entry.id === id);
+  return last && isOpen(last) ? sign(endingEntry(last, how, Date.now(), signIdentity)) : { ok: false, error: 'THAT LISTING IS OVER.' };
+}
+
+export type { Listing };
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+export function resetMarketBoardForTest(): void {
+  closeBoard();
+  deps = null;
+  transport = null;
+  memory = null;
+}

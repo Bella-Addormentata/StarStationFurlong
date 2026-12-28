@@ -109,6 +109,8 @@ import {
   writeShorePower,
 } from "./doorPolicy";
 import { shoreText } from "./powerPanel";
+import { showLive, type LivePanel } from "./machinePanel";
+import type { Beyond } from "./hoseUI";
 import { gridHere } from "./powerState";
 import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, type AskAct } from "./dockAsks";
 import type { GateAsked, GateToAsk } from "./gateAsk";
@@ -147,7 +149,7 @@ import {
 import { computeOctagonProfile, narrowAxisFor } from "./hullSection";
 import type { CupolaWall } from "./cupola";
 import {
-  readAtlas, atlasLayout, dimsBehind, farDoorBack, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
+  readAtlas, atlasComponent, atlasLayout, dimsBehind, farDoorBack, farEndOf, moduleOnDoor, moduleOverlapAt, modulesOverlap, roomIdFromSeed, compareAtlasRecency, freeGateNumberHere, stationGates,
   steppedGateNumberHere, type PlacedModule,
 } from "./stationAtlas";
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
@@ -424,6 +426,8 @@ export class DoorDockingPortSystem {
   /** Told whenever a port's state or an operation's status changes (the
    *  helm's docking computer re-renders from listDockPorts). */
   private dockListeners = new Set<() => void>();
+  /** 🛢️ Brings the hose on the open pane up to date (setHose). */
+  private showHose: () => void = () => {};
 
   // ── Update-loop-driven leaf slides ─────────────────────────────────────────
   /** In-flight slide per door; a new open/close overwrites the entry. */
@@ -1496,6 +1500,10 @@ export class DoorDockingPortSystem {
              at the top — not inside the collapsed policy section, where the
              old transient DETACH was hard to find. Rendered by renderDockRow. -->
         <div id="docking-dock-row" style="display:none;"></div>
+
+        <!-- 🛢️ The hose into the tanks of the module on the other side
+             (setHose); empty where there is none. -->
+        <div id="docking-hose" style="display:flex; flex-direction:column; gap:10px;"></div>
 
         <!-- 🏗️ The module being built at this door: its steps, its materials
              and CANCEL (renderBuild). CANCEL sits outside the part that is
@@ -2833,6 +2841,7 @@ export class DoorDockingPortSystem {
     // policy change (a port fitted from another client) can add or remove.
     this.renderAssemblyStrip(doorId);
     this.renderDockRow(doorId);
+    this.showHose();
     this.renderBuild(doorId);
   }
 
@@ -4435,6 +4444,30 @@ export class DoorDockingPortSystem {
     }
   }
 
+  /** 🛢️ The hose is hung up at the doors (hoseUI.ts): on whichever door's pane is
+   *  open. */
+  public setHose(hose: LivePanel): void {
+    const place = document.getElementById("docking-hose");
+    if (place) this.showHose = showLive(place, hose);
+  }
+
+  /** 🛢️ …and shows what there is to say now: once a second (main.ts). */
+  public tendHose(): void {
+    this.showHose();
+  }
+
+  /** 🛢️ What is behind the door whose pane is open, if that leads to another
+   *  module that is to stay: what a hose there reaches into. */
+  public beyondOpenDoor(): Beyond | null {
+    const doorId = this.openPaneDoor();
+    const record = doorId ? readDoor(doorId) : undefined;
+    if (!doorId || !record?.paired || this.comingApart(doorId)) return null;
+    const address = record.connectedRoomAddress;
+    const [here, roomId] = [this.roomNow(), address ? roomIdFromSeed(address) : ""];
+    if (!roomId || roomId === here) return null;
+    return { roomId, address, name: this.partnerLabel(roomId), joined: atlasComponent(readAtlas(), here).has(roomId) };
+  }
+
   /** ⚓ The DOCK row at the top of the pane (see its markup). */
   private renderDockRow(doorId: string): void {
     const rowEl = document.getElementById("docking-dock-row");
@@ -4679,6 +4712,7 @@ export class DoorDockingPortSystem {
     }
     this.renderPolicySection(doorId); // #67 D1
     this.renderDockRow(doorId); // ⚓ #163
+    this.showHose(); // 🛢️
     this.pressedOnce = null; // 🏗️ like ⏏, never armed by an earlier look
     this.renderBuild(doorId);
   }
