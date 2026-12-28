@@ -6353,6 +6353,7 @@ dependencies = [
  "curve25519-dalek",
  "futures-util",
  "hex",
+ "igd-next",
  "iroh",
  "iroh-blobs",
  "iroh-mainline-address-lookup",
