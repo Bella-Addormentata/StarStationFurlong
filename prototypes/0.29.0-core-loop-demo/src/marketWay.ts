@@ -10,12 +10,12 @@
 import { stopsHere } from './freightHere';
 import type { Spot, Terms } from './market';
 import type { Way, Whereabouts } from './marketList';
-import { atlasComponent, ownValue, readAtlas, type AtlasEntry } from './stationAtlas';
-import { planHop } from './stationDirectory';
+import { DERIVED_PREFIX, LEARNED_PREFIX } from './planetSummary';
+import { atlasComponents, ownValue, readAtlas } from './stationAtlas';
+import { localStationId, planHop, withStationSnapshot } from './stationDirectory';
 import { PLANETS, currentRoomId, listStations, planetForRoom, stationForRoom, type StationRecord } from './stations';
 
 type Place = Pick<Terms, 'place' | 'region'>;
-type Atlas = Record<string, AtlasEntry>;
 
 const planetName = (id: string): string => PLANETS.find((planet) => planet.id === id)?.name ?? 'ANOTHER PLANET';
 
@@ -31,35 +31,51 @@ export function spotHere(): Place | null {
   };
 }
 
+/** What this game knows of the stations: the rooms that the atlas has joined to each room, which is
+ *  itself one of them, and all rooms that the stations say are theirs. (Worked out once: a full
+ *  board has a thousand rooms to look for.) */
+function chart(atlas = readAtlas()) {
+  const stations = listStations(atlas);
+  const joined = new Map(atlasComponents(atlas).flatMap((rooms) => [...rooms].map((room) => [room, rooms] as const)));
+  const told = new Set(stations.flatMap(({ welcomeRoomId, berths = [] }) => [welcomeRoomId, ...berths.map(({ roomId }) => roomId)]));
+  return { atlas, stations, joined, told };
+}
+type Chart = ReturnType<typeof chart>;
+
 /** The station a place is at, if this game knows it: the one that the room is joined to, else the
  *  one that the seller's game wrote down, by its welcome room. */
-function stationAt({ room, station }: Pick<Spot, 'room' | 'station'>, atlas: Atlas, stations: StationRecord[]): StationRecord | null {
-  // (Most rooms on a full board are strange ones, and it takes a while to look for a station that
-  // has them.)
-  const isKnown = ownValue(atlas, room) !== undefined || stations.some((one) => one.welcomeRoomId === room || one.berths?.some(({ roomId }) => roomId === room));
-  const known = isKnown ? stationForRoom(room, atlas, stations) : null;
-  if (known && (!known.derived || atlasComponent(atlas, room).size > 1)) return known;
+function stationAt({ room, station }: Pick<Spot, 'room' | 'station'>, { atlas, stations, joined, told }: Chart): StationRecord | null {
+  const known = joined.has(room) || told.has(room) ? stationForRoom(room, atlas, stations) : null;
+  if (known && (!known.derived || (joined.get(room)?.size ?? 1) > 1)) return known;
   return (station && stations.find((one) => one.welcomeRoomId === station)) || known;
+}
+
+/** Where a ferry that calls here goes, and the names its station may have there (routeKeeper.ts
+ *  RouteStop): each game has its own for a station, but for those by its welcome room. */
+function stopAt({ station, room }: ReturnType<typeof stopsHere>[number], charted: Chart) {
+  const id = localStationId(station);
+  return {
+    room, at: charted.stations.find((one) => one.id === id) ?? stationAt({ room, station: '' }, charted),
+    isBy: (welcome: string): boolean => welcome !== '' && [LEARNED_PREFIX, DERIVED_PREFIX].some((prefix) => station === prefix + welcome),
+  };
 }
 
 /** Where listings are, as things are now. (Make a new one for each look: it works out each place
  *  once.) */
 export function wayReader(): (listing: Place) => Whereabouts {
-  const [here, atlas] = [currentRoomId(), readAtlas()];
-  const stations = listStations(atlas);
+  const [here, charted] = [currentRoomId(), chart()];
+  const { atlas, stations } = charted;
   const mine = stationForRoom(here, atlas, stations);
   const planet = planetForRoom(here, atlas).id;
-  const joined = atlasComponent(atlas, here);
-  const stops = stopsHere().map(({ station, room }) => ({ station, room, joined: atlasComponent(atlas, room), at: stationAt({ room, station }, atlas, stations) }));
+  const stops = withStationSnapshot(() => stopsHere().map((stop) => stopAt(stop, charted)));
 
   const look = ({ place, region }: Place): Whereabouts => {
-    const theirs = stationAt(place, atlas, stations);
-    const callsThere = (stop: (typeof stops)[number]): boolean =>
-      (theirs ? stop.at?.id === theirs.id : stop.room === place.room || stop.joined.has(place.room) || (place.station !== '' && stop.station === place.station));
+    const theirs = stationAt(place, charted);
     const way = (): Way => {
       if (place.room === here) return 'here';
-      if (theirs ? theirs.id === mine?.id : joined.has(place.room)) return 'station';
-      if (stops.some(callsThere)) return 'ferry';
+      // (Not every station is listed: a planet has only so many places for them.)
+      if (theirs ? theirs.id === mine?.id : charted.joined.get(here)?.has(place.room)) return 'station';
+      if (stops.some(({ room, at, isBy }) => (theirs ? at?.id === theirs.id : room === place.room || isBy(place.station)))) return 'ferry';
       if ((theirs?.planetId ?? region) !== planet) return 'planet';
       return theirs ? 'fly' : 'unmapped';
     };
@@ -79,9 +95,8 @@ export function wayReader(): (listing: Place) => Whereabouts {
 
 /** What it takes to fly there from here, for a ship at this station: null where nobody can say. */
 export function flightTo({ place }: Place, now = Date.now()): { fuel: number; waits: number; takes: number } | null {
-  const atlas = readAtlas();
-  const stations = listStations(atlas);
-  const [mine, theirs] = [stationForRoom(currentRoomId(), atlas, stations), stationAt(place, atlas, stations)];
+  const charted = chart();
+  const [mine, theirs] = [stationForRoom(currentRoomId(), charted.atlas, charted.stations), stationAt(place, charted)];
   const hop = mine && theirs && planHop(mine.id, theirs.id, now);
   return hop ? { fuel: Math.ceil(hop.fuelCost), waits: Math.max(0, hop.departAt - now), takes: hop.arriveAt - hop.departAt } : null;
 }

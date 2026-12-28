@@ -10,6 +10,7 @@ vi.mock('./stationAtlas', async (original) => ({ ...(await original<object>()), 
 
 import type { Spot } from './market';
 import { flightTo, spotHere, wayReader } from './marketWay';
+import { resolveStationAlias } from './planetSummary';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
 import { listStations, registerStation, setRoomStationResolver, setStationRoomSource } from './stations';
 
@@ -39,7 +40,7 @@ beforeEach(() => {
   station('home', 'Home', 'planet-sovereign', 1);
   station('moon', 'Moon base', 'planet-sovereign', 2);
   station('far', 'Far off', 'planet-aris', 1);
-  setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null));
+  setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null, () => null, (id) => resolveStationAlias(id)));
   setRoomStationResolver(null);
   setStationRoomSource(() => here);
   here = 'home-dock';
@@ -49,8 +50,11 @@ describe('where a listing is', () => {
   it('goes from this room to another planet', () => {
     const ways = [look(spot('home-dock')), look(spot('home-store')), look(spot('moon-store')), look(spot('far-store'), 'planet-aris'), look(spot('nowhere', 'nowhere-dock'))];
     expect(ways.map(({ way }) => way)).toEqual(['here', 'station', 'fly', 'planet', 'unmapped']);
-    known.stops = [{ station: 'moon-dock', room: 'moon-dock', name: 'Moon base' }];
-    expect(look(spot('moon-store')).way).toBe('ferry');
+    // A stop goes by any name that its station has there, and may be in a room that nobody here knows.
+    for (const [name, room] of [['moon', 'moon-gate-9'], ['shared:moon-dock', 'moon-gate-9'], ['nobody knows this', 'moon-dock']]) {
+      known.stops = [{ station: name, room, name: 'Moon base' }];
+      expect([look(spot('moon-store')).way, look(spot('moon-gate-9', 'moon-dock')).way]).toEqual(['ferry', 'ferry']);
+    }
   });
 
   it('has the names that this game knows, and those of the seller only for what it does not', () => {
@@ -68,6 +72,10 @@ describe('where a listing is', () => {
 
   it('does not take the word of a seller whose room is known to be at another station', () => {
     expect(look(spot('moon-store', 'home-dock'))).toMatchObject({ way: 'fly', station: 'Moon base', placeId: 'moon-dock' });
+    // Nor for one that nobody here has been in, where a door leads there.
+    const attic = (known.atlas['moon-store'] as AtlasEntry).doors;
+    attic.attic = { targetSeed: '', targetRoomId: 'moon-attic', transient: false };
+    expect(look(spot('moon-attic', 'home-dock'))).toMatchObject({ way: 'fly', room: 'Their room', station: 'Moon base' });
     // But a ship may have gone there since.
     joined(['their-ship', 'Their ship']);
     expect(look(spot('their-ship', 'moon-dock'))).toMatchObject({ way: 'fly', room: 'Their ship', station: 'Moon base' });
@@ -76,14 +84,27 @@ describe('where a listing is', () => {
 
   it('knows rooms that are joined to this one, and ferries to places that it has no station for', () => {
     joined(['wreck', 'Wreck'], ['wreck-hold', 'Hold']);
-    known.stops = [{ station: 'yard-dock', room: 'yard-gate', name: 'Yard' }];
+    known.stops = [{ station: 'shared:yard-dock', room: 'yard-gate', name: 'Yard' }];
     expect([spot('yard-gate'), spot('yard-shed', 'yard-dock'), spot('yard-shed')].map((place) => look(place).way)).toEqual(['ferry', 'ferry', 'unmapped']);
     here = 'wreck';
     expect(look(spot('wreck-hold')).way).toBe('station');
     // Nobody knows where this is, nor that, and so not that it is the same.
     here = 'limbo';
-    known.stops = [{ station: '', room: 'yard-gate', name: 'Yard' }];
+    known.stops = [{ station: 'shared:', room: 'yard-gate', name: 'Yard' }];
     expect(look(spot('nowhere')).way).toBe('unmapped');
+  });
+
+  it('knows a gate that a station has told of, in a room that nobody here has been in', () => {
+    registerStation({ id: 'yard', name: 'Yard', planetId: 'planet-sovereign', orbitSlot: 3, welcomeRoomId: 'yard-dock', berths: [{ roomId: 'yard-gate', doorId: 'east', gate: 1 }] });
+    expect(look(spot('yard-gate', 'home-dock'))).toMatchObject({ way: 'fly', station: 'Yard', placeId: 'yard-dock' });
+  });
+
+  it('knows the rooms around the player where the planet has no place left for their station', () => {
+    for (let i = 0; i < 20; i++) registerStation({ id: `s${i}`, name: `S${i}`, planetId: 'planet-sovereign', orbitSlot: i, welcomeRoomId: `s${i}-dock` });
+    joined(['wreck', 'Wreck'], ['wreck-hold', 'Hold']);
+    here = 'wreck';
+    expect(spotHere()!.place).toMatchObject({ station: '', stationName: '' });
+    expect([look(spot('wreck-hold')).way, look(spot('nowhere')).way]).toEqual(['station', 'unmapped']);
   });
 
   it('looks through a full board at once', () => {
