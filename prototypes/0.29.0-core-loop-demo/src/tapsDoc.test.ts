@@ -385,12 +385,14 @@ describe('🚏 a ferry’s timetable', () => {
   });
 
   it('is left with what the helm reads for a DEPART before it is: the level that the timetable has, and what it knows nothing of', () => {
-    // Taken out and poured in, of the hydrogen and of the oxygen: and what there is then of both, out of 350.
-    for (const [hydrogen, oxygen, left] of [[-150, 0, 200], [0, -400, 0], [70, 0, 350], [70, 90, 420], [-60, 1900, 290], [0, 0, 350]]) {
+    // Taken out and poured in, of the hydrogen and of the oxygen: and what there is then of both, if it was so much.
+    for (const [full, hydrogen, oxygen, left] of [
+      [350, -150, 0, 200], [350, 0, -400, -50], [350, 70, 0, 350], [350, 70, 90, 420], [350, -60, 1900, 290], [350, 0, 0, 350], [BIG, -50, 0, BIG - 50], [BIG, -20, 60, BIG - 20],
+    ]) {
       for (const [ice, burnt] of [[0, 0], [60, 25]]) {
         play(new Y.Doc());
         drawn = 0;
-        start(350);
+        start(full);
         const [a, b] = [doc, twin(doc)];
         go();
         play(b);
@@ -401,7 +403,8 @@ describe('🚏 a ferry’s timetable', () => {
         noteIceFuel('ann', ice);
         drawn = burnt;
         const reads = readFuelOffRoute(BIG);
-        expect([hydrogen, oxygen, readFuelLevel(BIG), reads]).toEqual([hydrogen, oxygen, 350 + ice - burnt, Math.max(0, (oxygen === -400 ? -50 : left) + ice - burnt)]);
+        const holds = (level: number): number => Math.min(BIG, Math.max(0, level + ice - burnt));
+        expect([hydrogen, oxygen, readFuelLevel(BIG), reads]).toEqual([hydrogen, oxygen, holds(full), holds(left)]);
         const seen: number[] = [];
         expect(pauseRouteFromHelm({ now: START + 1000, capacity: BIG, apply: (level) => seen.push(level) })).toBe('paused');
         expect([hydrogen, oxygen, seen, readFuelLevel(BIG), readFuelOffRoute(BIG)]).toEqual([hydrogen, oxygen, [reads], reads, reads]);

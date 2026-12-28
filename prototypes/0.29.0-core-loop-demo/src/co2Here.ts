@@ -53,6 +53,10 @@ export function ownCo2(now = Date.now()): { has: number; room: number } | null |
   return { has: wholeCo2(held), room: wholeCo2(tank.hold - held) };
 }
 
+/** 🛢️ So much of what a tank owes it pays back at a time. (Not a whole unit: that much may never be
+ *  in it, where the station takes one out as soon as all of its tanks together have one.) */
+const PAYS_BACK = CO2_UNIT / 10;
+
 const ownTank = (air: AirHere | null): GasTank | undefined => air?.co2?.tanks.find(({ roomId }) => roomId === buildRoomId());
 
 /** 🛢️ See that the word on this module's tanks has all in it that ever came in out of gas cans and
@@ -65,7 +69,7 @@ export function settleCo2(now = Date.now()): void {
   // (One that doesn't say is of a game from before gas cans, which worked it out from the word
   // before: it has as much of that in it as the last one that said.)
   const had = tank.word?.cans ?? told?.cans ?? 0;
-  const word = withCans(tank, had, (tapped('out', 'carbondioxide') - tapped('in', 'carbondioxide')) * CO2_UNIT, now, 'in', CO2_UNIT);
+  const word = withCans(tank, had, (tapped('out', 'carbondioxide') - tapped('in', 'carbondioxide')) * CO2_UNIT, now, 'in', PAYS_BACK);
   if (word) noteTold(word);
   const there = readAtlas()[tank.roomId];
   const last = word ?? (there && told && told.at > (there.co2?.at ?? 0) ? told : undefined);

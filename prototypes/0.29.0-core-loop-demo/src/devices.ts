@@ -2727,7 +2727,10 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           }
           case 'not-docked': return 'Ship is not at rest — cannot depart from mid-flight.';
           case 'chained-berth': return chainedCopy(refusal.chainedDoors.length);
-          case 'insufficient-fuel': return `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}. ${fuelAdvice(refusal.needed, refusal.needed > capacity ? 'Fit more FUEL TANKs.' : 'REFUEL first.', now)}`;
+          // 🛢️ (readFuelOffRoute: REFUEL can do nothing about that before.)
+          case 'insufficient-fuel': return refusal.have < fuel
+            ? `Insufficient fuel — this hop needs ${refusal.needed}, and off its route the ship has ${refusal.have}: somebody who had not heard of the route filled a gas can. STOP the route (ROUTE, below), then fill up the tanks.`
+            : `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}. ${fuelAdvice(refusal.needed, refusal.needed > capacity ? 'Fit more FUEL TANKs.' : 'REFUEL first.', now)}`;
           case 'already-here': return 'The ship is already here.';
           case 'other-planet': return 'That station orbits another planet — out of range.';
           case 'no-transfer': return stationInTransit(listStationRecordsNow().find((st) => st.id === location.id) ?? {}, now)

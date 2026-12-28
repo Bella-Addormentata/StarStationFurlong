@@ -808,8 +808,8 @@ export function readPropellants(capacity = Number.POSITIVE_INFINITY): OfEach {
 export function readFuelOffRoute(capacity: number): number {
   if (!timetable()) return readFuelLevel(capacity);
   const { went, came } = tapsSince(fuelRecord() ?? EMPTY_TANKS);
-  const [now, room] = [readPropellants(capacity), tankRoom(capacity)];
-  return Math.max(0, lesser(ofEach((one) => Math.min(room[one], now[one] + came[one] - went[one]))));
+  const [now, room, { waiting }] = [readPropellants(capacity), tankRoom(capacity), readFuelAboard(capacity)];
+  return Math.max(0, lesser(ofEach((one) => Math.min(room[one], now[one] + waiting + came[one] - went[one]))));
 }
 
 /** The same, and below zero what is owing of one. `all`: with what is in tanks

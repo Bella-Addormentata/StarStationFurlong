@@ -48,7 +48,7 @@ describe('taking some out', () => {
 });
 
 describe('🛢️ what goes into gas cans and comes out of them', () => {
-  const at = (of: GasTank, had: number, cans: number, now = T + MIN): GasWord | null => withCans(of, had, cans, now, 'in', CO2_UNIT);
+  const at = (of: GasTank, had: number, cans: number, now = T + MIN): GasWord | null => withCans(of, had, cans, now, 'in', CO2_UNIT / 10);
   const of = (held: number, had: number, cans: number, hold = HOLD): GasWord | null => at(tank('a', held, 1000, hold), had, cans);
   const now = (held: number, cans: number, rate = 1000): GasWord => ({ ...word(held, rate, HOLD, T + MIN), cans });
 
@@ -66,18 +66,24 @@ describe('🛢️ what goes into gas cans and comes out of them', () => {
     expect([less.cans, at({ roomId: 'a', hold: HOLD, word: less }, less.cans!, 5000)]).toEqual([full.cans, expect.objectContaining({ cans: 5000 })]);
   });
 
-  it('is made up for by whole units and the rest at last, not by every breath, which would be a new word every second', () => {
-    let owes: GasTank = { roomId: 'a', hold: HOLD, word: { ...word(0, 1000), cans: 2500 } };
+  it('is made up for bit by bit, not with every breath, which would be a new word every second, and though others take some', () => {
+    let tanks: GasTank[] = [{ roomId: 'a', hold: HOLD, word: { ...word(0, 1000), cans: 250 } }, { roomId: 'b', hold: HOLD, word: word(0, 1000) }];
+    const tell = (words: Record<string, GasWord>): void => { tanks = tanks.map((one) => ({ ...one, word: words[one.roomId] ?? one.word })); };
     const words: Array<[number, number, number]> = [];
-    for (let now = T; now < T + 4 * HOUR; now += 1000) {
-      // (Somebody is there all the time, and says so.)
-      owes = { ...owes, word: co2Words([owes], 1000, now).a ?? owes.word };
-      const told = at(owes, owes.word!.cans!, 0, now);
+    let taken = 0;
+    for (let now = T; now < T + 3 * HOUR; now += 1000) {
+      // (Somebody is there all the time, and says so. And plants somewhere take a unit whenever there is one.)
+      tell(co2Words(tanks, 2000, now));
+      if (wholeCo2(all(tanks, now)) > 0) {
+        tell(co2Out(tanks, 1, now)!);
+        taken += 1;
+      }
+      const told = at(tanks[0], tanks[0].word!.cans!, 0, now);
       if (!told) continue;
       words.push([Math.round((now - T) / MIN), Math.round(told.held), Math.round(told.cans! / 10) * 10]);
-      owes = { ...owes, word: told };
+      tell({ a: told });
     }
-    expect(words).toEqual([[60, 0, 1500], [120, 0, 500], [150, 0, 0]]);
+    expect([words, taken]).toEqual([[[6, 0, 150], [12, 0, 50], [15, 0, 0]], 5]);
   });
 
   it('is not said by a game from before them, and what makes no sense is left out', () => {
