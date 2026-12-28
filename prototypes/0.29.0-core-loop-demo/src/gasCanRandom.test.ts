@@ -1,10 +1,10 @@
 /** 🛢️ Two modules with tanks and three players, two of them in two tabs, who lose touch with the
  *  station now and then. In a random order they fill gas cans with hydrogen, oxygen, water and
  *  CO₂ out of the tanks of the module that they are in, empty them there, pour one into another,
- *  take them to the other module on a pallet jack, make fuel of ice and burn some, and are cut off
- *  in the middle of it. Once they have all heard from each other, there is as much of each in the
- *  tanks and the cans together as there was at first, with what was made and without what was
- *  burnt, and each game reads the same. */
+ *  take them to the other module on a pallet jack, send some over through a hose, make fuel of ice
+ *  and burn some, and are cut off in the middle of it. Once they have all heard from each other,
+ *  there is as much of each in the tanks and the cans together as there was at first, with what was
+ *  made and without what was burnt, and each game reads the same. */
 
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -29,6 +29,8 @@ import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { TANKS, allTanks, pourOver, pourable } from './gasCanHere';
+import { bringOver, sendOver, sendable, tanksBeyond, type FarSide } from './hoseHere';
+import { FLOWS } from './hosePanel';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -38,6 +40,7 @@ import { inArms } from './orePack';
 import { bindShipDoc, fuelDrawDeficit, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, writeFuelLevel } from './shipDoc';
 import type { AirHere } from './stationAir';
 import { bindStationAtlasDoc, harvestIntoAtlas, pushAtlasToDoc, readAtlas } from './stationAtlas';
+import { tellTanks } from './tanksTold';
 import { bindTapsDoc, noteTaps } from './tapsDoc';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
@@ -115,6 +118,8 @@ class Station {
   /** All that there should be of each. */
   readonly all: Record<Fluid, number> = { hydrogen: 0, oxygen: 0, water: 0, carbondioxide: 0 };
   readonly made = GAMES.map(() => [0, 0]);
+  /** The other room as each game last heard of it, on its line to there. */
+  readonly lines: Y.Doc[] = [];
   game = 0;
 
   constructor(seed: number) {
@@ -159,6 +164,7 @@ class Station {
     const saved = this.saved[OF_GAME[game]][room];
     if (saved) Y.applyUpdate(doc, saved);
     [this.docs[game], this.at[game], this.there[game]] = [doc, room, !!saved];
+    delete this.lines[game];
     this.tell(game);
   }
   tell(game: number): void {
@@ -180,11 +186,29 @@ class Station {
       return !this.out[OF_GAME[game]];
     }, clock += 6_000);
     settleCo2();
+    tellTanks(true, clock, () => 0);
     this.tell(game);
     const was = this.game;
     this.play(this.arms[OF_GAME[game]]);
     if (isSettled()) this.arms[OF_GAME[game]] = this.looks[OF_GAME[game]];
     this.play(was);
+  }
+  /** The other room, by a line of this game's that may have been up for a while, or be cut off just
+   *  as something is written there. */
+  far(game: number, fresh: boolean, cut: boolean): FarSide {
+    const other = 1 - this.at[game];
+    const line = fresh || !this.lines[game] ? new Y.Doc() : this.lines[game];
+    if (fresh || !this.lines[game]) meet(line, this.rooms[other]);
+    this.lines[game] = line;
+    return {
+      roomId: roomName(other), joined: false, doc: () => line,
+      write: async (change) => {
+        change(line);
+        delete this.lines[game];
+        if (!cut) meet(line, this.rooms[other]);
+        return !cut;
+      },
+    };
   }
   /** The tab closes in the middle of this: nobody ever hears what it did to the room, but the
    *  player's pack has it. */
@@ -216,7 +240,7 @@ async function step(station: Station): Promise<void> {
   const cans = crates().filter(({ id, stands }) => isCan(id) && stands);
   const [can, other] = [cans[pick(cans.length)], cans[pick(cans.length)]];
   const at = { left: () => Infinity, editsRoom: () => true, back: noOre() };
-  const what = !station.there[game] ? 14 + pick(5) : pick(19);
+  const what = !station.there[game] ? 14 + pick(5) : pick(22);
   if (what < 8) {
     if (!can) return;
     const way = pick(2) === 0 ? 'in' : 'out';
@@ -270,10 +294,23 @@ async function step(station: Station): Promise<void> {
     const tabs = GAMES.filter((one) => OF_GAME[one] === who);
     station.looks[who] = tabs[pick(tabs.length)];
     log.push(`${who} looks at ${station.looks[who]}`);
-  } else {
+  } else if (what < 19) {
     const one = GAMES[pick(GAMES.length)];
     await station.tick(one);
     log.push(`a second goes by for ${one}`);
+  } else {
+    if (station.out[who]) return;
+    const far = station.far(game, pick(2) === 0, pick(4) === 0);
+    const there = tanksBeyond(far, far.doc()!)?.tanks ?? [];
+    const flows = FLOWS.filter((flow) => sendable(flow, allTanks(), there) > 0);
+    if (flows.length === 0 || pick(8) === 0) {
+      log.push(`${game} brings over what is on its way to ${1 - station.at[game]}: ${await bringOver(far)}`);
+      return;
+    }
+    const flow = flows[pick(flows.length)];
+    // (Of the CO₂ never all: what its tanks owed then would not show below.)
+    const most = [flow === 'carbondioxide' ? 1000 : Infinity, 1 + pick(300), 1 + pick(20)][pick(3)];
+    await orCut(async () => { log.push(`${game} sends ${JSON.stringify(await sendOver(flow, most, far, () => true))} ${flow} from ${station.at[game]}`); });
   }
 }
 
@@ -313,7 +350,7 @@ afterAll(() => {
 });
 
 it('🛢️ nothing is lost or made up, whoever pours what where, and each game reads the same', async () => {
-  let [poured, carried] = [0, 0];
+  let [poured, carried, sent] = [0, 0, 0];
   for (const seed of SEEDS) {
     const station = new Station(seed);
     const { log, all } = station;
@@ -351,11 +388,12 @@ it('🛢️ nothing is lost or made up, whoever pours what where, and each game 
     }
     poured += log.filter((line) => / pours [1-9]/.test(line)).length;
     carried += log.filter((line) => /sets down can/.test(line)).length;
+    sent += log.filter((line) => /sends {"units":[1-9]/.test(line)).length;
     // The buttons at a can say no more than there is.
     station.play(0);
     for (const tanks of allTanks()) expect(tanks.out, log.join('\n')).toBeLessThanOrEqual(Math.max(0, tanks.has));
     expect(crates().every(({ id }) => crateOf(id))).toBe(true);
   }
   // (Most of them do something.)
-  expect([poured > 8 * SEEDS.length, carried > 3 * SEEDS.length]).toEqual([true, true]);
+  expect([poured > 8 * SEEDS.length, carried > 3 * SEEDS.length, sent > 3 * SEEDS.length], `${poured}, ${carried}, ${sent}`).toEqual([true, true, true]);
 }, LIMIT_MS);

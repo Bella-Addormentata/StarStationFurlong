@@ -165,10 +165,18 @@ export function ferryTimetableIn(o: {
 export function moduleUnderWayIn(
   doc: Y.Doc,
   now: number = Date.now(),
-  sameStation: (stop: RouteStop, roomId: string) => boolean =
-    sameStationReader(directoryStationFor, (roomId) => withSharedAtlasOf(doc, readAtlas(), roomId)),
+  sameStation: (stop: RouteStop, roomId: string) => boolean = sameStationAsIn(doc),
 ): boolean {
   const ferry = ferryTimetableIn({ doc, now, sameStation });
   if (ferry === 'unread') return true;
   return ferry ? ferry.flight.status !== 'docked' : underWayIn(doc, now);
 }
+
+const sameStationAsIn = (doc: Y.Doc): ((stop: RouteStop, roomId: string) => boolean) =>
+  sameStationReader(directoryStationFor, (roomId) => withSharedAtlasOf(doc, readAtlas(), roomId));
+
+/** 🛢️ Does a ferry's timetable rule what is in the engine's tanks of the module this doc is the room
+ *  of (shipDoc.ts), as shipRoute.routeRulesFlightNow says of the live room's? It may, where that
+ *  can't be read. */
+export const routeRulesTanksIn = (doc: Y.Doc, now: number = Date.now()): boolean =>
+  ferryTimetableIn({ doc, now, sameStation: sameStationAsIn(doc) }) !== null;

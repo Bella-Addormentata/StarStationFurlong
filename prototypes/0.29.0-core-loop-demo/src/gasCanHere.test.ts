@@ -3,7 +3,7 @@
  * through a door on a pallet jack, and into another module's. At random, with several games:
  * gasCanRandom.test.ts.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
@@ -11,97 +11,28 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
-import { setAirHere, setAirLook } from './airState';
+import { setAirHere } from './airState';
 import { getJack, pickUp, setDown, settleMoves, whyStays, type Around } from './armsHere';
 import type { Cargo } from './cargo';
 import { settleCo2 } from './co2Here';
 import { MAX_CRATES } from './crates';
-import { bindCratesDoc, crateOf, crates, isFullOfCrates, loadInCans, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
-import { letOpen, mayTakeAway, moveCargo, newCrate, sendTo, settleCrates, takeAway, type AtCrate, type FindSpot } from './cratesHere';
-import { setRoomStateArrivedCheck } from './croupier';
-import { putOnHull } from './exteriorDoc';
-import { FURNITURE, type FurnitureItem } from './furniture';
-import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { crateOf, crates, isFullOfCrates, loadInCans, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
+import { letOpen, mayTakeAway, moveCargo, newCrate, sendTo, settleCrates, takeAway, type AtCrate } from './cratesHere';
+import { deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import type { Fluid } from './gasCan';
 import { TANKS, allTanks, pourOver, pourable, tanksFor } from './gasCanHere';
-import type { GasWord } from './gasWords';
-import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
-import { noMaterials } from './moduleBuild';
-import { bindModuleBuildDoc } from './moduleBuildDoc';
-import { bindMovesDoc } from './movesDoc';
+import { ann, at, beside, bo, build, can, co2Is, cy, each, enter, game, NOW, piece, play, playTanks, rooms, stores, waterTankFor } from './gasCanTestKit';
+import { noteIceFuel } from './iceFuelDoc';
 import { noOre, oreOf } from './ore';
 import { inArms } from './orePack';
-import { bindShipDoc, readFuelLevel, readPropellants, refoldFuel, writeFuelLevel } from './shipDoc';
-import { shipTanks } from './shipTanks';
-import type { AirHere } from './stationAir';
-import { bindStationAtlasDoc, harvestIntoAtlas, readAtlas } from './stationAtlas';
-import { bindTapsDoc, noteTaps, tapped } from './tapsDoc';
-import { bindWarehouseDoc } from './warehouseDoc';
-import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
+import { readFuelLevel, refoldFuel, writeFuelLevel } from './shipDoc';
+import { readAtlas } from './stationAtlas';
+import { noteTaps, tapped } from './tapsDoc';
+import { noteMelted, ownWater } from './waterDoc';
 import { setWaterBeside, waterHere } from './waterHere';
 
-const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
-const stores = new Map<string, Map<string, string>>();
-let [full, arrived] = [false, true];
-/** The modules by name, with the engine tanks and the CO₂ tanks that each has. */
-const rooms = new Map<string, { doc: Y.Doc; engine: number; co2: number }>();
-let room = '';
-
-function play(who: typeof ann): void {
-  player.me = who;
-  if (!stores.has(who.key)) stores.set(who.key, new Map([['ssf-ore-pack', JSON.stringify({ id: who.name })]]));
-}
-const piece = (id: string, kind: FurnitureItem['kind']): FurnitureItem => ({ id, kind, pos: { x: 4, z: 4 }, rot: 0, movable: true });
-const NOW = Date.now() - 60_000;
-
-function enter(id: string, copy?: Y.Doc): void {
-  const { doc, engine } = rooms.get(id)!;
-  const here = copy ?? doc;
-  room = id;
-  bindModuleBuildDoc(here, id);
-  bindWaterDoc(here);
-  bindFurnitureDoc(here);
-  bindCratesDoc(here);
-  bindMovesDoc(here);
-  bindWarehouseDoc(here);
-  bindShipDoc(here);
-  bindIceFuelDoc(here);
-  bindTapsDoc(here);
-  bindStationAtlasDoc(here, { roomId: id, isPassagePublic: () => true });
-  FURNITURE.splice(0, FURNITURE.length, ...Array.from({ length: engine }, (_, i) => piece(`tank-${i}`, 'fuel-tank')));
-  harvestIntoAtlas({ roomId: id, name: id, doors: [] });
-  look();
-}
-/** The air of a station that is this module alone, as main.ts works it out. */
-function look(): void {
-  const { co2 } = rooms.get(room)!;
-  const word = readAtlas()[room]?.co2;
-  setAirHere({ co2: { held: word?.held ?? 0, hold: co2, scrubs: 0, rate: 0, tanks: [{ roomId: room, hold: co2, ...(word && { word }) }] } } as unknown as AirHere);
-}
-function build(id: string, { engine = 3, co2 = 0 } = {}): void {
-  rooms.set(id, { doc: new Y.Doc(), engine, co2 });
-  enter(id);
-  writeFurnitureItem(piece('sofa', 'sofa-back'));
-  writeFurnitureItem(piece('computer', 'wall-computer'));
-}
-/** The word on this module's CO₂. */
-const co2Is = (held: number, more: Partial<GasWord> = {}): void => {
-  const { doc, co2 } = rooms.get(room)!;
-  const atlas = doc.getMap('atlas');
-  atlas.set(room, { ...(atlas.get(room) as object), roomId: room, name: room, doors: {}, updatedAt: Date.now(), co2: { held, hold: co2, rate: 0, at: NOW, ...more } });
-  look();
-};
-const beside: FindSpot = () => ({ x: 1, z: 2 });
-const at = (over: Partial<AtCrate> = {}): AtCrate => ({ left: () => Infinity, editsRoom: () => true, back: noOre(), ...over });
-function can(when = 5): string {
-  const put = newCrate(beside, when, 'can');
-  if (typeof put === 'string') throw new Error(put);
-  return put.id;
-}
 const inIt = (id: string): Record<string, number> => Object.fromEntries(Object.entries(crateOf(id)!.ore).filter(([, n]) => n > 0));
 const owes = (id: string): Record<string, number> => Object.fromEntries(Object.entries(crateOf(id)!.owes).filter(([, n]) => n > 0));
-const holds = (): number => shipTanks().length * 100;
-const each = (): [number, number] => { const { hydrogen, oxygen } = readPropellants(holds()); return [hydrogen, oxygen]; };
 const tanks = (kind: Fluid): unknown[] => { const { has, out, room: free, kept } = tanksFor(kind); return [has, out, free, kept]; };
 const fill = (id: string, kind: Fluid, most = Infinity, here = at()) => pourOver(id, 'in', kind, most, here);
 const empty = (id: string, kind: Fluid, most = Infinity, here = at()) => pourOver(id, 'out', kind, most, here);
@@ -116,32 +47,7 @@ async function take(id: string, to: string): Promise<string> {
   return down.id;
 }
 
-const before = FURNITURE.splice(0);
-afterAll(() => {
-  FURNITURE.splice(0, FURNITURE.length, ...before);
-  setAirHere(null);
-  setAirLook(() => {});
-});
-beforeEach(() => {
-  stores.clear();
-  rooms.clear();
-  [full, arrived] = [false, true];
-  vi.stubGlobal('localStorage', {
-    getItem: (k: string) => stores.get(player.me.key)!.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      if (full && k === 'ssf-ore-pack') throw new Error('quota');
-      stores.get(player.me.key)!.set(k, v);
-    },
-    removeItem: (k: string) => { stores.get(player.me.key)!.delete(k); },
-  });
-  vi.stubGlobal('navigator', {});
-  setRoomStateArrivedCheck(() => arrived);
-  setAirLook(look);
-  setWaterBeside([]);
-  play(ann);
-  build('shuttle');
-  build('ferry');
-});
+playTanks(player);
 
 describe('hydrogen and oxygen', () => {
   it('go into a can as far as they were made of ice there, and what REFUEL gives stays in the ship', async () => {
@@ -230,11 +136,9 @@ describe('hydrogen and oxygen', () => {
 });
 
 describe('water and CO₂', () => {
-  const tankFor = (id: string): void => putOnHull(rooms.get(id)!.doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
-
   it('💧 is what went into the module and no pool needs, and it is there for whoever builds or pours it in elsewhere', async () => {
     expect(allTanks().find(({ kind }) => kind === 'water')).toEqual({ kind: 'water', has: 0, holds: 0, out: 0, room: 0 });
-    for (const id of ['shuttle', 'ferry']) { tankFor(id); enter(id); }
+    for (const id of ['shuttle', 'ferry']) { waterTankFor(id); enter(id); }
     noteMelted('Zoe', 60);
     const id = can();
     expect(await fill(id, 'water')).toBe(50);
@@ -304,7 +208,7 @@ describe('water and CO₂', () => {
   });
 
   it('💧 is counted on from what the module has down, where the pack has lost its count, as v0.60.0 drops it', async () => {
-    tankFor('ferry');
+    waterTankFor('ferry');
     enter('ferry');
     noteMelted('Zoe', 60);
     const id = can();
@@ -447,12 +351,12 @@ describe('a can', () => {
 
   it('stays as it is where nothing can be written down, or there is no telling whose tanks it would be', async () => {
     const id = can();
-    full = true;
+    game.full = true;
     expect([await fill(id, 'hydrogen'), inIt(id), each()]).toEqual(['unsaved', {}, [300, 300]]);
-    full = false;
-    arrived = false;
+    game.full = false;
+    game.arrived = false;
     expect(await fill(id, 'hydrogen')).toBe('coming');
-    arrived = true;
+    game.arrived = true;
     deleteFurnitureItem(id);
     expect(await fill(id, 'hydrogen')).toBe(0);
     rooms.set('', rooms.get('ferry')!);
@@ -472,7 +376,7 @@ describe('what a player was cut off from writing', () => {
 
   it('is written down on their next visit, in the tanks and in the can', async () => {
     build('garden', { co2: 48_000 });
-    putOnHull(rooms.get('garden')!.doc, { side: 'ridge', across: 3, long: 12, along: 0, kind: 'water', took: noMaterials(), job: 'hub@1' });
+    waterTankFor('garden');
     enter('garden');
     noteIceFuel('Zoe', 300);
     noteMelted('Zoe', 40);

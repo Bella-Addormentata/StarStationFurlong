@@ -478,6 +478,8 @@ import {
 import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
+import { createHoseUI } from "./hoseUI";
+import { tellTanks } from "./tanksTold";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, readFittings, readHullPanels, readHullTanks, subscribeExterior } from "./exteriorDoc";
 import {
@@ -3271,6 +3273,18 @@ const gateLink = createGateLink({
 });
 installGateLink(gateLink);
 
+/** 🛢️ The hose at a door (hoseUI.ts) has a line of its own to the room behind it, for as
+ *  long as the player holds it. */
+const hoseLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+const hose = createHoseUI({
+  beyond: () => world?.dockingSystem?.beyondOpenDoor() ?? null,
+  editsRoom: () => canEditRoom().ok,
+  link: hoseLink,
+});
+
 /** 🛂 The asks for a gate of this room its owner was told of. */
 let asksTold: ReadonlySet<string> = new Set();
 /** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
@@ -3311,6 +3325,9 @@ function tendBuilds(): void {
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
     settleCo2();
+    tellTanks([...readAllDoors().values()].some(({ paired }) => paired));
+    hose.tend();
+    world?.dockingSystem?.tendHose();
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
@@ -4763,6 +4780,7 @@ async function joinRoomAtEpoch(
   // 🚏🤖 …and the gate keeper hangs up on the last room's ferries.
   gateKeeper.reset();
   gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
+  hoseLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5607,6 +5625,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   // 🚏🤖 The gate keeper's sessions to ferries end with the room too.
   gateKeeper.reset();
   gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
+  hoseLink.close(); // 🛢️ …and the hose's to the tanks next door
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
@@ -7693,6 +7712,7 @@ function wireAdapterTransit(): void {
   // 🚏🤖 …and so do the gate keeper's sessions to ferries.
   roomSessionDeps = farWriteDeps;
   world.dockingSystem?.onFarDockWrite(farDockWrite);
+  world.dockingSystem?.setHose(hose);
   // 🛂 …and a gate BY PERMISSION that turns the door panel's DOCK away is
   // asked for over the line to its room (docking.ts askForBerth). A gate of
   // this captain's own clears the ship as it is asked.
