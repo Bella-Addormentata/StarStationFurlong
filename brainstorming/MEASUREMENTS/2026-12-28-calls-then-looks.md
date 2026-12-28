@@ -1,8 +1,8 @@
 # Calls for a while, then looks at the DHT, 2026-12-28
 
-> **What this is:** the runs behind the change that ends the calls to computers that never answer (`calls.rs`). First 49 runs with throwaway variants of the node, to see what each way of calling less would cost. Then 14 runs with the change itself and its real times.
+> **What this is:** the runs behind the change that ends the calls to computers that never answer (`calls.rs`). First 49 runs with throwaway variants of the node, to see what each way of calling less would cost. Then 15 runs with the change itself and its real times.
 >
-> **Result:** a computer that comes back while the others still call it is linked after 0.4 s, as before. One that comes back later, when they have stopped, is linked after 17 to 27 s: their next look at the DHT sees its new record. Its router gets about 33 packets a minute for 19 minutes after it went off, and then none. Before, it got them for as long as the room named it.
+> **Result:** a computer that comes back while the others still call it is linked after 0.4 s, as before. One that comes back later, when they have stopped, is linked after 17 to 30 s: their next look at the DHT sees its new record, or its own knock gets it in. Its router gets about 33 packets a minute for 19 minutes after it went off, and then none. Before, it got them for as long as the room named it.
 >
 > **How to read it:** a call is a dial of the node: eight attempts, over after some four and a half minutes where nobody answers. A look is one question to the DHT for a computer's address record, and no packet to the computer. Times count from the start of the node that comes back. "Stayed" is the computer that was on all the time. IP addresses and node ids are left out.
 
@@ -40,12 +40,14 @@ The node as this pull request builds it, with its real times: calls for 15 minut
 | Back after 21 min, the one that stayed has the change, the other one **the node as it was** | **26.9 s** | The look |
 | Back after 21 min, the one that stayed is **the node as it was** | **0.3 s** | It never stopped calling |
 | Back after **45 min** | **24.4 s** | The look. Nothing had come to its router for 26 minutes |
+| Back after **75 min**, when the looks come every 4 minutes | **30.4 s** | Its own knock. It calls for its first 15 minutes, as every computer does that has just started, and its call knocked after 3 s. The one that stayed looks for knocks every 30 s: it read this one, opened its router, and the call that was running got in. Its next look at the record had not come yet |
 | **No internet for 10 min** at one of two, both games left running | **0.4 s** after it was back | Both were still calling |
 | **No internet for 25 min**, room list off | **3.9 s** | The other one had stopped calling. The one that was cut off called all the time, as it does while its DHT is silent. Its knock opened the other's router |
 | The same, room list on | **2 min 4 s** | The same. The knock of the call that was running had not been stored, and a call knocks again only after two minutes |
 
-- **The look sees a record that one DHT node holds.** In the seven runs of two computers with a return after 21 minutes, the new record was on one of the eight DHT nodes and the record from before on the other seven, for all of the 90 s that were watched. In the six of them that the look linked, it saw the new one. (After 7 and after 45 minutes the new record was on all eight.)
-- **What gets to the router of the computer that is off:** about 33 packets a minute (0.66 kB/s) for 19 minutes, 625 packets and 0.75 MB in all, and then nothing: in the run of 45 minutes not one packet in the 26 minutes that were left. The node of before sent the same, and went on (the run in which it stayed: 678 packets in the 21 minutes, and no end).
+- **The look sees a record that one DHT node holds.** In the seven runs of two computers with a return after 21 minutes, the new record was on one of the eight DHT nodes and the record from before on the other seven, for all of the 90 s that were watched. In the six of them that the look linked, it saw the new one. (After 7, 45 and 75 minutes the new record was on all eight.)
+- **What gets to the router of the computer that is off:** about 33 packets a minute (0.66 kB/s) for 19 minutes, 625 packets and 0.75 MB in all, and then nothing: in the run of 45 minutes not one packet in the 26 minutes that were left, and in the run of 75 minutes not one in the 56. The node of before sent the same, and went on (the run in which it stayed: 678 packets in the 21 minutes, and no end).
+- **Chia was off in every run.** A computer whose player turned LIST ME on is also sent to by the chain's holds, three minutes in about every ten for as long as its listing stands (`chia_watch.rs`). The rule leaves those alone. They skip a computer that a dial is running for, so by the code the endless calls kept them from running, and they run where the calls have stopped. That was not run.
 - **When the calls stop:** the log says `is not called again for now` 15 min 30 s after the computer went off. The call that is running then goes on to its end, so the last packet leaves after 19 minutes.
 - **An outage is the slow case.** A computer whose internet was down has the record it had. The others cannot see in a look that it is back, so it has to get to them. Its own calls and their knock do that: within seconds, or after the two minutes that a running call waits before it knocks again.
 
