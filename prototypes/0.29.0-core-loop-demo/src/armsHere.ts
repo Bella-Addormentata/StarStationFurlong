@@ -93,9 +93,9 @@ function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boole
   return furniture.length === 0 || furniture[0] === id;
 }
 
-/** Why this piece stays where it is, or null. A crate, 🛢️ or a gas can, is taken by who may open it, 📮 and by
- *  anybody if it is sent somewhere (freight.ts), a jack by anybody, and the rest of the
- *  furniture by who may edit the room. */
+/** Why this piece stays where it is, or null. A crate, 🛢️ or a gas can, is taken by who may open
+ *  it, 📮 and by anybody if it is sent somewhere (freight.ts), a jack by anybody, and the rest
+ *  of the furniture by who may edit the room. */
 function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { editsRoom, inUse, kept }: Lifting, jack: boolean): Stays | null {
   const piece = all.get(id);
   if (!piece) return 'gone';

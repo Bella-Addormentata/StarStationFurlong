@@ -18,9 +18,10 @@
  * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
  * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
  * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
- * (swapsHere.ts). 🛢️ So is a gas can, which has hydrogen, oxygen, water or CO₂ in it, out of the
- * tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent somewhere, for whoever goes there to take it along
- * (freight.ts), and what they get for that is in one of their own, too (payHere.ts).
+ * (swapsHere.ts). 🛢️ So is a gas can, which has hydrogen, oxygen, water or CO₂ in it, out of
+ * the tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent
+ * somewhere, for whoever goes there to take it along (freight.ts), and what they get for that
+ * is in one of their own, too (payHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */

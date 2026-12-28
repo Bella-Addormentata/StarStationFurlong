@@ -4,8 +4,8 @@
  * too, until it is set down.
  *
  * 🛒 With a pallet jack it moves what is too big or too heavy for that: a sofa, a machine, a
- * full crate, 🛢️ a gas can (gasCan.ts). The jack is a piece of furniture itself. Who has it by the handle has it "in
- * their arms", and what is on its forks with it.
+ * full crate, 🛢️ a gas can (gasCan.ts). The jack is a piece of furniture itself. Who has it by
+ * the handle has it "in their arms", and what is on its forks with it.
  *
  * A piece of furniture is a record in its room's doc, and nobody can write in two rooms' docs
  * at once. So what is picked up leaves the room for the player's own pack (orePack.ts), as

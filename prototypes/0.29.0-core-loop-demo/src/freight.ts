@@ -1,8 +1,8 @@
 /**
- * 📮 Freight: a crate that whose it is sends somewhere, 🛢️ or a gas can. It gets the name of a stop on it that a
- * ferry calls at, and anybody who goes there may take it along, on that ferry or some other way,
- * and set it down there. (A ferry stops only while somebody rides along, so there is always a
- * player to do it.) What is in it stays shut to who may not open it.
+ * 📮 Freight: a crate that whose it is sends somewhere, 🛢️ or a gas can. It gets the name of a
+ * stop on it that a ferry calls at, and anybody who goes there may take it along, on that ferry
+ * or some other way, and set it down there. (A ferry stops only while somebody rides along, so
+ * there is always a player to do it.) What is in it stays shut to who may not open it.
  *
  * It may pay: whoever takes it there gets some of what is in it, as much as its owner says, right
  * as they set it down. So nobody has to be there for it, and nobody owes anybody anything.

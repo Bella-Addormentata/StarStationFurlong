@@ -128,6 +128,24 @@ describe('the PACK page', () => {
     expect(words({ crates: [crate('crate-a', { owes: oreOf({ iron: 4 }), stands: false })], mayPutOut }))
       .toMatch(/· 0 \/ 50 It is empty\. 4 iron ore came out of it twice\. What goes in next makes up for that first\. It was put away\. PUT IT OUT$/);
   });
+
+  it('🛢️ lists the gas cans here below the crates, how full they are and with what', () => {
+    const can = (n: number, inside: Record<string, number>, over: Partial<Crate> = {}): Crate => crate(`can-${n}`, { ore: { ...noOre(), ...inside }, ...over });
+    const cans = [can(1, { hydrogen: 800 }), can(2, { water: 9 }, { label: { by: bo, at: 2, opens: 'all' } }), can(3, {}, { label: { by: bo, at: 3, opens: [] } })];
+    const said = words({ crates: [cans[0], crate('crate-a', { ore: oreOf({ ice: 7 }) }), ...cans.slice(1)] });
+    expect(said).toMatch(/A gas can holds 1,000 hydrogen or oxygen, or 50 water or CO₂, out of a module’s tanks\. .+ CRATES IN THIS ROOM · 1 YOUR CRATE · 7 \/ 50 7 ice\. Only you can open it\. GAS CANS IN THIS ROOM · 3 /);
+    expect(said.split('GAS CANS IN THIS ROOM · 3 ')[1]).toBe([
+      'YOUR GAS CAN · 80% FULL 800 hydrogen. Only you can open it.', 'BO &lt;B&gt;’S GAS CAN · 18% FULL 9 water. Everybody here can open it.',
+      'BO &lt;B&gt;’S GAS CAN · 0% FULL It is empty. Only Bo &lt;b&gt; can open it. You can put something in.'].join(' '));
+    // One that was put away comes out again for who may do that, and is not on the page for anybody else.
+    const away = can(1, { oxygen: 40 }, { stands: false });
+    expect([buttons({ crates: [away], mayPutOut: () => true }), words({ crates: [away], mayPutOut: () => true }).split('· 1 ')[1], words({ crates: [away] }).includes('GAS CANS IN')]).toEqual([
+      ['pick', 'jack', 'new', 'can', 'out:can-1'], 'YOUR GAS CAN · 4% FULL 40 oxygen. It was put away, with what is in it. PUT IT OUT', false]);
+    // 📮 One that is sent somewhere has the way to it.
+    const to = { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 };
+    expect([buttons({ crates: [can(4, { water: 50 }, { label: { by: bo, at: 4, opens: [], to } })] }), outRefusal('no floor', 'gas can')])
+      .toEqual([['pick', 'jack', 'new', 'can', 'go:can-4'], 'There is no free floor for a gas can here.']);
+  });
 });
 
 describe('giving some of what is in the pack to somebody', () => {
@@ -354,6 +372,26 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('🛢️ puts a gas can down, and out again', async () => {
+    const { deps, show } = phone();
+    show();
+    await press('can');
+    const [{ id, stands, label }] = crates();
+    expect([id, stands, label.by, readAllFurniture().get(id)?.kind]).toEqual([expect.stringMatching(/^can-\w+$/), true, ann, 'gas-can']);
+    expect(deps.done.mock.calls).toEqual([['🛢️ Your gas can is down. Walk up to it to fill it out of this module’s tanks. A pallet jack takes it along.']]);
+    expect(reads()).toContain('GAS CANS IN THIS ROOM · 1 YOUR GAS CAN · 0% FULL It is empty. Only you can open it.');
+    // Another player put it away with something in it.
+    noteCrateCount(id, 'p', { in: { ...noOre(), water: 25 }, out: noOre() });
+    deleteFurnitureItem(id);
+    show();
+    expect(reads()).toContain('YOUR GAS CAN · 50% FULL 25 water. It was put away, with what is in it. PUT IT OUT');
+    await press(`out:${id}`);
+    expect([crateOf(id)?.stands, deps.done.mock.calls[1]]).toEqual([true, ['🛢️ The gas can is out again.']]);
+    deps.find.mockReturnValue(null as never);
+    await press('can');
+    expect([crates().length, deps.done.mock.calls.length, reads().includes('There is no free floor for a gas can here.')]).toEqual([1, 2, true]);
   });
 
   it('🧬 gives back what they left here as they beamed out, and says where else something is', async () => {

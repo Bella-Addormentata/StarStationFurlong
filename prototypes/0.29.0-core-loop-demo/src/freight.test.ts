@@ -148,4 +148,18 @@ describe('what players hear of it', () => {
     expect(freightWords({ kind: 'took', id: 'crate-1', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy took your crate for Moon base along.');
     expect(freightWords({ kind: 'there', id: 'crate-1', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy brought your crate to Moon base.');
   });
+
+  it('🛢️ of a gas can, by that name, with what is in that', () => {
+    const can = (says: CrateLabel): Crate => ({ ...crate(says), id: 'can-1', ore: { ...noOre(), hydrogen: 1000 } });
+    expect([sentWords(can(going), 'bo-key'), sentWords(can(there), 'bo-key'), sentWords(can(there), 'ann-key'), arrivedWords(can(there))]).toEqual([
+      '📮 Ann sends you a gas can to Moon base: 1,000 hydrogen.', '📮 Cy brought you a gas can from Ann: 1,000 hydrogen.', '📮 Cy brought your gas can here: 1,000 hydrogen.',
+      "📮 Ann's gas can has arrived. Thank you for bringing it!"]);
+    const here = (...crates: Crate[]): string => freightWords({ kind: 'here', place: moon, crates }, 'bo-key');
+    expect([here(can(going)), here(can(going), can(going)), here(can(going), crate(going))]).toEqual([
+      "📮 Ann's gas can is for this stop, Moon base. Take it along as you go out.",
+      '📮 2 gas cans in here are for this stop, Moon base. Take one along as you go out.',
+      '📮 2 crates and gas cans in here are for this stop, Moon base. Take one along as you go out.']);
+    expect((['took', 'there'] as const).map((kind) => freightWords({ kind, id: 'can-1', place: moon, who: cy }, 'ann-key')))
+      .toEqual(['📮 Cy took your gas can for Moon base along.', '📮 Cy brought your gas can to Moon base.']);
+  });
 });

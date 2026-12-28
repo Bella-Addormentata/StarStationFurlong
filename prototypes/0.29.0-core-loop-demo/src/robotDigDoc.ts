@@ -242,10 +242,11 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
   return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** 📦 What the ship has aboard beside the robots' ore: units of ore in its crates, 🛢️ what is in its
- *  gas cans, in units like those, 🧱 and building materials, in crates or not, that no build aboard will use. (What one will is as
- *  good as part of the ship, or a small one could never get enough aboard to be made longer.)
- *  Where nobody can tell how many those are, they are more than any ship can carry. */
+/** 📦 What the ship has aboard beside the robots' ore: units of ore in its crates, 🛢️ what is
+ *  in its gas cans, in units like those, 🧱 and building materials, in crates or not, that no
+ *  build aboard will use. (What one will is as good as part of the ship, or a small one could
+ *  never get enough aboard to be made longer.) Where nobody can tell how many those are, they
+ *  are more than any ship can carry. */
 function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number; cans: number } {
   const [crated, spare] = [allInCrates(doc), spareIn(doc)];
   const made = asCargo(partsIn(crated));
