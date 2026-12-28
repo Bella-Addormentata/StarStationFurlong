@@ -425,6 +425,24 @@ describe('NetworkProvider — the room cap (#231 N8 / P6b)', () => {
     await prefetch.disconnect();
   });
 
+  it("says of a record that is everybody's that it is one, and tells only this computer's own node", async () => {
+    const opened = async (boot: RoomBootstrap): Promise<Record<string, unknown>[]> => {
+      const wt = new FakeTransport();
+      wt.acceptHandshake();
+      queueTransports(wt);
+      const provider = new NetworkProvider();
+      provider.markCommons();
+      await provider.connect(boot);
+      await settle();
+      await provider.disconnect();
+      return caps(wt);
+    };
+    // No posture is asked for: it is public whoever opens it.
+    const board: RoomBootstrap = { ...BOOT, roomKeyB64: 'a2V5', memberHints: [{ irohNodeId: 'host' }] };
+    expect(await opened(board)).toEqual([{ roomKeyB64: 'a2V5', publicRoom: true, seq: expect.any(Number), shareCard: true, commons: true }]);
+    expect(await opened({ ...board, wtUrl: 'https://host.example:4443' })).toEqual([]);
+  });
+
   it("tells a room's key to this computer's own node, and to no other computer's", async () => {
     // A page with no node beside it joins through the one that its pass names, and may know the room's key better than that pass does.
     for (const [wtUrl, told] of [['https://192.0.2.7:4443', 0], ['https://host.example:4443', 0], ['https://localhost:4443', 2], ['https://[::1]:4443', 2]] as const) {

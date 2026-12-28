@@ -379,6 +379,7 @@ import { ARCADE_CABINET_KINDS, FURNITURE } from "./furniture";
 import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
+import { initMarketBoard } from "./marketBoard";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -4366,6 +4367,17 @@ async function joinRoomAtEpoch(
       resolve: resolveBridgeBootstrap,
       myName: () => getPlayerName(),
     });
+    /** Computers that may have open what is everybody's (the lobby chat, the
+     *  market's board): friends first, then other contacts, then the mesh. */
+    const knownHints = (): RoomMemberHint[] => {
+      const out: RoomMemberHint[] = [];
+      for (const c of listContacts().sort((a, b) => Number(b.friend) - Number(a.friend))) {
+        const h = c.hints as RoomMemberHint | undefined;
+        if (h && typeof h.irohNodeId === "string") out.push(routeHint(h));
+      }
+      for (const p of dialCandidates()) if (p.hints) out.push(routeHint(p.hints));
+      return out;
+    };
     // 💬 Chat rooms (the desk's CHAT ROOMS): the DM transport, our node's
     // route (no card) for invites, and where the lobby can start dialing.
     initChatRooms({
@@ -4375,15 +4387,13 @@ async function joinRoomAtEpoch(
         const hint = localFingerprint ? getLocalNodeHint(localFingerprint) : null;
         return hint ? routeHint(hint) : null;
       },
-      lobbyHints: () => {
-        const out: RoomMemberHint[] = [];
-        for (const c of listContacts().sort((a, b) => Number(b.friend) - Number(a.friend))) {
-          const h = c.hints as RoomMemberHint | undefined;
-          if (h && typeof h.irohNodeId === "string") out.push(routeHint(h));
-        }
-        for (const p of dialCandidates()) if (p.hints) out.push(routeHint(p.hints));
-        return out;
-      },
+      lobbyHints: knownHints,
+    });
+    // 📋 The market's board: one shared document too, open while somebody looks at it.
+    initMarketBoard({
+      resolve: resolveBridgeBootstrap,
+      myName: () => getPlayerName(),
+      hints: knownHints,
     });
     setModuleChatSource({
       roomId: () => yjsSync?.roomId ?? null,

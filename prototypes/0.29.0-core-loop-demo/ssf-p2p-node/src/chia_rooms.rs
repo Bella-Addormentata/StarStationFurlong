@@ -94,6 +94,12 @@ pub struct ChiaRoomCap {
     /// session's `seq` and Share Card. Under the same key the pass's cards
     /// count beside such a cap ([`ingest_room_cap`]). Never persisted.
     pub prefetch: bool,
+    /// 🌐 This is no module but a record that is everybody's, as the page's lobby
+    /// chat and the board of its market are: each game works the key out for
+    /// itself. Nobody owns it and its doc never says so, by which the node tells
+    /// a room's state elsewhere (`the_room_is_in` in main.rs): whoever has it
+    /// open is in, and is a way in for others (room_list.rs). Always public.
+    pub commons: bool,
 }
 
 impl ChiaRoomCap {
@@ -104,6 +110,7 @@ impl ChiaRoomCap {
             && self.share_card == other.share_card
             && self.pass_private == other.pass_private
             && self.prefetch == other.prefetch
+            && self.commons == other.commons
     }
 
     /// Should the reader (rung-6 resolve, P1 watcher) read this room's hint?
@@ -148,6 +155,9 @@ struct RoomCapPayload {
     /// [`ChiaRoomCap::prefetch`].
     #[serde(default)]
     prefetch: bool,
+    /// See [`ChiaRoomCap::commons`]. Absent from a page that predates it.
+    #[serde(default)]
+    commons: bool,
     /// The player's switch "List my computer in the rooms it holds"
     /// ([`cap_lists_computer`]). Absent from a page that predates it.
     #[serde(default)]
@@ -212,7 +222,7 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
     // review round 9); the bundled key is public space all the
     // same. Its `seq` is 0 so any cap of the primary session replaces it, save
     // where it stands in the place of one (ingest_room_cap).
-    let public_room = if is_bundled_room_key(&room_key) {
+    let public_room = if is_bundled_room_key(&room_key) || parsed.commons {
         Some(true)
     } else if parsed.prefetch {
         None
@@ -227,6 +237,7 @@ pub fn parse_room_cap(payload: &[u8]) -> Option<ChiaRoomCap> {
         restored: false,
         pass_private: parsed.pass_private && !parsed.member_cards.is_empty(),
         prefetch: parsed.prefetch,
+        commons: parsed.commons,
     })
 }
 
@@ -555,6 +566,9 @@ struct PersistedCap {
     /// Absent (on) in files written before #231 P6b.
     #[serde(rename = "shareCard", default = "default_true")]
     share_card: bool,
+    /// Absent (off) in files written before there was any.
+    #[serde(default)]
+    commons: bool,
 }
 
 fn cap_path(room_id: &str) -> std::path::PathBuf {
@@ -572,6 +586,7 @@ pub fn persist_room_cap(room_id: &str, cap: &ChiaRoomCap) {
         chia_mode: false,
         public_room: cap.public_room,
         share_card: cap.share_card,
+        commons: cap.commons,
     };
     let written = std::fs::create_dir_all("rooms")
         .map_err(|e| format!("cannot create rooms/: {e}"))
@@ -621,7 +636,7 @@ pub fn load_persisted_caps() -> Vec<(String, ChiaRoomCap)> {
             eprintln!("💾 cap persist: bad room key in {name}");
             continue;
         };
-        let public_room = if is_bundled_room_key(&room_key) { Some(true) } else { parsed.public_room };
+        let public_room = if is_bundled_room_key(&room_key) || parsed.commons { Some(true) } else { parsed.public_room };
         out.push((
             room_id,
             ChiaRoomCap {
@@ -632,6 +647,7 @@ pub fn load_persisted_caps() -> Vec<(String, ChiaRoomCap)> {
                 restored: true,
                 pass_private: false,
                 prefetch: false,
+                commons: parsed.commons,
             },
         ));
     }
@@ -876,6 +892,7 @@ mod tests {
             restored: false,
             pass_private: false,
             prefetch: false,
+            commons: false,
         };
         assert!(private.may_share_card(), "a private room shares (and files the peers' cards)");
         assert!(private.may_use_cards());
@@ -1090,7 +1107,7 @@ mod tests {
         // The persisted shape carries it, and a file from before P6b (no
         // shareCard) loads as on.
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
-        let written = PersistedCap { room_key_b64: b64.clone(), chia_mode: false, public_room: Some(false), share_card: false };
+        let written = PersistedCap { room_key_b64: b64.clone(), chia_mode: false, public_room: Some(false), share_card: false, commons: false };
         let text = serde_json::to_string(&written).unwrap();
         assert!(text.contains("\"shareCard\":false"));
         // A node rolled back to a build before stage 4 PR 12 cannot parse a
@@ -1104,6 +1121,25 @@ mod tests {
         // A file without `chiaMode` loads too: nothing reads the field.
         let newer: PersistedCap = serde_json::from_str(&format!("{{\"roomKeyB64\":\"{b64}\",\"publicRoom\":false}}")).unwrap();
         assert!(newer.share_card && newer.public_room == Some(false));
+    }
+
+    /// 🌐 The lobby chat and the board of the market: everybody's, so public
+    /// whatever else the cap says, also after a restart. A cap or a file from
+    /// before there was any is a room's.
+    #[test]
+    fn what_is_everybodys_is_public_and_says_so_in_the_cap_and_its_file() {
+        let key = [4u8; 32];
+        let cap = parse_room_cap(&payload(key, ",\"publicRoom\":false,\"commons\":true")).unwrap();
+        assert!(cap.commons && cap.public_room == Some(true));
+        assert!(!cap.may_read() && !cap.may_use_cards() && !cap.may_share_card(), "nothing on Chia is read for it, and no card used");
+        let room = parse_room_cap(&payload(key, ",\"publicRoom\":true")).unwrap();
+        assert!(!room.commons && !room.same_posture(&cap));
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
+        let written = PersistedCap { room_key_b64: b64.clone(), chia_mode: false, public_room: cap.public_room, share_card: true, commons: cap.commons };
+        let back: PersistedCap = serde_json::from_str(&serde_json::to_string(&written).unwrap()).unwrap();
+        assert!(back.commons);
+        let older: PersistedCap = serde_json::from_str(&format!("{{\"roomKeyB64\":\"{b64}\",\"publicRoom\":true}}")).unwrap();
+        assert!(!older.commons);
     }
 
     #[test]

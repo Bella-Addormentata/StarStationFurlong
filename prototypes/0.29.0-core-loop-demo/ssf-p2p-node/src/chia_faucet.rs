@@ -2269,6 +2269,7 @@ mod tests {
             restored: false,
             pass_private: false,
             prefetch: false,
+            commons: false,
         };
         let rooms = Mutex::new(HashMap::from([("home-abc".to_string(), cap)]));
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
