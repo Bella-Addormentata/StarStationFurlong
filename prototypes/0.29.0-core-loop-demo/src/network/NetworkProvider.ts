@@ -97,6 +97,8 @@ export class NetworkProvider implements NetworkProviderPort {
    *  to (roomPasses.ts), with no posture probe: its cap says so, carries the
    *  pass's cards and arms nothing. */
   #passPrefetch = false;
+  /** 🌐 This provider holds a record that is everybody's (markCommons). */
+  #commons = false;
   /** Last cap `seq` sent (see roomCap.ts): caps ride separate streams. */
   #capSeq = 0;
   /** Settles when the live session's transport closes under it (whenLinkLost);
@@ -315,7 +317,8 @@ export class NetworkProvider implements NetworkProviderPort {
    *  the installed probe (`null` while the probe cannot say yet, #272 review
    *  round 3); a provider with no probe sends no cap at all — see the guard
    *  below — except a pass prefetch's (`markPassPrefetch`, round 9), whose
-   *  cap says unknown. Same `[u32-LE len][JSON]`
+   *  cap says unknown, and that of a record that is everybody's
+   *  (`markCommons`). Same `[u32-LE len][JSON]`
    *  framing the node reads on every browser->node stream. */
   async sendRoomCap(roomId: string, roomKeyB64: string): Promise<void> {
     if (!this.#wt || this.#mode === 'offline') return;
@@ -338,16 +341,19 @@ export class NetworkProvider implements NetworkProviderPort {
     // unknown and carries the pass's cards, and the node lets it replace no
     // cap the primary session sent, save one that came under another room
     // key and never learnt the posture (`gives_way` in chia_rooms.rs).
+    // The other one is a record that is EVERYBODY'S: public whoever opens it.
     const prefetch = this.#passPrefetch;
-    if (!this.#publicRoomProbe && !prefetch) return;
+    const commons = this.#commons;
+    if (!this.#publicRoomProbe && !prefetch && !commons) return;
     try {
-      const publicRoom = prefetch ? null : this.#publicRoomProbe!(roomId);
+      const publicRoom = commons ? true : prefetch ? null : this.#publicRoomProbe!(roomId);
       this.#capSeq = nextCapSeq(this.#capSeq);
       // #231 P6b: the room's share-my-card toggle and the cards its pass
       // carries for its members (this session's boot, when it is this room's).
       const boot = this.#boot;
       const memberCards = boot?.roomId === roomId ? memberCardsOf(boot.memberHints) : [];
       const payload = buildRoomCapPayload(roomKeyB64, publicRoom, this.#capSeq, readShareCard(roomId), memberCards, prefetch);
+      if (commons) payload.commons = true;
       if (this.#listedProbe && !prefetch) payload.listed = this.#listedProbe();
       // 🚪 The player waits for this room: said at each send while they do,
       // by a pass prefetch too, and left out otherwise.
@@ -404,6 +410,16 @@ export class NetworkProvider implements NetworkProviderPort {
    *  and the room's key, so the welcome room's beacon fall-through knows it. */
   markPassPrefetch(): void {
     this.#passPrefetch = true;
+  }
+
+  /** 🌐 This provider holds a record that is everybody's: the lobby chat, or
+   *  the market's board (openRecord.ts). Each game works its key out for
+   *  itself, so there is nothing in it to keep from anybody, and nobody has a
+   *  pass to it. With the cap that says so the node finds the others that have
+   *  it open on the record's list on the DHT, and lists itself there
+   *  (room_list.rs). */
+  markCommons(): void {
+    this.#commons = true;
   }
 
   /** Re-send the current room's cap with its CURRENT flags — called when the

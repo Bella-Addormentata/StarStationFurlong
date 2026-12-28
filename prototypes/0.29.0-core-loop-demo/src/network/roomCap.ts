@@ -61,6 +61,12 @@ export interface RoomCapPayload {
    *  learnt the posture (`gives_way` in chia_rooms.rs). Under the same key the
    *  pass's cards count beside such a cap. */
   prefetch?: boolean;
+  /** 🌐 This is no module but a record that is everybody's: the lobby chat, or
+   *  the market's board. It has no owner and no name on record, by which the
+   *  node tells whether it has the state of a module, so that is not waited
+   *  for: whoever has it open is in, and is a way in for others
+   *  (`room_list.rs`). Always sent with `publicRoom` true. */
+  commons?: boolean;
   /** 📋 The one switch "List my computer in the rooms it holds" (roomHolders.ts)
    *  for the node, which writes the lists a newcomer finds a room by
    *  (`room_list.rs`). It is about the computer, not this room. Left out by a

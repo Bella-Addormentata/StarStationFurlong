@@ -53,14 +53,22 @@
 //!   find each other by what they pass on, and one link to another group makes
 //!   them one, of any size ([`crate::choose_neighbors`]).
 //!
+//! **What is everybody's** has a list like a room: the lobby chat, and the board
+//! of the market (`ChiaRoomCap::commons`). Its key ships in the game, so each
+//! game has it, and a player who knows nobody finds the others by it. Nobody
+//! owns it, and no record in it says who holds it: whoever has it open is in as
+//! soon as they are linked with anybody, and is a way in for the next one. So a
+//! computer that is alone there looks once more and then seldom, and the next
+//! one that comes finds it on the list ([`Copy::commons`]).
+//!
 //! What a random pick does for the load: a simulation of 30 newcomers an hour
 //! (45 minutes each, a third of the router pairs closed) has a typical
 //! computer helping two or three of them an hour and the busiest ten, where
 //! one named computer helped every one.
 //!
 //! Who can see what: whoever holds the room's key reads the list, so for a
-//! private room its members, and for the welcome room, whose key ships in the
-//! game, anyone. It says which computers are online now and hold the room, by
+//! private room its members, and for the welcome room and what is everybody's,
+//! whose keys ship in the game, anyone. It says which computers are online now and hold the room, by
 //! node id (a node publishes its addresses under it, unless `SSF_NO_DHT=1`).
 //! The DHT's nodes see an item they cannot read, and the address that wrote
 //! it. Entries are not signed one by one: whoever has the room's key can write
@@ -699,12 +707,22 @@ struct Copy {
     filed_at: Option<u64>,
     /// A record that counts names a computer this one is linked with.
     from_holder: bool,
+    /// It is no room but what is everybody's (`ChiaRoomCap::commons`), and
+    /// there is nothing more to it than what anybody ever wrote there: this copy
+    /// does, whatever is in it. `state` says that something is.
+    commons: bool,
 }
 
 impl Copy {
+    /// The copy `doc` of what is everybody's.
+    fn of_commons(doc: &yrs::Doc) -> Self {
+        use yrs::{ReadTxn, Transact};
+        Self { state: doc.transact().state_vector().len() > 0, commons: true, ..Self::default() }
+    }
+
     /// Does this computer hold the room, as a newcomer's game counts it?
     fn holds(&self) -> bool {
-        self.state && self.filed_at.is_some()
+        self.commons || (self.state && self.filed_at.is_some())
     }
 
     /// Does the page here take this copy for the room, once it is linked? It
@@ -714,7 +732,7 @@ impl Copy {
     /// room over a month ago lets the player in, but the page goes on waiting
     /// for one that counts, and so this computer goes on looking for it.
     fn counts(&self) -> bool {
-        self.state && (self.filed_at.is_some() || self.from_holder)
+        self.commons || (self.state && (self.filed_at.is_some() || self.from_holder))
     }
 }
 
@@ -1134,6 +1152,8 @@ impl Turn {
 struct Held {
     id: String,
     key: [u8; 32],
+    /// It is everybody's (`ChiaRoomCap::commons`).
+    commons: bool,
     /// A page has it open.
     here: bool,
     links: Vec<PublicKey>,
@@ -1142,15 +1162,19 @@ struct Held {
 
 /// The rooms this computer serves and has the key of.
 fn held_rooms(hub: &SharedHub) -> Vec<Held> {
-    let keys: HashMap<String, [u8; 32]> = hub.chia_rooms.lock().unwrap().iter().map(|(id, cap)| (id.clone(), cap.room_key)).collect();
+    let caps = hub.chia_rooms.lock().unwrap();
+    let keys: HashMap<String, ([u8; 32], bool)> = caps.iter().map(|(id, cap)| (id.clone(), (cap.room_key, cap.commons))).collect();
+    drop(caps);
     let rooms = hub.rooms.lock().unwrap();
     rooms
         .iter()
         .filter(|(_, room)| room.served)
         .filter_map(|(id, room)| {
+            let (key, commons) = *keys.get(id)?;
             Some(Held {
                 id: id.clone(),
-                key: *keys.get(id)?,
+                key,
+                commons,
                 here: !room.local_connections.is_empty(),
                 links: room.remote_peers.keys().copied().collect(),
                 doc: room.doc.clone(),
@@ -1230,7 +1254,10 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
         let links = room.links;
         if room.here || (on && now >= turn.next_write) {
             let (doc, me, links) = (room.doc, me.to_string(), links.iter().map(PublicKey::to_string).collect::<Vec<_>>());
-            turn.copy = crate::off_runtime(move || copy_of(&doc, &me, &links, unix_now)).await.unwrap_or_default();
+            let commons = room.commons;
+            turn.copy = crate::off_runtime(move || if commons { Copy::of_commons(&doc) } else { copy_of(&doc, &me, &links, unix_now) })
+                .await
+                .unwrap_or_default();
         }
         turn.linked = !links.is_empty();
 
@@ -2117,7 +2144,7 @@ mod tests {
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
         let mut turn = Turn::new(start);
-        turn.copy = Copy { state: true, filed_at: None, from_holder: true };
+        turn.copy = Copy { state: true, from_holder: true, ..Copy::default() };
         assert!(turn.looks(true, true, start), "in the room, but no record says that it holds it, so it writes no entry");
         turn.copy.filed_at = Some(NOW);
         assert!(!turn.looks(true, true, start), "one that is listed reads the list when it renews its entry");
@@ -2157,7 +2184,7 @@ mod tests {
         assert_eq!(copy().filed_at, None);
         filed.insert(&mut doc.transact_mut(), "b", record(&me, (NOW - 500) as f64 * 1000.0));
         filed.insert(&mut doc.transact_mut(), "c", record(&me, (NOW - 900) as f64 * 1000.0));
-        assert_eq!(copy(), Copy { state: true, filed_at: Some(NOW - 500), from_holder: false });
+        assert_eq!(copy(), Copy { state: true, filed_at: Some(NOW - 500), ..Copy::default() });
         assert!(copy().holds() && copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs() - 1).holds());
         filed.remove(&mut doc.transact_mut(), "ahead");
         assert!(!copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs()).holds(), "thirty days after the last visit it is no holder");
@@ -2284,7 +2311,7 @@ mod tests {
         let start = Instant::now();
         // `others`: another computer stands on the list; `holds`: this one
         // holds the room.
-        let turn = |holds: bool| Turn { seeking: Some(start), copy: Copy { state: holds, filed_at: holds.then_some(NOW), from_holder: false }, ..Turn::new(start) };
+        let turn = |holds: bool| Turn { seeking: Some(start), copy: Copy { state: holds, filed_at: holds.then_some(NOW), ..Copy::default() }, ..Turn::new(start) };
         let wait = |others: bool, holds: bool, secs: u64| turn(holds).look_again(others, start + Duration::from_secs(secs));
         // A newcomer: every half minute, and after five every minute.
         assert_eq!([wait(false, false, 0), wait(false, false, 299), wait(true, false, 299)], [LOOK_SOON; 3]);
@@ -2302,6 +2329,37 @@ mod tests {
         };
         assert_eq!([wait(true, false, 30), wait(true, false, 299), wait(true, false, 300)], [LOOK_SOON, LOOK_SOON, RENEW]);
         assert_eq!([wait(true, true, 300), wait(false, false, 300)], [RENEW, LOOK_LATER]);
+    }
+
+    /// The lobby chat, or the board of the market. Nothing in it says who holds
+    /// it, and all that a computer needs is to have it open: the first one there
+    /// is listed at once as a way in, also with nothing in it, and looks
+    /// seldom, and one that is linked with anybody is in.
+    #[test]
+    fn whoever_has_open_what_is_everybodys_is_a_way_in_for_the_next_one() {
+        use yrs::{Map, Transact};
+        let doc = yrs::Doc::new();
+        let empty = Copy::of_commons(&doc);
+        assert!(empty.holds() && empty.counts() && !empty.state);
+        doc.get_or_insert_map("log").insert(&mut doc.transact_mut(), "a", 1);
+        let copy = Copy::of_commons(&doc);
+        assert_eq!(copy, Copy { state: true, commons: true, ..Copy::default() });
+        assert!(!copy_of(&doc, "me", &[], NOW).state, "as a room it would be waited for, for good");
+
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut turn = Turn { seeking: Some(start), copy: empty, ..Turn::new(start) };
+        assert_eq!(turn.due(true, turn.copy.holds(), start), Some((true, true)));
+        // Alone: once more, and then as seldom as it renews its entry. A clock
+        // that is wrong leaves it alone, too, so it looks at the hours around.
+        assert_eq!([turn.look_again(false, start), turn.look_again(false, at(30))], [LOOK_SOON, RENEW]);
+        turn.note_look(false, start);
+        assert_eq!(turn.looks_further(start), Some(0));
+        // Where others are on the list it dials them for five minutes.
+        assert_eq!([turn.look_again(true, at(299)), turn.look_again(true, at(300))], [LOOK_SOON, RENEW]);
+        // With something in it from before, its clock is taken for right.
+        turn.copy = copy;
+        assert_eq!(turn.looks_further(start), None);
     }
 
     #[test]
