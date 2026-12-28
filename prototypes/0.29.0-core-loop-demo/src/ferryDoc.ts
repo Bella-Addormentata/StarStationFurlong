@@ -94,8 +94,8 @@ export const MAX_FERRY_DOOR_KEYS = 4 * MAX_PAIRINGS;
  *  or null when its room holds more valid records than a snapshot keeps
  *  (doorsDoc.MAX_PAIRINGS), or more keys of any kind than this looks at
  *  (MAX_FERRY_DOOR_KEYS): a dock left out could be the very one that holds
- *  the ferry. */
-function ferryDoorsIn(doc: Y.Doc): Map<string, DoorRecord> | null {
+ *  the ferry. (Of any other module, too: hoseHere.ts.) */
+export function ferryDoorsIn(doc: Y.Doc): Map<string, DoorRecord> | null {
   const out = new Map<string, DoorRecord>();
   let scanned = 0;
   for (const doorId of doc.getMap('doors').keys()) {

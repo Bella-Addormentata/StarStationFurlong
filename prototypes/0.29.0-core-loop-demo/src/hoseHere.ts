@@ -24,8 +24,8 @@ import { settleCo2 } from './co2Here';
 import type { CrateCount } from './crates';
 import { atOnce } from './cratesDoc';
 import { inTurn, knownParts, noteParts } from './cratesHere';
-import { readAllDoorsFrom } from './doorsDoc';
-import { moduleUnderWayIn, roomOf, routeRulesTanksIn } from './ferryDoc';
+import type { DoorPairing } from './doorsDoc';
+import { ferryDoorsIn, moduleUnderWayIn, roomOf, routeRulesTanksIn } from './ferryDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { tanksFor, type TanksFor } from './gasCanHere';
 import { buildRoomId } from './moduleBuildDoc';
@@ -70,13 +70,15 @@ export interface TanksBeyond {
 export function tanksBeyond({ joined }: Pick<FarSide, 'joined'>, doc: Y.Doc): TanksBeyond | null {
   const all = tanksThere(doc);
   if (!all) return null;
-  const doors = [...readAllDoorsFrom(doc).values()].flatMap((one) => (one.paired ? [one] : []));
-  // (This room may not have heard yet that it let go. 🚀 What is joined for good flies as one ship.)
-  const away = !doors.some((one) => roomOf(one.connectedRoomAddress) === buildRoomId()) || (!joined && moduleUnderWayIn(doc));
+  const doors = ferryDoorsIn(doc);
+  // (Where that is more of them than a look reads, it may be any.)
+  const leads = (as: (door: DoorPairing) => boolean): boolean => !doors || [...doors.values()].some((one) => one.paired && as(one));
+  // (This room may not have heard yet that a ship let go. What is joined for good stays, 🚀 or flies along.)
+  const away = !joined && (!leads((door) => roomOf(door.connectedRoomAddress) === buildRoomId()) || moduleUnderWayIn(doc));
   const route = routeRulesTanksIn(doc);
   return {
     tanks: away ? [] : all.filter(({ kind }) => (isPropellant(kind) ? !route : !joined)),
-    away, route, shares: !joined && doors.some((one) => !isBerthDoor(one)),
+    away, route, shares: !joined && leads((door) => !isBerthDoor(door)),
   };
 }
 

@@ -103,6 +103,7 @@ describe('hydrogen and oxygen', () => {
 
   it('go only out, for who may edit this module, and not before somebody over there has looked at the tanks', async () => {
     expect([await send('fuel', 'ferry', Infinity, false), await send('fuel', 'shuttle'), each()]).toEqual([gone(0), gone(0), [700, 700]]);
+    expect(tanksBeyond(far('shuttle'), docOf('shuttle'))).toBeNull();
     look('shuttle');
     enter('station');
     expect(await send('fuel', 'shuttle', 5)).toEqual(gone(5));
@@ -214,6 +215,23 @@ describe('🚢 a ship that this module still has at its door', () => {
     await send('water', cut, 7);
     writeDoorRecordTo(docOf('ferry'), 'd:station', buildDoorTombstone(passTo('station')));
     expect([isOnItsWay(ferry), await bringOver(ferry), isOnItsWay(ferry), beyond('ferry').water]).toEqual([true, true, false, [7, 80, 73]]);
+  });
+
+  it('is taken at this module’s word where it has more doors than a look reads', async () => {
+    const doors = docOf('ferry').getMap('doors');
+    doors.delete('d:station');
+    for (let i = 0; i < 63; i++) writeDoorRecordTo(docOf('ferry'), `d:old-${i}`, buildDoorTombstone(passTo('harbor')));
+    await getsNothing();
+    writeDoorRecordTo(docOf('ferry'), 'd:old-63', buildDoorTombstone(passTo('harbor')));
+    dockIn(docOf('ferry'), 'station');
+    expect([tanksBeyond(ferry, docOf('ferry'))?.away, await send('fuel', ferry, 5)]).toEqual([false, gone(5)]);
+  });
+
+  it('🔩 has not left where it is joined for good, whether it has the door down on its side or not', async () => {
+    const joined = far('ferry', { joined: true });
+    docOf('ferry').getMap('doors').clear();
+    await getsNothing();
+    expect([tanksBeyond(joined, docOf('ferry')), await send('fuel', joined, 40)]).toMatchObject([{ away: false, shares: false }, gone(40)]);
   });
 
   it('🚀 gets nothing while it is under way, unless both fly as one ship', async () => {
