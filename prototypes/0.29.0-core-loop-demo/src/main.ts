@@ -479,6 +479,7 @@ import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAs
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
 import { createHoseUI } from "./hoseUI";
+import { tanksNews, tendTanks } from "./tanksNews";
 import { tellTanks } from "./tanksTold";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, readFittings, readHullPanels, readHullTanks, subscribeExterior } from "./exteriorDoc";
@@ -3342,16 +3343,18 @@ function tendBuilds(): void {
 
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
- *  room got as its share, 📮 what became of crates that are sent somewhere, and what still waits for them
+ *  room got as its share, 🛢️ what somebody put into its tanks, 📮 what became of crates that are sent somewhere, and what still waits for them
  *  of what they earned with these, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
-  const [left, taken, drawer, trunk, share, pay, own] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay(), tendLeft()];
+  const edits = canEditRoom().ok;
+  const [left, taken, drawer, trunk, share, pay, own, came] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits)];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
+    came && tanksNews(came),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }

@@ -12,6 +12,7 @@ import { partsOf, sendable, type Flow } from './hoseHere';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { listed } from './ore';
+import { PROPELLANTS } from './propellants';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
 import type { TanksThere } from './tanksTold';
 
@@ -45,12 +46,15 @@ export const hoseShutHtml = (name: string): string => panelButton(`🛢️ HOSE 
 
 const count = (units: number): string => units.toLocaleString('en-US');
 
-/** How full it is on both sides, one bar for each that there is something of here, or a tank for there. */
-function bars({ here, there }: Pick<HoseState, 'here'> & { there: readonly TanksThere[] }): string {
+const inEngines = (kind: Fluid): boolean => PROPELLANTS.some((one) => one === kind);
+
+/** How full it is on both sides, one bar for each that there is something of here, or a tank for
+ *  there. (What modules have together that are joined for good is not on two sides.) */
+function bars({ here, there, joined }: Pick<HoseState, 'here' | 'joined'> & { there: NonNullable<HoseState['there']> }): string {
   return FLUIDS.map(({ kind, name, css }) => {
-    const [has, over] = [here.find((one) => one.kind === kind)?.has ?? 0, there.find((one) => one.kind === kind)];
-    if (has < 1 && !over) return '';
-    const says = !over ? 'no tank there' : over.holds > 0 ? `${count(over.has)} of ${count(over.holds)} there` : `room for ${count(over.room)} there`;
+    const [has, over] = [here.find((one) => one.kind === kind)?.has ?? 0, there.tanks.find((one) => one.kind === kind)];
+    if ((has < 1 && !over) || (joined && !inEngines(kind))) return '';
+    const says = !over ? (there.route && inEngines(kind) ? 'in use there' : 'no tank there') : over.holds > 0 ? `${count(over.has)} of ${count(over.holds)} there` : `room for ${count(over.room)} there`;
     return panelBar(name.toUpperCase(), `${count(has)} here · ${says}`, over && over.holds > 0 ? Math.min(1, over.has / over.holds) : 0, css);
   }).join('');
 }
@@ -61,7 +65,6 @@ const namesOf = (what: Flow): string => (what === 'fuel' ? 'FUEL (HYDROGEN AND O
 function whyLess({ here, there, joined }: HoseState & { there: NonNullable<HoseState['there']> }): string {
   const full = here.filter(({ has }) => has > 0);
   const of = (kind: Fluid): TanksThere | undefined => there.tanks.find((one) => one.kind === kind);
-  const engine = (kind: Fluid): boolean => kind === 'hydrogen' || kind === 'oxygen';
   if (full.length === 0) return 'There is nothing in this module’s tanks to send.';
   const flies = full.some(({ kept }) => kept === 'route');
   // (Of what there is no room for over there nothing needs to be said.)
@@ -69,17 +72,17 @@ function whyLess({ here, there, joined }: HoseState & { there: NonNullable<HoseS
   const packed = full.filter(({ kind }) => of(kind) && of(kind)!.room < 1).map(({ kind }) => fluidInfo(kind).name);
   return [
     flies ? `No hydrogen or oxygen now: ${TANKS_LOCK_REFUSAL}.` : '',
-    there.route && !flies && full.some(({ kind }) => engine(kind)) ? 'No hydrogen or oxygen now: a ferry’s timetable flies on the tanks over there.' : '',
+    there.route && !flies && full.some(({ kind }) => inEngines(kind)) ? 'No hydrogen or oxygen now: a ferry’s timetable flies on the tanks over there.' : '',
     packed.length > 0 ? `The tanks over there have no more room for ${listed(packed)}.` : '',
     stayWords(wanted),
     !joined && wanted.some(({ kind, out }) => kind === 'water' && out < 1) ? WATER_STAYS : '',
-    joined && full.some(({ kind }) => !engine(kind)) ? 'Water and CO₂ need no hose here: modules that are joined for good have them together.' : '',
+    joined && full.some(({ kind }) => !inEngines(kind)) ? 'Water and CO₂ need no hose here: modules that are joined for good have them together.' : '',
   ].filter(Boolean).join(' ');
 }
 
 /** The hose, while the player holds it. */
 export function hoseHtml(state: HoseState): string {
-  const { name, line, there, here, share, said } = state;
+  const { name, line, there, here, joined, share, said } = state;
   const body = (): string[] => {
     if (line === 'opening') return [panelLine('Fastening it on the other side…')];
     if (line === 'failed') return [panelLine('Nobody answers over there. It tries again by itself.', PANEL_BAD)];
@@ -90,7 +93,7 @@ export function hoseHtml(state: HoseState): string {
     });
     const why = whyLess({ ...state, there });
     return [
-      bars({ here, there: there.tanks }),
+      bars({ here, there, joined }),
       chips.length > 0 ? panelChips(SHARES.map((one) => panelChip(one.says, `share:${one.share}`, one.share === share))) + panelChips(chips) : '',
       why ? panelLine(why) : '',
     ];

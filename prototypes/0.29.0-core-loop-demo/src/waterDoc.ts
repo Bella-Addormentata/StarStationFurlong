@@ -183,18 +183,18 @@ export function noteCannedIn(doc: Y.Doc, pack: string, all: { in: number; out: n
   if (all.out > had.out) doc.getMap('water').set(`pack:${cansOf(pack)}`, all.out);
 }
 
-/** 🛢️ All that anybody ever poured into a module's water, less what they took out of it in cans. */
-export function allCannedIn(doc: Y.Doc): number {
-  let sum = 0;
-  for (const [key, all] of doc.getMap('water').entries()) {
-    if (!key.endsWith(cansOf('')) || !isTally(all)) continue;
-    if (key.startsWith('pack:')) sum += all;
-    else if (key.startsWith('took:')) sum -= all;
+/** 🛢️ All that anybody ever took out of a module's water in cans, and poured into it out of them… */
+export function allCannedIn(doc: Y.Doc): { in: number; out: number } {
+  const all = { in: 0, out: 0 };
+  for (const [key, units] of doc.getMap('water').entries()) {
+    if (!key.endsWith(cansOf('')) || !isTally(units)) continue;
+    if (key.startsWith('took:')) all.in += units;
+    else if (key.startsWith('pack:')) all.out += units;
   }
-  return sum;
+  return all;
 }
-/** …into this one's. */
-export const allCanned = (): number => (docAlive() ? allCannedIn(boundDoc!) : 0);
+/** …and into this one's. */
+export const allCanned = (): { in: number; out: number } => (docAlive() ? allCannedIn(boundDoc!) : { in: 0, out: 0 });
 
 /** ⛽ How much ice the module has down whose water that pack's player made fuel of… */
 export const fuelledOf = (pack: string): number => counted(`fuel:${pack}`);

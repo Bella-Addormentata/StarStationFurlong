@@ -60,7 +60,7 @@ function wordsOf(told: unknown): Partial<Record<Fluid, Word>> | null {
 export function pouredOver(doc: Y.Doc): (kind: Fluid) => number {
   const all = allTapsIn(doc);
   const water = allCannedIn(doc);
-  return (kind) => (kind === 'water' ? water : fluidOf(all.out, kind) - fluidOf(all.in, kind));
+  return (kind) => (kind === 'water' ? water.out - water.in : fluidOf(all.out, kind) - fluidOf(all.in, kind));
 }
 
 /** What the tanks of a module have now, by a copy of its records; null where no game there has said
@@ -98,9 +98,10 @@ export function noteFluidsIn(doc: Y.Doc, pack: string, all: CrateCount): void {
 /** What there is to say of this module's tanks now. */
 function wordsHere(): Partial<Record<Fluid, Word>> {
   const flies = routeRulesFlightNow();
+  const water = allCanned();
   return Object.fromEntries(allTanks().flatMap(({ kind, has, holds, room }): Array<[Fluid, Word]> => {
     if (has + holds + room === 0 || (flies && PROPELLANTS.some((one) => one === kind))) return [];
-    return [[kind, [has, holds, room, kind === 'water' ? allCanned() : tapped('out', kind) - tapped('in', kind)]]];
+    return [[kind, [has, holds, room, kind === 'water' ? water.out - water.in : tapped('out', kind) - tapped('in', kind)]]];
   }));
 }
 
