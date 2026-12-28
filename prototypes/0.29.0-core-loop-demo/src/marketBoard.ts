@@ -398,10 +398,10 @@ export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: numb
   return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until }, name, terms, signIdentity));
 }
 
-/** …and end it, as it was sold, or as they take it back. */
-export function endListing(id: string, how: 'sold' | 'back'): ListResult {
+/** …and end it, as it was sold, or as they take it back. `rev`: only if that is still the last of it. */
+export function endListing(id: string, how: 'sold' | 'back', rev?: number): ListResult {
   const last = myEntries().find((entry) => entry.id === id);
-  return last && isOpen(last) ? sign(endingEntry(last, how, Date.now(), signIdentity)) : { ok: false, error: 'THAT LISTING IS OVER.' };
+  return last && isOpen(last) && (rev === undefined || last.rev === rev) ? sign(endingEntry(last, how, Date.now(), signIdentity)) : { ok: false, error: 'THAT LISTING IS OVER.' };
 }
 
 export type { Listing };

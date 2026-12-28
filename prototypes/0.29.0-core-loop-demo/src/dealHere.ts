@@ -257,7 +257,7 @@ function settleSold(now: number): void {
   for (const entry of lastHere(new Set([me]))) {
     const offer = offerOf(entry, now);
     if (!offer || soldFor(offer.listing, paidFor(offer.listing)) === 0) continue;
-    if (offer.left === 0) endListing(offer.listing.id, 'sold');
+    if (offer.left === 0) endListing(offer.listing.id, 'sold', offer.listing.rev);
     else relistLeft(offer.listing, offer.left);
   }
 }
