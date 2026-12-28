@@ -10,7 +10,7 @@ import { dockChain } from './adapter';
 import type { NearEnd } from './dockRules';
 import { buildDoorPairing } from './doorsDoc';
 import { applyFarDockRequest } from './farDoorWrite';
-import { ferryTimetableIn, MAX_FERRY_DOOR_KEYS, moduleUnderWayIn } from './ferryDoc';
+import { ferryTimetableIn, MAX_FERRY_DOOR_KEYS, moduleUnderWayIn, routeRulesTanksIn } from './ferryDoc';
 import { legWindowAfter, pauseCheckpoint, startCheckpoint } from './pilotRoute';
 import { underWayIn } from './shipDoc';
 import {
@@ -84,6 +84,13 @@ describe('is the module under way?', () => {
       doors: { 'y+': { targetSeed: seed('annex-1'), targetRoomId: 'annex-1' } },
     });
     expect(moduleUnderWayIn(doc, held)).toBe(false);
+  });
+
+  it('🛢️ what is in its tanks goes by its timetable all along, at a stop too, until that is paused', () => {
+    const doc = ferry();
+    for (const now of [...BETWEEN, ...AT_STOPS]) expect(routeRulesTanksIn(doc, now)).toBe(true);
+    const paused = ferry(pauseCheckpoint(ROUTE, 1, { at: START.arriveAt + 5_000 }));
+    expect([routeRulesTanksIn(paused, LEAVES + 1_000), routeRulesTanksIn(new Y.Doc())]).toEqual([false, false]);
   });
 
   it('a ferry may be, where its doors are more than a look reads', () => {

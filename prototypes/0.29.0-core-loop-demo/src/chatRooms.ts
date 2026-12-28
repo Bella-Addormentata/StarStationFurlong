@@ -10,9 +10,9 @@
  * kept on their own computer, as contacts are.
  *
  * Each room has its own shared document, held by the player's node and
- * passed to every node linked in that room: the transport direct messages
- * already use (directMessages.ts), so the node needs no change. Messages are
- * signed records in the document's 'log' map (chatLog.ts).
+ * passed to every node linked in that room (openRecord.ts), as direct
+ * messages are (directMessages.ts). Messages are signed records in the
+ * document's 'log' map (chatLog.ts).
  *
  *  - Private room: the key travels by invite only. An invite is one
  *    `ssf://chat?i=…` link with the key, the name and the routes of members
@@ -25,7 +25,8 @@
  *    found by its key alone yet (plan slice 9).
  *  - The lobby: one public room built into the game, which every player is
  *    in from the start and can mute (Dorkmo 2026-12-19). No moderators; up
- *    and down votes fold bad messages instead.
+ *    and down votes fold bad messages instead. Its key ships with the game,
+ *    so the nodes that have it open find each other on the DHT, too.
  *
  * A new member sees nothing written before they joined (Dorkmo 2026-12-19).
  * A lobby message carries a name and a key only; a contact card, which holds
@@ -56,6 +57,7 @@ import { getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import type { FlightPlan } from './flightPlan';
 import type { RoomBootstrap, RoomMemberHint } from './network/protocol';
 import { normalizeMemberHint, routeHint } from './network/roomCap';
+import { openRecord } from './openRecord';
 
 // ── Keys and ids ────────────────────────────────────────────────────────────
 
@@ -550,105 +552,11 @@ const PRUNE_SETTLE_MS = 5_000;
 /** A view is read again after this long even in a quiet room, so time
  *  windows close, records dated ahead come due and pruning is retried. */
 const VIEW_TTL_MS = 30_000;
-/** How long the node may take to hand over its copy of a room. */
-const SYNC_DEADLINE_MS = 8_000;
-/** After opening, ask the room for its state again this often for a while,
- *  in case the node's report that a member linked is missed
- *  (roomPasses.ts does the same). */
-const RESYNC_EVERY_MS = 4_000;
-const RESYNC_FOR_MS = 30_000;
 
-/** The node's report that it linked a member of the room. */
-function bridgeLinked(env: { kind?: string; payload?: string }): boolean {
-  if (env.kind !== 'bridge' || typeof env.payload !== 'string') return false;
-  try {
-    return (JSON.parse(atob(env.payload)) as { status?: unknown } | null)?.status === 'connected';
-  } catch {
-    return false;
-  }
-}
-
-async function openViaNode(roomId: string, nodeKeyB64: string, hints: RoomMemberHint[]): Promise<OpenRoom> {
-  if (!deps) throw new Error('chat rooms are not set up');
-  const imported: RoomBootstrap = {
-    v: 2,
-    roomId,
-    roomKeyB64: nodeKeyB64,
-    wtUrl: '',
-    certHashesB64: [],
-    memberHints: hints.length ? hints : undefined,
-    irohNodeId: hints[0]?.irohNodeId,
-    irohRelayUrls: hints[0]?.irohRelayUrls,
-    irohDirectAddrs: hints[0]?.irohDirectAddrs,
-  };
-  const boot = await deps.resolve(imported);
-  if (!boot.wtUrl) throw new Error('NO NODE ON THIS COMPUTER');
-  const [{ NetworkProvider }, { YjsSync }, { ysyncSigner }] = await Promise.all([
-    import('./network/NetworkProvider'),
-    import('./network/YjsSync'),
-    import('./keypair'),
-  ]);
-  const provider = new NetworkProvider();
-  await provider.connect(boot);
-  let sync: InstanceType<typeof YjsSync> | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
-  const close = async () => {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
-    try {
-      await sync?.stop();
-    } catch {
-      /* doc may be gone */
-    }
-    try {
-      await provider.disconnect();
-    } catch {
-      /* transport may be gone */
-    }
-  };
-  try {
-    const channel = await provider.openChannel('ysync');
-    // The opening ask goes out before the node has dialled anyone, so it
-    // reaches nobody: ask again once the node says a member linked. That
-    // report can come on the provider's stream or on the sync channel.
-    const onOther = (env: { kind?: string; room?: string; payload?: string }) => {
-      if (bridgeLinked(env)) {
-        sync?.markPeerLinked();
-        sync?.resync();
-      }
-    };
-    const live = new YjsSync({ roomId, channel, ...ysyncSigner(), bootRecord: () => provider.getBootRecord(), onOtherEnvelope: onOther });
-    sync = live;
-    provider.onEnvelope((env: { kind?: string; room?: string; payload?: string }) => {
-      if (env.kind === 'ysync') live.ingestEnvelope(env);
-      else onOther(env);
-    });
-    await live.start();
-    const started = Date.now();
-    timer = setInterval(() => {
-      if (Date.now() - started > RESYNC_FOR_MS) {
-        if (timer !== null) clearInterval(timer);
-        timer = null;
-        return;
-      }
-      live.resync();
-    }, RESYNC_EVERY_MS);
-    // The node's copy of the room first: nothing is written against an
-    // empty log (a rejoin would number its records from 1 again).
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const inTime = await Promise.race([
-      live.whenServerSynced.then(() => true),
-      new Promise<boolean>((res) => {
-        deadline = setTimeout(() => res(false), SYNC_DEADLINE_MS);
-      }),
-    ]);
-    clearTimeout(deadline);
-    if (!inTime) throw new Error('THE NODE DID NOT HAND OVER THE ROOM');
-    return { doc: live.doc, lost: provider.whenLinkLost(), close };
-  } catch (e) {
-    await close();
-    throw e;
-  }
+function openViaNode(roomId: string, nodeKeyB64: string, hints: RoomMemberHint[]): Promise<OpenRoom> {
+  if (!deps) return Promise.reject(new Error('chat rooms are not set up'));
+  // The lobby is everybody's: a player who knows nobody finds it all the same.
+  return openRecord(deps.resolve, { id: roomId, nodeKeyB64, hints, commons: roomId === LOBBY_ID });
 }
 
 function session(id: string): Session {

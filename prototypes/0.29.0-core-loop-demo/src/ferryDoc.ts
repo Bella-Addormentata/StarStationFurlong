@@ -94,8 +94,8 @@ export const MAX_FERRY_DOOR_KEYS = 4 * MAX_PAIRINGS;
  *  or null when its room holds more valid records than a snapshot keeps
  *  (doorsDoc.MAX_PAIRINGS), or more keys of any kind than this looks at
  *  (MAX_FERRY_DOOR_KEYS): a dock left out could be the very one that holds
- *  the ferry. */
-function ferryDoorsIn(doc: Y.Doc): Map<string, DoorRecord> | null {
+ *  the ferry. (Of any other module, too: hoseHere.ts.) */
+export function ferryDoorsIn(doc: Y.Doc): Map<string, DoorRecord> | null {
   const out = new Map<string, DoorRecord>();
   let scanned = 0;
   for (const doorId of doc.getMap('doors').keys()) {
@@ -165,10 +165,18 @@ export function ferryTimetableIn(o: {
 export function moduleUnderWayIn(
   doc: Y.Doc,
   now: number = Date.now(),
-  sameStation: (stop: RouteStop, roomId: string) => boolean =
-    sameStationReader(directoryStationFor, (roomId) => withSharedAtlasOf(doc, readAtlas(), roomId)),
+  sameStation: (stop: RouteStop, roomId: string) => boolean = sameStationAsIn(doc),
 ): boolean {
   const ferry = ferryTimetableIn({ doc, now, sameStation });
   if (ferry === 'unread') return true;
   return ferry ? ferry.flight.status !== 'docked' : underWayIn(doc, now);
 }
+
+const sameStationAsIn = (doc: Y.Doc): ((stop: RouteStop, roomId: string) => boolean) =>
+  sameStationReader(directoryStationFor, (roomId) => withSharedAtlasOf(doc, readAtlas(), roomId));
+
+/** 🛢️ Does a ferry's timetable rule what is in the engine's tanks of the module this doc is the room
+ *  of (shipDoc.ts), as shipRoute.routeRulesFlightNow says of the live room's? It may, where that
+ *  can't be read. */
+export const routeRulesTanksIn = (doc: Y.Doc, now: number = Date.now()): boolean =>
+  ferryTimetableIn({ doc, now, sameStation: sameStationAsIn(doc) }) !== null;

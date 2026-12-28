@@ -379,6 +379,7 @@ import { ARCADE_CABINET_KINDS, FURNITURE } from "./furniture";
 import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
+import { initMarketBoard } from "./marketBoard";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -478,6 +479,9 @@ import {
 import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
+import { createHoseUI } from "./hoseUI";
+import { tanksNews, tendTanks } from "./tanksNews";
+import { tellTanks } from "./tanksTold";
 import { answerSays } from "./helmDocking";
 import { bindExteriorDoc, readFittings, readHullPanels, readHullTanks, subscribeExterior } from "./exteriorDoc";
 import {
@@ -3279,6 +3283,18 @@ const gateLink = createGateLink({
 });
 installGateLink(gateLink);
 
+/** 🛢️ The hose at a door (hoseUI.ts) has a line of its own to the room behind it, for as
+ *  long as the player holds it. */
+const hoseLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+const hose = createHoseUI({
+  beyond: () => world?.dockingSystem?.beyondOpenDoor() ?? null,
+  editsRoom: () => canEditRoom().ok,
+  link: hoseLink,
+});
+
 /** 🛂 The asks for a gate of this room its owner was told of. */
 let asksTold: ReadonlySet<string> = new Set();
 /** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
@@ -3302,6 +3318,13 @@ function tellOwnerOfAsks(): void {
   );
 }
 
+/** 🛢️ Have it in the room's record what is in its tanks, with all that was poured in: a player next
+ *  door goes by that who holds a hose to them (tanksTold.ts). `leaves`: this one goes now. */
+function tellNextDoor(leaves = false): void {
+  settleCo2();
+  tellTanks([...readAllDoors().values()].some(({ paired }) => paired), leaves);
+}
+
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
@@ -3318,7 +3341,9 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
-    settleCo2();
+    tellNextDoor();
+    hose.tend();
+    world?.dockingSystem?.tendHose();
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
@@ -3333,16 +3358,18 @@ function tendBuilds(): void {
 
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
- *  room got as its share, 📮 what became of crates that are sent somewhere, and what still waits for them
+ *  room got as its share, 🛢️ what somebody put into its tanks, 📮 what became of crates that are sent somewhere, and what still waits for them
  *  of what they earned with these, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
-  const [left, taken, drawer, trunk, share, pay, own] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(canEditRoom().ok), tendPay(), tendLeft()];
+  const edits = canEditRoom().ok;
+  const [left, taken, drawer, trunk, share, pay, own, came] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits)];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
+    came && tanksNews(came),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -4348,6 +4375,17 @@ async function joinRoomAtEpoch(
       resolve: resolveBridgeBootstrap,
       myName: () => getPlayerName(),
     });
+    /** Computers that may have open what is everybody's (the lobby chat, the
+     *  market's board): friends first, then other contacts, then the mesh. */
+    const knownHints = (): RoomMemberHint[] => {
+      const out: RoomMemberHint[] = [];
+      for (const c of listContacts().sort((a, b) => Number(b.friend) - Number(a.friend))) {
+        const h = c.hints as RoomMemberHint | undefined;
+        if (h && typeof h.irohNodeId === "string") out.push(routeHint(h));
+      }
+      for (const p of dialCandidates()) if (p.hints) out.push(routeHint(p.hints));
+      return out;
+    };
     // 💬 Chat rooms (the desk's CHAT ROOMS): the DM transport, our node's
     // route (no card) for invites, and where the lobby can start dialing.
     initChatRooms({
@@ -4357,15 +4395,13 @@ async function joinRoomAtEpoch(
         const hint = localFingerprint ? getLocalNodeHint(localFingerprint) : null;
         return hint ? routeHint(hint) : null;
       },
-      lobbyHints: () => {
-        const out: RoomMemberHint[] = [];
-        for (const c of listContacts().sort((a, b) => Number(b.friend) - Number(a.friend))) {
-          const h = c.hints as RoomMemberHint | undefined;
-          if (h && typeof h.irohNodeId === "string") out.push(routeHint(h));
-        }
-        for (const p of dialCandidates()) if (p.hints) out.push(routeHint(p.hints));
-        return out;
-      },
+      lobbyHints: knownHints,
+    });
+    // 📋 The market's board: one shared document too, open while somebody looks at it.
+    initMarketBoard({
+      resolve: resolveBridgeBootstrap,
+      myName: () => getPlayerName(),
+      hints: knownHints,
     });
     setModuleChatSource({
       roomId: () => yjsSync?.roomId ?? null,
@@ -4771,6 +4807,7 @@ async function joinRoomAtEpoch(
   // 🚏🤖 …and the gate keeper hangs up on the last room's ferries.
   gateKeeper.reset();
   gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
+  hoseLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5593,6 +5630,12 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   } catch (err) {
     console.warn("[robots] what they dug till now is not written down:", err);
   }
+  // 🛢️ Nobody else may be here to say what the tanks have by now.
+  try {
+    if (roomStateArrivedNow()) tellNextDoor(true);
+  } catch (err) {
+    console.warn("[hose] what the tanks have now is not written down:", err);
+  }
   vatPlace?.place.drop(); // 🧬 the next in line needn't wait for them
   // 🫧 The station hears that there is one player less in here, or it would count
   // them here and in the next module.
@@ -5615,6 +5658,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   // 🚏🤖 The gate keeper's sessions to ferries end with the room too.
   gateKeeper.reset();
   gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
+  hoseLink.close(); // 🛢️ …and the hose's to the tanks next door
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
@@ -7701,6 +7745,7 @@ function wireAdapterTransit(): void {
   // 🚏🤖 …and so do the gate keeper's sessions to ferries.
   roomSessionDeps = farWriteDeps;
   world.dockingSystem?.onFarDockWrite(farDockWrite);
+  world.dockingSystem?.setHose(hose);
   // 🛂 …and a gate BY PERMISSION that turns the door panel's DOCK away is
   // asked for over the line to its room (docking.ts askForBerth). A gate of
   // this captain's own clears the ship as it is asked.

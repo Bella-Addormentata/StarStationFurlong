@@ -141,7 +141,10 @@ these writes itself into it every ten minutes
 ([`room_list.rs`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/src/room_list.rs)).
 A visitor's computer reads the list and dials a few of those on it, picked at
 random, so the visitors are shared out among all who are online. Once it has the
-room it is on the list too.
+room it is on the list too. The lobby chat and the board of the market
+([`marketBoard.ts`](prototypes/0.29.0-core-loop-demo/src/marketBoard.ts)) belong to
+everybody and have such a list each, so a player who knows nobody finds the
+others there.
 
 What that puts on record: once a room has finished loading through the
 computer's own node, the game files that node in the room (the node's id and

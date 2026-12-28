@@ -7602,7 +7602,7 @@ mod tests {
     }
 
     fn cap(key: u8, public_room: Option<bool>) -> ChiaRoomCap {
-        ChiaRoomCap { room_key: [key; 32], share_card: true, public_room, seq: 0, restored: false, pass_private: false, prefetch: false }
+        ChiaRoomCap { room_key: [key; 32], share_card: true, public_room, seq: 0, restored: false, pass_private: false, prefetch: false, commons: false }
     }
 
     #[test]
