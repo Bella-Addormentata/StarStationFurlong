@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import type { CrateLabel } from './crates';
 import type { GoodKind, Terms } from './market';
-import { Game } from './marketTestKit';
+import { Game, newDoc } from './marketTestKit';
 import type { OreCount } from './ore';
 
 /** (One after the other: all are of the same copy of the code.) */
@@ -29,6 +29,8 @@ async function codeOf() {
 type Code = Awaited<ReturnType<typeof codeOf>>;
 
 let made = 0;
+/** Crates and packs are called by numbers from here on. */
+export const nameFrom = (n: number): void => { made = n; };
 export const at = (room: string): Pick<Terms, 'region' | 'place'> => ({ region: 'planet-sovereign', place: { room, roomName: room, station: 'dock', stationName: 'Dock' } });
 
 export class Trader {
@@ -60,7 +62,7 @@ export class Trader {
 
   /** They come to this room, as they last heard of it. */
   enter(room: string): this {
-    const doc = this.rooms.get(room) ?? new Y.Doc();
+    const doc = this.rooms.get(room) ?? newDoc();
     this.rooms.set(room, doc);
     this.room = room;
     this.as(({ furnitureDoc, cratesDoc, moduleBuildDoc, stallDoc, warehouseDoc }) => {

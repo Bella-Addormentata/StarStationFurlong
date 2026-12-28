@@ -28,7 +28,22 @@ export function beginGames(): void {
   vi.spyOn(Date, 'now').mockImplementation(() => clock() + (now.getStore()?.ahead ?? 0));
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => now.getStore()?.browser });
 }
+/** All that comes by chance is drawn from these numbers in [0, 1) from here on, so that it is the same
+ *  each time: who gets which key, what a listing is called, and which of two who write at once is first. */
+export function chanceIs(next: () => number, from = 0): void {
+  chance = next;
+  vi.setSystemTime(START + from);
+  vi.spyOn(crypto, 'getRandomValues').mockImplementation((into) => {
+    const bytes = new Uint8Array((into as Uint8Array).buffer, (into as Uint8Array).byteOffset, (into as Uint8Array).byteLength);
+    bytes.forEach((_, i) => { bytes[i] = Math.floor(next() * 256); });
+    return into;
+  });
+}
+let chance: (() => number) | null = null;
+export const newDoc = (): Y.Doc => Object.assign(new Y.Doc(), chance && { clientID: Math.floor(chance() * 2 ** 31) });
+
 export function endGames(): void {
+  chance = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -56,7 +71,7 @@ export class Game {
   readonly kept = new Map<string, string>();
   readonly browser = browserOf(this.kept);
   /** What its node has of the board. */
-  node = new Y.Doc();
+  node = newDoc();
   /** What it has written that some of the others are still to hear, by who they are. */
   readonly mail = new Map<Game, Uint8Array[]>();
   /** Where the link to its node goes, while the board is open. */
@@ -103,7 +118,7 @@ export class Game {
   }
 
   private open(): ReturnType<Parameters<MarketBoard['setBoardTransport']>[0] & object> {
-    const page = new Y.Doc();
+    const page = newDoc();
     const { node } = this;
     Y.applyUpdate(page, Y.encodeStateAsUpdate(node), 'node');
     const up = (update: Uint8Array, from: unknown): void => { if (from !== 'node') Y.applyUpdate(node, update, 'page'); };
@@ -136,7 +151,7 @@ export class Game {
   /** Its node lost what it had, and gets it from this one. */
   startAnew(from: Game): void {
     this.run(() => this.market.closeBoard());
-    this.node = new Y.Doc();
+    this.node = newDoc();
     this.plug();
     this.meet(from);
   }

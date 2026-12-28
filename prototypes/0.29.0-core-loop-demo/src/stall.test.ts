@@ -19,7 +19,7 @@ describe('what can be bought at a crate', () => {
   });
 
   it('is no more than a pack holds, either way', () => {
-    expect([asked(90, 1, 1, 50), asked(90, 1, 1, 51), asked(90, 1, 1), asked(9, 50, 1), asked(9, 51, 1), asked(9, 26, 1, 2)].map(canCarry)).toEqual([true, false, true, true, false, false]);
+    expect([asked(90, 1, 1, 50), asked(90, 1, 1, 51), asked(90, 1, 1), asked(9, 50, 1), asked(9, 51, 1), asked(9, 26, 1, 2), asked(90, 1, 2, 60)].map(canCarry)).toEqual([true, false, true, true, false, false, false]);
   });
 
   it('is what was not paid for yet, unless that is less than the seller lets go', () => {

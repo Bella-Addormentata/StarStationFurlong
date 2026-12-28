@@ -18,7 +18,7 @@ import { isSigned } from './marketBoard';
 let boundDoc: Y.Doc | null = null;
 /** What was found of each entry in the map, which is never changed: the entry that it is, null for none, or
  *  'soon' while its signature is being checked. */
-let checked = new WeakMap<object, Signed | 'soon' | null>();
+const checked = new WeakMap<object, Signed | 'soon' | null>();
 const listeners = new Set<() => void>();
 let changes = 0;
 
@@ -38,7 +38,6 @@ export function tell(): void {
 
 export function bindStallDoc(doc: Y.Doc): void {
   boundDoc = doc;
-  checked = new WeakMap();
   doc.getMap('stall').observe(() => { if (boundDoc === doc) tell(); });
   tell();
 }
@@ -57,12 +56,12 @@ function entryAt(key: string, raw: unknown): Signed | null {
   if (!raw || typeof raw !== 'object') return null;
   const known = checked.get(raw);
   if (known !== undefined) return known === 'soon' ? null : known;
-  const [entry, book] = [asEntry(key, raw), checked];
-  book.set(raw, entry && 'soon');
+  const entry = asEntry(key, raw);
+  checked.set(raw, entry && 'soon');
   if (entry) {
     void isSigned(entry).catch(() => false).then((good) => {
-      book.set(raw, good ? entry : null);
-      if (book === checked) tell();
+      checked.set(raw, good ? entry : null);
+      tell();
     });
   }
   return null;

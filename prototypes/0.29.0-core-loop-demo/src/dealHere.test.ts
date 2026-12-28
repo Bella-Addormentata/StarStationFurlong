@@ -102,16 +102,36 @@ describe('buying at a crate', () => {
     expect(ben.offers(crate)).toEqual([]);
   });
 
-  it('takes what is missing in one crate out of the next', async () => {
-    const [one, other] = [ann.crate({ ice: 8 }), ann.crate({ ice: 30 })];
+  it('is of the crate’s owner, among whatever others sell here', async () => {
+    const cleo = (await Trader.make('Cleo')).enter('store');
+    const [hers, cleos] = [ann.crate({ iron: 30, ice: 5 }), cleo.crate({ iron: 9, ice: 9 })];
+    ann.list({ good: 'iron', units: 30, against: 'copper', pay: 1, each: 1 });
+    cleo.list({ good: 'ice', units: 9, against: 'copper', pay: 1, each: 1 });
+    ben.carry({ copper: 9 });
+    // (Whoever shows it is told once the signature was looked at.)
+    for (const one of [ann, cleo]) one.tend();
+    for (const one of [ann, cleo]) one.meet(ben);
+    const seen = () => ben.as(({ stallDoc }) => stallDoc.stallChanged());
+    expect([ben.offers(hers), ben.offers(cleos)]).toEqual([[], []]);
+    const before = seen();
+    await pass(1);
+    expect(seen()).toBeGreaterThan(before);
+    expect([ben.offers(hers), ben.offers(cleos)]).toEqual([['30 iron for 1 copper each 1, buys 9'], ['9 ice for 1 copper each 1, buys 9']]);
+    expect(await ben.buy(hers, 3, { id: cleo.game.run(() => cleo.game.market.myEntries()[0]!.id), rev: 1 })).toBe('gone');
+  });
+
+  it('takes what is missing in one crate out of the next, but for one that is to be brought somewhere', async () => {
+    const [one, other, sent] = [ann.crate({ ice: 8 }), ann.crate({ ice: 30 }), ann.crate({ ice: 20 })];
+    ann.as(({ cratesHere }) => cratesHere.sendTo(sent, { station: 'moon', room: 'moon-dock', name: 'Moon' }));
     ben.crate({ ice: 9 });
-    ann.list({ good: 'ice', units: 38, against: 'iron', pay: 1, each: 2, least: 20 });
+    ann.list({ good: 'ice', units: 50, against: 'iron', pay: 1, each: 2, least: 20 });
     await round();
-    ben.carry({ iron: 15 });
+    ben.carry({ iron: 25 });
+    expect(ben.offers(one)).toEqual(['50 ice for 1 iron each 2, buys 38']);
     expect(await ben.buy(one, 20)).toMatchObject({ got: { ice: 20 }, paid: { iron: 10 } });
     expect([ben.inCrate(one), ben.inCrate(other)]).toEqual([{}, { ice: 18 }]);
     // (There are 18 left, and that is less than she lets go.)
-    expect(ben.offers(other)).toEqual([]);
+    expect(ben.offers(other)).toEqual(['30 ice for 1 iron each 2, buys 0']);
   });
 
   it('is no more than fits in the pack, and than the ship can carry', async () => {

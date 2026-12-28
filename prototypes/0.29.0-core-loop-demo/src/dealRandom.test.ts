@@ -5,13 +5,14 @@
  *  nowhere, whoever bought has paid the price that the seller had signed, all of that got to the
  *  seller, and every game reads the same. */
 
+import { appendFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CARGO, type Cargo, type CargoKind } from './cargo';
 import { CRATE_LIMIT, isCrate, isTill } from './crates';
-import { Trader, some } from './dealTestKit';
+import { Trader, nameFrom, some } from './dealTestKit';
 import { isOpen, type Listing, type Signed } from './market';
-import { allHear, beginGames, endGames, pass } from './marketTestKit';
+import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
 import { eachKind } from './moduleBuild';
 import { moreOre, noOre, oreTotal } from './ore';
 import { PACK_LIMIT } from './orePack';
@@ -38,6 +39,7 @@ function draws(seed: number): () => number {
 let all: Trader[] = [];
 beforeAll(async () => {
   beginGames();
+  chanceIs(draws(0));
   const ann = await Trader.make('Ann');
   const ben = await Trader.make('Ben', [ann]);
   const cleo = await Trader.make('Cleo', [ann, ben]);
@@ -59,6 +61,9 @@ interface Sale {
 
 async function story(seed: number, log: string[]): Promise<void> {
   const next = draws(seed);
+  // (So a story that went wrong goes wrong again by itself.)
+  chanceIs(draws(~seed), seed * 60 * 24 * 60 * 60_000);
+  nameFrom(0);
   const pick = (n: number): number => Math.floor(next() * n);
   const one = <T,>(from: readonly T[]): T => from[pick(from.length)]!;
   /** All that anybody had at first. */
@@ -185,7 +190,7 @@ async function story(seed: number, log: string[]): Promise<void> {
     }
     see();
     if (cut) {
-      const doc = new Y.Doc();
+      const doc = newDoc();
       Y.applyUpdate(doc, cut.doc);
       who.rooms.set(cut.room, doc);
       who.enter(who.room);
@@ -304,6 +309,7 @@ describe('buying at the crate', () => {
         const log: string[] = [];
         try {
           await story(seed, log);
+          if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `story ${seed}\n${log.join('\n')}\n`);
         } catch (err) {
           throw new Error(`story ${seed} went wrong: ${err instanceof Error ? err.message : String(err)}\n${log.join('\n')}`);
         }
@@ -312,7 +318,7 @@ describe('buying at the crate', () => {
   }
 
   it('was tried in all these ways', () => {
-    console.info(did);
+    if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `${JSON.stringify(did)}\n`);
     for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'bought twice of one', 'some left', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
   });
 });
