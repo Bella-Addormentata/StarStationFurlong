@@ -59,7 +59,9 @@
 //! owns it, and no record in it says who holds it: whoever has it open is in as
 //! soon as they are linked with anybody, and is a way in for the next one. So a
 //! computer that is alone there looks once more and then seldom, and the next
-//! one that comes finds it on the list ([`Copy::commons`]).
+//! one that comes finds it on the list ([`Copy::commons`]). It reads the lists of
+//! the hours around as well, whatever it has of the record: that may all be its
+//! own player's, and says nothing about its clock.
 //!
 //! What a random pick does for the load: a simulation of 30 newcomers an hour
 //! (45 minutes each, a third of the router pairs closed) has a typical
@@ -709,15 +711,14 @@ struct Copy {
     from_holder: bool,
     /// It is no room but what is everybody's (`ChiaRoomCap::commons`), and
     /// there is nothing more to it than what anybody ever wrote there: this copy
-    /// does, whatever is in it. `state` says that something is.
+    /// does, whatever is in it. Its doc has no `state`, and isn't looked into.
     commons: bool,
 }
 
 impl Copy {
-    /// The copy `doc` of what is everybody's.
-    fn of_commons(doc: &yrs::Doc) -> Self {
-        use yrs::{ReadTxn, Transact};
-        Self { state: doc.transact().state_vector().len() > 0, commons: true, ..Self::default() }
+    /// Any copy of what is everybody's.
+    fn of_commons() -> Self {
+        Self { commons: true, ..Self::default() }
     }
 
     /// Does this computer hold the room, as a newcomer's game counts it?
@@ -1252,12 +1253,11 @@ async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut H
         let turn = turns.entry(room.id.clone()).or_insert_with(|| Turn::new(now));
         // A room nobody has open is looked into only when its entry is due.
         let links = room.links;
-        if room.here || (on && now >= turn.next_write) {
+        if room.commons {
+            turn.copy = Copy::of_commons();
+        } else if room.here || (on && now >= turn.next_write) {
             let (doc, me, links) = (room.doc, me.to_string(), links.iter().map(PublicKey::to_string).collect::<Vec<_>>());
-            let commons = room.commons;
-            turn.copy = crate::off_runtime(move || if commons { Copy::of_commons(&doc) } else { copy_of(&doc, &me, &links, unix_now) })
-                .await
-                .unwrap_or_default();
+            turn.copy = crate::off_runtime(move || copy_of(&doc, &me, &links, unix_now)).await.unwrap_or_default();
         }
         turn.linked = !links.is_empty();
 
@@ -2337,29 +2337,21 @@ mod tests {
     /// seldom, and one that is linked with anybody is in.
     #[test]
     fn whoever_has_open_what_is_everybodys_is_a_way_in_for_the_next_one() {
-        use yrs::{Map, Transact};
-        let doc = yrs::Doc::new();
-        let empty = Copy::of_commons(&doc);
-        assert!(empty.holds() && empty.counts() && !empty.state);
-        doc.get_or_insert_map("log").insert(&mut doc.transact_mut(), "a", 1);
-        let copy = Copy::of_commons(&doc);
-        assert_eq!(copy, Copy { state: true, commons: true, ..Copy::default() });
-        assert!(!copy_of(&doc, "me", &[], NOW).state, "as a room it would be waited for, for good");
+        let copy = Copy::of_commons();
+        assert!(copy.holds() && copy.counts());
 
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
-        let mut turn = Turn { seeking: Some(start), copy: empty, ..Turn::new(start) };
+        let mut turn = Turn { seeking: Some(start), copy, ..Turn::new(start) };
         assert_eq!(turn.due(true, turn.copy.holds(), start), Some((true, true)));
         // Alone: once more, and then as seldom as it renews its entry. A clock
-        // that is wrong leaves it alone, too, so it looks at the hours around.
+        // that is wrong leaves it alone, too, so it looks at the hours around,
+        // whatever its player has written there meanwhile.
         assert_eq!([turn.look_again(false, start), turn.look_again(false, at(30))], [LOOK_SOON, RENEW]);
         turn.note_look(false, start);
         assert_eq!(turn.looks_further(start), Some(0));
         // Where others are on the list it dials them for five minutes.
         assert_eq!([turn.look_again(true, at(299)), turn.look_again(true, at(300))], [LOOK_SOON, RENEW]);
-        // With something in it from before, its clock is taken for right.
-        turn.copy = copy;
-        assert_eq!(turn.looks_further(start), None);
     }
 
     #[test]

@@ -275,6 +275,10 @@ export const MOST_LISTED = 2_000;
 const spare = (most: number): number => most * 1.5;
 /** What is over stays that long, and so far may two clocks be apart. */
 const GRACE = DAY;
+/** What is dated further ahead than that is cleared away, as nobody would see it for weeks. A clock
+ *  that is some days slow may find an old entry that agrees with it, and must not take all newer ones
+ *  for dated ahead: so this is longer than any entry stands. */
+const TOO_FAR = 2 * LONGEST;
 
 export interface Board {
   /** What there is to see, the newest first. */
@@ -311,7 +315,7 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
     const gone = counts ? other : entry;
     if (gone) drop(gone);
   }
-  const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || entry.from > now + GRACE);
+  const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || entry.from > now + TOO_FAR);
 
   const board: Signed[] = [];
   for (const [open, share] of [[true, MOST_OPEN], [false, MOST_A_WEEK]] as const) {

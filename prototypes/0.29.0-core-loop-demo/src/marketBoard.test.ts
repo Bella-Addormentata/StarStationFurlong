@@ -143,6 +143,28 @@ describe("the market's board", () => {
     await pass(10 * 60_000);
     await allHear([ann, ben]);
     expect(shown(ben)).toEqual(['Ann 40']);
+    // Nothing at all under its key, which is there all the same, is no better.
+    ben.entries.set(key!, undefined);
+    await allHear([ann, ben]);
+    expect(ben.entries.size).toBe(0);
+    await pass(10 * 60_000);
+    await allHear([ann, ben]);
+    expect(shown(ben)).toEqual(['Ann 40']);
+  });
+
+  it('has what a player lists or ends just before they close it', async () => {
+    await open(ann);
+    const ids = [1, 2, 3].map((n) => idOf(list(ann, { units: 2 * n + 10 })));
+    ann.run(() => ann.market.closeBoard());
+    expect(ann.entries.size).toBe(3);
+    // Nothing of it is read yet as it is opened again.
+    await ann.run(async () => {
+      await ann.market.openBoard();
+      expect(ann.market.boardUnread()).toBeGreaterThan(0);
+      ann.market.endListing(ids[0]!, 'sold');
+      ann.market.closeBoard();
+    });
+    expect([...ann.entries.keys()]).toContain(`${ann.key}:${ids[0]}:over`);
   });
 
   it('takes nothing for a listing that its seller did not sign, and clears it away', async () => {

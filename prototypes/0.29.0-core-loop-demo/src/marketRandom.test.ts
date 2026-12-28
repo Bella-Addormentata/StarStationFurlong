@@ -2,7 +2,7 @@
  *  other now and then. In a random order their players list things, change them and end them, close
  *  the board, load the page again and lose what their node had, over some days, and hear of each
  *  other late and out of order. Somebody deletes entries, writes over them, forges some and puts old
- *  ones back, and in some stories one of the clocks is a month off. Once they have all heard from each
+ *  ones back, and in some stories one of the clocks is days or a month off. Once they have all heard from each
  *  other they have the same board: the last word of each seller, nothing that anybody ended, and
  *  nothing that nobody signed. */
 
@@ -65,7 +65,7 @@ async function story(seed: number): Promise<string[]> {
   for (const game of games) for (const waits of game.mail.values()) waits.length = 0;
   // Cleo's may be wrong. She lists nothing then: nobody would see it.
   const wrong = pick(3) === 0 ? games[2]! : null;
-  if (wrong) wrong.ahead = one([-1, 1]) * 30 * DAY;
+  if (wrong) wrong.ahead = one([-30, -6, -4, -3, -2, 2, 3, 5, 30]) * DAY;
 
   /** All that was ever signed, and what was ended. */
   const signed = new Map<string, Signed>();

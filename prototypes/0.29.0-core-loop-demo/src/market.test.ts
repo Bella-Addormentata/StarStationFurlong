@@ -160,11 +160,20 @@ describe('the board', () => {
     expect(read([entry, listed(2)], end + 30 * DAY).prune).toEqual([]);
   });
 
-  it('does not show what is dated days ahead, and clears it where others tell the same time', () => {
-    const ahead = listed(1, { ago: -2 * DAY });
-    expect(read([ahead])).toEqual({ shown: [], mine: [], prune: [] });
-    expect(read([ahead, listed(2)])).toEqual({ shown: ['2/1/1'], mine: [], prune: keys(ahead) });
+  it('does not show what is dated days ahead, and clears it if it is weeks, where others tell the same time', () => {
+    const [ahead, far] = [listed(1, { ago: -2 * DAY }), listed(1, { id: 2, ago: -15 * DAY })];
+    expect(read([ahead, far])).toEqual({ shown: [], mine: [], prune: [] });
+    expect(read([ahead, far, listed(2)])).toEqual({ shown: ['2/1/1'], mine: [], prune: keys(far) });
     expect(read([listed(1, { ago: -DAY / 2 })]).shown).toEqual(['1/1/1']);
+  });
+
+  it('clears nothing that still stands by a clock that is some days wrong, though old entries agree with it', () => {
+    // Somebody listed something each day of the last week.
+    const week = Array.from({ length: 8 }, (_, day) => listed(day + 1, { ago: day * DAY }));
+    for (const wrong of [-8, -7, -5, -3, -2, 2, 3, 5, 8]) {
+      const { prune } = read(week, NOW + wrong * DAY);
+      expect(prune, `${wrong} days`).toEqual([]);
+    }
   });
 
   it('has room for so many of each seller, and what ended by itself takes none of it', () => {

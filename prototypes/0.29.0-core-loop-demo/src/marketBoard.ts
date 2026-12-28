@@ -264,12 +264,14 @@ async function readOn(s: Session): Promise<void> {
   let told = since;
   for (const key of s.unread) {
     const raw = s.map?.get(key);
-    if (s.read.get(key)?.raw !== raw) {
-      const entry = raw === undefined ? null : asEntry(key, raw);
+    // (There may be nothing under a key and the key there all the same: that is junk as well.)
+    if (!s.map?.has(key)) {
+      if (s.read.delete(key)) s.view = null;
+    } else if (!s.read.has(key) || s.read.get(key)!.raw !== raw) {
+      const entry = asEntry(key, raw);
       const good = entry !== null && (await isSigned(entry));
       // (It may have been written over meanwhile, and is unread again then.)
-      if (raw === undefined) s.read.delete(key);
-      else s.read.set(key, { raw, entry: good ? entry : null });
+      s.read.set(key, { raw, entry: good ? entry : null });
       s.view = null;
     }
     if (s.map?.get(key) === raw) s.unread.delete(key);
@@ -321,12 +323,13 @@ function tend(s: Session): void {
 
 export type ListResult = { ok: true; id: string } | { ok: false; error: string };
 
-/** Sign this as the player's last word on a listing, and put it on the board: at once, or once that
- *  is open. */
+/** Sign this as the player's last word on a listing, and put it on the board: at once, however much
+ *  there is still to be read, as they may close it the next moment; or once it is open. */
 function sign(entry: Signed): ListResult {
   const me = getIdentityPub();
   keep(lastOf([...myEntries(), entry], me));
-  if (session) tend(session);
+  session?.putAt.set(entryKey(entry), 0);
+  session?.map?.set(entryKey(entry), entry);
   tell();
   return { ok: true, id: entry.id };
 }
