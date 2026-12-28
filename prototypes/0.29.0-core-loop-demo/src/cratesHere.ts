@@ -42,7 +42,7 @@ import { matOf, twinOf } from './swaps';
 import { noteMade as noteSwap } from './swapsDoc';
 import { noteTaps, tapsOf } from './tapsDoc';
 import { alongIn, alongOut, dueHere, goesAway, mayUse, noteAtRack, noteGiven } from './warehouseHere';
-import { meltedOf, noteMelted, noteTook, tookOf } from './waterDoc';
+import { cansOf, meltedOf, noteMelted, noteTook, tookOf } from './waterDoc';
 
 /** How much was moved; or why nothing was: the room is still on its way, or the pack can't
  *  be kept. */
@@ -101,11 +101,6 @@ export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: At
 }
 
 const partOf = (kind: CargoKind): keyof Materials | undefined => CARGO.find((one) => one.kind === kind)?.part;
-
-/** 💧🛢️ By what name the module's water knows what this pack's player took from it in gas cans, and
- *  poured in out of those: beside what came out of the pack itself, in the same map, which every
- *  game adds up that knows of water (waterDoc.ts). */
-const cansOf = (pack: string): string => `${pack}.can`;
 
 /** The room's word for what of its materials one pack's player put into crates here and took
  *  out of them, counted as in a crate, 🛢️ and the same for its tanks and gas cans. */

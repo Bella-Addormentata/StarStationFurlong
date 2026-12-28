@@ -1,12 +1,14 @@
 /**
  * 🛢️ `taps` map binding: what players took out of the tanks of this module into gas cans
- * (gasCan.ts), and poured into them out of cans.
+ * (gasCan.ts), and poured into them out of cans, or sent over a hose (hoseHere.ts).
  *
  *   `pack:<pack>` → all the hydrogen, oxygen and CO₂ that the player with this pack ever took out
  *                   of the tanks here (`in`: into a can), and all that they poured into them (`out`)
  *   `co2`         → the last word on the CO₂ in the tanks that says how much of that it has in it
  *                   (gasWords.ts GasWord): one of a game from before gas cans doesn't, and two games
  *                   that were out of touch may put an older one in the atlas again
+ *   `tanks`       → what the tanks have, for a player next door who holds a hose to them
+ *                   (tanksTold.ts)
  *
  * It is counted as for a crate (crates.ts CrateCount), and the pack has the same count
  * (orePack.ts pour), which this one follows (gasCanHere.ts): no two games ever write over each
@@ -51,25 +53,35 @@ export function bindTapsDoc(doc: Y.Doc): void {
 }
 
 /** All that ever went out of the tanks here into cans ('in'), or came into them out of cans, of
- *  one kind. Every entry is walked, as for the ice (iceFuelDoc.ts). */
+ *  one kind. */
 export function tapped(way: 'in' | 'out', kind: Fluid): number {
   if (!docAlive()) return 0;
-  all ??= [...boundDoc!.getMap('taps').entries()].flatMap(([key, value]) => (key.startsWith('pack:') ? asCrateCount(value) ?? [] : [])).reduce(moreCount, noCount());
+  all ??= allTapsIn(boundDoc!);
   return Math.min(fluidOf(all[way], kind), FUEL_METER_MAX);
 }
 
-/** How much of it the module has down for one pack. */
-export const tapsOf = (pack: string): CrateCount => (docAlive() && asCrateCount(boundDoc!.getMap('taps').get(`pack:${pack}`))) || noCount();
+/** …of the module that this is a copy of, of every kind. Every entry is walked, as for the ice
+ *  (iceFuelDoc.ts). */
+export const allTapsIn = (doc: Y.Doc): CrateCount =>
+  [...doc.getMap('taps').entries()].flatMap(([key, value]) => (key.startsWith('pack:') ? asCrateCount(value) ?? [] : [])).reduce(moreCount, noCount());
+
+/** How much of it the module has down for one pack… */
+export const tapsOf = (pack: string): CrateCount => (docAlive() ? tapsIn(boundDoc!, pack) : noCount());
+/** …or the one that this is a copy of. */
+export const tapsIn = (doc: Y.Doc, pack: string): CrateCount => asCrateCount(doc.getMap('taps').get(`pack:${pack}`)) ?? noCount();
 
 /** Note all that one pack's player ever took and poured here, as the pack has it: written where
  *  the module has less down. (Only what is counted here, whatever else is in it.) */
 export function noteTaps(pack: string, counts: CrateCount): void {
-  if (!docAlive()) return;
-  const was = tapsOf(pack);
+  if (docAlive()) noteTapsIn(boundDoc!, pack, counts);
+}
+/** …or in the module that this is a copy of. */
+export function noteTapsIn(doc: Y.Doc, pack: string, counts: CrateCount): void {
+  const was = tapsIn(doc, pack);
   const is = mostCount(was, counts);
   if (!TAPPED.some((kind) => fluidOf(is.in, kind) > fluidOf(was.in, kind) || fluidOf(is.out, kind) > fluidOf(was.out, kind))) return;
   const only = (way: 'in' | 'out') => Object.fromEntries(TAPPED.flatMap((kind) => (fluidOf(is[way], kind) > 0 ? [[kind, fluidOf(is[way], kind)]] : [])));
-  boundDoc!.getMap('taps').set(`pack:${pack}`, { in: only('in'), out: only('out') });
+  doc.getMap('taps').set(`pack:${pack}`, { in: only('in'), out: only('out') });
   // (Whoever writes the tanks' record in the same go reads the sum before the map says that it changed.)
   all = null;
 }
@@ -81,4 +93,13 @@ export function lastTold(): GasWord | undefined {
 }
 export function noteTold(word: GasWord): void {
   if (docAlive()) boundDoc!.getMap('taps').set('co2', word);
+}
+
+/** What the tanks of the module that this is a copy of have, as it says itself, whatever that is
+ *  (tanksTold.ts)… */
+export const tanksWordIn = (doc: Y.Doc): unknown => doc.getMap('taps').get('tanks');
+/** …and this one. */
+export const tanksWord = (): unknown => (docAlive() ? tanksWordIn(boundDoc!) : undefined);
+export function noteTanksWord(word: object): void {
+  if (docAlive()) boundDoc!.getMap('taps').set('tanks', word);
 }
