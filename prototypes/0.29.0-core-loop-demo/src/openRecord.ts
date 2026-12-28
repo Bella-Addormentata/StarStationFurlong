@@ -40,6 +40,8 @@ const SYNC_DEADLINE_MS = 8_000;
  *  that a member linked is missed (roomPasses.ts does the same). */
 const RESYNC_EVERY_MS = 4_000;
 const RESYNC_FOR_MS = 30_000;
+/** How long closing it waits for what was written just now to be sent. */
+const FLUSH_MS = 1_000;
 
 /** The node's report that it linked a member. */
 function bridgeLinked(env: { kind?: string; payload?: string }): boolean {
@@ -78,6 +80,8 @@ export async function openRecord(resolve: Resolve, { id, nodeKeyB64, hints, comm
     if (timer !== null) clearInterval(timer);
     timer = null;
     try {
+      // (To stop doesn't wait for that by itself.)
+      if (sync) await Promise.race([sync.flush(), new Promise((resolve) => setTimeout(resolve, FLUSH_MS))]);
       await sync?.stop();
     } catch {
       /* doc may be gone */

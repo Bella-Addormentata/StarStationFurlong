@@ -2,7 +2,7 @@
 // player's own computer, what others do to it, and who is not shown.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MOST_OPEN, entryKey, priceOf, type Terms } from './market';
+import { MOST_A_WEEK, MOST_OPEN, entryKey, priceOf, type Terms } from './market';
 import { Game, allHear, beginGames, endGames, pass, skip } from './marketTestKit';
 
 const DAY = 24 * 60 * 60_000;
@@ -93,6 +93,39 @@ describe("the market's board", () => {
     expect(list(ann)).toMatchObject({ ok: false });
     await pass(1_000);
     expect(shown(ann)).toHaveLength(MOST_OPEN);
+  });
+
+  it('keeps every note of what a player ended in a week, and so has an end to how much they list', async () => {
+    await open(ann);
+    for (let i = 0; i < MOST_A_WEEK; i++) ann.run(() => ann.market.endListing(idOf(list(ann)), 'sold'));
+    expect(list(ann)).toEqual({ ok: false, error: 'YOU LISTED 100 THINGS IN A WEEK. TRY AGAIN TOMORROW.' });
+    await pass(1_000);
+    expect([ann.entries.size, states(ann).length]).toEqual([MOST_A_WEEK, MOST_A_WEEK]);
+    await skip(7 * DAY);
+    idOf(list(ann));
+  });
+
+  it('changes a listing only once it is read, so that the change comes after all that were made elsewhere', async () => {
+    const there = await Game.make('Ann', [ann, ben], ann);
+    await Promise.all([open(ann), open(there)]);
+    const id = idOf(list(ann));
+    await allHear([ann, ben, there]);
+    there.run(() => there.market.closeBoard());
+    for (const units of [30, 32]) ann.run(() => ann.market.relist(id, { ...TERMS, units }, 7));
+    await allHear([ann, ben, there]);
+    const change = () => there.run(() => there.market.relist(id, { ...TERMS, units: 20 }, 7));
+    expect(change()).toEqual({ ok: false, error: 'THE BOARD IS NOT OPEN YET.' });
+    const opening = open(there);
+    expect(change()).toMatchObject({ ok: false });
+    await opening;
+    await pass(100);
+    expect([shown(there), change()]).toEqual([['Ann 32'], { ok: true, id }]);
+    await allHear([ann, ben, there]);
+    expect([shown(ann), shown(there)]).toEqual([['Ann 20'], ['Ann 20']]);
+    there.drop!();
+    await pass(1);
+    expect(change()).toMatchObject({ ok: false });
+    there.run(() => there.market.closeBoard());
   });
 
   it('puts back what others took off it, or wrote over, but not for ever', async () => {

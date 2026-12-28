@@ -12,7 +12,8 @@ const DAY = 24 * 60 * 60_000;
 const NOW = 1_800_000_000_000;
 const seller = (n: number): string => `${n}`.padEnd(43, 'k');
 const listingId = (n: number): string => `${n}`.padStart(12, '0');
-const sign = (bytes: Uint8Array): string => `sig-${bytes.length}`;
+/** (No signature, but as good as one here: other bytes have another.) */
+const sign = (bytes: Uint8Array): string => bytes.reduce((sum, byte) => Math.imul(sum ^ byte, 0x01000193) >>> 0, 0x811c9dc5).toString(36).padStart(7, '0');
 
 const PLACE = { room: 'home-1', roomName: 'Cargo Bay', station: 'welcome-1', stationName: 'Furlong Station' };
 const TERMS: Terms = { side: 'sell', good: 'iron', units: 40, price: priceOf('copper', 1, 2), least: 10, region: 'planet-sovereign', place: PLACE };
@@ -77,7 +78,7 @@ describe('what may be listed', () => {
 describe('an entry', () => {
   it('reads back as what was listed, with its names as short lines', () => {
     const entry = listed(1, { terms: { place: { ...PLACE, roomName: `Bay\n<b>${'🦊'.repeat(100)}`, stationName: '' } } });
-    expect(asEntry(entryKey(entry), entry)).toBe(entry);
+    expect(asEntry(entryKey(entry), entry)).toEqual(entry);
     const listing = asListing(entry)!;
     expect(listing).toMatchObject({ seller: seller(1), name: 'Seller 1', side: 'sell', good: 'iron', units: 40, least: 10, price: { good: 'copper', pay: 1, for: 2 } });
     expect(listing.place).toEqual({ ...PLACE, roomName: `Bay <b>${'🦊'.repeat(57)}`, stationName: 'a station' });
@@ -103,9 +104,16 @@ describe('an entry', () => {
     for (const change of [{ units: 41 }, { place: { ...PLACE, room: 'home-2' } }, { friends: true }, { state: 'sold' }, { v: 2 }]) expect(bytes(change)).not.toBe(bytes({}));
   });
 
+  it('is what was signed, whatever else somebody files with it', () => {
+    const entry = listed(1);
+    const spoilt = { ...entry, more: undefined, place: { ...PLACE, more: undefined } };
+    expect(asEntry(entryKey(entry), spoilt)).toStrictEqual(entry);
+    expect(asListing(asEntry(entryKey(entry), spoilt)!)).not.toBeNull();
+  });
+
   it('of a later version is passed on, and not shown', () => {
     const later = [{ ...listed(1), v: 2 }, { ...listed(1, { id: 2 }), offer: 'offer1…' }, listed(1, { id: 3, terms: { good: 'gold' as never } })];
-    for (const entry of later) expect(asEntry(entryKey(entry), entry)).toBe(entry);
+    for (const entry of later) expect(asEntry(entryKey(entry), entry)).toEqual(entry);
     expect(read(later)).toEqual({ shown: [], mine: [], prune: [] });
   });
 });
@@ -129,7 +137,7 @@ describe('the board', () => {
     }
     // The note stands for longer than anything that was signed before it.
     expect(over.until).toBeGreaterThanOrEqual(first.from + LONGEST);
-    expect(asEntry(entryKey(over), over)).toBe(over);
+    expect(asEntry(entryKey(over), over)).toEqual(over);
   });
 
   it('lets a listing go by itself, and clears it a day after, if its clock is right', () => {
@@ -169,12 +177,23 @@ describe('the board', () => {
   });
 
   it('gives everybody a place before anybody a second one, once it is full', () => {
-    const flood = Array.from({ length: 300 }, (_, n) => Array.from({ length: 10 }, (_, i) => listed(n + 10, { id: i + 1 }))).flat();
-    const one = listed(1, { days: 1 });
-    const { listings, prune } = readBoard([...flood, one], seller(0), NOW);
-    expect(listings).toHaveLength(MOST_LISTED);
-    expect(listings.some(({ seller: by }) => by === seller(1))).toBe(true);
-    expect(prune).toHaveLength(1); // 3,001, and there is room for 3,000 out of sight
+    const flood = Array.from({ length: 300 }, (_, n) => Array.from({ length: MOST_OPEN }, (_, i) => listed(n + 100_000, { id: i + 1 }))).flat();
+    const others = Array.from({ length: 50 }, (_, n) => listed(n + 10, { days: 1 }));
+    const names = new Set(others.map(({ seller: by }) => by));
+    const { listings, prune } = readBoard([...flood, ...others], seller(0), NOW);
+    expect([listings.length, prune.length]).toEqual([MOST_LISTED, 3_050]);
+    expect(listings.filter(({ seller: by }) => names.has(by))).toHaveLength(50);
+  });
+
+  it('gives nobody a place before others for how they date theirs', () => {
+    // Somebody with 5,000 keys, who dates all of theirs almost a day ahead, and 100 others.
+    const flood = Array.from({ length: 5_000 }, (_, n) => listed(n + 100_000, { ago: 1 - DAY }));
+    const others = Array.from({ length: 100 }, (_, n) => listed(n + 10, { ago: n * 60_000, days: 1 + (n % 7) }));
+    const names = new Set(others.map(({ seller: by }) => by));
+    const { listings, prune } = readBoard([...flood, ...others], seller(0), NOW);
+    expect([listings.length, prune.length]).toEqual([MOST_LISTED, 2_100]);
+    // (About 59 of them.)
+    expect(listings.filter(({ seller: by }) => names.has(by)).length).toBeGreaterThan(40);
   });
 
   it("tells a player's own from the others', the ended ones too", () => {

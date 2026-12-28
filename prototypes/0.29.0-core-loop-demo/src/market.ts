@@ -201,7 +201,9 @@ export const listingKey = ({ seller, id }: Pick<Entry, 'seller' | 'id'>): string
  *  be lost otherwise where another computer of the seller's made the same revision open. */
 export const entryKey = (entry: Pick<Entry, 'seller' | 'id' | 'rev' | 'state'>): string => `${listingKey(entry)}:${isOpen(entry) ? entry.rev : 'over'}`;
 
-/** What is filed under `key`, if it is an entry at all. Its signature is still to be checked. */
+/** What is filed under `key`, if it is an entry at all. Its signature is still to be checked.
+ *  (It is read from the text that was signed: a document can carry more than that has, such as a
+ *  field that is undefined, by which somebody else could spoil an entry without its signature.) */
 export function asEntry(key: string, raw: unknown): Signed | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { seller, id, rev, from, until, state, sig } = raw as Record<string, unknown>;
@@ -209,10 +211,10 @@ export function asEntry(key: string, raw: unknown): Signed | null {
   if (![rev, from, until].every((n) => Number.isSafeInteger(n) && (n as number) >= 1)) return null;
   if ((until as number) <= (from as number) || (until as number) > (from as number) + LONGEST) return null;
   if (!isText(state, 12) || !isText(sig, 100)) return null;
-  const entry = raw as Signed;
-  if (key !== entryKey(entry)) return null;
+  if (key !== entryKey({ seller, id, rev: rev as number, state })) return null;
   try {
-    return canonicalJson(raw).length <= ENTRY_MAX ? entry : null;
+    const text = canonicalJson(raw);
+    return text.length <= ENTRY_MAX ? (JSON.parse(text) as Signed) : null;
   } catch {
     return null;
   }
@@ -262,14 +264,16 @@ export function asListing(entry: Signed): Listing | null {
 
 // ── The board ────────────────────────────────────────────────────────────────
 
-/** Notes of ended listings one player may leave on it at a time. */
-const MOST_ENDED = 60;
-/** Open listings there are on the whole board at most, and notes of ended ones. (Beyond that many
- *  there should be a board for each region.) */
-export const MOST_LISTED = 2_000;
-/** Any more than that are not shown, and cleared away once there are half as many again: a game may
- *  have heard of a new one before it hears that others have ended. */
+/** What one player lists in a week at most (LONGEST): so long a note stands that something ended,
+ *  and as many of those one player has room for. If one went before that, somebody could put the
+ *  listing back. */
+export const MOST_A_WEEK = 100;
+/** Any more of one player's than there may be are not shown, and cleared away once there are half as
+ *  many again: a game may have heard of a new one before it hears that others have ended. */
 const spare = (most: number): number => most * 1.5;
+/** Open listings there are on the whole board at most, and notes of ended ones. (Long before that
+ *  there should be a board for each region.) */
+export const MOST_LISTED = 3_000;
 /** What is over stays that long, and so far may two clocks be apart. */
 const GRACE = DAY;
 
@@ -285,6 +289,10 @@ export interface Board {
 /** Those that stand longest first, and in the same order in every game. (So whatever ended by itself
  *  never takes the place of something that is still open.) */
 const byEnd = (one: Entry, other: Entry): number => other.until - one.until || (entryKey(one) < entryKey(other) ? -1 : 1);
+
+/** By the luck of their signatures, and in the same order in every game. (By nothing that a seller
+ *  picks: somebody with many keys could date theirs so that they come before all others.) */
+const byLuck = (one: Entry, other: Entry): number => (one.sig < other.sig ? -1 : 1);
 
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
  *  clock that says `now`. */
@@ -306,7 +314,7 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || entry.from > now + GRACE);
 
   const board: Signed[] = [];
-  for (const [open, share] of [[true, MOST_OPEN], [false, MOST_ENDED]] as const) {
+  for (const [open, share] of [[true, MOST_OPEN], [false, MOST_A_WEEK]] as const) {
     const counts = new Map<string, number>();
     const ranked = [...last.values()].filter((entry) => isOpen(entry) === open).sort(byEnd).map((entry) => {
       // How many of its seller's come before it.
@@ -320,8 +328,8 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
       return stays && rank < share;
     });
     // Where there are too many, everybody's first go before anybody's second.
-    kept.sort((one, other) => one.rank - other.rank || byEnd(one.entry, other.entry));
-    if (rightClock) kept.slice(spare(MOST_LISTED)).forEach(({ entry }) => drop(entry));
+    kept.sort((one, other) => one.rank - other.rank || byLuck(one.entry, other.entry));
+    if (rightClock) kept.slice(MOST_LISTED).forEach(({ entry }) => drop(entry));
     board.push(...kept.slice(0, MOST_LISTED).map(({ entry }) => entry));
   }
 

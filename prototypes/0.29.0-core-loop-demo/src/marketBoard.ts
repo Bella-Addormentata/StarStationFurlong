@@ -24,7 +24,7 @@ import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
-  LONGEST, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, listingEntry, newListingId, readBoard, termsProblem,
+  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, listingEntry, newListingId, readBoard, termsProblem,
   type Board, type Entry, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
@@ -134,6 +134,8 @@ interface Session {
   /** The keys that are still to be looked at. */
   unread: Set<string>;
   reading: boolean;
+  /** All that was there when it was opened has been looked at. */
+  whole: boolean;
   view: Board | null;
   viewAt: number;
   /** Which of its own entries this game put there, and when it last put one back. */
@@ -181,7 +183,7 @@ export function openBoard(): Promise<void> {
   if (session?.state === 'live') return Promise.resolve();
   if (opening) return opening;
   const s: Session = {
-    state: 'connecting', error: '', open: null, map: null, read: new Map(), unread: new Set(), reading: false,
+    state: 'connecting', error: '', open: null, map: null, read: new Map(), unread: new Set(), reading: false, whole: false,
     view: null, viewAt: 0, putAt: new Map(), stop: () => {},
   };
   session = s;
@@ -212,7 +214,7 @@ export function openBoard(): Promise<void> {
 function fail(s: Session, error: string): void {
   if (session !== s) return;
   s.stop();
-  session = { ...s, state: 'offline', error, open: null, map: null, view: null, read: new Map(), unread: new Set(), stop: () => {} };
+  session = { ...s, state: 'offline', error, open: null, map: null, view: null, read: new Map(), unread: new Set(), whole: false, stop: () => {} };
   tell();
 }
 
@@ -251,8 +253,9 @@ function read(s: Session, keys: Iterable<string>): void {
     s.reading = false;
     if (session !== s) return;
     // Something may have come in just now.
-    if (s.unread.size) read(s, []);
-    else tend(s);
+    if (s.unread.size) return read(s, []);
+    s.whole = true;
+    tend(s);
   });
 }
 
@@ -318,8 +321,6 @@ function tend(s: Session): void {
 
 export type ListResult = { ok: true; id: string } | { ok: false; error: string };
 
-const isUp = (entry: Signed): boolean => isOpen(entry) && entry.until > Date.now();
-
 /** Sign this as the player's last word on a listing, and put it on the board: at once, or once that
  *  is open. */
 function sign(entry: Signed): ListResult {
@@ -336,9 +337,9 @@ function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
   const until = untilIn(days);
   const error = until === null ? `A LISTING STAYS UP FOR ${LONGEST / DAY} DAYS AT MOST.` : termsProblem(terms);
   if (until === null || error) return { ok: false, error: error! };
-  // (Another one signed in the same moment would count as well.)
-  const others = myEntries().filter((entry) => isUp(entry) && entry.id !== last?.id);
-  if (others.length >= MOST_OPEN) return { ok: false, error: `YOU HAVE ${MOST_OPEN} LISTINGS UP. TAKE ONE BACK FIRST.` };
+  const others = myEntries().filter((entry) => entry.until > Date.now() && entry.id !== last?.id);
+  if (others.filter(isOpen).length >= MOST_OPEN) return { ok: false, error: `YOU HAVE ${MOST_OPEN} LISTINGS UP. TAKE ONE BACK FIRST.` };
+  if (others.length >= MOST_A_WEEK) return { ok: false, error: `YOU LISTED ${MOST_A_WEEK} THINGS IN A WEEK. TRY AGAIN TOMORROW.` };
   const head = { seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from: Date.now(), until };
   return sign(listingEntry(head, deps?.myName() ?? 'Clone', terms, signIdentity));
 }
@@ -346,8 +347,10 @@ function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
 /** List something for so many days. */
 export const listOnBoard = (terms: Terms, days: number): ListResult => signTerms(terms, days);
 
-/** …change that, or let it stand for so many days from now on… */
+/** …change that, or let it stand for so many days from now on… (Only once the board is read: they
+ *  may have changed it at another computer, and what is signed here has to come after that.) */
 export function relist(id: string, terms: Terms, days: number): ListResult {
+  if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
   return last && isOpen(last) ? signTerms(terms, days, last) : { ok: false, error: 'THAT LISTING IS OVER.' };
 }
