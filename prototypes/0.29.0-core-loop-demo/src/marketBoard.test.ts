@@ -80,6 +80,12 @@ describe("the market's board", () => {
     idOf(list(cleo));
     await allHear([ann, ben, cleo]);
     expect([shown(ben)?.sort(), ben.entries.size]).toEqual([['Ann 40', 'Cleo 40'], 2]);
+    // …and Ann's game does not put it back.
+    let written = 0;
+    ann.node.on('update', () => { written++; });
+    await skip(11 * 60_000);
+    await allHear([ann, ben, cleo]);
+    expect(written).toBe(0);
     cleo.run(() => cleo.market.closeBoard());
   });
 
@@ -208,13 +214,14 @@ describe("the market's board", () => {
     const cleo = await Game.make('Cleo', [ann, ben]);
     const games = [ann, ben, cleo];
     await Promise.all(games.map(open));
-    // Ann's clock was a month ahead when she listed it, and is put right.
-    ann.ahead = 30 * DAY;
+    // Ann's clock was some months ahead when she listed it, and is put right. Cleo, who only looks,
+    // has the word of two others on the time, and Ann that of one.
+    ann.ahead = 100 * DAY;
     idOf(list(ann));
     ann.ahead = 0;
-    for (const game of [ben, cleo]) idOf(list(game));
+    for (const game of [ann, ben]) idOf(list(game));
     await allHear(games);
-    expect([shown(ann)?.sort(), ann.entries.size]).toEqual([['Ben 40', 'Cleo 40'], 2]);
+    expect([shown(ann)?.sort(), ann.entries.size]).toEqual([['Ann 40', 'Ben 40'], 2]);
     let written = 0;
     ann.node.on('update', () => { written++; });
     for (let i = 0; i < 3; i++) {

@@ -278,10 +278,12 @@ const GRACE = DAY;
 /** So many other players have to have signed something within that of this clock's time, for it to
  *  pass for right: one of them may have a clock that is wrong by the same days. */
 const AGREE = 2;
-/** What is dated further ahead than that is cleared away, as nobody would see it for weeks. A clock
- *  that is some days slow may find an old entry that agrees with it, and must not take all newer ones
- *  for dated ahead: so this is longer than any entry stands. */
-const TOO_FAR = 2 * LONGEST;
+/** What is dated further ahead than that would be there for ever, and is cleared away. (A clock that
+ *  is slow finds old entries that agree with it, and must not take all newer ones for dated ahead:
+ *  so this is far longer than anything is left there that is over.) */
+const TOO_FAR = 60 * DAY;
+/** Does anybody whose clock is right clear this away for its date? */
+export const isTooFar = (entry: Entry, now: number): boolean => entry.from > now + TOO_FAR;
 
 export interface Board {
   /** What there is to see, the newest first. */
@@ -319,7 +321,7 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
     if (gone) drop(gone);
   }
   const rightClock = agree.size >= AGREE;
-  const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || entry.from > now + TOO_FAR);
+  const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || isTooFar(entry, now));
 
   const board: Signed[] = [];
   for (const [open, share] of [[true, MOST_OPEN], [false, MOST_A_WEEK]] as const) {

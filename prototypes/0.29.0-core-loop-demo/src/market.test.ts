@@ -162,8 +162,8 @@ describe('the board', () => {
     expect(read([entry, listed(2), listed(3)], end + 30 * DAY).prune).toEqual([]);
   });
 
-  it('does not show what is dated days ahead, and clears it if it is weeks, where others tell the same time', () => {
-    const [ahead, far] = [listed(1, { ago: -2 * DAY }), listed(1, { id: 2, ago: -15 * DAY })];
+  it('does not show what is dated days ahead, and clears it if it is months, where others tell the same time', () => {
+    const [ahead, far] = [listed(1, { ago: -2 * DAY }), listed(1, { id: 2, ago: -61 * DAY })];
     expect(read([ahead, far])).toEqual({ shown: [], mine: [], prune: [] });
     expect(read([ahead, far, listed(2, { ago: 1 }), listed(3, { ago: 2 })])).toEqual({ shown: ['2/1/1', '3/1/1'], mine: [], prune: keys(far) });
     expect(read([listed(1, { ago: -DAY / 2 })]).shown).toEqual(['1/1/1']);
@@ -173,9 +173,12 @@ describe('the board', () => {
     // Two players listed something each day of the last week, and one who is some days ahead does.
     const week = [1, 11].flatMap((n) => Array.from({ length: 8 }, (_, day) => listed(day + n, { ago: day * DAY })));
     week.push(...[2, 3, 5, 8].map((day) => listed(30, { id: day, ago: -day * DAY })));
-    for (const wrong of [-8, -7, -5, -3, -2, 2, 3, 5, 8]) {
+    // On a quiet board some of what was over long ago may still be there.
+    week.push(listed(40, { ago: 30 * DAY }), listed(41, { ago: 30 * DAY }));
+    const old = [40, 41, 30].map(seller);
+    for (const wrong of [-30, -8, -7, -5, -3, -2, 2, 3, 5, 8]) {
       const { prune } = read(week, NOW + wrong * DAY);
-      expect(prune.filter((key) => !key.startsWith(seller(30))), `${wrong} days`).toEqual([]);
+      expect(prune.filter((key) => !old.some((by) => key.startsWith(by))), `${wrong} days`).toEqual([]);
     }
   });
 

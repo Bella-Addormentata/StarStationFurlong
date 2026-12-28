@@ -24,7 +24,7 @@ import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
-  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, listingEntry, newListingId, readBoard, termsProblem,
+  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
   type Board, type Entry, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
@@ -304,12 +304,11 @@ function tend(s: Session): void {
   const mine = myEntries();
   keep(mine);
 
-  const missing = mine.filter((entry) => entry.until > now && !s.map!.has(entryKey(entry)) && now - (s.putAt.get(entryKey(entry)) ?? 0) > PUT_BACK_EVERY_MS);
-  // (Not what everybody would clear away again.)
-  const clear = new Set(missing.length ? readBoard([...entriesOf(s), ...missing], getIdentityPub(), now).prune : board.prune);
-  const back = missing.filter((entry) => !clear.has(entryKey(entry)));
-  for (const [key, { entry }] of s.read) if (!entry) clear.add(key);
-  if (!back.length && !clear.size) return;
+  // (Not what others would clear away again for its date.)
+  const back = mine.filter((entry) => !s.map!.has(entryKey(entry)) && entry.until > now && !isTooFar(entry, now)
+    && now - (s.putAt.get(entryKey(entry)) ?? 0) > PUT_BACK_EVERY_MS);
+  const clear = [...board.prune, ...[...s.read].filter(([, { entry }]) => !entry).map(([key]) => key)];
+  if (!back.length && !clear.length) return;
   s.open.doc.transact(() => {
     for (const entry of back) {
       s.putAt.set(entryKey(entry), s.putAt.has(entryKey(entry)) ? now : 0);
