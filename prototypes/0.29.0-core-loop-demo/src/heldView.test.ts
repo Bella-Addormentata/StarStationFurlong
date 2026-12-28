@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isLiftable, isLight, type Held } from './arms';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
-import { oreOf } from './ore';
+import type { Cargo } from './cargo';
+import { FLUIDS } from './gasCan';
+import { noOre, oreOf } from './ore';
 
 /** A canvas whose 2-D context draws nothing. */
 function fakeCanvas() {
@@ -127,6 +129,12 @@ describe('a piece in the arms', () => {
     const shown = [oreOf({ iron: 3 }), { ...oreOf({ iron: 5 }), beam: 15 }].map((ore) => (
       meshes(buildHeld({ kind: 'cargo-crate', crate: { label, ore } }).group).flatMap((part) => (part instanceof THREE.InstancedMesh && part.count > 0 ? part.count : []))));
     expect(shown).toEqual([[3], [5, 15]]);
+  });
+
+  it('🛢️ shows what is in a gas can', () => {
+    const has = (inside: Partial<Cargo>): string[] => meshes(buildPiece({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } }).piece)
+      .map(({ material }) => `#${(material as THREE.MeshStandardMaterial).color.getHexString()}`);
+    for (const { kind, css } of FLUIDS) expect([has({}).includes(css), has({ [kind]: 5 }).includes(css)], kind).toEqual([false, true]);
   });
 
   it('lets go of all it is made of', () => {

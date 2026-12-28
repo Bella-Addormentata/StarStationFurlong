@@ -4492,11 +4492,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       unsubs.push(subscribeShip(() => {
         const capacity = shipFuelCapacity();
         const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
-        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= refuelsTo(capacity)}|${fuel >= capacity}`;
+        const gauges = propellantGauges(shipTanks());
+        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= refuelsTo(capacity)}|${fuel >= capacity}|${gauges.length}`;
         const same = seen === shipSeen;
         shipSeen = seen;
         if (same && readFlightRecord().status === 'free-flight') {
-          if (panel) writeFuelGauges(panel, fuel, capacity, propellantGauges(shipTanks()));
+          if (panel) writeFuelGauges(panel, fuel, capacity, gauges);
           return;
         }
         refuelArmed = false;

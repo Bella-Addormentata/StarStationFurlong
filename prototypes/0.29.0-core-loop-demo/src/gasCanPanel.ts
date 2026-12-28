@@ -81,7 +81,8 @@ function whyLess({ can, tanks, edits, left }: GasCanState, some: boolean): strin
     const [inside] = fluidsIn(can);
     return inside && fluidOf(can.ore, inside.kind) >= inside.holds ? 'The can is full.' : inside ? `There is ${inside.name} in it. Something else goes in once that is out.` : 'Nothing goes into it now.';
   }
-  const kept = (why: TanksFor['kept']): TanksFor[] => takes.filter((one) => one.kept === why && one.out < unitsAt('all', one.kind));
+  // (Of one that the can has no room for anyway nothing needs to be said.)
+  const kept = (why: TanksFor['kept']): TanksFor[] => takes.filter((one) => one.kept === why && one.out < roomFor(can, one.kind));
   if (kept('route').length > 0) return `Not now: ${TANKS_LOCK_REFUSAL}.`;
   if (!some && left < 1 && takes.some(({ out }) => out > 0)) return 'The ship can carry no more. What is in its tanks is no load, but what is in a can is.';
   const names = (list: readonly TanksFor[]): string => listed(list.map(({ kind }) => fluidInfo(kind).name));
@@ -113,9 +114,12 @@ function emptying(state: GasCanState): string {
   const out = inside.map((info) => ({ info, units: Math.min(fits('out', info.kind), unitsAt(part, info.kind)) }));
   const chips = out.flatMap(({ info, units }) => chip('−', 'out', info, units));
   if (!opens) return chips.length > 0 ? panelLine('PUT BACK what you just took out of the tanks') + panelChips(chips) : '';
+  // (Two of the same player are told apart by what is in them.)
+  const into = (other: Crate): string =>
+    `${crateTitle(other, me).replace(/(?=GAS CAN$)/, other.label.by.key === can.label.by.key ? 'OTHER ' : '')} (${fluidList(other.ore).toUpperCase() || 'EMPTY'})`;
   const over = beside.flatMap((other) => inside.flatMap(({ kind, name, css }) => {
     const units = Math.min(fits('out', kind, other.id), unitsAt(part, kind));
-    return units > 0 ? [panelChip(esc(`→ ${units.toLocaleString('en-US')} ${name.toUpperCase()} INTO ${crateTitle(other, me)} (${fluidList(other.ore).toUpperCase() || 'EMPTY'})`), `out:${kind}:${other.id}`, undefined, css)] : [];
+    return units > 0 ? [panelChip(esc(`→ ${units.toLocaleString('en-US')} ${name.toUpperCase()} INTO ${into(other)}`), `out:${kind}:${other.id}`, undefined, css)] : [];
   }));
   return [
     inside.length > 0 ? panelLine('EMPTY IT, into this module’s tanks') : '',

@@ -15,7 +15,7 @@ import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
 import type { Cargo } from './cargo';
 import { MAX_CRATES, type Place } from './crates';
-import { bindCratesDoc, crateOf, drawerAt, unitsInCrates, whoFreighted } from './cratesDoc';
+import { bindCratesDoc, crateOf, drawerAt, noteCrateCount, unitsInCrates, whoFreighted } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { claimDrawer } from './drawersHere';
@@ -284,6 +284,76 @@ describe('a crate', () => {
     writeFurnitureItem(piece('chair', 'armchair-left'));
     await pickUp('chair', room());
     expect([whyNotDown(room()), await setDown(here, room())]).toMatchObject([null, { id: 'chair' }]);
+  });
+});
+
+describe('🛢️ a gas can', () => {
+  /** Ann's, with so much in it that Zoe put there before. */
+  function can(inside: Partial<Cargo> = {}): string {
+    const put = newCrate(() => ({ x: 5, z: 5 }), 7, 'can');
+    if (typeof put === 'string') throw new Error(put);
+    noteCrateCount(put.id, 'zoe', { in: { ...noOre(), ...inside }, out: noOre() });
+    return put.id;
+  }
+
+  it('takes a pallet jack, also an empty one, and goes with whoever may open it', async () => {
+    const id = can({ hydrogen: 800 });
+    const said = crateOf(id)!.label;
+    expect([whyStays(id, room()), await pickUp(can(), room()), toPickUp(room())]).toEqual(['big', 'big', ['chair']]);
+    play(bo);
+    await getJack();
+    expect(await pickUp(id, guest)).toBe('shut');
+    play(ann);
+    letOpen(id, bo);
+    play(bo);
+    expect(await pickUp(id, guest)).toMatchObject({ kind: 'gas-can', id, crate: { ore: { ...noOre(), hydrogen: 800 } } });
+    expect(inArms()).toMatchObject({ kind: JACK, load: { kind: 'gas-can', id, crate: { ore: { hydrogen: 800 } } } });
+    expect(crateOf(id)).toMatchObject({ stands: false, ore: noOre(), owes: noOre() });
+    enter(next);
+    const down = await setDown(here, guest);
+    if (typeof down === 'string') throw new Error(down);
+    expect(down.id).toMatch(/^can-\w{6,10}$/);
+    expect(crateOf(down.id)).toMatchObject({ stands: true, ore: { ...noOre(), hydrogen: 800 }, label: { ...said, opens: [bo] } });
+    expect(readAllFurniture().get(down.id)).toMatchObject({ kind: 'gas-can', x: 3, z: -2 });
+    await pickUp(down.id, guest);
+    expect(await setDown(here, guest)).toMatchObject({ id: down.id });
+  });
+
+  it('is as much of a load for a ship as the ice that it came from', async () => {
+    const id = can({ oxygen: 390 });
+    await getJack();
+    await pickUp(id, room());
+    enter(next);
+    const ship = (left: number): Around => room({ left: () => left });
+    expect([whyNotDown(ship(19)), whyNotDown(ship(20)), await setDown(here, ship(19)), inArms()?.load?.id]).toEqual(['load', null, 'load', id]);
+    expect(await setDown(here, ship(20))).toMatchObject({ what: { id } });
+  });
+
+  it('counts with the crates on the floor, and goes in no rack', async () => {
+    const id = can({ water: 5 });
+    await getJack();
+    await pickUp(id, room());
+    enter(next);
+    writeFurnitureItem(piece('rack', 'cargo-rack', { pos: { x: -2, z: 0 } }));
+    expect(quoteFor(inArms()!.load!, room())).toBe('');
+    const there: string[] = [];
+    for (let i = 0; i < MAX_CRATES; i++) there.push(i % 2 ? await crate() : can());
+    expect([whyNotDown(room()), await setDown(here, room())]).toEqual(['many', 'many']);
+    deleteFurnitureItem(there[2]);
+    expect(await setDown(here, room())).toMatchObject({ what: { id } });
+  });
+
+  it('📮 that is sent somewhere goes along with anybody, and comes to be there', async () => {
+    const id = can({ carbondioxide: 30 });
+    sendTo(id, { station: 'moon', room: 'moon-dock', name: 'Moon base' }, 9);
+    play(bo);
+    const rider = room({ editsRoom: () => false, isAt: (place) => place.room === 'moon-dock' && buildRoomId() === 'next' });
+    await getJack();
+    await pickUp(id, rider);
+    enter(next);
+    const put = await setDown(here, rider);
+    expect(put).toMatchObject({ came: true });
+    expect(crateOf((put as { id: string }).id)).toMatchObject({ ore: { ...noOre(), carbondioxide: 30 }, label: { by: ann, came: bo } });
   });
 });
 

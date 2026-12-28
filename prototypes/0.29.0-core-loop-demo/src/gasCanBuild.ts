@@ -21,12 +21,13 @@ import { noOre } from './ore';
 import { boxPart, inColors, painted, tubePart } from './paintedParts';
 import type { Painted } from './paintedParts';
 
-const STEEL = 0x4b566b;
-const LIT = 0x5c6880;
-const DARK = 0x2b3341;
+const STEEL = 0x68758f;
+const LIT = 0x7f8ca8;
+const DARK = 0x434e63;
 const HOLE = 0x10141c;
-const RIVET = 0x7e8aa0;
-const DECK = 0x3b4453;
+const RIVET = 0xa3afc6;
+const DECK = 0x515c71;
+const RUST = 0x7d6258;
 const WHITE = 0xe6e6e0;
 const BRASS = 0xb5813c;
 const COPPER = 0xc8713f;
@@ -40,11 +41,13 @@ const DECK_Y = 0.165;
 const TOP = 1.88;
 const AT = OUT - POST / 2;
 /** Where the rails are, half way up. */
-const RAIL_Y = 1.0;
+const RAIL_Y = 0.96;
 /** The cylinder: how thick it is, where it begins and ends to be straight, and where its valve is. */
-const BODY = { r: 0.335, low: 0.36, high: 1.34, foot: 0.25, shoulder: 1.5 } as const;
-const STRAP_Y = 0.92;
-const STRIPE_Y = 1.18;
+const BODY = { r: 0.335, low: 0.36, high: 1.42, foot: 0.25, shoulder: 1.575 } as const;
+const STRAP_Y = 1.075;
+const STRIPE_Y = 1.25;
+/** The clamps over the seam down its side. */
+const CLAMPS_Y = [0.58, 1.17] as const;
 
 const ENDS = [-1, 1] as const;
 const CORNERS = ENDS.flatMap((x) => ENDS.map((z) => [x, z] as const));
@@ -73,6 +76,24 @@ function onSide(way: 'x' | 'z', end: number, along: number, y: number, wide: num
   return way === 'z' ? boxPart(wide, high, thick, along, y, end * (out + thick / 2)) : boxPart(thick, high, wide, end * (out + thick / 2), y, along);
 }
 
+/** The marks on its floor that keep one from slipping, where one can see it round the cylinder. */
+function tread(): Painted[] {
+  const line = Array.from({ length: 9 }, (_, i) => (i - 4) * 0.095);
+  return line.flatMap((x, i) => line.flatMap((z, j): Painted[] => (Math.hypot(x, z) < 0.29 ? [] : [
+    [new THREE.PlaneGeometry(0.05, 0.012).rotateX(-Math.PI / 2).rotateY(((i + j) % 2 ? 1 : -1) * (Math.PI / 4)).translate(x, DECK_Y + 0.0075, z), LIT],
+  ])));
+}
+
+/** Where the paint is off its posts and rails: one long stretch each, here and there on each side. */
+const WORN = [[-0.44, 1.52, 0.09], [-0.43, 0.62, 0.13], [0.45, 1.3, 0.1], [0.43, 0.45, 0.07], [0.44, 1.62, 0.05]] as const;
+const WORN_RAILS = [[-0.2, TOP - 0.05, 0.1], [0.24, TOP - 0.035, 0.06], [0.33, RAIL_Y + 0.012, 0.05]] as const;
+function worn(): Painted[] {
+  return (['x', 'z'] as const).flatMap((side, i) => ENDS.flatMap((end): Painted[] => [
+    ...WORN.map(([along, y, tall]): Painted => [onSide(side, end, along * (i ? 1 : -1), y + end * 0.05, 0.014, tall, 0.001), RUST]),
+    ...WORN_RAILS.map(([along, y, wide]): Painted => [onSide(side, end, along * (i ? 1 : -1), y, wide, 0.012, 0.001, OUT - 0.007), RUST]),
+  ]));
+}
+
 function frame(): Painted[] {
   const tall = TOP - DECK_Y;
   const long = 2 * OUT;
@@ -90,6 +111,7 @@ function frame(): Painted[] {
     ...rail(0.014, 0.022, 0.06, DARK),
     [boxPart(long + 0.02, 0.03, long + 0.02, 0, DECK_Y - 0.018, 0), LIT],
     [boxPart(long - 0.08, 0.012, long - 0.08, 0, DECK_Y, 0), DECK],
+    ...tread(),
     // The posts, the rails, and what holds them together.
     ...CORNERS.flatMap(([x, z]): Painted[] => [
       [boxPart(POST, tall, POST, x * AT, DECK_Y + tall / 2, z * AT), STEEL],
@@ -112,6 +134,7 @@ function frame(): Painted[] {
     ]),
     ...rail(TOP - 0.045, 0.06, 0.055, STEEL),
     ...rail(RAIL_Y, 0.055, 0.05, STEEL),
+    ...worn(),
     // Braces, across its sides and its back: none at the front, where one gets at it.
     ...ENDS.flatMap((x): Painted[] => [
       [bar(v(x * AT, up, 0.36), v(x * AT, half + 0.06, -0.36), 0.02, 0.045), DARK], [bar(v(x * AT, half - 0.06, -0.36), v(x * AT, low, 0.36), 0.02, 0.045), DARK],
@@ -128,9 +151,12 @@ function frame(): Painted[] {
 
 /** Its collar has holes for hands, and is open to the front: walls between two bands. */
 function collar(): Painted[] {
-  const [r, low, high, open] = [0.2, 1.45, 1.76, 0.62];
+  const [r, low, high, open] = [0.235, 1.5, 1.84, 0.62];
+  // (So far round it from the front, by the left.)
   const wall = (from: number, long: number, y: number, tall: number): Painted =>
     [new THREE.CylinderGeometry(r, r, tall, Math.max(3, Math.round(long * 7)), 1, true, Math.PI + from, long).translate(0, y, 0), WHITE];
+  const rim = (from: number, long: number, y: number, thick: number): Painted =>
+    [new THREE.TorusGeometry(r, thick, 6, Math.max(6, Math.round(long * 7)), long).rotateX(Math.PI / 2).rotateY(Math.PI / 2 + from + long).translate(0, y, 0), WHITE];
   const round = 2 * Math.PI - 2 * open;
   const holes = [[open + 0.35, 0.95], [2 * Math.PI - open - 1.3, 0.95]] as const;
   const solid = [[open, 0.35], [open + 1.3, 2 * Math.PI - 2 * open - 2.6], [2 * Math.PI - open - 0.35, 0.35]] as const;
@@ -139,34 +165,37 @@ function collar(): Painted[] {
     wall(open, round, high - 0.045, 0.09), wall(open, round, low + 0.075, 0.15),
     ...solid.map(([from, long]) => wall(from, long, middle, 0.12)),
     // Its rim, and that of each hole.
-    [new THREE.TorusGeometry(r, 0.011, 6, 30, round).rotateX(Math.PI / 2).rotateY(-open - Math.PI / 2).translate(0, high, 0), WHITE],
-    ...holes.map(([from, long]): Painted => [new THREE.TorusGeometry(r, 0.008, 5, 8, long).rotateX(Math.PI / 2).rotateY(-from - Math.PI / 2).translate(0, middle + 0.06, 0), WHITE]),
+    rim(open, round, high, 0.011),
+    ...holes.map(([from, long]) => rim(from, long, middle + 0.06, 0.008)),
   ];
 }
 
-const GAUGE = { x: -0.09, y: 1.68, z: -0.02, r: 0.055 } as const;
+/** How high the valve is over the cylinder, where its outlet is. */
+const OUTLET_Y = BODY.shoulder + 0.1;
+const GAUGE = { x: -0.115, y: OUTLET_Y + 0.085, z: -0.02, r: 0.058 } as const;
 
 function valve(): Painted[] {
+  const y = OUTLET_Y;
   const wheel = Array.from({ length: 6 }, (_, i) => (i * Math.PI) / 3);
-  const pipe = new THREE.CatmullRomCurve3([[0.12, 1.47, -0.03], [0.12, 1.56, -0.03], [0.1, 1.595, -0.02], [0.03, 1.6, 0]].map((p) => new THREE.Vector3(...p)));
+  const pipe = new THREE.CatmullRomCurve3([[0.14, -0.13, -0.03], [0.14, -0.04, -0.03], [0.115, -0.005, -0.02], [0.03, 0, 0]].map(([x, up, z]) => new THREE.Vector3(x, y + up, z)));
   return [
-    [tubePart(0.07, 0.03, 0, BODY.shoulder + 0.005, 0, false, 18), WHITE],
-    [tubePart(0.034, 0.06, 0, BODY.shoulder + 0.045, 0, false, 6), BRASS],
-    [tubePart(0.026, 0.12, 0, BODY.shoulder + 0.1, 0, false, 12), BRASS],
-    [tubePart(0.036, 0.045, 0, BODY.shoulder + 0.155, 0, false, 6), BRASS],
+    [tubePart(0.07, 0.03, 0, y - 0.095, 0, false, 18), WHITE],
+    [tubePart(0.034, 0.06, 0, y - 0.055, 0, false, 6), BRASS],
+    [tubePart(0.026, 0.12, 0, y, 0, false, 12), BRASS],
+    [tubePart(0.036, 0.045, 0, y + 0.055, 0, false, 6), BRASS],
     // The outlet, to the front, with its thread.
-    [new THREE.CylinderGeometry(0.03, 0.03, 0.09, 6).rotateX(Math.PI / 2).translate(0, 1.6, -0.055), BRASS],
-    [new THREE.CylinderGeometry(0.034, 0.034, 0.06, 14).rotateX(Math.PI / 2).translate(0, 1.6, -0.125), COPPER],
-    ...[-0.105, -0.12, -0.135, -0.15].map((z): Painted => [new THREE.TorusGeometry(0.034, 0.005, 5, 14).translate(0, 1.6, z), COPPER]),
-    [new THREE.CylinderGeometry(0.022, 0.022, 0.004, 12).rotateX(Math.PI / 2).translate(0, 1.6, -0.157), HOLE],
+    [new THREE.CylinderGeometry(0.03, 0.03, 0.09, 6).rotateX(Math.PI / 2).translate(0, y, -0.055), BRASS],
+    [new THREE.CylinderGeometry(0.034, 0.034, 0.06, 14).rotateX(Math.PI / 2).translate(0, y, -0.125), COPPER],
+    ...[-0.105, -0.12, -0.135, -0.15].map((z): Painted => [new THREE.TorusGeometry(0.034, 0.005, 5, 14).translate(0, y, z), COPPER]),
+    [new THREE.CylinderGeometry(0.022, 0.022, 0.004, 12).rotateX(Math.PI / 2).translate(0, y, -0.157), HOLE],
     // The hand wheel.
-    [tubePart(0.014, 0.04, 0, 1.69, 0, false, 8), BRASS],
-    [tubePart(0.05, 0.022, 0, 1.712, 0, false, 18), WHEEL],
-    ...wheel.map((a): Painted => [tubePart(0.018, 0.026, Math.cos(a) * 0.055, 1.712, Math.sin(a) * 0.055, false, 8), WHEEL]),
-    [tubePart(0.012, 0.02, 0, 1.728, 0, false, 6), COPPER],
+    [tubePart(0.014, 0.04, 0, y + 0.09, 0, false, 8), BRASS],
+    [tubePart(0.056, 0.022, 0, y + 0.112, 0, false, 18), WHEEL],
+    ...wheel.map((a): Painted => [tubePart(0.02, 0.026, Math.cos(a) * 0.061, y + 0.112, Math.sin(a) * 0.061, false, 8), WHEEL]),
+    [tubePart(0.012, 0.02, 0, y + 0.128, 0, false, 6), COPPER],
     // The pipe beside it, and the gauge on its other side.
-    [new THREE.TubeGeometry(pipe, 12, 0.012, 7), COPPER], [tubePart(0.02, 0.02, 0.12, 1.475, -0.03, false, 8), COPPER],
-    [tubePart(0.013, 0.09, -0.05, 1.61, 0, true, 8), BRASS], [tubePart(0.013, 0.05, GAUGE.x, 1.62, 0, false, 8), BRASS],
+    [new THREE.TubeGeometry(pipe, 12, 0.012, 7), COPPER], [tubePart(0.02, 0.03, 0.14, y - 0.125, -0.03, false, 8), COPPER],
+    [tubePart(0.013, 0.115, -0.06, y + 0.01, 0, true, 8), BRASS], [tubePart(0.013, 0.05, GAUGE.x, y + 0.02, 0, false, 8), BRASS],
     [new THREE.CylinderGeometry(GAUGE.r, GAUGE.r, 0.035, 20).rotateX(Math.PI / 2).translate(GAUGE.x, GAUGE.y, GAUGE.z), BRASS],
     [new THREE.CircleGeometry(GAUGE.r - 0.007, 20).rotateY(Math.PI).translate(GAUGE.x, GAUGE.y, GAUGE.z - 0.0185), 0xf7f5ec],
     // (From a quarter to eight to a quarter past four, as one reads it; the last of it is red.)
@@ -198,8 +227,8 @@ function cylinder(): THREE.BufferGeometry {
   return body;
 }
 
-/** What is painted on it, once for all of them that are alike: white, worn and rusty here and there,
- *  with a yellow stripe over the one that shows what is in it. */
+/** What is painted on it: white, worn and rusty here and there, with a yellow stripe over the one that
+ *  shows what is in it. */
 const PAINT = { w: 512, h: 384 } as const;
 function paintBody(c2d: CanvasRenderingContext2D, seed: number): void {
   const { w, h } = PAINT;
@@ -238,8 +267,27 @@ function paintBody(c2d: CanvasRenderingContext2D, seed: number): void {
   }
 }
 
+/** Some are worn in one way and some in another, and all that are alike share one picture. */
+const SKINS = 4;
+const skins = new Map<number, THREE.CanvasTexture>();
+function skinOf(itemId: string): THREE.CanvasTexture {
+  const which = [...itemId].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 99991, 7) % SKINS;
+  let map = skins.get(which);
+  if (!map) {
+    const paint = document.createElement('canvas');
+    [paint.width, paint.height] = [PAINT.w, PAINT.h];
+    paintBody(paint.getContext('2d')!, 1 + which * 7919);
+    map = new THREE.CanvasTexture(paint);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = THREE.RepeatWrapping;
+    map.userData.sharedCache = true;
+    skins.set(which, map);
+  }
+  return map;
+}
+
 /** The plate, and its canvas. */
-const PLATE = { wide: 0.56, tall: 0.2, w: 358, h: 128 } as const;
+const PLATE = { wide: 0.5, tall: 0.18, w: 356, h: 128 } as const;
 const EMPTY = '#5b6270';
 
 interface CanLook {
@@ -248,30 +296,25 @@ interface CanLook {
 
 export function buildGasCan({ itemId, m, flat, place }: BuildCtx): void {
   // (Its collar, its foot and its strap are walls that are seen from both sides.)
-  const metal = inColors(m(0xffffff, 0.55, 0.4));
+  const metal = inColors(m(0xffffff, 0.55, 0.25));
   metal.side = THREE.DoubleSide;
   place(all([
     ...frame(), ...collar(), ...valve(),
     // The ring that it stands on, with room to look under it.
-    [new THREE.CylinderGeometry(0.255, 0.265, 0.035, 28, 1, true).translate(0, DECK_Y + 0.02, 0), WHITE],
-    ...[0, 1, 2, 3, 4, 5].map((i): Painted => [new THREE.CylinderGeometry(0.25, 0.257, 0.08, 4, 1, true, (i * Math.PI) / 3, 0.62).translate(0, DECK_Y + 0.07, 0), WHITE]),
+    [new THREE.CylinderGeometry(0.285, 0.295, 0.035, 28, 1, true).translate(0, DECK_Y + 0.02, 0), WHITE],
+    ...[0, 1, 2, 3, 4, 5].map((i): Painted => [new THREE.CylinderGeometry(0.27, 0.286, 0.1, 4, 1, true, (i * Math.PI) / 3, 0.62).translate(0, DECK_Y + 0.08, 0), WHITE]),
     // The seam down its side, and the clamps over that.
     ...[boxPart(0.014, BODY.high - BODY.low - 0.06, 0.012, 0, (BODY.high + BODY.low) / 2, -BODY.r - 0.002),
-      ...[0.62, 1.09].flatMap((y) => [boxPart(0.12, 0.07, 0.012, 0, y, -BODY.r - 0.004), boxPart(0.04, 0.074, 0.026, 0, y, -BODY.r - 0.008)])]
+      ...CLAMPS_Y.flatMap((y) => [boxPart(0.12, 0.07, 0.012, 0, y, -BODY.r - 0.004), boxPart(0.04, 0.074, 0.026, 0, y, -BODY.r - 0.008)])]
       .map((shape): Painted => [shape.rotateY(0.72), WHITE]),
-    ...[0.62, 1.09].flatMap((y) => ENDS.map((s): Painted => [boxPart(0.014, 0.014, 0.012, s * 0.042, y, -BODY.r - 0.008).rotateY(0.72), RIVET])),
+    ...CLAMPS_Y.flatMap((y) => ENDS.map((s): Painted => [boxPart(0.014, 0.014, 0.012, s * 0.042, y, -BODY.r - 0.008).rotateY(0.72), RIVET])),
   ]), metal, 0, 0, 0);
 
-  const paint = document.createElement('canvas');
-  [paint.width, paint.height] = [PAINT.w, PAINT.h];
-  paintBody(paint.getContext('2d')!, 1 + [...itemId].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 99991, 7));
-  const skin = m(0xffffff, 0.45, 0.15);
-  skin.map = new THREE.CanvasTexture(paint);
-  skin.map.colorSpace = THREE.SRGBColorSpace;
-  skin.map.wrapS = THREE.RepeatWrapping;
+  const skin = m(0xffffff, 0.45, 0.05);
+  skin.map = skinOf(itemId);
   place(cylinder(), skin, 0, 0, 0);
 
-  const stripe = m(0xffffff, 0.45, 0.15);
+  const stripe = m(0xffffff, 0.45, 0.05);
   place(new THREE.CylinderGeometry(BODY.r + 0.0015, BODY.r + 0.0015, 0.055, 32, 1, true).translate(0, STRIPE_Y, 0), stripe, 0, 0, 0);
   const needle = place(mergeGeometries([new THREE.BoxGeometry(0.006, 0.042, 0.002).translate(0, 0.013, 0), new THREE.BoxGeometry(0.012, 0.012, 0.003)]), flat(0x20242c), GAUGE.x, GAUGE.y, GAUGE.z - 0.021);
 
