@@ -1,0 +1,1096 @@
+//! 📞 Calls where they pay, and a look at the DHT where they do not.
+//!
+//! A page names the computers of its room with every frame it sends: up to
+//! eight of the room's holders, and whoever its pass names. The mesh names
+//! those it was told of. The node dials each one that it has no link with,
+//! and until this file it dialed again as soon as a dial had ended, for as
+//! long as the computer was named. A holder's record is a route for thirty
+//! days, so a computer that was off for a month was called for a month, by
+//! every computer in the room.
+//!
+//! The calls do pay where the other computer may be back any moment: they
+//! keep this home's router open toward it, so it is linked within a second of
+//! its return (brainstorming/MEASUREMENTS/
+//! 2026-12-28-calls-to-computers-that-are-off.md). So a computer is called
+//! as before, one call after the other for as long as it is named ([`Why`]):
+//!
+//! - for a quarter of an hour after this computer started, or got an address
+//!   it did not have ([`OwnAddrs`]): it is the one that the others have to
+//!   find again, and its calls keep its router open toward them until they
+//!   have;
+//! - for a quarter of an hour after the link with that computer was lost;
+//! - while the player waits for the room it is named in;
+//! - while the DHT cannot be read, and in a node that has no DHT client;
+//! - until a call to it has gone unanswered whose last attempt began after a
+//!   look at its record, so that nothing is missed between the two.
+//!
+//! After that it is not called. Its address record on the DHT is looked at
+//! instead ([`look_at`]): every half minute for the first hour that it is
+//! waited for and every four minutes after, one look at a time, ten seconds
+//! apart at least, for as long as it is named and for two hours after where a
+//! page has the room open (ten minutes where none has). A node signs that
+//! record anew when it starts and when its addresses change, and puts the
+//! same one again every hour. So a record that no look has seen, or one
+//! where there was none, says that the computer is back, and it is called:
+//! once, also at the addresses of that record, by the look itself where no
+//! page names the computer just then. One call follows too when the DHT can
+//! be read again, and once an hour for a computer that was linked with this
+//! one since the node started, in case its record says nothing. What each
+//! way of calling less cost, and what this one came to between routers that
+//! let nobody in: brainstorming/MEASUREMENTS/2026-12-28-calls-then-looks.md.
+//!
+//! What is not held back: a computer that another one introduces (main.rs
+//! `meet`), one from a room's list (room_list.rs), and the holds of the chain
+//! (chia_watch.rs). The mesh's own repeat dial, the graft, goes by this rule.
+//!
+//! What the rule cannot see: a computer that runs with the DHT off
+//! (`SSF_NO_DHT=1`) leaves no record. It calls as before itself, and is
+//! called once by the others and then only as above.
+//!
+//! The lock of the book here is the last one taken: nothing else is locked,
+//! and nothing of the node is called, while it is held.
+
+use std::collections::{BTreeSet, HashMap};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use iroh::PublicKey;
+
+/// The times of the rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Times {
+    /// For how long this computer calls as before after its start, and after
+    /// it got an address that it did not have.
+    pub(crate) fresh: Duration,
+    /// For how long a computer is called as before after the link with it was
+    /// lost.
+    pub(crate) lost: Duration,
+    /// From one look at a computer's record to the next, for the first
+    /// [`Times::often_for`] that it is waited for.
+    pub(crate) look: Duration,
+    pub(crate) often_for: Duration,
+    /// And after that.
+    pub(crate) look_later: Duration,
+    /// From the begin of one look to the begin of the next at least, whoever
+    /// they are for.
+    pub(crate) gap: Duration,
+    /// After how long a computer that was linked with this one since the node
+    /// started is called once more, whatever its record says.
+    pub(crate) again: Duration,
+    /// For how long after it was last named a computer is looked for where no
+    /// page has its room open.
+    pub(crate) named_for: Duration,
+    /// And where a page has: a page that has nothing to say of its room names
+    /// nobody, and the game keeps every room it has a pass to open.
+    pub(crate) kept_for: Duration,
+}
+
+impl Times {
+    pub(crate) const REAL: Self = Self {
+        fresh: Duration::from_secs(15 * 60),
+        lost: Duration::from_secs(15 * 60),
+        look: Duration::from_secs(30),
+        often_for: Duration::from_secs(60 * 60),
+        look_later: Duration::from_secs(4 * 60),
+        gap: Duration::from_secs(10),
+        again: Duration::from_secs(60 * 60),
+        named_for: Duration::from_secs(10 * 60),
+        kept_for: Duration::from_secs(2 * 60 * 60),
+    };
+
+    /// 🧪 The same, `speed` times as fast.
+    fn faster(self, speed: u32) -> Self {
+        let speed = speed.max(1);
+        Self {
+            fresh: self.fresh / speed,
+            lost: self.lost / speed,
+            look: self.look / speed,
+            often_for: self.often_for / speed,
+            look_later: self.look_later / speed,
+            gap: self.gap / speed,
+            again: self.again / speed,
+            named_for: self.named_for / speed,
+            kept_for: self.kept_for / speed,
+        }
+    }
+
+    /// The times a node goes by. 🧪 `SSF_CALLS_TEST_SPEED=<n>` makes them `n`
+    /// times as fast, for a test that cannot wait a quarter of an hour: only
+    /// on a DHT of the test's own (`SSF_DHT_BOOTSTRAP`), and the node says so.
+    pub(crate) fn by(speed: Option<&str>, own_dht_net: bool) -> Self {
+        match speed.map(str::trim).and_then(|speed| speed.parse::<u32>().ok()).filter(|speed| *speed > 1) {
+            Some(speed) if own_dht_net => {
+                println!("🧪 Calls: the times of the rule run {speed} times as fast (SSF_CALLS_TEST_SPEED, on a DHT of a test's own)");
+                Self::REAL.faster(speed)
+            }
+            Some(_) => {
+                eprintln!("⚠️ SSF_CALLS_TEST_SPEED is for a test on a DHT of its own (SSF_DHT_BOOTSTRAP): it changes nothing here");
+                Self::REAL
+            }
+            None => Self::REAL,
+        }
+    }
+}
+
+/// How many looks in a row must find no record before the one from before
+/// counts as gone. A single look can miss it: not every DHT node that keeps
+/// it answers every time.
+const GONE_LOOKS: u8 = 3;
+
+/// How many of a computer's records are remembered by their numbers. A record
+/// is new when its number is none of them. A later one is new, and so is an
+/// earlier one that no look has seen: the number is the time by the clock of
+/// the computer that signed it, and a clock can be put back. A DHT node that
+/// still hands out a record from before, where no look has met that one, costs
+/// one call.
+const SEEN_MOST: usize = 16;
+
+/// How many computers the book holds at most. Each room names eight, and the
+/// mesh a few hundred at most.
+const KNOWN_MOST: usize = 4096;
+
+/// For how long what a computer was named with is used before it is taken
+/// anew: a page names it many times a second.
+const HOW_FOR: Duration = Duration::from_secs(30);
+
+/// For how long an address that this computer had is still one of its own:
+/// one that is gone and back within that time is not new ([`OwnAddrs`]).
+const SAME_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// This computer's own addresses, as far as the rule goes by them: whether it
+/// has one now that it did not have. Their ports do not count.
+#[derive(Debug, Default)]
+pub(crate) struct OwnAddrs {
+    has: BTreeSet<IpAddr>,
+    /// Those it had until a moment ago, and since when each is gone.
+    gone: HashMap<IpAddr, Instant>,
+}
+
+impl OwnAddrs {
+    pub(crate) fn new(has: BTreeSet<IpAddr>) -> Self {
+        Self { has, gone: HashMap::new() }
+    }
+
+    /// The addresses are `has` at `now`: whether one of them is new. An
+    /// address that comes and goes with a network that falters would
+    /// otherwise begin the calls anew every time.
+    pub(crate) fn news(&mut self, has: BTreeSet<IpAddr>, now: Instant) -> bool {
+        for gone in self.has.difference(&has) {
+            self.gone.insert(*gone, now);
+        }
+        self.gone.retain(|_, since| now.saturating_duration_since(*since) < SAME_FOR);
+        let news = has.difference(&self.has).any(|addr| !self.gone.contains_key(addr));
+        for back in &has {
+            self.gone.remove(back);
+        }
+        self.has = has;
+        news
+    }
+}
+
+/// A time of the rule for the log: in minutes where it is whole ones, and
+/// else in seconds.
+fn span(time: Duration) -> String {
+    match time.as_millis() {
+        ms if ms >= 60_000 && ms % 60_000 == 0 => format!("{} min", ms / 60_000),
+        ms if ms % 1_000 == 0 => format!("{} s", ms / 1_000),
+        ms => format!("{:.1} s", ms as f64 / 1_000.0),
+    }
+}
+
+/// What a page is told of a computer that is not called for now, where it
+/// names it for the first time (main.rs `NamedOnStream`).
+pub(crate) const NOT_CALLED: &str = "not called for now: nobody answered its last call, and its address record on the DHT says nothing new";
+
+/// Why a call to a computer may begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// This computer has just started or got an address it did not have.
+    Fresh,
+    /// The link with that computer was lost a short while ago.
+    Lost,
+    /// The player waits for the room.
+    Awaited,
+    /// The DHT cannot be read: nothing would say that the computer is back.
+    Blind,
+    /// No call to it has gone unanswered that a look came before.
+    Due,
+}
+
+/// What a computer was last named with: all that a call to it needs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct How {
+    pub(crate) room: String,
+    pub(crate) relays: Vec<String>,
+    pub(crate) addrs: Vec<String>,
+    pub(crate) tier: u8,
+}
+
+/// What a look at a computer's address record found ([`look_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// No DHT node answered.
+    Unread,
+    /// The DHT answered: the latest record's number and addresses, where
+    /// there is one.
+    Read(Option<(i64, Vec<SocketAddr>)>),
+}
+
+/// The last call to a computer that nobody answered.
+#[derive(Clone, Copy, Debug)]
+struct Vain {
+    /// When its last attempt began. The network library looks the computer
+    /// up anew for each attempt.
+    tried: Instant,
+    ended: Instant,
+}
+
+/// What the looks at a computer's record have found.
+#[derive(Clone, Debug)]
+struct Looked {
+    /// The numbers of the records that the looks found, the last
+    /// [`SEEN_MOST`] of them, and none once [`GONE_LOOKS`] looks in a row
+    /// found no record.
+    seen: Vec<i64>,
+    gone: u8,
+    /// Where the record of the last look that found one says the computer is.
+    addrs: Vec<SocketAddr>,
+}
+
+impl Looked {
+    /// A look found the record numbered `seq`: whether no look had.
+    fn is_new(&mut self, seq: i64) -> bool {
+        if self.seen.contains(&seq) {
+            return false;
+        }
+        if self.seen.len() >= SEEN_MOST {
+            self.seen.remove(0);
+        }
+        self.seen.push(seq);
+        true
+    }
+}
+
+/// One computer that this one has, had or wants a link with.
+#[derive(Clone, Debug)]
+struct Known {
+    /// When it was last heard of in any way: named, linked or lost.
+    touched: Instant,
+    /// When and with what a page or the mesh last named it while it was not
+    /// linked.
+    named: Option<(Instant, How)>,
+    /// Since when it is waited for: it was first named, its link was lost, or
+    /// its record changed. The looks come often for a while from then.
+    since: Instant,
+    /// Whether a link with it stood since the node started.
+    linked_before: bool,
+    lost: Option<Instant>,
+    vain: Option<Vain>,
+    /// A call whose last attempt began before this does not count as
+    /// unanswered: something has been learned since. Nothing before the first
+    /// look.
+    call_after: Option<Instant>,
+    look: Option<Looked>,
+    /// When its record was last looked at, or passed over.
+    looked_at: Option<Instant>,
+    /// Whether the log has said that it is not called for now.
+    held: bool,
+}
+
+impl Known {
+    fn new(now: Instant) -> Self {
+        Self { touched: now, named: None, since: now, linked_before: false, lost: None, vain: None, call_after: None, look: None, looked_at: None, held: false }
+    }
+
+    /// Has a call to it gone unanswered with nothing learned since?
+    fn waits(&self) -> bool {
+        matches!((self.vain, self.call_after), (Some(vain), Some(after)) if vain.tried >= after)
+    }
+
+    /// Why a call to it may begin at `now`, if it may. `fresh`: this computer
+    /// has just started or moved. `reads`: the last look got an answer from
+    /// the DHT.
+    fn why(&self, now: Instant, awaited: bool, fresh: bool, reads: bool, lost_for: Duration) -> Option<Why> {
+        if fresh {
+            Some(Why::Fresh)
+        } else if self.lost.is_some_and(|lost| now.saturating_duration_since(lost) < lost_for) {
+            Some(Why::Lost)
+        } else if awaited {
+            Some(Why::Awaited)
+        } else if !reads {
+            Some(Why::Blind)
+        } else if !self.waits() {
+            Some(Why::Due)
+        } else {
+            None
+        }
+    }
+}
+
+/// A computer whose record a look is due at ([`Calls::due_for_a_look`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DueLook {
+    pub(crate) target: PublicKey,
+    /// The room it was last named in, and when.
+    pub(crate) room: String,
+    pub(crate) named: Instant,
+}
+
+struct Book {
+    times: Times,
+    /// Whether the node has a DHT client at all.
+    dht: bool,
+    fresh_until: Instant,
+    /// Whether the last look got an answer from the DHT. Nothing before the
+    /// first one.
+    reads: Option<bool>,
+    last_look: Option<Instant>,
+    known: HashMap<PublicKey, Known>,
+}
+
+impl Book {
+    /// The entry of `target`, made where there is none. The book is kept
+    /// small: what nobody has heard of for long goes first.
+    fn entry(&mut self, target: PublicKey, now: Instant) -> &mut Known {
+        if !self.known.contains_key(&target) && self.known.len() >= KNOWN_MOST {
+            let kept_for = self.times.kept_for;
+            self.known.retain(|_, known| now.saturating_duration_since(known.touched) < kept_for);
+            if self.known.len() >= KNOWN_MOST {
+                if let Some(oldest) = self.known.iter().min_by_key(|(_, known)| known.touched).map(|(key, _)| *key) {
+                    self.known.remove(&oldest);
+                }
+            }
+        }
+        let known = self.known.entry(target).or_insert_with(|| Known::new(now));
+        known.touched = now;
+        known
+    }
+
+    /// 📞 Once an hour a computer that was linked with this one is called,
+    /// whatever its record says: a record can fail to say that it is back.
+    fn once_in_a_while(times: &Times, target: &PublicKey, known: &mut Known, now: Instant) {
+        let Some(vain) = known.vain else { return };
+        if known.linked_before && known.waits() && now.saturating_duration_since(vain.ended) >= times.again {
+            known.call_after = Some(now);
+            known.held = false;
+            println!("📞 {target} was linked with this computer before, and its last call ended {} ago: it is called once", span(times.again));
+        }
+    }
+}
+
+/// 📞 Whom this computer calls again, and whom it only looks for (the module's
+/// text).
+pub(crate) struct Calls {
+    book: Mutex<Book>,
+}
+
+impl Calls {
+    /// The book of a node that started at `now`, with a DHT client or
+    /// without.
+    pub(crate) fn new(now: Instant, dht: bool, times: Times) -> Self {
+        if dht {
+            println!(
+                "📞 Calls: a computer that nobody answers for is called again at once for this computer's first {}, for {} after a link with it was lost, and while its room is waited for. After that its address record on the DHT is looked at, and it is called when that changes",
+                span(times.fresh),
+                span(times.lost)
+            );
+        } else {
+            println!("📞 Calls: no DHT client in this run, so a computer that nobody answers for is called again at once, for as long as it is named");
+        }
+        Self { book: Mutex::new(Book { times, dht, fresh_until: now + times.fresh, reads: None, last_look: None, known: HashMap::new() }) }
+    }
+
+    pub(crate) fn times(&self) -> Times {
+        self.book.lock().unwrap().times
+    }
+
+    /// A page or the mesh names `target`, which is not linked: why a call to
+    /// it may begin now, if it may. `how` is asked for what it was named with
+    /// where that is not known or no longer new.
+    pub(crate) fn ask(&self, target: PublicKey, now: Instant, awaited: bool, how: impl FnOnce() -> How) -> Option<Why> {
+        let mut book = self.book.lock().unwrap();
+        let (times, fresh, reads) = (book.times, now < book.fresh_until, book.dht && book.reads == Some(true));
+        let known = book.entry(target, now);
+        match &mut known.named {
+            Some((at, _)) if now.saturating_duration_since(*at) < HOW_FOR => {}
+            named => *named = Some((now, how())),
+        }
+        Book::once_in_a_while(&times, &target, known, now);
+        let why = known.why(now, awaited, fresh, reads, times.lost);
+        match why {
+            None if !known.held => {
+                known.held = true;
+                println!(
+                    "📞 {target} is not called again for now: nobody answered, and its address record on the DHT says nothing new. The record is looked at every {}, later every {}, and it is called when that changes",
+                    span(times.look),
+                    span(times.look_later)
+                );
+            }
+            Some(_) => known.held = false,
+            None => {}
+        }
+        why
+    }
+
+    /// The call to `target` ended and nobody answered. Its last attempt began
+    /// at `tried`.
+    pub(crate) fn unanswered(&self, target: &PublicKey, tried: Instant, now: Instant) {
+        if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
+            known.vain = Some(Vain { tried, ended: now });
+        }
+    }
+
+    /// A link with `target` stands. Nothing is kept of a computer that
+    /// nobody here has named: whoever dials this one is not written down for
+    /// it, and a link that is lost is ([`Calls::lost`]).
+    pub(crate) fn linked(&self, target: &PublicKey, now: Instant) {
+        if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
+            known.touched = now;
+            known.linked_before = true;
+            known.vain = None;
+            known.lost = None;
+            known.held = false;
+        }
+    }
+
+    /// The link with `target` is lost.
+    pub(crate) fn lost(&self, target: PublicKey, now: Instant) {
+        let mut book = self.book.lock().unwrap();
+        let known = book.entry(target, now);
+        known.linked_before = true;
+        known.lost = Some(now);
+        known.since = now;
+    }
+
+    /// This computer got an address that it did not have: it calls as before
+    /// for a while, as after its start.
+    pub(crate) fn new_address(&self, now: Instant) {
+        let mut book = self.book.lock().unwrap();
+        let until = now + book.times.fresh;
+        if now >= book.fresh_until {
+            println!("📞 This computer has an address that it did not have: for {} it calls again at once whoever does not answer", span(book.times.fresh));
+        }
+        book.fresh_until = book.fresh_until.max(until);
+    }
+
+    /// Where the latest record that a look saw says `target` is. A dial goes
+    /// there too: the network library's own lookup goes by the first answer
+    /// it gets, which may be an older record.
+    pub(crate) fn found(&self, target: &PublicKey) -> Vec<SocketAddr> {
+        self.book.lock().unwrap().known.get(target).and_then(|known| known.look.as_ref()).map(|look| look.addrs.clone()).unwrap_or_default()
+    }
+
+    /// The computers whose record a look is due at now, the one that waited
+    /// longest first: none where the last look began less than
+    /// [`Times::gap`] ago, or there is no DHT client.
+    pub(crate) fn due_for_a_look(&self, now: Instant) -> Vec<DueLook> {
+        let book = self.book.lock().unwrap();
+        if !book.dht || book.last_look.is_some_and(|last| now.saturating_duration_since(last) < book.times.gap) {
+            return Vec::new();
+        }
+        let times = &book.times;
+        let mut due: Vec<(Option<Instant>, DueLook)> = book
+            .known
+            .iter()
+            .filter_map(|(target, known)| {
+                let (named, how) = known.named.as_ref()?;
+                let every = if now.saturating_duration_since(known.since) < times.often_for { times.look } else { times.look_later };
+                let is_due = known.looked_at.is_none_or(|at| now.saturating_duration_since(at) >= every);
+                is_due.then(|| (known.looked_at, DueLook { target: *target, room: how.room.clone(), named: *named }))
+            })
+            .collect();
+        due.sort_by_key(|(looked_at, due)| (*looked_at, due.named));
+        due.into_iter().map(|(_, due)| due).collect()
+    }
+
+    /// `target` is not looked for now: it is linked, or nobody waits for it.
+    pub(crate) fn passed_over(&self, target: &PublicKey, now: Instant) {
+        if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
+            known.looked_at = Some(now);
+        }
+    }
+
+    /// A look at `target`'s record begins.
+    pub(crate) fn looks(&self, target: &PublicKey, now: Instant) {
+        let mut book = self.book.lock().unwrap();
+        book.last_look = Some(now);
+        if let Some(known) = book.known.get_mut(target) {
+            known.looked_at = Some(now);
+        }
+    }
+
+    /// What the look at `target`'s record found. Where a call to it is due
+    /// now, what to call it with.
+    pub(crate) fn looked(&self, target: &PublicKey, found: Look, now: Instant) -> Option<How> {
+        let mut book = self.book.lock().unwrap();
+        let record = match found {
+            Look::Unread => {
+                if book.reads != Some(false) {
+                    println!("📞 The DHT did not answer a look at a computer's address record: until it does, whoever does not answer is called again at once, as before");
+                }
+                book.reads = Some(false);
+                return None;
+            }
+            Look::Read(record) => record,
+        };
+        if book.reads == Some(false) {
+            println!("📞 The DHT answers again: every computer that is waited for is called once");
+            for known in book.known.values_mut().filter(|known| known.look.is_some()) {
+                known.call_after = Some(now);
+                known.held = false;
+            }
+        }
+        book.reads = Some(true);
+        let times = book.times;
+        let known = book.known.get_mut(target)?;
+        match (&mut known.look, record) {
+            // The first look: what it found is what the next ones are held
+            // against, and a call counts as unanswered from here on.
+            (None, record) => {
+                let (seen, addrs) = record.map_or((Vec::new(), Vec::new()), |(seq, addrs)| (vec![seq], addrs));
+                known.look = Some(Looked { seen, gone: 0, addrs });
+                known.call_after = Some(now);
+            }
+            (Some(look), Some((seq, addrs))) => {
+                let had_one = !look.seen.is_empty();
+                look.gone = 0;
+                look.addrs = addrs;
+                if look.is_new(seq) {
+                    println!("📞 {target} has an address record on the DHT {}: it is called", if had_one { "that no look has seen" } else { "where it had none" });
+                    known.call_after = Some(now);
+                    known.since = now;
+                    known.held = false;
+                }
+            }
+            (Some(look), None) => {
+                look.gone = look.gone.saturating_add(1);
+                if look.gone >= GONE_LOOKS {
+                    look.seen.clear();
+                    look.addrs.clear();
+                }
+            }
+        }
+        Book::once_in_a_while(&times, target, known, now);
+        if known.waits() {
+            return None;
+        }
+        known.named.as_ref().map(|(_, how)| how.clone())
+    }
+}
+
+/// How long a look may take. One took 1 to 4 s on the real DHT when the
+/// page's note was measured (dht_note.rs).
+const LOOK_BOUND: Duration = Duration::from_secs(30);
+
+/// The latest of the records in `items`, with the addresses it names: every
+/// answer is read. The DHT's nodes answer in no order, and one that missed
+/// the last write still hands out the record from before.
+fn latest(items: impl IntoIterator<Item = n0_mainline::MutableItem>) -> Option<(i64, Vec<SocketAddr>)> {
+    let newest = items.into_iter().max_by_key(|item| item.seq())?;
+    let addrs = iroh_dns::pkarr::SignedPacket::from_parts_unchecked(newest.key(), newest.signature(), iroh_dns::pkarr::Timestamp::from_micros(newest.seq() as u64), newest.value())
+        .ok()
+        .and_then(|packet| iroh::endpoint_info::EndpointInfo::from_pkarr_signed_packet(&packet).ok())
+        .map(|info| info.ip_addrs().copied().collect())
+        .unwrap_or_default();
+    Some((newest.seq(), addrs))
+}
+
+/// 📞 A look at the address record that the computer `node` keeps on the DHT
+/// (iroh-mainline-address-lookup): signed by its key, numbered with the time
+/// of its signing. One question to the DHT's nodes nearest to it, and no
+/// packet to the computer itself.
+pub(crate) async fn look_at(dht: &n0_mainline::Dht, node: &PublicKey) -> Look {
+    use n0_future::StreamExt;
+    let key = node.as_bytes();
+    let read = async {
+        // Both ask the same nodes with one query: the client runs one at a
+        // time for a target, and whoever asks meanwhile shares it.
+        let answers = dht.get_mutable(key, None, None).await.ok()?;
+        let nearest = dht.get_closest_nodes(n0_mainline::MutableItem::target_from_key(key, None));
+        let (items, nearest) = tokio::join!(answers.collect::<Vec<_>>(), nearest);
+        Some((items, nearest.ok()?))
+    };
+    match tokio::time::timeout(LOOK_BOUND, read).await {
+        // A record came, or at least one node answered that it has none.
+        Ok(Some((items, nearest))) if !items.is_empty() || !nearest.is_empty() => Look::Read(latest(items)),
+        _ => Look::Unread,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iroh::SecretKey;
+
+    const S: Duration = Duration::from_secs(1);
+    const MIN: Duration = Duration::from_secs(60);
+
+    fn node(n: u8) -> PublicKey {
+        SecretKey::from_bytes(&[n; 32]).public()
+    }
+
+    fn how(room: &str) -> How {
+        How { room: room.to_string(), relays: Vec::new(), addrs: vec!["203.0.113.7:44442".to_string()], tier: 2 }
+    }
+
+    fn at(addr: &str) -> SocketAddr {
+        addr.parse().expect("an address")
+    }
+
+    /// A node with a DHT client that started at `start`, and its first
+    /// quarter of an hour over at `start + 15 * MIN`.
+    fn calls(start: Instant) -> Calls {
+        Calls::new(start, true, Times::REAL)
+    }
+
+    /// One call to `target` that nobody answers: it ends at `ended`, and its
+    /// last attempt began half a minute before.
+    fn in_vain(calls: &Calls, target: &PublicKey, ended: Instant) {
+        calls.unanswered(target, ended - 30 * S, ended);
+    }
+
+    fn record(seq: i64) -> Look {
+        Look::Read(Some((seq, vec![at("198.51.100.4:44442")])))
+    }
+
+    /// A look at `target` that begins and ends at `now`.
+    fn look(calls: &Calls, target: &PublicKey, found: Look, now: Instant) -> Option<How> {
+        calls.looks(target, now);
+        calls.looked(target, found, now)
+    }
+
+    #[test]
+    fn a_computer_is_called_until_a_call_after_a_look_went_unanswered() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        let ask = |now| calls.ask(x, now, false, || how("a"));
+
+        // First named: it is called. So it is while that call runs.
+        assert_eq!([ask(late), ask(late + S)], [Some(Why::Blind); 2], "no look has said yet that the DHT can be read");
+        // The first look comes while the call runs. Its last attempt began
+        // after the look, so once nobody answered it is not called again.
+        assert_eq!(look(&calls, &x, Look::Read(None), late + 2 * S), Some(how("a")), "no call has gone unanswered yet");
+        assert_eq!(ask(late + 3 * S), Some(Why::Due));
+        in_vain(&calls, &x, late + 40 * S);
+        assert_eq!([ask(late + 41 * S), ask(late + 3 * MIN), ask(late + 50 * MIN)], [None; 3]);
+        // And the looks that find nothing new begin no call.
+        for minute in 1..50 {
+            assert_eq!(look(&calls, &x, Look::Read(None), late + minute * MIN), None);
+        }
+
+        // Another one was called, and nobody answered, before any look at its
+        // record: it could have come back between the two. So it is called
+        // once more after the look, by the look itself where no page names it
+        // just then, and not again after that.
+        let y = node(2);
+        let ask = |now| calls.ask(y, now, false, || how("a"));
+        assert_eq!(ask(late), Some(Why::Due));
+        in_vain(&calls, &y, late + 40 * S);
+        assert_eq!(ask(late + 41 * S), Some(Why::Due), "no look yet: as before");
+        in_vain(&calls, &y, late + 80 * S);
+        assert_eq!(look(&calls, &y, Look::Read(None), late + 81 * S), Some(how("a")));
+        assert_eq!(ask(late + 82 * S), Some(Why::Due));
+        in_vain(&calls, &y, late + 120 * S);
+        assert_eq!(ask(late + 121 * S), None);
+        assert_eq!(look(&calls, &y, Look::Read(None), late + 150 * S), None);
+    }
+
+    #[test]
+    fn a_record_that_no_look_has_seen_begins_one_call_and_a_known_one_none() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        let ask = |now| calls.ask(x, now, false, || how("a"));
+        ask(late);
+        assert!(look(&calls, &x, record(100), late + S).is_some());
+        assert_eq!(calls.found(&x), [at("198.51.100.4:44442")]);
+        in_vain(&calls, &x, late + 40 * S);
+        assert_eq!(ask(late + 41 * S), None);
+
+        // The same record, and a look that finds none: nothing new.
+        for (step, found) in [record(100), Look::Read(None), record(100)].into_iter().enumerate() {
+            assert_eq!(look(&calls, &x, found, late + (step as u32 + 2) * MIN), None);
+            assert_eq!(ask(late + (step as u32 + 2) * MIN + S), None);
+        }
+        // A later one: the computer has started, or has moved. The look
+        // begins the call, with what the computer was last named with, and a
+        // page that names it is not held back either.
+        let news = Look::Read(Some((200, vec![at("198.51.100.9:44442")])));
+        assert_eq!(look(&calls, &x, news, late + 10 * MIN), Some(how("a")));
+        assert_eq!(calls.found(&x), [at("198.51.100.9:44442")]);
+        assert_eq!(ask(late + 10 * MIN + S), Some(Why::Due));
+        // A call that was running when the look came does not count: its last
+        // attempt began before.
+        calls.unanswered(&x, late + 10 * MIN - 5 * S, late + 10 * MIN + 2 * S);
+        assert_eq!(ask(late + 10 * MIN + 3 * S), Some(Why::Due));
+        // The one after it does, and that is the last.
+        in_vain(&calls, &x, late + 11 * MIN);
+        assert_eq!(ask(late + 11 * MIN + S), None);
+        assert_eq!(look(&calls, &x, record(200), late + 12 * MIN), None);
+        // A DHT node that missed the last write still hands out the record
+        // from before: the looks have seen it, and it says nothing.
+        assert_eq!(look(&calls, &x, record(100), late + 13 * MIN), None);
+        assert_eq!(calls.found(&x), [at("198.51.100.4:44442")], "where the last look's record says it is");
+        // An earlier one that no look has seen: the computer may be back with
+        // its clock put back. One call, and that record is known from then on.
+        assert_eq!(look(&calls, &x, record(50), late + 14 * MIN), Some(how("a")));
+        in_vain(&calls, &x, late + 15 * MIN);
+        for (step, found) in [record(50), record(200), record(100)].into_iter().enumerate() {
+            assert_eq!(look(&calls, &x, found, late + (step as u32 + 16) * MIN), None);
+        }
+    }
+
+    #[test]
+    fn the_records_of_a_computer_are_remembered_by_their_numbers_the_last_few() {
+        let mut look = Looked { seen: Vec::new(), gone: 0, addrs: Vec::new() };
+        for seq in 0..SEEN_MOST as i64 + 4 {
+            assert!(look.is_new(seq) && !look.is_new(seq));
+        }
+        assert_eq!(look.seen.len(), SEEN_MOST);
+        assert!(!look.is_new(SEEN_MOST as i64 + 3) && !look.is_new(4), "the last ones are remembered");
+        assert!(look.is_new(0), "and one from long before is new again");
+    }
+
+    #[test]
+    fn a_time_is_said_in_minutes_or_in_seconds() {
+        assert_eq!([span(15 * MIN), span(30 * S), span(S / 2), span(90 * S), span(4 * S)], ["15 min", "30 s", "0.5 s", "90 s", "4 s"]);
+    }
+
+    #[test]
+    fn a_record_where_there_was_none_begins_a_call_whatever_its_number() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        let ask = |now| calls.ask(x, now, false, || how("a"));
+        ask(late);
+        look(&calls, &x, record(100), late + S);
+        in_vain(&calls, &x, late + 40 * S);
+        // Two looks miss the record, as a look can: it is still known.
+        for step in 1..GONE_LOOKS {
+            assert_eq!(look(&calls, &x, Look::Read(None), late + u32::from(step) * MIN), None);
+        }
+        assert_eq!(look(&calls, &x, record(100), late + 5 * MIN), None);
+        // Three in a row find none: the DHT's nodes have dropped it, the
+        // computer has been off for hours. Whatever record comes next is new,
+        // also the very same one.
+        for step in 0..GONE_LOOKS {
+            assert_eq!(look(&calls, &x, Look::Read(None), late + (6 + u32::from(step)) * MIN), None);
+        }
+        assert!(calls.found(&x).is_empty());
+        assert_eq!(look(&calls, &x, record(100), late + 10 * MIN), Some(how("a")));
+        assert_eq!(ask(late + 10 * MIN + S), Some(Why::Due));
+
+        // And so for a computer that had no record at the first look.
+        let y = node(2);
+        calls.ask(y, late, false, || how("b"));
+        look(&calls, &y, Look::Read(None), late + S);
+        in_vain(&calls, &y, late + 40 * S);
+        assert_eq!(calls.ask(y, late + MIN, false, || how("b")), None);
+        assert_eq!(look(&calls, &y, record(5), late + 2 * MIN), Some(how("b")));
+    }
+
+    #[test]
+    fn calls_go_on_for_a_quarter_of_an_hour_after_a_link_was_lost() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        let ask = |now| calls.ask(x, now, false, || how("a"));
+        // It dialed this computer, so no page ever named it while it was not
+        // linked. Its link is lost.
+        calls.linked(&x, late);
+        calls.lost(x, late + MIN);
+        assert_eq!(ask(late + MIN + S), Some(Why::Lost));
+        look(&calls, &x, record(100), late + MIN + 2 * S);
+        // Call after call, for a quarter of an hour.
+        for minute in 2..16 {
+            in_vain(&calls, &x, late + minute * MIN);
+            assert_eq!(ask(late + minute * MIN + S), Some(Why::Lost), "{minute} min after the link was lost");
+        }
+        in_vain(&calls, &x, late + 16 * MIN);
+        assert_eq!(ask(late + 16 * MIN + S), None);
+        // A link, however it came about, and all is as at the beginning.
+        calls.linked(&x, late + 20 * MIN);
+        calls.lost(x, late + 30 * MIN);
+        assert_eq!(ask(late + 31 * MIN), Some(Why::Lost));
+        assert_eq!(ask(late + 46 * MIN), Some(Why::Due), "no call has gone unanswered since the link");
+    }
+
+    #[test]
+    fn a_computer_is_called_as_before_while_its_room_is_waited_for() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        calls.ask(x, late, false, || how("a"));
+        look(&calls, &x, Look::Read(None), late + S);
+        in_vain(&calls, &x, late + 40 * S);
+        assert_eq!(calls.ask(x, late + MIN, false, || how("a")), None);
+        // The player asks for a room that names it: called, call after call.
+        for minute in 2..30 {
+            assert_eq!(calls.ask(x, late + minute * MIN, true, || how("b")), Some(Why::Awaited));
+            in_vain(&calls, &x, late + minute * MIN + 40 * S);
+        }
+        // Somebody brought the room, or the half hour is over.
+        assert_eq!(calls.ask(x, late + 31 * MIN, false, || how("b")), None);
+    }
+
+    #[test]
+    fn this_computer_calls_as_before_when_it_has_just_started_or_moved() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let x = node(1);
+        let ask = |now| calls.ask(x, now, false, || how("a"));
+        assert_eq!(ask(start + S), Some(Why::Fresh));
+        look(&calls, &x, Look::Read(None), start + 2 * S);
+        for minute in 1..15 {
+            in_vain(&calls, &x, start + minute * MIN);
+            assert_eq!(ask(start + minute * MIN + S), Some(Why::Fresh), "{minute} min after the start");
+        }
+        assert_eq!(ask(start + 15 * MIN + S), None, "the last call went unanswered after the look");
+        // It has an address that it did not have: the others have to find it
+        // again, and its calls keep its router open toward them meanwhile.
+        calls.new_address(start + 60 * MIN);
+        assert_eq!([ask(start + 60 * MIN + S), ask(start + 74 * MIN)], [Some(Why::Fresh); 2]);
+        in_vain(&calls, &x, start + 75 * MIN);
+        assert_eq!(ask(start + 75 * MIN + S), None);
+        // One more new address while that runs adds its own quarter of an hour.
+        calls.new_address(start + 80 * MIN);
+        calls.new_address(start + 85 * MIN);
+        assert_eq!([ask(start + 99 * MIN), ask(start + 101 * MIN)], [Some(Why::Fresh), None]);
+    }
+
+    #[test]
+    fn an_address_that_was_away_for_a_moment_is_not_a_new_one() {
+        let start = Instant::now();
+        let set = |addrs: &[&str]| addrs.iter().map(|addr| addr.parse::<IpAddr>().expect("an address")).collect::<BTreeSet<_>>();
+        let mut own = OwnAddrs::new(set(&["192.168.1.5"]));
+        assert!(!own.news(set(&["192.168.1.5"]), start + S));
+        // One more: new.
+        assert!(own.news(set(&["192.168.1.5", "2001:db8::5"]), start + 2 * S));
+        // It goes, and is back within five minutes: the one it had.
+        assert!(!own.news(set(&["192.168.1.5"]), start + MIN));
+        assert!(!own.news(set(&["192.168.1.5", "2001:db8::5"]), start + 5 * MIN));
+        // The network is down for longer: what it comes back with is new,
+        // also where it is the same as before.
+        assert!(!own.news(set(&[]), start + 10 * MIN));
+        assert!(own.news(set(&["192.168.1.5"]), start + 16 * MIN));
+        // Another network.
+        assert!(own.news(set(&["10.0.0.7"]), start + 17 * MIN));
+        assert!(!own.news(set(&["10.0.0.7"]), start + 18 * MIN));
+    }
+
+    #[test]
+    fn while_the_dht_cannot_be_read_calls_go_on_and_one_follows_when_it_can() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x, y) = (start + 20 * MIN, node(1), node(2));
+        for target in [x, y] {
+            calls.ask(target, late, false, || how("a"));
+            look(&calls, &target, record(100), late + S);
+            in_vain(&calls, &target, late + 40 * S);
+            assert_eq!(calls.ask(target, late + MIN, false, || how("a")), None);
+        }
+        // No DHT node answers a look: nothing would say that a computer is
+        // back, so both are called as before.
+        assert_eq!(look(&calls, &x, Look::Unread, late + 2 * MIN), None);
+        for minute in 3..9 {
+            for target in [x, y] {
+                assert_eq!(calls.ask(target, late + minute * MIN, false, || how("a")), Some(Why::Blind));
+                in_vain(&calls, &target, late + minute * MIN + 40 * S);
+            }
+            assert_eq!(look(&calls, &y, Look::Unread, late + minute * MIN + 50 * S), None);
+        }
+        // It answers again, with the records as they were: one call each, by
+        // the look for the one it was for, and no more.
+        assert_eq!(look(&calls, &x, record(100), late + 10 * MIN), Some(how("a")));
+        for target in [x, y] {
+            assert_eq!(calls.ask(target, late + 10 * MIN + S, false, || how("a")), Some(Why::Due));
+            in_vain(&calls, &target, late + 11 * MIN);
+            assert_eq!(calls.ask(target, late + 11 * MIN + S, false, || how("a")), None);
+        }
+    }
+
+    #[test]
+    fn a_node_with_no_dht_client_calls_as_before() {
+        let start = Instant::now();
+        let calls = Calls::new(start, false, Times::REAL);
+        let (late, x) = (start + 20 * MIN, node(1));
+        for minute in 0..120 {
+            assert_eq!(calls.ask(x, late + minute * MIN, false, || how("a")), Some(Why::Blind));
+            in_vain(&calls, &x, late + minute * MIN + 40 * S);
+            assert!(calls.due_for_a_look(late + minute * MIN + 50 * S).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_computer_that_was_linked_before_is_called_once_an_hour() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, linked, never) = (start + 20 * MIN, node(1), node(2));
+        calls.linked(&linked, start + MIN);
+        calls.lost(linked, start + 2 * MIN);
+        for target in [linked, never] {
+            calls.ask(target, late, false, || how("a"));
+            look(&calls, &target, record(100), late + S);
+            in_vain(&calls, &target, late + 40 * S);
+        }
+        let ask = |target, now| calls.ask(target, now, false, || how("a"));
+        assert_eq!([ask(linked, late + 59 * MIN), ask(never, late + 59 * MIN)], [None; 2]);
+        // An hour after its last call ended, the one that was linked is called
+        // once. While that call runs, it is not due a second time.
+        assert_eq!([ask(linked, late + 61 * MIN), ask(linked, late + 61 * MIN + 20 * S), ask(never, late + 61 * MIN)], [Some(Why::Due), Some(Why::Due), None]);
+        in_vain(&calls, &linked, late + 62 * MIN);
+        assert_eq!([ask(linked, late + 62 * MIN + S), ask(linked, late + 121 * MIN)], [None; 2]);
+        // Where no page names it just then, a look does the same.
+        assert_eq!(look(&calls, &never, record(100), late + 123 * MIN), None);
+        assert_eq!(look(&calls, &linked, record(100), late + 123 * MIN), Some(how("a")));
+    }
+
+    #[test]
+    fn looks_come_one_at_a_time_often_for_an_hour_and_then_every_four_minutes() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let late = start + 20 * MIN;
+        let due = |now| calls.due_for_a_look(now).into_iter().map(|due| due.target).collect::<Vec<_>>();
+        // Nobody is named: nothing to look at. A computer that is linked, or
+        // was, and that nobody names, is not looked for either.
+        calls.linked(&node(9), late);
+        calls.lost(node(9), late);
+        assert!(due(late).is_empty());
+
+        // Three are named, one after the other. Each is due at once, the one
+        // named first before the others.
+        for (n, after) in [(1, 0), (2, 1), (3, 2)] {
+            calls.ask(node(n), late + after * S, false, || how("a"));
+        }
+        assert_eq!(due(late + 3 * S), [node(1), node(2), node(3)]);
+        assert_eq!(calls.due_for_a_look(late + 3 * S)[0], DueLook { target: node(1), room: "a".to_string(), named: late });
+        // One look begins: no other for ten seconds, whoever it is for.
+        calls.looks(&node(1), late + 3 * S);
+        assert!(due(late + 12 * S).is_empty());
+        assert_eq!(due(late + 13 * S), [node(2), node(3)]);
+        calls.looks(&node(2), late + 13 * S);
+        // The third is linked by now: it is passed over, which takes no turn.
+        calls.passed_over(&node(3), late + 14 * S);
+        assert!(due(late + 24 * S).is_empty(), "nobody is due before the half minute is over");
+        // Half a minute after each one's look it is due again: the one that
+        // waited longest first.
+        assert_eq!(due(late + 33 * S), [node(1)]);
+        assert_eq!(due(late + 45 * S), [node(1), node(2), node(3)]);
+        // After an hour of waiting the looks come every four minutes.
+        for target in [node(1), node(2), node(3)] {
+            calls.passed_over(&target, late + 61 * MIN);
+        }
+        assert!(due(late + 64 * MIN).is_empty());
+        assert_eq!(due(late + 65 * MIN + S).len(), 3);
+        // A record that is new, or a link that is lost, and they come often
+        // again for that one.
+        calls.looks(&node(1), late + 66 * MIN);
+        calls.looked(&node(1), record(100), late + 66 * MIN);
+        calls.looks(&node(1), late + 67 * MIN);
+        calls.looked(&node(1), record(200), late + 67 * MIN);
+        for target in [node(2), node(3)] {
+            calls.passed_over(&target, late + 67 * MIN);
+        }
+        assert_eq!(due(late + 67 * MIN + 31 * S), [node(1)]);
+    }
+
+    #[test]
+    fn the_book_stays_small() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let key = |n: usize| {
+            let mut seed = [7u8; 32];
+            seed[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            SecretKey::from_bytes(&seed).public()
+        };
+        // Old ones that nobody has named for hours, then a crowd.
+        for n in 0..100 {
+            calls.ask(key(n), start, false, || how("old"));
+        }
+        let later = start + 3 * 60 * MIN;
+        for n in 100..KNOWN_MOST + 200 {
+            calls.ask(key(n), later, false, || how("new"));
+        }
+        let book = calls.book.lock().unwrap();
+        assert!(book.known.len() <= KNOWN_MOST, "{}", book.known.len());
+        assert!(!book.known.contains_key(&key(0)) && book.known.contains_key(&key(KNOWN_MOST + 199)));
+    }
+
+    #[test]
+    fn the_latest_of_all_the_answers_counts_and_its_addresses() {
+        let key = SecretKey::from_bytes(&[5; 32]);
+        assert_eq!(latest([]), None);
+        // The answers come in no order: one DHT node has the new record, and
+        // those that answer first and last still have the one from before.
+        let answers = [record_of(&key, 1_000, "198.51.100.4:44442"), record_of(&key, 3_000, "198.51.100.9:44442"), record_of(&key, 2_000, "198.51.100.5:44442")];
+        assert_eq!(latest(answers), Some((3_000, vec![at("198.51.100.9:44442")])));
+        // A record that cannot be read still has its number.
+        let signer = n0_mainline::SigningKey::from_bytes(&key.to_bytes());
+        assert_eq!(latest([n0_mainline::MutableItem::new(&signer, b"not a record", 7, None)]), Some((7, Vec::new())));
+    }
+
+    /// A DHT client that asks the nodes at `bootstrap`.
+    async fn client(bootstrap: &[String]) -> n0_mainline::Dht {
+        let mut builder = n0_mainline::DhtBuilder::default();
+        builder.bootstrap(bootstrap);
+        let dht = builder.build().expect("a DHT client");
+        assert!(matches!(dht.bootstrapped().await, Ok(true)));
+        dht
+    }
+
+    /// The address record of the computer with `key`, as it puts it on the DHT
+    /// (iroh-mainline-address-lookup): signed at `micros`, naming `addr`.
+    fn record_of(key: &SecretKey, micros: u64, addr: &str) -> n0_mainline::MutableItem {
+        let info = iroh::endpoint_info::EndpointInfo::from_parts(key.public(), iroh::endpoint_info::EndpointData::from_iter([iroh::TransportAddr::Ip(at(addr))]));
+        let packet = info.to_pkarr_signed_packet(key, 30).expect("a record");
+        let signer = n0_mainline::SigningKey::from_bytes(&key.to_bytes());
+        n0_mainline::MutableItem::new(&signer, packet.encoded_packet(), micros as i64, None)
+    }
+
+    /// A look on a DHT of this process's own. Seven of its nodes still hand out
+    /// the record from before and one has the new one: the look reads them all
+    /// and goes by the new one, every time, where the first answer alone would
+    /// say that nothing has changed.
+    #[tokio::test]
+    async fn a_look_reads_all_the_answers_and_says_when_the_dht_gave_none() {
+        let key = SecretKey::from_bytes(&[5; 32]);
+        let node = key.public();
+        let (old, new) = (n0_mainline::Testnet::new(7).await.expect("seven DHT nodes"), n0_mainline::Testnet::new(1).await.expect("one DHT node"));
+
+        // Nothing is there yet: the DHT answered, and has no record.
+        assert_eq!(look_at(&client(&old.bootstrap).await, &node).await, Look::Read(None));
+
+        client(&old.bootstrap).await.put_mutable(record_of(&key, 1_000, "198.51.100.4:44442"), None).await.expect("the record from before");
+        client(&new.bootstrap).await.put_mutable(record_of(&key, 2_000, "198.51.100.9:44442"), None).await.expect("the new record");
+        assert_eq!(look_at(&client(&old.bootstrap).await, &node).await, Look::Read(Some((1_000, vec![at("198.51.100.4:44442")]))));
+
+        // A computer that asks all eight.
+        let both: Vec<String> = old.bootstrap.iter().chain(&new.bootstrap).cloned().collect();
+        let dht = client(&both).await;
+        let mut answers = 0;
+        for _ in 0..5 {
+            assert_eq!(look_at(&dht, &node).await, Look::Read(Some((2_000, vec![at("198.51.100.9:44442")]))));
+            use n0_future::StreamExt;
+            answers = answers.max(dht.get_mutable(node.as_bytes(), None, None).await.expect("a client").collect::<Vec<_>>().await.len());
+        }
+        assert!(answers >= 2, "the record from before was among the answers too: {answers}");
+
+        // No DHT node answers: that is not "no record".
+        let mut alone = n0_mainline::DhtBuilder::default();
+        alone.no_bootstrap();
+        assert_eq!(look_at(&alone.build().expect("a DHT client"), &node).await, Look::Unread);
+    }
+
+    #[test]
+    fn the_test_speed_counts_only_on_a_dht_of_the_tests_own() {
+        assert_eq!(Times::by(None, true), Times::REAL);
+        for raw in ["", "0", "1", "fast", "-3"] {
+            assert_eq!(Times::by(Some(raw), true), Times::REAL, "{raw:?}");
+        }
+        assert_eq!(Times::by(Some("60"), false), Times::REAL, "the real DHT");
+        let fast = Times::by(Some(" 60 "), true);
+        assert_eq!((fast.fresh, fast.lost, fast.look, fast.look_later, fast.again), (15 * S, 15 * S, S / 2, 4 * S, MIN));
+    }
+}

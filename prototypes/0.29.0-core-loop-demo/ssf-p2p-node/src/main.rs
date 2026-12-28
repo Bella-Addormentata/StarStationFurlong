@@ -66,6 +66,9 @@ mod meant_for;
 // 📞 And it sends nothing where that computer cannot be: at this one's own
 // address, or at one that another computer is linked on (not_there.rs).
 mod not_there;
+// 📞 Whom this computer calls again, and whom it only looks for on the DHT
+// (calls.rs).
+mod calls;
 // 📦 The blob lane (media plan §4 step 1): a member's file as a verified
 // BLAKE3 blob, fetched on the local page's FETCH and played from this node.
 mod blob_lane;
@@ -1073,6 +1076,9 @@ pub struct HubState {
     /// log has one line for each dial to them from then on, until there is a
     /// link.
     pub unanswered: Mutex<std::collections::HashSet<PublicKey>>,
+    /// 📞 Whom this computer calls again once nobody answered, and whose
+    /// address record on the DHT it looks at instead (calls.rs).
+    pub(crate) calls: calls::Calls,
     /// R1: live reachability posture — written by the auto loop (public_v4.rs)
     /// and the explicit SSF_EXTERNAL_ADDRS parser, read by the fingerprint API.
     pub reach: Arc<ReachState>,
@@ -3210,6 +3216,11 @@ async fn node_main() -> Result<()> {
         secret_key: secret_key.clone(),
         dialing: Mutex::new(std::collections::HashSet::new()),
         unanswered: Mutex::new(std::collections::HashSet::new()),
+        calls: calls::Calls::new(
+            std::time::Instant::now(),
+            own_dht.is_some(),
+            calls::Times::by(std::env::var("SSF_CALLS_TEST_SPEED").ok().as_deref(), dht_bootstrap.is_some()),
+        ),
         reach: reach.clone(),
         #[cfg(feature = "chia-read")]
         chia_rooms: Mutex::new(restored_caps),
@@ -3417,6 +3428,9 @@ async fn node_main() -> Result<()> {
         mesh_maintenance_loop(hub_heartbeat, iroh_heartbeat).await;
     });
     tokio::spawn(tell_links_loop(hub.clone()));
+    // 📞 The looks at the address records of the computers that are not
+    // called for now (calls.rs). Nothing without a DHT client.
+    tokio::spawn(look_for_those_not_called(hub.clone(), iroh_endpoint.clone()));
 
     // 🏠 The house's loop (house.rs). On a stop signal it steps down
     // (stop_on_signal): the tables it runs go on Friendly with no void.
@@ -3865,30 +3879,38 @@ async fn handle_wt_connection_inner(
                                         .map(|room| !room.remote_peers.contains_key(&target_pub_key))
                                         .unwrap_or(false)
                                 };
-                                // Already linked: no dial begins, so no dial reports.
-                                // The page is told here, at this stream's first
-                                // naming of the computer (NamedOnStream).
-                                if target_pub_key != iroh_clone.id()
-                                    && named.first_naming_of_a_linked(target_pub_key, linked_in_room(&hub_clone, &envelope.room, &target_pub_key))
-                                {
-                                    tell_already_linked(&send, &envelope.room, target_node_id_str);
-                                }
-
                                 // Single-flight (issue #60): claim the dial before
                                 // spawning. Without this, a slow hole-punch keeps
                                 // needs_dial=true and every subsequent browser
                                 // envelope carrying this target spawns another dial
                                 // ladder — a connection storm + leaked peer loops.
-                                // 📞 But no pause after a dial that nobody answered,
-                                // however long the computer is off: the dials keep
-                                // this home's router open toward it. One that came
-                                // back after a few minutes was linked after 0.4 to
-                                // 20 s, and with pauses after 45 to 95 s
-                                // (brainstorming/MEASUREMENTS/
+                                // 📞 But no pause after a dial that nobody answered
+                                // where a dial pays: it keeps this home's router
+                                // open toward a computer that may be back any
+                                // moment. One that came back after a few minutes
+                                // was linked after 0.4 to 20 s, and with pauses
+                                // after 45 to 95 s (brainstorming/MEASUREMENTS/
                                 // 2026-12-28-calls-to-computers-that-are-off.md).
-                                let claimed_dial = needs_dial && {
-                                    hub_clone.dialing.lock().unwrap().insert(target_pub_key)
-                                };
+                                // Where it does not pay, the computer's address
+                                // record on the DHT is looked at instead, and it
+                                // is dialed when that says something new
+                                // (calls.rs).
+                                let may = needs_dial
+                                    && may_call(&hub_clone, target_pub_key, &envelope.room, || calls::How {
+                                        room: envelope.room.clone(),
+                                        relays: envelope.iroh_relay_urls.clone().filter(|hints| !hints.is_empty()).unwrap_or_else(|| hub_clone.configured_relays.clone()),
+                                        addrs: envelope.iroh_direct_addrs.clone().unwrap_or_default(),
+                                        tier: envelope.trust_tier.unwrap_or(TIER_UNVETTED),
+                                    });
+                                // Already linked, or not called for now: no dial
+                                // begins, so no dial reports. The page is told
+                                // here, at this stream's first naming of the
+                                // computer (NamedOnStream).
+                                if target_pub_key != iroh_clone.id() {
+                                    let linked = linked_in_room(&hub_clone, &envelope.room, &target_pub_key);
+                                    tell_owed(&send, &envelope.room, target_node_id_str, named.owed(target_pub_key, linked, needs_dial && !may));
+                                }
+                                let claimed_dial = may && hub_clone.dialing.lock().unwrap().insert(target_pub_key);
                                 if claimed_dial {
                                     if !hub_clone.unanswered.lock().unwrap().contains(&target_pub_key) {
                                         println!("📡 Dispatching Iroh Dial to remote peer key: {}", target_node_id_str);
@@ -3943,13 +3965,19 @@ async fn handle_wt_connection_inner(
                                     let rooms = hub_clone.rooms.lock().unwrap();
                                     rooms.get(&envelope.room).map(|r| !r.remote_peers.contains_key(&mk)).unwrap_or(true)
                                 };
-                                // Already linked, as for the first computer above. A
-                                // computer named both ways is told once: the set is
-                                // the stream's.
-                                if named.first_naming_of_a_linked(mk, linked_in_room(&hub_clone, &envelope.room, &mk)) {
-                                    tell_already_linked(&send, &envelope.room, &mh.iroh_node_id);
-                                }
-                                let claimed = needs_dial && hub_clone.dialing.lock().unwrap().insert(mk);
+                                // 📞 By the same rule as the first one (calls.rs).
+                                let may = needs_dial
+                                    && may_call(&hub_clone, mk, &envelope.room, || calls::How {
+                                        room: envelope.room.clone(),
+                                        relays: mh.iroh_relay_urls.clone().unwrap_or_default(),
+                                        addrs: mh.iroh_direct_addrs.clone().unwrap_or_default(),
+                                        tier: TIER_ROOM,
+                                    });
+                                // Already linked or not called for now, as for the
+                                // first computer above. A computer named both ways
+                                // is told once: the set is the stream's.
+                                tell_owed(&send, &envelope.room, &mh.iroh_node_id, named.owed(mk, linked_in_room(&hub_clone, &envelope.room, &mk), needs_dial && !may));
+                                let claimed = may && hub_clone.dialing.lock().unwrap().insert(mk);
                                 if claimed {
                                     let hub_m = hub_clone.clone();
                                     let iroh_m = iroh_clone.clone();
@@ -4317,6 +4345,90 @@ fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.remote_peers.contains_key(peer))
 }
 
+/// 📞 May a call begin to `target`, which a page or the mesh names in `room`
+/// and which is not linked (calls.rs)? `how` is what it is named with.
+fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
+    #[cfg(feature = "chia-read")]
+    let awaited = knock_awaited(hub, room);
+    #[cfg(not(feature = "chia-read"))]
+    let awaited = {
+        let _ = room;
+        false
+    };
+    hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some()
+}
+
+/// 📞 Whether the computer `peer` is still looked for in `room_id`
+/// (calls.rs): the room is there and has no link with it. And whether a page
+/// has the room open, which keeps the looks going for longer where nothing
+/// names the computer: a page that has nothing to say of its room names
+/// nobody.
+fn looked_for(hub: &HubState, room_id: &str, peer: &PublicKey) -> Option<bool> {
+    let rooms = hub.rooms.lock().unwrap();
+    let room = rooms.get(room_id).filter(|room| !room.remote_peers.contains_key(peer))?;
+    Some(!room.local_connections.is_empty())
+}
+
+/// 📞 A call that a look at the DHT begins (calls.rs): to `target`, with what
+/// it was last named with. One at a time for a computer, as every dial.
+fn call_after_a_look(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: calls::How) {
+    if target == iroh_ep.id() || !still_lacks(hub, &how.room, &target) || !hub.dialing.lock().unwrap().insert(target) {
+        return;
+    }
+    let (hub, iroh_ep) = (hub.clone(), iroh_ep.clone());
+    tokio::spawn(async move {
+        dial_peer_with_retry(hub, iroh_ep, how.room, target, target.to_string(), how.relays, how.addrs, how.tier, None).await;
+    });
+}
+
+/// 📞 The looks at the address records of the computers that are not called
+/// for now (calls.rs): one at a time, each when it is due, for as long as the
+/// node runs. And this computer's own addresses, watched for one that it did
+/// not have.
+async fn look_for_those_not_called(hub: SharedHub, iroh_ep: IrohEndpoint) {
+    let Some(dht) = hub.own_dht.clone() else { return };
+    let times = hub.calls.times();
+    tokio::spawn(watch_own_addresses(hub.clone(), iroh_ep.clone()));
+    let mut tick = tokio::time::interval(times.gap.min(std::time::Duration::from_secs(1)).max(std::time::Duration::from_millis(50)));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let now = std::time::Instant::now();
+        for due in hub.calls.due_for_a_look(now) {
+            // Linked by now, or its room is gone, or nobody has named it for
+            // long: not looked for. For longer where a page has the room open.
+            let wanted = looked_for(&hub, &due.room, &due.target)
+                .is_some_and(|page| now.saturating_duration_since(due.named) < if page { times.kept_for } else { times.named_for });
+            if !wanted {
+                hub.calls.passed_over(&due.target, now);
+                continue;
+            }
+            hub.calls.looks(&due.target, now);
+            let found = calls::look_at(&dht, &due.target).await;
+            if let Some(how) = hub.calls.looked(&due.target, found, std::time::Instant::now()) {
+                call_after_a_look(&hub, &iroh_ep, due.target, how);
+            }
+            break;
+        }
+    }
+}
+
+/// 📞 Tells the book of calls when this computer has an address that it did
+/// not have (calls.rs `new_address`): another network, or another address
+/// from its provider. Its ports do not count.
+async fn watch_own_addresses(hub: SharedHub, iroh_ep: IrohEndpoint) {
+    use iroh::Watcher;
+    let own = |iroh_ep: &IrohEndpoint| iroh_ep.addr().ip_addrs().map(|addr| not_there::plain(*addr).ip()).collect::<std::collections::BTreeSet<_>>();
+    let mut addrs = iroh_ep.watch_addr();
+    let mut had = calls::OwnAddrs::new(own(&iroh_ep));
+    while addrs.updated().await.is_ok() {
+        let now = std::time::Instant::now();
+        if had.news(own(&iroh_ep), now) {
+            hub.calls.new_address(now);
+        }
+    }
+}
+
 /// Until `peer` is linked in the room, looked at every second.
 async fn linked_by_another_path(hub: &HubState, room_id: &str, peer: &PublicKey) {
     while !linked_in_room(hub, room_id, peer) {
@@ -4447,46 +4559,74 @@ const NAMED_ON_STREAM_MAX: usize = 256;
 /// and could not tell a link that is up from a dial that never began (a page
 /// loaded again while its node kept the link, a second page of the room).
 /// The first time a stream names such a computer, the node answers
-/// `connected` on that stream ([`tell_already_linked`]).
+/// `connected` on that stream ([`tell_owed`]).
+///
+/// 📞 Nor does a dial begin for a computer that is not called for now
+/// (calls.rs): nobody answered its last call, and it is looked for on the DHT
+/// instead. A page that was in the room heard that call end. One that comes
+/// later counts the computer as being dialed until it is told otherwise (the
+/// game's title), so the first time its stream names such a computer the node
+/// answers `failed` there.
 ///
 /// Once per stream and computer, whatever happens to the link afterwards: a
 /// page asks the room for its state again when it hears `connected`, and
 /// that question carries the same hints, so an answer to every naming would
-/// go round for ever. A computer first named while it was not linked is
-/// reported by its dial.
+/// go round for ever. A computer first named while a dial to it runs or
+/// begins is reported by that dial.
 #[derive(Default)]
 struct NamedOnStream(std::collections::HashSet<PublicKey>);
 
+/// What a page is owed at its stream's naming of a computer
+/// ([`NamedOnStream::owed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    /// `connected`: the computer is linked in the room already.
+    AlreadyLinked,
+    /// `failed`: it is not linked, and not called for now.
+    NotCalled,
+}
+
 impl NamedOnStream {
-    /// Note that the stream named `target`, which is linked in the room or
-    /// not (`linked`). `true` when the page is owed the word that it is
-    /// already linked: the first naming of a computer that is. Past
-    /// [`NAMED_ON_STREAM_MAX`] computers nothing more is remembered and
+    /// Note that the stream named `target`, which is linked in the room
+    /// (`linked`), or is not and is not called for now (`held`), or is being
+    /// dialed. What the page is owed: something at the first naming alone.
+    /// Past [`NAMED_ON_STREAM_MAX`] computers nothing more is remembered and
     /// nothing more is owed, so a stream cannot grow the set without bound
     /// and a computer that is not remembered is never told twice.
-    fn first_naming_of_a_linked(&mut self, target: PublicKey, linked: bool) -> bool {
+    fn owed(&mut self, target: PublicKey, linked: bool, held: bool) -> Owed {
         if self.0.len() >= NAMED_ON_STREAM_MAX && !self.0.contains(&target) {
-            return false;
+            return Owed::Nothing;
         }
-        self.0.insert(target) && linked
+        match (self.0.insert(target), linked, held) {
+            (true, true, _) => Owed::AlreadyLinked,
+            (true, false, true) => Owed::NotCalled,
+            _ => Owed::Nothing,
+        }
     }
 }
 
-/// Tell one page, on the stream its question came in on, that the computer it
-/// asked for is already linked in the room ([`NamedOnStream`]). Off the
-/// reader loop, as a dial's reports are: the write waits for the stream's
-/// lock and for the page to read.
-fn tell_already_linked(send: &std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>, room_id: &str, target: &str) {
+/// Tell one page, on the stream its question came in on, what it is owed of
+/// the computer it asked for ([`NamedOnStream`]): that it is already linked
+/// in the room, or that it is not called for now. Off the reader loop, as a
+/// dial's reports are: the write waits for the stream's lock and for the page
+/// to read.
+fn tell_owed(send: &std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>, room_id: &str, target: &str, owed: Owed) {
+    let (status, detail) = match owed {
+        Owed::Nothing => return,
+        Owed::AlreadyLinked => ("connected", "already linked"),
+        Owed::NotCalled => ("failed", calls::NOT_CALLED),
+    };
     let (send, room_id, target) = (send.clone(), room_id.to_string(), target.to_string());
     tokio::spawn(async move {
         let mut stream = send.lock().await;
-        let _ = write_bridge_status(&mut *stream, &room_id, &target, "connected", Some("already linked")).await;
+        let _ = write_bridge_status(&mut *stream, &room_id, &target, status, Some(detail)).await;
     });
 }
 
 #[cfg(test)]
 mod dial_status_tests {
-    use super::{dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, NAMED_ON_STREAM_MAX};
+    use super::{dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
     use iroh::SecretKey;
 
     fn computer(n: u16) -> iroh::PublicKey {
@@ -4503,15 +4643,35 @@ mod dial_status_tests {
     fn a_page_is_told_of_a_link_already_up_at_its_first_naming_alone() {
         let mut named = NamedOnStream::default();
         let (a, b) = (computer(1), computer(2));
-        assert!(named.first_naming_of_a_linked(a, true));
-        assert!(!named.first_naming_of_a_linked(a, true));
+        assert_eq!(named.owed(a, true, false), Owed::AlreadyLinked);
+        assert_eq!(named.owed(a, true, false), Owed::Nothing);
         // First named while not linked: its dial reports it, here nothing,
         // and nothing later either, when the dial has landed.
-        assert!(!named.first_naming_of_a_linked(b, false));
-        assert!(!named.first_naming_of_a_linked(b, true));
+        assert_eq!(named.owed(b, false, false), Owed::Nothing);
+        assert_eq!(named.owed(b, true, false), Owed::Nothing);
         // A link that went and came back is not announced a second time.
-        assert!(!named.first_naming_of_a_linked(a, false));
-        assert!(!named.first_naming_of_a_linked(a, true));
+        assert_eq!(named.owed(a, false, false), Owed::Nothing);
+        assert_eq!(named.owed(a, true, false), Owed::Nothing);
+    }
+
+    /// 📞 A page is told once that a computer it names is not called for now
+    /// (calls.rs): at the stream's first naming of it, where no dial begins
+    /// that would report. A page that named it while a dial ran or began
+    /// heard that dial's end, and is told nothing more when the calls stop.
+    #[test]
+    fn a_page_is_told_at_its_first_naming_that_a_computer_is_not_called() {
+        let mut named = NamedOnStream::default();
+        let (a, b, c) = (computer(1), computer(2), computer(3));
+        assert_eq!(named.owed(a, false, true), Owed::NotCalled);
+        assert_eq!(named.owed(a, false, true), Owed::Nothing);
+        // Its record changed and it is called and linked: the dial said so.
+        assert_eq!(named.owed(a, true, false), Owed::Nothing);
+        // First named while its dial ran: that dial's end was told to every
+        // page of the room.
+        assert_eq!(named.owed(b, false, false), Owed::Nothing);
+        assert_eq!(named.owed(b, false, true), Owed::Nothing);
+        // Linked counts before held: the two are never both.
+        assert_eq!(named.owed(c, true, true), Owed::AlreadyLinked);
     }
 
     /// A stream that names computers without end fills the set and no
@@ -4522,13 +4682,15 @@ mod dial_status_tests {
     fn a_full_set_remembers_no_more_and_owes_no_more() {
         let mut named = NamedOnStream::default();
         for n in 0..NAMED_ON_STREAM_MAX as u16 {
-            assert!(named.first_naming_of_a_linked(computer(n), true), "{n}");
+            assert_eq!(named.owed(computer(n), true, false), Owed::AlreadyLinked, "{n}");
         }
         let past = computer(NAMED_ON_STREAM_MAX as u16);
-        assert!(!named.first_naming_of_a_linked(past, true));
-        assert!(!named.first_naming_of_a_linked(past, true));
+        for held in [false, true] {
+            assert_eq!(named.owed(past, !held, held), Owed::Nothing);
+            assert_eq!(named.owed(past, !held, held), Owed::Nothing);
+        }
         assert_eq!(named.0.len(), NAMED_ON_STREAM_MAX);
-        assert!(!named.first_naming_of_a_linked(computer(0), true));
+        assert_eq!(named.owed(computer(0), true, false), Owed::Nothing);
     }
 
     /// A dial's end is told to every page of the room, landed or given up:
@@ -4556,11 +4718,14 @@ mod dial_status_tests {
         let body = &src[reporter..body_end];
         assert!(body.contains("if dial_status_is_for_every_page(status) {"), "the reporter asks the rule");
         assert!(body.contains("broadcast_bridge_status(hub, room_id, target, status, detail).await;"), "and broadcasts");
-        // Outside the reporter and the once-per-stream `connected`
-        // (`tell_already_linked`), nothing writes a status to a page's stream.
-        // (The words are joined here so that this test is not a third.)
+        // Outside the reporter and the once-per-stream word of what no dial
+        // reports (`tell_owed`: `connected` for a link already up, `failed`
+        // for a computer that is not called for now, which the room's other
+        // pages heard from the last dial), nothing writes a status to a
+        // page's stream. (The words are joined here so that this test is not
+        // a third.)
         let direct = src.matches(&["write_bridge_status(", "&mut"].concat()).count();
-        assert_eq!(direct, 2, "the reporter's own write and the already-linked answer");
+        assert_eq!(direct, 2, "the reporter's own write and the once-per-stream answer");
     }
 
     /// 🦊 A `lane` envelope names the lane in the hex the page reads off an
@@ -5029,6 +5194,9 @@ async fn dial_peer_inner(
     // and from the endpoint: the endpoint forgets them in time, and an attempt
     // that has nowhere to go but to them sends nothing (not_there.rs).
     let mut seen = std::collections::BTreeSet::<SocketAddr>::new();
+    // 📞 When the last attempt began: a look at the computer's record that
+    // came before it has missed nothing (calls.rs).
+    let mut tried = std::time::Instant::now();
     let mut attempt = 1;
     while attempt <= MAX_DIAL_ATTEMPTS {
         if !still_lacks(&hub, &room_id, &target_pub_key) {
@@ -5039,6 +5207,7 @@ async fn dial_peer_inner(
             }
             return;
         }
+        tried = std::time::Instant::now();
 
         let mut addr = EndpointAddr::new(target_pub_key);
         for relay_url_str in &relay_hints {
@@ -5052,6 +5221,14 @@ async fn dial_peer_inner(
             match direct_addr_str.parse::<SocketAddr>() {
                 Ok(socket_addr) => hinted.push(socket_addr),
                 Err(e) => eprintln!("⚠️ Ignoring invalid direct hint '{}': {:?}", direct_addr_str, e),
+            }
+        }
+        // 📞 And where the latest record says it is that a look of this
+        // node's own found (calls.rs): the endpoint's lookup goes by the first
+        // answer it gets, which can be the record from before.
+        for found in hub.calls.found(&target_pub_key) {
+            if !hinted.contains(&found) {
+                hinted.push(found);
             }
         }
         // 📞 The dial is handed no address where its computer cannot be: this
@@ -5182,6 +5359,7 @@ async fn dial_peer_inner(
     }
     if !linked_in_room(&hub, &room_id, &target_pub_key) {
         hub.unanswered.lock().unwrap().insert(target_pub_key);
+        hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
     }
 
     // 🚪 One of those on the room's list ends here, save where the player
@@ -5612,6 +5790,7 @@ fn handle_iroh_connection(
     let remote_id = connection.remote_id();
     let self_id = iroh_ep.id();
     hub.unanswered.lock().unwrap().remove(&remote_id);
+    hub.calls.linked(&remote_id, std::time::Instant::now());
     // Room binding (issue #60 symptom 4): a connection we DIALED already knows
     // its room, so pre-seed it. Without this, chosen_room stayed None on the
     // dialing side and its inbound-datagram gate (below) silently dropped every
@@ -8967,6 +9146,10 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
         } else {
             std::collections::HashSet::new()
         };
+        // 📞 The rooms the player waits for (`knock_awaited`), as far as a
+        // page said so: asked before the rooms' lock, as above.
+        #[cfg(feature = "chia-read")]
+        let awaited_rooms = hub.knock_asks.lock().unwrap().awaited_rooms(chia_knock::Moment::now());
         {
             let now = std::time::Instant::now();
             let mut rooms = hub.rooms.lock().unwrap();
@@ -8981,6 +9164,8 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                 for k in &dead {
                     room.remote_peers.remove(k);
                     println!("💀 PRUNE peer {} (silent > {}s) in room {}", k, stale.as_secs(), room_id);
+                    // 📞 It is called as before for a while (calls.rs).
+                    hub.calls.lost(*k, now);
                 }
 
                 // M5.3: without those, others may be neighbors.
@@ -8998,7 +9183,24 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                         .map(|(k, c)| (*k, c.clone()))
                         .collect();
                     cands.sort_by_key(|(_, c)| std::cmp::Reverse(c.tier));
-                    for (k, c) in cands.into_iter().take(D_LOW - neighbors_now) {
+                    // 📞 Only those that a call pays for, by the rule a page's
+                    // naming goes by (calls.rs): one that nobody answered for
+                    // is looked for on the DHT instead, and takes nobody's
+                    // turn here.
+                    #[cfg(feature = "chia-read")]
+                    let awaited = awaited_rooms.iter().any(|awaited| awaited == room_id) && !room.is_brought() && a_page_has_open(room);
+                    #[cfg(not(feature = "chia-read"))]
+                    let awaited = false;
+                    let mut wanted = D_LOW - neighbors_now;
+                    for (k, c) in cands {
+                        if wanted == 0 {
+                            break;
+                        }
+                        let how = || calls::How { room: room_id.clone(), relays: c.hints.relay_urls.clone(), addrs: c.hints.direct_addrs.clone(), tier: c.tier };
+                        if hub.calls.ask(k, now, awaited, how).is_none() {
+                            continue;
+                        }
+                        wanted -= 1;
                         if let Some(entry) = room.candidates.get_mut(&k) {
                             entry.cooldown_until = Some(now + GRAFT_COOLDOWN);
                         }
