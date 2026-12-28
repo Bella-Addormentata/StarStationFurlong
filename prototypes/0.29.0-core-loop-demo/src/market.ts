@@ -30,15 +30,14 @@
 
 import { CARGO, type CargoKind } from './cargo';
 import { canonicalJson } from './chatSign';
-import { TANK_COLOR, TANK_NAMES } from './hullTank';
+import { FLUIDS, type Fluid } from './gasCan';
 import { peerName } from './peerName';
-import type { Propellant } from './propellants';
 
 // ── The goods and their short codes ──────────────────────────────────────────
 
 /** What can be traded, by the name it is counted by: ore, ice and building materials (cargo.ts), and
- *  what goes into tanks. */
-export type GoodKind = CargoKind | Propellant | 'water' | 'carbondioxide';
+ *  what goes into tanks and cans (gasCan.ts). */
+export type GoodKind = CargoKind | Fluid;
 
 /** What each is called in short, the same on every screen: the gases as their tanks have it, the
  *  others as short as they can still be read. (No company may have one of these.) */
@@ -59,10 +58,7 @@ const good = (kind: GoodKind, name: string, css: string): Good => ({ kind, code:
 
 export const GOODS: readonly Good[] = [
   ...CARGO.map(({ kind, many, css }) => good(kind, many, css)),
-  good('hydrogen', TANK_NAMES.hydrogen, TANK_COLOR.hydrogen),
-  good('oxygen', TANK_NAMES.oxygen, TANK_COLOR.oxygen),
-  good('water', TANK_NAMES.water, TANK_COLOR.water),
-  good('carbondioxide', TANK_NAMES.co2, TANK_COLOR.co2),
+  ...FLUIDS.map(({ kind, name, css }) => good(kind, name, css)),
 ];
 
 export const goodOf = (kind: unknown): Good | undefined => GOODS.find((one) => one.kind === kind);
