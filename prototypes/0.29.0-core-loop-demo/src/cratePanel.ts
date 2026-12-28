@@ -7,12 +7,13 @@
  */
 
 import { ARMS_UNITS } from './arms';
-import { CARGO, cargoList, cargoName, unitsOf } from './cargo';
+import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
-import { CRATE_LIMIT, MAX_NAMED, isDrawer, isSack, isTrunk, mayOpen } from './crates';
+import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { whereToDig } from './digSites';
-import { goesTo, goesWords, paysNow, sentWords } from './freight';
+import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
+import { contentsOf } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { anyMaterials } from './moduleBuild';
@@ -89,20 +90,22 @@ export function opensLine(label: CrateLabel, me: string): string {
   return `Only ${listed(all)} can open it.${opens ? '' : ' You can put something in.'}`;
 }
 
-/** "ANN’S CRATE", or "YOUR CRATE". */
-export const crateTitle = ({ by }: CrateLabel, me: string): string => (by.key === me ? 'YOUR CRATE' : `${by.name.toUpperCase()}’S CRATE`);
+/** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN". */
+export const crateTitle = ({ id, label: { by } }: Pick<Crate, 'id' | 'label'>, me: string): string => `${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${nameOf(id).toUpperCase()}`;
 
 /** What it says of what two took at the same time, while they had lost touch with each other;
  *  '' for nothing. */
-export const owesLine = ({ owes }: Pick<Crate, 'owes'>): string => (oreTotal(owes) > 0 ? panelLine(`${cargoList(owes)} came out of it twice. What goes in next makes up for that first.`, PANEL_BAD) : '');
+export const owesLine = ({ id, owes }: Pick<Crate, 'id' | 'owes'>): string => (oreTotal(owes) > 0 ? panelLine(`${contentsOf({ id, ore: owes })} came out of it twice. What goes in next makes up for that first.`, PANEL_BAD) : '');
 
 /** What a player is told of crates and sacks that were left for them (cratesHere.ts
  *  leftForMe), 📮 or sent. */
 export function leftForYou(crates: readonly Crate[], me: string): string {
   const sacks = crates.filter(({ id }) => isSack(id)).length;
   if (sacks === crates.length) return givenToYou(crates);
-  const [{ label: { by }, ore }] = crates;
-  return crates.length > 1 ? `📦 ${crates.length} crates${sacks > 0 ? ' and sacks' : ''} here have your name on them.` : sentWords(crates[0], me) || `📦 ${by.name} left a crate here for you: ${cargoList(ore)}.`;
+  const [one] = crates;
+  const [{ id, label: { by } }, many] = [one, namesOf(crates.filter((crate) => !isSack(crate.id)))];
+  return crates.length > 1 ? `📦 ${crates.length} ${sacks > 0 ? `${many.replace(' and ', ', ')} and sacks` : many} here have your name on them.`
+    : sentWords(one, me) || `${isCan(id) ? '🛢️' : '📦'} ${by.name} left a ${nameOf(id)} here for you: ${contentsOf(one)}.`;
 }
 
 /** Why nothing was moved. */
@@ -197,7 +200,7 @@ const PAYS: readonly number[] = [5, 10, 20];
 
 /** 📮 To say where it is sent, if there is any place to pick. (One that was sent somewhere else
  *  before may have none of these.) */
-function sending({ label, ore }: Pick<Crate, 'label' | 'ore'>, stops: readonly Place[]): string {
+export function sending({ label, ore }: Pick<Crate, 'label' | 'ore'>, stops: readonly Place[]): string {
   const to = goesTo(label);
   const all = [...stops, ...(to && !stops.some(({ room }) => room === to.room) ? [to] : [])];
   if (all.length === 0) return '';
@@ -228,7 +231,7 @@ export function cratePanelHtml(state: CrateState): string {
   const { crate, me, people, stops, lift, away } = state;
   const { label, ore } = crate;
   return [
-    panelTitle(`📦 ${esc(crateTitle(label, me))}`),
+    panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
     panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
     goesLine(crate),
     fullBar(ore),

@@ -16,13 +16,15 @@ const store = vi.hoisted(() => {
 
 import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
+import { electrolysisPanelHtml } from './electrolysisPanel';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindIceFuelDoc, iceFuelMade, noteIceFuel } from './iceFuelDoc';
 import { fuelFromIce, fuelFromWater, settleIceFuel, tanksHere } from './iceFuelHere';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { oreOf } from './ore';
 import { meltedFor, readPack } from './orePack';
-import { bindShipDoc, readFuelLevel, readyFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
+import { bindShipDoc, readFuelLevel, readPropellants, readyFuel, refoldFuel, writeFuelLevel, type FuelRecord } from './shipDoc';
+import { bindTapsDoc, noteTaps } from './tapsDoc';
 import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
 import { setWaterBeside, takeIce } from './waterHere';
 
@@ -33,6 +35,7 @@ const board = (doc: Y.Doc, roomId = 'ship'): Y.Doc => {
   bindShipDoc(doc);
   bindIceFuelDoc(doc);
   bindWaterDoc(doc);
+  bindTapsDoc(doc);
   return doc;
 };
 const tank = (i: number): FurnitureItem => ({ id: `tank-${i}`, kind: 'fuel-tank', pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -56,6 +59,21 @@ it('all the ice there is becomes fuel, and the rest of the pack stays', async ()
   expect(await fuelFromIce()).toBe(0);
   // None of it melted into the module's water.
   expect(meltedFor('ship')).toBeNull();
+});
+
+it('🛢️ what there is no room for of the one gas is gone, as the machine says, and not there again once somebody fills a can with that', async () => {
+  for (const [what, fuel] of [['ice', fuelFromIce], ['water', () => fuelFromWater(() => true)]] as const) {
+    board(new Y.Doc(), `ship-${what}`);
+    writeFuelLevel(300, 300);
+    const took = (hydrogen: number, oxygen: number): void => { noteTaps('ann', { in: { ...oreOf({}), hydrogen, oxygen }, out: oreOf({}) }); refoldFuel(300); };
+    took(200, 0);
+    if (what === 'ice') carry(8);
+    else noteMelted('a', 8);
+    expect(electrolysisPanelHtml({ ...tanksHere(), ice: 8, last: 0 }, Date.now())).toContain('There is not that much room for oxygen: the rest of it goes out into space.');
+    expect([what, await fuel(), readPropellants(300)]).toEqual([what, 8, { hydrogen: 260, oxygen: 300 }]);
+    took(200, 50);
+    expect([what, readPropellants(300)]).toEqual([what, { hydrogen: 260, oxygen: 250 }]);
+  }
 });
 
 it('no more goes in than the tanks have room for, also with two clicks at once', async () => {

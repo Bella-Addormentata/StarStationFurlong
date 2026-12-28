@@ -13,7 +13,7 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 import { JACK } from './arms';
 import { getJack, jackHere, pickUp, setDown, settleMoves, type Around } from './armsHere';
 import { MAX_CRATES, type Place } from './crates';
-import { bindCratesDoc, crateOf, crates, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo, settleCrates, takeBack, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import type { FurnitureItem } from './furniture';
@@ -203,6 +203,21 @@ describe('what is in their arms, or on their pallet jack', () => {
     sendTo(put.id, moon);
     await pickUp(put.id, room());
     expect([await leaveThings(leaving({ official: true })), there(put.id) !== undefined]).toEqual([expect.objectContaining({ down: put.id }), true]);
+  });
+
+  it('🛢️ is a gas can with what is in it, too, beside them or on the list', async () => {
+    const { id } = newCrate(beside, 5, 'can') as { id: string };
+    const water = { ...noOre(), water: 30 };
+    noteCrateCount(id, 'other', { in: water, out: noOre() });
+    await getJack();
+    await pickUp(id, room());
+    expect([await leaveThings(leaving()), crateOf(id)]).toEqual([expect.objectContaining({ down: id, held: [expect.objectContaining({ kind: 'gas-can' })] }), expect.objectContaining({ stands: true, ore: water })]);
+    await getJack();
+    await pickUp(id, room());
+    const { waits } = await leaveThings(leaving({ official: true }));
+    expect([there(id), waitingHere()[0].what.load?.crate?.ore, await fetchWaiting(waits!), inArms()?.load?.id]).toEqual([undefined, water, null, id]);
+    await setDown(beside, room());
+    expect(crateOf(id)).toMatchObject({ stands: true, ore: water, owes: noOre() });
   });
 
   it('stays with whoever has an empty jack no more than that does: there is always another', async () => {

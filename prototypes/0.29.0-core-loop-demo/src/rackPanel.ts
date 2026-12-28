@@ -19,7 +19,7 @@ import { PANEL_BAD, panelButton, panelChip, panelChips, panelLine, panelTitle } 
 import { noteAge } from './noteAge';
 import { oreList, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import { BAYS } from './racks';
+import { BAYS, RACK, rackFor } from './racks';
 import { NOT_FOR_YOU, SHARES, dueWords, shareWords } from './warehouse';
 import type { Line, Share } from './warehouse';
 
@@ -68,16 +68,18 @@ const row = (name: string, says: string, chip: string): string => `<div style="d
   <span style="flex:none; width:44px; color:#F0C060; font-weight:800;">${name}</span><span style="flex:1; min-width:0; overflow-wrap:anywhere; color:#b8a57a;">${says}</span>${chip}</div>`;
 
 function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, fits }: RackState): string {
-  const has = cargo(held)?.crate ? held : null;
+  const what = cargo(held);
+  const has = what && rackFor(what.kind) === RACK ? held : null;
   const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${quote}`, undefined, '#2fe6a0'));
   const full = ([no, crate]: [number, Crate | null]): string => row(
     bayName(no),
-    crate ? `${esc(crateTitle(crate.label, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',
+    crate ? `${esc(crateTitle(crate, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',
     panelChip('GO TO IT', `go:${no}`),
   );
   const all = [...crates].sort(([a], [b]) => a - b);
   return [
-    has ? panelLine(withThem(has)) : panelLine('Four crates stand in it, and take no floor. Bring one in your arms or on a pallet jack, or put a new one in.'),
+    has ? panelLine(withThem(has))
+      : panelLine(`Four crates stand in it, and take no floor. ${what?.kind === 'gas-can' ? 'A gas can is too tall for that.' : 'Bring one in your arms or on a pallet jack, or put a new one in.'}`),
     has && why ? panelLine(notDownWords(why), PANEL_BAD) : !uses ? panelLine(NOT_FOR_YOU, PANEL_BAD)
       : !edits && share > 0 ? panelLine([shareWords(share), dueWords(due, 'what you have there')].join(' ')) : '',
     ...BAYS.map((no) => (crates.has(no) ? full([no, crates.get(no)!]) : row(bayName(no), 'free', free(no)))),
@@ -88,8 +90,8 @@ function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, 
 
 function logPart({ log, me, now }: RackState): string {
   if (log.length === 0) return panelLine('Nothing went in or out so far.');
-  return log.map(({ did, at, no, what, share, by, label }) => {
-    const [who, crate, ore] = [by.key === me ? 'You' : by.name, label ? crateTitle(label, me) : 'A CRATE', cargoList(what)];
+  return log.map(({ did, at, no, what, share, by, crate: id, label }) => {
+    const [who, crate, ore] = [by.key === me ? 'You' : by.name, label ? crateTitle({ id, label }, me) : 'A CRATE', cargoList(what)];
     const inIt = ore ? `, with ${ore} in it` : ', empty';
     const words = { in: `put ${ore} in ${crate}`, out: `took ${ore} out of ${crate}`, put: `put ${crate} in${inIt}`, took: `took ${crate} out${inIt}` }[did];
     return panelLine(`<b style="color:#F0C060;">${bayName(no)}</b> · ${noteAge(at, now)}<br>${esc(`${who} ${words}.${share > 0 ? ` ${share} of that went to this room.` : ''}`)}`);

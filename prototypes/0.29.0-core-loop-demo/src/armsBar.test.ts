@@ -24,6 +24,13 @@ it('says what is in the arms, and has it turned and set down', () => {
   expect([withThem(crate()), withThem(crate({ ...oreOf({ copper: 1 }), beam: 2 }))]).toEqual(['✋ In your arms: an empty crate.', '✋ In your arms: a crate with 1 copper ore and 2 steel beams.']);
 });
 
+it('🛢️ says how much of what is in a gas can, and where that goes', () => {
+  const can = (inside: Partial<Cargo> = {}, more = {}): Held => jack({ kind: 'gas-can', crate: { label: { by: { key: 'k', name: 'Ann' }, at: 1, opens: [], ...more }, ore: { ...noOre(), ...inside } } });
+  const to = { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 };
+  expect([can(), can({ hydrogen: 1000 }), can({ carbondioxide: 7 }, { to })].map(withThem)).toEqual([
+    '🛒 On your pallet jack: an empty gas can.', '🛒 On your pallet jack: a gas can with 1,000 hydrogen.', '🛒 On your pallet jack: a gas can with 7 CO₂ for Moon base.']);
+});
+
 it('says what is on a pallet jack, or has the player lift something, or let go of it', () => {
   expect([words({ held: jack(), why: null }), buttons({ held: jack(), why: null })]).toEqual(['🛒 You have a pallet jack. LET GO LIFT SOMETHING', ['leave', 'choose']]);
   const sofa = { held: jack({ kind: 'sofa-back' }), why: null } as const;
@@ -38,7 +45,7 @@ it('says what is on a pallet jack, or has the player lift something, or let go o
 it('says why it stays there, and offers nothing that would not work', () => {
   for (const [held, what] of [[crate(), '✋ In your arms'], [jack(crate()), '🛒 On your pallet jack']] as const) {
     const state = { held, why: 'load' } as const;
-    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. The ship cannot carry what is in this crate. ↻ TURN`, ['turn']]);
+    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. The ship cannot carry what is in it. ↻ TURN`, ['turn']]);
   }
 });
 

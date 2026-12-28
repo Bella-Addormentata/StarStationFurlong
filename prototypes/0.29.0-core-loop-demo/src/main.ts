@@ -46,6 +46,7 @@ import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
+import { bindTapsDoc } from "./tapsDoc";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
@@ -674,7 +675,7 @@ import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
 import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from "./airState";
 import { SNACK_S, type Eating, type SnackKind } from "./snack";
 import { airAndPowerAt } from "./stationAir";
-import { co2ToTell } from "./co2Here";
+import { co2ToTell, settleCo2 } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
 // 🛰️ Default station: where a first run docks, and the layout it ships with.
 import {
@@ -3309,6 +3310,7 @@ function tendBuilds(): void {
     settleIceFuel();
     settleMoves();
     void confirmMoves(async (others) => (await yjsSync?.confirmOwnWrites(undefined, undefined, others)) ?? false);
+    settleCo2();
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
@@ -4096,6 +4098,7 @@ async function joinRoomAtEpoch(
   bindStationKeepingDoc(sync.doc);
   bindStationMoveDoc(sync.doc);
   bindIceFuelDoc(sync.doc); // 🧊⛽ and what its tanks got out of ice
+  bindTapsDoc(sync.doc); // 🛢️ …and what went out of them into gas cans, or came in out of cans
 
   // Bind the shared door-pairing map (issue #64): keyed by door id, drives
   // world.reconcileDoors so a module another user docks to a door becomes visible
@@ -7545,7 +7548,7 @@ async function accessBeamTransport(
 }
 
 /** A free spot beside the player for what they had with them. */
-const spotForThings = (item: FurnitureItem): SpawnSpot | null => (item.kind === "cargo-crate" ? spotFacingPlayer : findSpawnSpot)(world, item);
+const spotForThings = (item: FurnitureItem): SpawnSpot | null => (item.kind === "cargo-crate" || item.kind === "gas-can" ? spotFacingPlayer : findSpawnSpot)(world, item);
 
 /** What they put down for a trip that came to nothing. They get it back once the room
  *  that they are in again is here (tendBuilds). */

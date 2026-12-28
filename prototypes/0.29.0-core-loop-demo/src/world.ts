@@ -320,6 +320,8 @@ import { createPlantRackUI } from "./plantRackUI";
 import { bunkOf, drawerNoOf } from "./crates";
 import type { Crate, Named } from "./crates";
 import { showCrate } from "./crateBuild";
+import { showCan } from "./gasCanBuild";
+import { createGasCanUI } from "./gasCanUI";
 import { showSack } from "./sackBuild";
 import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
@@ -542,6 +544,7 @@ interface RobotPost {
 /** 📦 What is shown of the pieces that ore is kept in (updateCrates). */
 const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => void } = {
   "cargo-crate": (piece, id) => showCrate(piece, crateOf(id)),
+  "gas-can": (piece, id) => showCan(piece, crateOf(id)),
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
@@ -8528,10 +8531,10 @@ export class World {
       return;
     }
 
-    if (device.kind === "cargoCrate") {
+    if (device.kind === "cargoCrate" || device.kind === "gasCan") {
       const at = this.atRack(device);
       if (!at) return;
-      deviceFocus.beginFocus(this.player, at, createCrateUI({
+      deviceFocus.beginFocus(this.player, at, (device.kind === "gasCan" ? createGasCanUI : createCrateUI)({
         itemId: deviceId,
         left: cargoLeft,
         people: () => this.peopleToName(),

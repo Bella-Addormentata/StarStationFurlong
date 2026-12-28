@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ARMS_UNITS, JACK, armsWords, asCarried, asHeld, asMove, cargo, isLiftable, isLight, type Carried, type Held } from './arms';
+import type { Cargo } from './cargo';
 import { CRATE_LIMIT, MOST_CRATED } from './crates';
 import { FURNITURE_DEFS } from './furniture';
 import type { FurnitureKind } from './furniture';
@@ -11,6 +12,8 @@ import { noOre, oreOf } from './ore';
 const label = { by: { key: 'ann-key', name: 'Ann' }, at: 3, opens: 'all' as const };
 const KINDS = Object.keys(FURNITURE_DEFS) as FurnitureKind[];
 const crate = (ore = noOre()): Held => ({ kind: 'cargo-crate', crate: { label, ore } });
+
+const gasCan = (inside: Partial<Cargo> = {}): Held => ({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } });
 
 describe('what fits in the arms', () => {
   it('is small pieces that stand on the floor, none of them bigger than a tile', () => {
@@ -34,7 +37,7 @@ describe('what a pallet jack can lift', () => {
   const heavy = KINDS.filter((kind) => isLiftable(kind) && !isLight(kind));
 
   it('is whatever fits in the arms, and what stands on the floor and goes through a door of 2 m', () => {
-    expect(heavy).toHaveLength(30);
+    expect(heavy).toHaveLength(31);
     expect(KINDS.filter((kind) => isLight(kind) && !isLiftable(kind))).toEqual([]);
     for (const kind of heavy) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];
@@ -52,6 +55,7 @@ describe('what a pallet jack can lift', () => {
     for (const kind of heavy) expect(armsWords({ kind })).toMatch(/^an? [a-zA-Z -]+$/);
     // (A jack is nothing that anybody carries.)
     expect(armsWords({ kind: JACK })).toBe('something');
+    expect([armsWords(gasCan()), armsWords(gasCan({ hydrogen: 1 }))]).toEqual(['an empty gas can', 'a gas can']);
   });
 
   it('is what there is to set down, and not the jack itself', () => {
@@ -89,7 +93,7 @@ describe('what somebody has on their pallet jack, as they wrote it', () => {
   const at = { x: 1.5, z: -2, a: 0.7 };
 
   it('is read back as it is', () => {
-    for (const held of [{ kind: JACK }, { kind: JACK, at }, { kind: JACK, load: { kind: 'sofa-back', turn: 1 } }, { kind: JACK, load: crate(oreOf({ iron: 50 })), at }] as Held[]) {
+    for (const held of [{ kind: JACK }, { kind: JACK, at }, { kind: JACK, load: { kind: 'sofa-back', turn: 1 } }, { kind: JACK, load: crate(oreOf({ iron: 50 })), at }, { kind: JACK, load: gasCan({ hydrogen: 1000 }) }] as Held[]) {
       expect(asHeld(JSON.parse(JSON.stringify(held)))).toEqual(held);
     }
     const jack: Carried = { kind: JACK, id: 'jack', room: 'home', load: { ...crate(oreOf({ ice: 2 })), id: 'a', room: 'b' } as Carried };
@@ -99,7 +103,7 @@ describe('what somebody has on their pallet jack, as they wrote it', () => {
   });
 
   it('is an empty jack if what is on it makes no sense, or is nothing that it lifts', () => {
-    for (const load of [null, 7, 'sofa-back', {}, { kind: 'clone-vat' }, { kind: JACK }, { kind: 'cargo-crate' }]) {
+    for (const load of [null, 7, 'sofa-back', {}, { kind: 'clone-vat' }, { kind: JACK }, { kind: 'cargo-crate' }, { kind: 'gas-can' }]) {
       expect(asHeld({ kind: JACK, load })).toEqual({ kind: JACK });
       expect(asCarried({ kind: JACK, id: 'jack', room: 'home', load: load && typeof load === 'object' ? { ...load, id: 'a', room: 'b' } : load })).toEqual({ kind: JACK, id: 'jack', room: 'home' });
     }
@@ -118,7 +122,7 @@ describe('a move out of a pack', () => {
   const put = { kind: 'armchair-left', x: 1.5, z: -2, rot: 3 };
 
   it('is read back as it is', () => {
-    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4' }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }, { n: 4, room: 'home', id: 'sofa', put: { ...put, kind: 'sofa-back' } }, { n: 5, room: 'home', id: 'jack', put: { ...put, kind: JACK } }, { n: 6, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label, bay: 'rack-1:3' } }]) {
+    for (const move of [{ n: 1, room: 'home', id: 'chair', after: 'bo:4' }, { n: 2, room: 'home', id: 'chair', put }, { n: 3, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label } }, { n: 4, room: 'home', id: 'sofa', put: { ...put, kind: 'sofa-back' } }, { n: 5, room: 'home', id: 'jack', put: { ...put, kind: JACK } }, { n: 6, room: 'home', id: 'crate', put: { ...put, kind: 'cargo-crate', label, bay: 'rack-1:3' } }, { n: 7, room: 'home', id: 'can', put: { ...put, kind: 'gas-can', label } }]) {
       expect(asMove(JSON.parse(JSON.stringify(move)))).toEqual(move);
     }
   });
@@ -137,7 +141,7 @@ describe('a move out of a pack', () => {
     const move = { n: 2, room: 'home', id: 'chair', put };
     const wrong = [
       null, 5, { ...move, n: 1.5 }, { ...move, n: '2' }, { ...move, room: '' }, { ...move, id: 7 }, { ...move, put: null }, { ...move, put: 'here' },
-      ...[{ kind: 'clone-vat' }, { x: '1' }, { x: NaN }, { z: null }, { z: Infinity }, { rot: 4 }, { rot: undefined }, { kind: 'cargo-crate' }].map((over) => ({ ...move, put: { ...put, ...over } })),
+      ...[{ kind: 'clone-vat' }, { x: '1' }, { x: NaN }, { z: null }, { z: Infinity }, { rot: 4 }, { rot: undefined }, { kind: 'cargo-crate' }, { kind: 'gas-can' }].map((over) => ({ ...move, put: { ...put, ...over } })),
     ];
     for (const junk of wrong) expect(asMove(junk)).toBeNull();
   });

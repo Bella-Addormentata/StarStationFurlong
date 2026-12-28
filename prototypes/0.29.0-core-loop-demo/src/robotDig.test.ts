@@ -255,6 +255,9 @@ describe('the book', () => {
     expect(isOld(book, crew, {}, NOW, { tiles: 4 })).toBe(true);
     const stocked = write(book, NOW, crew, {}, alone, { cargo: 7 });
     expect([isOld(book, crew, {}, NOW, { cargo: 7 }), isOld(stocked, crew, {}, NOW, { cargo: 7 }), isOld(stocked, crew, {}, NOW)]).toEqual([true, false, true]);
+    // 🛢️ Or in its gas cans.
+    const canned = write(book, NOW, crew, {}, alone, { cans: 7 });
+    expect([isOld(book, crew, {}, NOW, { cans: 7 }), isOld(canned, crew, {}, NOW, { cans: 7 }), isOld(canned, crew, {}, NOW)]).toEqual([true, false, true]);
     const without = { hasDock: (dock: string) => dock !== 'b' };
     const left = write(book, NOW, crewOf('a'), {}, alone, without);
     expect([isOld(left, crewOf('a'), {}, NOW, without), isOld(left, crewOf('a'), {}, NOW)]).toEqual([false, true]);
@@ -349,6 +352,17 @@ describe('what the ship can carry', () => {
     expect([loadOf(over), got(digOn(over, NOW + 80 * MIN, alone).book, 'a')]).toEqual([130, 20]);
     const out = write(over, NOW + 80 * MIN, crew, {}, alone, SHIP);
     expect([out.cargo, loadOf(out), loadOf(digOn(out, NOW + 90 * MIN, alone).book)]).toEqual([undefined, 40, 60]);
+  });
+
+  it('counts what is in its gas cans, apart from that in its crates', () => {
+    const crew = crewOf('a', 'b');
+    const canned = write(on(crew), NOW, crew, {}, alone, { ...SHIP, cargo: 25, cans: 50 });
+    expect([canned.cargo, canned.cans, loadOf(canned)]).toEqual([25, 50, 75]);
+    const full = digOn(canned, NOW + 40 * MIN, alone);
+    expect([loadOf(full.book), full.laden, doing(full.book)]).toEqual([100, NOW + 13 * MIN, ['laden', 'laden']]);
+    // A game from before gas cans reads the crates alone, and finds its own count of those there.
+    const { cans, ...before } = canned;
+    expect([cans, isOld(before, crew, {}, NOW, { ...SHIP, cargo: 25 })]).toEqual([50, false]);
   });
 
   it('is more once the ship is made longer, and no ore is lost when it is made shorter', () => {
@@ -579,7 +593,8 @@ describe('what others wrote', () => {
   it('is read as it was written', () => {
     expect(asDigBook(JSON.parse(JSON.stringify(book)))).toEqual(book);
     expect(asDigBook({ ...book, cargo: 4000 })).toEqual({ ...book, cargo: 4000 });
-    for (const cargo of [-1, 2.5, 'lots', Infinity]) expect(asDigBook({ ...book, cargo })).toEqual(book);
+    expect(asDigBook({ ...book, cans: 40 })).toEqual({ ...book, cans: 40 });
+    for (const none of [-1, 2.5, 'lots', Infinity]) expect([asDigBook({ ...book, cargo: none }), asDigBook({ ...book, cans: none })]).toEqual([book, book]);
   });
 
   it('is nothing if it is no book', () => {

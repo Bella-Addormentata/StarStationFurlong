@@ -135,10 +135,10 @@ import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
 import { readShipRoute } from './shipRoute';
 import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
-import { cargoList } from './cargo';
 import { noOre, oreTotal } from './ore';
-import { isSack } from './crates';
+import { isCan, isSack, nameOf } from './crates';
 import { crateOf, fullDrawersOf } from './cratesDoc';
+import { contentsOf } from './gasCan';
 import { isMine } from './cratesHere';
 import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
@@ -2798,12 +2798,12 @@ class RoomEditController {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
       return;
     }
-    // 📦 Nor one's own crate or 🎁 sack with something in it. Somebody else's goes with all
-    // that is in it, and they can put it out again (cratesHere.ts putOutAgain).
+    // 📦 Nor one's own crate, 🛢️ gas can or 🎁 sack with something in it. Somebody else's goes with
+    // all that is in it, and they can put it out again (cratesHere.ts putOutAgain).
     const crate = crateOf(itemId);
     const crated = oreTotal(crate?.ore ?? noOre());
     if (crate && crated > 0 && isMine(crate)) {
-      showHint(`CAN'T REMOVE — there is something in your ${isSack(itemId) ? 'sack. Take that back' : 'crate. Walk up to it and take that out'} first.`, 3200);
+      showHint(`CAN'T REMOVE — there is something in your ${nameOf(itemId)}. ${isSack(itemId) ? 'Take that back' : isCan(itemId) ? 'Walk up to it and empty it' : 'Walk up to it and take that out'} first.`, 3200);
       return;
     }
     // 🗄️ Nor a bunk bed over one's own drawer, if there is something in that. Another player's
@@ -2882,8 +2882,8 @@ class RoomEditController {
     if (idx !== -1) FURNITURE.splice(idx, 1);
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
-    // name on it, and comes from the PACK page of a phone. (🎁 So does a sack, 🤝 or a mat.)
-    const own = !['cargo-crate', 'gift-sack', 'swap-mat'].includes(item.kind);
+    // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 or a mat.)
+    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat'].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item);
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
@@ -2917,8 +2917,8 @@ class RoomEditController {
 
     if (!own) {
       showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : crate && crated > 0
-        ? `Put ${whoseWords(crate)} away, with ${cargoList(crate.ore)} in it. It comes out again from the PACK page of your phone, or theirs.`
-        : `The empty ${isSack(itemId) ? 'sack' : 'crate'} is gone.`, 4200);
+        ? `Put ${whoseWords(crate)} away, with ${contentsOf(crate)} in it. It comes out again from the PACK page of your phone, or theirs.`
+        : `The empty ${nameOf(itemId)} is gone.`, 4200);
       return;
     }
     showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}${left}`, 3200 + 2000 * (drawers.length + (left ? 1 : 0)));

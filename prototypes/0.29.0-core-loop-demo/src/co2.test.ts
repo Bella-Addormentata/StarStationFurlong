@@ -2,8 +2,8 @@
  * 🌫️ What the CO₂ tanks of a station hold, by the clock (co2.ts, gasWords.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
-import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, type GasTank, type GasWord } from './gasWords';
+import { CO2_UNIT, co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
+import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, withCans, type GasTank, type GasWord } from './gasWords';
 
 const HOUR = 3_600_000;
 const MIN = 60_000;
@@ -44,6 +44,51 @@ describe('taking some out', () => {
     expect(all(told(two, co2Out(two, 2, T)!), T + 1)).toBeCloseTo(999.5, 6);
     // (A hair short of the last one is as good, and leaves a word that makes sense.)
     expect(cleanWord(co2Out([tank('a', 2999.9999, 0)], 3, T)!.a)).toEqual(word(0, 0, HOLD, T + 1));
+  });
+});
+
+describe('🛢️ what goes into gas cans and comes out of them', () => {
+  const at = (of: GasTank, had: number, cans: number, now = T + MIN): GasWord | null => withCans(of, had, cans, now, 'in', CO2_UNIT / 10);
+  const of = (held: number, had: number, cans: number, hold = HOLD): GasWord | null => at(tank('a', held, 1000, hold), had, cans);
+  const now = (held: number, cans: number, rate = 1000): GasWord => ({ ...word(held, rate, HOLD, T + MIN), cans });
+
+  it('is in the next word on the tank, which fills on', () => {
+    expect([of(24_000, 0, -5000), of(24_000, -5000, -5000), of(24_000, -5000, 1000)]).toEqual([now(24_000 + 1000 / 60 - 5000, -5000), null, now(24_000 + 1000 / 60 + 6000, 1000)]);
+    expect(at({ roomId: 'a', hold: HOLD }, 0, 3000, T)).toEqual({ ...word(3000, 0), cans: 3000 });
+  });
+
+  it('is in it as far as it goes: a full tank takes the rest later, and so does an empty one that owes', () => {
+    const [full, empty] = [of(HOLD - 2000, 0, 5000)!, of(3000, 0, -5000)!];
+    expect([full.held, Math.round(full.cans!), empty.held, Math.round(empty.cans!)]).toEqual([HOLD, 1983, 0, -3017]);
+    // (Nothing more happens to either until there is room, or something to take.)
+    expect([at({ roomId: 'a', hold: HOLD, word: full }, full.cans!, 5000), at({ roomId: 'a', hold: 0 }, 0, 5000, T)]).toEqual([null, null]);
+    const [less] = [co2Out([{ roomId: 'a', hold: HOLD, word: full }], 4, T + MIN)!.a];
+    expect([less.cans, at({ roomId: 'a', hold: HOLD, word: less }, less.cans!, 5000)]).toEqual([full.cans, expect.objectContaining({ cans: 5000 })]);
+  });
+
+  it('is made up for bit by bit, not with every breath, which would be a new word every second, and though others take some', () => {
+    let tanks: GasTank[] = [{ roomId: 'a', hold: HOLD, word: { ...word(0, 1000), cans: 250 } }, { roomId: 'b', hold: HOLD, word: word(0, 1000) }];
+    const tell = (words: Record<string, GasWord>): void => { tanks = tanks.map((one) => ({ ...one, word: words[one.roomId] ?? one.word })); };
+    const words: Array<[number, number, number]> = [];
+    let taken = 0;
+    for (let now = T; now < T + 3 * HOUR; now += 1000) {
+      // (Somebody is there all the time, and says so. And plants somewhere take a unit whenever there is one.)
+      tell(co2Words(tanks, 2000, now));
+      if (wholeCo2(all(tanks, now)) > 0) {
+        tell(co2Out(tanks, 1, now)!);
+        taken += 1;
+      }
+      const told = at(tanks[0], tanks[0].word!.cans!, 0, now);
+      if (!told) continue;
+      words.push([Math.round((now - T) / MIN), Math.round(told.held), Math.round(told.cans! / 10) * 10]);
+      tell({ a: told });
+    }
+    expect([words, taken]).toEqual([[[6, 0, 150], [12, 0, 50], [15, 0, 0]], 5]);
+  });
+
+  it('is not said by a game from before them, and what makes no sense is left out', () => {
+    expect([{ ...word(1, 0), cans: 5 }, { ...word(1, 0), cans: '5' }, { ...word(1, 0), cans: NaN }, { ...word(1, 0), cans: 2e9 }].map((one) => cleanWord(one)?.cans)).toEqual([5, undefined, undefined, undefined]);
+    expect(cleanWord({ ...word(1, 0), cans: '5' })).toEqual(word(1, 0));
   });
 });
 

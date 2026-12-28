@@ -59,7 +59,9 @@ describe('the plate on a crate', () => {
 
 describe('whose it is and who opens it', () => {
   it('is said to whoever is at it', () => {
-    expect([crateTitle(label(), 'ann-key'), crateTitle(label(), 'bo-key')]).toEqual(['YOUR CRATE', 'ANN’S CRATE']);
+    const [of, can] = ['crate-1', 'can-1'].map((id) => ({ id, label: label() }));
+    expect([crateTitle(of, 'ann-key'), crateTitle(of, 'bo-key')]).toEqual(['YOUR CRATE', 'ANN’S CRATE']);
+    expect([crateTitle(can, 'ann-key'), crateTitle(can, 'bo-key')]).toEqual(['YOUR GAS CAN', 'ANN’S GAS CAN']);
     expect(opensLine(label(), 'ann-key')).toBe('Only you can open it.');
     expect(opensLine(label([bo, cy]), 'ann-key')).toBe('Only you, Bo and Cy <3 can open it.');
     expect(opensLine(label([bo]), 'bo-key')).toBe('Only you and Ann can open it.');

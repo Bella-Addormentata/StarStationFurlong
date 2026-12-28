@@ -47,6 +47,7 @@ describe("a mining robot's console", () => {
     ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers, and they can dig on.'],
     ['laden', { ship: { robots: 1, units: 100, crates: 60, parts: 0, limit: 100 } }, 'Take ore out of its robots\' hoppers or its crates, and they can dig on.'],
     ['laden', { ship: { robots: 1, units: 100, crates: 1, parts: 1, limit: 100 } }, 'hoppers or its crates, or take its building materials away in a crate, and they can dig on.'],
+    ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 0, cans: 50, limit: 100 } }, 'Take ore out of its robots\' hoppers, or empty its gas cans into its tanks, and they can dig on.'],
     // (Those that are in crates would only go to the ship\'s own, once they are out.)
     ['laden', { ship: { robots: 1, units: 100, crates: 0, parts: 60, limit: 100 } }, 'Take ore out of its robots\' hoppers, or take its building materials away in a crate, and they can dig on.'],
     ['bare', { site: 'ring' }, 'There is no more ore to dig today. There are new rocks at midnight UTC.'],
@@ -82,6 +83,7 @@ describe("a mining robot's console", () => {
     expect(words(over)).toContain('Ship: 87 of 100 units, all hoppers together, full in about 13 min.');
     expect(words({ ...over, ship: { ...over.ship!, crates: 1 } })).toContain('Ship: 87 of 100 units, all hoppers and crates together, full in about 13 min.');
     expect(words({ ...over, ship: { ...over.ship!, crates: 1, parts: 1 } })).toContain('Ship: 87 of 100 units, all hoppers, crates and building materials together, full in about 13 min.');
+    expect(words({ ...over, ship: { ...over.ship!, cans: 4 } })).toContain('Ship: 87 of 100 units, all hoppers and gas cans together, full in about 13 min.');
   });
 
   it('gives out what is left in the hopper of a robot that does something else now', () => {

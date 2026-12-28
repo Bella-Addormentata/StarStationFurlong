@@ -274,6 +274,38 @@ describe('the robots of a ship', () => {
     expect([shipLoad().crates, unitsInCrates(ship), wrote.mock.calls.length]).toEqual([MOST_CRATED, MOST_CRATED, 1]);
   });
 
+  it('🛢️ stop when it can carry no more with what is in its gas cans, and that is written down once', () => {
+    resize(ship, 1, 2);
+    stock(ship, 5);
+    const fill = (inside: Record<string, number>): void => {
+      ship.getMap('crates').set('crate:can-1', { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: 'all' });
+      ship.getMap('crates').set('pack:can-1:p', { in: inside, out: {} });
+    };
+    // 20 hydrogen come of one unit of ice, and weigh as much. An empty can weighs nothing here.
+    fill({});
+    expect(shipLoad()).toEqual({ robots: 0, units: 5, crates: 5, parts: 0, limit: 50 });
+    fill({ hydrogen: 390 });
+    expect(shipLoad()).toEqual({ robots: 0, units: 25, crates: 5, parts: 0, cans: 20, limit: 50 });
+    dock(ship, 'a', { ore: 'iron' });
+    tendRobotDig(HERE);
+    at(NOON + 40 * MIN);
+    expect([shipLoad().units, diggerAt('a')!.doing, held('a')]).toEqual([50, 'laden', 25]);
+    // It is emptied into the tanks: there is room from then on.
+    fill({ hydrogen: 100 });
+    const wrote = vi.fn();
+    ship.on('update', wrote);
+    for (let m = 40; m < 60; m++) {
+      at(NOON + m * MIN);
+      tendRobotDig(HERE);
+    }
+    expect([shipLoad(), held('a'), wrote.mock.calls.length]).toEqual([{ robots: 1, units: 50, crates: 5, parts: 0, cans: 5, limit: 50 }, 40, 1]);
+    // However much somebody says there is in it, that too is written down once.
+    fill({ water: 9e15, oxygen: 9e15 });
+    wrote.mockClear();
+    for (let s = 0; s < 5; s++) tendRobotDig(HERE);
+    expect([shipLoad().cans, unitsInCrates(ship), wrote.mock.calls.length]).toEqual([MOST_CRATED, MOST_CRATED, 1]);
+  });
+
   it('stop when it can carry no more with its building materials either, but for those that a build aboard will use', () => {
     resize(ship, 1, 2);
     stock(ship, 5);

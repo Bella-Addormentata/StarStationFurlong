@@ -41,13 +41,14 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCrate, isDrawer, isMat,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isMat,
   isPay, isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo, wayOf } from './freight';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
+import { canLoad } from './gasCan';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
@@ -55,11 +56,11 @@ import { RACK, asBay } from './racks';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
 
-/** (Nothing but a crate, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what somebody
- *  earned, or 🤝 a side of a swap has an id like theirs: whoever puts one out again writes over
- *  whatever has that id.) */
-const LABEL = /^crate:((?:crate|sack|drawer|trunk|share|pay|swap)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|sack|drawer|trunk|share|pay|swap)-\w{1,16}):\w{1,16}$/;
+/** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
+ *  somebody earned, or 🤝 a side of a swap has an id like theirs: whoever puts one out again writes
+ *  over whatever has that id. Games from before gas cans take no notice of those.) */
+const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
@@ -172,8 +173,9 @@ function recordsIn(doc: Y.Doc): Records {
   return { crates: all, countsOf, turnAt };
 }
 
-/** What stands there for it: a crate, 🎁 a sack, 🧰 the trunk that it is in, 🤝 or a mat. */
-export const crateKind = (id: string): FurnitureKind => (isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isMat(id) ? 'swap-mat' : 'cargo-crate');
+/** What stands there for it: a crate, 🛢️ a gas can, 🎁 a sack, 🧰 the trunk that it is in, 🤝 or a mat. */
+export const crateKind = (id: string): FurnitureKind =>
+  (isCan(id) ? 'gas-can' : isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isMat(id) ? 'swap-mat' : 'cargo-crate');
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 
@@ -183,10 +185,11 @@ function isInRack(id: string): boolean {
   return at !== null && placedFurnitureIn(boundDoc!, at.rack)?.kind === RACK;
 }
 
-/** Do as many crates stand on the floor here as there can be in one room? (🏬 There is no end to
- *  those in racks, but for the racks. 🎁 Nor to the sacks: one player has no more than one for
- *  another. 🗄️ Nor to the drawers and trunks, but for the furniture.) */
-export const isFullOfCrates = (): boolean => crates().filter(({ id, stands }) => stands && isCrate(id) && !isInRack(id)).length >= MAX_CRATES;
+/** Do as many crates and 🛢️ gas cans stand on the floor here as there can be in one room? (🏬 There is
+ *  no end to those in racks, but for the racks. 🎁 Nor to the sacks: one player has no more than one
+ *  for another. 🗄️ Nor to the drawers and trunks, but for the furniture.) */
+export const isFullOfCrates = (): boolean =>
+  crates().filter(({ id, stands }) => stands && (isCan(id) || (isCrate(id) && !isInRack(id)))).length >= MAX_CRATES;
 
 /** 🗄️ Is there such a drawer? (Somebody may have taken its bunk bed away.) */
 export const hasBerth = (berth: string, doc = boundDoc): boolean => doc !== null && placedFurnitureIn(doc, bunkOf(berth))?.kind === 'bunk-bed';
@@ -208,13 +211,18 @@ export const drawersOf = (bunk: string): Array<Crate | undefined> => DRAWERS.map
 /** …and those of them with something in it. */
 export const fullDrawersOf = (bunk: string): Crate[] => drawersOf(bunk).filter((drawer) => drawer !== undefined).filter(({ ore }) => oreTotal(ore) > 0);
 
-/** What is in all the crates of this room together, or of the one that is given, those put
- *  away too: they are aboard a ship like the rest. */
-export const allInCrates = (doc = boundDoc): Cargo =>
-  (doc === boundDoc ? crates() : recordsIn(doc!).crates).reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
+const cratesIn = (doc: Y.Doc | null): readonly Crate[] => (doc === boundDoc ? crates() : recordsIn(doc!).crates);
 
-/** The units of all that. */
-export const unitsInCrates = (doc = boundDoc): number => Math.min(MOST_CRATED, oreTotal(allInCrates(doc)));
+/** What is in all the crates of this room together, or of the one that is given, those put
+ *  away too: they are aboard a ship like the rest. (🛢️ But for the gas cans.) */
+export const allInCrates = (doc = boundDoc): Cargo =>
+  cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) ? sum : moreOre(sum, ore)), noOre());
+
+/** 🛢️ And the units that all that is in its gas cans counts as. */
+export const loadInCans = (doc = boundDoc): number => Math.min(MOST_CRATED, cratesIn(doc).reduce((sum, { id, ore }) => sum + (isCan(id) ? canLoad(ore) : 0), 0));
+
+/** The units of all that, 🛢️ with what is in the cans. */
+export const unitsInCrates = (doc = boundDoc): number => Math.min(MOST_CRATED, oreTotal(allInCrates(doc)) + loadInCans(doc));
 
 /** Do this to the room in one go, so that nobody ever hears of half of it. */
 export function atOnce(what: () => void): void {

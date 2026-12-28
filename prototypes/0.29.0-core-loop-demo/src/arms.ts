@@ -4,8 +4,8 @@
  * too, until it is set down.
  *
  * 🛒 With a pallet jack it moves what is too big or too heavy for that: a sofa, a machine, a
- * full crate. The jack is a piece of furniture itself. Who has it by the handle has it "in
- * their arms", and what is on its forks with it.
+ * full crate, 🛢️ a gas can (gasCan.ts). The jack is a piece of furniture itself. Who has it by
+ * the handle has it "in their arms", and what is on its forks with it.
  *
  * A piece of furniture is a record in its room's doc, and nobody can write in two rooms' docs
  * at once. So what is picked up leaves the room for the player's own pack (orePack.ts), as
@@ -49,7 +49,7 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
   'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop',
   'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
-  'machine-rack': 'a machine rack', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
+  'machine-rack': 'a machine rack', 'gas-can': 'a gas can', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
   'fuel-cell-full': 'a full-size fuel cell',
 };
 
@@ -60,10 +60,13 @@ export const isLight = (kind: FurnitureKind): boolean => among(LIGHT, kind);
 /** Can a pallet jack lift it? What fits in the arms it can lift, too. */
 export const isLiftable = (kind: FurnitureKind): boolean => among(LIGHT, kind) || among(HEAVY, kind);
 
+/** 📦🛢️ Has it somebody's name on it, and something in it: is it a crate, or a gas can? */
+export const isOwned = (kind: FurnitureKind): boolean => kind === 'cargo-crate' || kind === 'gas-can';
+
 /** Something in a fox's arms, as everybody sees it. */
 export interface Held {
   kind: FurnitureKind;
-  /** 📦 What it says on a crate, and what is in it. */
+  /** 📦 What it says on a crate, 🛢️ or a gas can, and what is in it. */
   crate?: { label: CrateLabel; ore: OreCount };
   /** How it is turned there, in quarter turns. */
   turn?: Rot;
@@ -104,7 +107,10 @@ export interface Move {
 }
 
 /** What is in somebody's arms, or on their pallet jack, in words. */
-export const armsWords = ({ kind, crate }: Held): string => (crate && oreTotal(crate.ore) === 0 ? 'an empty crate' : LIGHT[kind] ?? HEAVY[kind] ?? 'something');
+export function armsWords({ kind, crate }: Held): string {
+  const words = LIGHT[kind] ?? HEAVY[kind] ?? 'something';
+  return crate && oreTotal(crate.ore) === 0 ? words.replace('a ', 'an empty ') : words;
+}
 
 // ── What others wrote, or was stored ─────────────────────────────────────────
 
@@ -117,7 +123,7 @@ function asPiece(value: unknown): Omit<Held, 'load' | 'at'> | null {
   const { kind, crate, turn } = (value ?? {}) as Partial<Record<keyof Held, unknown>>;
   if (!isKind(kind)) return null;
   const held: Held = { kind, ...([1, 2, 3].includes(turn as number) && { turn: turn as Rot }) };
-  if (kind !== 'cargo-crate') return held;
+  if (!isOwned(kind)) return held;
   const { label, ore } = (crate ?? {}) as { label?: unknown; ore?: unknown };
   const says = asCrateLabel(label);
   // (Two who fill one at the same time get more into it than it holds.)
@@ -157,6 +163,6 @@ export function asMove(value: unknown): Move | null {
   if (put === undefined) return move;
   const { kind, x, z, rot, label, bay } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);
-  if (!(isKind(kind) || kind === JACK) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (kind === 'cargo-crate' && !says)) return null;
+  if (!(isKind(kind) || kind === JACK) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (isOwned(kind) && !says)) return null;
   return { ...move, put: { kind, x: x as number, z: z as number, rot: rot as Rot, ...(says && { label: says }), ...(asBay(bay) && { bay: bay as string }) } };
 }

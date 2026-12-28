@@ -8,7 +8,7 @@
 
 import { cargoList } from './cargo';
 import type { Cargo } from './cargo';
-import { isSack } from './crates';
+import { isSack, nameOf } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { listed, oreTotal } from './ore';
 
@@ -25,8 +25,8 @@ export function sackTitle(label: CrateLabel, me: string): string {
   return `${whose} SACK FOR ${whom}`;
 }
 
-/** Whose a crate or a sack is: "Ann's crate", "Ann's sack for Bo". */
-export const whoseWords = ({ id, label }: Pick<Crate, 'id' | 'label'>): string => `${label.by.name}'s ${isSack(id) ? `sack for ${theirName(label)}` : 'crate'}`;
+/** Whose a crate or a sack is: "Ann's crate", "Ann's gas can", "Ann's sack for Bo". */
+export const whoseWords = ({ id, label }: Pick<Crate, 'id' | 'label'>): string => `${label.by.name}'s ${nameOf(id)}${isSack(id) ? ` for ${theirName(label)}` : ''}`;
 
 /** To anybody else who wants what is in it. */
 export const notForYou = (label: CrateLabel): string => `🎁 This sack is for ${theirName(label)}, from ${label.by.name}.`;

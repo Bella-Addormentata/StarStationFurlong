@@ -11,6 +11,11 @@
  * came round. Any game on the station that finds a word no longer right puts a new
  * one there (gasTeller.ts).
  *
+ * 🛢️ What goes into gas cans and comes out of them is counted in the module's own records
+ * (tapsDoc.ts), and a word says how much of that it has in it. So where two who knew nothing of
+ * each other each said something of the tanks, and only the later word counts, the module's own
+ * game sees what is missing there, and puts it right.
+ *
  * Pure, and it imports nothing: the station's atlas loads it. Pinned by
  * hydrogen.test.ts and co2.test.ts.
  */
@@ -25,6 +30,9 @@ export interface GasWord {
   rate: number;
   /** In ms, like PowerNews.at. */
   at: number;
+  /** 🛢️ How much of what ever came in out of gas cans, less what went out in them, it has in it. A
+   *  word of a game that knows nothing of those doesn't say (co2Here.ts settleCo2). */
+  cans?: number;
 }
 
 /** The way a gas goes only while somebody is there. */
@@ -56,12 +64,12 @@ const MAX = 1_000_000_000;
 /** A word as read off the wire, or undefined if it makes no sense. */
 export function cleanWord(v: unknown): GasWord | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { held, hold, rate, at } = v as Partial<GasWord>;
+  const { held, hold, rate, at, cans } = v as Partial<GasWord>;
   const amount = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= MAX;
   if (!amount(held) || !amount(hold) || held > hold) return undefined;
   if (typeof rate !== 'number' || !Number.isInteger(rate) || Math.abs(rate) > MAX) return undefined;
   if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return undefined;
-  return { held, hold, rate, at };
+  return { held, hold, rate, at, ...(typeof cans === 'number' && Math.abs(cans) <= MAX && { cans }) };
 }
 
 // ── The tanks of a station together ──────────────────────────────────────────
@@ -96,7 +104,19 @@ function flowOf(tank: GasTank, now: number, manned: Manned): number {
 }
 
 /** A new word on one: later than the last, whatever the clock here says. */
-const wordOn = ({ hold, word }: GasTank, held: number, rate: number, now: number): GasWord => ({ held, hold, rate, at: Math.max(now, (word?.at ?? 0) + 1) });
+const wordOn = ({ hold, word }: GasTank, held: number, rate: number, now: number, cans = word?.cans): GasWord =>
+  ({ held, hold, rate, at: Math.max(now, (word?.at ?? 0) + 1), ...(cans !== undefined && { cans }) });
+
+/** 🛢️ The new word on one by which it has `cans` in it, all that ever came in out of gas cans less what
+ *  went out in them, and not `had`, as the last one; null where that comes to nothing. What a full
+ *  tank has no room for, or an empty one owes, is made up for as soon as it can be, but no less than
+ *  `least` of it at a time: that may go on for hours, and everybody gets every word. */
+export function withCans(tank: GasTank, had: number, cans: number, now: number, manned: Manned, least: number): GasWord | null {
+  const held = inTank(tank, now, manned);
+  const is = Math.min(tank.hold, Math.max(0, held + cans - had));
+  const enough = Math.max(1, Math.min(least, Math.abs(cans - had)));
+  return Math.abs(is - held) < enough - 0.5 ? null : wordOn(tank, is, rateOf(tank, now, manned), now, had + is - held);
+}
 
 /**
  * The new words it takes for these tanks to fill at `rate` together (less than

@@ -1,7 +1,7 @@
 /**
  * 🎒 The SpacePhone's PACK app: the ore and ice that the player carries (orePack.ts), 🎁 some
- * of it to give to a friend who is here (sacksHere.ts), a crate to put down beside them, and
- * the crates in this room (crates.ts): whose they are, what is in them and who can open them.
+ * of it to give to a friend who is here (sacksHere.ts), a crate to put down beside them, 🛢️ or a
+ * gas can, and those in this room (crates.ts): whose they are, what is in them and who can open them.
  * 🤝 It is where a player asks a friend here to swap something (swapsHere.ts), too.
  * One that was put away with something in it, as the room was given another set of furniture,
  * comes out again from here. 🏬 It shows the way to those in racks, 📮 and to those that are sent
@@ -20,9 +20,8 @@
 import { JACK } from './arms';
 import type { Held } from './arms';
 import { MANY_CRATES, staysWords, wasWithThem, withThem } from './armsBar';
-import { cargoList } from './cargo';
 import { waitsThere } from './cloneTrip';
-import { CRATE_LIMIT, isCrate, isLeftBy, isSack, isTrunk, mayOpen } from './crates';
+import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
@@ -34,6 +33,7 @@ import { drawerTitle } from './drawers';
 import { emptyDrawer, ownDrawers } from './drawersHere';
 import { freightWords, goesTo } from './freight';
 import { takenAlong } from './freightHere';
+import { CAN_HOLDS, contentsOf, fullness } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
@@ -101,8 +101,8 @@ export interface PackPage {
   refused: string;
 }
 
-/** Why no crate was put out, 🎁 no sack, 🤝 or no mat. */
-export const outRefusal = (why: NotOut, what: 'crate' | 'sack' | 'mat'): string => ({
+/** Why no crate was put out, 🛢️ no gas can, 🎁 no sack, 🤝 or no mat. */
+export const outRefusal = (why: NotOut, what: string): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
   many: MANY_CRATES,
@@ -111,14 +111,15 @@ export const outRefusal = (why: NotOut, what: 'crate' | 'sack' | 'mat'): string 
 
 /** A box around all there is to one of them. */
 const box = (title: string, parts: readonly string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${panelLine(title, 'color:#f0c060;')}${parts.join('')}</div>`;
-const insideLine = ({ ore }: Crate): string => panelLine(oreTotal(ore) > 0 ? `${cargoList(ore)}.` : 'It is empty.', 'color:#e0e2ee;');
+const insideLine = (crate: Crate): string => panelLine(oreTotal(crate.ore) > 0 ? `${contentsOf(crate)}.` : 'It is empty.', 'color:#e0e2ee;');
+const howFull = ({ id, ore }: Crate): string => (isCan(id) ? `${Math.round(100 * fullness(ore))}% FULL` : `${oreTotal(ore)} / ${CRATE_LIMIT}`);
 const card = (title: string, crate: Crate, parts: readonly string[]): string =>
-  box(`<b>${esc(title)}</b> · ${oreTotal(crate.ore)} / ${CRATE_LIMIT}`, [insideLine(crate), owesLine(crate), ...parts]);
+  box(`<b>${esc(title)}</b> · ${howFull(crate)}`, [insideLine(crate), owesLine(crate), ...parts]);
 
 function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
   const [held, sack, bay] = [oreTotal(ore), isSack(id), bays.get(id)];
-  return card((sack ? sackTitle : crateTitle)(label, me), crate, [
+  return card(sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
     stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     goesLine(crate),
     bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
@@ -200,7 +201,7 @@ export function packPageHtml(page: PackPage): string {
   const held = oreTotal(pack);
   const left = page.crates.filter((crate) => isLeftBy(crate, me));
   // (An empty one that was put away is of no interest to anybody.)
-  const here = page.crates.filter((crate) => isCrate(crate.id) && !left.includes(crate) && (crate.stands || page.mayPutOut(crate)));
+  const [here, cans] = [isCrate, isCan].map((isOne) => page.crates.filter((crate) => isOne(crate.id) && !left.includes(crate) && (crate.stands || page.mayPutOut(crate))));
   // (🏬 Of those in racks that the player can't open there may be a great many.)
   const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me) && !goesTo(label));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
@@ -225,11 +226,14 @@ export function packPageHtml(page: PackPage): string {
     page.freeDrawer !== null && !drawers.some(({ stands }) => stands) ? panelButton('🗄️ GET A DRAWER UNDER A BUNK BED', `drawer:${page.freeDrawer}`) : '',
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
-    refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. Fill it for yourself or for a friend: you say who can open it.`),
+    panelButton('🛢️ PUT A GAS CAN DOWN HERE', 'can'),
+    refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. A gas can holds ${CAN_HOLDS}, out of a module’s tanks. Fill either for yourself or for a friend: you say who can open it.`),
     ...page.along.map((words) => panelLine(esc(words), 'color:#f5c518;')),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
     ...here.filter((crate) => !shut.includes(crate)).map((crate) => crateCard(crate, page)),
     shut.length > 0 ? panelLine(`${shut.length} of them ${shut.length === 1 ? 'stands' : 'stand'} in a rack and ${shut.length === 1 ? 'is' : 'are'} not yours to open.`) : '',
+    cans.length > 0 ? panelTitle(`GAS CANS IN THIS ROOM · ${cans.length}`) : '',
+    ...cans.map((can) => crateCard(can, page)),
   ].join('')}</div>`;
 }
 
@@ -331,9 +335,11 @@ async function press(what: string): Promise<void> {
     if (typeof laid === 'string') noMat = outRefusal(laid, 'mat');
     else if (laid) deps.toMat(laid.mat);
   } else {
-    const put = verb === 'out' ? putOutAgain(of, isSack(of) ? deps.findFor() : deps.find) : newCrate(deps.find);
-    if (typeof put === 'string') refused = outRefusal(put, isSack(of) ? 'sack' : 'crate');
-    else if (verb === 'out') deps.done(`📦 The ${isSack(of) ? 'sack' : 'crate'} is out again.`);
+    const kind = what === 'can' ? 'can' : 'crate';
+    const put = verb === 'out' ? putOutAgain(of, isSack(of) ? deps.findFor() : deps.find) : newCrate(deps.find, undefined, kind);
+    if (typeof put === 'string') refused = outRefusal(put, nameOf(verb === 'out' ? of : `${kind}-`));
+    else if (verb === 'out') deps.done(`${isCan(of) ? '🛢️' : '📦'} The ${nameOf(of)} is out again.`);
+    else if (kind === 'can') deps.done('🛢️ Your gas can is down. Walk up to it to fill it out of this module’s tanks. A pallet jack takes it along.');
     else deps.done('📦 Your crate is down. Walk up to it to put something in, and to say who else can open it.');
   }
 }

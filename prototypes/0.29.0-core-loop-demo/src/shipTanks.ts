@@ -23,12 +23,13 @@ export const shipTanks = (): Tank[] => [...smallTanks(), ...engineTanks(readHull
 
 setOwnTanks(() => apartIn(engineTanks(readHullTanks())));
 
-/** ⚗️ A gauge for each of the two. None on a ship whose tanks are all for both:
- *  there is as much of one as of the other, and the fuel gauge says it. */
+/** ⚗️ A gauge for each of the two. None on a ship whose tanks are all for both,
+ *  with as much of one in them as of the other: the fuel gauge says it. (🛢️ That
+ *  they can have more of one comes of gas cans, gasCanHere.ts.) */
 export function propellantGauges(tanks: readonly Tank[]): PropellantGauge[] {
-  if (tanks.every(({ kind }) => kind === 'fuel')) return [];
   const capacity = capacityOf(tanks);
   const [level, room] = [readPropellants(capacity), tankRoom(capacity)];
+  if (level.hydrogen === level.oxygen && tanks.every(({ kind }) => kind === 'fuel')) return [];
   return PROPELLANTS.map((one) => ({ one, level: level[one], holds: room[one] }));
 }
 

@@ -43,10 +43,13 @@ describe('the panel at a rack', () => {
     expect([words({ held: jack }), buttons({ held: jack })]).toEqual([expect.stringContaining('🛒 On your pallet jack: a crate with 7 iron ore.'), ['put:0:told', 'put:1:told', 'put:2:told', 'put:3:told']]);
     // Nothing else goes in: with that a new one can be had.
     for (const other of [{ kind: 'parasol' }, { kind: 'pallet-jack' }, { kind: 'pallet-jack', load: { kind: 'sofa-back' } }] as Held[]) expect(buttons({ held: other, why: 'empty' })).toEqual(['new:0', 'new:1', 'new:2', 'new:3']);
+    // 🛢️ Not a gas can either, which has a label like a crate's.
+    const can: Held = { kind: 'pallet-jack', load: { ...held, kind: 'gas-can' } };
+    expect([buttons({ held: can }), words({ held: can })]).toEqual([['new:0', 'new:1', 'new:2', 'new:3'], expect.stringContaining('A gas can is too tall for that. BAY 1 free NEW CRATE')]);
   });
 
   it('says why that can not be put in, and why nothing came of a button', () => {
-    expect([words({ held, why: 'load' }), buttons({ held, why: 'load' })]).toEqual([expect.stringMatching(/iron ore\. The ship cannot carry what is in this crate\. BAY 1 free BAY 2/), []]);
+    expect([words({ held, why: 'load' }), buttons({ held, why: 'load' })]).toEqual([expect.stringMatching(/iron ore\. The ship cannot carry what is in it\. BAY 1 free BAY 2/), []]);
     expect(words({ why: 'empty' })).not.toContain('nothing in your arms');
     expect(words({ refused: 'Somebody else was faster.' })).toMatch(/NEW CRATE Somebody else was faster\.$/);
   });

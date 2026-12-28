@@ -73,9 +73,9 @@ export function stopsHere(now = performance.now()): readonly Place[] {
 
 /** The player's own crates that somebody took along from here, and that aren't known to have
  *  arrived. */
-export const takenAlong = (): Array<{ place: Place; who: Named }> => crates().flatMap((crate) => {
+export const takenAlong = (): Array<{ id: string; place: Place; who: Named }> => crates().flatMap((crate) => {
   const [who, place] = [isMine(crate) && isOnItsWay(crate) && whoFreighted('took', crate), crate.label.to];
-  return who && place ? [{ place, who }] : [];
+  return who && place ? [{ id: crate.id, place, who }] : [];
 });
 
 /** The crates in here that the player was told to take along, as the ship docked. */
@@ -89,7 +89,7 @@ export function tendFreight(docked = dockReader): FreightNews[] {
   const tell = (crate: Crate, kind: Freighted, who: Named, isKnown: boolean): void => {
     const heard = toldFreight(crate);
     if (heard?.last === kind && heard.who === who.key) return;
-    if (!isKnown) news.push({ kind, place: crate.label.to!, who });
+    if (!isKnown) news.push({ kind, id: crate.id, place: crate.label.to!, who });
     noteToldFreight(crate, kind, who);
   };
   // (Nothing on it says so any more as soon as somebody has it whom it is for.)

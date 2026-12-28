@@ -11,7 +11,7 @@
  * Pinned by armsHere.test.ts, and with several games by armsRandom.test.ts.
  */
 
-import { ARMS_UNITS, JACK, cargo, isLight, isLiftable } from './arms';
+import { ARMS_UNITS, JACK, cargo, isLight, isLiftable, isOwned } from './arms';
 import type { Carried, Move } from './arms';
 import { hasArms } from './armsTab';
 import { mayOpen } from './crates';
@@ -24,6 +24,7 @@ import { broughtBy, goesTo, isBrought, lifted, mayCarry, paysTo } from './freigh
 import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
+import { canLoad } from './gasCan';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
@@ -84,17 +85,17 @@ export function whyNothing(): Stays | null {
 
 /** Something has to stay in every room, as each game takes one with nothing in it for one that
  *  nobody has furnished yet: the computer on the wall, that nobody can take away, or else the
- *  same piece for everybody, and no crate, sack, mat or jack, as those are put away, too. (Whoever
+ *  same piece for everybody, and no crate, can, sack, mat or jack, as those are put away, too. (Whoever
  *  takes one of the last two may not have heard yet that somebody took the other.) */
 function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boolean {
   if ([...all.values()].some(({ kind }) => kind === 'wall-computer')) return false;
-  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gift-sack', 'swap-mat', JACK].includes(kind)).map(([other]) => other).sort();
+  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', JACK].includes(kind)).map(([other]) => other).sort();
   return furniture.length === 0 || furniture[0] === id;
 }
 
-/** Why this piece stays where it is, or null. A crate is taken by who may open it, 📮 and by
- *  anybody if it is sent somewhere (freight.ts), a jack by anybody, and the rest of the
- *  furniture by who may edit the room. */
+/** Why this piece stays where it is, or null. A crate, 🛢️ or a gas can, is taken by who may open
+ *  it, 📮 and by anybody if it is sent somewhere (freight.ts), a jack by anybody, and the rest
+ *  of the furniture by who may edit the room. */
 function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { editsRoom, inUse, kept }: Lifting, jack: boolean): Stays | null {
   const piece = all.get(id);
   if (!piece) return 'gone';
@@ -102,7 +103,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
     if (jack) return 'second';
   } else if (!piece.movable || !isLiftable(piece.kind)) return 'fixed';
   else if (!jack && !isLight(piece.kind)) return 'big';
-  else if (piece.kind === 'cargo-crate') {
+  else if (isOwned(piece.kind)) {
     const crate = crateOf(id);
     if (!crate || !mayCarry(crate.label, getIdentityPub())) return 'shut';
     if (!jack && oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
@@ -153,7 +154,7 @@ export async function pickUp(id: string, around: Around, still = (): boolean => 
     const why = whyStays(id, around);
     if (why) return why;
     const { kind } = readAllFurniture().get(id)!;
-    const crate = kind === 'cargo-crate' ? crateOf(id)! : null;
+    const crate = isOwned(kind) ? crateOf(id)! : null;
     const settled = crate ? oreIn(crate.ore) - unsettled(id) : 0;
     const what: Carried = { kind, id, room, ...(crate && { crate: { label: lifted(crate.label, getIdentityPub()), ore: crate.ore } }), ...(settled > 0 && { settled }) };
     const bay = bayWith(id);
@@ -182,7 +183,7 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
   if (no) return no;
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)
-  return what.room === buildRoomId() || oreTotal(what.crate.ore) <= left() ? null : 'load';
+  return what.room === buildRoomId() || (what.kind === 'gas-can' ? canLoad : oreTotal)(what.crate.ore) <= left() ? null : 'load';
 }
 
 /** 🏬 Why this crate can't be put in a rack here by the player, or null. */
@@ -237,7 +238,8 @@ export const dueOf = (what: Carried | null, around: Pick<Around, 'editsRoom' | '
  *  quoteOf), 📮 and what they get. 🗄️ Of a machine only which it is; '' for anything else: that goes
  *  in none. */
 export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom' | 'isAt'>): string {
-  if (!what?.crate) return what && rackFor(what.kind) ? what.id : '';
+  if (!what || !rackFor(what.kind)) return '';
+  if (!what.crate) return what.id;
   return quoteOf([what.id, ...Object.entries(what.crate.ore).flat(), oreTotal(payOf(what, around) ?? noOre())].join('.'), oreTotal(dueOf(what, around).ore), shareFor(around.editsRoom()));
 }
 
@@ -245,7 +247,7 @@ export function quoteFor(what: Carried | null, around: Pick<Around, 'editsRoom' 
  *  or that itself. */
 function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 'editsRoom' | 'isAt'>): Down | 'many' | 'racks' | 'share' | 'no floor' | 'unsaved' {
   const { kind, crate } = what;
-  const id = isAgain(what) ? what.id : `${crate ? 'crate' : kind}-${newName()}`;
+  const id = isAgain(what) ? what.id : `${kind === 'cargo-crate' ? 'crate' : kind === 'gas-can' ? 'can' : kind}-${newName()}`;
   const spot = find({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
   const bay = crate && asBay(spot?.bay);
   if (crate && !bay && isFullOfCrates()) return 'many';

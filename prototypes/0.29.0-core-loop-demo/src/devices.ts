@@ -49,6 +49,7 @@ import {
   readCastOffHold,
   readFlightRecord,
   readFuelLevel,
+  readFuelOffRoute,
   readStationBerth,
   releaseCastOff,
   renewCastOff,
@@ -348,7 +349,7 @@ function stationFliesFree(stationId: string, now: number): boolean {
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -2359,7 +2360,7 @@ function departureNow(fromId: string, destId: string): { hop: HopPlan; fuel: num
   const now = Date.now();
   if (isTowing(currentRoomId(), now)) return null;
   const capacity = shipFuelCapacity();
-  const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
+  const fuel = clampFuelToCapacity(readFuelOffRoute(capacity), capacity);
   const hop = destId ? planHop(fromId, destId, now) : null;
   const refusal = canDepart({
     flightCapable: flightCapable(isShipReady()),
@@ -2591,7 +2592,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const refusal = canDepart({
       flightCapable: capable,
       currentStatus: flight.status,
-      currentFuel: fuel,
+      currentFuel: clampFuelToCapacity(readFuelOffRoute(capacity), capacity),
       destinationId: pickerDest?.id ?? '',
       chainedDoors: chained,
       ownerAuthorized: commander,
@@ -2726,7 +2727,10 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           }
           case 'not-docked': return 'Ship is not at rest — cannot depart from mid-flight.';
           case 'chained-berth': return chainedCopy(refusal.chainedDoors.length);
-          case 'insufficient-fuel': return `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}. ${fuelAdvice(refusal.needed, refusal.needed > capacity ? 'Fit more FUEL TANKs.' : 'REFUEL first.', now)}`;
+          // 🛢️ (readFuelOffRoute: REFUEL can do nothing about that before.)
+          case 'insufficient-fuel': return refusal.have < fuel
+            ? `Insufficient fuel — this hop needs ${refusal.needed}, and off its route the ship has ${refusal.have}: somebody who had not heard of the route filled a gas can. STOP the route (ROUTE, below), then fill up the tanks.`
+            : `Insufficient fuel — this hop needs ${refusal.needed}, tanks hold ${refusal.have}. ${fuelAdvice(refusal.needed, refusal.needed > capacity ? 'Fit more FUEL TANKs.' : 'REFUEL first.', now)}`;
           case 'already-here': return 'The ship is already here.';
           case 'other-planet': return 'That station orbits another planet — out of range.';
           case 'no-transfer': return stationInTransit(listStationRecordsNow().find((st) => st.id === location.id) ?? {}, now)
@@ -4492,11 +4496,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       unsubs.push(subscribeShip(() => {
         const capacity = shipFuelCapacity();
         const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
-        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= refuelsTo(capacity)}|${fuel >= capacity}`;
+        const gauges = propellantGauges(shipTanks());
+        const seen = `${JSON.stringify(readFlightRecord())}|${fuel >= refuelsTo(capacity)}|${fuel >= capacity}|${gauges.length}`;
         const same = seen === shipSeen;
         shipSeen = seen;
         if (same && readFlightRecord().status === 'free-flight') {
-          if (panel) writeFuelGauges(panel, fuel, capacity, propellantGauges(shipTanks()));
+          if (panel) writeFuelGauges(panel, fuel, capacity, gauges);
           return;
         }
         refuelArmed = false;

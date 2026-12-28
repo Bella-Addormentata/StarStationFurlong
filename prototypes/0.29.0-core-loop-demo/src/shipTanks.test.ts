@@ -85,4 +85,13 @@ describe('⚗️ tanks for hydrogen and for oxygen', () => {
     doc.getMap('ship').set('fuel', { level: 2500, settled: { onTop: { hydrogen: 700, oxygen: 8000 } } });
     expect(propellantGauges(shipTanks())).toEqual([{ one: 'hydrogen', level: 3200, holds: 7300 }, { one: 'oxygen', level: 10_500, holds: 12_100 }]);
   });
+
+  it('🛢️ have those on a ship whose tanks are all for both, too, once there is more of one in them', () => {
+    fit('fuel-tank', 'fuel-tank');
+    doc.getMap('ship').set('fuel', { level: 150 });
+    expect(propellantGauges(shipTanks())).toEqual([]);
+    doc.getMap('ship').set('fuel', { level: 110, settled: { onTop: { oxygen: 40 } } });
+    expect(readFuelLevel(200)).toBe(110);
+    expect(propellantGauges(shipTanks())).toEqual([{ one: 'hydrogen', level: 110, holds: 200 }, { one: 'oxygen', level: 150, holds: 200 }]);
+  });
 });

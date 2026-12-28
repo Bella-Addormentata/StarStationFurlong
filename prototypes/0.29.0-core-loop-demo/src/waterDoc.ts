@@ -6,6 +6,9 @@
  *   `pack:<pack>` → all the ice that ever came out of that player's pack here
  *   `took:<pack>` → all that ever went back into it here
  *   `fuel:<pack>` → all the ice whose water that player made fuel of here
+ *   `pack:<pack>.can`, `took:<pack>.can`
+ *                 → 🛢️ all the water that they poured in here out of gas cans, and all that
+ *                   they took from here in those (gasCanHere.ts)
  *   `pool:<item>` → when it was put in, in ms
  *   `was:<item>`  → what was in one that stood full and was taken out
  *   `sown:<item>:<at>` → when a plant rack first had its water, in ms (plants.ts); `at`

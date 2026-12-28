@@ -18,8 +18,10 @@
  * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
  * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
  * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
- * (swapsHere.ts). 📮 A crate can be sent somewhere, for whoever goes there to take it along
- * (freight.ts), and what they get for that is in one of their own, too (payHere.ts).
+ * (swapsHere.ts). 🛢️ So is a gas can, which has hydrogen, oxygen, water or CO₂ in it, out of
+ * the tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent
+ * somewhere, for whoever goes there to take it along (freight.ts), and what they get for that
+ * is in one of their own, too (payHere.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -32,7 +34,7 @@ import { peerName } from './peerName';
 
 /** Units a crate holds: a whole pack. */
 export const CRATE_LIMIT = 50;
-/** Most crates that stand in one room. */
+/** Most crates that stand in one room, 🛢️ gas cans among them. */
 export const MAX_CRATES = 24;
 /** Most players named on one. */
 export const MAX_NAMED = 8;
@@ -104,19 +106,22 @@ export interface Crate {
   stands: boolean;
 }
 
-/** By what it is called: is it a crate, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a trunk, 🏬 a
- *  room's share, 📮 what a player earned in a room, or 🤝 one side of a swap? */
+/** By what it is called: is it a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 what is in a
+ *  trunk, 🏬 a room's share, 📮 what a player earned in a room, or 🤝 one side of a swap? */
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
+export const isCan = (id: string): boolean => id.startsWith('can-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 export const isShare = (id: string): boolean => id.startsWith('share-');
 export const isPay = (id: string): boolean => id.startsWith('pay-');
 export const isSwap = (id: string): boolean => id.startsWith('swap-');
+/** What players call a piece like that. */
+export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : 'crate');
 /** 🤝 The mat itself, which nothing is ever in. */
 export const isMat = (id: string): boolean => id.startsWith('mat-');
 /** Is it a piece of furniture, and not a part of one? */
-export const isPiece = (id: string): boolean => isCrate(id) || isSack(id);
+export const isPiece = (id: string): boolean => isCrate(id) || isCan(id) || isSack(id);
 
 /** 🧰 What the one in this trunk of this room is called: the same in every player's game, and
  *  another in every other room. (The trunk itself may well be called the same there, and a pack

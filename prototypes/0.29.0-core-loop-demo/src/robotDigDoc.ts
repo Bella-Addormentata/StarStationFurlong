@@ -39,7 +39,7 @@ import * as Y from 'yjs';
 import { asCargo, partsIn } from './cargo';
 import type { Cargo } from './cargo';
 import { MOST_CRATED } from './crates';
-import { allInCrates } from './cratesDoc';
+import { allInCrates, loadInCans } from './cratesDoc';
 import { DEFAULT_DIMS, isRoomDims } from './floorPlanDoc';
 import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -242,27 +242,29 @@ export function robotsDigging(now = Date.now()): ReadonlyMap<string, string> {
   return run && run.book.at <= now ? run.digging : new Map();
 }
 
-/** 📦 What the ship has aboard beside the robots' ore: units of ore in its crates, 🧱 and of
- *  building materials, in crates or not, that no build aboard will use. (What one will is as
- *  good as part of the ship, or a small one could never get enough aboard to be made longer.)
- *  Where nobody can tell how many those are, they are more than any ship can carry. */
-function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number } {
+/** 📦 What the ship has aboard beside the robots' ore: units of ore in its crates, 🛢️ what is
+ *  in its gas cans, in units like those, 🧱 and building materials, in crates or not, that no
+ *  build aboard will use. (What one will is as good as part of the ship, or a small one could
+ *  never get enough aboard to be made longer.) Where nobody can tell how many those are, they
+ *  are more than any ship can carry. */
+function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number; cans: number } {
   const [crated, spare] = [allInCrates(doc), spareIn(doc)];
   const made = asCargo(partsIn(crated));
   const units = (...of: Cargo[]): number => Math.min(MOST_CRATED, of.reduce((sum, cargo) => sum + oreTotal(cargo), 0));
   const [crates, parts] = [units(lessOre(crated, made)), spare ? units(made, asCargo(spare)) : MOST_CRATED];
-  return { crates, parts, cargo: Math.min(MOST_CRATED, crates + parts) };
+  return { crates, parts, cargo: Math.min(MOST_CRATED, crates + parts), cans: loadInCans(doc) };
 }
 
-/** What the ship has in its hoppers as of now, in its crates, and of building materials. */
+/** What the ship has in its hoppers as of now, in its crates and gas cans, and of building
+ *  materials. */
 export function shipLoad(now = Date.now()): ShipLoad {
   const robots = digNow(now)?.book.robots ?? {};
   const doc = ensureMap().doc!;
-  const { crates, parts, cargo } = besides(doc);
+  const { crates, parts, cargo, cans } = besides(doc);
   return {
     robots: Object.values(robots).filter((r) => r.works).length,
-    units: loadOf({ robots, cargo }),
-    crates, parts,
+    units: loadOf({ robots, cargo, cans }),
+    crates, parts, ...(cans > 0 && { cans }),
     limit: loadLimit(tilesOf(doc)),
   };
 }
@@ -330,8 +332,9 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
   const doc = map.doc!;
   const { book: was, read, world } = readRecords(map, now);
+  const { cargo, cans } = besides(doc);
   const ship: ShipNow = {
-    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo: besides(doc).cargo, hasDock: (dock) => robotDockPlaced(doc, dock),
+    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotDockPlaced(doc, dock),
   };
   const taken = owed(map, was);
   if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;

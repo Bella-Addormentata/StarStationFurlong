@@ -1449,14 +1449,14 @@ function fillShipRoute(capacity: number, now: number | undefined, to: number, fo
   if (stay === null) return false;
   const level = clampFuelToCapacity(to, capacity);
   // (Read before the checkpoint is there: from then on the level is that one's.)
-  const meters = metersNow(readFuelAboard(capacity).takesIn);
+  const [meters, was] = [metersNow(readFuelAboard(capacity).takesIn), readPropellants(capacity)];
   // 🕰️ Whoever wrote the entries before it may have a clock ahead of this game's,
   // and one stamped before those would say nothing.
   const after = readRouteCheckpoints(at).reduce((t, e) => (e.at <= at + CLOCK_AHEAD_MS ? Math.max(t, e.at + 1) : t), at);
   let wrote = false;
   h.doc.transact(() => {
     wrote = writeRouteCheckpoint(route.startedAt, fuelCheckpoint(route, stay, { at: after, fuel: level, meters }), at);
-    if (wrote) writeRouteFuelLevel(route, level, capacity, { meters, fold });
+    if (wrote) writeRouteFuelLevel(route, level, capacity, { meters, fold, was });
   });
   return wrote;
 }

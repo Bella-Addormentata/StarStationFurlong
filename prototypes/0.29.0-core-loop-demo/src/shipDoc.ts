@@ -427,6 +427,18 @@ function sanitizeFlightRecord(r: FlightRecord): FlightRecord {
 // both at once, so there is as much of it as of the one there is less of. Of the
 // other one the rest just stays: fuel goes in and is burnt as both alike.
 //
+// 🛢️ Either of them can be taken out into a gas can on its own, and poured in out of
+// one (tapsDoc.ts). That is counted by the players' packs as well, and nobody
+// writes the level for it: among the settlements is how much of all that the
+// record has in it (TAPPED), and what is not in it yet changes what there is of
+// that one from then on. So a can filled beside a DEPART from another tab comes off
+// too, and one that two players emptied at once both count; what the tanks have no
+// room for then waits, as with the ice. Every such change is followed by a fold, so
+// that the level is right for a build that knows nothing of cans, which hands the
+// settlement on. 🚏 A ferry's timetable knows nothing of them either: nobody taps the
+// tanks while it flies the ship, and what somebody did who had not heard of it yet
+// waits until the ship is off the route.
+//
 // A build from before the meters writes the level alone (`{ level }`), which
 // drops every reading and settlement from the record: for station keeping,
 // the only account left of burns whose entries were cleared. So each level
@@ -631,10 +643,53 @@ export function readFuelMade(): number {
  *  meter's. */
 const ON_TOP = 'onTop';
 
-/** ⚗️ What a fuel record has of each on top of its level. */
-function topOf(rec: FuelRecord): OfEach {
+/** 🛢️ The name of the settlement that says how much of what went into gas cans, and
+ *  came out of them, a record has in it. No meter's either. */
+const TAPPED = 'tapped';
+
+/** 🛢️ All that ever went out of the tanks into gas cans, of each of the two, and all
+ *  that came out of cans into them. */
+export interface Tapped {
+  went: OfEach;
+  came: OfEach;
+}
+
+const bothWays = (of: (way: keyof Tapped, one: keyof OfEach) => number): Tapped =>
+  ({ went: ofEach((one) => of('went', one)), came: ofEach((one) => of('came', one)) });
+const NO_TAPS = bothWays(() => 0);
+
+let taps: { read: () => Tapped; off: () => void } | null = null;
+
+/** Who counts that (tapsDoc.ts) says how much it is, and when it changes. */
+export function setTaps(read: () => Tapped, subscribe: (listener: () => void) => () => void): void {
+  taps?.off();
+  taps = { read, off: subscribe(() => notify()) };
+  notify();
+}
+
+/** 🛢️ How much of it a fuel record has in it… */
+function tappedIn(rec: FuelRecord): Tapped {
+  const had = settlementsOf(rec).get(TAPPED) as { [way in keyof Tapped]?: Partial<OfEach> | null } | null | undefined;
+  return bothWays((way, one) => meterValue(had?.[way]?.[one]));
+}
+
+/** …what is not in it yet… */
+function tapsSince(rec: FuelRecord): Tapped {
+  const [all, had] = [taps?.read() ?? NO_TAPS, tappedIn(rec)];
+  return bothWays((way, one) => Math.max(0, all[way][one] - had[way][one]));
+}
+
+/** …and what counts of that: 🚏 nothing that a ferry's timetable would have to know of. */
+function tappedSince(rec: FuelRecord): Tapped {
+  const since = tapsSince(rec);
+  return PROPELLANTS.some((one) => since.went[one] + since.came[one] > 0) && !timetable() ? since : NO_TAPS;
+}
+
+/** ⚗️ What a fuel record has of each on top of its level, 🛢️ with what was tapped since:
+ *  below zero where more of it went out. */
+function topOf(rec: FuelRecord, { went, came } = tappedSince(rec)): OfEach {
   const top = settlementsOf(rec).get(ON_TOP) as Partial<OfEach> | null | undefined;
-  return ofEach((one) => meterValue(top?.[one]));
+  return ofEach((one) => meterValue(top?.[one]) + came[one] - went[one]);
 }
 
 /** ⚗️ What there is of both on top of the level the record has, which a build that
@@ -747,22 +802,48 @@ export function readPropellants(capacity = Number.POSITIVE_INFINITY): OfEach {
   return ofEach((one) => Math.max(0, now[one]));
 }
 
+/** 🚏 What the gauge will read once the ship has left its ferry's route, for a
+ *  DEPART off that. The timetable knows nothing of a gas can that somebody filled or
+ *  emptied who had not heard of it: that counts from then on (tappedSince). */
+export function readFuelOffRoute(capacity: number): number {
+  if (!timetable()) return readFuelLevel(capacity);
+  const { went, came } = tapsSince(fuelRecord() ?? EMPTY_TANKS);
+  const [now, room, { waiting }] = [readPropellants(capacity), tankRoom(capacity), readFuelAboard(capacity)];
+  return Math.max(0, lesser(ofEach((one) => Math.min(room[one], now[one] + waiting + came[one] - went[one]))));
+}
+
 /** The same, and below zero what is owing of one. `all`: with what is in tanks
  *  that were taken off, which is there again once they are, and what there was no
- *  room for of the one there is more of. `takesIn`: see FuelAboard. */
-function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach & { both: number }; takesIn: number } {
+ *  room for of the one there is more of: `spare` is what of that came out of ice.
+ *  `takesIn`: see FuelAboard. 🛢️ `tapped`: how much of what went into cans and came
+ *  out of them the record has in it once it takes in all of that but what there is
+ *  no room for, which `all` is without. */
+function eachAboard(capacity: number): {
+  now: OfEach; all: OfEach; spare: OfEach; room: OfEach & { both: number }; takesIn: number; tapped: Tapped;
+} {
   const room = tankRoom(capacity);
-  if (!docAlive()) return { now: ofEach(() => 0), all: ofEach(() => 0), room, takesIn: 0 };
+  if (!docAlive()) return { now: ofEach(() => 0), all: ofEach(() => 0), spare: ofEach(() => 0), room, takesIn: 0, tapped: NO_TAPS };
   const rec = fuelRecord() ?? EMPTY_TANKS;
   const { drawn, tookIn, takesIn } = readFuelAboard(capacity);
   const took = takesIn - tookIn;
-  const top = topOf(rec);
+  const [had, since] = [tappedIn(rec), tappedSince(rec)];
+  const top = topOf(rec, since);
   const stored = ofEach((one) => rec.level + top[one]);
+  // 🚏 The level that a ferry's timetable is under may be as high as its tanks (raiseStoredFuelLevel).
+  // So its debt is no draw: what there is more of one is on top of the timetable's own level.
+  const owed = owedReading();
+  const under = timetable() ? owed + Math.max(0, storedIn(rec) - capacity) : 0;
+  const goes = ofEach((one) =>
+    Math.max(0, Math.min(stored[one] - under, room[one]) - (drawn - owed)) + took - Math.max(0, drawn - stored[one]));
+  const now = ofEach((one) => Math.min(room[one], goes[one]));
+  const waits = ofEach((one) => Math.min(since.came[one], Math.max(0, stored[one] - drawn + took - now[one])));
   return {
-    now: ofEach((one) => Math.min(room[one], Math.max(0, Math.min(stored[one], room[one]) - drawn) + took - Math.max(0, drawn - stored[one]))),
-    all: ofEach((one) => stored[one] - drawn + took),
+    now,
+    all: ofEach((one) => stored[one] - drawn + took - waits[one]),
+    spare: ofEach((one) => goes[one] - now[one]),
     room,
     takesIn,
+    tapped: bothWays((way, one) => had[way][one] + since[way][one] - (way === 'came' ? waits[one] : 0)),
   };
 }
 
@@ -774,11 +855,22 @@ function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach 
  *  those tanks off and with them on again, and in an older game too. (Where some
  *  of both is in tanks that are off, that of the one there is more of may say
  *  more.) */
-function foldFuel(capacity: number, draw = 0): void {
-  const { now, all, room, takesIn } = eachAboard(capacity);
+function foldFuel(capacity: number, draw = 0, { now, all, room, takesIn, tapped } = eachAboard(capacity)): void {
   const off = PROPELLANTS.filter((one) => all[one] > now[one]);
   const left = off.length > 0 ? Math.min(...off.map((one) => room[one] - now[one])) : 0;
-  storeFuel(ofEach((one) => all[one] + left), Math.max(room.both, left + draw), { meters: metersNow(takesIn, left), fold: true });
+  storeFuel(ofEach((one) => all[one] + left), Math.max(room.both, left + draw), { meters: metersNow(takesIn, left), fold: true, tapped });
+}
+
+/** 🧊⛽ As much of the one comes out of ice as of the other, and of the one there is
+ *  more of the tanks may not have room for all of it: the rest goes out into space,
+ *  as whoever puts it in is told (electrolysisPanel.ts), and is not to be there again
+ *  once somebody takes some of that out. Their game calls this right after. (🚏 On a
+ *  ferry it goes as the timetable takes the ice in. And where another game writes the
+ *  record at the same moment, that may have it still.) */
+export function letSpareGo(capacity: number): void {
+  if (timetable()) return;
+  const each = eachAboard(capacity);
+  if (PROPELLANTS.some((one) => each.spare[one] > 1e-6)) foldFuel(capacity, 0, { ...each, all: ofEach((one) => each.all[one] - each.spare[one]) });
 }
 
 /** 🧊⛽ To be called before a draw of `amount` through a meter, in the same
@@ -795,10 +887,20 @@ export function readyFuel(amount: number, capacity: number): void {
 /** 🧊⛽ Put right the record where a fold stands that gave way, for the builds that
  *  go by it: the fold is made again, on top of the write that counts. Every game
  *  looks once a second (iceFuelHere.settleIceFuel). (What was owing stays so: the
- *  level is that much below zero.) */
+ *  level is that much below zero.) 🛢️ And whoever takes something out of the tanks into
+ *  a gas can, or pours it in, does this in the same go (gasCanHere.ts): the record
+ *  takes in what it hasn't yet, as far as there is room for it. */
 export function refoldFuel(capacity: number): void {
-  const rec = timetable() ? null : fuelRecord();
-  if (rec && rec !== shipMap!.get('fuel')) foldFuel(capacity);
+  if (!docAlive() || timetable()) return;
+  const rec = fuelRecord();
+  if ((rec && rec !== shipMap!.get('fuel')) || hasTaps(capacity)) foldFuel(capacity);
+}
+
+/** 🛢️ Is there anything of that? (Levels are not whole numbers, and what waits is worked
+ *  out from them.) */
+function hasTaps(capacity: number): boolean {
+  const [had, { tapped }] = [tappedIn(fuelRecord() ?? EMPTY_TANKS), eachAboard(capacity)];
+  return PROPELLANTS.some((one) => tapped.went[one] > had.went[one] || tapped.came[one] - had.came[one] > 1e-6);
 }
 
 /** How far meter `name` has fallen below its reading when the level was
@@ -830,7 +932,9 @@ export function fuelCeiling(name: string, capacity = Number.POSITIVE_INFINITY, m
   const rec = fuelRecord();
   if (!rec) return 0;
   const { all, tookIn } = cameIn(rec);
-  const held = (capacity >= 0 ? Math.min(storedIn(rec), capacity) : 0) + Math.max(0, Math.min(made, all) - tookIn);
+  // (🛢️ What is poured in brings no such draw back either, until a level write has it.)
+  const stored = rec.level + lesser(topOf(rec, { ...tappedSince(rec), came: NO_TAPS.came }));
+  const held = (capacity >= 0 ? Math.min(stored, capacity) : 0) + Math.max(0, Math.min(made, all) - tookIn);
   const recorded = recordedMeters(rec);
   let others = 0;
   for (const [other, { meter }] of drawMeters) {
@@ -957,26 +1061,31 @@ export function metersNow(tookIn: number, left = 0): Meters {
  *  other (see setFuelDrawMeter).
  *  ⚗️ What was burnt comes off the hydrogen and the oxygen alike, and a REFUEL
  *  brings each of them to `level` at least. `was` is what there was of each before
- *  (readPropellants), 🚏 for one who has just taken the ship off its route: what the
- *  route had of them is not to be read any more. */
+ *  (readPropellants), 🚏 for one who has just taken the ship off its route, or given
+ *  that another level: what the route had of them is not to be read any more. (🛢️ Nor
+ *  was anything of that tapped: if somebody did, that comes off it, or on top of it,
+ *  once the ship is off the route.) */
 export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean; was?: OfEach } = {}): void {
   if (!docAlive()) return;
   const safe = clampFuelToCapacity(level, capacity);
-  const { now, room, takesIn } = eachAboard(capacity);
+  const { now, room, takesIn, tapped } = eachAboard(capacity);
   const was = o.was ?? now;
   const burnt = Math.max(0, lesser(was) - safe);
-  storeFuel(ofEach((one) => Math.max(was[one] - burnt, safe)), room.both, { meters: o.meters ?? metersNow(takesIn), fold: o.fold === true });
+  storeFuel(ofEach((one) => Math.max(was[one] - burnt, safe)), room.both, {
+    meters: o.meters ?? metersNow(takesIn), fold: o.fold === true, tapped: o.was ? tappedIn(fuelRecord() ?? EMPTY_TANKS) : tapped,
+  });
 }
 
 /** ⚗️ Write that so much is `stored` of the hydrogen and of the oxygen. What there
  *  is as much of either is the record's level, which is all that an older game
  *  goes by: no more of it than `most` where the module has tanks for one of them
- *  alone, or had some. */
-function storeFuel(stored: OfEach, most: number, { meters: recorded, fold }: { meters: Meters; fold: boolean }): void {
+ *  alone, or had some, 🛢️ or where there is more of one than of the other for another
+ *  reason. */
+function storeFuel(stored: OfEach, most: number, { meters: recorded, fold, tapped }: { meters: Meters; fold: boolean; tapped: Tapped }): void {
   const rec = fuelRecord();
   const settledBefore = rec && settlementsOf(rec);
   const apart = ownTanks();
-  const alone = apart.hydrogen > 0 || apart.oxygen > 0 || settledBefore?.has(ON_TOP) === true;
+  const alone = apart.hydrogen > 0 || apart.oxygen > 0 || stored.hydrogen !== stored.oxygen || settledBefore?.has(ON_TOP) === true;
   const level = Math.min(lesser(stored), alone ? most : Infinity);
   const settled: Record<string, unknown> = {};
   let settledCount = 0;
@@ -988,8 +1097,9 @@ function storeFuel(stored: OfEach, most: number, { meters: recorded, fold }: { m
   // (Also where there is nothing on top by now: a record with no settlement at all
   // can be read with another write's.)
   if (alone) keep(ON_TOP, ofEach((one) => stored[one] - level));
+  if (PROPELLANTS.some((one) => tapped.went[one] + tapped.came[one] > 0)) keep(TAPPED, tapped);
   for (const [name, { meter }] of drawMeters) keep(name, meter.settle?.(fold) ?? settledBefore?.get(name));
-  for (const [name, settlement] of settledBefore ?? []) if (name !== ON_TOP && !drawMeters.has(name)) keep(name, settlement);
+  for (const [name, settlement] of settledBefore ?? []) if (name !== ON_TOP && name !== TAPPED && !drawMeters.has(name)) keep(name, settlement);
   const meters = Object.fromEntries(recorded);
   let sum = 0;
   for (const [name, reading] of recorded) if (!drawMeters.get(name)?.meter.adds) sum += reading;
