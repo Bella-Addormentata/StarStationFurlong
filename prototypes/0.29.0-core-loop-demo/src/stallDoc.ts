@@ -1,0 +1,107 @@
+/**
+ * 🏷️ `stall` map binding: the listings that are in this room (stall.ts), each as its seller signed it.
+ *
+ *   `<seller>:<id>:<rev>`, `<seller>:<id>:over` → an entry, filed as on the market's board
+ *                                                 (market.ts entryKey)
+ *
+ * They are copies, and nobody has to trust who brought them: a listing is good by its seller's
+ * signature alone, which is checked here once for each. So any game that has heard of one, or that one is
+ * over, may hang it here (dealHere.ts), and whoever comes in without the board knows as much.
+ *
+ * Rebinds per join from main.ts, like cratesDoc.
+ */
+
+import type * as Y from 'yjs';
+import { asEntry, entryKey, listingKey, outdoes, type Signed } from './market';
+import { isSigned } from './marketBoard';
+
+let boundDoc: Y.Doc | null = null;
+/** What was found of each entry in the map, which is never changed: the entry that it is, null for none, or
+ *  'soon' while its signature is being checked. */
+let checked = new WeakMap<object, Signed | 'soon' | null>();
+const listeners = new Set<() => void>();
+let changes = 0;
+
+const stallMap = (): Y.Map<unknown> | null => (boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true ? boundDoc.getMap('stall') : null);
+
+/** Tell those who show it that it is not what it was. */
+export function tell(): void {
+  changes++;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (err) {
+      console.error('[stall] listener threw:', err);
+    }
+  }
+}
+
+export function bindStallDoc(doc: Y.Doc): void {
+  boundDoc = doc;
+  checked = new WeakMap();
+  doc.getMap('stall').observe(() => { if (boundDoc === doc) tell(); });
+  tell();
+}
+
+/** Another number after anything changed here. */
+export const stallChanged = (): number => changes;
+
+/** Told of every change to what hangs here, and once a signature was checked. */
+export function subscribeStall(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The entry that hangs under this key, if its signature was checked by now, and holds. */
+function entryAt(key: string, raw: unknown): Signed | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const known = checked.get(raw);
+  if (known !== undefined) return known === 'soon' ? null : known;
+  const [entry, book] = [asEntry(key, raw), checked];
+  book.set(raw, entry && 'soon');
+  if (entry) {
+    void isSigned(entry).catch(() => false).then((good) => {
+      book.set(raw, good ? entry : null);
+      if (book === checked) tell();
+    });
+  }
+  return null;
+}
+
+/** What hangs here of these players', each as it was signed. (Of nobody else's: anybody can write here,
+ *  and to check a signature takes a moment.) */
+export function hangsHere(sellers: ReadonlySet<string>): Signed[] {
+  const map = stallMap();
+  return map ? [...map.keys()].filter((key) => sellers.has(key.slice(0, key.indexOf(':')))).flatMap((key) => entryAt(key, map.get(key)) ?? []) : [];
+}
+
+/** The last word on each listing among these. */
+export function lastOfEach(entries: Iterable<Signed>): Map<string, Signed> {
+  const last = new Map<string, Signed>();
+  for (const entry of entries) {
+    const other = last.get(listingKey(entry));
+    if (!other || outdoes(entry, other)) last.set(listingKey(entry), entry);
+  }
+  return last;
+}
+
+/** Hang these here, where they are missing or something else is in their place, and take `down` those.
+ *  The signatures of all of them are known to hold. */
+export function hang(entries: readonly Signed[], down: readonly Signed[]): void {
+  const map = stallMap();
+  const hangs = (entry: Signed): boolean => {
+    const raw = map!.get(entryKey(entry));
+    return !!raw && typeof raw === 'object' && checked.get(raw) !== null;
+  };
+  const missing = map ? entries.filter((entry) => !hangs(entry)) : [];
+  const gone = map ? down.filter((entry) => map.has(entryKey(entry))) : [];
+  if (!map || missing.length + gone.length === 0) return;
+  boundDoc!.transact(() => {
+    for (const entry of missing) {
+      // (It is this very object that is found there then.)
+      checked.set(entry, entry);
+      map.set(entryKey(entry), entry);
+    }
+    for (const entry of gone) map.delete(entryKey(entry));
+  });
+}

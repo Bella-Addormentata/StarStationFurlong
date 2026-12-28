@@ -303,19 +303,22 @@ const byEnd = (one: Entry, other: Entry): number => other.until - one.until || (
  *  thousand still crowds out the rest. A key costs nothing, and nothing here tells who somebody is.) */
 const byLuck = (one: Entry, other: Entry): number => (one.sig < other.sig ? -1 : 1);
 
+/** Does the first of these two entries of one listing count, and not the other? The last revision
+ *  does, and before any that is open the end. */
+export const outdoes = (entry: Entry, other: Entry): boolean => (isOpen(entry) !== isOpen(other) ? isOpen(other) : entry.rev > other.rev);
+
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
  *  clock that says `now`. */
 export function readBoard(entries: Iterable<Signed>, me: string, now: number): Board {
   const prune: string[] = [];
   const drop = (entry: Entry): void => { prune.push(entryKey(entry)); };
 
-  // The last revision of each counts, and before any that is open the end.
   const last = new Map<string, Signed>();
   const agree = new Set<string>();
   for (const entry of entries) {
     if (entry.seller !== me && Math.abs(entry.from - now) <= GRACE) agree.add(entry.seller);
     const other = last.get(listingKey(entry));
-    const counts = !other || (isOpen(entry) !== isOpen(other) ? isOpen(other) : entry.rev > other.rev);
+    const counts = !other || outdoes(entry, other);
     if (counts) last.set(listingKey(entry), entry);
     const gone = counts ? other : entry;
     if (gone) drop(gone);

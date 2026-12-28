@@ -27,7 +27,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), waits: [], elsewhere: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);

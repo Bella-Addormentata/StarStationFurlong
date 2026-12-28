@@ -11,6 +11,7 @@ import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
+import type { Offer } from './dealHere';
 import { whereToDig } from './digSites';
 import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
 import { contentsOf } from './gasCan';
@@ -22,6 +23,7 @@ import { ORES, listed, oreAndMore, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
+import { buying, plateSale, selling, type Deal } from './stallPanel';
 import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
 
@@ -69,17 +71,19 @@ export interface CrateState extends MovingState {
   lift: boolean | 'jack' | 'heavy';
   /** May the player take the crate away? */
   away: boolean;
+  /** 🏷️ What its owner sells of what is in it (dealHere.ts). */
+  deals: readonly Deal[];
 }
 
 /** What the plate on it says: whose it is, and who else it is for; 📮 and where it goes, and what
- *  that pays. */
-export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>): [string, string] {
+ *  that pays; 🏷️ or what somebody pays for what is in it. */
+export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers: readonly Offer[] = []): [string, string] {
   const { by, opens } = label;
   const names = opens === 'all' ? ['EVERYBODY'] : opens.map(({ name }) => name.toUpperCase());
   const more = names.length > 2 ? ` +${names.length - 2}` : '';
   const [whose, whom] = [by.name.toUpperCase(), names.length === 0 ? '' : `FOR ${more ? `${names.slice(0, 2).join(', ')}${more}` : listed(names)}`];
   const [to, pay] = [goesTo(label), oreAndMore(paysNow({ label, ore })).toUpperCase()];
-  return to ? [to.name.toUpperCase(), [`FROM ${whose}`, ...(whom ? [whom] : []), ...(pay ? [`PAYS ${pay}`] : [])].join(', ')] : [whose, whom];
+  return to ? [to.name.toUpperCase(), [`FROM ${whose}`, ...(whom ? [whom] : []), ...(pay ? [`PAYS ${pay}`] : [])].join(', ')] : [whose, plateSale(offers) || whom];
 }
 
 /** Who can open it, to the player at it. */
@@ -228,7 +232,7 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, people, stops, lift, away } = state;
+  const { crate, me, people, stops, lift, away, deals } = state;
   const { label, ore } = crate;
   return [
     panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
@@ -236,6 +240,7 @@ export function cratePanelHtml(state: CrateState): string {
     goesLine(crate),
     fullBar(ore),
     insideLines(ore),
+    label.by.key === me ? selling(deals, label.opens === 'all') : mayOpen(label, me) ? '' : buying(deals),
     movingPart(state),
     label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, stops) : '',
     lifting(lift),

@@ -18,6 +18,8 @@ const real = { localStorage: globalThis.localStorage };
  *  keeps. */
 export function beginGames(): void {
   vi.useFakeTimers({ now: START });
+  // (That the furniture of an empty room overlaps is of no interest here.)
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   for (const name of ['setTimeout', 'setInterval'] as const) {
     const plain = globalThis[name] as (fn: () => void, ms?: number) => unknown;
     vi.stubGlobal(name, (fn: () => void, ms?: number) => plain(AsyncResource.bind(fn), ms));
@@ -63,8 +65,9 @@ export class Game {
 
   private constructor(readonly name: string) {}
 
-  /** A new one, of a new player, or of the `same` one at another computer. */
-  static async make(name: string, others: readonly Game[] = [], same?: Game): Promise<Game> {
+  /** A new one, of a new player, or of the `same` one at another computer. `also`: what else there is to
+   *  have of its copy of the code. */
+  static async make(name: string, others: readonly Game[] = [], same?: Game, also?: () => Promise<void>): Promise<Game> {
     const game = new Game(name);
     for (const [key, text] of same?.kept ?? []) if (key !== 'ssf-market-mine') game.kept.set(key, text);
     vi.resetModules();
@@ -73,6 +76,7 @@ export class Game {
       game.market = await import('./marketBoard');
       const { getIdentityPub } = await import('./keypair');
       game.key = getIdentityPub();
+      await also?.();
     });
     for (const other of others) {
       game.mail.set(other, []);

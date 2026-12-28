@@ -24,7 +24,7 @@ import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
-  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
+  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
   type Board, type Entry, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
@@ -257,6 +257,10 @@ export function boardView(now = Date.now()): Board | null {
   return s.shown.board;
 }
 
+/** What the board has of these players' listings, each entry as it was signed, and checked: also ones
+ *  that others have replaced. For the rooms that they are in (stallDoc.ts). */
+export const entriesBy = (sellers: ReadonlySet<string>): Signed[] => (session?.map ? entriesOf(session).filter(({ seller }) => sellers.has(seller)) : []);
+
 const entriesOf = (s: Session): Signed[] => [...s.read.values()].flatMap(({ entry }) => entry ?? []);
 
 function look(s: Session, now: number): Board {
@@ -312,7 +316,7 @@ async function readOn(s: Session): Promise<void> {
 }
 
 /** Did its seller sign this? */
-async function isSigned(entry: Signed): Promise<boolean> {
+export async function isSigned(entry: Signed): Promise<boolean> {
   const bytes = entryBytes(entry);
   const quick = await fastStrictCheck(entry.seller, bytes, entry.sig);
   return quick ?? verifyIdentityStrict(entry.seller, bytes, entry.sig);
@@ -378,6 +382,20 @@ export function relist(id: string, terms: Terms, days: number): ListResult {
   if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
   return last && isOpen(last) ? signTerms(terms, days, last) : { ok: false, error: 'THAT LISTING IS OVER.' };
+}
+
+/** …or have only so many units on this revision of it, once some were sold: until the same day as before. */
+export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: number): ListResult {
+  if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
+  const last = myEntries().find((entry) => entry.id === id);
+  const listing = last && asListing(last);
+  if (!last || !listing || last.rev !== rev || last.until <= Date.now()) return { ok: false, error: 'THAT LISTING IS OVER.' };
+  const { side, good, price, least, region, place, name } = listing;
+  const terms: Terms = { side, good, units, price, least, region, place };
+  const error = termsProblem(terms);
+  if (error) return { ok: false, error };
+  const from = Math.min(Math.max(Date.now(), last.from), last.until - 1);
+  return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until }, name, terms, signIdentity));
 }
 
 /** …and end it, as it was sold, or as they take it back. */

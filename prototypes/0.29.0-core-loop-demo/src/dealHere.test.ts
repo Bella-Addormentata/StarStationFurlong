@@ -1,0 +1,295 @@
+// dealHere.ts: buying at a crate without its owner, what they are paid, and how the listing follows.
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Trader, at, some } from './dealTestKit';
+import { allHear, beginGames, endGames, pass, skip } from './marketTestKit';
+
+let ann: Trader;
+let ben: Trader;
+beforeEach(async () => {
+  beginGames();
+  ann = (await Trader.make('Ann')).enter('store');
+  ben = (await Trader.make('Ben', [ann])).enter('store');
+});
+afterEach(() => {
+  for (const one of [ann, ben]) one.as(() => one.game.market.closeBoard());
+  endGames();
+});
+
+/** Everybody in the room hears of all that the others know, and has a second or two go by. */
+async function round(...all: Trader[]): Promise<void> {
+  const here = all.length > 0 ? all : [ann, ben];
+  for (let i = 0; i < 2; i++) {
+    for (const one of here) one.tend();
+    for (const one of here) for (const other of here) if (one !== other) one.meet(other);
+    await pass(1_000);
+  }
+}
+const open = (one: Trader): Promise<void> => one.as(() => one.game.market.openBoard());
+const mine = (one: Trader): string[] => one.as(() => one.game.market.myEntries().map((entry) => `${entry.state} ${entry.units ?? ''}`.trim()));
+const paid = (one: Trader) => some(one.as(({ deal }) => deal.paidHere()));
+
+describe('buying at a crate', () => {
+  it('takes the goods and leaves the pay for the seller, who need not be there', async () => {
+    const crate = ann.crate({ iron: 30 });
+    ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    await round();
+    ben.carry({ copper: 8, ice: 3 });
+    expect(ben.offers(crate)).toEqual(['20 iron for 1 copper each 2, buys 16']);
+    expect(await ben.buy(crate, 6)).toMatchObject({ got: { iron: 6 }, paid: { copper: 3 } });
+    expect([ben.pack(), ben.inCrate(crate), ben.offers(crate)]).toEqual([{ iron: 6, copper: 5, ice: 3 }, { iron: 24 }, ['14 iron for 1 copper each 2, buys 10']]);
+    // Ann comes by later, and has what was paid in her pack.
+    ann.meet(ben);
+    expect([paid(ann), paid(ben), ann.pack()]).toEqual([{ copper: 3 }, {}, {}]);
+    expect(await ann.as(({ deal }) => deal.fetchPaid())).toMatchObject({ took: { copper: 3 }, rest: { copper: 0 } });
+    expect([paid(ann), ann.pack(), ann.inCrate(crate)]).toEqual([{}, { copper: 3 }, { iron: 24 }]);
+  });
+
+  it('goes by the listing alone: by its price, its least, its day and its room', async () => {
+    const crate = ann.crate({ iron: 30, silica: 9 });
+    ben.carry({ copper: 9 });
+    await round();
+    expect(ben.offers(crate)).toEqual([]);
+    ann.list({ good: 'iron', units: 30, against: 'copper', pay: 1, each: 5, least: 10 }, 1);
+    // What is in another room, what somebody only looks for, and gas are not for sale here.
+    ann.as(({ market }) => {
+      const { listOnBoard } = ann.game.market;
+      const terms = { side: 'sell' as const, good: 'silica' as const, units: 9, price: market.priceOf('copper', 1, 1), least: 1, ...at('store') };
+      for (const other of [{ ...at('attic') }, { side: 'want' as const }, { good: 'oxygen' as const }, { price: market.priceOf('hydrogen', 1, 1) }]) expect(listOnBoard({ ...terms, ...other }, 1)).toMatchObject({ ok: true });
+      // Nor what nobody could carry.
+      expect(listOnBoard({ ...terms, units: 100, least: 100 }, 1)).toMatchObject({ ok: true });
+    });
+    await round();
+    expect(ben.offers(crate)).toEqual(['30 iron for 1 copper each 5, buys 30']);
+    for (const units of [5, 12, 35, 0, -10, 1.5]) expect(await ben.buy(crate, units)).toBe('gone');
+    expect(await ben.buy(crate, 10, { rev: 2 })).toBe('gone');
+    expect(await ben.buy(crate, 10, { id: 'some-other-1' })).toBe('gone');
+    expect(await ben.buy(crate, 15)).toMatchObject({ got: { iron: 15 }, paid: { copper: 3 } });
+    // Its day comes: the plate on the crate is painted anew, and a day later nothing hangs here of it.
+    const seen = () => ben.as(({ stallDoc }) => stallDoc.stallChanged());
+    const hung = () => ben.rooms.get('store')!.getMap('stall').size;
+    await pass(16_000);
+    ben.tend();
+    const [before, hangs] = [seen(), hung()];
+    await pass(16_000);
+    ben.tend();
+    expect(seen()).toBe(before);
+    await skip(25 * 60 * 60_000);
+    ben.tend();
+    expect([ben.offers(crate), seen() > before, hung()]).toEqual([[], true, hangs]);
+    await skip(25 * 60 * 60_000);
+    ben.tend();
+    expect(hung()).toBe(0);
+  });
+
+  it('is for others than the seller, and out of crates that stand here', async () => {
+    const crate = ann.crate({ iron: 30 });
+    ann.list({ good: 'iron', units: 30, against: 'copper', pay: 1, each: 1 });
+    await round();
+    ann.carry({ copper: 5 });
+    expect(ann.offers(crate)).toEqual(['30 iron for 1 copper each 1, buys 0']);
+    expect(await ann.buy(crate, 5)).toBe('gone');
+    ben.carry({ copper: 5 });
+    ann.as(({ cratesHere }) => cratesHere.sendTo(crate, { station: 'moon', room: 'moon-dock', name: 'Moon' }));
+    await round();
+    expect(ben.offers(crate)).toEqual([]);
+    ann.as(({ cratesHere }) => cratesHere.sendTo(crate, null));
+    await round();
+    expect(ben.offers(crate)).toHaveLength(1);
+    ann.as(({ furnitureDoc }) => furnitureDoc.deleteFurnitureItem(crate));
+    await round();
+    expect(ben.offers(crate)).toEqual([]);
+  });
+
+  it('takes what is missing in one crate out of the next', async () => {
+    const [one, other] = [ann.crate({ ice: 8 }), ann.crate({ ice: 30 })];
+    ben.crate({ ice: 9 });
+    ann.list({ good: 'ice', units: 38, against: 'iron', pay: 1, each: 2, least: 20 });
+    await round();
+    ben.carry({ iron: 15 });
+    expect(await ben.buy(one, 20)).toMatchObject({ got: { ice: 20 }, paid: { iron: 10 } });
+    expect([ben.inCrate(one), ben.inCrate(other)]).toEqual([{}, { ice: 18 }]);
+    // (There are 18 left, and that is less than she lets go.)
+    expect(ben.offers(other)).toEqual([]);
+  });
+
+  it('is no more than fits in the pack, and than the ship can carry', async () => {
+    const crate = ann.crate({ iron: 50 });
+    ann.list({ good: 'iron', units: 48, against: 'copper', pay: 1, each: 3 });
+    await round();
+    ben.carry({ copper: 20, ice: 24 });
+    // Six are free, and each lot takes two more.
+    expect(ben.offers(crate)).toEqual(['48 iron for 1 copper each 3, buys 9']);
+    expect(await ben.buy(crate, 12)).toBe('gone');
+    expect(await ben.buy(crate, 9)).toMatchObject({ got: { iron: 9 } });
+    expect(ben.pack()).toEqual({ copper: 17, ice: 24, iron: 9 });
+    // What is dear makes the ship heavier: five go in for each that comes out.
+    const dear = ann.crate({ silica: 10 });
+    ann.list({ good: 'silica', units: 10, against: 'copper', pay: 5, each: 1 });
+    await round();
+    expect([ben.offers(dear, 7), ben.offers(dear, 8), ben.offers(dear)].map(([says]) => says.split(', ')[1])).toEqual(['buys 1', 'buys 2', 'buys 3']);
+    expect(await ben.buy(dear, 2, { ship: 7 })).toBe('gone');
+  });
+});
+
+describe('building materials', () => {
+  it('go from crate to crate, whichever way', async () => {
+    const [beams, ore] = [ann.crate({ beam: 20 }), ann.crate({ iron: 20 })];
+    ann.list({ good: 'beam', units: 20, against: 'copper', pay: 2, each: 1 });
+    ann.list({ good: 'iron', units: 20, against: 'plate', pay: 1, each: 4 });
+    ben.carry({ copper: 30 });
+    await round();
+    expect([ben.offers(beams), ben.offers(ore)]).toEqual([['20 beam for 2 copper each 1, buys 0'], ['20 iron for 1 plate each 4, buys 0']]);
+    expect(await ben.buy(beams, 1)).toBe('gone');
+    const own = ben.crate({ plate: 3, ice: 40 });
+    await round();
+    expect([ben.offers(beams), ben.offers(ore)].map(([says]) => says.split(', ')[1])).toEqual(['buys 7', 'buys 12']);
+    expect(await ben.buy(beams, 7)).toMatchObject({ got: { beam: 7 }, paid: { copper: 14 } });
+    expect(await ben.buy(ore, 8)).toMatchObject({ got: { iron: 8 }, paid: { plate: 2 } });
+    expect([ben.pack(), ben.inCrate(own), ben.inCrate(beams)]).toEqual([{ copper: 16, iron: 8 }, { plate: 1, ice: 40, beam: 7 }, { beam: 13 }]);
+    // Ann gets the plates into a crate of hers with room in it, and none into her pack.
+    await round();
+    expect(paid(ann)).toEqual({ copper: 14, plate: 2 });
+    expect(await ann.as(({ deal }) => deal.fetchPaid())).toMatchObject({ took: { copper: 14, plate: 2 } });
+    expect([ann.pack(), ann.inCrate(beams), paid(ann)]).toEqual([{ copper: 14 }, { beam: 13, plate: 2 }, {}]);
+  });
+
+  it('stay in the till while there is no crate for them', async () => {
+    const ore = ann.crate({ iron: 50 });
+    ann.list({ good: 'iron', units: 50, against: 'plate', pay: 1, each: 1 });
+    ben.crate({ plate: 5 });
+    await round();
+    expect(await ben.buy(ore, 5)).toMatchObject({ paid: { plate: 5 } });
+    ann.meet(ben);
+    ann.carry({ iron: 5 });
+    const move = (way: 'in' | 'out', n: number) => ann.as(({ cratesHere }) => cratesHere.moveCargo(ore, way, 'iron', n, { left: () => Infinity, editsRoom: () => false, back: {} as never }));
+    const fetch = async () => {
+      const done = await ann.as(({ deal }) => deal.fetchPaid());
+      return typeof done === 'string' ? done : [some(done.took), some(done.rest)];
+    };
+    await move('in', 5);
+    expect([await fetch(), ann.inCrate(ore)]).toEqual([[{}, { plate: 5 }], { iron: 50 }]);
+    await move('out', 3);
+    expect([await fetch(), ann.inCrate(ore)]).toEqual([[{ plate: 3 }, { plate: 2 }], { iron: 47, plate: 3 }]);
+  });
+});
+
+describe('the listing', () => {
+  it('has what is left on it once the seller has seen that some was sold, and is over with the last', async () => {
+    const crate = ann.crate({ iron: 30 });
+    const id = ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    await Promise.all([open(ann), open(ben)]);
+    await round();
+    ben.carry({ copper: 20 });
+    await ben.buy(crate, 6);
+    await round();
+    await allHear([ann.game, ben.game]);
+    expect(mine(ann)).toEqual(['open 14']);
+    expect(ben.as(() => ben.game.market.boardView()!.listings.map((one) => [one.id, one.units, one.rev]))).toEqual([[id, 14, 2]]);
+    await round();
+    expect(ben.offers(crate)).toEqual(['14 iron for 1 copper each 2, buys 14']);
+    expect(mine(ann)).toEqual(['open 14']);
+    await ben.buy(crate, 14);
+    await round();
+    expect([mine(ann), ben.offers(crate), ben.inCrate(crate), paid(ann)]).toEqual([['sold'], [], { iron: 10 }, { copper: 10 }]);
+  });
+
+  it('is off the crate when the seller takes it back elsewhere, as soon as anybody here has heard of it', async () => {
+    const crate = ann.crate({ iron: 30 });
+    const id = ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    await Promise.all([open(ann), open(ben)]);
+    await round();
+    ben.carry({ copper: 5 });
+    ann.enter('attic');
+    ann.as(() => ann.game.market.endListing(id, 'back'));
+    ben.tend();
+    expect(ben.offers(crate)).toHaveLength(1);
+    await allHear([ann.game, ben.game]);
+    ben.tend();
+    expect([ben.offers(crate), await ben.buy(crate, 2)]).toEqual([[], 'gone']);
+    // Whoever comes in without the board knows as much.
+    const cleo = (await Trader.make('Cleo')).enter('store');
+    cleo.carry({ copper: 5 });
+    cleo.meet(ben);
+    cleo.offers(crate);
+    await pass(10);
+    expect(cleo.offers(crate)).toEqual([]);
+  });
+
+  it('is no good where its seller did not sign it, or somebody else hung it over theirs', async () => {
+    const crate = ann.crate({ iron: 30 });
+    ann.list({ good: 'iron', units: 20, against: 'copper', pay: 5, each: 1 });
+    await round();
+    const stall = ben.rooms.get('store')!.getMap<Record<string, unknown>>('stall');
+    const [[key, entry]] = [...stall.entries()];
+    ben.carry({ copper: 20 });
+    stall.set(`${key.slice(0, -1)}2`, { ...entry, rev: 2, price: { good: 'copper', pay: 1, for: 10 }, units: 20, least: 10 });
+    ben.offers(crate);
+    await pass(10);
+    expect(ben.offers(crate)).toEqual(['20 iron for 5 copper each 1, buys 4']);
+    // One that is spoilt is mended by whoever knows it.
+    stall.set(key, { ...entry, units: 10 });
+    ben.offers(crate);
+    ben.meet(ann);
+    ann.offers(crate);
+    await pass(20_000);
+    expect(ben.offers(crate)).toEqual([]);
+    await round();
+    expect(ben.offers(crate)).toEqual(['20 iron for 5 copper each 1, buys 4']);
+  });
+});
+
+describe('who is cut off', () => {
+  it('has bought it or not, and the room hears of it the next time', async () => {
+    const crate = ann.crate({ iron: 30 });
+    ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    await round();
+    ben.carry({ copper: 5 });
+    // What Ben's game writes in the room is never heard of.
+    const before = ben.rooms.get('store')!;
+    const { encodeStateAsUpdate, applyUpdate, Doc } = await import('yjs');
+    const was = encodeStateAsUpdate(before);
+    expect(await ben.buy(crate, 10)).toMatchObject({ paid: { copper: 5 } });
+    const again = new Doc();
+    applyUpdate(again, was);
+    ben.rooms.set('store', again);
+    ben.enter('store');
+    expect([ben.pack(), ben.inCrate(crate)]).toEqual([{ iron: 10 }, { iron: 30 }]);
+    await round();
+    expect([ann.inCrate(crate), paid(ann), mine(ann)]).toEqual([{ iron: 20 }, { copper: 5 }, ['open 20']]);
+  });
+
+  it('may buy what somebody else has bought: both have paid, and the crate owes the rest', async () => {
+    const cleo = (await Trader.make('Cleo')).enter('store');
+    const crate = ann.crate({ iron: 10 });
+    ann.list({ good: 'iron', units: 10, against: 'copper', pay: 1, each: 1 });
+    await round(ann, ben, cleo);
+    for (const one of [ben, cleo]) {
+      one.carry({ copper: 10 });
+      expect(await one.buy(crate, 8)).toMatchObject({ got: { iron: 8 } });
+    }
+    await round(ann, ben, cleo);
+    expect([ann.inCrate(crate), paid(ann), ann.offers(crate)]).toEqual([{}, { copper: 16 }, []]);
+    expect(some(ann.as(({ cratesDoc }) => cratesDoc.crateOf(crate)!.owes))).toEqual({ iron: 6 });
+  });
+});
+
+it('tells the seller once a visit what waits for them, and whenever more comes in', async () => {
+  const crate = ann.crate({ iron: 30 });
+  ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+  await round();
+  ben.carry({ copper: 9 });
+  const news = (one: Trader) => one.as(({ deal }) => { const says = deal.tendPaid(); return says && some(says); });
+  expect(news(ann)).toBeNull();
+  await ben.buy(crate, 4);
+  await round();
+  expect([news(ann), news(ann), news(ben)]).toEqual([{ copper: 2 }, null, null]);
+  await ben.buy(crate, 2);
+  await round();
+  expect([news(ann), news(ann)]).toEqual([{ copper: 3 }, null]);
+  ann.enter('store');
+  expect(news(ann)).toEqual({ copper: 3 });
+  await ann.as(({ deal }) => deal.fetchPaid());
+  ann.enter('store');
+  expect(news(ann)).toBeNull();
+});

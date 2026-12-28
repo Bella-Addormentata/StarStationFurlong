@@ -1,7 +1,8 @@
 /**
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
  * between it and the player's pack, 🧱 and building materials between it and the room's, and
- * lets whose it is say who else can, 📮 where it is sent, and what that pays.
+ * lets whose it is say who else can, 📮 where it is sent, and what that pays. 🏷️ And whoever may not
+ * open it can buy there what its owner has listed on the market.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
@@ -16,11 +17,13 @@ import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, payFor, sendT
 import type { AtCrate } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
+import { buyAt, canBuy, offersAt } from './dealHere';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { asOreCount, noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
+import { NOT_SOLD, wantsOf } from './stallPanel';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
 
@@ -91,6 +94,8 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
 
 export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
   const moving = movingAt({ left, editsRoom });
+  /** 🏷️ Why nothing was bought with the last button, if so. */
+  let notSold = '';
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -99,8 +104,11 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
       // (Somebody else took it away, or its record makes no sense.)
       if (!crate) return panelTitle('📦 CRATE') + panelLine('Nothing says whose this one is, so it stays shut.');
       const why = stays();
+      const [state, ship] = [moving.state(crate), left()];
       return cratePanelHtml({
-        ...moving.state(crate),
+        ...state,
+        refused: notSold || state.refused,
+        deals: offersAt(crate).map((offer) => ({ ...offer, most: canBuy(offer, ship) })),
         people: isMine(crate) ? people() : [],
         stops: stops(),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
@@ -108,8 +116,13 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
       });
     },
     async press(what) {
+      notSold = '';
       await moving.press(itemId, what);
-      if (what === 'away') takeAway(itemId, editsRoom());
+      const wants = wantsOf(what);
+      if (wants) {
+        const bought = await buyAt(itemId, wants, left);
+        if (typeof bought === 'string') notSold = bought === 'gone' ? NOT_SOLD : moveRefusal(bought);
+      } else if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
         const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);

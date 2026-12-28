@@ -21,7 +21,8 @@
  * (swapsHere.ts). 🛢️ So is a gas can, which has hydrogen, oxygen, water or CO₂ in it, out of
  * the tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent
  * somewhere, for whoever goes there to take it along (freight.ts), and what they get for that
- * is in one of their own, too (payHere.ts).
+ * is in one of their own, too (payHere.ts). 🏷️ And so is what others paid somebody here for goods
+ * out of their crates (dealHere.ts): one for each listing (market.ts).
  *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
@@ -116,6 +117,8 @@ export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 export const isShare = (id: string): boolean => id.startsWith('share-');
 export const isPay = (id: string): boolean => id.startsWith('pay-');
 export const isSwap = (id: string): boolean => id.startsWith('swap-');
+/** 🏷️ …or what others paid somebody for goods? */
+export const isTill = (id: string): boolean => id.startsWith('sale-');
 /** What players call a piece like that. */
 export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : 'crate');
 /** 🤝 The mat itself, which nothing is ever in. */
@@ -131,7 +134,9 @@ export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash5
 export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
 /** 📮 And for what the player with this key earned in it. */
 export const payIdOf = (room: string, key: string): string => `pay-${hash53(JSON.stringify([room, key]))}`;
-/** Whose those are: the room's. */
+/** 🏷️ And for what others paid in it for this revision of a player's listing. */
+export const tillIdOf = (room: string, { seller, id, rev }: { seller: string; id: string; rev: number }): string => `sale-${hash53(JSON.stringify([room, seller, id, rev]))}`;
+/** Whose the room's own are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
 /** 🗄️ The two drawers under a bunk bed: under its foot, where the ladder is, and under its

@@ -31,6 +31,7 @@ import {
   placeWords, priceWords, span, titleOf, type Filter, type Row,
 } from './marketList';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
+import { MOST_AT_ONCE, canCarry, isAtCrate } from './stall';
 import { flightTo, spotHere, wayReader } from './marketWay';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 
@@ -284,7 +285,7 @@ export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | nu
   if (!(least >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
   if (side === 'sell' && units > has(good)) return `YOU CAN LIST ${amount(has(good), good)} AT MOST.`;
   const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place };
-  return termsProblem(terms) ?? terms;
+  return termsProblem(terms) ?? (isAtCrate(terms) && !canCarry(terms) ? `NOBODY CARRIES MORE THAN ${MOST_AT_ONCE} UNITS AT A TIME. LET IT GO IN SMALLER PARTS.` : terms);
 }
 
 export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarketApp {
@@ -482,8 +483,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   /** How one gets there, and what to do then. */
   function howWords({ listing, at: { way } }: Row): string {
-    const trade = listing.side === 'sell' ? 'THE TRADE IS MADE THERE, WITH THE SELLER.' : `BRING THEM ${codeOf(listing.good)} THERE.`;
-    if (way === 'here') return listing.side === 'sell' ? 'IT IS IN THIS ROOM. THE TRADE IS MADE WITH THE SELLER.' : `THEY WANT IT HERE, IN THIS ROOM.`;
+    const trade = listing.side === 'sell' ? (isAtCrate(listing) ? 'YOU BUY IT THERE, AT THE CRATE.' : 'THE TRADE IS MADE THERE, WITH THE SELLER.') : `BRING THEM ${codeOf(listing.good)} THERE.`;
+    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. ${isAtCrate(listing) ? 'YOU BUY IT AT THE CRATE.' : 'THE TRADE IS MADE WITH THE SELLER.'}` : `THEY WANT IT HERE, IN THIS ROOM.`;
     if (way === 'station') return `IT IS ON THIS STATION. YOU CAN WALK THERE. ${trade}`;
     if (way === 'ferry') return `A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
     if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
@@ -550,7 +551,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       if (draft.against === kind) draft.against = null;
     });
     const against = choice(GOODS.map(({ kind }) => kind), codeOf, () => draft.against, (kind) => { draft.against = kind; });
-    const [units, pay, each, least] = [number('HOW MUCH', 'units'), number('PAY', 'pay'), number('FOR EACH', 'each'), number('AT LEAST', 'least')];
+    const [units, pay, each, least] = [number('HOW MUCH', 'units'), number(draft.side === 'sell' ? 'ASK' : 'PAY', 'pay'), number('FOR EACH', 'each'), number('AT LEAST', 'least')];
     const parts = choice([true, false], (one) => (one ? 'ALSO IN PARTS' : 'ONLY ALL AT ONCE'), () => draft.inParts, (one) => { draft.inParts = one; });
     const days = choice(DAYS, (n) => `${n} DAY${n === 1 ? '' : 'S'}`, () => draft.days, (n) => { draft.days = n; });
     const put = button('LIST IT', () => {
