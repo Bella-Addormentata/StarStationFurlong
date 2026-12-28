@@ -35,7 +35,15 @@
 //!   goes there too, on the pair of addresses both routers already let
 //!   through. It lands wherever the opening got in at all (2026-11-16: a
 //!   GitHub machine held, a home computer whose router had opened a port
-//!   knocked, and they linked 33 s after the invite was opened).
+//!   knocked, and they linked 33 s after the invite was opened). Where it came
+//!   from is all an opening says, and several computers can be behind one IP:
+//!   an address that a link to another computer stands on is left to that one,
+//!   and a computer that is dialed there for another keeps silent
+//!   (meant_for.rs).
+//! - **At once**: a dial sends its packets ever more seldom, and is begun anew
+//!   after half a minute. The moment the holder has opened, the knocker begins
+//!   another beside the one that runs ([`opens`]), in place of waiting for its
+//!   next packet.
 //! - **The IPv6 note**: on IPv6 no router hands out ports, so none moves one;
 //!   a firewall lets in only what the computer behind it sent out toward
 //!   first, which is the knock's job again. The knocker's dial already goes
@@ -97,8 +105,10 @@ use n0_future::StreamExt;
 use n0_mainline::{Dht, Id, MutableItem, SigningKey};
 #[cfg(test)]
 use n0_mainline::DhtBuilder;
+use tokio::sync::Notify;
 
 use crate::dht_note::{read_versions, NoteRead};
+use crate::meant_for;
 use crate::shared_note::{self, SharedNote};
 use crate::SharedHub;
 
@@ -660,11 +670,11 @@ pub(crate) struct CameIn {
 }
 
 impl CameIn {
-    /// An opening dial came in from `addr` at `now`. At most [`CAME_IN_MAX`]
-    /// addresses are kept, the ones heard from last.
-    pub(crate) fn note(&mut self, addr: SocketAddrV4, now: Instant) {
+    /// An opening dial came in from `addr` at `now`: whether none had lately.
+    /// At most [`CAME_IN_MAX`] addresses are kept, the ones heard from last.
+    pub(crate) fn note(&mut self, addr: SocketAddrV4, now: Instant) -> bool {
         self.from.retain(|_, at| now.duration_since(*at) < DIAL_BACK_FOR);
-        self.from.insert(addr, now);
+        let news = self.from.insert(addr, now).is_none();
         while self.from.len() > CAME_IN_MAX {
             let oldest = self.from.iter().min_by_key(|(addr, at)| (**at, **addr)).map(|(addr, _)| *addr);
             match oldest {
@@ -672,24 +682,100 @@ impl CameIn {
                 None => break,
             };
         }
+        news
     }
 
     /// The addresses to dial back for a dial whose hints name `ips`: those an
     /// opening came in from within [`DIAL_BACK_FOR`], from one of those IPs,
     /// that the dial does not hold already (`known`). An opening from an IP
     /// the dial does not name is not followed: the dial would only go where
-    /// nobody it means is.
-    pub(crate) fn dial_back(&mut self, ips: &HashSet<Ipv4Addr>, known: &HashSet<SocketAddr>, now: Instant) -> Vec<SocketAddrV4> {
+    /// nobody it means is. Nor is one from where a link to another computer
+    /// stands (`others`): it is that one's, behind the same router.
+    pub(crate) fn dial_back(&mut self, ips: &HashSet<Ipv4Addr>, known: &HashSet<SocketAddr>, others: &HashSet<SocketAddr>, now: Instant) -> Vec<SocketAddrV4> {
         self.from.retain(|_, at| now.duration_since(*at) < DIAL_BACK_FOR);
-        let mut back: Vec<SocketAddrV4> = self
-            .from
-            .keys()
-            .filter(|addr| ips.contains(addr.ip()) && !known.contains(&SocketAddr::V4(**addr)))
-            .copied()
-            .collect();
-        back.sort();
+        let mut back = self.heard(ips, others, |_| true);
+        back.retain(|addr| !known.contains(&SocketAddr::V4(*addr)));
         back
     }
+
+    /// Where the computer behind one of `ips` has opened from since `since`,
+    /// whether or not the dial goes there anyway.
+    pub(crate) fn opened_since(&self, ips: &HashSet<Ipv4Addr>, others: &HashSet<SocketAddr>, since: Instant) -> Vec<SocketAddrV4> {
+        self.heard(ips, others, |at| at >= since)
+    }
+
+    fn heard(&self, ips: &HashSet<Ipv4Addr>, others: &HashSet<SocketAddr>, when: impl Fn(Instant) -> bool) -> Vec<SocketAddrV4> {
+        let its = |addr: &SocketAddrV4| ips.contains(addr.ip()) && !others.contains(&SocketAddr::V4(*addr));
+        let mut from: Vec<SocketAddrV4> = self.from.iter().filter(|(addr, at)| its(addr) && when(**at)).map(|(addr, _)| *addr).collect();
+        from.sort();
+        from
+    }
+}
+
+/// What one dial of ours knows of the openings toward this computer.
+#[derive(Default)]
+pub(crate) struct Led {
+    /// The IPv4 addresses the computer it means may be behind. The endpoint
+    /// knows them too, but forgets them in time (meant_for.rs `FORGOTTEN`).
+    ips: HashSet<Ipv4Addr>,
+    /// Where openings led it.
+    to: HashSet<SocketAddrV4>,
+}
+
+impl Led {
+    /// The computer may be at `hints`.
+    pub(crate) fn learn(&mut self, hints: &[SocketAddr]) {
+        self.ips.extend(ipv4s_of(hints));
+    }
+
+    /// From how many addresses the computer may have opened so far.
+    pub(crate) fn openings(&self) -> usize {
+        self.to.len()
+    }
+
+    /// The dial to `target` goes to `back` too, which the log says once for
+    /// each.
+    fn follow(&mut self, target: &PublicKey, back: &[SocketAddrV4]) {
+        for addr in back {
+            if self.to.insert(*addr) {
+                println!("🚪 DHT knock: a computer we knocked on opened toward us from {addr}; dialing {} there", target.fmt_short());
+            }
+        }
+    }
+}
+
+/// Where a dial of ours to `target` goes beside its `hints`: to where an
+/// opening came in from lately ([`KnockDht::dial_back`]).
+pub(crate) fn opened(hub: &SharedHub, target: &PublicKey, hints: &[SocketAddr], led: &mut Led) -> Vec<SocketAddrV4> {
+    led.learn(hints);
+    let Some(knock) = hub.dht_knock.as_ref() else { return Vec::new() };
+    let back = knock.dial_back(&led.ips, hints, &addrs_of_others(hub, target));
+    led.follow(target, &back);
+    back
+}
+
+/// The same, for a dial that runs or waits: until an opening comes in from
+/// where none led it before ([`KnockDht::opens`]). Never, where the knock is
+/// off.
+pub(crate) async fn opens<F>(hub: &SharedHub, target: &PublicKey, since: Instant, led: &mut Led, hints: impl Fn() -> F) -> Vec<SocketAddrV4>
+where
+    F: std::future::Future<Output = Vec<SocketAddr>>,
+{
+    let Some(knock) = hub.dht_knock.as_ref() else { return std::future::pending().await };
+    let back = knock.opens(since, led, hints, || addrs_of_others(hub, target)).await;
+    led.follow(target, &back);
+    back
+}
+
+/// The IPv4 addresses among `addrs`, without their ports.
+fn ipv4s_of(addrs: &[SocketAddr]) -> HashSet<Ipv4Addr> {
+    addrs
+        .iter()
+        .filter_map(|addr| match addr {
+            SocketAddr::V4(v4) => Some(*v4.ip()),
+            SocketAddr::V6(_) => None,
+        })
+        .collect()
 }
 
 /// The node's own client on the Mainline DHT for knocks, with the holder's
@@ -707,6 +793,8 @@ pub struct KnockDht {
     /// Where opening dials toward us came in from, to dial back
     /// ([`CameIn`]).
     came_in: Mutex<CameIn>,
+    /// Wakes the dials that wait for one ([`KnockDht::opens`]).
+    comes_in: Notify,
     /// The ways knocks go (`SSF_DHT_KNOCK`).
     ways: KnockWays,
     /// By how many seconds this computer's clock is ahead of those of the
@@ -718,7 +806,15 @@ impl KnockDht {
     /// Knock on `dht`, the node's own DHT client (main.rs `own_dht`), whose
     /// join goes on in the background.
     pub(crate) fn on(dht: Dht, ways: KnockWays) -> Self {
-        Self { dht, book: Mutex::new(OpeningBook::default()), knocks_out: AtomicUsize::new(0), came_in: Mutex::new(CameIn::default()), ways, ahead: AtomicI64::new(0) }
+        Self {
+            dht,
+            book: Mutex::new(OpeningBook::default()),
+            knocks_out: AtomicUsize::new(0),
+            came_in: Mutex::new(CameIn::default()),
+            comes_in: Notify::new(),
+            ways,
+            ahead: AtomicI64::new(0),
+        }
     }
 
     /// Join the DHT with `builder` on a client of the test's own.
@@ -754,27 +850,48 @@ impl KnockDht {
         self.book.lock().unwrap().note_landed(addr, Instant::now());
     }
 
-    /// An inbound dial that ended before it linked came from `addr` while a
-    /// knock of ours was out: most likely the opening we asked for (main.rs
-    /// `run_iroh_listener`). Kept to dial back ([`CameIn`]).
-    pub(crate) fn note_opening_from(&self, addr: SocketAddr) {
-        if let SocketAddr::V4(v4) = addr {
-            self.came_in.lock().unwrap().note(v4, Instant::now());
-        }
+    /// An inbound dial that was for nobody here, or ended before it linked,
+    /// came from `addr` while a knock of ours was out: most likely the opening
+    /// we asked for (main.rs `run_iroh_listener`). Kept to dial back
+    /// ([`CameIn`]), and told to the dials that wait for one. Whether none had
+    /// come from there lately.
+    pub(crate) fn note_opening_from(&self, addr: SocketAddr) -> bool {
+        let SocketAddr::V4(v4) = addr else { return false };
+        let news = self.came_in.lock().unwrap().note(v4, Instant::now());
+        self.comes_in.notify_waiters();
+        news
     }
 
-    /// Where a dial whose hints are `hints` should also go: the addresses an
-    /// opening came in from lately, from the IPs it dials ([`CameIn::dial_back`]).
-    pub(crate) fn dial_back(&self, hints: &[SocketAddr]) -> Vec<SocketAddrV4> {
-        let ips: HashSet<Ipv4Addr> = hints
-            .iter()
-            .filter_map(|addr| match addr {
-                SocketAddr::V4(v4) => Some(*v4.ip()),
-                SocketAddr::V6(_) => None,
-            })
-            .collect();
-        let known: HashSet<SocketAddr> = hints.iter().copied().collect();
-        self.came_in.lock().unwrap().dial_back(&ips, &known, Instant::now())
+    /// Where a dial should go beside the addresses `known`, to a computer that
+    /// may be behind `ips`: the addresses an opening came in from lately, but
+    /// for those a link to another computer stands on, `others`
+    /// ([`CameIn::dial_back`]).
+    pub(crate) fn dial_back(&self, ips: &HashSet<Ipv4Addr>, known: &[SocketAddr], others: &HashSet<SocketAddr>) -> Vec<SocketAddrV4> {
+        let known: HashSet<SocketAddr> = known.iter().copied().collect();
+        self.came_in.lock().unwrap().dial_back(ips, &known, others, Instant::now())
+    }
+
+    /// Until an opening comes in, or has since `since`, from one of the IPs
+    /// `led` has, but for those a link to another computer stands on (`others`)
+    /// and those the dial was led to before: from where. `hints` are asked for
+    /// each time one comes in, since where the computer is may be learned while
+    /// its dial runs.
+    pub(crate) async fn opens<F>(&self, since: Instant, led: &mut Led, hints: impl Fn() -> F, others: impl Fn() -> HashSet<SocketAddr>) -> Vec<SocketAddrV4>
+    where
+        F: std::future::Future<Output = Vec<SocketAddr>>,
+    {
+        loop {
+            // Listening before looking, so that none falls between the two.
+            let mut next = std::pin::pin!(self.comes_in.notified());
+            next.as_mut().enable();
+            led.learn(&hints().await);
+            let mut back = self.came_in.lock().unwrap().opened_since(&led.ips, &others(), since);
+            back.retain(|addr| !led.to.contains(addr));
+            if !back.is_empty() {
+                return back;
+            }
+            next.await;
+        }
     }
 
     /// A connection accepted from `addr` stands for as long as the guard this
@@ -979,7 +1096,7 @@ impl Drop for LiveFrom {
 pub(crate) async fn opening_dial(endpoint: &IrohEndpoint, addr: impl Into<SocketAddr>) {
     let nobody = SecretKey::generate().public();
     let target = EndpointAddr::new(nobody).with_ip_addr(addr.into());
-    if let Ok(Ok(conn)) = tokio::time::timeout(OPENING_DIAL_TIMEOUT, endpoint.connect(target, b"ssf")).await {
+    if let Ok(Ok(conn)) = tokio::time::timeout(OPENING_DIAL_TIMEOUT, meant_for::dial(endpoint, target)).await {
         conn.close(0u32.into(), b"opening dial");
     }
 }
@@ -1029,8 +1146,21 @@ pub(crate) fn direct_paths_of(conn: &iroh::endpoint::Connection) -> Vec<SocketAd
 /// reached by a dial of its own, or one whose link began through a relay, is
 /// linked all the same, and the DHT goes on listing its knock.
 fn linked_addrs(hub: &SharedHub) -> HashSet<SocketAddr> {
-    let links: Vec<iroh::endpoint::Connection> =
-        hub.rooms.lock().unwrap().values().flat_map(|room| room.remote_peers.values().map(|member| member.conn.clone())).collect();
+    links_but(hub, None)
+}
+
+/// The same for all but those to `node`: the addresses that are some other
+/// computer's.
+pub(crate) fn addrs_of_others(hub: &SharedHub, node: &PublicKey) -> HashSet<SocketAddr> {
+    links_but(hub, Some(node))
+}
+
+fn links_but(hub: &SharedHub, node: Option<&PublicKey>) -> HashSet<SocketAddr> {
+    let links: Vec<iroh::endpoint::Connection> = {
+        let rooms = hub.rooms.lock().unwrap();
+        let members = rooms.values().flat_map(|room| room.remote_peers.iter());
+        members.filter(|(id, _)| Some(*id) != node).map(|(_, member)| member.conn.clone()).collect()
+    };
     links.iter().flat_map(direct_paths_of).collect()
 }
 
@@ -1502,12 +1632,66 @@ mod tests {
         came.note(mapped, now);
         let ips: HashSet<Ipv4Addr> = [*holder.ip()].into();
         let known: HashSet<SocketAddr> = [SocketAddr::V4(holder)].into();
-        assert_eq!(came.dial_back(&ips, &known, now + Duration::from_secs(5)), vec![mapped]);
+        let nobody = HashSet::new();
+        assert_eq!(came.dial_back(&ips, &known, &nobody, now + Duration::from_secs(5)), vec![mapped]);
         // Another holder behind the same public address opens from a port of
         // its own: both are dialed back, neither pushes the other out.
         let other = v4(203, 0, 113, 7, 61040);
         came.note(other, now + Duration::from_secs(15));
-        assert_eq!(came.dial_back(&ips, &known, now + Duration::from_secs(16)), vec![mapped, other]);
+        assert_eq!(came.dial_back(&ips, &known, &nobody, now + Duration::from_secs(16)), vec![mapped, other]);
+        // Once that one is linked, its address is no way to the first, which
+        // is what a dial to a third computer there took it for (2026-12-27).
+        let linked: HashSet<SocketAddr> = [SocketAddr::V4(other)].into();
+        assert_eq!(came.dial_back(&ips, &known, &linked, now + Duration::from_secs(16)), vec![mapped]);
+        // An opening from where the dial goes anyway is one all the same.
+        came.note(holder, now + Duration::from_secs(17));
+        assert_eq!(came.opened_since(&ips, &linked, now + Duration::from_secs(16)), vec![holder]);
+        assert_eq!(came.opened_since(&ips, &nobody, now + Duration::from_secs(15)), vec![holder, other]);
+        assert!(came.opened_since(&HashSet::new(), &nobody, now).is_empty(), "nobody knows where the computer is");
+    }
+
+    /// The knocker's dial is told of an opening as it comes in, and not again
+    /// where it went already: the holder opens every fifteen seconds.
+    #[tokio::test]
+    async fn a_dial_hears_at_once_that_its_computer_has_opened() {
+        let mut builder = DhtBuilder::default();
+        builder.no_bootstrap();
+        let knock = KnockDht::start(&builder).expect("a DHT client that joins nothing");
+        let since = Instant::now();
+        let holder = v4(203, 0, 113, 7, 44452);
+        let (moved, beside) = (v4(203, 0, 113, 7, 61022), v4(203, 0, 113, 7, 61040));
+        // Where the holder is turns up while its dial runs.
+        let known = Mutex::new(Vec::new());
+        let hints = || std::future::ready(known.lock().unwrap().clone());
+        let others = || HashSet::from([SocketAddr::V4(beside)]);
+        let mut led = Led::default();
+        let soon = Duration::from_millis(200);
+        for (from, at_home, wanted) in [
+            (holder, false, None),
+            (v4(198, 51, 100, 9, 50000), true, Some(holder)),
+            (v4(198, 51, 100, 9, 50001), true, None),
+            (beside, true, None),
+            (moved, true, Some(moved)),
+            (moved, true, None),
+        ] {
+            if at_home {
+                *known.lock().unwrap() = vec![sock(203, 0, 113, 7, 44442)];
+            }
+            let comes = async {
+                tokio::task::yield_now().await;
+                knock.note_opening_from(SocketAddr::V4(from));
+            };
+            let heard = tokio::time::timeout(soon, async { tokio::join!(knock.opens(since, &mut led, hints, others), comes).0 }).await.ok();
+            assert_eq!(heard, wanted.map(|addr| vec![addr]), "{from}");
+            led.follow(&SecretKey::from_bytes(&[1; 32]).public(), heard.as_deref().unwrap_or_default());
+        }
+        assert_eq!(led.openings(), 2);
+        // An attempt that began later went there from the start, and so does
+        // the next one, though nobody says any more where the computer is.
+        let mut led = Led { to: HashSet::new(), ..led };
+        let later = tokio::time::timeout(soon, knock.opens(Instant::now(), &mut led, hints, others)).await;
+        assert!(later.is_err(), "{later:?}");
+        assert_eq!(knock.dial_back(&led.ips, &[], &others()), vec![holder, moved]);
     }
 
     #[test]
@@ -1516,10 +1700,11 @@ mod tests {
         let mut came = CameIn::default();
         let count = CAME_IN_MAX as u16 + 4;
         for i in 0..count {
-            came.note(v4(203, 0, 113, 7, 40000 + i), now + Duration::from_millis(u64::from(i)));
+            assert!(came.note(v4(203, 0, 113, 7, 40000 + i), now + Duration::from_millis(u64::from(i))));
         }
+        assert!(!came.note(v4(203, 0, 113, 7, 40000 + count - 1), now + Duration::from_millis(u64::from(count))), "no news");
         let ips: HashSet<Ipv4Addr> = [Ipv4Addr::new(203, 0, 113, 7)].into();
-        let back = came.dial_back(&ips, &HashSet::new(), now + Duration::from_secs(1));
+        let back = came.dial_back(&ips, &HashSet::new(), &HashSet::new(), now + Duration::from_secs(1));
         assert_eq!(back.len(), CAME_IN_MAX);
         // The oldest went first.
         assert_eq!(back.first().map(|a| a.port()), Some(40000 + 4));
@@ -1534,16 +1719,17 @@ mod tests {
         came.note(v4(198, 51, 100, 9, 50000), now);
         let ips: HashSet<Ipv4Addr> = [*holder.ip()].into();
         let mut known: HashSet<SocketAddr> = [SocketAddr::V4(holder)].into();
+        let nobody = HashSet::new();
         // From an IP the dial does not name: not followed.
-        assert!(came.dial_back(&ips, &known, now).is_empty());
+        assert!(came.dial_back(&ips, &known, &nobody, now).is_empty());
         // The very address the dial holds already: nothing to add.
         came.note(holder, now);
-        assert!(came.dial_back(&ips, &known, now).is_empty());
+        assert!(came.dial_back(&ips, &known, &nobody, now).is_empty());
         // Heard too long ago: dropped.
         let mapped = v4(203, 0, 113, 7, 61022);
         came.note(mapped, now);
         known.remove(&SocketAddr::V4(holder));
-        assert!(came.dial_back(&ips, &known, now + DIAL_BACK_FOR).is_empty());
+        assert!(came.dial_back(&ips, &known, &nobody, now + DIAL_BACK_FOR).is_empty());
     }
 
     #[tokio::test]
@@ -1553,8 +1739,10 @@ mod tests {
         let knock = KnockDht::start(&builder).expect("a DHT client that joins nothing");
         knock.note_opening_from(sock(203, 0, 113, 7, 61022));
         knock.note_opening_from(sock6(61023));
-        assert_eq!(knock.dial_back(&[sock(203, 0, 113, 7, 44452), sock6(44452)]), vec![v4(203, 0, 113, 7, 61022)]);
-        assert!(knock.dial_back(&[sock(198, 51, 100, 9, 44452)]).is_empty());
+        let hints = [sock(203, 0, 113, 7, 44452), sock6(44452)];
+        assert_eq!(knock.dial_back(&ipv4s_of(&hints), &hints, &HashSet::new()), vec![v4(203, 0, 113, 7, 61022)]);
+        let elsewhere = [sock(198, 51, 100, 9, 44452)];
+        assert!(knock.dial_back(&ipv4s_of(&elsewhere), &elsewhere, &HashSet::new()).is_empty());
     }
 
     #[test]
