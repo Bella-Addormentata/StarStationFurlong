@@ -1,0 +1,98 @@
+// marketWay.ts tests: where a listing is and how one gets there, by what this game knows itself.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AtlasEntry } from './stationAtlas';
+
+/** What this game knows: the rooms, the stations, and the stops of the ferries that call here. */
+const known = vi.hoisted(() => ({ atlas: {} as Record<string, unknown>, stops: [] as unknown[] }));
+vi.mock('./freightHere', () => ({ stopsHere: () => known.stops }));
+vi.mock('./stationAtlas', async (original) => ({ ...(await original<object>()), readAtlas: () => known.atlas }));
+
+import type { Spot } from './market';
+import { flightTo, spotHere, wayReader } from './marketWay';
+import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
+import { listStations, registerStation, setRoomStationResolver, setStationRoomSource } from './stations';
+
+const stores = new Map<string, string>();
+let here = '';
+
+/** Rooms that are joined to each other, the first one to all the others. */
+function joined(...rooms: Array<[id: string, name: string]>): void {
+  const door = (id: string) => ({ targetSeed: '', targetRoomId: id, transient: false });
+  const [[hub]] = rooms;
+  rooms.forEach(([roomId, name], i) => {
+    const doors = i === 0 ? Object.fromEntries(rooms.slice(1).map(([id]) => [`to-${id}`, door(id)])) : { back: door(hub) };
+    known.atlas[roomId] = { roomId, name, lastSeen: 1, doors } as unknown as AtlasEntry;
+  });
+}
+const station = (id: string, name: string, planetId: string, orbitSlot: number): void => {
+  joined([`${id}-dock`, `${name} dock`], [`${id}-store`, `${name} store`]);
+  registerStation({ id, name, planetId, orbitSlot, welcomeRoomId: `${id}-dock` });
+};
+const spot = (room: string, stationRoom = '', over: Partial<Spot> = {}): Spot => ({ room, roomName: 'Their room', station: stationRoom, stationName: 'Their station', ...over });
+const look = (place: Spot, region = 'planet-sovereign') => wayReader()({ place, region });
+
+beforeEach(() => {
+  stores.clear();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => stores.get(key) ?? null, setItem: (key: string, value: string) => void stores.set(key, value), removeItem: (key: string) => void stores.delete(key) });
+  Object.assign(known, { atlas: {}, stops: [] });
+  station('home', 'Home', 'planet-sovereign', 1);
+  station('moon', 'Moon base', 'planet-sovereign', 2);
+  station('far', 'Far off', 'planet-aris', 1);
+  setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null));
+  setRoomStationResolver(null);
+  setStationRoomSource(() => here);
+  here = 'home-dock';
+});
+
+describe('where a listing is', () => {
+  it('goes from this room to another planet', () => {
+    const ways = [look(spot('home-dock')), look(spot('home-store')), look(spot('moon-store')), look(spot('far-store'), 'planet-aris'), look(spot('nowhere', 'nowhere-dock'))];
+    expect(ways.map(({ way }) => way)).toEqual(['here', 'station', 'fly', 'planet', 'unmapped']);
+    known.stops = [{ station: 'moon-dock', room: 'moon-dock', name: 'Moon base' }];
+    expect(look(spot('moon-store')).way).toBe('ferry');
+  });
+
+  it('has the names that this game knows, and those of the seller only for what it does not', () => {
+    expect(look(spot('moon-store'))).toEqual({ way: 'fly', room: 'Moon base store', station: 'Moon base', planet: 'SOVEREIGN II', placeId: 'moon-dock' });
+    expect(look(spot('nowhere', 'nowhere-dock'))).toEqual({ way: 'unmapped', room: 'Their room', station: 'Their station', planet: 'SOVEREIGN II', placeId: 'nowhere-dock' });
+    // A room nobody here has been in, at a station that is known.
+    expect(look(spot('moon-attic', 'moon-dock'))).toMatchObject({ way: 'fly', room: 'Their room', station: 'Moon base', placeId: 'moon-dock' });
+  });
+
+  it('goes by the planet that a known station is around, whatever the seller says', () => {
+    expect(look(spot('moon-store'), 'planet-aris').way).toBe('fly');
+    expect(look(spot('far-store'), 'planet-sovereign').way).toBe('planet');
+    expect(look(spot('nowhere'), 'planet-nobody-knows')).toMatchObject({ way: 'planet', planet: 'ANOTHER PLANET' });
+  });
+
+  it('takes a name that every object has for just another room', () => {
+    for (const room of ['constructor', '__proto__', 'toString']) expect(look(spot(room, room))).toMatchObject({ way: 'unmapped', room: 'Their room' });
+  });
+
+  it('counts a ship for a part of the station it is docked at', () => {
+    joined(['ship', 'Ship']);
+    here = 'ship';
+    setRoomStationResolver((room) => (room === 'ship' ? 'home' : null));
+    expect([look(spot('ship')).way, look(spot('home-store')).way, look(spot('moon-store')).way]).toEqual(['here', 'station', 'fly']);
+    expect(spotHere()).toEqual({ region: 'planet-sovereign', place: { room: 'ship', roomName: 'Ship', station: 'home-dock', stationName: 'Home' } });
+  });
+});
+
+describe('what it takes to fly there', () => {
+  it('is what the helm would say', () => {
+    const trip = flightTo({ place: spot('moon-store'), region: 'planet-sovereign' });
+    expect(trip!.fuel).toBeGreaterThan(0);
+    expect(trip!.takes).toBeGreaterThan(0);
+    expect([flightTo({ place: spot('far-store'), region: 'planet-aris' }), flightTo({ place: spot('nowhere'), region: 'planet-sovereign' })]).toEqual([null, null]);
+  });
+});
+
+describe('where the player is', () => {
+  it('goes into what they list', () => {
+    here = 'home-store';
+    expect(spotHere()).toEqual({ region: 'planet-sovereign', place: { room: 'home-store', roomName: 'Home store', station: 'home-dock', stationName: 'Home' } });
+    here = '';
+    expect(spotHere()).toBe(null);
+  });
+});

@@ -1,0 +1,704 @@
+/**
+ * 🏷️ MARKET on the computer desk (Dorkmo 2026-12-28: "Can you make a plan to implement the market
+ * trading system on the crt computer?", "Should we list the location of the material next to its
+ * offer? perhaps we should include a filter option for trading material only located at certain
+ * locations?", "should we use ticker abbreviations like O2, CO2, H, H2O etc?").
+ *
+ * Three pages. GOODS has a line for each good, and behind it what is listed of that, each with its
+ * place and how one gets there; two filters say from where, and whether for sale or wanted. SELL
+ * lists what the player has in their crates and cans in this room, or what they look for. MINE has
+ * what they listed, to change it or take it back.
+ *
+ * What is on the board, and how it gets there, is marketBoard.ts's; what the pages make of it is
+ * marketList.ts's. The trade itself is made at the crate: nothing here moves any goods.
+ *
+ * Pinned by crtMarketApp.test.ts.
+ */
+
+import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
+import { setBlocked } from './chatRooms';
+import { contactFingerprint, getContact } from './contacts';
+import { getIdentityPub } from './keypair';
+import {
+  GOODS, MOST_OPEN, asListing, goodOf, isOpen, listingKey, priceOf, termsProblem,
+  type GoodKind, type Listing, type Terms,
+} from './market';
+import {
+  boardError, boardState, boardUnread, boardView, endListing, hasListed, listOnBoard, myEntries, onBoardChange, relist, wantBoard, type ListResult,
+} from './marketBoard';
+import {
+  REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes,
+  placeWords, priceWords, span, titleOf, type Filter, type Row,
+} from './marketList';
+import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
+import { flightTo, spotHere, wayReader } from './marketWay';
+import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
+
+export interface CrtMarketDeps {
+  /** The picture changed: paint the tube again. */
+  onPicture(): void;
+}
+
+export interface CrtMarketApp {
+  /** Esc: back to the list from what is open (true); otherwise false. */
+  escape(): boolean;
+  unmount(): void;
+}
+
+// ── What there is to show ────────────────────────────────────────────────────
+
+const FILTER_KEY = 'ssf-market-filter';
+let filter: Filter | null = null;
+
+function readFilter(): Filter {
+  if (filter) return filter;
+  let kept: Partial<Filter> = {};
+  try {
+    kept = (JSON.parse(globalThis.localStorage.getItem(FILTER_KEY) ?? '{}') ?? {}) as Partial<Filter>;
+  } catch {
+    /* as at first */
+  }
+  filter = {
+    reach: REACHES.find((one) => one === kept.reach) ?? 'everywhere',
+    sides: SIDES.find((one) => one === kept.sides) ?? 'both',
+    places: Array.isArray(kept.places) ? kept.places.filter((id) => typeof id === 'string').slice(-MOST_PLACES) : [],
+  };
+  return filter;
+}
+
+/** So many stations fit into MY PLACES. */
+const MOST_PLACES = 50;
+
+function setFilter(changed: Partial<Filter>): void {
+  filter = { ...readFilter(), ...changed };
+  try {
+    globalThis.localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
+  } catch {
+    /* this session only */
+  }
+}
+
+/** All that is listed, each with where it is: worked out anew where something changed, and every few
+ *  seconds, as the player and the ferries move. */
+let looked: { of: readonly Listing[]; at: number; rows: Row[] } = { of: [], at: -Infinity, rows: [] };
+const LOOK_MS = 5_000;
+
+export function marketRows(now = performance.now()): Row[] {
+  const of = boardView()?.listings ?? [];
+  if (of !== looked.of || now - looked.at >= LOOK_MS) {
+    const whereIs = wayReader();
+    looked = { of, at: now, rows: of.map((listing) => ({ listing, at: whereIs(listing) })) };
+  }
+  return looked.rows;
+}
+
+/** …of that, what the player's filters let through. */
+const filtered = (): Row[] => marketRows().filter((row) => passes(row, readFilter()));
+
+/** What the board says of itself while it has nothing to show, or not all of it yet. */
+function boardWords(): string {
+  const state = boardState();
+  if (state === 'offline') return `NO LINK TO THE BOARD: ${boardError()}. IT IS TRIED AGAIN EVERY MINUTE.`;
+  if (state !== 'live') return 'LOOKING FOR THE BOARD...';
+  return boardUnread() > 0 ? 'READING THE BOARD...' : '';
+}
+
+// ── The tube, and the small monitors ─────────────────────────────────────────
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** The newest listings that the filters let through, as many as fit in `rect`. */
+export function paintMarketRows(ctx: CrtScreenSurface, rect: Rect, rows: readonly Row[], empty: string): void {
+  const [x, w, ROW] = [rect.x + 5, rect.w - 10, 24];
+  const cols = Math.floor(w / PIXEL_ADVANCE);
+  if (rows.length === 0) {
+    drawPixelText(ctx, fitPixelText(empty, cols), x, rect.y + 6, AMBER.white);
+    return;
+  }
+  rows.slice(0, Math.floor((rect.h - 6) / ROW)).forEach(({ listing, at }, i) => {
+    const y = rect.y + 4 + i * ROW;
+    drawPixelText(ctx, fitPixelText(dealWords(listing), cols), x, y, AMBER.white);
+    const way = WAY_WORDS[at.way];
+    const end = w - pixelTextWidth(way);
+    drawPixelText(ctx, fitPixelText(placeWords(at), Math.floor((end - 6) / PIXEL_ADVANCE)), x, y + 10, AMBER.mid);
+    drawPixelText(ctx, way, x + end, y + 10, AMBER.hot);
+  });
+}
+
+/** MARKET on the desk's tube, and on a small monitor, which is why the board is wanted here. */
+export function paintMarketOnTube(ctx: CrtScreenSurface, rect: Rect): void {
+  wantBoard();
+  paintMarketRows(ctx, rect, filtered(), boardWords() || 'NOTHING LISTED');
+}
+
+/** Once a second (main.ts tendBuilds): the board is open while the player has something listed, and
+ *  their game looks for the goods that are said to be here. */
+export function tendMarket(now = Date.now()): void {
+  if (now - askedAt >= ASK_EVERY_MS || now < askedAt) {
+    askedAt = now;
+    if (hasListed(now)) wantBoard(now);
+  }
+  tendMarks(boardView()?.listings ?? [], now);
+}
+const ASK_EVERY_MS = 15_000;
+let askedAt = -Infinity;
+
+// ── The window ───────────────────────────────────────────────────────────────
+
+const STYLE_ID = 'crt-market-styles';
+const CSS = `
+/* (In the room the glass is small: some 33 letters across.) */
+.crtd-content.market { padding: 10px 12px; }
+.crtk { display: flex; flex-direction: column; gap: 9px; outline: none; }
+.crtk [hidden] { display: none !important; }
+.crtk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 9px; }
+.crtk .crtd-btn { padding: 4px 9px; }
+.crtk .crtd-btn:disabled { color: ${AMBER.dim}; border-color: ${AMBER.dim}; background: none; cursor: default; }
+.crtk .crtd-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
+.crtk .crtd-btn.on:focus-visible { outline: 2px dashed ${AMBER.white}; outline-offset: 2px; }
+.crtk-head { color: ${AMBER.white}; line-height: 1.2; }
+.crtk-line { line-height: 1.35; }
+.crtk-list { display: flex; flex-direction: column; }
+.crtk-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 7px 6px; font: inherit; text-align: left;
+  color: ${AMBER.hot}; background: none; border: 0; border-top: 2px solid ${AMBER.dim}; text-shadow: inherit; }
+button.crtk-item { cursor: pointer; }
+button.crtk-item:hover, button.crtk-item:focus-visible { background: ${AMBER.dim}; outline: none; }
+.crtk-item b { color: ${AMBER.white}; font-weight: normal; }
+.crtk-item .sub { flex: 1 0 100%; color: ${AMBER.mid}; line-height: 1.3; }
+.crtk-item.gone b { color: ${AMBER.mid}; }
+.crtk-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; line-height: 1.3; }
+.crtk-facts span:nth-child(odd) { color: ${AMBER.mid}; }
+.crtk input { font: inherit; width: 6em; padding: 4px 7px; color: ${AMBER.white}; background: rgba(0,0,0,0.35); border: 2px solid ${AMBER.mid}; text-shadow: inherit; }
+.crtk input:focus { border-color: ${AMBER.white}; outline: none; }
+.crtk-say { color: ${AMBER.white}; line-height: 1.35; }
+`;
+
+function ensureStyles(): void {
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = CSS;
+  document.head.appendChild(style);
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+function button(text: string, press: () => void, cls = 'crtd-btn'): HTMLButtonElement {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.addEventListener('click', press);
+  return b;
+}
+
+const line = (...of: Array<HTMLElement | null>): HTMLDivElement => {
+  const row = el('div', 'crtk-row');
+  row.append(...of.filter((one) => one !== null));
+  return row;
+};
+
+function write(e: HTMLElement, text: string): void {
+  if (e.textContent !== text) e.textContent = text;
+}
+
+/** One line of a list, made once, then only what changes on it is written: so a button stays the one
+ *  under the pointer, and the keys stay where they are. */
+interface Line<T> {
+  box: HTMLElement;
+  show(of: T): void;
+}
+
+/** A list of such lines, by what each is about. */
+function listOf<T>(keyOf: (of: T) => string, make: (of: T) => Line<T>): { box: HTMLDivElement; show(all: readonly T[]): void } {
+  const box = el('div', 'crtk-list');
+  const lines = new Map<string, Line<T>>();
+  return {
+    box,
+    show(all) {
+      const keep = new Set(all.map(keyOf));
+      for (const [key, one] of lines) {
+        if (keep.has(key)) continue;
+        one.box.remove();
+        lines.delete(key);
+      }
+      all.forEach((of, i) => {
+        const one = lines.get(keyOf(of)) ?? make(of);
+        lines.set(keyOf(of), one);
+        one.show(of);
+        if (box.children[i] !== one.box) box.insertBefore(one.box, box.children[i] ?? null);
+      });
+    },
+  };
+}
+
+/** A page: its boxes, and what to write on them anew each time. */
+interface Page {
+  box: HTMLElement;
+  show(): void;
+}
+
+const PAGES = ['goods', 'sell', 'mine'] as const;
+type PageId = (typeof PAGES)[number];
+const PAGE_WORDS: Record<PageId, string> = { goods: 'GOODS', sell: 'SELL', mine: 'MINE' };
+
+/** So many listings of one good are shown at first, and with each MORE. */
+const SHOWN = 50;
+
+/** What the player fills in on SELL. */
+interface Draft {
+  side: Terms['side'];
+  good: GoodKind | null;
+  units: string;
+  against: GoodKind | null;
+  pay: string;
+  each: string;
+  inParts: boolean;
+  least: string;
+  days: number;
+  /** The listing that this changes, if it isn't a new one, and the place it has. */
+  changes: Pick<Listing, 'id' | 'place' | 'region'> | null;
+}
+
+const newDraft = (): Draft => ({ side: 'sell', good: null, units: '', against: null, pay: '1', each: '1', inParts: true, least: '', days: 3, changes: null });
+const DAYS = [1, 3, 7];
+
+const wholeOf = (text: string): number => (/^\d{1,9}$/.test(text.trim()) ? Number(text) : NaN);
+
+/** The terms in a draft, or what is still wrong with them. */
+export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | null, has: (kind: GoodKind) => number): Terms | string {
+  const { side, good, against, inParts } = draft;
+  if (!good) return side === 'sell' ? 'PICK WHAT YOU SELL.' : 'PICK WHAT YOU LOOK FOR.';
+  if (!against) return side === 'sell' ? 'PICK WHAT YOU ASK FOR IT.' : 'PICK WHAT YOU GIVE FOR IT.';
+  const [units, pay, each] = [draft.units, draft.pay, draft.each].map(wholeOf);
+  if (![units, pay, each].every((n) => n >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
+  if (!spot) return 'IT NEEDS A PLACE.';
+  const price = priceOf(against, pay, each);
+  // The least that somebody can take is one lot, unless the seller says more.
+  const least = !inParts ? units : draft.least.trim() === '' ? price.for : wholeOf(draft.least);
+  if (!(least >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
+  if (side === 'sell' && units > has(good)) return `YOU HAVE ${amount(has(good), good)} HERE THAT ISN'T LISTED YET.`;
+  const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place };
+  return termsProblem(terms) ?? terms;
+}
+
+export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarketApp {
+  ensureStyles();
+  const wrap = el('div', 'crtk');
+  wrap.tabIndex = -1;
+  const tabs = new Map(PAGES.map((id) => [id, button(PAGE_WORDS[id], () => go(id))]));
+  const state = el('div', 'crtk-line');
+  const body = el('div', 'crtk');
+  wrap.append(line(...tabs.values()), state, body);
+  host.append(wrap);
+  host.classList.add('market');
+
+  let at: PageId = 'goods';
+  /** On GOODS: the good whose listings are up, and which of them. */
+  let good: GoodKind | null = null;
+  let open: string | null = null;
+  let draft = newDraft();
+  /** What to say on MINE after something was done. */
+  let said = '';
+  let page: Page;
+
+  /** Another page, with the keys on its first button, unless they are elsewhere on the desk. */
+  const turn = (make: () => Page): void => {
+    const had = body.contains(document.activeElement);
+    page = make();
+    body.replaceChildren(page.box);
+    host.scrollTop = 0;
+    refresh();
+    if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
+  };
+  const go = (id: PageId): void => {
+    [at, good, open] = [id, null, null];
+    if (id !== 'mine') said = '';
+    turn(id === 'goods' ? goodsPage : id === 'sell' ? sellPage : minePage);
+  };
+
+  /** A button that steps through some words, as SHOW does on a small monitor. */
+  const stepper = <T extends string>(all: readonly T[], words: Record<T, string>, now: () => T, pick: (one: T) => void) => {
+    const b = button('', () => {
+      pick(all[(all.indexOf(now()) + 1) % all.length]);
+      refresh();
+    });
+    return { box: b, show: () => write(b, `${words[now()]} ▸`) };
+  };
+  const filters = () => {
+    const [place, sides] = [
+      stepper(REACHES, REACH_WORDS, () => readFilter().reach, (reach) => setFilter({ reach })),
+      stepper(SIDES, SIDE_WORDS, () => readFilter().sides, (one) => setFilter({ sides: one })),
+    ];
+    return { box: line(place.box, sides.box), show: () => { place.show(); sides.show(); } };
+  };
+  /** Why a list is empty. */
+  const emptyWords = (): string => {
+    if (marketRows().length === 0) return boardWords() ? '' : 'NOTHING IS LISTED. BE THE FIRST: PRESS SELL.';
+    return readFilter().reach === 'mine' && readFilter().places.length === 0
+      ? 'YOU HAVE NO PLACES YET. OPEN A LISTING AND ADD ITS STATION.'
+      : `NOTHING THAT FITS, OF ${marketRows().length} LISTED. TRY EVERYWHERE.`;
+  };
+
+  // ── GOODS ──
+
+  function goodsPage(): Page {
+    const by = filters();
+    const list = listOf((of: ReturnType<typeof goodLines>[number]) => of.good.kind, ({ good: { kind } }) => {
+      const [name, much, sub] = [el('b'), el('span'), el('span', 'sub')];
+      const box = button('', () => {
+        good = kind;
+        turn(offersPage);
+      }, 'crtk-item');
+      box.append(name, much, sub);
+      return {
+        box,
+        show(of) {
+          const [sale, wanted] = [of.forSale, of.wanted].map((units) => units.toLocaleString('en-US'));
+          write(name, titleOf(of.good));
+          write(much, [of.forSale && `${sale} FOR SALE`, of.wanted && `${wanted} WANTED`].filter(Boolean).join(' · '));
+          write(sub, `${of.count > 1 ? 'NEAREST: ' : ''}${WAY_WORDS[of.nearest]} · AGAINST ${of.against.slice(0, 3).join(', ')}`);
+        },
+      };
+    });
+    const none = el('div', 'crtk-line');
+    const box = el('div', 'crtk');
+    box.append(by.box, list.box, none);
+    return {
+      box,
+      show() {
+        by.show();
+        const all = goodLines(filtered());
+        list.show(all);
+        write(none, all.length === 0 ? emptyWords() : '');
+      },
+    };
+  }
+
+  /** What is listed of one good. */
+  function offersPage(): Page {
+    const kind = good!;
+    const by = filters();
+    let shown = SHOWN;
+    const list = listOf(({ listing }: Row) => listingKey(listing), ({ listing }) => {
+      const [deal, way, sub] = [el('b'), el('span'), el('span', 'sub')];
+      const box = button('', () => {
+        open = listingKey(listing);
+        turn(offerPage);
+      }, 'crtk-item');
+      box.append(deal, way, sub);
+      return {
+        box,
+        show(row) {
+          const [now, mark] = [Date.now(), markOf(row.listing)];
+          write(deal, dealWords(row.listing));
+          write(way, WAY_WORDS[row.at.way]);
+          write(sub, [
+            placeWords(row.at), row.listing.seller === getIdentityPub() ? 'YOURS' : row.listing.name.toUpperCase(), leftWords(row.listing.until, now),
+            markWords(mark, row.listing, now),
+          ].filter(Boolean).join(' · '));
+          box.classList.toggle('gone', isGone(mark, row.listing));
+        },
+      };
+    });
+    const more = button('MORE ▾', () => {
+      shown += SHOWN;
+      refresh();
+    });
+    const none = el('div', 'crtk-line');
+    const box = el('div', 'crtk');
+    box.append(line(button('◂ BACK', back), el('div', 'crtk-head', titleOf(goodOf(kind)!))), by.box, list.box, more, none);
+    return {
+      box,
+      show() {
+        by.show();
+        const all = listingsOf(filtered(), kind);
+        list.show(all.slice(0, shown));
+        more.hidden = all.length <= shown;
+        write(none, all.length === 0 ? emptyWords() : '');
+      },
+    };
+  }
+
+  /** One listing, with all there is to say of it. */
+  function offerPage(): Page {
+    const key = open!;
+    const box = el('div', 'crtk');
+    const deal = el('div', 'crtk-head');
+    const facts = el('div', 'crtk-facts');
+    const how = el('div', 'crtk-say');
+    const place = button('', () => {
+      const id = rowNow()?.at.placeId;
+      const { places } = readFilter();
+      if (id) setFilter({ places: places.includes(id) ? places.filter((one) => one !== id) : [...places, id].slice(-MOST_PLACES) });
+      refresh();
+    });
+    let sure = false;
+    const block = button('', () => {
+      const row = rowNow();
+      if (!sure || !row) sure = true;
+      else {
+        setBlocked(row.listing.seller, true);
+        back();
+      }
+      refresh();
+    });
+    const mine = button('CHANGE IT IN MINE', () => go('mine'));
+    box.append(line(button('◂ BACK', back), deal), facts, how, line(place, block, mine));
+    const rowNow = (): Row | undefined => marketRows().find(({ listing }) => listingKey(listing) === key);
+    const first = rowNow();
+    if (first) noteLooked(first.listing);
+    return {
+      box,
+      show() {
+        const row = rowNow();
+        for (const one of [facts, place, block, mine]) one.hidden = !row;
+        write(deal, row ? dealWords(row.listing) : 'NOT ON THE BOARD ANY MORE');
+        write(how, row ? howWords(row) : 'IT WAS SOLD, TAKEN BACK, OR IS OVER.');
+        if (!row) return;
+        const { listing, at: where } = row;
+        const [now, isMine, contact] = [Date.now(), listing.seller === getIdentityPub(), getContact(listing.seller)];
+        const rows: Array<[string, string]> = [
+          ['PRICE', priceWords(listing)], ['PARTS', partsWords(listing)],
+          [listing.side === 'sell' ? 'SELLER' : 'BUYER', isMine ? 'YOU' : `${(contact?.name ?? listing.name).toUpperCase()} · ${contact ? 'YOUR CONTACT' : `KEY ${contactFingerprint(listing.seller)}`}`],
+          ['PLACE', placeWords({ ...where, way: 'planet' })], ['UP FOR', leftWords(listing.until, now)],
+          ...(listing.side === 'sell' ? [['SEEN', markWords(markOf(listing), listing, now) || 'NOT BY YOU YET'] as [string, string]] : []),
+        ];
+        while (facts.childElementCount > 2 * rows.length) facts.lastElementChild!.remove();
+        while (facts.childElementCount < 2 * rows.length) facts.append(el('span'));
+        rows.flat().forEach((text, i) => write(facts.children[i] as HTMLElement, text));
+        write(place, readFilter().places.includes(where.placeId) ? '★ TAKE OUT OF MY PLACES' : '☆ ADD TO MY PLACES');
+        write(block, sure ? 'SURE? HIDE ALL OF THEIRS, AND THEIR CHAT' : 'BLOCK THEM');
+        block.hidden = isMine;
+        mine.hidden = !isMine;
+      },
+    };
+  }
+
+  /** How one gets there, and what to do then. */
+  function howWords({ listing, at: { way } }: Row): string {
+    const trade = listing.side === 'sell' ? 'THE TRADE IS MADE THERE, WITH THE SELLER.' : `BRING THEM ${codeOf(listing.good)} THERE.`;
+    if (way === 'here') return listing.side === 'sell' ? 'IT IS IN THIS ROOM. THE TRADE IS MADE WITH THE SELLER.' : `THEY WANT IT HERE, IN THIS ROOM.`;
+    if (way === 'station') return `IT IS ON THIS STATION. YOU CAN WALK THERE. ${trade}`;
+    if (way === 'ferry') return `A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
+    if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
+    const trip = way === 'fly' ? flightTo(listing) : null;
+    if (way === 'unmapped') return `YOUR GAME DOES NOT KNOW THE WAY THERE. ASK THEM FOR A PASS. ${trade}`;
+    return `YOU NEED A SHIP.${trip ? ` THE FLIGHT TAKES ${trip.fuel} FUEL AND ${span(trip.takes)}${trip.waits >= 60_000 ? `, AND LEAVES IN ${span(trip.waits)}` : ''}.` : ''} ${trade}`;
+  }
+
+  // ── SELL ──
+
+  /** What the player has here of a good that none of their listings is about yet. */
+  function unlisted(kind: GoodKind): number {
+    const [now, room] = [Date.now(), spotHere()?.place.room];
+    // (One that is changed from another room: nobody can count there from here.)
+    if (draft.changes && draft.changes.place.room !== room) return Infinity;
+    const listed = myEntries().flatMap((entry) => asListing(entry) ?? [])
+      .filter((one) => one.side === 'sell' && one.good === kind && one.until > now && one.place.room === room && one.id !== draft.changes?.id);
+    return Math.max(0, (stockHere().find((one) => one.kind === kind)?.units ?? 0) - listed.reduce((sum, { units }) => sum + units, 0));
+  }
+
+  function sellPage(): Page {
+    const box = el('div', 'crtk');
+    const say = el('div', 'crtk-say');
+    /** One of some words, by buttons side by side. */
+    const choice = <T,>(all: readonly T[], words: (one: T) => string, now: () => T | null, pick: (one: T) => void) => {
+      const all_ = all.map((one) => ({ one, b: button(words(one), () => { pick(one); refresh(); }) }));
+      return { box: line(...all_.map(({ b }) => b)), show: () => all_.forEach(({ one, b }) => { b.classList.toggle('on', now() === one); write(b, words(one)); }) };
+    };
+    type Field = 'units' | 'pay' | 'each' | 'least';
+    /** A number, and a button before it that the arrow keys find: it puts the cursor in there. */
+    const number = (name: string, field: Field) => {
+      const [input, label] = [el('input'), button(name, () => { input.focus(); input.select(); })];
+      input.inputMode = 'numeric';
+      input.maxLength = 9;
+      input.autocomplete = 'off';
+      input.setAttribute('aria-label', name);
+      input.addEventListener('input', () => {
+        draft[field] = input.value;
+        refresh();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        label.focus({ preventScroll: true });
+      });
+      return { label, input, show: () => { if (input.value !== draft[field]) input.value = draft[field]; } };
+    };
+    const side = choice(['sell', 'want'] as const, (one) => (one === 'sell' ? 'I SELL' : 'I LOOK FOR'), () => draft.side, (one) => {
+      if (one !== draft.side) draft = { ...newDraft(), side: one };
+      turn(sellPage);
+    });
+    const kindsNow = (): GoodKind[] =>
+      GOODS.map(({ kind }) => kind).filter((kind) => draft.side === 'want' || kind === draft.good || stockHere().some((one) => one.kind === kind));
+    const kinds = kindsNow();
+    const what = choice(kinds, (kind) => (draft.side === 'sell' && Number.isFinite(unlisted(kind)) ? amount(unlisted(kind), kind) : codeOf(kind)), () => draft.good, (kind) => {
+      draft.good = kind;
+      if (draft.side === 'sell' && Number.isFinite(unlisted(kind))) draft.units = String(unlisted(kind));
+      if (draft.against === kind) draft.against = null;
+    });
+    const against = choice(GOODS.map(({ kind }) => kind), codeOf, () => draft.against, (kind) => { draft.against = kind; });
+    const [units, pay, each, least] = [number('HOW MUCH', 'units'), number('PAY', 'pay'), number('FOR EACH', 'each'), number('AT LEAST', 'least')];
+    const parts = choice([true, false], (one) => (one ? 'ALSO IN PARTS' : 'ONLY ALL AT ONCE'), () => draft.inParts, (one) => { draft.inParts = one; });
+    const days = choice(DAYS, (n) => `${n} DAY${n === 1 ? '' : 'S'}`, () => draft.days, (n) => { draft.days = n; });
+    const put = button('LIST IT', () => {
+      const terms = now();
+      if (typeof terms === 'string') return;
+      const { changes } = draft;
+      done(changes ? relist(changes.id, terms, draft.days) : listOnBoard(terms, draft.days), changes ? 'CHANGED.' : 'LISTED.');
+    });
+    const done = (result: ListResult, words: string): void => {
+      if (!result.ok) return void write(say, (problem = result.error));
+      said = boardState() === 'live' ? words : `${words} IT GOES UP AS SOON AS THE BOARD IS THERE.`;
+      draft = newDraft();
+      go('mine');
+    };
+    /** Why the board didn't take it, until something else is filled in. */
+    let [problem, lastText] = ['', ''];
+    const now = (): Terms | string => termsOf(draft, draft.changes ?? spotHere(), unlisted);
+    const isSale = draft.side === 'sell';
+    box.append(
+      draft.changes ? line(el('div', 'crtk-head', 'CHANGE A LISTING'), button('LEAVE IT AS IT IS', () => { draft = newDraft(); go('mine'); })) : side.box,
+      el('div', 'crtk-line', kinds.length > 0 ? (isSale ? 'WHAT YOU HAVE IN YOUR CRATES AND CANS IN THIS ROOM:' : 'WHAT YOU LOOK FOR:') : 'YOU HAVE NOTHING IN A CRATE OR GAS CAN IN THIS ROOM. PUT DOWN A CRATE, FILL IT, AND SELL IT FROM HERE.'),
+    );
+    if (kinds.length > 0) {
+      box.append(
+        what.box, line(units.label, units.input), el('div', 'crtk-line', isSale ? 'WHAT YOU ASK FOR IT:' : 'WHAT YOU GIVE FOR IT:'), against.box,
+        line(pay.label, pay.input, each.label, each.input), parts.box, line(least.label, least.input), days.box, say, line(put),
+      );
+    }
+    return {
+      box,
+      show() {
+        // Something was put into a crate here, or taken out: other goods to pick from.
+        if (kindsNow().join() !== kinds.join() && !(document.activeElement instanceof HTMLInputElement)) return turn(sellPage);
+        const terms = now();
+        for (const one of [side, what, against, units, pay, each, least, parts, days]) one.show();
+        for (const one of [least.label, least.input]) one.hidden = !draft.inParts;
+        const text = typeof terms === 'string' ? terms : `${dealWords(terms)} · ${priceWords(terms)} · ${partsWords(terms)}`;
+        if (problem && text !== lastText) problem = '';
+        lastText = text;
+        write(say, problem || text);
+        put.disabled = typeof terms === 'string';
+        write(put, draft.changes ? 'CHANGE IT' : 'LIST IT');
+      },
+    };
+  }
+
+  // ── MINE ──
+
+  function minePage(): Page {
+    const box = el('div', 'crtk');
+    const [say, none] = [el('div', 'crtk-say'), el('div', 'crtk-line', 'YOU HAVE NOTHING LISTED. PRESS SELL TO LIST SOMETHING.')];
+    const list = listOf((one: Listing) => one.id, (made) => {
+      const [deal, how, sub] = [el('b'), el('span'), el('span', 'sub')];
+      let one = made;
+      const end = (as: 'sold' | 'back', words: string): void => {
+        const result = endListing(one.id, as);
+        said = result.ok ? words : result.error;
+        refresh();
+      };
+      const again = button('', () => {
+        const isOver = one.until <= Date.now();
+        draft = {
+          side: one.side, good: one.good, units: String(one.units), against: one.price.good, pay: String(one.price.pay), each: String(one.price.for),
+          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, place: one.place, region: one.region },
+        };
+        if (isOver) said = '';
+        [at, good, open] = ['sell', null, null];
+        turn(sellPage);
+      });
+      const [sold, takeBack] = [button('', () => end('sold', 'MARKED AS SOLD.')), button('TAKE BACK', () => end('back', 'TAKEN BACK.'))];
+      const row = el('div', 'crtk-item');
+      row.append(deal, how, sub, line(again, sold, takeBack));
+      return {
+        box: row,
+        show(listing) {
+          one = listing;
+          const [now, mark] = [Date.now(), listing.side === 'sell' ? markOf(listing) : null];
+          write(deal, dealWords(listing));
+          write(how, listing.until <= now ? 'ENDED' : isGone(mark, listing) ? 'GONE' : 'OPEN');
+          write(sub, [placeWords({ way: 'ferry', room: listing.place.roomName, station: listing.place.stationName, planet: '', placeId: '' }), leftWords(listing.until, now), markWords(mark, listing, now)].filter(Boolean).join(' · '));
+          write(again, listing.until <= now ? 'LIST AGAIN' : 'CHANGE');
+          write(sold, listing.side === 'sell' ? 'SOLD' : 'GOT IT');
+          sold.hidden = takeBack.hidden = listing.until <= now;
+        },
+      };
+    });
+    box.append(say, none, list.box);
+    return {
+      box,
+      show() {
+        const all = myEntries().filter(isOpen).flatMap((entry) => asListing(entry) ?? []).sort((one, other) => other.until - one.until);
+        const openNow = all.filter(({ until }) => until > Date.now()).length;
+        write(say, said || (all.length ? `${openNow} OF ${MOST_OPEN} LISTINGS UP.` : ''));
+        none.hidden = all.length > 0;
+        list.show(all);
+      },
+    };
+  }
+
+  /** One page back: from a listing to its good, from there to all goods. */
+  function back(): void {
+    if (open) {
+      open = null;
+      turn(offersPage);
+    } else go('goods');
+  }
+
+  let painted = '';
+  function refresh(): void {
+    wantBoard();
+    for (const [id, tab] of tabs) tab.classList.toggle('on', id === at);
+    const words = boardWords();
+    write(state, words);
+    state.hidden = !words;
+    const had = body.contains(document.activeElement);
+    page.show();
+    // What had the keys may be gone from the page: they stay in the window, where the arrows walk on.
+    if (had && (!body.contains(document.activeElement) || document.activeElement?.closest('[hidden], :disabled'))) wrap.focus({ preventScroll: true });
+    const picture = JSON.stringify([words, filtered().slice(0, 12)]);
+    if (picture !== painted) deps.onPicture();
+    painted = picture;
+  }
+
+  go('goods');
+  let due = 0;
+  /** The board can change many times in a row: look at it once a frame. */
+  const off = onBoardChange(() => {
+    due ||= requestAnimationFrame(() => {
+      due = 0;
+      refresh();
+    });
+  });
+  const timer = setInterval(refresh, 1000);
+
+  return {
+    escape() {
+      if (at === 'goods' && good === null) return false;
+      if (at !== 'goods') {
+        draft = newDraft();
+        go('goods');
+      } else back();
+      return true;
+    },
+    unmount() {
+      off();
+      clearInterval(timer);
+      if (due) cancelAnimationFrame(due);
+      wrap.remove();
+      host.classList.remove('market');
+    },
+  };
+}
+
+export function forgetMarketAppForTest(): void {
+  filter = null;
+  looked = { of: [], at: -Infinity, rows: [] };
+  askedAt = -Infinity;
+}

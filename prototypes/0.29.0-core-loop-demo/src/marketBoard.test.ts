@@ -267,6 +267,12 @@ describe("the market's board", () => {
     expect(shown(ben)).toHaveLength(2);
     ben.kept.set('ssf-chat-blocked', JSON.stringify([ann.key]));
     expect([shown(ben), shown(ann)?.length]).toEqual([['Ben 20'], 2]);
+    // (It is the same view until something changes, as those who show it go by that.)
+    const view = () => ben.run(() => ben.market.boardView());
+    expect(view()).toBe(view());
+    ben.kept.set('ssf-chat-blocked', JSON.stringify([ann.key, ben.key]));
+    expect(shown(ben)).toEqual([]);
+    ben.kept.set('ssf-chat-blocked', JSON.stringify([ann.key]));
     // It is on the board for all the others.
     await allHear([ann, ben]);
     expect(ben.entries.size).toBe(2);
@@ -290,6 +296,44 @@ describe("the market's board", () => {
     });
     await open(ann);
     expect(ann.run(() => [ann.market.boardState(), ann.market.boardError()])).toEqual(['offline', 'NO NODE ON THIS COMPUTER']);
+  });
+
+  it('stays open for whoever wants it, and is looked for again a minute after its link was lost', async () => {
+    const want = (): string => ann.run(() => {
+      ann.market.wantBoard();
+      return ann.market.boardState();
+    });
+    expect(want()).toBe('connecting');
+    await pass(1);
+    expect(want()).toBe('live');
+    await pass(90_000);
+    ann.drop!();
+    await pass(1);
+    expect(want()).toBe('connecting');
+    await pass(1);
+    ann.drop!();
+    await pass(1);
+    expect(want()).toBe('offline');
+    await pass(59_000);
+    expect(want()).toBe('offline');
+    await pass(1_000);
+    expect(want()).toBe('connecting');
+    await pass(1);
+    expect(want()).toBe('live');
+  });
+
+  it('knows whether the player has anything up', async () => {
+    const has = (): boolean => ann.run(() => ann.market.hasListed());
+    expect(has()).toBe(false);
+    const id = idOf(list(ann, {}, 1));
+    expect(has()).toBe(true);
+    ann.reload();
+    expect(has()).toBe(true);
+    ann.run(() => ann.market.endListing(id, 'back'));
+    expect(has()).toBe(false);
+    idOf(list(ann, {}, 1));
+    await skip(DAY + 1);
+    expect(has()).toBe(false);
   });
 
   it('that is closed while it opens stays closed', async () => {

@@ -81,7 +81,7 @@ describe('a photo on the second monitor', () => {
 
 describe('SETTINGS ▸ DISPLAYS', () => {
   it('lists the second monitor’s apps; IMAGE is a row of photos of its own', () => {
-    expect(DISPLAY_APPS).toEqual(['maps', 'chat', 'call', 'clock']);
+    expect(DISPLAY_APPS).toEqual(['maps', 'chat', 'call', 'market', 'clock']);
     expect(SETTINGS_OPTIONS.find((o) => o.id === 'displays')?.label).toBe('DISPLAYS');
     const icon = PIXEL_ICONS.displays;
     expect(icon.w).toBe(16);

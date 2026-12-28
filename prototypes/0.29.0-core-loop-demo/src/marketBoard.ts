@@ -74,6 +74,9 @@ export function myEntries(): Signed[] {
   return lastOf([...stored(), ...there].filter(({ seller }) => seller === me), me);
 }
 
+/** Does the player have anything listed now? */
+export const hasListed = (now = Date.now()): boolean => myEntries().some((entry) => isOpen(entry) && entry.until > now);
+
 /** Keep them, and those of other players on this computer. */
 function keep(mine: readonly Signed[]): void {
   const me = getIdentityPub();
@@ -138,6 +141,8 @@ interface Session {
   whole: boolean;
   view: Board | null;
   viewAt: number;
+  /** That without those who are BLOCKed. */
+  shown: { of: Board; without: string; board: Board } | null;
   /** Which of its own entries this game put there, and when it last put one back. */
   putAt: Map<string, number>;
   stop: () => void;
@@ -184,7 +189,7 @@ export function openBoard(): Promise<void> {
   if (opening) return opening;
   const s: Session = {
     state: 'connecting', error: '', open: null, map: null, read: new Map(), unread: new Set(), reading: false, whole: false,
-    view: null, viewAt: 0, putAt: new Map(), stop: () => {},
+    view: null, viewAt: 0, shown: null, putAt: new Map(), stop: () => {},
   };
   session = s;
   tell();
@@ -218,6 +223,19 @@ function fail(s: Session, error: string): void {
   tell();
 }
 
+/** So long after the link was lost, or none was found, it is tried again. */
+const TRY_AGAIN_MS = 60_000;
+let triedAt = -Infinity;
+
+/** Somebody looks at the board, or has something on it: have it open from now on, for as long as the
+ *  game runs, as the lobby chat is. (The more computers have it, the more of them find it.) */
+export function wantBoard(now = Date.now()): void {
+  const state = boardState();
+  if (state !== 'idle' && (state !== 'offline' || Math.abs(now - triedAt) < TRY_AGAIN_MS)) return;
+  triedAt = now;
+  void openBoard();
+}
+
 export function closeBoard(): void {
   session?.stop();
   session = null;
@@ -229,9 +247,13 @@ export function closeBoard(): void {
 export function boardView(now = Date.now()): Board | null {
   const s = session;
   if (!s?.map) return null;
-  const blocked = new Set(listBlocked());
-  const board = look(s, now);
-  return blocked.size ? { ...board, listings: board.listings.filter(({ seller }) => !blocked.has(seller)) } : board;
+  const [of, blocked] = [look(s, now), new Set(listBlocked())];
+  const without = [...blocked].join();
+  // (The same one again while nothing changed, as those who show it go by that.)
+  if (s.shown?.of !== of || s.shown.without !== without) {
+    s.shown = { of, without, board: blocked.size ? { ...of, listings: of.listings.filter(({ seller }) => !blocked.has(seller)) } : of };
+  }
+  return s.shown.board;
 }
 
 const entriesOf = (s: Session): Signed[] => [...s.read.values()].flatMap(({ entry }) => entry ?? []);
@@ -372,4 +394,5 @@ export function resetMarketBoardForTest(): void {
   deps = null;
   transport = null;
   memory = null;
+  triedAt = -Infinity;
 }
