@@ -1056,14 +1056,16 @@ export function departRouteFromHelm(o: { now: number }): GoCheckpoint | null {
  * entry at the stay the ship is docked at (the route meter reads 0 from
  * here), the level the route had the tank at, the stored flight brought to
  * `docked` at that stop (robot legs never wrote it), then `apply(level)` —
- * the caller's PR 172 DEPART writes (in-flight record, fuel debit).
+ * the caller's PR 172 DEPART writes (in-flight record, fuel debit), 🛢️ unless
+ * that is less than it `needs`: somebody may have filled a gas can who had not
+ * heard of the route, and nobody knew of that before.
  *
  * 🛑 After STOP it FINISHES the route there instead, with the same writes
  * (the copy-back STOP was waiting for, brought forward): a paused route
  * with STOP pressed could never RESUME, and would hold the route's locks
  * until a second STOP. Returns which it did, or null.
  */
-export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (level: number) => void }): 'paused' | 'finished' | null {
+export function pauseRouteFromHelm(o: { now: number; capacity: number; needs?: number; apply?: (level: number) => void }): 'paused' | 'finished' | null {
   const h = shipDocHandle();
   const route = readShipRoute();
   if (!h || !isRouteRunning(route)) return null;
@@ -1079,7 +1081,8 @@ export function pauseRouteFromHelm(o: { now: number; capacity: number; apply?: (
   const leave = () => {
     writeFuelLevel(own, o.capacity, { meters, was });
     for (const r of flightWritePath(readFlightRecord(), here)) writeFlightRecord(r);
-    o.apply?.(readFuelLevel(o.capacity));
+    const level = readFuelLevel(o.capacity);
+    if (level > (o.needs ?? 0) - 1e-6) o.apply?.(level);
   };
   if (route.stoppedAt !== undefined) return finishShipRoute(leave) ? 'finished' : null;
   const entry = pauseCheckpoint(route, f.legSeq, { at: o.now });

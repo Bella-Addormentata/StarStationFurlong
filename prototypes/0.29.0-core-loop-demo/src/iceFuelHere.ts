@@ -11,7 +11,7 @@ import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { fuelFor, readPack, spendIce, splitWater, withPack } from './orePack';
 import { capacityOf, type PropellantGauge } from './propellants';
-import { readFuelLevel, refoldFuel } from './shipDoc';
+import { letSpareGo, readFuelLevel, refoldFuel } from './shipDoc';
 import { takeIceFuelOnRoute } from './shipRoute';
 import { propellantGauges, shipTanks } from './shipTanks';
 import { noteSplit, noteWaterOfPack, splitOf, waterHere } from './waterHere';
@@ -47,6 +47,7 @@ export async function fuelFromIce(): Promise<number | 'coming' | 'unsaved'> {
     const brought = spendIce(units, roomId, iceFuelOf, FUEL_PER_ICE);
     if (!brought) return 'unsaved';
     noteIceFuel(brought.pack, brought.all);
+    letSpareGo(capacity);
     return units;
   });
 }
@@ -66,6 +67,7 @@ export async function fuelFromWater(may: () => boolean): Promise<number | 'comin
     const made = splitWater(units, roomId, splitOf, FUEL_PER_ICE);
     if (!made) return 'unsaved';
     noteSplit(made.pack, made.all);
+    letSpareGo(capacity);
     return units;
   });
 }

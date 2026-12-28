@@ -3166,6 +3166,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
             const left = pauseRouteFromHelm({
               now: Date.now(),
               capacity: go.capacity,
+              needs: go.hop.fuelCost,
               apply: (level) => {
                 departed = writeFlightRecord(departureFlight(fromId, dest.id, go.hop));
                 if (departed) writeFuelLevel(level - go.hop.fuelCost, go.capacity);

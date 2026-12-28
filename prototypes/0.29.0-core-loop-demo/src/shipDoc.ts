@@ -800,12 +800,15 @@ export function readPropellants(capacity = Number.POSITIVE_INFINITY): OfEach {
 
 /** The same, and below zero what is owing of one. `all`: with what is in tanks
  *  that were taken off, which is there again once they are, and what there was no
- *  room for of the one there is more of. `takesIn`: see FuelAboard. 🛢️ `tapped`: how
- *  much of what went into cans and came out of them the record has in it once it
- *  takes in all of that but what there is no room for, which `all` is without. */
-function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach & { both: number }; takesIn: number; tapped: Tapped } {
+ *  room for of the one there is more of: `spare` is what of that came out of ice.
+ *  `takesIn`: see FuelAboard. 🛢️ `tapped`: how much of what went into cans and came
+ *  out of them the record has in it once it takes in all of that but what there is
+ *  no room for, which `all` is without. */
+function eachAboard(capacity: number): {
+  now: OfEach; all: OfEach; spare: OfEach; room: OfEach & { both: number }; takesIn: number; tapped: Tapped;
+} {
   const room = tankRoom(capacity);
-  if (!docAlive()) return { now: ofEach(() => 0), all: ofEach(() => 0), room, takesIn: 0, tapped: NO_TAPS };
+  if (!docAlive()) return { now: ofEach(() => 0), all: ofEach(() => 0), spare: ofEach(() => 0), room, takesIn: 0, tapped: NO_TAPS };
   const rec = fuelRecord() ?? EMPTY_TANKS;
   const { drawn, tookIn, takesIn } = readFuelAboard(capacity);
   const took = takesIn - tookIn;
@@ -816,12 +819,14 @@ function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach 
   // So its debt is no draw: what there is more of one is on top of the timetable's own level.
   const owed = owedReading();
   const under = timetable() ? owed + Math.max(0, storedIn(rec) - capacity) : 0;
-  const now = ofEach((one) => Math.min(room[one],
-    Math.max(0, Math.min(stored[one] - under, room[one]) - (drawn - owed)) + took - Math.max(0, drawn - stored[one])));
+  const goes = ofEach((one) =>
+    Math.max(0, Math.min(stored[one] - under, room[one]) - (drawn - owed)) + took - Math.max(0, drawn - stored[one]));
+  const now = ofEach((one) => Math.min(room[one], goes[one]));
   const waits = ofEach((one) => Math.min(since.came[one], Math.max(0, stored[one] - drawn + took - now[one])));
   return {
     now,
     all: ofEach((one) => stored[one] - drawn + took - waits[one]),
+    spare: ofEach((one) => goes[one] - now[one]),
     room,
     takesIn,
     tapped: bothWays((way, one) => had[way][one] + since[way][one] - (way === 'came' ? waits[one] : 0)),
@@ -836,11 +841,22 @@ function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach 
  *  those tanks off and with them on again, and in an older game too. (Where some
  *  of both is in tanks that are off, that of the one there is more of may say
  *  more.) */
-function foldFuel(capacity: number, draw = 0): void {
-  const { now, all, room, takesIn, tapped } = eachAboard(capacity);
+function foldFuel(capacity: number, draw = 0, { now, all, room, takesIn, tapped } = eachAboard(capacity)): void {
   const off = PROPELLANTS.filter((one) => all[one] > now[one]);
   const left = off.length > 0 ? Math.min(...off.map((one) => room[one] - now[one])) : 0;
   storeFuel(ofEach((one) => all[one] + left), Math.max(room.both, left + draw), { meters: metersNow(takesIn, left), fold: true, tapped });
+}
+
+/** 🧊⛽ As much of the one comes out of ice as of the other, and of the one there is
+ *  more of the tanks may not have room for all of it: the rest goes out into space,
+ *  as whoever puts it in is told (electrolysisPanel.ts), and is not to be there again
+ *  once somebody takes some of that out. Their game calls this right after. (🚏 On a
+ *  ferry it goes as the timetable takes the ice in. And where another game writes the
+ *  record at the same moment, that may have it still.) */
+export function letSpareGo(capacity: number): void {
+  if (timetable()) return;
+  const each = eachAboard(capacity);
+  if (PROPELLANTS.some((one) => each.spare[one] > 1e-6)) foldFuel(capacity, 0, { ...each, all: ofEach((one) => each.all[one] - each.spare[one]) });
 }
 
 /** 🧊⛽ To be called before a draw of `amount` through a meter, in the same

@@ -11,10 +11,10 @@ import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { noOre, oreOf } from './ore';
 import type { OfEach } from './propellants';
 import {
-  FUEL_METER_MAX, bindShipDoc, fuelCeiling, readFuelAboard, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, setOwnTanks, shipVersion,
-  subscribeShip, writeFlightRecord, writeFuelLevel, type FuelRecord,
+  FUEL_METER_MAX, bindShipDoc, fuelCeiling, letSpareGo, readFuelAboard, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, setOwnTanks,
+  shipVersion, subscribeShip, writeFlightRecord, writeFuelLevel, type FuelRecord,
 } from './shipDoc';
-import { installRouteFlight, readShipRoute, refuelShipRoute, writeShipRoute, type ShipRoute } from './shipRoute';
+import { installRouteFlight, readShipRoute, refuelShipRoute, takeIceFuelOnRoute, writeShipRoute, type ShipRoute } from './shipRoute';
 import { bindTapsDoc, lastTold, noteTaps, noteTold, tapped, tapsOf } from './tapsDoc';
 
 const CAP = 300;
@@ -155,6 +155,45 @@ describe('what is in the tanks', () => {
     expect([each(), record().settled!.tapped]).toEqual([[300, 300], { went: { hydrogen: 120, oxygen: 0 }, came: NONE }]);
   });
 
+  it('is no more of the one that there is more of than there was room for, once what else came out of ice has gone into space', () => {
+    tap('in', 'hydrogen', 200);
+    noteIceFuel('ann', 160);
+    expect([each(), each(Infinity)]).toEqual([[260, 300], [260, 460]]);
+    letSpareGo(CAP);
+    expect([each(), each(Infinity)]).toEqual([[260, 300], [260, 300]]);
+    tap('in', 'oxygen', 50, 'bo');
+    expect([each(), each(Infinity)]).toEqual([[260, 250], [260, 250]]);
+    let writes = 0;
+    doc.on('update', () => writes++);
+    letSpareGo(CAP);
+    expect(writes).toBe(0);
+  });
+
+  it('…and nothing else goes with that: not what waits of a can, nor what is in tanks that were taken off', () => {
+    tap('in', 'hydrogen', 200);
+    tap('out', 'oxygen', 30, 'bo');
+    noteIceFuel('ann', 160);
+    letSpareGo(CAP);
+    expect([each(), each(Infinity)]).toEqual([[260, 300], [260, 330]]);
+    tap('in', 'oxygen', 50, 'bo');
+    expect([each(), each(Infinity)]).toEqual([[260, 280], [260, 280]]);
+    // (Of a can that somebody else has just poured in, whose word on it is still to come.)
+    noteTaps('cy', count({}, { oxygen: 30 }));
+    noteIceFuel('ann', 170);
+    letSpareGo(CAP);
+    expect([each(), each(Infinity)]).toEqual([[270, 300], [270, 310]]);
+
+    play(new Y.Doc());
+    writeFuelLevel(CAP, CAP);
+    tap('in', 'hydrogen', 250, 'ann', 200);
+    drawn += 20;
+    expect([each(200), each()]).toEqual([[30, 180], [30, 280]]);
+    noteIceFuel('ann', 100);
+    expect([each(200), each(Infinity)]).toEqual([[130, 200], [130, 380]]);
+    letSpareGo(200);
+    expect([each(200), each(Infinity)]).toEqual([[130, 200], [130, 300]]);
+  });
+
   it('is right in tanks that nobody ever wrote anything about', () => {
     play(new Y.Doc());
     tap('out', 'hydrogen', 70);
@@ -247,6 +286,23 @@ describe('two at the same moment', () => {
     }
   });
 
+  it('may still have what one of them let go into space as the other filled a can, and is the same for both', () => {
+    for (const order of [0, 1]) {
+      play(Object.assign(new Y.Doc(), { clientID: 1 + order }));
+      writeFuelLevel(CAP, CAP);
+      tap('in', 'hydrogen', 200);
+      const [a, b] = [doc, Object.assign(twin(doc), { clientID: 2 - order })];
+      noteIceFuel('ann', 160);
+      letSpareGo(CAP);
+      play(b);
+      tap('in', 'oxygen', 50, 'bo');
+      meet(a, b);
+      const read = [a, b].map((ship) => { play(ship); refoldFuel(CAP); return [each(), each(Infinity)]; });
+      expect(read[0]).toEqual(read[1]);
+      expect([[260, 250], [260, 300]]).toContainEqual(read[0][0]);
+    }
+  });
+
   it('brings no draw back that was past what the tanks had', () => {
     writeFuelLevel(10, CAP);
     drawn = 4;
@@ -286,6 +342,23 @@ describe('🚏 a ferry’s timetable', () => {
     expect(startRouteFromHelm({ route: route(homeRefuel), now: START, startStop: 0, fuel: readFuelLevel(BIG), capacity: BIG })).not.toBeNull();
   };
 
+  it('lets go of what has no room out of ice by itself, as it takes the ice in', () => {
+    start(BIG);
+    tap('in', 'hydrogen', 400, 'ann', BIG);
+    go();
+    noteIceFuel('ann', 200);
+    let writes = 0;
+    doc.on('update', () => writes++);
+    letSpareGo(BIG);
+    expect([writes, each(BIG)]).toEqual([0, [BIG - 200, BIG]]);
+    expect(takeIceFuelOnRoute(BIG, START + 1000)).toBe(true);
+    expect(each(BIG)).toEqual([BIG - 200, BIG]);
+    expect(pauseRouteFromHelm({ now: START + 2000, capacity: BIG })).toBe('paused');
+    tap('in', 'oxygen', 50, 'ann', BIG);
+    expect(each(BIG)).toEqual([BIG - 200, BIG - 50]);
+    off();
+  });
+
   it('knows nothing of what somebody tapped who had not heard of it, and that counts once the ship is off the route', () => {
     start();
     const [a, b] = [doc, twin(doc)];
@@ -309,6 +382,24 @@ describe('🚏 a ferry’s timetable', () => {
       expect([each(BIG), readFuelLevel(BIG)]).toEqual([[600, 900], 600]);
     }
     off();
+  });
+
+  it('is left without the DEPART that called for it, if there is too little aboard for that after all', () => {
+    for (const [taken, departs] of [[150, true], [151, false]] as const) {
+      play(new Y.Doc());
+      start(350);
+      const [a, b] = [doc, twin(doc)];
+      go();
+      play(b);
+      tap('in', 'hydrogen', taken, 'bo', BIG);
+      meet(a, b);
+      play(a);
+      expect(readFuelLevel(BIG)).toBe(350);
+      const seen: number[] = [];
+      expect(pauseRouteFromHelm({ now: START + 1000, capacity: BIG, needs: 200, apply: (level) => seen.push(level) })).toBe('paused');
+      expect([taken, seen, readFuelLevel(BIG)]).toEqual([taken, departs ? [200] : [], 350 - taken]);
+      off();
+    }
   });
 
   it('starts with what is left of what was tapped before, and that is not taken off twice', () => {
