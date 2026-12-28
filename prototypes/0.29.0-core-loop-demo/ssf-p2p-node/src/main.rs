@@ -60,6 +60,9 @@ mod chia_listing;
 // settings. Never turned, it is lit on a test network and off where the
 // coins are real money (or held either way by SSF_CHIA_BEACON).
 mod chia_beacon_switch;
+// 📞 A dial names the computer it means, and any other that hears it keeps
+// silent: two computers can share an address (meant_for.rs).
+mod meant_for;
 // 📦 The blob lane (media plan §4 step 1): a member's file as a verified
 // BLAKE3 blob, fetched on the local page's FETCH and played from this node.
 mod blob_lane;
@@ -3958,6 +3961,7 @@ async fn handle_wt_connection_inner(
 
 async fn run_iroh_listener(hub: SharedHub, endpoint: IrohEndpoint) -> Result<()> {
     println!("🔑 Unified Iroh Swarm listener online!");
+    let me = endpoint.id();
     loop {
         let incoming = endpoint.accept().await;
         let incoming_conn = match incoming {
@@ -3969,8 +3973,20 @@ async fn run_iroh_listener(hub: SharedHub, endpoint: IrohEndpoint) -> Result<()>
         // relay — and whether its source address was validated, read before
         // the accept consumes the Incoming. The measured "inbound verified"
         // flag below needs exactly these two facts.
-        #[cfg(feature = "chia-read")]
         let inbound_path = (incoming_conn.remote_addr(), incoming_conn.remote_addr_validated());
+
+        // 📞 A dial for another computer gets no answer: that one answers it
+        // (meant_for.rs). 🚪 An opening dial is one too, for nobody at all
+        // (dht_knock.rs `opening_dial`): while a knock of ours is out, it is
+        // kept where it came from.
+        if meant_for::for_another(&incoming_conn, &me) {
+            #[cfg(feature = "chia-read")]
+            if note_opening(&hub, &inbound_path.0) {
+                println!("🚪 DHT knock: a dial that is not for this computer came in, as an opening does (a knock of ours is out)");
+            }
+            incoming_conn.ignore();
+            continue;
+        }
 
         // Same per-client tolerance as run_wt_listener: a peer failing its
         // handshake must not tear down the swarm listener for everyone else.
@@ -3981,67 +3997,78 @@ async fn run_iroh_listener(hub: SharedHub, endpoint: IrohEndpoint) -> Result<()>
                 continue;
             }
         };
-        let connection = match accepting.await {
-            Ok(conn) => conn,
-            Err(e) => {
-                // 🚪 While a DHT knock of ours is out, the computer we knocked
-                // on opens its router with a dial that cannot finish
-                // (dht_knock.rs `opening_dial`): it ends here, as it must.
-                #[cfg(feature = "chia-read")]
-                if let Some(knock) = hub.dht_knock.as_ref().filter(|knock| knock.knock_out()) {
-                    // Where it came from is where the holder's router lets a
-                    // dial of ours back in: our own dial goes there too.
-                    if let iroh::endpoint::IncomingAddr::Ip(from) = &inbound_path.0 {
-                        knock.note_opening_from(*from);
-                    }
-                    println!("🚪 DHT knock: an inbound dial ended before it linked, as an opening dial does (a knock of ours is out); still listening");
-                    continue;
-                }
-                eprintln!("⚠️ Iroh handshake failed — still listening: {:?}", e);
-                continue;
-            }
-        };
-        let remote_id = connection.remote_id();
-        println!("🚀 Inbound P2P Swarm handshake from peer: {}", remote_id);
-        #[cfg(feature = "chia-read")]
-        note_inbound_verified(&hub, remote_id, &inbound_path);
-        // 🚪 A knocker's dial that lands ends the opening hold toward it.
-        #[cfg(feature = "chia-read")]
-        if let (Some(knock), iroh::endpoint::IncomingAddr::Ip(from)) = (hub.dht_knock.as_ref(), &inbound_path.0) {
-            knock.note_landed(*from);
-        }
+        // Nor hold it up: one whose other end went away in the middle takes as
+        // long as the endpoint waits for a sign of it.
+        tokio::spawn(take_in(hub.clone(), endpoint.clone(), accepting, inbound_path));
+    }
+}
 
-        // 📦 A blob-lane connection is answered by the lane, under its serving
-        // rule (a connected member of the blob's room), and never enters the
-        // room machinery below.
-        if connection.alpn() == iroh_blobs::ALPN {
-            match hub.blobs.clone() {
-                Some(lane) => {
-                    tokio::spawn(lane.serve_connection(hub.clone(), connection));
-                }
-                None => connection.close(0u32.into(), b"no blob lane"),
-            }
-            continue;
-        }
+/// 🚪 An inbound dial that linked nothing came over `path`: where a knock of
+/// ours is out, most likely the opening we asked for (dht_knock.rs). Whether it
+/// is news.
+#[cfg(feature = "chia-read")]
+fn note_opening(hub: &SharedHub, path: &iroh::endpoint::IncomingAddr) -> bool {
+    match (hub.dht_knock.as_ref().filter(|knock| knock.knock_out()), path) {
+        (Some(knock), iroh::endpoint::IncomingAddr::Ip(from)) => knock.note_opening_from(*from),
+        _ => false,
+    }
+}
 
-        let hub_clone = hub.clone();
-        let iroh_clone = endpoint.clone();
-        // 🚪 For as long as this connection stands, no opening hold begins
-        // toward the address it came from: the DHT goes on listing a knock
-        // long after the knocker linked (dht_knock.rs).
-        #[cfg(feature = "chia-read")]
-        let live_from = match &inbound_path.0 {
-            iroh::endpoint::IncomingAddr::Ip(from) => dht_knock::KnockDht::live_from(&hub, *from),
-            _ => None,
-        };
-        tokio::spawn(async move {
+/// One dial of another node's, from its handshake to its end. `inbound_path` is
+/// how its first packet arrived ([`run_iroh_listener`]).
+#[cfg_attr(not(feature = "chia-read"), allow(unused_variables))]
+async fn take_in(hub: SharedHub, endpoint: IrohEndpoint, accepting: iroh::endpoint::Accepting, inbound_path: (iroh::endpoint::IncomingAddr, bool)) {
+    let connection = match accepting.await {
+        Ok(conn) => conn,
+        Err(e) => {
+            // 🚪 While a DHT knock of ours is out, the computer we knocked
+            // on opens its router with a dial that cannot finish
+            // (dht_knock.rs `opening_dial`): one on an older version names
+            // nobody, and ends here, as it must. Where it came from is where
+            // the holder's router lets a dial of ours back in: our own dial
+            // goes there too.
             #[cfg(feature = "chia-read")]
-            let _live_from = live_from;
-            // Inbound-accepted: learn the room from the peer's first ysync stream.
-            if let Err(e) = handle_iroh_connection(hub_clone, connection, iroh_clone, None).await {
-                eprintln!("⚠️ Swarm connection error with peer ({}): {:?}", remote_id, e);
+            if hub.dht_knock.as_ref().is_some_and(dht_knock::KnockDht::knock_out) {
+                note_opening(&hub, &inbound_path.0);
+                println!("🚪 DHT knock: an inbound dial ended before it linked, as an opening dial does (a knock of ours is out); still listening");
+                return;
             }
-        });
+            eprintln!("⚠️ Iroh handshake failed — still listening: {:?}", e);
+            return;
+        }
+    };
+    let remote_id = connection.remote_id();
+    println!("🚀 Inbound P2P Swarm handshake from peer: {}", remote_id);
+    #[cfg(feature = "chia-read")]
+    note_inbound_verified(&hub, remote_id, &inbound_path);
+    // 🚪 A knocker's dial that lands ends the opening hold toward it.
+    #[cfg(feature = "chia-read")]
+    if let (Some(knock), iroh::endpoint::IncomingAddr::Ip(from)) = (hub.dht_knock.as_ref(), &inbound_path.0) {
+        knock.note_landed(*from);
+    }
+
+    // 📦 A blob-lane connection is answered by the lane, under its serving
+    // rule (a connected member of the blob's room), and never enters the
+    // room machinery below.
+    if connection.alpn() == iroh_blobs::ALPN {
+        match hub.blobs.clone() {
+            Some(lane) => lane.serve_connection(hub, connection).await,
+            None => connection.close(0u32.into(), b"no blob lane"),
+        }
+        return;
+    }
+
+    // 🚪 For as long as this connection stands, no opening hold begins
+    // toward the address it came from: the DHT goes on listing a knock
+    // long after the knocker linked (dht_knock.rs).
+    #[cfg(feature = "chia-read")]
+    let _live_from = match &inbound_path.0 {
+        iroh::endpoint::IncomingAddr::Ip(from) => dht_knock::KnockDht::live_from(&hub, *from),
+        _ => None,
+    };
+    // Inbound-accepted: learn the room from the peer's first ysync stream.
+    if let Err(e) = handle_iroh_connection(hub.clone(), connection, endpoint, None).await {
+        eprintln!("⚠️ Swarm connection error with peer ({}): {:?}", remote_id, e);
     }
 }
 
@@ -4155,6 +4182,13 @@ pub(crate) fn release_dial(hub: &HubState, peer: PublicKey) {
 /// link and no exhausted window (the room is gone) counts as nothing.
 pub(crate) fn linked_in_room(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| room.remote_peers.contains_key(peer))
+}
+
+/// Until `peer` is linked in the room, looked at every second.
+async fn linked_by_another_path(hub: &HubState, room_id: &str, peer: &PublicKey) {
+    while !linked_in_room(hub, room_id, peer) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 // Issue #60 symptom 2: bounded, backing-off dial that runs OFF the browser's
@@ -4695,6 +4729,51 @@ mod no_knock_reason_tests {
     }
 }
 
+/// 🚪 Where the computer `target` may be, whom a dial with the addresses
+/// `hinted` means: those, and what the endpoint has learned for it by itself
+/// (the DHT's address record, for a dial that came with a node id alone).
+#[cfg(feature = "chia-read")]
+async fn where_it_may_be(iroh_ep: &IrohEndpoint, target: &PublicKey, hinted: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut hints = hinted.to_vec();
+    if let Some(info) = iroh_ep.remote_info(*target).await {
+        hints.extend(info.addrs().filter_map(|known| match known.addr() {
+            iroh::TransportAddr::Ip(ip) => Some(*ip),
+            _ => None,
+        }));
+    }
+    hints
+}
+
+/// One attempt of a dial: to every address of `to` at once, for as long as the
+/// endpoint waits for an answer. 🚪 And where the computer it means opens
+/// toward this one meanwhile, a second dial goes there beside it: the first
+/// sends ever more seldom, after fifteen seconds for the last time.
+#[cfg(feature = "chia-read")]
+async fn attempt_while_it_opens(
+    hub: &SharedHub,
+    iroh_ep: &IrohEndpoint,
+    to: EndpointAddr,
+    hinted: &[SocketAddr],
+    led: &mut dht_knock::Led,
+) -> std::result::Result<iroh::endpoint::Connection, iroh::endpoint::ConnectError> {
+    use n0_future::StreamExt;
+    let (target, began) = (to.id, std::time::Instant::now());
+    let mut dials = n0_future::FuturesUnordered::new();
+    dials.push(meant_for::dial(iroh_ep, to));
+    loop {
+        tokio::select! {
+            Some(ended) = dials.next() => match ended {
+                Err(e) if !dials.is_empty() => println!("🚪 DHT knock: no way to {} there ({e}); its dial goes on", target.fmt_short()),
+                ended => return ended,
+            },
+            back = dht_knock::opens(hub, &target, began, led, || where_it_may_be(iroh_ep, &target, hinted)) => {
+                let there = back.into_iter().fold(EndpointAddr::new(target), |to, addr| to.with_ip_addr(SocketAddr::V4(addr)));
+                dials.push(meant_for::dial(iroh_ep, there));
+            }
+        }
+    }
+}
+
 /// Bind the connection to `room_id` (so its inbound ticks fan out — issue #60
 /// symptom 4), report dialing/connected/failed to the browser, rebuild the
 /// EndpointAddr from the hints each attempt, and re-check remote_peers before
@@ -4733,8 +4812,10 @@ async fn dial_peer_inner(
     let knocking = dht_knock::knock_while_dialing(&hub, &iroh_ep, &room_id, target_pub_key);
     let mut delay = std::time::Duration::from_millis(DIAL_BACKOFF_START_MS);
     #[cfg(feature = "chia-read")]
-    let mut dialed_back: std::collections::HashSet<std::net::SocketAddrV4> = std::collections::HashSet::new();
-    for attempt in 1..=MAX_DIAL_ATTEMPTS {
+    let mut led = dht_knock::Led::default();
+    let mut strangers = meant_for::Strangers::default();
+    let mut attempt = 1;
+    while attempt <= MAX_DIAL_ATTEMPTS {
         let still_needs = {
             let rooms = hub.rooms.lock().unwrap();
             rooms
@@ -4768,31 +4849,20 @@ async fn dial_peer_inner(
                 Err(e) => eprintln!("⚠️ Ignoring invalid direct hint '{}': {:?}", direct_addr_str, e),
             }
         }
-        #[cfg(not(feature = "chia-read"))]
-        let _ = &hinted;
         // 🚪 The computer we knocked on opened toward us from an address its
         // router picked for us alone: dial it there too (dht_knock.rs
         // `CameIn`).
         #[cfg(feature = "chia-read")]
-        if let Some(knock) = hub.dht_knock.as_ref() {
-            // The IPs this dial goes to: its hints, and what the endpoint has
-            // learned for the target by itself (the DHT's address record, for
-            // a dial that came with a node id alone).
-            if let Some(info) = iroh_ep.remote_info(target_pub_key).await {
-                hinted.extend(info.addrs().filter_map(|known| match known.addr() {
-                    iroh::TransportAddr::Ip(ip) => Some(*ip),
-                    _ => None,
-                }));
-            }
-            for back in knock.dial_back(&hinted) {
-                if dialed_back.insert(back) {
-                    println!("🚪 DHT knock: the computer we knocked on opened toward us from {back}; dialing it back there");
-                }
+        let landed = {
+            let hints = where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await;
+            for back in dht_knock::opened(&hub, &target_pub_key, &hints, &mut led) {
                 addr = addr.with_ip_addr(SocketAddr::V4(back));
             }
-        }
-
-        match iroh_ep.connect(addr, b"ssf").await {
+            attempt_while_it_opens(&hub, &iroh_ep, addr, &hinted, &mut led).await
+        };
+        #[cfg(not(feature = "chia-read"))]
+        let landed = meant_for::dial(&iroh_ep, addr).await;
+        match landed {
             Ok(iroh_conn) => {
                 // The dial landed: the knocking ends here, before anything is
                 // waited for (the report below waits on the page's stream).
@@ -4831,12 +4901,38 @@ async fn dial_peer_inner(
                     "⚠️ Dial attempt {}/{} to {} failed: {:?}",
                     attempt, MAX_DIAL_ATTEMPTS, target_str, e
                 );
-                if attempt < MAX_DIAL_ATTEMPTS {
-                    tokio::time::sleep(delay).await;
+                // 🚪 Where the computer may be, as far as this attempt has
+                // shown. Asked now and not during the wait: the endpoint
+                // forgets a wrong address only while nobody asks.
+                #[cfg(feature = "chia-read")]
+                led.learn(&where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await);
+                #[cfg(feature = "chia-read")]
+                let openings = led.openings();
+                #[cfg(not(feature = "chia-read"))]
+                let openings = 0;
+                // 📞 Another computer answered, one on an older version: that
+                // was no attempt at the one this dial means (meant_for.rs).
+                let on = if meant_for::another_answered(&e) { strangers.answered(openings) } else { None };
+                let wait = on.unwrap_or(delay);
+                if on.is_none() {
+                    attempt += 1;
                     delay = std::cmp::min(
                         delay * 2,
                         std::time::Duration::from_millis(DIAL_BACKOFF_CAP_MS),
                     );
+                }
+                if attempt <= MAX_DIAL_ATTEMPTS {
+                    // Once it opens toward this computer, or has dialed it
+                    // itself, there is nothing left to wait for.
+                    #[cfg(feature = "chia-read")]
+                    let opens = dht_knock::opens(&hub, &target_pub_key, std::time::Instant::now(), &mut led, || std::future::ready(Vec::new()));
+                    #[cfg(not(feature = "chia-read"))]
+                    let opens = std::future::pending::<()>();
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        () = linked_by_another_path(&hub, &room_id, &target_pub_key) => {}
+                        _ = opens => {}
+                    }
                 }
             }
         }
@@ -5194,7 +5290,7 @@ pub(crate) async fn hold_dial(
         // drops every Initial, the usual failure) never stretches the cadence:
         // the next Initial leaves on the 15 s beat whatever happened to the
         // last one. A handshake that needs longer than 15 s has already lost.
-        match tokio::time::timeout(HOLD_PERIOD, iroh_ep.connect(addr, b"ssf")).await {
+        match tokio::time::timeout(HOLD_PERIOD, meant_for::dial(&iroh_ep, addr)).await {
             Ok(Ok(iroh_conn)) => {
                 println!(
                     "🎯 ChiaHub hold: connection secured to {target_str} on attempt {attempt} after {}s",

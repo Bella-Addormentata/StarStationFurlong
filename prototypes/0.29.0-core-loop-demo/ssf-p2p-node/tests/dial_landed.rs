@@ -51,7 +51,10 @@
 //! for good (the game's first-run title, "Dialing 1 computer…"). There, one
 //! node and two pages: the first names a computer that is not there, the
 //! second names it while that dial runs, and both hear `failed`, each on a
-//! stream the node opened.
+//! stream the node opened. A third page names a computer at an address where
+//! another one is, whose answers end each of that dial's attempts at once: they
+//! say nothing of the computer that is meant, so the dial goes on
+//! (src/meant_for.rs).
 //!
 //! A third test holds what a page is told of its own ticks: the lane id its
 //! node puts before each of them for the room's other pages. A page cannot
@@ -104,6 +107,10 @@
 //! to know each other from that one. In all but the last of the five the test
 //! plays the other computers itself.
 //!
+//! One more holds whom a node answers: nobody whose dial names another
+//! computer, and everybody else at once, also while a dial hangs whose caller
+//! went away in the middle.
+//!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
 //! another whose invite names the same computer. A computer is dialed once at a
@@ -129,7 +136,8 @@
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
 //! file at a time, and this file's tests run one after the other
-//! (`ONE_AT_A_TIME`). The third, the sixth and the seventh take a few seconds,
+//! (`ONE_AT_A_TIME`). The third, the sixth, the seventh and the one on whom a
+//! node answers take a few seconds,
 //! the eighth to the tenth a quarter of a minute each, in the second look a
 //! node takes at what it wrote into the list, the five about what a room's
 //! computers tell each other twelve seconds at most, and the others about half a
@@ -902,6 +910,21 @@ fn a_dial_that_gives_up_is_told_to_every_page_of_the_room() {
     runtime.block_on(async {
         let status = |h: &Heard, wanted: &str| h.dial_status().is_some_and(|(status, target)| status == wanted && target == absent_id);
 
+        // Another computer that is not there, and at the address its hint
+        // names there is somebody else, on a version that answers every dial.
+        let misled_id = iroh::SecretKey::from_bytes(&[0x3d; 32]).public().to_string();
+        let misled = |h: &Heard, wanted: &str| h.dial_status().is_some_and(|(status, target)| status == wanted && target == misled_id);
+        let (stranger, at) = computer().await;
+        let answering = stranger.clone();
+        let answers = tokio::spawn(async move {
+            let mut answers = 0;
+            while let Some(incoming) = answering.accept().await {
+                assert!(incoming.await.is_err(), "it cannot pass for the computer that is meant");
+                answers += 1;
+            }
+            answers
+        });
+
         // The first page names the absent computer: its node dials, and
         // says so on the stream the question came in on.
         let mut first_page = Page::open("the first page", &node_fp).await;
@@ -911,6 +934,9 @@ fn a_dial_that_gives_up_is_told_to_every_page_of_the_room() {
             "{}",
             failure(&format!("the first page was not told its dial began within {LINK_BOUND:?}. It heard:\n{}", first_page.passed()), &node_dir)
         );
+
+        let mut misled_page = Page::open("the misled page", &node_fp).await;
+        misled_page.ask(Some((misled_id.as_str(), at.to_string()))).await;
 
         // The second page comes to the room while that dial runs and names
         // the same computer. Its node answers its question; a computer is
@@ -940,6 +966,19 @@ fn a_dial_that_gives_up_is_told_to_every_page_of_the_room() {
                 )
             );
         }
+
+        // The other dial has had an answer at every attempt, none of them from
+        // the computer it means, and it has not given up.
+        let told = misled_page.hear(SECOND_WORD, |h| misled(h, "failed")).await;
+        assert!(
+            told.is_none(),
+            "{}",
+            failure("the dial that another computer answered gave up as early as the one that nobody could answer", &node_dir)
+        );
+        assert!(misled_page.passed.iter().any(|h| misled(h, "dialing")), "the misled page was not told its dial began. It heard:\n{}", misled_page.passed());
+        stranger.close().await;
+        let answers = answers.await.expect("the stranger");
+        assert!(answers >= 3, "the stranger answered {answers} dial(s)");
 
         // One dial, not two: nothing told the second page that a dial of
         // its own began or ended on the stream its question went out on.
@@ -1397,6 +1436,65 @@ impl Behind {
         let heard = async { while !self.link.read_datagram().await.expect("the link stays up").ends_with(tick) {} };
         tokio::time::timeout(Duration::from_millis(500), heard).await.is_ok()
     }
+}
+
+/// An endpoint of the test's own on loopback, which offers and takes the game's
+/// protocol, and its address.
+async fn computer() -> (iroh::Endpoint, SocketAddr) {
+    let builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![b"ssf".to_vec()]);
+    let endpoint = builder.bind_addr("127.0.0.1:0").expect("a loopback address").bind().await.expect("an endpoint on loopback");
+    let at = *endpoint.bound_sockets().iter().find(|at| at.is_ipv4()).expect("an IPv4 socket");
+    (endpoint, at)
+}
+
+/// 📞 A dial goes to every address known for a computer, and some are another
+/// one's, behind the same router. A node that gets one for somebody else keeps
+/// silent, since its answer would end it (src/meant_for.rs). And it answers the
+/// others whatever hangs: a dial whose caller went away in the middle of its
+/// handshake kept everybody else waiting for half a minute.
+#[test]
+fn a_node_answers_whoever_means_it_and_at_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("answers");
+    let mut node = Node::start(&dir, "the node");
+    let node_id: iroh::PublicKey = fingerprint(node.http_port(&dir), "the node").node_id.parse().expect("a node id");
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, node.iroh_port));
+    const AT_ONCE: Duration = Duration::from_secs(5);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let (caller, _) = computer().await;
+        let other = |byte: u8| iroh::SecretKey::from_bytes(&[byte; 32]).public();
+
+        // One that says whom it means, and it is not this node.
+        let meant = other(1);
+        let name = [b"ssf/for/", &meant.as_bytes()[..]].concat();
+        let names = iroh::endpoint::ConnectOptions::new().with_additional_alpns(vec![name]);
+        let dial = caller.connect_with_opts(iroh::EndpointAddr::new(meant).with_ip_addr(at), b"ssf", names).await.expect("the dial begins");
+        assert!(tokio::time::timeout(Duration::from_millis(1500), dial).await.is_err(), "the node answered a dial for another computer");
+        // An older version does not say. It is answered, which ends its dial.
+        let unsaid = caller.connect(iroh::EndpointAddr::new(other(2)).with_ip_addr(at), b"ssf");
+        let ended = tokio::time::timeout(AT_ONCE, unsaid).await.expect("the node answers one that names nobody");
+        assert!(ended.is_err(), "it cannot pass for the computer that is meant");
+
+        // The first packet of a dial gets to the node, and nothing after it.
+        let way = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("a socket");
+        let (gone, _) = computer().await;
+        let to = iroh::EndpointAddr::new(node_id).with_ip_addr(way.local_addr().expect("its address"));
+        let hangs = tokio::spawn(async move { gone.connect(to, b"ssf").await.is_ok() });
+        let mut packet = [0; 2048];
+        let (len, _) = way.recv_from(&mut packet).await.expect("the first packet");
+        way.send_to(&packet[..len], at).await.expect("it gets to the node");
+        let answer = tokio::time::timeout(AT_ONCE, way.recv_from(&mut packet)).await;
+        assert!(answer.is_ok_and(|got| got.is_ok_and(|(_, from)| from == at)), "the node answers it");
+        // The next one does not wait for it.
+        let next = caller.connect(iroh::EndpointAddr::new(node_id).with_ip_addr(at), b"ssf");
+        let link = tokio::time::timeout(AT_ONCE, next).await.expect("the node answers while a dial hangs").expect("the dial lands");
+        assert_eq!(link.remote_id(), node_id);
+        assert!(!hangs.is_finished(), "the dial that hangs is still at it");
+        hangs.abort();
+    });
+    node.must_run(&dir);
 }
 
 /// What the signature on a frame of the room is over (src/network/signBytes.ts).
