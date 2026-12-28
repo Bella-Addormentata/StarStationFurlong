@@ -109,11 +109,13 @@ const wordOn = ({ hold, word }: GasTank, held: number, rate: number, now: number
 
 /** 🛢️ The new word on one by which it has `cans` in it, all that ever came in out of gas cans less what
  *  went out in them, and not `had`, as the last one; null where that comes to nothing. What a full
- *  tank has no room for, or an empty one owes, is made up for as soon as it can be. */
-export function withCans(tank: GasTank, had: number, cans: number, now: number, manned: Manned): GasWord | null {
+ *  tank has no room for, or an empty one owes, is made up for as soon as it can be, but no less than
+ *  `least` of it at a time: that may go on for hours, and everybody gets every word. */
+export function withCans(tank: GasTank, had: number, cans: number, now: number, manned: Manned, least: number): GasWord | null {
   const held = inTank(tank, now, manned);
   const is = Math.min(tank.hold, Math.max(0, held + cans - had));
-  return Math.abs(is - held) < 0.5 ? null : wordOn(tank, is, rateOf(tank, now, manned), now, had + is - held);
+  const enough = Math.max(1, Math.min(least, Math.abs(cans - had)));
+  return Math.abs(is - held) < enough - 0.5 ? null : wordOn(tank, is, rateOf(tank, now, manned), now, had + is - held);
 }
 
 /**

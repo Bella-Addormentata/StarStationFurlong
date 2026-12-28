@@ -673,12 +673,16 @@ function tappedIn(rec: FuelRecord): Tapped {
   return bothWays((way, one) => meterValue(had?.[way]?.[one]));
 }
 
-/** …and what is not in it yet. (🚏 Nothing that a ferry's timetable would know of.) */
-function tappedSince(rec: FuelRecord): Tapped {
+/** …what is not in it yet… */
+function tapsSince(rec: FuelRecord): Tapped {
   const [all, had] = [taps?.read() ?? NO_TAPS, tappedIn(rec)];
-  const since = bothWays((way, one) => Math.max(0, all[way][one] - had[way][one]));
-  const any = PROPELLANTS.some((one) => since.went[one] + since.came[one] > 0);
-  return any && !timetable() ? since : NO_TAPS;
+  return bothWays((way, one) => Math.max(0, all[way][one] - had[way][one]));
+}
+
+/** …and what counts of that: 🚏 nothing that a ferry's timetable would have to know of. */
+function tappedSince(rec: FuelRecord): Tapped {
+  const since = tapsSince(rec);
+  return PROPELLANTS.some((one) => since.went[one] + since.came[one] > 0) && !timetable() ? since : NO_TAPS;
 }
 
 /** ⚗️ What a fuel record has of each on top of its level, 🛢️ with what was tapped since:
@@ -796,6 +800,16 @@ export function readFuelAboard(capacity = Number.POSITIVE_INFINITY): FuelAboard 
 export function readPropellants(capacity = Number.POSITIVE_INFINITY): OfEach {
   const { now } = eachAboard(capacity);
   return ofEach((one) => Math.max(0, now[one]));
+}
+
+/** 🚏 What the gauge will read once the ship has left its ferry's route, for a
+ *  DEPART off that. The timetable knows nothing of a gas can that somebody filled or
+ *  emptied who had not heard of it: that counts from then on (tappedSince). */
+export function readFuelOffRoute(capacity: number): number {
+  if (!timetable()) return readFuelLevel(capacity);
+  const { went, came } = tapsSince(fuelRecord() ?? EMPTY_TANKS);
+  const [now, room] = [readPropellants(capacity), tankRoom(capacity)];
+  return Math.max(0, lesser(ofEach((one) => Math.min(room[one], now[one] + came[one] - went[one]))));
 }
 
 /** The same, and below zero what is owing of one. `all`: with what is in tanks

@@ -65,7 +65,7 @@ export function settleCo2(now = Date.now()): void {
   // (One that doesn't say is of a game from before gas cans, which worked it out from the word
   // before: it has as much of that in it as the last one that said.)
   const had = tank.word?.cans ?? told?.cans ?? 0;
-  const word = withCans(tank, had, (tapped('out', 'carbondioxide') - tapped('in', 'carbondioxide')) * CO2_UNIT, now, 'in');
+  const word = withCans(tank, had, (tapped('out', 'carbondioxide') - tapped('in', 'carbondioxide')) * CO2_UNIT, now, 'in', CO2_UNIT);
   if (word) noteTold(word);
   const there = readAtlas()[tank.roomId];
   const last = word ?? (there && told && told.at > (there.co2?.at ?? 0) ? told : undefined);

@@ -11,8 +11,8 @@ import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { noOre, oreOf } from './ore';
 import type { OfEach } from './propellants';
 import {
-  FUEL_METER_MAX, bindShipDoc, fuelCeiling, letSpareGo, readFuelAboard, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, setOwnTanks,
-  shipVersion, subscribeShip, writeFlightRecord, writeFuelLevel, type FuelRecord,
+  FUEL_METER_MAX, bindShipDoc, fuelCeiling, letSpareGo, readFuelAboard, readFuelLevel, readFuelOffRoute, readPropellants, readyFuel, refoldFuel,
+  setFuelDrawMeter, setOwnTanks, shipVersion, subscribeShip, writeFlightRecord, writeFuelLevel, type FuelRecord,
 } from './shipDoc';
 import { installRouteFlight, readShipRoute, refuelShipRoute, takeIceFuelOnRoute, writeShipRoute, type ShipRoute } from './shipRoute';
 import { bindTapsDoc, lastTold, noteTaps, noteTold, tapped, tapsOf } from './tapsDoc';
@@ -384,21 +384,29 @@ describe('🚏 a ferry’s timetable', () => {
     off();
   });
 
-  it('is left without the DEPART that called for it, if there is too little aboard for that after all', () => {
-    for (const [taken, departs] of [[150, true], [151, false]] as const) {
-      play(new Y.Doc());
-      start(350);
-      const [a, b] = [doc, twin(doc)];
-      go();
-      play(b);
-      tap('in', 'hydrogen', taken, 'bo', BIG);
-      meet(a, b);
-      play(a);
-      expect(readFuelLevel(BIG)).toBe(350);
-      const seen: number[] = [];
-      expect(pauseRouteFromHelm({ now: START + 1000, capacity: BIG, needs: 200, apply: (level) => seen.push(level) })).toBe('paused');
-      expect([taken, seen, readFuelLevel(BIG)]).toEqual([taken, departs ? [200] : [], 350 - taken]);
-      off();
+  it('is left with what the helm reads for a DEPART before it is: the level that the timetable has, and what it knows nothing of', () => {
+    // Taken out and poured in, of the hydrogen and of the oxygen: and what there is then of both, out of 350.
+    for (const [hydrogen, oxygen, left] of [[-150, 0, 200], [0, -400, 0], [70, 0, 350], [70, 90, 420], [-60, 1900, 290], [0, 0, 350]]) {
+      for (const [ice, burnt] of [[0, 0], [60, 25]]) {
+        play(new Y.Doc());
+        drawn = 0;
+        start(350);
+        const [a, b] = [doc, twin(doc)];
+        go();
+        play(b);
+        for (const [one, units] of [['hydrogen', hydrogen], ['oxygen', oxygen]] as const) if (units !== 0) tap(units < 0 ? 'in' : 'out', one, Math.abs(units), 'bo', BIG);
+        expect([hydrogen, oxygen, readFuelOffRoute(BIG)]).toEqual([hydrogen, oxygen, readFuelLevel(BIG)]);
+        meet(a, b);
+        play(a);
+        noteIceFuel('ann', ice);
+        drawn = burnt;
+        const reads = readFuelOffRoute(BIG);
+        expect([hydrogen, oxygen, readFuelLevel(BIG), reads]).toEqual([hydrogen, oxygen, 350 + ice - burnt, Math.max(0, (oxygen === -400 ? -50 : left) + ice - burnt)]);
+        const seen: number[] = [];
+        expect(pauseRouteFromHelm({ now: START + 1000, capacity: BIG, apply: (level) => seen.push(level) })).toBe('paused');
+        expect([hydrogen, oxygen, seen, readFuelLevel(BIG), readFuelOffRoute(BIG)]).toEqual([hydrogen, oxygen, [reads], reads, reads]);
+        off();
+      }
     }
   });
 

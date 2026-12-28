@@ -49,6 +49,7 @@ import {
   readCastOffHold,
   readFlightRecord,
   readFuelLevel,
+  readFuelOffRoute,
   readStationBerth,
   releaseCastOff,
   renewCastOff,
@@ -2359,7 +2360,7 @@ function departureNow(fromId: string, destId: string): { hop: HopPlan; fuel: num
   const now = Date.now();
   if (isTowing(currentRoomId(), now)) return null;
   const capacity = shipFuelCapacity();
-  const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
+  const fuel = clampFuelToCapacity(readFuelOffRoute(capacity), capacity);
   const hop = destId ? planHop(fromId, destId, now) : null;
   const refusal = canDepart({
     flightCapable: flightCapable(isShipReady()),
@@ -2591,7 +2592,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const refusal = canDepart({
       flightCapable: capable,
       currentStatus: flight.status,
-      currentFuel: fuel,
+      currentFuel: clampFuelToCapacity(readFuelOffRoute(capacity), capacity),
       destinationId: pickerDest?.id ?? '',
       chainedDoors: chained,
       ownerAuthorized: commander,
@@ -3166,7 +3167,6 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
             const left = pauseRouteFromHelm({
               now: Date.now(),
               capacity: go.capacity,
-              needs: go.hop.fuelCost,
               apply: (level) => {
                 departed = writeFlightRecord(departureFlight(fromId, dest.id, go.hop));
                 if (departed) writeFuelLevel(level - go.hop.fuelCost, go.capacity);
