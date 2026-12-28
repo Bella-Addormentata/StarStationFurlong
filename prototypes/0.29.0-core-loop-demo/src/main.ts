@@ -3340,8 +3340,8 @@ function tendBuilds(): void {
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
-    tendMarket();
     keepPackAppUp();
+    tendMarket();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
