@@ -1,6 +1,6 @@
 [package]
 name = "ssf-node"
-version = "0.61.0"
+version = "0.62.0"
 edition = "2021"
 publish = false
 license = "WTFPL"
@@ -39,9 +39,10 @@ zeroize = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
-# The outputs of an app without a console (log_file.rs).
+# The outputs of an app without a console (log_file.rs), and a request to close that comes to the
+# event loop's own window (close_request.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3" }

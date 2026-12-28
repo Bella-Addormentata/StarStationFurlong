@@ -7817,6 +7817,17 @@ function applyOwnLook(raw: unknown): FoxLook {
   return look;
 }
 
+/** 🧑‍🚀 The phone's home screen: the player's name, and their key. */
+function refreshIdentityRow(): void {
+  const nameEl = document.getElementById("phone-player-name");
+  if (nameEl) nameEl.textContent = getPlayerName();
+  const keyEl = document.getElementById("phone-identity-key");
+  if (keyEl) {
+    keyEl.textContent = `🔑 ${getIdentityFingerprint()}`;
+    keyEl.title = `Cryptographic identity (keyed-identity): ${getIdentityPub()}`;
+  }
+}
+
 /**
  * Upsert OUR entry in the current room doc's `players` map. Keyed by the
  * per-install player id, so a leave→rejoin overwrites in place (no duplicate
@@ -12605,14 +12616,6 @@ function setupSpacePhoneOverlay() {
   // ignores keydowns targeted at non-chat inputs, same as the room-name editor).
   const playerNameEl = document.getElementById("phone-player-name");
   const playerNameEditBtn = document.getElementById("phone-player-name-edit");
-  const refreshIdentityRow = () => {
-    if (playerNameEl) playerNameEl.textContent = getPlayerName();
-    const keyEl = document.getElementById("phone-identity-key");
-    if (keyEl) {
-      keyEl.textContent = `🔑 ${getIdentityFingerprint()}`;
-      keyEl.title = `Cryptographic identity (keyed-identity): ${getIdentityPub()}`;
-    }
-  };
   refreshIdentityRow();
   const beginPlayerNameEdit = () => {
     if (!playerNameEl || document.getElementById("phone-player-name-input"))
@@ -16607,6 +16610,10 @@ function setupClickToEnter() {
         if (chooser) {
           arrivalChosen = true;
           foxStood = chooser.previewRect();
+          // 🏷️ …and so is the name, before the look goes out to the room with
+          // it. (Nothing typed: the one they have.)
+          setPlayerName(chooser.name());
+          refreshIdentityRow();
           applyOwnLook(chooser.look());
           chooser.dispose();
           chooser = null;
@@ -16665,7 +16672,7 @@ function setupClickToEnter() {
         restoreBox?.remove();
         // 🦊 The fox chooser fills the wait (foxChooser.ts): the player picks
         // their fox while the search goes on under it, and enters when ready.
-        chooser = mountFoxChooser(startingLook(loadSavedLook()));
+        chooser = mountFoxChooser(startingLook(loadSavedLook()), { nameNow: getPlayerName() });
         wrap.insertBefore(chooser.element, btnEnter);
         btnEnter.style.display = "";
         // The button that was pressed is gone: the chooser takes the focus,
