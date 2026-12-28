@@ -19,8 +19,8 @@
  * (phoneDock.ts). VIDEO CHAT is a camera check through the webcam, once it
  * stands on the desk (crtVideoApp.ts); BUILD lists the modules being built
  * on the station (crtBuildApp.ts); GAMES has SNAKE (crtGamesApp.ts).
- * MARKET has its place and says it is not installed yet; each app is one
- * entry in CRT_DESK_APPS and one mount below when it comes. ⚙ SETTINGS on
+ * MARKET has what players sell and look for (crtMarketApp.ts). Each app is one
+ * entry in CRT_DESK_APPS and one mount below. ⚙ SETTINGS on
  * the bar opens the desk computer's options as icons, LOCK (the drawer's
  * lock) first (crtSettingsApp.ts).
  *
@@ -68,6 +68,7 @@ import { mountCrtVideo, paintCallOnTube, paintVideoOnTube, type CrtVideoApp } fr
 import { foxEditorOpen } from './foxEditor';
 import { mountCrtBuild, paintBuildOnTube, type BuildDesk, type CrtBuildApp } from './crtBuildApp';
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
+import { mountCrtMarket, paintMarketOnTube, type CrtMarketApp } from './crtMarketApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, standsAt, wrongStoreText, type DeskItem, type SmallMonitor } from './deskItems';
@@ -85,6 +86,7 @@ import type { GoggleHudData } from './goggleHud';
 registerScreen2Painter('maps', paintMapsOnTube);
 registerScreen2Painter('chat', paintChatOnTube);
 registerScreen2Painter('call', paintCallOnTube);
+registerScreen2Painter('market', paintMarketOnTube);
 registerScreen2Painter('image', paintScreen2Image);
 
 // ⛽🛰📡 The craft's flight systems (crtFlightDisplays.ts), read as the helm
@@ -690,6 +692,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintGamesOnTube);
       return;
     }
+    if (a.id === 'market' && marketApp) {
+      deps.handle?.setApp(app, paintMarketOnTube);
+      return;
+    }
     if (a.id === 'settings' && settingsApp) {
       deps.handle?.setApp(app, paintSettingsOnTube);
       return;
@@ -702,7 +708,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'market' ? paintMarketOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
@@ -729,6 +735,11 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       gamesApp = mountCrtGames(content, {
         onPicture: () => { if (app === 'games') deps.handle?.setApp('games', paintGamesOnTube); },
       });
+    } else if (a.id === 'market') {
+      content.classList.remove('slot');
+      marketApp = mountCrtMarket(content, {
+        onPicture: () => { if (app === 'market') deps.handle?.setApp('market', paintMarketOnTube); },
+      });
     } else if (a.id === 'settings') {
       content.classList.remove('slot');
       settingsApp = mountCrtSettings(content, {
@@ -750,6 +761,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     buildApp = null;
     gamesApp?.unmount();
     gamesApp = null;
+    marketApp?.unmount();
+    marketApp = null;
     chatApp?.unmount();
     chatApp = null;
     settingsApp?.unmount();
@@ -798,6 +811,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (buildApp?.escape()) return;
       // A game being played pauses first.
       if (gamesApp?.escape()) return;
+      // A page of MARKET goes back to its first one.
+      if (marketApp?.escape()) return;
       // An option's page in SETTINGS goes back to the icons first.
       if (settingsApp?.escape()) return;
       pick('phone');
@@ -1318,6 +1333,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let buildApp: CrtBuildApp | null = null;
   /** GAMES, while it is up. */
   let gamesApp: CrtGamesApp | null = null;
+  /** MARKET, while it is up. */
+  let marketApp: CrtMarketApp | null = null;
   /** SETTINGS, while it is up, and the bar's gear that opens it. */
   let settingsApp: CrtSettingsApp | null = null;
   let gearBtn: HTMLButtonElement | null = null;

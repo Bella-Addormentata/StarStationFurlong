@@ -16,7 +16,7 @@
  * crtDeskBuild.ts, owns it; the full-screen terminal, crtDeskUI.ts, shows a
  * copy of it beside the big screen). The clock paints itself here; an app's
  * picture is registered by the module that owns the app (crtDeskUI.ts
- * registers MAPS, CHAT ROOMS and the call from VIDEO CHAT), so the 3D piece
+ * registers MAPS, CHAT ROOMS, the call from VIDEO CHAT and MARKET), so the 3D piece
  * needs no app code.
  */
 
@@ -28,13 +28,14 @@ import { drawPixelText, pixelTextWidth } from './pixelFont';
  *  clock, the craft's flight systems (crtFlightDisplays.ts: fuel, its
  *  trajectory, the traffic round it), a photo from the player's own
  *  SpacePhone (crtScreen2Image.ts), or nothing. */
-export const SCREEN2_MODES = ['maps', 'chat', 'call', 'clock', 'fuel', 'trajectory', 'radar', 'image', 'off'] as const;
+export const SCREEN2_MODES = ['maps', 'chat', 'call', 'market', 'clock', 'fuel', 'trajectory', 'radar', 'image', 'off'] as const;
 export type Screen2Mode = (typeof SCREEN2_MODES)[number];
 
 export const SCREEN2_LABEL: Record<Screen2Mode, string> = {
   maps: 'MAP',
   chat: 'CHAT',
   call: 'CALL',
+  market: 'MARKET',
   clock: 'CLOCK',
   fuel: 'FUEL',
   trajectory: 'TRAJECTORY',

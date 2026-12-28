@@ -380,6 +380,7 @@ import { setMapHologramBuilder } from "./furniture";
 import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { initMarketBoard } from "./marketBoard";
+import { tendMarket } from "./crtMarketApp";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -3348,6 +3349,7 @@ function tendBuilds(): void {
     tellWhatIsNew();
     void tendMats();
     keepPackAppUp();
+    tendMarket();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -4397,7 +4399,8 @@ async function joinRoomAtEpoch(
       },
       lobbyHints: knownHints,
     });
-    // 📋 The market's board: one shared document too, open while somebody looks at it.
+    // 📋 The market's board: one shared document too, open from when somebody first looks at it, or
+    // while they have something listed.
     initMarketBoard({
       resolve: resolveBridgeBootstrap,
       myName: () => getPlayerName(),

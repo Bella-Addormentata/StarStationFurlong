@@ -53,9 +53,9 @@ import {
  * VIDEO CHAT calls with or without the webcam (with it standing on the desk,
  * the fox copies your face; `needs` is kept for an app that can't run
  * without a desk item); BUILD lists the modules being built; GAMES has SNAKE;
- * CHAT ROOMS is the chat. MARKET, named by Dorkmo for later, has its place on
- * the rail and a window that says it is not installed yet, so a new app is
- * one entry here and one mount in crtDeskUI.ts.
+ * CHAT ROOMS is the chat; MARKET has what players sell and look for. A new app
+ * is one entry here and one mount in crtDeskUI.ts; one with `installed: false`
+ * has its place on the rail and a window that says so.
  */
 export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: boolean; blurb: string; needs?: 'webcam' })[] = [
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', installed: true, blurb: 'Your SpacePhone on the big screen.' },
@@ -64,7 +64,7 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: true, blurb: 'Call other clones as your fox. With the webcam on the desk, your fox copies your face.' },
   { id: 'build', icon: 'build', title: 'BUILD', label: 'BUILD', installed: true, blurb: 'The modules being built on this station.' },
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
-  { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: false, blurb: 'Watch prices and trade.' },
+  { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: true, blurb: 'What players sell and look for, and where it is.' },
 ];
 
 /** SETTINGS, opened by the gear on the terminal's bar rather than from the
