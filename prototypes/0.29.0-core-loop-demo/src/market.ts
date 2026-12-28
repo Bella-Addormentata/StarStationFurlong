@@ -202,22 +202,25 @@ export const listingKey = ({ seller, id }: Pick<Entry, 'seller' | 'id'>): string
 export const entryKey = (entry: Pick<Entry, 'seller' | 'id' | 'rev' | 'state'>): string => `${listingKey(entry)}:${isOpen(entry) ? entry.rev : 'over'}`;
 
 /** What is filed under `key`, if it is an entry at all. Its signature is still to be checked.
- *  (It is read from the text that was signed: a document can carry more than that has, such as a
- *  field that is undefined, by which somebody else could spoil an entry without its signature.) */
+ *  (Only the text that is signed counts, for the checks here too. A document can carry more than
+ *  that has, such as a field that is undefined, by which somebody else could spoil an entry whose
+ *  signature still holds.) */
 export function asEntry(key: string, raw: unknown): Signed | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { seller, id, rev, from, until, state, sig } = raw as Record<string, unknown>;
+  let entry: Record<string, unknown>;
+  try {
+    const text = canonicalJson(raw);
+    if (text.length > ENTRY_MAX) return null;
+    entry = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const { seller, id, rev, from, until, state, sig } = entry;
   if (!isText(seller, 43) || !KEY.test(seller) || !isText(id, 12) || !ID.test(id)) return null;
   if (![rev, from, until].every((n) => Number.isSafeInteger(n) && (n as number) >= 1)) return null;
   if ((until as number) <= (from as number) || (until as number) > (from as number) + LONGEST) return null;
   if (!isText(state, 12) || !isText(sig, 100)) return null;
-  if (key !== entryKey({ seller, id, rev: rev as number, state })) return null;
-  try {
-    const text = canonicalJson(raw);
-    return text.length <= ENTRY_MAX ? (JSON.parse(text) as Signed) : null;
-  } catch {
-    return null;
-  }
+  return key === entryKey(entry as Signed) ? (entry as Signed) : null;
 }
 
 /** What an entry's signature covers: all that is in it. */
@@ -268,12 +271,12 @@ export function asListing(entry: Signed): Listing | null {
  *  and as many of those one player has room for. If one went before that, somebody could put the
  *  listing back. */
 export const MOST_A_WEEK = 100;
-/** Any more of one player's than there may be are not shown, and cleared away once there are half as
- *  many again: a game may have heard of a new one before it hears that others have ended. */
-const spare = (most: number): number => most * 1.5;
-/** Open listings there are on the whole board at most, and notes of ended ones. (Long before that
+/** Open listings there are on the whole board at most, and notes of ended ones. (Beyond that many
  *  there should be a board for each region.) */
-export const MOST_LISTED = 3_000;
+export const MOST_LISTED = 2_000;
+/** Any more than that are not shown, and cleared away once there are half as many again: a game may
+ *  have heard of a new one before it hears that others have ended. */
+const spare = (most: number): number => most * 1.5;
 /** What is over stays that long, and so far may two clocks be apart. */
 const GRACE = DAY;
 
@@ -290,8 +293,9 @@ export interface Board {
  *  never takes the place of something that is still open.) */
 const byEnd = (one: Entry, other: Entry): number => other.until - one.until || (entryKey(one) < entryKey(other) ? -1 : 1);
 
-/** By the luck of their signatures, and in the same order in every game. (By nothing that a seller
- *  picks: somebody with many keys could date theirs so that they come before all others.) */
+/** By the luck of their signatures, and in the same order in every game: not by a date, with which
+ *  one that stands ahead of its time would come before all others. (Whoever makes keys by the
+ *  thousand still crowds out the rest. A key costs nothing, and nothing here tells who somebody is.) */
 const byLuck = (one: Entry, other: Entry): number => (one.sig < other.sig ? -1 : 1);
 
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
@@ -329,7 +333,7 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
     });
     // Where there are too many, everybody's first go before anybody's second.
     kept.sort((one, other) => one.rank - other.rank || byLuck(one.entry, other.entry));
-    if (rightClock) kept.slice(MOST_LISTED).forEach(({ entry }) => drop(entry));
+    if (rightClock) kept.slice(spare(MOST_LISTED)).forEach(({ entry }) => drop(entry));
     board.push(...kept.slice(0, MOST_LISTED).map(({ entry }) => entry));
   }
 

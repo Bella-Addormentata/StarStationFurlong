@@ -109,6 +109,9 @@ describe('an entry', () => {
     const spoilt = { ...entry, more: undefined, place: { ...PLACE, more: undefined } };
     expect(asEntry(entryKey(entry), spoilt)).toStrictEqual(entry);
     expect(asListing(asEntry(entryKey(entry), spoilt)!)).not.toBeNull();
+    // Nor does it count what the entry has only by such a trick, and nobody signed.
+    const { from, until, ...rest } = entry;
+    expect(asEntry(entryKey(entry), Object.assign(Object.create({ from, until }), rest))).toBeNull();
   });
 
   it('of a later version is passed on, and not shown', () => {
@@ -181,6 +184,7 @@ describe('the board', () => {
     const others = Array.from({ length: 50 }, (_, n) => listed(n + 10, { days: 1 }));
     const names = new Set(others.map(({ seller: by }) => by));
     const { listings, prune } = readBoard([...flood, ...others], seller(0), NOW);
+    // (What is only a little too much is not shown, and not cleared: the end of others may not have come yet.)
     expect([listings.length, prune.length]).toEqual([MOST_LISTED, 3_050]);
     expect(listings.filter(({ seller: by }) => names.has(by))).toHaveLength(50);
   });
@@ -192,8 +196,8 @@ describe('the board', () => {
     const names = new Set(others.map(({ seller: by }) => by));
     const { listings, prune } = readBoard([...flood, ...others], seller(0), NOW);
     expect([listings.length, prune.length]).toEqual([MOST_LISTED, 2_100]);
-    // (About 59 of them.)
-    expect(listings.filter(({ seller: by }) => names.has(by)).length).toBeGreaterThan(40);
+    // (About 39 of them.)
+    expect(listings.filter(({ seller: by }) => names.has(by)).length).toBeGreaterThan(25);
   });
 
   it("tells a player's own from the others', the ended ones too", () => {
