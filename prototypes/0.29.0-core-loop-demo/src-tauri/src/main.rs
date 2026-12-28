@@ -156,7 +156,7 @@ fn channel_command(mut cmd: std::process::Command, guarded: bool) -> std::proces
 }
 
 /// Linux: the node gets SIGTERM when the app dies, so it steps its house
-/// down and exits (ssf-p2p-node's house_stop_on_signal) even when the app
+/// down and exits (ssf-p2p-node's stop_on_signal) even when the app
 /// is stopped by a signal, which never reaches the exit hook in main().
 /// Otherwise the orphan keeps UDP 4443, and the next launch finds "a node
 /// already running", with no channel, so the backup window stays off.

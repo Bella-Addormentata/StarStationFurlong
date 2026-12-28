@@ -16,8 +16,11 @@
 //! What it gives is the IP the DHT's nodes see. The port it comes with is the
 //! DHT socket's, not the game's, so the game's own UDP port is advertised with
 //! it, as the website's answer was: right behind a router that keeps the port
-//! or forwards that one. IPv6 is never asked: a computer's public IPv6 address
-//! is on its own network adapter, and iroh lists it.
+//! or forwards that one. Where the router says that this one leads to another
+//! computer of the home, nothing is advertised with it: that computer would
+//! answer, and the port that the router passes on to this one is told anyway
+//! (port_map.rs). IPv6 is never asked: a computer's public IPv6 address is on
+//! its own network adapter, and iroh lists it.
 //!
 //! A lie costs as much as a forged website answer did: one address nobody
 //! answers at, since a connection is checked by node key. To move an address
@@ -107,7 +110,8 @@ pub(crate) async fn advertise(dht: Dht, ep: iroh::Endpoint, reach: Arc<ReachStat
     let started = Instant::now();
     let mut votes = Votes::default();
     let mut announced: Option<SocketAddr> = None;
-    let mut taken = false;
+    let mut taken: Option<Ipv4Addr> = None;
+    let mut said_elsewhere: Option<SocketAddr> = None;
     let mut said_waiting = false;
     let mut looked = Instant::now();
     loop {
@@ -127,35 +131,42 @@ pub(crate) async fn advertise(dht: Dht, ep: iroh::Endpoint, reach: Arc<ReachStat
             }
         };
         if let Step::Take(ip) = votes.read(vote, fresh) {
-            taken = true;
-            if let Some(old) = announced.take() {
-                let _ = ep.remove_external_addr(&old).await;
+            taken = Some(ip);
+            // Never advertise a CGNAT or private address (unchanged since
+            // 0.22.0); the fingerprint says so ("cgnat").
+            reach.cgnat_detected.store(!crate::ipv4_is_public(ip), Ordering::Relaxed);
+            if !crate::ipv4_is_public(ip) {
+                eprintln!("⚠️ The DHT's nodes see this computer at the non-public address {ip} (CGNAT, or a DHT inside a private network) — refusing to advertise it; a router port-forward cannot make you reachable from there");
+            }
+        }
+        let seen = taken.filter(|ip| crate::ipv4_is_public(*ip)).map(|ip| SocketAddr::from((ip, port)));
+        let now = seen.filter(|addr| !reach.leads_elsewhere(*addr));
+        if let Some(addr) = seen.filter(|_| now.is_none() && said_elsewhere != seen) {
+            said_elsewhere = seen;
+            println!("📌 Not advertised: {addr}. The DHT's nodes see this computer there, but the router passes UDP {port} on to another one");
+        }
+        if now != announced {
+            if let Some(addr) = now {
+                reach.tell(&ep, addr).await;
+                reach.self_advertised.lock().unwrap().insert(addr);
+                println!(
+                    "📌 External address advertised: {addr}, where the DHT's nodes see this computer ({:.1} s after start; no website is asked) — the router must forward UDP {port} here, or keep it",
+                    started.elapsed().as_secs_f64()
+                );
+            }
+            if let Some(old) = announced {
+                reach.take_back(&ep, old).await;
                 // Deliberately NOT removed from self_advertised: iroh's live
                 // snapshot can report the old addr for a beat after
                 // remove_external_addr, and a fingerprint request in that
                 // window would misclassify it as "port-mapped" (green). Stale
                 // set entries can only ever UNDERSTATE (R1 review L1).
-                println!("🔄 Public IP changed — un-advertised stale external address {old}");
+                println!("🔄 Public address changed — un-advertised stale external address {old}");
             }
-            if crate::ipv4_is_public(ip) {
-                reach.cgnat_detected.store(false, Ordering::Relaxed);
-                let addr = SocketAddr::from((ip, port));
-                ep.add_external_addr(addr).await;
-                reach.self_advertised.lock().unwrap().insert(addr);
-                announced = Some(addr);
-                println!(
-                    "📌 External address advertised: {addr}, where the DHT's nodes see this computer ({:.1} s after start; no website is asked) — the router must forward UDP {port} here, or keep it",
-                    started.elapsed().as_secs_f64()
-                );
-            } else {
-                // Never advertise a CGNAT or private address (unchanged since
-                // 0.22.0); the fingerprint says so ("cgnat").
-                reach.cgnat_detected.store(true, Ordering::Relaxed);
-                eprintln!("⚠️ The DHT's nodes see this computer at the non-public address {ip} (CGNAT, or a DHT inside a private network) — refusing to advertise it; a router port-forward cannot make you reachable from there");
-            }
+            announced = now;
         }
-        let first_wait = !taken && started.elapsed() < FIRST_WAIT;
-        if !taken && !first_wait && !said_waiting {
+        let first_wait = taken.is_none() && started.elapsed() < FIRST_WAIT;
+        if taken.is_none() && !first_wait && !said_waiting {
             said_waiting = true;
             println!(
                 "📌 No DHT answer has named this computer's public IPv4 yet ({} s after start); still reading every {} s",

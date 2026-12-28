@@ -111,6 +111,9 @@ mod room_list;
 // 📌 This computer's public IPv4 as the Mainline DHT's nodes see it (BEP 42
 // votes), in place of the IP-echo websites the node asked before.
 mod public_v4;
+// 🔓 A port on the router, asked for until there is one, and given back as the
+// node is stopped (UPnP).
+mod port_map;
 // The faucet dish's coin (#231 onboarding phase): per-room address, status,
 // and — in a publish build — the keyless claim and the give spend.
 #[cfg(feature = "chia-read")]
@@ -1233,7 +1236,7 @@ pub struct HubState {
 pub struct ReachState {
     /// Public v4 sockets WE advertised ourselves — via the auto loop (the DHT's vote) or
     /// explicit `SSF_EXTERNAL_ADDRS` entries. Needed to tell "iroh discovered
-    /// a public v4 on its own" (portmapper/QAD) apart from "we merely claimed
+    /// a public v4 on its own" (QAD) apart from "we merely claimed
     /// one" in [`classify_reachability`].
     pub self_advertised: Mutex<std::collections::HashSet<SocketAddr>>,
     /// The last address the DHT's nodes saw was a CGNAT/private one (100.64.0.0/10
@@ -1241,6 +1244,12 @@ pub struct ReachState {
     /// there, so the node refuses to advertise (unchanged since 0.22.0) and
     /// now also SURFACES the condition instead of logging console-only.
     pub cgnat_detected: std::sync::atomic::AtomicBool,
+    /// 🔓 The port the router passes on to the game's (port_map.rs).
+    pub(crate) given: Mutex<Option<port_map::Given>>,
+    /// The external addresses the endpoint tells others, each with how many
+    /// say that this computer is there: the DHT's vote, the router and
+    /// `SSF_EXTERNAL_ADDRS` can name the same one.
+    told: Mutex<HashMap<SocketAddr, usize>>,
 }
 
 impl ReachState {
@@ -1248,6 +1257,56 @@ impl ReachState {
         Self {
             self_advertised: Mutex::new(std::collections::HashSet::new()),
             cgnat_detected: std::sync::atomic::AtomicBool::new(false),
+            given: Mutex::new(None),
+            told: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// One more says that this computer is at `addr`.
+    fn count(&self, addr: SocketAddr) {
+        *self.told.lock().unwrap().entry(addr).or_insert(0) += 1;
+    }
+
+    /// Tell others that this computer is at `addr`.
+    pub(crate) async fn tell(&self, endpoint: &IrohEndpoint, addr: SocketAddr) {
+        self.count(addr);
+        endpoint.add_external_addr(addr).await;
+    }
+
+    /// Take that back, unless somebody else said so too.
+    pub(crate) async fn take_back(&self, endpoint: &IrohEndpoint, addr: SocketAddr) {
+        let gone = {
+            let mut told = self.told.lock().unwrap();
+            let left = told.remove(&addr).unwrap_or(1) - 1;
+            if left > 0 {
+                told.insert(addr, left);
+            }
+            left == 0
+        };
+        if gone {
+            endpoint.remove_external_addr(&addr).await;
+        }
+    }
+
+    /// Whether whoever dials `addr` reaches another computer of this home, by
+    /// the router's word.
+    pub(crate) fn leads_elsewhere(&self, addr: SocketAddr) -> bool {
+        self.given.lock().unwrap().as_ref().is_some_and(|given| given.leads_elsewhere(addr))
+    }
+
+    /// The router passes a port on to this computer now, or none any more.
+    pub(crate) async fn reached_by(&self, endpoint: &IrohEndpoint, given: Option<port_map::Given>) {
+        let public = |given: &Option<port_map::Given>| given.as_ref().and_then(port_map::Given::public);
+        let now = public(&given);
+        let before = public(&std::mem::replace(&mut *self.given.lock().unwrap(), given));
+        if now == before {
+            return;
+        }
+        if let Some(addr) = now {
+            self.tell(endpoint, addr).await;
+        }
+        if let Some(addr) = before {
+            self.take_back(endpoint, addr).await;
         }
     }
 }
@@ -1256,28 +1315,30 @@ impl ReachState {
 ///
 /// Priority: cgnat > port-mapped > advertised > local-only.
 ///
-/// PROVENANCE INFERENCE (documented per R1): iroh 1.0.1 tags every direct
-/// address internally with its origin (`DirectAddrType::{Local, Qad,
-/// Portmapped, Qad4LocalPort, Config}`) but the typed set never crosses the
-/// public API — `Endpoint::watch_addr()` maps `DirectAddr` down to bare
-/// `SocketAddr`s and the typed `Socket::ip_addrs()` watcher is pub(crate).
-/// So we infer: a PUBLIC IPv4 in the live direct-addr set that we did NOT
-/// advertise ourselves must have been produced by iroh — the portmapper
-/// (UPnP/NAT-PMP/PCP) or a QAD-observed reflexive address. Both mean iroh
-/// derived/verified a public v4 route, so the inference ranks them above our
-/// own unverified advert and reports "port-mapped". Known limit: if the
-/// portmapper maps the exact ip:port we also advertised, it is
-/// indistinguishable from our own advert and reports "advertised"
-/// (understated, never overstated).
+/// "port-mapped" is the router's word: it passes a port of its own on to this
+/// computer (port_map.rs, [`ReachState::given`]).
+///
+/// PROVENANCE INFERENCE (documented per R1): iroh can come upon a public IPv4
+/// as well. iroh 1.0.1 tags every direct address internally with its origin
+/// (`DirectAddrType::{Local, Qad, Portmapped, Qad4LocalPort, Config}`) but the
+/// typed set never crosses the public API — `Endpoint::watch_addr()` maps
+/// `DirectAddr` down to bare `SocketAddr`s and the typed `Socket::ip_addrs()`
+/// watcher is pub(crate). So we infer: a PUBLIC IPv4 in the live direct-addr
+/// set that we did NOT advertise ourselves must have been produced by iroh — an
+/// interface of this computer that has it, or a QAD-observed reflexive address
+/// (with a relay in `SSF_RELAYS`). Both mean iroh derived/verified a public v4
+/// route, so the inference ranks them above our own unverified advert and
+/// reports "port-mapped".
 pub fn classify_reachability(reach: &ReachState, live_direct_addrs: &[String]) -> String {
     if reach.cgnat_detected.load(std::sync::atomic::Ordering::Relaxed) {
         return "cgnat".to_string();
     }
+    let given = reach.given.lock().unwrap().as_ref().and_then(port_map::Given::public);
     let advertised = reach.self_advertised.lock().unwrap().clone();
     for addr_str in live_direct_addrs {
         if let Ok(sock) = addr_str.parse::<SocketAddr>() {
             if let std::net::IpAddr::V4(v4) = sock.ip() {
-                if ipv4_is_public(v4) && !advertised.contains(&sock) {
+                if ipv4_is_public(v4) && (given == Some(sock) || !advertised.contains(&sock)) {
                     return "port-mapped".to_string();
                 }
             }
@@ -2417,6 +2478,7 @@ async fn node_main() -> Result<()> {
     // Build Endpoint incorporating ALPN "ssf" (B3 fix) and persistent SecretKey (C1 fix)
     let mut builder = IrohEndpoint::builder(Minimal)
         .secret_key(secret_key.clone())
+        .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled) // 🔓 port_map.rs asks the router, and goes on asking
         .alpns(vec![b"ssf".to_vec(), iroh_blobs::ALPN.to_vec()]); // Ensure B3 is resolved so we do not reject inbound ALPN; 📦 the blob lane's beside it
 
     // Configure relay map from SSF_RELAYS (comma-separated URLs).
@@ -2546,11 +2608,12 @@ async fn node_main() -> Result<()> {
             Some("auto".to_string())
         }
         Ok(raw) if matches!(raw.trim().to_ascii_lowercase().as_str(), "off" | "none" | "0" | "") => {
-            println!("📌 External-address advertising OFF (SSF_EXTERNAL_ADDRS={}) — no public address is advertised", raw.trim());
+            println!("📌 External-address advertising OFF (SSF_EXTERNAL_ADDRS={}) — no public address is advertised, and the router is asked for no port", raw.trim());
             None
         }
         Ok(raw) => Some(raw),
     };
+    let asks_router = external_addrs_cfg.is_some();
     let mut auto_ports: Vec<Option<u16>> = Vec::new();
     if let Some(raw) = external_addrs_cfg {
         for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -2566,6 +2629,7 @@ async fn node_main() -> Result<()> {
                 match entry.parse::<SocketAddr>() {
                     Ok(sock) => {
                         builder = builder.external_addr(sock);
+                        reach.count(sock);
                         // R1: record explicit PUBLIC v4 entries as self-advertised so
                         // classify_reachability reports them "advertised" (unverified
                         // claim) instead of misinferring "port-mapped".
@@ -2595,6 +2659,12 @@ async fn node_main() -> Result<()> {
         .find(|s| s.is_ipv4())
         .map(|s| s.port())
         .unwrap_or(DEFAULT_IROH_PORT);
+
+    // 🔓 The router is asked to pass a port on to that one (UPnP), until it
+    // does and for as long as the node runs (port_map.rs).
+    if asks_router {
+        tokio::spawn(port_map::keep(iroh_endpoint.clone(), reach.clone(), bound_v4_port));
+    }
 
     // 🌐 The node's own client on the Mainline DHT (the address lookup keeps
     // its client to itself), by the same way in, whenever the DHT is on: the
@@ -3300,15 +3370,15 @@ async fn node_main() -> Result<()> {
     });
     tokio::spawn(tell_links_loop(hub.clone()));
 
-    // 🏠 The house's loop (house.rs), and its step-down on a stop signal
-    // (house_stop_on_signal): the tables it runs go on Friendly with no void.
+    // 🏠 The house's loop (house.rs). On a stop signal it steps down
+    // (stop_on_signal): the tables it runs go on Friendly with no void.
     if hub.house.is_some() {
         let hub_house = hub.clone();
         tokio::spawn(async move {
             house_loop(hub_house).await;
         });
-        tokio::spawn(house_stop_on_signal(hub.clone()));
     }
+    tokio::spawn(stop_on_signal(hub.clone()));
 
     // 📌 #315: the board-bundle lane — seal this node's rooms' boards, tell
     // every connected peer what we carry, hand our tabs what others sealed.
@@ -3332,7 +3402,7 @@ async fn node_main() -> Result<()> {
 
     // Start background HTTP API for local certificate fingerprint requests.
     // The endpoint handle lets each request refresh direct-addr hints LIVE —
-    // portmapper mappings, QAD-observed and external addresses appear minutes
+    // the router's port, QAD-observed and external addresses appear minutes
     // after startup and must reach invites (🐛 0.16.0: hints were a stale
     // startup snapshot, so port-mapped public addresses never made it out).
     let hub_http = hub.clone();
@@ -7412,15 +7482,16 @@ async fn stop_signal_again(first: std::time::Instant) -> &'static str {
     }
 }
 
-/// On the first stop signal, step the house down and stop; on a second
-/// ([`STOP_AGAIN_AFTER_MS`] or more later), or past [`HOUSE_STOP_MS`], stop
-/// at once. A step-down that fails still stops the node: the signal's
-/// handler took the place of the default one.
-async fn house_stop_on_signal(hub: SharedHub) {
+/// On the first stop signal, step the house down, give the router its port
+/// back (port_map.rs) and stop; on a second ([`STOP_AGAIN_AFTER_MS`] or more
+/// later), or past [`HOUSE_STOP_MS`], stop at once. A step-down that fails
+/// still stops the node: the signal's handler took the place of the default
+/// one.
+async fn stop_on_signal(hub: SharedHub) {
     let why = stop_signal().await;
     let first = std::time::Instant::now();
     println!("🏠 {why}: stepping the house down");
-    let stepping = tokio::spawn(async move { house_step_down(&hub, HOUSE_STOP_MS - 500).await });
+    let stepping = tokio::spawn(async move { tokio::join!(house_step_down(&hub, HOUSE_STOP_MS - 500), port_map::give_back(&hub.reach)).0 });
     tokio::select! {
         done = stepping => match done {
             Ok(wrote) => println!("🏠 House stepped down ({wrote} record(s)) — stopping"),
@@ -10048,7 +10119,7 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                 let (wallet_view, wallet_address) = wallet_switch_view(&hub_clone);
                 let fp_json = {
                     // 🐛 0.16.0 fix: refresh direct-addr hints from the LIVE endpoint
-                    // view on every request. Portmapper mappings, QAD-observed and
+                    // view on every request. The router's port, QAD-observed and
                     // external addresses appear AFTER startup; a boot-time snapshot
                     // meant invites never carried the public-reachable addresses.
                     let live_direct_addrs: Vec<String> = iroh_snapshot
@@ -10062,7 +10133,7 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                         fp.iroh_direct_addrs = live_direct_addrs;
                     }
                     // R1: reachability is classified LIVE per request too —
-                    // the auto loop and the portmapper both change state
+                    // the auto loop and port_map.rs both change state
                     // minutes after startup.
                     fp.reachability = classify_reachability(&hub_clone.reach, &fp.iroh_direct_addrs);
                     // #231 P6b: whether this node hands out its card, live too
@@ -10130,7 +10201,8 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                 // local process sends no Origin; a page must be one the API
                 // grants, so no website can make the house leave.
                 let (status, body) = if origin_header.is_none() || origin_ok {
-                    let wrote = house_step_down(&hub_clone, 900).await;
+                    // 🔓 The router gets its port back meanwhile.
+                    let (wrote, ()) = tokio::join!(house_step_down(&hub_clone, 900), port_map::give_back(&hub_clone.reach));
                     ("200 OK", format!("{{\"ok\":true,\"wrote\":{wrote}}}"))
                 } else {
                     ("403 Forbidden", "{\"ok\":false}".to_string())

@@ -350,8 +350,8 @@ pub(crate) fn own_ips_of(live: impl IntoIterator<Item = SocketAddr>, dht_vote: O
 /// filters by port lets the knocker's packets in only if they come from it.
 ///
 /// - A public IPv4 address in the endpoint's live view (`live`) that the node
-///   did not advertise itself (`advertised`) is one iroh got from the router
-///   (a port mapping) or was shown by a peer: the mapping itself. Its port.
+///   did not advertise itself (`advertised`) is one that the router named
+///   (port_map.rs) or a peer showed iroh: the mapping itself. Its port.
 /// - Else a public IPv4 address the node advertised and still does: the
 ///   operator's port where one was named (`SSF_EXTERNAL_ADDRS=ip:port` or
 ///   `auto:port`), the bound port otherwise.
@@ -1957,8 +1957,8 @@ mod tests {
         // The operator named the outside port: the router maps 44442 to 55555.
         let named = sock(203, 0, 113, 9, 55555);
         assert_eq!(knock_port(&[lan, named], &HashSet::from([named]), 44442, public), 55555);
-        // iroh got a mapping from the router that the node did not advertise:
-        // it is the mapping itself, and wins over what the node only claimed.
+        // The router passes a port on that the node did not advertise: it is
+        // the mapping itself, and wins over what the node only claimed.
         let mapped = sock(203, 0, 113, 9, 61001);
         assert_eq!(knock_port(&[lan, auto, mapped], &HashSet::from([auto]), 44442, public), 61001);
         assert_eq!(knock_port(&[mapped, auto], &HashSet::from([auto]), 44442, public), 61001);

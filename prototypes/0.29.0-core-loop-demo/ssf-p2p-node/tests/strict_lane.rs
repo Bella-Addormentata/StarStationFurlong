@@ -41,13 +41,11 @@
 //!
 //! The node is pointed at nothing but the listener: the pin alone
 //! (`SSF_CHIA_PIN_ONLY=1`, so no introducer and no public peer), no Mainline
-//! DHT, no mDNS, no public-address echo, no relay and a random iroh port.
-//! iroh's port mapper stays on, since no `SSF_*` variable turns it off: when
-//! the endpoint binds, it asks the local network's gateway for a mapping
-//! (UPnP, NAT-PMP or PCP), and that never reaches the listener. The test's
-//! own `SSF_*` variables are not passed on, so a developer's or CI's
-//! `SSF_CHIA_NETWORK`, or any other, cannot change what is tested: each run
-//! names its network itself, or names none on purpose.
+//! DHT, no mDNS, no public-address echo, no relay, no port asked of the local
+//! network's router and a random iroh port. The test's own `SSF_*` variables
+//! are not passed on, so a developer's or CI's `SSF_CHIA_NETWORK`, or any
+//! other, cannot change what is tested: each run names its network itself, or
+//! names none on purpose.
 #![cfg(all(feature = "chia-publish", feature = "torrent"))]
 
 use std::fs::File;

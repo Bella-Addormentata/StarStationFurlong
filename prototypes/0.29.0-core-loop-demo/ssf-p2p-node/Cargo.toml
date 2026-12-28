@@ -10,8 +10,11 @@ description = "Sovereign P2P Swarm Node & WebTransport Router (Phase 2 P2P Backb
 # Standard sovereign realtime stack (v006 §12.1 pins)
 wtransport = { version = "0.6", features = ["quinn"] }
 # Compile iroh with default-features = false to prevent linking a excessive number of exported DLL symbols on Windows GNU, avoiding E0432 / export ordinal overflows
-# "portmapper" restores UPnP/NAT-PMP/PCP (reachability rung 1) that default-features = false silently dropped.
-iroh = { version = "1", default-features = false, features = ["tls-ring", "portmapper"] }
+# "portmapper" (UPnP/NAT-PMP/PCP) is not asked for here, but the two address lookups below bring it in with iroh's default features. main.rs switches it off: port_map.rs asks the router.
+iroh = { version = "1", default-features = false, features = ["tls-ring"] }
+# 🔓 A port on the router (port_map.rs, UPnP): the library that iroh's own
+# portmapper uses.
+igd-next = { version = "0.17", features = ["aio_tokio"] }
 # Sovereign zero-server discovery: publish/resolve node addresses via the BitTorrent Mainline DHT.
 iroh-mainline-address-lookup = "0.4"
 # 🚪 The DHT knock (dht_knock.rs) announces and looks up peers on the same DHT,
