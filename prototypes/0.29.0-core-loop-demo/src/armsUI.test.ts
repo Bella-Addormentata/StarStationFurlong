@@ -1803,12 +1803,12 @@ describe('🏬 a rack', () => {
       deps.around.left = () => 2;
       stand(0.5, -1.3, 0);
       await run(0.6);
-      expect(says()).toMatch(/The ship cannot carry what is in this crate\. ↻ TURN$/);
+      expect(says()).toMatch(/The ship cannot carry what is in it\. ↻ TURN$/);
       const was = arms.shown()!.load!.turn ?? 0;
       await bar.press('turn');
       expect(arms.shown()!.load!.turn).toBe((was + 1) % 4);
       await arms.setItDown('rack:0');
-      expect([player.getDevicePhase(), last(), onIt()]).toEqual(['NONE', 'The ship cannot carry what is in this crate.', 'crate-x']);
+      expect([player.getDevicePhase(), last(), onIt()]).toEqual(['NONE', 'The ship cannot carry what is in it.', 'crate-x']);
       deps.around.left = left;
     });
   });

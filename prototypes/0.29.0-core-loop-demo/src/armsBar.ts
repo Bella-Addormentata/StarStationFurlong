@@ -13,6 +13,7 @@ import { cargoList } from './cargo';
 import { MAX_CRATES } from './crates';
 import { goesTo } from './freight';
 import type { FurnitureKind } from './furniture';
+import { fluidList } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
 import { oreAndMore, oreTotal, upper } from './ore';
 import type { OreCount } from './ore';
@@ -23,7 +24,7 @@ const COMING = 'This room is still coming in: try again in a moment.';
 const BARE = 'Nobody has furnished this module yet. Its owner has to come here first.';
 const ELSEWHERE = 'You are using your arms in another tab with this game. Go on there, or close that one.';
 const JACK_CAN = 'A pallet jack can lift it: get one on the PACK page of your phone.';
-export const MANY_CRATES = `There are ${MAX_CRATES} crates on the floor of this room already. There may be room for more in a rack.`;
+export const MANY_CRATES = `There are ${MAX_CRATES} crates and gas cans on the floor of this room already. There may be room for more crates in a rack.`;
 
 /** Why it stays where it is. */
 export const staysWords = (why: Stays): string => ({
@@ -37,7 +38,7 @@ export const staysWords = (why: Stays): string => ({
   fixed: 'That has to stay where it is.',
   big: `That is too big to carry in your arms. ${JACK_CAN}`,
   heavy: `That crate is too heavy for your arms, with more than ${ARMS_UNITS} units in it. ${JACK_CAN}`,
-  shut: 'That crate is not yours to open, so it stays here.',
+  shut: 'That is not yours to open, so it stays here.',
   'not yours': 'Only who may edit this room can pick up its furniture.',
   drawers: 'There is something in a drawer under that bed, so it stays here.',
   crates: 'There is something in that rack. Take that out first.',
@@ -58,7 +59,7 @@ export const notDownWords = (why: NotDown): string => ({
   many: MANY_CRATES,
   racks: NOT_FOR_YOU,
   share: 'This room gets a share of what goes in its racks, and this crate is not yours to open. Set it down on the floor.',
-  load: 'The ship cannot carry what is in this crate.',
+  load: 'The ship cannot carry what is in it.',
   'no floor': 'There is no room for it here.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays with you.',
 }[why]);
@@ -69,12 +70,12 @@ export function noSeatWords(held: Held, what: string): string {
   return `${held.load ? 'Set down what is on your pallet jack, and let go of it,' : 'Let go of your pallet jack'} before you ${what}.`;
 }
 
-/** What there is to know of the thing in one's arms: a crate with what is in it, 📮 and where it
- *  goes. */
+/** What there is to know of the thing in one's arms: a crate with what is in it, 🛢️ or a gas can,
+ *  📮 and where it goes. */
 function carriedWords(held: Held): string {
   const { ore, label } = held.crate ?? {};
   const to = label && goesTo(label);
-  return armsWords(held) + (ore && oreTotal(ore) > 0 ? ` with ${cargoList(ore)}` : '') + (to ? ` for ${esc(to.name)}` : '');
+  return armsWords(held) + (ore && oreTotal(ore) > 0 ? ` with ${(held.kind === 'gas-can' ? fluidList : cargoList)(ore)}` : '') + (to ? ` for ${esc(to.name)}` : '');
 }
 
 /** What a player has with them, and how. (HTML.) */

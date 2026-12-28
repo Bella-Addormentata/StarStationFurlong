@@ -46,7 +46,7 @@ describe('the panel at a rack', () => {
   });
 
   it('says why that can not be put in, and why nothing came of a button', () => {
-    expect([words({ held, why: 'load' }), buttons({ held, why: 'load' })]).toEqual([expect.stringMatching(/iron ore\. The ship cannot carry what is in this crate\. BAY 1 free BAY 2/), []]);
+    expect([words({ held, why: 'load' }), buttons({ held, why: 'load' })]).toEqual([expect.stringMatching(/iron ore\. The ship cannot carry what is in it\. BAY 1 free BAY 2/), []]);
     expect(words({ why: 'empty' })).not.toContain('nothing in your arms');
     expect(words({ refused: 'Somebody else was faster.' })).toMatch(/NEW CRATE Somebody else was faster\.$/);
   });

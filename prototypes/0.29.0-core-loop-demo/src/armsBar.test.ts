@@ -38,7 +38,7 @@ it('says what is on a pallet jack, or has the player lift something, or let go o
 it('says why it stays there, and offers nothing that would not work', () => {
   for (const [held, what] of [[crate(), '✋ In your arms'], [jack(crate()), '🛒 On your pallet jack']] as const) {
     const state = { held, why: 'load' } as const;
-    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. The ship cannot carry what is in this crate. ↻ TURN`, ['turn']]);
+    expect([words(state), buttons(state)]).toEqual([`${what}: an empty crate. The ship cannot carry what is in it. ↻ TURN`, ['turn']]);
   }
 });
 

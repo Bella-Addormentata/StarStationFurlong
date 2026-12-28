@@ -11,6 +11,7 @@ import type { Held } from './arms';
 import { showCrate } from './crateBuild';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
+import { showCan } from './gasCanBuild';
 import { isAlong } from './jackFloor';
 import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
@@ -123,7 +124,7 @@ function longBoard(piece: THREE.Object3D, kind: FurnitureKind, turn: Rot): HeldV
 /** A piece on its way, as it stands in a room, at the origin; and how to let go of it. */
 export function buildPiece({ kind, crate, turn = 0 }: Held): { piece: THREE.Group; dispose(): void } {
   const piece = mountedGroup({ id: 'in-arms', kind, pos: { x: 0, z: 0 }, rot: turn, movable: true });
-  if (crate) showCrate(piece, crate);
+  if (crate) (kind === 'gas-can' ? showCan : showCrate)(piece, crate);
   const lights: THREE.Light[] = [];
   piece.traverse((part) => {
     if (part instanceof THREE.Light) lights.push(part);

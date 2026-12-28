@@ -410,7 +410,7 @@ export class ArmsUI {
       }, this.deps.around);
       if (typeof down !== 'string') {
         if (was) this.glides.push(new Glide(down.id, was));
-        if (down.came) showHint(arrivedWords(down.what.crate!.label, down.got, down.rest), oreTotal(down.rest) > 0 ? 8000 : 5000);
+        if (down.came) showHint(arrivedWords({ id: down.id, label: down.what.crate!.label }, down.got, down.rest), oreTotal(down.rest) > 0 ? 8000 : 5000);
       } else if (still()) showHint(into && down === 'no floor' ? staysWords('gone') : notDownWords(down));
     } finally {
       this.busy = false;

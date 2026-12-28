@@ -85,6 +85,10 @@ export interface DigBook {
   /** 📦 Units in the ship's crates, 🧱 and of its building materials: they count
    *  towards that too. None unless it says. */
   cargo?: number;
+  /** 🛢️ And what that in its gas cans comes to. (Not with the others: a game that knows of no
+   *  cans finds the book out of date where those are not as many as it counts, and the two
+   *  games would write it anew after each other for good.) */
+  cans?: number;
   /** By their charging docks. */
   robots: Record<string, Digger>;
 }
@@ -126,7 +130,7 @@ export function inHopper({ got, out }: Pick<Digger, 'got' | 'out'>): OreCount {
 }
 
 /** Units that a ship with so many tiles of floor can carry: the ore in all its
- *  robots' hoppers, what is in its crates, and the building materials that no
+ *  robots' hoppers, what is in its crates 🛢️ and gas cans, and the building materials that no
  *  build aboard will use, together. What the players have in their packs is their
  *  own, and comes on top. */
 export function loadLimit(tiles: number | undefined): number {
@@ -134,8 +138,8 @@ export function loadLimit(tiles: number | undefined): number {
 }
 
 /** Units in all the hoppers aboard, and beside them. */
-export function loadOf({ robots, cargo = 0 }: Pick<DigBook, 'robots' | 'cargo'>): number {
-  return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), cargo);
+export function loadOf({ robots, cargo = 0, cans = 0 }: Pick<DigBook, 'robots' | 'cargo' | 'cans'>): number {
+  return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), cargo + cans);
 }
 
 /** What a ship has aboard, of what it can carry. */
@@ -143,10 +147,11 @@ export interface ShipLoad {
   /** Robots set to digging. */
   robots: number;
   units: number;
-  /** How many of those are ore in its crates, 🧱 and how many are building materials, in
-   *  crates or not. */
+  /** How many of those are ore in its crates, 🧱 how many are building materials, in crates or
+   *  not, 🛢️ and how many are in gas cans, if any are. */
   crates: number;
   parts: number;
+  cans?: number;
   limit: number;
 }
 
@@ -292,8 +297,9 @@ export interface ShipNow {
   stay: ShipStay;
   /** Tiles of floor it has. */
   tiles: number;
-  /** 📦 Units in its crates, 🧱 and of its building materials. */
+  /** 📦 Units in its crates, 🧱 and of its building materials, 🛢️ and in its gas cans. */
   cargo: number;
+  cans?: number;
   /** Is there a charging dock by that name aboard? */
   hasDock(dock: string): boolean;
 }
@@ -310,7 +316,7 @@ function siteNow(book: DigBook | null, stay: ShipStay): DigSite | null {
  *  another ore; a dock that went or came back; a ship come to the rocks, or gone
  *  from them, of another size, or with more or less aboard beside what they dug; or
  *  a new day's rocks? */
-export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, hasDock }: ShipNow, now: number): boolean {
+export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, cans = 0, hasDock }: ShipNow, now: number): boolean {
   if (!book) return crew.size > 0;
   const robots = Object.entries(book.robots);
   if (robots.some(([dock, r]) => !!r.gone === hasDock(dock))) return true;
@@ -318,7 +324,7 @@ export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, hasD
   if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
   if (crew.size === 0) return false;
   const site = siteOf(book);
-  return site !== siteNow(book, stay) || book.tiles !== tiles || (book.cargo ?? 0) !== cargo
+  return site !== siteNow(book, stay) || book.tiles !== tiles || (book.cargo ?? 0) !== cargo || (book.cans ?? 0) !== cans
     || (site !== null && rockDay(book.at) < rockDay(now));
 }
 
@@ -332,7 +338,7 @@ export function bookIsOld(book: DigBook | null, { crew, stay, tiles, cargo, hasD
  * `name` is one for a ship that has none yet.
  */
 export function bookAt(
-  book: DigBook | null, now: number, { crew, stay, tiles, cargo, hasDock, world, name }: ShipNow & { world: DigWorld; name(): string },
+  book: DigBook | null, now: number, { crew, stay, tiles, cargo, cans = 0, hasDock, world, name }: ShipNow & { world: DigWorld; name(): string },
 ): DigBook {
   const here = siteNow(book, stay);
   const lands = here !== null && book !== null && siteOf(book) !== here;
@@ -358,7 +364,7 @@ export function bookAt(
     if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false, ...(!hasDock(dock) && { gone: true }) }]);
   }
   return {
-    v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), tiles, ...(cargo > 0 && { cargo }),
+    v: 1, ships: was?.ships ?? [name()], at, left, ...(here === 'moon' && { site: here }), tiles, ...(cargo > 0 && { cargo }), ...(cans > 0 && { cans }),
     robots: Object.fromEntries(robots),
   };
 }
@@ -421,7 +427,7 @@ export function asDigBook(value: unknown): DigBook | null {
   const left = moon ? null : b.left && Math.floor(b.left);
   return {
     v: 1, ships, at: Math.floor(b.at), left, ...(moon && { site: 'moon' as const }), ...(isUnits(b.tiles) && { tiles: b.tiles }),
-    ...(isUnits(b.cargo, MOST_CRATED) && { cargo: b.cargo }), robots: Object.fromEntries(robots),
+    ...(isUnits(b.cargo, MOST_CRATED) && { cargo: b.cargo }), ...(isUnits(b.cans, MOST_CRATED) && { cans: b.cans }), robots: Object.fromEntries(robots),
   };
 }
 

@@ -2092,7 +2092,7 @@ function heardPower(news: unknown): PowerNews | undefined {
 }
 
 /** 🔋🌫️ …and the last word on one of its gases, likewise. */
-function heardGas(news: unknown): GasWord | undefined {
+export function heardGas(news: unknown): GasWord | undefined {
   const word = cleanWord(news);
   return word && isGossipTime(word.at) ? word : undefined;
 }

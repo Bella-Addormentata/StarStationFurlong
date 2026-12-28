@@ -72,7 +72,7 @@ function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, 
   const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${quote}`, undefined, '#2fe6a0'));
   const full = ([no, crate]: [number, Crate | null]): string => row(
     bayName(no),
-    crate ? `${esc(crateTitle(crate.label, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',
+    crate ? `${esc(crateTitle(crate, me))}<br>${oreTotal(crate.ore) === 0 ? 'empty' : `${oreTotal(crate.ore)} / ${CRATE_LIMIT}`}` : 'A CRATE',
     panelChip('GO TO IT', `go:${no}`),
   );
   const all = [...crates].sort(([a], [b]) => a - b);
@@ -88,8 +88,8 @@ function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, 
 
 function logPart({ log, me, now }: RackState): string {
   if (log.length === 0) return panelLine('Nothing went in or out so far.');
-  return log.map(({ did, at, no, what, share, by, label }) => {
-    const [who, crate, ore] = [by.key === me ? 'You' : by.name, label ? crateTitle(label, me) : 'A CRATE', cargoList(what)];
+  return log.map(({ did, at, no, what, share, by, crate: id, label }) => {
+    const [who, crate, ore] = [by.key === me ? 'You' : by.name, label ? crateTitle({ id, label }, me) : 'A CRATE', cargoList(what)];
     const inIt = ore ? `, with ${ore} in it` : ', empty';
     const words = { in: `put ${ore} in ${crate}`, out: `took ${ore} out of ${crate}`, put: `put ${crate} in${inIt}`, took: `took ${crate} out${inIt}` }[did];
     return panelLine(`<b style="color:#F0C060;">${bayName(no)}</b> · ${noteAge(at, now)}<br>${esc(`${who} ${words}.${share > 0 ? ` ${share} of that went to this room.` : ''}`)}`);

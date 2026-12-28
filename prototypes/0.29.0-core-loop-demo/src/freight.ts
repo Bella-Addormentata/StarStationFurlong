@@ -1,5 +1,5 @@
 /**
- * 📮 Freight: a crate that whose it is sends somewhere. It gets the name of a stop on it that a
+ * 📮 Freight: a crate that whose it is sends somewhere, 🛢️ or a gas can. It gets the name of a stop on it that a
  * ferry calls at, and anybody who goes there may take it along, on that ferry or some other way,
  * and set it down there. (A ferry stops only while somebody rides along, so there is always a
  * player to do it.) What is in it stays shut to who may not open it.
@@ -21,9 +21,9 @@
  * Pure: no DOM, no docs. Pinned by freight.test.ts.
  */
 
-import { cargoList } from './cargo';
-import { asNamed, mayOpen } from './crates';
+import { asNamed, isCan, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
+import { contentsOf } from './gasCan';
 import { leastOre, noOre, oreAndMore, oreTotal } from './ore';
 import type { OreCount } from './ore';
 
@@ -112,32 +112,39 @@ export function goesWords(crate: Pick<Crate, 'label' | 'ore'>): string {
 export type FreightNews =
   /** The ship that they are in is where these are to go. */
   | { kind: 'here'; place: Place; crates: readonly Crate[] }
-  /** Somebody took a crate of theirs along, or set it down where it goes. */
-  | { kind: 'took' | 'there'; place: Place; who: Named };
+  /** Somebody took a crate of theirs along, or set it down where it goes: the one with this id. */
+  | { kind: 'took' | 'there'; id: string; place: Place; who: Named };
+
+/** "crates", "gas cans", or both. */
+export function namesOf(crates: ReadonlyArray<Pick<Crate, 'id'>>): string {
+  const cans = crates.filter(({ id }) => isCan(id)).length;
+  return cans === 0 ? 'crates' : cans === crates.length ? 'gas cans' : 'crates and gas cans';
+}
 
 export function freightWords(news: FreightNews, me: string): string {
   const { name } = news.place;
-  if (news.kind !== 'here') return news.kind === 'took' ? `📮 ${news.who.name} took your crate for ${name} along.` : `📮 ${news.who.name} brought your crate to ${name}.`;
-  const [{ label: { by } }, ...more] = news.crates;
+  if (news.kind !== 'here') return `📮 ${news.who.name} ${news.kind === 'took' ? `took your ${nameOf(news.id)} for ${name} along` : `brought your ${nameOf(news.id)} to ${name}`}.`;
+  const [{ id, label: { by } }, ...more] = news.crates;
   const pays = news.crates.map((crate) => oreAndMore(paysTo(crate, me))).filter((pay) => pay !== '');
   return more.length > 0
-    ? `📮 ${news.crates.length} crates in here are for this stop, ${name}. Take one along as you go out${pays.length > 0 ? `: ${pays.length === news.crates.length ? 'they all pay' : pays.length === 1 ? 'one of them pays' : `${pays.length} of them pay`} something` : ''}.`
-    : `📮 ${by.key === me ? 'Your' : `${by.name}'s`} crate is for this stop, ${name}. Take it along as you go out${pays.length > 0 ? `, and you get ${pays[0]}` : ''}.`;
+    ? `📮 ${news.crates.length} ${namesOf(news.crates)} in here are for this stop, ${name}. Take one along as you go out${pays.length > 0 ? `: ${pays.length === news.crates.length ? 'they all pay' : pays.length === 1 ? 'one of them pays' : `${pays.length} of them pay`} something` : ''}.`
+    : `📮 ${by.key === me ? 'Your' : `${by.name}'s`} ${nameOf(id)} is for this stop, ${name}. Take it along as you go out${pays.length > 0 ? `, and you get ${pays[0]}` : ''}.`;
 }
 
 /** What whoever set it down where it goes is told: what they `got` for it, and what of that their
  *  pack had no room for. */
-export function arrivedWords({ by }: CrateLabel, got = noOre(), rest = noOre()): string {
+export function arrivedWords({ id, label: { by } }: Pick<Crate, 'id' | 'label'>, got = noOre(), rest = noOre()): string {
   const [has, waits] = [oreAndMore(got), oreTotal(rest) > 0 ? restWords(rest) : ''];
-  return `📮 ${by.name}'s crate has arrived. Thank you for bringing it!${has ? ` You got ${has} for that.` : ''}${waits && ` Your pack is full: ${waits}`}`;
+  return `📮 ${by.name}'s ${nameOf(id)} has arrived. Thank you for bringing it!${has ? ` You got ${has} for that.` : ''}${waits && ` Your pack is full: ${waits}`}`;
 }
 /** What still waits for a player where they earned it. */
 export const restWords = (rest: OreCount): string => `${oreAndMore(rest)} that you earned ${oreTotal(rest) === 1 ? 'waits' : 'wait'} for you here, on the PACK page of your phone.`;
 
 /** What a player is told of a crate that is for them, or their own, which somebody brought here,
  *  or that is on its way somewhere else; '' for any other. */
-export function sentWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, me: string): string {
+export function sentWords(crate: Pick<Crate, 'id' | 'label' | 'ore'>, me: string): string {
+  const [{ id, label }, has] = [crate, contentsOf(crate)];
   const { by, to, came } = label;
-  if (came) return isBrought(label) ? `📮 ${came.name} brought ${by.key === me ? 'your crate here' : `you a crate from ${by.name}`}: ${cargoList(ore)}.${paidWords(label)}` : '';
-  return to ? `📮 ${by.name} sends you a crate to ${to.name}: ${cargoList(ore)}.` : '';
+  if (came) return isBrought(label) ? `📮 ${came.name} brought ${by.key === me ? `your ${nameOf(id)} here` : `you a ${nameOf(id)} from ${by.name}`}: ${has}.${paidWords(label)}` : '';
+  return to ? `📮 ${by.name} sends you a ${nameOf(id)} to ${to.name}: ${has}.` : '';
 }

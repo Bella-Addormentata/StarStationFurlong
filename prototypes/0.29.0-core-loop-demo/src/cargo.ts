@@ -10,6 +10,7 @@
  * Pure: no DOM, no docs. Pinned by cargo.test.ts.
  */
 
+import type { Fluid } from './gasCan';
 import { MATERIALS, eachKind } from './moduleBuild';
 import type { MaterialKind, Materials } from './moduleBuild';
 import { ORES, listed, noOre } from './ore';
@@ -20,8 +21,9 @@ import type { OreCount, OreKind } from './ore';
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
 export type CargoKind = OreKind | PartKind;
 
-/** A count of what is in a crate: of every ore, and of the building materials that there are. */
-export type Cargo = OreCount & { [kind in PartKind]?: number };
+/** A count of what is in a crate: of every ore, and of the building materials that there are. 🛢️ Or
+ *  of what is in a gas can (gasCan.ts), into which nothing of that ever goes. */
+export type Cargo = OreCount & { [kind in PartKind | Fluid]?: number };
 
 export interface CargoInfo {
   kind: CargoKind;

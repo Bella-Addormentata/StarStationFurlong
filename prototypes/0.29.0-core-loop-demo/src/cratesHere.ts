@@ -5,6 +5,10 @@
  * for who may edit the room, or takes them out of it for the room, which is for who may open
  * the crate. So a crate that is taken somewhere else in between brings them there.
  *
+ * 🛢️ What goes in and out of a gas can is not in here, as none of it is ever in a pack
+ * (gasCanHere.ts); but who has one, who may open it, where it stands and where it is sent is
+ * the same as for a crate.
+ *
  * What moves is written in the player's pack first, the ore and the count at once (orePack.ts
  * moveCrated), and the room's records follow: right after, or on the next visit, should this
  * one be cut off in between (settleCrates). Nothing is done on a copy of the room from before
@@ -17,7 +21,7 @@
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, inCrate, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -36,7 +40,9 @@ import type { Along } from './orePack';
 import { bayWith } from './racksHere';
 import { matOf, twinOf } from './swaps';
 import { noteMade as noteSwap } from './swapsDoc';
+import { noteTaps, tapsOf } from './tapsDoc';
 import { alongIn, alongOut, dueHere, goesAway, mayUse, noteAtRack, noteGiven } from './warehouseHere';
+import { meltedOf, noteMelted, noteTook, tookOf } from './waterDoc';
 
 /** How much was moved; or why nothing was: the room is still on its way, or the pack can't
  *  be kept. */
@@ -83,8 +89,9 @@ export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, get
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
  *  building materials already. Those go into nothing but a crate. 🏬 And into one in a rack
- *  nothing goes of whoever may not use that.) */
+ *  nothing goes of whoever may not use that, 🛢️ and nothing of a pack into a gas can.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
+  if (isCan(crate.id)) return 0;
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;
@@ -95,14 +102,25 @@ export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: At
 
 const partOf = (kind: CargoKind): keyof Materials | undefined => CARGO.find((one) => one.kind === kind)?.part;
 
+/** 💧🛢️ By what name the module's water knows what this pack's player took from it in gas cans, and
+ *  poured in out of those: beside what came out of the pack itself, in the same map, which every
+ *  game adds up that knows of water (waterDoc.ts). */
+const cansOf = (pack: string): string => `${pack}.can`;
+
 /** The room's word for what of its materials one pack's player put into crates here and took
- *  out of them, counted as in a crate. */
-function knownParts(pack: string): CrateCount {
+ *  out of them, counted as in a crate, 🛢️ and the same for its tanks and gas cans. */
+export function knownParts(pack: string): CrateCount {
   const { used, back } = cratedParts(pack);
-  return { in: asCargo(used), out: asCargo(back) };
+  const water = (units: number): Cargo => ({ ...noOre(), water: units });
+  return [tapsOf(pack), { in: water(tookOf(cansOf(pack))), out: water(meltedOf(cansOf(pack))) }].reduce(moreCount, { in: asCargo(used), out: asCargo(back) });
 }
 
-const noteParts = (pack: string, all: CrateCount): void => noteCratedParts(pack, { used: partsIn(all.in), back: partsIn(all.out) });
+export function noteParts(pack: string, all: CrateCount): void {
+  noteCratedParts(pack, { used: partsIn(all.in), back: partsIn(all.out) });
+  noteTaps(pack, all);
+  noteTook(cansOf(pack), all.in.water ?? 0);
+  noteMelted(cansOf(pack), all.out.water ?? 0);
+}
 
 /** Do this once it is this tab's turn at the pack, and ask all there is to ask only then: another
  *  tab may have been first. 'coming' where the room is still on its way, or the player has left
@@ -235,15 +253,17 @@ export type FindSpot = (item: FurnitureItem) => { x: number; z: number; rot?: Ro
  *  yet, it has as many as it can take, or there is no floor left for one. */
 export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
 
-/** Put a crate down: an empty one of the player's own that was put away, or a new one. Its
- *  id. (📮 One that somebody took along is not to be forgotten before they hear of it.) */
-export const newCrate = (find: FindSpot, now = Date.now()): { id: string } | NotOut => putOut(freeCrate(), { by: me(), at: now, opens: [] }, find);
+/** Put a crate down, 🛢️ or a gas can: an empty one of the player's own that was put away, or a new
+ *  one. Its id. (📮 One that somebody took along is not to be forgotten before they hear of it.) */
+export const newCrate = (find: FindSpot, now = Date.now(), of: 'crate' | 'can' = 'crate'): { id: string } | NotOut =>
+  putOut(freeCrate(of), { by: me(), at: now, opens: [] }, find);
 
-function freeCrate(): string {
-  const again = crates().find((crate) => isCrate(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
-  return again?.id ?? newName();
+function freeCrate(of: 'crate' | 'can' = 'crate'): string {
+  const isOne = of === 'can' ? isCan : isCrate;
+  const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
+  return again?.id ?? newName(of);
 }
-export const newName = (): string => `crate-${Math.random().toString(36).slice(2, 12)}`;
+export const newName = (of: 'crate' | 'can' = 'crate'): string => `${of}-${Math.random().toString(36).slice(2, 12)}`;
 
 /** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
  *  one that they left here before if there is room in it, or else a new one. Where there is no
@@ -285,14 +305,14 @@ function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } |
   return { id };
 }
 
-/** Where a crate, 🎁 a sack or 🤝 a mat that is called this would stand. */
+/** Where a crate, 🛢️ a gas can, 🎁 a sack or 🤝 a mat that is called this would stand. */
 export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut {
   if (!roomStateHere()) return 'coming';
   // (It would never get any furniture of its own, with a crate in it.)
   if (furnitureDocSize() === 0) return 'bare';
   const item: FurnitureItem = { id, kind: crateKind(id), pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(item);
-  if (isCrate(id) && spot?.bay === undefined && isFullOfCrates()) return 'many';
+  if ((isCrate(id) || isCan(id)) && spot?.bay === undefined && isFullOfCrates()) return 'many';
   return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 

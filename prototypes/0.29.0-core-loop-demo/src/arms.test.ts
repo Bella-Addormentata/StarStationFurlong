@@ -34,7 +34,7 @@ describe('what a pallet jack can lift', () => {
   const heavy = KINDS.filter((kind) => isLiftable(kind) && !isLight(kind));
 
   it('is whatever fits in the arms, and what stands on the floor and goes through a door of 2 m', () => {
-    expect(heavy).toHaveLength(30);
+    expect(heavy).toHaveLength(31);
     expect(KINDS.filter((kind) => isLight(kind) && !isLiftable(kind))).toEqual([]);
     for (const kind of heavy) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];

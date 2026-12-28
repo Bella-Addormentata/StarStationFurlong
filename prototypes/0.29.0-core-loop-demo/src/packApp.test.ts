@@ -34,32 +34,32 @@ const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(ov
 
 describe('the PACK page', () => {
   it('says what is in the pack, or where to get some, and puts a crate down', () => {
-    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE A crate holds 50 units of ore, ice and building materials\. Fill it for yourself or for a friend: you say who can open it\.$/);
+    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE 🛢️ PUT A GAS CAN DOWN HERE A crate holds 50 units of ore, ice and building materials\. A gas can holds 1,000 hydrogen or oxygen, or 50 water or CO₂, out of a module’s tanks\. Fill either for yourself or for a friend: you say who can open it\.$/);
     expect(words({ pack: oreOf({ iron: 20, ice: 5 }) })).toMatch(/^YOUR PACK 25 \/ 50 ◆ 20 iron ore ◆ 5 ice ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT/);
     expect(packPageHtml(page({ pack: oreOf({ iron: 20, ice: 5 }) }))).toContain('width:50.0%');
-    expect(buttons()).toEqual(['pick', 'jack', 'new']);
+    expect(buttons()).toEqual(['pick', 'jack', 'new', 'can']);
   });
 
   it('says what is in the arms, in place of picking something up', () => {
     const arms = { kind: 'cargo-crate' as const, crate: { label: { by: bo, at: 1, opens: [] }, ore: { ...oreOf({ ice: 4 }), beam: 9 } } };
     expect(words({ arms })).toContain('✋ In your arms: a crate with 4 ice and 9 steel beams. 📦 PUT A CRATE DOWN HERE');
-    expect(buttons({ arms })).toEqual(['new']);
+    expect(buttons({ arms })).toEqual(['new', 'can']);
   });
 
   it('says what is on a pallet jack, or has something lifted with it', () => {
     const jack = { kind: 'pallet-jack' as const };
-    expect([words({ arms: jack }), buttons({ arms: jack })]).toEqual([expect.stringContaining('🛒 You have a pallet jack. 🛒 LIFT SOMETHING 📦 PUT A CRATE DOWN HERE'), ['pick', 'new']]);
+    expect([words({ arms: jack }), buttons({ arms: jack })]).toEqual([expect.stringContaining('🛒 You have a pallet jack. 🛒 LIFT SOMETHING 📦 PUT A CRATE DOWN HERE'), ['pick', 'new', 'can']]);
     const arms = { ...jack, load: { kind: 'sofa-back' as const } };
-    expect([words({ arms }), buttons({ arms })]).toEqual([expect.stringContaining('🛒 On your pallet jack: a sofa. 📦 PUT A CRATE DOWN HERE'), ['new']]);
+    expect([words({ arms }), buttons({ arms })]).toEqual([expect.stringContaining('🛒 On your pallet jack: a sofa. 📦 PUT A CRATE DOWN HERE'), ['new', 'can']]);
   });
 
   it('says why no crate came of it, in place of what one is for', () => {
     const said = words({ refused: outRefusal('no floor', 'crate') });
-    expect(said).toMatch(/📦 PUT A CRATE DOWN HERE There is no free floor for a crate here\.$/);
+    expect(said).toMatch(/🛢️ PUT A GAS CAN DOWN HERE There is no free floor for a crate here\.$/);
     expect((['coming', 'bare', 'many'] as const).map((why) => outRefusal(why, 'crate'))).toEqual([
       'This room is still coming in: try again in a moment.',
       'Nobody has furnished this module yet. Its owner has to come here first.',
-      'There are 24 crates on the floor of this room already. There may be room for more in a rack.',
+      'There are 24 crates and gas cans on the floor of this room already. There may be room for more crates in a rack.',
     ]);
   });
 
@@ -69,7 +69,7 @@ describe('the PACK page', () => {
       crate('crate-b', { label: { by: bo, at: 2, opens: 'all' } }),
     ];
     expect(words({ crates })).toMatch(/CRATES IN THIS ROOM · 2 YOUR CRATE · 9 \/ 50 7 copper ore and 2 copper pipes\. Only you can open it\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\.$/);
-    expect(buttons({ crates })).toEqual(['pick', 'jack', 'new']);
+    expect(buttons({ crates })).toEqual(['pick', 'jack', 'new', 'can']);
     expect(packPageHtml(page({ crates: [crate('crate-b', { label: { by: bo, at: 2, opens: [] } })] }))).toContain('Only Bo &lt;b&gt; can open it.');
   });
 
@@ -86,7 +86,7 @@ describe('the PACK page', () => {
     // One on the floor is listed whoever may open it.
     expect(said).toMatch(/Only Bo &lt;b&gt; can open it\. You can put something in\. BO &lt;B&gt;’S CRATE · 0 \/ 50 It is empty\. Everybody here can open it\. It stands in a rack, on top\. GO TO IT 3 of them stand in a rack and are not yours to open\.$/);
     expect(said).not.toContain('9 ice');
-    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'go:crate-a', 'go:crate-b', 'go:crate-e']);
+    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'can', 'go:crate-a', 'go:crate-b', 'go:crate-e']);
     expect(words({ crates: others.slice(0, 1), bays })).toMatch(/CRATES IN THIS ROOM · 1 1 of them stands in a rack and is not yours to open\.$/);
   });
 
@@ -101,10 +101,10 @@ describe('the PACK page', () => {
     expect(said).toMatch(/You can put something in\. 📮 It goes to Moon &lt;b&gt;\. Whoever goes there can take it along\. GO TO IT BO/);
     // Also one in a rack that isn't the player's to open.
     expect(said).toMatch(/Whoever goes there can take it along\. It stands in a rack, in bay 2\. GO TO IT YOUR CRATE · 0 \/ 50 It is empty\. Only you can open it\. 📮 Cy brought it here\.$/);
-    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'go:crate-a', 'go:crate-b']);
+    expect(buttons({ crates, bays })).toEqual(['pick', 'jack', 'new', 'can', 'go:crate-a', 'go:crate-b']);
     // One that is put away with something in it is nowhere to be picked up.
     const away = { crates: [crate('crate-a', { ore: oreOf({ ice: 1 }), stands: false, label: { by: ann, at: 1, opens: [], to } })], mayPutOut: () => true };
-    expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'out:crate-a']);
+    expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'can', 'out:crate-a']);
     expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
   });
 
@@ -112,7 +112,7 @@ describe('the PACK page', () => {
     expect(words()).not.toContain('EARNED');
     const [pay, box] = [crate('pay-1', { ore: oreOf({ iron: 3, ice: 1 }) }), (said: string): string => /WHAT YOU EARNED HERE.*?(?= ✋)/.exec(said)![0]];
     expect(box(words({ earned: pay }))).toBe('WHAT YOU EARNED HERE 3 iron ore and 1 ice. It is for the crates that you brought. TAKE IT');
-    expect(buttons({ earned: pay })).toEqual(['empty:pay', 'pick', 'jack', 'new']);
+    expect(buttons({ earned: pay })).toEqual(['empty:pay', 'pick', 'jack', 'new', 'can']);
     expect(box(words({ earned: pay, pack: oreOf({ iron: 50 }) }))).toBe('WHAT YOU EARNED HERE 3 iron ore and 1 ice. It is for the crates that you brought. Your pack is full.');
     // Or what they took twice, and why they get nothing for the next one.
     expect(box(words({ earned: crate('pay-1', { owes: oreOf({ iron: 2 }) }) }))).toBe('WHAT YOU EARNED HERE It is empty. 2 iron ore came out of it twice. What goes in next makes up for that first.');
@@ -122,7 +122,7 @@ describe('the PACK page', () => {
     const crates = [crate('crate-a', { ore: oreOf({ copper: 7 }), stands: false }), crate('crate-b', { stands: false })];
     const mayPutOut = ({ id }: Crate): boolean => id === 'crate-a';
     expect(words({ crates, mayPutOut })).toMatch(/· 1 YOUR CRATE · 7 \/ 50 7 copper ore\. It was put away, with what is in it\. PUT IT OUT$/);
-    expect(buttons({ crates, mayPutOut })).toEqual(['pick', 'jack', 'new', 'out:crate-a']);
+    expect(buttons({ crates, mayPutOut })).toEqual(['pick', 'jack', 'new', 'can', 'out:crate-a']);
     expect(words({ crates })).not.toContain('CRATES IN THIS ROOM');
     // One that owes what was taken out of it twice, too.
     expect(words({ crates: [crate('crate-a', { owes: oreOf({ iron: 4 }), stands: false })], mayPutOut }))
@@ -139,13 +139,13 @@ describe('giving some of what is in the pack to somebody', () => {
   it('is there as long as there is something in it and somebody here, and asks who it is for', () => {
     for (const nobody of [{ pack, people: [] }, { people: [bo, cy] }]) expect(words(nobody)).not.toContain('GIVE');
     expect(words({ pack, people: [bo, cy] })).toContain('🎁 GIVE SOME OF IT TO BO &lt;B&gt; CY Pick one of them here, or tap their fox. ✋');
-    expect(buttons({ pack, people: [bo, cy] })).toEqual(['to:bo-key', 'to:cy-key', 'pick', 'jack', 'new']);
+    expect(buttons({ pack, people: [bo, cy] })).toEqual(['to:bo-key', 'to:cy-key', 'pick', 'jack', 'new', 'can']);
   });
 
   it('has a button for each kind there is, with as much as goes at a press, and says how it gets to them', () => {
     const to = { pack, people: [bo, cy], to: cy, gives };
     expect(words(to)).toContain('CY 1 10 ALL 10 IRON ORE 5 ICE It waits in a sack beside you until Cy takes it. Until then you can take it back. 🤝 SWAP SOMETHING WITH CY ✋');
-    expect(buttons(to)).toEqual(['to:bo-key', 'to:cy-key', 'amount:1', 'amount:10', 'amount:all', 'give:iron', 'give:ice', 'swap:cy-key', 'pick', 'jack', 'new']);
+    expect(buttons(to)).toEqual(['to:bo-key', 'to:cy-key', 'amount:1', 'amount:10', 'amount:all', 'give:iron', 'give:ice', 'swap:cy-key', 'pick', 'jack', 'new', 'can']);
     expect(words({ ...to, amount: 1 })).toContain('ALL 1 IRON ORE 1 ICE It');
     expect(words({ ...to, amount: 'all' })).toContain('ALL 20 IRON ORE 5 ICE It');
     // Who it is and how much are to be seen in the chips themselves.
@@ -171,7 +171,7 @@ describe('giving some of what is in the pack to somebody', () => {
     const to = { pack, people: [bo, cy], gives };
     expect(words({ ...to, to: cy, swaps: [swap] })).toContain('SWAP SOMETHING WITH CY YOUR SWAP WITH BO &lt;B&gt; There is nothing on the mat yet. GO TO THE MAT ✋');
     expect(words({ ...to, to: bo, swaps: [swap] })).not.toContain('SOMETHING WITH');
-    expect(buttons({ swaps: [swap] })).toEqual(['swap:bo-key', 'pick', 'jack', 'new']);
+    expect(buttons({ swaps: [swap] })).toEqual(['swap:bo-key', 'pick', 'jack', 'new', 'can']);
     const on = { ...swap, lie: { a: oreOf({ iron: 4 }), b: oreOf({ ice: 2 }) }, waits: { a: oreOf({ copper: 1 }), b: oreOf({ silica: 3 }) } };
     expect(words({ swaps: [{ ...on, out: false }] })).toContain(
       'You put down 2 ice. Bo &lt;b&gt; put down 4 iron ore. 1 copper ore on Bo &lt;b&gt;’s side: that is yours now. Bo &lt;b&gt; still has to take 3 silica. LAY THE MAT OUT AGAIN');
@@ -184,11 +184,11 @@ describe('giving some of what is in the pack to somebody', () => {
     const crates = [sack(), theirs, others, crate('crate-a')];
     const said = words({ crates });
     expect(said).toMatch(/Ore is dug [^.]+\. YOUR SACK FOR CY · 8 \/ 50 8 iron ore\. TAKE IT BACK BO &lt;B&gt;’S SACK FOR YOU · 2 \/ 50 2 ice\. TAKE IT ✋ .* CRATES IN THIS ROOM · 1 YOUR CRATE/);
-    expect(buttons({ crates })).toEqual(['fetch:sack-a', 'fetch:sack-b', 'pick', 'jack', 'new']);
+    expect(buttons({ crates })).toEqual(['fetch:sack-a', 'fetch:sack-b', 'pick', 'jack', 'new', 'can']);
     // But for one that was put away, which who edits the room can put out again.
     const away = { crates: [{ ...others, stands: false }], mayPutOut: () => true };
     expect(words(away)).toContain('BO &lt;B&gt;’S SACK FOR CY · 8 / 50 8 iron ore. It was put away, with what is in it. PUT IT OUT');
-    expect(buttons(away)).toEqual(['out:sack-c', 'pick', 'jack', 'new']);
+    expect(buttons(away)).toEqual(['out:sack-c', 'pick', 'jack', 'new', 'can']);
   });
 
   it('leaves an empty sack out, but tells its owner of what came out of it twice', () => {
@@ -196,7 +196,7 @@ describe('giving some of what is in the pack to somebody', () => {
     expect(words({ crates: [sack(gone)] })).not.toContain('SACK');
     const owes = sack({ ...gone, owes: oreOf({ iron: 3 }) });
     expect(words({ crates: [owes] })).toContain('YOUR SACK FOR CY · 0 / 50 It is empty. 3 iron ore came out of it twice. What goes in next makes up for that first. ✋');
-    expect([buttons({ crates: [owes] }), words({ crates: [owes], me: cy.key })]).toEqual([['pick', 'jack', 'new'], expect.not.stringContaining('SACK')]);
+    expect([buttons({ crates: [owes] }), words({ crates: [owes], me: cy.key })]).toEqual([['pick', 'jack', 'new', 'can'], expect.not.stringContaining('SACK')]);
   });
 });
 
@@ -207,25 +207,25 @@ describe('🗄️ the player’s own drawer', () => {
     const drawers = [drawer()];
     expect(words({ drawers })).toMatch(/Ore is dug [^.]+\. YOUR DRAWER · 8 \/ 50 8 iron ore\. It is under a bunk bed here\. GO TO IT ✋ /);
     // (There is one for each player: another that is free is nothing to them.)
-    expect([buttons({ drawers }), buttons({ drawers, freeDrawer: 'bunk:0' })]).toEqual(Array(2).fill(['drawer:bunk:1', 'pick', 'jack', 'new']));
+    expect([buttons({ drawers }), buttons({ drawers, freeDrawer: 'bunk:0' })]).toEqual(Array(2).fill(['drawer:bunk:1', 'pick', 'jack', 'new', 'can']));
     expect(words({ drawers: [drawer({ ore: noOre(), owes: oreOf({ ice: 2 }) })] })).toContain('YOUR DRAWER · 0 / 50 It is empty. 2 ice came out of it twice. What goes in next makes up for that first. It is under');
   });
 
   it('comes out of there with what is in it, if it was put away, as far as there is room in the pack', () => {
     const drawers = [drawer({ stands: false })];
     expect(words({ drawers })).toContain('YOUR DRAWER · 8 / 50 8 iron ore. It was put away. TAKE OUT WHAT IS IN IT ✋');
-    expect(buttons({ drawers, freeDrawer: 'bunk:0' })).toEqual(['empty:drawer-a', 'drawer:bunk:0', 'pick', 'jack', 'new']);
+    expect(buttons({ drawers, freeDrawer: 'bunk:0' })).toEqual(['empty:drawer-a', 'drawer:bunk:0', 'pick', 'jack', 'new', 'can']);
     const full = { drawers, pack: oreOf({ copper: 50 }) };
-    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('It was put away. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('It was put away. Your pack is full. ✋'), ['pick', 'jack', 'new', 'can']]);
     // One that only owes something says so, and an empty one is left out.
     const owes = drawer({ ore: noOre(), owes: oreOf({ ice: 2 }), stands: false });
-    expect([words({ drawers: [owes] }), buttons({ drawers: [owes] })]).toEqual([expect.stringContaining('makes up for that first. It was put away. ✋'), ['pick', 'jack', 'new']]);
+    expect([words({ drawers: [owes] }), buttons({ drawers: [owes] })]).toEqual([expect.stringContaining('makes up for that first. It was put away. ✋'), ['pick', 'jack', 'new', 'can']]);
     expect(words({ drawers: [drawer({ ore: noOre(), stands: false })] })).not.toContain('DRAWER');
   });
 
   it('is offered to whoever has none, where one is free', () => {
     expect(words({ freeDrawer: 'bunk:0' })).toMatch(/Ore is dug [^.]+\. 🗄️ GET A DRAWER UNDER A BUNK BED ✋ /);
-    expect(buttons({ freeDrawer: 'bunk:0' })).toEqual(['drawer:bunk:0', 'pick', 'jack', 'new']);
+    expect(buttons({ freeDrawer: 'bunk:0' })).toEqual(['drawer:bunk:0', 'pick', 'jack', 'new', 'can']);
   });
 
   it('is not led to by anything but text, however somebody called the bed', () => {
@@ -248,9 +248,9 @@ describe('🧰 what is the player’s in a trunk that is gone', () => {
 
   it('is on the page, and comes out as far as there is room in the pack', () => {
     expect(words({ trunks: [trunk] })).toMatch(/Ore is dug [^.]+\. THE ROOM’S TRUNK 8 iron ore\. It was put away, with this in it for you\. TAKE THAT OUT ✋ /);
-    expect(buttons({ trunks: [trunk, { ...trunk, id: 'trunk-b' }] })).toEqual(['empty:trunk-a', 'empty:trunk-b', 'pick', 'jack', 'new']);
+    expect(buttons({ trunks: [trunk, { ...trunk, id: 'trunk-b' }] })).toEqual(['empty:trunk-a', 'empty:trunk-b', 'pick', 'jack', 'new', 'can']);
     const full = { trunks: [trunk], pack: oreOf({ copper: 50 }) };
-    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('with this in it for you. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('with this in it for you. Your pack is full. ✋'), ['pick', 'jack', 'new', 'can']]);
     // (It is no crate that could be put out.)
     expect(words({ crates: [trunk], mayPutOut: () => true })).not.toMatch(/TRUNK|CRATES IN/);
   });
@@ -259,9 +259,9 @@ describe('🧰 what is the player’s in a trunk that is gone', () => {
 describe('🏬 the room’s share of what others put in its racks', () => {
   it('is on the page of who may edit the room, and comes out as far as there is room in the pack', () => {
     const share = oreOf({ iron: 3, ice: 1 });
-    expect([words({ share }), buttons({ share })]).toEqual([expect.stringMatching(/Ore is dug [^.]+\. THIS ROOM’S SHARE 3 iron ore and 1 ice\. It is out of what others put in the racks here\. TAKE IT ✋ /), ['empty:share', 'pick', 'jack', 'new']]);
+    expect([words({ share }), buttons({ share })]).toEqual([expect.stringMatching(/Ore is dug [^.]+\. THIS ROOM’S SHARE 3 iron ore and 1 ice\. It is out of what others put in the racks here\. TAKE IT ✋ /), ['empty:share', 'pick', 'jack', 'new', 'can']]);
     const full = { share, pack: oreOf({ copper: 50 }) };
-    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('put in the racks here. Your pack is full. ✋'), ['pick', 'jack', 'new']]);
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('put in the racks here. Your pack is full. ✋'), ['pick', 'jack', 'new', 'can']]);
     expect(words()).not.toContain('SHARE');
     // (It is no crate that could be put out, or that is one of somebody's.)
     expect(words({ crates: [crate('share-a', { ore: share, label: { by: { key: 'room', name: 'The room' }, at: 0, opens: [] } })], mayPutOut: () => true })).not.toMatch(/ROOM|CRATES IN/);
@@ -275,13 +275,13 @@ describe('🧬 what the player left as they beamed out', () => {
   it('is right below their pack, and comes back at a press, whether the crate stands there or not', () => {
     for (const stands of [true, false]) {
       expect(words({ crates: [left({ stands })] })).toMatch(/Ore is dug [^.]+\. YOU LEFT THIS HERE · 12 \/ 50 12 ice\. TAKE IT BACK ✋ /);
-      expect([buttons({ crates: [left({ stands })] }), words({ crates: [left({ stands })] }).includes('CRATES IN')]).toEqual([['back:crate-l', 'pick', 'jack', 'new'], false]);
+      expect([buttons({ crates: [left({ stands })] }), words({ crates: [left({ stands })] }).includes('CRATES IN')]).toEqual([['back:crate-l', 'pick', 'jack', 'new', 'can'], false]);
     }
     // One that was put away can be put out as well, which is the only way for who has a full pack.
     const away = { crates: [left({ stands: false })], mayPutOut: () => true };
-    expect(buttons(away)).toEqual(['back:crate-l', 'out:crate-l', 'pick', 'jack', 'new']);
+    expect(buttons(away)).toEqual(['back:crate-l', 'out:crate-l', 'pick', 'jack', 'new', 'can']);
     const full = { ...away, pack: oreOf({ iron: 50 }) };
-    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('12 ice. Your pack is full. PUT IT OUT IN A CRATE ✋'), ['out:crate-l', 'pick', 'jack', 'new']]);
+    expect([words(full), buttons(full)]).toEqual([expect.stringContaining('12 ice. Your pack is full. PUT IT OUT IN A CRATE ✋'), ['out:crate-l', 'pick', 'jack', 'new', 'can']]);
   });
 
   it('is an ordinary crate once nothing of it is left, and for anybody else', () => {
@@ -291,13 +291,13 @@ describe('🧬 what the player left as they beamed out', () => {
 
   it('is what they had in their arms, too, for as soon as those are empty', () => {
     expect(words({ waits: [chair] })).toMatch(/Ore is dug [^.]+\. YOU LEFT THIS HERE ✋ An armchair\. TAKE IT BACK ✋ PICK/);
-    expect(buttons({ waits: [chair, { ...chair, n: 4 }] })).toEqual(['wait:3', 'wait:4', 'pick', 'jack', 'new']);
+    expect(buttons({ waits: [chair, { ...chair, n: 4 }] })).toEqual(['wait:3', 'wait:4', 'pick', 'jack', 'new', 'can']);
     const jack = { kind: 'pallet-jack' as const, id: 'jack', room: 'home' };
     const sofa = { ...chair, what: { ...jack, load: { kind: 'sofa-back' as const, id: 'sofa', room: 'home' } } };
     expect(words({ waits: [sofa] })).toContain('YOU LEFT THIS HERE 🛒 A sofa. TAKE IT BACK');
     expect([chair.what, jack, sofa.what].map((arms) => /YOU LEFT THIS HERE ✋ An armchair\. (.*?) (✋ In|🛒 You|🛒 On)/.exec(words({ waits: [chair], arms }))?.[1])).toEqual([
       'Your arms are full. Set down what you have in them first.', 'You have a pallet jack already.', 'There is something on your pallet jack. Set that down first.']);
-    expect(buttons({ waits: [chair], arms: chair.what })).toEqual(['new']);
+    expect(buttons({ waits: [chair], arms: chair.what })).toEqual(['new', 'can']);
   });
 
   it('says where else something waits for them', () => {

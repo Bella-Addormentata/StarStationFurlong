@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
-import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, type GasTank, type GasWord } from './gasWords';
+import { COUNTS_FOR_MS, SAID_AGAIN_MS, cleanWord, withCans, type GasTank, type GasWord } from './gasWords';
 
 const HOUR = 3_600_000;
 const MIN = 60_000;
@@ -44,6 +44,30 @@ describe('taking some out', () => {
     expect(all(told(two, co2Out(two, 2, T)!), T + 1)).toBeCloseTo(999.5, 6);
     // (A hair short of the last one is as good, and leaves a word that makes sense.)
     expect(cleanWord(co2Out([tank('a', 2999.9999, 0)], 3, T)!.a)).toEqual(word(0, 0, HOLD, T + 1));
+  });
+});
+
+describe('🛢️ what goes into gas cans and comes out of them', () => {
+  const of = (held: number, had: number, cans: number, hold = HOLD): GasWord | null => withCans(tank('a', held, 1000, hold), had, cans, T + MIN, 'in');
+  const now = (held: number, cans: number, rate = 1000): GasWord => ({ ...word(held, rate, HOLD, T + MIN), cans });
+
+  it('is in the next word on the tank, which fills on', () => {
+    expect([of(24_000, 0, -5000), of(24_000, -5000, -5000), of(24_000, -5000, 1000)]).toEqual([now(24_000 + 1000 / 60 - 5000, -5000), null, now(24_000 + 1000 / 60 + 6000, 1000)]);
+    expect(withCans({ roomId: 'a', hold: HOLD }, 0, 3000, T, 'in')).toEqual({ ...word(3000, 0), cans: 3000 });
+  });
+
+  it('is in it as far as it goes: a full tank takes the rest later, and so does an empty one that owes', () => {
+    const [full, empty] = [of(HOLD - 2000, 0, 5000)!, of(3000, 0, -5000)!];
+    expect([full.held, Math.round(full.cans!), empty.held, Math.round(empty.cans!)]).toEqual([HOLD, 1983, 0, -3017]);
+    // (Nothing more happens to either until there is room, or something to take.)
+    expect([withCans({ roomId: 'a', hold: HOLD, word: full }, full.cans!, 5000, T + MIN, 'in'), withCans({ roomId: 'a', hold: 0 }, 0, 5000, T, 'in')]).toEqual([null, null]);
+    const [less] = [co2Out([{ roomId: 'a', hold: HOLD, word: full }], 4, T + MIN)!.a];
+    expect([less.cans, withCans({ roomId: 'a', hold: HOLD, word: less }, less.cans!, 5000, T + MIN, 'in')]).toEqual([full.cans, expect.objectContaining({ cans: 5000 })]);
+  });
+
+  it('is not said by a game from before them, and what makes no sense is left out', () => {
+    expect([{ ...word(1, 0), cans: 5 }, { ...word(1, 0), cans: '5' }, { ...word(1, 0), cans: NaN }, { ...word(1, 0), cans: 2e9 }].map((one) => cleanWord(one)?.cans)).toEqual([5, undefined, undefined, undefined]);
+    expect(cleanWord({ ...word(1, 0), cans: '5' })).toEqual(word(1, 0));
   });
 });
 

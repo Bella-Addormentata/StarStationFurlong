@@ -2,10 +2,12 @@
  *  lose touch with each other now and then. In a random order they put ice in,
  *  draw fuel, write the level and see to a ferry. Once they have all heard from
  *  each other, every unit has counted once, and each game reads the same. ⚗️ So it
- *  is with tanks for hydrogen and for oxygen too, and where there is more of one. */
+ *  is with tanks for hydrogen and for oxygen too, and where there is more of one,
+ *  🛢️ and as they take some of either out in gas cans, and pour it in (tapsDoc.ts). */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { noCount } from './crates';
 import { pauseRouteFromHelm, resumeRouteFromHelm, startRouteFromHelm } from './helmRoute';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { routeLegFuel } from './pilotRoute';
@@ -16,6 +18,7 @@ import {
 } from './shipDoc';
 import { installRouteFlight, readRouteFlight, refuelShipRoute, takeIceFuelOnRoute } from './shipRoute';
 import type { ShipRoute } from './shipRoute';
+import { bindTapsDoc, noteTaps } from './tapsDoc';
 import { TRIM_FUEL, TRIM_STEP_KM, bindStationKeepingDoc, readFuelDrawn, readOrbitTrim, writeTrimBurn } from './stationKeeping';
 
 /** How many random runs each test makes, and how long it may take. */
@@ -43,6 +46,8 @@ class Crew {
   ship: Y.Doc;
   /** All the fuel each player ever made of ice. */
   readonly made = [0, 0, 0];
+  /** 🛢️ All that each ever took out in gas cans ('in'), and poured in. */
+  readonly tapped = [0, 1, 2].map(() => ({ in: { hydrogen: 0, oxygen: 0 }, out: { hydrogen: 0, oxygen: 0 } }));
   readonly log: string[];
 
   constructor(readonly seed: number) {
@@ -59,10 +64,17 @@ class Crew {
     this.ship = this.ships[who];
     bindShipDoc(this.ship);
     bindIceFuelDoc(this.ship);
+    bindTapsDoc(this.ship);
   }
   putIn(who: number, fuel: number): void {
     this.made[who] += fuel;
     noteIceFuel(`pack-${who}`, this.made[who]);
+  }
+  /** 🛢️ As gasCanHere.ts does it. */
+  tap(who: number, way: 'in' | 'out', one: keyof OfEach, units: number, capacity: number): void {
+    this.tapped[who][way][one] += units;
+    noteTaps(`pack-${who}`, { in: { ...noCount().in, ...this.tapped[who].in }, out: { ...noCount().out, ...this.tapped[who].out } });
+    refoldFuel(capacity);
   }
   meet(a: number, b: number): void {
     Y.applyUpdate(this.ships[b], Y.encodeStateAsUpdate(this.ships[a]));
@@ -242,6 +254,138 @@ describe.each<[string, OfEach, number]>([
       crew.putIn(2, 40);
       comes(40);
       counts(all, full, log);
+    }
+  }, LIMIT_MS);
+
+  it('🛢️ fill gas cans and empty them there, too, beside all of that: each counts once', () => {
+    // (Tanks that are never full: what has no room waits, and that is another story, below.)
+    const CAPACITY = 100_000;
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const crew = new Crew(seed);
+      const { pick, log } = crew;
+      const drawn = drawsOf(crew);
+      const start = 200 + pick(2000);
+      const all: OfEach = { hydrogen: start, oxygen: start + more };
+      crew.play(0);
+      fill(crew.ship, start, CAPACITY);
+      crew.meetAll();
+      log.push(`${start} in the tanks`);
+      for (let step = 0; step < STEPS; step++) {
+        const who = pick(3);
+        crew.play(who);
+        const level = readFuelLevel(CAPACITY);
+        const amount = 1 + pick(400);
+        const one = PROPELLANTS[pick(2)];
+        switch (pick(9)) {
+          case 0:
+            crew.putIn(who, amount);
+            for (const each of PROPELLANTS) all[each] += amount;
+            log.push(`${who} puts ${amount} in`);
+            break;
+          case 1:
+            if (amount > level) break;
+            readyFuel(amount, CAPACITY);
+            drawn().set(`${who}`, (drawn().get(`${who}`) ?? 0) + fuelDrawDeficit(METER) + amount);
+            for (const each of PROPELLANTS) all[each] -= amount;
+            log.push(`${who} draws ${amount} of ${level}`);
+            break;
+          case 2:
+            if (who > 0 || amount > level) break;
+            for (const each of PROPELLANTS) all[each] -= amount;
+            writeFuelLevel(level - amount, CAPACITY);
+            log.push(`the helm flies off for ${amount} of ${level}`);
+            break;
+          case 3: case 4:
+            if (amount > readPropellants(CAPACITY)[one]) break;
+            crew.tap(who, 'in', one, amount, CAPACITY);
+            all[one] -= amount;
+            log.push(`${who} fills a can with ${amount} ${one}`);
+            break;
+          case 5: case 6:
+            crew.tap(who, 'out', one, amount, CAPACITY);
+            all[one] += amount;
+            log.push(`${who} pours ${amount} ${one} in`);
+            break;
+          default:
+            crew.someMeet(who, CAPACITY);
+        }
+      }
+      crew.meetAll();
+      for (const look of [false, true]) {
+        for (const who of [0, 1, 2]) {
+          crew.play(who);
+          counts(all, CAPACITY, log);
+          if (look) continue;
+          refoldFuel(CAPACITY);
+        }
+        crew.meetAll();
+      }
+      // A game that knows of the ice and nothing of cans finds as much fuel, by the record as it stands.
+      const { level, meters, settled } = crew.ship.getMap('ship').get('fuel') as FuelRecord;
+      const since = sumOf(crew.made) - (meters?.ice ?? 0) - sumOf(drawn().values()) + (meters?.[METER] ?? 0);
+      const onTop = (settled?.onTop as OfEach | undefined) ?? NONE;
+      expect(Math.max(0, level + lesser(onTop) + since), log.join('\n')).toBe(Math.max(0, lesser(all)));
+    }
+  }, LIMIT_MS);
+
+  it('🛢️ …and nothing of it is lost where the tanks have no room for it, or some of them are off', () => {
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const crew = new Crew(seed);
+      const { pick, log } = crew;
+      const full = [100, 300, 1000][pick(3)];
+      let capacity = full;
+      own = ownTanks;
+      const start = pick(full);
+      const all: OfEach = { hydrogen: start, oxygen: start + more };
+      crew.play(0);
+      fill(crew.ship, start, capacity);
+      crew.meetAll();
+      log.push(`tanks for ${capacity}, ${start} in them`);
+      for (let step = 0; step < STEPS; step++) {
+        const who = pick(3);
+        crew.play(who);
+        const amount = 1 + pick(full);
+        const one = PROPELLANTS[pick(2)];
+        switch (pick(7)) {
+          case 0:
+            crew.putIn(who, amount);
+            for (const each of PROPELLANTS) all[each] += amount;
+            log.push(`${who} puts ${amount} in`);
+            break;
+          case 1: case 2: {
+            const takes = Math.min(amount, Math.floor(readPropellants(capacity)[one]));
+            crew.tap(who, 'in', one, takes, capacity);
+            all[one] -= takes;
+            log.push(`${who} fills a can with ${takes} ${one}`);
+            break;
+          }
+          case 3: case 4:
+            crew.tap(who, 'out', one, amount, capacity);
+            all[one] += amount;
+            log.push(`${who} pours ${amount} ${one} in`);
+            break;
+          case 5:
+            capacity = pick(2) === 0 ? full : (full * pick(4)) / 4;
+            tanksFor(capacity, full, pick);
+            log.push(`tanks for ${capacity} are on, ${JSON.stringify(own)}`);
+            break;
+          default:
+            crew.someMeet(who, capacity);
+        }
+      }
+      crew.meetAll();
+      for (const who of [0, 1, 2]) {
+        crew.play(who);
+        own = ownTanks;
+        const reads = readPropellants(Infinity);
+        expect(reads, log.join('\n')).toEqual(ofEach((one) => Math.max(0, all[one])));
+        // However often anybody looks, and as soon as there is room for all of it.
+        for (let i = 0; i < 3; i++) refoldFuel(full);
+        const room = tankRoom(full);
+        expect([readPropellants(Infinity), readPropellants(full)], log.join('\n')).toEqual([reads, { hydrogen: expect.any(Number), oxygen: expect.any(Number) }]);
+        for (const one of PROPELLANTS) expect(readPropellants(full)[one], log.join('\n')).toBeLessThanOrEqual(room[one]);
+        crew.meetAll();
+      }
     }
   }, LIMIT_MS);
 

@@ -131,6 +131,7 @@ import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
+import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
@@ -243,6 +244,7 @@ export type FurnitureKind =
   // 🌱 Air again: plants on a rack under grow lights (plants.ts).
   | "plant-rack"
   | "cargo-crate"
+  | "gas-can"
   | "cargo-rack"
   | "gift-sack"
   | "swap-mat"
@@ -5523,6 +5525,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left, and one looks down into it.)
       eye: { x: 0.42, y: 1.8, z: -1.35 },
       anchor: { x: 0.36, y: 0.42, z: 0 },
+    },
+  },
+  // 🛢️ A tank in a frame, that goes from room to room (gasCan.ts).
+  "gas-can": {
+    kind: "gas-can",
+    build: buildGasCan,
+    footprint: { w: 1, d: 1 },
+    functions: ["gasCan"],
+    device: {
+      kind: "gasCan",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left, and one looks at its plate and its gauge.)
+      eye: { x: 0.5, y: 1.85, z: -1.75 },
+      anchor: { x: 0.44, y: 1.25, z: 0 },
     },
   },
   // 🏬 A rack for four of them (racks.ts). It is open on both sides, and World goes to

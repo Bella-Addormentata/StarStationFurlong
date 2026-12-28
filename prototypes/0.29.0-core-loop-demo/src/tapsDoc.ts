@@ -1,0 +1,82 @@
+/**
+ * 🛢️ `taps` map binding: what players took out of the tanks of this module into gas cans
+ * (gasCan.ts), and poured into them out of cans.
+ *
+ *   `pack:<pack>` → all the hydrogen, oxygen and CO₂ that the player with this pack ever took out
+ *                   of the tanks here (`in`: into a can), and all that they poured into them (`out`)
+ *   `co2`         → the last word on the CO₂ in the tanks that says how much of that it has in it
+ *                   (gasWords.ts GasWord): one of a game from before gas cans doesn't, and two games
+ *                   that were out of touch may put an older one in the atlas again
+ *
+ * It is counted as for a crate (crates.ts CrateCount), and the pack has the same count
+ * (orePack.ts pour), which this one follows (gasCanHere.ts): no two games ever write over each
+ * other's, and what one was cut off from writing comes on its player's next visit. What is in the
+ * tanks has it in it as soon as anybody's game knows both (shipDoc.ts Tapped, co2Here.ts).
+ *
+ * 💧 Water is not among it: the `water` map counts that, by packs that are called `<pack>.can`
+ * (gasCanHere.ts), where a game from before gas cans finds it too.
+ *
+ * Rebinds per join from main.ts, right after shipDoc, whose tanks it is about.
+ */
+
+import type * as Y from 'yjs';
+import { asCrateCount, moreCount, mostCount, noCount, type CrateCount } from './crates';
+import { fluidOf, type Fluid } from './gasCan';
+import type { GasWord } from './gasWords';
+import { ofEach } from './propellants';
+import { FUEL_METER_MAX, setTaps } from './shipDoc';
+import { heardGas } from './stationAtlas';
+
+/** Those that are counted here. */
+const TAPPED: readonly Fluid[] = ['hydrogen', 'oxygen', 'carbondioxide'];
+
+let boundDoc: Y.Doc | null = null;
+let all: CrateCount | null = null;
+const listeners = new Set<() => void>();
+
+const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
+
+export function bindTapsDoc(doc: Y.Doc): void {
+  boundDoc = doc;
+  all = null;
+  doc.getMap('taps').observe(() => {
+    if (boundDoc !== doc) return;
+    all = null;
+    for (const listener of [...listeners]) listener();
+  });
+  setTaps(() => ({ went: ofEach((one) => tapped('in', one)), came: ofEach((one) => tapped('out', one)) }), (listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  });
+}
+
+/** All that ever went out of the tanks here into cans ('in'), or came into them out of cans, of
+ *  one kind. Every entry is walked, as for the ice (iceFuelDoc.ts). */
+export function tapped(way: 'in' | 'out', kind: Fluid): number {
+  if (!docAlive()) return 0;
+  all ??= [...boundDoc!.getMap('taps').entries()].flatMap(([key, value]) => (key.startsWith('pack:') ? asCrateCount(value) ?? [] : [])).reduce(moreCount, noCount());
+  return Math.min(fluidOf(all[way], kind), FUEL_METER_MAX);
+}
+
+/** How much of it the module has down for one pack. */
+export const tapsOf = (pack: string): CrateCount => (docAlive() && asCrateCount(boundDoc!.getMap('taps').get(`pack:${pack}`))) || noCount();
+
+/** Note all that one pack's player ever took and poured here, as the pack has it: written where
+ *  the module has less down. (Only what is counted here, whatever else is in it.) */
+export function noteTaps(pack: string, counts: CrateCount): void {
+  if (!docAlive()) return;
+  const was = tapsOf(pack);
+  const is = mostCount(was, counts);
+  if (!TAPPED.some((kind) => fluidOf(is.in, kind) > fluidOf(was.in, kind) || fluidOf(is.out, kind) > fluidOf(was.out, kind))) return;
+  const only = (way: 'in' | 'out') => Object.fromEntries(TAPPED.flatMap((kind) => (fluidOf(is[way], kind) > 0 ? [[kind, fluidOf(is[way], kind)]] : [])));
+  boundDoc!.getMap('taps').set(`pack:${pack}`, { in: only('in'), out: only('out') });
+}
+
+/** 🌫️ The last word on the CO₂ here that says how much of all that it has in it (co2Here.ts). */
+export function lastTold(): GasWord | undefined {
+  const word = docAlive() ? heardGas(boundDoc!.getMap('taps').get('co2')) : undefined;
+  return word?.cans === undefined ? undefined : word;
+}
+export function noteTold(word: GasWord): void {
+  if (docAlive()) boundDoc!.getMap('taps').set('co2', word);
+}

@@ -101,12 +101,12 @@ describe('what players hear of it', () => {
     // (Nobody has to know that whose it is did that themselves.)
     expect([label, going, there, { ...going, came: ann }].map(isBrought)).toEqual([false, false, true, false]);
     expect(goesWords(crate({ ...going, came: ann }))).toBe('');
-    expect(arrivedWords(there)).toBe("📮 Ann's crate has arrived. Thank you for bringing it!");
+    expect(arrivedWords(crate(there))).toBe("📮 Ann's crate has arrived. Thank you for bringing it!");
   });
 
   it('of what it pays: at the crate, and as they set it down, with what waits for them', () => {
     expect(goesWords(crate({ ...going, pays: oreOf({ iron: 40, ice: 2 }) }))).toBe('It goes to Moon base. Whoever takes it there gets 30 iron ore out of it.');
-    const said = (got: Parameters<typeof oreOf>[0], rest = {}) => arrivedWords(there, oreOf(got), oreOf(rest)).slice("📮 Ann's crate has arrived. Thank you for bringing it!".length);
+    const said = (got: Parameters<typeof oreOf>[0], rest = {}) => arrivedWords(crate(there), oreOf(got), oreOf(rest)).slice("📮 Ann's crate has arrived. Thank you for bringing it!".length);
     expect([said({ iron: 5 }), said({ iron: 4 }, { iron: 1 }), said({}, { iron: 3, ice: 2 })]).toEqual([
       ' You got 5 iron ore for that.',
       ' You got 4 iron ore for that. Your pack is full: 1 iron ore that you earned waits for you here, on the PACK page of your phone.',
@@ -145,7 +145,7 @@ describe('what players hear of it', () => {
     expect([here(own), here(pays)]).toEqual([
       '📮 Your crate is for this stop, Moon base. Take it along as you go out.', "📮 Bo's crate is for this stop, Moon base. Take it along as you go out, and you get 5 iron ore."]);
     expect([here(own, pays), here(own, pays, pays), here(pays, pays)].map((says) => says.split('as you go out')[1])).toEqual([': one of them pays something.', ': 2 of them pay something.', ': they all pay something.']);
-    expect(freightWords({ kind: 'took', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy took your crate for Moon base along.');
-    expect(freightWords({ kind: 'there', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy brought your crate to Moon base.');
+    expect(freightWords({ kind: 'took', id: 'crate-1', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy took your crate for Moon base along.');
+    expect(freightWords({ kind: 'there', id: 'crate-1', place: moon, who: cy }, 'ann-key')).toBe('📮 Cy brought your crate to Moon base.');
   });
 });

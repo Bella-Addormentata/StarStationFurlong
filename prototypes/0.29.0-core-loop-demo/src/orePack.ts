@@ -15,7 +15,8 @@
  * of which, and how much its player made there of the water, the same way
  * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 Of each crate it knows
  * what its player put in there and took out (cratesHere.ts), 🧱 and of each room how much of
- * that was its own building materials. ✋ And it has what the player carries in their arms,
+ * that was its own building materials, 🛢️ or came out of its tanks into gas cans, and back
+ * (gasCanHere.ts). ✋ And it has what the player carries in their arms,
  * with the pieces that they picked up and set down, for as long as it isn't sure that their
  * rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts). 📮 And it
  * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
@@ -90,7 +91,7 @@ interface Pack {
   split: ReadonlyMap<string, SplitWater>;
   /** All that its player ever put into a crate and took out, by crate… */
   crates: ReadonlyMap<string, CrateBook>;
-  /** …and what of that was a room's building materials, by room. */
+  /** …and what of that was a room's building materials, 🛢️ or out of its tanks, by room. */
   parts: ReadonlyMap<string, CrateCount>;
   /** What its player has in their arms… */
   arms: Carried | null;
@@ -329,6 +330,11 @@ function crated(
   return { so: { ...pack, ore: moreOre(pack.ore, sum(fitsOf)), crates, over }, all, gave };
 }
 
+/** 🧱 All that ever went out of what a room itself has into the crates and 🛢️ cans there ('in'), and out
+ *  of them into that, once this did, too. `known`: the room's word for it. */
+const ofRoom = (pack: Pack, room: string, known: CrateCount, way: 'in' | 'out', cargo: Cargo): CrateCount =>
+  moreCount(mostCount(known, pack.parts.get(room) ?? noCount()), { ...noCount(), [way]: cargo });
+
 /** 📦 Put ore into a crate in this room ('in'), or take it out of there ('out'), all of it or
  *  none, inside withPack. All that ever went either way between the two by now, with the pack's
  *  own name; or null when the pack does not hold that much, or has no room for it, or
@@ -346,14 +352,44 @@ export function moveCrated(
   if (!knownParts && !fits) return null;
   const { so, ...counts } = crated(pack, crate, room, way, cargo, known(pack.id), pack.moves, along);
   if (knownParts) {
-    const parts = moreCount(mostCount(knownParts(pack.id), pack.parts.get(room) ?? noCount()), { ...noCount(), [way]: cargo });
+    const parts = ofRoom(pack, room, knownParts(pack.id), way, cargo);
     return write({ ...so, parts: room ? new Map(pack.parts).set(room, parts) : pack.parts }) ? { pack: pack.id, ...counts, parts } : null;
   }
   return write({ ...so, ore: way === 'in' ? lessOre(so.ore, cargo) : moreOre(so.ore, cargo) }) ? { pack: pack.id, ...counts } : null;
 }
 
-/** What it knows of the crates, by crate, 🧱 and of building materials in them, by the room
- *  whose they were, with the pack's own name. */
+/** 🛢️ What something is poured out of, or into: a gas can in this room, or the room's own tanks. */
+export interface Vessel {
+  room: string;
+  can?: Pick<Crate, 'id' | 'label'>;
+  /** As for stowFrom: of the can, or as moveCrated's `knownParts`. */
+  known: (pack: string) => CrateCount;
+}
+
+/** 🛢️ Pour that much out of the one into the other, inside withPack. None of it goes through the
+ *  pack, but it has the count of both, written at once: whatever comes in between, there is as much
+ *  more in the one as there is less in the other. All that ever went either way at each of them by
+ *  now, with the pack's own name; or null when that cannot be kept. */
+export function pour(what: Cargo, from: Vessel, to: Vessel): { pack: string; from: CrateCount; to: CrateCount } | null {
+  const pack = read();
+  let so = pack;
+  const poured = ({ room, can, known }: Vessel, way: 'in' | 'out'): CrateCount => {
+    if (can) {
+      const { so: next, all } = crated(so, can, room, way, what, known(pack.id), so.moves);
+      so = next;
+      return all;
+    }
+    // (What comes out of the tanks goes into a can.)
+    const all = ofRoom(so, room, known(pack.id), way === 'out' ? 'in' : 'out', what);
+    so = { ...so, parts: new Map(so.parts).set(room, all) };
+    return all;
+  };
+  const counts = { from: poured(from, 'out'), to: poured(to, 'in') };
+  return write(so) ? { pack: pack.id, ...counts } : null;
+}
+
+/** What it knows of the crates, by crate, 🧱 and of building materials in them, 🛢️ and of what came
+ *  out of its tanks into cans, by the room whose they were, with the pack's own name. */
 export function cratedAll(): { pack: string; crates: ReadonlyMap<string, CrateBook>; parts: ReadonlyMap<string, CrateCount> } {
   const { id, crates, parts } = read();
   return { pack: id, crates, parts };
