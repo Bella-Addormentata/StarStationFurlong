@@ -60,7 +60,20 @@ The same home, where somebody has the game's port passed on to one of the three 
 
 **What others are told.** The computers of one home share one internet address, and the DHT tells each of them that address. Each tells others that it is there at the game's port, in case somebody forwards it or the router keeps it. Where the router says that this port leads to another computer, it doesn't any more.
 
-## 4. Not covered
+## 4. A real router's list, and the ports that earlier versions left open
+
+On 2026-12-28 the list of rules of one home router was read, by UPnP. It has the rule that somebody made by hand there, with no end and with a name that is not the node's, so the node goes by that rule and leaves it as it is. It also has rules named `iroh-portmap`, of the node that was running (v0.62.0) and of earlier starts, and shows two hours to go for each of them, however old it is. One whose node had been stopped two hours and two minutes before was still there. So a router may keep a rule for longer than it was asked to, and up to v0.62.0 the game left one there at every start.
+
+Since [#573](https://github.com/Bella-Addormentata/StarStationFurlong/pull/573) the node closes them: once in a run, after it has its port, all that have the name of its own rules and lead to its port on this computer. Section 2's router, with the rules of earlier starts:
+
+| The router | What the node does |
+|---|---|
+| has three, and one made by hand | goes by the one made by hand, and has closed the three 0.3 s after its start |
+| has three | gets its own port, and has closed the three 0.3 s after its start. As it stops it gives its own back, and the router has none left |
+| has one, and allows a computer's port no second one | is refused its own port and takes the old one up. As it stops it gives that back |
+| has three, and shows nobody its rules | gets its own port. The three stay, since the node can't know of them |
+
+## 5. Not covered
 
 - **Routers with UPnP switched off**, and those that speak only NAT-PMP or PCP. There the DHT knock has to do it, as before.
 - **A router behind another router** (carrier-grade NAT, or two in one home): the port leads into the network between them, and the node says so in its log.

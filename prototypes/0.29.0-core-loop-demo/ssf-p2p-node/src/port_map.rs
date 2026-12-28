@@ -18,9 +18,9 @@
 //! So the node asks by itself, and iroh's own asking is off (main.rs):
 //! - **Until it has a port**: after five seconds, ten and so on, at last every
 //!   five minutes ([`WAITS`]).
-//! - **For a port that is this computer's at every start** ([`own_port`]). A
-//!   rule that leads here already is taken up again, whatever its port is: an
-//!   earlier run left it.
+//! - **For a port that is this computer's at every start** ([`own_port`]).
+//!   Where the router refuses it, a rule that leads here already is taken up
+//!   again, whatever its port is: an earlier run left it.
 //! - **Not for the port with the game's own number.** Somebody may have it
 //!   passed on by hand, to this computer or to another one of the home. Not
 //!   every router shows such a rule here, and one may take a second for the
@@ -31,6 +31,11 @@
 //! - A rule that somebody made by hand for the game here is left as it is.
 //! - The port goes **back to the router** as the node is stopped
 //!   ([`give_back`]).
+//! - **The other ports that earlier runs left open are closed** ([`close`]). Up
+//!   to v0.62.0 every start left one, and not every router closes them when
+//!   their time is up. On 2026-12-28 one still had that of a node stopped two
+//!   hours and two minutes before. It shows two hours to go for each rule,
+//!   however old that is.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -39,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use igd_next::aio::tokio::{search_gateway, Tokio};
 use igd_next::aio::Gateway;
-use igd_next::{AddPortError, PortMappingProtocol, SearchOptions};
+use igd_next::{AddPortError, PortMappingProtocol, RemovePortError, SearchOptions};
 use iroh::{Endpoint, PublicKey, Watcher};
 use n0_future::{FuturesUnordered, StreamExt};
 
@@ -109,6 +114,9 @@ pub(crate) struct Given {
     /// Whether the router says that the port outside with the game's own number
     /// leads to somebody else.
     elsewhere: bool,
+    /// The router's other ports that lead to the same and have the name of the
+    /// node's rules: earlier runs left them open.
+    left: Vec<u16>,
     /// How long it stands if the router isn't reached any more.
     until: Instant,
 }
@@ -221,16 +229,16 @@ async fn rules_of(router: &Router) -> Vec<Rule> {
 }
 
 /// Which outside ports to ask for so that they lead to `to`, the best one
-/// first, where the router has `rules`: one that leads there already, so that
-/// it stays the same while the node runs, and `own` ([`own_port`]). None that
-/// leads to another computer, or to something else here, unless that was the
-/// node, by another port than it has now.
-fn wanted(rules: &[Rule], to: SocketAddrV4, own: u16) -> Vec<u16> {
+/// first, where the router has `rules`: the one that the node has `now`, so
+/// that it stays the same while it runs, `own` ([`own_port`]), and one that
+/// leads there already. None that leads to another computer, or to something
+/// else here, unless that was the node, by another port than it has now.
+fn wanted(rules: &[Rule], to: SocketAddrV4, now: Option<u16>, own: u16) -> Vec<u16> {
     let ours = |rule: &Rule| rule.to.is_some_and(|there| there == to || rule.named && there.ip() == to.ip());
     let taken = |port: u16| rules.iter().any(|rule| rule.outside == port && !ours(rule));
     let left = rules.iter().filter(|rule| rule.to == Some(to)).map(|rule| rule.outside);
     let mut ports = Vec::new();
-    for port in left.chain([own]) {
+    for port in now.into_iter().chain([own]).chain(left) {
         if !ports.contains(&port) && !taken(port) {
             ports.push(port);
         }
@@ -250,7 +258,8 @@ async fn pass_on(router: &Router, outside: u16, to: SocketAddrV4) -> Result<(), 
 }
 
 /// Have `router` pass a port on to the game's `port` here: whichever it gives.
-async fn ask(router: Router, port: u16, own: u16) -> Result<Given, String> {
+/// `now` is the one that the node has asked for before, and where it leads.
+async fn ask(router: Router, port: u16, own: u16, now: Option<(u16, SocketAddrV4)>) -> Result<Given, String> {
     let ip = match router.get_external_ip().await {
         Ok(IpAddr::V4(ip)) => ip,
         Ok(IpAddr::V6(_)) => return Err("the router has no IPv4 address outside".into()),
@@ -265,13 +274,15 @@ async fn ask(router: Router, port: u16, own: u16) -> Result<Given, String> {
         to,
         asked_for,
         elsewhere: outside != port && rules.iter().any(|rule| rule.outside == port && rule.to.is_some_and(|there| there != to)),
+        left: rules.iter().filter(|rule| rule.named && rule.to == Some(to) && rule.outside != outside).map(|rule| rule.outside).collect(),
         until: Instant::now() + LEASE,
     };
     // Not every router keeps the name, and some know no rules that run out.
     if let Some(by_hand) = rules.iter().find(|rule| rule.to == Some(to) && !rule.named && !rule.runs_out) {
         return Ok(given(by_hand.outside, false));
     }
-    for outside in wanted(&rules, to, own) {
+    let now = now.filter(|(_, there)| *there == to).map(|(outside, _)| outside);
+    for outside in wanted(&rules, to, now, own) {
         let stands = rules.iter().any(|rule| rule.outside == outside && rule.to == Some(to));
         // Some routers don't let a rule be asked for again while it stands.
         if pass_on(&router, outside, to).await.is_ok() || stands {
@@ -282,6 +293,23 @@ async fn ask(router: Router, port: u16, own: u16) -> Result<Given, String> {
     match router.add_any_port(PortMappingProtocol::UDP, to.into(), LEASE.as_secs() as u32, NAMES[0]).await {
         Ok(outside) => Ok(given(outside, true)),
         Err(e) => Err(format!("the router gives none ({e})")),
+    }
+}
+
+/// Have `router` close `ports`, which earlier runs of the node left open.
+async fn close(router: &Router, ports: &[u16]) {
+    let closing = async {
+        for port in ports {
+            match router.remove_port(PortMappingProtocol::UDP, *port).await {
+                Ok(()) | Err(RemovePortError::NoSuchPortMapping) => {}
+                Err(e) => return Err(format!("{port}: {e}")),
+            }
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(ASKING, closing).await.unwrap_or_else(|_| Err("it stopped answering".into())) {
+        Ok(()) => println!("🔓 The router has closed its UDP ports {ports:?}, which earlier runs had left open to this computer"),
+        Err(why) => eprintln!("🔓 The router did not close all of its UDP ports {ports:?}, which earlier runs left open to this computer ({why})"),
     }
 }
 
@@ -296,8 +324,10 @@ async fn keep_at(search_at: SocketAddr, endpoint: Endpoint, reach: Arc<ReachStat
     let own = own_port(&endpoint.id());
     let mut tries = 0;
     let mut said = None;
+    let mut closed = false;
     loop {
-        let asking = async { ask(find_router(search_at, own_ipv4s(&endpoint, &reach)).await?, port, own).await };
+        let now = reach.given.lock().unwrap().as_ref().filter(|given| given.asked_for).map(|given| (given.outside.port(), given.to));
+        let asking = async { ask(find_router(search_at, own_ipv4s(&endpoint, &reach)).await?, port, own, now).await };
         let asked = tokio::time::timeout(ASKING, asking).await.unwrap_or_else(|_| Err("the router stopped answering".into()));
         let news = asked.as_ref().map(|given| given.outside).map_err(String::clone);
         if said.as_ref() != Some(&news) {
@@ -319,9 +349,15 @@ async fn keep_at(search_at: SocketAddr, endpoint: Endpoint, reach: Arc<ReachStat
             said = Some(news);
         }
         let wait = match asked {
-            Ok(given) => {
+            Ok(mut given) => {
                 tries = 0;
+                let (router, left) = (given.router.clone(), std::mem::take(&mut given.left));
                 reach.reached_by(&endpoint, Some(given)).await;
+                // Once is enough: this run gives its own back.
+                if !closed && !left.is_empty() {
+                    close(&router, &left).await;
+                }
+                closed = true;
                 RENEW
             }
             Err(_) => {
@@ -524,7 +560,7 @@ mod tests {
     /// Ask such a router once: what it gave, what it was asked to change.
     async fn asked(home: Home) -> (Result<Given, String>, Vec<String>, Vec<Row>) {
         let (at, home) = router(home).await;
-        let given = ask(find_router(at, BTreeSet::new()).await.expect("the router answers"), GAME, OWN).await;
+        let given = ask(find_router(at, BTreeSet::new()).await.expect("the router answers"), GAME, OWN, None).await;
         let home = home.lock().unwrap();
         (given, home.asked.clone(), home.rules.clone())
     }
@@ -547,9 +583,13 @@ mod tests {
         let beside = leads(OWN, BESIDE, GAME, NAMES[0], 5000);
         for hides in [false, true] {
             let (given, asked, rules) = asked(Home { rules: vec![beside], hides, ..Home::default() }).await;
-            let (port, _) = port_of(&given).unwrap();
+            let given = given.unwrap();
+            let (port, now) = (given.outside.port(), (given.outside.port(), given.to));
             assert_eq!(asked[0] == "50321 for 7200", hides, "it is not asked for where it is seen: {asked:?}");
             assert_eq!(rules, [beside, leads(port, HERE, GAME, NAMES[0], 7200)]);
+            // It keeps the one it was given, whether the router shows it or not.
+            let again = ask(given.router, GAME, OWN, Some(now)).await;
+            assert_eq!(port_of(&again), Some((port, true)));
         }
     }
 
@@ -589,7 +629,7 @@ mod tests {
         let by_hand = leads(GAME, HERE, GAME, "StarStation Furlong", 0);
         for hides in [false, true] {
             let (at, home) = router(Home { rules: vec![by_hand], hides, ..Home::default() }).await;
-            let given = ask(find_router(at, BTreeSet::new()).await.unwrap(), GAME, OWN).await;
+            let given = ask(find_router(at, BTreeSet::new()).await.unwrap(), GAME, OWN, None).await;
             assert_eq!(port_of(&given), Some(if hides { (OWN, true) } else { (GAME, false) }));
             let reach = ReachState::new();
             *reach.given.lock().unwrap() = Some(given.unwrap());
@@ -598,6 +638,33 @@ mod tests {
             let home = home.lock().unwrap();
             assert_eq!(home.rules, [by_hand]);
             assert_eq!(home.asked.is_empty(), !hides, "{:?}", home.asked);
+        }
+    }
+
+    /// 2026-12-28: a router that let no rule run out had one of each start of
+    /// v0.62.0's node.
+    #[tokio::test]
+    async fn what_earlier_runs_left_open_is_closed() {
+        let left = |outside| leads(outside, HERE, GAME, "iroh-portmap", 7200);
+        let by_hand = leads(GAME, HERE, GAME, "Manual Port Forwarding", 0);
+        // Another computer's, another program's here, one that the router says
+        // no name of, and one that somebody made for the game by hand.
+        let others = [leads(40001, BESIDE, GAME, "iroh-portmap", 7200), leads(40002, HERE, 44552, "iroh-portmap", 7200), leads(40003, HERE, GAME, "", 7200), by_hand];
+        for others in [&others[..], &others[..3]] {
+            let rules = [&[left(46868), left(47462)], others, &[left(50000)]].concat();
+            let (at, home) = router(Home { rules, ..Home::default() }).await;
+            let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind_addr("127.0.0.1:0").unwrap().bind().await.expect("an endpoint on loopback");
+            let keeping = tokio::spawn(keep_at(at, endpoint.clone(), Arc::new(ReachState::new()), GAME));
+            let mut stay = others.to_vec();
+            if !others.contains(&by_hand) {
+                stay.push(leads(own_port(&endpoint.id()), HERE, GAME, NAMES[0], 7200));
+            }
+            let began = Instant::now();
+            while home.lock().unwrap().rules != stay {
+                assert!(began.elapsed() < Duration::from_secs(5), "{:?}", home.lock().unwrap().rules);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            keeping.abort();
         }
     }
 
@@ -658,17 +725,19 @@ mod tests {
     fn which_ports_are_asked_for() {
         let to = SocketAddrV4::new(HERE, GAME);
         let rule = |outside, ip, port, named| Rule { outside, to: Some(SocketAddrV4::new(ip, port)), named, runs_out: true };
+        let wanted = |rules: &[Rule], now| super::wanted(rules, to, now, OWN);
         let none = Vec::<u16>::new();
-        assert_eq!(wanted(&[], to, OWN), [OWN]);
-        assert_eq!(wanted(&[rule(OWN, HERE, GAME, true)], to, OWN), [OWN]);
-        assert_eq!(wanted(&[rule(40000, HERE, GAME, true)], to, OWN), [40000, OWN]);
-        assert_eq!(wanted(&[rule(OWN, BESIDE, GAME, true)], to, OWN), none);
+        assert_eq!(wanted(&[], None), [OWN]);
+        assert_eq!(wanted(&[], Some(40000)), [40000, OWN]);
+        assert_eq!(wanted(&[rule(OWN, HERE, GAME, true)], Some(OWN)), [OWN]);
+        assert_eq!(wanted(&[rule(40000, HERE, GAME, true)], None), [OWN, 40000]);
+        assert_eq!(wanted(&[rule(OWN, BESIDE, GAME, true)], None), none);
         // The node had another port here at its last start, or another program
         // here has the router's.
-        assert_eq!(wanted(&[rule(OWN, HERE, 60000, true)], to, OWN), [OWN]);
-        assert_eq!(wanted(&[rule(OWN, HERE, 60000, false)], to, OWN), none);
+        assert_eq!(wanted(&[rule(OWN, HERE, 60000, true)], None), [OWN]);
+        assert_eq!(wanted(&[rule(OWN, HERE, 60000, false)], None), none);
         // It may be a rule made by hand that is switched off for a while.
-        assert_eq!(wanted(&[Rule { to: None, ..rule(OWN, HERE, GAME, false) }], to, OWN), none);
+        assert_eq!(wanted(&[Rule { to: None, ..rule(OWN, HERE, GAME, false) }], None), none);
     }
 
     #[test]
