@@ -70,11 +70,17 @@ describe("the market's board", () => {
     // The note that it is over stays, so that it never comes back.
     expect([shown(ann), shown(ben), ben.entries.size, states(ann)]).toEqual([[], [], 1, ['sold']]);
     for (const again of [() => ann.market.relist(id, TERMS, 3), () => ann.market.endListing(id, 'back')]) expect(ann.run(again)).toMatchObject({ ok: false });
-    // Eight days later it goes, too, once somebody else says what day it is.
+    // Eight days later it goes, too, once two others say what day it is.
     await skip(8 * DAY + 60_000);
+    const cleo = await Game.make('Cleo', [ann, ben]);
     idOf(list(ann));
-    await allHear([ann, ben]);
-    expect([shown(ben), ben.entries.size]).toEqual([['Ann 40'], 1]);
+    await allHear([ann, ben, cleo]);
+    expect([shown(ben), ben.entries.size]).toEqual([['Ann 40'], 2]);
+    await open(cleo);
+    idOf(list(cleo));
+    await allHear([ann, ben, cleo]);
+    expect([shown(ben)?.sort(), ben.entries.size]).toEqual([['Ann 40', 'Cleo 40'], 2]);
+    cleo.run(() => cleo.market.closeBoard());
   });
 
   it('says what is wrong with a listing, and has room for so many of each player', async () => {
@@ -199,21 +205,24 @@ describe("the market's board", () => {
   });
 
   it('does not put back what everybody clears away', async () => {
-    await Promise.all([open(ann), open(ben)]);
+    const cleo = await Game.make('Cleo', [ann, ben]);
+    const games = [ann, ben, cleo];
+    await Promise.all(games.map(open));
     // Ann's clock was a month ahead when she listed it, and is put right.
     ann.ahead = 30 * DAY;
     idOf(list(ann));
     ann.ahead = 0;
-    idOf(list(ben));
-    await allHear([ann, ben]);
-    expect([shown(ann), ann.entries.size]).toEqual([['Ben 40'], 1]);
+    for (const game of [ben, cleo]) idOf(list(game));
+    await allHear(games);
+    expect([shown(ann)?.sort(), ann.entries.size]).toEqual([['Ben 40', 'Cleo 40'], 2]);
     let written = 0;
     ann.node.on('update', () => { written++; });
     for (let i = 0; i < 3; i++) {
       await skip(11 * 60_000);
-      await allHear([ann, ben]);
+      await allHear(games);
     }
-    expect([written, ben.entries.size]).toEqual([0, 1]);
+    expect([written, ben.entries.size]).toEqual([0, 2]);
+    cleo.run(() => cleo.market.closeBoard());
   });
 
   it('has one word on what a player lists at two computers, and what was ended at one stays so', async () => {

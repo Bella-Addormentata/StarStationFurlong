@@ -1,4 +1,4 @@
-/** 📋 Four games with the market's board open, two of them one player's, that lose touch with each
+/** 📋 Five games with the market's board open, two of them one player's, that lose touch with each
  *  other now and then. In a random order their players list things, change them and end them, close
  *  the board, load the page again and lose what their node had, over some days, and hear of each
  *  other late and out of order. Somebody deletes entries, writes over them, forges some and puts old
@@ -40,7 +40,8 @@ beforeAll(async () => {
   const ann = await Game.make('Ann');
   const ben = await Game.make('Ben', [ann]);
   const cleo = await Game.make('Cleo', [ann, ben]);
-  games = [ann, ben, cleo, await Game.make('Ann', [ann, ben, cleo], ann)];
+  const dora = await Game.make('Dora', [ann, ben, cleo]);
+  games = [ann, ben, cleo, dora, await Game.make('Ann', [ann, ben, cleo, dora], ann)];
 }, 20_000);
 afterAll(() => endGames());
 

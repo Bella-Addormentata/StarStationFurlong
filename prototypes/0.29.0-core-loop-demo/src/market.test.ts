@@ -150,29 +150,32 @@ describe('the board', () => {
     expect(read([entry], end)).toEqual({ shown: [], mine: [], prune: [] });
     // Nobody else says what time it is: the clock may be wrong.
     expect(read([entry], end + 30 * DAY).prune).toEqual([]);
-    // Somebody else's clock says the same.
-    const fresh = (now: number, n = 2): Signed => listed(n, { ago: NOW - now });
-    expect(read([entry, fresh(end + DAY)], end + DAY).prune).toEqual([]);
-    expect(read([entry, fresh(end + DAY + 1)], end + DAY + 1).prune).toEqual(keys(entry));
-    // What this player signed by the same wrong clock says nothing.
-    expect(read([entry, fresh(end + 30 * DAY, 0)], end + 30 * DAY).prune).toEqual([]);
+    // The clocks of two others say the same.
+    const fresh = (now: number, ...by: number[]): Signed[] => by.map((n) => listed(n, { ago: NOW - now }));
+    expect(read([entry, ...fresh(end + DAY, 2, 3)], end + DAY).prune).toEqual([]);
+    expect(read([entry, ...fresh(end + DAY + 1, 2, 3)], end + DAY + 1).prune).toEqual(keys(entry));
+    // What one of them signed may come of a clock that is wrong by the same days, however much it is,
+    // and what this player signed by their own says nothing.
+    const again = listed(2, { id: 2, ago: NOW - end - 30 * DAY });
+    expect(read([entry, again, ...fresh(end + 30 * DAY, 0, 2)], end + 30 * DAY).prune).toEqual([]);
     // Nor what others sign by a right one.
-    expect(read([entry, listed(2)], end + 30 * DAY).prune).toEqual([]);
+    expect(read([entry, listed(2), listed(3)], end + 30 * DAY).prune).toEqual([]);
   });
 
   it('does not show what is dated days ahead, and clears it if it is weeks, where others tell the same time', () => {
     const [ahead, far] = [listed(1, { ago: -2 * DAY }), listed(1, { id: 2, ago: -15 * DAY })];
     expect(read([ahead, far])).toEqual({ shown: [], mine: [], prune: [] });
-    expect(read([ahead, far, listed(2)])).toEqual({ shown: ['2/1/1'], mine: [], prune: keys(far) });
+    expect(read([ahead, far, listed(2, { ago: 1 }), listed(3, { ago: 2 })])).toEqual({ shown: ['2/1/1', '3/1/1'], mine: [], prune: keys(far) });
     expect(read([listed(1, { ago: -DAY / 2 })]).shown).toEqual(['1/1/1']);
   });
 
   it('clears nothing that still stands by a clock that is some days wrong, though old entries agree with it', () => {
-    // Somebody listed something each day of the last week.
-    const week = Array.from({ length: 8 }, (_, day) => listed(day + 1, { ago: day * DAY }));
+    // Two players listed something each day of the last week, and one who is some days ahead does.
+    const week = [1, 11].flatMap((n) => Array.from({ length: 8 }, (_, day) => listed(day + n, { ago: day * DAY })));
+    week.push(...[2, 3, 5, 8].map((day) => listed(30, { id: day, ago: -day * DAY })));
     for (const wrong of [-8, -7, -5, -3, -2, 2, 3, 5, 8]) {
       const { prune } = read(week, NOW + wrong * DAY);
-      expect(prune, `${wrong} days`).toEqual([]);
+      expect(prune.filter((key) => !key.startsWith(seller(30))), `${wrong} days`).toEqual([]);
     }
   });
 

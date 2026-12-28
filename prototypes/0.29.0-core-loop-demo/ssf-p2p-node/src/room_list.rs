@@ -165,6 +165,9 @@ const FURTHER_AT_ONCE: usize = 8;
 /// Two clocks this far apart at most are taken for the same one: what a list
 /// says of its writers' clock is that rough ([`as_written`]).
 const SAME_CLOCK: u64 = STANDS.as_secs();
+/// The DHT has surely dropped a list so long after its last write: it keeps one
+/// for about two hours.
+const DROPPED: Duration = Duration::from_secs(3 * BUCKET_SECS);
 /// Computers dialed from the first read, and from each one after it.
 const PICKS_FIRST: usize = 3;
 const PICKS_NEXT: usize = 2;
@@ -1024,6 +1027,11 @@ impl Turn {
     /// its room yet and they were all dialed just now, or there are none, this
     /// clock may be wrong: then it is those of the latest list with somebody on
     /// it that was not, as the list was written last ([`as_written`]).
+    ///
+    /// What is everybody's is often open to one player alone, some time after
+    /// the last ones left. So a list that these may have left is not taken for
+    /// a word on this clock there, only one that the DHT would not have any
+    /// more ([`DROPPED`]), or of a time to come.
     fn heed(
         &self,
         lists: &Lists,
@@ -1045,7 +1053,8 @@ impl Turn {
         }
         let written = |(hour, entries): &(u64, Vec<Listed>)| as_written(lists_key, *hour, entries, me.as_bytes(), unix_now);
         let waits = self.seeking.is_some() && !self.copy.state;
-        match lists.iter().filter(|_| waits).filter_map(written).find(|(found, ahead)| somebody(found, *ahead)) {
+        let left = |ahead: i64| self.copy.commons && ahead > -(SAME_CLOCK as i64) && ahead < DROPPED.as_secs() as i64;
+        match lists.iter().filter(|_| waits).filter_map(written).find(|(found, ahead)| !left(*ahead) && somebody(found, *ahead)) {
             Some((found, ahead)) => (found, Some(ahead)),
             None => (by_ours, None),
         }
@@ -2059,6 +2068,17 @@ mod tests {
         let lists = vec![(gone.0, vec![gone.1[0], on(1), on(2)])];
         let (found, ahead) = turn.heed(&lists, &ROOM, me, &[], now, start + LOOK_SOON);
         assert_eq!((found.len(), ahead), (2, Some(0)));
+        // On what is everybody's they may just have left. A list that the DHT
+        // would have dropped by now says that this clock is wrong, and so does
+        // one of an hour to come.
+        let commons = Turn { copy: Copy::of_commons(), ..Turn { seeking: Some(start), ..Turn::new(start) } };
+        assert_eq!(commons.heed(&vec![gone.clone()], &ROOM, me, &[], now, start), (vec![], None));
+        for (hours, tells) in [(1, false), (2, false), (4, true), (26, true)] {
+            let (found, ahead) = commons.heed(&vec![gone.clone()], &ROOM, me, &[], now + hours * BUCKET_SECS, start);
+            assert_eq!((found.len(), ahead.is_some()), if tells { (1, true) } else { (0, false) }, "{hours} hours later");
+        }
+        let (_, ahead) = commons.heed(&vec![gone.clone()], &ROOM, me, &[], now - 2 * BUCKET_SECS, start);
+        assert_eq!(ahead, Some(40 * 60 - 2 * BUCKET_SECS as i64));
         // A page that has its room goes by this clock alone.
         for turn in [Turn { copy: Copy { state: true, ..Copy::default() }, ..turn }, Turn::new(start)] {
             assert_eq!(turn.heed(&vec![gone.clone()], &ROOM, me, &[], now, start), (vec![], None));

@@ -15,7 +15,7 @@
  *  - Which entries go is worked out here (`prune`), from the entries alone: one that was replaced,
  *    more than a seller's share, more than the board has room for, and what was over a day ago.
  *    What a game hasn't heard of yet hardly makes it clear one that the others would keep.
- *  - Going by the time, a game clears nothing unless what another player signed shows that its
+ *  - Going by the time, a game clears nothing unless what two other players signed shows that its
  *    clock is right: the one with a wrong clock would clear it for everybody.
  *  - Later versions of the game may list what this one can't read. It goes by the few things that
  *    are the same in all of them (Entry), passes the rest on, and doesn't show it.
@@ -275,6 +275,9 @@ export const MOST_LISTED = 2_000;
 const spare = (most: number): number => most * 1.5;
 /** What is over stays that long, and so far may two clocks be apart. */
 const GRACE = DAY;
+/** So many other players have to have signed something within that of this clock's time, for it to
+ *  pass for right: one of them may have a clock that is wrong by the same days. */
+const AGREE = 2;
 /** What is dated further ahead than that is cleared away, as nobody would see it for weeks. A clock
  *  that is some days slow may find an old entry that agrees with it, and must not take all newer ones
  *  for dated ahead: so this is longer than any entry stands. */
@@ -306,15 +309,16 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
 
   // The last revision of each counts, and before any that is open the end.
   const last = new Map<string, Signed>();
-  let rightClock = false;
+  const agree = new Set<string>();
   for (const entry of entries) {
-    rightClock ||= entry.seller !== me && Math.abs(entry.from - now) <= GRACE;
+    if (entry.seller !== me && Math.abs(entry.from - now) <= GRACE) agree.add(entry.seller);
     const other = last.get(listingKey(entry));
     const counts = !other || (isOpen(entry) !== isOpen(other) ? isOpen(other) : entry.rev > other.rev);
     if (counts) last.set(listingKey(entry), entry);
     const gone = counts ? other : entry;
     if (gone) drop(gone);
   }
+  const rightClock = agree.size >= AGREE;
   const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || entry.from > now + TOO_FAR);
 
   const board: Signed[] = [];
