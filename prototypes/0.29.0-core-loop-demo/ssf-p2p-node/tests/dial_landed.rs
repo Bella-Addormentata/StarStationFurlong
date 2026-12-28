@@ -54,7 +54,9 @@
 //! stream the node opened. A third page names a computer at an address where
 //! another one is, whose answers end each of that dial's attempts at once: they
 //! say nothing of the computer that is meant, so the dial goes on
-//! (src/meant_for.rs).
+//! (src/meant_for.rs). At the end the first page names its computer again, and
+//! the node dials it again at once, but has one line in its log for all eight
+//! attempts, in place of one for each.
 //!
 //! A third test holds what a page is told of its own ticks: the lane id its
 //! node puts before each of them for the room's other pages. A page cannot
@@ -141,13 +143,13 @@
 //! the eighth to the tenth a quarter of a minute each, in the second look a
 //! node takes at what it wrote into the list, the five about what a room's
 //! computers tell each other twelve seconds at most, and the others about half a
-//! minute: the first most of it in the wait of (3), the second in the waits
-//! between a dial's eight attempts, the fourth in such second looks, the fifth
-//! in the wait for the next look at the list, and the last, two minutes and a
-//! quarter, in the time a page waits before its computer is listed for it, a
-//! second look, and three rounds of a dial's waits. So they run once
-//! per CI run, in the default feature set, which the cfg below names: what they
-//! guard is the same code in every feature set.
+//! minute: the first most of it in the wait of (3), the second, which takes
+//! twice that, in the waits between the eight attempts of two dials, the fourth
+//! in such second looks, the fifth in the wait for the next look at the list,
+//! and the last, two minutes and a quarter, in the time a page waits before its
+//! computer is listed for it, a second look, and three rounds of a dial's waits.
+//! So they run once per CI run, in the default feature set, which the cfg below
+//! names: what they guard is the same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
 // A node without this has no list (src/room_list.rs), and the tests of it are
 // left out.
@@ -988,6 +990,20 @@ fn a_dial_that_gives_up_is_told_to_every_page_of_the_room() {
             "{}",
             failure(&format!("the second page named a computer already being dialed, and a dial reported on its own stream: {own_reports:?}"), &node_dir)
         );
+
+        // 📞 A page names the computers it knows of with every message. One that
+        // is off is dialed again at once, and the log has a line for that dial.
+        first_page.ask_naming(Some((absent_id.as_str(), &no_address[..]))).await;
+        for (own, wanted, bound) in [(true, "dialing", LINK_BOUND), (false, "failed", GIVE_UP_BOUND)] {
+            assert!(
+                first_page.hear(bound, |h| h.own == own && status(h, wanted)).await.is_some(),
+                "{}",
+                failure(&format!("the first page named the absent computer again, and heard no `{wanted}` within {bound:?}. It heard:\n{}", first_page.passed()), &node_dir)
+            );
+        }
+        let log = node_dir.text();
+        let said = [format!("to {absent_id} failed: "), format!("Nobody answered for {absent_id} this time either: 8 × ")].map(|line| log.matches(&line).count());
+        assert_eq!(said, [8, 1], "{}", failure("the log's lines for the attempts of the first dial, and for the second", &node_dir));
     });
     node.must_run(&node_dir);
 }

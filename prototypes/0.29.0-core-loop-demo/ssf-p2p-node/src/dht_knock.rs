@@ -1513,6 +1513,9 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
     if knock.dht.bootstrapped().await.is_err() {
         return;
     }
+    // 📞 For a computer that nobody answered for the last time either, the log
+    // has one line for the whole dial.
+    let again = hub.unanswered.lock().unwrap().contains(&target);
     // Whether an earlier announce of this dial is out (stored, or not known
     // not to be).
     let mut out_before = false;
@@ -1565,6 +1568,7 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
                 eprintln!("🚪 DHT knock: only the IPv6 note is on (SSF_DHT_KNOCK=ipv6) and this computer has no public IPv6 address; no knock on {shown}… goes out");
             }
             None => {}
+            Some((Ok(Ok(_)), _)) if again => {}
             Some((Ok(Ok(entries)), took)) => println!(
                 "🚪 DHT knock: left a note for {shown}… with this computer's {} IPv6 address(es) ({:.1} s, {entries} in the note); it opens toward them too",
                 mine6.len(),
@@ -1580,10 +1584,12 @@ async fn knock_rounds(hub: SharedHub, endpoint: IrohEndpoint, state: Arc<AtomicU
         match how {
             Announced::Stored => {
                 out_before = true;
-                println!(
-                    "🚪 DHT knock: knocked on {shown}… through the DHT (port {port}, {:.1} s); it opens toward this computer when it sees the knock",
-                    took.as_secs_f32()
-                );
+                if !again {
+                    println!(
+                        "🚪 DHT knock: knocked on {shown}… through the DHT (port {port}, {:.1} s); it opens toward this computer when it sees the knock",
+                        took.as_secs_f32()
+                    );
+                }
             }
             Announced::Unconfirmed => {
                 out_before = true;
