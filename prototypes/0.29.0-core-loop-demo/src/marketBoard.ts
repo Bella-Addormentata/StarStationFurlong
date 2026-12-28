@@ -74,8 +74,9 @@ export function myEntries(): Signed[] {
   return lastOf([...stored(), ...there].filter(({ seller }) => seller === me), me);
 }
 
-/** Does the player have anything listed now? */
-export const hasListed = (now = Date.now()): boolean => myEntries().some((entry) => isOpen(entry) && entry.until > now);
+/** Does the player have anything on the board now, or a note that something of theirs is over, which
+ *  others may still have to hear? */
+export const hasListed = (now = Date.now()): boolean => myEntries().some(({ until }) => until > now);
 
 /** Keep them, and those of other players on this computer. */
 function keep(mine: readonly Signed[]): void {

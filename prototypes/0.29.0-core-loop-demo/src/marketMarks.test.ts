@@ -103,6 +103,21 @@ describe('a listing whose room the player stands in', () => {
     expect(markOf(one)).toEqual({ at: NOW + 2 * MINUTE, units: 8 });
   });
 
+  it('has no mark once the seller lists something else by it, or somewhere else', () => {
+    put('ann-key', { ice: 8, iron: 3 });
+    const one = listing();
+    tendMarks([one], NOW);
+    const [other, moved] = [{ ...one, good: 'iron' as const }, { ...one, place: { ...one.place, room: 'attic' } }];
+    expect([one, other, moved].map((of) => markOf(of)?.units)).toEqual([8, undefined, undefined]);
+    noteLooked(other, NOW + 1);
+    expect(markOf(other)).toBe(null);
+    tendMarks([other], NOW + 2);
+    expect(markOf(other)).toEqual({ at: NOW + 2, units: 3 });
+    noteLooked(moved, NOW + 3);
+    tendMarks([moved], NOW + 4);
+    expect(markOf(moved)).toBe(null);
+  });
+
   it('keeps its mark when the player looks at it again, and after the page was loaded again', () => {
     const one = listing();
     tendMarks([one], NOW);
@@ -122,6 +137,20 @@ describe('what is kept', () => {
     const kept = (JSON.parse(stores.get('ssf-market-seen')!) as Listing[]).map(({ id }) => id);
     expect(kept).toHaveLength(100);
     expect([kept[0], kept.at(-1)]).toEqual([all[7].id, all[5].id]);
+  });
+
+  it('is what the player looked at, before what their game only saw', () => {
+    const picked = listing({ place: { ...listing().place, room: 'attic' } });
+    noteLooked(picked, NOW);
+    const shown = Array.from({ length: 150 }, () => listing());
+    const writes = vi.fn((key: string, value: string) => void stores.set(key, value));
+    vi.stubGlobal('localStorage', { getItem: (key: string) => stores.get(key) ?? null, setItem: writes });
+    for (let i = 1; i < 10; i++) tendMarks(shown, NOW + i);
+    // All of them are marked, and nothing is written again while nothing changes.
+    expect(shown.every((one) => markOf(one)?.units === 0)).toBe(true);
+    expect(writes).toHaveBeenCalledTimes(1);
+    const kept = (JSON.parse(stores.get('ssf-market-seen')!) as Listing[]).map(({ id }) => id);
+    expect([kept.length, kept[0]]).toEqual([100, picked.id]);
   });
 
   it('is read with care', () => {

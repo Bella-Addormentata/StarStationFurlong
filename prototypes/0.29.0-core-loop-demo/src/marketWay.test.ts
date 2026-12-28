@@ -66,6 +66,34 @@ describe('where a listing is', () => {
     expect(look(spot('nowhere'), 'planet-nobody-knows')).toMatchObject({ way: 'planet', planet: 'ANOTHER PLANET' });
   });
 
+  it('does not take the word of a seller whose room is known to be at another station', () => {
+    expect(look(spot('moon-store', 'home-dock'))).toMatchObject({ way: 'fly', station: 'Moon base', placeId: 'moon-dock' });
+    // But a ship may have gone there since.
+    joined(['their-ship', 'Their ship']);
+    expect(look(spot('their-ship', 'moon-dock'))).toMatchObject({ way: 'fly', room: 'Their ship', station: 'Moon base' });
+    expect(look(spot('their-ship', 'home-dock')).way).toBe('station');
+  });
+
+  it('knows rooms that are joined to this one, and ferries to places that it has no station for', () => {
+    joined(['wreck', 'Wreck'], ['wreck-hold', 'Hold']);
+    known.stops = [{ station: 'yard-dock', room: 'yard-gate', name: 'Yard' }];
+    expect([spot('yard-gate'), spot('yard-shed', 'yard-dock'), spot('yard-shed')].map((place) => look(place).way)).toEqual(['ferry', 'ferry', 'unmapped']);
+    here = 'wreck';
+    expect(look(spot('wreck-hold')).way).toBe('station');
+    // Nobody knows where this is, nor that, and so not that it is the same.
+    here = 'limbo';
+    known.stops = [{ station: '', room: 'yard-gate', name: 'Yard' }];
+    expect(look(spot('nowhere')).way).toBe('unmapped');
+  });
+
+  it('looks through a full board at once', () => {
+    known.stops = Array.from({ length: 12 }, (_, i) => ({ station: `stop-${i}`, room: `stop-${i}`, name: 'Stop' }));
+    const at = wayReader();
+    const from = performance.now();
+    for (let i = 0; i < 2_000; i++) at({ place: spot(`room-${i}`, `station-${i}`), region: 'planet-sovereign' });
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+
   it('takes a name that every object has for just another room', () => {
     for (const room of ['constructor', '__proto__', 'toString']) expect(look(spot(room, room))).toMatchObject({ way: 'unmapped', room: 'Their room' });
   });

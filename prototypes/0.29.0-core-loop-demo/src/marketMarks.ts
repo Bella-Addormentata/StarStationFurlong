@@ -22,13 +22,15 @@ import { buildRoomId } from './moduleBuildDoc';
 /** Of a listing, what it takes to look for it. */
 type Sought = Pick<Listing, 'seller' | 'id' | 'good' | 'until'> & { room: string };
 interface Note extends Sought {
-  /** When the player looked at the listing, or at the goods, last. */
+  /** When the player looked at the listing last, or their game at the goods. */
   noted: number;
+  /** The player looked at the listing themselves. */
+  isPicked: boolean;
   mark: Mark | null;
 }
 
 const STORE_KEY = 'ssf-market-seen';
-/** So many of them are kept, the last ones. */
+/** So many of them are kept for after a reload: those that the player looked at, then the last ones. */
 const MOST = 100;
 /** One that says the same is written again after so long. */
 const AGAIN_MS = 60_000;
@@ -36,9 +38,9 @@ const AGAIN_MS = 60_000;
 let notes: Map<string, Note> | null = null;
 
 const isNote = (value: unknown): value is Note => {
-  const { seller, id, good, until, room, noted, mark } = (value ?? {}) as Partial<Note>;
+  const { seller, id, good, until, room, noted, isPicked, mark } = (value ?? {}) as Partial<Note>;
   return [seller, id, room].every((text) => typeof text === 'string') && GOODS.some(({ kind }) => kind === good)
-    && [until, noted].every(Number.isFinite) && (mark === null || (Number.isFinite(mark?.at) && Number.isFinite(mark?.units)));
+    && typeof isPicked === 'boolean' && [until, noted].every(Number.isFinite) && (mark === null || (Number.isFinite(mark?.at) && Number.isFinite(mark?.units)));
 };
 
 function read(): Map<string, Note> {
@@ -54,9 +56,8 @@ function read(): Map<string, Note> {
 }
 
 function write(all: Iterable<Note>, now: number): void {
-  const one = new Map([...all].map((note) => [listingKey(note), note]));
-  const last = [...one.values()].filter(({ until }) => until > now).sort((a, b) => b.noted - a.noted).slice(0, MOST);
-  notes = new Map(last.map((note) => [listingKey(note), note]));
+  notes = new Map([...all].filter(({ until }) => until > now).map((note) => [listingKey(note), note]));
+  const last = [...notes.values()].sort((one, other) => Number(other.isPicked) - Number(one.isPicked) || other.noted - one.noted).slice(0, MOST);
   try {
     globalThis.localStorage.setItem(STORE_KEY, JSON.stringify(last));
   } catch {
@@ -69,11 +70,14 @@ const sought = ({ seller, id, good, until, place }: Listing): Sought => ({ selle
 /** The player looks at this listing: their game looks for the goods once they are there. */
 export function noteLooked(listing: Listing, now = Date.now()): void {
   if (listing.side !== 'sell') return;
-  const mark = markOf(listing);
-  write([...read().values(), { ...sought(listing), noted: now, mark }], now);
+  write([...read().values(), { ...sought(listing), noted: now, isPicked: true, mark: markOf(listing) }], now);
 }
 
-export const markOf = (listing: Pick<Listing, 'seller' | 'id'>): Mark | null => read().get(listingKey(listing))?.mark ?? null;
+/** What they saw of it: nothing, if the seller has changed what it is or where since. */
+export function markOf(listing: Pick<Listing, 'seller' | 'id' | 'good' | 'place'>): Mark | null {
+  const note = read().get(listingKey(listing));
+  return note?.good === listing.good && note.room === listing.place.room ? note.mark : null;
+}
 
 /** What stands in this room of a player's own, that goods can be in and that others can take
  *  something out of. */
@@ -95,7 +99,7 @@ export function tendMarks(shown: readonly Listing[], now = Date.now()): void {
   if (!room || !roomStateHere()) return;
   const all = new Map(read());
   for (const one of shown) {
-    if (one.side === 'sell' && one.place.room === room) all.set(listingKey(one), { noted: now, mark: null, ...all.get(listingKey(one)), ...sought(one) });
+    if (one.side === 'sell' && one.place.room === room) all.set(listingKey(one), { noted: now, isPicked: false, ...all.get(listingKey(one)), ...sought(one), mark: markOf(one) });
   }
   let isNew = false;
   for (const [key, note] of all) {

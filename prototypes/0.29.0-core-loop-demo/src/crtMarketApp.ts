@@ -83,8 +83,10 @@ function setFilter(changed: Partial<Filter>): void {
 let looked: { of: readonly Listing[]; at: number; rows: Row[] } = { of: [], at: -Infinity, rows: [] };
 const LOOK_MS = 5_000;
 
+const NOTHING: readonly Listing[] = [];
+
 export function marketRows(now = performance.now()): Row[] {
-  const of = boardView()?.listings ?? [];
+  const of = boardView()?.listings ?? NOTHING;
   if (of !== looked.of || now - looked.at >= LOOK_MS) {
     const whereIs = wayReader();
     looked = { of, at: now, rows: of.map((listing) => ({ listing, at: whereIs(listing) })) };
@@ -260,7 +262,7 @@ interface Draft {
   least: string;
   days: number;
   /** The listing that this changes, if it isn't a new one, and the place it has. */
-  changes: Pick<Listing, 'id' | 'place' | 'region'> | null;
+  changes: Pick<Listing, 'id' | 'place' | 'region' | 'good' | 'units'> | null;
 }
 
 const newDraft = (): Draft => ({ side: 'sell', good: null, units: '', against: null, pay: '1', each: '1', inParts: true, least: '', days: 3, changes: null });
@@ -280,7 +282,7 @@ export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | nu
   // The least that somebody can take is one lot, unless the seller says more.
   const least = !inParts ? units : draft.least.trim() === '' ? price.for : wholeOf(draft.least);
   if (!(least >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
-  if (side === 'sell' && units > has(good)) return `YOU HAVE ${amount(has(good), good)} HERE THAT ISN'T LISTED YET.`;
+  if (side === 'sell' && units > has(good)) return `YOU CAN LIST ${amount(has(good), good)} AT MOST.`;
   const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place };
   return termsProblem(terms) ?? terms;
 }
@@ -492,11 +494,14 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   // ── SELL ──
 
+  /** The listing that is being changed, if the goods are in another room: nobody can count there from
+   *  here, so it stays the same good, and no more of it. */
+  const elsewhere = (): Draft['changes'] => (draft.changes && draft.changes.place.room !== spotHere()?.place.room ? draft.changes : null);
+
   /** What the player has here of a good that none of their listings is about yet. */
   function unlisted(kind: GoodKind): number {
-    const [now, room] = [Date.now(), spotHere()?.place.room];
-    // (One that is changed from another room: nobody can count there from here.)
-    if (draft.changes && draft.changes.place.room !== room) return Infinity;
+    const [now, room, other] = [Date.now(), spotHere()?.place.room, elsewhere()];
+    if (other) return other.good === kind ? other.units : 0;
     const listed = myEntries().flatMap((entry) => asListing(entry) ?? [])
       .filter((one) => one.side === 'sell' && one.good === kind && one.until > now && one.place.room === room && one.id !== draft.changes?.id);
     return Math.max(0, (stockHere().find((one) => one.kind === kind)?.units ?? 0) - listed.reduce((sum, { units }) => sum + units, 0));
@@ -534,12 +539,14 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       if (one !== draft.side) draft = { ...newDraft(), side: one };
       turn(sellPage);
     });
-    const kindsNow = (): GoodKind[] =>
-      GOODS.map(({ kind }) => kind).filter((kind) => draft.side === 'want' || kind === draft.good || stockHere().some((one) => one.kind === kind));
+    const kindsNow = (): GoodKind[] => {
+      const [other, stock] = [elsewhere(), stockHere()];
+      return GOODS.map(({ kind }) => kind).filter((kind) => draft.side === 'want' || (other ? kind === other.good : kind === draft.good || stock.some((one) => one.kind === kind)));
+    };
     const kinds = kindsNow();
-    const what = choice(kinds, (kind) => (draft.side === 'sell' && Number.isFinite(unlisted(kind)) ? amount(unlisted(kind), kind) : codeOf(kind)), () => draft.good, (kind) => {
+    const what = choice(kinds, (kind) => (draft.side === 'sell' ? amount(unlisted(kind), kind) : codeOf(kind)), () => draft.good, (kind) => {
       draft.good = kind;
-      if (draft.side === 'sell' && Number.isFinite(unlisted(kind))) draft.units = String(unlisted(kind));
+      if (draft.side === 'sell') draft.units = String(unlisted(kind));
       if (draft.against === kind) draft.against = null;
     });
     const against = choice(GOODS.map(({ kind }) => kind), codeOf, () => draft.against, (kind) => { draft.against = kind; });
@@ -564,7 +571,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const isSale = draft.side === 'sell';
     box.append(
       draft.changes ? line(el('div', 'crtk-head', 'CHANGE A LISTING'), button('LEAVE IT AS IT IS', () => { draft = newDraft(); go('mine'); })) : side.box,
-      el('div', 'crtk-line', kinds.length > 0 ? (isSale ? 'WHAT YOU HAVE IN YOUR CRATES AND CANS IN THIS ROOM:' : 'WHAT YOU LOOK FOR:') : 'YOU HAVE NOTHING IN A CRATE OR GAS CAN IN THIS ROOM. PUT DOWN A CRATE, FILL IT, AND SELL IT FROM HERE.'),
+      el('div', 'crtk-line', kinds.length > 0 ? (isSale ? (elsewhere() ? `WHAT YOU HAVE IN ${draft.changes!.place.roomName.toUpperCase()}:` : 'WHAT YOU HAVE IN YOUR CRATES AND CANS IN THIS ROOM:') : 'WHAT YOU LOOK FOR:') : 'YOU HAVE NOTHING IN A CRATE OR GAS CAN IN THIS ROOM. PUT DOWN A CRATE, FILL IT, AND SELL IT FROM HERE.'),
     );
     if (kinds.length > 0) {
       box.append(
@@ -607,7 +614,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         const isOver = one.until <= Date.now();
         draft = {
           side: one.side, good: one.good, units: String(one.units), against: one.price.good, pay: String(one.price.pay), each: String(one.price.for),
-          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, place: one.place, region: one.region },
+          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, place: one.place, region: one.region, good: one.good, units: one.units },
         };
         if (isOver) said = '';
         [at, good, open] = ['sell', null, null];

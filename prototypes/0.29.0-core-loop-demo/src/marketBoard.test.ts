@@ -322,17 +322,19 @@ describe("the market's board", () => {
     expect(want()).toBe('live');
   });
 
-  it('knows whether the player has anything up', async () => {
+  it('knows whether the player has anything on it, or a note that something is over', async () => {
     const has = (): boolean => ann.run(() => ann.market.hasListed());
     expect(has()).toBe(false);
     const id = idOf(list(ann, {}, 1));
     expect(has()).toBe(true);
     ann.reload();
     expect(has()).toBe(true);
+    // It was taken back without a link: the others are still to hear of it, once there is one.
     ann.run(() => ann.market.endListing(id, 'back'));
-    expect(has()).toBe(false);
-    idOf(list(ann, {}, 1));
-    await skip(DAY + 1);
+    expect(has()).toBe(true);
+    await skip(7 * DAY - 1);
+    expect(has()).toBe(true);
+    await skip(1);
     expect(has()).toBe(false);
   });
 
