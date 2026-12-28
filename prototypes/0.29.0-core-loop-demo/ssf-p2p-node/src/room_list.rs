@@ -792,6 +792,9 @@ pub(crate) struct PageCaps(AtomicU64);
 pub struct ListSwitch {
     path: PathBuf,
     state: Mutex<Switched>,
+    /// 🧪 This node plays a player for a test (`SSF_UNLISTED`, main.rs
+    /// `unlisted`): it is on no room's list, whatever a page says.
+    held_off: bool,
     /// What this computer wrote into each list by it, under the key that seals
     /// that list.
     wrote: Mutex<HashMap<[u8; 32], Wrote>>,
@@ -815,12 +818,23 @@ impl ListSwitch {
             eprintln!("🤝 Room list: {} cannot be read ({e}); this computer is not listed until a page says so again", path.display());
         }
         let kept = kept.ok();
-        Self { path, state: Mutex::new(Switched { on: kept == Some(true), kept }), wrote: Mutex::default() }
+        Self { path, state: Mutex::new(Switched { on: kept == Some(true), kept }), held_off: false, wrote: Mutex::default() }
+    }
+
+    /// 🧪 The same switch, held off for as long as the node runs where
+    /// `unlisted`. The game's own page says off to such a node (main.ts
+    /// `listsMyComputer`), so the file says off too, until a page says on to
+    /// a node that was started without it.
+    pub(crate) fn held_off(self, unlisted: bool) -> Self {
+        if unlisted {
+            println!("🧪 Room list: this node is a test's (SSF_UNLISTED=1): it is on no room's list, and its page files no record for it among a room's holders");
+        }
+        Self { held_off: unlisted, ..self }
     }
 
     /// Is this computer listed in the rooms it holds?
     pub(crate) fn on(&self) -> bool {
-        self.state.lock().unwrap().on
+        !self.held_off && self.state.lock().unwrap().on
     }
 
     /// `page` said the switch is `on`, with its cap number `seq`. A cap that
@@ -835,7 +849,7 @@ impl ListSwitch {
         if seq < page.0.fetch_max(seq, Ordering::Relaxed) {
             return;
         }
-        if state.on != on {
+        if state.on != on && !self.held_off {
             println!("🤝 Room list: this computer is {}", if on { "listed in the rooms it holds" } else { "not listed in the rooms it holds" });
         }
         state.on = on;
@@ -1461,7 +1475,7 @@ mod tests {
 
     /// The player's switch, kept in no file.
     fn switched(on: bool) -> ListSwitch {
-        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, kept: Some(on) }), wrote: Mutex::default() }
+        ListSwitch { path: PathBuf::new(), state: Mutex::new(Switched { on, kept: Some(on) }), wrote: Mutex::default(), held_off: false }
     }
 
     /// The [`lists_key`] of the tests that need one, and the mark that computer
@@ -2333,6 +2347,15 @@ mod tests {
         switch.heard(&opened, false, 41);
         assert!(!switch.on());
         switch.heard(&page, true, 104);
+        // 🧪 A node that plays a player for a test is listed nowhere, whatever
+        // its page says and whatever was kept: the page's word is for the next
+        // start without the test's switch.
+        let test = read().held_off(true);
+        assert!(read().on() && !test.on(), "kept on, and held off");
+        test.heard(&page, true, 105);
+        assert!(!test.on() && read().on());
+        test.heard(&page, false, 106);
+        assert!(!test.on() && !read().on() && !read().held_off(false).on());
         std::fs::write(&path, b"{").unwrap();
         assert!(!read().on(), "a file that cannot be read is off");
         let _ = std::fs::remove_dir_all(&dir);

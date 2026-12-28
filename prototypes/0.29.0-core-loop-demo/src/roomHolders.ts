@@ -155,14 +155,46 @@ export function holderNodeFromWire(raw: unknown): HolderNode | null {
   };
 }
 
+/** The eight groups of an IPv6 address as it is written, or null. */
+function v6Groups(host: string): number[] | null {
+  const halves = host.split('::');
+  if (halves.length > 2) return null;
+  const part = (s: string): string[] => (s === '' ? [] : s.split(':'));
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  const gap = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  if (gap < 0) return null;
+  const all = [...head, ...new Array<string>(gap).fill('0'), ...tail];
+  if (all.length !== 8 || all.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return all.map((g) => parseInt(g, 16));
+}
+
+/** 📞 Does the route `addr` ("ip:port", as a node gives its direct addresses)
+ *  lead only to the computer that uses it: the computer itself (127.x.x.x,
+ *  ::1) or "any address" (0.0.0.0, ::)? A node that starts with no network
+ *  has nothing else to advertise, and whoever dials such a route reaches
+ *  their own computer (ssf-p2p-node/src/not_there.rs). */
+export function reachesOnlyItself(addr: string): boolean {
+  const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(addr);
+  let host = (bracketed ? bracketed[1] : addr.replace(/:\d+$/, '')).toLowerCase();
+  // An IPv4 address in IPv6 clothing is the IPv4 it is.
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+  if (mapped) host = mapped[1];
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return host.startsWith('127.') || host === '0.0.0.0';
+  const groups = host.includes(':') ? v6Groups(host) : null;
+  return !!groups && groups.slice(0, 7).every((g) => g === 0) && groups[7] <= 1;
+}
+
 /** The record a holder files for its node: routes trimmed to the caps, and
- *  direct addresses only when `withAddrs` (the owner's own record). */
+ *  direct addresses only when `withAddrs` (the owner's own record). 📞 None
+ *  that leads only to the computer itself (`reachesOnlyItself`): the record
+ *  is a route for thirty days, to everybody who comes to the room. */
 export function signHolderNode(roomId: string, hint: RoomMemberHint, at: number, signer: HolderSigner, withAddrs = true): HolderNode | null {
   if (!NODE_RE.test(hint.irohNodeId)) return null;
-  const pick = (list: string[] | undefined, max: number) =>
-    [...new Set((list ?? []).filter((s) => typeof s === 'string' && s.length > 0 && s.length <= MAX_ROUTE))].sort().slice(0, max);
+  const pick = (list: string[] | undefined, max: number, takes: (s: string) => boolean = () => true) =>
+    [...new Set((list ?? []).filter((s) => typeof s === 'string' && s.length > 0 && s.length <= MAX_ROUTE && takes(s)))].sort().slice(0, max);
   const relays = pick(hint.irohRelayUrls, MAX_RELAYS);
-  const addrs = withAddrs ? pick(hint.irohDirectAddrs, MAX_ADDRS) : [];
+  const addrs = withAddrs ? pick(hint.irohDirectAddrs, MAX_ADDRS, (s) => !reachesOnlyItself(s)) : [];
   const unsigned = {
     v: 1 as const,
     node: hint.irohNodeId,

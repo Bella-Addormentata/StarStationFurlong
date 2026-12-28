@@ -113,6 +113,17 @@
 //! computer, and everybody else at once, also while a dial hangs whose caller
 //! went away in the middle.
 //!
+//! And one holds where a dial sends nothing (src/not_there.rs): to its own
+//! computer, which a room's record can name with 127.0.0.1, and to an address
+//! that a link with another computer stands on. There, the test plays a
+//! computer that is linked with the node and counts what else gets to its
+//! socket. A page names two computers that are not there, one at the node's own
+//! address and one at the linked computer's: each attempt lasts as long as one
+//! that nobody answers, and nothing gets to the linked computer. A third, real
+//! one is named at that address and its own, and is linked at once. When the
+//! link is gone, the address is nobody's, and the dial goes there within
+//! seconds.
+//!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
 //! another whose invite names the same computer. A computer is dialed once at a
@@ -142,8 +153,9 @@
 //! node answers take a few seconds,
 //! the eighth to the tenth a quarter of a minute each, in the second look a
 //! node takes at what it wrote into the list, the five about what a room's
-//! computers tell each other twelve seconds at most, and the others about half a
-//! minute: the first most of it in the wait of (3), the second, which takes
+//! computers tell each other twelve seconds at most, the one on where a dial
+//! sends nothing forty, most of it one attempt's length, and the others about
+//! half a minute: the first most of it in the wait of (3), the second, which takes
 //! twice that, in the waits between the eight attempts of two dials, the fourth
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
@@ -1345,6 +1357,11 @@ struct Behind {
 impl Behind {
     async fn dial(node: &Node, node_id: &str) -> Self {
         let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.expect("an endpoint");
+        Self::dial_from(endpoint, node, node_id).await
+    }
+
+    /// [`Behind::dial`] from an endpoint of the test's own.
+    async fn dial_from(endpoint: iroh::Endpoint, node: &Node, node_id: &str) -> Self {
         let at = iroh::EndpointAddr::new(node_id.parse().expect("a node id")).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], node.iroh_port)));
         let link = endpoint.connect(at, b"ssf").await.expect("the dial lands");
         let (tx, heard) = mpsc::unbounded_channel();
@@ -1509,6 +1526,146 @@ fn a_node_answers_whoever_means_it_and_at_once() {
         assert_eq!(link.remote_id(), node_id);
         assert!(!hangs.is_finished(), "the dial that hangs is still at it");
         hangs.abort();
+    });
+    node.must_run(&dir);
+}
+
+/// 📞 A dial sends nothing where its computer cannot be (src/not_there.rs): to
+/// this computer's own address, and to one that a link with another computer
+/// stands on. Such an attempt lasts as long as one that nobody answers. A
+/// computer that has another address beside such a one is dialed there, and
+/// once the link is gone its address can be dialed again.
+#[test]
+fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("nowhere");
+    let mut node = Node::start(&dir, "the node");
+    let node_fp = fingerprint(node.http_port(&dir), "the node");
+    let own = SocketAddr::from((Ipv4Addr::LOCALHOST, node.iroh_port));
+    /// What the node says of an attempt that sent nothing (`UNSENT` in
+    /// src/not_there.rs).
+    const UNSENT: &str = "failed: nothing was sent";
+    /// One attempt that nobody answers, and a little.
+    const ONE_ATTEMPT: Duration = Duration::from_secs(30 + 10);
+    let failure = |what: &str| -> String { format!("{what}\n── the node, last lines ──\n{}", tail(&dir.log())) };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let other = |byte: u8| iroh::SecretKey::from_bytes(&[byte; 32]).public().to_string();
+        let mut page = Page::open("the page", &node_fp).await;
+        page.ask(None).await;
+
+        // A computer that is linked with the node in the room. Whatever else
+        // gets to its socket is a dial that is not for it: it is counted, and
+        // left unanswered as a node leaves it.
+        let (linked, linked_at) = computer().await;
+        let dials = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        tokio::spawn({
+            let (linked, dials) = (linked.clone(), dials.clone());
+            async move {
+                while let Some(incoming) = linked.accept().await {
+                    // Whom it names as the computer it means (src/meant_for.rs).
+                    let names = incoming.decrypt().and_then(|first| first.alpns());
+                    let meant = names.and_then(|names| names.flatten().find_map(|name| name.as_ref().strip_prefix(b"ssf/for/").map(<[u8]>::to_vec)));
+                    let meant = meant.and_then(|id| <[u8; 32]>::try_from(id).ok()).and_then(|id| iroh::PublicKey::from_bytes(&id).ok());
+                    dials.lock().unwrap().push(meant.map_or_else(|| "nobody by name".to_string(), |id| id.to_string()));
+                    incoming.ignore();
+                }
+            }
+        });
+        let came = || dials.lock().unwrap().clone();
+        let mut behind = Behind::dial_from(linked, &node, &node_fp.node_id).await;
+        behind.says(None).await;
+        // It is heard from as a node is, every few seconds (`HEARTBEAT_MAGIC` in
+        // src/main.rs): one that falls silent is no longer the room's.
+        tokio::spawn({
+            let link = behind.link.clone();
+            async move {
+                while link.send_datagram(b"ssfhb\0".to_vec().into()).is_ok() {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        });
+        // The node has it in the room once it hands the page's movements on to it.
+        let since = Instant::now();
+        for step in 0u16.. {
+            assert!(since.elapsed() < LINK_BOUND, "{}", failure(&format!("the node did not take the computer into the room within {LINK_BOUND:?}")));
+            let [high, low] = step.to_be_bytes();
+            let tick = [7, high, low, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            page.tick(&tick);
+            if behind.hears(&tick).await {
+                break;
+            }
+        }
+        assert_eq!(came(), [""; 0], "nothing but its own link has to do with the linked computer so far");
+
+        // Two computers that are not there: a record names the one at the
+        // node's own address, and the other where the linked computer is.
+        let (at_home, at_linked) = (other(0x51), other(0x52));
+        let status = |h: &Heard, wanted: &str, node_id: &str| h.dial_status().is_some_and(|(status, target)| status == wanted && target == node_id);
+        let began = Instant::now();
+        for (node_id, at) in [(&at_home, own), (&at_linked, linked_at)] {
+            page.ask(Some((node_id, at.to_string()))).await;
+            assert!(
+                page.hear(LINK_BOUND, |h| h.own && status(h, "dialing", node_id)).await.is_some(),
+                "{}",
+                failure(&format!("the page was not told that the dial to {} began within {LINK_BOUND:?}. It heard:\n{}", short(node_id), page.passed()))
+            );
+        }
+
+        // A third one is there, and the page has two addresses for it: the
+        // linked computer's, and its own. It is dialed at its own.
+        let (there, there_at) = computer().await;
+        let there_id = there.id().to_string();
+        tokio::spawn(async move {
+            while let Some(incoming) = there.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(link) = incoming.await {
+                        link.closed().await;
+                    }
+                });
+            }
+        });
+        let both = [linked_at.to_string(), there_at.to_string()];
+        page.ask_naming(Some((there_id.as_str(), &both[..]))).await;
+        assert!(
+            page.hear(LINK_BOUND, |h| is_connected(h, &there_id)).await.is_some(),
+            "{}",
+            failure(&format!("the computer that has an address of its own beside the linked one's was not linked within {LINK_BOUND:?}. The page heard:\n{}", page.passed()))
+        );
+
+        // The first attempt of each of the two dials ends as one that nobody
+        // answered, after as long, and the log says that nothing was sent.
+        let since = Instant::now();
+        let unsent = |node_id: &str| dir.text().contains(&format!("to {node_id} {UNSENT}"));
+        while !(unsent(&at_home) && unsent(&at_linked)) {
+            assert!(since.elapsed() < ONE_ATTEMPT, "{}", failure(&format!("no attempt of the two dials ended with \"{UNSENT}\" within {ONE_ATTEMPT:?}")));
+            tokio::time::sleep(POLL).await;
+        }
+        assert!(began.elapsed() > Duration::from_secs(25), "{}", failure(&format!("an attempt that sent nothing was over {:?} after the dials began: the next dial would begin sooner than it does now", began.elapsed())));
+        let log = dir.text();
+        for node_id in [&at_home, &at_linked] {
+            let ended: Vec<&str> = log.lines().filter(|line| line.contains(&format!("to {node_id} failed: "))).collect();
+            assert!(ended.iter().all(|line| line.contains(UNSENT)), "{}", failure(&format!("an attempt of the dial to {} went out: {ended:?}", short(node_id))));
+        }
+        // Their second attempts have begun by now, and send nothing either.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(came(), [""; 0], "{}", failure("a dial that was not for the linked computer got to its socket"));
+
+        // The link goes, and the address is nobody's: the attempt that had
+        // nowhere to go is sent there now, and not when its half a minute is
+        // over.
+        behind.link.close(0u32.into(), b"gone");
+        let since = Instant::now();
+        while !came().contains(&at_linked) {
+            assert!(
+                since.elapsed() < LINK_BOUND,
+                "{}",
+                failure(&format!("the address of a computer that is no longer linked was not dialed within {LINK_BOUND:?} for the one a record names there. What came: {:?}", came()))
+            );
+            tokio::time::sleep(POLL).await;
+        }
+        assert!(!came().contains(&at_home), "{}", failure("the dial that means a computer at the node's own address went to another computer"));
     });
     node.must_run(&dir);
 }

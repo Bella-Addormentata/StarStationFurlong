@@ -3049,7 +3049,15 @@ function holderSwitchStore(): SwitchStore | null {
 }
 /** The switch as tapped on this page where storage is closed. */
 let listComputerHere: boolean | null = null;
+/** 🧪 Does this game's node play a player for a test (its `SSF_UNLISTED=1`)?
+ *  Such a computer is listed nowhere, whatever the player's switch says: a
+ *  record among a room's holders is a route for thirty days, long after the
+ *  test is over. */
+function nodeIsUnlisted(): boolean {
+  return localFingerprint?.unlisted === true;
+}
 function listsMyComputer(): boolean {
+  if (nodeIsUnlisted()) return false;
   return listComputerHere ?? listsThisComputer(holderSwitchStore());
 }
 
@@ -11658,6 +11666,7 @@ function renderRoomHoldersSection(): void {
     section.addEventListener("click", (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>("[data-holder-action]");
       if (!el || el.dataset.holderAction !== "toggle") return;
+      if (nodeIsUnlisted()) return; // 🧪 a test's node: the player's switch is left as it is
       const on = !listsMyComputer();
       setListsThisComputer(holderSwitchStore(), on);
       // Storage that took the word is the word; where it is closed, this page keeps it.
@@ -11699,7 +11708,8 @@ function renderRoomHoldersSection(): void {
       : "";
 
   let status: string;
-  if (!listed) status = "Your computer is not listed: the switch below is off.";
+  if (nodeIsUnlisted()) status = "Your computer is not listed: its node was started for a test (SSF_UNLISTED), and the switch below does nothing until it is started without that.";
+  else if (!listed) status = "Your computer is not listed: the switch below is off.";
   else if (mine) status = holders.length > shown.length && !shown.some(holderIsThisComputer) ? "Your computer is listed too." : "";
   else if (!localFingerprint?.iroh_node_id) status = "Your game runs without a node of its own here, so it has no copy to hand on.";
   else if (holders.length === 0) status = "No computer is listed yet. Yours is listed once this room has finished loading.";
@@ -13178,6 +13188,7 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   // restart; Chia turned off, or LIST ME turned, in the Network rows).
   const bankSaw = JSON.stringify([localFingerprint?.chia_net?.id ?? null, localFingerprint?.chia_address ?? null, localFingerprint?.chia_wallet ?? null, localFingerprint?.chia_lane ?? null, localFingerprint?.chia_listing ?? null]);
   const wasLive = localNodeLive;
+  const wasUnlisted = nodeIsUnlisted();
   localFingerprint = fingerprint;
   // 📖 A LIST ME armed on another node, or on this one's other network (a
   // node restarted between two probes), is armed no longer: CONFIRM is for
@@ -13232,6 +13243,10 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   renderFindMe();
   considerFindMe();
   refileHolderNode(); // 🤝 this computer's node, or its routes, may have changed
+  // 🧪 The node was started anew, for a test or no longer for one: every
+  // room's cap says whether this computer is listed, as its record among the
+  // room's holders just did.
+  if (wasUnlisted !== nodeIsUnlisted()) void networkProvider.refreshRoomCap();
   return fingerprint;
 }
 

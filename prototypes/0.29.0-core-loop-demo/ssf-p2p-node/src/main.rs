@@ -63,6 +63,9 @@ mod chia_beacon_switch;
 // 📞 A dial names the computer it means, and any other that hears it keeps
 // silent: two computers can share an address (meant_for.rs).
 mod meant_for;
+// 📞 And it sends nothing where that computer cannot be: at this one's own
+// address, or at one that another computer is linked on (not_there.rs).
+mod not_there;
 // 📦 The blob lane (media plan §4 step 1): a member's file as a verified
 // BLAKE3 blob, fetched on the local page's FETCH and played from this node.
 mod blob_lane;
@@ -404,6 +407,26 @@ fn sig_should_drop(env: &SsfEnvelope, path: &str) -> bool {
     }
 }
 
+/// 🧪 Does this node play a player for a test (`SSF_UNLISTED=1`)? A game
+/// files its computer among the holders of every room it comes to, the welcome
+/// room too, and such a record is a route for thirty days: every computer in
+/// the room goes on calling one that a test left behind (2026-12-27). So a
+/// node that is started for a drill, beside an installed game or in its place,
+/// says so, and is kept off both lists: its page files no record for it (the
+/// fingerprint's `unlisted`, src/roomHolders.ts), and it writes itself into no
+/// room's list on the DHT (room_list.rs `held_off`). It links, serves and
+/// looks at the lists as any other does. Read once: it does not change while
+/// the node runs.
+pub(crate) fn unlisted() -> bool {
+    static UNLISTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *UNLISTED.get_or_init(|| unlisted_by(std::env::var("SSF_UNLISTED").ok().as_deref()))
+}
+
+/// What `SSF_UNLISTED` says: only `1` holds the node off the lists.
+fn unlisted_by(raw: Option<&str>) -> bool {
+    raw.map(str::trim) == Some("1")
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Fingerprint {
     pub hex: String,
@@ -431,6 +454,11 @@ pub struct Fingerprint {
     /// private-room pass. Read live per request.
     #[serde(default)]
     pub share_card: bool,
+    /// 🧪 This node plays a player for a test ([`unlisted`]): its page files no
+    /// record for it among a room's holders, as with the player's switch "List
+    /// my computer in the rooms it holds" off. It rides only where that is so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
     /// ⛓️🏦 The node's receive address on its network (`txch1…` on testnet11)
     /// while a wallet is loaded (the publish build with the SSF wallet on), so the SpacePhone's
     /// Bank app can show where to send coins — COPY and a QR code — the way the
@@ -1618,6 +1646,7 @@ pub fn compute_fingerprint(
         reachability,
         iroh_port,
         share_card: false,
+        unlisted: unlisted(),
         chia_address: None,
         chia_presence: None,
         chia_wallet: None,
@@ -1769,6 +1798,7 @@ mod fingerprint_json_tests {
             reachability: "local-only".into(),
             iroh_port: 44442,
             share_card: false,
+            unlisted: false,
             chia_address: None,
             chia_presence: None,
             chia_wallet: None,
@@ -1782,6 +1812,19 @@ mod fingerprint_json_tests {
             house_fold: None,
             fair_only: None,
         }
+    }
+
+    /// 🧪 A node that plays a player for a test says so, and only such a one:
+    /// the page files no record for it among a room's holders.
+    #[test]
+    fn a_tests_node_says_that_it_is_listed_nowhere() {
+        let plain = serde_json::to_string(&fp()).unwrap();
+        assert!(!plain.contains("unlisted"), "{plain}");
+        let json = serde_json::to_string(&Fingerprint { unlisted: true, ..fp() }).unwrap();
+        assert!(json.contains("\"unlisted\":true"), "{json}");
+        let back: Fingerprint = serde_json::from_str(&plain).unwrap();
+        assert!(!back.unlisted, "an answer without it is a player's node");
+        assert_eq!([None, Some(""), Some("0"), Some("true"), Some("1"), Some(" 1 ")].map(super::unlisted_by), [false, false, false, false, true, true]);
     }
 
     /// 🏦 The Bank app reads the address from the fingerprint: it rides only
@@ -3184,7 +3227,7 @@ async fn node_main() -> Result<()> {
         #[cfg(feature = "chia-read")]
         dht_knock,
         #[cfg(feature = "chia-read")]
-        room_list: room_list::ListSwitch::read(std::path::PathBuf::from(room_list::SWITCH_FILE)),
+        room_list: room_list::ListSwitch::read(std::path::PathBuf::from(room_list::SWITCH_FILE)).held_off(unlisted()),
         #[cfg(feature = "chia-read")]
         card_gate: tokio::sync::Mutex::new(()),
         #[cfg(feature = "chia-read")]
@@ -4268,6 +4311,12 @@ pub(crate) fn linked_in_room(hub: &HubState, room_id: &str, peer: &PublicKey) ->
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| room.remote_peers.contains_key(peer))
 }
 
+/// Does `room_id` still lack a link with `peer`, so that a dial for it goes
+/// on? Not once the room is gone.
+fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
+    hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.remote_peers.contains_key(peer))
+}
+
 /// Until `peer` is linked in the room, looked at every second.
 async fn linked_by_another_path(hub: &HubState, room_id: &str, peer: &PublicKey) {
     while !linked_in_room(hub, room_id, peer) {
@@ -4816,7 +4865,6 @@ mod no_knock_reason_tests {
 /// 🚪 Where the computer `target` may be, whom a dial with the addresses
 /// `hinted` means: those, and what the endpoint has learned for it by itself
 /// (the DHT's address record, for a dial that came with a node id alone).
-#[cfg(feature = "chia-read")]
 async fn where_it_may_be(iroh_ep: &IrohEndpoint, target: &PublicKey, hinted: &[SocketAddr]) -> Vec<SocketAddr> {
     let mut hints = hinted.to_vec();
     if let Some(info) = iroh_ep.remote_info(*target).await {
@@ -4826,6 +4874,82 @@ async fn where_it_may_be(iroh_ep: &IrohEndpoint, target: &PublicKey, hinted: &[S
         }));
     }
     hints
+}
+
+/// 🚪 What one dial knows of the openings toward this computer
+/// (dht_knock.rs): nothing in a build without the knock.
+#[cfg(feature = "chia-read")]
+type Led = dht_knock::Led;
+#[cfg(not(feature = "chia-read"))]
+#[derive(Default)]
+struct Led;
+
+/// 📞 The addresses that the computer `target` cannot be at, as far as this
+/// one can tell now (not_there.rs): its own, and those that its links with
+/// other computers stand on.
+fn ruled_out_for(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) -> not_there::RuledOut {
+    #[cfg(feature = "chia-read")]
+    let others = dht_knock::addrs_of_others(hub, target);
+    #[cfg(not(feature = "chia-read"))]
+    let others = {
+        let _ = (hub, target);
+        std::collections::HashSet::new()
+    };
+    not_there::RuledOut::new(not_there::Mine::of(iroh_ep), others)
+}
+
+/// What came of an attempt that had nowhere to go ([`nowhere_to_go`]).
+enum Nowhere {
+    /// The dial is over: its computer is linked by another path, or the room
+    /// is gone.
+    Over,
+    /// There is somewhere to go after all.
+    Go(EndpointAddr),
+    /// Nothing, for as long as an attempt lasts that nobody answers.
+    Unanswered,
+}
+
+/// 📞 An attempt of the dial to `target` that sends nothing (not_there.rs):
+/// every address the dial has seen for it (`seen`) is this computer's own, or
+/// one that another computer is linked on. It waits as long as an attempt
+/// lasts that nobody answers, so the dial takes its usual time and the next
+/// one begins no sooner. It waits less where the dial can go on: the address
+/// lookup, asked once as for any attempt, names another address; the computer
+/// opens toward this one (dht_knock.rs); or, looked at every second as a link
+/// by another path is, one of its addresses is nobody else's any more.
+async fn nowhere_to_go(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, target: PublicKey, seen: &std::collections::BTreeSet<SocketAddr>, led: &mut Led) -> Nowhere {
+    let to = |addrs: Vec<SocketAddr>| addrs.into_iter().fold(EndpointAddr::new(target), EndpointAddr::with_ip_addr);
+    let ruled_out = ruled_out_for(hub, iroh_ep, &target);
+    let named = not_there::named(iroh_ep, target, &ruled_out);
+    #[cfg(feature = "chia-read")]
+    let opens = {
+        let known: Vec<SocketAddr> = seen.iter().copied().collect();
+        dht_knock::opens(hub, &target, std::time::Instant::now(), led, move || std::future::ready(known.clone()))
+    };
+    #[cfg(not(feature = "chia-read"))]
+    let opens = {
+        let _ = led;
+        std::future::pending::<Vec<std::net::SocketAddrV4>>()
+    };
+    let unanswered = tokio::time::sleep(not_there::UNANSWERED);
+    tokio::pin!(named, opens, unanswered);
+    let mut look = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            () = &mut unanswered => return Nowhere::Unanswered,
+            there = &mut named => return Nowhere::Go(there),
+            back = &mut opens => return Nowhere::Go(to(back.into_iter().map(SocketAddr::V4).collect())),
+            _ = look.tick() => {
+                if !still_lacks(hub, room_id, &target) {
+                    return Nowhere::Over;
+                }
+                let free = ruled_out_for(hub, iroh_ep, &target).left(seen);
+                if !free.is_empty() {
+                    return Nowhere::Go(to(free));
+                }
+            }
+        }
+    }
 }
 
 /// One attempt of a dial: to every address of `to` at once, for as long as the
@@ -4895,23 +5019,19 @@ async fn dial_peer_inner(
     #[cfg(feature = "chia-read")]
     let knocking = dht_knock::knock_while_dialing(&hub, &iroh_ep, &room_id, target_pub_key);
     let mut delay = std::time::Duration::from_millis(DIAL_BACKOFF_START_MS);
-    #[cfg(feature = "chia-read")]
-    let mut led = dht_knock::Led::default();
+    let mut led = Led::default();
     let mut strangers = meant_for::Strangers::default();
     // 📞 The failed attempts, by what came of them. The log has a line for each,
     // or one for all where nobody answered the last dial either.
     let again = hub.unanswered.lock().unwrap().contains(&target_pub_key);
     let mut failed = std::collections::BTreeMap::<String, usize>::new();
+    // 📞 Every address this dial has known for its computer, from its hints
+    // and from the endpoint: the endpoint forgets them in time, and an attempt
+    // that has nowhere to go but to them sends nothing (not_there.rs).
+    let mut seen = std::collections::BTreeSet::<SocketAddr>::new();
     let mut attempt = 1;
     while attempt <= MAX_DIAL_ATTEMPTS {
-        let still_needs = {
-            let rooms = hub.rooms.lock().unwrap();
-            rooms
-                .get(&room_id)
-                .map(|room| !room.remote_peers.contains_key(&target_pub_key))
-                .unwrap_or(false)
-        };
-        if !still_needs {
+        if !still_lacks(&hub, &room_id, &target_pub_key) {
             // Already linked by another path. One of the room's list was
             // dialed for what it has of the room.
             if from_list.is_some() {
@@ -4930,26 +5050,51 @@ async fn dial_peer_inner(
         let mut hinted: Vec<SocketAddr> = Vec::new();
         for direct_addr_str in &direct_hints {
             match direct_addr_str.parse::<SocketAddr>() {
-                Ok(socket_addr) => {
-                    hinted.push(socket_addr);
-                    addr = addr.with_ip_addr(socket_addr);
-                }
+                Ok(socket_addr) => hinted.push(socket_addr),
                 Err(e) => eprintln!("⚠️ Ignoring invalid direct hint '{}': {:?}", direct_addr_str, e),
             }
+        }
+        // 📞 The dial is handed no address where its computer cannot be: this
+        // computer's own, or one that another computer is linked on
+        // (not_there.rs). Where it may be is still learned from them, since
+        // it can be behind the same router (dht_knock.rs `Led`).
+        let hints = where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await;
+        seen.extend(hints.iter().copied());
+        let ruled_out = ruled_out_for(&hub, &iroh_ep, &target_pub_key);
+        for socket_addr in ruled_out.left(&hinted) {
+            addr = addr.with_ip_addr(socket_addr);
         }
         // 🚪 The computer we knocked on opened toward us from an address its
         // router picked for us alone: dial it there too (dht_knock.rs
         // `CameIn`).
         #[cfg(feature = "chia-read")]
-        let landed = {
-            let hints = where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await;
-            for back in dht_knock::opened(&hub, &target_pub_key, &hints, &mut led) {
-                addr = addr.with_ip_addr(SocketAddr::V4(back));
+        for back in dht_knock::opened(&hub, &target_pub_key, &hints, &mut led) {
+            addr = addr.with_ip_addr(SocketAddr::V4(back));
+        }
+        // 📞 An attempt that has nowhere to go sends nothing. It ends as one
+        // that nobody answered, after as long, unless something comes up that
+        // the dial can go by. One that knows of no address at all is not of
+        // that kind: the endpoint looks its computer up.
+        let nowhere = addr.is_empty() && ruled_out.leaves_nothing_of(&seen) && !not_there::by_relay(&iroh_ep, target_pub_key).await;
+        let to = if nowhere {
+            match nowhere_to_go(&hub, &iroh_ep, &room_id, target_pub_key, &seen, &mut led).await {
+                Nowhere::Over => continue,
+                Nowhere::Go(to) => Some(to),
+                Nowhere::Unanswered => None,
             }
-            attempt_while_it_opens(&hub, &iroh_ep, addr, &hinted, &mut led).await
+        } else {
+            Some(addr)
         };
-        #[cfg(not(feature = "chia-read"))]
-        let landed = meant_for::dial(&iroh_ep, addr).await;
+        let landed = match to {
+            Some(to) => {
+                #[cfg(feature = "chia-read")]
+                let landed = attempt_while_it_opens(&hub, &iroh_ep, to, &hinted, &mut led).await;
+                #[cfg(not(feature = "chia-read"))]
+                let landed = meant_for::dial(&iroh_ep, to).await;
+                landed.map_err(Some)
+            }
+            None => Err(None),
+        };
         match landed {
             Ok(iroh_conn) => {
                 // The dial landed: the knocking ends here, before anything is
@@ -4984,8 +5129,10 @@ async fn dial_peer_inner(
                 report_dial_status(&hub, &send, &room_id, &target_str, "connected", None).await;
                 return;
             }
-            Err(e) => {
-                let why = format!("{e:?}");
+            // `ended` is the endpoint's word for an attempt that went out,
+            // and nothing for one that had nowhere to go.
+            Err(ended) => {
+                let why = ended.as_ref().map_or_else(|| not_there::UNSENT.to_string(), |e| format!("{e:?}"));
                 if !again {
                     eprintln!("⚠️ Dial attempt {attempt}/{MAX_DIAL_ATTEMPTS} to {target_str} failed: {why}");
                 }
@@ -4993,15 +5140,17 @@ async fn dial_peer_inner(
                 // 🚪 Where the computer may be, as far as this attempt has
                 // shown. Asked now and not during the wait: the endpoint
                 // forgets a wrong address only while nobody asks.
+                let shown = where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await;
+                seen.extend(shown.iter().copied());
                 #[cfg(feature = "chia-read")]
-                led.learn(&where_it_may_be(&iroh_ep, &target_pub_key, &hinted).await);
+                led.learn(&shown);
                 #[cfg(feature = "chia-read")]
                 let openings = led.openings();
                 #[cfg(not(feature = "chia-read"))]
                 let openings = 0;
                 // 📞 Another computer answered, one on an older version: that
                 // was no attempt at the one this dial means (meant_for.rs).
-                let on = if meant_for::another_answered(&e) { strangers.answered(openings) } else { None };
+                let on = if ended.as_ref().is_some_and(meant_for::another_answered) { strangers.answered(openings) } else { None };
                 let wait = on.unwrap_or(delay);
                 if on.is_none() {
                     attempt += 1;
