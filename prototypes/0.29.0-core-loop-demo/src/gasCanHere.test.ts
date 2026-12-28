@@ -35,7 +35,7 @@ import { bindShipDoc, readFuelLevel, readPropellants, refoldFuel, writeFuelLevel
 import { shipTanks } from './shipTanks';
 import type { AirHere } from './stationAir';
 import { bindStationAtlasDoc, harvestIntoAtlas, readAtlas } from './stationAtlas';
-import { bindTapsDoc, tapped } from './tapsDoc';
+import { bindTapsDoc, noteTaps, tapped } from './tapsDoc';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { bindWaterDoc, noteMelted, ownWater } from './waterDoc';
 import { setWaterBeside, waterHere } from './waterHere';
@@ -153,6 +153,8 @@ describe('hydrogen and oxygen', () => {
     expect(await fill(a, 'hydrogen', 50)).toBe(50);
     expect(await fill(a, 'hydrogen')).toBe(110);
     expect([inIt(a), each(), readFuelLevel(300)]).toEqual([{ hydrogen: 160 }, [100, 260], 100]);
+    // The ship's own record has that at once, for games that know nothing of cans.
+    expect(rooms.get('ferry')!.doc.getMap('ship').get('fuel')).toMatchObject({ level: 100, settled: { onTop: { hydrogen: 0, oxygen: 160 } } });
     expect([tanks('hydrogen'), tanks('oxygen')]).toEqual([[100, 0, 200, 'free'], [260, 160, 40, 'free']]);
     expect(await fill(a, 'hydrogen')).toBe(0);
     // One thing at a time in a can, and the other one has a can of its own.
@@ -239,6 +241,10 @@ describe('water and CO₂', () => {
     expect([inIt(id), waterHere().left, ownWater().brought, tanks('water')]).toEqual([{ water: 50 }, 10, 10, [10, 10, 70, undefined]]);
     const there = await take(id, 'shuttle');
     expect([await empty(there, 'water', 20), inIt(there), waterHere().left]).toEqual([20, { water: 30 }, 20]);
+    // What came in at another module of the station goes out there.
+    setWaterBeside([{ roomId: 'annex', name: 'Annex', water: { brought: 7, pools: [] } }]);
+    expect(tanks('water')).toEqual([27, 20, 53, undefined]);
+    setWaterBeside([]);
     // A pool that comes there takes what it needs, and that is nothing for a can.
     writeFurnitureItem(piece('p', 'lazy-pool'));
     expect([tanks('water'), await fill(can(9), 'water')]).toEqual([[0, 0, 90, undefined], 0]);
@@ -295,6 +301,30 @@ describe('water and CO₂', () => {
     expect(tanks('carbondioxide')[0]).toBe(29);
     settleCo2();
     expect([readAtlas().garden.co2, tanks('carbondioxide')[0]]).toEqual([expect.objectContaining({ held: 4_000, cans: -25_000 }), 4]);
+  });
+
+  it('💧 is counted on from what the module has down, where the pack has lost its count, as v0.60.0 drops it', async () => {
+    tankFor('ferry');
+    enter('ferry');
+    noteMelted('Zoe', 60);
+    const id = can();
+    await fill(id, 'water', 20);
+    const pack = stores.get(ann.key)!;
+    const { parts, ...rest } = JSON.parse(pack.get('ssf-ore-pack')!) as Record<string, unknown>;
+    expect(Object.keys(parts as object)).toEqual(['ferry']);
+    pack.set('ssf-ore-pack', JSON.stringify(rest));
+    expect([await fill(id, 'water', 5), inIt(id), waterHere().left]).toEqual([5, { water: 25 }, 35]);
+    expect([await empty(id, 'water'), inIt(id), waterHere().left]).toEqual([25, {}, 60]);
+  });
+
+  it('🌫️ goes out only as far as it is still there, though the word on the tanks is from before somebody else took some', async () => {
+    build('garden', { co2: 48_000 });
+    co2Is(30_000);
+    // (Bo's game has written down that, and its new word on the tanks is on its way.)
+    noteTaps('Bo', { in: { ...noOre(), carbondioxide: 22 }, out: noOre() });
+    expect(tanks('carbondioxide')[0]).toBe(30);
+    const id = can();
+    expect([await fill(id, 'carbondioxide'), inIt(id), tanks('carbondioxide')[0]]).toEqual([8, { carbondioxide: 8 }, 0]);
   });
 
   it('🌫️ is nothing where there are no tanks for it, or the air is not known yet', async () => {
@@ -377,8 +407,14 @@ describe('a can', () => {
     const [id, { id: crate }] = [can(), newCrate(beside, 6) as { id: string }];
     stores.get(ann.key)!.set('ssf-ore-pack', JSON.stringify({ id: 'Ann', iron: 9 }));
     expect([await moveCargo(id, 'in', 'iron', 5, at()), await fill(crate, 'hydrogen')]).toEqual([0, 0]);
-    expect([await pourOver(id, 'in', 'hydrogen', 5, at(), crate), await pourOver(id, 'in', 'hydrogen', 5, at(), id), await pourOver(id, 'in', 'hydrogen', 5, at(), 'can-gone')]).toEqual([0, 0, 0]);
-    expect([inIt(id), inIt(crate)]).toEqual([{}, {}]);
+    expect(await fill(id, 'hydrogen', 8)).toBe(8);
+    // Nor does it go into a crate, or from one can into the same, or into one that is not there or was put away.
+    const gone = can(7);
+    takeAway(gone, true);
+    for (const other of [crate, id, 'can-gone', gone]) {
+      for (const way of ['in', 'out'] as const) expect([other, way, await pourOver(id, way, 'hydrogen', 5, at(), other)]).toEqual([other, way, 0]);
+    }
+    expect([inIt(id), inIt(crate), inIt(gone)]).toEqual([{ hydrogen: 8 }, {}, {}]);
   });
 
   it('is poured into another one beside it, as far as that holds', async () => {

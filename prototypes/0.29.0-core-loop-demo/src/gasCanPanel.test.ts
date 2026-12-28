@@ -86,6 +86,8 @@ describe('an empty one', () => {
     expect(some({ hydrogen: { out: 0, kept: 'route' }, oxygen: { out: 0, kept: 'route' } }, { water: 9 })).toContain(`+ 9 WATER Not now: ${TANKS_LOCK_REFUSAL}.`);
     expect(some({}, {}, { edits: false })).toContain('FILL IT, out of this module’s tanks What is in this module’s tanks is for those who may change this module.');
     expect(some({}, {}, { left: 0 })).toContain('The ship can carry no more. What is in its tanks is no load, but what is in a can is.');
+    // (What weighs as much as 20 hydrogen is made up to that.)
+    expect(some({}, { hydrogen: 15 }, { left: 0, can: can({ hydrogen: 5 }) })).toMatch(/\+ 15 HYDROGEN (?!The ship)/);
     expect(words({ tanks: tanks({ water: 9 }, { water: { out: 0 } }) })).toContain('The water is all for the pools and plants here, or came in at another module.');
   });
 });
@@ -140,7 +142,8 @@ describe('what else can be done with it', () => {
   it('its owner lets others open it, and sends it to a stop of the ship', () => {
     const with_ = { people: [bo, cy], stops: [moon] };
     expect(buttons(with_)).toEqual(['for:nobody', 'for:bo-key', 'for:cy-key', 'for:all', 'send:', 'send:moon-dock']);
-    expect(buttons({ ...with_, me: bo.key })).toEqual([]);
+    // (Nor does it matter who else may open it.)
+    expect([buttons({ ...with_, me: bo.key }), buttons({ ...with_, me: bo.key, can: can({}, ann, { opens: 'all' }) })]).toEqual([[], []]);
     expect(words({ can: can({}, ann, { to: { ...moon, at: 9 } }), ...with_ })).toMatch(/^🛢️ YOUR GAS CAN Only you can open it\. .*Moon base/);
   });
 

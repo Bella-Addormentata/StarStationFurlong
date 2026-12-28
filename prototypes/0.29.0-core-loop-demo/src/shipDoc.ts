@@ -812,7 +812,12 @@ function eachAboard(capacity: number): { now: OfEach; all: OfEach; room: OfEach 
   const [had, since] = [tappedIn(rec), tappedSince(rec)];
   const top = topOf(rec, since);
   const stored = ofEach((one) => rec.level + top[one]);
-  const now = ofEach((one) => Math.min(room[one], Math.max(0, Math.min(stored[one], room[one]) - drawn) + took - Math.max(0, drawn - stored[one])));
+  // 🚏 The level that a ferry's timetable is under may be as high as its tanks (raiseStoredFuelLevel).
+  // So its debt is no draw: what there is more of one is on top of the timetable's own level.
+  const owed = owedReading();
+  const under = timetable() ? owed + Math.max(0, storedIn(rec) - capacity) : 0;
+  const now = ofEach((one) => Math.min(room[one],
+    Math.max(0, Math.min(stored[one] - under, room[one]) - (drawn - owed)) + took - Math.max(0, drawn - stored[one])));
   const waits = ofEach((one) => Math.min(since.came[one], Math.max(0, stored[one] - drawn + took - now[one])));
   return {
     now,
@@ -1026,9 +1031,10 @@ export function metersNow(tookIn: number, left = 0): Meters {
  *  other (see setFuelDrawMeter).
  *  ⚗️ What was burnt comes off the hydrogen and the oxygen alike, and a REFUEL
  *  brings each of them to `level` at least. `was` is what there was of each before
- *  (readPropellants), 🚏 for one who has just taken the ship off its route: what the
- *  route had of them is not to be read any more. (🛢️ Nor was anything of that tapped:
- *  if somebody did, that comes off it, or on top of it, from now on.) */
+ *  (readPropellants), 🚏 for one who has just taken the ship off its route, or given
+ *  that another level: what the route had of them is not to be read any more. (🛢️ Nor
+ *  was anything of that tapped: if somebody did, that comes off it, or on top of it,
+ *  once the ship is off the route.) */
 export function writeFuelLevel(level: number, capacity: number, o: { meters?: Meters; fold?: boolean; was?: OfEach } = {}): void {
   if (!docAlive()) return;
   const safe = clampFuelToCapacity(level, capacity);

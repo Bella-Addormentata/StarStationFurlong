@@ -70,6 +70,8 @@ export function noteTaps(pack: string, counts: CrateCount): void {
   if (!TAPPED.some((kind) => fluidOf(is.in, kind) > fluidOf(was.in, kind) || fluidOf(is.out, kind) > fluidOf(was.out, kind))) return;
   const only = (way: 'in' | 'out') => Object.fromEntries(TAPPED.flatMap((kind) => (fluidOf(is[way], kind) > 0 ? [[kind, fluidOf(is[way], kind)]] : [])));
   boundDoc!.getMap('taps').set(`pack:${pack}`, { in: only('in'), out: only('out') });
+  // (Whoever writes the tanks' record in the same go reads the sum before the map says that it changed.)
+  all = null;
 }
 
 /** 🌫️ The last word on the CO₂ here that says how much of all that it has in it (co2Here.ts). */

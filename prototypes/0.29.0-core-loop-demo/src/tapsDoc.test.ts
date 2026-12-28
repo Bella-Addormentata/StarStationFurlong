@@ -6,16 +6,16 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { CrateCount } from './crates';
-import { pauseRouteFromHelm, startRouteFromHelm, stopRouteFromHelm } from './helmRoute';
+import { pauseRouteFromHelm, resumeRouteFromHelm, startRouteFromHelm, stopRouteFromHelm } from './helmRoute';
 import { bindIceFuelDoc, noteIceFuel } from './iceFuelDoc';
 import { noOre, oreOf } from './ore';
 import type { OfEach } from './propellants';
 import {
-  bindShipDoc, fuelCeiling, readFuelAboard, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, setOwnTanks, shipVersion,
+  FUEL_METER_MAX, bindShipDoc, fuelCeiling, readFuelAboard, readFuelLevel, readPropellants, readyFuel, refoldFuel, setFuelDrawMeter, setOwnTanks, shipVersion,
   subscribeShip, writeFlightRecord, writeFuelLevel, type FuelRecord,
 } from './shipDoc';
-import { installRouteFlight, readShipRoute, writeShipRoute, type ShipRoute } from './shipRoute';
-import { bindTapsDoc, noteTaps, tapped, tapsOf } from './tapsDoc';
+import { installRouteFlight, readShipRoute, refuelShipRoute, writeShipRoute, type ShipRoute } from './shipRoute';
+import { bindTapsDoc, lastTold, noteTaps, noteTold, tapped, tapsOf } from './tapsDoc';
 
 const CAP = 300;
 const NONE: OfEach = { hydrogen: 0, oxygen: 0 };
@@ -87,6 +87,19 @@ describe('what is counted', () => {
     for (let i = 0; i < 40; i++) map.set(`pack:x${i}`, { in: { hydrogen: 1_000_000 }, out: {} });
     refoldFuel(CAP);
     expect([Number.isFinite(tapped('in', 'hydrogen')), readFuelLevel(CAP), each()]).toEqual([true, 0, [0, CAP]]);
+    map.set('pack:y', { in: { oxygen: 9e14 }, out: {} });
+    expect(tapped('in', 'oxygen')).toBe(FUEL_METER_MAX);
+  });
+
+  it('🌫️ has the last word on the CO₂ beside it, if that says how much of all this it has in it', () => {
+    const word = { held: 4000, hold: 9000, rate: 0, at: Date.now() - 1000 };
+    expect(lastTold()).toBeUndefined();
+    noteTold({ ...word, cans: -300 });
+    expect([lastTold(), tapped('in', 'carbondioxide')]).toEqual([{ ...word, cans: -300 }, 0]);
+    for (const junk of [word, { ...word, cans: 'lots' }, { ...word, cans: 5, held: -1 }, null, 7]) {
+      doc.getMap('taps').set('co2', junk);
+      expect(lastTold()).toBeUndefined();
+    }
   });
 
   it('is heard of by whoever watches the tanks', () => {
@@ -260,10 +273,12 @@ describe('🚏 a ferry’s timetable', () => {
   });
   const BIG = 2000;
   let off = (): void => {};
+  let holds = BIG;
   const start = (level = 1000, homeRefuel = false): void => {
+    holds = BIG;
     writeFlightRecord({ status: 'docked', locationId: 'st-0' });
     writeFuelLevel(level, BIG);
-    off = installRouteFlight({ capacity: () => BIG, clock: () => START });
+    off = installRouteFlight({ capacity: () => holds, clock: () => START });
     const of = route(homeRefuel);
     writeShipRoute(of);
   };
@@ -314,6 +329,35 @@ describe('🚏 a ferry’s timetable', () => {
     expect([readShipRoute()?.startedAt, readFuelLevel(BIG)]).toEqual([undefined, 650]);
     refoldFuel(BIG);
     expect(readFuelLevel(BIG)).toBe(650);
+    off();
+  });
+
+  // (With the home refill the level on record is as high as the tanks.)
+  it.each([[false, 'all for both'], [true, 'all for both'], [false, 'partly for hydrogen alone'], [true, 'partly for hydrogen alone']] as const)(
+    'has what there is more of one on top of its own level, from START to PAUSE (home refill %s, tanks %s)', (homeRefuel, tanks) => {
+      if (tanks !== 'all for both') own = { hydrogen: 100, oxygen: 0 };
+      start(400, homeRefuel);
+      tap('out', 'hydrogen', 1500, 'ann', BIG);
+      expect(each(BIG)).toEqual([1900, 400]);
+      go(homeRefuel);
+      expect([each(BIG), readFuelLevel(BIG), record().level]).toEqual([[1900, 400], 400, homeRefuel ? BIG : 400]);
+      drawn = 50;
+      expect([each(BIG), readFuelLevel(BIG)]).toEqual([[1850, 350], 350]);
+      // REFUEL gives of both what is missing up to there, and of the one that there is more of nothing.
+      expect([refuelShipRoute(BIG, START + 1000, 500), each(BIG), readFuelLevel(BIG)]).toEqual([true, [1850, 500], 500]);
+      expect([pauseRouteFromHelm({ now: START + 2000, capacity: BIG }), each(BIG)]).toEqual(['paused', [1850, 500]]);
+      expect([resumeRouteFromHelm({ now: START + 3000, capacity: BIG, stopIndex: 0 }), each(BIG)]).toEqual([true, [1850, 500]]);
+      off();
+    });
+
+  it('has as much of both when a tank is taken off on the way, as far as the others hold that', () => {
+    start(400, true);
+    tap('out', 'hydrogen', 300, 'ann', BIG);
+    go(true);
+    for (const [now, has] of [[1500, [700, 400]], [600, [600, 400]], [BIG, [700, 400]]] as const) {
+      holds = now;
+      expect([now, each(now)]).toEqual([now, has]);
+    }
     off();
   });
 });

@@ -132,15 +132,17 @@ it('gives back what somebody has just put in, until they leave', async () => {
   await press('out:hydrogen');
   expect(inIt()).toEqual({ hydrogen: 100 });
   // Another tab has the pack, and Bo has walked off by the time it is this one's turn.
-  let turn = (): void => undefined;
-  const wait = new Promise<void>((go) => { turn = go; });
-  vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
-  const pressed = ['in:hydrogen', 'out:hydrogen'].map((what) => press(what));
-  ui.unmount();
-  turn();
-  await Promise.all(pressed);
-  expect([inIt(), tanks()]).toEqual([{ hydrogen: 100 }, [240, 340]]);
-  mount();
+  for (const what of ['out:hydrogen', 'in:hydrogen']) {
+    let turn = (): void => undefined;
+    const wait = new Promise<void>((go) => { turn = go; });
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => { await wait; return run(); } } });
+    const pressed = press(what);
+    ui.unmount();
+    turn();
+    await pressed;
+    expect([what, inIt(), tanks()]).toEqual([what, { hydrogen: 100 }, [240, 340]]);
+    mount();
+  }
   expect(panel.innerHTML).not.toContain('PUT BACK');
   await press('out:hydrogen');
   expect(inIt()).toEqual({ hydrogen: 100 });

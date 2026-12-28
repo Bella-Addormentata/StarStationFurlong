@@ -36,7 +36,7 @@ export function cansBeside(id: string): Crate[] {
     const there = all.get(other);
     return at && there ? Math.hypot(there.x - at.x, there.z - at.z) : Infinity;
   };
-  return crates().filter((one) => isCan(one.id) && one.id !== id && one.stands && far(one.id) <= HOSE).sort((a, b) => far(a.id) - far(b.id)).slice(0, MOST_BESIDE);
+  return crates().filter((one) => isCan(one.id) && one.id !== id && far(one.id) <= HOSE).sort((a, b) => far(a.id) - far(b.id)).slice(0, MOST_BESIDE);
 }
 
 export function createGasCanUI({ itemId, left, people, stops, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
