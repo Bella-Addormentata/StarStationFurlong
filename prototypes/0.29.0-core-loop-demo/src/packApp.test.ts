@@ -8,7 +8,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
 // (It watches the phone's own class names.)
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
-import { payIdOf, shareIdOf } from './crates';
+import { payIdOf, shareIdOf, tillIdOf } from './crates';
 import type { Crate, Named } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, noteFreighted, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
@@ -440,6 +440,28 @@ describe('the page as it is on the phone', () => {
     expect(reads()).toContain('WHAT YOU EARNED HERE');
     await press('empty:pay');
     expect([readPack(), crateOf(pay)?.ore, reads().includes('WHAT YOU EARNED HERE 2 ice.')]).toEqual([oreOf({ iron: 48, ice: 2 }), oreOf({ ice: 2 }), true]);
+  });
+
+  it('🏷️ lets the player take what others paid them here, each kind where it goes', async () => {
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20 }));
+    const [till, other] = [{ by: ann, id: 'one' }, { by: bo, id: 'two' }].map(({ by, id }, at) => {
+      const of = tillIdOf('home', { seller: by.key, id, rev: 1 });
+      writeCrate(of, { by, at, opens: [] });
+      noteCrateCount(of, 'other', { in: { ...oreOf({ ice: 5 }), beam: 3 }, out: noOre() });
+      return of;
+    });
+    phone().show();
+    expect(reads()).toContain('PAID FOR YOUR GOODS 5 ice and 3 steel beams. Others bought from your crates here. Building materials go into crates of your own that stand on the floor here. TAKE IT');
+    await press('empty:paid');
+    // (There is no crate of theirs for the beams yet.)
+    expect([readPack(), crateOf(till!)?.ore, reads().includes('PAID FOR YOUR GOODS 3 steel beams.')]).toEqual([oreOf({ iron: 20, ice: 5 }), { ...noOre(), beam: 3 }, true]);
+    writeCrate('crate-1', { by: ann, at: 1, opens: [] }, { id: 'crate-1', kind: 'cargo-crate', pos: { x: 1, z: 1 }, rot: 0, movable: true });
+    await press('empty:paid');
+    expect([crateOf('crate-1')?.ore, crateOf(other!)?.ore, reads().includes('PAID FOR')]).toEqual([{ ...noOre(), beam: 3 }, { ...oreOf({ ice: 5 }), beam: 3 }, false]);
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 50 }));
+    noteCrateCount(till!, 'other', { in: { ...oreOf({ ice: 6 }), beam: 3 }, out: noOre() });
+    phone().show();
+    expect(reads()).toContain('PAID FOR YOUR GOODS 1 ice. Others bought from your crates here. Your pack is full.');
   });
 
   it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {

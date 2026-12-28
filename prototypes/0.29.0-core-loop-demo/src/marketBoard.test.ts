@@ -58,6 +58,28 @@ describe("the market's board", () => {
     expect([ann.entries.size, shown(ann)]).toEqual([1, ['Ann 40']]);
   });
 
+  it('has what is left on a listing once some of it was sold, until the same day, and only if nobody changed it since', async () => {
+    const id = idOf(list(ann));
+    const left = (rev: number, units: number) => ann.run(() => ann.market.relistLeft({ id, rev }, units));
+    const last = () => ann.run(() => ann.market.myEntries())[0]!;
+    // (Without the board nobody knows whether that is the last word on it.)
+    expect(left(1, 20)).toMatchObject({ ok: false });
+    await open(ann);
+    const { until } = last();
+    await pass(60 * 60_000);
+    expect([left(2, 20), left(1, 0), last().rev]).toMatchObject([{ ok: false }, { ok: false }, 1]);
+    expect(left(1, 20)).toEqual({ ok: true, id });
+    expect(last()).toMatchObject({ rev: 2, units: 20, until, state: 'open' });
+    expect(left(1, 10)).toMatchObject({ ok: false });
+    expect(ann.run(() => ann.market.endListing(id, 'sold', 1))).toMatchObject({ ok: false });
+    expect(ann.run(() => ann.market.endListing(id, 'sold', 2))).toEqual({ ok: true, id });
+    expect([left(3, 10), last().state]).toMatchObject([{ ok: false }, 'sold']);
+    // Nor once its day has come.
+    const other = idOf(list(ann));
+    await skip(8 * DAY);
+    expect(ann.run(() => ann.market.relistLeft({ id: other, rev: 1 }, 20))).toMatchObject({ ok: false });
+  });
+
   it('changes a listing and ends it, and every game follows', async () => {
     await Promise.all([open(ann), open(ben)]);
     const id = idOf(list(ann));

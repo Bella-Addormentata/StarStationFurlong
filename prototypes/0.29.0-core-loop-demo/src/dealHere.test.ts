@@ -1,7 +1,8 @@
 // dealHere.ts: buying at a crate without its owner, what they are paid, and how the listing follows.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Trader, at, some } from './dealTestKit';
+import { bayOf } from './racks';
 import { allHear, beginGames, endGames, pass, skip } from './marketTestKit';
 
 let ann: Trader;
@@ -132,6 +133,28 @@ describe('buying at a crate', () => {
   });
 });
 
+it('is bought at the crate’s own panel, which says so when it is not for sale like that any more', async () => {
+  const crate = ann.crate({ iron: 30 });
+  const id = ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+  await round();
+  ben.carry({ copper: 8 });
+  const { createCrateUI } = await ben.as(() => import('./crateUI'));
+  let on: ((e: unknown) => Promise<void>) | undefined;
+  const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
+  vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
+  const ui = ben.as(() => createCrateUI({ itemId: crate, left: () => Infinity, people: () => [], stops: () => [], editsRoom: () => false, stays: () => 'shut', pickUp: () => undefined }));
+  ben.as(() => ui.mount({ appendChild: () => undefined } as unknown as HTMLElement));
+  const press = (what: string) => ben.as(() => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }));
+  expect(panel.innerHTML).toContain(`data-press="buy:${id}:1:10"`);
+  expect(panel.innerHTML).toContain('BUY 16 IRON ORE FOR 8 COPPER ORE');
+  await press(`buy:${id}:1:10`);
+  expect([ben.pack(), ben.inCrate(crate), panel.innerHTML.includes('BUY 6 IRON ORE FOR 3 COPPER ORE'), panel.innerHTML.includes('not for sale like that')]).toEqual([{ iron: 10, copper: 3 }, { iron: 20 }, true, false]);
+  await press(`buy:${id}:1:16`);
+  expect([ben.pack(), panel.innerHTML.includes('not for sale like that')]).toEqual([{ iron: 10, copper: 3 }, true]);
+  await press(`buy:${id}:1:2`);
+  expect([ben.pack(), panel.innerHTML.includes('not for sale like that')]).toEqual([{ iron: 12, copper: 2 }, false]);
+});
+
 describe('building materials', () => {
   it('go from crate to crate, whichever way', async () => {
     const [beams, ore] = [ann.crate({ beam: 20 }), ann.crate({ iron: 20 })];
@@ -152,6 +175,19 @@ describe('building materials', () => {
     expect(paid(ann)).toEqual({ copper: 14, plate: 2 });
     expect(await ann.as(({ deal }) => deal.fetchPaid())).toMatchObject({ took: { copper: 14, plate: 2 } });
     expect([ann.pack(), ann.inCrate(beams), paid(ann)]).toEqual([{ copper: 14 }, { beam: 13, plate: 2 }, {}]);
+  });
+
+  it('are sold out of a rack as well, which has it in its log, and the buyer’s own go into none', async () => {
+    ann.as(({ furnitureDoc }) => furnitureDoc.writeFurnitureItem({ id: 'rack', kind: 'cargo-rack', pos: { x: 0, z: 0 }, rot: 0, movable: true }));
+    const [beams] = [ann.crate({ beam: 20 }, [], bayOf('rack', 0)), ann.list({ good: 'beam', units: 20, against: 'copper', pay: 1, each: 1 })];
+    ben.crate({}, [], bayOf('rack', 1));
+    ben.carry({ copper: 9 });
+    await round();
+    expect(ben.offers(beams)).toEqual(['20 beam for 1 copper each 1, buys 0']);
+    const own = ben.crate({});
+    expect(await ben.buy(beams, 4)).toMatchObject({ got: { beam: 4 } });
+    expect([ben.inCrate(own), ben.inCrate(beams)]).toEqual([{ beam: 4 }, { beam: 16 }]);
+    expect(ben.as(({ warehouseDoc }) => warehouseDoc.logsOf('rack').flatMap(({ by, lines }) => lines.map(({ did, no, crate, what }) => [by.key, did, no, crate, some(what)])))).toEqual([[ben.key, 'out', 0, beams, { beam: 4 }]]);
   });
 
   it('stay in the till while there is no crate for them', async () => {

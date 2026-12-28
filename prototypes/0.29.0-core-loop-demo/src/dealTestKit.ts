@@ -81,12 +81,12 @@ export class Trader {
     }
   }
 
-  /** A crate of theirs that stands here, with this in it that was always theirs. */
-  crate(holds: Partial<Record<GoodKind, number>>, opens: CrateLabel['opens'] = []): string {
+  /** A crate of theirs that stands here, or in this bay of a rack, with this in it that was always theirs. */
+  crate(holds: Partial<Record<GoodKind, number>>, opens: CrateLabel['opens'] = [], bay?: string): string {
     const n = made++;
     const id = `crate-c${n}`;
     this.as(({ cratesDoc, crates, ore }) => {
-      cratesDoc.writeCrate(id, { by: { key: this.key, name: this.name }, at: n, opens }, { id, kind: 'cargo-crate', pos: { x: n % 9, z: 1 }, rot: 0, movable: true });
+      cratesDoc.writeCrate(id, { by: { key: this.key, name: this.name }, at: n, opens }, { id, kind: 'cargo-crate', pos: { x: n % 9, z: 1 }, rot: 0, movable: true, ...(bay && { bay }) });
       cratesDoc.noteCrateCount(id, `s${n}`, { ...crates.noCount(), in: { ...ore.noOre(), ...holds } });
     });
     return id;

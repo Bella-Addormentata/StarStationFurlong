@@ -385,7 +385,9 @@ export function exchange(legs: readonly Leg[], room: string): { pack: string; al
     so = next;
     return { id, label, all: count };
   });
-  return write({ ...so, ore }) ? { pack: pack.id, all } : null;
+  // (None of those is written down as none of it.)
+  const held = { ...noOre(), ...Object.fromEntries(Object.entries(ore).filter(([, n]) => n > 0)) };
+  return write({ ...so, ore: held }) ? { pack: pack.id, all } : null;
 }
 /** What of it are building materials. */
 const partsOf = (cargo: Cargo): OreCount => asCargo(partsIn(cargo));

@@ -22,15 +22,15 @@ function deal({ good = 'iron', units = 20, pay: [pay, against] = [1, 'copper'], 
 describe('what is for sale', () => {
   it('says the price and what is left, with a button for each amount', () => {
     const html = buying([deal({ left: 14, most: 14 })]);
-    expect(words(html)).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 14 left. BUY 2 IRON ORE FOR 1 COPPER ORE BUY 10 IRON ORE FOR 5 COPPER ORE BUY 14 IRON ORE FOR 7 COPPER ORE');
+    expect(words(html)).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 14 left. BUY 2 IRON ORE FOR 1 COPPER ORE BUY 10 IRON ORE FOR 5 COPPER ORE BUY 14 IRON ORE FOR 7 COPPER ORE What you put in below is a present, and pays for nothing.');
     expect(buttons(html).map(wantsOf)).toEqual([2, 10, 14].map((units) => ({ id: ID, rev: 3, units })));
-    expect(words(buying([deal({ good: 'plate', each: 1, pay: [2, 'iron'], units: 1 })]))).toBe('🏷️ FOR SALE: 2 iron ore for each hull plate. 1 left. BUY 1 HULL PLATE FOR 2 IRON ORE');
-    expect(words(buying([deal({ least: 6, units: 6 })]))).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 6 left. No less than 6 at a time. BUY 6 IRON ORE FOR 3 COPPER ORE');
+    expect(words(buying([deal({ good: 'plate', each: 1, pay: [2, 'iron'], units: 1 })]))).toBe('🏷️ FOR SALE: 2 iron ore for each hull plate. 1 left. BUY 1 HULL PLATE FOR 2 IRON ORE What you put in below is a present, and pays for nothing.');
+    expect(words(buying([deal({ least: 6, units: 6 })]))).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 6 left. No less than 6 at a time. BUY 6 IRON ORE FOR 3 COPPER ORE What you put in below is a present, and pays for nothing.');
     expect(buying([])).toBe('');
   });
 
   it('says what a player lacks who can buy none of it', () => {
-    const lacks = (over: Over): string => words(buying([deal({ most: 0, ...over })])).split(' left. ')[1];
+    const lacks = (over: Over): string => words(buying([deal({ most: 0, ...over })])).split(' left. ')[1]!.replace(' What you put in below is a present, and pays for nothing.', '');
     expect(lacks({})).toBe('You need 1 copper ore in your pack, and room in your pack for 2 iron ore.');
     expect(lacks({ good: 'beam', each: 1 })).toBe('You need 1 copper ore in your pack, and room in a crate of your own on the floor here for 1 steel beam.');
     expect(lacks({ good: 'beam', each: 1, pay: [2, 'plate'] })).toBe('You need 2 hull plates in a crate of your own on the floor here, and room in such a crate for 1 steel beam.');
