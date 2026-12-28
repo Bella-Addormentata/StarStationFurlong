@@ -322,11 +322,14 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   }
   const rightClock = agree.size >= AGREE;
   const isPast = (entry: Entry): boolean => rightClock && (entry.until + GRACE < now || isTooFar(entry, now));
+  // What is dated ahead is not shown yet, and takes no place from what is.
+  const isEarly = (entry: Entry): boolean => rightClock && entry.from > now + GRACE;
+  const byDate = (one: Entry, other: Entry): number => Number(isEarly(one)) - Number(isEarly(other));
 
   const board: Signed[] = [];
   for (const [open, share] of [[true, MOST_OPEN], [false, MOST_A_WEEK]] as const) {
     const counts = new Map<string, number>();
-    const ranked = [...last.values()].filter((entry) => isOpen(entry) === open).sort(byEnd).map((entry) => {
+    const ranked = [...last.values()].filter((entry) => isOpen(entry) === open).sort((one, other) => byDate(one, other) || byEnd(one, other)).map((entry) => {
       // How many of its seller's come before it.
       const rank = counts.get(entry.seller) ?? 0;
       counts.set(entry.seller, rank + 1);
@@ -338,7 +341,7 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
       return stays && rank < share;
     });
     // Where there are too many, everybody's first go before anybody's second.
-    kept.sort((one, other) => one.rank - other.rank || byLuck(one.entry, other.entry));
+    kept.sort((one, other) => byDate(one.entry, other.entry) || one.rank - other.rank || byLuck(one.entry, other.entry));
     if (rightClock) kept.slice(spare(MOST_LISTED)).forEach(({ entry }) => drop(entry));
     board.push(...kept.slice(0, MOST_LISTED).map(({ entry }) => entry));
   }

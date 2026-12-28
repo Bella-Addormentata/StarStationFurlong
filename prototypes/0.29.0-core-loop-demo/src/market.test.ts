@@ -215,6 +215,27 @@ describe('the board', () => {
     expect(listings.filter(({ seller: by }) => names.has(by)).length).toBeGreaterThan(25);
   });
 
+  it('gives no place to what is dated days ahead before what is there to see', () => {
+    // One seller has 25 of those and three others, and somebody with 3,000 keys one for each.
+    const early = Array.from({ length: 25 }, (_, i) => listed(1, { id: 100 + i, ago: -50 * DAY }));
+    const flood = Array.from({ length: 3_000 }, (_, n) => listed(n + 100_000, { ago: -50 * DAY }));
+    const now = [1, 2, 3].map((id) => listed(1, { id, ago: id }));
+    const { shown, prune } = read([...early, ...flood, ...now, listed(2, { ago: 4 }), listed(3, { ago: 5 })]);
+    expect(shown).toEqual(['1/1/1', '1/2/1', '1/3/1', '2/1/1', '3/1/1']);
+    // 20 of the one seller's and 3,002 others, of which there is room for 3,000.
+    expect(prune).toHaveLength(22);
+    expect(prune.filter((key) => keys(...now).includes(key))).toEqual([]);
+  });
+
+  it('takes what is new for dated ahead only by a clock that is right', () => {
+    // One seller has 20 of today, and 15 of three days ago that were over after a day.
+    const today = Array.from({ length: MOST_OPEN }, (_, i) => listed(1, { id: 100 + i }));
+    const over = Array.from({ length: 15 }, (_, i) => listed(1, { id: 200 + i, ago: 3 * DAY, days: 1 }));
+    const { prune } = read([...today, ...over], NOW - 3 * DAY);
+    expect(prune).toHaveLength(5);
+    expect(prune.filter((key) => keys(...today).includes(key))).toEqual([]);
+  });
+
   it("tells a player's own from the others', the ended ones too", () => {
     const [open, other] = [listed(1, { ago: 1 }), listed(2)];
     const over = endingEntry(listed(1, { id: 2 }), 'back', NOW, sign);
