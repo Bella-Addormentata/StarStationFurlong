@@ -128,10 +128,10 @@
 //! no Mainline DHT (where one node looks for another by its id, as in the tests
 //! of the list, they join one made of eight nodes in the test itself), no
 //! mDNS, no public-address echo and no relay, and the dial's one address is
-//! loopback. iroh's port mapper stays on, since no `SSF_*` variable turns it
-//! off: when the endpoint binds, it asks the local network's gateway for a
-//! mapping (UPnP, NAT-PMP or PCP). The test's own `SSF_*` variables are not
-//! passed on to the nodes.
+//! loopback. Where the nodes have such a DHT they also ask the local network's
+//! router for a port (UPnP, src/port_map.rs), as they do for a player, and
+//! elsewhere `SSF_EXTERNAL_ADDRS=off` keeps them from it. The test's own
+//! `SSF_*` variables are not passed on to the nodes.
 //!
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
