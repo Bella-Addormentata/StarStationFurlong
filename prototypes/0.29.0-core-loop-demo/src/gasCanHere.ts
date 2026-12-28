@@ -11,6 +11,8 @@
  * goes for who may edit the room, and not all of it does:
  *   - hydrogen and oxygen as much as was ever made of ice here, or poured in, and what REFUEL gives
  *     for nothing stays in the ship (iceFuel.ts FREE_FUEL). Or anybody could fill cans without end.
+ *     (Nobody counts what was burnt of that. Where a ferry's home refill made up for it, that goes
+ *     out in its place, and never more of it than came in.)
  *     🚏 Nothing goes in or out while a ferry's timetable flies the ship (shipDoc.ts).
  *   - 💧 water as much as went in here and no pool needs, as with ice for the pack (water.ts).
  *   - 🌫️ CO₂ out of the module's own tanks, not its neighbours'.
