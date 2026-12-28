@@ -1041,6 +1041,10 @@ pub struct HubState {
     /// A key is claimed here before spawning the dial and released when it
     /// resolves (success, exhaustion, or already-linked).
     pub dialing: Mutex<std::collections::HashSet<PublicKey>>,
+    /// 📞 The computers that nobody answered for when they were last dialed. The
+    /// log has one line for each dial to them from then on, until there is a
+    /// link.
+    pub unanswered: Mutex<std::collections::HashSet<PublicKey>>,
     /// R1: live reachability posture — written by the auto loop (public_v4.rs)
     /// and the explicit SSF_EXTERNAL_ADDRS parser, read by the fingerprint API.
     pub reach: Arc<ReachState>,
@@ -3162,6 +3166,7 @@ async fn node_main() -> Result<()> {
         tick_seen: Mutex::new(SeenCache::new(TICKS_SEEN)),
         secret_key: secret_key.clone(),
         dialing: Mutex::new(std::collections::HashSet::new()),
+        unanswered: Mutex::new(std::collections::HashSet::new()),
         reach: reach.clone(),
         #[cfg(feature = "chia-read")]
         chia_rooms: Mutex::new(restored_caps),
@@ -3831,11 +3836,20 @@ async fn handle_wt_connection_inner(
                                 // needs_dial=true and every subsequent browser
                                 // envelope carrying this target spawns another dial
                                 // ladder — a connection storm + leaked peer loops.
+                                // 📞 But no pause after a dial that nobody answered,
+                                // however long the computer is off: the dials keep
+                                // this home's router open toward it. One that came
+                                // back after a few minutes was linked after 0.4 to
+                                // 20 s, and with pauses after 45 to 95 s
+                                // (brainstorming/MEASUREMENTS/
+                                // 2026-12-28-calls-to-computers-that-are-off.md).
                                 let claimed_dial = needs_dial && {
                                     hub_clone.dialing.lock().unwrap().insert(target_pub_key)
                                 };
                                 if claimed_dial {
-                                    println!("📡 Dispatching Iroh Dial to remote peer key: {}", target_node_id_str);
+                                    if !hub_clone.unanswered.lock().unwrap().contains(&target_pub_key) {
+                                        println!("📡 Dispatching Iroh Dial to remote peer key: {}", target_node_id_str);
+                                    }
                                     let relay_hints = envelope
                                         .iroh_relay_urls
                                         .clone()
@@ -4884,6 +4898,10 @@ async fn dial_peer_inner(
     #[cfg(feature = "chia-read")]
     let mut led = dht_knock::Led::default();
     let mut strangers = meant_for::Strangers::default();
+    // 📞 The failed attempts, by what came of them. The log has a line for each,
+    // or one for all where nobody answered the last dial either.
+    let again = hub.unanswered.lock().unwrap().contains(&target_pub_key);
+    let mut failed = std::collections::BTreeMap::<String, usize>::new();
     let mut attempt = 1;
     while attempt <= MAX_DIAL_ATTEMPTS {
         let still_needs = {
@@ -4967,10 +4985,11 @@ async fn dial_peer_inner(
                 return;
             }
             Err(e) => {
-                eprintln!(
-                    "⚠️ Dial attempt {}/{} to {} failed: {:?}",
-                    attempt, MAX_DIAL_ATTEMPTS, target_str, e
-                );
+                let why = format!("{e:?}");
+                if !again {
+                    eprintln!("⚠️ Dial attempt {attempt}/{MAX_DIAL_ATTEMPTS} to {target_str} failed: {why}");
+                }
+                *failed.entry(why).or_default() += 1;
                 // 🚪 Where the computer may be, as far as this attempt has
                 // shown. Asked now and not during the wait: the endpoint
                 // forgets a wrong address only while nobody asks.
@@ -5006,6 +5025,14 @@ async fn dial_peer_inner(
                 }
             }
         }
+    }
+
+    if again {
+        let failed: Vec<String> = failed.iter().map(|(why, times)| format!("{times} × {why}")).collect();
+        eprintln!("⚠️ Nobody answered for {target_str} this time either: {}", failed.join(", "));
+    }
+    if !linked_in_room(&hub, &room_id, &target_pub_key) {
+        hub.unanswered.lock().unwrap().insert(target_pub_key);
     }
 
     // 🚪 One of those on the room's list ends here, save where the player
@@ -5045,7 +5072,9 @@ async fn dial_peer_inner(
     // build without the chain.
     #[cfg(feature = "chia-read")]
     if chia_strict::strict() {
-        println!("⛓️ ChiaHub rung-6: {target_str} unreachable by every direct path. Chia is off on this computer, so the chain is not asked.");
+        if !again {
+            println!("⛓️ ChiaHub rung-6: {target_str} unreachable by every direct path. Chia is off on this computer, so the chain is not asked.");
+        }
         report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&no_route)).await;
         return;
     }
@@ -5433,6 +5462,7 @@ fn handle_iroh_connection(
     Box::pin(async move {
     let remote_id = connection.remote_id();
     let self_id = iroh_ep.id();
+    hub.unanswered.lock().unwrap().remove(&remote_id);
     // Room binding (issue #60 symptom 4): a connection we DIALED already knows
     // its room, so pre-seed it. Without this, chosen_room stayed None on the
     // dialing side and its inbound-datagram gate (below) silently dropped every
