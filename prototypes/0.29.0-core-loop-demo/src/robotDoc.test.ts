@@ -232,8 +232,8 @@ describe('🔌 robots that share a dock', () => {
     expect([robotsAtDock('d1'), readRobotConfig('d1')]).toEqual([['d1'], BUILDS]);
   });
 
-  it('those at a dock that is taken out go with it, however it went', () => {
-    for (const how of ['here', 'by a peer', 'while away'] as const) {
+  it('those at a dock that is taken out go with it', () => {
+    for (const how of ['here', 'while away'] as const) {
       const doc = roomWith('d1', 'd2');
       moveRobot('d2', 'd1');
       const other = addRobotAt('d1', { routine: 'serve' })!;
@@ -251,6 +251,17 @@ describe('🔌 robots that share a dock', () => {
       // The dock that d2 came with stands yet, and has it again.
       expect([robotHome('d2'), readRobotConfig('d2'), readRobotConfig(other)], how).toEqual(['d2', null, null]);
     }
+  });
+
+  it('…but not where a peer took it out who may not, as the games put it back', () => {
+    const doc = roomWith('d1', 'd2');
+    moveRobot('d2', 'd1');
+    const other = addRobotAt('d1', { routine: 'serve' })!;
+    const dock = doc.getMap('furniture').get('d1');
+    deleteFurnitureItem('d1');
+    expect(robotsWorkingOn(doc, 'build')).toEqual(new Set());
+    doc.getMap('furniture').set('d1', dock);
+    expect([robotsAtDock('d1').length, robotHome('d2'), readRobotConfig('d2'), readRobotConfig(other)]).toEqual([3, 'd1', null, { routine: 'serve' }]);
   });
 
   it('reads a peer\'s junk as no robot at all', () => {

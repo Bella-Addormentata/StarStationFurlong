@@ -6243,6 +6243,10 @@ function fairOnlyPlays(c: ComputedInc): boolean {
   return c.fo!.res?.live === true && playedOf(c.t) === c.inc;
 }
 
+/** 🔒 Does a FAIR ONLY game hold this table where it is, for as long as it is played there (design §8.4 P5)? */
+export const isTableHeld = (tableId: string): boolean =>
+  [...computedIncs.values()].some((c) => c.t === tableId && c.fo?.res?.fin === null && fairOnlyPlays(c));
+
 /** Whether the table of game `c` is out of the room's layout: this page saw a
  *  table of the game's kind placed under its id, and the layout holds none
  *  there now (no record, junk, furniture of another kind, or a table of the

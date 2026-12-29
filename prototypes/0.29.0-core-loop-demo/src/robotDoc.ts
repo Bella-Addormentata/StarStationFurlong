@@ -372,15 +372,19 @@ function belongingTo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean): s
  * These docks are leaving the room, or are gone. A construction or mining
  * robot's config goes with its dock. So does everything of a robot that shared
  * it: a dock comes back from the inventory under another name. What the one
- * that came with a dock is set to otherwise stays, as ever.
+ * that came with a dock is set to otherwise stays, as ever. `mayReturn`: the
+ * dock may be put back, so the others still belong there.
  */
-function letGo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean): void {
-  const robots = belongingTo(map, isOne).filter((id) => recordOf(map, id).berth || keepsHours(asRobotConfig(map.get(`cfg:${id}`))));
+function letGo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean, mayReturn = false): void {
+  const robots = belongingTo(map, isOne).filter((id) => {
+    const { berth, value } = recordOf(map, id);
+    return (berth && !mayReturn) || keepsHours(asRobotConfig(value));
+  });
   if (robots.length === 0) return;
   // First what they are set to: a crew counts the work of one that leaves it
   // while it still belongs here (moduleBuildDoc.ts robotsChangedIn).
   map.doc!.transact(() => { for (const id of robots) clearIn(map, id); });
-  map.doc!.transact(() => { for (const id of robots) map.delete(`bot:${id}`); });
+  if (!mayReturn) map.doc!.transact(() => { for (const id of robots) map.delete(`bot:${id}`); });
 }
 
 /** A dock is about to be taken out of the room here: its robots leave their
@@ -398,7 +402,9 @@ export function releaseDock(dockId: string): void {
  * count robots with a placed dock only, moduleBuildDoc.ts and robotDigDoc.ts), and the
  * same dock put back later comes back unprogrammed, instead of rejoining the
  * crew as if it had worked all the time it was gone. A dock moved, or kept by
- * a write that replaces the layout, never left: it stays on the job. A removal
+ * a write that replaces the layout, never left: it stays on the job. (✍️ Where
+ * nobody signed for the removal, the games put the dock back within seconds,
+ * roomChangesDoc.ts: 🔌 so the robots that share it still belong to it.) A removal
  * no client of this build saw is caught when one next comes into the room
  * (releaseOrphanedDocks). (A removal and a return made while no client of
  * this build was in the room leave the config as it was.)
@@ -413,7 +419,7 @@ function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): 
     if (change.action === 'update' && robotDockPlaced(doc, dockId)) return;
     gone.add(dockId);
   });
-  if (gone.size > 0) letGo(map, (id) => gone.has(id));
+  if (gone.size > 0) letGo(map, (id) => gone.has(id), true);
 }
 
 /**
