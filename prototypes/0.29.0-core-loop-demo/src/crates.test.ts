@@ -108,6 +108,8 @@ describe('what others wrote', () => {
     expect(asCrateLabel({ ...label(), co: true })).toEqual({ ...label(), co: true });
     expect(asCrateLabel({ ...label('all'), co: true })?.opens).toEqual([]);
     expect(asCrateLabel({ ...label([bo]), co: 'yes' })).toEqual(label([bo]));
+    const named = { ...label(), by: { key: 'co-id', name: 'x'.repeat(60) } };
+    expect([asCrateLabel({ ...named, co: true })?.by.name.length, asCrateLabel(named)?.by.name.length]).toEqual([48, 24]);
   });
 
   it('📮 is read as where it is sent, and who brought it there, or as neither', () => {

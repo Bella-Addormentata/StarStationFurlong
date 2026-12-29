@@ -11,7 +11,7 @@
  * warehouseDoc.ts), for everybody in the company to see. Neither is proof against a game that somebody
  * has changed, no more than whose a crate is: anybody in a room can write into its records.
  *
- * Pinned by companyStores.test.ts, and with several games by companyRandom.test.ts.
+ * Pinned by companyStores.test.ts, and with several games by storesRandom.test.ts.
  */
 
 import type { Crate, CrateLabel } from './crates';

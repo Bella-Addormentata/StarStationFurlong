@@ -1,8 +1,9 @@
 /**
  * 🚀 The pages of the VENTURES app about companies: which ones the player is in, and for each one whose
  * its shares are, who manages it, what its shareholders are asked, who may do what in its modules, which
- * modules those are, and what is in its stores here (companyStores.ts). What they show is in the company's signed book (companyBook.ts); what the
- * player taps is a line that their key signs into it (companyBooks.ts).
+ * modules those are, and what is in its stores here (companyStores.ts). What they show is in the
+ * company's signed book (companyBook.ts); what the player taps is a line that their key signs into it
+ * (companyBooks.ts).
  *
  * HTML goes out and taps come in, by name: main.ts has the screen. So all of it can be tested without
  * one, by companyView.test.ts.

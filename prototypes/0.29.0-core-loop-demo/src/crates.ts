@@ -44,8 +44,9 @@ export const MAX_CRATES = 24;
 export const MAX_NAMED = 8;
 /** Most units taken for real in all the crates of a room together, whatever others wrote. */
 export const MOST_CRATED = 1_000_000;
-/** As long as a player's name may be (identity.ts), and a station's (stations.ts). */
+/** As long as a player's name may be (identity.ts), a company's (companyBook.ts), and a station's (stations.ts). */
 const MAX_NAME = 24;
+const MAX_COMPANY = 48;
 const MAX_PLACE = 64;
 
 /** A player, by their identity key, with the name they had. */
@@ -210,9 +211,11 @@ export function toPickFrom(here: readonly unknown[], friends: readonly unknown[]
 // ── What others wrote ────────────────────────────────────────────────────────
 
 /** A player as others write them down, or null for anything else. */
-export function asNamed(value: unknown): Named | null {
+export const asNamed = (value: unknown): Named | null => calledUpTo(MAX_NAME, value);
+/** …with a name that is no longer than this. */
+function calledUpTo(most: number, value: unknown): Named | null {
   const { key, name } = (value ?? {}) as Partial<Record<keyof Named, unknown>>;
-  return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, MAX_NAME, 'Somebody') } : null;
+  return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, 'Somebody') } : null;
 }
 
 const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[01]$/.test(value);
@@ -242,7 +245,7 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
   const { by, at, opens, berth, turn, to, pays, came, paid, left, co } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
-  const [owner, sent] = [asNamed(by), asSent(to)];
+  const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
   const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
   return {
