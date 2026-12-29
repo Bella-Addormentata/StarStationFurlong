@@ -1,0 +1,330 @@
+//! Tests only: a small chain that really checks what it is sent, by Chia's
+//! own rules (`validate_clvm_and_signature`), and keeps coins, blocks, a
+//! clock and a mempool of its own. A trade that goes through here is one that
+//! the test network takes, and a cheat that is refused here is refused there.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Mutex;
+
+use chia_consensus::owned_conditions::OwnedSpendBundleConditions;
+use chia_consensus::spendbundle_validation::{get_flags_for_height_and_constants, validate_clvm_and_signature};
+use chia_protocol::{Bytes32, Coin, SpendBundle};
+
+use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PuzzleAndSolution};
+use crate::chia_network::ChiaNet;
+
+const T11: ChiaNet = ChiaNet::Testnet11;
+
+/// How long a block takes here, seconds.
+pub(super) const BLOCK_SECS: u64 = 50;
+
+#[derive(Default)]
+struct State {
+    height: u32,
+    /// The time in the last block.
+    time: u64,
+    coins: HashMap<Bytes32, CoinRecord>,
+    spends: HashMap<Bytes32, PuzzleAndSolution>,
+    mempool: Vec<SpendBundle>,
+    /// Bundles that lost to one in the mempool. A full node keeps such a one
+    /// and tries it again after the next block (its "conflict cache").
+    queued: Vec<SpendBundle>,
+    given: u32,
+    /// How many questions about one spend were asked.
+    asked: usize,
+    silent: bool,
+    lost: bool,
+    turned_away: Option<&'static str>,
+    cut_short: bool,
+}
+
+pub(super) struct Ledger(Mutex<State>);
+
+impl Ledger {
+    /// An empty chain at a height where the test network is past its forks,
+    /// whose time is now.
+    pub(super) fn new() -> Self {
+        Self(Mutex::new(State { height: 6_000_000, time: crate::chia_resolve::unix_now(), ..State::default() }))
+    }
+
+    pub(super) fn height(&self) -> u32 {
+        self.0.lock().unwrap().height
+    }
+
+    pub(super) fn time(&self) -> u64 {
+        self.0.lock().unwrap().time
+    }
+
+    /// A coin out of nowhere, as farming makes one.
+    pub(super) fn give(&self, to: Bytes32, amount: u64) -> Coin {
+        let mut state = self.0.lock().unwrap();
+        state.given += 1;
+        let mut parent = [0xfa; 32];
+        parent[..4].copy_from_slice(&state.given.to_be_bytes());
+        let coin = Coin::new(Bytes32::new(parent), to, amount);
+        let height = state.height;
+        state.coins.insert(coin.coin_id(), CoinRecord { coin, confirmed_block_index: height, spent: false, spent_block_index: 0 });
+        coin
+    }
+
+    /// A block with everything in the mempool that can still be in one, and
+    /// `more` empty ones after it.
+    pub(super) fn farm(&self, more: u32) {
+        let mut state = self.0.lock().unwrap();
+        for bundle in std::mem::take(&mut state.mempool) {
+            // (By the block before, as the chain does.)
+            if let Ok(found) = state.judge(&bundle) {
+                state.settle(&bundle, &found);
+            }
+        }
+        state.height += 1;
+        state.time += BLOCK_SECS;
+        for bundle in std::mem::take(&mut state.queued) {
+            if state.judge(&bundle).is_ok() {
+                state.mempool.push(bundle);
+            }
+        }
+        state.height += more;
+        state.time += u64::from(more) * BLOCK_SECS;
+    }
+
+    /// Let `secs` go by.
+    pub(super) fn wait(&self, secs: u64) {
+        self.farm(u32::try_from(secs.div_ceil(BLOCK_SECS)).unwrap().saturating_sub(1));
+    }
+
+    /// What `bundle` would come to at the next block, or the word that a full
+    /// node refuses it with.
+    pub(super) fn judge(&self, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, String> {
+        self.0.lock().unwrap().judge(bundle)
+    }
+
+    pub(super) fn waiting(&self) -> usize {
+        self.0.lock().unwrap().mempool.len()
+    }
+
+    /// The bundles in the mempool, which everybody can read.
+    pub(super) fn mempool(&self) -> Vec<SpendBundle> {
+        self.0.lock().unwrap().mempool.clone()
+    }
+
+    /// Take the bundles out of the mempool, as when nobody passes them on.
+    pub(super) fn drop_waiting(&self) -> Vec<SpendBundle> {
+        std::mem::take(&mut self.0.lock().unwrap().mempool)
+    }
+
+    /// Put `bundle` at the head of the mempool whatever else is in there: it
+    /// came to whoever farms the next block by another way, and earlier.
+    pub(super) fn jump_the_queue(&self, bundle: SpendBundle) {
+        self.0.lock().unwrap().mempool.insert(0, bundle);
+    }
+
+    pub(super) fn asked(&self) -> usize {
+        self.0.lock().unwrap().asked
+    }
+
+    pub(super) fn go_silent(&self, silent: bool) {
+        self.0.lock().unwrap().silent = silent;
+    }
+
+    /// Take the next spend that is sent, and say nothing.
+    pub(super) fn lose_the_next_answer(&self) {
+        self.0.lock().unwrap().lost = true;
+    }
+
+    /// Turn every spend away that is sent, with these words.
+    pub(super) fn turn_away(&self, with: Option<&'static str>) {
+        self.0.lock().unwrap().turned_away = with;
+    }
+
+    /// Answer with a part of every list of coins at an address, the first
+    /// coin alone.
+    pub(super) fn cut_short(&self, short: bool) {
+        self.0.lock().unwrap().cut_short = short;
+    }
+
+    /// Whether there ever was such a coin.
+    pub(super) fn knows(&self, id: Bytes32) -> bool {
+        self.0.lock().unwrap().coins.contains_key(&id)
+    }
+
+    /// All unspent coins at `puzzle_hash` together.
+    pub(super) fn held(&self, puzzle_hash: Bytes32) -> u64 {
+        self.0.lock().unwrap().coins.values().filter(|r| !r.spent && r.coin.puzzle_hash == puzzle_hash).map(|r| r.coin.amount).sum()
+    }
+
+    pub(super) fn unspent(&self, puzzle_hash: Bytes32) -> Vec<Coin> {
+        let mut coins: Vec<Coin> = self.0.lock().unwrap().coins.values().filter(|r| !r.spent && r.coin.puzzle_hash == puzzle_hash).map(|r| r.coin).collect();
+        coins.sort_by_key(|c| (c.amount, c.coin_id()));
+        coins
+    }
+
+    /// A coin that was spent, and its spend.
+    pub(super) fn spent(&self, id: Bytes32) -> (Coin, PuzzleAndSolution) {
+        let state = self.0.lock().unwrap();
+        (state.coins[&id].coin, state.spends[&id].clone())
+    }
+
+    /// Send a bundle as a full node takes it: one that another in its mempool
+    /// stands against is queued, and that is no refusal.
+    fn pass(&self, bundle: SpendBundle) -> Result<(), String> {
+        match self.push(bundle.clone()) {
+            Err(why) if why == "MEMPOOL_CONFLICT" => {
+                let mut state = self.0.lock().unwrap();
+                if !state.queued.iter().any(|b| b.name() == bundle.name()) {
+                    state.queued.push(bundle);
+                }
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// Send a bundle past the node, as anybody can.
+    pub(super) fn push(&self, bundle: SpendBundle) -> Result<(), String> {
+        let mut state = self.0.lock().unwrap();
+        state.judge(&bundle)?;
+        let spends = |b: &SpendBundle| b.coin_spends.iter().map(|s| s.coin.coin_id()).collect::<Vec<_>>();
+        let ours = spends(&bundle);
+        if state.mempool.iter().any(|b| b.name() != bundle.name() && spends(b).iter().any(|id| ours.contains(id))) {
+            return Err("MEMPOOL_CONFLICT".into());
+        }
+        if !state.mempool.iter().any(|b| b.name() == bundle.name()) {
+            state.mempool.push(bundle);
+        }
+        Ok(())
+    }
+
+    fn listing(&self, include_spent: bool, wanted: impl Fn(&CoinRecord) -> bool) -> Result<CoinListing, ChainError> {
+        let state = self.0.lock().unwrap();
+        if state.silent {
+            return Err(silence());
+        }
+        let mut records: Vec<CoinRecord> = state.coins.values().filter(|r| (include_spent || !r.spent) && wanted(r)).cloned().collect();
+        records.sort_by_key(|r| (r.confirmed_block_index, r.coin.coin_id()));
+        Ok(CoinListing { records, truncated: false, next_cursor: None, judged_at: Some(state.height) })
+    }
+}
+
+fn silence() -> ChainError {
+    ChainError::Unanswered(anyhow::anyhow!("nobody listens (test chain)"))
+}
+
+impl State {
+    fn judge(&self, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, String> {
+        let constants = T11.constants();
+        let flags = get_flags_for_height_and_constants(self.height, constants);
+        let (found, _) = validate_clvm_and_signature(bundle, constants.max_block_cost_clvm, constants, flags, std::time::Duration::from_secs(20)).map_err(|e| format!("{e:?}"))?;
+        let made: Vec<Bytes32> = found.spends.iter().flat_map(|s| s.create_coin.iter().map(|(to, amount, _)| Coin::new(s.coin_id, *to, *amount).coin_id())).collect();
+        for spend in &found.spends {
+            match self.coins.get(&spend.coin_id) {
+                Some(record) if record.spent => return Err("DOUBLE_SPEND".into()),
+                None if !made.contains(&spend.coin_id) => return Err("UNKNOWN_UNSPENT".into()),
+                _ => {}
+            }
+        }
+        if found.before_seconds_absolute.is_some_and(|end| self.time >= end) {
+            return Err("ASSERT_BEFORE_SECONDS_ABSOLUTE_FAILED".into());
+        }
+        if found.before_height_absolute.is_some_and(|end| self.height >= end) {
+            return Err("ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED".into());
+        }
+        if found.height_absolute > self.height || found.seconds_absolute > self.time {
+            return Err("ASSERT_HEIGHT_ABSOLUTE_FAILED".into());
+        }
+        let fee = found.removal_amount - found.addition_amount;
+        if fee < u128::from(found.cost) * u128::from(chia_sdk_driver::MIN_FEE_PER_COST) {
+            return Err("INVALID_FEE_LOW_FEE".into());
+        }
+        Ok(found)
+    }
+
+    fn settle(&mut self, bundle: &SpendBundle, found: &OwnedSpendBundleConditions) {
+        for spend in &found.spends {
+            for (to, amount, _) in &spend.create_coin {
+                let coin = Coin::new(spend.coin_id, *to, *amount);
+                self.coins.insert(coin.coin_id(), CoinRecord { coin, confirmed_block_index: self.height + 1, spent: false, spent_block_index: 0 });
+            }
+        }
+        for spend in &bundle.coin_spends {
+            let id = spend.coin.coin_id();
+            let record = self.coins.get_mut(&id).expect("judged to be there");
+            (record.spent, record.spent_block_index) = (true, self.height + 1);
+            self.spends.insert(id, PuzzleAndSolution { puzzle_reveal: spend.puzzle_reveal.clone(), solution: spend.solution.clone() });
+        }
+    }
+}
+
+impl ChainAccess for Ledger {
+    fn coin_records_by_hint(
+        &self,
+        _hint: Bytes32,
+        _start_height: Option<u32>,
+        _include_spent: bool,
+        _cursor: Option<String>,
+    ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
+        async { Err(silence()) }
+    }
+
+    fn coin_records_by_puzzle_hash(
+        &self,
+        puzzle_hash: Bytes32,
+        min_amount: u64,
+        include_spent: bool,
+        _cursor: Option<String>,
+    ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
+        let mut listing = self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
+        if self.0.lock().unwrap().cut_short {
+            if let Ok(listing) = &mut listing {
+                listing.records.truncate(1);
+                listing.truncated = true;
+            }
+        }
+        async move { listing }
+    }
+
+    fn coin_records_by_names(
+        &self,
+        names: Vec<Bytes32>,
+        include_spent: bool,
+        _cursor: Option<String>,
+    ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
+        let listing = self.listing(include_spent, |r| names.contains(&r.coin.coin_id()));
+        async move { listing }
+    }
+
+    fn puzzle_and_solution(&self, coin_id: Bytes32, height: u32) -> impl Future<Output = Result<Option<PuzzleAndSolution>, ChainError>> + Send {
+        let mut state = self.0.lock().unwrap();
+        state.asked += 1;
+        let there = state.coins.get(&coin_id).is_some_and(|r| r.spent && r.spent_block_index == height);
+        let spend = if state.silent { Err(silence()) } else { Ok(state.spends.get(&coin_id).filter(|_| there).cloned()) };
+        async move { spend }
+    }
+
+    fn peak_height(&self) -> impl Future<Output = Result<u32, ChainError>> + Send {
+        let state = self.0.lock().unwrap();
+        let peak = if state.silent { Err(silence()) } else { Ok(state.height) };
+        async move { peak }
+    }
+
+    fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+        async move { Ok((from <= to).then_some(from)) }
+    }
+
+    fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
+        let live = if self.0.lock().unwrap().silent { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
+        async move { live }
+    }
+
+    fn push_tx(&self, bundle: SpendBundle) -> impl Future<Output = Result<(), ChainError>> + Send {
+        let (silent, lost, turned_away) = {
+            let mut state = self.0.lock().unwrap();
+            (state.silent, std::mem::take(&mut state.lost), state.turned_away)
+        };
+        let pushed = || turned_away.map_or_else(|| self.pass(bundle), |why| Err(why.into()));
+        let taken = if silent { Err(silence()) } else { pushed().map_err(|why| ChainError::Refused(format!("a peer: {why}"))) };
+        let taken = if lost { Err(silence()) } else { taken };
+        async move { taken }
+    }
+}

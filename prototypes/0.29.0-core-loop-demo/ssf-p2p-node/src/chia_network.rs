@@ -542,6 +542,7 @@ mod tests {
             "chia_words_saved.json",
             "chia_wallet.json",
             "wallet_lease.json",
+            "chia_offers.json",
             "chia_peers.json",
             "publish_marks.json",
             "beacon_mark.json",

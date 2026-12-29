@@ -11,6 +11,10 @@ chia_identity.seed.retired-*
 .chia_identity.json.rewrap-*
 .chia_identity.json.lock
 wallet_lease.json
+# 🤝 The offers this node made (chia_offer/kept.rs): whoever reads one can take
+# it. And a file of them that did not read, set aside.
+chia_offers.json
+chia_offers.json.unread
 # 🏦 The SSF wallet switch the Bank remembers, and the player's "I saved the
 # 24 words" (chia_wallet_switch.rs)
 chia_wallet.json

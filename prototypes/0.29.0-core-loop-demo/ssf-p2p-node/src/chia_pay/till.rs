@@ -13,8 +13,8 @@ use chia_sdk_types::Conditions;
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::chia_chain::{ChainAccess, CoinRecord, PagedRecords};
-use crate::chia_faucet::{give_reach, pick_give_coins, wallet_view_on, GIVE_FEE_PER_COIN, MAX_FAUCET_PAGES, MAX_GIVE_INPUTS};
+use crate::chia_chain::{ChainAccess, CoinRecord};
+use crate::chia_faucet::{give_reach, pick_give_coins, records_named, wallet_view_on, GIVE_FEE_PER_COIN, MAX_GIVE_INPUTS};
 use crate::chia_knock::SETTLED_DEPTH;
 use crate::chia_network::ChiaNet;
 use crate::chia_publish::{our_puzzle_hash, push_parked_with, refusal_waits, sign_spends_of, ParkedInput, Payer, PushError, WalletLease};
@@ -218,7 +218,7 @@ impl Till<'_> {
             return Err(Refused::new(PayWhy::Empty, "your wallet is empty"));
         }
         if wallet.spendable.is_empty() {
-            return Err(Refused::new(PayWhy::Busy, "a spend from your wallet is still confirming (about a minute)"));
+            return Err(Refused::new(PayWhy::Busy, self.lease.why_held(wallet.owned.iter())));
         }
         let reach = u64::try_from(give_reach(&wallet.spendable)).unwrap_or(u64::MAX);
         // As for a gift: the coins of a spend the lease let go go first,
@@ -414,29 +414,9 @@ fn numbered(n: u32) -> Result<u32, Refused> {
     }
 }
 
-/// The coins of these ids, spent ones too, each in its latest record, and
-/// the lowest height a page was judged at.
+/// [`records_named`], with the kind of a failure for the page.
 async fn named(client: &impl ChainAccess, ids: Vec<Bytes32>) -> Result<(HashMap<Bytes32, CoinRecord>, Option<u32>), Refused> {
-    let mut gathered = PagedRecords::default();
-    let mut judged: Option<u32> = None;
-    let mut cursor: Option<String> = None;
-    for _ in 0..MAX_FAUCET_PAGES {
-        let page = client.coin_records_by_names(ids.clone(), true, cursor.take()).await.map_err(chain_silent)?;
-        gathered.fold(page.records);
-        judged = match (judged, page.judged_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        match page.next_cursor {
-            Some(next) if page.truncated => cursor = Some(next),
-            _ if page.truncated => break,
-            _ => {
-                let records = gathered.into_records().into_iter().map(|r| (r.coin.coin_id(), r)).collect();
-                return Ok((records, judged));
-            }
-        }
-    }
-    Err(Refused::new(PayWhy::Chain, "the chain gave only a part of its answer"))
+    records_named(client, ids).await.map_err(|e| Refused::new(PayWhy::Chain, e.to_string()))
 }
 
 /// The word on one sale: `record` is the coin it names, as the chain has
