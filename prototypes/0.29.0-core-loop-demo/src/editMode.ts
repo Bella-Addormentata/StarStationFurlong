@@ -167,7 +167,7 @@ export type RoomEditPermission = { ok: true } | { ok: false; reason: string };
 
 /**
  * The isolated owner predicate. main.ts registers the real check at init:
- * S2's identity gate (isLocalPlayerRoomOwner). 🔒 #141 retired the plan-§1
+ * S2's identity gate (ownsOrMay). 🔒 #141 retired the plan-§1
  * permissive `roomInfo.owner === 'Local-Clone'` fallback that used to sit
  * there — it granted owner authority to every peer at once, and this
  * predicate is the seam every edit-mode gate funnels through. Pre-S2 rooms
@@ -186,7 +186,7 @@ export function canEditRoom(): RoomEditPermission {
 
 /**
  * 🔒 The narrower gate of main.ts's authority split: does the local player
- * hold this room's DEED (the raw owner, never a venture's shareholders)?
+ * hold this room's DEED (the raw owner, and nobody a company lets build)?
  * What can't be undone takes it: 🔧 #192, a module taken off the station.
  * main.ts registers the raw deed check (currentRoomDeedIsMine), as it does
  * for the sole-croupier election. Default: permissive (offline = your room).
@@ -2209,8 +2209,8 @@ class RoomEditController {
       // be compared against the puck, so the open-time answer can go stale
       // while the menu is still on screen. What can change it (the predicate
       // passed to setRoomEditPermission, in main.ts): a leave starting
-      // (roomLeavesUnderWay), a peer writing roomInfo.owner, a change in the
-      // venture's shareholder set, and the sync object going away on teardown
+      // (roomLeavesUnderWay), a peer writing roomInfo.owner, what the company
+      // that it is lent to lets the player do, and the sync object going away on teardown
       // — that last one answers 'yes, offline rooms are yours'. So this can
       // swing either way, not just expire.
       //
@@ -2618,7 +2618,7 @@ class RoomEditController {
    * check passed once this session", not "it still passes". The predicate
    * main.ts installs (setRoomEditPermission) can change underneath a live
    * session: a leave starting (roomLeavesUnderWay), a peer writing
-   * roomInfo.owner, the venture's shareholder set changing, or the sync
+   * roomInfo.owner, a company letting them build or not, or the sync
    * object going away on teardown — that last one answers "yes, an offline
    * room is yours", so this can swing either way, not only expire. An item
    * can sit in hand, or a wallpaper panel stay open, for as long as the

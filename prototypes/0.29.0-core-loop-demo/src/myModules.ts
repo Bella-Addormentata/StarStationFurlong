@@ -5,8 +5,8 @@
  *
  * A computer learns that a module is the player's while they are in it
  * (deeds.ts), so each knew only the ones they had been in there. This list has
- * them all: what a module is called, the way in, the venture it belongs to,
- * and for one nobody has been in yet, what was picked for it. How it gets from
+ * them all: what a module is called, the way in, and for one nobody has been
+ * in yet, what was picked for it. How it gets from
  * one computer to the next is in listTravel.ts.
  *
  * Of two entries on one module, whichever computers they are from, the one that
@@ -40,19 +40,14 @@ export interface MyModule extends Entry {
    *  where nobody looked in the room for it: the module was taken apart, or known
    *  here before there was a list. */
   by?: string;
-  /** The venture it is assigned to (deeds.ts). */
-  venture?: { id: string; name: string; office?: boolean };
   /** What was picked for one nobody has been in: whoever walks in first
    *  furnishes it, on whichever computer that is. */
   pick?: ModulePick;
 }
 
-const isVenture = (v: unknown): v is NonNullable<MyModule['venture']> =>
-  typeof (v as { id?: unknown } | null)?.id === 'string' && typeof (v as { name?: unknown }).name === 'string';
-
 /** An entry as something written down has it; null for what is none. */
 export function readModule(raw: unknown): MyModule | null {
-  const { roomId, at, is, name, key, nodes, by, venture, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
+  const { roomId, at, is, name, key, nodes, by, pick, ...more } = (raw ?? {}) as Record<string, unknown>;
   if (typeof roomId !== 'string' || !roomId || !Number.isSafeInteger(at) || typeof is !== 'string') return null;
   const ids = Array.isArray(nodes) ? nodes.filter((id): id is string => typeof id === 'string') : [];
   return {
@@ -63,7 +58,6 @@ export function readModule(raw: unknown): MyModule | null {
     ...(typeof key === 'string' && key ? { key } : {}),
     ...(ids.length > 0 ? { nodes: ids.slice(0, NODES_MAX) } : {}),
     ...(typeof by === 'string' && by ? { by } : {}),
-    ...(isVenture(venture) ? { venture } : {}),
     ...(isPick(pick) ? { pick } : {}),
     ...more,
   };

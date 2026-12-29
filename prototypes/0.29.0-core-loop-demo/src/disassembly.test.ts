@@ -1232,7 +1232,7 @@ describe('whose a module is (source scan)', () => {
   it('is the raw deed check, refused while a leave is under way', () => {
     const gate = between(source('main.ts'), 'setRoomDeedCheck(() => {', '\n  });');
     expect(gate).toContain('currentRoomDeedIsMine()');
-    expect(gate).not.toContain('isLocalPlayerRoomOwner');
+    expect(gate).not.toContain('ownsOrMay');
     const leaving = gate.indexOf('if (roomLeavesUnderWay > 0) return false;');
     expect(leaving).toBeGreaterThan(-1);
     expect(leaving).toBeLessThan(gate.indexOf('if (!yjsSync)'));

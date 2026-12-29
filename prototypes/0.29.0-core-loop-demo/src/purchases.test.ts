@@ -16,11 +16,14 @@ const { kept } = vi.hoisted(() => {
 });
 
 import { MAINNET, TESTNET11 } from './chiaNetwork';
+import { found, lend, letDo } from './companyBook';
+import { companyBook, sign } from './companyBooks';
 import { getIdentityPub, importRecoveryKey, previewRecoveryKey } from './keypair';
 import { LEAST_PRICE, NETWORK_FEE, setPayLane } from './pay';
 import { TestChain, saleKeyOf } from './payTestKit';
 import type { PriceTag } from './priceTag';
 import { callOff, feeOf, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from './purchases';
+import { beginDeed, deedIn } from './roomDeedDoc';
 import { salesIn, writeTag } from './salesDoc';
 
 const players = ['kim', 'robin', 'sam'];
@@ -93,11 +96,21 @@ describe('what it costs', () => {
     expect(feeOf(new Y.Doc(), 'spa', 'clone')).toBeUndefined();
   });
 
-  it('is nothing for the shareholders of a venture that runs the room', () => {
-    doc.getMap('venture').set('v', { id: 'v1', name: 'Spa & Co', founderPub: keyOf('kim'), totalShares: 100, shares: { [keyOf('kim')]: 90, [keyOf('sam')]: 10 } });
-    expect(feeOf(doc, 'spa', 'clone')).toBeDefined();
-    plays('sam');
-    expect(feeOf(doc, 'spa', 'clone')).toBeUndefined();
+  it('is nothing for whom the company that the room is lent to lets build there', () => {
+    plays('kim');
+    beginDeed(doc, 'spa');
+    const me = () => ({ key: getIdentityPub(), now: Date.now() });
+    const { id: co } = sign(found(me(), 'Kim', 'Spa & Co', 'salt')) as { id: string };
+    sign(letDo(companyBook(co)!, me(), keyOf('sam'), 'Sam', ['build']));
+    sign(letDo(companyBook(co)!, me(), keyOf('robin'), 'Robin', ['fly']));
+    const pays = (who: string): boolean => {
+      plays(who);
+      return feeOf(doc, 'spa', 'clone') !== undefined;
+    };
+    expect(['sam', 'robin'].map(pays)).toEqual([true, true]);
+    plays('kim');
+    sign(lend(companyBook(co)!, me(), 'spa', 'Spa', deedIn(doc, 'spa')!.head, true));
+    expect(['sam', 'robin'].map(pays)).toEqual([false, true]);
   });
 
   it('🛑 is more than anybody can pay without a wallet for that coin, on real coins too', () => {

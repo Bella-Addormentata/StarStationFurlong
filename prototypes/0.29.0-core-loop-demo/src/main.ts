@@ -524,21 +524,22 @@ import {
   subscribeHolderNodes,
   type SwitchStore,
 } from "./roomHolders";
+import { bindVentures, subscribeVentures } from "./ventures";
 import {
-  bindVentures,
-  subscribeVentures,
-  ventureRecord,
-  foundVenture,
-  transferShares,
-  isVentureShareholder,
-  ventureLedger,
-  upsertVentureLedger,
-  writeVentureLink,
-  refreshVentureLink,
-  removeVentureLink,
-  detachOfficeRecord,
-  isOfficeHere,
-} from "./ventures";
+  bindCompanyRoom,
+  companyHere,
+  companyInLink,
+  initCompanyBooks,
+  lentTo,
+  letHere,
+  lookFor,
+  myCompanies,
+  newsToTell,
+  onBooksChange,
+  tendCompanies,
+} from "./companyBooks";
+import type { Right } from "./companyBook";
+import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, openCompany, paint, row, type Here } from "./companyView";
 import {
   isDeedHolder,
   isRoomOwner,
@@ -823,7 +824,7 @@ import {
   type Introduction,
 } from "./introductions";
 // 📤 Transfer offers (brainstorming/transfer-offers-deeds-shares.md): signed,
-// portable deed/share transfers — cut anywhere, redeemed standing at the asset.
+// portable deed transfers — cut anywhere, redeemed standing at the module.
 import {
   bindOffers,
   subscribeOffers,
@@ -832,7 +833,7 @@ import {
   decodeOffer,
   offerFileName,
   redeemDeedOffer,
-  redeemShareOffer,
+  outdated,
   revokeOffer,
   offerMark,
   listOfferMarks,
@@ -3378,6 +3379,7 @@ function tendBuilds(): void {
     keepPackAppUp();
     tendMarket();
     tendStall();
+    tendCompanies();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3400,6 +3402,7 @@ function tellWhatIsNew(): void {
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
+    ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -3701,7 +3704,7 @@ let lastRouteShipAt = 0;
 function isLocalHelmCommander(): boolean {
   const ownerVal =
     (yjsSync?.doc.getMap("roomInfo").get("owner") as string | undefined) ?? "";
-  return isLocalPlayerRoomOwner(ownerVal);
+  return ownsOrMay(ownerVal, "fly");
 }
 
 /** 🖥 …or fly it: the commander, or whoever typed the flight computer's PIN
@@ -3964,8 +3967,9 @@ async function joinRoomAtEpoch(
     sync.doc,
     boot.roomId,
     () =>
-      isLocalPlayerRoomOwner(
+      ownsOrMay(
         (sync.doc.getMap("roomInfo").get("owner") as string) || "",
+        "build",
       ),
     () => seededUsable || routeRoomReady(sync, roomHostedHere(boot.roomId)),
   );
@@ -4326,15 +4330,13 @@ async function joinRoomAtEpoch(
     world?.refreshFpNeighbourShells();
   });
 
-  // 🚀 #68 V1: the room's venture record (joint ownership) rides the doc too;
-  // whenever it shows us as a shareholder, refresh the personal ledger that
-  // powers the VENTURES app's list screen.
+  // 🚀 The company that the room is lent to: its book lies in the doc, and what
+  // the player has of it goes in there. (And its record from before books.)
+  bindCompanyRoom(sync.doc, boot.roomId);
   bindVentures(sync.doc);
-  syncVentureLedgerFromCurrentRoom();
 
   // 📤 Transfer offers: the room's one-time redemption records (nonce marks)
-  // ride the same doc — bound here so redeem/revoke and the venture-map
-  // writes can never split across docs.
+  // ride the same doc.
   bindOffers(sync.doc);
   // 🏦 Treasury caches: signed display records over this room's doc (plan §14).
   // Verify-on-read only — nothing here is authoritative (invariant 5). The
@@ -4435,6 +4437,8 @@ async function joinRoomAtEpoch(
       myName: () => getPlayerName(),
       hints: knownHints,
     });
+    // 🚀 The books of the player's companies, each a shared document of its own as well.
+    initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
       roomId: () => yjsSync?.roomId ?? null,
       lines: moduleChatLines,
@@ -4543,14 +4547,13 @@ async function joinRoomAtEpoch(
     // 🤝 A holder's node record landed, moved or went: the pass's hints and
     // the ACCESS app's list (refreshPassHints repaints it).
     subscribeHolderNodes(refreshPassHints);
-    // 🚀 #68 V1: venture changes keep the personal ledger fresh + repaint an
-    // open VENTURES app (a share transfer landing while both look at it).
-    subscribeVentures(() => {
-      syncVentureLedgerFromCurrentRoom();
-      syncDeedsLedgerFromCurrentRoom(); // a venture link (dis)appearing retags the deed
+    // 🚀 News in a company's book: whose the shares are, who may build where, and
+    // which modules are lent to it.
+    onBooksChange(() => {
       renderVenturesApp();
-      renderBankApp(); // the portfolio mirrors the same records
+      renderBankApp();
     });
+    subscribeVentures(() => renderVenturesApp());
     // 🏦 PR C: a treasury record landing (proposal, vote, policy cache) repaints
     // an open TREASURY view. Registered once — the listener set is module-level
     // in treasuryDoc, so it survives every rebind.
@@ -4779,7 +4782,7 @@ async function joinRoomAtEpoch(
     setStationHelmCommanderCheck(isLocalHelmPilot);
     // 🖥 …and the room's owner (the edit gate) puts a CRT on a helm and sets
     // its PIN. A CRT counts only on a helm console still in the room.
-    setFlightComputerOwnerCheck(() => canEditRoom().ok);
+    setFlightComputerOwnerCheck(isLocalHelmCommander); // whoever sets its PIN could fly
     setHelmPresenceCheck((id) => FURNITURE.some((f) => f.id === id && f.kind === "helm-console"));
     // 🚏 A4: a ferry route's flight and fuel. The route's draw meter and the
     // timetable read the tanks and the current room's live docks; both are
@@ -7808,7 +7811,7 @@ function wireAdapterTransit(): void {
     const ownerVal =
       (yjsSync?.doc.getMap("roomInfo").get("owner") as string | undefined) ??
       "";
-    return isLocalPlayerRoomOwner(ownerVal);
+    return ownsOrMay(ownerVal, "build");
   });
   // 🖥 The helm's own DOCK / UNDOCK pass for whoever the helm lets fly (a
   // flight computer's PIN pilot too); building stays the owner's.
@@ -7996,43 +7999,43 @@ function resolveOwnerLabel(owner: string): string {
 
 /** True when WE hold owner authority here: owner is our player id, or the id
  *  this same player had on another computer (🔑 #79: a backup brings the key
- *  along and not the id), or — 🚀 #68 V1 owner rule — the room belongs to a
- *  VENTURE and we hold ANY of its shares.
+ *  along and not the id) — or when the module is lent to a COMPANY whose
+ *  managers let us do this there (companyBook.ts RIGHTS, companyBooks.ts).
  *
  *  📋 THE AUTHORITY SPLIT, and this docblock is the one place it is written
- *  out — `roomOwner.ts` and `ventures.ts` point here rather than keeping
- *  their own copies, because three hand-maintained lists is three chances to
- *  describe a boundary that has moved.
+ *  out — `roomOwner.ts` points here rather than keeping its own copy, because
+ *  two hand-maintained lists are two chances to describe a boundary that has
+ *  moved.
  *
- *  Shareholder-extended (every caller of THIS predicate, as of #142):
- *    · room edit mode ......... setRoomEditPermission
+ *  The owner, or with the right BUILD:
+ *    · room edit mode ......... setRoomEditPermission, and all that asks
+ *      canEditRoom() (the shop's prices, the tables' settings, the stores'
+ *      rules, the arcade cabinet's game: setArcadeHostPredicate)
  *    · docking + door policy .. dockingSystem.onOwnerCheck (the ships that ask
  *      for a gate too: tellOwnerOfAsks)
  *    · the room-NAME editor ... the roomInfo 'name' write
- *    · the ship's helm ........ setHelmOwnerCheck (REFUEL / DEPART / arrival —
- *      "if you could rearrange the furniture, you can fly the ship", plan §6)
+ *    · the room-cache `owned` flag (keeps a snapshot from being LRU-evicted)
+ *  The owner, or with the right FLY:
+ *    · the ship's helm ........ setHelmOwnerCheck (REFUEL / DEPART / arrival)
  *    · the station helm ....... setStationHelmCommanderCheck (trim burns — the
  *      same commander as the ship's helm)
  *      (🖥 both also pass a player holding the flight computer's PIN:
- *      isLocalHelmPilot)
- *    · the room-cache `owned` flag (keeps a snapshot from being LRU-evicted)
+ *      isLocalHelmPilot; and setting that PIN takes the same right)
  *
  *  🔒 #142 — RAW DEED HOLDER ONLY, via `currentRoomDeedIsMine()`:
  *    · the deed hand-over          · the sole-croupier election
- *    · the room ACCESS MODE
+ *    · the room ACCESS MODE        · which company the module is lent to
  *    · 🔧 #192 taking a module apart (the start of the job and its end:
  *      a module off the station can't be put back) — setRoomDeedCheck
  *    · the arcade cabinet's EJECT, and sitting down over a held P1 seat
- *      (#193 — setArcadeEjectPredicate; the panel paints from it). The
- *      cabinet's CURATION (its game, emulator files) stays with the
- *      shareholder-extended gate above (setArcadeHostPredicate).
+ *      (#193 — setArcadeEjectPredicate; the panel paints from it).
  *
- *  The reason for the split: `isVentureShareholder` reads the current room's
- *  own venture map entry, which is peer-written, shape-checked only, and tied
- *  to nothing about this room or its owner — so a fabricated office record
- *  passes this predicate. That is acceptable reach for editing and docking.
- *  It was not acceptable for locking a room out or unseating the people
- *  keeping it alive, which is what moved those four.
+ *  The reason for the split: a module that is lent stays its owner's. What a
+ *  company lets somebody do there can be undone, or done anew, by the next one
+ *  who may; what is on the last list can hand the room away or lock it out.
+ *  (Until there were signed books, a company was a plain record that anybody
+ *  in the room could write, with themselves in it. Nothing goes by that any
+ *  more: ventures.ts.)
  *
  *  🔒 #141: the legacy `owner === 'Local-Clone'` clause is GONE. It granted
  *  owner authority over a room to EVERY peer at once, across every gate in
@@ -8051,16 +8054,16 @@ function resolveOwnerLabel(owner: string): string {
  *
  *  🔏 A room with a signed deed (roomDeed.ts) has that verifiable owner: there
  *  the deed decides in both halves of the split, and `roomInfo.owner` says no
- *  more than what to call them.
+ *  more than what to call them. (Only such a room can be lent.)
  *
  *  The predicate itself lives in roomOwner.ts so it can be unit-tested — this
  *  is a thin wrapper that supplies the live getters. */
-function isLocalPlayerRoomOwner(owner: string): boolean {
+function ownsOrMay(owner: string, right: Right): boolean {
   return isRoomOwner(owner, {
     playerId: getPlayerId(),
     identityPub: getIdentityPub(),
     deedOwner: deedOwnerHere(),
-    isVentureShareholder: isVentureShareholder(getIdentityPub()),
+    companyLetsMe: letHere(right),
     ownerHasMyKey: (id) => playerKey(id) === getIdentityPub(),
   });
 }
@@ -8657,32 +8660,16 @@ function renderBankApp(): void {
   const header = (t: string) =>
     `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.6); margin-top:12px;">${t}</div>`;
 
-  const current = ventureRecord();
-  const ledger = ventureLedger();
-  const seen = new Set<string>();
-  const rows: string[] = [];
-  const stakeRow = (
-    name: string,
-    mine: number,
-    total: number,
-    here: boolean,
-  ) => {
-    const pct = total > 0 ? Math.round((mine / total) * 100) : 0;
-    return `<div style="display:flex; justify-content:space-between; gap:8px; margin-top:5px; font-size:10px;">
-      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🚀 ${esc(name)}${here ? ' <span style="color:rgba(212,168,75,0.4); font-size:9px;">· here</span>' : ""}</span>
-      <span style="flex-shrink:0; color:#f0c060;">${mine} shares <span style="color:rgba(212,168,75,0.5);">(${pct}%)</span></span>
-    </div>`;
-  };
-  if (current && (current.shares[myPub] ?? 0) > 0) {
-    seen.add(current.id);
-    rows.push(
-      stakeRow(current.name, current.shares[myPub], current.totalShares, true),
-    );
-  }
-  for (const e of ledger) {
-    if (seen.has(e.id) || e.myShares <= 0) continue;
-    rows.push(stakeRow(e.name, e.myShares, e.totalShares, false));
-  }
+  const there = companyHere()?.id;
+  const rows = myCompanies().flatMap(({ id, name, shares }) => {
+    const mine = shares.get(myPub);
+    return mine
+      ? [`<div style="display:flex; justify-content:space-between; gap:8px; margin-top:5px; font-size:10px;">
+      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🚀 ${esc(name)}${id === there ? ' <span style="color:rgba(212,168,75,0.4); font-size:9px;">· here</span>' : ""}</span>
+      <span style="flex-shrink:0; color:#f0c060;">${mine} share${mine === 1 ? "" : "s"} <span style="color:rgba(212,168,75,0.5);">of 100</span></span>
+    </div>`]
+      : [];
+  });
 
   view.innerHTML = `
     <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.6);">ACCOUNT</div>
@@ -8822,7 +8809,7 @@ function renderBankApp(): void {
         </div>`;
     })()}
     ${header("PORTFOLIO")}
-    ${rows.length ? rows.join("") : '<div style="font-size:10px; color:rgba(212,168,75,0.4); margin-top:5px;">No holdings yet — found a venture (🚀 VENTURES) or receive shares from one.</div>'}
+    ${rows.length ? rows.join("") : '<div style="font-size:10px; color:rgba(212,168,75,0.4); margin-top:5px;">No shares yet — found a company (🚀 VENTURES), or ask somebody to give you some of theirs.</div>'}
     ${(() => {
       // 🎰 #69: chips are PER-CASINO records — and PHYSICAL (owner rule):
       // the BANK shows the chips themselves, never a total. Count them, or
@@ -8844,7 +8831,7 @@ function renderBankApp(): void {
                 d,
               ) => `<div style="display:flex; justify-content:space-between; gap:8px; margin-top:5px; font-size:10px;">
           <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🏠 ${esc(d.name)}</span>
-          <span style="flex-shrink:0; color:#f0c060; font-size:9px;">${d.ventureName ? `🚀 ${esc(d.ventureName)}` : "DEED HELD"}</span>
+          <span style="flex-shrink:0; color:#f0c060; font-size:9px;">${lentTo(d.roomId) ? `🚀 ${esc(lentTo(d.roomId)!.name)}` : "DEED HELD"}</span>
         </div>`,
             )
             .join("")
@@ -10347,17 +10334,14 @@ function paintTreasuryBody(view: HTMLElement): void {
     ${dim("Reports from other players are shown as claims only — your own node's view is what will decide, once that lane ships.")}`;
 }
 
-// ── 🚀 VENTURES app (#68 V1) ─────────────────────────────────────────────────
-// Screen 1: YOUR STAKES (every entity you hold shares in) + REAL ESTATE (every
-// module you personally own — the deeds ledger). Screen 2a: venture detail —
-// Charter block, OWNERS cap table, PROPERTY, actions (sign a Charter here;
-// transfer shares to a contact). Screen 2b: deed detail — venture tag, docked
-// links, HAND OVER THE DEED (in person, at the module, two-tap confirm).
-// Plain-language rule: deeds/charters/shares/ventures only — no chain jargon.
+// ── 🚀 VENTURES app (#68) ────────────────────────────────────────────────────
+// The list: the player's COMPANIES (companyView.ts has those, and each one's
+// page) and REAL ESTATE, every module they have the deed of, with a page for
+// each: the company it is lent to, docked links, HAND OVER THE DEED (in person,
+// at the module, two-tap confirm), TRANSFER OFFER.
+// Plain-language rule: deeds/shares/companies only — no chain jargon.
 
-/** Which detail screen is open ('' = the list). */
-let ventureDetailId = "";
-/** 🏠 Which deed detail is open ('' = none) — exclusive with ventureDetailId. */
+/** 🏠 Which deed detail is open ('' = none) — exclusive with a company's page. */
 let deedDetailRoomId = "";
 /** The hand-over of a deed: who is picked in the list, the key of theirs that
  *  CONFIRM shows once a first click armed it, and why nothing came of the last
@@ -10366,59 +10350,12 @@ let deedDetailRoomId = "";
  *  🔏 Anybody in the room can write over a player's key there, and the deed
  *  goes to a key: another one than was shown gets nothing. */
 let deedHandover: { to: string; key?: string; note?: string } = { to: "" };
-/** 🩹 #142 two-step guard, same idiom as the hand-over above. Deregistering an
- *  office destroys the venture's ONLY authoritative cap table and cannot be
- *  undone, and the button is rendered for every visitor (the action is ungated
- *  by design — see detachOfficeRecord). Ungated is about WHO may act; it does
- *  not mean one stray tap should be able to do it. */
-let officeDetachArmed = false;
-
-function syncVentureLedgerFromCurrentRoom(): void {
-  const v = ventureRecord();
-  if (!v || !activeBootstrap?.roomId) return;
-  const myPub = getIdentityPub();
-  const mine = v.shares[myPub] ?? 0;
-  if (mine <= 0) return;
-  const roomId = activeBootstrap.roomId;
-  const isOffice = v.snapshotAt === undefined;
-  const prior = ventureLedger().find((e) => e.id === v.id);
-  // V2 visitation gossip, both directions:
-  //  - the OFFICE (or a NEWER link) refreshes the ledger's cap-table snapshot;
-  //  - a STALE link gets rewritten from the ledger (freshness travels with us).
-  const seenAt = isOffice ? Date.now() : (v.snapshotAt ?? 0);
-  // 🏢 At the REGISTERED OFFICE the doc is authoritative by definition
-  // (ventures.ts header: "the office is THE authoritative cap table"), so the
-  // ledger must never outrank it. Without the `!isOffice` guard a cached
-  // capSeenAt stamped ahead of our clock stayed "fresher" than every office
-  // visit, so a poisoned cap table survived standing in the very room that
-  // could correct it — and then rode onward to the venture's other property
-  // links. Now one office visit repairs the ledger. (#143)
-  const ledgerFresher = !isOffice && (prior?.capSeenAt ?? 0) > seenAt;
-  const properties = new Set(prior?.properties ?? []);
-  if (!isOffice) properties.add(roomId);
-  const entry = {
-    id: v.id,
-    name: v.name,
-    officeRoomId:
-      v.officeRoomId ?? (isOffice ? roomId : (prior?.officeRoomId ?? "")),
-    myShares: ledgerFresher ? (prior!.shares?.[myPub] ?? mine) : mine,
-    totalShares: v.totalShares,
-    lastSeenAt: Date.now(),
-    shares: ledgerFresher ? prior!.shares : { ...v.shares },
-    holderNames: ledgerFresher ? prior!.holderNames : { ...v.holderNames },
-    capSeenAt: Math.max(prior?.capSeenAt ?? 0, seenAt),
-    properties: [...properties].slice(0, 20),
-  };
-  upsertVentureLedger(entry);
-  if (!isOffice && ledgerFresher) refreshVentureLink(entry);
-}
-
 // ── 🏠 REAL ESTATE (#68) — personal deeds, harvested by visitation ──────────
 
 /** Is the CURRENT room's `roomInfo.owner` value ME, personally? Deliberately
- *  the RAW owner — NOT the shareholder-extended `isLocalPlayerRoomOwner` gate:
- *  a deed belongs to the personal owner alone (venture co-owners get access,
- *  not the right to hand the module away). 🔒 #141: legacy 'Local-Clone' rooms
+ *  the RAW owner — NOT the `ownsOrMay` gate: a deed belongs to the personal
+ *  owner alone (a company that it is lent to has no say over the deed).
+ *  🔒 #141: legacy 'Local-Clone' rooms
  *  no longer count as mine — they counted as EVERYONE's — matching
  *  `categorizeRoom`, which now files them as 'visited'. */
 // 📺 #186: the room's TVs, as the phone remote and the leave hand-back see them.
@@ -10452,7 +10389,7 @@ function openTvTheatreIfPresent(itemId: string): boolean {
 
 function currentRoomDeedIsMine(): boolean {
   // The decision lives in roomOwner.ts so it can be unit-tested; this wrapper
-  // supplies the live getters, exactly as isLocalPlayerRoomOwner does.
+  // supplies the live getters, exactly as ownsOrMay does.
   //
   // ⚠️ `ownerKeyB64` is passed as a LOOKUP, never as a resolved key. #141's
   // invariant is that the legacy marker must never be RESOLVED — `players` is
@@ -10470,7 +10407,7 @@ function currentRoomDeedIsMine(): boolean {
   );
 }
 
-/** Visitation harvest (the atlas/venture-ledger pattern): the room we're IN
+/** Visitation harvest (the atlas pattern): the room we're IN
  *  upserts a deed when it names us personal owner, and drops out when it
  *  names someone else. Called at the T0 seam and from the roomInfo/players
  *  observers (the owner value lands async with the sync).
@@ -10507,13 +10444,9 @@ function syncDeedsLedgerFromCurrentRoom(): void {
   const name =
     (yjsSync.doc.getMap("roomInfo").get("name") as string | undefined) ||
     "Module";
-  const v = ventureRecord();
   const deed: DeedEntry = {
     roomId,
     name,
-    ventureId: v?.id,
-    ventureName: v?.name,
-    isOffice: v ? v.snapshotAt === undefined : undefined,
     lastSeen: Date.now(),
     pub: getIdentityPub(),
   };
@@ -10538,16 +10471,15 @@ function deedRecipientKey(playerId: string): string | undefined {
 
 /** The deed hand-over: a line on the room's signed deed that gives it to the
  *  recipient's key (roomDeedDoc.ts), and `roomInfo.owner` to match. Gated to
- *  the room's RAW personal owner, refused at a venture's registered office
- *  (the charter holds that deed — sell shares instead), and the recipient
+ *  the room's RAW personal owner, and the recipient
  *  must hold a KEYED players entry in THIS doc (they've been here; every
  *  owner surface resolves their pub through that entry). All the room's
- *  standing records — passes, policies, a venture property link —
- *  ride along; the new owner can change them. `to`: the key the player was
+ *  standing records — passes, policies — ride along; the new owner can change
+ *  them. A company that it was lent to has it no more. `to`: the key the player was
  *  shown, which has to be the recipient's still. */
 function executeDeedHandover(toPlayerId: string, to: string): boolean {
   if (!yjsSync || !activeBootstrap?.roomId) return false;
-  if (!currentRoomDeedIsMine() || isOfficeHere()) return false;
+  if (!currentRoomDeedIsMine()) return false;
   if (!toPlayerId || toPlayerId === getPlayerId()) return false;
   if (deedRecipientKey(toPlayerId) !== to) return false;
   const { doc, roomId } = yjsSync;
@@ -10565,11 +10497,7 @@ function executeDeedHandover(toPlayerId: string, to: string): boolean {
  *  remote doc change landing mid-journey must not eat the pasted offer. */
 let offerRedeemRaw = "";
 let offerRedeemNote = "";
-/** "Accept as" choice for an open deed offer ('' = myself, else a venture id
- *  from my ledger) — module state so a mid-choice repaint can't silently
- *  reset the select to "myself" before REDEEM lands. */
-let offerAcceptAs = "";
-/** Feedback line for the cut-an-offer blocks (copied / saved / refused). */
+/** Feedback line for the cut-an-offer block (copied / saved / refused). */
 let offerCutNote = "";
 /** 🤝 The nonce of a co-present settle request I (the receiver) have posted and
  *  am waiting on — module state so the preview keeps showing "waiting" across
@@ -10801,21 +10729,8 @@ if (import.meta.env.DEV) {
   };
 }
 
-function parseOfferRecipient(value: string): {
-  toPub?: string;
-  toVentureId?: string;
-  toVentureName?: string;
-} {
-  if (value.startsWith("pub:")) return { toPub: value.slice(4) };
-  if (value.startsWith("vnt:")) {
-    const id = value.slice(4);
-    return {
-      toVentureId: id,
-      toVentureName: ventureLedger().find((e) => e.id === id)?.name,
-    };
-  }
-  return {}; // bearer — first redeemer takes it, exactly a Chia offer file
-}
+/** Bearer where nobody is named: the first redeemer takes it, exactly a Chia offer file. */
+const parseOfferRecipient = (value: string): { toPub?: string } => (value.startsWith("pub:") ? { toPub: value.slice(4) } : {});
 
 const OFFER_TTL_CHOICES = [
   { value: "1d", label: "good 1 day", ms: 24 * 60 * 60 * 1000 },
@@ -10840,7 +10755,7 @@ function offerExpiresIn(ts: number): string {
   return h > 0 ? `${h}h ${m}m left` : `${Math.max(1, m)}m left`;
 }
 
-/** COPY / SAVE dispatch shared by the deed and share offer blocks. */
+/** COPY / SAVE of a deed's offer. */
 function shipOffer(offer: TransferOffer, mode: "copy" | "save"): void {
   recordOfferMade(offer);
   const encoded = encodeOffer(offer);
@@ -10865,7 +10780,7 @@ function shipOffer(offer: TransferOffer, mode: "copy" | "save"): void {
   }
 }
 
-/** OFFERS OUT rows for one asset (deed detail / venture detail screens).
+/** OFFERS OUT rows for one deed.
  *  `atAsset` = standing in the settlement doc: marks are live and ✗ REVOKE works. */
 function offersOutRows(
   match: (o: TransferOffer) => boolean,
@@ -10885,22 +10800,35 @@ function offersOutRows(
         : offerExpiresIn(offer.expiresAt);
       const to = offer.toPub
         ? `to ${esc(listContacts().find((c) => c.pub === offer.toPub)?.name ?? contactFingerprint(offer.toPub))}`
-        : offer.toVentureId
-          ? `to 🚀 ${esc(offer.toVentureName ?? "venture")}`
-          : "⚠ bearer";
-      const what =
-        offer.asset.kind === "shares"
-          ? `${offer.asset.count} shares`
-          : "the deed";
+        : "⚠ bearer";
       const live = !mark && offer.expiresAt > Date.now();
       return `<div style="display:flex; align-items:center; gap:4px; margin-top:4px; font-size:9px;">
-      <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📤 ${what} ${to} · <span style="color:rgba(212,168,75,0.7);">${status}</span></span>
+      <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📤 the deed ${to} · <span style="color:rgba(212,168,75,0.7);">${status}</span></span>
       ${live ? `<button type="button" data-venture-action="offer-recopy" data-nonce="${esc(offer.nonce)}" style="${pill}" title="copy again">📋</button>` : ""}
       ${atAsset && !mark ? `<button type="button" data-venture-action="offer-revoke" data-nonce="${esc(offer.nonce)}" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" title="revoke">✗</button>` : ""}
     </div>`;
     })
     .join("");
   return `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">OFFERS OUT</div>${items}${atAsset ? "" : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:2px;">Revoking is done standing at the asset.</div>'}`;
+}
+
+/** What the pages about companies have to know of where the player is (companyView.ts). */
+function companiesHere(): Here {
+  const doc = yjsSync?.doc;
+  const room = yjsSync?.roomId ?? "";
+  const people = [...(doc?.getMap("players") ?? [])].flatMap(([id, raw]) => {
+    const key = deedRecipientKey(id);
+    const name = (raw as Partial<PlayerEntry>).name;
+    return key && key !== getIdentityPub() ? [{ key, name: typeof name === "string" && name ? name : "Unknown-Clone" }] : [];
+  });
+  return {
+    room,
+    name: (doc?.getMap("roomInfo").get("name") as string | undefined) || "Module",
+    mine: doc !== undefined && currentRoomDeedIsMine(),
+    deed: doc ? deedIn(doc, room)?.head : undefined,
+    people,
+    myName: getPlayerName(),
+  };
 }
 
 function renderVenturesApp(): void {
@@ -10911,12 +10839,12 @@ function renderVenturesApp(): void {
   view.style.color = "#e8d5a3";
   if (!view.dataset.wired) {
     view.dataset.wired = "1";
-    // "Accept as" survives repaints: stash the choice in module state on
-    // change and re-inject `selected` — otherwise a remote doc change could
-    // silently reset the select to "myself" right before REDEEM lands.
+    // What is typed or picked survives repaints, which any news brings.
+    view.addEventListener("input", (e) => {
+      if (companyTyped(e.target as HTMLInputElement)) renderVenturesApp();
+    });
     view.addEventListener("change", (e) => {
       const sel = e.target as HTMLSelectElement | null;
-      if (sel?.id === "offer-accept-as") offerAcceptAs = sel.value;
       if (sel?.id === "deed-transfer-to") {
         const { key, note } = deedHandover;
         deedHandover = { to: sel.value };
@@ -10924,29 +10852,28 @@ function renderVenturesApp(): void {
       }
     });
     view.addEventListener("click", (e) => {
+      const own = (e.target as HTMLElement).closest<HTMLElement>("[data-company-act]");
+      if (own) {
+        const before = openCompany();
+        companyTap(own.dataset, companiesHere(), (text) => void navigator.clipboard?.writeText(text).catch(() => { /* not allowed */ }));
+        renderVenturesApp();
+        if (openCompany() !== before) view.scrollTop = 0;
+        return;
+      }
       const el = (e.target as HTMLElement).closest<HTMLElement>(
         "[data-venture-action]",
       );
       if (!el) return;
       const action = el.dataset.ventureAction;
       const myPub = getIdentityPub();
-      if (action === "open") {
-        ventureDetailId = el.dataset.id ?? "";
+      if (action === "back") {
         deedDetailRoomId = "";
         deedHandover = { to: "" };
-        officeDetachArmed = false;
-        offerCutNote = "";
-      } else if (action === "back") {
-        ventureDetailId = "";
-        deedDetailRoomId = "";
-        deedHandover = { to: "" };
-        officeDetachArmed = false;
         offerCutNote = "";
       } else if (action === "deed-open") {
         deedDetailRoomId = el.dataset.id ?? "";
-        ventureDetailId = "";
+        closeCompany();
         deedHandover = { to: "" };
-        officeDetachArmed = false;
         offerCutNote = "";
       } else if (action === "deed-transfer") {
         const { to, key: shown } = deedHandover;
@@ -10968,72 +10895,6 @@ function renderVenturesApp(): void {
             note: "Nothing was handed over: this player's key in here is another one now. Ask them about it before you try again.",
           };
         }
-      } else if (action === "found") {
-        offerCutNote = ""; // a fresh charter screen must not inherit offer feedback
-        const nameInput = document.getElementById(
-          "venture-found-name",
-        ) as HTMLInputElement | null;
-        const name = nameInput?.value.trim() ?? "";
-        if (!name) return;
-        if (
-          foundVenture(name, myPub, getPlayerName(), activeBootstrap?.roomId)
-        ) {
-          syncVentureLedgerFromCurrentRoom();
-          const v = ventureRecord();
-          if (v) ventureDetailId = v.id;
-        }
-      } else if (action === "add-property") {
-        // 🏠 V2: assign MY unchartered room to a venture I hold shares in —
-        // the link snapshots the freshest cap table my ledger has seen.
-        const entry = ventureLedger().find((e) => e.id === el.dataset.id);
-        if (entry && writeVentureLink(entry))
-          syncVentureLedgerFromCurrentRoom();
-      } else if (action === "detach-property") {
-        // Personal owner of a property room casts it out of the venture.
-        removeVentureLink();
-      } else if (action === "detach-office") {
-        // 🩹 #142: deregister an office record. Ungated — see detachOfficeRecord
-        // — but two-step, because this destroys the venture's only
-        // authoritative cap table with no undo and no re-registration path.
-        if (!officeDetachArmed) {
-          officeDetachArmed = true; // first click ARMS; the repaint shows CONFIRM
-        } else {
-          officeDetachArmed = false;
-          if (detachOfficeRecord()) {
-            syncVentureLedgerFromCurrentRoom();
-            ventureDetailId = "";
-          }
-        }
-      } else if (action === "transfer") {
-        const pubInput = document.getElementById(
-          "venture-transfer-pub",
-        ) as HTMLInputElement | null;
-        const countInput = document.getElementById(
-          "venture-transfer-count",
-        ) as HTMLInputElement | null;
-        const toPub = pubInput?.value.trim() ?? "";
-        const count = Math.floor(Number(countInput?.value ?? 0));
-        if (!toPub || !(count > 0)) return;
-        // Recipient display name from contacts when we know them (pub-keyed).
-        const known = listContacts().find((c) => c.pub === toPub);
-        if (
-          transferShares(
-            getIdentityPub(),
-            toPub,
-            known?.name ?? "Unknown-Clone",
-            count,
-          )
-        ) {
-          syncVentureLedgerFromCurrentRoom();
-          if (pubInput) pubInput.value = "";
-          if (countInput) countInput.value = "";
-        } else {
-          const note = document.getElementById("venture-transfer-note");
-          if (note)
-            note.textContent =
-              "transfer refused — check the key and your share count";
-          return; // keep inputs for correction
-        }
       } else if (action === "deed-offer-copy" || action === "deed-offer-save") {
         // 📤 Sign a deed transfer offer — creation is doc-free (works held-
         // from-afar too); validity proves itself at redemption.
@@ -11044,7 +10905,7 @@ function renderVenturesApp(): void {
         const ttlSel = document.getElementById(
           "deed-offer-ttl",
         ) as HTMLSelectElement | null;
-        if (!d || d.isOffice || !sel || !sel.value) return;
+        if (!d || !sel || !sel.value) return;
         const offer = makeOffer(
           { kind: "deed", roomId: d.roomId, roomName: d.name },
           getPlayerName(),
@@ -11052,46 +10913,6 @@ function renderVenturesApp(): void {
           { ttlMs: offerTtlMs(ttlSel?.value ?? "7d") },
         );
         shipOffer(offer, action === "deed-offer-copy" ? "copy" : "save");
-      } else if (
-        action === "share-offer-copy" ||
-        action === "share-offer-save"
-      ) {
-        const v = ventureRecord();
-        const sel = document.getElementById(
-          "share-offer-to",
-        ) as HTMLSelectElement | null;
-        const ttlSel = document.getElementById(
-          "share-offer-ttl",
-        ) as HTMLSelectElement | null;
-        const countInput = document.getElementById(
-          "share-offer-count",
-        ) as HTMLInputElement | null;
-        const count = Math.floor(Number(countInput?.value ?? 0));
-        if (!v || v.snapshotAt !== undefined || !sel || !sel.value) return;
-        if (!(count > 0)) {
-          const note = document.getElementById("offer-cut-note");
-          if (note) note.textContent = "Enter how many shares to offer.";
-          return; // keep inputs for correction
-        }
-        if ((v.shares[myPub] ?? 0) < count) {
-          const note = document.getElementById("offer-cut-note");
-          if (note)
-            note.textContent = `You hold ${v.shares[myPub] ?? 0} share${(v.shares[myPub] ?? 0) === 1 ? "" : "s"} — can't offer ${count}.`;
-          return; // keep inputs for correction
-        }
-        const offer = makeOffer(
-          {
-            kind: "shares",
-            ventureId: v.id,
-            ventureName: v.name,
-            officeRoomId: activeBootstrap?.roomId ?? v.officeRoomId ?? "",
-            count,
-          },
-          getPlayerName(),
-          parseOfferRecipient(sel.value),
-          { ttlMs: offerTtlMs(ttlSel?.value ?? "7d") },
-        );
-        shipOffer(offer, action === "share-offer-copy" ? "copy" : "save");
       } else if (action === "offer-recopy") {
         const entry = offersMade().find(
           (e) => e.offer.nonce === el.dataset.nonce,
@@ -11121,42 +10942,30 @@ function renderVenturesApp(): void {
           "offer-redeem-input",
         ) as HTMLTextAreaElement | null;
         offerRedeemRaw = input?.value.trim() ?? "";
-        offerRedeemNote =
-          offerRedeemRaw && !decodeOffer(offerRedeemRaw)
-            ? "That does not read as a transfer offer — check the whole string was pasted."
+        const company = companyInLink(offerRedeemRaw); // 🚀 somebody sent where its book is to be found
+        if (company) lookFor(company);
+        offerRedeemNote = company
+          ? "🔎 Looking for that company. It shows up at the top once somebody who is in it plays at the same time as you."
+          : offerRedeemRaw && !decodeOffer(offerRedeemRaw)
+            ? "That reads neither as a transfer offer nor as a company's link. Check that all of it was pasted."
             : "";
+        if (company) offerRedeemRaw = "";
       } else if (action === "offer-clear") {
         offerRedeemRaw = "";
         offerRedeemNote = "";
-        offerAcceptAs = "";
       } else if (action === "offer-redeem") {
         const offer = decodeOffer(offerRedeemRaw);
         if (!offer) return;
-        const result =
-          offer.asset.kind === "deed"
-            ? redeemDeedOffer(offer, {
-                currentRoomId: activeBootstrap?.roomId ?? "",
-                myPlayerId: getPlayerId(),
-                myPub,
-                myName: getPlayerName(),
-                // ACCEPT FOR A COMPANY (owner request): only meaningful for an
-                // OPEN deed offer — a maker-directed venture wins in offers.ts.
-                acceptForVentureId: offerAcceptAs || undefined,
-              })
-            : redeemShareOffer(offer, myPub, getPlayerName());
+        const result = redeemDeedOffer(offer, {
+          currentRoomId: activeBootstrap?.roomId ?? "",
+          myPlayerId: getPlayerId(),
+          myPub,
+          myName: getPlayerName(),
+        });
         if (result.ok) {
           offerRedeemRaw = "";
-          const forVenture =
-            offer.asset.kind === "deed" && (offer.toVentureId || offerAcceptAs);
-          offerRedeemNote =
-            offer.asset.kind === "deed"
-              ? forVenture
-                ? "🖋 The deed is the venture's — recorded at the module."
-                : "🖋 The deed is yours — recorded at the module."
-              : "🖋 Shares recorded in the register — the stake is yours.";
-          offerAcceptAs = "";
+          offerRedeemNote = "🖋 The deed is yours — recorded at the module.";
           syncDeedsLedgerFromCurrentRoom();
-          syncVentureLedgerFromCurrentRoom();
           logToPhoneSystem(offerRedeemNote);
         } else {
           offerRedeemNote = result.error;
@@ -11224,19 +11033,18 @@ function renderVenturesApp(): void {
   const myPub = getIdentityPub();
   const esc = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  const pill =
-    "display:inline-block; padding:2px 8px; border-radius:6px; font-size:9px; font-weight:700; cursor:pointer; background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); color:#f0c060;";
-  const inputStyle =
-    "flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;";
+  const pill = PILL;
   const ttlOptions = OFFER_TTL_CHOICES.map(
     (c) =>
       `<option value="${c.value}"${c.value === "7d" ? " selected" : ""}>${c.label}</option>`,
   ).join("");
-  const current = ventureRecord();
   const currentRoomId = activeBootstrap?.roomId ?? null;
-  /** PERSONAL room ownership (raw — deliberately NOT the shareholder-extended
-   *  gate: assigning/detaching property is the personal owner's call). */
-  const ownThisRoom = currentRoomDeedIsMine();
+  const here = companiesHere();
+  const company = companyPage(here);
+  if (company !== null) {
+    paint(view, company);
+    return;
+  }
 
   // ── 🏠 Deed detail screen (REAL ESTATE) ──
   const deedDetail = deedDetailRoomId
@@ -11244,17 +11052,13 @@ function renderVenturesApp(): void {
     : undefined;
   if (deedDetailRoomId && !deedDetail) deedDetailRoomId = ""; // handed over / dropped — fall to the list
   if (deedDetail) {
-    const here = deedDetail.roomId === currentRoomId;
+    const isHere = deedDetail.roomId === currentRoomId;
     // Live doc values when standing in the module; harvested snapshot otherwise.
-    const liveV = here ? ventureRecord() : null;
-    const name = here
+    const name = isHere
       ? (yjsSync?.doc.getMap("roomInfo").get("name") as string | undefined) ||
         deedDetail.name
       : deedDetail.name;
-    const ventureName = here ? liveV?.name : deedDetail.ventureName;
-    const office = here
-      ? liveV !== null && liveV.snapshotAt === undefined
-      : !!deedDetail.isOffice;
+    const lent = (isHere ? companyHere() : lentTo(deedDetail.roomId))?.name;
     const dockedLinks = Object.keys(
       readAtlas()[deedDetail.roomId]?.doors ?? {},
     ).length;
@@ -11267,90 +11071,76 @@ function renderVenturesApp(): void {
         : "The deed in this module is not signed yet. The game does that by itself once everything in here has loaded.";
 
     let transferBlock = "";
-    if (here && currentRoomDeedIsMine()) {
-      if (office) {
-        transferBlock = `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">This module is ${ventureName ? `the registered office of 🚀 ${esc(ventureName)}` : "a registered office"} — the Charter holds its deed. Bring in co-owners by transferring shares instead.</div>`;
-      } else {
-        // Recipients: every KEYED players entry in this doc except me, on my
-        // other computers too — they have been here, so their pub resolves on
-        // every owner surface.
-        const { to, key: shown, note = "" } = deedHandover;
-        const options: string[] = [];
-        let armed = "";
-        yjsSync?.doc.getMap("players").forEach((raw, id) => {
-          const key = deedRecipientKey(id);
-          if (id === getPlayerId() || !key || key === myPub) return;
-          const p = raw as Partial<PlayerEntry>;
-          const nm =
-            typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
-          if (id === to && key === shown)
-            armed = `Hand this module to ${nm} (key ${contactFingerprint(key)})? Tap CONFIRM to sign the deed over.`;
-          options.push(
-            `<option value="${esc(id)}"${id === to ? " selected" : ""}>${esc(nm)}</option>`,
-          );
-        });
-        transferBlock = options.length
-          ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">HAND OVER THE DEED</div>
-             <div style="display:flex; gap:4px; margin-top:4px;">
-               <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;"><option value="">Choose who gets it</option>${options.join("")}</select>
-               <button type="button" data-venture-action="deed-transfer" style="${pill}${armed ? " background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" : ""}">${armed ? "⚠ CONFIRM" : "🖋 HAND OVER"}</button>
-             </div>
-             <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(armed || note)}</div>
-             <div style="font-size:9px; color:rgba(212,168,75,0.65);">The new owner takes the module as it stands — passes, door policies${ventureName ? ` and its 🚀 ${esc(ventureName)} link` : ""} ride along. You cannot take a deed back.</div>`
-          : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">No one to hand the deed to yet — the recipient must visit this module once (their key signs into the room record).</div>';
-      }
-    } else if (!here) {
-      // Office deeds never transfer (the Charter holds them) — from afar the
-      // copy must not point at an offer block that won't render below.
-      transferBlock = office
-        ? `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">This module is a registered office — the Charter holds its deed; it cannot change hands. Recorded ${new Date(deedDetail.lastSeen).toLocaleDateString()}.</div>`
-        : `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">The deed is kept at the module — travel there to hand it over in person, or cut a transfer offer below. Recorded ${new Date(deedDetail.lastSeen).toLocaleDateString()}.</div>`;
+    if (isHere && currentRoomDeedIsMine()) {
+      // Recipients: every KEYED players entry in this doc except me, on my
+      // other computers too — they have been here, so their pub resolves on
+      // every owner surface.
+      const { to, key: shown, note = "" } = deedHandover;
+      const options: string[] = [];
+      let armed = "";
+      yjsSync?.doc.getMap("players").forEach((raw, id) => {
+        const key = deedRecipientKey(id);
+        if (id === getPlayerId() || !key || key === myPub) return;
+        const p = raw as Partial<PlayerEntry>;
+        const nm =
+          typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
+        if (id === to && key === shown)
+          armed = `Hand this module to ${nm} (key ${contactFingerprint(key)})? Tap CONFIRM to sign the deed over.`;
+        options.push(
+          `<option value="${esc(id)}"${id === to ? " selected" : ""}>${esc(nm)}</option>`,
+        );
+      });
+      transferBlock = options.length
+        ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">HAND OVER THE DEED</div>
+           <div style="display:flex; gap:4px; margin-top:4px;">
+             <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;"><option value="">Choose who gets it</option>${options.join("")}</select>
+             <button type="button" data-venture-action="deed-transfer" style="${pill}${armed ? " background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" : ""}">${armed ? "⚠ CONFIRM" : "🖋 HAND OVER"}</button>
+           </div>
+           <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(armed || note)}</div>
+           <div style="font-size:9px; color:rgba(212,168,75,0.65);">The new owner takes the module as it stands — passes and door policies ride along.${lent ? ` It is no longer lent to 🚀 ${esc(lent)} then.` : ""} You cannot take a deed back.</div>`
+        : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">No one to hand the deed to yet — the recipient must visit this module once (their key signs into the room record).</div>';
+    } else if (!isHere) {
+      transferBlock = `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">The deed is kept at the module — travel there to hand it over in person, or cut a transfer offer below. Recorded ${new Date(deedDetail.lastSeen).toLocaleDateString()}.</div>`;
     }
 
     // ── 📤 TRANSFER OFFER — the remote path: sign it here (works held-from-
     //    afar; creation is doc-free), send it anywhere, the recipient redeems
     //    standing in this module. Any hand-over meanwhile voids it.
     let offerBlock = "";
-    if (!office && (!here || currentRoomDeedIsMine())) {
+    if (!isHere || currentRoomDeedIsMine()) {
       const recipients: string[] = [];
       for (const c of listContacts())
         recipients.push(
           `<option value="pub:${esc(c.pub)}">👤 ${esc(c.name)}</option>`,
         );
-      for (const e of ventureLedger()) {
-        if (e.myShares > 0 && e.capSeenAt)
-          recipients.push(
-            `<option value="vnt:${esc(e.id)}">🚀 ${esc(e.name)} (venture)</option>`,
-          );
-      }
       recipients.push(
         '<option value="bearer">⚠ anyone who holds it (bearer)</option>',
       );
-      const ventureWarning = ventureName
-        ? `<div style="font-size:9px; color:#ffb300; margin-top:3px;">This module is 🚀 ${esc(ventureName)} property — redeemed by anyone but that venture, it leaves the company as it changes hands.</div>`
+      const lentWarning = lent
+        ? `<div style="font-size:9px; color:#ffb300; margin-top:3px;">This module is lent to 🚀 ${esc(lent)}. That ends as it changes hands.</div>`
         : "";
       offerBlock = `
         <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">TRANSFER OFFER</div>
         <div style="display:flex; gap:4px; margin-top:4px;">
-          <select id="deed-offer-to" style="${inputStyle}">${recipients.join("")}</select>
-          <select id="deed-offer-ttl" style="${inputStyle} flex:0 0 auto; width:auto;">${ttlOptions}</select>
+          <select id="deed-offer-to" style="${FIELD}">${recipients.join("")}</select>
+          <select id="deed-offer-ttl" style="${FIELD} flex:0 0 auto; width:auto;">${ttlOptions}</select>
         </div>
         <div style="display:flex; gap:4px; margin-top:4px;">
           <button type="button" data-venture-action="deed-offer-copy" style="${pill}">📋 COPY OFFER</button>
           <button type="button" data-venture-action="deed-offer-save" style="${pill}">💾 SAVE FILE</button>
         </div>
         <div id="offer-cut-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(offerCutNote)}</div>
-        ${ventureWarning}
+        ${lentWarning}
         <div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:2px;">Signs a transfer of this deed as a gift. Send the copied offer any way you like — the recipient redeems it standing in this module, no need to be online together. You can revoke it there any time; handing the deed over meanwhile voids it.</div>`;
     }
     const offersOut = offersOutRows(
       (o) => o.asset.kind === "deed" && o.asset.roomId === deedDetail.roomId,
-      here,
+      isHere,
       esc,
       pill,
     );
     // Free auditability: the module's own `offers` map is its transfer history.
-    const historyRows = here
+    const historyRows = isHere
       ? listOfferMarks()
           .filter((r) => r.mark.kind === "deed" && r.mark.status === "redeemed")
           .slice(0, 5)
@@ -11364,151 +11154,20 @@ function renderVenturesApp(): void {
       ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">TRANSFER HISTORY</div>${historyRows}`
       : "";
 
-    view.innerHTML = `
+    paint(view, `
       <button type="button" data-venture-action="back" style="${pill} margin-bottom:8px;">← REAL ESTATE</button>
       <div style="font-size:14px; font-weight:800; color:#f0c060;">🏠 ${esc(name)}</div>
-      <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">DEED · ${esc(plainRoomName(deedDetail.roomId))} · ${here ? "you are here" : "held from afar"}</div>
-      ${here ? `<div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:4px;">${signed}</div>` : ""}
-      <div style="font-size:10px; margin-top:10px;">${ventureName ? `🚀 Assigned to <b>${esc(ventureName)}</b>${office ? ' <span style="color:rgba(212,168,75,0.7);">· registered office</span>' : ' <span style="color:rgba(212,168,75,0.7);">· venture property</span>'}` : here && signedBy === null ? "" : "Held outright — sole personal owner."}</div>
+      <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">DEED · ${esc(plainRoomName(deedDetail.roomId))} · ${isHere ? "you are here" : "held from afar"}</div>
+      ${isHere ? `<div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:4px;">${signed}</div>` : ""}
+      <div style="font-size:10px; margin-top:10px;">${lent ? `🚀 Lent to <b>${esc(lent)}</b>. Its managers say who builds and flies here. You can take it back on its page.` : isHere && signedBy === null ? "" : "Yours alone. Lend it to a company of yours, on that one's page, and others can build and fly here, too."}</div>
       ${dockedLinks > 0 ? `<div style="font-size:10px; margin-top:4px;">🚪 ${dockedLinks} docked link${dockedLinks === 1 ? "" : "s"}</div>` : ""}
       ${transferBlock}
       ${offerBlock}
       ${offersOut}
       ${historyBlock}
-    `;
+    `);
     return;
   }
-
-  // ── Detail screen ──
-  const detail = ventureDetailId
-    ? current && current.id === ventureDetailId
-      ? current
-      : null
-    : null;
-  if (ventureDetailId && detail) {
-    const holders = Object.entries(detail.shares).sort((a, b) => b[1] - a[1]);
-    const mine = detail.shares[myPub] ?? 0;
-    const capTable = holders
-      .map(([pub, n]) => {
-        const pct = Math.round((n / detail.totalShares) * 100);
-        const name = detail.holderNames[pub] ?? "Unknown-Clone";
-        return `<div style="display:flex; justify-content:space-between; gap:8px; margin-top:4px;">
-        <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="key ${esc(pub)}">${pub === myPub ? "⭐" : "👤"} ${esc(name)} <span style="color:rgba(212,168,75,0.7);">${esc(pub.slice(0, 8))}</span></span>
-        <span style="flex-shrink:0; color:#f0c060;">${n} <span style="color:rgba(212,168,75,0.8);">(${pct}%)</span></span>
-      </div>`;
-      })
-      .join("");
-    view.innerHTML = `
-      <button type="button" data-venture-action="back" style="${pill} margin-bottom:8px;">← ALL VENTURES</button>
-      <div style="font-size:14px; font-weight:800; color:#f0c060;">🚀 ${esc(detail.name)}</div>
-      <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">CHARTER · signed ${new Date(detail.foundedAt).toLocaleDateString()} by ${esc(detail.founderName)} · ${detail.totalShares} shares issued</div>
-      <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">OWNERS</div>
-      ${capTable}
-      <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">PROPERTY</div>
-      <div style="margin-top:4px; font-size:10px;">🏠 This module <span style="color:rgba(212,168,75,0.7);">· ${detail.snapshotAt === undefined ? "registered office" : "venture property"}</span></div>
-      ${(ventureLedger().find((e) => e.id === detail.id)?.properties ?? [])
-        .filter((rid) => rid !== (activeBootstrap?.roomId ?? ""))
-        .map(
-          (rid) =>
-            `<div style="margin-top:3px; font-size:10px;">🏘 ${esc(readAtlas()[rid]?.name || "Module")} <span style="color:rgba(212,168,75,0.7);">${esc(rid.slice(0, 10))}…</span></div>`,
-        )
-        .join("")}
-      <div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:2px;">Every shareholder has full access to venture property.${detail.snapshotAt !== undefined ? " Cap table is a snapshot — trades happen at the office." : ""}</div>
-      ${detail.snapshotAt !== undefined && ownThisRoom ? `<div style="margin-top:6px;"><button type="button" data-venture-action="detach-property" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;">⏏ DETACH THIS MODULE</button></div>` : ""}
-      ${detail.snapshotAt === undefined ? `<div style="margin-top:6px;"><button type="button" data-venture-action="detach-office" style="${pill} background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;">${officeDetachArmed ? "⚠ CONFIRM DEREGISTER" : "⏏ DEREGISTER THIS OFFICE"}</button><div style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${officeDetachArmed ? `Deregister 🚀 ${esc(detail.name)}? This erases its cap table — all ${detail.totalShares} shares — from the only room that holds it. There is no undo and no way to re-register.` : ""}</div><div style="font-size:9px; color:rgba(212,168,75,0.65);">Ungated on purpose (#142): a planted office record is otherwise unremovable, and nothing authorizes room-doc writes yet, so a gate would only block the cleanup. Two taps, because it cannot be undone.</div></div>` : ""}
-      ${
-        mine > 0 && detail.snapshotAt === undefined
-          ? `
-        <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">TRANSFER SHARES</div>
-        <div style="display:flex; gap:4px; margin-top:4px;">
-          <input type="text" id="venture-transfer-pub" placeholder="recipient's key (from CONTACTS)" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;">
-          <input type="number" id="venture-transfer-count" min="1" max="${mine}" placeholder="#" style="width:44px; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;">
-          <button type="button" data-venture-action="transfer" style="${pill}">SEND</button>
-        </div>
-        <div id="venture-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;"></div>
-        <div style="font-size:9px; color:rgba(212,168,75,0.65);">You hold ${mine} of ${detail.totalShares} shares. Transfers are recorded for everyone in the room.</div>
-        <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">OFFER SHARES</div>
-        <div style="display:flex; gap:4px; margin-top:4px;">
-          <input type="number" id="share-offer-count" min="1" max="${mine}" placeholder="#" style="width:44px; flex:0 0 auto; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;">
-          <select id="share-offer-to" style="${inputStyle}">${[
-            ...listContacts().map(
-              (c) =>
-                `<option value="pub:${esc(c.pub)}">👤 ${esc(c.name)}</option>`,
-            ),
-            '<option value="bearer">⚠ anyone who holds it (bearer)</option>',
-          ].join("")}</select>
-          <select id="share-offer-ttl" style="${inputStyle} flex:0 0 auto; width:auto;">${ttlOptions}</select>
-        </div>
-        <div style="display:flex; gap:4px; margin-top:4px;">
-          <button type="button" data-venture-action="share-offer-copy" style="${pill}">📋 COPY OFFER</button>
-          <button type="button" data-venture-action="share-offer-save" style="${pill}">💾 SAVE FILE</button>
-        </div>
-        <div id="offer-cut-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(offerCutNote)}</div>
-        <div style="font-size:9px; color:rgba(212,168,75,0.65);">Signs a share transfer as a gift — the recipient redeems it standing at this office. No need to be online together; you can revoke it here any time.</div>`
-          : ""
-      }
-      ${offersOutRows((o) => o.asset.kind === "shares" && o.asset.ventureId === detail.id, detail.snapshotAt === undefined, esc, pill)}
-    `;
-    return;
-  }
-  if (ventureDetailId && !detail) {
-    // Detail requested for a venture whose office is another room.
-    const entry = ventureLedger().find((e) => e.id === ventureDetailId);
-    view.innerHTML = `
-      <button type="button" data-venture-action="back" style="${pill} margin-bottom:8px;">← ALL VENTURES</button>
-      <div style="font-size:14px; font-weight:800; color:#f0c060;">🚀 ${esc(entry?.name ?? "Venture")}</div>
-      <div style="font-size:10px; color:rgba(212,168,75,0.8); margin-top:8px;">The Charter is kept at the registered office. Visit the venture's module to view the cap table or transfer shares.</div>
-    `;
-    return;
-  }
-
-  // ── List screen ──
-  const ledger = ventureLedger();
-  const rows: string[] = [];
-  const seen = new Set<string>();
-  // The current room's venture first (freshest data), then the ledger.
-  if (current) {
-    seen.add(current.id);
-    const mine = current.shares[myPub] ?? 0;
-    const type = Object.keys(current.shares).length > 1 ? "JOINT" : "SOLE";
-    rows.push(`<button type="button" data-venture-action="open" data-id="${esc(current.id)}" style="display:flex; width:100%; justify-content:space-between; gap:8px; text-align:left; background:rgba(212,168,75,0.06); border:1px solid rgba(212,168,75,0.2); border-radius:8px; padding:8px 10px; margin-top:6px; color:#f0c060; cursor:pointer;">
-      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🚀 ${esc(current.name)} <span style="color:rgba(212,168,75,0.7); font-size:9px;">· here</span></span>
-      <span style="flex-shrink:0; font-size:9px;">${type}${mine > 0 ? ` · ${Math.round((mine / current.totalShares) * 100)}%` : ""}</span>
-    </button>`);
-  }
-  for (const e of ledger) {
-    if (seen.has(e.id)) continue;
-    const pct =
-      e.totalShares > 0 ? Math.round((e.myShares / e.totalShares) * 100) : 0;
-    const type = e.myShares >= e.totalShares ? "SOLE" : "JOINT";
-    rows.push(`<button type="button" data-venture-action="open" data-id="${esc(e.id)}" style="display:flex; width:100%; justify-content:space-between; gap:8px; text-align:left; background:rgba(212,168,75,0.04); border:1px solid rgba(212,168,75,0.14); border-radius:8px; padding:8px 10px; margin-top:6px; color:#f0c060; cursor:pointer;">
-      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🚀 ${esc(e.name)}</span>
-      <span style="flex-shrink:0; font-size:9px;">${type} · ${pct}%</span>
-    </button>`);
-  }
-
-  // Founding is offered when this room is OURS outright and unchartered.
-  const foundBlock =
-    !current && ownThisRoom && currentRoomId
-      ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">SIGN A CHARTER</div>
-       <div style="font-size:9px; color:rgba(212,168,75,0.7); margin-top:2px;">Found a venture here — this module becomes its registered office and first property. ${CHARTER_TOTAL_SHARES_LABEL} shares are issued to you; transfer them to bring in co-owners.</div>
-       <div style="display:flex; gap:4px; margin-top:6px;">
-         <input type="text" id="venture-found-name" maxlength="48" placeholder="venture name" style="flex:1; min-width:0; font-size:10px; padding:5px 8px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;">
-         <button type="button" data-venture-action="found" style="${pill}">🖋 SIGN</button>
-       </div>`
-      : "";
-
-  // 🏠 V2: my unchartered room can JOIN a venture I hold shares in.
-  const addBlock =
-    !current && ownThisRoom && currentRoomId
-      ? ventureLedger()
-          .filter((e) => e.myShares > 0 && e.capSeenAt)
-          .map(
-            (e) => `
-      <div style="margin-top:6px;"><button type="button" data-venture-action="add-property" data-id="${esc(e.id)}" style="${pill}">🏘 ADD THIS MODULE TO ${esc(e.name.toUpperCase())}</button></div>`,
-          )
-          .join("")
-      : "";
 
   // ── 🏠 REAL ESTATE — every module you personally own (deeds ledger) ──
   const deeds = myDeeds().sort(
@@ -11517,24 +11176,19 @@ function renderVenturesApp(): void {
       b.lastSeen - a.lastSeen,
   );
   const deedRows = deeds.map((d) => {
-    const here = d.roomId === currentRoomId;
-    const name = here
+    const isHere = d.roomId === currentRoomId;
+    const name = isHere
       ? (yjsSync?.doc.getMap("roomInfo").get("name") as string | undefined) ||
         d.name
       : d.name;
-    const tag = d.ventureName
-      ? `🚀 ${esc(d.ventureName)}${d.isOffice ? " · OFFICE" : ""}`
-      : "SOLE";
-    return `<button type="button" data-venture-action="deed-open" data-id="${esc(d.roomId)}" style="display:flex; width:100%; justify-content:space-between; gap:8px; text-align:left; background:rgba(212,168,75,${here ? "0.06" : "0.04"}); border:1px solid rgba(212,168,75,${here ? "0.2" : "0.14"}); border-radius:8px; padding:8px 10px; margin-top:6px; color:#f0c060; cursor:pointer;">
-      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🏠 ${esc(name)}${here ? ' <span style="color:rgba(212,168,75,0.7); font-size:9px;">· here</span>' : ""}</span>
-      <span style="flex-shrink:0; font-size:9px;">${tag}</span>
-    </button>`;
+    const lent = lentTo(d.roomId)?.name;
+    const tag = lent ? `🚀 ${esc(lent)}` : "YOURS";
+    return row(`data-venture-action="deed-open" data-id="${esc(d.roomId)}"`, `🏠 ${esc(name)}`, tag, isHere);
   });
 
   // ── 📤 REDEEM AN OFFER — the app's front door for incoming transfers.
   //    Paste anywhere; the preview is signed truth; the REDEEM button lights
-  //    up only standing in the settlement room (deed → the module, shares →
-  //    the office). The pasted string lives in module state so travelling
+  //    up only standing in the module. The pasted string lives in module state so travelling
   //    there (repaints, phone toggles) never eats it.
   const pending = offerRedeemRaw ? decodeOffer(offerRedeemRaw) : null;
   let redeemBody = "";
@@ -11549,56 +11203,23 @@ function renderVenturesApp(): void {
         ? "made out to <b>you</b>"
         : "made out to <b>someone else</b>"
       : pending.toVentureId
-        ? `made out to 🚀 ${esc(pending.toVentureName ?? "a venture")} — a shareholder who has visited its office accepts for it`
+        ? `made out to 🚀 ${esc(pending.toVentureName ?? "a company")}`
         : "⚠ bearer — whoever holds it may take it";
-    const settleHere =
-      pending.asset.kind === "deed"
-        ? pending.asset.roomId === currentRoomId
-        : current?.id === pending.asset.ventureId &&
-          current?.snapshotAt === undefined;
-    const whereLine =
-      pending.asset.kind === "deed"
-        ? settleHere
-          ? "✓ you are standing at the module"
-          : `travel to <b>${esc(pending.asset.roomName || readAtlas()[pending.asset.roomId]?.name || "the module")}</b> to redeem`
-        : settleHere
-          ? "✓ you are standing at the office"
-          : `travel to <b>${esc(pending.asset.ventureName)}</b>'s office to redeem`;
+    const settleHere = pending.asset.kind === "deed" && pending.asset.roomId === currentRoomId;
     const mark = settleHere ? offerMark(pending) : null;
     const dead =
-      pending.expiresAt <= Date.now()
+      outdated(pending) ??
+      (pending.expiresAt <= Date.now()
         ? "This offer has expired."
         : mark
           ? mark.status === "redeemed"
             ? "Already redeemed."
             : "Revoked by the maker."
-          : "";
-    // ACCEPT FOR A COMPANY (owner request): an OPEN deed offer (no venture
-    // named by the maker) can be taken for myself OR for a venture I hold
-    // shares in — same shareholder + seen-cap-table gate as a directed
-    // venture offer. A maker-directed venture offer skips this (its target
-    // is fixed); share offers never company-own.
-    const canAcceptAs =
-      pending.asset.kind === "deed" &&
-      !pending.toVentureId &&
-      settleHere &&
-      !dead &&
-      toMe;
-    const acceptOptions = canAcceptAs
-      ? ventureLedger().filter((e) => e.myShares > 0 && e.capSeenAt)
-      : [];
-    // A stale accept-as choice (venture no longer eligible) falls back to me.
-    if (offerAcceptAs && !acceptOptions.some((e) => e.id === offerAcceptAs))
-      offerAcceptAs = "";
-    const acceptAsBlock =
-      canAcceptAs && acceptOptions.length
-        ? `<div style="display:flex; align-items:center; gap:4px; margin-top:6px; font-size:9px;">
-           <span style="color:rgba(212,168,75,0.7);">accept as</span>
-           <select id="offer-accept-as" style="${inputStyle}">
-             <option value=""${offerAcceptAs === "" ? " selected" : ""}>👤 myself</option>
-             ${acceptOptions.map((e) => `<option value="${esc(e.id)}"${e.id === offerAcceptAs ? " selected" : ""}>🚀 ${esc(e.name)}</option>`).join("")}
-           </select>
-         </div>`
+          : "");
+    const whereLine = settleHere
+      ? "✓ you are standing at the module"
+      : pending.asset.kind === "deed" && !dead
+        ? `travel to <b>${esc(pending.asset.roomName || readAtlas()[pending.asset.roomId]?.name || "the module")}</b> to redeem`
         : "";
     // 🤝 CO-PRESENT: a deed offer to me that I can't settle here, but whose
     // MAKER has been in THIS room — ask them to hand it over from where we
@@ -11637,9 +11258,8 @@ function renderVenturesApp(): void {
       <div style="border:1px solid rgba(212,168,75,0.25); border-radius:8px; padding:8px 10px; margin-top:6px; font-size:10px;">
         <div>${what} — a <b>gift</b>${pending.price > 0 ? ' <span style="color:#ff8a80;">(asks a price — priced offers arrive with the Registry)</span>' : ""}</div>
         <div style="margin-top:3px;">from ${esc(pending.makerName || "a clone")} <span style="color:rgba(212,168,75,0.6);">${esc(contactFingerprint(pending.makerPub))}</span> · ${toLine}</div>
-        <div style="margin-top:3px; color:rgba(212,168,75,0.8);">${offerExpiresIn(pending.expiresAt)} · ${whereLine}${makerHere && !settleHere ? " · 🤝 the maker is in this room" : ""}</div>
-        ${dead ? `<div style="margin-top:3px; color:#ff8a80;">${dead}</div>` : ""}
-        ${acceptAsBlock}
+        <div style="margin-top:3px; color:rgba(212,168,75,0.8);">${offerExpiresIn(pending.expiresAt)} ${whereLine && ` · ${whereLine}`}${makerHere && !settleHere ? " · 🤝 the maker is in this room" : ""}</div>
+        ${dead ? `<div style="margin-top:3px; color:#ff8a80;">${esc(dead)}</div>` : ""}
         ${copresentBlock}
         <div style="display:flex; gap:4px; margin-top:6px;">
           ${settleHere && !dead && toMe ? `<button type="button" data-venture-action="offer-redeem" style="${pill} background:rgba(0,230,118,0.10); border-color:rgba(0,230,118,0.35); color:#69f0ae;">🖋 REDEEM</button>` : ""}
@@ -11649,11 +11269,11 @@ function renderVenturesApp(): void {
       </div>`;
   } else {
     redeemBody = `
-      <textarea id="offer-redeem-input" rows="2" placeholder="paste a transfer offer (ssf://offer?…)" style="width:100%; box-sizing:border-box; margin-top:4px; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060; resize:none;">${esc(offerRedeemRaw)}</textarea>
-      <div style="margin-top:4px;"><button type="button" data-venture-action="offer-check" style="${pill}">🔎 CHECK OFFER</button></div>`;
+      <textarea id="offer-redeem-input" rows="2" placeholder="paste a transfer offer (ssf://offer?…) or a company's link (ssf://company?…)" style="width:100%; box-sizing:border-box; margin-top:4px; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060; resize:none;">${esc(offerRedeemRaw)}</textarea>
+      <div style="margin-top:4px;"><button type="button" data-venture-action="offer-check" style="${pill}">🔎 LOOK</button></div>`;
   }
   const redeemBlock = `
-    <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">REDEEM AN OFFER</div>
+    <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">PASTE AN OFFER OR A LINK</div>
     ${redeemBody}
     <div style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(offerRedeemNote)}</div>`;
 
@@ -11701,24 +11321,22 @@ function renderVenturesApp(): void {
          .join("")}`
     : "";
 
-  view.innerHTML = `
-    <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95);">YOUR STAKES</div>
-    ${rows.length ? rows.join("") : '<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px;">No stakes yet. Own a module? Sign a Charter below. Otherwise ask a founder to transfer you shares — any share makes you a full co-owner.</div>'}
-    <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">REAL ESTATE</div>
+  paint(view, `
+    <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95);">YOUR COMPANIES</div>
+    ${companyRows()}
+    ${heading("REAL ESTATE")}
     ${deedRows.length ? deedRows.join("") : '<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px;">No deeds yet — modules you personally own list here after you visit them.</div>'}
     ${inboxBlock}
     ${redeemBlock}
-    ${foundBlock}
-    ${addBlock}
+    ${companyBlocks(here)}
     <div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">COMPANY</div>
     <div data-phone-app="treasury" role="button" tabindex="0" aria-label="Open the company Treasury"
       style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px; padding:8px 10px; border:1px solid rgba(212,168,75,0.25); border-radius:6px; cursor:pointer;">
       <span style="font-size:10px; font-weight:700; color:#f0c060;">🏦 TREASURY</span>
       <span style="font-size:9px; color:${TREASURY_MUTED};">board · proposals · funding ›</span>
     </div>
-  `;
+  `);
 }
-const CHARTER_TOTAL_SHARES_LABEL = 100;
 
 // ── 🤝 ROOM HOLDERS section (roomHolders.ts) — lives in the ACCESS app ───────
 // Nobody is picked: every computer that has loaded this room holds a copy and
@@ -12158,10 +11776,9 @@ function setupSpacePhoneOverlay() {
       bringFindMeIntoView();
     }
     if (id === "ventures") {
-      ventureDetailId = "";
+      closeCompany();
       deedDetailRoomId = "";
       deedHandover = { to: "" };
-      offerAcceptAs = "";
       renderVenturesApp();
     }
     if (id === "bank") {
@@ -13734,7 +13351,7 @@ function setupNetworkDetailsPanel() {
             // 🔒 #141: do NOT substitute 'Local-Clone' for an absent owner —
             // manufacturing the marker is how an unset field became a grant.
             const ownerVal = (rMap.get("owner") as string) || "";
-            if (isLocalPlayerRoomOwner(ownerVal)) {
+            if (ownsOrMay(ownerVal, "build")) {
               yjsSync.doc.transact(() => {
                 rMap.set("name", newVal);
               });
@@ -14166,15 +13783,8 @@ function getRoomAccessMode(): AccessMode {
 }
 
 /** 🔒 #142: access mode is the lock-out surface — set it to `keyed` and nobody
- *  else gets in — so it belongs to the RAW deed holder, not to
- *  `isLocalPlayerRoomOwner`'s shareholder-extended set. `isVentureShareholder`
- *  reads the current room's own venture map entry, which is shape-checked and
- *  peer-written with nothing tying it to this room or its owner, so a
- *  fabricated office record used to carry the right to lock the room. It no
- *  longer does. The deed and the croupier election already sit here for the
- *  same reason. Cost, accepted deliberately: on a venture
- *  property only the deed holder sets access mode; shareholders keep room
- *  edits, docking and door policy. */
+ *  else gets in — so it belongs to the RAW deed holder, and to nobody that a
+ *  company lets build there (the split is at `ownsOrMay`). */
 function setRoomAccessMode(mode: AccessMode): void {
   if (!yjsSync || !currentRoomDeedIsMine()) return; // deed-holder-gated
   const rm = yjsSync.doc.getMap("roomInfo");
@@ -16289,8 +15899,8 @@ async function init() {
   setEditWorldProvider(() => world);
 
   // ── Room-edit owner gate (E2 of #25, plan §1), on S2's identity:
-  // isLocalPlayerRoomOwner accepts the local playerId and venture
-  // shareholders only — 🔒 #141 removed the legacy 'Local-Clone' owner, so
+  // ownsOrMay accepts the local player and whoever the company that the room
+  // is lent to lets build — 🔒 #141 removed the legacy 'Local-Clone' owner, so
   // pre-S2 rooms are now READ-ONLY for everyone. The reason string
   // resolves the owner's display name through the players map.
   // 🔒 The party's host-gated writes (a guest's wish may be tidied by the
@@ -16309,12 +15919,9 @@ async function init() {
       : `page-${Math.random().toString(36).slice(2, 12)}`,
   );
   // 🕹 #193: two authorities for the cabinet (#142's split, in the
-  // isLocalPlayerRoomOwner docblock). Curation — the game, the
-  // emulator files — is the edit gate's, shareholder-extended. Unseating
-  // P1 (EJECT, sitting down over a held seat) is the DEED holder's alone:
-  // a peer-written venture record can satisfy the edit gate, and nobody is
-  // taken off the controls on the strength of one. The seat is held under
-  // my identity from this page.
+  // ownsOrMay docblock). Curation — the game, the emulator files — is the
+  // edit gate's. Unseating P1 (EJECT, sitting down over a held seat) is the
+  // DEED holder's alone. The seat is held under my identity from this page.
   setArcadeHostPredicate(() => canEditRoom().ok);
   setArcadeEjectPredicate(() => currentRoomDeedIsMine());
   setArcadeIdentity(() => ({ pub: getIdentityPub(), name: getPlayerName() }));
@@ -16338,7 +15945,7 @@ async function init() {
     // 🔒 #141: an absent owner is NOT the legacy marker and grants nothing.
     const owner =
       (yjsSync.doc.getMap("roomInfo").get("owner") as string | undefined) ?? "";
-    return isLocalPlayerRoomOwner(owner)
+    return ownsOrMay(owner, "build")
       ? { ok: true }
       : { ok: false, reason: ownerGateRefusal(owner, "edit") };
   });
@@ -16348,10 +15955,9 @@ async function init() {
   setDeskOwnerCheck(() => canEditRoom());
 
   // 🎰🤖 #77B: elect the SOLE auto-croupier operator. Unlike the edit gate above
-  // (owner-equivalent — every venture shareholder passes), this is the RAW deed
-  // holder, so a personal/solo room has exactly ONE operator and no double-settle.
-  // Venture rooms make every shareholder owner ⇒ NO auto-operator; they keep
-  // the manual SPIN button. Offline (no sync) ⇒ we are the only client.
+  // (the owner and whoever a company lets build there), this is the RAW deed
+  // holder, so a room has exactly ONE operator and no double-settle.
+  // Offline (no sync) ⇒ we are the only client.
   // 🔒 #141: legacy rooms no longer make everyone owner (the wildcard is gone),
   // so currentRoomDeedIsMine already returns false for them. The explicit check
   // below is now redundant — kept because it states the intent directly and

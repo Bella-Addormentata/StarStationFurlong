@@ -1,28 +1,21 @@
 /**
  * 🔒 The room owner gate (#141) — extracted so it can be TESTED.
  *
- * The SHAREHOLDER-EXTENDED owner surfaces funnel through `isRoomOwner`. It
- * lived inside main.ts, which runs the whole client on import and so cannot
+ * It lived inside main.ts, which runs the whole client on import and so cannot
  * be loaded by a unit test — meaning the single most authority-bearing
  * predicate in the codebase had no coverage at all. It does now.
  *
- * 🔒 #142: this predicate does NOT decide every owner-gated surface. The
- * deed hand-over, the sole-croupier election and the room's access mode all
- * take main.ts's `currentRoomDeedIsMine()` — the RAW owner — because they
- * can hand a room away or lock it out, and the shareholder branch below rests
- * on a peer-written record that names neither this room nor its owner.
- * (Co-host accept/deny/revoke sat with them until rooms came to be served by
- * every computer that holds them, roomHolders.ts: nobody is picked now.)
+ * Two predicates. `isRoomOwner` is for what the owner does there and what a
+ * company that the module is lent to can let others do as well (companyBook.ts
+ * RIGHTS). `isDeedHolder` is for what can hand a room away or lock it out, and
+ * stays the owner's alone (#142).
  *
- * The authoritative split, surface by surface, is documented ONCE at
- * main.ts's `isLocalPlayerRoomOwner` (the wrapper that supplies this
- * predicate's live getters). Deliberately not repeated here: a second copy
- * is a second thing to forget when a surface moves, which is exactly how
- * this header once went on claiming a surface that had left.
+ * Which surface goes by which is documented ONCE, at main.ts's `ownsOrMay` (the
+ * wrapper that supplies the live getters). Deliberately not repeated here: a
+ * second copy is a second thing to forget when a surface moves.
  *
  * Dependencies arrive as an argument rather than by import, so a test can
- * state "this player, holding these shares" directly. main.ts keeps a
- * same-named wrapper that supplies its live getters.
+ * state "this player, let by the company" directly.
  *
  * ⚠️ WHAT THIS IS NOT. This decides what the LOCAL UI offers. It is not
  * write authorization: nothing authorizes a write to a room doc today, so a
@@ -50,20 +43,10 @@ export interface SignedOwner {
 export interface OwnerContext extends SignedOwner {
   /** The local player id, as written into `roomInfo.owner` since S2. */
   playerId: string;
-  /** True when we hold ANY share of the venture registered in this room.
-   *
-   *  #68's V1 owner rule makes joint owners owner-equivalent on the surfaces
-   *  this predicate decides — NOT "everywhere", which is what this line said
-   *  before #142 narrowed it. The deed hand-over, the croupier election and
-   *  the room's access mode take the raw deed holder instead; see main.ts's
-   *  `isLocalPlayerRoomOwner` for the full split.
-   *
-   *  ⚠️ Worth knowing at the point you SUPPLY this: whatever computes it
-   *  reads a peer-written record. main.ts's `isVentureShareholder` consults
-   *  the current room's own venture map entry, which is shape-checked only
-   *  and related to nothing about this room or its owner, so `true` here can
-   *  be a stranger's doing. That is why the split exists. */
-  isVentureShareholder: boolean;
+  /** Does the company that the module is lent to let us do what this is asked
+   *  for (companyBooks.ts letHere)? That goes by lines that its managers
+   *  signed, and by the word of the deed's owner that it is lent to them. */
+  companyLetsMe: boolean;
   /** 🔑 #79: does the owner's `players` entry carry our identity key, so the
    *  owner is this same player under the id of another computer? The deed's
    *  second way (`isDeedHolder`), and like there a FUNCTION: it resolves the
@@ -92,33 +75,13 @@ export interface OwnerContext extends SignedOwner {
  * again; until then the refusal is explained in the UI rather than left to
  * read as a bug (see `ownerGateRefusal`).
  *
- * ⚠️ THE LEGACY CHECK COMES FIRST, AHEAD OF BOTH GRANT BRANCHES.
- *
- * Ordering this after the shareholder branch looks equivalent and is not:
- * the venture branch does not consult `owner` at all, so a legacy room that
- * merely CONTAINS a venture record stayed writable, and the "read-only for
- * everyone" guarantee above was false.
- *
- * Worse than a doc mismatch — it handed every legacy room to the #142
- * attack. A venture office record is an unauthenticated peer write, so
- * planting one in a legacy room makes the planter a shareholder, and the
- * shareholder branch then returns owner authority over the very rooms this
- * change was meant to close. Retiring the wildcard would have moved the
- * takeover from "walk in" to "plant one record", not removed it.
- *
- * The cost of ordering it this way: a venture legitimately registered in a
- * legacy room BEFORE this change loses shareholder access along with
- * everyone else. Accepted — going forward that state is unreachable anyway,
- * since founding a venture requires a room you own and nobody owns a legacy
- * room now.
- *
  * 🔏 A signed deed comes before all of it: with one the room is not legacy,
  * whatever somebody has written over its owner.
  */
 export function isRoomOwner(owner: string, ctx: OwnerContext): boolean {
-  if (ctx.deedOwner !== undefined) return ctx.deedOwner !== null && (ctx.deedOwner === ctx.identityPub || ctx.isVentureShareholder);
+  if (ctx.deedOwner !== undefined) return ctx.deedOwner !== null && (ctx.deedOwner === ctx.identityPub || ctx.companyLetsMe);
   if (legacyOwnerMarker(owner)) return false;
-  return owner === ctx.playerId || ctx.isVentureShareholder || ctx.ownerHasMyKey(owner);
+  return owner === ctx.playerId || ctx.ownerHasMyKey(owner);
 }
 
 /**
@@ -161,11 +124,10 @@ export interface DeedContext extends SignedOwner {
  * Does the local player hold the DEED to a room whose `roomInfo.owner` is
  * `owner` — the right to hand the module away?
  *
- * Deliberately the RAW owner, not the shareholder-extended `isRoomOwner`: a
- * venture's co-owners get access to the property, not the right to sell it.
- * Since #142 this also decides the room's access mode, so it is the narrower
- * of the two authority predicates and the one that governs everything
- * irreversible.
+ * Deliberately the RAW owner, not `isRoomOwner`: a company that a module is
+ * lent to lets people build and fly there, and doesn't own it. This also
+ * decides the room's access mode (#142), so it is the narrower of the two
+ * authority predicates and the one that governs everything irreversible.
  *
  * Two ways to hold it, and the second is why `ownerKeyB64` exists: the owner
  * id may be our player id directly, or it may be an id whose `players` entry

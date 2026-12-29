@@ -47,12 +47,11 @@ export function hasDeedHere(roomId: string): boolean {
 // ── What this computer knows, for the list ──────────────────────────────────
 
 /** What a deed says. */
-export function moduleOf({ roomId, name, ventureId, ventureName, isOffice }: DeedEntry): Omit<MyModule, 'at'> {
+export function moduleOf({ roomId, name }: DeedEntry): Omit<MyModule, 'at'> {
   return {
     roomId,
     is: 'own',
     name: givenName(roomId, name),
-    venture: ventureId ? { id: ventureId, name: ventureName ?? '', ...(isOffice ? { office: true } : {}) } : undefined,
     pick: undefined,
   };
 }
@@ -162,7 +161,7 @@ export function learnModules(news: readonly ModuleNews[], { forgetMinted, file, 
   const pub = getIdentityPub();
   const arrived: string[] = [];
   for (const { now: module, before } of news) {
-    const { roomId, is, name, venture, pick, by } = module;
+    const { roomId, is, name, pick, by } = module;
     const minted = keptMint(roomId);
     if (is === 'building') {
       if (pick && !minted) keepMint(roomId, { ...pick, pub, elsewhere: true });
@@ -181,9 +180,6 @@ export function learnModules(news: readonly ModuleNews[], { forgetMinted, file, 
       learnDeed({
         roomId,
         name: name || 'Module',
-        ventureId: venture?.id,
-        ventureName: venture?.name,
-        isOffice: venture && venture.office === true,
         lastSeen: module.at,
         pub,
       });
