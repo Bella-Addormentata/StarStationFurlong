@@ -35,8 +35,9 @@ export const homesInOrder = (rows: readonly HomeRow[], filter: Pick<Filter, 'rea
     farther(one.at.way, other.at.way) || one.home.until - other.home.until || (homeKey(one.home) < homeKey(other.home) ? -1 : 1));
 
 export function homeRows(): HomeRow[] {
-  const whereIs = wayReader();
-  return homesNow().map((home) => ({ home, at: whereIs(home.at) }));
+  const all = homesNow();
+  const whereIs = all.length ? wayReader() : null;
+  return all.map((home) => ({ home, at: whereIs!(home.at) }));
 }
 
 // ── In words ─────────────────────────────────────────────────────────────────
