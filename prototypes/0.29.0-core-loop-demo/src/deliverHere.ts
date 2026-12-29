@@ -76,8 +76,8 @@ export function sendWithPrice(id: string, place: Place | null, now = Date.now())
 function at(place: Place, asked: Listing | undefined): Pick<Terms, 'region' | 'place'> {
   const spot = spotAt(place);
   if (!asked) return spot;
-  const { station, roomName } = asked.place;
-  return { region: asked.region, place: { ...spot.place, station: station || spot.place.station, roomName: spot.place.roomName || (asked.place.room === place.room ? roomName : '') } };
+  const { station, room, roomName } = asked.place;
+  return { region: asked.region, place: { ...spot.place, station: station || spot.place.station, ...(room === place.room && { roomName }) } };
 }
 
 /** So many units fewer are for sale of this one here; or it is over, if that was all that goes at a time. */

@@ -30,10 +30,12 @@ async function codeOf() {
   const asks = await import('./marketAsks');
   const deliver = await import('./deliverHere');
   const deliverUI = await import('./deliverUI');
+  const jobs = await import('./jobsHere');
+  const freight = await import('./freightHere');
   const movesDoc = await import('./movesDoc');
   const stations = await import('./stations');
   croupier.setRoomStateArrivedCheck(() => true);
-  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks, arms, asks, deliver, deliverUI, movesDoc, stations };
+  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks, arms, asks, deliver, deliverUI, jobs, freight, movesDoc, stations };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 
@@ -128,16 +130,18 @@ export class Trader {
   }
   /** …why it stays where it is, or null… */
   async lift(id: string): Promise<string | null> {
-    return this.as(async ({ arms }) => {
+    return this.as(async ({ arms, jobs }) => {
       if (!arms.jackInHand()) await arms.getJack();
       const got = await arms.pickUp(id, this.around());
+      jobs.noteJobs();
       return typeof got === 'string' ? got : null;
     });
   }
   async setDown(): Promise<{ id: string; got: Partial<Cargo>; came: boolean }> {
-    return this.as(async ({ arms }) => {
+    return this.as(async ({ arms, jobs }) => {
       const put = await arms.setDown(() => ({ x: made++ % 9, z: 3 }), this.around());
       if (typeof put === 'string') throw new Error(put);
+      jobs.noteJobs();
       return { id: put.id, got: some(put.got), came: put.came };
     });
   }
@@ -156,10 +160,12 @@ export class Trader {
 
   /** What goes on once a second, with a look at all the crates here. */
   tend(): void {
-    this.as(({ cratesDoc, cratesHere, deal, arms }) => {
+    this.as(({ cratesDoc, cratesHere, deal, arms, freight, jobs }) => {
       arms.settleMoves();
       cratesHere.settleCrates();
+      freight.tendFreight(() => () => false);
       deal.tendStall();
+      jobs.noteJobs();
       for (const crate of cratesDoc.crates()) deal.offersAt(crate);
     });
   }

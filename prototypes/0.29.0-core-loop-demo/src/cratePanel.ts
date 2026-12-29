@@ -20,7 +20,7 @@ import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
 import { contentsOf, fareOf } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
-import type { Listing } from './market';
+import { MOST_OPEN, type Listing } from './market';
 import { anyMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper } from './ore';
@@ -75,6 +75,9 @@ export interface Sending {
   asked: readonly Asked[];
   /** …and what is in it that is for sale where it goes. */
   sells: readonly Listing[];
+  /** 📋 Is it on the list of all that is to be brought, that everybody sees on MARKET (marketJobs.ts), or are as
+   *  many of theirs on that as can be? */
+  list: 'on' | 'off' | 'full';
 }
 
 export interface CrateState extends MovingState {
@@ -236,7 +239,7 @@ export function askedFor({ label }: Pick<Crate, 'label'>, me: string, { asked, c
 /** 📮 To say where it is sent, if there is any place to pick. (One that was sent somewhere else
  *  before may have none of these.) `pack`: 🛢️ out of that comes what whoever takes a gas can along gets, as there
  *  is no ore in one. */
-export function sending(crate: Pick<Crate, 'id' | 'label' | 'ore'>, { stops, calls, sells }: Sending, deals: readonly Deal[], pack = noOre()): string {
+export function sending(crate: Pick<Crate, 'id' | 'label' | 'ore'>, { stops, calls, sells, list }: Sending, deals: readonly Deal[], pack = noOre()): string {
   const { id, label, ore } = crate;
   const to = goesTo(label);
   const all = [...stops, ...(to && !stops.some(({ room }) => room === to.room) ? [to] : [])];
@@ -250,9 +253,16 @@ export function sending(crate: Pick<Crate, 'id' | 'label' | 'ore'>, { stops, cal
     to ? panelLine('Anybody can pick it up now, to take it there. It stays shut to who may not open it.') + sells.map((one) => panelLine(`🏷️ For sale there: ${unitsWords(one.units, one.good)}, ${priceWords(one)}. What others pay waits for you there.`)).join('')
       + (isGas ? paying(label.pays, moreOre(pack, fare), 'out of your pack') : paying(label.pays, ore, 'out of it'))
       : panelLine(`Then anybody who goes there can take it along for you.${deals.length > 0 ? ' It is no longer for sale here then, but there, for the same.' : ''}`),
+    to ? onTheList(list) : '',
     kept,
   ].join('');
 }
+
+/** 📋 …who gets to know that it is to be brought… */
+const onTheList = (list: Sending['list']): string => (list === 'off'
+  ? panelLine('Only who comes by here sees that it is to be brought.') + panelChips([panelChip('PUT IT ON MARKET, UNDER JOBS', 'list:on')])
+  : (list === 'on' ? panelLine('📋 It is on MARKET, under JOBS, for everybody to see.') : panelLine(`📋 It is not on MARKET yet: no more than ${MOST_OPEN} of yours can be under JOBS at a time.`, PANEL_BAD))
+    + panelChips([panelChip('TAKE IT OFF THERE', 'list:off')]));
 
 /** …and what whoever does that gets, as far as there is that much to give. */
 function paying(pays: OreCount | undefined, ore: Pick<OreCount, OreKind>, from: string): string {

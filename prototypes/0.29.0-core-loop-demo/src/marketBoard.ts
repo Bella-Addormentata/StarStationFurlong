@@ -27,7 +27,8 @@ import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
-  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsIn, termsProblem,
+  LONGEST, MOST_A_WEEK, MOST_OPEN, aboutOf, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, playerName, readBoard, signed,
+  termsIn, termsProblem,
   type Board, type Entry, type GoodKind, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
@@ -271,7 +272,7 @@ export function boardView(now = Date.now()): Board | null {
   const without = [...blocked].join();
   // (The same one again while nothing changed, as those who show it go by that.)
   if (s.shown?.of !== of || s.shown.without !== without) {
-    s.shown = { of, without, board: blocked.size ? { ...of, listings: of.listings.filter(({ seller }) => !blocked.has(seller)) } : of };
+    s.shown = { of, without, board: blocked.size ? { ...of, listings: of.listings.filter(({ seller }) => !blocked.has(seller)), jobs: of.jobs.filter(({ seller }) => !blocked.has(seller)) } : of };
   }
   return s.shown.board;
 }
@@ -465,7 +466,7 @@ function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
   const until = untilIn(days);
   const error = until === null ? `A LISTING STAYS UP FOR ${LONGEST / DAY} DAYS AT MOST.` : termsProblem(terms);
   if (until === null || error) return { ok: false, error: error! };
-  const others = myEntries().filter((entry) => entry.until > Date.now() && entry.id !== last?.id);
+  const others = myEntries().filter((entry) => aboutOf(entry) === 'listing' && entry.until > Date.now() && entry.id !== last?.id);
   if (others.filter(isOpen).length >= MOST_OPEN) return { ok: false, error: `YOU HAVE ${MOST_OPEN} LISTINGS UP. TAKE ONE BACK FIRST.` };
   if (others.length >= MOST_A_WEEK) return { ok: false, error: `YOU LISTED ${MOST_A_WEEK} THINGS IN A WEEK. TRY AGAIN TOMORROW.` };
   // (Who changes it may not have heard of all that was sold of it: that still counts then.)
@@ -514,6 +515,21 @@ export function endListing(id: string, how: 'sold' | 'back', rev?: number): List
   if (rev !== undefined && !session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
   return last && isOpen(last) && (rev === undefined || last.rev === rev) ? sign(endingEntry(last, how, Date.now(), signIdentity)) : { ok: false, error: 'THAT LISTING IS OVER.' };
+}
+
+/** So far may the clocks of two who sign one after the other be apart. */
+const CLOCKS_APART = 60 * 60_000;
+
+/** 📋 Sign something that is no listing as the player's word, for as long as an entry can stand (marketJobs.ts):
+ *  what is `in` it, and in place of which entry of theirs, if not of none. It comes `after` whatever was signed
+ *  at that time, by whichever clock. `state`: it is over with that. */
+export function tellBoard(about: Record<string, unknown>, { last, after = 0, state = 'open' }: { last?: Pick<Entry, 'id' | 'rev' | 'from'>; after?: number; state?: string } = {}): void {
+  const now = Date.now();
+  // (Whoever has a clock that is far ahead has the last word, for as long as that is.)
+  const from = Math.max(now, Math.min(after + 1, now + CLOCKS_APART), (last?.from ?? 0) + 1);
+  sign(signed({
+    v: 1, seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from, until: from + LONGEST, state, name: playerName(deps?.myName() ?? 'Clone'), ...about,
+  }, signIdentity));
 }
 
 export type { Listing };

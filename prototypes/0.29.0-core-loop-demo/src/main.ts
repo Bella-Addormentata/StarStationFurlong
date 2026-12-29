@@ -381,6 +381,7 @@ import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
 import { isSoldHere, tendPaid, tendStall } from "./dealHere";
 import { askWords, tendAsks } from "./marketAsks";
+import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
@@ -3398,7 +3399,7 @@ function tellWhatIsNew(): void {
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }

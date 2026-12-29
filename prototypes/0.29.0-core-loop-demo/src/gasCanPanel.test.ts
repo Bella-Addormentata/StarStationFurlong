@@ -24,7 +24,7 @@ const can = (inside: Partial<Cargo> = {}, by = ann, more: Partial<CrateLabel> = 
 const tanks = (has: Partial<Record<Fluid, number>> = {}, more: Partial<Record<Fluid, Partial<TanksFor>>> = {}): TanksFor[] =>
   FLUIDS.map(({ kind }) => ({ kind, has: has[kind] ?? 0, holds: has[kind] === undefined ? 0 : 2000, out: has[kind] ?? 0, room: has[kind] === undefined ? 0 : 2000 - has[kind], ...more[kind] }));
 /** These are the stops to pick from. */
-const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room }) => room), asked: [], sells: [] });
+const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room }) => room), asked: [], sells: [], list: 'off' });
 /** Ann at an empty can of Ann’s own, in a module without tanks; as much fits as `over.fits` says. */
 const at = (over: Partial<GasCanState> = {}): GasCanState =>
   ({ can: can(), me: ann.key, tanks: tanks(), edits: true, beside: [], fits: () => 0, left: Infinity, part: 'all', refused: '', people: [], sends: to(), pack: noOre(), lift: false, away: false, deals: [], ...over });
@@ -171,7 +171,7 @@ describe('what else can be done with it', () => {
     // Before it goes anywhere there is nothing to say, whatever is in the pack.
     expect(pays({ sends: to(moon), pack: oreOf({ iron: 12 }) })).toEqual([]);
     expect(pays({ ...sent({}), pack: oreOf({ iron: 12, ice: 5 }) })).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);
-    expect(words({ ...sent({}), pack: oreOf({ iron: 12 }) })).toMatch(/WHOEVER TAKES IT THERE GETS, out of your pack NOTHING 5 IRON ORE 10 IRON ORE$/);
+    expect(words({ ...sent({}), pack: oreOf({ iron: 12 }) })).toMatch(/WHOEVER TAKES IT THERE GETS, out of your pack NOTHING 5 IRON ORE 10 IRON ORE Only who comes by here sees that it is to be brought\. PUT IT ON MARKET, UNDER JOBS$/);
     // What is with it already counts as well: the owner may give more of that, or something else.
     const paid = { ...sent({ iron: 5 }, { pays: oreOf({ iron: 5 }) }), pack: oreOf({ iron: 6, ice: 9 }) };
     expect([pays(paid), picked(paid)]).toEqual([['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5'], ['part:all', 'for:nobody', 'send:moon-dock', 'pay:iron:5']]);

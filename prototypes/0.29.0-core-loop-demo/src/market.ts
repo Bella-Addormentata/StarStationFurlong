@@ -114,6 +114,9 @@ export interface Terms {
   asks?: string;
 }
 
+/** Where something is, or goes. */
+export type Where = Pick<Terms, 'region' | 'place'>;
+
 export interface Listing extends Terms {
   seller: string;
   /** What the seller was called. */
@@ -145,7 +148,7 @@ export function costOf({ price, units, least }: Pick<Terms, 'price' | 'units' | 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MOST_UNITS;
 const isText = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most;
 /** An object with these fields and no others: any more may mean that it isn't what it looks like. */
-const hasJust = (value: unknown, fields: readonly string[]): value is Record<string, unknown> =>
+export const hasJust = (value: unknown, fields: readonly string[]): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && fields.every((field) => field in value);
 
 /** What is wrong with these terms, for whoever sets them, or null. Every reader goes by the same. */
@@ -164,10 +167,13 @@ export function termsProblem(terms: unknown): string | null {
   if (most % lot !== 0 || from % lot !== 0) return `AT THAT PRICE IT GOES IN LOTS OF ${lot}.`;
   if (from > most) return 'THE LEAST CANNOT BE MORE THAN ALL OF IT.';
   if ((most / lot) * pay > MOST_UNITS) return 'THAT IS TOO MUCH FOR ONE LISTING.';
-  if (!isText(region, MAX_PLACE) || !region) return 'IT NEEDS A PLACE.';
-  if (!hasJust(place, ['room', 'roomName', 'station', 'stationName']) || !place.room) return 'IT NEEDS A PLACE.';
-  if (![place.room, place.station].every((id) => isText(id, MAX_ID)) || ![place.roomName, place.stationName].every((name) => isText(name, 2 * MAX_PLACE))) return 'IT NEEDS A PLACE.';
-  return null;
+  return saysWhere({ region, place }) ? null : 'IT NEEDS A PLACE.';
+}
+/** Is that a place, as an entry says it? */
+export function saysWhere(at: { region: unknown; place: unknown }): at is Where {
+  const { region, place } = at;
+  return isText(region, MAX_PLACE) && region !== '' && hasJust(place, ['room', 'roomName', 'station', 'stationName']) && place.room !== ''
+    && [place.room, place.station].every((id) => isText(id, MAX_ID)) && [place.roomName, place.stationName].every((name) => isText(name, 2 * MAX_PLACE));
 }
 const TERMS = ['side', 'good', 'units', 'price', 'least', 'region', 'place'] as const;
 
@@ -205,6 +211,9 @@ export function newListingId(): string {
 }
 
 export const isOpen = ({ state }: Pick<Entry, 'state'>): boolean => state === 'open';
+/** What an entry is about: a listing, or 📋 something that is to be brought somewhere, or what became of that
+ *  (marketJobs.ts). */
+export const aboutOf = (entry: Signed): 'listing' | 'job' | 'brings' => ('job' in entry ? 'job' : 'brings' in entry ? 'brings' : 'listing');
 export const listingKey = ({ seller, id }: Pick<Entry, 'seller' | 'id'>): string => `${seller}:${id}`;
 /** Where an entry is filed: each revision has a place of its own, and so has the end, which would
  *  be lost otherwise where another computer of the seller's made the same revision open. */
@@ -238,19 +247,22 @@ export function entryBytes(entry: object): Uint8Array {
   return new TextEncoder().encode(canonicalJson(['ssf-market-entry:v1', rest]));
 }
 
-type Signer = (bytes: Uint8Array) => string;
+export type Signer = (bytes: Uint8Array) => string;
 
-const signed = (entry: Omit<Entry, 'sig'> & Record<string, unknown>, sign: Signer): Signed => ({ ...entry, sig: sign(entryBytes(entry)) });
+export const signed = (entry: Omit<Entry, 'sig'> & Record<string, unknown>, sign: Signer): Signed => ({ ...entry, sig: sign(entryBytes(entry)) });
 
 /** The names of a place, as short lines. */
-const named = (place: Spot): Spot => ({
+export const named = (place: Spot): Spot => ({
   ...place, roomName: peerName(place.roomName, MAX_PLACE, 'a room'), stationName: peerName(place.stationName, MAX_PLACE, 'a station'),
 });
+export const playerName = (name: string): string => peerName(name, MAX_NAME, 'Clone');
+/** Is that text, no longer than a player's name can be? */
+export const isName = (value: unknown): value is string => isText(value, 2 * MAX_NAME);
 
 /** The entry that lists this. */
 export function listingEntry(head: Pick<Entry, 'seller' | 'id' | 'rev' | 'from' | 'until'> & { sold?: number }, name: string, terms: Terms, sign: Signer): Signed {
   const { seller, id, rev, from, until, sold = 0 } = head;
-  return signed({ v: 1, seller, id, rev, from, until, ...(sold > 0 && { sold }), state: 'open', name: peerName(name, MAX_NAME, 'Clone'), ...terms, place: named(terms.place) }, sign);
+  return signed({ v: 1, seller, id, rev, from, until, ...(sold > 0 && { sold }), state: 'open', name: playerName(name), ...terms, place: named(terms.place) }, sign);
 }
 
 /** The entry that ends a listing for good. It stands as long as an entry can, and so for longer than
@@ -264,14 +276,14 @@ const LISTED = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'na
 /** The listing in an entry, or null for one that this version of the game can't read. */
 export function asListing(entry: Signed): Listing | null {
   const { sold = 0, sent, asks, ...rest } = entry;
-  if (!hasJust(rest, LISTED) || entry.v !== 1 || !isOpen(entry) || !isText(entry.name, 2 * MAX_NAME)) return null;
+  if (!hasJust(rest, LISTED) || entry.v !== 1 || !isOpen(entry) || !isName(entry.name)) return null;
   const about = { ...(sent !== undefined && { sent }), ...(asks !== undefined && { asks }) } as Pick<Terms, 'sent' | 'asks'>;
   const terms = { ...Object.fromEntries(TERMS.map((field) => [field, entry[field]])), ...about };
   if (termsProblem(terms) !== null || !Number.isSafeInteger(sold) || (sold as number) < 0) return null;
   const { side, good, units, price, least, region, place } = terms as unknown as Terms;
   const { seller, id, rev, from, until, name } = entry;
   return {
-    seller, id, rev, from, until, sold: sold as number, name: peerName(name, MAX_NAME, 'Clone'), side, good, units, price: { ...price }, least, region,
+    seller, id, rev, from, until, sold: sold as number, name: playerName(name), side, good, units, price: { ...price }, least, region,
     place: named(place), ...about,
   };
 }
@@ -306,6 +318,8 @@ export const isTooFar = (entry: Entry, now: number): boolean => entry.from > now
 export interface Board {
   /** What there is to see, the newest first. */
   listings: Listing[];
+  /** 📋 …and of what is to be brought somewhere, and what became of that (marketJobs.ts). */
+  jobs: Signed[];
   /** The last entry of each of this player's own listings, the ended ones too. */
   mine: Signed[];
   /** The entries that any game may clear away, by where they are filed. */
@@ -326,6 +340,15 @@ const byLuck = (one: Entry, other: Entry): number => (one.sig < other.sig ? -1 :
 /** Does the first of these two entries of one listing count, and not the other? The last revision
  *  does, and before any that is open the end. */
 export const outdoes = (entry: Entry, other: Entry): boolean => (isOpen(entry) !== isOpen(other) ? isOpen(other) : entry.rev > other.rev);
+
+/** So many of each kind count of one player at a time: of those that are open, and of those that are over. */
+const SHARES = [
+  { of: (entry: Signed) => aboutOf(entry) === 'listing' && isOpen(entry), share: MOST_OPEN },
+  { of: (entry: Signed) => aboutOf(entry) === 'listing' && !isOpen(entry), share: MOST_A_WEEK },
+  { of: (entry: Signed) => aboutOf(entry) === 'job' && isOpen(entry), share: MOST_OPEN },
+  { of: (entry: Signed) => aboutOf(entry) === 'job' && !isOpen(entry), share: MOST_A_WEEK },
+  { of: (entry: Signed) => aboutOf(entry) === 'brings', share: MOST_A_WEEK },
+];
 
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
  *  clock that says `now`. */
@@ -350,9 +373,9 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   const byDate = (one: Entry, other: Entry): number => Number(isEarly(one)) - Number(isEarly(other));
 
   const board: Signed[] = [];
-  for (const [open, share] of [[true, MOST_OPEN], [false, MOST_A_WEEK]] as const) {
+  for (const { of, share } of SHARES) {
     const counts = new Map<string, number>();
-    const ranked = [...last.values()].filter((entry) => isOpen(entry) === open).sort((one, other) => byDate(one, other) || byEnd(one, other)).map((entry) => {
+    const ranked = [...last.values()].filter(of).sort((one, other) => byDate(one, other) || byEnd(one, other)).map((entry) => {
       // How many of its seller's come before it.
       const rank = counts.get(entry.seller) ?? 0;
       counts.set(entry.seller, rank + 1);
@@ -370,8 +393,10 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   }
 
   board.sort((one, other) => other.from - one.from || byEnd(one, other));
+  const [listed, jobs] = [[] as Signed[], [] as Signed[]];
+  for (const entry of board) if (entry.until > now && entry.from <= now + GRACE) (aboutOf(entry) === 'listing' ? listed : jobs).push(entry);
   return {
-    listings: board.filter((entry) => entry.until > now && entry.from <= now + GRACE).map(asListing).filter((listing) => listing !== null),
+    listings: listed.map(asListing).filter((listing) => listing !== null), jobs,
     mine: board.filter(({ seller }) => seller === me),
     prune,
     rightClock,
