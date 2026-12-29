@@ -6,17 +6,17 @@ import type { Crate } from './crates';
 import { priceOf, type GoodKind } from './market';
 import { noMaterials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
-import { buying, paidNews, plateSale, selling, wantsOf, type Deal } from './stallPanel';
+import { buying, ownOf, paidNews, plateSale, selling, wantsOf, type Deal } from './stallPanel';
 
 const ID = 'abcdefghij-1';
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (html: string): string[] => [...html.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
-type Over = { good?: GoodKind; units?: number; pay?: [number, GoodKind]; each?: number; least?: number; most?: number; left?: number; there?: number };
-function deal({ good = 'iron', units = 20, pay: [pay, against] = [1, 'copper'], each = 2, least = each, most = units, left = units, there = 50 }: Over = {}): Deal {
+type Over = { good?: GoodKind; units?: number; pay?: [number, GoodKind]; each?: number; least?: number; most?: number; left?: number; there?: number; needs?: Deal['needs'] };
+function deal({ good = 'iron', units = 20, pay: [pay, against] = [1, 'copper'], each = 2, least = each, most = units, left = units, there = 50, needs = null }: Over = {}): Deal {
   const place = { room: 'store', roomName: 'Store', station: 'dock', stationName: 'Dock' };
   const listing = { seller: 'ann-key', id: ID, rev: 3, from: 1, until: 9, sold: 0, name: 'Ann', side: 'sell', good, units, price: priceOf(against, pay, each), least, region: 'here', place };
-  return { listing: listing as Deal['listing'], left, there, most };
+  return { listing: listing as Deal['listing'], left, there, most, needs };
 }
 
 describe('what is for sale', () => {
@@ -36,6 +36,21 @@ describe('what is for sale', () => {
     expect(lacks({ good: 'beam', each: 1, pay: [2, 'plate'] })).toBe('You need 2 hull plates in a crate of your own on the floor here, and room in such a crate for 1 steel beam.');
     expect(lacks({ pay: [2, 'plate'], each: 3 })).toBe('You need 2 hull plates in a crate of your own on the floor here, and room in your pack for 3 iron ore.');
     expect(lacks({ there: 1, least: 6 })).toBe('No less than 6 at a time. Only 1 of that is here now, and 6 is the least that you can buy.');
+  });
+
+  it('🛢️ says it of what goes into tanks, too', () => {
+    const gas = { good: 'oxygen', units: 4000, each: 20, pay: [1, 'ice'], there: 1000 } satisfies Over;
+    const html = buying([deal({ ...gas, least: 100, most: 1000 })]);
+    expect(words(html)).toBe('🏷️ FOR SALE: 1 ice for each 20 oxygen. 1,000 left. No less than 100 at a time. BUY 100 OXYGEN FOR 5 ICE BUY 200 OXYGEN FOR 10 ICE BUY 1,000 OXYGEN FOR 50 ICE What you put in below is a present, and pays for nothing.');
+    expect(buttons(html).map(wantsOf)).toEqual([100, 200, 1000].map((units) => ({ id: ID, rev: 3, units, good: 'oxygen', cost: units / 20, against: 'ice' })));
+    expect(words(buying([deal({ good: 'carbondioxide', each: 1, pay: [1200, 'hydrogen'], units: 1 })]))).toContain('FOR SALE: 1,200 hydrogen for each 1 CO₂. 1 left. BUY 1 CO₂ FOR 1,200 HYDROGEN');
+    expect(plateSale([deal({ ...gas, each: 1001, pay: [1000, 'hydrogen'] })])).toBe('1,001 O2 FOR 1,000 H2');
+    const lacks = (over: Over): string => words(buying([deal({ ...gas, most: 0, ...over })])).split(' left. ')[1]!.replace(' What you put in below is a present, and pays for nothing.', '');
+    expect(lacks({ needs: 'can' })).toBe('You need 1 ice in your pack, and room in a gas can of your own here for 20 oxygen. PUT DOWN A GAS CAN OF YOUR OWN');
+    expect(lacks({ pay: [7, 'water'] })).toBe('You need 7 water in a gas can of your own here, and room in another one for 20 oxygen.');
+    expect(lacks({ good: 'beam', each: 1, needs: 'crate' })).toBe('You need 1 ice in your pack, and room in a crate of your own on the floor here for 1 steel beam. PUT DOWN A CRATE OF YOUR OWN');
+    expect(lacks({ there: 10, needs: 'can' })).toBe('Only 10 of that are here now, and 20 is the least that you can buy.');
+    expect([...buttons(buying([deal({ ...gas, most: 0, needs: 'can' })])), 'own:crate', 'own:', 'own:sack', 'out:can'].map(ownOf)).toEqual(['can', 'crate', null, null, null]);
   });
 
   it('knows its own buttons from others', () => {
@@ -64,11 +79,11 @@ describe('what is for sale', () => {
     expect(own).toContain('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 20 left. Others buy it here without you.');
     expect([own, says('ann-key', 'all')].map((text) => text.includes('Once a friend of yours can open this crate, it is kept for them'))).toEqual([true, false]);
     expect([own, says('ann-key', 'all')].map((text) => [text.includes('BUY'), text.includes('nobody has to pay for it')])).toEqual([[false, false], [false, true]]);
-    expect(selling([], true)).toBe('');
+    expect(selling([], crate('all'))).toBe('');
   });
 });
 
 it('tells the seller what waits for them', () => {
-  expect(paidNews(oreOf({ copper: 1 }))).toBe('🏷️ Others bought from your crates here: 1 copper ore waits for you, on the PACK page of your phone.');
-  expect(paidNews({ ...oreOf({ copper: 4 }), beam: 2 })).toBe('🏷️ Others bought from your crates here: 4 copper ore and 2 steel beams wait for you, on the PACK page of your phone.');
+  expect(paidNews(oreOf({ copper: 1 }))).toBe('🏷️ Others bought from you here: 1 copper ore waits for you, on the PACK page of your phone.');
+  expect(paidNews({ ...oreOf({ copper: 4 }), beam: 2, oxygen: 1200 })).toBe('🏷️ Others bought from you here: 4 copper ore, 2 steel beams and 1,200 oxygen wait for you, on the PACK page of your phone.');
 });

@@ -36,7 +36,7 @@ import { button, el, line, listOf, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
 import { newSaleNo } from './marketSales';
-import { MOST_AT_ONCE, canCarry, isAtCrate } from './stall';
+import { isFluid, mostAtOnce, tooMuch } from './stall';
 import { flightTo, spotHere, wayReader } from './marketWay';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 
@@ -230,7 +230,9 @@ export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | nu
   if (!(least >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
   if (side === 'sell' && units > has(good)) return `YOU CAN LIST ${amount(has(good), good)} AT MOST.`;
   const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place };
-  return termsProblem(terms) ?? (isAtCrate(terms) && !canCarry(terms) ? `NOBODY CARRIES MORE THAN ${MOST_AT_ONCE} UNITS AT A TIME. LET IT GO IN SMALLER PARTS.` : terms);
+  const problem = termsProblem(terms);
+  const heavy = problem === null && side === 'sell' ? tooMuch(terms) : null;
+  return problem ?? (heavy ? `NOBODY CARRIES MORE THAN ${amount(mostAtOnce(heavy), heavy)} AT A TIME. LET IT GO IN SMALLER PARTS.` : terms);
 }
 
 export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarketApp {
@@ -445,8 +447,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   /** How one gets there, and what to do then. */
   function howWords({ listing, at: { way } }: Row): string {
-    const trade = listing.side === 'sell' ? (isAtCrate(listing) ? 'YOU BUY IT THERE, AT THE CRATE.' : 'THE TRADE IS MADE THERE, WITH THE SELLER.') : `BRING THEM ${codeOf(listing.good)} THERE.`;
-    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. ${isAtCrate(listing) ? 'YOU BUY IT AT THE CRATE.' : 'THE TRADE IS MADE WITH THE SELLER.'}` : `THEY WANT IT HERE, IN THIS ROOM.`;
+    const at = isFluid(listing.good) ? 'GAS CAN' : 'CRATE';
+    const trade = listing.side === 'sell' ? `YOU BUY IT THERE, AT THE ${at}.` : `BRING THEM ${codeOf(listing.good)} THERE.`;
+    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. YOU BUY IT AT THE ${at}.` : `THEY WANT IT HERE, IN THIS ROOM.`;
     if (way === 'station') return `IT IS ON THIS STATION. YOU CAN WALK THERE. ${trade}`;
     if (way === 'ferry') return `A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
     if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
@@ -573,7 +576,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const end = (as: 'sold' | 'back', words: string): void => {
         const result = endListing(one.id, as);
         // (What went at a crate is told by the game itself, sale by sale: dealHere.ts.)
-        if (result.ok && as === 'sold' && !isAtCrate(one)) tellSale(one.id, newSaleNo(), { good: one.good, units: one.units, against: one.price.good, cost: payFor(one), at: Date.now() });
+        if (result.ok && as === 'sold' && one.side === 'want') tellSale(one.id, newSaleNo(), { good: one.good, units: one.units, against: one.price.good, cost: payFor(one), at: Date.now() });
         said = result.ok ? words : result.error;
         refresh();
       };

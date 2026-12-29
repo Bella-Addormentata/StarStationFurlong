@@ -53,10 +53,12 @@ export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ??
 /** What so many of a kind are called. */
 export const cargoName = ({ one, many }: CargoInfo, units: number): string => (units === 1 ? one : many);
 
+/** "12 iron ore", "8 steel beams" and so on, of each kind that there is any of. */
+export const cargoPiles = (cargo: Cargo): string[] =>
+  CARGO.filter(({ kind }) => unitsOf(cargo, kind) > 0).map((info) => `${unitsOf(cargo, info.kind)} ${cargoName(info, unitsOf(cargo, info.kind))}`);
+
 /** "12 iron ore, 8 steel beams and 1 copper pipe"; '' for none at all. */
-export function cargoList(cargo: Cargo): string {
-  return listed(CARGO.filter(({ kind }) => unitsOf(cargo, kind) > 0).map((info) => `${unitsOf(cargo, info.kind)} ${cargoName(info, unitsOf(cargo, info.kind))}`));
-}
+export const cargoList = (cargo: Cargo): string => listed(cargoPiles(cargo));
 
 /** The building materials among it, as a room counts them… */
 export const partsIn = (cargo: Cargo): Materials => eachKind((part) => unitsOf(cargo, PARTS[part].kind));

@@ -17,7 +17,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAtHand, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
@@ -150,4 +150,16 @@ describe('something that one player gives another', () => {
     furnish({ ...piece('rail', 'sofa-back', 0, 0.6), footprintOverride: { x0: -6, x1: 6, z0: 0.45, z1: 0.75 } });
     expect(spotAtHand(world, sack)!.z).toBeLessThan(0.5);
   });
+});
+
+it('is not in front of what the player looks at, unless there is no other', () => {
+  const free = (sight?: Parameters<typeof spotFacingPlayer>[2]) => { const at = spotFacingPlayer(world, piece('new', 'gas-can'), sight); return at && [at.x, at.z]; };
+  const [west, east] = [{ x: -3, z: -0.5 }, { x: 3, z: -0.5 }];
+  // That is the nearest to a player in the middle of the room, and it is in the way of one who looks west.
+  expect([free(), free({ eye: me, anchor: east }), free({ eye: west, anchor: west })]).toEqual([[-1.5, -0.5], [-1.5, -0.5], [-1.5, -0.5]]);
+  expect([free({ eye: me, anchor: west }), free({ eye: west, anchor: me })]).toEqual([[-0.5, -1.5], [-0.5, -1.5]]);
+  // With tables all over but for two rows there is no other.
+  const row = Array.from({ length: 12 }, (_, i) => i - 5.5);
+  furnish(...row.flatMap((x) => row.filter((z) => Math.abs(z) > 1).map((z) => piece(`t${x}${z}`, 'lamp-table', x, z))));
+  expect([free(), free({ eye: { x: 6, z: 0 }, anchor: { x: -6, z: 0 } })]).toEqual([[-1.5, -0.5], [-1.5, -0.5]]);
 });

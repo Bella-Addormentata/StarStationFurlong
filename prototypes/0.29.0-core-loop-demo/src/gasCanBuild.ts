@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Crate } from './crates';
 import { paintPlate } from './crateBuild';
+import type { Offer } from './dealHere';
 import { goesTo } from './freight';
 import type { BuildCtx } from './furniture';
 import { fluidsIn, fullness } from './gasCan';
@@ -291,7 +292,7 @@ const PLATE = { wide: 0.5, tall: 0.18, w: 356, h: 128 } as const;
 const EMPTY = '#5b6270';
 
 interface CanLook {
-  show(can: Pick<Crate, 'label' | 'ore'> | undefined): void;
+  show(can: Pick<Crate, 'label' | 'ore'> | undefined, offers?: readonly Offer[]): void;
 }
 
 export function buildGasCan({ itemId, m, flat, place }: BuildCtx): void {
@@ -329,11 +330,11 @@ export function buildGasCan({ itemId, m, flat, place }: BuildCtx): void {
 
   let shown = '';
   const look: CanLook = {
-    show(can) {
+    show(can, offers) {
       const ore = can?.ore ?? noOre();
       stripe.color.set(fluidsIn({ ore })[0]?.css ?? EMPTY);
       needle.rotation.z = needleAt(fullness(ore));
-      const [words, sent] = [can ? canPlate(can) : (['', ''] as const), !!can && goesTo(can.label) !== null];
+      const [words, sent] = [can ? canPlate(can, offers) : (['', ''] as const), !!can && goesTo(can.label) !== null];
       if (words.join('\n') === shown) return;
       shown = words.join('\n');
       paintPlate(canvas.getContext('2d')!, PLATE, words, sent
@@ -347,7 +348,7 @@ export function buildGasCan({ itemId, m, flat, place }: BuildCtx): void {
 }
 
 /** Show what is in a can, and whose it is: an empty one with a blank plate for one that says nothing
- *  of itself. */
-export function showCan(item: THREE.Object3D, can: Pick<Crate, 'label' | 'ore'> | undefined): void {
-  item.traverse((part) => { (part.userData.canLook as CanLook | undefined)?.show(can); });
+ *  of itself. `offers`: 🏷️ what its owner sells of it (dealHere.ts). */
+export function showCan(item: THREE.Object3D, can: Pick<Crate, 'label' | 'ore'> | undefined, offers?: readonly Offer[]): void {
+  item.traverse((part) => { (part.userData.canLook as CanLook | undefined)?.show(can, offers); });
 }

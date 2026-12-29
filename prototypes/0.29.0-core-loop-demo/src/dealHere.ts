@@ -1,6 +1,6 @@
 /**
- * 🏷️ Buying at a crate, without its owner: what is for sale here (stall.ts), the deal itself, and
- * what others paid the player here.
+ * 🏷️ Buying at a crate, 🛢️ or a gas can, without its owner: what is for sale here (stall.ts), the deal
+ * itself, and what others paid the player here.
  *
  * The buyer's pack has it down first, what they pay and what they get at once (orePack.ts
  * exchange), and the room's records follow: right after, or on their next visit, should this one be
@@ -19,38 +19,39 @@
  * Pinned by dealHere.test.ts, and with several games by dealRandom.test.ts.
  */
 
-import type { Cargo, CargoKind } from './cargo';
-import { CRATE_LIMIT, isCrate, isTill, tillIdOf } from './crates';
+import type { Cargo } from './cargo';
+import { isCan, isCrate, isTill, tillIdOf } from './crates';
 import type { Crate, CrateLabel } from './crates';
 import { atOnce, countBy, crateCountOf, crateOf, crates, cratesVisit } from './cratesDoc';
 import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { getIdentityPub } from './keypair';
-import { asListing, costOf, entryKey, isOpen, listingKey, type Listing, type Signed } from './market';
+import { GOODS, asListing, costOf, entryKey, isOpen, listingKey, type GoodKind, type Listing, type Signed } from './market';
 import { boardView, endListing, entriesBy, myEntries, onBoardChange, relistLeft, tellSale, toldOf, wantBoard } from './marketBoard';
 import type { Deal } from './marketSales';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import { exchange, packRoom, readPack, type Leg } from './orePack';
 import { bayWith } from './racksHere';
-import { canCarry, cargoOf, intoThese, isAtCrate, isCargo, isPart, isStock, leftOf, mostOf, outOfThese, soldSince, type Purse } from './stall';
+import { cargoOf, intoThese, isFor, isStock, keptIn, leftOf, mostOf, outOfThese, roomIn, soldSince, tooMuch, type KeptIn, type Purse } from './stall';
 import { dropSold, dropSoldBefore, hang, hangsHere, lastOfEach, noteSold, soldHere, tell as tellStall } from './stallDoc';
 import { alongIn, alongOut, noteAtRack, noteGiven } from './warehouseHere';
 
 // ── What is for sale here ────────────────────────────────────────────────────
 
-/** Something that is for sale at the crates here. */
+/** Something that is for sale at the crates and gas cans here. */
 export interface Offer {
-  listing: Listing & { good: CargoKind; price: { good: CargoKind } };
+  listing: Listing;
   /** Units that are still for sale… */
   left: number;
-  /** …and that are in the seller's crates here. */
+  /** …and that are in the seller's crates here, or cans. */
   there: number;
 }
 
-/** The crates here that a player sells out of. */
-const cratesOf = (key: string): Crate[] => crates().filter((crate) => crate.label.by.key === key && isStock(crate));
-const inThem = (key: string, kind: CargoKind): number => cratesOf(key).reduce((sum, { ore }) => sum + (ore[kind] ?? 0), 0);
+/** The crates here that a player sells this good out of, 🛢️ or the gas cans. */
+const stockOf = (key: string, kind: GoodKind): Crate[] => crates().filter((crate) => crate.label.by.key === key && isFor(crate.id, kind) && isStock(crate));
+/** How much of it there is in those. */
+export const unitsHere = (key: string, kind: GoodKind): number => stockOf(key, kind).reduce((sum, { ore }) => sum + (ore[kind] ?? 0), 0);
 
 /** Units of this one that were ever sold here. */
 const soldEver = (listing: Pick<Listing, 'seller' | 'id'>): number => countBy(tillIdOf(buildRoomId(), listing), () => true).tally ?? 0;
@@ -60,18 +61,17 @@ const lastHere = (sellers: ReadonlySet<string>): Signed[] => [...lastOfEach(hang
 
 function offerOf(entry: Signed, now: number): Offer | null {
   const listing = isOpen(entry) && entry.until > now ? asListing(entry) : null;
-  if (!listing || listing.place.room !== buildRoomId() || !isAtCrate(listing) || !canCarry(listing)) return null;
-  const { good } = listing;
-  const [left, there] = [leftOf(listing, soldEver(listing)), isCargo(good) ? inThem(listing.seller, good) : 0];
-  return { listing: listing as Offer['listing'], left, there };
+  if (!listing || listing.side !== 'sell' || listing.place.room !== buildRoomId() || tooMuch(listing)) return null;
+  return { listing, left: leftOf(listing, soldEver(listing)), there: unitsHere(listing.seller, listing.good) };
 }
 
-/** What is for sale of whoever's crate this is, of what is in it: what they listed last comes last. */
+/** What is for sale of whoever's crate this is, or can, of what is in it: what they listed last comes last. */
 export function offersAt(crate: Pick<Crate, 'id' | 'label' | 'ore' | 'stands'>, now = Date.now()): Offer[] {
   if (!isStock(crate)) return [];
   return lastHere(new Set([crate.label.by.key])).map((entry) => offerOf(entry, now))
-    .filter((offer) => offer !== null && offer.left > 0 && (crate.ore[offer.listing.good] ?? 0) > 0)
-    .sort((one, other) => one!.listing.from - other!.listing.from) as Offer[];
+    .filter((offer) => offer !== null)
+    .filter(({ left, listing: { good } }) => left > 0 && isFor(crate.id, good) && (crate.ore[good] ?? 0) > 0)
+    .sort((one, other) => one.listing.from - other.listing.from);
 }
 
 /** How many units of what is listed there are left to buy here, if anybody here knows. */
@@ -82,29 +82,37 @@ export function leftHere({ seller, id }: Pick<Listing, 'seller' | 'id'>, now = D
 
 // ── Buying ───────────────────────────────────────────────────────────────────
 
-/** The player's own crates that building materials can go into as they buy them, or come out of: such
- *  as they would sell out of. (Not in a rack: the room may ask for a share of what goes into those,
- *  warehouseHere.ts.) */
-const ownCrates = (): Crate[] => cratesOf(getIdentityPub()).filter(({ id }) => !bayWith(id));
+/** The player's own crates that building materials can go into as they buy them, or come out of, 🛢️ or
+ *  their gas cans for what goes into tanks: such as they would sell out of. (Not in a rack: the room may
+ *  ask for a share of what goes into those, warehouseHere.ts.) */
+const ownFor = (kind: GoodKind): Crate[] => stockOf(getIdentityPub(), kind).filter(({ id }) => !bayWith(id));
+const roomInOwn = (kind: GoodKind): number => ownFor(kind).reduce((sum, one) => sum + roomIn(one, kind), 0);
 
 /** What the player has to pay with for this, and what they have room for. `ship`: units that the ship
  *  around it can still carry. (What goes into a pack is not aboard it any more, and what comes out of
- *  one is.) */
-function purseFor({ good, price }: Offer['listing'], ship: number): Purse {
-  const [pack, own] = [readPack(), ownCrates()];
-  const free = own.reduce((sum, { ore }) => sum + Math.max(0, CRATE_LIMIT - oreTotal(ore)), 0);
-  const [getsParts, paysParts] = [isPart(good), isPart(price.good)];
+ *  one is. What goes from one crate into another was aboard before.) */
+function purseFor({ good, price }: Listing, ship: number): Purse {
+  const [pack, gets, pays] = [readPack(), keptIn(good), keptIn(price.good)];
+  const free = gets === 'pack' ? 0 : roomInOwn(good);
   return {
-    has: (paysParts ? own.reduce((sum, { ore }) => sum + (ore[price.good] ?? 0), 0) : (pack as Cargo)[price.good]) ?? 0,
+    has: pays === 'pack' ? (pack as Cargo)[price.good] ?? 0 : ownFor(price.good).reduce((sum, { ore }) => sum + (ore[price.good] ?? 0), 0),
     fits(units, paid) {
-      const [toShip, toPack] = [paysParts ? 0 : paid, getsParts ? 0 : units];
-      return toShip - toPack <= ship && toPack - toShip <= packRoom(pack) && (!getsParts || units <= free + (paysParts ? paid : 0));
+      const [toShip, toPack] = [pays === 'pack' ? paid : 0, gets === 'pack' ? units : 0];
+      // (What they pay out of a crate leaves room for what they get. A gas can takes something else only once it is empty.)
+      return toShip - toPack <= ship && toPack - toShip <= packRoom(pack) && (gets === 'pack' || units <= free + (gets === 'crate' && pays === 'crate' ? paid : 0));
     },
   };
 }
 
 /** How many units of it the player can buy now, at the most. */
 export const canBuy = (offer: Offer, ship: number): number => (offer.listing.seller === getIdentityPub() ? 0 : mostOf(offer.listing, offer.left, offer.there, purseFor(offer.listing, ship)));
+
+/** Of what they would need one here, or another one, to have room for the least of it that they can buy: a crate
+ *  of their own, 🛢️ or a gas can; null for neither. */
+export function needsOwn({ listing: { good, least } }: Offer): Exclude<KeptIn, 'pack'> | null {
+  const kept = keptIn(good);
+  return kept !== 'pack' && roomInOwn(good) < least ? kept : null;
+}
 
 /** What they pressed: which revision of which listing, how many units of what, and what they were told
  *  that these cost. */
@@ -119,7 +127,7 @@ export interface Wants {
 
 export type Bought = { got: Cargo; paid: Cargo } | 'gone' | 'coming' | 'unsaved';
 
-/** Buy so much of what is for sale at this crate, for what it says there: all of that or nothing.
+/** Buy so much of what is for sale at this crate, or can, for what it says there: all of that or nothing.
  *  'gone': somebody else was first, or the seller has changed it, or it is too much for the player. `still`:
  *  are they at the crate even as their turn comes? */
 export async function buyAt(crateId: string, { id, rev, units, ...told }: Wants, ship: () => number, still = (): boolean => true, now = Date.now()): Promise<Bought> {
@@ -150,27 +158,29 @@ export async function buyAt(crateId: string, { id, rev, units, ...told }: Wants,
 type Move = Pick<Leg, 'id' | 'label' | 'way' | 'what' | 'along'>;
 
 /** All that moves then: the goods out of the seller's crates, this one first, and what is paid into
- *  the till, where they are counted. What is a building material comes out of the player's own
- *  crates, or goes into them. */
-function legsOf(crate: Crate, { good, price, seller, name, id, from }: Offer['listing'], units: number, cost: number): Leg[] | null {
-  const theirs = [crate, ...cratesOf(seller).filter((other) => other.id !== crate.id)];
+ *  the till, where they are counted. What never is in a pack comes out of the player's own crates, 🛢️ or
+ *  cans, or goes into them. */
+function legsOf(crate: Crate, { good, price, seller, name, id, from }: Listing, units: number, cost: number): Leg[] | null {
+  const theirs = [crate, ...stockOf(seller, good).filter((other) => other.id !== crate.id)];
   const goods = outOfThese(theirs, good, units);
-  const own = ownCrates();
-  const pays = isPart(price.good) ? outOfThese(own, price.good, cost) : [];
+  const pays = keptIn(price.good) === 'pack' ? [] : outOfThese(ownFor(price.good), price.good, cost);
   if (!goods || !pays) return null;
   // (There is room for the goods where the pay came out.)
-  const after = own.map((one) => ({ ...one, ore: lessOre(one.ore, cargoOf(price.good, pays.find(({ of }) => of.id === one.id)?.units ?? 0)) }));
-  const puts = isPart(good) ? intoThese(after, units) : [];
+  const after = ownFor(good).map((one) => ({ ...one, ore: lessOre(one.ore, cargoOf(price.good, pays.find(({ of }) => of.id === one.id)?.units ?? 0)) }));
+  const puts = keptIn(good) === 'pack' ? [] : intoThese(after, good, units);
   if (!puts) return null;
   const till: { id: string; label: CrateLabel } = { id: tillIdOf(buildRoomId(), { seller, id }), label: { by: { key: seller, name }, at: from, opens: [] } };
-  const out = (kind: CargoKind) => ({ of, units: n }: { of: Crate; units: number }): Move => ({ ...of, way: 'out', what: cargoOf(kind, n), along: alongOut(of.id, cargoOf(kind, n)) });
+  const out = (kind: GoodKind) => ({ of, units: n }: { of: Crate; units: number }): Move => ({ ...of, way: 'out', what: cargoOf(kind, n), ...(!isCan(of.id) && { along: alongOut(of.id, cargoOf(kind, n)) }) });
   const moves: Move[] = [
     ...goods.map(out(good)), ...pays.map(out(price.good)),
-    ...puts.map(({ of, units: n }): Move => ({ ...of, way: 'in', what: cargoOf(good, n), along: alongIn(of, cargoOf(good, n), null) })),
+    ...puts.map((put): Move => putIn(put, good)),
     { ...till, way: 'in', what: cargoOf(price.good, cost), along: { settles: units } },
   ];
   return moves.map(({ id: of, label, way, what, along }) => ({ id: of, label, way, what, along, known: (pack) => crateCountOf(of, pack) }));
 }
+
+const putIn = ({ of, units }: { of: Crate; units: number }, kind: GoodKind): Move =>
+  ({ ...of, way: 'in', what: cargoOf(kind, units), ...(!isCan(of.id) && { along: alongIn(of, cargoOf(kind, units), null) }) });
 
 // ── What others paid the player here ─────────────────────────────────────────
 
@@ -180,38 +190,37 @@ const tillsHere = (): Crate[] => crates().filter(({ id, label, ore }) => isTill(
 /** All that waits in there. */
 export const paidHere = (): Cargo => tillsHere().reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
 
-/** What the player took out of their tills: into the pack, or into crates, and what is still in there. */
+/** What the player took out of their tills: into the pack, or into crates and gas cans, and what is still in
+ *  there. */
 export interface Fetched {
   took: Cargo;
   rest: Cargo;
 }
 
-/** Take out what waits for them: ore and ice into the pack, as much as fits, and building materials into
- *  their own crates here. */
+/** Take out what waits for them: ore and ice into the pack, as much as fits, building materials into their own
+ *  crates here, 🛢️ and what goes into tanks into their gas cans. */
 export async function fetchPaid(): Promise<Fetched | 'coming' | 'unsaved'> {
   let took: Cargo = noOre();
   for (const { id } of tillsHere()) {
     const out = await takeAll(id, () => true);
     if (typeof out === 'string') return out;
-    const parts = await inTurn(() => partsOutOf(id));
-    if (typeof parts === 'string') return parts;
-    took = [out.took, parts].reduce<Cargo>((sum, one) => moreOre(sum, one), took);
+    const others = await inTurn(() => othersOutOf(id));
+    if (typeof others === 'string') return others;
+    took = [out.took, others].reduce<Cargo>((sum, one) => moreOre(sum, one), took);
   }
   return { took, rest: paidHere() };
 }
 
-function partsOutOf(id: string): Cargo | 'unsaved' {
+function othersOutOf(id: string): Cargo | 'unsaved' {
   let took: Cargo = noOre();
   const till = crateOf(id);
-  for (const [kind, units] of Object.entries(till?.ore ?? {}) as Array<[CargoKind, number]>) {
-    if (units < 1 || !isCargo(kind) || !isPart(kind)) continue;
-    const own = ownCrates();
-    const some = Math.min(units, own.reduce((sum, { ore }) => sum + Math.max(0, CRATE_LIMIT - oreTotal(ore)), 0));
-    const puts = some > 0 ? intoThese(own, some) : null;
+  for (const { kind } of GOODS) {
+    const some = keptIn(kind) === 'pack' ? 0 : Math.min(till?.ore[kind] ?? 0, roomInOwn(kind));
+    const puts = some > 0 ? intoThese(ownFor(kind), kind, some) : null;
     if (!puts) continue;
     const legs: Leg[] = [
       { id, label: till!.label, way: 'out', what: cargoOf(kind, some), known: (pack) => crateCountOf(id, pack) },
-      ...puts.map(({ of, units: n }): Leg => ({ id: of.id, label: of.label, way: 'in', what: cargoOf(kind, n), along: alongIn(of, cargoOf(kind, n), null), known: (pack) => crateCountOf(of.id, pack) })),
+      ...puts.map((put): Leg => ({ ...putIn(put, kind), known: (pack) => crateCountOf(put.of.id, pack) })),
     ];
     const done = exchange(legs, buildRoomId());
     if (!done) return 'unsaved';
@@ -271,14 +280,14 @@ const TOLD_AT_ONCE = 20;
 function isSale(id: string, { good, units, against, cost }: Deal, told: { units: number; cost: number }): boolean {
   const till = countBy(tillIdOf(buildRoomId(), { seller: getIdentityPub(), id }), () => true);
   const listing = lastHere(new Set([getIdentityPub()])).map(asListing).find((one) => one?.id === id);
-  return told.units + units <= (till.tally ?? 0) && isCargo(against) && told.cost + cost <= (till.in[against] ?? 0) && (!listing || listing.good === good);
+  return told.units + units <= (till.tally ?? 0) && told.cost + cost <= (till.in[against] ?? 0) && (!listing || listing.good === good);
 }
 
 function hangUp(now: number): void {
   const room = buildRoomId();
   const isForHere = (entry: Signed): boolean => isOpen(entry) && entry.until > now && asListing(entry)?.place.room === room;
   // Whoever has a crate here may have something for sale here, or has sold it.
-  const sellers = new Set(crates().filter(({ id, stands }) => (isCrate(id) || isTill(id)) && stands).map(({ label }) => label.by.key));
+  const sellers = new Set(crates().filter(({ id, stands }) => (isCrate(id) || isCan(id) || isTill(id)) && stands).map(({ label }) => label.by.key));
   const here = hangsHere(sellers);
   const known = new Set(here.map(listingKey));
   const heard = [...(sellers.has(getIdentityPub()) ? myEntries() : []), ...entriesBy(sellers)];

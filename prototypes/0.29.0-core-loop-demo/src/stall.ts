@@ -1,11 +1,11 @@
 /**
- * 🏷️ The stall: what is for sale out of the crates that stand in a room, and who may take how much
- * of it for what (step 3 of the market).
+ * 🏷️ The stall: what is for sale out of the crates and gas cans that stand in a room, and who may
+ * take how much of it for what (steps 3 and 4 of the market).
  *
  * A listing (market.ts) is the seller's signed word that anybody who comes to the room it names may
- * take so much of a good out of the crates that the seller has there, for that price. So nobody
- * has to write a price on a crate, and nobody but the seller can change one: the entry itself hangs
- * in the room (stallDoc.ts), where whoever comes in finds it, also without the board.
+ * take so much of a good out of the crates that the seller has there, 🛢️ or out of their gas cans, for
+ * that price. So nobody has to write a price on a crate, and nobody but the seller can change one: the
+ * entry itself hangs in the room (stallDoc.ts), where whoever comes in finds it, also without the board.
  *
  * What is paid goes into a till, which is a crate that nobody ever sees: one for each listing
  * (crates.ts tillIdOf). Along with that, each buyer counts there how many units they got for it (the
@@ -14,39 +14,46 @@
  * whatever was sold beyond that comes off its units.
  *
  * Ore and ice go through the pack. Building materials never do: they go from crate to crate, and
- * whoever buys them, or pays with them, needs one of their own in the room.
+ * whoever buys them, or pays with them, needs one of their own in the room. 🛢️ Nor do gases and water:
+ * those are poured from gas can to gas can.
  *
  * Pure: no DOM, no docs. Pinned by stall.test.ts, and with several games by dealRandom.test.ts.
  */
 
-import { CARGO, type Cargo, type CargoKind } from './cargo';
-import { CRATE_LIMIT, isCrate, type Crate } from './crates';
+import { CARGO, type Cargo } from './cargo';
+import { CRATE_LIMIT, isCan, isCrate, type Crate } from './crates';
 import { goesTo } from './freight';
+import { FLUIDS, fluidInfo, roomFor, type Fluid } from './gasCan';
 import { costOf, type GoodKind, type Listing, type Terms } from './market';
 import { noOre, oreTotal } from './ore';
 import { PACK_LIMIT } from './orePack';
 
-export const isCargo = (kind: GoodKind): kind is CargoKind => CARGO.some((one) => one.kind === kind);
-/** Is it a building material, which nobody ever has in their pack? */
-export const isPart = (kind: CargoKind): boolean => CARGO.some((one) => one.kind === kind && one.part !== undefined);
+/** What a player has a good in: their pack, or, as nobody ever has that in there, crates of their own
+ *  in the room for building materials, 🛢️ and gas cans for what goes into tanks. */
+export type KeptIn = 'pack' | 'crate' | 'can';
+export const keptIn = (kind: GoodKind): KeptIn => (isFluid(kind) ? 'can' : CARGO.some((one) => one.kind === kind && one.part !== undefined) ? 'crate' : 'pack');
+export const isFluid = (kind: GoodKind): kind is Fluid => FLUIDS.some((one) => one.kind === kind);
 
-/** Units that one player can carry off, or bring, at a time: a pack, or a crate, full. */
-export const MOST_AT_ONCE = Math.min(PACK_LIMIT, CRATE_LIMIT);
+/** Is a good sold out of something that is called this, or bought into it? */
+export const isFor = (id: string, kind: GoodKind): boolean => (isFluid(kind) ? isCan(id) : isCrate(id));
+
+/** Units of a good that one player can carry off, or bring, at a time: a pack, a crate or a gas can, full. */
+export const mostAtOnce = (kind: GoodKind): number => (isFluid(kind) ? fluidInfo(kind).holds : Math.min(PACK_LIMIT, CRATE_LIMIT));
 
 type Asked = Pick<Terms, 'side' | 'good' | 'units' | 'price' | 'least'>;
 
-/** Can it be bought at the crate, without the seller? What goes into tanks can't, nor what somebody
- *  only looks for. */
-export const isAtCrate = ({ side, good, price }: Pick<Terms, 'side' | 'good' | 'price'>): boolean => side === 'sell' && isCargo(good) && isCargo(price.good);
+/** Of which of the two nobody can carry as much at a time as the least that there is to take, or as that
+ *  costs; null for neither. */
+export function tooMuch(terms: Asked): GoodKind | null {
+  if (terms.least > mostAtOnce(terms.good)) return terms.good;
+  return (costOf(terms, terms.least) ?? Infinity) > mostAtOnce(terms.price.good) ? terms.price.good : null;
+}
 
-/** Can anybody carry the least of it that there is to take, and what it costs? */
-export const canCarry = (terms: Asked): boolean => terms.least <= MOST_AT_ONCE && (costOf(terms, terms.least) ?? Infinity) <= MOST_AT_ONCE;
-
-/** Is what its owner sells here taken out of this crate? Not if it is to be brought somewhere, nor if it
- *  is there for somebody: for the friends who can open it, or with what its owner left as they beamed
- *  out. */
+/** Is what its owner sells here taken out of this crate, 🛢️ or gas can? Not if it is to be brought
+ *  somewhere, nor if it is there for somebody: for the friends who can open it, or with what its owner left
+ *  as they beamed out. */
 export const isStock = ({ id, label, stands }: Pick<Crate, 'id' | 'label' | 'stands'>): boolean =>
-  isCrate(id) && stands && !goesTo(label) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
+  (isCrate(id) || isCan(id)) && stands && !goesTo(label) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
 
 /** How many units were sold that this revision doesn't know of, of so many that ever were. */
 export const soldSince = ({ sold }: Pick<Listing, 'sold'>, ever: number): number => Math.max(0, ever - sold);
@@ -63,7 +70,8 @@ export function leftOf(listing: Asked & Pick<Listing, 'sold'>, ever: number): nu
 export interface Purse {
   /** Units of what is asked that they have at hand. */
   has: number;
-  /** Is there room for so many units of the good, once they have paid so many for them? */
+  /** Is there room for so many units of the good, once they have paid so many for them? (Where there is,
+   *  there is for fewer of both.) */
   fits(units: number, paid: number): boolean;
 }
 
@@ -71,32 +79,38 @@ export interface Purse {
  *  they can pay for and carry off. 0 for less than the seller lets go. */
 export function mostOf(listing: Asked, left: number, there: number, { has, fits }: Purse): number {
   const { price, least } = listing;
-  for (let lots = Math.floor(Math.min(left, there) / price.for); lots > 0 && lots * price.for >= least; lots--) {
-    const [units, pay] = [lots * price.for, lots * price.pay];
-    if (pay <= has && fits(units, pay)) return units;
+  let [lots, tooMany] = [0, Math.min(Math.floor(Math.min(left, there) / price.for), Math.floor(has / price.pay)) + 1];
+  while (tooMany - lots > 1) {
+    const some = Math.floor((lots + tooMany) / 2);
+    if (fits(some * price.for, some * price.pay)) lots = some;
+    else tooMany = some;
   }
-  return 0;
+  return lots * price.for >= least ? lots * price.for : 0;
 }
 
 /** The amounts to pick from up to so many: the least, some more, and all of that. */
-export function amountsOf({ price, least }: Asked, most: number): number[] {
+export function amountsOf({ good, price, least }: Asked, most: number): number[] {
   if (most < least || most < 1) return [];
-  const some = Math.ceil(10 / price.for) * price.for;
+  const some = Math.ceil(mostAtOnce(good) / 5 / price.for) * price.for;
   return [...new Set([least, some, most])].filter((units) => units >= least && units <= most).sort((one, other) => one - other);
 }
 
 /** So many units of one kind, as a count of cargo. */
-export const cargoOf = (kind: CargoKind, units: number): Cargo => ({ ...noOre(), [kind]: units });
+export const cargoOf = (kind: GoodKind, units: number): Cargo => ({ ...noOre(), [kind]: units });
 
-/** Take so many units of a kind out of these crates, out of the first of them first: how many out of
- *  which; null if there aren't that many. */
-export function outOfThese<T extends { ore: Cargo }>(crates: readonly T[], kind: CargoKind, units: number): Array<{ of: T; units: number }> | null {
+/** Take so many units of a kind out of these crates, 🛢️ or gas cans, out of the first of them first: how
+ *  many out of which; null if there aren't that many. */
+export function outOfThese<T extends { ore: Cargo }>(crates: readonly T[], kind: GoodKind, units: number): Array<{ of: T; units: number }> | null {
   return spread(crates, ({ ore }) => ore[kind] ?? 0, units);
 }
 
+type Inside = Pick<Crate, 'ore' | 'owes'>;
+/** How many units of a kind there is room for in one of those that it goes into. */
+export const roomIn = (one: Inside, kind: GoodKind): number => (isFluid(kind) ? roomFor(one, kind) : Math.max(0, CRATE_LIMIT - oreTotal(one.ore)));
+
 /** …and put so many into these, as far as there is room in each. */
-export function intoThese<T extends { ore: Cargo }>(crates: readonly T[], units: number): Array<{ of: T; units: number }> | null {
-  return spread(crates, ({ ore }) => Math.max(0, CRATE_LIMIT - oreTotal(ore)), units);
+export function intoThese<T extends Inside>(crates: readonly T[], kind: GoodKind, units: number): Array<{ of: T; units: number }> | null {
+  return spread(crates, (one) => roomIn(one, kind), units);
 }
 
 function spread<T>(crates: readonly T[], most: (one: T) => number, units: number): Array<{ of: T; units: number }> | null {

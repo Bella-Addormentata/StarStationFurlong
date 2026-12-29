@@ -7,10 +7,12 @@
  */
 
 import { ARMS_UNITS } from './arms';
+import { MANY_CRATES } from './armsBar';
 import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
+import type { NotOut } from './cratesHere';
 import type { Offer } from './dealHere';
 import { whereToDig } from './digSites';
 import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
@@ -23,7 +25,7 @@ import { ORES, listed, oreAndMore, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
-import { buying, plateSale, selling, type Deal } from './stallPanel';
+import { plateSale, saleLines, type Deal } from './stallPanel';
 import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
 
@@ -116,6 +118,14 @@ export function leftForYou(crates: readonly Crate[], me: string): string {
 export const moveRefusal = (why: 'coming' | 'unsaved'): string => (why === 'coming'
   ? 'This room is still coming in: try again in a moment.'
   : 'Your pack cannot be saved in this browser, so everything stays where it is.');
+
+/** Why no crate was put out, 🛢️ no gas can, 🎁 no sack, 🤝 or no mat. */
+export const outRefusal = (why: NotOut, what: string): string => ({
+  coming: 'This room is still coming in: try again in a moment.',
+  bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
+  many: MANY_CRATES,
+  'no floor': what === 'mat' ? 'There is no free floor for a mat that both of you can get to.' : `There is no free floor for a ${what} here.`,
+}[why]);
 
 /** 🏬 What a button that puts something into a crate in a rack has with it (warehouse.ts quoteOf).
  *  `share`: what is asked of it there, undefined for one that is in none. */
@@ -240,7 +250,7 @@ export function cratePanelHtml(state: CrateState): string {
     goesLine(crate),
     fullBar(ore),
     insideLines(ore),
-    label.by.key === me ? selling(deals, label.opens === 'all') : mayOpen(label, me) ? '' : buying(deals),
+    saleLines(crate, deals, me),
     movingPart(state),
     label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, stops) : '',
     lifting(lift),

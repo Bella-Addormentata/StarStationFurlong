@@ -1,7 +1,8 @@
 /**
  * 🛢️ At a gas can: a small panel beside it says what is in it and who can open it, fills it out of
  * the module's tanks, empties it into them or into another can, and lets whose it is say who else
- * can open it, 📮 and where it is sent.
+ * can open it, 📮 and where it is sent. 🏷️ And whoever may not open it can buy there what its owner has
+ * listed on the market.
  *
  * What it says is gasCanPanel.ts's, and gasCanHere.ts does it.
  */
@@ -23,6 +24,7 @@ import type { Part } from './gasCanPanel';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre } from './ore';
+import { buyingAt } from './stallUI';
 
 /** A hose reaches this far from one can to another, m, and there is room for so many on the panel. */
 const HOSE = 4;
@@ -39,7 +41,8 @@ export function cansBeside(id: string): Crate[] {
   return crates().filter((one) => isCan(one.id) && one.id !== id && far(one.id) <= HOSE).sort((a, b) => far(a.id) - far(b.id)).slice(0, MOST_BESIDE);
 }
 
-export function createGasCanUI({ itemId, left, people, stops, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+export function createGasCanUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+  const sale = buyingAt(itemId, { left, find });
   let part: Part = 'all';
   let refused = '';
   /** What the player took out of the tanks since they came to it: that they may put back. */
@@ -54,7 +57,8 @@ export function createGasCanUI({ itemId, left, people, stops, editsRoom, stays, 
       if (!can) return panelTitle('🛢️ GAS CAN') + panelLine('Nothing says whose this one is, so it stays shut.');
       const [room, why] = [left(), stays()];
       return gasCanPanelHtml({
-        can, me: getIdentityPub(), tanks: allTanks(), edits: editsRoom(), beside: cansBeside(itemId), left: room, part, refused,
+        can, me: getIdentityPub(), tanks: allTanks(), edits: editsRoom(), beside: cansBeside(itemId), left: room, part, refused: sale.refused() || refused,
+        deals: sale.deals(can),
         fits: (way, kind, other) => pourable(can, way, kind, { ...at, left: () => room }, other),
         people: isMine(can) ? people() : [],
         stops: stops(),
@@ -65,6 +69,7 @@ export function createGasCanUI({ itemId, left, people, stops, editsRoom, stays, 
     async press(what) {
       const [verb, of, other = TANKS] = what.split(':');
       refused = '';
+      await sale.press(what);
       if (verb === 'part') part = PARTS.find((one) => one.part === of)?.part ?? part;
       else if (verb === 'in' || verb === 'out') {
         const [fluid, here] = [FLUIDS.find(({ kind }) => kind === of), at];
@@ -91,6 +96,7 @@ export function createGasCanUI({ itemId, left, people, stops, editsRoom, stays, 
     },
     unmount() {
       gone = true;
+      sale.leave();
       panel.unmount();
     },
   };

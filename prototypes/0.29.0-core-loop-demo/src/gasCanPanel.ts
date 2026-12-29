@@ -15,8 +15,10 @@ import type { TanksFor } from './gasCanHere';
 import { escapeHtml as esc } from './htmlEscape';
 import { FREE_FUEL } from './iceFuel';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import type { Offer } from './dealHere';
 import { listed, oreTotal } from './ore';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
+import { saleLines, type Deal } from './stallPanel';
 
 /** How much goes at a press: this part of what a can holds, or all of it. */
 export type Part = 'tenth' | 'half' | 'all';
@@ -49,12 +51,14 @@ export interface GasCanState {
   lift: boolean | 'big';
   /** May the player take it away? */
   away: boolean;
+  /** 🏷️ What its owner sells of what is in it (dealHere.ts). */
+  deals: readonly Deal[];
 }
 
-/** What the plate on it says: what is in it, and under that whose it is and who else it is for, 📮 or,
- *  for one that is sent, where it goes. */
-export function canPlate(can: Pick<Crate, 'label' | 'ore'>): [string, string] {
-  const [has, [first, then]] = [fluidList(can.ore).toUpperCase() || 'EMPTY', plateWords(can)];
+/** What the plate on it says: what is in it, and under that whose it is and who else it is for, 🏷️ or what
+ *  somebody pays for it, 📮 or, for one that is sent, where it goes. */
+export function canPlate(can: Pick<Crate, 'label' | 'ore'>, offers: readonly Offer[] = []): [string, string] {
+  const [has, [first, then]] = [fluidList(can.ore).toUpperCase() || 'EMPTY', plateWords(can, offers)];
   return goesTo(can.label) ? [`TO ${first}`, [has, then].filter(Boolean).join(', ')] : [has, [first, then].filter(Boolean).join(', ')];
 }
 
@@ -136,7 +140,7 @@ function emptying(state: GasCanState): string {
 
 /** All of it. */
 export function gasCanPanelHtml(state: GasCanState): string {
-  const { can, me, people, stops, lift, away, part, refused, tanks } = state;
+  const { can, me, people, stops, lift, away, part, refused, tanks, deals } = state;
   const { label, ore } = can;
   const moves = oreTotal(ore) > 0 || tanks.some(({ out }) => out > 0);
   return [
@@ -145,6 +149,7 @@ export function gasCanPanelHtml(state: GasCanState): string {
     goesLine(can),
     insideBars(can),
     oreTotal(ore) === 0 ? panelLine(`It takes one of them at a time: ${CAN_HOLDS}. A full one is as much of a load for a ship as a full crate.`) : '',
+    saleLines(can, deals, me),
     owesLine(can),
     moves ? panelChips(PARTS.map((one) => panelChip(one.says, `part:${one.part}`, one.part === part))) : '',
     filling(state),

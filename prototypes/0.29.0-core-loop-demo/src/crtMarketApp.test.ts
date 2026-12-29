@@ -40,9 +40,13 @@ describe('what a player lists', () => {
 
   it('is no more at a time than somebody can carry off, where it is bought at the crate', () => {
     const iron = (over: Partial<Draft>) => made({ good: 'iron', against: 'copper', units: '60', ...over });
-    const tooMuch = 'NOBODY CARRIES MORE THAN 50 UNITS AT A TIME. LET IT GO IN SMALLER PARTS.';
+    const [tooMuch, tooMuchPay] = ['50 FE-ORE', '50 CU-ORE'].map((most) => `NOBODY CARRIES MORE THAN ${most} AT A TIME. LET IT GO IN SMALLER PARTS.`);
     expect([iron({ least: '50' }), iron({ units: '50', inParts: false })]).toMatchObject([{ least: 50 }, { least: 50 }]);
-    expect([iron({ least: '60' }), iron({ inParts: false }), iron({ pay: '51', each: '1' }), iron({ inParts: false, side: 'want' })]).toMatchObject([tooMuch, tooMuch, tooMuch, { least: 60 }]);
+    expect([iron({ least: '60' }), iron({ inParts: false }), iron({ pay: '51', each: '1' }), iron({ inParts: false, side: 'want' })]).toMatchObject([tooMuch, tooMuch, tooMuchPay, { least: 60 }]);
+    // 🛢️ A gas can holds more, but for water and CO₂.
+    const gas = (over: Partial<Draft>) => termsOf(draft({ units: '4000', against: 'ice', each: '100', ...over }), spot, () => 5000);
+    expect([gas({ least: '1000' }), gas({ least: '1100' }), gas({ good: 'carbondioxide', each: '1', least: '51' }), gas({ against: 'water', each: '10', least: '600' })]).toMatchObject([
+      { least: 1000 }, 'NOBODY CARRIES MORE THAN 1,000 O2 AT A TIME. LET IT GO IN SMALLER PARTS.', 'NOBODY CARRIES MORE THAN 50 CO2 AT A TIME. LET IT GO IN SMALLER PARTS.', 'NOBODY CARRIES MORE THAN 50 H2O AT A TIME. LET IT GO IN SMALLER PARTS.']);
   });
 });
 

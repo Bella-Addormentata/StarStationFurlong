@@ -1,5 +1,5 @@
-/** 🏷️ Four games, two of them one player's, in two rooms with crates, that lose touch with each other
- *  now and then. In a random order their players put crates down and away, move things in and out,
+/** 🏷️ Four games, two of them one player's, in two rooms with crates and gas cans, that lose touch with each other
+ *  now and then. In a random order their players put those down and away, move things in and out,
  *  list what is in them, change that and end it, keep some for a friend, buy from each other, fetch what
  *  they were paid, and are cut off in the middle of it. Once they have all heard from each other, no unit was lost and none came from
  *  nowhere, whoever bought has paid the price that the seller had signed, all of that got to the
@@ -8,21 +8,24 @@
 import { appendFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CARGO, type Cargo, type CargoKind } from './cargo';
-import { CRATE_LIMIT, isCrate, isTill } from './crates';
+import type { Cargo } from './cargo';
+import { CRATE_LIMIT, isCan, isCrate, isTill } from './crates';
 import { Trader, nameFrom, some } from './dealTestKit';
-import { isOpen, type Listing, type Signed } from './market';
+import { fluidInfo, fluidsIn, type Fluid, type FluidInfo } from './gasCan';
+import { GOODS, isOpen, type GoodKind, type Listing, type Signed } from './market';
 import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
-import { moreOre, noOre, oreTotal } from './ore';
+import { moreOre, noOre, oreTotal, type OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
-import { isPart, isStock } from './stall';
+import { isStock, keptIn } from './stall';
 
 const RUNS = Number(process.env.DEAL_RUNS ?? 40);
 const FIRST = Number(process.env.DEAL_SEED ?? 1);
-const STEPS = 90;
+const STEPS = 120;
 const ROOMS = ['store', 'attic'];
-const KINDS = CARGO.map(({ kind }) => kind);
-const ORES = KINDS.filter((kind) => !isPart(kind));
+const KINDS = GOODS.map(({ kind }) => kind);
+const [ORES, PARTS, FLUIDS] = (['pack', 'crate', 'can'] as const).map((kept) => KINDS.filter((kind) => keptIn(kind) === kept)) as [OreKind[], GoodKind[], Fluid[]];
+/** Hydrogen and oxygen go by the twenty. */
+const lotOf = (kind: GoodKind): number => (FLUIDS.includes(kind as Fluid) ? fluidInfo(kind as Fluid).each : 1);
 
 /** Numbers in [0, 1) that a seed gives, the same each time. */
 function draws(seed: number): () => number {
@@ -93,7 +96,7 @@ async function story(seed: number, log: string[]): Promise<void> {
     if (pick(3) > 0) await who.as(() => who.game.market.openBoard());
   }
 
-  const mineOf = (who: Trader) => who.as(({ cratesDoc }) => cratesDoc.crates().filter(({ id, label, stands }) => isCrate(id) && stands && label.by.key === who.key));
+  const mineOf = (who: Trader) => who.as(({ cratesDoc }) => cratesDoc.crates().filter(({ id, label, stands }) => (isCrate(id) || isCan(id)) && stands && label.by.key === who.key));
   const see = (): void => {
     for (const who of all) {
       for (const entry of who.as(() => who.game.market.myEntries())) {
@@ -114,10 +117,13 @@ async function story(seed: number, log: string[]): Promise<void> {
     const mine = mineOf(who);
     // Whatever they do next in this room, it never hears of it.
     const cut = pick([9, 10].includes(act) ? 3 : 10) === 0 ? { doc: Y.encodeStateAsUpdate(who.rooms.get(who.room)!), room: who.room } : null;
-    if (act < 2 && mine.length < 3) {
-      const holds = Object.fromEntries(Array.from({ length: 2 }, () => [one(KINDS), 1 + pick(24)])) as Partial<Record<CargoKind, number>>;
+    if (act < 2 && mine.length < 6) {
+      const isGas = pick(2) === 0;
+      const fluid = one(FLUIDS);
+      const holds: Partial<Record<GoodKind, number>> = !isGas ? Object.fromEntries(Array.from({ length: 2 }, () => [one([...ORES, ...PARTS]), 1 + pick(24)]))
+        : pick(3) === 0 ? {} : { [fluid]: 1 + pick(fluidInfo(fluid).holds) };
       if (!cut) {
-        const id = who.crate(holds, pick(6) === 0 ? 'all' : []);
+        const id = who[isGas ? 'can' : 'crate'](holds, pick(6) === 0 ? 'all' : []);
         given = moreOre(given, { ...noOre(), ...holds });
         log.push(`${name} puts ${id} down in the ${who.room} with ${JSON.stringify(holds)}`);
       }
@@ -126,9 +132,9 @@ async function story(seed: number, log: string[]): Promise<void> {
       const kinds = KINDS.filter((kind) => (has.ore[kind] ?? 0) > 0);
       if (kinds.length > 0) {
         const good = one(kinds);
-        const [pay, each] = [1 + pick(3), 1 + pick(3)];
+        const against = one((pick(2) > 0 ? ORES.slice(0, 4) : PARTS.includes(good) ? PARTS : FLUIDS).filter((kind) => kind !== good));
+        const [pay, each] = [lotOf(against) * (1 + pick(3)), lotOf(good) * (1 + pick(3))];
         const units = each * (1 + pick(Math.max(1, Math.floor((has.ore[good] ?? 0) / each))));
-        const against = one((pick(3) > 0 ? ORES.slice(0, 4) : isPart(good) ? KINDS.filter(isPart) : KINDS).filter((kind) => kind !== good));
         const done = who.as(({ market }) => {
           const price = market.priceOf(against, pay, each);
           return who.game.market.listOnBoard({ side: 'sell', good, units, price, least: pick(4) === 0 ? units : price.for, region: 'planet-sovereign', place: { room: who.room, roomName: who.room, station: 'dock', stationName: 'Dock' } }, 1 + pick(7));
@@ -151,7 +157,7 @@ async function story(seed: number, log: string[]): Promise<void> {
       const open = who.as(({ market }) => who.game.market.myEntries().flatMap((entry) => market.asListing(entry) ?? []));
       if (open.length > 0) {
         const { id, rev, side, good, sold, region, place } = one([open.filter((listing) => listing.sold > 0), open].find((some) => some.length > 0)!);
-        const [pay, each] = [1 + pick(3), 1 + pick(3)];
+        const [pay, each] = [1 + pick(3), lotOf(good) * (1 + pick(3))];
         const [units, against] = [each * (1 + pick(12)), one(ORES.slice(0, 4).filter((kind) => kind !== good))];
         const done = who.as(({ market }) => {
           const price = market.priceOf(against, pay, each);
@@ -172,6 +178,17 @@ async function story(seed: number, log: string[]): Promise<void> {
       const { id } = one(mine);
       who.as(({ cratesHere }) => cratesHere.takeAway(id, false));
       log.push(`${name} puts ${id} away`);
+    } else if (act === 8 && mine.length > 0 && pick(2) === 0) {
+      // 🛢️ They pour some over from one of their cans into another.
+      const cans = mine.filter(({ id }) => isCan(id));
+      const from = cans.find((can) => fluidsIn(can).length > 0);
+      const into = cans.find((can) => can !== from);
+      if (from && into) {
+        const [fluid] = fluidsIn(from) as [FluidInfo];
+        const poured = await who.as(({ gasCanHere }) => gasCanHere.pourOver(from.id, 'out', fluid.kind, 1 + pick(fluid.holds), { left: () => Infinity, editsRoom: () => false, back: noOre() }, into.id));
+        log.push(`${name} pours ${fluid.kind} out of ${from.id} into ${into.id}: ${JSON.stringify(poured)}`);
+        if (typeof poured === 'number' && poured > 0) note('poured over');
+      }
     } else if (act === 8 && mine.length > 0) {
       const [{ id }, way, ore, n] = [one(mine), one(['in', 'out'] as const), one(ORES), 1 + pick(20)];
       const moved = await who.as(({ cratesHere }) => cratesHere.moveCargo(id, way, ore, n, { left: () => Infinity, editsRoom: () => false, back: {} as never }));
@@ -196,15 +213,22 @@ async function story(seed: number, log: string[]): Promise<void> {
       for (const [to, from] of [[who, other], [other, who]] as const) while (pick(5) > 0 && from.game.mail.get(to.game)!.length) to.game.hear(from.game, pick(from.game.mail.get(to.game)!.length));
       log.push(`${name} hears ${other.name}${all.indexOf(other)}`);
     } else {
-      const offers = who.as(({ cratesDoc, deal }) => cratesDoc.crates().filter(({ label }) => label.by.key !== who.key).flatMap((crate) => deal.offersAt(crate).map((offer) => ({ ...offer, at: crate.id, most: deal.canBuy(offer, Infinity) }))));
-      const could = offers.filter(({ most }) => most > 0);
+      const offers = who.as(({ cratesDoc, deal }) => cratesDoc.crates().filter(({ label }) => label.by.key !== who.key).flatMap((crate) => deal.offersAt(crate).map((offer) => ({ ...offer, at: crate.id, most: deal.canBuy(offer, Infinity), needs: deal.needsOwn(offer) }))));
+      // (Rather what needs a crate or a can of their own: anybody has a pack.)
+      const could = ((all) => (pick(2) === 0 ? all.filter(({ listing: { good, price } }) => [good, price.good].some((kind) => keptIn(kind) !== 'pack')) : all))(offers.filter(({ most }) => most > 0));
       if (offers.length > could.length) note('could not buy');
+      const { needs } = offers.find((offer) => offer.most === 0 && offer.needs !== null) ?? {};
+      if (needs && mine.length < 8 && !cut) {
+        const id = who[needs]({});
+        log.push(`${name} puts ${id} down for what they buy`);
+        note('put one of their own down');
+      }
       if (could.length > 0) {
         const { listing, at, most } = one(could);
         const lots = Math.max(1, Math.ceil(listing.least / listing.price.for));
         const units = listing.price.for * (lots + pick(most / listing.price.for - lots + 1));
         const had = who.as(({ orePack }) => orePack.readPack());
-        const kept = () => who.as(({ cratesDoc }) => cratesDoc.crates().filter((crate) => isCrate(crate.id) && !isStock(crate)).map(({ id, ore }) => `${id} ${JSON.stringify(some(ore))}`));
+        const kept = () => who.as(({ cratesDoc }) => cratesDoc.crates().filter((crate) => (isCrate(crate.id) || isCan(crate.id)) && !isStock(crate)).map(({ id, ore }) => `${id} ${JSON.stringify(some(ore))}`));
         const before = kept();
         const bought = await who.buy(at, units, { id: listing.id, rev: listing.rev });
         log.push(`${name} buys ${units} ${listing.good} of ${listing.id}:${listing.rev} at ${at}: ${JSON.stringify(typeof bought === 'string' ? bought : [some(bought.got), some(bought.paid)])}`);
@@ -217,8 +241,9 @@ async function story(seed: number, log: string[]): Promise<void> {
           expect(kept()).toEqual(before);
           if (before.length > 0) note('bought beside a crate for a friend');
           note(cut ? 'bought, and cut off' : 'bought');
-          if (isPart(listing.good) || isPart(listing.price.good)) note('building materials');
-          if (isPart(listing.good) && isPart(listing.price.good)) note('building materials for others');
+          const [gets, pays] = [keptIn(listing.good), keptIn(listing.price.good)];
+          if (gets !== 'pack' || pays !== 'pack') note([gets, pays].includes('can') ? `a ${gets} for a ${pays}` : 'building materials');
+          if (gets === 'crate' && pays === 'crate') note('building materials for others');
         }
       }
     }
@@ -333,7 +358,8 @@ async function story(seed: number, log: string[]): Promise<void> {
         who.game.kept.delete('ssf-ore-pack');
         who.carry({});
         const waits = who.as(({ deal }) => deal.paidHere());
-        if (KINDS.some((kind) => isPart(kind) && (waits[kind] ?? 0) > 0)) who.crate({});
+        if (PARTS.some((kind) => (waits[kind] ?? 0) > 0)) who.crate({});
+        if (FLUIDS.some((kind) => (waits[kind] ?? 0) > 0)) who.can();
         await who.as(({ deal }) => deal.fetchPaid());
       }
       expect(some(who.as(({ deal }) => deal.paidHere()))).toEqual({});
@@ -341,7 +367,7 @@ async function story(seed: number, log: string[]): Promise<void> {
   }
   for (const who of all) for (const other of all) if (who !== other) meet(who, other);
   sumUp(empty);
-  for (const who of all) for (const { id, ore } of mineOf(who)) if (oreTotal(ore) > CRATE_LIMIT) note(isTill(id) ? 'a full till' : 'a crate too full');
+  for (const who of all) for (const { id, ore } of mineOf(who)) if (!isCan(id) && oreTotal(ore) > CRATE_LIMIT) note(isTill(id) ? 'a full till' : 'a crate too full');
 }
 
 describe('buying at the crate', () => {
@@ -362,6 +388,6 @@ describe('buying at the crate', () => {
 
   it('was tried in all these ways', () => {
     if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `${JSON.stringify(did)}\n`);
-    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'a can for a pack', 'a pack for a can', 'a can for a can', 'poured over', 'put one of their own down', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
   });
 });

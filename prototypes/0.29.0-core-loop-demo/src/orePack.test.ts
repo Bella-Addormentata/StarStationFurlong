@@ -128,6 +128,8 @@ describe('the ore pack', () => {
     // (Building materials are never in a pack: as much goes in as comes out.)
     expect(exchange([leg('crate-1', 'out', { beam: 2 }), leg('crate-3', 'in', { beam: 1 })], 'home')).toBeNull();
     expect(exchange([leg('crate-3', 'in', { beam: 1 })], 'home')).toBeNull();
+    // (🛢️ Nor is what goes into tanks.)
+    for (const some of [0, 100, 201]) expect(exchange([leg('can-1', 'out', { oxygen: 200 }), leg('can-2', 'in', { oxygen: some })], 'home'), `${some}`).toBeNull();
     full = true;
     expect(exchange([...goods, leg('sale-1', 'in', { copper: 6 })], 'home')).toBeNull();
     full = false;
