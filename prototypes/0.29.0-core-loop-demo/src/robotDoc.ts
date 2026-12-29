@@ -8,6 +8,16 @@
  * client runs each dock's robot the same way — behaviour is CONFIGURED, not
  * inferred from room contents.
  *
+ * 🔌 Several robots can share a dock (Dorkmo 2026-12-29: "a robot that arrive
+ * to charge puts their hand on the shoulder of the robot that is already
+ * charging … that way we dont have to have a bunch of chargers"). A dock comes
+ * with one robot, which goes by the dock's own id. A robot that belongs to
+ * another dock than that has `bot:<robotId>` → { dock, since, ...what cfg:
+ * would hold } in place of `cfg:<robotId>`: one that moved over, or one that
+ * never had a dock of its own. A dock of '' is a robot that was sent away while
+ * the dock it came with still stands. (A key of its own, as a game from before
+ * this throws out the `cfg:` of a construction robot with no dock by its name.)
+ *
  * Mirrors the casinoDoc / gamesDoc binding: REBIND PER JOIN from main.ts
  * (bindRobotDoc beside bindCasinoDoc), with an OFFLINE FALLBACK to a page-local
  * doc so a solo owner can still program robots.
@@ -101,8 +111,8 @@ export function bindRobotDoc(doc: Y.Doc): void {
   const map = doc.getMap('robot');
   robotMap = map;
   map.observe((event) => notify(event.transaction.local));
-  // 🏗️ A charging dock taken out of the layout ends its construction robot's
-  // work for good (releaseRemovedDocks).
+  // 🏗️ A charging dock taken out of the layout ends the work of its construction
+  // robots for good (releaseRemovedDocks).
   doc.getMap('furniture').observe((event) => releaseRemovedDocks(map, event));
   notify(false);
 }
@@ -157,54 +167,183 @@ function isRobotConfig(value: unknown): value is RobotConfig {
   return c.parked === undefined || typeof c.parked === 'boolean';
 }
 
-/** 🏗️⛏️ Does a stored config have its robot at work on `routine`: set to it,
- *  and not stopped? */
+/** 🏗️⛏️ Does what is kept of a robot have it at work on `routine`: set to
+ *  that, and not stopped? */
 export function configWorksOn(value: unknown, routine: RobotRoutine): boolean {
   const config = asRobotConfig(value);
   return config?.routine === routine && config.parked !== true;
 }
 
-/** Is this charging dock placed in the doc's layout? Only then is there a
- *  robot: a config can outlive its dock. */
+/** Is this charging dock placed in the doc's layout? */
 export function robotDockPlaced(doc: Y.Doc, dockId: string): boolean {
   return placedFurnitureIn(doc, dockId)?.kind === 'charging-dock';
 }
 
-/** Most entries robotsWorkingOn walks, whatever they hold: far more than a
+// ── 🔌 Whose dock is whose ───────────────────────────────────────────────────
+
+/** The most robots that one dock takes. */
+export const MAX_AT_DOCK = 8;
+
+const MAX_ID = 128;
+
+/** Where a robot belongs that has no dock by its own name, or left that. */
+type Berth = { dock: string; since: number };
+
+function asBerth(value: unknown): Berth | null {
+  const { dock, since } = (value ?? {}) as Partial<Berth>;
+  if (typeof dock !== 'string' || dock.length > MAX_ID) return null;
+  return { dock, since: Number.isFinite(since) ? since! : 0 };
+}
+
+/** What is kept of a robot, and where: under `bot:` with a dock of another
+ *  name, or else under `cfg:`. */
+function recordOf(map: Pick<Y.Map<unknown>, 'get'>, robotId: string): { key: string; value: unknown; berth: Berth | null } {
+  const key = `bot:${robotId}`;
+  const value = map.get(key);
+  const berth = asBerth(value);
+  return berth ? { key, value, berth } : { key: `cfg:${robotId}`, value: map.get(`cfg:${robotId}`), berth: null };
+}
+
+const dockOf = (map: Y.Map<unknown>, robotId: string): string => recordOf(map, robotId).berth?.dock ?? robotId;
+
+/** The dock that a robot of this room belongs to, or null for one that was sent
+ *  away. (Whether the dock still stands is not looked at.) */
+export function robotHome(robotId: string): string | null {
+  return dockOf(ensureMap(), robotId) || null;
+}
+
+/** Is there a robot by that name in the doc's room? Only while the dock that it
+ *  belongs to stands there: what is kept of a robot can outlive its dock. */
+export function robotIsIn(doc: Y.Doc, robotId: string): boolean {
+  const dock = dockOf(doc.getMap('robot'), robotId);
+  return dock !== '' && robotDockPlaced(doc, dock);
+}
+
+/** Most entries that a walk over the robots takes, whatever they hold: far more than a
  *  room's docks, so only a peer's junk reaches it. */
 const MAX_ROBOT_MAP_SCAN = 1024;
 
-/** 🏗️ The placed docks whose robots are at work on `routine`, in any room's
+/** The robots of each of these docks: first the one that came with it, then
+ *  the others in the order that they came. */
+export function robotsAt(dockIds: readonly string[]): Map<string, string[]> {
+  const map = ensureMap();
+  const others = new Map<string, Array<{ id: string; since: number }>>(dockIds.map((dock) => [dock, []]));
+  let scanned = 0;
+  for (const [key, value] of map.entries()) {
+    if (++scanned > MAX_ROBOT_MAP_SCAN) break;
+    const berth = key.startsWith('bot:') ? asBerth(value) : null;
+    if (berth) others.get(berth.dock)?.push({ id: key.slice(4), since: berth.since });
+  }
+  return new Map([...others].map(([dock, came]) => [dock, [
+    ...(dockOf(map, dock) === dock ? [dock] : []),
+    ...came.filter(({ id }) => id !== dock).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1)).map(({ id }) => id),
+  ].slice(0, MAX_AT_DOCK)]));
+}
+
+export const robotsAtDock = (dockId: string): string[] => robotsAt([dockId]).get(dockId)!;
+
+/** Have a robot charge at another dock from now on. It keeps its name, and with
+ *  that its job and all that is counted of it. False where that dock is full. */
+export function moveRobot(robotId: string, dockId: string, now = Date.now()): boolean {
+  const map = ensureMap();
+  const { value, berth } = recordOf(map, robotId);
+  if ((berth?.dock ?? robotId) === dockId) return true;
+  if (robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
+  const { dock: _, since: __, ...kept } = (value ?? {}) as Record<string, unknown>;
+  map.doc!.transact(() => {
+    if (dockId === robotId) {
+      map.delete(`bot:${robotId}`);
+      if (asRobotConfig(kept)) map.set(`cfg:${robotId}`, kept);
+    } else {
+      map.set(`bot:${robotId}`, { ...kept, dock: dockId, since: now } satisfies Berth);
+      map.delete(`cfg:${robotId}`);
+    }
+  });
+  return true;
+}
+
+/** One more robot at a dock that others charge at already. Its name, or null
+ *  where that dock is full. */
+export function addRobotAt(dockId: string, config: RobotConfig | null = null, now = Date.now()): string | null {
+  const there = robotsAtDock(dockId);
+  if (there.length >= MAX_AT_DOCK) return null;
+  const map = ensureMap();
+  // The one that came with it, if that was sent away.
+  const id = dockOf(map, dockId) === '' ? dockId : `robot-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  map.doc!.transact(() => {
+    if (id === dockId) map.delete(`bot:${id}`);
+    else map.set(`bot:${id}`, { dock: dockId, since: now } satisfies Berth);
+    if (config) writeRobotConfig(id, config);
+  });
+  return id;
+}
+
+/** Send a robot away for good, with what it is set to. Its dock stays. */
+export function sendRobotAway(robotId: string): void {
+  const map = ensureMap();
+  clearIn(map, robotId); // on its own: its crew counts its work while it still belongs here
+  if (robotDockPlaced(map.doc!, robotId)) map.set(`bot:${robotId}`, { dock: '', since: Date.now() } satisfies Berth);
+  else map.delete(`bot:${robotId}`);
+}
+
+/** 🏗️ The robots at work on `routine` whose docks are placed, in any room's
  *  doc: one bounded walk of the map. */
 export function robotsWorkingOn(doc: Y.Doc, routine: RobotRoutine): Set<string> {
   const out = new Set<string>();
+  const map = doc.getMap('robot');
   let scanned = 0;
-  for (const [key, value] of doc.getMap('robot').entries()) {
+  for (const [key, value] of map.entries()) {
     if (++scanned > MAX_ROBOT_MAP_SCAN) break;
-    if (!key.startsWith('cfg:') || !configWorksOn(value, routine)) continue;
-    const dockId = key.slice(4);
-    if (robotDockPlaced(doc, dockId)) out.add(dockId);
+    if (!/^(cfg|bot):/.test(key) || !configWorksOn(value, routine)) continue;
+    const robotId = key.slice(4);
+    if (recordOf(map, robotId).key === key && robotIsIn(doc, robotId)) out.add(robotId);
   }
   return out;
 }
 
-/** The dock's configured routine, or null if never programmed (defaults apply). */
-export function readRobotConfig(dockId: string): RobotConfig | null {
+/** 🏗️ The robots that a change of the room's `robot` map set to `routine`, and
+ *  those that it took off that. */
+export function robotsPutTo(routine: RobotRoutine, event: Y.YMapEvent<unknown>): { joined: string[]; left: string[] } {
+  const { keys } = event.changes;
+  const before = { get: (key: string): unknown => (keys.has(key) ? keys.get(key)!.oldValue : event.target.get(key)) };
+  const robots = new Set([...keys.keys()].filter((key) => /^(cfg|bot):/.test(key)).map((key) => key.slice(4)));
+  const [joined, left]: string[][] = [[], []];
+  for (const id of robots) {
+    const was = configWorksOn(recordOf(before, id).value, routine);
+    const is = configWorksOn(recordOf(event.target, id).value, routine);
+    if (was !== is) (is ? joined : left).push(id);
+  }
+  return { joined, left };
+}
+
+/** What a robot is set to, or null if never programmed (defaults apply). */
+export function readRobotConfig(robotId: string): RobotConfig | null {
   const map = ensureMap();
-  const config = asRobotConfig(map.get(`cfg:${dockId}`));
-  if (!config?.script) return config;
-  return placeNow(map.doc!, config, (c, by) => ({ ...c, script: movedScript(c.script!, by) }));
+  const { value, berth } = recordOf(map, robotId);
+  const config = asRobotConfig(value);
+  if (!config) return null;
+  const kept = config.script ? placeNow(map.doc!, config, (c, by) => ({ ...c, script: movedScript(c.script!, by) })) : config;
+  if (!berth) return kept;
+  const { dock: _, since: __, ...own } = kept as RobotConfig & Berth;
+  return own;
 }
 
 /** Owner-only in practice (the programming UI gates on canEditRoom). */
-export function writeRobotConfig(dockId: string, config: RobotConfig): void {
+export function writeRobotConfig(robotId: string, config: RobotConfig): void {
   const map = ensureMap();
-  map.set(`cfg:${dockId}`, config.script ? withMeasure(map.doc!, config) : config);
+  const { key, berth } = recordOf(map, robotId);
+  map.set(key, { ...(config.script ? withMeasure(map.doc!, config) : config), ...berth });
 }
 
-/** Drop a dock's config (its dock was removed). */
-export function clearRobotConfig(dockId: string): void {
-  ensureMap().delete(`cfg:${dockId}`);
+/** Drop what a robot is set to. It belongs where it did. */
+export function clearRobotConfig(robotId: string): void {
+  clearIn(ensureMap(), robotId);
+}
+
+function clearIn(map: Y.Map<unknown>, robotId: string): void {
+  const { key, berth } = recordOf(map, robotId);
+  if (berth) map.set(key, berth);
+  else map.delete(key);
 }
 
 // ── 🏗️⛏️ A construction or mining robot and its dock ──────────────────────────
@@ -216,13 +355,47 @@ export function keepsHours(config: RobotConfig | null): boolean {
   return config?.routine === 'build' || config?.routine === 'dig';
 }
 
+/** The robots whose dock is one of these, by a walk of the whole map: one
+ *  behind a peer's junk would otherwise never be let go. */
+function belongingTo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean): string[] {
+  const robots = new Set<string>();
+  for (const key of map.keys()) {
+    if (!/^(cfg|bot):/.test(key)) continue;
+    const id = key.slice(4);
+    const dock = dockOf(map, id);
+    if (dock !== '' && isOne(dock)) robots.add(id);
+  }
+  return [...robots];
+}
+
+/**
+ * These docks are leaving the room, or are gone. A construction or mining
+ * robot's config goes with its dock. So does everything of a robot that shared
+ * it: a dock comes back from the inventory under another name. What the one
+ * that came with a dock is set to otherwise stays, as ever.
+ */
+function letGo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean): void {
+  const robots = belongingTo(map, isOne).filter((id) => recordOf(map, id).berth || keepsHours(asRobotConfig(map.get(`cfg:${id}`))));
+  if (robots.length === 0) return;
+  // First what they are set to: a crew counts the work of one that leaves it
+  // while it still belongs here (moduleBuildDoc.ts robotsChangedIn).
+  map.doc!.transact(() => { for (const id of robots) clearIn(map, id); });
+  map.doc!.transact(() => { for (const id of robots) map.delete(`bot:${id}`); });
+}
+
+/** A dock is about to be taken out of the room here: its robots leave their
+ *  crews while it still stands, so the work they did is kept. */
+export function releaseDock(dockId: string): void {
+  letGo(ensureMap(), (id) => id === dockId);
+}
+
 /**
  * A charging dock taken out of the room's layout by a write that didn't
- * release its robot first (an older client's, or a peer's: this build's
- * REMOVE and templates release it): every client in the room sees the
+ * release its robots first (an older client's, or a peer's: this build's
+ * REMOVE and templates do, releaseDock): every client in the room sees the
  * removal and drops a construction or mining robot's config, so it leaves the
  * crew for good. Its labor since its last record goes with it (the crews
- * count placed docks only, moduleBuildDoc.ts and robotDigDoc.ts), and the
+ * count robots with a placed dock only, moduleBuildDoc.ts and robotDigDoc.ts), and the
  * same dock put back later comes back unprogrammed, instead of rejoining the
  * crew as if it had worked all the time it was gone. A dock moved, or kept by
  * a write that replaces the layout, never left: it stays on the job. A removal
@@ -233,14 +406,14 @@ export function keepsHours(config: RobotConfig | null): boolean {
 function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): void {
   const doc = map.doc;
   if (!doc) return;
-  const gone: string[] = [];
+  const gone = new Set<string>();
   event.changes.keys.forEach((change, dockId) => {
     if (change.action === 'add') return;
     if ((change.oldValue as { kind?: unknown } | null | undefined)?.kind !== 'charging-dock') return;
     if (change.action === 'update' && robotDockPlaced(doc, dockId)) return;
-    if (keepsHours(asRobotConfig(map.get(`cfg:${dockId}`)))) gone.push(dockId);
+    gone.add(dockId);
   });
-  if (gone.length > 0) release(doc, map, gone);
+  if (gone.size > 0) letGo(map, (id) => gone.has(id));
 }
 
 /**
@@ -250,25 +423,12 @@ function releaseRemovedDocks(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): 
  * to see it go, so no removal ever released it. Its robot leaves the crew for
  * good now, so the same dock put back later starts unprogrammed, as after a
  * removal seen (releaseRemovedDocks), instead of its old record crediting all
- * the time it was gone. Unlike robotsWorkingOn, this walks the whole map: a
- * config behind a peer's junk would otherwise never be released. It runs once
- * a visit, so the walk is its whole cost.
+ * the time it was gone. It runs once a visit, so the walk is its whole cost.
  */
 export function releaseOrphanedDocks(): void {
   const map = ensureMap();
   const doc = map.doc;
-  if (!doc) return;
-  const gone: string[] = [];
-  for (const [key, value] of map.entries()) {
-    if (key.startsWith('cfg:') && keepsHours(asRobotConfig(value)) && !robotDockPlaced(doc, key.slice(4))) gone.push(key.slice(4));
-  }
-  if (gone.length > 0) release(doc, map, gone);
-}
-
-function release(doc: Y.Doc, map: Y.Map<unknown>, dockIds: readonly string[]): void {
-  doc.transact(() => {
-    for (const dockId of dockIds) map.delete(`cfg:${dockId}`);
-  });
+  if (doc) letGo(map, (id) => !robotDockPlaced(doc, id));
 }
 
 // Console verification handle (the __ssfCasino precedent). Guarded: the
@@ -279,5 +439,8 @@ if (typeof window !== 'undefined') {
     readRobotConfig,
     writeRobotConfig,
     clearRobotConfig,
+    robotsAtDock,
+    addRobotAt,
+    moveRobot,
   };
 }

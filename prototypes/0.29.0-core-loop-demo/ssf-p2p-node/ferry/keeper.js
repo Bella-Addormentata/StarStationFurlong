@@ -13243,61 +13243,152 @@ ${err.toString()}`);
   function robotDockPlaced(doc3, dockId) {
     return placedFurnitureIn(doc3, dockId)?.kind === "charging-dock";
   }
+  var MAX_AT_DOCK = 8;
+  var MAX_ID3 = 128;
+  function asBerth(value) {
+    const { dock, since } = value ?? {};
+    if (typeof dock !== "string" || dock.length > MAX_ID3) return null;
+    return { dock, since: Number.isFinite(since) ? since : 0 };
+  }
+  function recordOf(map2, robotId) {
+    const key = `bot:${robotId}`;
+    const value = map2.get(key);
+    const berth = asBerth(value);
+    return berth ? { key, value, berth } : { key: `cfg:${robotId}`, value: map2.get(`cfg:${robotId}`), berth: null };
+  }
+  var dockOf = (map2, robotId) => recordOf(map2, robotId).berth?.dock ?? robotId;
+  function robotIsIn(doc3, robotId) {
+    const dock = dockOf(doc3.getMap("robot"), robotId);
+    return dock !== "" && robotDockPlaced(doc3, dock);
+  }
   var MAX_ROBOT_MAP_SCAN = 1024;
+  function robotsAt(dockIds) {
+    const map2 = ensureMap();
+    const others = new Map(dockIds.map((dock) => [dock, []]));
+    let scanned = 0;
+    for (const [key, value] of map2.entries()) {
+      if (++scanned > MAX_ROBOT_MAP_SCAN) break;
+      const berth = key.startsWith("bot:") ? asBerth(value) : null;
+      if (berth) others.get(berth.dock)?.push({ id: key.slice(4), since: berth.since });
+    }
+    return new Map([...others].map(([dock, came]) => [dock, [
+      ...dockOf(map2, dock) === dock ? [dock] : [],
+      ...came.filter(({ id: id2 }) => id2 !== dock).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1)).map(({ id: id2 }) => id2)
+    ].slice(0, MAX_AT_DOCK)]));
+  }
+  var robotsAtDock = (dockId) => robotsAt([dockId]).get(dockId);
+  function moveRobot(robotId, dockId, now = Date.now()) {
+    const map2 = ensureMap();
+    const { value, berth } = recordOf(map2, robotId);
+    if ((berth?.dock ?? robotId) === dockId) return true;
+    if (robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
+    const { dock: _, since: __, ...kept } = value ?? {};
+    map2.doc.transact(() => {
+      if (dockId === robotId) {
+        map2.delete(`bot:${robotId}`);
+        if (asRobotConfig(kept)) map2.set(`cfg:${robotId}`, kept);
+      } else {
+        map2.set(`bot:${robotId}`, { ...kept, dock: dockId, since: now });
+        map2.delete(`cfg:${robotId}`);
+      }
+    });
+    return true;
+  }
+  function addRobotAt(dockId, config = null, now = Date.now()) {
+    const there = robotsAtDock(dockId);
+    if (there.length >= MAX_AT_DOCK) return null;
+    const map2 = ensureMap();
+    const id2 = dockOf(map2, dockId) === "" ? dockId : `robot-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    map2.doc.transact(() => {
+      if (id2 === dockId) map2.delete(`bot:${id2}`);
+      else map2.set(`bot:${id2}`, { dock: dockId, since: now });
+      if (config) writeRobotConfig(id2, config);
+    });
+    return id2;
+  }
   function robotsWorkingOn(doc3, routine) {
     const out = /* @__PURE__ */ new Set();
+    const map2 = doc3.getMap("robot");
     let scanned = 0;
-    for (const [key, value] of doc3.getMap("robot").entries()) {
+    for (const [key, value] of map2.entries()) {
       if (++scanned > MAX_ROBOT_MAP_SCAN) break;
-      if (!key.startsWith("cfg:") || !configWorksOn(value, routine)) continue;
-      const dockId = key.slice(4);
-      if (robotDockPlaced(doc3, dockId)) out.add(dockId);
+      if (!/^(cfg|bot):/.test(key) || !configWorksOn(value, routine)) continue;
+      const robotId = key.slice(4);
+      if (recordOf(map2, robotId).key === key && robotIsIn(doc3, robotId)) out.add(robotId);
     }
     return out;
   }
-  function readRobotConfig(dockId) {
+  function readRobotConfig(robotId) {
     const map2 = ensureMap();
-    const config = asRobotConfig(map2.get(`cfg:${dockId}`));
-    if (!config?.script) return config;
-    return placeNow(map2.doc, config, (c, by) => ({ ...c, script: movedScript(c.script, by) }));
+    const { value, berth } = recordOf(map2, robotId);
+    const config = asRobotConfig(value);
+    if (!config) return null;
+    const kept = config.script ? placeNow(map2.doc, config, (c, by) => ({ ...c, script: movedScript(c.script, by) })) : config;
+    if (!berth) return kept;
+    const { dock: _, since: __, ...own } = kept;
+    return own;
   }
-  function writeRobotConfig(dockId, config) {
+  function writeRobotConfig(robotId, config) {
     const map2 = ensureMap();
-    map2.set(`cfg:${dockId}`, config.script ? withMeasure(map2.doc, config) : config);
+    const { key, berth } = recordOf(map2, robotId);
+    map2.set(key, { ...config.script ? withMeasure(map2.doc, config) : config, ...berth });
   }
-  function clearRobotConfig(dockId) {
-    ensureMap().delete(`cfg:${dockId}`);
+  function clearRobotConfig(robotId) {
+    clearIn(ensureMap(), robotId);
+  }
+  function clearIn(map2, robotId) {
+    const { key, berth } = recordOf(map2, robotId);
+    if (berth) map2.set(key, berth);
+    else map2.delete(key);
   }
   function keepsHours(config) {
     return config?.routine === "build" || config?.routine === "dig";
   }
+  function belongingTo(map2, isOne) {
+    const robots = /* @__PURE__ */ new Set();
+    for (const key of map2.keys()) {
+      if (!/^(cfg|bot):/.test(key)) continue;
+      const id2 = key.slice(4);
+      const dock = dockOf(map2, id2);
+      if (dock !== "" && isOne(dock)) robots.add(id2);
+    }
+    return [...robots];
+  }
+  function letGo(map2, isOne) {
+    const robots = belongingTo(map2, isOne).filter((id2) => recordOf(map2, id2).berth || keepsHours(asRobotConfig(map2.get(`cfg:${id2}`))));
+    if (robots.length === 0) return;
+    map2.doc.transact(() => {
+      for (const id2 of robots) clearIn(map2, id2);
+    });
+    map2.doc.transact(() => {
+      for (const id2 of robots) map2.delete(`bot:${id2}`);
+    });
+  }
   function releaseRemovedDocks(map2, event) {
     const doc3 = map2.doc;
     if (!doc3) return;
-    const gone2 = [];
+    const gone2 = /* @__PURE__ */ new Set();
     event.changes.keys.forEach((change, dockId) => {
       if (change.action === "add") return;
       if (change.oldValue?.kind !== "charging-dock") return;
       if (change.action === "update" && robotDockPlaced(doc3, dockId)) return;
-      if (keepsHours(asRobotConfig(map2.get(`cfg:${dockId}`)))) gone2.push(dockId);
+      gone2.add(dockId);
     });
-    if (gone2.length > 0) release(doc3, map2, gone2);
-  }
-  function release(doc3, map2, dockIds) {
-    doc3.transact(() => {
-      for (const dockId of dockIds) map2.delete(`cfg:${dockId}`);
-    });
+    if (gone2.size > 0) letGo(map2, (id2) => gone2.has(id2));
   }
   if (typeof window !== "undefined") {
     window.__ssfRobot = {
       readRobotConfig,
       writeRobotConfig,
-      clearRobotConfig
+      clearRobotConfig,
+      robotsAtDock,
+      addRobotAt,
+      moveRobot
     };
   }
 
   // src/moduleBuildDoc.ts
-  var MAX_ID3 = 128;
+  var MAX_ID4 = 128;
   var MAX_SITE = 64;
   var MAX_NAME3 = 64;
   var MAX_BUILD_SCAN = 1024;
@@ -13314,16 +13405,16 @@ ${err.toString()}`);
   }
   function isDoneJob(v) {
     const d = v;
-    return isStr(d?.job, 2 * MAX_ID3) && isMaterials(d.used) && isMaterials(d.back);
+    return isStr(d?.job, 2 * MAX_ID4) && isMaterials(d.used) && isMaterials(d.back);
   }
   function oneToASide(v, good, comingOff) {
-    return Array.isArray(v) && v.length > 0 && v.length <= SURFACES.length && v.every(good) && new Set(v.map(({ side }) => side)).size === v.length && (!comingOff || v.every(({ job }) => isStr(job, 2 * MAX_ID3)));
+    return Array.isArray(v) && v.length > 0 && v.length <= SURFACES.length && v.every(good) && new Set(v.map(({ side }) => side)).size === v.length && (!comingOff || v.every(({ job }) => isStr(job, 2 * MAX_ID4)));
   }
   function asRecord(doc3, key, v) {
     if (typeof v !== "object" || v === null) return null;
     const b = v;
     const { roomId, name, dims, steps, back, startedAt, waived } = b;
-    if (!isStr(roomId, MAX_ID3) || typeof name !== "string" || name.length > MAX_NAME3) return null;
+    if (!isStr(roomId, MAX_ID4) || typeof name !== "string" || name.length > MAX_NAME3) return null;
     if (typeof startedAt !== "number" || !Number.isSafeInteger(startedAt) || startedAt < 0) return null;
     if (!isRoomDims(dims) || !isBuildSteps(steps)) return null;
     if (waived !== void 0 && !(typeof waived === "number" && waived >= 0 && waived <= totalHours(steps))) return null;
@@ -16326,7 +16417,7 @@ ${err.toString()}`);
   }
   function mergeStation(prior, incoming, now = Date.now()) {
     if (!prior) return incoming;
-    const recordOf = (s) => JSON.stringify({
+    const recordOf2 = (s) => JSON.stringify({
       ...s,
       trim: void 0,
       trimGone: void 0,
@@ -16340,7 +16431,7 @@ ${err.toString()}`);
     });
     const owned = (s) => s.ownerId !== void 0;
     const rivals = owned(incoming) && owned(prior) && ownerRank(incoming) !== ownerRank(prior);
-    const base = owned(incoming) !== owned(prior) ? owned(incoming) ? incoming : prior : rivals ? ownerRank(incoming) < ownerRank(prior) ? incoming : prior : incoming.updatedAt !== prior.updatedAt ? incoming.updatedAt > prior.updatedAt === owned(incoming) ? incoming : prior : recordOf(canonOrder(incoming)) > recordOf(canonOrder(prior)) ? incoming : prior;
+    const base = owned(incoming) !== owned(prior) ? owned(incoming) ? incoming : prior : rivals ? ownerRank(incoming) < ownerRank(prior) ? incoming : prior : incoming.updatedAt !== prior.updatedAt ? incoming.updatedAt > prior.updatedAt === owned(incoming) ? incoming : prior : recordOf2(canonOrder(incoming)) > recordOf2(canonOrder(prior)) ? incoming : prior;
     const move = newerMove(prior.move, incoming.move);
     const beside2 = (s) => move && s.stands && JSON.stringify(s.move) === JSON.stringify(move) ? s.stands : void 0;
     const standsAt = newerMove(beside2(prior), beside2(incoming));
@@ -16350,14 +16441,14 @@ ${err.toString()}`);
     const flown = stands ?? move;
     const leftFrom = flown && !flown.settles && now >= flown.arriveAt ? planetById(flown.fromPlanetId).id : null;
     const settled = flown?.settles ? { planetId: flown.toPlanetId, orbitSlot: flown.toSlot } : null;
-    const standing = recordOf(canonOrder({ ...base, updatedAt: 0 }));
+    const standing = recordOf2(canonOrder({ ...base, updatedAt: 0 }));
     const fits = (s) => {
       const t = s.trim;
       if (!t) return void 0;
       const at = planetById(t.planetId).id;
       if (at !== planet && at !== leftFrom) return void 0;
       if (trimFor(base, t) || trimFor(settled, t)) return t;
-      return recordOf(canonOrder({ ...s, updatedAt: 0 })) === standing ? t : void 0;
+      return recordOf2(canonOrder({ ...s, updatedAt: 0 })) === standing ? t : void 0;
     };
     const gone2 = mergeGone(prior.trimGone, incoming.trimGone);
     const alive2 = (t) => t && (t.from === void 0 || (t.readAt ?? 0) >= goneAt(gone2, t.from)) ? t : void 0;
@@ -18981,12 +19072,12 @@ ${err.toString()}`);
         if (settledAt(w, g2, shipPort)) w.managed.delete(doorId);
         else retired.push(g2);
       }
-      const letGo = [];
+      const letGo2 = [];
       for (const [doorId, rec] of doors) {
         if (w.managed.has(doorId) || gates.some((g2) => g2.doorId === doorId)) continue;
         if (holdsFerry(rec, w.ship, shipPort) && rec.farDoor === shipPort) retired.push({ doorId, record: rec, retired: true });
         else if (rec.paired === false && rec.dock?.farDoor === shipPort && roomOf2(rec.retiredAddress) === w.ship) {
-          letGo.push({ doorId, record: rec, retired: true, letGo: true });
+          letGo2.push({ doorId, record: rec, retired: true, letGo: true });
         }
       }
       const admitting = running && !!berthing && gates.some((g2) => admitsFerry(g2, w.ship));
@@ -19021,7 +19112,7 @@ ${err.toString()}`);
         w.nextDialAt = now;
         return true;
       }
-      act(w, ferry, gates, [...retired, ...letGo], berthing, now);
+      act(w, ferry, gates, [...retired, ...letGo2], berthing, now);
       return true;
     };
     const reset = () => {
@@ -19323,11 +19414,11 @@ ${err.toString()}`);
     const { gen, waiting } = room2;
     room2.holders++;
     const copy3 = room2.copy ?? await new Promise((resolve) => waiting.push(resolve));
-    const letGo = () => {
+    const letGo2 = () => {
       if (--room2.holders === 0) asked.delete(gen);
     };
     if (!copy3) {
-      letGo();
+      letGo2();
       return null;
     }
     let closed = false;
@@ -19341,7 +19432,7 @@ ${err.toString()}`);
       close: () => {
         if (closed) return;
         closed = true;
-        letGo();
+        letGo2();
       },
       get closed() {
         return closed;

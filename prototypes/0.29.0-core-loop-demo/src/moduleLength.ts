@@ -18,7 +18,7 @@ import type { DoorLayoutRecord, DoorWall } from './doorLayoutDoc';
 import { moduleHalves } from './doorMatch';
 import { TILE_SIZE, clampToRoomWalk, doorLateralLimitForWall, type RoomDims } from './floorPlanDoc';
 import {
-  FURNITURE_DEFS, deviceFrontFor, footprintAabb, isFloorCutKind, isRoomSizedKind, isWallMounted, wallMountBox, wallOfMountRot,
+  FURNITURE_DEFS, deviceFrontFor, footprintAabb, isFloorCutKind, isRoomSizedKind, isWallMounted, wallMountBox, wallOf, wallOfMountRot,
   type Box, type FurnitureItem,
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
@@ -177,7 +177,7 @@ function inPartThatGoes(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet
     const outside = isExteriorItem(itemOf(id, room.furniture.get(id)!), moduleHalves(room.dims));
     const box = boxOf(f);
     // A piece without a footprint keeps its middle a metre off the walls.
-    if (outermost(f, end) + (box || outside || isWallMounted(f.kind) ? 0 : 1) > last) return true;
+    if (outermost(f, end) + (box || outside || wallOf(f.kind, f, f.rot) ? 0 : 1) > last) return true;
     return !!glass && !outside && !cupolaClearsItem(glass, f.kind, f, f.rot, box);
   }).map(([id]) => id);
   const doors = [...next.doors].filter(([, { wall, lateral }]) => wall[0] !== end[0]

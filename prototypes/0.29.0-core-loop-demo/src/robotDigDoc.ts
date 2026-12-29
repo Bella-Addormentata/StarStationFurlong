@@ -51,7 +51,7 @@ import {
   MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, loadLimit, loadOf, mergeBooks, movedTo, robotOf, siteOf,
 } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipLoad, ShipNow, ShipStay } from './robotDig';
-import { readRobotConfig, robotDockPlaced, robotsWorkingOn } from './robotDoc';
+import { readRobotConfig, robotIsIn, robotsWorkingOn } from './robotDoc';
 import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
@@ -339,7 +339,7 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const { book: was, read, world } = readRecords(map, now);
   const { cargo, cans } = besides(doc);
   const ship: ShipNow = {
-    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotDockPlaced(doc, dock),
+    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotIsIn(doc, dock),
   };
   const taken = owed(map, was);
   if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;

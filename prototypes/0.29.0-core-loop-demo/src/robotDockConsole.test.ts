@@ -17,7 +17,7 @@ import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, shipLoad, tendRobotDig } from './robotDigDoc';
-import { bindRobotDoc, readRobotConfig, writeRobotConfig } from './robotDoc';
+import { bindRobotDoc, readRobotConfig, robotHome, robotsAtDock, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, writeFlightRecord } from './shipDoc';
 import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
 import { siteAt } from './stations';
@@ -101,6 +101,39 @@ it('leaves the robot as it is once the right to program it is gone', () => {
   for (const name of ['park', 'routine', 'add']) press[name]();
   expect(readRobotConfig('d1')).toEqual(parked);
   expect(panel.innerHTML).toContain('Only the room owner can program this robot');
+  ui.unmount();
+});
+
+it('🔌 is about one of the robots that share the dock, moves it and brings the others', () => {
+  const doc = new Y.Doc();
+  for (const bind of [bindFurnitureDoc, bindRobotDoc]) bind(doc);
+  const room = [...FURNITURE];
+  onTestFinished(() => { FURNITURE.splice(0, FURNITURE.length, ...room); });
+  const docks = ['d1', 'd2'].map((id) => ({ id, kind: 'charging-dock' as const, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true }));
+  FURNITURE.splice(0, FURNITURE.length, ...docks);
+  for (const dock of docks) doc.getMap('furniture').set(dock.id, { kind: dock.kind, x: 0, z: 0, rot: 0, movable: true });
+  writeRobotConfig('d2', { routine: 'dig' });
+  let may = false;
+  const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => may, roomInLine: () => 1 });
+  ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+  pressIn({ bringAll: '' });
+  expect(robotsAtDock('d1'), 'only for whoever may').toEqual(['d1']);
+  may = true;
+  pressIn({ bringAll: '' });
+  expect(robotsAtDock('d1')).toEqual(['d1', 'd2']);
+  expect(panel.innerHTML).toContain('room for 1 robot in line');
+  pressIn({ pickRobot: 'd2' });
+  press.park();
+  expect([readRobotConfig('d1'), readRobotConfig('d2')]).toEqual([null, { routine: 'dig', parked: true }]);
+  pressIn({ sendAway: '' });
+  expect([robotsAtDock('d1').length, panel.innerHTML.includes('PRESS AGAIN')]).toEqual([2, true]);
+  pressIn({ moveTo: 'd2' });
+  expect([robotsAtDock('d1'), robotsAtDock('d2'), panel.innerHTML.includes('PRESS AGAIN')]).toEqual([['d1'], ['d2'], false]);
+  pressIn({ bringAll: '' });
+  pressIn({ pickRobot: 'd1' });
+  pressIn({ sendAway: '' });
+  pressIn({ sendAway: '' });
+  expect([robotsAtDock('d1'), robotHome('d1')]).toEqual([['d2'], null]);
   ui.unmount();
 });
 

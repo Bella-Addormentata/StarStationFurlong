@@ -66,7 +66,7 @@ import {
   type PanelBuild, type PanelsOff, type PanelsUp, type TankBuild, type TanksOff, type TanksUp, type VatBuild,
 } from './moduleBuild';
 import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
-import { configWorksOn, robotDockPlaced, robotsWorkingOn } from './robotDoc';
+import { robotIsIn, robotsPutTo, robotsWorkingOn } from './robotDoc';
 import { movedWindow } from './roomShift';
 import { notePools } from './waterDoc';
 
@@ -640,19 +640,11 @@ function robotsChangedIn(map: Y.Map<unknown>, event: Y.YMapEvent<unknown>): void
   const doc = map.doc;
   if (!doc || map.size === 0) return;
   const now = Date.now();
-  const left: string[] = [];
-  const joined: string[] = [];
-  event.changes.keys.forEach((change, key) => {
-    if (!key.startsWith('cfg:')) return;
-    const was = configWorksOn(change.oldValue, 'build');
-    const is = configWorksOn(event.target.get(key), 'build');
-    if (was && !is) left.push(key.slice(4));
-    else if (!was && is) joined.push(key.slice(4));
-  });
+  const { joined, left } = robotsPutTo('build', event);
   if (left.length === 0 && joined.length === 0) return;
   doc.transact(() => {
     const robots = robotsWorkingOn(doc, 'build');
-    const leaving = left.filter((d) => robotDockPlaced(doc, d));
+    const leaving = left.filter((d) => robotIsIn(doc, d));
     tendIn(map, new Set([...robots, ...leaving].filter((d) => !joined.includes(d))), now);
     const { labor, partial } = indexBuilds(map);
     if (partial) return;
