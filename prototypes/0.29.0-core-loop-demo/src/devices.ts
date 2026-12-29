@@ -2684,7 +2684,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
             ? 'REFUEL AT THE NEXT STOP'
             : refuelArmed ? 'CONFIRM REFUEL' : 'REFUEL';
     const refuelNote = freeTo < capacity && fuel < capacity
-      ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">🧊 ${commander && refuelDone ? '' : `REFUEL is free up to ${freeTo}. `}An ELECTROLYSIS MACHINE in this module makes more, ${FUEL_PER_ICE} out of each ice.</div>`
+      ? `<div style="font-size:10px; color:rgba(212,168,75,0.7); margin-top:6px; line-height:1.4;">🧊 ${commander && refuelDone ? '' : `REFUEL is free up to ${freeTo}. `}An ELECTROLYSIS MACHINE in this module makes more, ${FUEL_PER_ICE} out of each ice.${capable ? ' And a station of the same owner fills the ship up by itself, with AUTO-REFUEL on at its gate.' : ''}</div>`
       : '';
 
     // ── Flight panel (status-driven) ────────────────────────────────────────

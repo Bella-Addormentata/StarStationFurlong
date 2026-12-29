@@ -9,6 +9,8 @@
  *                   that were out of touch may put an older one in the atlas again
  *   `tanks`       → what the tanks have, for a player next door who holds a hose to them
  *                   (tanksTold.ts)
+ *   `dock:<door>` → ⛽ the last dock at that door at which the tanks filled up by themselves
+ *                   (autoRefuel.ts): the module on the other side, and when it was made
  *
  * It is counted as for a crate (crates.ts CrateCount), and the pack has the same count
  * (orePack.ts pour), which this one follows (gasCanHere.ts): no two games ever write over each
@@ -102,4 +104,21 @@ export const tanksWordIn = (doc: Y.Doc): unknown => doc.getMap('taps').get('tank
 export const tanksWord = (): unknown => (docAlive() ? tanksWordIn(boundDoc!) : undefined);
 export function noteTanksWord(word: object): void {
   if (docAlive()) boundDoc!.getMap('taps').set('tanks', word);
+}
+
+/** ⛽ A dock, by the module on the other side and when it was made (doorsDoc.ts dockedAt). */
+export interface DockMade {
+  roomId: string;
+  at: number;
+}
+
+/** ⛽ Have the tanks filled up by themselves at this dock already (autoRefuel.ts)? 'some': a game
+ *  began with it, and there may be more in the station's other modules for the owner's to get. */
+export function filledAt(doorId: string, { roomId, at }: DockMade): 'all' | 'some' | undefined {
+  const last = docAlive() ? (boundDoc!.getMap('taps').get(`dock:${doorId}`) as Partial<DockMade & { some: true }> | null | undefined) : undefined;
+  return last?.roomId === roomId && last.at === at ? (last.some ? 'some' : 'all') : undefined;
+}
+/** …they have now. */
+export function noteFilledAt(doorId: string, { roomId, at }: DockMade, how: 'all' | 'some' = 'all'): void {
+  if (docAlive()) boundDoc!.getMap('taps').set(`dock:${doorId}`, { roomId, at, ...(how === 'some' && { some: true }) });
 }

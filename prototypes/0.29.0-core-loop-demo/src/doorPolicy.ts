@@ -68,6 +68,10 @@ export interface DoorPolicyRecord {
    *  to a ship or comes from one (stationPower.ts). Absent = on. Only
    *  meaningful while `adapter` is true. */
   shoreOff?: boolean;
+  /** ⛽ The owner has their ships that dock here fill up by themselves, out of
+   *  the station's tanks (autoRefuel.ts). Absent = off. Only meaningful while
+   *  `adapter` is true. */
+  refuel?: boolean;
 }
 
 /** ⚓🚦 open: any ship · pass: by permission, that is captains the owner
@@ -210,6 +214,7 @@ function sanitizePolicy(value: unknown): DoorPolicyRecord {
     ...(raw?.adapter === true ? cleanAccess(raw) : {}),
     ...(raw?.adapter === true && raw?.autoFerry === true ? { autoFerry: true } : {}),
     ...(raw?.adapter === true && raw?.shoreOff === true ? { shoreOff: true } : {}),
+    ...(raw?.adapter === true && raw?.refuel === true ? { refuel: true } : {}),
   };
 }
 
@@ -224,6 +229,7 @@ function policyShape(policy: DoorPolicyRecord): DoorPolicyRecord {
     ...(policy.adapter === true ? cleanAccess(policy) : {}),
     ...(policy.adapter === true && policy.autoFerry === true ? { autoFerry: true } : {}),
     ...(policy.adapter === true && policy.shoreOff === true ? { shoreOff: true } : {}),
+    ...(policy.adapter === true && policy.refuel === true ? { refuel: true } : {}),
   };
 }
 
@@ -442,6 +448,19 @@ export function readShorePorts(): ShorePort[] {
 export function writeShorePower(doorId: string, on: boolean): void {
   const { shoreOff: _s, ...rest } = readDoorPolicy(doorId);
   if (rest.adapter) writeDoorPolicy(doorId, on ? rest : { ...rest, shoreOff: true });
+}
+
+/** ⛽ Have a dock fill up the owner's ships by itself, or not. Owner only: the
+ *  caller checks. */
+export function writeAutoRefuel(doorId: string, on: boolean): void {
+  const { refuel: _r, ...rest } = readDoorPolicy(doorId);
+  if (rest.adapter) writeDoorPolicy(doorId, on ? { ...rest, refuel: true } : rest);
+}
+
+/** ⛽ Does this dock of ANY doc do that? (The station's room, as the ship docked
+ *  there has it on the line: autoRefuel.ts.) */
+export function refuelsAtIn(doc: Y.Doc, doorId: string): boolean {
+  return sanitizePolicy(doc.getMap('doorPolicy').get(doorId)).refuel === true;
 }
 
 /** ⚓🚦 This room's ports that carry no gate number yet (fitted before gates

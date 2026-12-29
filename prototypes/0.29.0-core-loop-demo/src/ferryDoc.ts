@@ -63,27 +63,37 @@ export function roomOf(address: string | undefined): string {
   return roomId;
 }
 
-/** Most furniture records tankCapacityIn visits in the ferry's room: the
+/** Most furniture records countIn visits in the ferry's room: the
  *  map is peer-written, and a flood of it must not make every tick of
  *  every session a long walk. Far above any module's furniture. */
 export const MAX_FURNITURE_SCANNED = 1_024;
 
-/** The ferry's tanks' capacity as its own room's doc has them, counted as
- *  devices.shipFuelCapacity counts the live room's: TANK_CAPACITY to each
- *  tank in that doc's furniture map (a record that fails furnitureDoc's
- *  shape check is no tank), over at most MAX_FURNITURE_SCANNED records,
- *  and what the ones round its hull hold; and never more than a departures
- *  entry may carry (departuresDoc.MAX_CAPACITY). What its riders' timetable
- *  clamps to, whatever a board's copy says. */
-export function tankCapacityIn(doc: Y.Doc): number {
-  let tanks = 0;
+/** How many pieces of furniture in a room's doc are good for that (furniture.ts
+ *  functions): a record that fails furnitureDoc's shape check is none, and at
+ *  most MAX_FURNITURE_SCANNED are looked at. */
+function countIn(doc: Y.Doc, fnTag: string): number {
+  let count = 0;
   let scanned = 0;
   for (const value of doc.getMap('furniture').values()) {
     if (++scanned > MAX_FURNITURE_SCANNED) break;
-    if (isFurnitureRecord(value) && FURNITURE_DEFS[value.kind]?.functions?.includes('fuelTank') === true) tanks++;
+    if (isFurnitureRecord(value) && FURNITURE_DEFS[value.kind]?.functions?.includes(fnTag) === true) count++;
   }
-  return Math.min(tanks * TANK_CAPACITY + capacityOf(engineTanks(tanksIn(doc))), MAX_CAPACITY);
+  return count;
 }
+
+/** The ferry's tanks' capacity as its own room's doc has them, counted as
+ *  devices.shipFuelCapacity counts the live room's: TANK_CAPACITY to each
+ *  tank in that doc's furniture map (countIn), and what the ones round its
+ *  hull hold; and never more than a departures entry may carry
+ *  (departuresDoc.MAX_CAPACITY). What its riders' timetable clamps to,
+ *  whatever a board's copy says. */
+export function tankCapacityIn(doc: Y.Doc): number {
+  return Math.min(countIn(doc, 'fuelTank') * TANK_CAPACITY + capacityOf(engineTanks(tanksIn(doc))), MAX_CAPACITY);
+}
+
+/** 🚀 Has the module this doc is the room of what it takes to fly, as
+ *  devices.isShipReady says of the live room's? */
+export const shipReadyIn = (doc: Y.Doc): boolean => countIn(doc, 'engine') > 0 && countIn(doc, 'helm') > 0 && tankCapacityIn(doc) > 0;
 
 /** Most keys ferryDoorsIn looks at in the ferry's doors map, junk included
  *  (as doorsDoc.readAllDoorsIfComplete bounds the bound room's): the map is

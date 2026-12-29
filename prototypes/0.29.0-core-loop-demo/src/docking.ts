@@ -106,6 +106,7 @@ import {
   type ConstructionMode,
   type DockPortAt,
   type DoorPolicyRecord,
+  writeAutoRefuel,
   writeShorePower,
 } from "./doorPolicy";
 import { shoreText } from "./powerPanel";
@@ -2428,6 +2429,11 @@ export class DoorDockingPortSystem {
         // (stationPower.ts): ON ⇄ OFF. Owner only, like the access.
         if (!this.isRoomOwner()) return;
         writeShorePower(doorId, readDoorPolicy(doorId).shoreOff === true);
+      } else if (el.dataset.dockAction === "auto-refuel") {
+        // ⛽ The owner has ships of theirs fill up at this dock by themselves
+        // (autoRefuel.ts): OFF ⇄ ON. Owner only, like the access.
+        if (!this.isRoomOwner()) return;
+        writeAutoRefuel(doorId, readDoorPolicy(doorId).refuel !== true);
       } else if (el.dataset.dockAction === "ask") {
         // 🛂 The owner answers a ship that asks for this gate, or takes a
         // clearance back (dockAsks.ts). Owner only, like the access.
@@ -4534,6 +4540,11 @@ export class DoorDockingPortSystem {
       ? `<button type="button" data-dock-action="shore-power" title="Shore power: a ship docked here and this station help each other out when either is short of power. Switched off, nothing goes over this dock." aria-label="Shore power" aria-pressed="${policyNow.shoreOff ? "false" : "true"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.shoreOff ? "#f2efe6" : "#00e676"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${shoreLabel}</button>`
       : `<span>${shoreLabel}</span>`;
     const shore = gridHere()?.shore.find(({ here }) => here.roomId === roomId && here.doorId === doorId);
+    // ⛽ AUTO-REFUEL: the owner's ships fill up at this dock (autoRefuel.ts).
+    const refuelLabel = policyNow.refuel ? "ON" : "OFF";
+    const refuelBtn = owner
+      ? `<button type="button" data-dock-action="auto-refuel" title="Auto-refuel: a ship docked here fills up by itself as soon as somebody is aboard, if the ship and the station have the same owner. It gets what REFUEL at the helm gives for nothing, and the rest out of the station's tanks. Switched on at the ship's own port, it does so at every station of its owner's." aria-label="Auto-refuel" aria-pressed="${policyNow.refuel ? "true" : "false"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.refuel ? "#00e676" : "#f2efe6"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${refuelLabel}</button>`
+      : `<span>${refuelLabel}</span>`;
     const autoShut = policyNow.autoFerry && (policyNow.gateAccess === "pass" || policyNow.gateAccess === "closed");
     const gateLine = readDoorPolicy(doorId).adapter
       ? `<div style="display:flex; align-items:center; gap:6px; font-size:9.5px; color:#f2efe6; flex-wrap:wrap;">
@@ -4543,6 +4554,7 @@ export class DoorDockingPortSystem {
           <span style="color:rgba(242,239,230,0.6);">AUTO-DOCK FERRIES:</span> ${autoBtn}
           <span style="color:rgba(242,239,230,0.6);">⚡ SHORE POWER:</span> ${shoreBtn}
           ${shore && port.kind === "docked" ? `<span>${shoreText(shore)}</span>` : ""}
+          <span style="color:rgba(242,239,230,0.6);">⛽ AUTO-REFUEL:</span> ${refuelBtn}
           ${clash ? `<span style="color:#ffb300;">⚠ another port in this station is also gate ${gate}</span>` : ""}
           ${autoShut ? `<span style="color:#ffb300;">⚠ an empty ferry docks only at a gate open to all or reserved for it</span>` : ""}
         </div>`

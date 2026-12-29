@@ -13,7 +13,8 @@
  *
  * Out goes what may go into a can, for who may edit this module. It is a gift: nobody over there has
  * to do anything for it, and there is no way to draw something out of the tanks over there. For that
- * somebody goes there, who may, and holds the hose from that side.
+ * somebody goes there, who may, and holds the hose from that side. (⛽ Between a ship and a station
+ * of one owner there is no need to: autoRefuel.ts.)
  *
  * Pinned by hoseHere.test.ts, and with several games by gasCanRandom.test.ts.
  */
