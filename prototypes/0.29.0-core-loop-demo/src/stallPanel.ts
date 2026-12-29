@@ -24,11 +24,11 @@ export interface Deal extends Offer {
 }
 
 /** "12 iron ore", "1 steel beam", "1,000 oxygen". */
-const units = (n: number, kind: GoodKind): string => (isFluid(kind) ? fluidWords(kind, n) : `${n} ${cargoName(CARGO.find((one) => one.kind === kind)!, n)}`);
+export const unitsWords = (n: number, kind: GoodKind): string => (isFluid(kind) ? fluidWords(kind, n) : `${n} ${cargoName(CARGO.find((one) => one.kind === kind)!, n)}`);
 
 /** "1 copper ore for each 2 iron ore". */
-const priceWords = ({ good, price }: Listing): string =>
-  `${units(price.pay, price.good)} for each ${price.for === 1 && !isFluid(good) ? units(1, good).slice(2) : units(price.for, good)}`;
+export const priceWords = ({ good, price }: Pick<Listing, 'good' | 'price'>): string =>
+  `${unitsWords(price.pay, price.good)} for each ${price.for === 1 && !isFluid(good) ? unitsWords(1, good).slice(2) : unitsWords(price.for, good)}`;
 const payOf = ({ price }: Listing, n: number): number => (n / price.for) * price.pay;
 
 const amount = (n: number): string => n.toLocaleString('en-US');
@@ -46,7 +46,7 @@ function whyNone({ listing, left, there }: Offer): string {
   const [gets, pays] = [keptIn(good), keptIn(price.good)];
   const at = (kept: typeof gets): string => (kept === 'pack' ? 'in your pack' : `in a ${OWN[kept]} of your own ${kept === 'can' ? 'here' : 'on the floor here'}`);
   const room = gets === 'pack' || gets !== pays ? at(gets) : gets === 'crate' ? 'in such a crate' : 'in another one';
-  return `You need ${units(payOf(listing, least), price.good)} ${at(pays)}, and room ${room} for ${units(least, good)}.`;
+  return `You need ${unitsWords(payOf(listing, least), price.good)} ${at(pays)}, and room ${room} for ${unitsWords(least, good)}.`;
 }
 const OWN = { crate: 'crate', can: 'gas can' } as const;
 
@@ -68,7 +68,7 @@ export const buying = (deals: readonly Deal[]): string => (deals.length === 0 ? 
 function dealLines(deal: Deal): string {
   const { listing, left, there, most, needs } = deal;
   const chips = amountsOf(listing, most).map((n) => panelChip(
-    `BUY ${units(n, listing.good).toUpperCase()} FOR ${units(payOf(listing, n), listing.price.good).toUpperCase()}`, `${BUY}${listing.id}:${listing.rev}:${n} ${listing.good} for ${payOf(listing, n)} ${listing.price.good}`, undefined, goodOf(listing.good)!.css,
+    `BUY ${unitsWords(n, listing.good).toUpperCase()} FOR ${unitsWords(payOf(listing, n), listing.price.good).toUpperCase()}`, `${BUY}${listing.id}:${listing.rev}:${n} ${listing.good} for ${payOf(listing, n)} ${listing.price.good}`, undefined, goodOf(listing.good)!.css,
   ));
   if (chips.length > 0) return offerLines(deal) + panelChips(chips);
   const isThere = Math.min(left, there) >= listing.least;

@@ -30,13 +30,15 @@ import {
 } from './marketBoard';
 import {
   REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes, payFor,
-  placeWords, priceWords, span, titleOf, type Filter, type Row,
+  placeName, placeWords, priceWords, span, titleOf, type Filter, type Row,
 } from './marketList';
 import { button, el, line, listOf, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
 import { newSaleNo } from './marketSales';
-import { isFluid, mostAtOnce, tooMuch } from './stall';
+import { askFor, asksFor, myAskFor, sentFor } from './marketAsks';
+import { isSoldHere } from './dealHere';
+import { amountsOf, isFluid, mostAtOnce, tooMuch } from './stall';
 import { flightTo, spotHere, wayReader } from './marketWay';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 
@@ -208,7 +210,7 @@ interface Draft {
   least: string;
   days: number;
   /** The listing that this changes, if it isn't a new one, and the place it has. */
-  changes: Pick<Listing, 'id' | 'rev' | 'place' | 'region' | 'good' | 'units'> | null;
+  changes: Pick<Listing, 'id' | 'rev' | 'place' | 'region' | 'good' | 'units' | 'sent' | 'asks'> | null;
 }
 
 const newDraft = (): Draft => ({ side: 'sell', good: null, units: '', against: null, pay: '1', each: '1', inParts: true, least: '', days: 3, changes: null });
@@ -218,7 +220,7 @@ const wholeOf = (text: string): number => (/^\d{1,9}$/.test(text.trim()) ? Numbe
 
 /** The terms in a draft, or what is still wrong with them. */
 export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | null, has: (kind: GoodKind) => number): Terms | string {
-  const { side, good, against, inParts } = draft;
+  const { side, good, against, inParts, changes } = draft;
   if (!good) return side === 'sell' ? 'PICK WHAT YOU SELL.' : 'PICK WHAT YOU LOOK FOR.';
   if (!against) return side === 'sell' ? 'PICK WHAT YOU ASK FOR IT.' : 'PICK WHAT YOU GIVE FOR IT.';
   const [units, pay, each] = [draft.units, draft.pay, draft.each].map(wholeOf);
@@ -229,10 +231,17 @@ export function termsOf(draft: Draft, spot: Pick<Terms, 'place' | 'region'> | nu
   const least = !inParts ? units : draft.least.trim() === '' ? price.for : wholeOf(draft.least);
   if (!(least >= 1)) return 'WHOLE NUMBERS ONLY, FROM 1 ON.';
   if (side === 'sell' && units > has(good)) return `YOU CAN LIST ${amount(has(good), good)} AT MOST.`;
-  const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place };
+  const terms: Terms = { side, good, units, price, least, region: spot.region, place: spot.place, ...(changes?.sent && { sent: changes.sent }), ...(changes?.asks && { asks: changes.asks }) };
   const problem = termsProblem(terms);
   const heavy = problem === null && side === 'sell' ? tooMuch(terms) : null;
   return problem ?? (heavy ? `NOBODY CARRIES MORE THAN ${amount(mostAtOnce(heavy), heavy)} AT A TIME. LET IT GO IN SMALLER PARTS.` : terms);
+}
+
+/** 📮 So much of it one can ask for: what goes into one crate, 🛢️ or gas can, and what one can pay for with as much. */
+function mostToSend(listing: Listing): number[] {
+  const { good, units, price } = listing;
+  const lots = Math.min(Math.floor(Math.min(units, mostAtOnce(good)) / price.for), Math.floor(mostAtOnce(price.good) / price.pay));
+  return amountsOf(listing, lots * price.for);
 }
 
 export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarketApp {
@@ -364,7 +373,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
           write(deal, dealWords(row.listing));
           write(way, WAY_WORDS[row.at.way]);
           write(sub, [
-            placeWords(row.at), row.listing.seller === getIdentityPub() ? 'YOURS' : row.listing.name.toUpperCase(), leftWords(row.listing.until, now),
+            `${row.listing.sent ? 'SENT TO ' : ''}${placeWords(row.at)}`, row.listing.seller === getIdentityPub() ? 'YOURS' : row.listing.name.toUpperCase(), leftWords(row.listing.until, now),
             markWords(mark, row.listing, now),
           ].filter(Boolean).join(' · '));
           box.classList.toggle('gone', isGone(mark, row.listing));
@@ -414,7 +423,30 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       refresh();
     });
     const mine = button('CHANGE IT IN MINE', () => go('mine'));
-    box.append(line(button('◂ BACK', back), deal), facts, how, line(place, block, mine));
+    const [bring, brings] = [el('div', 'crtk-say'), line()];
+    /** Why the board didn't take what they asked for, and for which amounts there are buttons. */
+    let [problem, amounts] = ['', ''];
+    const where = ({ place: to }: Listing): string => placeName(to).toUpperCase();
+    /** 📮 BRING IT TO ME: to ask the seller for so much of it, where the player is. */
+    const showBring = ({ listing, at: { way } }: Row): void => {
+      const isFar = listing.side === 'sell' && !listing.sent && way !== 'here' && way !== 'planet' && listing.seller !== getIdentityPub() && spotHere() !== null;
+      const [asked, most] = [isFar ? myAskFor(listing) : undefined, isFar ? mostToSend(listing) : []];
+      const isSent = !!asked && !!sentFor(asked, boardView()?.listings ?? []);
+      write(bring, problem || (asked ? isSent ? `THEY HAVE SENT WHAT YOU ASKED FOR. IT IS ON ITS WAY TO ${where(asked)}, OR THERE ALREADY.` : `YOU ASK THEM TO SEND ${amount(asked.units, asked.good)} TO ${where(asked)}. THEY HEAR OF IT WHILE THEY PLAY. TAKE THAT BACK IN MINE.`
+        : most.length > 0 ? 'OR ASK THEM TO SEND IT HERE. YOU PAY FOR IT ONCE IT HAS COME, AND THEY MAY SAY NO:' : ''));
+      const offer = asked ? [] : most;
+      if (offer.join() !== amounts) {
+        amounts = offer.join();
+        brings.replaceChildren(...offer.map((units) => button(`BRING ME ${amount(units, listing.good)}`, () => {
+          const result = askFor(listing, units);
+          problem = result.ok ? '' : result.error;
+          refresh();
+        })));
+      }
+      bring.hidden = !bring.textContent;
+      brings.hidden = offer.length === 0;
+    };
+    box.append(line(button('◂ BACK', back), deal), facts, how, bring, brings, line(place, block, mine));
     const rowNow = (): Row | undefined => marketRows().find(({ listing }) => listingKey(listing) === key);
     const first = rowNow();
     if (first) noteLooked(first.listing);
@@ -422,7 +454,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       box,
       show() {
         const row = rowNow();
-        for (const one of [facts, place, block, mine]) one.hidden = !row;
+        for (const one of [facts, bring, brings, place, block, mine]) one.hidden = !row;
         write(deal, row ? dealWords(row.listing) : 'NOT ON THE BOARD ANY MORE');
         write(how, row ? howWords(row) : 'IT WAS SOLD, TAKEN BACK, OR IS OVER.');
         if (!row) return;
@@ -441,6 +473,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         write(block, sure ? 'SURE? HIDE ALL OF THEIRS, AND THEIR CHAT' : 'BLOCK THEM');
         block.hidden = isMine;
         mine.hidden = !isMine;
+        showBring(row);
       },
     };
   }
@@ -450,28 +483,31 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const at = isFluid(listing.good) ? 'GAS CAN' : 'CRATE';
     // (SELL lists nothing like that, but others may.)
     const heavy = listing.side === 'sell' && tooMuch(listing) !== null ? 'BUT NOBODY CARRIES THAT MUCH AT A TIME, SO NOBODY CAN BUY IT.' : '';
-    const trade = heavy || (listing.side === 'sell' ? `YOU BUY IT THERE, AT THE ${at}.` : `BRING THEM ${codeOf(listing.good)} THERE.`);
-    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. ${heavy || `YOU BUY IT AT THE ${at}.`}` : `THEY WANT IT HERE, IN THIS ROOM.`;
-    if (way === 'station') return `IT IS ON THIS STATION. YOU CAN WALK THERE. ${trade}`;
-    if (way === 'ferry') return `A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
+    const isAsked = listing.asks === getIdentityPub();
+    const trade = heavy || (listing.side === 'sell' ? `YOU BUY IT THERE, AT THE ${at}.` : isAsked ? `THEY ASK YOU TO SEND IT. YOU DO THAT AT THE ${at} IT IS IN.` : `BRING THEM ${codeOf(listing.good)} THERE.`);
+    const isComing = listing.sent !== undefined && !isSoldHere(listing);
+    const comes = isComing ? 'THE SELLER SENT IT THERE, AND IT MAY STILL BE ON ITS WAY. ' : '';
+    if (way === 'here') return listing.side === 'sell' ? `${isComing ? 'THE SELLER SENT IT TO THIS ROOM, AND IT MAY STILL BE ON ITS WAY.' : 'IT IS IN THIS ROOM.'} ${heavy || `YOU BUY IT AT THE ${at}.`}` : `THEY WANT IT HERE, IN THIS ROOM.`;
+    if (way === 'station') return `${isComing ? 'THE SELLER SENT IT TO THIS STATION, AND IT MAY STILL BE ON ITS WAY.' : 'IT IS ON THIS STATION. YOU CAN WALK THERE.'} ${trade}`;
+    if (way === 'ferry') return `${comes}A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
     if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
     const trip = way === 'fly' ? flightTo(listing) : null;
-    if (way === 'unmapped') return `YOUR GAME DOES NOT KNOW THE WAY THERE. ASK THEM FOR A PASS. ${trade}`;
-    return `YOU NEED A SHIP.${trip ? ` THE FLIGHT TAKES ${trip.fuel} FUEL AND ${span(trip.takes)}${trip.waits >= 60_000 ? `, AND LEAVES IN ${span(trip.waits)}` : ''}.` : ''} ${trade}`;
+    if (way === 'unmapped') return `${comes}YOUR GAME DOES NOT KNOW THE WAY THERE. ASK THEM FOR A PASS. ${trade}`;
+    return `${comes}YOU NEED A SHIP.${trip ? ` THE FLIGHT TAKES ${trip.fuel} FUEL AND ${span(trip.takes)}${trip.waits >= 60_000 ? `, AND LEAVES IN ${span(trip.waits)}` : ''}.` : ''} ${trade}`;
   }
 
   // ── SELL ──
 
   /** The listing that is being changed, if the goods are in another room: nobody can count there from
-   *  here, so it stays the same good, and no more of it. */
-  const elsewhere = (): Draft['changes'] => (draft.changes && draft.changes.place.room !== spotHere()?.place.room ? draft.changes : null);
+   *  here, so it stays the same good, and no more of it. 📮 (The same goes for one crate that was sent.) */
+  const elsewhere = (): Draft['changes'] => (draft.changes && (draft.changes.sent || draft.changes.place.room !== spotHere()?.place.room) ? draft.changes : null);
 
   /** What the player has here of a good that none of their listings is about yet. */
   function unlisted(kind: GoodKind): number {
     const [now, room, other] = [Date.now(), spotHere()?.place.room, elsewhere()];
     if (other) return other.good === kind ? other.units : 0;
     const listed = myEntries().flatMap((entry) => asListing(entry) ?? [])
-      .filter((one) => one.side === 'sell' && one.good === kind && one.until > now && one.place.room === room && one.id !== draft.changes?.id);
+      .filter((one) => one.side === 'sell' && one.good === kind && one.until > now && one.place.room === room && isSoldHere(one) && one.id !== draft.changes?.id);
     return Math.max(0, (stockHere().find((one) => one.kind === kind)?.units ?? 0) - listed.reduce((sum, { units }) => sum + units, 0));
   }
 
@@ -572,8 +608,10 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   function minePage(): Page {
     const box = el('div', 'crtk');
     const [say, none] = [el('div', 'crtk-say'), el('div', 'crtk-line', 'YOU HAVE NOTHING LISTED. PRESS SELL TO LIST SOMETHING.')];
+    /** 📮 What others ask the player to send. */
+    let asks: ReturnType<typeof asksFor> = [];
     const list = listOf((one: Listing) => one.id, (made) => {
-      const [deal, how, sub] = [el('b'), el('span'), el('span', 'sub')];
+      const [deal, how, sub, asked] = [el('b'), el('span'), el('span', 'sub'), el('b')];
       let one = made;
       const end = (as: 'sold' | 'back', words: string): void => {
         const result = endListing(one.id, as);
@@ -586,7 +624,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         const isOver = one.until <= Date.now();
         draft = {
           side: one.side, good: one.good, units: String(one.units), against: one.price.good, pay: String(one.price.pay), each: String(one.price.for),
-          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, rev: one.rev, place: one.place, region: one.region, good: one.good, units: one.units },
+          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, rev: one.rev, place: one.place, region: one.region, good: one.good, units: one.units, sent: one.sent, asks: one.asks },
         };
         if (isOver) said = '';
         [at, good, open] = ['sell', null, null];
@@ -594,14 +632,18 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       });
       const [sold, takeBack] = [button('', () => end('sold', 'MARKED AS SOLD.')), button('TAKE BACK', () => end('back', 'TAKEN BACK.'))];
       const row = el('div', 'crtk-item');
-      row.append(deal, how, sub, line(again, sold, takeBack));
+      row.append(deal, how, sub, asked, line(again, sold, takeBack));
       return {
         box: row,
         show(listing) {
           one = listing;
           const [now, mark] = [Date.now(), listing.side === 'sell' ? markOf(listing) : null];
           write(deal, dealWords(listing));
-          write(how, listing.until <= now ? 'ENDED' : isGone(mark, listing) ? 'GONE' : 'OPEN');
+          const isSent = listing.sent !== undefined || (listing.asks !== undefined && !!sentFor(listing, boardView()?.listings ?? []));
+          write(how, listing.until <= now ? 'ENDED' : isGone(mark, listing) ? 'GONE' : isSent ? 'SENT' : listing.asks ? 'ASKED' : 'OPEN');
+          const askers = asks.filter(({ of }) => of.id === listing.id).slice(0, 3);
+          write(asked, askers.map(({ ask }) => `${ask.name.toUpperCase()} ASKS YOU TO SEND ${amount(ask.units, ask.good)} TO ${placeName(ask.place).toUpperCase()}.`).join(' ') + (askers.length > 0 ? ' YOU DO THAT AT WHAT IT IS IN.' : ''));
+          asked.hidden = askers.length === 0;
           write(sub, [placeWords({ way: 'ferry', room: listing.place.roomName, station: listing.place.stationName, planet: '', placeId: '' }), leftWords(listing.until, now), markWords(mark, listing, now)].filter(Boolean).join(' · '));
           write(again, listing.until <= now ? 'LIST AGAIN' : 'CHANGE');
           write(sold, listing.side === 'sell' ? 'SOLD' : 'GOT IT');
@@ -617,6 +659,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         const openNow = all.filter(({ until }) => until > Date.now()).length;
         write(say, said || (all.length ? `${openNow} OF ${MOST_OPEN} LISTINGS UP.` : ''));
         none.hidden = all.length > 0;
+        asks = asksFor(all.filter(({ side, sent, until }) => side === 'sell' && !sent && until > Date.now()));
         list.show(all);
       },
     };

@@ -38,6 +38,13 @@ describe('what a player lists', () => {
     ]);
   });
 
+  it('📮 stays for the one crate that was sent, or for whom they ask, once it is changed', () => {
+    const changes = { id: 'a', rev: 1, ...spot, good: 'oxygen' as const, units: 500 };
+    expect([made({ changes: { ...changes, sent: 7 } }), made({ side: 'want', changes: { ...changes, asks: 'k'.repeat(43) } })]).toMatchObject([{ units: 500, sent: 7 }, { units: 500, asks: 'k'.repeat(43) }]);
+    // Any other says nothing of the kind, or its seller could no longer change it.
+    expect(Object.keys(made({ changes }) as Terms)).toEqual(Object.keys(made() as Terms));
+  });
+
   it('is no more at a time than somebody can carry off, where it is bought at the crate', () => {
     const iron = (over: Partial<Draft>) => made({ good: 'iron', against: 'copper', units: '60', ...over });
     const [tooMuch, tooMuchPay] = ['50 FE-ORE', '50 CU-ORE'].map((most) => `NOBODY CARRIES MORE THAN ${most} AT A TIME. LET IT GO IN SMALLER PARTS.`);

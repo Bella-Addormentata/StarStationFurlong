@@ -2,13 +2,16 @@
 
 import { describe, expect, it } from 'vitest';
 import { cratePanelHtml, crateTitle, leftForYou, moveRefusal, opensLine, plateWords } from './cratePanel';
-import type { CrateState } from './cratePanel';
+import type { CrateState, Sending } from './cratePanel';
 import type { Cargo } from './cargo';
 import { MAX_NAMED } from './crates';
-import type { Crate, CrateLabel } from './crates';
+import type { Crate, CrateLabel, Place } from './crates';
+import type { Asked } from './deliverHere';
+import type { Listing } from './market';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
+import type { Deal } from './stallPanel';
 
 const ann = { key: 'ann-key', name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
@@ -20,10 +23,12 @@ const going = (opens?: CrateLabel['opens']): CrateLabel => ({ ...label(opens), t
 const crate = (cargo: Partial<Cargo> = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
   ({ id: 'crate-a', label: label(opens), ore: { ...noOre(), ...cargo }, owes: noOre(), stands: true, ...more });
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
+/** These are the stops to pick from. */
+const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room }) => room), asked: [], sells: [] });
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], stops: [], lift: false, away: false, refused: '', deals: [], ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
@@ -209,19 +214,19 @@ describe('the panel', () => {
     const mars = { station: 'mars', room: 'mars-dock', name: 'Mars <b>' };
     const sends = (over: Partial<CrateState>): string[] => buttons(over).filter((what) => what.startsWith('send:'));
     expect(sends({})).toEqual([]);
-    expect(sends({ stops: [moon, mars] })).toEqual(['send:', 'send:moon-dock', 'send:mars-dock']);
-    expect(picked({ stops: [moon, mars] })).toEqual(['for:nobody', 'send:']);
-    expect(words({ stops: [moon, mars] })).toMatch(/SEND IT TO a stop of a ferry\? NOWHERE MOON BASE MARS &lt;B&gt; Then anybody who goes there can take it along for you\.$/);
+    expect(sends({ sends: to(moon, mars) })).toEqual(['send:', 'send:moon-dock', 'send:mars-dock']);
+    expect(picked({ sends: to(moon, mars) })).toEqual(['for:nobody', 'send:']);
+    expect(words({ sends: to(moon, mars) })).toMatch(/SEND IT TO a stop of a ferry\? NOWHERE MOON BASE MARS &lt;B&gt; Then anybody who goes there can take it along for you\.$/);
     const sent = { crate: crate({}, [], { label: going() }) };
-    expect(picked({ ...sent, stops: [mars, moon] })).toEqual(['for:nobody', 'send:moon-dock']);
-    expect(words({ ...sent, stops: [mars, moon] })).toMatch(/MOON BASE Anybody can pick it up now, to take it there\. It stays shut to who may not open it\.$/);
+    expect(picked({ ...sent, sends: to(mars, moon) })).toEqual(['for:nobody', 'send:moon-dock']);
+    expect(words({ ...sent, sends: to(mars, moon) })).toMatch(/MOON BASE Anybody can pick it up now, to take it there\. It stays shut to who may not open it\.$/);
     // It was sent there from somewhere else, and there is no such stop here.
-    expect([sends({ ...sent, stops: [mars] }), sends(sent)]).toEqual([['send:', 'send:mars-dock', 'send:moon-dock'], ['send:', 'send:moon-dock']]);
+    expect([sends({ ...sent, sends: to(mars) }), sends(sent)]).toEqual([['send:', 'send:mars-dock', 'send:moon-dock'], ['send:', 'send:moon-dock']]);
     // Once it is there it goes nowhere any more.
     const there = { crate: crate({}, [], { label: { ...going(), came: bo } }) };
-    expect([sends(there), picked({ ...there, stops: [mars] })]).toEqual([[], ['for:nobody', 'send:']]);
+    expect([sends(there), picked({ ...there, sends: to(mars) })]).toEqual([[], ['for:nobody', 'send:']]);
     // That is for nobody else to say.
-    expect(sends({ ...sent, me: 'bo-key', stops: [mars, moon] })).toEqual([]);
+    expect(sends({ ...sent, me: 'bo-key', sends: to(mars, moon) })).toEqual([]);
   });
 
   it('📮 has its owner say what whoever takes it there gets, of what there is enough of in it', () => {
@@ -236,7 +241,27 @@ describe('the panel', () => {
     expect([all(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 2 }, { iron: 5 })), on(pays({ iron: 20, ice: 5 }, { iron: 5, ice: 5 })), on(pays({ iron: 20 }, { iron: 7 }))]).toEqual([['pay:'], [], [], []]);
     expect(words(pays({ iron: 2 }, { iron: 5 }))).toContain('📮 It goes to Moon base. Whoever takes it there gets 2 iron ore out of it. IN IT');
     // There is nothing to say as long as there is not enough in it, or it goes nowhere, or by anybody else.
-    expect([all(pays({ iron: 4 })), all({ stops: [moon], crate: crate({ iron: 20 }) }), all(pays({ iron: 20 }, undefined, { came: bo })), all({ ...pays({ iron: 20 }, { iron: 5 }), me: 'bo-key' })]).toEqual([[], [], [], []]);
+    expect([all(pays({ iron: 4 })), all({ sends: to(moon), crate: crate({ iron: 20 }) }), all(pays({ iron: 20 }, undefined, { came: bo })), all({ ...pays({ iron: 20 }, { iron: 5 }), me: 'bo-key' })]).toEqual([[], [], [], []]);
+  });
+
+  it('📮 has who asks for it, and where to send it for them, also where no ferry from here calls', () => {
+    const mars = { station: 'mars', room: 'mars-dock', name: 'Mars <b>' };
+    const asks = (name: string, units: number, place: Place): Asked => ({ ask: { name, units, good: 'iron' }, of: {}, place }) as unknown as Asked;
+    const asked = { stops: [moon, mars], calls: ['moon-dock'], asked: [asks('Bo', 10, moon), asks('Cy <3', 1, mars), asks('Di', 2, moon)], sells: [] };
+    expect(words({ sends: asked })).toMatch(new RegExp('📮 Bo asks you to send 10 iron ore to Moon base\\. 📮 Cy &lt;3 asks you to send 1 iron ore to Mars &lt;b&gt;\\. No ferry from here calls at Mars &lt;b&gt;\\.'
+      + ' 📮 Di asks you to send 2 iron ore to Moon base\\. SEND IT TO MOON BASE SEND IT TO MARS &lt;B&gt; Your pack is empty'
+      + '.* SEND IT TO a stop of a ferry\\? NOWHERE MOON BASE MARS &lt;B&gt; Then anybody who goes there can take it along for you\\.$'));
+    expect(buttons({ sends: asked })).toEqual(['send:moon-dock', 'send:mars-dock', 'for:nobody', 'for:all', 'send:', 'send:moon-dock', 'send:mars-dock']);
+    expect(words({ sends: { ...asked, calls: [], stops: [mars], asked: [] } })).toMatch(/ SEND IT THERE\? NOWHERE MARS/);
+    expect(words({ sends: asked, me: 'bo-key' })).not.toContain('asks you');
+  });
+
+  it('📮 has what it is for sale for there, and that it is not for sale here any more', () => {
+    const listing = { good: 'iron', units: 12, price: { good: 'copper', pay: 1, for: 2 }, least: 2, id: 'a', rev: 1 } as Listing;
+    const deals = [{ listing, left: 12, there: 12, most: 0, needs: null } as unknown as Deal];
+    expect(words({ sends: to(moon), deals })).toMatch(/can take it along for you\. It is no longer for sale here then, but there, for the same\.$/);
+    const sent = { crate: crate({}, [], { label: going() }), sends: { ...to(moon), sells: [listing, { ...listing, good: 'ice' as const, units: 1, price: { good: 'silica' as const, pay: 3, for: 1 } }] } };
+    expect(words(sent)).toMatch(/may not open it\. 🏷️ For sale there: 12 iron ore, 1 copper ore for each 2 iron ore\. What others pay waits for you there\. 🏷️ For sale there: 1 ice, 3 silica for each ice\. What others pay waits for you there\.$/);
   });
 
   it('📮 says where it goes, or who brought it', () => {

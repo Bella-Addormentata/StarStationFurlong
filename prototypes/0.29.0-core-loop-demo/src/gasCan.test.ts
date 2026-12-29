@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Cargo } from './cargo';
 import { CRATE_LIMIT, isCan, isCrate, isPiece, nameOf } from './crates';
-import { CAN_HOLDS, FLUIDS, canLoad, contentsOf, fluidInfo, fluidList, fluidsIn, fluidWords, fullness, roomFor } from './gasCan';
+import { CAN_HOLDS, FLUIDS, canLoad, contentsOf, fareOf, fluidInfo, fluidList, fluidsIn, fluidWords, fullness, loadWithFare, roomFor } from './gasCan';
 import { asOreCount, noOre, oreOf, oreTotal } from './ore';
 
 const of = (what: Partial<Record<string, number>>): Cargo => ({ ...noOre(), ...what });
@@ -30,8 +30,12 @@ describe('what goes into a gas can', () => {
     expect(FLUIDS.map(({ kind }) => roomFor(can({ water: 50 }), kind))).toEqual([0, 0, 0, 0]);
     // Two who each put something else in at the same moment: nothing more goes in.
     expect(FLUIDS.map(({ kind }) => roomFor(can({ water: 5, hydrogen: 40 }), kind))).toEqual([0, 0, 0, 0]);
-    // …nor beside something that this game knows nothing of, or ore that somebody put in by hand.
-    for (const other of [{ helium: 3 }, oreOf({ iron: 1 })]) expect(FLUIDS.map(({ kind }) => roomFor(can({ ...other }), kind))).toEqual([0, 0, 0, 0]);
+    // …nor beside something that this game knows nothing of.
+    expect(FLUIDS.map(({ kind }) => roomFor(can({ helium: 3 }), kind))).toEqual([0, 0, 0, 0]);
+    // 📮 What goes along for whoever takes it where it is sent isn't in it, but weighs as much as ore does.
+    const paid = can({ ...oreOf({ iron: 10 }), oxygen: 300 });
+    expect(FLUIDS.map(({ kind }) => roomFor(paid, kind))).toEqual([0, 700, 0, 0]);
+    expect([canLoad(paid.ore), loadWithFare(paid.ore), fareOf(paid.ore)]).toEqual([15, 25, oreOf({ iron: 10 })]);
   });
 
   it('is first of all what came out of it twice, which isn’t in it', () => {

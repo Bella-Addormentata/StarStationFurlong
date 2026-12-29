@@ -8,13 +8,14 @@
  */
 
 import { crateOf, crates } from './cratesDoc';
-import { isMine, letOpen, mayTakeAway, sendTo, takeAway } from './cratesHere';
+import { isMine, letOpen, mayTakeAway, takeAway } from './cratesHere';
 import type { AtCrate } from './cratesHere';
 import { moveRefusal } from './cratePanel';
 import { whoIsMeant } from './crateUI';
 import type { CrateUIDeps } from './crateUI';
 import { isCan } from './crates';
 import type { Crate } from './crates';
+import { sendingAt } from './deliverUI';
 import type { DeviceUI } from './devices';
 import { readAllFurniture } from './furnitureDoc';
 import { FLUIDS } from './gasCan';
@@ -24,6 +25,7 @@ import type { Part } from './gasCanPanel';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre } from './ore';
+import { readPack } from './orePack';
 import { buyingAt } from './stallUI';
 
 /** A hose reaches this far from one can to another, m, and there is room for so many on the panel. */
@@ -42,7 +44,7 @@ export function cansBeside(id: string): Crate[] {
 }
 
 export function createGasCanUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
-  const sale = buyingAt(itemId, { left, find });
+  const [sale, sends] = [buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left })];
   let part: Part = 'all';
   let refused = '';
   /** What the player took out of the tanks since they came to it: that they may put back. */
@@ -57,11 +59,12 @@ export function createGasCanUI({ itemId, left, people, stops, find, editsRoom, s
       if (!can) return panelTitle('🛢️ GAS CAN') + panelLine('Nothing says whose this one is, so it stays shut.');
       const [room, why] = [left(), stays()];
       return gasCanPanelHtml({
-        can, me: getIdentityPub(), tanks: allTanks(), edits: editsRoom(), beside: cansBeside(itemId), left: room, part, refused: sale.refused() || refused,
+        can, me: getIdentityPub(), tanks: allTanks(), edits: editsRoom(), beside: cansBeside(itemId), left: room, part, refused: sale.refused() || sends.refused() || refused,
         deals: sale.deals(can),
         fits: (way, kind, other) => pourable(can, way, kind, { ...at, left: () => room }, other),
         people: isMine(can) ? people() : [],
-        stops: stops(),
+        sends: sends.state(can),
+        pack: readPack(),
         lift: why === 'big' ? why : why === null,
         away: mayTakeAway(can, editsRoom()),
       });
@@ -69,7 +72,7 @@ export function createGasCanUI({ itemId, left, people, stops, find, editsRoom, s
     async press(what) {
       const [verb, of, other = TANKS] = what.split(':');
       refused = '';
-      await sale.press(what);
+      await Promise.all([sale.press(what), sends.press(what)]);
       if (verb === 'part') part = PARTS.find((one) => one.part === of)?.part ?? part;
       else if (verb === 'in' || verb === 'out') {
         const [fluid, here] = [FLUIDS.find(({ kind }) => kind === of), at];
@@ -81,10 +84,6 @@ export function createGasCanUI({ itemId, left, people, stops, find, editsRoom, s
       else if (verb === 'for') {
         const who = whoIsMeant(of, people(), crateOf(itemId)?.label.opens);
         if (who) letOpen(itemId, who);
-      } else if (verb === 'send') {
-        const room = what.slice('send:'.length);
-        const place = room === '' ? null : stops().find((one) => one.room === room);
-        if (place !== undefined) sendTo(itemId, place);
       }
     },
   });

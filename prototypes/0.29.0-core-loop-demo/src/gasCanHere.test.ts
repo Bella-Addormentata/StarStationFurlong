@@ -458,7 +458,8 @@ describe('what a player was cut off from writing', () => {
 it('is no can as long as there is only a label, and what is in one that was put away is still aboard', () => {
   writeCrate('can-x', { by: bo, at: 3, opens: [] });
   expect([crateOf('can-x')?.stands, pourable(crateOf('can-x')!, 'in', 'hydrogen', at())]).toEqual([false, 0]);
+  // (📮 With 2 iron ore for whoever was to bring it.)
   const cargo: Cargo = { ...oreOf({ iron: 2 }), hydrogen: 5 };
   noteCrateCount('can-x', 'Zoe', { in: cargo, out: noOre() });
-  expect([loadInCans(), pourable(crateOf('can-x')!, 'in', 'hydrogen', at())]).toEqual([1, 0]);
+  expect([loadInCans(), pourable(crateOf('can-x')!, 'in', 'hydrogen', at())]).toEqual([3, 0]);
 });

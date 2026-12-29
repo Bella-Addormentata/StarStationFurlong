@@ -19,6 +19,7 @@
  * Pinned by dealHere.test.ts, and with several games by dealRandom.test.ts.
  */
 
+import { cargo } from './arms';
 import type { Cargo } from './cargo';
 import { isCan, isCrate, isTill, tillIdOf } from './crates';
 import type { Crate, CrateLabel } from './crates';
@@ -27,11 +28,12 @@ import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { getIdentityPub } from './keypair';
 import { GOODS, asListing, costOf, entryKey, isOpen, listingKey, type GoodKind, type Listing, type Signed } from './market';
-import { boardView, endListing, entriesBy, myEntries, onBoardChange, relistLeft, tellSale, toldOf, wantBoard } from './marketBoard';
+import { endAsks } from './marketAsks';
+import { boardView, endListing, entriesBy, myEntries, myListings, onBoardChange, relistLeft, tellSale, toldOf, wantBoard } from './marketBoard';
 import type { Deal } from './marketSales';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
-import { exchange, packRoom, readPack, type Leg } from './orePack';
+import { exchange, inArms, packRoom, readPack, type Leg } from './orePack';
 import { bayWith } from './racksHere';
 import { cargoOf, intoThese, isFor, isStock, keptIn, leftOf, mostOf, outOfThese, roomIn, soldSince, tooMuch, type KeptIn, type Purse } from './stall';
 import { dropSold, dropSoldBefore, hang, hangsHere, lastOfEach, noteSold, soldHere, tell as tellStall } from './stallDoc';
@@ -53,24 +55,39 @@ const stockOf = (key: string, kind: GoodKind): Crate[] => crates().filter((crate
 /** How much of it there is in those. */
 export const unitsHere = (key: string, kind: GoodKind): number => stockOf(key, kind).reduce((sum, { ore }) => sum + (ore[kind] ?? 0), 0);
 
+/** …what this listing is sold out of: all of them, in the room that it names, 📮 or the one that was sent, once
+ *  that has come to where it was sent. */
+function outOf({ seller, good, sent, place }: Source): Crate[] {
+  if (sent) return stockOf(seller, good).filter(({ label: { to } }) => to?.at === sent);
+  return place.room === buildRoomId() ? stockOf(seller, good) : [];
+}
+/** What of a listing says where it is sold. */
+type Source = Pick<Listing, 'seller' | 'good' | 'sent'> & { place: Pick<Listing['place'], 'room'> };
+
+/** Is this for sale in this room? */
+export const isSoldHere = (listing: Source): boolean => (listing.sent ? outOf(listing).length > 0 : listing.place.room === buildRoomId());
+/** How much there is of it here in what it is sold out of. */
+export const thereIs = (listing: Source): number => outOf(listing).reduce((sum, { ore }) => sum + (ore[listing.good] ?? 0), 0);
+
 /** Units of this one that were ever sold here. */
-const soldEver = (listing: Pick<Listing, 'seller' | 'id'>): number => countBy(tillIdOf(buildRoomId(), listing), () => true).tally ?? 0;
+export const soldEver = (listing: Pick<Listing, 'seller' | 'id'>): number => countBy(tillIdOf(buildRoomId(), listing), () => true).tally ?? 0;
 
 /** The last word on what these players have listed, as far as anybody here knows. */
 const lastHere = (sellers: ReadonlySet<string>): Signed[] => [...lastOfEach(hangsHere(sellers)).values()];
 
 function offerOf(entry: Signed, now: number): Offer | null {
   const listing = isOpen(entry) && entry.until > now ? asListing(entry) : null;
-  if (!listing || listing.side !== 'sell' || listing.place.room !== buildRoomId() || tooMuch(listing)) return null;
-  return { listing, left: leftOf(listing, soldEver(listing)), there: unitsHere(listing.seller, listing.good) };
+  if (!listing || listing.side !== 'sell' || tooMuch(listing) || !isSoldHere(listing)) return null;
+  return { listing, left: leftOf(listing, soldEver(listing)), there: thereIs(listing) };
 }
 
 /** What is for sale of whoever's crate this is, or can, of what is in it: what they listed last comes last. */
 export function offersAt(crate: Pick<Crate, 'id' | 'label' | 'ore' | 'stands'>, now = Date.now()): Offer[] {
   if (!isStock(crate)) return [];
+  const isOutOf = (listing: Listing): boolean => !listing.sent || outOf(listing).some(({ id }) => id === crate.id);
   return lastHere(new Set([crate.label.by.key])).map((entry) => offerOf(entry, now))
     .filter((offer) => offer !== null)
-    .filter(({ left, listing: { good } }) => left > 0 && isFor(crate.id, good) && (crate.ore[good] ?? 0) > 0)
+    .filter(({ left, listing }) => left > 0 && isFor(crate.id, listing.good) && (crate.ore[listing.good] ?? 0) > 0 && isOutOf(listing))
     .sort((one, other) => one.listing.from - other.listing.from);
 }
 
@@ -143,6 +160,7 @@ export async function buyAt(crateId: string, { id, rev, units, ...told }: Wants,
     if (!legs) return 'gone';
     const done = exchange(legs, buildRoomId());
     if (!done) return 'unsaved';
+    endAsks(offer.listing);
     atOnce(() => {
       for (const { id: from, way, what } of legs) {
         const bay = way === 'out' ? bayWith(from) : null;
@@ -160,8 +178,9 @@ type Move = Pick<Leg, 'id' | 'label' | 'way' | 'what' | 'along'>;
 /** All that moves then: the goods out of the seller's crates, this one first, and what is paid into
  *  the till, where they are counted. What never is in a pack comes out of the player's own crates, 🛢️ or
  *  cans, or goes into them. */
-function legsOf(crate: Crate, { good, price, seller, name, id, from }: Listing, units: number, cost: number): Leg[] | null {
-  const theirs = [crate, ...stockOf(seller, good).filter((other) => other.id !== crate.id)];
+function legsOf(crate: Crate, listing: Listing, units: number, cost: number): Leg[] | null {
+  const { good, price, seller, name, id, from } = listing;
+  const theirs = [crate, ...outOf(listing).filter((other) => other.id !== crate.id)];
   const goods = outOfThese(theirs, good, units);
   const pays = keptIn(price.good) === 'pack' ? [] : outOfThese(ownFor(price.good), price.good, cost);
   if (!goods || !pays) return null;
@@ -235,9 +254,10 @@ function othersOutOf(id: string): Cargo | 'unsaved' {
 /** The board has changed since this was looked at… */
 let isNews = true;
 onBoardChange(() => { isNews = true; });
-/** …which is at least this often, */
+/** …which is at least this often, and whenever other crates stand here, or 📮 one has come to where it was sent. */
 const AGAIN_MS = 15_000;
-let lookedAt = { visit: -1, at: -Infinity };
+let lookedAt = { visit: -1, at: -Infinity, stands: '' };
+const standsHere = (): string => crates().filter(({ id, stands }) => stands && (isCrate(id) || isCan(id))).map(({ id, label }) => (label.came ? `${id}+` : id)).join();
 /** How many of those that hang here have not seen their last day. */
 let inTime = 0;
 /** One that has hangs here for so long yet: nobody can buy it any more, but the clock of whoever comes in
@@ -248,13 +268,27 @@ const HANGS_ON_MS = 30 * 24 * 60 * 60_000;
  *  left of the player's own on the board, once some of it was sold here. */
 export function tendStall(now = Date.now()): void {
   if (!roomStateHere() || buildRoomId() === '') return;
-  if (isNews || lookedAt.visit !== cratesVisit() || Math.abs(now - lookedAt.at) > AGAIN_MS) {
+  const stands = standsHere();
+  if (isNews || lookedAt.visit !== cratesVisit() || lookedAt.stands !== stands || Math.abs(now - lookedAt.at) > AGAIN_MS) {
     isNews = false;
-    lookedAt = { visit: cratesVisit(), at: now };
+    lookedAt = { visit: cratesVisit(), at: now, stands };
     hangUp(now);
   }
   settleSold(now);
+  endSent(now);
   tellSold(now);
+}
+
+/** 📮 The player's own that have come to where they were sent, and stood here a moment ago. */
+let came: Array<{ id: string; sent: number }> = [];
+
+/** 📮 The player picks up something of theirs that had come to where it was for sale: nobody can tell any more
+ *  that it was sent there, and with that its price is over. */
+function endSent(now: number): void {
+  const held = cargo(inArms())?.id;
+  const taken = came.find(({ id }) => id === held);
+  if (taken) for (const { id, sent } of myListings(now)) if (sent === taken.sent) endListing(id, 'back');
+  came = crates().flatMap(({ id, label: { by, to, came: who }, stands }) => (stands && to && who && by.key === getIdentityPub() ? [{ id, sent: to.at }] : []));
 }
 
 /** The board hears what it went for from the seller's game, whenever that is here. (Of a few at a time: to
@@ -284,8 +318,10 @@ function isSale(id: string, { good, units, against, cost }: Deal, told: { units:
 }
 
 function hangUp(now: number): void {
-  const room = buildRoomId();
-  const isForHere = (entry: Signed): boolean => isOpen(entry) && entry.until > now && asListing(entry)?.place.room === room;
+  const isForHere = (entry: Signed): boolean => {
+    const listing = isOpen(entry) && entry.until > now ? asListing(entry) : null;
+    return !!listing && isSoldHere(listing);
+  };
   // Whoever has a crate here may have something for sale here, or has sold it.
   const sellers = new Set(crates().filter(({ id, stands }) => (isCrate(id) || isCan(id) || isTill(id)) && stands).map(({ label }) => label.by.key));
   const here = hangsHere(sellers);
@@ -307,11 +343,13 @@ function settleSold(now: number): void {
   const me = getIdentityPub();
   if (!crates().some(({ id, label }) => isTill(id) && label.by.key === me)) return;
   for (const entry of lastHere(new Set([me]))) {
-    const offer = offerOf(entry, now);
-    const ever = offer ? soldEver(offer.listing) : 0;
-    if (!offer || soldSince(offer.listing, ever) === 0) continue;
-    if (offer.left === 0) endListing(offer.listing.id, 'sold', offer.listing.rev);
-    else relistLeft(offer.listing, offer.left, ever);
+    // (📮 Whether or not what was sent here is still here.)
+    const listing = isOpen(entry) && entry.until > now ? asListing(entry) : null;
+    const ever = listing?.side === 'sell' ? soldEver(listing) : 0;
+    if (!listing || soldSince(listing, ever) === 0) continue;
+    const left = leftOf(listing, ever);
+    if (left === 0) endListing(listing.id, 'sold', listing.rev);
+    else relistLeft(listing, left, ever);
   }
 }
 

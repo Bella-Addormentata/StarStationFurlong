@@ -21,7 +21,7 @@ import { cargoList, cargoPiles, type Cargo } from './cargo';
 import { CRATE_LIMIT, isCan, type Crate } from './crates';
 import { TANK_COLOR, TANK_NAMES, type TankFor } from './hullTank';
 import { FUEL_PER_ICE } from './iceFuel';
-import { listed } from './ore';
+import { ORES, eachOre, listed, oreTotal, type OreCount } from './ore';
 import type { Propellant } from './propellants';
 
 /** What goes into one, by the name it is counted by: a count takes letters only (ore.ts
@@ -57,9 +57,15 @@ type Inside = Pick<Crate, 'ore' | 'owes'>;
 /** Those that are in a can, in the order of the list. */
 export const fluidsIn = ({ ore }: Pick<Inside, 'ore'>): FluidInfo[] => FLUIDS.filter(({ kind }) => fluidOf(ore, kind) > 0);
 
+/** 📮 The ore that goes along with a can, for whoever takes it where it is sent (freight.ts): none of that is
+ *  in the can, but it is written down as if it were. */
+export const fareOf = (ore: Cargo): OreCount => eachOre((kind) => ore[kind]);
+
 /** The units that what is in a can counts as, of all that a ship can carry (robotDig.ts
  *  loadLimit). One that is full weighs as much as a full crate. */
 export const canLoad = (ore: Cargo): number => FLUIDS.reduce((sum, { kind, each }) => sum + Math.ceil(fluidOf(ore, kind) / each), 0);
+/** …📮 with what goes along with it. */
+export const loadWithFare = (ore: Cargo): number => canLoad(ore) + oreTotal(fareOf(ore));
 
 /** A count without what goes into gas cans. (That is in a crate that nobody sees, 🏷️ where somebody paid
  *  with it.) */
@@ -73,12 +79,14 @@ export const withoutFluids = (cargo: Cargo): Cargo => {
  *  there is something else in it, or it owes something else. (What it owes of this one goes in on
  *  top: that is out of it already, and elsewhere.) */
 export function roomFor({ ore, owes }: Inside, kind: Fluid, units = Infinity): number {
-  const others = [ore, owes].some((count) => Object.entries(count).some(([other, n]) => other !== kind && n > 0));
+  const others = [ore, owes].some((count) => Object.entries(count).some(([other, n]) => other !== kind && n > 0 && !isOre(other)));
   if (others) return 0;
   const [{ each, holds }, has] = [fluidInfo(kind), fluidOf(ore, kind)];
   const carries = (Math.ceil(has / each) + Math.max(0, units)) * each;
   return Math.max(0, Math.min(holds, carries) - has) + fluidOf(owes, kind);
 }
+
+const isOre = (kind: string): boolean => ORES.some((one) => one.kind === kind);
 
 /** How full it is, from 0 to 1. */
 export const fullness = (ore: Cargo): number => Math.min(1, FLUIDS.reduce((sum, { kind, holds }) => sum + fluidOf(ore, kind) / holds, 0));

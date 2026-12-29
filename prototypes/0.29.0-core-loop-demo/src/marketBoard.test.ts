@@ -121,6 +121,24 @@ describe("the market's board", () => {
     cleo.run(() => cleo.market.closeBoard());
   });
 
+  it('📮 keeps to the one crate that was sent, and to whom they ask, as a listing changes', async () => {
+    await open(ann);
+    const mine = () => ann.run(() => ann.market.myListings());
+    const asks = ben.key;
+    const [sent, asked] = [idOf(list(ann, { sent: 5 })), idOf(list(ann, { side: 'want', asks }))];
+    const about = (id: string) => mine().find((one) => one.id === id)!;
+    expect([about(sent).sent, about(asked).asks]).toEqual([5, asks]);
+    expect([change(ann, sent), change(ann, sent, { sent: 6 })]).toMatchObject([{ ok: false, error: expect.stringContaining('LIST ANYTHING ELSE ANEW') }, { ok: false }]);
+    expect(change(ann, sent, { sent: 5, units: 30 })).toMatchObject({ ok: true });
+    expect(ann.run(() => ann.market.relistLeft(about(sent), 20, 10))).toMatchObject({ ok: true });
+    expect(about(sent)).toMatchObject({ sent: 5, units: 20, sold: 10, rev: 3 });
+    // What is over is none of theirs any more.
+    ann.run(() => ann.market.endListing(asked, 'back'));
+    expect(mine().map(({ id }) => id)).toEqual([sent]);
+    await skip(8 * DAY);
+    expect([mine(), ann.run(() => ann.market.myEntries()).length]).toEqual([[], 2]);
+  });
+
   it('says what is wrong with a listing, and has room for so many of each player', async () => {
     await open(ann);
     expect(list(ann, { units: 41 })).toEqual({ ok: false, error: 'AT THAT PRICE IT GOES IN LOTS OF 2.' });

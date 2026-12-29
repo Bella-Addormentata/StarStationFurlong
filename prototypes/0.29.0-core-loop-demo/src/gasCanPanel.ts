@@ -6,17 +6,17 @@
  */
 
 import { mayOpen } from './crates';
-import type { Crate, Named, Place } from './crates';
-import { crateTitle, goesLine, letting, opensLine, owesLine, plateWords, sending } from './cratePanel';
+import type { Crate, Named } from './crates';
+import { askedFor, crateTitle, goesLine, letting, opensLine, owesLine, plateWords, sending, type Sending } from './cratePanel';
 import { goesTo } from './freight';
-import { CAN_HOLDS, FLUIDS, fluidInfo, fluidList, fluidOf, fluidsIn, roomFor } from './gasCan';
+import { CAN_HOLDS, FLUIDS, fareOf, fluidInfo, fluidList, fluidOf, fluidsIn, roomFor } from './gasCan';
 import type { Fluid, FluidInfo } from './gasCan';
 import type { TanksFor } from './gasCanHere';
 import { escapeHtml as esc } from './htmlEscape';
 import { FREE_FUEL } from './iceFuel';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import type { Offer } from './dealHere';
-import { listed, oreTotal } from './ore';
+import { listed, oreTotal, type OreCount } from './ore';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
 import { saleLines, type Deal } from './stallPanel';
 
@@ -44,9 +44,11 @@ export interface GasCanState {
   part: Part;
   /** Why nothing came of the last button, if so. */
   refused: string;
-  /** The players to pick from who else may open it, 📮 and the stops to send it to. */
+  /** The players to pick from who else may open it, 📮 where to send it, and the ore in the player's pack that
+   *  whoever takes it there could get. */
   people: readonly Named[];
-  stops: readonly Place[];
+  sends: Sending;
+  pack: OreCount;
   /** Can the player lift it, with the pallet jack that they have by the handle; or would they need one? */
   lift: boolean | 'big';
   /** May the player take it away? */
@@ -65,7 +67,7 @@ export function canPlate(can: Pick<Crate, 'label' | 'ore'>, offers: readonly Off
 /** How full it is of what: one bar for each of them, should there be more. */
 export function insideBars({ ore }: Pick<Crate, 'ore'>): string {
   const inside = fluidsIn({ ore });
-  if (inside.length === 0) return oreTotal(ore) > 0 ? panelLine('There is something in it that your game does not know yet.') : panelBar('IT IS EMPTY', '', 0, '#5b6270');
+  if (inside.length === 0) return oreTotal(ore) > oreTotal(fareOf(ore)) ? panelLine('There is something in it that your game does not know yet.') : panelBar('IT IS EMPTY', '', 0, '#5b6270');
   return inside.map(({ kind, name, css, holds }) => {
     const units = fluidOf(ore, kind);
     return panelBar(name.toUpperCase(), `${units.toLocaleString('en-US')} of ${holds.toLocaleString('en-US')}`, Math.min(1, units / holds), css);
@@ -140,7 +142,7 @@ function emptying(state: GasCanState): string {
 
 /** All of it. */
 export function gasCanPanelHtml(state: GasCanState): string {
-  const { can, me, people, stops, lift, away, part, refused, tanks, deals } = state;
+  const { can, me, people, sends, pack, lift, away, part, refused, tanks, deals } = state;
   const { label, ore } = can;
   const moves = oreTotal(ore) > 0 || tanks.some(({ out }) => out > 0);
   return [
@@ -148,14 +150,15 @@ export function gasCanPanelHtml(state: GasCanState): string {
     panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
     goesLine(can),
     insideBars(can),
-    oreTotal(ore) === 0 ? panelLine(`It takes one of them at a time: ${CAN_HOLDS}. A full one is as much of a load for a ship as a full crate.`) : '',
+    fluidsIn(can).length === 0 ? panelLine(`It takes one of them at a time: ${CAN_HOLDS}. A full one is as much of a load for a ship as a full crate.`) : '',
+    askedFor(can, me, sends),
     saleLines(can, deals, me),
     owesLine(can),
     moves ? panelChips(PARTS.map((one) => panelChip(one.says, `part:${one.part}`, one.part === part))) : '',
     filling(state),
     emptying(state),
     refused ? panelLine(refused, PANEL_BAD) : '',
-    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(can, stops) : '',
+    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(can, sends, deals, pack) : '',
     lift === 'big' ? panelLine('It goes anywhere on a pallet jack, through doors and aboard ships too: get one on the PACK page of your phone.') : lift ? panelButton('🛒 LIFT IT WITH YOUR PALLET JACK', 'lift') : '',
     away ? panelButton('TAKE THE CAN AWAY', 'away') : '',
   ].join('');

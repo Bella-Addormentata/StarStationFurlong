@@ -9,8 +9,8 @@ vi.mock('./freightHere', () => ({ stopsHere: () => known.stops }));
 vi.mock('./stationAtlas', async (original) => ({ ...(await original<object>()), readAtlas: () => known.atlas }));
 
 import type { Spot } from './market';
-import { flightTo, spotHere, wayReader } from './marketWay';
-import { resolveStationAlias } from './planetSummary';
+import { flightTo, sendingTo, spotAt, spotHere, wayReader } from './marketWay';
+import { portableStationId, resolveStationAlias } from './planetSummary';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
 import { listStations, registerStation, setRoomStationResolver, setStationRoomSource } from './stations';
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   station('home', 'Home', 'planet-sovereign', 1);
   station('moon', 'Moon base', 'planet-sovereign', 2);
   station('far', 'Far off', 'planet-aris', 1);
-  setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null, () => null, (id) => resolveStationAlias(id)));
+  setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null, () => null, (id) => resolveStationAlias(id), (id) => portableStationId(id)));
   setRoomStationResolver(null);
   setStationRoomSource(() => here);
   here = 'home-dock';
@@ -134,6 +134,30 @@ describe('what it takes to fly there', () => {
     expect(trip!.fuel).toBeGreaterThan(0);
     expect(trip!.takes).toBeGreaterThan(0);
     expect([flightTo({ place: spot('far-store'), region: 'planet-aris' }), flightTo({ place: spot('nowhere'), region: 'planet-sovereign' })]).toEqual([null, null]);
+  });
+});
+
+describe('📮 where to send something for somebody', () => {
+  it('is the stop of a ferry at their station, by whatever name, or the place itself where none calls there', () => {
+    const stop = { station: 'shared:moon-dock', room: 'moon-gate-9', name: 'Moon base' };
+    known.stops = [{ station: 'shared:home-dock', room: 'home-gate', name: 'Home' }, stop];
+    expect([sendingTo({ place: spot('moon-store') }), sendingTo({ place: spot('moon-attic', 'moon-dock') })]).toEqual([stop, stop]);
+    known.stops = [];
+    expect(sendingTo({ place: spot('moon-store') })).toEqual({ station: 'shared:moon-dock', room: 'moon-store', name: 'Moon base' });
+    // One that this game doesn't know goes by what its listing says.
+    expect([sendingTo({ place: spot('nowhere', 'nowhere-dock') }), sendingTo({ place: spot('nowhere', '', { stationName: '' }) })]).toEqual([
+      { station: 'station:nowhere-dock', room: 'nowhere', name: 'Their station' }, { station: 'station:nowhere', room: 'nowhere', name: 'Their room' }]);
+    known.stops = [{ station: 'shared:yard-dock', room: 'yard-gate', name: 'Yard' }];
+    expect(sendingTo({ place: spot('yard-shed', 'yard-dock') })).toBe(known.stops[0]);
+  });
+
+  it('is said in a listing by the names that this game has for it, or else by those of the stop', () => {
+    expect(spotAt({ station: 'shared:moon-dock', room: 'moon-gate-9', name: 'The Moon' })).toEqual({
+      region: 'planet-sovereign', place: { room: 'moon-gate-9', roomName: '', station: 'moon-dock', stationName: 'Moon base' } });
+    expect(spotAt({ station: 'far', room: 'far-store', name: 'Far' })).toEqual({ region: 'planet-aris', place: { room: 'far-store', roomName: 'Far off store', station: 'far-dock', stationName: 'Far off' } });
+    expect(spotAt({ station: 'station:nowhere', room: 'nowhere', name: 'Yard' }).place).toEqual({ room: 'nowhere', roomName: '', station: '', stationName: 'Yard' });
+    // Everybody who looks for it finds the way.
+    expect(wayReader()(spotAt(sendingTo({ place: spot('moon-store') })))).toMatchObject({ way: 'fly', station: 'Moon base', placeId: 'moon-dock' });
   });
 });
 

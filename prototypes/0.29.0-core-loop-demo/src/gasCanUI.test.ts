@@ -162,6 +162,38 @@ it('says so where nothing comes of it, as the pack can’t be kept, or where nob
   expect(atCan().panel.innerHTML).toContain('Nothing says whose this one is, so it stays shut.');
 });
 
+it('📮 pays whoever takes it there out of its owner’s pack, and gives that back once it goes nowhere', async () => {
+  stops = [{ station: 'moon', room: 'moon-dock', name: 'Moon base' }];
+  const pack = (): Record<string, number> => JSON.parse(stores.get('ann-key')!.get('ssf-ore-pack')!) as Record<string, number>;
+  const has = (iron: number): void => void stores.get('ann-key')!.set('ssf-ore-pack', JSON.stringify({ ...pack(), iron }));
+  has(12);
+  const { panel, press } = atCan(true, 100);
+  expect(panel.innerHTML).not.toContain('WHOEVER TAKES IT THERE');
+  await press('send:moon-dock');
+  expect(panel.innerHTML).toMatch(/WHOEVER TAKES IT THERE GETS, out of your pack.*data-press="pay:iron:10"/s);
+  await press('pay:iron:10');
+  expect([inIt(), pack().iron, crateOf(id)!.label.pays?.iron]).toEqual([{ iron: 10 }, 2, 10]);
+  // (There is not that much, as somebody else's button may have it.)
+  await press('pay:iron:20');
+  expect([inIt(), panel.innerHTML.includes('There is not that much in your pack any more.')]).toEqual([{ iron: 10 }, true]);
+  await press('send:');
+  expect([inIt(), pack().iron, crateOf(id)!.label.pays, panel.innerHTML.includes('not that much')]).toEqual([{}, 12, undefined, false]);
+  // A pack that is full by then has no room for it: it is there to take back later.
+  await press('send:moon-dock');
+  await press('pay:iron:10');
+  has(45);
+  await press('send:');
+  expect([inIt(), pack().iron, panel.innerHTML]).toEqual([{ iron: 10 }, 45, expect.stringMatching(/Your pack has no room for what goes along with it now\..*10 iron ore of yours are still with it.*TAKE THAT BACK/s)]);
+  has(1);
+  await press('pay:');
+  expect([inIt(), pack().iron, panel.innerHTML.includes('TAKE THAT BACK')]).toEqual([{}, 11, false]);
+  // Nor does a ship take on more than it can carry.
+  const other = atCan(true, 4);
+  await other.press('send:moon-dock');
+  await other.press('pay:iron:5');
+  expect([inIt(), other.panel.innerHTML.includes('The ship can carry no more.')]).toEqual([{}, true]);
+});
+
 it('lets its owner name others and send it to a stop, and has it lifted or taken away', async () => {
   stops = [{ station: 'moon', room: 'moon-dock', name: 'Moon base' }];
   const { ui, panel, press } = atCan();

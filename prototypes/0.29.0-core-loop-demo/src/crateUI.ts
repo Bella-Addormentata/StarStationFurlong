@@ -13,14 +13,15 @@ import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
-import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, payFor, sendTo, takeAway } from './cratesHere';
+import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate, FindSpot } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
+import { sendingAt } from './deliverUI';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { asOreCount, noOre, oreTotal } from './ore';
+import { noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
 import { buyingAt } from './stallUI';
 import type { Share } from './warehouse';
@@ -94,7 +95,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
 }
 
 export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
-  const [moving, sale] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find })];
+  const [moving, sale, sends] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left })];
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -106,28 +107,21 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
       const state = moving.state(crate);
       return cratePanelHtml({
         ...state,
-        refused: sale.refused() || state.refused,
+        refused: sale.refused() || sends.refused() || state.refused,
         deals: sale.deals(crate),
         people: isMine(crate) ? people() : [],
-        stops: stops(),
+        sends: sends.state(crate),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
     },
     async press(what) {
-      await Promise.all([moving.press(itemId, what), sale.press(what)]);
+      await Promise.all([moving.press(itemId, what), sale.press(what), sends.press(what)]);
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
         const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);
         if (who) letOpen(itemId, who);
-      } else if (what.startsWith('send:')) {
-        const room = what.slice('send:'.length);
-        const place = room === '' ? null : stops().find((one) => one.room === room);
-        if (place !== undefined) sendTo(itemId, place);
-      } else if (what.startsWith('pay:')) {
-        const [, kind, n] = what.split(':');
-        payFor(itemId, asOreCount({ [kind]: Number(n) }) ?? noOre());
       }
     },
   });
