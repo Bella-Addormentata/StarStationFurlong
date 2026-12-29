@@ -1518,6 +1518,12 @@
         padding: 14px;
       }
 
+      /* 🚀 One long page, not a column that squeezes what is in it once there is
+         more than fits: a question of two lines ran into what is under it. */
+      #phone-app-ventures.active {
+        display: block;
+      }
+
       /* 💬 Chat manages its OWN scroll — the messages list (#chat-messages-container)
          scrolls internally while the input form stays pinned. Keep the VIEW itself
          non-scrolling so the input can never be scrolled out of reach (overrides the

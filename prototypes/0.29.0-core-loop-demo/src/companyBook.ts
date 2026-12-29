@@ -57,7 +57,7 @@ const LINE_MAX = 16_000;
 
 /** What a manager can let somebody do in the company's modules. */
 export const RIGHTS = [
-  { right: 'build', name: 'BUILD', says: 'move and place things, name the module, open its doors to ships and lock them' },
+  { right: 'build', name: 'BUILD', says: 'move and place things, run its shop, tables and stores, name the module, open its doors to ships and lock them' },
   { right: 'fly', name: 'FLY', says: 'take the helm' },
 ] as const;
 export type Right = (typeof RIGHTS)[number]['right'];

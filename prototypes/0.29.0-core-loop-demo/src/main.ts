@@ -539,7 +539,7 @@ import {
   tendCompanies,
 } from "./companyBooks";
 import type { Right } from "./companyBook";
-import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, paint, row, type Here } from "./companyView";
+import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, openCompany, paint, row, type Here } from "./companyView";
 import {
   isDeedHolder,
   isRoomOwner,
@@ -10854,8 +10854,10 @@ function renderVenturesApp(): void {
     view.addEventListener("click", (e) => {
       const own = (e.target as HTMLElement).closest<HTMLElement>("[data-company-act]");
       if (own) {
+        const before = openCompany();
         companyTap(own.dataset, companiesHere(), (text) => void navigator.clipboard?.writeText(text).catch(() => { /* not allowed */ }));
         renderVenturesApp();
+        if (openCompany() !== before) view.scrollTop = 0;
         return;
       }
       const el = (e.target as HTMLElement).closest<HTMLElement>(

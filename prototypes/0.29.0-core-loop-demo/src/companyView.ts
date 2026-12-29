@@ -97,7 +97,12 @@ const button = (words: string, tap: Tap, look = ''): string => {
   const isSure = sure?.tap === tapOf(tap);
   return `<button type="button" ${tapOf(tap)} style="${PILL}${isSure ? RED : look}">${isSure ? '⚠ CONFIRM' : words}</button>`;
 };
-const says = (): string => `<div style="font-size:9px; color:#ffb300; margin-top:4px; min-height:11px;">${esc(sure?.ask ?? note)}</div>`;
+/** What it asks, or what came of a tap. It stays in sight however far down the page the button is. */
+const says = (): string => {
+  const words = sure?.ask ?? note;
+  const card = 'position:sticky; top:-14px; z-index:2; padding:5px 7px; background:#1a1405; border:1px solid rgba(255,179,0,0.4); border-radius:6px; ';
+  return `<div role="status" style="${words ? card : ''}font-size:9px; color:#ffb300; margin-top:4px; min-height:11px;">${esc(words)}</div>`;
+};
 
 // ── Who is who ───────────────────────────────────────────────────────────────
 
@@ -124,7 +129,7 @@ function people(company: Company, here: Here): Map<string, string> {
 function pick(id: string, company: Company, here: Here, but: (key: string) => boolean = () => false, first: readonly [key: string, name: string][] = []): string {
   const options = [...first, ...people(company, here)].filter(([key]) => !but(key));
   const picked = typed.get(id);
-  return `<select id="${id}" style="${FIELD}"><option value="">${options.length ? 'Pick somebody' : 'Nobody to pick: add them to CONTACTS'}</option>${options
+  return `<select id="${id}" style="${FIELD}"><option value="">${options.length ? 'Pick somebody' : 'Nobody to pick'}</option>${options
     .map(([key, name]) => `<option value="${esc(key)}"${key === picked ? ' selected' : ''}>${esc(name)} · ${esc(contactFingerprint(key))}</option>`).join('')}</select>`;
 }
 const fields = (...html: string[]): string => `<div style="display:flex; gap:4px; margin-top:4px; align-items:center;">${html.join('')}</div>`;
@@ -242,7 +247,7 @@ function sharesPart(company: Company, here: Here): string {
   return `${heading('SHARES')}
     ${[...company.shares].map(([key, shares]) => line(who(company, key), String(shares))).join('')}
     ${mine ? `${fields(`<input type="number" id="company-shares" min="1" max="${mine}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`, pick('company-give-to', company, here), button('GIVE', { act: 'give' }))}
-    ${small('A share is a vote, and lets nobody do anything by itself. What a share has said yes to stays said, whoever has it later.')}` : ''}`;
+    ${small('A share is a vote, and lets nobody do anything by itself. What a share has said yes to stays said, whoever has it later. You can pick whoever was in this room, and your CONTACTS.')}` : ''}`;
 }
 
 function managersPart(company: Company, here: Here): string {
