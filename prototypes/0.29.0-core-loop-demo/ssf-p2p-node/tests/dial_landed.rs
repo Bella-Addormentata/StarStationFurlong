@@ -227,6 +227,8 @@ const LISTENING: &str = "Unified Iroh Swarm listener online";
 const ROOM: &str = "home-dial-landed-test";
 /// Another room, for a page that stands elsewhere ([`Page::open_in`]).
 const ELSEWHERE: &str = "home-dial-landed-elsewhere";
+/// And a third one.
+const NEXT_DOOR: &str = "home-dial-landed-next-door";
 /// A room that nobody online has, and that two players wait for.
 #[cfg(feature = "chia-read")]
 const BOTH_WAIT: &str = "home-dial-landed-both-wait";
@@ -1840,9 +1842,11 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 ///    of a real call does not carry.
 ///    🚪 That other room is a private one: its page is handed the room's key and
 ///    the card of the computer that is off, as an invite carries them. The calls
-///    go by the computer, so none begins for this room either. A knock is for a
-///    room, and was asked for at the end of a call alone: it is asked for at the
-///    page's naming now, once.
+///    go by the computer, so none begins for this room either, and a knock is for
+///    a room. The page says nothing from then on, as one does whose room stands
+///    still: the node asks for the knock by its own clock, once. It asks for none
+///    in a third room, just as private, whose page named the computer too and
+///    named nobody with its last word.
 /// 2. Another computer of the room says that the one that never comes is in
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
@@ -1881,6 +1885,9 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
     /// For how long the page goes on naming the two once nobody answered. A
     /// node that called again would begin within one naming.
     const QUIET: Duration = Duration::from_secs(12);
+    /// Several turns of the node's clock for the knocks (every half second at
+    /// this speed), once it has the room's key and the card.
+    const SOME_TURNS: Duration = Duration::from_secs(3);
     /// How long the link may take once the computer has started: its start,
     /// its record, the node's next look (every 4 s at this speed) and a dial.
     const BACK_BOUND: Duration = Duration::from_secs(45);
@@ -1951,24 +1958,42 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         }
         late_page.leave();
 
-        // 🚪 The other room is a private one, and its page is handed the key
-        // and the card of the computer that is off. No call was made for this
-        // room, and none begins: the knock is asked for at the page's naming.
-        // The page is told no more than it was. This build only reads the
-        // chain, so what the node says is that it cannot write one, and it
-        // says so once, however often the page names the computer.
+        // 🚪 No call was made for the rooms that follow, and none begins: the
+        // node asks for the knock by its own clock, which turns twice a second
+        // here. This build only reads the chain, so what it says is that it
+        // cannot write one.
         if let Some(card) = card {
-            elsewhere.hand(&private_key, json!({ "publicRoom": null, "memberCards": [card], "passPrivate": true, "listed": false })).await;
-            let told = elsewhere.naming(&named[..1], QUIET, |h| h.dial_status().is_some()).await;
+            let knock = |room: &str| format!("ChiaHub rung-6: {back_id} unreachable by every path — a knock through the chain for room {room} would reach it");
+            let asked = || [NEXT_DOOR, ELSEWHERE, ROOM].map(|room| node_dir.text().matches(&knock(room)).count());
+            let invite = json!({ "publicRoom": null, "memberCards": [card], "passPrivate": true, "listed": false });
+
+            // A page of a private room named the two, and its last word names
+            // nobody. It is handed the room's key, and the card of the computer
+            // that is off: the room wants no link with it.
+            let mut next_door = Page::open_in(NEXT_DOOR, "the page next door", &node_fp).await;
+            next_door.ask_naming_all(&named).await;
+            next_door.ask(None).await;
+            for _ in 0..2 {
+                assert!(next_door.hear(LINK_BOUND, |h| h.own && h.sync_subtype() == Some(1)).await.is_some(), "{}", failure("the node did not answer the page next door"));
+            }
+            next_door.hand(&[0x61; 32], invite.clone()).await;
+            tokio::time::sleep(SOME_TURNS).await;
+            assert_eq!(asked(), [0; 3], "{}", failure("a knock was asked for in a room whose page names nobody"));
+
+            // The other room is a private one as well. Its page named the two
+            // before, is handed the key and the card, and says nothing after.
+            // It is told no more than it was, and the node asks once.
+            elsewhere.hand(&private_key, invite).await;
+            node.says(&node_dir, &knock(ELSEWHERE), LINK_BOUND);
+            let told = elsewhere.hear(QUIET, |h| h.dial_status().is_some()).await;
             assert!(told.is_none(), "{}", failure(&format!("the page of the private room was told of a call to the computer that is off: {:?}", told.map(|h| h.line()))));
-            let log = node_dir.text();
-            let asked = |room: &str| log.matches(&format!("ChiaHub rung-6: {back_id} unreachable by every path — a knock through the chain for room {room} would reach it")).count();
             assert_eq!(
-                (asked(ELSEWHERE), asked(ROOM)),
-                (1, 0),
+                asked(),
+                [0, 1, 0],
                 "{}",
-                failure(&format!("how often the knock on the computer that is off was asked for in the private room, and in the room it was called for, whose key the node does not have. The page of the private room heard:\n{}", elsewhere.passed()))
+                failure("how often the knock on the computer that is off was asked for in the room next door, in the private one, and in the room it was called for, whose key the node does not have")
             );
+            next_door.leave();
         }
 
         // 2. A computer of the room says that the one that never comes is in

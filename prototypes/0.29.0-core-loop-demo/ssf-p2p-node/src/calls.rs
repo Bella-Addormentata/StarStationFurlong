@@ -48,6 +48,10 @@
 //! call, which goes on to the chain where the chain is asked, and a list's
 //! dial counts only where it does so (main.rs `is_a_whole_call`).
 //!
+//! 🚪 A call asks at its end for a knock through the chain. Where no call comes
+//! for long, the node asks for it by a clock of its own, for as long as nobody
+//! has answered (`Calls::who_did_not_answer`).
+//!
 //! What the rule cannot see: a computer that runs with the DHT off
 //! (`SSF_NO_DHT=1`) leaves no record. It calls as before itself, and is
 //! called once by the others and then only as above.
@@ -518,6 +522,14 @@ impl Calls {
         addrs
     }
 
+    /// 🚪 The computers whose last call nobody answered, and that have not been
+    /// linked since: whom this node's clock asks for a knock on (main.rs
+    /// `knock_on_those_who_did_not_answer`).
+    #[cfg(feature = "chia-read")]
+    pub(crate) fn who_did_not_answer(&self) -> Vec<PublicKey> {
+        self.book.lock().unwrap().known.iter().filter(|(_, known)| known.vain.is_some()).map(|(target, _)| *target).collect()
+    }
+
     /// The computers whose record a look is due at now, the one that waited
     /// longest first: none where the last look began less than
     /// [`Times::gap`] ago, or there is no DHT client.
@@ -882,6 +894,38 @@ mod tests {
         assert!(!turn(z, Some(false), 121 * MIN));
         in_vain(&calls, &z, named + 122 * MIN);
         assert_eq!(ask(z, named + 123 * MIN), Some(Why::Due));
+    }
+
+    /// 🚪 This node's clock asks for the knock on a computer from the end of a
+    /// call that nobody answered until there is a link, whether or not that
+    /// computer is called, looked for or named meanwhile.
+    #[cfg(feature = "chia-read")]
+    #[test]
+    fn whoever_did_not_answer_is_one_of_them_until_there_is_a_link() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x, y) = (start + 20 * MIN, node(1), node(2));
+        for target in [x, y] {
+            calls.ask(target, late, false, || how("a"));
+        }
+        assert!(calls.who_did_not_answer().is_empty(), "their calls have not ended");
+        in_vain(&calls, &x, late + 5 * MIN);
+        assert_eq!(calls.who_did_not_answer(), [x]);
+        // A look sees it back, and it is called again: until that call ends in
+        // a link, nobody has answered.
+        look(&calls, &x, Look::Read(None), late + 6 * MIN);
+        assert!(look(&calls, &x, record(100), late + 7 * MIN).is_some());
+        assert_eq!(calls.who_did_not_answer(), [x]);
+        // Nobody names it for hours, and the looks for it stop.
+        assert!(!calls.look_begins(&DueLook { target: x, room: "a".to_string(), named: late }, Some(true), late + 180 * MIN));
+        assert_eq!(calls.who_did_not_answer(), [x]);
+        // A link, and a link that is lost: it is called first.
+        calls.linked(&x, late + 200 * MIN);
+        assert!(calls.who_did_not_answer().is_empty());
+        calls.lost(x, late + 210 * MIN);
+        assert!(calls.who_did_not_answer().is_empty());
+        in_vain(&calls, &x, late + 215 * MIN);
+        assert_eq!(calls.who_did_not_answer(), [x]);
     }
 
     #[test]

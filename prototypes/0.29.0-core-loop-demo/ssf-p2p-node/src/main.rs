@@ -991,6 +991,10 @@ pub struct Room {
     pub candidates: HashMap<PublicKey, Candidate>,
     /// M5.4: recently-relayed reliable envelopes, retained to answer IWANT pulls.
     pub retained: RetainStore,
+    /// 🚪 The computers that a page of this computer named in the room with its
+    /// last word ([`keep_named`]).
+    #[cfg(feature = "chia-read")]
+    named: Vec<PublicKey>,
     /// C2 (room durability): a LOCAL browser participated in this room, so this
     /// node's doc is an authoritative-enough replica to ANSWER relayed SyncStep1s
     /// from remote peers — the room stays alive after the browser closes. A room
@@ -1013,6 +1017,8 @@ impl Room {
             remote_peers: HashMap::new(),
             candidates: HashMap::new(),
             retained: RetainStore::new(),
+            #[cfg(feature = "chia-read")]
+            named: Vec::new(),
             served: false,
             is_here: false,
             links_changed: None,
@@ -1167,9 +1173,9 @@ pub struct HubState {
     pub presence_publishing: std::sync::atomic::AtomicBool,
     /// #231 P6b: the knocks that were asked for, waiting for the publisher
     /// (one spend per tick): queued at the end of a dial that nobody answered,
-    /// or where a page names a computer that is not called for now
-    /// ([`knock_without_a_call`]), drained by the heartbeat loop. RAM only: a
-    /// knock not yet sent is asked for again anyway.
+    /// or by this node's clock after it ([`knock_without_a_call`]), drained by
+    /// the heartbeat loop. RAM only: a knock not yet sent is asked for again
+    /// anyway.
     #[cfg(feature = "chia-read")]
     pub knock_queue: Mutex<std::collections::VecDeque<chia_knock::KnockRequest>>,
     /// 🚪 The rooms a page said the player waits for, whose knock goes ahead
@@ -3435,6 +3441,9 @@ async fn node_main() -> Result<()> {
     // 📞 The looks at the address records of the computers that are not
     // called for now (calls.rs). Nothing without a DHT client.
     tokio::spawn(look_for_those_not_called(hub.clone(), iroh_endpoint.clone()));
+    // 🚪 And the knocks on those who did not answer, by a clock of their own.
+    #[cfg(feature = "chia-read")]
+    tokio::spawn(knock_on_those_who_did_not_answer(hub.clone()));
 
     // 🏠 The house's loop (house.rs). On a stop signal it steps down
     // (stop_on_signal): the tables it runs go on Friendly with no void.
@@ -3865,6 +3874,11 @@ async fn handle_wt_connection_inner(
                             let mut s = send.lock().await;
                             let _ = write_lane_envelope(&mut *s, &envelope.room, &tab_lane_id).await;
                         }
+
+                        // 🚪 Whom the page names in the room, for the knocks on
+                        // those who do not answer.
+                        #[cfg(feature = "chia-read")]
+                        keep_named(&hub_clone, &remote_addr_inner, &envelope);
 
                         // Dial a newly-advertised peer OFF this reader loop (issue #60
                         // symptoms 2 + 4): a hole-punch can take minutes, and dialing
@@ -4352,10 +4366,8 @@ fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
 }
 
 /// 📞 May a call begin to `target`, which a page names in `room` and which is
-/// not linked there (calls.rs)? `how` is what it is named with. 🚪 Where none
-/// may, the knock that a call asks for at its end is asked for here
-/// ([`knock_without_a_call`]).
-fn may_call(hub: &SharedHub, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
+/// not linked there (calls.rs)? `how` is what it is named with.
+fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
     #[cfg(feature = "chia-read")]
     let awaited = knock_awaited(hub, room);
     #[cfg(not(feature = "chia-read"))]
@@ -4363,12 +4375,7 @@ fn may_call(hub: &SharedHub, target: PublicKey, room: &str, how: impl FnOnce() -
         let _ = room;
         false
     };
-    let may = hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some();
-    #[cfg(feature = "chia-read")]
-    if !may {
-        knock_without_a_call(hub, room, &target);
-    }
-    may
+    hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some()
 }
 
 /// 📞 Whether the computer `peer` is still looked for in `room_id`
@@ -4929,6 +4936,45 @@ fn takes_a_knock(hub: &HubState, room: &str, target: &str) -> bool {
     uses_cards && hub.peers.lock().unwrap().card_keys_of(target).is_some()
 }
 
+/// 🚪 A page of this computer sent a frame of its room's state: whom it names
+/// there is kept ([`Room::named`]). Every such frame carries the whole list
+/// (YjsSync.ts `#emitEnvelope`), so the last one counts, also where it names
+/// nobody. A page whose room stands still sends none for hours, and what it
+/// named last stands meanwhile.
+#[cfg(feature = "chia-read")]
+fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {
+    if envelope.kind != "ysync" || !chia_rooms::cap_source_is_local(source) {
+        return;
+    }
+    let others = envelope.iroh_member_hints.iter().flatten().map(|hint| &hint.iroh_node_id);
+    let named = envelope.iroh_node_id.iter().chain(others).filter_map(|node_id| node_id.parse().ok()).collect();
+    if let Some(room) = hub.rooms.lock().unwrap().get_mut(&envelope.room) {
+        room.named = named;
+    }
+}
+
+/// 🚪 The room that the game on this computer wants a link with the computer
+/// `target` in, and where it can be knocked on ([`takes_a_knock`]): a page has
+/// the room open ([`a_page_has_open`]) and names the computer there
+/// ([`keep_named`]), and the two are not linked in it. One that the player
+/// waits for first ([`knock_awaited`]): a host is knocked on once a week from
+/// here, for one room. `None` where there is none.
+#[cfg(feature = "chia-read")]
+fn wanted_in(hub: &HubState, target: &PublicKey) -> Option<String> {
+    let mut rooms: Vec<String> = hub
+        .rooms
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, room)| a_page_has_open(room) && room.named.contains(target) && !room.remote_peers.contains_key(target))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let target = target.to_string();
+    rooms.retain(|room| takes_a_knock(hub, room, &target));
+    let awaited = rooms.iter().find(|room| knock_awaited(hub, room)).cloned();
+    awaited.or_else(|| rooms.into_iter().min())
+}
+
 /// 🚪 Whether the player waits for `room` ([`knock_awaited`]) and the computer
 /// `target` can be knocked on there ([`takes_a_knock`]).
 #[cfg(feature = "chia-read")]
@@ -5048,14 +5094,16 @@ fn list_me_on(hub: &SharedHub) -> bool {
 /// is written while it is off. A lobby dish with no mojo ready is the
 /// publisher's to report.
 ///
-/// 📞 Asked too while no call to the computer begins, by a page's naming of it
-/// ([`knock_without_a_call`]).
+/// 📞 Asked too by this node's clock, while no call to the computer is made
+/// ([`knock_without_a_call`]). It goes by when the knock was last asked for, by
+/// either of them, which is noted here.
 #[cfg(feature = "chia-read")]
 fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
     if !hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards()) {
         return None;
     }
     let (ck_host, kx_host) = hub.peers.lock().unwrap().card_keys_of(target)?;
+    hub.knock_asks.lock().unwrap().asked_for(target, chia_knock::Moment::now());
     let req = chia_knock::KnockRequest { room: room.to_string(), host: target.to_string(), ck_host, kx_host, attempts: 0 };
     let publishing = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed);
     if !publishing || !list_me_on(hub) {
@@ -5075,57 +5123,74 @@ fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
     Some("no route; knocking through the chain".to_string())
 }
 
-/// 📞 A page names the computer `target` in `room`, and no call to it begins
-/// (calls.rs): the knock on it is asked for here, once in ten minutes for each
-/// computer (`chia_knock::KnockAsks::held_is_due`), where the page's room uses
-/// cards and the computer's is held.
+/// 🚪 The knocks on the computers that did not answer, by this node's own clock:
+/// each is seen to every half minute ([`knock_without_a_call`]), for as long as
+/// the node runs.
+#[cfg(feature = "chia-read")]
+async fn knock_on_those_who_did_not_answer(hub: SharedHub) {
+    let mut tick = tokio::time::interval(hub.calls.times().look);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        for target in hub.calls.who_did_not_answer() {
+            knock_without_a_call(&hub, &target);
+        }
+    }
+}
+
+/// 📞 Nobody answered the last call to the computer `target`, and there has been
+/// no link since (calls.rs): the knock on it is asked for here, with no call, in
+/// a room that the game wants a link with it in ([`wanted_in`]), ten minutes
+/// after it was last asked for (`chia_knock::KnockAsks::is_due`).
 ///
 /// A knock is asked for at the end of a call that nobody answered
 /// ([`dial_peer_inner`]). While a computer was called for as long as it was
 /// named, whatever a knock still waited for had come by the end of some later
 /// call. Now that the calls end, these would bring none:
-/// - the computer's card, come after the last call. That one could not ask the
-///   chain where the computer says it is. The watcher does so within a minute or
-///   two of the card, and the knock does not wait for it;
-/// - LIST ME or the SSF wallet turned on more than half an hour after the last
-///   call (`chia_knock::KEPT_FOR_SECS`);
 /// - another room that the computer is named in, and that the player does not
 ///   wait for: the calls go by the computer, a knock is for a room, and the last
-///   call may have been for a public one, where nobody is knocked on;
+///   call may have been for a public one, where nobody is knocked on. The game
+///   opens every room it has a pass to at its start, so one call then stands for
+///   all the rooms that name the computer;
+/// - the computer's card, come after the last call;
+/// - LIST ME or the SSF wallet turned on more than half an hour after the last
+///   call (`chia_knock::KEPT_FOR_SECS`);
 /// - a knock given up after its tries, or confirmed outside its era
 ///   (`chia_knock::ASKED_AGAIN`);
 /// - the next era.
 ///
-/// The computer has been called: it is held back since nobody answered a call
-/// whose last attempt began after a look at its address record. Nothing is asked
-/// for while a dial still has it, whichever that is (`hub.dialing`). A call goes
-/// on to the chain after its attempts, and can link the two there: a knock
-/// written meanwhile would be a coin of the lobby dish spent for nothing, and
-/// the host's one knock of the era. The end of that dial asks for it, or the
-/// next naming does. One is written for each host and era, as ever
-/// (`chia_knock::KnockBook::knocked_this_era`), and none while LIST ME is off.
-/// While Chia is off on this computer nothing is asked for, as at the end of a
-/// call. The page is told nothing of it here: it hears from [`tell_owed`] that
-/// nobody answers, or has heard the end of the call.
+/// Nor would a page's naming of the computer be a time to ask at: a page whose
+/// room stands still names nobody for hours.
 ///
-/// Only a page's naming asks, not the mesh's (its graft): it looks for further
-/// neighbors in a room that somebody has let this computer into.
+/// Nothing is asked for while a dial has the computer, whichever that is
+/// (`hub.dialing`). A call goes on to the chain after its attempts, and can link
+/// the two there: a knock written meanwhile would be a coin of the lobby dish
+/// spent for nothing, and the host's one knock of the era. One is written for
+/// each host and era, as ever (`chia_knock::KnockBook::knocked_this_era`), and
+/// none while LIST ME is off. While Chia is off on this computer nothing is
+/// asked for, as at the end of a call. The page is told nothing of it: it has
+/// heard the end of the call, or hears from [`tell_owed`] that nobody answers.
+///
+/// Only for a computer that a page of the game names, and not for one that the
+/// mesh alone does (its graft): that looks for further neighbors in a room that
+/// somebody has let this computer into.
 #[cfg(feature = "chia-read")]
-fn knock_without_a_call(hub: &SharedHub, room: &str, target: &PublicKey) {
+fn knock_without_a_call(hub: &SharedHub, target: &PublicKey) {
     if chia_strict::strict() || hub.dialing.lock().unwrap().contains(target) {
         return;
     }
-    let target = target.to_string();
-    if !takes_a_knock(hub, room, &target) || !hub.knock_asks.lock().unwrap().held_is_due(&target, chia_knock::Moment::now()) {
+    let host = target.to_string();
+    if !hub.knock_asks.lock().unwrap().is_due(&host, chia_knock::Moment::now()) {
         return;
     }
+    let Some(room) = wanted_in(hub, target) else { return };
     // Knocked on in this era already, by the book: the publisher would drop
     // the request, and the log would say that one is queued.
     let era = hub.chia_peak.lock().unwrap().fresh(chia_resolve::unix_now()).map(chia_lane::era_of);
-    if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(&target, era)) {
+    if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(&host, era)) {
         return;
     }
-    ask_for_knock(hub, room, &target);
+    ask_for_knock(hub, &room, &host);
 }
 
 #[cfg(all(test, feature = "chia-read"))]
@@ -10434,9 +10499,9 @@ async fn turn_lane(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Valu
 /// line. Turned off, the knocks rung 6 queued and the publisher has not yet
 /// written are dropped, and so are those it kept for a turn of this switch
 /// (`chia_knock::KnockAsks`): the player's word covers them too. While the
-/// game names such a computer its knock is asked for anew, and kept for the
-/// next turn to on ([`knock_without_a_call`]; all of it is in memory only). A
-/// build that only reads the chain has no switch.
+/// game wants a link with such a computer its knock is asked for anew, and kept
+/// for the next turn to on ([`knock_without_a_call`]; all of it is in memory
+/// only). A build that only reads the chain has no switch.
 fn turn_listing(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Value) {
     #[cfg(feature = "chia-publish")]
     {
