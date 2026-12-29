@@ -1014,11 +1014,11 @@ fn insert_candidate_bounded(room: &mut Room, key: PublicKey, cand: Candidate) {
 }
 
 /// 📞 A link that is lost sooner than this did not last. After so many of those in
-/// a row this computer rests before it calls by itself again ([`Room::lacks`]):
-/// for so long, and twice as long after each further one.
+/// a row this computer rests for as long before it calls by itself again
+/// ([`Room::lacks`]), and twice as long after each further one. So a line that
+/// comes and goes is called over again soon after it stays.
 const LINK_LASTS: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 const SHORT_LINKS: u32 = 3;
-const CALLS_REST: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// 📞 The links in a room that did not last, by the computer they were with: how
 /// many in a row, and when the last one was lost. As a rule one call that nobody
@@ -1033,7 +1033,7 @@ impl ShortLinks {
     /// May this computer call `peer` by itself at `now`?
     fn allow_a_call(&self, peer: &PublicKey, now: std::time::Instant) -> bool {
         let Some((in_a_row, last)) = self.0.get(peer) else { return true };
-        let rest = in_a_row.checked_sub(SHORT_LINKS).map(|more| CALLS_REST * (1 << more.min(8)));
+        let rest = in_a_row.checked_sub(SHORT_LINKS).map(|more| LINK_LASTS * (1 << more.min(11)));
         rest.is_none_or(|rest| now.duration_since(*last) >= rest)
     }
 
@@ -4629,8 +4629,12 @@ fn dial_status_is_for_every_page(status: &str) -> bool {
 /// broadcast in both cases, and first: the broadcast waits on no page, while
 /// the write to `send` waits for that stream's lock and for its page to read.
 ///
+/// 🤝 A dial that would end as `failed` ends as `connected` where the two are
+/// linked in the room by then, as by that computer's own dial while this one
+/// waited for the chain.
+///
 /// 📞 A `failed` for a computer that was linked with this one before carries a
-/// mark that says so ([`bridge_status_body`]).
+/// mark that says so ([`Mark::LinkedBefore`]).
 async fn report_dial_status(
     hub: &SharedHub,
     send: &Option<std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>>,
@@ -4639,8 +4643,11 @@ async fn report_dial_status(
     status: &str,
     detail: Option<&str>,
 ) {
-    let gone = status == "failed" && target.parse().is_ok_and(|peer| hub.calls.linked_before(&peer));
-    let mark = gone.then_some(LINKED_BEFORE);
+    let failed: Option<PublicKey> = target.parse().ok().filter(|_| status == "failed");
+    let linked = failed.is_some_and(|peer| linked_in_room(hub, room_id, &peer));
+    let (status, detail) = if linked { ("connected", Some("already linked")) } else { (status, detail) };
+    let links = failed.filter(|_| !linked).map_or(0, |peer| hub.calls.links_before(&peer));
+    let mark = (links > 0).then_some(Mark::LinkedBefore(links));
     match send {
         Some(s) => {
             if dial_status_is_for_every_page(status) {
@@ -4721,11 +4728,11 @@ enum Owed {
 impl Owed {
     /// The status that says it, the node's words with it, and the mark that no
     /// dial stands behind it, where it carries that ([`bridge_status_body`]).
-    fn word(self) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+    fn word(self) -> Option<(&'static str, &'static str, Option<Mark>)> {
         match self {
             Owed::Nothing => None,
             Owed::AlreadyLinked => Some(("connected", "already linked", None)),
-            Owed::NotCalled => Some(("failed", calls::NOT_CALLED, Some(NOT_CALLED))),
+            Owed::NotCalled => Some(("failed", calls::NOT_CALLED, Some(Mark::NotCalled))),
         }
     }
 }
@@ -4771,7 +4778,7 @@ fn tell_owed(send: &std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>, 
 
 #[cfg(test)]
 mod dial_status_tests {
-    use super::{bridge_status_body, calls, dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, Owed, LINKED_BEFORE, NAMED_ON_STREAM_MAX, NOT_CALLED};
+    use super::{bridge_status_body, calls, dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, Mark, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
     use iroh::SecretKey;
 
     fn computer(n: u16) -> iroh::PublicKey {
@@ -4858,20 +4865,21 @@ mod dial_status_tests {
     /// `failed` with the mark that no dial stands behind it, and the mark is
     /// on nothing else: not on the word for a link that is up, and not on a
     /// status without it, which reads as it did before there was a mark. A dial
-    /// that failed, to a computer that was linked before, has a mark of its own.
+    /// that failed, to a computer that was linked before, has a mark of its own,
+    /// which says how many links there were.
     #[test]
     fn only_the_word_that_no_dial_stands_behind_carries_the_mark() {
         assert_eq!(Owed::Nothing.word(), None);
         assert_eq!(Owed::AlreadyLinked.word(), Some(("connected", "already linked", None)));
-        assert_eq!(Owed::NotCalled.word(), Some(("failed", calls::NOT_CALLED, Some(NOT_CALLED))));
+        assert_eq!(Owed::NotCalled.word(), Some(("failed", calls::NOT_CALLED, Some(Mark::NotCalled))));
         let body = |detail, mark| serde_json::from_slice::<serde_json::Value>(&bridge_status_body("a node", "failed", detail, mark)).expect("json");
         assert_eq!(body(Some("no route"), None), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route" }));
         assert_eq!(body(None, None), serde_json::json!({ "target": "a node", "status": "failed", "detail": null }));
         assert_eq!(
-            body(Some(calls::NOT_CALLED), Some(NOT_CALLED)),
+            body(Some(calls::NOT_CALLED), Some(Mark::NotCalled)),
             serde_json::json!({ "target": "a node", "status": "failed", "detail": calls::NOT_CALLED, "not_called": true })
         );
-        assert_eq!(body(Some("no route"), Some(LINKED_BEFORE)), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route", "linked_before": true }));
+        assert_eq!(body(Some("no route"), Some(Mark::LinkedBefore(3))), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route", "linked_before": 3 }));
     }
 
     /// A stream that names computers without end fills the set and no
@@ -4918,9 +4926,11 @@ mod dial_status_tests {
         let body = &src[reporter..body_end];
         assert!(body.contains("if dial_status_is_for_every_page(status) {"), "the reporter asks the rule");
         assert!(body.contains("broadcast_bridge_status(hub, room_id, target, status, detail, mark).await;"), "and broadcasts");
+        // 🤝 No dial has failed where the two are linked by then.
+        assert!(body.contains("let linked = failed.is_some_and(|peer| linked_in_room(hub, room_id, &peer));\n    let (status, detail) = if linked { (\"connected\", Some(\"already linked\")) } else { (status, detail) };\n"), "a link that came meanwhile");
         // 📞 And where the mark of a computer that was linked before is set,
         // on the copy of every page alike.
-        assert!(body.contains("let gone = status == \"failed\" && target.parse().is_ok_and(|peer| hub.calls.linked_before(&peer));"), "whom it is for");
+        assert!(body.contains("let links = failed.filter(|_| !linked).map_or(0, |peer| hub.calls.links_before(&peer));\n    let mark = (links > 0).then_some(Mark::LinkedBefore(links));\n"), "whom it is for");
         assert!(body.contains(&["write_bridge_status(", "&mut *g, room_id, target, status, detail, mark).await;"].concat()), "and on the page's own stream");
         // Outside the reporter and the once-per-stream word of what no dial
         // reports (`tell_owed`: `connected` for a link already up, `failed`
@@ -6250,7 +6260,8 @@ pub(crate) async fn hold_dial(
         Some(&format!("chain hold: no link after {attempt} attempts in {}s", HOLD_WINDOW.as_secs())),
     )
     .await;
-    false
+    // Another path may have linked the peer since the last attempt began.
+    linked_in_room(&hub, &room_id, &target_pub_key)
 }
 
 /// Handles one node↔node iroh connection. Returns a BOXED future because the
@@ -6640,39 +6651,43 @@ async fn broadcast_bridge_status(
     target_node_id: &str,
     status: &str,
     detail: Option<&str>,
-    mark: Option<&str>,
+    mark: Option<Mark>,
 ) {
     broadcast_local_envelope(hub, room_id, "bridge", bridge_status_body(target_node_id, status, detail, mark)).await;
 }
 
-/// 📞 The mark of a `failed` that no dial stands behind: the computer is not
-/// called for now (calls.rs), and a page that has just named it is told so
-/// ([`NamedOnStream`]). The page counts it as one that nobody answers for, and
-/// says nothing of a dial that failed, since none was made.
-const NOT_CALLED: &str = "not_called";
-
-/// 📞 The mark of a dial that failed, to a computer that was linked with this
-/// one since the node started: as a rule it has gone off, and the node calls
-/// it once for that by itself (`mesh_maintenance_loop`). So that is what the page
-/// says, once, and its advice about routers comes second.
-const LINKED_BEFORE: &str = "linked_before";
+/// 📞 What the page goes by beside a `failed`, and never by the words that the
+/// node says with it. A field of that name in the status, left out where there
+/// is no mark. A page from before the marks reads either one as a failed dial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// No dial stands behind it: the computer is not called for now (calls.rs),
+    /// and a page that has just named it is told so ([`NamedOnStream`]). The
+    /// page counts it as one that nobody answers for, and says nothing of a dial
+    /// that failed, since none was made.
+    NotCalled,
+    /// The dial was to a computer that was linked with this one since the node
+    /// started, so many times. As a rule it has gone off, and the node calls it
+    /// once for that by itself (`mesh_maintenance_loop`). So that is what the
+    /// page says, once after each link, and its advice about routers comes
+    /// second.
+    LinkedBefore(u32),
+}
 
 /// The payload of a `bridge` status, as the game's page reads it
 /// (`noteBridgeEnvelope` in main.ts): the computer, where its dial stands
-/// (`dialing`, `connected` or `failed`), and what the node says of it.
-///
-/// 📞 `mark` is what the page goes by beside the status, and never by the
-/// words of `detail`: [`NOT_CALLED`] or [`LINKED_BEFORE`]. It is a field of that
-/// name, and left out where there is none. A page from before the marks reads
-/// either one as a failed dial.
-fn bridge_status_body(target_node_id: &str, status: &str, detail: Option<&str>, mark: Option<&str>) -> Vec<u8> {
+/// (`dialing`, `connected` or `failed`), what the node says of it, and its
+/// [`Mark`].
+fn bridge_status_body(target_node_id: &str, status: &str, detail: Option<&str>, mark: Option<Mark>) -> Vec<u8> {
     let mut body = serde_json::json!({
         "target": target_node_id,
         "status": status,
         "detail": detail,
     });
-    if let Some(mark) = mark {
-        body[mark] = serde_json::Value::Bool(true);
+    match mark {
+        Some(Mark::NotCalled) => body["not_called"] = true.into(),
+        Some(Mark::LinkedBefore(links)) => body["linked_before"] = links.into(),
+        None => {}
     }
     body.to_string().into_bytes()
 }
@@ -7590,9 +7605,9 @@ mod page_frame_tests {
             assert!(links.allow_a_call(&x, at(minute)));
         }
         links.lost(x, short, at(10));
-        assert!(!links.allow_a_call(&x, at(24)) && links.allow_a_call(&x, at(25)), "a quarter of an hour");
+        assert!(!links.allow_a_call(&x, at(11)) && links.allow_a_call(&x, at(12)), "as long as a link has to last");
         links.lost(x, short, at(30));
-        assert!(!links.allow_a_call(&x, at(59)) && links.allow_a_call(&x, at(60)), "twice as long after one more");
+        assert!(!links.allow_a_call(&x, at(33)) && links.allow_a_call(&x, at(34)), "twice as long after one more");
         assert!(links.allow_a_call(&y, at(30)), "each computer by itself");
         for _ in 0..100 {
             links.lost(x, short, at(60));
@@ -8621,7 +8636,7 @@ async fn write_bridge_status<W: AsyncWriteExt + Unpin>(
     target_node_id: &str,
     status: &str,
     detail: Option<&str>,
-    mark: Option<&str>,
+    mark: Option<Mark>,
 ) -> Result<()> {
     let env = SsfEnvelope {
         v: 1,

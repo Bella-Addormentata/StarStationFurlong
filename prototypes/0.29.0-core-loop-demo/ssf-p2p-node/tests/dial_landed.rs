@@ -141,10 +141,17 @@
 //! nothing while its room stands still, and is not told that a link is lost.
 //! There, the test plays two computers that say nothing on the links they take, so
 //! that the node drops these as silent. One takes every dial, and is dialed again
-//! for two rooms whose pages named it, and not for a third, whose page named
-//! nobody with its last word. The other refuses what comes after its first link:
+//! for two rooms whose pages named it, the one that the player came into last
+//! first, and not for a third, whose page named nobody with its last word. After
+//! three such links in a row in a room the node rests before it dials again. The
+//! other refuses what comes after its first link:
 //! it is called once more, its room's page is told that nobody answered, and that
 //! the two were linked before, and it is not called after that.
+//!
+//! And one holds that a page hears of a link which the computer it named has made
+//! by its own dial, while the node's dial to it ran: two that the test plays
+//! refuse the node's attempts and dial it, one during the third attempt and one
+//! during the last.
 //!
 //! And one holds that a node comes to read the beacons on the Chia chain for
 //! whoever waits in the welcome room and is led nowhere by its list, and for no
@@ -186,8 +193,10 @@
 //! computers tell each other twelve seconds at most, the one on where a dial
 //! sends nothing forty, most of it one attempt's length, the one on whom a
 //! node calls again a good minute, half of it the waits between the eight
-//! attempts of one call, the one on whom it calls by itself as long, the same
-//! waits and the time a silent link is given, and the others about half a minute: the first most of it in the wait of (3), the second, which takes
+//! attempts of one call, the one on whom it calls by itself a minute and a half,
+//! in the same waits and the time that three silent links in a row are given, the
+//! one on a link that the other computer made half a minute, in such waits,
+//! and the others about half a minute: the first most of it in the wait of (3), the second, which takes
 //! twice that, in the waits between the eight attempts of two dials, the fourth
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
@@ -531,18 +540,21 @@ impl Heard {
     /// Whether a dial status carries the node's mark that no dial stands
     /// behind it (`not_called`): its computer is not called for now.
     fn not_called(&self) -> bool {
-        self.is_marked("not_called")
+        self.mark("not_called") == Some(json!(true))
     }
 
-    /// Whether it carries the mark that its computer was linked with the node
-    /// before (`linked_before`): the game's page gives no advice about routers
-    /// then.
-    fn linked_before(&self) -> bool {
-        self.is_marked("linked_before")
+    /// How many times its computer was linked with the node before, by the mark
+    /// that a dial status carries then (`linked_before`): the game's page says
+    /// that the computer does not answer any more, once after each link, and its
+    /// advice about routers comes second.
+    fn linked_before(&self) -> Option<u64> {
+        self.mark("linked_before")?.as_u64()
     }
 
-    fn is_marked(&self, mark: &str) -> bool {
-        self.kind() == "bridge" && serde_json::from_slice::<Value>(&self.payload()).is_ok_and(|body| body[mark] == json!(true))
+    /// The mark of that name on a dial status.
+    fn mark(&self, name: &str) -> Option<Value> {
+        let body: Value = serde_json::from_slice(&self.payload()).ok().filter(|_| self.kind() == "bridge")?;
+        body.get(name).cloned()
     }
 
     /// A sync frame's subtype: 0 a question (SyncStep1), 1 its answer
@@ -1942,7 +1954,7 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         elsewhere.ask_naming_all(&named).await;
         let ended = page.naming(&named, ONE_CALL, |h| !h.own && status(h, "failed")).await;
         assert!(ended.is_some(), "{}", failure(&format!("the call did not end within {ONE_CALL:?}. It heard:\n{}", page.passed())));
-        assert!(ended.is_some_and(|heard| !heard.not_called() && !heard.linked_before()), "the end of a call that was made, to a computer that was never linked, has no mark");
+        assert!(ended.is_some_and(|heard| !heard.not_called() && heard.linked_before().is_none()), "the end of a call that was made, to a computer that was never linked, has no mark");
         // Nobody answered, and the node's first quarter of an hour is over:
         // no call begins again, and the node says so, once for each.
         let since = Instant::now();
@@ -2184,7 +2196,7 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
         // 2. The other refuses the attempts of the call that its lost link brings.
         let ended = upstairs.hear(AGAIN_BOUND + GIVE_UP_BOUND, |h| !h.own && h.dial_status().is_some_and(|(status, target)| status == "failed" && target == once_id)).await;
         assert!(ended.is_some(), "{}", failure(&format!("the page upstairs was not told that nobody answered. It heard:\n{}", upstairs.passed())));
-        assert!(ended.is_some_and(|heard| heard.linked_before() && !heard.not_called()), "a dial that failed, to a computer that was linked before");
+        assert!(ended.is_some_and(|heard| heard.linked_before() == Some(1) && !heard.not_called()), "a dial that failed, to a computer that was linked once before");
         let refused = of(&once, REFUSED);
         assert!(refused >= 8, "{}", failure(&format!("a whole call is eight attempts, and {refused} came")));
         let more = upstairs.hear(QUIET, |h| h.dial_status().is_some()).await;
@@ -2212,8 +2224,8 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
 /// 📞 Two friends' computers that have lost each other call each other at about
 /// the same time, and one of the two calls makes the link. The other's page was
 /// told that a dial began, and hears of the link all the same (`report_unasked`
-/// in src/main.rs): where that came between two attempts of the dial, and where
-/// it came during the last.
+/// in src/main.rs): where that came during one of the first attempts, so that the
+/// next is not made, and where it came during the last.
 #[test]
 fn a_page_is_told_of_the_link_where_the_computer_it_named_dialed_first() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2248,7 +2260,7 @@ fn a_page_is_told_of_the_link_where_the_computer_it_named_dialed_first() {
         }
         let both = async { tokio::join!(dials_back(early, 3, &node, &fp.node_id), dials_back(late, 8, &node, &fp.node_id)) };
         let _links = tokio::time::timeout(GIVE_UP_BOUND, both).await.unwrap_or_else(|_| panic!("{}", failure("the node did not make eight attempts")));
-        for (node_id, came) in [(&early_id, "between two attempts"), (&late_id, "during the last attempt")] {
+        for (node_id, came) in [(&early_id, "during the third attempt"), (&late_id, "during the last")] {
             assert!(
                 page.hear(LINK_BOUND, |h| is_connected(h, node_id)).await.is_some(),
                 "{}",

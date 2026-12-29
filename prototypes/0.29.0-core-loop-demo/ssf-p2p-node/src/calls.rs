@@ -304,8 +304,9 @@ struct Known {
     /// Since when it is waited for: it was first named, its link was lost, or
     /// its record changed. The looks come often for a while from then.
     since: Instant,
-    /// Whether a link with it stood since the node started.
-    linked_before: bool,
+    /// How many links with it began since the node started, at least one where
+    /// one was lost.
+    links: u32,
     lost: Option<Instant>,
     vain: Option<Vain>,
     /// A call whose last attempt began before this does not count as
@@ -321,7 +322,7 @@ struct Known {
 
 impl Known {
     fn new(now: Instant) -> Self {
-        Self { touched: now, named: None, since: now, linked_before: false, lost: None, vain: None, call_after: None, look: None, looked_at: None, held: false }
+        Self { touched: now, named: None, since: now, links: 0, lost: None, vain: None, call_after: None, look: None, looked_at: None, held: false }
     }
 
     /// Has a call to it gone unanswered that still counts?
@@ -392,7 +393,7 @@ impl Book {
     /// whatever its record says: a record can fail to say that it is back.
     fn once_in_a_while(times: &Times, target: &PublicKey, known: &mut Known, now: Instant) {
         let Some(vain) = known.vain else { return };
-        if known.linked_before && known.waits() && now.saturating_duration_since(vain.ended) >= times.again {
+        if known.links > 0 && known.waits() && now.saturating_duration_since(vain.ended) >= times.again {
             known.call_after = Some(now);
             known.held = false;
             println!("📞 {target} was linked with this computer before, and its last call ended {} ago: it is called once", span(times.again));
@@ -478,7 +479,7 @@ impl Calls {
     pub(crate) fn linked(&self, target: &PublicKey, now: Instant) {
         if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
             known.touched = now;
-            known.linked_before = true;
+            known.links += 1;
             known.vain = None;
             known.lost = None;
             known.held = false;
@@ -489,7 +490,7 @@ impl Calls {
     pub(crate) fn lost(&self, target: PublicKey, now: Instant) {
         let mut book = self.book.lock().unwrap();
         let known = book.entry(target, now);
-        known.linked_before = true;
+        known.links = known.links.max(1);
         known.lost = Some(now);
         known.since = now;
     }
@@ -536,14 +537,14 @@ impl Calls {
     /// begin the call (main.rs `mesh_maintenance_loop`). One whole call that nobody
     /// answers ends that, until there is a link again.
     pub(crate) fn answers(&self, target: &PublicKey) -> bool {
-        self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before && known.vain.is_none())
+        self.book.lock().unwrap().known.get(target).is_some_and(|known| known.links > 0 && known.vain.is_none())
     }
 
-    /// Did a link with `target` stand since the node started? Then a call that
-    /// nobody answers says as a rule that the computer is off (main.rs
-    /// `report_dial_status`).
-    pub(crate) fn linked_before(&self, target: &PublicKey) -> bool {
-        self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before)
+    /// How many links with `target` began since the node started? Where there was
+    /// one, a call that nobody answers says as a rule that the computer is off
+    /// (main.rs `report_dial_status`).
+    pub(crate) fn links_before(&self, target: &PublicKey) -> u32 {
+        self.book.lock().unwrap().known.get(target).map_or(0, |known| known.links)
     }
 
     /// 🚪 The computers whose last call nobody answered, and that have not been
@@ -967,21 +968,21 @@ mod tests {
             calls.ask(x, late, false, || how("a"));
             assert!(!calls.answers(&x));
             in_vain(&calls, &x, late + 5 * MIN);
-            assert!(!calls.answers(&x) && !calls.linked_before(&x));
+            assert!(!calls.answers(&x) && calls.links_before(&x) == 0);
             // It is back, and linked for hours. A loss is the time for a call.
             calls.linked(&x, late + 30 * MIN);
-            assert!(calls.answers(&x) && calls.linked_before(&x));
+            assert!(calls.answers(&x) && calls.links_before(&x) == 1);
             calls.lost(x, late + 300 * MIN);
             assert!(calls.answers(&x));
             assert_eq!(calls.ask(x, late + 300 * MIN + 5 * S, false, || how("a")), Some(Why::Lost));
             // That call is a naming as well: the looks go on from it.
             assert_eq!(calls.due_for_a_look(late + 301 * MIN).iter().map(|due| (due.target, due.named)).collect::<Vec<_>>(), if dht { vec![(x, late + 300 * MIN + 5 * S)] } else { Vec::new() });
             // Nobody answered: once is enough, until there is a link again. That
-            // there was one stands.
+            // there was one stands, and the next one counts.
             in_vain(&calls, &x, late + 305 * MIN);
-            assert!(!calls.answers(&x) && calls.linked_before(&x));
+            assert!(!calls.answers(&x) && calls.links_before(&x) == 1);
             calls.linked(&x, late + 400 * MIN);
-            assert!(calls.answers(&x));
+            assert!(calls.answers(&x) && calls.links_before(&x) == 2);
             // One that dialed this computer, and that nobody named before.
             assert!(!calls.answers(&y));
             calls.linked(&y, late);

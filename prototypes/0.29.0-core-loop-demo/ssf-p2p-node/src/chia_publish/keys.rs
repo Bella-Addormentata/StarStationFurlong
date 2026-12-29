@@ -838,6 +838,9 @@ mod tests {
         // A call that the node begins by what a page named last is a naming too:
         // where nobody answers it, the computer is looked for from then on.
         assert_eq!(code_lines(item(&main, "\nasync fn mesh_maintenance_loop("), "begin_call("), ["if may_call(&hub, k, &w.room, || how.clone()) && begin_call(&hub, &iroh_ep, k, how) {"]);
+        // And the room that the player is in comes first there. The rooms' own
+        // order is a hash map's, which is right in every second run.
+        assert_eq!(code_lines(item(&main, "\nasync fn mesh_maintenance_loop("), "turn_of("), ["work.sort_by_key(|w| turn_of(&w.room, &awaited_rooms, &caps));"]);
         assert_eq!(code_lines(&main, "keep_named("), ["keep_named(&hub_clone, &remote_addr_inner, &envelope);", "fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {"]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
             "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",

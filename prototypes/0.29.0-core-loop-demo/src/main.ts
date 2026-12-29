@@ -1156,9 +1156,9 @@ let welcomeRetryTimer: number | null = null;
 /** 🛰️ The dial-failure advice was said once in the welcome room: the node dials
  *  there again and again, and computers of people nobody here knows. */
 let welcomeDialFailureSaid = false;
-/** 📞 The computers that were linked with this one, and that the phone has said
- *  do not answer any more. Said once, until one is linked again. */
-const goneSaid = new Set<string>();
+/** 📞 The computers that the phone has said do not answer any more, and how many
+ *  links there had been with each then: said once after each link. */
+const goneSaid = new Map<string, number>();
 /** What a player can do where two computers find no way to each other. */
 const NO_WAY_ADVICE =
   "one side needs to forward UDP 44442 on their router (the node's default pinned port; SSF_IROH_PORT overrides) or use a relay (SSF_RELAYS).";
@@ -1222,7 +1222,7 @@ function boundFactsNow(): FirstRunFacts {
  *  It says so once, where this page first names the computer, so that the
  *  title stops counting it as being dialed. One with the mark `linked_before`
  *  is a dial that failed, to a computer that was linked with this one since
- *  its node started. */
+ *  its node started, and the mark says how many times. */
 function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: string }): void {
   if (env.kind !== "bridge" || typeof env.payload !== "string") return;
   try {
@@ -1231,7 +1231,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       status?: string;
       detail?: string;
       not_called?: boolean;
-      linked_before?: boolean;
+      linked_before?: number;
     };
     const shortTarget = (status.target ?? "").slice(0, 8);
     // 🛰️ The title's steps count the welcome room's dials by computer
@@ -1253,7 +1253,6 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
         `LINKED ↔ ${shortTarget}`,
         "#00e676",
       );
-      goneSaid.delete(status.target ?? "");
       logToPhoneSystem(`🎉 P2P bridge linked to station ${shortTarget}…`);
       // The peer JUST linked — but our opening SyncStep1 fired before the
       // dial finished and was relayed to an empty neighbor set, so the host
@@ -1296,10 +1295,10 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       // once when its link is lost, and looks for it from then on. There was a
       // way between the two then, so the advice about routers comes second. The
       // player knows nobody of the welcome room, where nothing is said of it.
-      if (status.linked_before === true) {
+      if (status.linked_before !== undefined) {
         const target = status.target ?? "";
-        if (inWelcome || goneSaid.has(target)) return;
-        goneSaid.add(target);
+        if (inWelcome || goneSaid.get(target) === status.linked_before) return;
+        goneSaid.set(target, status.linked_before);
         logToPhoneSystem(
           `📴 ${shortTarget}… does not answer any more: ${why}. As a rule its game is closed. If it is open, ${NO_WAY_ADVICE}`,
         );
