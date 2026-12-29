@@ -462,6 +462,31 @@ describe('a module of the company\'s own', () => {
     expect(ben.text().match(/To pay, bring 30 iron ore here/g)).toHaveLength(1);
   });
 
+  it('is there for somebody who looked the company up, as long as they want', async () => {
+    const [ann, , co] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    const dee = await Phone.of('Dee');
+    dee.member.as(({ books }) => books.lookFor(co));
+    expect(dee.text()).toMatch(/Looking for a company by the link/);
+    await allMeet([ann.member, dee.member], co);
+    expect(dee.text()).toMatch(/^🚀 Acme LOOKED UP FOUND A COMPANY/);
+    ann.tap('SELL');
+    ann.type('company-sell-for', 'iron').type('company-sell-least', '20').sure('ASK THEM');
+    await allMeet([ann.member, dee.member], co);
+    expect(dee.text()).toMatch(/^🚀 Acme 1 FOR SALE · LOOKED UP FOUND/);
+    expect(ann.has('TAKE IT OFF THE LIST')).toBe(false);
+    dee.tap('Acme');
+    dee.tap('TAKE IT OFF THE LIST');
+    expect(dee.text()).toMatch(/^You are in no company yet/);
+    // Who has bid has to do with it.
+    dee.member.as(({ books }) => books.lookFor(co));
+    dee.tap('Acme');
+    dee.type(`company-bid-${dee.member.company(co)!.asks[0].id}`, '30').sure('BID IRON ORE');
+    expect(dee.has('TAKE IT OFF THE LIST')).toBe(false);
+    dee.tap('ALL COMPANIES');
+    expect(dee.text()).toMatch(/^🚀 Acme 1 FOR SALE FOUND/);
+  });
+
   it('says so where nobody bid, and can be asked again', async () => {
     const [ann] = await inHall();
     ann.sure('GIVE IT HALL FOR GOOD');

@@ -20,16 +20,19 @@ type At = Pick<Terms, 'place' | 'region'>;
 
 const planetName = (id: string): string => PLANETS.find((planet) => planet.id === id)?.name ?? 'ANOTHER PLANET';
 
-/** Where the player is, as their listings say it: null in no room. */
-export function spotHere(): At | null {
-  const room = currentRoomId();
-  if (!room) return null;
-  const atlas = readAtlas();
+function spotOf(room: string, atlas = readAtlas()): At {
   const station = stationForRoom(room, atlas);
   return {
     region: planetForRoom(room, atlas).id,
     place: { room, roomName: ownValue(atlas, room)?.name ?? '', station: station?.welcomeRoomId ?? '', stationName: station?.name ?? '' },
   };
+}
+/** Where the player is, as their listings say it: null in no room. */
+export const spotHere = (): At | null => (currentRoomId() ? spotOf(currentRoomId()) : null);
+/** …and where another room is, or null where this game doesn't know. */
+export function spotIn(room: string): At | null {
+  const atlas = readAtlas();
+  return room && (room === currentRoomId() || ownValue(atlas, room)) ? spotOf(room, atlas) : null;
 }
 
 /** What this game knows of the stations: the rooms that the atlas has joined to each room, which is
