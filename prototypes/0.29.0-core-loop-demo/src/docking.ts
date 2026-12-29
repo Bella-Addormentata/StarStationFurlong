@@ -2254,7 +2254,7 @@ export class DoorDockingPortSystem {
         // While the room's gates are not known (a flood hides some of its
         // ports from the gate read, or a port has no number yet) it is fitted
         // unnumbered (mayNumberNewPort), and numbered with the others once
-        // the owner or a shareholder is here and the read sees every port.
+        // somebody who may build is here and the read sees every port.
         const inUse = step.kind === "fit-port" ? readGatesInUse() : null;
         const free = inUse ? freeGateNumberHere(this.roomNow(), inUse.gates) : null;
         const gate = inUse && mayNumberNewPort(inUse) ? free : null;
@@ -3301,7 +3301,7 @@ export class DoorDockingPortSystem {
   // ── 🔧 Taking a module apart (disassembly.ts) ──────────────────────────────
 
   /** Why no module may be let go of now, whichever it is. Only the deed
-   *  holder decides over one, never every shareholder of a venture: a module
+   *  holder decides over one, never whoever a company lets build: a module
    *  off the station can't be put back. */
   private takeOffBlocker(roomId: string): string | null {
     if (!holdsRoomDeed()) return "that takes this room's owner";

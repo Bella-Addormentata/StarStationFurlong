@@ -309,7 +309,7 @@ export function readRoomOwnerKey(): RoomOwnerKey {
   if (signed !== undefined) return signed === null ? { status: 'unknown' } : { status: 'known', pub: signed, source: 'deed' };
   const owner = boundDoc.getMap('roomInfo').get('owner');
   if (typeof owner !== 'string' || owner.length === 0) return { status: 'unknown' };
-  // The pre-keyed-identity self-owned marker (see main.ts isLocalPlayerRoomOwner):
+  // The pre-keyed-identity self-owned marker (see main.ts ownsOrMay):
   // no player entry, no key, and none can ever appear for it.
   if (owner === 'Local-Clone') return { status: 'legacy' };
   // `source: 'room-doc'` is what lets the treasury badge say only "as its

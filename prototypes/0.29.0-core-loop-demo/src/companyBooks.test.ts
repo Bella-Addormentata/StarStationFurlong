@@ -1,0 +1,434 @@
+// companyBooks.ts: how the books of companies get from one game to the next, and which company a room is lent to.
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import type { Line } from './companyBook';
+import { Member, allMeet } from './companyTestKit';
+import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
+
+const DAY = 24 * 60 * 60_000;
+let n = 0;
+beforeEach(() => {
+  beginGames();
+  n = 0;
+  chanceIs(() => (n = (n * 16807 + 11) % 2147483647) / 2147483647);
+});
+afterEach(endGames);
+
+const lines = (member: Member, room: string): Line[] => [...member.rooms.get(room)!.getMap<Line>('company').values()];
+/** Everything has been looked at. */
+const settle = (): Promise<void> => pass(100);
+
+describe('the book of a company', () => {
+  it('is kept on the computers of those who are in it, and is there after a reload', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 10);
+    await allMeet([ann, ben], co);
+    expect(ben.company(co)).toBeNull(); // Ben's game knows of no such company, so it doesn't have its record open
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    ben.enter('hall');
+    ann.meet(ben, 'hall');
+    await settle();
+    expect(ben.company(co)?.shares.get(ben.key)).toBe(10);
+    for (const one of [ann, ben]) {
+      await one.reload();
+      expect(one.company(co)?.shares.get(ben.key), one.name).toBe(10);
+    }
+    // From here on they need no room for it.
+    ann.let(co, ben, 'fly');
+    await allMeet([ann, ben], co);
+    expect(ben.company(co)?.may.get(ben.key)?.rights).toEqual(['fly']);
+  });
+
+  it('is not kept by somebody who only came by', async () => {
+    const [ann, cid] = [await Member.make('Ann'), await Member.make('Cid')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    cid.enter('hall');
+    ann.meet(cid, 'hall');
+    await settle();
+    expect([cid.company(co)?.name, cid.here(), cid.may()]).toEqual(['Acme', 'Acme', '']);
+    expect(cid.as(({ books }) => books.myCompanies())).toEqual([]);
+    expect(cid.game.kept.get('ssf-company-books') ?? '[]').toBe('[]');
+    cid.tend();
+    expect(cid.records.size).toBe(0);
+  });
+
+  it('stays the same whatever somebody without a word in it writes into the room', async () => {
+    const [ann, eve] = [await Member.make('Ann'), await Member.make('Eve')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    const room = ann.rooms.get('hall')!.getMap<unknown>('company');
+    const good = [...room.keys()].sort();
+    expect(good.length).toBe(2);
+    const made = ann.company(co)!;
+    // Eve's own word, signed by herself; Ann's, not signed by her; under another name; and rubbish.
+    const eves = eve.as(({ book }) => {
+      const line: Line = { v: 1, k: 'lets', co, by: eve.key, at: made.foundedAt + 1, who: eve.key, as: 'Eve', may: ['build'], from: co, sig: '' };
+      const own = { ...line, sig: 'x'.repeat(86) };
+      return { [book.lineId({ ...line, by: ann.key })]: { ...own, by: ann.key }, other: { ...(room.get(co) as object) }, junk: 'junk', [book.lineId(own)]: own };
+    });
+    for (const [key, line] of Object.entries(eves)) room.set(key, line);
+    await settle();
+    expect([...room.keys()].sort()).toEqual([...good, 'junk'].sort()); // (what is no object at all is passed over)
+    // …and signed as it says: it stays where it is, and counts for nothing.
+    const { signIdentity } = await eve.game.run(() => import('./keypair'));
+    const signed = eve.as(({ book }) => {
+      const line = book.signLine({ v: 1, k: 'lets', co, by: eve.key, at: made.foundedAt + 1, who: eve.key, as: 'Eve', may: ['build'], from: co }, signIdentity);
+      return [book.lineId(line), line] as const;
+    });
+    room.set(...signed);
+    await settle();
+    expect(room.has(signed[0])).toBe(true);
+    expect(ann.company(co)!.may.size).toBe(0);
+    expect(ann.game.kept.get('ssf-company-books')).not.toContain('Eve');
+  });
+
+  it('is put back where somebody deleted it, at once and then not all the time', async () => {
+    const ann = await Member.make('Ann');
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    const room = ann.rooms.get('hall')!.getMap('company');
+    room.delete(co);
+    expect(room.has(co)).toBe(false); // it was put there only just now
+    await skip(5 * 60_000 + 1);
+    ann.tend();
+    expect(room.has(co)).toBe(true);
+    room.clear();
+    ann.tend();
+    expect(room.size).toBe(1); // the word on the room is older
+    await skip(5 * 60_000 + 1);
+    ann.tend();
+    expect(room.size).toBe(2);
+  });
+
+  it('loses what came to nothing once it is long over, by the dates in the book', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 51);
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    const asked = ann.hire(co, ben);
+    const room = ann.rooms.get('hall')!.getMap('company');
+    expect(room.has(asked)).toBe(true);
+    await skip(41 * DAY);
+    ann.tend();
+    expect(ann.company(co)!.asks).toEqual([]);
+    expect(room.has(asked)).toBe(true); // it may be this clock that is wrong
+    ann.let(co, ben, 'fly');
+    expect(room.has(asked)).toBe(false);
+    expect(room.size).toBe(4);
+    expect(ann.game.kept.get('ssf-company-books')).not.toContain('"k":"hire"');
+  });
+
+  it('can be found by whoever is in it, through a record that has nothing of theirs in its name', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.tend();
+    await settle();
+    expect(ann.records.size).toBe(0); // nobody else is in it
+    ann.give(co, ben, 10);
+    ann.tend();
+    await settle();
+    expect([ann.records.size, ann.as(({ books }) => books.isOpen(co))]).toEqual([1, true]);
+    // The link goes away, and is there again a minute later.
+    ann.drop();
+    await settle();
+    expect(ann.as(({ books }) => books.isOpen(co))).toBe(false);
+    ann.tend();
+    await skip(60_000);
+    ann.tend();
+    await settle();
+    expect(ann.as(({ books }) => books.isOpen(co))).toBe(true);
+    // Without a share, and nothing to manage any more, there is no need for it, once Ben can have heard of that.
+    ann.fire(co, ann);
+    ann.give(co, ben, 90);
+    ann.tend();
+    expect(ann.as(({ books }) => books.isOpen(co))).toBe(true);
+    await skip(30 * DAY);
+    ann.tend();
+    expect(ann.as(({ books }) => books.isOpen(co))).toBe(false);
+  });
+
+  it('lies for a while in a room where two of them were, so that the other one hears of it', async () => {
+    const [ann, ben, cid] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid')];
+    cid.own('pub').enter('pub');
+    ann.enter('pub').meet(cid, 'pub');
+    await skip(1000);
+    const [co, alone] = [ann.found('Acme'), ann.found('Alone')];
+    ann.give(co, ben, 10);
+    ann.tend();
+    const lying = (member: Member): string[] => [...new Set(lines(member, 'pub').map((line) => (line.k === 'made' ? line.name : 'more')))].sort();
+    expect(lying(ann)).toEqual([]);
+    ben.own('den').enter('pub').meet(ann, 'pub');
+    ben.rooms.get('pub')!.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.key });
+    ann.meet(ben, 'pub');
+    ann.tend();
+    expect([lying(ann), ann.company(alone)?.name]).toEqual([['Acme', 'more'], 'Alone']);
+    ann.meet(cid, 'pub');
+    ben.meet(cid, 'pub'); // Ann is gone by now
+    await settle();
+    expect(ben.company(co)?.shares.get(ben.key)).toBe(10);
+    expect([cid.here(), cid.may()]).toEqual([undefined, '']); // it is lent to nobody
+    // A month later it goes from there, and what the room is lent to stays.
+    const own = cid.found('Pub Ltd');
+    cid.lend(own, 'pub');
+    await skip(31 * DAY);
+    cid.tend();
+    expect(lines(cid, 'pub').map((line) => line.k).sort()).toEqual(['lent', 'made']);
+    expect(cid.here()).toBe('Pub Ltd');
+    ann.tend();
+    expect(lying(ann)).toEqual([]);
+    let writes = 0;
+    ann.rooms.get('pub')!.on('update', () => (writes += 1));
+    await skip(10 * 60_000);
+    ann.tend();
+    expect(writes).toBe(0); // …for good
+    // Somebody who has heard only half of the room doesn't take what the other half says for left over.
+    const dan = await Member.make('Dan');
+    dan.enter('pub');
+    const part = dan.rooms.get('pub')!;
+    part.transact(() => cid.rooms.get('pub')!.getMap('company').forEach((line, id) => part.getMap('company').set(id, line)));
+    await settle();
+    dan.tend();
+    expect([dan.company(own)?.name, lines(dan, 'pub').length]).toEqual(['Pub Ltd', 2]);
+  });
+
+  it('is asked for again a minute after there was no link, and not before', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.let(co, ben, 'fly');
+    ann.let(co, ben); // he still has to hear of that
+    let tries = 0;
+    ann.as(({ books }) => books.setBookTransport(() => {
+      tries += 1;
+      return Promise.reject(new Error('OFF'));
+    }));
+    for (const ms of [0, 1000, 58_000]) {
+      await skip(ms);
+      ann.tend();
+      await settle();
+    }
+    expect(tries).toBe(1);
+    await skip(1000);
+    ann.tend();
+    expect(tries).toBe(2);
+  });
+
+  it('is closed again where its record opens too late', async () => {
+    const ann = await Member.make('Ann');
+    let [there, closed]: [() => void, number] = [() => {}, 0];
+    ann.as(({ books }) => books.setBookTransport(() => new Promise((resolve) => {
+      there = () => resolve({ doc: new Y.Doc(), close: async () => void (closed += 1) });
+    })));
+    const co = 'A'.repeat(42) + '0';
+    ann.as(({ books }) => books.lookFor(co));
+    await skip(31 * DAY);
+    ann.tend();
+    there();
+    await settle();
+    expect([closed, ann.as(({ books }) => books.isOpen(co))]).toEqual([1, false]);
+  });
+
+  it('is not lost where another window of the game keeps one, too', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const other = await Member.make('Ann', ann);
+    const [one, two] = [ann.found('One'), other.found('Two')];
+    const KEY = 'ssf-company-books';
+    ann.game.kept.set(KEY, other.game.kept.get(KEY)!);
+    ann.give(one, ben, 1);
+    await ann.reload();
+    expect([one, two].map((co) => ann.company(co)?.name)).toEqual(['One', 'Two']);
+  });
+
+  it('takes no line that is longer than the others read', async () => {
+    const ann = await Member.make('Ann');
+    const co = ann.found('Acme');
+    const said = Array.from({ length: 400 }, () => co);
+    expect(() => ann.sign(() => ({ line: { v: 1, k: 'gave', co, by: ann.key, at: 5, to: 'B'.repeat(43), as: 'Ben', of: [[co, 1, 1]], said } }))).toThrow(/more than one line/);
+  });
+
+  it('is looked for by a link that says which company it is', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 10);
+    const link = ann.as(({ books }) => books.companyLink(co));
+    expect(ben.as(({ books }) => [link, ` ${link}\n`, co, 'ssf://company?c=x', `${link}x`].map(books.companyInLink))).toEqual([co, co, null, null, null]);
+    ben.as(({ books }) => books.lookFor(co));
+    await ben.reload();
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([co]);
+    await allMeet([ann, ben], co);
+    expect(ben.company(co)?.shares.get(ben.key)).toBe(10);
+    expect([ben.as(({ books }) => books.lookedFor()), ben.as(({ books }) => books.isOpen(co))]).toEqual([[], true]);
+    // One that nobody ever answers for is given up.
+    const none = 'A'.repeat(42) + '0';
+    ben.as(({ books }) => books.lookFor(none));
+    await skip(31 * DAY);
+    ben.tend();
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);
+    ben.game.kept.set('ssf-company-links', '[7, ["x"], null');
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);
+  });
+
+  it('goes to the four that the player signed something in, if they are in more', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const all: string[] = [];
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await skip(1000);
+      all.push(ann.found(name));
+      ann.give(all.at(-1)!, ben, 10);
+    }
+    ann.own('hall').enter('hall');
+    ben.enter('hall');
+    for (const co of all) {
+      ann.lend(co, 'hall');
+      ann.meet(ben, 'hall');
+      await settle();
+      await skip(1000);
+    }
+    ben.sign(({ book }) => book.askToHire(ben.company(all[0])!, ben.me(), ben.key, 'Ben'));
+    await skip(1000);
+    ann.rooms.get('hall')!.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.key });
+    ann.let(all[1], ben, 'fly'); // it isn't where something happened last that counts most
+    ann.meet(ben, 'hall');
+    await settle();
+    ben.tend();
+    await settle();
+    const names = (member: Member): string[] => member.as(({ books }) => books.myCompanies().map(({ name }) => name));
+    expect(names(ben)).toEqual(['One', 'Two', 'Five', 'Four', 'Three']);
+    expect(all.map((co) => ben.records.has(co))).toEqual([true, true, false, true, true]);
+    // All five are kept on his computer.
+    await ben.reload();
+    expect(names(ben).length).toBe(5);
+  });
+});
+
+describe('a room', () => {
+  it('is lent to a company by who has its deed, until they take it back', async () => {
+    const [ann, ben, cid] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 60);
+    ann.let(co, cid, 'build');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    for (const one of [ben, cid]) {
+      one.enter('hall');
+      ann.meet(one, 'hall');
+    }
+    await settle();
+    // A share alone opens nothing.
+    expect([ann, ben, cid].map((one) => [one.here(), one.may()])).toEqual([['Acme', 'build,fly'], ['Acme', ''], ['Acme', 'build']]);
+    // In a room that isn't lent, nobody may do anything by the company.
+    cid.own('home').enter('home');
+    expect([cid.here(), cid.may()]).toEqual([undefined, '']);
+    cid.enter('hall');
+    expect([ann, ben].map((one) => one.as(({ books }) => books.lentTo('hall')?.name))).toEqual(['Acme', undefined]); // it isn't Ben's
+    ann.lend(co, 'hall', false);
+    ann.meet(cid, 'hall');
+    await settle();
+    expect([cid.here(), cid.may()]).toEqual([undefined, '']);
+  });
+
+  it('is not lent by anybody else, nor by who had it before', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const [acme, bens] = [ann.found('Acme'), ben.found('Bens')];
+    ann.own('hall').enter('hall').lend(acme, 'hall');
+    ben.enter('hall');
+    ann.meet(ben, 'hall');
+    await settle();
+    // Ben says that the hall is lent to his company. It isn't his.
+    ben.lend(bens, 'hall');
+    ben.rooms.get('hall')!.transact(() => {
+      for (const id of ben.company(bens)!.counts) ben.rooms.get('hall')!.getMap('company').set(id, ben.as(({ books }) => JSON.parse(ben.game.kept.get('ssf-company-books')!).flat().find((line: Line) => books && ben.as(({ book }) => book.lineId(line)) === id)));
+    });
+    ann.meet(ben, 'hall');
+    await settle();
+    expect([ann.company(bens)?.lent.length, ann.here(), ben.here(), ben.may()]).toEqual([1, 'Acme', 'Acme', '']);
+    // Ann gives it to him: it isn't lent to Acme any more, and to his only by a word of his after that.
+    ann.as(({ deeds }) => deeds.giveDeed(ann.rooms.get('hall')!, 'hall', ben.key));
+    ann.rooms.get('hall')!.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.key });
+    ann.rooms.get('hall')!.getMap('roomInfo').set('owner', 'Ben');
+    ann.meet(ben, 'hall');
+    await settle();
+    expect([ann.here(), ben.here(), ann.may()]).toEqual([undefined, undefined, '']);
+    ben.lend(bens, 'hall');
+    ann.meet(ben, 'hall');
+    await settle();
+    expect([ann.here(), ben.here(), ben.may()]).toEqual(['Bens', 'Bens', 'build,fly']);
+  });
+
+  it('is lent to the last of several, and to none once that one is over', async () => {
+    const ann = await Member.make('Ann');
+    const [one, two] = [ann.found('One'), ann.found('Two')];
+    ann.own('hall').enter('hall').lend(one, 'hall');
+    await skip(1000);
+    ann.lend(two, 'hall');
+    expect(ann.here()).toBe('Two');
+    expect(lines(ann, 'hall').some(({ k }) => k === 'made')).toBe(true);
+    await skip(1000);
+    ann.lend(two, 'hall', false);
+    expect(ann.here()).toBeUndefined();
+  });
+});
+
+describe('what is new', () => {
+  it('is told once: shares, questions, what the player may do, and that they manage it', async () => {
+    const [ann, ben, cid] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid')];
+    const co = ann.found('Acme');
+    expect(ann.news()).toEqual([]);
+    ann.give(co, ben, 1);
+    ann.give(co, cid, 54);
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    for (const one of [ben, cid]) {
+      one.enter('hall');
+      ann.meet(one, 'hall');
+    }
+    await settle();
+    expect(ben.news()).toEqual(['🚀 Ann gave you 1 share of Acme.']);
+    expect(cid.news()).toEqual(['🚀 Ann gave you 54 shares of Acme.']);
+    expect([...ann.news(), ...ben.news(), ...cid.news()]).toEqual([]);
+    ann.let(co, ben, 'build', 'fly');
+    ann.hire(co, ben);
+    await allMeet([ann, ben, cid], co);
+    expect(ben.news()).toEqual(['🚀 Acme asks its shareholders: shall Ben be a manager? You have a vote, in VENTURES.', '🚀 Ann lets you BUILD and FLY in the modules of Acme.']);
+    expect(cid.news()).toEqual(['🚀 Acme asks its shareholders: shall Ben be a manager? You have a vote, in VENTURES.']);
+    expect(ann.news()).toEqual([]);
+    await cid.reload();
+    expect(cid.news()).toEqual([]);
+    ann.let(co, ben);
+    cid.hire(co, ben);
+    await allMeet([ann, ben, cid], co);
+    expect(ben.news()).toEqual(['🚀 The shares of Acme made you a manager.', '🚀 Ann took back what you could do in the modules of Acme.']);
+    cid.fire(co, ann);
+    await allMeet([ann, ben, cid], co);
+    expect(ann.news()).toEqual(['🚀 The shares of Acme sent you off: you are no manager any more.']);
+  });
+
+  it('is told four at a time, and once also where nothing can be kept', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    for (let shares = 1; shares <= 6; shares += 1) {
+      ann.give(co, ben, shares);
+      await skip(10);
+    }
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    ben.enter('hall');
+    ann.meet(ben, 'hall');
+    await settle();
+    ben.game.browser.setItem = () => { throw new Error('FULL'); };
+    const news = ben.news();
+    expect([news.length, news[0], news[4]]).toEqual([5, '🚀 Ann gave you 1 share of Acme.', '🚀 …and 2 more about your companies, in VENTURES.']);
+    expect(ben.news()).toEqual([]);
+  });
+});
+
+it('a room\'s doc that is gone is written to no more', async () => {
+  const ann = await Member.make('Ann');
+  const co = ann.found('Acme');
+  ann.own('hall').enter('hall').lend(co, 'hall');
+  const doc = ann.rooms.get('hall')!;
+  const before = Y.encodeStateAsUpdate(doc).length;
+  doc.destroy();
+  ann.give(co, await Member.make('Ben'), 10);
+  expect(Y.encodeStateAsUpdate(doc).length).toBe(before);
+  expect([ann.here(), ann.may()]).toEqual([undefined, '']); // …and it lets nobody do anything
+});

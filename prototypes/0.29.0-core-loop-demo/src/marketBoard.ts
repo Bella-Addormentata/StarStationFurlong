@@ -25,7 +25,7 @@ import { sha512 } from '@noble/hashes/sha512';
 import { bytesToHex } from '@noble/hashes/utils';
 import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
-import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
+import { getIdentityPub, signIdentity } from './keypair';
 import {
   LONGEST, MOST_A_WEEK, MOST_OPEN, aboutOf, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, playerName, readBoard, signed,
   termsIn, termsProblem,
@@ -34,7 +34,7 @@ import {
 import type { RoomMemberHint } from './network/protocol';
 import { MOST_SALES, asSale, pairIn, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Deal, type Sale } from './marketSales';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
-import { signedOnce } from './signedOnce';
+import { isSignedBy, signedOnce } from './signedOnce';
 
 const DAY = 24 * 60 * 60_000;
 
@@ -337,10 +337,6 @@ async function readOn(s: Session): Promise<void> {
 
 /** Did its seller sign this? */
 export const isSigned = (entry: Signed): Promise<boolean> => isSignedBy(entry.seller, entryBytes(entry), entry.sig);
-
-async function isSignedBy(seller: string, bytes: Uint8Array, sig: string): Promise<boolean> {
-  return (await fastStrictCheck(seller, bytes, sig)) ?? verifyIdentityStrict(seller, bytes, sig);
-}
 
 /** Clear away what is over, and put back what is missing of this player's own; once all is read, as
  *  what was found under a key may be something else by now. */

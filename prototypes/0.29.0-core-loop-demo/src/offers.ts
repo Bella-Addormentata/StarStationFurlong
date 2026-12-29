@@ -1,22 +1,26 @@
 /**
- * 📤 Transfer Offers — Chia-wallet-style offer files for deeds & shares
+ * 📤 Transfer Offers — Chia-wallet-style offer files for deeds
  * (brainstorming/transfer-offers-deeds-shares.md)
  *
  * A TRANSFER OFFER is a signed, inert, portable artifact: the current holder
- * of a deed (or shares) signs "I transfer X to Y for price P", copies the
- * string, and shares it ANYWHERE (chat, email, a note). The recipient pastes
- * it and REDEEMS it standing in the settlement room — the module for a deed,
- * the registered office for shares. The maker's signature travels; the
+ * of a deed signs "I transfer X to Y for price P", copies the string, and
+ * shares it ANYWHERE (chat, email, a note). The recipient pastes it and
+ * REDEEMS it standing in the module. The maker's signature travels; the
  * taker's feet settle. Verified before apply; one-time (nonce recorded in the
- * doc's `offers` map); dies automatically if the asset moved since issuance.
+ * doc's `offers` map); dies automatically if the deed moved since issuance.
+ *
+ * Shares of a company were offered like this too, and deeds to a company. Both
+ * went by the company's plain record, which nothing goes by any more: shares
+ * are given in the company's signed book (companyBook.ts), and a module is lent
+ * to it. Such an old offer is still read, and says so.
  *
  * v1: price MUST be 0 (gift) — there is no settlement rail for value yet.
  * The format is field-compatible with the V3 Chia offer swap (NFT1 deeds /
  * CAT2 shares), which replaces settlement without changing these screens.
  *
- * Doc access mirrors ventures.ts: ONE module-level binding (bindOffers at the
- * T0 seam), never a per-call doc parameter — so the nonce burn, the owner
- * rewrite, and the venture-map writes can never land in different docs.
+ * ONE module-level doc binding (bindOffers at the T0 seam), never a per-call
+ * doc parameter — so the nonce burn and the owner rewrite can never land in
+ * different docs.
  */
 import * as Y from 'yjs';
 import { getIdentityPub, signIdentity, verifyIdentity } from './keypair';
@@ -25,25 +29,20 @@ import { offerSignBytes } from './offerBytes';
 import { deedIn, deedOfferTime, endDeedOffer, giveDeed, ownerKeyIn, takeDeed } from './roomDeedDoc';
 import type { OfferAsset, TransferOffer } from './offerBytes';
 import { leaveDeedOffer } from './computedFairOnly';
-import {
-  ventureRecord, isOfficeHere, transferShares, writeVentureLink,
-  removeVentureLink, ventureLedger, type VentureLedgerEntry,
-} from './ventures';
-
 // The offer's shape and the bytes its maker signs live in offerBytes.ts (pure),
 // so a module that only recomputes them needn't pull in the doc binding below.
 export type { OfferAsset, TransferOffer } from './offerBytes';
 
 export const OFFER_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-// ── Module doc binding (the ventures.ts pattern) ─────────────────────────────
+// ── Module doc binding ──────────────────────────────────────────────────────
 
 let boundDoc: Y.Doc | null = null;
 let offersYMap: Y.Map<unknown> | null = null;
 const listeners = new Set<() => void>();
 
 function notify(): void {
-  // Listener isolation (the ventures.ts pattern): a throwing repaint must not
+  // Listener isolation: a throwing repaint must not
   // propagate out of the Y.Map observer emit or starve later listeners.
   for (const l of listeners) {
     try { l(); } catch (e) { console.error('offers listener failed:', e); }
@@ -75,7 +74,7 @@ function mintNonce(): string {
 
 // ── Create ───────────────────────────────────────────────────────────────────
 
-export interface OfferRecipient { toPub?: string; toVentureId?: string; toVentureName?: string }
+export interface OfferRecipient { toPub?: string }
 
 /** Sign a transfer offer for an asset WE hold. Creation is possible from
  *  anywhere (the ledgers know what we hold); validity is proven at redemption
@@ -94,8 +93,6 @@ export function makeOffer(
     makerPub: getIdentityPub(),
     makerName,
     toPub: recipient.toPub,
-    toVentureId: recipient.toVentureId,
-    toVentureName: recipient.toVentureName,
     price: opts?.price ?? 0,
     issuedAt,
     expiresAt: issuedAt + (opts?.ttlMs ?? OFFER_DEFAULT_TTL_MS),
@@ -235,17 +232,20 @@ export interface DeedRedeemCtx {
   myPlayerId: string;
   myPub: string;
   myName: string;
-  /** ACCEPT FOR A COMPANY (owner request): the redeemer's choice to take the
-   *  module as venture property — same shareholder + seen-cap-table gate as a
-   *  maker-directed venture offer. Ignored when the offer itself names a
-   *  venture (the maker's designation wins). */
-  acceptForVentureId?: string;
+}
+
+/** Why an offer is no use any more, whoever has it: it is of a company from before there were signed books. */
+export function outdated(o: TransferOffer): string | null {
+  if (o.asset.kind === 'shares') return `Shares are given in the company's own book now. Ask ${o.makerName || 'whoever sent this'} to give them to you there, in VENTURES.`;
+  return o.toVentureId ? `This is made out to a company, which modules are lent to now. Ask ${o.makerName || 'whoever sent this'} for an offer to you, and then lend it the module in VENTURES.` : null;
 }
 
 /** Shared preamble: signature already checked by decodeOffer; re-checked here
  *  so redeem is safe to call with any TransferOffer object. */
 function checkCommon(o: TransferOffer, myPub: string): string | null {
   if (!verifyOffer(o)) return 'Offer failed verification.';
+  const old = outdated(o);
+  if (old) return old;
   if (Date.now() >= o.expiresAt) return 'This offer has expired.';
   if (o.price !== 0) return 'Priced offers arrive with the Registry — only gifts settle today.';
   if (o.toPub && o.toPub !== myPub) return 'This offer is made out to someone else.';
@@ -320,16 +320,16 @@ export function standByOffers(roomId: string): void {
 
 /** Redeem a DEED offer — standing in the offered module. Verifies the maker
  *  still holds the deed (owner-match through the players-map key bridge), then
- *  rewrites `roomInfo.owner` to US, adjusts the venture link per the offer's
- *  recipient, and burns the nonce — ownership move + burn in one transact. */
+ *  rewrites `roomInfo.owner` to US and burns the nonce — ownership move + burn
+ *  in one transact. A company that the module was lent to has it no more: that
+ *  went by the old owner's deed (companyBooks.ts). */
 export function redeemDeedOffer(o: TransferOffer, ctx: DeedRedeemCtx): RedeemResult {
-  if (o.asset.kind !== 'deed') return { ok: false, error: 'Not a deed offer.' };
+  if (o.asset.kind !== 'deed') return { ok: false, error: outdated(o) ?? 'Not a deed offer.' };
   if (!docAlive()) return { ok: false, error: 'Room records are not loaded yet.' };
   if (o.asset.roomId !== ctx.currentRoomId)
     return { ok: false, error: `The deed is kept at the module — travel to ${o.asset.roomName || 'it'} to redeem.` };
   const common = checkCommon(o, ctx.myPub);
   if (common) return { ok: false, error: common };
-  if (isOfficeHere()) return { ok: false, error: 'A registered office cannot change hands — the Charter holds its deed.' };
 
   // Owner-match: the room must be the maker's still, by its signed deed or in
   // an older room by the key in the owner's players entry (the "coin not yet
@@ -339,18 +339,6 @@ export function redeemDeedOffer(o: TransferOffer, ctx: DeedRedeemCtx): RedeemRes
   if (typeof ownerId !== 'string' || !ownerId) return { ok: false, error: 'No owner recorded here yet.' };
   const moved = deedMoved(boundDoc!, o);
   if (moved) return { ok: false, error: moved };
-
-  // Company recipient: the maker's designation (o.toVentureId) or, when the
-  // offer leaves it open, the REDEEMER's accept-for-a-company choice. Either
-  // way we redeem on the venture's behalf — must hold shares and have SEEN
-  // its cap table (same precondition as ADD THIS MODULE).
-  const targetVentureId = o.toVentureId ?? ctx.acceptForVentureId;
-  let ventureEntry: VentureLedgerEntry | undefined;
-  if (targetVentureId) {
-    ventureEntry = ventureLedger().find((e) => e.id === targetVentureId && e.myShares > 0 && !!e.capSeenAt);
-    if (!ventureEntry)
-      return { ok: false, error: `Only a shareholder of ${o.toVentureName ?? 'that venture'} who has visited its office can accept for it.` };
-  }
 
   const cutoff = Date.now() - MARK_GC_GRACE_MS;
   boundDoc!.transact(() => {
@@ -370,54 +358,6 @@ export function redeemDeedOffer(o: TransferOffer, ctx: DeedRedeemCtx): RedeemRes
     leaveDeedOffer(boundDoc!.getMap('casinoComputed'), o, ctx.currentRoomId);
     deedRedeemed?.(o);
   });
-  // Venture link adjustments reuse the existing gated helpers (they transact
-  // separately; acceptable — the ownership move above is the authoritative leg).
-  const existing = ventureRecord();
-  if (targetVentureId && ventureEntry) {
-    if (existing && existing.snapshotAt !== undefined && existing.id !== targetVentureId) removeVentureLink();
-    if (!ventureRecord()) writeVentureLink(ventureEntry);
-  } else if (!targetVentureId && existing && existing.snapshotAt !== undefined) {
-    removeVentureLink(); // company → sole: the module leaves the venture as it changes hands
-  }
-  return { ok: true };
-}
-
-/** Redeem a SHARES offer — standing at the venture's registered office. The
- *  maker's live holding is the fungible owner-match; settlement reuses the
- *  transferShares arithmetic under the maker's signed authority. */
-export function redeemShareOffer(o: TransferOffer, myPub: string, myName: string): RedeemResult {
-  if (o.asset.kind !== 'shares') return { ok: false, error: 'Not a share offer.' };
-  const asset = o.asset; // narrowed local — the transact closure below keeps it
-  if (o.toVentureId)
-    return { ok: false, error: 'Share offers are made out to a person — companies hold shares through their members.' };
-  if (!docAlive()) return { ok: false, error: 'Room records are not loaded yet.' };
-  const v = ventureRecord();
-  if (!v || v.id !== o.asset.ventureId || !isOfficeHere())
-    return { ok: false, error: `Shares settle at the register — travel to ${o.asset.ventureName || 'the venture'}'s office to redeem.` };
-  const common = checkCommon(o, myPub);
-  if (common) return { ok: false, error: common };
-  if ((v.shares[o.makerPub] ?? 0) < o.asset.count)
-    return { ok: false, error: 'The maker no longer holds enough shares.' };
-
-  // Settle + burn in ONE transaction (Yjs nests transacts on the same doc —
-  // transferShares's inner transact joins this one), matching the deed leg's
-  // move+burn atomicity.
-  let settled = false;
-  boundDoc!.transact(() => {
-    settled = transferShares(o.makerPub, myPub, myName, asset.count);
-    if (settled) {
-      const cutoff = Date.now() - MARK_GC_GRACE_MS;
-      offersYMap!.forEach((raw, key) => {
-        const m = readMark(raw);
-        if (m && m.exp > 0 && m.exp < cutoff) offersYMap!.delete(key);
-      });
-      offersYMap!.set(o.nonce, {
-        status: 'redeemed', byPub: myPub, byName: myName,
-        at: Date.now(), exp: o.expiresAt, kind: 'shares',
-      } satisfies OfferMark);
-    }
-  });
-  if (!settled) return { ok: false, error: 'Transfer refused — check the register.' };
   return { ok: true };
 }
 
@@ -439,18 +379,17 @@ export interface DocSettleOwner {
  * Settle a DEED offer into a doc that is NOT the module binding — the co-present
  * path: the maker's client, standing in another room with the receiver, opens
  * the subject module in the background and hands the deed over on their behalf.
- * Everything is verified against the PASSED doc (owner-match, office guard,
- * nonce). PERSONAL transfer only in v1 (company acceptance stays a settle-at-
- * the-module flow); a maker-directed venture offer is refused here. The
+ * Everything is verified against the PASSED doc (owner-match, nonce). The
  * receiver's keyed entry is copied in so ownership resolves at the module.
  */
 export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOwner): RedeemResult {
   if (o.asset.kind !== 'deed') return { ok: false, error: 'Not a deed offer.' };
   if ((doc as { isDestroyed?: boolean }).isDestroyed) return { ok: false, error: 'The module records did not load.' };
   if (!verifyOffer(o)) return { ok: false, error: 'Offer failed verification.' };
+  const old = outdated(o);
+  if (old) return { ok: false, error: old };
   if (Date.now() >= o.expiresAt) return { ok: false, error: 'This offer has expired.' };
   if (o.price !== 0) return { ok: false, error: 'Priced offers arrive with the Registry — only gifts settle today.' };
-  if (o.toVentureId) return { ok: false, error: 'Company offers are settled at the module for now.' };
   if (!owner.keyB64) return { ok: false, error: 'The new owner has no keyed record to carry.' };
   if (o.toPub && o.toPub !== owner.keyB64) return { ok: false, error: 'This offer is made out to someone else.' };
   if (o.makerPub === owner.keyB64) return { ok: false, error: 'The maker cannot accept their own offer.' };
@@ -459,10 +398,6 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
   const offers = doc.getMap('offers');
   const prior = offerMark(o, doc);
   if (prior) return { ok: false, error: prior.status === 'redeemed' ? 'Already redeemed.' : 'The maker revoked this offer.' };
-
-  // Office guard (lightweight read of the module's venture record).
-  const vrec = doc.getMap('venture').get('v') as { snapshotAt?: number } | undefined;
-  if (vrec && vrec.snapshotAt === undefined) return { ok: false, error: 'A registered office cannot change hands — the Charter holds its deed.' };
 
   // Owner-match against THIS doc — the maker must still hold the deed here.
   const ownerId = doc.getMap('roomInfo').get('owner');
@@ -482,8 +417,6 @@ export function settleDeedInDoc(doc: Y.Doc, o: TransferOffer, owner: DocSettleOw
     });
     giveDeed(doc, o.asset.kind === 'deed' ? o.asset.roomId : '', owner.keyB64); // 🔏 the maker's own game does this
     doc.getMap('roomInfo').set('owner', owner.playerId);
-    // Personal settle: a module that WAS venture property leaves the company.
-    if (vrec && vrec.snapshotAt !== undefined) doc.getMap('venture').delete('v');
     offers.forEach((raw, key) => {
       const m = readMark(raw);
       if (m && m.exp > 0 && m.exp < cutoff) offers.delete(key);

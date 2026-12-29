@@ -8554,8 +8554,8 @@ export class World {
     if (device.kind === "cashier") {
       // 🎰 #69 G1: the HOUSE side (the cage book) rides the same owner-
       // equivalent seam as room editing — canEditRoom funnels main.ts's
-      // isLocalPlayerRoomOwner, so a venture-owned room makes every
-      // shareholder the house (the #68 V1 rule, applied to the casino).
+      // ownsOrMay, so whoever a company lets build in a room
+      // that is lent to it is the house there.
       // 🏧 The menu plays on the kiosk's own screen (cashierSession.ts).
       deviceFocus.beginFocus(this.player, device, createCashierUI({
         itemId: deviceId,

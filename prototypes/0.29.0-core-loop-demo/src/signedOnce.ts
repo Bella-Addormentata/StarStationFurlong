@@ -7,6 +7,12 @@
  */
 
 import type * as Y from 'yjs';
+import { fastStrictCheck, verifyIdentityStrict } from './keypair';
+
+/** Is this `key`'s signature on it? */
+export async function isSignedBy(key: string, bytes: Uint8Array, sig: string): Promise<boolean> {
+  return (await fastStrictCheck(key, bytes, sig)) ?? verifyIdentityStrict(key, bytes, sig);
+}
 
 export interface SignedOnce<T extends object> {
   /** What is under this key, once its signature was checked, and holds; null until then. */

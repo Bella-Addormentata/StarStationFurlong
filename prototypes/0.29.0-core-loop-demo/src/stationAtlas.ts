@@ -3,7 +3,7 @@
  *
  * The exterior view can only render what it knows, and the client holds ONE
  * room doc at a time — so the atlas accumulates knowledge by VISITATION
- * (the ventures-gossip pattern applied to topology): every room you join
+ * (the visitation-gossip pattern applied to topology): every room you join
  * contributes its identity (roomId, name, your pass/ledger seed for it when
  * known) and its DOOR RECORDS (address + chain geometry per door) to a local
  * store. Walk the octagon once and your atlas holds all eight modules; the
@@ -15,7 +15,7 @@
  * 🛰️ SHARED station atlas (owner request 2026-07-19): the room doc ALSO
  * carries an `atlas` map, two-way merged with the local store — every client
  * writes what it knows UP and merges what the doc knows DOWN, so each room's
- * doc converges toward the whole station's layout (the ventures-gossip
+ * doc converges toward the whole station's layout (the visitation-gossip
  * pattern applied to topology). A visiting ship that joins ANY room of the
  * station downloads the full map with the doc sync and renders the entire
  * station from space BEFORE docking anywhere.
@@ -279,8 +279,7 @@ const MAX_RAW_DOORS_PER_ENTRY = 4 * MAX_DOORS_PER_ENTRY;
 /** 🕒 How far ahead of OUR clock a peer's gossip stamp may sit before the whole
  *  shared entry is refused (#144). The comparison is against the reader's own
  *  clock and a browser mesh has no NTP guarantee, so this must cover honest
- *  skew — but whatever slack it allows is the head start an attacker keeps.
- *  Matches the venture-record bound in ventures.ts (#143). */
+ *  skew — but whatever slack it allows is the head start an attacker keeps. */
 export const MAX_GOSSIP_SKEW_MS = 6 * 60 * 60 * 1000;
 
 export function roomIdFromSeed(seed: string): string {

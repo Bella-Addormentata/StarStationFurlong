@@ -43,11 +43,9 @@
  * the room, or the room's DEED holder (the eject predicate) frees it.
  *
  * TWO AUTHORITIES, NOT ONE (main.ts's #142 split): the HOST predicate is the
- * shareholder-extended edit gate and curates — a peer-written venture
- * record can satisfy it, which is acceptable reach for a game. The EJECT
- * predicate is the raw deed holder and is the only one that unseats P1
- * (EJECT, or sitting down over a held seat): nobody is taken off the
- * controls on the strength of a record any peer could have written.
+ * edit gate and curates — the owner's, and whoever a company lets build here.
+ * The EJECT predicate is the raw deed holder and is the only one that unseats
+ * P1 (EJECT, or sitting down over a held seat).
  *
  * ONE GAME PER CABINET, THE OWNER'S PICK: players walk up and press play;
  * only the owner changes the game, in the cabinet's ⚙️ settings. Two kinds:
@@ -493,14 +491,14 @@ export function setArcadeIdentity(provider: () => { pub: string; name: string })
   identityProvider = provider;
 }
 /** Curation: the game, the emulator files — the room's edit gate
- *  (shareholder-extended, see main.ts's authority split). */
+ *  (see main.ts's authority split). */
 let hostPredicate: () => boolean = () => false;
 export function setArcadeHostPredicate(predicate: () => boolean): void {
   hostPredicate = predicate;
 }
 /** Unseating P1 (EJECT, sitting down over a held seat): the room's DEED
  *  holder only — main.ts registers currentRoomDeedIsMine here, never the
- *  edit gate, which a peer-written venture record can satisfy. */
+ *  edit gate. */
 let ejectPredicate: () => boolean = () => false;
 export function setArcadeEjectPredicate(predicate: () => boolean): void {
   ejectPredicate = predicate;

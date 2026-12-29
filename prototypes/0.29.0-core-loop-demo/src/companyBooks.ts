@@ -1,0 +1,466 @@
+/**
+ * 📚 The books of companies (companyBook.ts) that this game knows: where they are kept, how they get
+ * around, and which company the room the player is in is lent to.
+ *
+ * Nobody keeps a book for the others. Whoever has to do with a company keeps a copy of its book on
+ * their own computer, and the lines get from one copy to the next in two ways:
+ *
+ *  - through the rooms that are lent to it: they lie in the map `company` of the room's doc, so that
+ *    whoever comes by reads them, and leaves what they know;
+ *  - through a shared record of the company's own, as the market's board is one (openRecord.ts): while
+ *    two who are in the same company play, one hears at once what the other one signs, wherever they are.
+ *
+ * Somebody who gets shares for the first time doesn't know of the company yet. So its book also lies for a
+ * while in any other room where one who is in it meets another one, or was after them; and there is a link
+ * to send, which says no more than which company it is.
+ *
+ * Anybody in a room can write into it, or delete something from it. So every line is signed, what is not
+ * signed as it says goes, and what is missing is put back.
+ *
+ * Which company a room is lent to is its owner's own word: a line in that company's book that names the
+ * room and the line of its deed that makes it theirs. Before there were books, anybody could write a
+ * company into a room's data and be as good as its owner (#142).
+ *
+ * Pinned by companyBooks.test.ts and companyRandom.test.ts.
+ */
+
+import { sha512 } from '@noble/hashes/sha512';
+import { bytesToHex } from '@noble/hashes/utils';
+import type * as Y from 'yjs';
+import {
+  ASKED_FOR, RIGHTS, asLine, byTime, isIn, isWritten, lineBytes, lineId, mayDo, readBook, signLine,
+  type Company, type Line, type Right, type Written,
+} from './companyBook';
+import { getIdentityPub, signIdentity } from './keypair';
+import type { RoomMemberHint } from './network/protocol';
+import { openRecord, type OpenRecord, type Resolve } from './openRecord';
+import { storageOf } from './playersHere';
+import { deedIn } from './roomDeedDoc';
+import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
+
+/** Where the lines lie in a room's doc, and in a company's own record, by their ids. */
+export const COMPANY_MAP = 'company';
+
+const DAY = 24 * 60 * 60_000;
+/** What a book says changes by itself, as time goes by. */
+const READ_AGAIN_MS = 5_000;
+/** A line that keeps vanishing from somewhere is put back at once, and then this often. */
+const PUT_BACK_EVERY_MS = 5 * 60_000;
+/** What doesn't count goes from a room once the book has moved on by this much, by the dates in it. */
+const STALE_AFTER = ASKED_FOR + 10 * DAY;
+/** So long after the last word in it, a book lies in a room for others to take along. */
+const LEFT_FOR = 30 * DAY;
+
+const listeners = new Set<() => void>();
+/** Told of any change of a book, and of which room the player is in. */
+export function onBooksChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+function tell(): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (e) {
+      console.error('[companyBooks] listener threw:', e);
+    }
+  }
+}
+
+// ── What this game has heard ─────────────────────────────────────────────────
+
+const STORE_KEY = 'ssf-company-books'; // [[line, …], …], each book in the order it was heard
+const KEPT_MAX = 30;
+const storage = storageOf();
+
+interface Book {
+  /** In the order this game heard of them: of two that give the same share away, the first one counts. */
+  lines: Map<string, Line>;
+  read?: { at: number; company: Company | null };
+}
+let books: Map<string, Book> | null = null;
+
+function stored(): Line[][] {
+  try {
+    const all: unknown = JSON.parse(storage.getItem(STORE_KEY) ?? '[]');
+    return Array.isArray(all) ? all.map((lines) => (Array.isArray(lines) ? lines.flatMap((raw) => asLine(raw) ?? []) : [])) : [];
+  } catch {
+    return [];
+  }
+}
+/** Everything heard so far, with what is kept on this computer in front. */
+function known(): Map<string, Book> {
+  if (!books) {
+    books = new Map();
+    for (const lines of stored()) for (const line of lines) put(books, lineId(line), line);
+  }
+  return books;
+}
+/** Is it new? */
+function put(into: Map<string, Book>, id: string, line: Line): boolean {
+  const co = line.k === 'made' ? id : line.co;
+  const book: Book = into.get(co) ?? { lines: new Map() };
+  if (book.lines.has(id)) return false;
+  into.set(co, book);
+  book.lines.set(id, line);
+  delete book.read;
+  return true;
+}
+
+/** Keep the books that the player has to do with. (Another window of the game may have written there
+ *  meanwhile: what it knows is taken in first.) */
+function keep(): void {
+  for (const lines of stored()) for (const line of lines) put(known(), lineId(line), line);
+  const mine = myCompanies().slice(0, KEPT_MAX).map(({ id, counts }) => [...known().get(id)!.lines].filter(([line]) => counts.has(line)).map(([, line]) => line));
+  try {
+    const text = JSON.stringify(mine);
+    if (storage.getItem(STORE_KEY) !== text) storage.setItem(STORE_KEY, text);
+  } catch {
+    /* full, or off: for this session only */
+  }
+}
+
+/** These lines are signed as they say. */
+function hear(lines: readonly [id: string, line: Line][]): void {
+  const fresh = lines.filter(([id, line]) => !known().get(line.k === 'made' ? id : line.co)?.lines.has(id));
+  if (!fresh.length) return;
+  for (const [id, line] of fresh.sort(byTime)) put(known(), id, line);
+  keep();
+  for (const place of places) spread(place);
+  tell();
+}
+
+/** What the book of a company says now; null where this game doesn't know it. */
+export function companyBook(co: string, now = Date.now()): Company | null {
+  const book = known().get(co);
+  if (!book) return null;
+  if (!book.read || Math.abs(now - book.read.at) > READ_AGAIN_MS) book.read = { at: now, company: readBook(co, book.lines, now) };
+  return book.read.company;
+}
+const allCompanies = (): Company[] => [...known().keys()].flatMap((co) => companyBook(co) ?? []);
+
+/** When something was signed in it last. */
+const lastWord = ({ id, counts }: Company): number => Math.max(...[...counts].map((line) => known().get(id)!.lines.get(line)!.at));
+
+const isRecent = (company: Company): boolean => lastWord(company) > Date.now() - LEFT_FOR;
+
+/** The companies that the player has to do with: a share, something to manage or that they may do, a module
+ *  that they lent, or something that they signed lately, which the others may not have heard of yet. First
+ *  those in whose book the player signed something, as anybody can found a company and give them a share; the
+ *  ones where something happened last in front. */
+export function myCompanies(): Company[] {
+  const me = getIdentityPub();
+  const signed = ({ id, counts }: Company): boolean => [...counts].some((line) => known().get(id)!.lines.get(line)!.by === me);
+  return allCompanies().map((company) => ({ company, mine: signed(company), last: lastWord(company) }))
+    .filter(({ company, mine }) => isIn(company, me) || company.lent.some(({ by, on }) => on && by === me) || (mine && isRecent(company)))
+    .sort((a, b) => Number(b.mine) - Number(a.mine) || b.last - a.last)
+    .map(({ company }) => company);
+}
+
+/** Sign it, and pass it on. What it is called, or why it wasn't signed. */
+export function sign<L extends Line>(written: Written<L>): { id: string } | { error: string } {
+  if (!isWritten(written)) return written;
+  const line = signLine(written.line, signIdentity);
+  if (!asLine(line)) return { error: 'That is more than one line of its book can take.' };
+  const id = lineId(line);
+  hear([[id, line]]);
+  return { id };
+}
+
+// ── Where the lines lie ──────────────────────────────────────────────────────
+
+interface Place {
+  map: Y.Map<unknown>;
+  once: SignedOnce<Line>;
+  /** The companies whose books belong here, as far as this game knows. */
+  whose: () => readonly string[];
+  putAt: Map<string, number>;
+  close: () => void;
+}
+const places = new Set<Place>();
+
+const asPair = (id: string, line: Line | null): [string, Line][] => (line ? [[id, line]] : []);
+
+function openPlace(map: Y.Map<unknown>, whose: Place['whose']): Place {
+  const look = (): void => {
+    if (!places.has(place)) return;
+    hear([...map].flatMap(([key, raw]) => asPair(key, place.once.at(key, raw))));
+    spread(place);
+  };
+  const place: Place = {
+    map,
+    once: signedOnce({
+      map: () => (places.has(place) ? map : null),
+      read: (key, raw) => {
+        const line = asLine(raw);
+        return line && lineId(line) === key ? line : null;
+      },
+      isGood: (line) => isSignedBy(line.by, lineBytes(line), line.sig),
+      done: look,
+    }),
+    whose,
+    putAt: new Map(),
+    close: () => {
+      places.delete(place);
+      map.unobserve(look);
+    },
+  };
+  places.add(place);
+  map.observe(look);
+  look();
+  return place;
+}
+
+/** Put there what is missing, and clear away what no longer counts. */
+function spread({ map, whose, putAt, once }: Place): void {
+  if (isGone(map.doc)) return;
+  const now = Date.now();
+  const missing: [string, Line][] = [];
+  const stale: string[] = [];
+  for (const co of whose()) {
+    const company = companyBook(co);
+    if (!company) continue;
+    const { lines } = known().get(co)!;
+    const newest = lastWord(company);
+    for (const id of company.counts) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, lines.get(id)!]);
+    for (const [id, { at }] of lines) if (map.has(id) && !company.counts.has(id) && at < newest - STALE_AFTER) stale.push(id);
+  }
+  if (!missing.length && !stale.length) return;
+  map.doc!.transact(() => {
+    for (const [id, line] of missing) {
+      once.known(line);
+      putAt.set(id, now);
+      map.set(id, line);
+    }
+    for (const id of stale) map.delete(id);
+  });
+}
+
+// ── The room the player is in ────────────────────────────────────────────────
+
+let room: { doc: Y.Doc; id: string; place: Place } | null = null;
+
+export function bindCompanyRoom(doc: Y.Doc, id: string): void {
+  room?.place.close();
+  room = null;
+  const place = openPlace(doc.getMap(COMPANY_MAP), () => {
+    const own = wordOn(doc, id)?.company.id; // also that they took it back
+    if (deedIn(doc, id)?.owner) clearAway(doc, own); // (not before the deed is here, which says what own is)
+    return [...(own ? [own] : []), ...toLeave(doc).filter((co) => co !== own)];
+  });
+  room = { doc, id, place };
+  tell();
+}
+
+/** The player's companies in which something happened lately, and that another one is in who was in this room. */
+function toLeave(doc: Y.Doc): string[] {
+  const me = getIdentityPub();
+  const others = [...doc.getMap('players').values()].flatMap((raw) => {
+    const key = (raw as { keyB64?: unknown } | null)?.keyB64;
+    return typeof key === 'string' && key !== me ? [key] : [];
+  });
+  return others.length ? myCompanies().filter((company) => isRecent(company) && others.some((key) => isIn(company, key))).map(({ id }) => id) : [];
+}
+/** What lies here only to be taken along goes after a while. */
+function clearAway(doc: Y.Doc, own: string | undefined): void {
+  const map = doc.getMap(COMPANY_MAP);
+  const old = allCompanies().filter((company) => company.id !== own && map.has(company.id) && !isRecent(company));
+  if (old.length) doc.transact(() => old.forEach(({ id }) => [...known().get(id)!.lines.keys()].forEach((line) => map.delete(line))));
+}
+
+/** The last word of who has a room's deed on which company it is lent to. */
+function wordOn(doc: Y.Doc, id: string): { company: Company; on: boolean; at: number } | undefined {
+  const deed = deedIn(doc, id);
+  if (!deed?.owner) return undefined;
+  return allCompanies()
+    .flatMap((company) => company.lent.filter((one) => one.room === id && one.by === deed.owner && one.deed === deed.head).map(({ on, at }) => ({ company, on, at })))
+    .sort((a, b) => b.at - a.at)[0];
+}
+/** The company that a room is lent to. */
+export function companyOfRoom(doc: Y.Doc, id: string): Company | null {
+  const word = wordOn(doc, id);
+  return word?.on ? word.company : null;
+}
+/** …and one of the player's own, wherever they are now: by their own word, as nobody else can lend it. */
+export function lentTo(id: string): Company | null {
+  const me = getIdentityPub();
+  const word = allCompanies()
+    .flatMap((company) => company.lent.filter((one) => one.room === id && one.by === me).map(({ on, at }) => ({ company, on, at })))
+    .sort((a, b) => b.at - a.at)[0];
+  return word?.on ? word.company : null;
+}
+const isGone = (doc: Y.Doc | null): boolean => (doc as { isDestroyed?: boolean } | null)?.isDestroyed === true;
+/** …of the room the player is in. */
+export const companyHere = (): Company | null => (room && !isGone(room.doc) ? companyOfRoom(room.doc, room.id) : null);
+
+/** May the player do this in the room of this doc, since a manager of the company it is lent to lets them? */
+export function letIn(doc: Y.Doc, id: string, right: Right): boolean {
+  const company = companyOfRoom(doc, id);
+  return company !== null && mayDo(company, getIdentityPub(), right, Date.now());
+}
+export const letHere = (right: Right): boolean => room !== null && !isGone(room.doc) && letIn(room.doc, room.id, right);
+
+// ── Each company's own record ────────────────────────────────────────────────
+
+export interface BooksDeps {
+  resolve: Resolve;
+  /** Computers to dial that may have it open. */
+  hints: () => RoomMemberHint[];
+}
+/** How a company's record is reached: through the player's node, or (tests) anything else that hands one back. */
+export type BookTransport = (co: string) => Promise<Pick<OpenRecord, 'doc' | 'close'> & { lost?: Promise<void> }>;
+
+let deps: BooksDeps | null = null;
+let transport: BookTransport | null = null;
+export function initCompanyBooks(given: BooksDeps): void {
+  deps = given;
+}
+export function setBookTransport(given: BookTransport | null): void {
+  transport = given;
+}
+
+/** What the record of a company is called, and the key that a node goes by: whoever knows the book finds
+ *  the others who have it open. */
+function recordOf(co: string): { id: string; nodeKeyB64: string } {
+  const made = (what: string): Uint8Array => sha512(new TextEncoder().encode(`ssf-company-${what}:v1|${co}`)).subarray(0, 32);
+  return { id: `company-${bytesToHex(made('book')).slice(0, 32)}`, nodeKeyB64: btoa(String.fromCharCode(...made('key'))) };
+}
+const HINTS_MAX = 6;
+const viaNode: BookTransport = (co) => {
+  if (!deps) return Promise.reject(new Error('NOT SET UP'));
+  return openRecord(deps.resolve, { ...recordOf(co), hints: deps.hints().slice(0, HINTS_MAX), commons: true });
+};
+
+/** So many are open at a time. */
+const MOST_OPEN = 4;
+const TRY_AGAIN_MS = 60_000;
+interface Open {
+  triedAt: number;
+  close?: () => void;
+}
+const open = new Map<string, Open>();
+
+/** Is anybody but the player in it, or somebody who may still have to hear that they are not any more? */
+function isShared({ shares, managers, may }: Company): boolean {
+  const me = getIdentityPub();
+  return [...shares.keys(), ...managers.map(({ who }) => who), ...may.keys()].some((who) => who !== me);
+}
+
+// A link to a company says which one it is. Its book comes out of its record, once somebody plays who knows it.
+const LINK = 'ssf://company?c=';
+export const companyLink = (co: string): string => LINK + co;
+export const companyInLink = (text: string): string | null => /^\s*ssf:\/\/company\?c=([A-Za-z0-9_-]{43})\s*$/.exec(text)?.[1] ?? null;
+
+const LOOKED_FOR_KEY = 'ssf-company-links'; // [[company, since], …]
+const LOOKED_FOR_MAX = 10;
+/** …of those, so many are looked for at a time. */
+const LOOKED_FOR_AT_ONCE = 2;
+/** The companies whose links the player pasted, and that this game doesn't know yet. */
+export function lookedFor(now = Date.now()): string[] {
+  try {
+    const all: unknown = JSON.parse(storage.getItem(LOOKED_FOR_KEY) ?? '[]');
+    return (Array.isArray(all) ? all : []).flatMap((one: unknown) => (Array.isArray(one) && typeof one[0] === 'string' && one[1] > now - LEFT_FOR && !companyBook(one[0], now) ? [one[0]] : []));
+  } catch {
+    return [];
+  }
+}
+export function lookFor(co: string, now = Date.now()): void {
+  try {
+    storage.setItem(LOOKED_FOR_KEY, JSON.stringify([co, ...lookedFor(now).filter((one) => one !== co)].slice(0, LOOKED_FOR_MAX).map((one) => [one, now])));
+  } catch {
+    /* full: it can be pasted again */
+  }
+  tendCompanies(now);
+}
+
+/** Have the records of the player's companies open, as long as the game runs. Called every now and then. */
+export function tendCompanies(now = Date.now()): void {
+  const wanted = new Set([...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...lookedFor(now).slice(0, LOOKED_FOR_AT_ONCE)]);
+  for (const [co, one] of open) {
+    if (wanted.has(co)) continue;
+    open.delete(co);
+    one.close?.();
+  }
+  for (const co of wanted) {
+    const last = open.get(co);
+    if (last && (last.close || Math.abs(now - last.triedAt) < TRY_AGAIN_MS)) continue;
+    const one: Open = { triedAt: now };
+    open.set(co, one);
+    (transport ?? viaNode)(co).then((record) => {
+      if (open.get(co) !== one) return void record.close();
+      const place = openPlace(record.doc.getMap(COMPANY_MAP), () => [co]);
+      one.close = () => {
+        delete one.close;
+        place.close();
+        void record.close();
+      };
+      void record.lost?.then(() => one.close?.());
+      tell();
+    }).catch(() => { /* no link: it is tried again */ });
+  }
+  for (const place of places) spread(place);
+}
+/** Is its record open, so that the others hear at once what is signed here? */
+export const isOpen = (co: string): boolean => open.get(co)?.close !== undefined;
+
+// ── What is new for the player ───────────────────────────────────────────────
+
+export interface CompanyNews {
+  id: string;
+  text: string;
+}
+
+/** What others signed that is about the player, or waits for their vote. */
+export function companyNews(now = Date.now()): CompanyNews[] {
+  const me = getIdentityPub();
+  return myCompanies().flatMap((company) => {
+    const { id: co, name, names, asks, may, managers } = company;
+    const { lines } = known().get(co)!;
+    const called = (key: string): string => names.get(key) ?? 'Somebody';
+    const news: CompanyNews[] = [];
+    for (const [id, line] of lines) {
+      if (line.k === 'gave' && line.to === me && company.counts.has(id)) {
+        const shares = line.of.reduce((sum, [, first, last]) => sum + last - first + 1, 0);
+        news.push({ id, text: `🚀 ${called(line.by)} gave you ${shares} share${shares === 1 ? '' : 's'} of ${name}.` });
+      }
+    }
+    for (const { id, k, by, who, state, yes } of asks) {
+      if (state === 'passed' && who === me && by !== me) news.push({ id: `${id}+`, text: k === 'hire' ? `🚀 The shares of ${name} made you a manager.` : `🚀 The shares of ${name} sent you off: you are no manager any more.` });
+      const waits = state === 'open' && company.hands.some(({ who: holder }, i) => holder === me && !yes.has(i + 1));
+      if (waits) news.push({ id, text: `🚀 ${name} asks its shareholders: ${k === 'hire' ? `shall ${called(who)} be a manager` : `shall ${called(who)} be no manager any more`}? You have a vote, in VENTURES.` });
+    }
+    const mine = may.get(me);
+    if (mine && mine.by !== me && !managers.some(({ who, from }) => who === me && from <= now)) {
+      const can = RIGHTS.filter(({ right }) => mine.rights.includes(right)).map((right) => right.name).join(' and ');
+      news.push({ id: mine.id, text: can ? `🚀 ${called(mine.by)} lets you ${can} in the modules of ${name}.` : `🚀 ${called(mine.by)} took back what you could do in the modules of ${name}.` });
+    }
+    return news;
+  });
+}
+
+const TOLD_KEY = 'ssf-company-told';
+const TOLD_MAX = 500;
+/** So many things are told at a time; of the others only how many there are. */
+const TOLD_AT_ONCE = 4;
+/** …each thing once. */
+export function newsToTell(): CompanyNews[] {
+  let told: string[];
+  try {
+    const all: unknown = JSON.parse(storage.getItem(TOLD_KEY) ?? '[]');
+    told = Array.isArray(all) ? all.filter((id) => typeof id === 'string') : [];
+  } catch {
+    told = [];
+  }
+  const news = companyNews().filter(({ id }) => !told.includes(id) && !toldNow.has(id));
+  if (!news.length) return [];
+  for (const { id } of news) toldNow.add(id);
+  try {
+    storage.setItem(TOLD_KEY, JSON.stringify([...told, ...news.map(({ id }) => id)].slice(-TOLD_MAX)));
+  } catch {
+    /* for this session, then */
+  }
+  const more = news.length - TOLD_AT_ONCE;
+  return more > 0 ? [...news.slice(0, TOLD_AT_ONCE), { id: '', text: `🚀 …and ${more} more about your companies, in VENTURES.` }] : news;
+}
+/** Where storage takes nothing. */
+const toldNow = new Set<string>();

@@ -101,14 +101,14 @@ describe('a room of the player\'s own', () => {
 
 describe('what a computer knows goes on the list', () => {
   it('the modules from before there was one, as of when the player was there', () => {
-    upsertDeed(deedOf('den', { lastSeen: NOW - 5, ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: false }));
+    upsertDeed(deedOf('den', { lastSeen: NOW - 5 }));
     upsertDeed(deedOf('module-0a0b0c', { name: 'module-0a0b0c', lastSeen: NOW - 9 }));
     keepMint('ship', { ...pick, parts: [], pub: getIdentityPub() });
     addToLedger('ship', 'seed');
     const mintedAt = moduleLedger()[0].mintedAt;
     listWhatIsHere(way, NOW);
     expect(myModules(getIdentityPub(), NOW)).toEqual([
-      { roomId: 'den', at: NOW - 5, is: 'own', name: 'The Den', ...way('den'), venture: { id: 'v', name: 'Foxes Ltd' } },
+      { roomId: 'den', at: NOW - 5, is: 'own', name: 'The Den', ...way('den') },
       { roomId: 'module-0a0b0c', at: NOW - 9, is: 'own', name: '', ...way('module-0a0b0c') }, // it has no name of its own
       { roomId: 'ship', at: mintedAt, is: 'building', name: '', ...way('ship'), pick }, // …the parts are this computer's
     ].sort((a, b) => b.at - a.at));
@@ -184,14 +184,14 @@ describe('what a computer knows goes on the list', () => {
 
 describe('what another computer said comes about here', () => {
   it('a module of theirs: its deed, and its way in for MY ROOMS, once', () => {
-    upsertDeed(deedOf('den', { ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: true }));
+    upsertDeed(deedOf('den'));
     const filed: [string, boolean][] = [];
     const file = (module: MyModule, first: boolean): boolean => {
       filed.push([module.roomId, first]);
       return true;
     };
     expect(over('desktop', 'laptop', file)).toEqual(['The Den']);
-    expect(myDeeds()).toEqual([deedOf('den', { ventureId: 'v', ventureName: 'Foxes Ltd', isOffice: true })]);
+    expect(myDeeds()).toEqual([deedOf('den')]);
     // Renamed there: the deed follows, and nothing new arrived.
     at = 'desktop';
     sayOfModule(getIdentityPub(), { ...own('den'), name: 'The Lair' }, NOW + 1);
