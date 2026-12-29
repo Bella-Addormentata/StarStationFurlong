@@ -53,6 +53,12 @@
 //!   find each other by what they pass on, and one link to another group makes
 //!   them one, of any size ([`crate::choose_neighbors`]).
 //!
+//! **The welcome room has a second way in**: the beacons on the Chia chain, by
+//! which computers say that they are a door into that room. They are read
+//! ([`crate::beacon_fallback`]) where the list names nobody else, and after
+//! [`BEACONS_AFTER`] where nobody on it let this computer in
+//! ([`Turn::beacons_too`]).
+//!
 //! **What is everybody's** has a list like a room: the lobby chat, and the board
 //! of the market (`ChiaRoomCap::commons`). Its key ships in the game, so each
 //! game has it, and a player who knows nobody finds the others by it. Nobody
@@ -92,7 +98,8 @@
 //! than any entry before it, and does not name the computer ([`off_name`]).
 //!
 //! Off with the DHT (`SSF_NO_DHT=1`) and with the knock (`SSF_DHT_KNOCK=0`):
-//! a computer that opens toward nobody is no way in for most.
+//! a computer that opens toward nobody is no way in for most. The welcome
+//! room's beacons are read at the end of a dial alone then.
 #![cfg(feature = "chia-read")]
 
 use std::collections::{HashMap, HashSet};
@@ -184,6 +191,9 @@ const PROBES: f64 = 2.0;
 /// How long a page waits for its room before its computer lists itself as
 /// waiting: most have the room by then, and are listed as holding it.
 const WAITING_AFTER: Duration = Duration::from_secs(20);
+/// And before the beacons of the welcome room are read for it, where the list
+/// names others: a link to one of them stands by then as a rule.
+const BEACONS_AFTER: Duration = Duration::from_secs(60);
 /// The first entries after the node's start go out within this long, each at
 /// a moment of its own.
 const FIRST_WITHIN: Duration = Duration::from_secs(60);
@@ -1086,6 +1096,22 @@ impl Turn {
         }
     }
 
+    /// 🛰️ Are the beacons to be asked for too, after a read of the list at `now`?
+    /// They are read for the welcome room alone, and only now and then
+    /// ([`crate::beacon_fallback`]). For every page that has the room open and no
+    /// way in: at once where no `others` stand on the list, and else after
+    /// [`BEACONS_AFTER`].
+    ///
+    /// Whomever the page itself names: the pass that ships in the game names
+    /// nobody, a computer that does not answer is not called for long
+    /// (calls.rs), and a page that waits quietly has nothing to say that would
+    /// name one. And wherever its player is: the game keeps the rooms open that
+    /// it has a pass to, and a computer with a way into this one is one more
+    /// that lets the others in.
+    fn beacons_too(&self, others: bool, now: Instant) -> bool {
+        self.seeking.is_some_and(|since| !others || now >= since + BEACONS_AFTER)
+    }
+
     /// How long after a read of the list at `now` it is read again: every
     /// [`RENEW`], and sooner for a page with still no way in; `others`:
     /// another computer stood on it.
@@ -1274,6 +1300,7 @@ pub(crate) async fn run(hub: SharedHub, endpoint: IrohEndpoint) {
 async fn pass(hub: &SharedHub, endpoint: &IrohEndpoint, dht: &Dht, turns: &mut HashMap<String, Turn>, tasks: &mut JoinSet<Done>, writes: &Arc<Semaphore>) {
     let me = endpoint.id();
     let on = hub.room_list.on();
+    crate::rest_the_beacons(hub);
     let mut rooms = held_rooms(hub);
     turns.retain(|id, _| rooms.iter().any(|room| room.id == *id));
     // The hours around are read for one room at a time.
@@ -1399,6 +1426,9 @@ fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<Strin
                 knock.note_ahead(ahead);
             }
             let others = found.iter().any(|entry| entry.node != me);
+            if turn.beacons_too(others, now) {
+                crate::beacon_fallback(hub, endpoint, &room);
+            }
             turn.note_look(ahead.is_some(), now);
             // The hours around are read at once where they are next: all the
             // others may be on their lists.
@@ -2371,6 +2401,25 @@ mod tests {
         };
         assert_eq!([wait(true, false, 30), wait(true, false, 299), wait(true, false, 300)], [LOOK_SOON, LOOK_SOON, RENEW]);
         assert_eq!([wait(true, true, 300), wait(false, false, 300)], [RENEW, LOOK_LATER]);
+    }
+
+    /// The pass that ships in the game names no computer, so a newcomer whom the
+    /// welcome room's list leads nowhere has the beacons and nothing else. Nor
+    /// has a player much more who comes back when nobody is there: whom their
+    /// copy of the room names is not called for long.
+    #[test]
+    fn whoever_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
+        let start = Instant::now();
+        let asks = |turn: &Turn, others: bool| [0, 59, 60, 3600].map(|secs| turn.beacons_too(others, start + Duration::from_secs(secs)));
+        let lately = Copy { state: true, filed_at: Some(1), ..Copy::default() };
+        for copy in [Copy::default(), lately] {
+            let waits = Turn { seeking: Some(start), copy, ..Turn::new(start) };
+            // Nobody else on the list: at once. Else those on it have a minute.
+            assert_eq!([asks(&waits, false), asks(&waits, true)], [[true; 4], [false, false, true, true]]);
+        }
+        // One that has its way in waits for nothing.
+        let is_in = Turn { way_in: true, linked: true, copy: lately, ..Turn::new(start) };
+        assert_eq!([asks(&is_in, false), asks(&is_in, true)], [[false; 4]; 2]);
     }
 
     /// The lobby chat, or the board of the market. Nothing in it says who holds
