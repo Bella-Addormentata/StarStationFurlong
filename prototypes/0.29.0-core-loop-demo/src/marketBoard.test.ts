@@ -30,6 +30,8 @@ const idOf = (result: { ok: boolean; id?: string }): string => {
   return result.id!;
 };
 const shown = (game: Game) => game.run(() => game.market.boardView()?.listings.map(({ name, units }) => `${name} ${units}`) ?? null);
+/** They change their last word on one. */
+const change = (game: Game, id: string, terms: Partial<Terms> = {}, days = 7) => game.run(() => game.market.relist(game.market.myEntries().find((entry) => entry.id === id)!, { ...TERMS, ...terms }, days));
 /** What of each of this player's own listings counts. */
 const states = (game: Game): string[] => game.run(() => game.market.myEntries().map(({ state }) => state));
 
@@ -58,18 +60,48 @@ describe("the market's board", () => {
     expect([ann.entries.size, shown(ann)]).toEqual([1, ['Ann 40']]);
   });
 
+  it('has what is left on a listing once some of it was sold, until the same day, and only if nobody changed it since', async () => {
+    const id = idOf(list(ann));
+    const left = (rev: number, units: number, sold = 40 - units) => ann.run(() => ann.market.relistLeft({ id, rev }, units, sold));
+    const last = () => ann.run(() => ann.market.myEntries())[0]!;
+    // (Without the board nobody knows whether that is the last word on it.)
+    expect([left(1, 20), ann.run(() => ann.market.endListing(id, 'sold', 1))]).toMatchObject([{ ok: false }, { ok: false }]);
+    await open(ann);
+    const { until } = last();
+    await pass(60 * 60_000);
+    expect([left(2, 20), left(1, 0), last().rev]).toMatchObject([{ ok: false }, { ok: false }, 1]);
+    expect(left(1, 20)).toEqual({ ok: true, id });
+    expect(last()).toMatchObject({ rev: 2, units: 20, sold: 20, until, state: 'open' });
+    expect(left(1, 10)).toMatchObject({ ok: false });
+    expect(ann.run(() => ann.market.endListing(id, 'sold', 1))).toMatchObject({ ok: false });
+    expect(ann.run(() => ann.market.endListing(id, 'sold', 2))).toEqual({ ok: true, id });
+    expect([left(3, 10), last().state]).toMatchObject([{ ok: false }, 'sold']);
+    // Nor once its day has come.
+    const other = idOf(list(ann));
+    await skip(8 * DAY);
+    expect(ann.run(() => ann.market.relistLeft({ id: other, rev: 1 }, 20, 20))).toMatchObject({ ok: false });
+  });
+
   it('changes a listing and ends it, and every game follows', async () => {
     await Promise.all([open(ann), open(ben)]);
     const id = idOf(list(ann));
     await allHear([ann, ben]);
-    expect(ann.run(() => ann.market.relist(id, { ...TERMS, units: 20 }, 3))).toEqual({ ok: true, id });
+    expect(change(ann, id, { units: 20 }, 3)).toEqual({ ok: true, id });
     await allHear([ann, ben]);
     expect([shown(ben), ben.entries.size]).toEqual([['Ann 20'], 1]);
+    // (Where it is and of what, its units are counted: that stays.)
+    for (const other of [{ good: 'ice' as const }, { place: { ...TERMS.place, room: 'attic' } }]) expect(change(ann, id, other)).toMatchObject({ ok: false });
+    // What was sold of it is known to every revision from then on.
+    ann.run(() => ann.market.relistLeft({ id, rev: 2 }, 14, 6));
+    // (They had pressed CHANGE before that, and go by what there was then.)
+    expect(ann.run(() => ann.market.relist({ id, rev: 2 }, TERMS, 3))).toMatchObject({ ok: false });
+    change(ann, id, { units: 20 });
+    expect(ann.run(() => ann.market.myEntries())[0]).toMatchObject({ rev: 4, units: 20, sold: 6 });
     expect(ann.run(() => ann.market.endListing(id, 'sold'))).toEqual({ ok: true, id });
     await allHear([ann, ben]);
     // The note that it is over stays, so that it never comes back.
     expect([shown(ann), shown(ben), ben.entries.size, states(ann)]).toEqual([[], [], 1, ['sold']]);
-    for (const again of [() => ann.market.relist(id, TERMS, 3), () => ann.market.endListing(id, 'back')]) expect(ann.run(again)).toMatchObject({ ok: false });
+    for (const again of [change(ann, id), ann.run(() => ann.market.endListing(id, 'back'))]) expect(again).toMatchObject({ ok: false });
     // Eight days later it goes, too, once two others say what day it is.
     await skip(8 * DAY + 60_000);
     const cleo = await Game.make('Cleo', [ann, ben]);
@@ -95,7 +127,7 @@ describe("the market's board", () => {
     for (const days of [0, -1, 7.5, NaN]) expect(list(ann, {}, days)).toMatchObject({ ok: false, error: expect.stringContaining('7 DAYS') });
     const ids = Array.from({ length: MOST_OPEN }, () => idOf(list(ann, {}, 1)));
     expect(list(ann)).toMatchObject({ ok: false, error: expect.stringContaining('20 LISTINGS') });
-    expect(ann.run(() => ann.market.relist(ids[0]!, TERMS, 2))).toMatchObject({ ok: true });
+    expect(change(ann, ids[0]!, {}, 2)).toMatchObject({ ok: true });
     ann.run(() => ann.market.endListing(ids[1]!, 'back'));
     idOf(list(ann));
     expect(list(ann)).toMatchObject({ ok: false });
@@ -105,6 +137,16 @@ describe("the market's board", () => {
     expect(list(ann)).toMatchObject({ ok: false });
     await pass(1_000);
     expect(shown(ann)).toHaveLength(MOST_OPEN);
+  });
+
+  it('lists anew what has seen its last day, as nobody may have told its seller yet that some was sold', async () => {
+    await Promise.all([open(ann), open(ben)]);
+    const id = idOf(list(ann, {}, 1));
+    await skip(DAY + 1);
+    const again = change(ann, id, { units: 38 }, 2);
+    expect([again.ok, idOf(again) === id, states(ann).sort()]).toEqual([true, false, ['back', 'open']]);
+    await allHear([ann, ben]);
+    expect(shown(ben)).toEqual(['Ann 38']);
   });
 
   it('keeps every note of what a player ended in a week, and so has an end to how much they list', async () => {
@@ -123,20 +165,20 @@ describe("the market's board", () => {
     const id = idOf(list(ann));
     await allHear([ann, ben, there]);
     there.run(() => there.market.closeBoard());
-    for (const units of [30, 32]) ann.run(() => ann.market.relist(id, { ...TERMS, units }, 7));
+    for (const units of [30, 32]) change(ann, id, { units });
     await allHear([ann, ben, there]);
-    const change = () => there.run(() => there.market.relist(id, { ...TERMS, units: 20 }, 7));
-    expect(change()).toEqual({ ok: false, error: 'THE BOARD IS NOT OPEN YET.' });
+    const fewer = () => change(there, id, { units: 20 });
+    expect(fewer()).toEqual({ ok: false, error: 'THE BOARD IS NOT OPEN YET.' });
     const opening = open(there);
-    expect(change()).toMatchObject({ ok: false });
+    expect(fewer()).toMatchObject({ ok: false });
     await opening;
     await pass(100);
-    expect([shown(there), change()]).toEqual([['Ann 32'], { ok: true, id }]);
+    expect([shown(there), fewer()]).toEqual([['Ann 32'], { ok: true, id }]);
     await allHear([ann, ben, there]);
     expect([shown(ann), shown(there)]).toEqual([['Ann 20'], ['Ann 20']]);
     there.drop!();
     await pass(1);
-    expect(change()).toMatchObject({ ok: false });
+    expect(fewer()).toMatchObject({ ok: false });
     there.run(() => there.market.closeBoard());
   });
 
@@ -244,7 +286,7 @@ describe("the market's board", () => {
     // One is ended here, and changed there before that has heard of it.
     ann.run(() => ann.market.endListing(id, 'sold'));
     await pass(100);
-    for (const units of [30, 32]) there.run(() => there.market.relist(id, { ...TERMS, units }, 7));
+    for (const units of [30, 32]) change(there, id, { units });
     await allHear(games);
     for (const game of games) expect([shown(game), game.entries.size]).toEqual([['Ann 20'], 2]);
     expect([states(ann).sort(), states(there).sort()]).toEqual([['open', 'sold'], ['open', 'sold']]);

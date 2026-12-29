@@ -40,6 +40,11 @@ export interface LocalFingerprint {
    *  contact key and `SSF_CHIA_SHARE_CARD` not `0`). Absent from older nodes,
    *  which `nodeSharesCard` (roomCap.ts) reads as sharing. */
   share_card?: boolean;
+  /** 🧪 The node plays a player for a test (its `SSF_UNLISTED=1`): this game
+   *  files no record for it among a room's holders, as with the switch "List
+   *  my computer in the rooms it holds" off (main.ts `listsMyComputer`). Only
+   *  ever `true`: a player's node does not send it. */
+  unlisted?: true;
   /** ⛓️ The Chia network the node runs on, always resolved: the page's own
    *  row (chiaNetwork.ts) when the node's `chia_network` id and genesis both
    *  match one, testnet11 when the node sends none (every node before stage
@@ -605,6 +610,7 @@ export function parseNodeFingerprint(body: unknown): LocalFingerprint | null {
     fp.iroh_port = r.iroh_port;
   }
   if (typeof r.share_card === 'boolean') fp.share_card = r.share_card;
+  if (r.unlisted === true) fp.unlisted = true;
   if (isAddressOn(fp.chia_net, r.chia_address)) fp.chia_address = r.chia_address;
   const presence = parseChiaPresence(r.chia_presence);
   if (presence) fp.chia_presence = presence;

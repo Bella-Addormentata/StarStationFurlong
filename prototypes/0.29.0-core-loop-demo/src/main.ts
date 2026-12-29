@@ -381,6 +381,9 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
+import { tendPaid, tendStall } from "./dealHere";
+import { bindStallDoc } from "./stallDoc";
+import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -1210,7 +1213,13 @@ function boundFactsNow(): FirstRunFacts {
  *  record's first computer, and any computer of the record the node was
  *  already linked to; YjsSync hands those over, `onOtherEnvelope`), and
  *  on a stream of its own to every page in the room (the record's other
- *  computers, and the dials the node starts by itself). Both end here. */
+ *  computers, and the dials the node starts by itself). Both end here.
+ *
+ *  📞 A `failed` with the node's mark `not_called` is no dial that failed:
+ *  the node does not call that computer for now, since nobody answered its
+ *  last call, and looks for it on the DHT instead (ssf-p2p-node/src/calls.rs).
+ *  It says so once, where this page first names the computer, so that the
+ *  title stops counting it as being dialed. */
 function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: string }): void {
   if (env.kind !== "bridge" || typeof env.payload !== "string") return;
   try {
@@ -1218,6 +1227,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       target?: string;
       status?: string;
       detail?: string;
+      not_called?: boolean;
     };
     const shortTarget = (status.target ?? "").slice(0, 8);
     // 🛰️ The title's steps count the welcome room's dials by computer
@@ -1251,6 +1261,10 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       yjsSync?.markPeerLinked();
       yjsSync?.resync();
     } else if (status.status === "failed") {
+      // 📞 Not called for now: counted above as a computer that nobody
+      // answers for, and that is all. No dial was made, so there is none to
+      // show as failed, and no router to give advice about.
+      if (status.not_called === true) return;
       setNetworkRow(
         "network-bridge-status",
         `FAILED → ${shortTarget} (see node log)`,
@@ -3054,7 +3068,15 @@ function holderSwitchStore(): SwitchStore | null {
 }
 /** The switch as tapped on this page where storage is closed. */
 let listComputerHere: boolean | null = null;
+/** 🧪 Does this game's node play a player for a test (its `SSF_UNLISTED=1`)?
+ *  Such a computer is listed nowhere, whatever the player's switch says: a
+ *  record among a room's holders is a route for thirty days, long after the
+ *  test is over. */
+function nodeIsUnlisted(): boolean {
+  return localFingerprint?.unlisted === true;
+}
 function listsMyComputer(): boolean {
+  if (nodeIsUnlisted()) return false;
   return listComputerHere ?? listsThisComputer(holderSwitchStore());
 }
 
@@ -3342,6 +3364,7 @@ function tendBuilds(): void {
     void tendMats();
     keepPackAppUp();
     tendMarket();
+    tendStall();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3358,12 +3381,12 @@ function tendBuilds(): void {
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
   const edits = canEditRoom().ok;
-  const [left, taken, drawer, trunk, share, pay, own, came] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits)];
+  const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came),
+    came && tanksNews(came), paid && paidNews(paid),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -4102,6 +4125,7 @@ async function joinRoomAtEpoch(
   bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
+  bindStallDoc(sync.doc); // 🏷️ …and what of that is for sale
   bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
@@ -11706,6 +11730,7 @@ function renderRoomHoldersSection(): void {
     section.addEventListener("click", (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>("[data-holder-action]");
       if (!el || el.dataset.holderAction !== "toggle") return;
+      if (nodeIsUnlisted()) return; // 🧪 a test's node: the player's switch is left as it is
       const on = !listsMyComputer();
       setListsThisComputer(holderSwitchStore(), on);
       // Storage that took the word is the word; where it is closed, this page keeps it.
@@ -11747,7 +11772,8 @@ function renderRoomHoldersSection(): void {
       : "";
 
   let status: string;
-  if (!listed) status = "Your computer is not listed: the switch below is off.";
+  if (nodeIsUnlisted()) status = "Your computer is not listed: its node was started for a test (SSF_UNLISTED), and the switch below does nothing until it is started without that.";
+  else if (!listed) status = "Your computer is not listed: the switch below is off.";
   else if (mine) status = holders.length > shown.length && !shown.some(holderIsThisComputer) ? "Your computer is listed too." : "";
   else if (!localFingerprint?.iroh_node_id) status = "Your game runs without a node of its own here, so it has no copy to hand on.";
   else if (holders.length === 0) status = "No computer is listed yet. Yours is listed once this room has finished loading.";
@@ -13226,6 +13252,7 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   // restart; Chia turned off, or LIST ME turned, in the Network rows).
   const bankSaw = JSON.stringify([localFingerprint?.chia_net?.id ?? null, localFingerprint?.chia_address ?? null, localFingerprint?.chia_wallet ?? null, localFingerprint?.chia_lane ?? null, localFingerprint?.chia_listing ?? null]);
   const wasLive = localNodeLive;
+  const wasUnlisted = nodeIsUnlisted();
   localFingerprint = fingerprint;
   // 📖 A LIST ME armed on another node, or on this one's other network (a
   // node restarted between two probes), is armed no longer: CONFIRM is for
@@ -13280,6 +13307,10 @@ async function refreshLocalFingerprint(): Promise<LocalFingerprint | null> {
   renderFindMe();
   considerFindMe();
   refileHolderNode(); // 🤝 this computer's node, or its routes, may have changed
+  // 🧪 The node was started anew, for a test or no longer for one: every
+  // room's cap says whether this computer is listed, as its record among the
+  // room's holders just did.
+  if (wasUnlisted !== nodeIsUnlisted()) void networkProvider.refreshRoomCap();
   return fingerprint;
 }
 
