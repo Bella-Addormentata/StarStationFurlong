@@ -8,9 +8,9 @@
 
 import { AMBER } from './crtDeskScreen';
 import { button, el, line, listOf, write, type Page } from './crtMarketParts';
-import { goodOf, type GoodKind } from './market';
+import type { GoodKind } from './market';
 import { boardState, boardUnread, salesOf, wentFor } from './marketBoard';
-import { amount, codeOf, span, titleOf } from './marketList';
+import { amount, codeOf, span } from './marketList';
 import { dotsOf, type Dot } from './marketSales';
 
 // ── What there is to draw ────────────────────────────────────────────────────
@@ -69,7 +69,7 @@ export const PRICES_CSS = `
 .crtk-past svg { width: 1.15em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; shape-rendering: crispEdges; }
 .crtk-past:not(.crtd-btn) { padding: 4px 9px; color: ${AMBER.hot}; background: none; border: 0; }
 .crtk-past:not(.crtd-btn):hover, .crtk-past:not(.crtd-btn):focus-visible { background: ${AMBER.hot}; color: ${AMBER.black}; outline: none; }
-.crtk-chart { position: relative; height: 140px; margin: 10px 14px 4px 4.2em; border-left: 2px solid ${AMBER.mid}; }
+.crtk-chart { position: relative; height: 112px; margin: 10px 14px 4px 4.2em; border-left: 2px solid ${AMBER.mid}; }
 .crtk-tick { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid ${AMBER.dim}; }
 .crtk-tick span { position: absolute; right: 100%; padding-right: 8px; transform: translateY(-50%); white-space: nowrap; color: ${AMBER.mid}; }
 /* (What the pointer finds is larger than the dot.) */
@@ -154,14 +154,16 @@ export function pricesPage({ good, against }: { good: GoodKind; against: GoodKin
   });
   const dealOf = ({ units, cost }: Dot): string => `${amount(units, good)} FOR ${amount(cost, inWhat()!)}`;
 
-  box.append(line(button('◂ BACK', back), el('div', 'crtk-head', `${titleOf(goodOf(good)!)}: PAST PRICES`)), others.box, unit, chart, times, say, last, list.box, more, none);
+  box.append(line(button('◂ BACK', back), el('div', 'crtk-head', `${codeOf(good)}: PAST PRICES`)), others.box, unit, chart, times, say, last, list.box, more, none);
   return {
     box,
     show() {
       const [now, other] = [Date.now(), inWhat()];
       const all = other ? dotsOf(salesOf(good, other), good, other, now) : [];
       const drawn = chartOf(all, now);
-      others.show([...new Set([...(picked ? [picked] : []), ...wentFor(good)])].sort());
+      const choice = [...new Set([...(picked ? [picked] : []), ...wentFor(good)])].sort();
+      others.show(choice);
+      others.box.hidden = choice.length < 2; // (Else the line above the chart says it all.)
       for (const one of [unit, chart, times, say, last]) one.hidden = !drawn;
       more.hidden = all.length <= shown;
       list.show(all.slice(0, shown));
