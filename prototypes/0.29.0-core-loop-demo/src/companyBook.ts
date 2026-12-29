@@ -326,11 +326,11 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     if (before.filter((at) => at > line.at - ASKED_FOR).length >= MOST_ASKS) continue;
     const when = new Map([...own].map((n) => [n, line.at]));
     const spoke = [id];
-    for (const [yes, word] of yeses.get(id) ?? []) {
+    for (const [yes, word] of (yeses.get(id) ?? []).sort(byTime)) {
       if (word.at > line.at + ASKED_FOR) continue;
-      const good = speaks(yes, word);
-      if (good.size) spoke.push(yes);
-      for (const n of good) when.set(n, Math.min(when.get(n) ?? Infinity, word.at));
+      const fresh = [...speaks(yes, word)].filter((n) => !when.has(n));
+      if (fresh.length) spoke.push(yes); // (one that adds nothing isn't kept, or there would be no end to them)
+      for (const n of fresh) when.set(n, word.at);
     }
     const needs = NEEDS[line.k];
     const sorted = [...when.values()].sort((a, b) => a - b);

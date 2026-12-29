@@ -123,6 +123,18 @@ describe('the shares', () => {
     expect(isIn(game.book, CID)).toBe(false);
   });
 
+  it('are given away by nobody else, whatever they sign', () => {
+    const game = company([[BEN, 10]]);
+    const line = game.heard.get(game.give(BEN, CID, 10))!;
+    game.heard.delete(lineId(line));
+    for (const by of [ANN, DEE]) {
+      const other = { ...line, by, to: DEE === by ? ANN : DEE } as Line;
+      game.heard.set(lineId(other), other);
+    }
+    expect(game.shares()).toEqual({ ann: 90, ben: 10 });
+    expect(game.book.counts.size).toBe(2);
+  });
+
   it('are taken from another place in the row by another computer, so that both gifts hold', () => {
     const [laptop, desk] = [company(), new Game()];
     desk.hear(laptop);
@@ -297,6 +309,34 @@ describe('a yes', () => {
     game.write(sayYes(game.book, game.me(CID), ask));
     expect(game.book.asks[0]).toMatchObject({ state: 'passed' });
     expect(game.book.asks[0].yes.size).toBe(51);
+  });
+
+  it('is named by the line that gives its share away, and what other shares said is not', () => {
+    const game = company([[BEN, 40]]);
+    const asked = game.hire(BEN, BEN);
+    const [mine, his] = [game.give(ANN, CID, 1), game.give(BEN, CID, 1)].map((id) => (game.heard.get(id) as { said: string[] }).said);
+    expect([mine, his]).toEqual([[], [asked]]);
+    // Nor what others of the player's own said.
+    game.give(ANN, BEN, 10);
+    expect((game.heard.get(game.give(BEN, CID, 5, 0.9)) as { said: string[] }).said).toEqual([]);
+  });
+
+  it('is later than the question, whatever the clock says, and one that adds nothing is not kept', () => {
+    const game = company([[BEN, 40]]);
+    const asked = game.hire(BEN, DEE);
+    const other = apart(game);
+    other.now = game.now - 5000;
+    const early = other.write(sayYes(other.book, other.me(ANN), other.book.asks[0]));
+    expect(other.heard.get(early)!.at).toBe(game.now + 1);
+    // Ann says it on another computer as well, later.
+    game.now += 5000;
+    const late = game.write(sayYes(game.book, game.me(ANN), game.book.asks[0]));
+    expect(game.book.asks[0].passed).toBe(game.now);
+    game.hear(other);
+    expect(game.book.asks[0].passed).toBe(NOW + 1);
+    expect([asked, early, late].map((id) => game.book.counts.has(id))).toEqual([true, true, false]);
+    // Whoever has heard of that one alone still has to know that it was said.
+    expect((game.heard.get(game.give(ANN, CID, 60)) as { said: string[] }).said.sort()).toEqual([early, late].sort());
   });
 
   it('counts only if whoever gave the share away said that it was given', () => {

@@ -10354,7 +10354,8 @@ let deedHandover: { to: string; key?: string; note?: string } = { to: "" };
 
 /** Is the CURRENT room's `roomInfo.owner` value ME, personally? Deliberately
  *  the RAW owner — NOT the `ownsOrMay` gate: a deed belongs to the personal
- *  owner alone (a company that it is lent to has no say over the deed). 🔒 #141: legacy 'Local-Clone' rooms
+ *  owner alone (a company that it is lent to has no say over the deed).
+ *  🔒 #141: legacy 'Local-Clone' rooms
  *  no longer count as mine — they counted as EVERYONE's — matching
  *  `categorizeRoom`, which now files them as 'visited'. */
 // 📺 #186: the room's TVs, as the phone remote and the leave hand-back see them.
@@ -11069,35 +11070,33 @@ function renderVenturesApp(): void {
 
     let transferBlock = "";
     if (isHere && currentRoomDeedIsMine()) {
-      {
-        // Recipients: every KEYED players entry in this doc except me, on my
-        // other computers too — they have been here, so their pub resolves on
-        // every owner surface.
-        const { to, key: shown, note = "" } = deedHandover;
-        const options: string[] = [];
-        let armed = "";
-        yjsSync?.doc.getMap("players").forEach((raw, id) => {
-          const key = deedRecipientKey(id);
-          if (id === getPlayerId() || !key || key === myPub) return;
-          const p = raw as Partial<PlayerEntry>;
-          const nm =
-            typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
-          if (id === to && key === shown)
-            armed = `Hand this module to ${nm} (key ${contactFingerprint(key)})? Tap CONFIRM to sign the deed over.`;
-          options.push(
-            `<option value="${esc(id)}"${id === to ? " selected" : ""}>${esc(nm)}</option>`,
-          );
-        });
-        transferBlock = options.length
-          ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">HAND OVER THE DEED</div>
-             <div style="display:flex; gap:4px; margin-top:4px;">
-               <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;"><option value="">Choose who gets it</option>${options.join("")}</select>
-               <button type="button" data-venture-action="deed-transfer" style="${pill}${armed ? " background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" : ""}">${armed ? "⚠ CONFIRM" : "🖋 HAND OVER"}</button>
-             </div>
-             <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(armed || note)}</div>
-             <div style="font-size:9px; color:rgba(212,168,75,0.65);">The new owner takes the module as it stands — passes and door policies ride along.${lent ? ` It is no longer lent to 🚀 ${esc(lent)} then.` : ""} You cannot take a deed back.</div>`
-          : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">No one to hand the deed to yet — the recipient must visit this module once (their key signs into the room record).</div>';
-      }
+      // Recipients: every KEYED players entry in this doc except me, on my
+      // other computers too — they have been here, so their pub resolves on
+      // every owner surface.
+      const { to, key: shown, note = "" } = deedHandover;
+      const options: string[] = [];
+      let armed = "";
+      yjsSync?.doc.getMap("players").forEach((raw, id) => {
+        const key = deedRecipientKey(id);
+        if (id === getPlayerId() || !key || key === myPub) return;
+        const p = raw as Partial<PlayerEntry>;
+        const nm =
+          typeof p.name === "string" && p.name ? p.name : "Unknown-Clone";
+        if (id === to && key === shown)
+          armed = `Hand this module to ${nm} (key ${contactFingerprint(key)})? Tap CONFIRM to sign the deed over.`;
+        options.push(
+          `<option value="${esc(id)}"${id === to ? " selected" : ""}>${esc(nm)}</option>`,
+        );
+      });
+      transferBlock = options.length
+        ? `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:12px;">HAND OVER THE DEED</div>
+           <div style="display:flex; gap:4px; margin-top:4px;">
+             <select id="deed-transfer-to" style="flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;"><option value="">Choose who gets it</option>${options.join("")}</select>
+             <button type="button" data-venture-action="deed-transfer" style="${pill}${armed ? " background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;" : ""}">${armed ? "⚠ CONFIRM" : "🖋 HAND OVER"}</button>
+           </div>
+           <div id="deed-transfer-note" style="font-size:9px; color:#ffb300; margin-top:3px; min-height:10px;">${esc(armed || note)}</div>
+           <div style="font-size:9px; color:rgba(212,168,75,0.65);">The new owner takes the module as it stands — passes and door policies ride along.${lent ? ` It is no longer lent to 🚀 ${esc(lent)} then.` : ""} You cannot take a deed back.</div>`
+        : '<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">No one to hand the deed to yet — the recipient must visit this module once (their key signs into the room record).</div>';
     } else if (!isHere) {
       transferBlock = `<div style="font-size:9px; color:rgba(212,168,75,0.65); margin-top:10px;">The deed is kept at the module — travel there to hand it over in person, or cut a transfer offer below. Recorded ${new Date(deedDetail.lastSeen).toLocaleDateString()}.</div>`;
     }

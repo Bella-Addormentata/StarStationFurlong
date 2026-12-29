@@ -161,6 +161,7 @@ export function myCompanies(): Company[] {
 export function sign<L extends Line>(written: Written<L>): { id: string } | { error: string } {
   if (!isWritten(written)) return written;
   const line = signLine(written.line, signIdentity);
+  if (!asLine(line)) return { error: 'That is more than one line of its book can take.' };
   const id = lineId(line);
   hear([[id, line]]);
   return { id };
@@ -212,7 +213,7 @@ function openPlace(map: Y.Map<unknown>, whose: Place['whose']): Place {
 
 /** Put there what is missing, and clear away what no longer counts. */
 function spread({ map, whose, putAt, once }: Place): void {
-  if ((map.doc as { isDestroyed?: boolean } | null)?.isDestroyed) return;
+  if (isGone(map.doc)) return;
   const now = Date.now();
   const missing: [string, Line][] = [];
   const stale: string[] = [];
@@ -288,15 +289,16 @@ export function lentTo(id: string): Company | null {
     .sort((a, b) => b.at - a.at)[0];
   return word?.on ? word.company : null;
 }
+const isGone = (doc: Y.Doc | null): boolean => (doc as { isDestroyed?: boolean } | null)?.isDestroyed === true;
 /** …of the room the player is in. */
-export const companyHere = (): Company | null => (room ? companyOfRoom(room.doc, room.id) : null);
+export const companyHere = (): Company | null => (room && !isGone(room.doc) ? companyOfRoom(room.doc, room.id) : null);
 
 /** May the player do this in the room of this doc, since a manager of the company it is lent to lets them? */
 export function letIn(doc: Y.Doc, id: string, right: Right): boolean {
   const company = companyOfRoom(doc, id);
   return company !== null && mayDo(company, getIdentityPub(), right, Date.now());
 }
-export const letHere = (right: Right): boolean => room !== null && letIn(room.doc, room.id, right);
+export const letHere = (right: Right): boolean => room !== null && !isGone(room.doc) && letIn(room.doc, room.id, right);
 
 // ── Each company's own record ────────────────────────────────────────────────
 
@@ -338,10 +340,10 @@ interface Open {
 }
 const open = new Map<string, Open>();
 
-/** Is anybody but the player in it? */
+/** Is anybody but the player in it, or somebody who may still have to hear that they are not any more? */
 function isShared({ shares, managers, may }: Company): boolean {
   const me = getIdentityPub();
-  return [...shares.keys(), ...managers.map(({ who }) => who), ...[...may].flatMap(([who, { rights }]) => (rights.length ? [who] : []))].some((who) => who !== me);
+  return [...shares.keys(), ...managers.map(({ who }) => who), ...may.keys()].some((who) => who !== me);
 }
 
 // A link to a company says which one it is. Its book comes out of its record, once somebody plays who knows it.
@@ -438,6 +440,8 @@ export function companyNews(now = Date.now()): CompanyNews[] {
 
 const TOLD_KEY = 'ssf-company-told';
 const TOLD_MAX = 500;
+/** So many things are told at a time; of the others only how many there are. */
+const TOLD_AT_ONCE = 4;
 /** …each thing once. */
 export function newsToTell(): CompanyNews[] {
   let told: string[];
@@ -455,7 +459,8 @@ export function newsToTell(): CompanyNews[] {
   } catch {
     /* for this session, then */
   }
-  return news;
+  const more = news.length - TOLD_AT_ONCE;
+  return more > 0 ? [...news.slice(0, TOLD_AT_ONCE), { id: '', text: `🚀 …and ${more} more about your companies, in VENTURES.` }] : news;
 }
 /** Where storage takes nothing. */
 const toldNow = new Set<string>();

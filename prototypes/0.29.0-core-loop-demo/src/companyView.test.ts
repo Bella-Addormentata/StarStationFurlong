@@ -54,9 +54,12 @@ class Phone {
   tap(says: string, nth = 0): string {
     const button = this.buttons().filter((one) => one.words.includes(says))[nth];
     if (!button) throw new Error(`no ${says} on: ${this.text()}`);
-    const here = this.here();
-    this.member.as(({ view }) => view.companyTap(button.data, here, (text) => this.copied.push(text)));
+    this.press(button.data);
     return this.says();
+  }
+  press(data: Record<string, string>): void {
+    const here = this.here();
+    this.member.as(({ view }) => view.companyTap(data, here, (text) => this.copied.push(text)));
   }
   sure = (says: string, nth = 0): string => {
     this.tap(says, nth);
@@ -260,11 +263,12 @@ describe('a record from before there were books', () => {
     expect(ben.text()).toMatch(/You had 40 shares in it .* Its founder can sign its book/);
     ben.tap('ALL COMPANIES');
 
-    expect(ann.text()).toMatch(/You founded it\. Sign its book, and everybody keeps their shares \(Ann 60, Ben 40\)/);
+    expect(ann.text()).toMatch(/It says that you founded it, and whose its shares are \(Ann 60, Ben 40\)\. If that is right, sign its book/);
     expect(ann.tap('SIGN ITS BOOK')).toMatch(/^Sign the book of Old Co, with 60 for you, 40 for Ben\?/);
     expect(ann.tap('CONFIRM')).toMatch(/^Its book is signed, and hall is lent to it/);
     expect(ann.text()).toMatch(/Ann \(you\) \S+ 60 👤 Ben \S+ 40 .* WHO MAY DO WHAT 👤 Ben \S+ ✓ BUILD ✓ FLY/);
     expect(ann.member.rooms.get('hall')!.getMap('venture').size).toBe(0);
+    expect(ann.member.game.kept.get('ssf-venture-ledger')).toBe('[]');
     ann.member.meet(ben.member, 'hall');
     await pass(100);
     expect([ben.member.here(), ben.member.may()]).toEqual(['Old Co', 'build,fly']);
@@ -276,6 +280,10 @@ describe('a record from before there were books', () => {
     ann.tap('ALL COMPANIES');
     expect(ann.text()).toMatch(/Its book is signed\. Open 🚀 Old Co above to lend it this module again/);
     expect(ann.has('SIGN ITS BOOK')).toBe(false);
+    enter(ben, 'den');
+    ann.member.meet(ben.member, 'den');
+    for (let i = 0; i < 2; i += 1) ben.press({ companyAct: 'drop', id: 'vnt-1' }); // it isn't his module
+    expect(ben.member.rooms.get('den')!.getMap('venture').size).toBe(1);
     ann.sure('REMOVE THE RECORD');
     expect(ann.text()).not.toMatch(/OLD COMPANY RECORD/);
   });
@@ -293,6 +301,9 @@ describe('a record from before there were books', () => {
     // One whose shares don't come to 100 can't be signed.
     write(ann, { founderPub: ann.member.key, shares: { [ann.member.key]: 60 } });
     expect(ann.tap('SIGN ITS BOOK')).toMatch(/doesn't say whose all 100 shares are/);
+    // Nor one that is only a copy, which may be behind.
+    write(ann, { founderPub: ann.member.key, shares: { [ann.member.key]: 100 }, snapshotAt: 7 });
+    expect([ann.has('SIGN ITS BOOK'), ann.has('REMOVE THE RECORD')]).toEqual([false, true]);
     expect(ann.member.rooms.get('hall')!.getMap('venture').size).toBe(1);
   });
 

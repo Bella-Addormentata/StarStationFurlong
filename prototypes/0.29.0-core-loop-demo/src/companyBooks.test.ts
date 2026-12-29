@@ -177,6 +177,75 @@ describe('the book of a company', () => {
     cid.tend();
     expect(lines(cid, 'pub').map((line) => line.k).sort()).toEqual(['lent', 'made']);
     expect(cid.here()).toBe('Pub Ltd');
+    ann.tend();
+    expect(lying(ann)).toEqual([]);
+    let writes = 0;
+    ann.rooms.get('pub')!.on('update', () => (writes += 1));
+    await skip(10 * 60_000);
+    ann.tend();
+    expect(writes).toBe(0); // …for good
+    // Somebody who has heard only half of the room doesn't take what the other half says for left over.
+    const dan = await Member.make('Dan');
+    dan.enter('pub');
+    const part = dan.rooms.get('pub')!;
+    part.transact(() => cid.rooms.get('pub')!.getMap('company').forEach((line, id) => part.getMap('company').set(id, line)));
+    await settle();
+    dan.tend();
+    expect([dan.company(own)?.name, lines(dan, 'pub').length]).toEqual(['Pub Ltd', 2]);
+  });
+
+  it('is asked for again a minute after there was no link, and not before', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.let(co, ben, 'fly');
+    ann.let(co, ben); // he still has to hear of that
+    let tries = 0;
+    ann.as(({ books }) => books.setBookTransport(() => {
+      tries += 1;
+      return Promise.reject(new Error('OFF'));
+    }));
+    for (const ms of [0, 1000, 58_000]) {
+      await skip(ms);
+      ann.tend();
+      await settle();
+    }
+    expect(tries).toBe(1);
+    await skip(1000);
+    ann.tend();
+    expect(tries).toBe(2);
+  });
+
+  it('is closed again where its record opens too late', async () => {
+    const ann = await Member.make('Ann');
+    let [there, closed]: [() => void, number] = [() => {}, 0];
+    ann.as(({ books }) => books.setBookTransport(() => new Promise((resolve) => {
+      there = () => resolve({ doc: new Y.Doc(), close: async () => void (closed += 1) });
+    })));
+    const co = 'A'.repeat(42) + '0';
+    ann.as(({ books }) => books.lookFor(co));
+    await skip(31 * DAY);
+    ann.tend();
+    there();
+    await settle();
+    expect([closed, ann.as(({ books }) => books.isOpen(co))]).toEqual([1, false]);
+  });
+
+  it('is not lost where another window of the game keeps one, too', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const other = await Member.make('Ann', ann);
+    const [one, two] = [ann.found('One'), other.found('Two')];
+    const KEY = 'ssf-company-books';
+    ann.game.kept.set(KEY, other.game.kept.get(KEY)!);
+    ann.give(one, ben, 1);
+    await ann.reload();
+    expect([one, two].map((co) => ann.company(co)?.name)).toEqual(['One', 'Two']);
+  });
+
+  it('takes no line that is longer than the others read', async () => {
+    const ann = await Member.make('Ann');
+    const co = ann.found('Acme');
+    const said = Array.from({ length: 400 }, () => co);
+    expect(() => ann.sign(() => ({ line: { v: 1, k: 'gave', co, by: ann.key, at: 5, to: 'B'.repeat(43), as: 'Ben', of: [[co, 1, 1]], said } }))).toThrow(/more than one line/);
   });
 
   it('is looked for by a link that says which company it is', async () => {
@@ -218,11 +287,19 @@ describe('the book of a company', () => {
       await skip(1000);
     }
     ben.sign(({ book }) => book.askToHire(ben.company(all[0])!, ben.me(), ben.key, 'Ben'));
+    await skip(1000);
+    ann.rooms.get('hall')!.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.key });
+    ann.let(all[1], ben, 'fly'); // it isn't where something happened last that counts most
+    ann.meet(ben, 'hall');
+    await settle();
     ben.tend();
     await settle();
     const names = (member: Member): string[] => member.as(({ books }) => books.myCompanies().map(({ name }) => name));
-    expect(names(ben)).toEqual(['One', 'Five', 'Four', 'Three', 'Two']);
-    expect(all.map((co) => ben.records.has(co))).toEqual([true, false, true, true, true]);
+    expect(names(ben)).toEqual(['One', 'Two', 'Five', 'Four', 'Three']);
+    expect(all.map((co) => ben.records.has(co))).toEqual([true, true, false, true, true]);
+    // All five are kept on his computer.
+    await ben.reload();
+    expect(names(ben).length).toBe(5);
   });
 });
 
@@ -244,6 +321,7 @@ describe('a room', () => {
     cid.own('home').enter('home');
     expect([cid.here(), cid.may()]).toEqual([undefined, '']);
     cid.enter('hall');
+    expect([ann, ben].map((one) => one.as(({ books }) => books.lentTo('hall')?.name))).toEqual(['Acme', undefined]); // it isn't Ben's
     ann.lend(co, 'hall', false);
     ann.meet(cid, 'hall');
     await settle();
@@ -324,6 +402,23 @@ describe('what is new', () => {
     await allMeet([ann, ben, cid], co);
     expect(ann.news()).toEqual(['🚀 The shares of Acme sent you off: you are no manager any more.']);
   });
+
+  it('is told four at a time, and once also where nothing can be kept', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    for (let shares = 1; shares <= 6; shares += 1) {
+      ann.give(co, ben, shares);
+      await skip(10);
+    }
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    ben.enter('hall');
+    ann.meet(ben, 'hall');
+    await settle();
+    ben.game.browser.setItem = () => { throw new Error('FULL'); };
+    const news = ben.news();
+    expect([news.length, news[0], news[4]]).toEqual([5, '🚀 Ann gave you 1 share of Acme.', '🚀 …and 2 more about your companies, in VENTURES.']);
+    expect(ben.news()).toEqual([]);
+  });
 });
 
 it('a room\'s doc that is gone is written to no more', async () => {
@@ -335,4 +430,5 @@ it('a room\'s doc that is gone is written to no more', async () => {
   doc.destroy();
   ann.give(co, await Member.make('Ben'), 10);
   expect(Y.encodeStateAsUpdate(doc).length).toBe(before);
+  expect([ann.here(), ann.may()]).toEqual([undefined, '']); // …and it lets nobody do anything
 });

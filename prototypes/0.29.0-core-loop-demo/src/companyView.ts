@@ -181,7 +181,7 @@ function oldRecord(here: Here): string {
   const how = again
     ? `Its book is signed. ${here.mine ? 'Open 🚀 ' : 'Whoever has this module can open 🚀 '}${esc(again.name)} above to lend it this module again.`
     : isFounder
-      ? `You founded it. Sign its book, and everybody keeps their shares (${split}) and may build and fly in its modules as before.`
+      ? `It says that you founded it, and whose its shares are (${split}). If that is right, sign its book: everybody keeps their shares, and may build and fly in its modules as before.`
       : 'Its founder can sign its book, in the module where they founded it. Then everybody keeps their shares.';
   return `${heading('OLD COMPANY RECORD')}
     ${small(`This module has a record of 🚀 <b>${esc(old.name)}</b> from before companies had a signed book. Anybody could write one, so it opens nothing any more. ${how}`)}
