@@ -103,6 +103,14 @@ chia-sdk-types = { version = "0.39", optional = true }
 # hands out but does not re-export. Already in the graph through it.
 chia-consensus = { version = "0.54", optional = true }
 chia-sdk-signer = { version = "0.39", optional = true }
+# 🤝 The text form of an offer, `offer1…`, as every Chia wallet writes it
+# (chia_offer/text.rs): deflated against a dictionary of Chia's own puzzles.
+# chia-sdk-driver has it behind `offer-compression`, but with zlib-ng, whose C
+# needs cmake on every machine that builds the node. zlib-rs is the same in
+# Rust. Both are in the lockfile already, chia-puzzles through chia-sdk-driver
+# and flate2 through librqbit.
+chia-puzzles = { version = "0.20", optional = true }
+flate2 = { version = "1.1.4", optional = true, default-features = false, features = ["zlib-rs"] }
 # S-0 step 2 (#231 D1; plan §6/§14): the chain lane reaches Chia FULL-NODE PEERS
 # over the light-wallet protocol — TLS websockets to port 58444 — instead of
 # an HTTPS gateway (its client crate left with it; nothing here names a
@@ -205,6 +213,7 @@ chia-read = [
 chia-publish = [
     "chia-read",
     "dep:chia-bls", "dep:chia-sdk-utils", "dep:chia-sdk-driver", "dep:chia-sdk-signer",
+    "dep:chia-puzzles", "dep:flate2",
     "dep:bip39", "dep:windows-sys",
     "dep:security-framework", "dep:security-framework-sys", "dep:core-foundation",
 ]

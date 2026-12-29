@@ -675,6 +675,37 @@ async fn records_from(client: &impl ChainAccess, puzzle_hash: Bytes32, min_amoun
     Ok((gathered.into_records(), partial))
 }
 
+/// The coins of these ids, spent ones too, each in its latest record, and
+/// the lowest height a page was judged at. A listing cut short is no answer
+/// and fails, in words for the player: what it leaves out would read as a
+/// coin that was never made.
+#[cfg(feature = "chia-publish")]
+pub(crate) async fn records_named(client: &impl ChainAccess, ids: Vec<Bytes32>) -> Result<(HashMap<Bytes32, CoinRecord>, Option<u32>)> {
+    let mut gathered = PagedRecords::default();
+    let mut judged: Option<u32> = None;
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_FAUCET_PAGES {
+        let page = client
+            .coin_records_by_names(ids.clone(), true, cursor.take())
+            .await
+            .map_err(|e| anyhow!("the chain could not be asked: {e}"))?;
+        gathered.fold(page.records);
+        judged = match (judged, page.judged_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match page.next_cursor {
+            Some(next) if page.truncated => cursor = Some(next),
+            _ if page.truncated => break,
+            _ => {
+                let records = gathered.into_records().into_iter().map(|r| (r.coin.coin_id(), r)).collect();
+                return Ok((records, judged));
+            }
+        }
+    }
+    Err(anyhow!("the chain gave only a part of its answer"))
+}
+
 /// The unspent coins of the dish `params` that can pay for a claim: those
 /// that hold its price ([`FaucetParams::price`]) or more. This is every
 /// listing of a dish. The address is public and anybody can pay to it, and
@@ -1140,6 +1171,8 @@ fn wallet_part(
         "your wallet holds more coins than the dish lists (cut short); giving uses the ones it read".into()
     } else if spending {
         "a spend from your wallet is still confirming (about a minute); giving waits for it".into()
+    } else if !wallet.owned.is_empty() && wallet.spendable.is_empty() {
+        "all of it lies in offers of yours that still stand; giving waits for them to end".into()
     } else {
         String::new()
     };
@@ -1415,7 +1448,7 @@ async fn give(
         return Err(anyhow!("your wallet is empty; fund it first (the dish takes, it does not lend)"));
     }
     if wallet.spendable.is_empty() {
-        return Err(anyhow!("a spend from your wallet is still confirming (about a minute); give again after it lands"));
+        return Err(anyhow!("{}; give again after that", crate::chia_publish::WALLET_LEASE.why_held(wallet.owned.iter())));
     }
     let paying = wallet.spendable.iter().filter(|c| gives(c) > 0).count();
     let reach = give_reach(&wallet.spendable);
@@ -2159,10 +2192,12 @@ mod tests {
         let split = view(split_coins(ph), false);
         let cut_short = view(vec![coin(1, TXCH)], true);
         let empty = view(vec![], false);
+        let on_offer = WalletView { spendable: vec![], ..view(vec![coin(1, TXCH)], false) };
         let main = |ready: bool, jar_empty: bool| Dish { least: PRICE, ready, empty: jar_empty, gives: false };
         let t11 = |ready: bool, jar_empty: bool| Dish { gives: true, ..main(ready, jar_empty) };
         // (wallet, spending, ready, jar empty, testnet11's note, mainnet's note)
-        let cases: [(&WalletView, bool, bool, bool, &str, &str); 7] = [
+        let cases: [(&WalletView, bool, bool, bool, &str, &str); 8] = [
+            (&on_offer, false, false, true, "all of it lies in offers of yours that still stand; giving waits for them to end", ""),
             (&funded, true, false, true, "a spend from your wallet is still confirming (about a minute); giving waits for it", ""),
             (&funded, false, false, true, "", ""),
             (&split, false, false, false, "consolidate it to give more at once", ""),
