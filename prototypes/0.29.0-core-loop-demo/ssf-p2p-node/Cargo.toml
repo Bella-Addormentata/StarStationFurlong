@@ -21,6 +21,11 @@ iroh-mainline-address-lookup = "0.4"
 # with the library the address lookup above already brings in (no new crate in
 # the lock, one more line under this package).
 n0-mainline = "0.5"
+# 📞 A look at a computer's address record on the DHT (calls.rs) reads it with
+# the library that wrote it: the record is a pkarr packet, and iroh hands on
+# no way to open one (no new crate in the lock, one more line under this
+# package).
+iroh-dns = "1"
 # Zero-hint same-LAN discovery (bare room key resolves on the local network, no internet needed).
 iroh-mdns-address-lookup = "0.4"
 # 📦 The blob lane (media plan §4 step 1): a room member's file as a BLAKE3

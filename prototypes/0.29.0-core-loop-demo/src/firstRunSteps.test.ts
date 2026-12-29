@@ -436,6 +436,50 @@ describe('main.ts: the title is wired to the search', () => {
     expect(connected).not.toContain('isReportEcho(');
   });
 
+  it('a computer that the node does not call for now counts as one that does not answer, and no dial is said to have failed', () => {
+    // 📞 The node calls a computer again only where a call pays, and looks
+    // for it on the DHT otherwise (ssf-p2p-node/src/calls.rs). A page that
+    // names such a computer for the first time is told `failed` with the
+    // mark `not_called`: the title must stop counting it as being dialed, and
+    // there is no dial to show as failed nor a router to give advice about.
+    const handler = main.slice(main.indexOf('function noteBridgeEnvelope('), main.indexOf('/** 🛰️ Where the welcome mark is kept'));
+    const tally = handler.indexOf('noteDial(firstRunDial, status.target, status.status);');
+    const bound = handler.indexOf('noteDial(boundDial, status.target, status.status);');
+    const failed = handler.indexOf('} else if (status.status === "failed") {');
+    const mark = handler.indexOf('if (status.not_called === true) return;', failed);
+    // Both titles count it first, as they count a dial that gave up.
+    expect(tally).toBeGreaterThan(-1);
+    expect(bound).toBeGreaterThan(tally);
+    expect(failed).toBeGreaterThan(bound);
+    // Then nothing more: not the row that says FAILED, not the phone's line.
+    expect(mark).toBeGreaterThan(failed);
+    expect(handler.indexOf('`FAILED → ${shortTarget} (see node log)`', failed)).toBeGreaterThan(mark);
+    expect(handler.indexOf('isReportEcho(', failed)).toBeGreaterThan(mark);
+    expect(handler.indexOf('logToPhoneSystem(', failed)).toBeGreaterThan(mark);
+    // The page goes by the mark, never by the node's words.
+    expect(handler).not.toContain('not called for now');
+    // The node's side: the one field, on the one word that no dial stands behind.
+    const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
+    expect(node).toContain('body["not_called"] = serde_json::Value::Bool(true);');
+    expect(node).toContain('Owed::NotCalled => Some(("failed", calls::NOT_CALLED, true)),');
+    expect(node).toContain('Owed::AlreadyLinked => Some(("connected", "already linked", false)),');
+  });
+
+  it('a computer that is not called for now goes from the ones being dialed to the ones that do not answer', () => {
+    const t = newDialTally();
+    noteDial(t, 'a', 'dialing');
+    noteDial(t, 'b', 'dialing');
+    // What the page does with the node's word, whatever mark it carries.
+    noteDial(t, 'a', 'failed');
+    expect([...t.dialing]).toEqual(['b']);
+    expect([...t.failed]).toEqual(['a']);
+    const said = (): string | undefined =>
+      line(firstRunSteps(up({ dialing: t.dialing.size, failed: t.failed.size, linked: t.linked }), ROOM), 'dial')?.text;
+    expect(said()).toBe(`Dialing 1 computer that holds ${ROOM}…`);
+    noteDial(t, 'b', 'failed');
+    expect(said()).toBe('No answer from 2 computers yet. Your computer keeps trying.');
+  });
+
   it('the title reads only a node that answers now, and is told of one that stopped', () => {
     const facts = between('function firstRunFactsNow(): FirstRunFacts {', '\n}\n');
     expect(facts).toContain('const fp = localNodeLive ? localFingerprint : null;');

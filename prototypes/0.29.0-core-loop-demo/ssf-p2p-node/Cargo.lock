@@ -6356,6 +6356,7 @@ dependencies = [
  "igd-next",
  "iroh",
  "iroh-blobs",
+ "iroh-dns",
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
  "libc",
