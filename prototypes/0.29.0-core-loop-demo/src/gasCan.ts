@@ -17,7 +17,7 @@
  * Pure: no DOM, no docs. Pinned by gasCan.test.ts.
  */
 
-import { cargoList, type Cargo } from './cargo';
+import { cargoList, cargoPiles, type Cargo } from './cargo';
 import { CRATE_LIMIT, isCan, type Crate } from './crates';
 import { TANK_COLOR, TANK_NAMES, type TankFor } from './hullTank';
 import { FUEL_PER_ICE } from './iceFuel';
@@ -61,6 +61,14 @@ export const fluidsIn = ({ ore }: Pick<Inside, 'ore'>): FluidInfo[] => FLUIDS.fi
  *  loadLimit). One that is full weighs as much as a full crate. */
 export const canLoad = (ore: Cargo): number => FLUIDS.reduce((sum, { kind, each }) => sum + Math.ceil(fluidOf(ore, kind) / each), 0);
 
+/** A count without what goes into gas cans. (That is in a crate that nobody sees, 🏷️ where somebody paid
+ *  with it.) */
+export const withoutFluids = (cargo: Cargo): Cargo => {
+  const rest = { ...cargo };
+  for (const { kind } of FLUIDS) delete rest[kind];
+  return rest;
+};
+
 /** How much more of one goes into a can, on a ship that can carry so many `units` more: none while
  *  there is something else in it, or it owes something else. (What it owes of this one goes in on
  *  top: that is out of it already, and elsewhere.) */
@@ -84,6 +92,9 @@ export const fluidWords = (kind: Fluid, units: number): string => `${units.toLoc
 
 /** "1,000 hydrogen and 20 water"; '' for nothing. */
 export const fluidList = (ore: Cargo): string => listed(fluidsIn({ ore }).map(({ kind }) => fluidWords(kind, fluidOf(ore, kind))));
+
+/** All of it in words, whether it goes into crates or into cans: "4 copper ore and 200 oxygen". */
+export const goodsList = (cargo: Cargo): string => listed([...cargoPiles(cargo), ...fluidsIn({ ore: cargo }).map(({ kind }) => fluidWords(kind, fluidOf(cargo, kind)))]);
 
 /** What is in a crate, or a can, in words. */
 export const contentsOf = ({ id, ore }: Pick<Crate, 'id' | 'ore'>): string => (isCan(id) ? fluidList(ore) : cargoList(ore));

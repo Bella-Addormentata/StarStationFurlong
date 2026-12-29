@@ -14,16 +14,15 @@ import type { CargoKind } from './cargo';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, payFor, sendTo, takeAway } from './cratesHere';
-import type { AtCrate } from './cratesHere';
+import type { AtCrate, FindSpot } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
-import { buyAt, canBuy, offersAt } from './dealHere';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { asOreCount, noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
-import { NOT_SOLD, wantsOf } from './stallPanel';
+import { buyingAt } from './stallUI';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
 
@@ -36,6 +35,8 @@ export interface CrateUIDeps {
   people(): readonly Named[];
   /** 📮 The stops to pick from where it goes (freightHere.ts). */
   stops(): readonly Place[];
+  /** A free spot near the player, for one of their own (spawnSpot.ts). */
+  find: FindSpot;
   /** May the player edit the room? */
   editsRoom(): boolean;
   /** Why the player can't pick it up, crate and all, in their arms or with their jack, or null
@@ -92,12 +93,8 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   };
 }
 
-export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
-  const moving = movingAt({ left, editsRoom });
-  /** 🏷️ Why nothing was bought with the last button, if so. */
-  let notSold = '';
-  /** How often the player has left the panel: a press that still waits for its turn then buys nothing. */
-  let gone = 0;
+export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+  const [moving, sale] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find })];
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -106,11 +103,11 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
       // (Somebody else took it away, or its record makes no sense.)
       if (!crate) return panelTitle('📦 CRATE') + panelLine('Nothing says whose this one is, so it stays shut.');
       const why = stays();
-      const [state, ship] = [moving.state(crate), left()];
+      const state = moving.state(crate);
       return cratePanelHtml({
         ...state,
-        refused: notSold || state.refused,
-        deals: offersAt(crate).map((offer) => ({ ...offer, most: canBuy(offer, ship) })),
+        refused: sale.refused() || state.refused,
+        deals: sale.deals(crate),
         people: isMine(crate) ? people() : [],
         stops: stops(),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
@@ -118,14 +115,8 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
       });
     },
     async press(what) {
-      notSold = '';
-      const before = gone;
-      await moving.press(itemId, what);
-      const wants = wantsOf(what);
-      if (wants) {
-        const bought = await buyAt(itemId, wants, left, () => gone === before);
-        if (typeof bought === 'string') notSold = bought === 'gone' ? NOT_SOLD : moveRefusal(bought);
-      } else if (what === 'away') takeAway(itemId, editsRoom());
+      await Promise.all([moving.press(itemId, what), sale.press(what)]);
+      if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
         const who = whoIsMeant(what.slice('for:'.length), people(), crateOf(itemId)?.label.opens);
@@ -145,7 +136,7 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
     unmount() {
       panel.unmount();
       moving.leave();
-      gone++;
+      sale.leave();
     },
   };
 }

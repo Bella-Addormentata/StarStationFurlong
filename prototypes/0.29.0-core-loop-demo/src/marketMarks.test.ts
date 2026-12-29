@@ -12,7 +12,8 @@ import { bindCratesDoc, crateKind, noteCrateCount, writeCrate } from './cratesDo
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem } from './furnitureDoc';
 import { priceOf, type GoodKind, type Listing } from './market';
-import { forgetMarksForTest, markOf, noteLooked, stockHere, tendMarks, unitsHere } from './marketMarks';
+import { unitsHere } from './dealHere';
+import { forgetMarksForTest, markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre } from './ore';
 
@@ -54,6 +55,7 @@ describe('what stands in a room', () => {
     put('ann-key', { ice: 30, iron: 5 });
     put('ann-key', { ice: 12 });
     put('ann-key', { oxygen: 700 }, 'can');
+    put('ann-key', { oxygen: 80 }, 'can', [{ key: 'bo-key', name: 'Bo' }]);
     put('ann-key', { ice: 9 }, 'sack');
     put('ann-key', { ice: 7 }, 'crate', [{ key: 'bo-key', name: 'Bo' }]);
     put('bo-key', { ice: 50 });

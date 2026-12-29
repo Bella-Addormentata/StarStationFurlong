@@ -18,7 +18,8 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurniture
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { inArms, readPack, waiting } from './orePack';
-import { keepPackAppUp, outRefusal, packPageHtml, renderPackApp } from './packApp';
+import { outRefusal } from './cratePanel';
+import { keepPackAppUp, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
 import { bindSwapsDoc, noteMade } from './swapsDoc';
 import { movePart, swapWith, swaps, type Swap } from './swapsHere';
@@ -451,17 +452,26 @@ describe('the page as it is on the phone', () => {
       return of;
     });
     phone().show();
-    expect(reads()).toContain('PAID FOR YOUR GOODS 5 ice and 3 steel beams. Others bought from your crates here. Building materials go into crates of your own that stand on the floor here. TAKE IT');
+    expect(reads()).toContain('PAID FOR YOUR GOODS 5 ice and 3 steel beams. Others bought from you here. Building materials go into crates of your own that stand on the floor here. TAKE IT');
     await press('empty:paid');
     // (There is no crate of theirs for the beams yet.)
     expect([readPack(), crateOf(till!)?.ore, reads().includes('PAID FOR YOUR GOODS 3 steel beams.')]).toEqual([oreOf({ iron: 20, ice: 5 }), { ...noOre(), beam: 3 }, true]);
     writeCrate('crate-1', { by: ann, at: 1, opens: [] }, { id: 'crate-1', kind: 'cargo-crate', pos: { x: 1, z: 1 }, rot: 0, movable: true });
     await press('empty:paid');
     expect([crateOf('crate-1')?.ore, crateOf(other!)?.ore, reads().includes('PAID FOR')]).toEqual([{ ...noOre(), beam: 3 }, { ...oreOf({ ice: 5 }), beam: 3 }, false]);
-    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 50 }));
-    noteCrateCount(till!, 'other', { in: { ...oreOf({ ice: 6 }), beam: 3 }, out: noOre() });
+    // 🛢️ What goes into tanks goes into a gas can of theirs.
+    noteCrateCount(till!, 'other', { in: { ...oreOf({ ice: 5 }), beam: 3, carbondioxide: 60 }, out: noOre() });
     phone().show();
-    expect(reads()).toContain('PAID FOR YOUR GOODS 1 ice. Others bought from your crates here. Your pack is full.');
+    expect(reads()).toContain('PAID FOR YOUR GOODS 60 CO₂. Others bought from you here. 🛢️ CO₂ goes into gas cans of your own here. TAKE IT');
+    writeCrate('can-1', { by: ann, at: 1, opens: [] }, { id: 'can-1', kind: 'gas-can', pos: { x: 2, z: 1 }, rot: 0, movable: true });
+    await press('empty:paid');
+    expect([crateOf('can-1')?.ore, crateOf(till!)?.ore.carbondioxide]).toEqual([{ ...noOre(), carbondioxide: 50 }, 10]);
+    noteCrateCount('can-1', 'other', { in: noOre(), out: { ...noOre(), carbondioxide: 50 } });
+    await press('empty:paid');
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 50 }));
+    noteCrateCount(till!, 'other', { in: { ...oreOf({ ice: 6 }), beam: 3, carbondioxide: 60 }, out: noOre() });
+    phone().show();
+    expect(reads()).toContain('PAID FOR YOUR GOODS 1 ice. Others bought from you here. Your pack is full.');
   });
 
   it('🗄️ shows the way to a drawer, and empties one that was put away', async () => {

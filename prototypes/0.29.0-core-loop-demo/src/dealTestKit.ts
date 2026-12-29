@@ -15,6 +15,7 @@ async function codeOf() {
   const deal = await import('./dealHere');
   const cratesDoc = await import('./cratesDoc');
   const cratesHere = await import('./cratesHere');
+  const gasCanHere = await import('./gasCanHere');
   const croupier = await import('./croupier');
   const furnitureDoc = await import('./furnitureDoc');
   const moduleBuildDoc = await import('./moduleBuildDoc');
@@ -26,7 +27,7 @@ async function codeOf() {
   const market = await import('./market');
   const marks = await import('./marketMarks');
   croupier.setRoomStateArrivedCheck(() => true);
-  return { deal, cratesDoc, cratesHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks };
+  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 
@@ -92,6 +93,16 @@ export class Trader {
     this.as(({ cratesDoc, crates, ore }) => {
       cratesDoc.writeCrate(id, { by: { key: this.key, name: this.name }, at: n, opens }, { id, kind: 'cargo-crate', pos: { x: n % 9, z: 1 }, rot: 0, movable: true, ...(bay && { bay }) });
       cratesDoc.noteCrateCount(id, `s${n}`, { ...crates.noCount(), in: { ...ore.noOre(), ...holds } });
+    });
+    return id;
+  }
+  /** 🛢️ …or a gas can. */
+  can(holds: Partial<Record<GoodKind, number>> = {}, opens: CrateLabel['opens'] = []): string {
+    const n = made++;
+    const id = `can-c${n}`;
+    this.as(({ cratesDoc, crates, ore }) => {
+      cratesDoc.writeCrate(id, { by: { key: this.key, name: this.name }, at: n, opens }, { id, kind: 'gas-can', pos: { x: n % 9, z: 2 }, rot: 0, movable: true });
+      if (Object.keys(holds).length > 0) cratesDoc.noteCrateCount(id, `s${n}`, { ...crates.noCount(), in: { ...ore.noOre(), ...holds } });
     });
     return id;
   }

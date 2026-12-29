@@ -10,16 +10,12 @@
  * Pinned by marketMarks.test.ts.
  */
 
-import type { Cargo } from './cargo';
-import { isCan, type Crate } from './crates';
-import { crates } from './cratesDoc';
 import { roomStateHere } from './croupier';
-import { leftHere } from './dealHere';
+import { leftHere, unitsHere } from './dealHere';
 import { getIdentityPub } from './keypair';
 import { GOODS, listingKey, type GoodKind, type Listing } from './market';
 import type { Mark } from './marketList';
 import { buildRoomId } from './moduleBuildDoc';
-import { isStock } from './stall';
 
 /** Of a listing, what it takes to look for it. */
 type Sought = Pick<Listing, 'seller' | 'id' | 'good' | 'until'> & { room: string };
@@ -80,12 +76,6 @@ export function markOf(listing: Pick<Listing, 'seller' | 'id' | 'good' | 'place'
   const note = read().get(listingKey(listing));
   return note?.good === listing.good && note.room === listing.place.room ? note.mark : null;
 }
-
-/** What stands in this room of a player's own, that they sell out of. */
-const standing = (owner: string): Crate[] => crates().filter((one) => one.label.by.key === owner && (isStock(one) || (one.stands && isCan(one.id))));
-
-const unitsIn = (ore: Cargo, kind: GoodKind): number => ore[kind] ?? 0;
-export const unitsHere = (owner: string, kind: GoodKind): number => standing(owner).reduce((sum, { ore }) => sum + unitsIn(ore, kind), 0);
 
 /** All that the player has here to sell. */
 export const stockHere = (): Array<{ kind: GoodKind; units: number }> => {
