@@ -3900,7 +3900,7 @@ async fn handle_wt_connection_inner(
                                 // is dialed when that says something new
                                 // (calls.rs).
                                 let may = needs_dial
-                                    && may_call(&hub_clone, target_pub_key, &envelope.room, || calls::How {
+                                    && may_call(&hub_clone, &iroh_clone, target_pub_key, &envelope.room, || calls::How {
                                         room: envelope.room.clone(),
                                         relays: envelope.iroh_relay_urls.clone().filter(|hints| !hints.is_empty()).unwrap_or_else(|| hub_clone.configured_relays.clone()),
                                         addrs: envelope.iroh_direct_addrs.clone().unwrap_or_default(),
@@ -3973,7 +3973,7 @@ async fn handle_wt_connection_inner(
                                 };
                                 // 📞 By the same rule as the first one (calls.rs).
                                 let may = needs_dial
-                                    && may_call(&hub_clone, mk, &envelope.room, || calls::How {
+                                    && may_call(&hub_clone, &iroh_clone, mk, &envelope.room, || calls::How {
                                         room: envelope.room.clone(),
                                         relays: mh.iroh_relay_urls.clone().unwrap_or_default(),
                                         addrs: mh.iroh_direct_addrs.clone().unwrap_or_default(),
@@ -4351,17 +4351,24 @@ fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.remote_peers.contains_key(peer))
 }
 
-/// 📞 May a call begin to `target`, which a page or the mesh names in `room`
-/// and which is not linked (calls.rs)? `how` is what it is named with.
-fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
+/// 📞 May a call begin to `target`, which a page names in `room` and which is
+/// not linked there (calls.rs)? `how` is what it is named with. 🛰️ At the end of
+/// a call that nobody answers the beacons of the welcome room are asked for
+/// ([`beacon_fallback`]). Where none begins, they are asked for here.
+fn may_call(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
     #[cfg(feature = "chia-read")]
     let awaited = knock_awaited(hub, room);
     #[cfg(not(feature = "chia-read"))]
     let awaited = {
-        let _ = room;
+        let _ = (room, iroh_ep);
         false
     };
-    hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some()
+    let may = hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some();
+    #[cfg(feature = "chia-read")]
+    if !may {
+        beacon_fallback(hub, iroh_ep, room);
+    }
+    may
 }
 
 /// 📞 Whether the computer `peer` is still looked for in `room_id`
@@ -5702,10 +5709,11 @@ async fn dial_peer_inner(
         // those whose BEACON is lit instead (D7), its public entry points
         // this era, by node id through the DHT, so the room is reached
         // through any of them and its relay — additive, only after the pass's
-        // own hints failed, since the beacon hint is anyone's to fill. A pass
-        // that names nobody, as the one that ships in the game, begins no
-        // dial that could end here: for a newcomer with it the room's list
-        // asks (`beacons_too` in room_list.rs).
+        // own hints failed, since the beacon hint is anyone's to fill. Where
+        // no dial begins, none ends here. A page that names somebody who is
+        // not called for now asks by that (`may_call`), and for one that names
+        // nobody, as a newcomer's, the room's list asks (`beacons_too` in
+        // room_list.rs).
         beacon_fallback(&hub, &iroh_ep, &room_id);
     }
 
@@ -5760,11 +5768,12 @@ pub(crate) fn rest_the_beacons(hub: &HubState) {
 /// room ([`chia_publish::serves_welcome_room`]). Nothing at all while Chia is off
 /// on this computer (chia_strict.rs).
 ///
-/// Asked for at the end of a dial there that nobody answered, save one to a
-/// computer on the room's list or one dialed for its beacon. And by that list,
-/// where it leads nowhere, for a page that dials nobody there by itself, as a
-/// newcomer's (room_list.rs `beacons_too`). How often it reads, and whom it
-/// dials first: beacon_reads.rs.
+/// Asked for where a page names a computer there: at the end of the call to it
+/// that nobody answered, and at once where none begins ([`may_call`]). At the
+/// end of any other dial there that nobody answered, save one to a computer on
+/// the room's list or one dialed for its beacon. And by that list, where it
+/// leads nowhere, for a page that names nobody, as a newcomer's (room_list.rs
+/// `beacons_too`). How often it reads, and whom it dials first: beacon_reads.rs.
 #[cfg(feature = "chia-read")]
 pub(crate) fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str) {
     if !is_the_welcome_room(hub, room_id) {

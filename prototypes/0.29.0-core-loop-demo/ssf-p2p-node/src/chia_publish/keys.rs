@@ -849,12 +849,13 @@ mod tests {
     /// that its computer lets others into the welcome room, so one that has not
     /// got the room writes none. The beacons are read while a page waits for a
     /// way into that room, and into no other: at the end of a dial that no list
-    /// began, and by the room's list where it leads nowhere. How often, and in
-    /// which order the computers are dialed, beacon_reads.rs says each time, and
-    /// it is told what came of it. They are dialed as the ones on the room's list
-    /// are, so that such a dial does not end at the beacons again, as unvetted
-    /// members of the room, and none any more once nobody waits. A reading of
-    /// text, like the pins above: a lit beacon is met on a real chain alone.
+    /// began, where a page names a computer that is not called for now, and by
+    /// the room's list where it leads nowhere. How often, and in which order the
+    /// computers are dialed, beacon_reads.rs says each time, and it is told what
+    /// came of it. They are dialed as the ones on the room's list are, so that
+    /// such a dial does not end at the beacons again, as unvetted members of the
+    /// room, and none any more once nobody waits. A reading of text, like the
+    /// pins above: a lit beacon is met on a real chain alone.
     #[test]
     fn beacons_are_read_while_there_is_no_way_into_the_welcome_room() {
         let publish = lf(include_str!("../chia_publish.rs"));
@@ -913,8 +914,9 @@ mod tests {
                 lines.push((name, found));
             }
         }
-        assert_eq!(lines, [("chia_resolve.rs".to_string(), [0, 0, 0, 1]), ("main.rs".to_string(), [2, 2, 2, 1]), ("room_list.rs".to_string(), [1, 0, 0, 0])]);
+        assert_eq!(lines, [("chia_resolve.rs".to_string(), [0, 0, 0, 1]), ("main.rs".to_string(), [3, 2, 2, 1]), ("room_list.rs".to_string(), [1, 0, 0, 0])]);
         assert_eq!(code_lines(item(&main, "\nasync fn dial_peer_inner("), "beacon_fallback("), ["beacon_fallback(&hub, &iroh_ep, &room_id);"]);
+        assert!(item(&main, "\nfn may_call(").ends_with("\n    if !may {\n        beacon_fallback(hub, iroh_ep, room);\n    }\n    may"), "a page's naming, where no call begins");
         let list = lf(include_str!("../room_list.rs"));
         let list = code(&list);
         assert_eq!(code_lines(list, "beacons_too("), [

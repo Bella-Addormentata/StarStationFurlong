@@ -129,16 +129,18 @@
 //! comes, on a DHT of this computer's own, and the node's times run sixty
 //! times as fast. Each is called once. When nobody answered, no call begins
 //! again, however often the page names them: the node looks at their address
-//! records instead. A computer of the room that says one of them is in the
+//! records instead. Where one of them is named in the welcome room, the node
+//! comes to read the beacons on the Chia chain, as it does at the end of a call.
+//! A computer of the room that says one of them is in the
 //! room is still heard, and that one is dialed. Then the one that was off
 //! starts and puts its record on the DHT: the node's next look sees it, and
 //! the two are linked.
 //!
-//! And one holds that a node comes to read the beacons on the Chia chain for a
-//! newcomer whom the welcome room's list leads nowhere, and for no other room.
-//! The pass that ships in the game names that room and no computer, and until
-//! then a node came to it only at the end of a dial that no list had begun:
-//! since v0.62.0 a newcomer has none.
+//! And one holds that a node comes to read the beacons for a newcomer whom the
+//! welcome room's list leads nowhere, and for no other room. The pass that ships
+//! in the game names that room and no computer, and until then a node came to it
+//! only at the end of a dial that no list had begun: since v0.62.0 a newcomer
+//! has none.
 //!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
@@ -226,6 +228,9 @@ const ELSEWHERE: &str = "home-dial-landed-elsewhere";
 /// A room that nobody online has, and that two players wait for.
 #[cfg(feature = "chia-read")]
 const BOTH_WAIT: &str = "home-dial-landed-both-wait";
+/// One more, which is the welcome room by its key.
+#[cfg(feature = "chia-read")]
+const WELCOME: &str = "home-dial-landed-welcome";
 
 /// How long a node may take to start its HTTP API.
 const START_BOUND: Duration = Duration::from_secs(60);
@@ -1814,6 +1819,11 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 ///    was not its room's, and it heard nothing of its end. What they are told
 ///    is `failed` with the mark that no dial stands behind it, which the end
 ///    of a real call does not carry.
+///    🛰️ A page in the welcome room names the one that never comes as well. It
+///    has the room from before, and nobody is there. The beacons are read at the
+///    end of a call there, and none begins: the node comes to them at the page's
+///    naming (`may_call` in src/main.rs), and not before, since the room's list
+///    leaves them to a page that names somebody.
 /// 2. Another computer of the room says that the one that never comes is in
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
@@ -1903,6 +1913,29 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         }
         elsewhere.leave();
         late_page.leave();
+
+        // 🛰️ The one that never comes is named in the welcome room too, by a
+        // page that has the room from before: with a record of this computer
+        // and one of that computer, both of this month. The room's list says
+        // by which name it is there, and leads nowhere. Chia is off here, and
+        // the node says so at the place where it would read the beacons.
+        #[cfg(feature = "chia-read")]
+        {
+            let mut in_welcome = Page::open_in(WELCOME, "the page in the welcome room", &node_fp).await;
+            in_welcome.write(state_of_a_room_called(NAME)).await;
+            for (node_id, days) in [(node_fp.node_id.as_str(), 1), (never_id.as_str(), 2)] {
+                in_welcome.write(holder_record(node_id, Duration::from_secs(days * 24 * 60 * 60))).await;
+            }
+            in_welcome.ask(None).await;
+            assert!(in_welcome.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_some(), "{}", failure("the node did not take the room that the page has"));
+            in_welcome.hand_cap(&welcome_rooms_key(), true).await;
+            node.says(&node_dir, &format!("Room list: room {WELCOME}: {ON_THE_LIST}"), LIST_BOUND);
+            let beacons = "ChiaHub beacons: there is no way into room";
+            assert!(!node_dir.text().contains(beacons), "{}", failure("the beacons were to be read before the page had named anybody"));
+            in_welcome.ask_naming_all(&[never_id.as_str()]).await;
+            node.says(&node_dir, &format!("{beacons} {WELCOME} now"), LINK_BOUND);
+            in_welcome.leave();
+        }
 
         // 2. A computer of the room says that the one that never comes is in
         // the room: that is dialed, whatever its last call came to.

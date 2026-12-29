@@ -53,14 +53,13 @@
 //!   find each other by what they pass on, and one link to another group makes
 //!   them one, of any size ([`crate::choose_neighbors`]).
 //!
-//! **The welcome room has a second way in**, for a page that the list leads
-//! nowhere and that dials nobody there by itself, as a newcomer's: the beacons
-//! on the Chia chain, by which computers say that they are a door into that
-//! room. They are read where the list names nobody else, and after
-//! [`BEACONS_AFTER`] where nobody on it let this computer in
-//! ([`Turn::beacons_too`]). The pass that ships in the game names the room and no
-//! computer, so a newcomer's page asks for no dial at whose end they would be
-//! read ([`crate::beacon_fallback`]).
+//! **The welcome room has a second way in**: the beacons on the Chia chain, by
+//! which computers say that they are a door into that room. A page that waits
+//! for the room and names a computer there has them read by that
+//! ([`crate::beacon_fallback`]). The pass that ships in the game names the room
+//! and no computer, so for a newcomer's page they are read by the list, where it
+//! names nobody else, and after [`BEACONS_AFTER`] where nobody on it let this
+//! computer in ([`Turn::beacons_too`]).
 //!
 //! **What is everybody's** has a list like a room: the lobby chat, and the board
 //! of the market (`ChiaRoomCap::commons`). Its key ships in the game, so each
@@ -1093,22 +1092,22 @@ impl Turn {
     /// 🛰️ Are the beacons to be asked for too, after a read of the list at `now`?
     /// They are read for the welcome room alone, and only now and then
     /// ([`crate::beacon_fallback`]). Here they are asked for by a page that waits
-    /// for the room and dials nobody there by itself: at once where no `others`
+    /// for the room and names nobody there by itself: at once where no `others`
     /// stand on the list, and else after [`BEACONS_AFTER`].
     ///
     /// Not for a page that does: where its copy of the room names another
-    /// computer of the last month, it dials that one while its player is in the
-    /// room, and such a dial ends at the beacons by itself. While its player is
+    /// computer of the last month, it names that one while its player is in the
+    /// room, and the beacons are asked for by that. While its player is
     /// elsewhere, the game only keeps the room open in the background, and
     /// nobody waits for it.
     ///
     /// But a page that was let in by a computer whose own record does not count
-    /// still waits for the room ([`Copy::counts`]), and dials nobody whom its
-    /// copy names. What tells it from the first is that this computer has no
-    /// record of its own yet, though it is `listed`.
+    /// still waits for the room ([`Copy::counts`]), and says nothing there, so it
+    /// names none of those in its copy. What tells it from the first is that
+    /// this computer has no record of its own yet, though it is `listed`.
     fn beacons_too(&self, others: bool, listed: bool, now: Instant) -> bool {
-        let dials = self.copy.state && self.copy.names_others && (self.copy.holds() || !listed);
-        !dials && self.seeking.is_some_and(|since| !others || now >= since + BEACONS_AFTER)
+        let names = self.copy.state && self.copy.names_others && (self.copy.holds() || !listed);
+        !names && self.seeking.is_some_and(|since| !others || now >= since + BEACONS_AFTER)
     }
 
     /// How long after a read of the list at `now` it is read again: every
@@ -2406,10 +2405,10 @@ mod tests {
         assert_eq!([wait(true, true, 300), wait(false, false, 300)], [RENEW, LOOK_LATER]);
     }
 
-    /// The pass that ships in the game names no computer, so a newcomer whom
-    /// the welcome room's list leads nowhere has no dial of their own that
-    /// could end at the beacons. Nor has a player who comes back after more
-    /// than a month: no record of the room's others counts any more.
+    /// The pass that ships in the game names no computer, and neither does the
+    /// page of a newcomer whom the welcome room's list leads nowhere. Nor does
+    /// that of a player who comes back after more than a month: no record of
+    /// the room's others counts any more.
     #[test]
     fn a_newcomer_whom_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
         let start = Instant::now();
@@ -2426,7 +2425,7 @@ mod tests {
                 assert_eq!([asks(&waits(copy), listed, false), asks(&waits(copy), listed, true)], [[true; 4], [false, false, true, true]]);
             }
         }
-        // One that was there lately and knows of others: its page dials them.
+        // One that was there lately and knows of others: its page names them.
         let lately = Copy { names_others: true, ..alone_lately };
         // One that has its way in waits for nothing.
         let is_in = Turn { way_in: true, linked: true, ..Turn::new(start) };
@@ -2435,8 +2434,8 @@ mod tests {
         }
         // A newcomer let in by a computer whose own record does not count has
         // records of others, and none of this computer's: its page still waits,
-        // and dials none of them. With the switch off, a computer that was there
-        // lately has no record of its own either, and its page dials them.
+        // and names none of them. With the switch off, a computer that was there
+        // lately has no record of its own either, and its page names them.
         let of_others = Copy { names_others: true, ..long_ago };
         assert_eq!(asks(&waits(of_others), true, false), [true; 4]);
         assert_eq!(asks(&waits(of_others), false, false), [false; 4]);
