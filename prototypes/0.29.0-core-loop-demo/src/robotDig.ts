@@ -116,6 +116,8 @@ export interface DigRun {
   filled: ReadonlyMap<string, number>;
   /** And when the ship had all it can carry, if it came to that. */
   laden?: number;
+  /** When the last unit came in, if one did. */
+  last?: number;
   /** The robots that dig, by their docks, each with the seam it is at: where its
    *  next unit will be from, as things are. */
   digging: ReadonlyMap<string, string>;
@@ -195,6 +197,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
   const limit = loadLimit(book.tiles);
   let load = loadOf(book);
   let laden: number | undefined;
+  let last: number | undefined;
   const isFull = (r: Robot): boolean => oreTotal(inHopper(r)) >= HOPPER_LIMIT;
   const digs = (r: Robot): boolean => load < limit && !isFull(r);
 
@@ -241,7 +244,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
       // Whose unit comes in first settles first where that is from.
       const digging = new Map<string, string>();
       for (const r of [...busy].sort((a, b) => b.part - a.part)) digging.set(r.dock, (r.at = seamFor(r))!);
-      return { book: { ...book, at, robots: Object.fromEntries(now) }, next, filled, laden, digging, dug };
+      return { book: { ...book, at, robots: Object.fromEntries(now) }, next, filled, laden, last, digging, dug };
     }
     const to = Math.min(until, next);
     for (const r of busy) r.part += to - at;
@@ -261,6 +264,7 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
       r.part = 0;
       // Nothing is added by one that makes up for what two players took.
       load += oreTotal(inHopper(r)) - held;
+      last = at;
       if (isFull(r)) filled.set(r.dock, at);
       if (load >= limit) laden = at;
     }

@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Y from 'yjs';
 import {
+  digCheckpoint,
   dockCheckpoint,
   fuelCheckpoint,
   holdCheckpoint,
@@ -40,7 +41,7 @@ import {
   writeFuelLevel,
 } from './shipDoc';
 import { DEFAULT_STATIONS, adriftAt, setStationDirectory } from './stationDirectory';
-import { listStations, setStationMoveResolver, type StationMove } from './stations';
+import { listStations, siteAt, setStationMoveResolver, type StationMove } from './stations';
 import { setStationTrimResolver } from './orbits';
 import { restAtRouteEnd, shipPlaceId } from './shipArrival';
 import {
@@ -49,6 +50,7 @@ import {
   ROUTE_FUEL_METER,
   ROUTE_MIN_CLIENT,
   RUN_AHEAD_MS,
+  SITE_SLOT,
   capCheckpoints,
   checkpointFromWire,
   checkpointKey,
@@ -199,7 +201,7 @@ describe('route guards', () => {
     expect(shipRouteFromWire(wire(r))).toEqual(r);
     const w = wire(r);
     delete ((w.stops as Array<Record<string, Record<string, unknown>>>)[0].berth).anyGate;
-    expect(shipRouteFromWire(w)!.stops[0].berth.anyGate).toBe(true);
+    expect(shipRouteFromWire(w)!.stops[0].berth!.anyGate).toBe(true);
     expect(shipRouteFromWire(w)!.stops[1].berth).toMatchObject({ gate: 7, anyGate: false });
   });
 
@@ -305,6 +307,55 @@ describe('📦 cargo orders', () => {
     // What this version doesn't know is standard: the ferry flies.
     value.stops[0].load = 'half';
     expect(shipRouteFromWire(value)!.stops[0]).toEqual(plain.stops[0]);
+  });
+});
+
+describe('⛏️ stops among the rocks', () => {
+  const RING = siteAt('ring', SOV);
+  const rocks = (over: Partial<RouteStop> = {}): RouteStop => {
+    const { berth: _, ...plain } = stop(1, SITE_SLOT, { stationId: RING, site: 'ring', load: 'dig', ...over });
+    return { ...plain, ...(over.berth && { berth: over.berth }) };
+  };
+  const route = (over: Partial<RouteStop> = {}): ShipRoute => ({ ...saved(), stops: [stop(0, 0), rocks(over)] });
+
+  it('are stored without a berth, or with the gate of an outpost there', () => {
+    for (const one of [route(), route({ berth: { roomId: 'outpost', farDoor: 'x+', gate: 1, anyGate: true } })]) {
+      expect(shipRouteFromWire(JSON.parse(JSON.stringify(wire(one))))).toEqual(one);
+    }
+  });
+
+  it('are what they say, or the route is none', () => {
+    const cases: Array<(s: Record<string, unknown>) => void> = [
+      (s) => { s.site = 'sun'; },
+      (s) => { delete s.site; },
+      (s) => { s.orbitSlot = 0; },
+      (s) => { s.stationId = 'st-1'; },
+      (s) => { s.stationId = siteAt('moon', SOV); },
+      (s) => { s.stationId = siteAt('ring', 'planet-aris'); },
+      (s) => { s.berth = null; },
+      (s) => { s.berth = { roomId: 'outpost', farDoor: 'porthole', anyGate: true }; },
+    ];
+    for (const spoil of cases) {
+      const w = wire(route());
+      spoil((w.stops as Array<Record<string, unknown>>)[1]);
+      expect(shipRouteFromWire(w)).toBeNull();
+    }
+  });
+
+  it('are never read by a game that knows of no such place: it takes no stop outside the orbits', () => {
+    const { site: _, ...older } = (wire(route()).stops as Array<Record<string, unknown>>)[1];
+    expect(shipRouteFromWire({ ...wire(route()), stops: [stop(0, 0), { ...older, berth: stop(1, 1).berth }] })).toBeNull();
+  });
+
+  it('have an entry of how long the ferry digs there', () => {
+    const running = { ...route(), startedAt: T0, startStop: 0 };
+    const s = startCheckpoint(running, { at: T0, pilot: 'robot', fuel: 100 })!;
+    const dig = digCheckpoint(running, 1, { at: s.departAt + SEC, stayStart: s.arriveAt, until: s.arriveAt + 40 * MIN, pilot: 'robot' })!;
+    const value = JSON.parse(JSON.stringify(checkpointToWire(dig)));
+    expect(checkpointFromWire('dig', 1, value)).toEqual(dig);
+    for (const bad of [{ until: undefined }, { until: -1 }, { stayStart: 'now' }, { arriveAt: dig.departAt }, { pilot: 'alien' }]) {
+      expect(checkpointFromWire('dig', 1, { ...value, ...bad })).toBeNull();
+    }
   });
 });
 

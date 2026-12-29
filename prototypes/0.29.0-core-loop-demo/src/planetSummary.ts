@@ -56,7 +56,7 @@ import type { OrbitTrim } from './stationKeeping';
 import { MAX_SUMMARY_CLAIMS, cleanMove, compareMoves, decidingClaimsOf, isPlausibleMove, isStationMove, readRememberedMoves, rejectionOf, rememberMove, rememberedMoveFor, standingInsteadOf } from './stationMove';
 import { isUsableOrbit, setStationTrimResolver } from './orbits';
 import { MAX_BERTHS, MAX_ORBIT_SLOTS, MAX_ROOM_TOMBSTONES, cleanBerths, currentRoomId, isSummaryHead, listStations, placeWithMove, planetById, readStationRecords, registerStation, removeStation, roomAdriftPlace, setKnownPlacesResolver, setShipStandInCheck, stationLeftPlanet, summaryGates } from './stations';
-import type { KnownPlace, StationBerthRecord, StationMove, StationOrbit, StationRecord } from './stations';
+import type { DigSite, KnownPlace, StationBerthRecord, StationMove, StationOrbit, StationRecord } from './stations';
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -538,13 +538,17 @@ function legOrbit(v: unknown, planet: ReturnType<typeof planetById>): StationOrb
   return isUsableOrbit(planet, o) ? o : undefined;
 }
 
+/** …as its route has a copy of it: ⛏️ it may be among the rocks. */
+type RouteEnd = Omit<LegEnd, 'id'> & { site?: DigSite };
+
 /** 🚚 A ferry's summary fields for the leg its ruling timetable flies: the
  *  route's copy of the two stops (`places`, pilotRoute.routeFlightPlaces's
- *  answer). None outside a leg. */
+ *  answer). None outside a leg, ⛏️ nor on one to the rocks or back, which is no
+ *  transfer between two orbits. */
 export function legEndFields(
-  places: { from: Omit<LegEnd, 'id'>; to: Omit<LegEnd, 'id'> | null } | null,
+  places: { from: RouteEnd; to: RouteEnd | null } | null,
 ): Pick<ShipSummary, 'fromPlanetId' | 'fromSlot' | 'toPlanetId' | 'toSlot' | 'fromOrbit' | 'toOrbit'> {
-  if (!places?.to) return {};
+  if (!places?.to || places.from.site || places.to.site) return {};
   const { orbit: fromOrbit } = places.from;
   const { orbit: toOrbit } = places.to;
   return {
@@ -563,11 +567,11 @@ export function legEndFields(
  *  each stop as `route-stop:<index>`). A course drawn through this client's
  *  trims instead would part from the times the timetable worked out (a jump
  *  at arrival), and differ between games that heard of different trims.
- *  Null outside a leg. */
+ *  Null outside a leg, ⛏️ and on one to the rocks or back. */
 export function routeLegEnds(
-  places: { from: Omit<LegEnd, 'id'>; to: Omit<LegEnd, 'id'> | null } | null,
+  places: { from: RouteEnd; to: RouteEnd | null } | null,
 ): [LegEnd, LegEnd] | null {
-  if (!places?.to) return null;
+  if (!places?.to || places.from.site || places.to.site) return null;
   // 🎚️ With a stop's own orbit, when the route copied one off its slot's.
   const orbitOf = (o: StationOrbit | undefined) => (o ? { orbit: { radiusKm: o.radiusKm, phase0: o.phase0 } } : {});
   return [

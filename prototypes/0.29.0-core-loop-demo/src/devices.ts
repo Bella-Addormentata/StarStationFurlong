@@ -66,7 +66,7 @@ import {
 } from './shipRoute';
 import type { ResolvedShipFlight, ShipRoute } from './shipRoute';
 // 🚏🧑‍✈️ The helm's ROUTE panel and a person flying the route (slice 4).
-import { isRouteRunning, routeRulesFlight, stopAt, stopPairWindow, type RouteFlight } from './pilotRoute';
+import { homeStopOf, isRouteRunning, routeRulesFlight, stopAt, stopPairWindow, type RouteFlight } from './pilotRoute';
 import { LOADS, LOAD_HINTS, LOAD_WORDS, LONGEST_CHOICES, UNLOADS, UNLOAD_HINTS, UNLOAD_WORDS, loadOf, longestOf, longestWords, ordersWords, unloadOf } from './cargoOrders';
 import type { Load, Unload } from './cargoOrders';
 import { loadAboard } from './loaderHere';
@@ -126,7 +126,9 @@ import {
   type ShipDockingApi,
 } from './shipArrival';
 import type { DockAnswer } from './dockRules';
-import { SITES, digSite, digStay } from './digSites';
+import { SITES, digSite, digStay, sitesFrom } from './digSites';
+import { digStayOf } from './digStop';
+import { emptyHoppers } from './hoppers';
 // 🕹️ Free flight (issue 203): a person flies the ship by hand and docks with
 // AUTO-DOCK.
 import { parkCost, parkPose, readout as freeReadout } from './freeFlight';
@@ -250,7 +252,7 @@ import { packRoom, readPack, subscribePack } from './orePack';
 import { rockDay, seamOn } from './oreRocks';
 import type { ShipStay } from './robotDig';
 import { subscribeCrates } from './cratesDoc';
-import { diggerAt, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
+import { diggerAt, digDoc, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
 import { digConsoleHtml, helmLoadHtml } from './robotDigPanel';
 import { loaderConsoleHtml } from './loaderPanel';
 import type { LoaderConsole } from './loaderPanel';
@@ -2094,6 +2096,9 @@ export function shipFlightHere(): FlightRecord {
  *  lists, which may be a friend's ship or a station far away. Two games that see
  *  that differently would take turns to correct each other for good. */
 export function digStayHere(): ShipStay {
+  // 🚏 A ferry is where its timetable has it, whoever is docked to it.
+  const [route, f] = [readShipRoute(), readRouteFlight()];
+  if (route && routeRulesFlight(f)) return digStayOf(route, f);
   const flight = shipFlightHere();
   const stay = digStay(flight);
   return stay && flight.status === 'docked' && hasLiveDock() ? { ...stay, unsure: true } : stay;
@@ -2103,7 +2108,10 @@ export function digStayHere(): ShipStay {
  *  leaves (main.ts), and as watchMiners says. Never on a copy of the room from
  *  before. */
 export function tendMiners(): void {
-  if (roomStateHere()) tendRobotDig(digStayHere());
+  if (!roomStateHere()) return;
+  const stay = digStayHere();
+  tendRobotDig(stay);
+  if (emptyHoppers(digDoc())) tendRobotDig(stay);
 }
 
 /** ⛏️ And do it in the very moment that this game tells a robot something else,
@@ -3298,6 +3306,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       remembered: (id) => readStationBerth(id),
       liveDock,
       holdsPass: holdsPassFor,
+      sites: sitesFrom(planetId),
     });
   };
 
@@ -3553,7 +3562,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       case 'remove': if (d) edit(removeDraftStop(d, i)); return;
       case 'up': if (d) edit(moveDraftStop(d, i, -1)); return;
       case 'down': if (d) edit(moveDraftStop(d, i, 1)); return;
-      case 'pin': if (d?.stops[i]) edit(setDraftAnyGate(d, i, !d.stops[i].berth.anyGate)); return;
+      case 'pin': if (d?.stops[i]) edit(setDraftAnyGate(d, i, !d.stops[i].berth?.anyGate)); return;
       case 'shape-loop': if (d && d.shape !== 'loop') edit({ ...d, shape: 'loop' }); return;
       case 'shape-back': if (d && d.shape !== 'backAndForth') edit({ ...d, shape: 'backAndForth' }); return;
       case 'revert': draft = null; draftDirty = false; render(); return;
@@ -3635,6 +3644,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       case 'gate': {
         const s = d.stops[i];
         if (!s) return;
+        if (value === 'none') { edit(setDraftBerth(d, i, null)); return; }
         const cand = routeCandidatesNow().find((c) => c.stationId === localStationId(s.stationId) || c.stationId === s.stationId);
         const choice = cand?.choices[Number(value)];
         if (choice) edit(setDraftBerth(d, i, choice));
@@ -3695,7 +3705,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         // ⛔ A stop found gone this run is flagged red: the ferry passes it.
         const gone = !!f && f.goneStops.includes(i);
         return `<div style="font-size:10px; line-height:1.5; color:${gone ? '#FF8A80' : here || bound ? '#F0C060' : 'rgba(212,168,75,0.55)'};">${here ? '▶' : bound ? '→' : '·'} ${i + 1}. ${esc(s.name)} · ${
-          s.berth.gate !== undefined ? `gate ${s.berth.gate}` : 'berth'}${s.berth.anyGate ? '' : ' (pinned)'} · wait ${formatWait(s.waitSecs)}${ordersWords(s) && ` · 📦 ${ordersWords(s)}`}${gone ? ' · GONE, passed' : ''}</div>`;
+          !s.berth ? 'no gate' : `${s.berth.gate !== undefined ? `gate ${s.berth.gate}` : 'berth'}${s.berth.anyGate ? '' : ' (pinned)'}`} · wait ${formatWait(s.waitSecs)}${ordersWords(s) && ` · 📦 ${ordersWords(s)}`}${gone ? ' · GONE, passed' : ''}</div>`;
       }).join('');
       const locked = `<div style="margin-top:8px;">${stopList}</div>${line('Stop the route to edit it.', 'rgba(212,168,75,0.45)')}`;
       if (!f || f.paused) {
@@ -3805,11 +3815,12 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const candFor = (stationId: string) =>
       cands.find((x) => x.stationId === localStationId(stationId)) ?? cands.find((x) => x.stationId === stationId);
 
+    const { robots: miners } = shipLoad();
     const stopRows = d.stops.map((s, i) => {
       const cand = candFor(s.stationId);
       const choices = cand?.choices ?? [];
       const ci = choiceIndexFor(choices, s.berth);
-      const gateOptions = (ci < 0
+      const gateOptions = (s.site ? `<option value="none"${s.berth ? '' : ' selected'}>No gate: it waits among the rocks</option>` : '') + (ci < 0 && s.berth
         ? `<option value="-1" selected>${esc(s.berth.gate !== undefined ? `Gate ${s.berth.gate}` : 'The saved berth')}</option>`
         : '') + choices.map((ch, k) => `<option value="${k}"${k === ci ? ' selected' : ''}>${esc(describeGateChoice(ch))}</option>`).join('');
       const waits = ROUTE_WAIT_CHOICES.includes(s.waitSecs) ? ROUTE_WAIT_CHOICES : [...ROUTE_WAIT_CHOICES, s.waitSecs].sort((a, b) => a - b);
@@ -3820,22 +3831,25 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       const longests = LONGEST_CHOICES.includes(most) ? LONGEST_CHOICES : [...LONGEST_CHOICES, most].sort((a, b) => a - b);
       const order = (name: string, picks: string): string =>
         `<div style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:10px;"><span style="flex:none; width:62px;">📦 ${name}</span>${picks}</div>`;
+      // ⛏️ Among the rocks it can dig; and with no gate there, that is all there is to do.
+      const loads = !s.site ? LOADS.filter((one) => one !== 'dig') : s.berth ? LOADS : (['dig', 'waiting'] as const);
       const cargoRow = `
-          ${order('UNLOAD', select(`helm-route-unload-${i}`, 'unload', options(UNLOADS, off, (one) => UNLOAD_WORDS[one]), i))}
-          ${order('LOAD', select(`helm-route-load-${i}`, 'load', options(LOADS, on, (one) => LOAD_WORDS[one]), i)
-            + (on === 'full' ? select(`helm-route-longest-${i}`, 'longest', options(longests, most, (one) => `${longestWords(one)} at most`), i) : ''))}
-          ${off === 'here' && on === 'waiting' ? '' : line(`${UNLOAD_HINTS[off]} ${LOAD_HINTS[on]}`)}`;
+          ${s.berth ? order('UNLOAD', select(`helm-route-unload-${i}`, 'unload', options(UNLOADS, off, (one) => UNLOAD_WORDS[one]), i)) : ''}
+          ${order(s.berth ? 'LOAD' : 'STAY', select(`helm-route-load-${i}`, 'load', options(loads, on, (one) => (s.berth || one === 'dig' ? LOAD_WORDS[one] : 'LEAVE ON TIME')), i)
+            + (on === 'full' || on === 'dig' ? select(`helm-route-longest-${i}`, 'longest', options(longests, most, (one) => `${longestWords(one)} at most`), i) : ''))}
+          ${off === 'here' && on === 'waiting' ? '' : line(s.berth ? `${UNLOAD_HINTS[off]} ${LOAD_HINTS[on]}` : LOAD_HINTS[on])}`;
       const warns: string[] = [];
       if (!cand) warns.push('Not on your station list any more: the route keeps its own copy of it.');
       else if (cand.orbitSlot !== s.orbitSlot || cand.planetId !== s.planetId
         || cand.orbit?.radiusKm !== s.orbit?.radiusKm || cand.orbit?.phase0 !== s.orbit?.phase0) warns.push('Its orbit changed since it was added: SAVE or START copies the new one.');
-      if (!holdsPassFor(s.berth.roomId)) warns.push('You hold no pass for its berth room: another rider must dock the ferry there.');
+      if (s.berth && !holdsPassFor(s.berth.roomId)) warns.push('You hold no pass for its berth room: another rider must dock the ferry there.');
+      if (on === 'dig' && miners === 0) warns.push('No robot of this ship is set to Mining: it leaves on time.');
       if (ci >= 0 && choices[ci].access === 'pass') warns.push('That gate docks ships by permission: without it (a rider granted at its door, or a clearance for this ship) the ferry uses another gate.');
       const leg = draftLegAfter(d, i);
       const legLine = !leg ? ''
         : leg.window
-          ? `→ ${esc(d.stops[leg.to].name)} · ${formatRouteSpan(leg.window.transferMs)} flight · a window every ${formatRouteSpan(leg.window.synodicMs)} · ${leg.window.fuelCost} fuel${d.shape === 'backAndForth' ? ' each way' : ''}`
-          : `→ ${esc(d.stops[leg.to].name)} · ${leg.problem === 'same-station' ? 'the same station' : leg.problem === 'other-planet' ? 'another planet' : 'a shared orbit: no transfer'}`;
+          ? `→ ${esc(d.stops[leg.to].name)} · ${formatRouteSpan(leg.window.transferMs)} flight · ${s.site || d.stops[leg.to].site ? 'leaves on any whole minute' : `a window every ${formatRouteSpan(leg.window.synodicMs)}`} · ${leg.window.fuelCost} fuel${d.shape === 'backAndForth' ? ' each way' : ''}`
+          : `→ ${esc(d.stops[leg.to].name)} · ${leg.problem === 'same-station' ? 'the same station' : leg.problem === 'other-planet' ? 'another planet' : leg.problem === 'two-sites' ? 'only by a station' : 'a shared orbit: no transfer'}`;
       return `
         <div style="padding:6px 0; border-bottom:1px solid rgba(212,168,75,0.10);">
           <div style="display:flex; gap:6px; align-items:center; font-size:11px;">
@@ -3847,13 +3861,15 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           <div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
             ${select(`helm-route-wait-${i}`, 'wait', waitOptions, i)}
             ${select(`helm-route-gate-${i}`, 'gate', gateOptions, i, ' max-width:170px;')}
-            ${btn('pin', s.berth.anyGate ? 'ANY OPEN GATE' : '📌 THIS GATE ONLY', { i, grow: false, enabled: c.commander, title: s.berth.anyGate ? 'Dock at any free gate this ship may use (a gate change is announced); click to pin this gate' : 'Dock only at this gate, waiting while it is taken; click to allow any open gate' })}
+            ${!s.berth ? '' : btn('pin', s.berth.anyGate ? 'ANY OPEN GATE' : '📌 THIS GATE ONLY', { i, grow: false, enabled: c.commander, title: s.berth.anyGate ? 'Dock at any free gate this ship may use (a gate change is announced); click to pin this gate' : 'Dock only at this gate, waiting while it is taken; click to allow any open gate' })}
           </div>${cargoRow}
           ${warns.map((w) => line(`⚠ ${esc(w)}`, AMBER)).join('')}
           ${legLine ? line(legLine, leg?.window ? 'rgba(212,168,75,0.7)' : '#FF8A80') : ''}
         </div>`;
     }).join('');
-    const addOptions = `<option value="">+ ADD A STOP…</option>` + cands.map((x) => x.choices.length > 0
+    const addOptions = `<option value="">+ ADD A STOP…</option>` + cands.map((x) => x.site
+      ? `<option value="${esc(x.stationId)}">⛏️ ${esc(x.name)}${x.choices.length > 0 ? ' · an outpost there' : ''}</option>`
+      : x.choices.length > 0
       ? `<option value="${esc(x.stationId)}">${esc(x.name)} · orbit ${x.orbitSlot}</option>`
       : `<option value="${esc(x.stationId)}" disabled>${esc(x.name)} · no berth door known (dock there once by hand)</option>`).join('');
     const addRow = d.stops.length < MAX_ROUTE_STOPS
@@ -3874,7 +3890,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       ? `<div style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:10px;">DOCK PORT ${select('helm-route-port', 'port', c.ports.map((p) => `<option value="${esc(p.doorId)}"${p.doorId === d.shipPort ? ' selected' : ''}>${esc(p.label)}</option>`).join(''), undefined, ' flex:1;')}</div>`
       : c.ports.length === 1 ? line(`Docks with ${esc(c.ports[0].label)} at every stop.`, 'rgba(212,168,75,0.55)') : '';
     const fuelLine = d.homeRefuel && d.stops.length > 0
-      ? line(`⛽ Free refill at ${esc(d.stops[0].name)} on each arrival${check.cycleFuel !== null ? ` · a round trip burns ${check.cycleFuel} of ${c.capacity}` : ''}.`, 'rgba(212,168,75,0.7)')
+      ? line(`⛽ Free refill at ${esc(d.stops[homeStopOf(d.stops)].name)} on each arrival${check.cycleFuel !== null ? ` · a round trip burns ${check.cycleFuel} of ${c.capacity}` : ''}.`, 'rgba(212,168,75,0.7)')
       : '';
     const problems = check.problems
       .filter((p) => p.kind !== 'too-few-stops' || d.stops.length > 0)

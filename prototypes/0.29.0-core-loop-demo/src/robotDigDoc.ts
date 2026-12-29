@@ -33,6 +33,9 @@
  * big the ship is in `floorPlan` (floorPlanDoc.ts), what its crates have in them
  * in `crates` (cratesDoc.ts), and what it has of building materials in
  * `moduleBuild` (moduleBuildDoc.ts). Rebinds per join from main.ts, like oreDoc.
+ *
+ * 🚏 A ferry with mining robots has its book kept with nobody aboard, too: by whoever keeps the
+ * gates that it calls at (gateKeeper.ts), on its own doc (tendRobotDigIn).
  */
 
 import * as Y from 'yjs';
@@ -51,7 +54,7 @@ import {
   MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, loadLimit, loadOf, mergeBooks, movedTo, robotOf, siteOf,
 } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipLoad, ShipNow, ShipStay } from './robotDig';
-import { readRobotConfig, robotIsIn, robotsWorkingOn } from './robotDoc';
+import { robotConfigIn, robotIsIn, robotsWorkingOn } from './robotDoc';
 import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
@@ -101,6 +104,9 @@ function ensureMap(): Y.Map<unknown> {
   return digMap!;
 }
 
+/** The doc of the ship that this is bound to. */
+export const digDoc = (): Y.Doc => ensureMap().doc!;
+
 /** Told of every change to the records, and to what the players cut; not of
  *  what the robots dig, which is read from the clock (digNow). */
 export function subscribeRobotDig(listener: () => void): () => void {
@@ -141,7 +147,7 @@ function readRecords(map: Y.Map<unknown>, now: number): Records {
   const books = booksIn(map).map(({ key, book }) => ({ key, book: inTime(key, book, now) }));
   const world: DigWorld = {
     taken: takenIn(map),
-    byHand: (day, site) => readDug(day, [{ seams: seamsOfDay(day, site) }]),
+    byHand: (day, site) => readDug(day, [{ seams: seamsOfDay(day, site) }], {}, map.doc!),
   };
   // The earliest first, and those of one moment in the same order everywhere.
   books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1));
@@ -290,7 +296,7 @@ export function fullAt(dock: string, now = Date.now()): { hopper?: number; ship?
  *  can't be kept in a book.) */
 function crewOf(doc: Y.Doc): DigCrew {
   const docks = [...robotsWorkingOn(doc, 'dig')].filter((dock) => dock !== '__proto__').sort().slice(0, MAX_DIGGERS);
-  return new Map(docks.map((dock) => [dock, readRobotConfig(dock)?.ore]));
+  return new Map(docks.map((dock) => [dock, robotConfigIn(doc, dock)?.ore]));
 }
 
 /** Tiles of floor that the ship says it has: not what a player's list of rooms
@@ -322,9 +328,7 @@ function owed(map: Y.Map<unknown>, book: DigBook | null): Array<{ key: string; a
 }
 
 /** The room's word for all that one pack ever took out of a hopper. */
-export function tookFrom(hopper: string, pack: string): OreCount {
-  return takings(ensureMap()).get(`${pack}:${hopper}`)?.all ?? noOre();
-}
+export const tookFrom = (hopper: string, pack: string): OreCount => tookIn(ensureMap().doc!, hopper, pack);
 
 /**
  * Keep the records: the book, if something has changed about the robots, the
@@ -335,14 +339,23 @@ export function tookFrom(hopper: string, pack: string): OreCount {
  */
 export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
   const map = ensureMap();
+  tend(map, stay, now, (was) => owed(map, was));
+}
+
+/** The same for any ship's doc, with nobody's pack to go by. Was there anything to write? */
+export const tendRobotDigIn = (doc: Y.Doc, stay: ShipStay, now = Date.now()): boolean => tend(doc.getMap('oreRobots'), stay, now, () => []);
+
+const shipNow = (doc: Y.Doc, stay: ShipStay): ShipNow => {
+  const { cargo, cans } = besides(doc);
+  return { crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotIsIn(doc, dock) };
+};
+
+function tend(map: Y.Map<unknown>, stay: ShipStay, now: number, out: (was: DigBook | null) => ReturnType<typeof owed>): boolean {
   const doc = map.doc!;
   const { book: was, read, world } = readRecords(map, now);
-  const { cargo, cans } = besides(doc);
-  const ship: ShipNow = {
-    crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotIsIn(doc, dock),
-  };
-  const taken = owed(map, was);
-  if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return;
+  const ship = shipNow(doc, stay);
+  const taken = out(was);
+  if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return false;
   doc.transact(() => {
     for (const { key, all, instead } of taken) write(map, key, all, instead);
     putBook(map, bookAt(was, now, {
@@ -351,6 +364,39 @@ export function tendRobotDig(stay: ShipStay, now = Date.now()): void {
       name: () => `s${Math.random().toString(36).slice(2, 10)}`,
     }), read);
   });
+  return true;
+}
+
+// ── 🚏 A ferry that stays there until its robots are done (digStop.ts) ────────
+
+/** When the last unit comes in that a ship's robots bring in from now on, or from when it is among
+ *  the rocks, up to `most`: that, if they are still at it by then. Null: none does any more. */
+export function digsUntil(doc: Y.Doc, stay: ShipStay, most: number, now = Date.now()): number | null {
+  const { book: was, world } = readRecords(doc.getMap('oreRobots'), now);
+  const ship = shipNow(doc, stay);
+  if (ship.crew.size === 0) return null;
+  const { digging, last } = digOn(bookAt(was, now, { ...ship, world, name: () => 's' }), most, world);
+  return digging.size > 0 ? most : last ?? null;
+}
+
+// ── 📦 What the robots put in crates themselves (hoppers.ts) ──────────────────
+
+/** The robots of any ship that are set to digging, by dock, each with what it is at and what is in
+ *  its hopper as of now. */
+export function hoppersIn(doc: Y.Doc, now = Date.now()): Array<{ dock: string; doing: Doing; ore: OreCount; hopper: string }> {
+  const { book: was, world } = readRecords(doc.getMap('oreRobots'), now);
+  if (!was) return [];
+  const run = digOn(was, now, world);
+  return Object.entries(run.book.robots).filter(([, { works }]) => works).sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([dock, robot]) => ({ dock, doing: doingOf(run, dock, now), ore: inHopper(robot), hopper: hopperOf(run.book, dock) }));
+}
+
+/** All that one pack ever took out of a hopper, by any ship's doc… */
+export const tookIn = (doc: Y.Doc, hopper: string, pack: string): OreCount => takings(doc.getMap('oreRobots')).get(`${pack}:${hopper}`)?.all ?? noOre();
+/** …and the room's word for it from now on. (The book has it with tendRobotDigIn.) */
+export function noteTook(doc: Y.Doc, hopper: string, pack: string, all: OreCount): void {
+  const map = doc.getMap('oreRobots');
+  write(map, `took:${doc.clientID}:${pack}:${hopper}`, all, takings(map).get(`${pack}:${hopper}`)?.keys ?? []);
 }
 
 /** Write a value under a key of this game's own, in place of those it stands

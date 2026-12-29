@@ -20,18 +20,22 @@ import type { RouteFlight } from './pilotRoute';
 import { bindShipDoc, readFlightRecord, readFuelAboard, readFuelLevel, readyFuel, setFuelDrawMeter, shipDocHandle, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import {
   ROUTE_FUEL_METER,
+  SITE_SLOT,
   installRouteFlight,
   readRouteCheckpoints,
   readRouteFlight,
   readShipRoute,
   refuelShipRoute,
+  routeToWire,
   settleRouteFlight,
+  shipRouteFromWire,
   takeIceFuelOnRoute,
   writeRouteCheckpoint,
 } from './shipRoute';
 import type { RouteStop, ShipRoute } from './shipRoute';
 import { adriftAt } from './stationDirectory';
-import { listStations, planetById } from './stations';
+import { sitesFrom } from './digSites';
+import { listStations, planetById, siteAt } from './stations';
 import type { StationBerthRecord, StationMove } from './stations';
 import {
   DEFAULT_WAIT_SECS,
@@ -318,8 +322,8 @@ describe('the draft', () => {
     const d = draftFromRoute(r, 'y+');
     expect(d).toEqual({ stops: r.stops, shape: 'loop', shipPort: 'x-', robotDockId: null, homeRefuel: false });
     // A copy: editing the draft leaves the route alone.
-    d.stops[0].berth.anyGate = false;
-    expect(r.stops[0].berth.anyGate).toBe(true);
+    d.stops[0].berth!.anyGate = false;
+    expect(r.stops[0].berth!.anyGate).toBe(true);
   });
 
   it('turns into a route to save, with no run fields; none without a port', () => {
@@ -361,8 +365,8 @@ describe('the draft', () => {
     expect(setDraftOrders(full, 1, { load: 'waiting' }).stops[1]).toEqual(d.stops[1]);
     expect(setDraftOrders(d, 9, { load: 'full' })).toBe(d);
     const pinned = setDraftAnyGate(d, 1, false);
-    expect(pinned.stops[1].berth.anyGate).toBe(false);
-    expect(d.stops[1].berth.anyGate).toBe(true);
+    expect(pinned.stops[1].berth!.anyGate).toBe(false);
+    expect(d.stops[1].berth!.anyGate).toBe(true);
     const moved = setDraftBerth(pinned, 1, { berth: { roomId: 'room-1b', farDoor: 'y-', gate: 2 }, source: 'gate', held: true });
     expect(moved.stops[1].berth).toEqual({ roomId: 'room-1b', farDoor: 'y-', gate: 2, anyGate: false });
     expect(setDraftBerth(d, 7, cand(0, 0).choices[0])).toBe(d);
@@ -390,6 +394,65 @@ describe('the draft', () => {
 });
 
 // ── Checks ───────────────────────────────────────────────────────────────────
+
+describe('⛏️ stops among the rocks, in the editor', () => {
+  const RING = siteAt('ring', SOV);
+  const POST = { roomId: 'post', farDoor: 'x+', gate: 1 };
+  const listed = (more: object = {}) => routeStopCandidates({ stations: [station(0, 0, { berths: [{ roomId: 'room-0', doorId: 'x+', gate: 1 }] })], planetId: SOV, shipRoomId: 'ship', holdsPass: () => true, sites: sitesFrom(SOV), ...more });
+
+  it('are listed after the stations, the nearest first, with the gate of an outpost where the ship knows one', () => {
+    expect(listed().map(({ stationId, site, choices }) => [stationId, site, choices.length])).toEqual([
+      ['st-0', undefined, 1], [siteAt('moon', SOV), 'moon', 0], [RING, 'ring', 0],
+    ]);
+    const known = [{ berth: POST, source: 'memory', held: true }];
+    expect(listed({ remembered: (id: string) => (id === RING ? POST : null) }).at(-1)!.choices).toEqual(known);
+    // The one it is docked to first, and once.
+    const live = listed({ remembered: () => POST, liveDock: { ...POST, stationId: RING } }).at(-1)!;
+    expect(live.choices).toEqual([{ ...known[0], source: 'dock' }]);
+  });
+
+  it('list an outpost there once, and not as the station that it was before', () => {
+    const stations = [station(0, 0), station(1, 4, { welcomeRoomId: 'post', berths: [{ roomId: 'post', doorId: 'x+', gate: 1 }] })];
+    const ids = (more: object) => listed({ stations, ...more }).map(({ stationId }) => stationId);
+    const there = (...at: string[]) => ({ remembered: (id: string) => (at.includes(id) ? POST : null) });
+    expect(ids({})).toEqual(['st-0', 'st-1', siteAt('moon', SOV), RING]);
+    expect(ids(there(RING))).toEqual(['st-0', siteAt('moon', SOV), RING]);
+    // It may be back: the ship has docked with it at either place, or is docked with it now.
+    expect(ids(there(RING, 'st-1'))).toContain('st-1');
+    expect(ids({ ...there(RING), liveDock: { ...POST, stationId: 'st-1' } })).toContain('st-1');
+  });
+
+  it('are added with nothing to dock at, to dig there; or at the outpost, for what waits there', () => {
+    const [, moon, ring] = listed({ remembered: (id: string) => (id === RING ? POST : null) });
+    const d = addDraftStop(addDraftStop(draft([0]), moon), ring);
+    expect(d.stops[1]).toEqual({ stationId: siteAt('moon', SOV), name: moon.name, planetId: SOV, orbitSlot: SITE_SLOT, site: 'moon', load: 'dig', waitSecs: DEFAULT_WAIT_SECS });
+    expect(d.stops[2]).toEqual({ stationId: RING, name: ring.name, planetId: SOV, orbitSlot: SITE_SLOT, site: 'ring', berth: { ...POST, anyGate: true }, waitSecs: DEFAULT_WAIT_SECS });
+    // To there and back only by a station.
+    const check = checkRouteDraft(d, { capacity: CAP });
+    expect(check.problems).toEqual([{ kind: 'two-sites', from: 1, to: 2 }]);
+    expect(describeRouteProblem(check.problems[0], d.stops)).toContain('only by a station');
+    expect(checkRouteDraft(moveDraftStop(d, 1, -1), { capacity: 2 * CAP })).toMatchObject({ ok: true, cycleFuel: 110 });
+  });
+
+  it('can do without a gate, and no station can', () => {
+    const [st, , ring] = listed({ remembered: (id: string) => (id === RING ? POST : null) });
+    const d = setDraftAnyGate(addDraftStop(addDraftStop(draft([]), st), ring), 1, false);
+    expect(d.stops[1].berth).toEqual({ ...POST, anyGate: false });
+    const none = setDraftBerth(d, 1, null);
+    expect(none.stops[1]).not.toHaveProperty('berth');
+    expect(setDraftAnyGate(none, 1, true)).toBe(none);
+    expect(setDraftBerth(none, 1, ring.choices[0]).stops[1].berth).toEqual({ ...POST, anyGate: true });
+    expect(setDraftBerth(d, 0, null)).toBe(d);
+    expect(shipRouteFromWire(routeToWire(routeFromDraft(none)!))!.stops).toEqual(none.stops);
+  });
+
+  it('are left on the whole minute, in the editor too', () => {
+    const [st, , ring] = listed();
+    const d = addDraftStop(addDraftStop(draft([]), st), ring);
+    expect(draftLegAfter(d, 0)!.window).toMatchObject({ synodicMs: MIN, fuelCost: 35 });
+    expect(checkRouteDraft(d, { capacity: CAP }).cycleFuel).toBe(70);
+  });
+});
 
 describe('checkRouteDraft', () => {
   const leg01 = stopPairWindow([stop(0, 0), stop(1, 1)], 0, 1)!;

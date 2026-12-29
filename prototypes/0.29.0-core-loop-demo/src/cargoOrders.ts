@@ -10,10 +10,13 @@
  *           `none`     nothing
  *   LOAD    `waiting`  the crates for its next stops, and it leaves on time
  *           `full`     the same, and it stays until it can carry no more, or has waited `longest`
+ *           `dig`      ⛏️ where there is ore to dig (digSites.ts): the same, and it stays until its
+ *                      own mining robots can bring in no more, or for `longest` (digStop.ts)
  *           `none`     nothing: it leaves empty
  *
  * A stop that doesn't say has the first of each, so a route from before there were any does what
- * its passengers would do: it brings what is sent along with it, and leaves on time.
+ * its passengers would do: it brings what is sent along with it, and leaves on time. (Unless loader
+ * robots are still at it: it waits for them, ten minutes at most, pilotRoute.ts WORK_MS.)
  *
  * Pure: no DOM, no docs. Pinned by cargoOrders.test.ts.
  */
@@ -22,22 +25,23 @@ import { goesTo } from './freight';
 import type { CrateLabel, Place } from './crates';
 
 export type Unload = 'here' | 'all' | 'pass' | 'none';
-export type Load = 'waiting' | 'full' | 'none';
+export type Load = 'waiting' | 'full' | 'dig' | 'none';
 export const UNLOADS: readonly Unload[] = ['here', 'all', 'pass', 'none'];
-export const LOADS: readonly Load[] = ['waiting', 'full', 'none'];
+export const LOADS: readonly Load[] = ['waiting', 'full', 'dig', 'none'];
 
 /** The orders of one stop, as its record has them: what it doesn't say is standard. */
 export interface CargoOrders {
   unload?: Unload;
   load?: Load;
-  /** With `full`: how long it waits for that at most, s. */
+  /** With `full` and `dig`: how long it waits for that at most, s. */
   longest?: number;
 }
 
 /** An hour, unless its owner says otherwise; and what they can pick from, s. */
 export const LONGEST = 3600;
 export const LONGEST_CHOICES: readonly number[] = [600, 1800, LONGEST, 3 * 3600, 12 * 3600];
-const [LEAST_LONGEST, MOST_LONGEST] = [60, 24 * 3600];
+const LEAST_LONGEST = 60;
+export const MOST_LONGEST = 24 * 3600;
 
 export const unloadOf = ({ unload = 'here' }: CargoOrders): Unload => unload;
 export const loadOf = ({ load = 'waiting' }: CargoOrders): Load => load;
@@ -50,7 +54,7 @@ export function asCargoOrders(value: unknown): CargoOrders {
   const most = Number.isFinite(longest) ? Math.min(MOST_LONGEST, Math.max(LEAST_LONGEST, longest as number)) : LONGEST;
   return {
     ...(off && off !== 'here' && { unload: off }), ...(on && on !== 'waiting' && { load: on }),
-    ...(on === 'full' && most !== LONGEST && { longest: most }),
+    ...((on === 'full' || on === 'dig') && most !== LONGEST && { longest: most }),
   };
 }
 
@@ -66,7 +70,7 @@ export function withOrders<Stop extends CargoOrders>({ unload: _u, load: _l, lon
 
 /** A stop of a route, as far as its cargo goes. */
 export interface CargoStop extends CargoOrders {
-  berth: { roomId: string };
+  berth?: { roomId: string };
 }
 
 /** Is that address in the station of this stop? */
@@ -80,16 +84,17 @@ export function comesOff<Stop extends CargoStop>(label: CrateLabel, stop: Stop, 
 }
 
 /** Would it be set down at one of the `next` stops, if it was taken along? One with an address
- *  only there, whatever else is unloaded on the way. One without, wherever all is. */
+ *  only there, whatever else is unloaded on the way. One without, wherever all is. (⛏️ Not where it
+ *  docks nowhere.) */
 export function isWanted<Stop extends CargoStop>(label: CrateLabel, next: readonly Stop[], isIn: IsIn<Stop>): boolean {
   const to = goesTo(label);
-  return next.some((stop) => (to ? unloadOf(stop) !== 'none' && isIn(stop, to) : unloadOf(stop) === 'all' || unloadOf(stop) === 'pass'));
+  return next.some((stop) => stop.berth && (to ? unloadOf(stop) !== 'none' && isIn(stop, to) : unloadOf(stop) === 'all' || unloadOf(stop) === 'pass'));
 }
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
 export const UNLOAD_WORDS: Record<Unload, string> = { here: 'FOR THIS STATION', all: 'EVERYTHING', pass: 'PASS ON', none: 'NOTHING' };
-export const LOAD_WORDS: Record<Load, string> = { waiting: 'WHAT IS WAITING', full: 'WAIT UNTIL FULL', none: 'NOTHING' };
+export const LOAD_WORDS: Record<Load, string> = { waiting: 'WHAT IS WAITING', full: 'WAIT UNTIL FULL', dig: 'DIG UNTIL FULL', none: 'NOTHING' };
 
 /** What each comes to, for whoever is about to pick it. */
 export const UNLOAD_HINTS: Record<Unload, string> = {
@@ -101,6 +106,7 @@ export const UNLOAD_HINTS: Record<Unload, string> = {
 export const LOAD_HINTS: Record<Load, string> = {
   waiting: 'Takes the crates for its next stops, and leaves on time.',
   full: 'Takes the crates for its next stops, and stays until it can carry no more.',
+  dig: 'Its own mining robots dig, and it stays until they can bring in no more. They empty their hoppers into the crates in its racks.',
   none: 'Leaves empty.',
 };
 
@@ -112,7 +118,7 @@ export function ordersWords(orders: CargoOrders): string {
   const [off, on] = [unloadOf(orders), loadOf(orders)];
   const says = [
     off === 'here' ? '' : off === 'pass' ? 'unload and pass on' : `unload ${off === 'all' ? 'everything' : 'nothing'}`,
-    on === 'waiting' ? '' : on === 'none' ? 'leave empty' : `wait until full, ${longestWords(longestOf(orders))} at most`,
+    on === 'waiting' ? '' : on === 'none' ? 'leave empty' : `${on === 'dig' ? 'dig' : 'wait'} until full, ${longestWords(longestOf(orders))} at most`,
   ];
   return says.filter(Boolean).join(' · ');
 }

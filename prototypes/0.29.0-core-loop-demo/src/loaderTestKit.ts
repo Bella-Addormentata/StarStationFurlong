@@ -12,7 +12,7 @@ import { noOre, oreTotal } from './ore';
 export const T0 = 1_800_000_000_000;
 export const [ANN, BO, CAPTAIN] = ['ann', 'bo', 'captain'].map((key) => ({ key, name: key.toUpperCase() }));
 export const SHIP_WHO = { key: 'ship-1', name: 'FERRY 1' };
-export const isIn = ({ berth }: CargoStop, { room }: Place): boolean => berth.roomId === room;
+export const isIn = ({ berth }: CargoStop, { room }: Place): boolean => berth?.roomId === room;
 export const stop = (roomId: string, orders: Partial<CargoStop> = {}): CargoStop => ({ berth: { roomId }, ...orders });
 export const iron = (n: number): Cargo => ({ ...noOre(), iron: n });
 

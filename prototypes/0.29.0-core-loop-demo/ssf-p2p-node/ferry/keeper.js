@@ -7113,6 +7113,9 @@ ${err.toString()}`);
     for (const [kind, n] of Object.entries(b)) out[kind] = join(out[kind] ?? 0, n);
     return out;
   }
+  function mostOre(a, b) {
+    return joined(a, b, Math.max);
+  }
   function moreOre(a, b) {
     return joined(a, b, (n, more) => n + more);
   }
@@ -7166,6 +7169,9 @@ ${err.toString()}`);
     const all2 = (way) => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
     const [into, out] = [all2("in"), all2("out")];
     return { ore: lessOre(into, out), owes: lessOre(out, into) };
+  }
+  function mayOpen({ by, opens }, key) {
+    return by.key === key || opens === "all" || opens.some((one) => one.key === key);
   }
   var asNamed = (value) => calledUpTo(MAX_NAME, value);
   function calledUpTo(most, value) {
@@ -11304,6 +11310,9 @@ ${err.toString()}`);
     const planet = planetById(planetId);
     return site === "moon" && !planet.moon ? DEFAULT_PLANET_ID : planet.id;
   }
+  function siteAt(site, planetId) {
+    return `${ADRIFT_PREFIX}${SITE_PARTS[site]}${sitePlanet(site, planetId)}:0`;
+  }
   function adriftAt(planetId, orbitSlot, orbit) {
     const slotPart = `${ADRIFT_PREFIX}${planetId}:${orbitSlot}`;
     if (!orbit || !isUsableOrbit(planetById(planetId), orbit) || isSlotOrbit(planetId, orbitSlot, orbit)) return slotPart;
@@ -11582,6 +11591,11 @@ ${err.toString()}`);
 
   // src/oreRocks.ts
   var ROCK_DAY_MS = 864e5;
+  function rockDay(now) {
+    return Math.floor(now / ROCK_DAY_MS);
+  }
+  var SEAM_UNITS_MIN = 6;
+  var SEAM_UNITS_MAX = 12;
   var MAKES = [
     ["iron", "iron", "iron", "iron", "silica"],
     ["iron", "iron", "iron", "iron", "silica"],
@@ -11590,9 +11604,132 @@ ${err.toString()}`);
     ["iron", "silica", "silica", "silica", "copper"],
     ["copper", "copper", "copper", "iron", "silica"]
   ];
+  var COPPER_DAY = 20812;
+  var MAKES_BEFORE = [
+    ["iron", "iron", "iron", "iron", "silica"],
+    ["iron", "iron", "iron", "iron", "silica"],
+    ["iron", "iron", "iron", "iron", "silica"],
+    ["iron", "iron", "iron", "silica", "silica"],
+    ["iron", "iron", "iron", "silica", "silica"],
+    ["iron", "silica", "silica", "silica", "silica"]
+  ];
   var ROCKS_A_DAY = MAKES.length;
+  var ICE_DAY = 20814;
   var ICE_MAKES = [4, 3].map((seams) => Array.from({ length: seams }, () => "ice"));
+  var ICE_LOTS = 100;
+  var ICE_NAMES = [
+    "Snow Cone",
+    "Frozen Pea",
+    "Brain Freeze",
+    "Cold Feet",
+    "The Popsicle",
+    "Slush Fund",
+    "Fridge Magnet",
+    "Ice Cream Van",
+    "Lost Mitten",
+    "Penguin Egg",
+    "The Sorbet",
+    "Cold Potato"
+  ];
   var MOON_MAKES = [5, 5, 4, 4, 3, 3].map((seams) => Array.from({ length: seams }, () => "anorthite"));
+  var FIRST = { ring: 0, moon: 10 };
+  var NAMES = {
+    ring: [
+      "Gravy Boat",
+      "Old Mule",
+      "Tin Mitten",
+      "Big Potato",
+      "Broken Tooth",
+      "Lucky Heel",
+      "Burnt Biscuit",
+      "Cold Shoulder",
+      "The Dumpling",
+      "Rusty Kettle",
+      "Left Boot",
+      "Stale Loaf",
+      "Humpback",
+      "Sad Turtle",
+      "Crooked Hat",
+      "Half a Ham",
+      "Goose Egg",
+      "The Anvil",
+      "Snoring Bear",
+      "Sleepy Whale",
+      "Bent Spoon",
+      "Grumpy Uncle",
+      "The Pillow",
+      "Wonky Donut"
+    ],
+    moon: [
+      "Sugar Lump",
+      "Wedding Cake",
+      "Egg Cup",
+      "White Elephant",
+      "The Igloo",
+      "Bar of Soap",
+      "Snow Boot",
+      "Milk Churn",
+      "The Meringue",
+      "Polar Bear",
+      "Salt Cellar",
+      "Paper Hat",
+      "Lost Golf Ball",
+      "Cream Puff",
+      "Ghost Sheep",
+      "Mashed Potato",
+      "The Bathtub",
+      "Chalk Whale",
+      "Powder Wig",
+      "Cotton Bud",
+      "Sleeping Swan",
+      "The Snowball",
+      "Candle Stub",
+      "Clean Sock"
+    ]
+  };
+  function lots(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = s + 1831565813 >>> 0;
+      let t = s;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return (t ^ t >>> 14) >>> 0;
+    };
+  }
+  function seedOf(day, part) {
+    let h = 625341585;
+    for (const n of [day, part]) {
+      h = Math.imul(h ^ n >>> 0, 2654435761) >>> 0;
+      h = (h ^ h >>> 15) >>> 0;
+    }
+    return h;
+  }
+  function shuffled(list, lot) {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = lot() % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+  function filled(first, makes, names, amounts) {
+    const seams = shuffled(makes, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
+      id: `${first + rock}:${seam}`,
+      ore,
+      units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1)
+    })));
+    const named = shuffled(names, amounts);
+    return seams.map((of, rock) => ({ index: first + rock, name: named[rock], seams: of }));
+  }
+  function contentsOf(day, site) {
+    const makes = site === "moon" ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
+    const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
+    return site === "ring" && day >= ICE_DAY ? [...rocks, ...filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)))] : rocks;
+  }
+  function seamsOfDay(day, site) {
+    return contentsOf(day, site).flatMap(({ seams }) => seams);
+  }
 
   // src/iceFuel.ts
   var FUEL_PER_ICE = 20;
@@ -11628,10 +11765,11 @@ ${err.toString()}`);
 
   // src/cargoOrders.ts
   var UNLOADS = ["here", "all", "pass", "none"];
-  var LOADS = ["waiting", "full", "none"];
+  var LOADS = ["waiting", "full", "dig", "none"];
   var LONGEST = 3600;
   var LONGEST_CHOICES = [600, 1800, LONGEST, 3 * 3600, 12 * 3600];
-  var [LEAST_LONGEST, MOST_LONGEST] = [60, 24 * 3600];
+  var LEAST_LONGEST = 60;
+  var MOST_LONGEST = 24 * 3600;
   var unloadOf = ({ unload = "here" }) => unload;
   var loadOf = ({ load = "waiting" }) => load;
   var longestOf = ({ longest = LONGEST }) => longest;
@@ -11642,7 +11780,7 @@ ${err.toString()}`);
     return {
       ...off && off !== "here" && { unload: off },
       ...on && on !== "waiting" && { load: on },
-      ...on === "full" && most !== LONGEST && { longest: most }
+      ...(on === "full" || on === "dig") && most !== LONGEST && { longest: most }
     };
   }
   var stayName = ({ startedAt }, { legSeq }) => `${startedAt ?? 0}:${legSeq}`;
@@ -11653,7 +11791,33 @@ ${err.toString()}`);
   }
   function isWanted(label, next, isIn) {
     const to = goesTo(label);
-    return next.some((stop) => to ? unloadOf(stop) !== "none" && isIn(stop, to) : unloadOf(stop) === "all" || unloadOf(stop) === "pass");
+    return next.some((stop) => stop.berth && (to ? unloadOf(stop) !== "none" && isIn(stop, to) : unloadOf(stop) === "all" || unloadOf(stop) === "pass"));
+  }
+
+  // src/digSites.ts
+  var SITES = {
+    ring: { fuel: 35, travelMs: 9e4, radiusKm: 5e5, angle: 0.9 },
+    // The nearer of the two.
+    moon: { fuel: 20, travelMs: 6e4, radiusKm: 384e3, angle: -2.1 }
+  };
+  function digSite(id2) {
+    return (id2 === void 0 ? null : adriftPlace(id2)?.site) ?? null;
+  }
+  function siteName(site, planetId = DEFAULT_PLANET_ID) {
+    return site === "ring" ? "The Silent Ring" : planetById(planetId).moon ?? "The moon";
+  }
+  function siteDestination(id2) {
+    const place = adriftPlace(id2);
+    if (!place?.site) return null;
+    const { fuel, travelMs } = SITES[place.site];
+    return { id: id2, name: siteName(place.site, place.planetId), planetId: place.planetId, fuelCost: fuel, travelMs };
+  }
+  function digStay(rec) {
+    if (rec.status === "free-flight") return null;
+    const to = digSite(rec.status === "in-flight" ? rec.destinationId : rec.locationId);
+    if (to) return { site: to, ...rec.etaAt !== void 0 && { from: rec.etaAt } };
+    const from2 = digSite(rec.locationId);
+    return from2 && { site: from2, until: rec.departedAt ?? 0 };
   }
 
   // src/stationDirectory.ts
@@ -12007,9 +12171,9 @@ ${err.toString()}`);
   function fuelCeiling(name, capacity = Number.POSITIVE_INFINITY, made = 0) {
     const rec = fuelRecord();
     if (!rec) return 0;
-    const { all: all2, tookIn } = cameIn(rec);
+    const { all: all2, tookIn: tookIn2 } = cameIn(rec);
     const stored = rec.level + lesser(topOf(rec, { ...tappedSince(rec), came: NO_TAPS.came }));
-    const held = (capacity >= 0 ? Math.min(stored, capacity) : 0) + Math.max(0, Math.min(made, all2) - tookIn);
+    const held = (capacity >= 0 ? Math.min(stored, capacity) : 0) + Math.max(0, Math.min(made, all2) - tookIn2);
     const recorded = recordedMeters(rec);
     let others = 0;
     for (const [other, { meter }] of drawMeters) {
@@ -12048,10 +12212,12 @@ ${err.toString()}`);
     return rec.etaAt !== void 0 && now >= rec.etaAt;
   }
   function underWayIn(doc3, now = Date.now()) {
+    const rec = flightIn(doc3);
+    return rec !== null && rec.status !== "docked" && !flightArrived(rec, now);
+  }
+  function flightIn(doc3) {
     const raw = doc3.getMap("ship").get("flight");
-    if (!isFlightRecord(raw)) return false;
-    const rec = sanitizeFlightRecord(raw);
-    return rec.status !== "docked" && !flightArrived(rec, now);
+    return isFlightRecord(raw) ? sanitizeFlightRecord(raw) : null;
   }
   function pairingAllowedByFlight(rec) {
     if (rec.status === "docked") return { ok: true };
@@ -12082,6 +12248,7 @@ ${err.toString()}`);
   var GUARD_BAND_MS = 1e4;
   var WINDOW_TOLERANCE_MS = 1;
   var PAST_WINDOW_MS = 1e3;
+  var SITE_LEG_EVERY_MS = 6e4;
   var MAX_LEG_SEQ = 99999999;
   var MAX_WALK_STAYS = 5e5;
   var ROUTE_ANCHOR_EVERY_STAYS = 1e3;
@@ -12116,11 +12283,21 @@ ${err.toString()}`);
       planetId: s.planetId,
       orbitSlot: s.orbitSlot,
       ...s.orbit ? { orbit: s.orbit } : {},
-      welcomeRoomId: s.berth.roomId
+      welcomeRoomId: s.berth?.roomId ?? ""
     };
+  }
+  function siteWindowAfter(stops, from2, to, base) {
+    const [a, b] = [stops[from2], stops[to]];
+    const there = siteDestination((a.site ? a : b).stationId);
+    if (a.site && b.site || a.planetId !== b.planetId || !there) return null;
+    const departAt = Math.max(0, Math.ceil(base / SITE_LEG_EVERY_MS)) * SITE_LEG_EVERY_MS;
+    const arriveAt = departAt + there.travelMs;
+    if (!Number.isSafeInteger(arriveAt)) return null;
+    return { from: from2, to, departAt, arriveAt, transferMs: there.travelMs, synodicMs: SITE_LEG_EVERY_MS, fuelCost: there.fuelCost };
   }
   function pairWindowAfter(stops, from2, to, base) {
     if (!Number.isFinite(base) || !stops[from2] || !stops[to]) return null;
+    if (stops[from2].site || stops[to].site) return siteWindowAfter(stops, from2, to, base);
     const hop = planRecordHop(stopRecord(stops, from2), stopRecord(stops, to), base);
     if (!hop || !(hop.arriveAt > hop.departAt) || !(hop.windowEveryMs !== void 0 && hop.windowEveryMs > 0)) return null;
     const departAt = Math.ceil(hop.departAt);
@@ -12194,12 +12371,13 @@ ${err.toString()}`);
     }
   };
   var TIE_RANK = {
-    pause: 7,
-    skip: 6,
-    go: 5,
-    dock: 4,
-    helm: 3,
-    start: 2,
+    pause: 8,
+    skip: 7,
+    go: 6,
+    dock: 5,
+    helm: 4,
+    start: 3,
+    dig: 2,
     hold: 1,
     fuel: 0
   };
@@ -12207,11 +12385,12 @@ ${err.toString()}`);
     start: 0,
     hold: 1,
     dock: 2,
-    skip: 3,
-    go: 4,
-    helm: 5,
-    pause: 6,
-    fuel: 7
+    dig: 3,
+    skip: 4,
+    go: 5,
+    helm: 6,
+    pause: 7,
+    fuel: 8
   };
   function present(v) {
     return v !== null && v !== void 0;
@@ -12223,6 +12402,7 @@ ${err.toString()}`);
     switch (e.kind) {
       case "start":
       case "dock":
+      case "dig":
       case "skip":
       case "go":
         return true;
@@ -12237,6 +12417,8 @@ ${err.toString()}`);
       case "start":
       case "dock":
         return e.stayStart + waitMs;
+      case "dig":
+        return Math.max(e.until, e.stayStart + waitMs);
       case "skip":
         return e.at;
       case "go":
@@ -12263,7 +12445,7 @@ ${err.toString()}`);
   }
   function newestTimedAt(s) {
     let best = null;
-    for (const e of [s.start, s.dock, s.skip, s.go, s.helm]) {
+    for (const e of [s.start, s.dock, s.dig, s.skip, s.go, s.helm]) {
       if (e && isTimedCheckpoint(e) && (!best || newer(e, best))) best = e;
     }
     return best;
@@ -12392,7 +12574,7 @@ ${err.toString()}`);
           bound = paused.at;
         } else if (resumed) {
           bound = stayBound;
-        } else if (e.kind === "helm" || e.kind === "fuel") {
+        } else if (e.kind === "helm" || e.kind === "fuel" || e.kind === "dig") {
           bound = Math.min(stayBound, chainDepart - GUARD_BAND_MS);
         } else {
           bound = stayBound;
@@ -12437,7 +12619,9 @@ ${err.toString()}`);
       out.entries.push(...valid);
     }
     out.entries = normalize(out.entries);
-    out.anchor = newestOf(out.entries.filter(isTimedCheckpoint));
+    const begun = (e) => e.kind !== "dig" || e.stayStart <= now;
+    for (const e of out.entries) if (e.kind === "dig" && !begun(e)) out.recheckAt = Math.min(out.recheckAt, e.stayStart);
+    out.anchor = newestOf(out.entries.filter(isTimedCheckpoint).filter(begun));
     return out;
   }
   function isResume(e) {
@@ -12456,6 +12640,9 @@ ${err.toString()}`);
       // a renewal keeps `at`
       case "go":
         return e.stayStart >= stayBound && e.stayStart <= e.at + CLOCK_AHEAD_MS;
+      case "dig":
+        if (!(e.until >= e.stayStart && e.until <= e.stayStart + MOST_LONGEST * 1e3 + GUARD_BAND_MS)) return false;
+        return e.stayStart >= stayBound && e.stayStart <= e.at + intoTransfer + GUARD_BAND_MS + CLOCK_AHEAD_MS;
       case "helm":
         if (e.stayStart === void 0) return true;
         return e.stayStart >= stayBound && e.stayStart <= e.at + intoTransfer + GUARD_BAND_MS + CLOCK_AHEAD_MS;
@@ -12488,10 +12675,23 @@ ${err.toString()}`);
     const since = f.loadSince ?? f.stayStart;
     return since !== null && f.departsAt < since + longestOf(stop) * 1e3 ? since : null;
   }
+  var WORK_MS = 10 * 6e4;
+  function worksSince(f, busy = false) {
+    if (!busy || f.stopping || f.pilot !== "robot" || f.departsAt === null) return null;
+    const since = f.loadSince ?? f.stayStart;
+    return since !== null && f.departsAt < since + WORK_MS ? since : null;
+  }
   function stayOnCheckpoint(route, legSeq, o) {
     const { at, since: loads, pilot, resume } = o;
     const stayStart = Math.max(at, o.departsAt) + PAST_WINDOW_MS - new Legs(route).waitMs(legSeq);
     return dockCheckpoint(route, legSeq, { at, stayStart: Math.min(at, stayStart), pilot, resume, loads });
+  }
+  function digCheckpoint(route, legSeq, o) {
+    const legs = new Legs(route);
+    const until = Math.min(Math.max(o.until, o.stayStart), o.stayStart + MOST_LONGEST * 1e3);
+    const w = legs.windowAfter(legSeq, Math.max(until, o.stayStart + legs.waitMs(legSeq)));
+    if (!w) return null;
+    return { kind: "dig", ...common(legs, legSeq, o.at), stayStart: o.stayStart, until, departAt: w.departAt, arriveAt: w.arriveAt, pilot: o.pilot };
   }
   function renewedHold(hold, seenAt2) {
     return { ...hold, seenAt: Math.max(hold.seenAt, seenAt2) };
@@ -12503,7 +12703,7 @@ ${err.toString()}`);
     const fuels = v.entries.filter((e) => e.kind === "fuel");
     const newestFuel = newestOf(fuels);
     const fuelBefore = newestFuel && newestFuel.at > now - CLOCK_AHEAD_MS ? newestOf(fuels.filter((e) => e !== newestFuel)) : null;
-    const stable = newestOf(v.entries.filter((e) => isTimedCheckpoint(e) && e.kind !== "helm"));
+    const stable = newestOf(v.entries.filter((e) => isTimedCheckpoint(e) && e.kind !== "helm" && !(e.kind === "dig" && e.stayStart > now - CLOCK_AHEAD_MS)));
     const floor2 = stable ? stable.legSeq : Number.NEGATIVE_INFINITY;
     const below = v.entries.filter((e) => e.legSeq < floor2);
     const resumes = below.filter(isResume);
@@ -12542,7 +12742,7 @@ ${err.toString()}`);
     const at = (stop) => {
       let t = null;
       for (const d of docks) {
-        if (d.roomId !== stop.berth.roomId && !(sameStation2?.(stop, d.roomId) ?? false)) continue;
+        if (d.roomId !== stop.berth?.roomId && !(sameStation2?.(stop, d.roomId) ?? false)) continue;
         if (Number.isFinite(d.dockedAt) && (t === null || d.dockedAt > t)) t = d.dockedAt;
       }
       return t;
@@ -12607,6 +12807,7 @@ ${err.toString()}`);
       case "helm":
         return e.pilot;
       case "dock":
+      case "dig":
       case "skip":
         return e.pilot ?? null;
       case "go":
@@ -12617,7 +12818,7 @@ ${err.toString()}`);
   }
   function pilotAfterStay(pilot, s) {
     if (!s) return pilot;
-    const words = [s.start, s.dock, s.skip, s.go, s.helm].filter(present).filter((e) => pilotOf(e) !== null).sort((a, b) => a.at - b.at);
+    const words = [s.start, s.dig, s.dock, s.skip, s.go, s.helm].filter(present).filter((e) => pilotOf(e) !== null).sort((a, b) => a.at - b.at);
     let p = pilot;
     for (const e of words) p = pilotOf(e);
     return p;
@@ -12625,9 +12826,12 @@ ${err.toString()}`);
   function allowedPilot(route, p) {
     return p === "robot" && !route.robotDockId ? "person" : p;
   }
+  function homeStopOf(stops) {
+    return Math.max(0, stops.findIndex(({ site }) => !site));
+  }
   function arriveWith(route, fuel, cost2, to, capacity) {
     let v = clampFuelToCapacity(fuel - cost2, capacity);
-    if (to === 0 && route.homeRefuel) v = clampFuelToCapacity(capacity, capacity);
+    if (route.homeRefuel && to === homeStopOf(route.stops)) v = clampFuelToCapacity(capacity, capacity);
     return v;
   }
   function anchorCursor(route, p, capacity) {
@@ -12643,9 +12847,10 @@ ${err.toString()}`);
       fuel = clampFuelToCapacity(src.fuel, capacity);
       let j = src.legSeq;
       if (route.homeRefuel) {
+        const home = homeStopOf(route.stops);
         const floor2 = Math.max(src.legSeq, a - routeCycleLength(route.stops.length, route.shape));
         for (let h = a - 1; h >= floor2; h--) {
-          if (p.legs.stopAt(h + 1) === 0 && p.legs.leg(h)) {
+          if (p.legs.stopAt(h + 1) === home && p.legs.leg(h)) {
             fuel = clampFuelToCapacity(capacity, capacity);
             j = h + 1;
             break;
@@ -12933,7 +13138,8 @@ ${err.toString()}`);
         id: alias(s.stationId),
         planetId: s.planetId,
         orbitSlot: s.orbitSlot,
-        ...s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {}
+        ...s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {},
+        ...s.site ? { site: s.site } : {}
       } : null;
     };
     const from2 = place(f.stopIndex);
@@ -13096,20 +13302,20 @@ ${err.toString()}`);
       all2.set(id2, onFloor);
     }
     const isFree = ({ kind }, rack, no) => !placesFrom(no, kind).some((one) => taken.has(bayOf(rack, one)));
-    const put2 = (id2, piece, { rack, no }) => {
+    const put3 = (id2, piece, { rack, no }) => {
       for (const one of placesFrom(no, piece.kind)) taken.add(bayOf(rack, one));
       all2.set(id2, { ...piece, ...bayPlace(all2.get(rack), no, piece.kind), bay: bayOf(rack, no) });
     };
     const wait = inRacks.sort(([a], [b]) => a < b ? -1 : 1).filter(([id2, piece, at]) => {
       if (!fitsFrom(at.no, piece.kind) || !isFree(piece, at.rack, at.no)) return true;
-      put2(id2, piece, at);
+      put3(id2, piece, at);
       return false;
     });
     for (const [id2, piece, { rack, no }] of wait.sort(([, , a], [, , b]) => a.no - b.no)) {
       const [from2, step] = rackFor(piece.kind) === RACK ? [no % 2, 2] : [0, placesOf(piece.kind)];
       let free = from2;
       while (!isFree(piece, rack, free)) free += step;
-      put2(id2, piece, { rack, no: free });
+      put3(id2, piece, { rack, no: free });
     }
   }
 
@@ -13330,6 +13536,9 @@ ${err.toString()}`);
     const { dock: _, since: __, ...own } = kept;
     return own;
   }
+  function robotConfigIn(doc3, robotId) {
+    return asRobotConfig(recordOf(doc3.getMap("robot"), robotId).value);
+  }
   function writeRobotConfig(robotId, config) {
     const map2 = ensureMap();
     const { key, berth } = recordOf(map2, robotId);
@@ -13474,7 +13683,7 @@ ${err.toString()}`);
     const worked = [];
     const finished = /* @__PURE__ */ new Set();
     const off = [];
-    let put2 = noMaterials();
+    let put3 = noMaterials();
     let used = noMaterials();
     let scanned = 0;
     let partial = false;
@@ -13494,9 +13703,9 @@ ${err.toString()}`);
         if (!isDoneJob(value)) continue;
         finished.add(value.job);
         used = addMaterialsTo(used, value.used);
-        put2 = addMaterialsTo(put2, value.back);
+        put3 = addMaterialsTo(put3, value.back);
       } else if (key.startsWith("stock:")) {
-        if (isMaterials(value)) put2 = addMaterialsTo(put2, value);
+        if (isMaterials(value)) put3 = addMaterialsTo(put3, value);
       } else if (key.startsWith("labor:") || key.startsWith("tank-labor:")) {
         if (isLabor(value) && key.startsWith(laborKeys(value.roomId, value.dockId))) worked.push([key, value]);
       }
@@ -13535,7 +13744,7 @@ ${err.toString()}`);
       if (!known || settledAfter(w, known)) labor.set(id2, w);
     }
     const stock = noMaterials();
-    for (const k of Object.keys(stock)) stock[k] = Math.max(0, put2[k] - used[k]);
+    for (const k of Object.keys(stock)) stock[k] = Math.max(0, put3[k] - used[k]);
     return {
       builds,
       dead,
@@ -13781,12 +13990,13 @@ ${err.toString()}`);
   }
 
   // src/shipRoute.ts
+  var SITE_SLOT = -1;
   var MIN_ROUTE_STOPS = 2;
   var MAX_ROUTE_STOPS = 8;
   var MIN_WAIT_SECS = 30;
   var MAX_WAIT_SECS = 600;
   var ROUTE_PILOTS = ["robot", "person"];
-  var CHECKPOINT_KINDS = ["start", "hold", "dock", "skip", "go", "helm", "pause", "fuel"];
+  var CHECKPOINT_KINDS = ["start", "hold", "dock", "dig", "skip", "go", "helm", "pause", "fuel"];
   var SKIP_WHYS = ["gone", "shut", "helm"];
   var MAX_ID_LEN = 128;
   var MAX_NAME_LEN = 128;
@@ -13828,14 +14038,16 @@ ${err.toString()}`);
     if (!isPlainObject(v)) return null;
     if (!isId4(v.stationId) || !isId4(v.planetId)) return null;
     if (!(typeof v.name === "string" && v.name.length > 0 && v.name.length <= MAX_NAME_LEN)) return null;
+    const site = v.site === "ring" || v.site === "moon" ? v.site : void 0;
+    if (v.site !== void 0 && !site) return null;
     const slot = v.orbitSlot;
-    if (!(typeof slot === "number" && Number.isInteger(slot) && slot >= 0 && slot < MAX_ORBIT_SLOTS)) return null;
+    if (site ? slot !== SITE_SLOT || v.stationId !== siteAt(site, v.planetId) || adriftPlace(v.stationId)?.planetId !== v.planetId : !(typeof slot === "number" && Number.isInteger(slot) && slot >= 0 && slot < MAX_ORBIT_SLOTS)) return null;
     const wait = v.waitSecs;
     if (!(typeof wait === "number" && Number.isFinite(wait) && wait >= MIN_WAIT_SECS && wait <= MAX_WAIT_SECS)) return null;
-    const berth = routeBerthFromWire(v.berth);
-    if (!berth) return null;
+    const berth = v.berth === void 0 && site ? void 0 : routeBerthFromWire(v.berth);
+    if (berth === null) return null;
     let orbit;
-    if (v.orbit !== void 0) {
+    if (v.orbit !== void 0 && !site) {
       const o = v.orbit;
       if (!(isPlainObject(o) && typeof o.radiusKm === "number" && Number.isFinite(o.radiusKm) && o.radiusKm > 0 && typeof o.phase0 === "number" && Number.isFinite(o.phase0) && Math.abs(o.phase0) <= 2 * Math.PI)) return null;
       orbit = { radiusKm: o.radiusKm, phase0: o.phase0 };
@@ -13847,7 +14059,8 @@ ${err.toString()}`);
       planetId: v.planetId,
       orbitSlot: slot,
       ...orbit ? { orbit } : {},
-      berth,
+      ...site ? { site } : {},
+      ...berth ? { berth } : {},
       waitSecs: wait,
       ...asCargoOrders(v)
     };
@@ -13890,14 +14103,17 @@ ${err.toString()}`);
         planetId: s.planetId,
         orbitSlot: s.orbitSlot,
         ...s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {},
-        berth: {
-          roomId: s.berth.roomId,
-          farDoor: s.berth.farDoor,
-          ...s.berth.farWall !== void 0 ? { farWall: s.berth.farWall } : {},
-          ...s.berth.farLateral !== void 0 ? { farLateral: s.berth.farLateral } : {},
-          ...s.berth.gate !== void 0 ? { gate: s.berth.gate } : {},
-          anyGate: s.berth.anyGate
-        },
+        ...s.site ? { site: s.site } : {},
+        ...s.berth ? {
+          berth: {
+            roomId: s.berth.roomId,
+            farDoor: s.berth.farDoor,
+            ...s.berth.farWall !== void 0 ? { farWall: s.berth.farWall } : {},
+            ...s.berth.farLateral !== void 0 ? { farLateral: s.berth.farLateral } : {},
+            ...s.berth.gate !== void 0 ? { gate: s.berth.gate } : {},
+            anyGate: s.berth.anyGate
+          }
+        } : {},
         waitSecs: s.waitSecs,
         ...asCargoOrders(s)
       })),
@@ -13976,6 +14192,19 @@ ${err.toString()}`);
           ...v.pilot !== void 0 ? { pilot: v.pilot } : {},
           ...v.resume === true ? { resume: true } : {},
           ...isTime3(v.loads) && v.loads <= v.at ? { loads: v.loads } : {}
+        };
+      }
+      case "dig": {
+        if (!isTime3(v.stayStart) || !isTime3(v.until) || !times()) return null;
+        if (v.pilot !== void 0 && !isPilot(v.pilot)) return null;
+        return {
+          kind,
+          ...common2,
+          stayStart: v.stayStart,
+          until: v.until,
+          departAt: v.departAt,
+          arriveAt: v.arriveAt,
+          ...v.pilot !== void 0 ? { pilot: v.pilot } : {}
         };
       }
       case "skip": {
@@ -14511,9 +14740,9 @@ ${err.toString()}`);
     };
     if (route.stops.length > 0) {
       const first = legSeq === null || !isRouteRunning(route) ? route.startStop ?? 0 : stopAt(route, legSeq);
-      add2(route.stops[first]?.berth.roomId);
+      add2(route.stops[first]?.berth?.roomId);
     }
-    for (const s of route.stops) add2(s.berth.roomId);
+    for (const s of route.stops) add2(s.berth?.roomId);
     return out;
   }
   var boundDoc7 = null;
@@ -15967,9 +16196,9 @@ ${err.toString()}`);
         const stands = standingIds();
         for (const it of items) if (it.move && stands.has(moveId(it.move))) it.rank = 0;
       }
-      const byId = (x, y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0;
-      items.sort((x, y) => x.rank - y.rank || y.value - x.value || byId(x, y));
-      const kept = items.slice(0, FOLD_ITEMS_MAX).sort(byId);
+      const byId2 = (x, y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0;
+      items.sort((x, y) => x.rank - y.rank || y.value - x.value || byId2(x, y));
+      const kept = items.slice(0, FOLD_ITEMS_MAX).sort(byId2);
       const next = { settled: {}, entries: {} };
       for (const it of kept) it.put(next);
       const key = kept.length > 0 ? `${FOLD_PREFIX}${b}:${contentHash(JSON.stringify(next))}` : null;
@@ -16422,7 +16651,7 @@ ${err.toString()}`);
   }
   function mergeStation(prior, incoming, now = Date.now()) {
     if (!prior) return incoming;
-    const recordOf2 = (s) => JSON.stringify({
+    const recordOf3 = (s) => JSON.stringify({
       ...s,
       trim: void 0,
       trimGone: void 0,
@@ -16436,7 +16665,7 @@ ${err.toString()}`);
     });
     const owned = (s) => s.ownerId !== void 0;
     const rivals = owned(incoming) && owned(prior) && ownerRank(incoming) !== ownerRank(prior);
-    const base = owned(incoming) !== owned(prior) ? owned(incoming) ? incoming : prior : rivals ? ownerRank(incoming) < ownerRank(prior) ? incoming : prior : incoming.updatedAt !== prior.updatedAt ? incoming.updatedAt > prior.updatedAt === owned(incoming) ? incoming : prior : recordOf2(canonOrder(incoming)) > recordOf2(canonOrder(prior)) ? incoming : prior;
+    const base = owned(incoming) !== owned(prior) ? owned(incoming) ? incoming : prior : rivals ? ownerRank(incoming) < ownerRank(prior) ? incoming : prior : incoming.updatedAt !== prior.updatedAt ? incoming.updatedAt > prior.updatedAt === owned(incoming) ? incoming : prior : recordOf3(canonOrder(incoming)) > recordOf3(canonOrder(prior)) ? incoming : prior;
     const move = newerMove(prior.move, incoming.move);
     const beside2 = (s) => move && s.stands && JSON.stringify(s.move) === JSON.stringify(move) ? s.stands : void 0;
     const standsAt = newerMove(beside2(prior), beside2(incoming));
@@ -16446,14 +16675,14 @@ ${err.toString()}`);
     const flown = stands ?? move;
     const leftFrom = flown && !flown.settles && now >= flown.arriveAt ? planetById(flown.fromPlanetId).id : null;
     const settled = flown?.settles ? { planetId: flown.toPlanetId, orbitSlot: flown.toSlot } : null;
-    const standing = recordOf2(canonOrder({ ...base, updatedAt: 0 }));
+    const standing = recordOf3(canonOrder({ ...base, updatedAt: 0 }));
     const fits = (s) => {
       const t = s.trim;
       if (!t) return void 0;
       const at = planetById(t.planetId).id;
       if (at !== planet && at !== leftFrom) return void 0;
       if (trimFor(base, t) || trimFor(settled, t)) return t;
-      return recordOf2(canonOrder({ ...s, updatedAt: 0 })) === standing ? t : void 0;
+      return recordOf3(canonOrder({ ...s, updatedAt: 0 })) === standing ? t : void 0;
     };
     const gone2 = mergeGone(prior.trimGone, incoming.trimGone);
     const alive2 = (t) => t && (t.from === void 0 || (t.readAt ?? 0) >= goneAt(gone2, t.from)) ? t : void 0;
@@ -17270,12 +17499,17 @@ ${err.toString()}`);
     if (!entry || entry.departAt !== f.departsAt) return null;
     return { kind: "write", why: "anchor", entry };
   }
+  var stayingSince = ({ route, flight: f, full, busy }) => fillsSince(route, f, full) ?? worksSince(f, busy);
   function stayOnStep(v) {
     const { flight: f, now, route, memory: mem } = v;
-    const since = fillsSince(route, f, v.full);
+    const since = stayingSince(v);
     if (since === null || now < f.departsAt - STAY_ON_MS || !mayWrite(mem, "stay-on", now)) return null;
     const entry = stayOnCheckpoint(route, f.legSeq, { at: now, departsAt: f.departsAt, since, pilot: "robot", resume: v.stayResume });
     return entry && entry.departAt > f.departsAt ? { kind: "write", why: "stay-on", entry } : null;
+  }
+  function digStep(v) {
+    const entry = v.dig && !v.old && mayWrite(v.memory, "dig", v.now) ? v.dig() : null;
+    return entry && { kind: "write", why: "dig", entry };
   }
   function keeperStep(v) {
     const { flight: f, now, route, port, docks, memory: mem } = v;
@@ -17289,7 +17523,7 @@ ${err.toString()}`);
         if (f.arrivesAt !== null && now >= f.arrivesAt - CLOCK_AHEAD_MS) return idle("arriving");
         return port.busy ? idle("port-busy") : { kind: "cast-off", why: "in-flight" };
       }
-      return idle("in-flight");
+      return digStep(v) ?? idle("in-flight");
     }
     if (port.state === "docked" && !port.atStop && port.atOtherStop) {
       return port.busy ? idle("port-busy") : { kind: "cast-off", why: "wrong-stop" };
@@ -17309,7 +17543,7 @@ ${err.toString()}`);
       }
       if (f.ended !== null) return idle("ended");
       if (personDeparts(f)) return idle("person-departs");
-      if (!dueToLeave(f, now)) return stayOnStep(v) ?? anchorStep(v) ?? idle("docked");
+      if (!dueToLeave(f, now)) return stayOnStep(v) ?? digStep(v) ?? anchorStep(v) ?? idle("docked");
       if ((docks.stuck ?? 0) > 0) return idle("held");
       if (now - f.departsAt <= CAST_OFF_LATE_MS) {
         const on = stayOnStep(v);
@@ -17323,15 +17557,19 @@ ${err.toString()}`);
         stayStart: now,
         pilot: f.pilot,
         ...v.stayResume === true ? { resume: true } : {},
-        loads: fillsSince(route, f, v.full) ?? void 0
+        loads: stayingSince(v) ?? void 0
       });
       return entry ? { kind: "write", why: "restart", entry } : idle("unplannable");
     }
+    const stop = route.stops[f.stopIndex];
+    if (stop && !stop.berth) return digStep(v) ?? anchorStep(v) ?? idle("docked");
     if (f.ended !== null && v.hold) return idle("stopped-in-hold");
     if (f.holding && v.hold && v.hold.since === f.holdSince && mem.verdict === "hold" && now - v.hold.seenAt >= HOLD_RENEW_MS && mayWrite(mem, "renew-hold", now)) {
       return { kind: "write", why: "renew-hold", entry: renewedHold(v.hold, now) };
     }
     if (f.skipped) return idle("skipped");
+    const dig = digStep(v);
+    if (dig) return dig;
     if (mem.passing) return idle("passing");
     if (f.ended !== null && mem.verdict !== null) return idle("answered");
     if (inGuardBand(f, now)) return idle("guard-band");
@@ -17348,7 +17586,7 @@ ${err.toString()}`);
   }
   function stopStationMoved(stop, station) {
     const planetId = station?.planetId;
-    if (planetId === void 0) return false;
+    if (planetId === void 0 || stop.site) return false;
     if (planetId !== stop.planetId) return true;
     const live = station?.orbit;
     const copied = stop.orbit;
@@ -17360,7 +17598,7 @@ ${err.toString()}`);
     const rooms = /* @__PURE__ */ new Map();
     let atlas = null;
     return (stop, roomId) => {
-      if (!roomId) return false;
+      if (!roomId || !stop.berth) return false;
       if (roomId === stop.berth.roomId) return true;
       const key = `${stop.stationId}|${stop.berth.roomId}`;
       let set = rooms.get(key);
@@ -17386,7 +17624,7 @@ ${err.toString()}`);
     const list = listStations2();
     const id2 = localStationId(stop.stationId);
     if (isKnownStation(id2)) return list.find((s) => s.id === id2) ?? null;
-    const rec = stationForRoom(stop.berth.roomId);
+    const rec = stop.berth ? stationForRoom(stop.berth.roomId) : null;
     return rec ? list.find((s) => s.id === rec.id) ?? null : null;
   }
 
@@ -17481,137 +17719,12 @@ ${err.toString()}`);
     return { port, at, held };
   }
 
-  // src/farDoorWrite.ts
-  function applyFarDockRequest(doc3, req, near, farRoomId = roomIdFromSeed(req.farAddress), nowMs2 = Date.now()) {
-    if (req.kind === "release") {
-      return roomDocLockedByMove(doc3, farRoomId, releaseMoment(req.undockedAt, nowMs2)) ? { result: { ok: false, reason: "moving" }, wrote: false } : { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
-    }
-    if (req.kind === "undock") {
-      const farDoor2 = req.farDoor || findFarDoor(readAllDoorsFrom(doc3), near.roomId, near.doorId);
-      if (!farDoor2) return { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
-      const patch2 = farUndockPatch(readDoorFrom(doc3, farDoor2), near, req.undockedAt, req.onlyDockedAt, req.at);
-      if (patch2.action === "skip") {
-        return { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
-      }
-      if (req.onlyDockedAt === void 0 && roomDocLockedByMove(doc3, farRoomId, releaseMoment(req.undockedAt, nowMs2))) {
-        return { result: { ok: false, reason: "moving" }, wrote: false };
-      }
-      writeDoorRecordTo(doc3, farDoor2, patch2.record);
-      return { result: { ok: true, detail: "written" }, wrote: true };
-    }
-    if (roomDocLockedByMove(doc3, farRoomId, nowMs2)) {
-      return { result: { ok: false, reason: "moving" }, wrote: false };
-    }
-    if (moduleUnderWayIn(doc3, nowMs2)) {
-      return { result: { ok: false, reason: "moving", underWay: true }, wrote: false };
-    }
-    const gate = req.farPlace ? doorAtPlace(doc3, req.farPlace, req.farDoor) : req.farDoor ? void 0 : gateForDock(doc3, req, near, farRoomId, nowMs2);
-    if (gate === null) {
-      const none2 = gatesInUseIn(doc3).complete && dockPortsIn(doc3).length === 0 && (!req.farPlace || doorsIn(doc3)?.length === 0);
-      return { result: { ok: false, reason: none2 ? "no-far-door" : "gone" }, wrote: false };
-    }
-    const farDoor = gate?.doorId ?? req.farDoor;
-    const named = gate ? { gate } : {};
-    const access = gateAccessIn(doc3, farDoor, req.requesterPub, near.roomId, nowMs2);
-    const patch = farDockPatch(
-      readDoorFrom(doc3, farDoor),
-      farBerth(doc3, farDoor),
-      near,
-      req.dockedAt,
-      req.replacesUndockedAt,
-      access
-    );
-    if (patch.action === "refuse") {
-      return {
-        result: {
-          ok: false,
-          reason: patch.reason,
-          ...named,
-          ...patch.stamp !== void 0 ? { stamp: patch.stamp } : {},
-          // 🚏⚓🚦 Which setting refused: a route's keeper tells a gate by
-          // permission (this rider's key) from one shut to the ship. Additive;
-          // the refusal itself is farDockPatch's, unchanged.
-          ...patch.reason === "not-allowed" && access.access !== "open" ? { gateAccess: access.access } : {}
-        },
-        wrote: false
-      };
-    }
-    const newPort = !dockPortFlagIn(doc3, farDoor);
-    const inUse = newPort ? gatesInUseIn(doc3) : null;
-    const free = inUse ? freeGateNumber(
-      withSharedAtlasOf(doc3, readAtlas(), farRoomOf(req.farAddress)),
-      farRoomOf(req.farAddress),
-      inUse.gates
-    ) : null;
-    if (newPort && free === null) {
-      return { result: { ok: false, reason: "no-gate" }, wrote: false };
-    }
-    const number = inUse && mayNumberNewPort(inUse) ? free : null;
-    doc3.transact(() => {
-      writeDoorRecordTo(doc3, farDoor, patch.record);
-      if (newPort) fitDockPortIn(doc3, farDoor, number);
-    });
-    return { result: { ok: true, detail: "written", ...named }, wrote: true };
-  }
-  function gateForDock(doc3, req, near, farRoomId, nowMs2) {
-    const rank = (doorId) => {
-      const record = readDoorFrom(doc3, doorId);
-      if (holdsDockTo(record, near)) return 0;
-      const access = gateAccessIn(doc3, doorId, req.requesterPub, near.roomId, nowMs2);
-      const patch = farDockPatch(record, farBerth(doc3, doorId), near, req.dockedAt, req.replacesUndockedAt, access);
-      if (patch.action === "write") return 1;
-      if (record?.paired) return 3;
-      return patch.reason === "not-allowed" && access.access === "pass" ? 2 : 4;
-    };
-    let best = null;
-    for (const port of dockPortsIn(doc3)) {
-      if (farRoomId === near.roomId && port.doorId === near.doorId) continue;
-      const r = rank(port.doorId);
-      if (!best || r < best.rank) best = { port, rank: r };
-    }
-    return best?.port ?? null;
-  }
-  function doorAtPlace(doc3, at, guess) {
-    const off = (d) => d.wall === at.wall ? Math.abs((d.lateral ?? 0) - at.lateral) : Infinity;
-    const nearest = (doors) => doors.filter((d) => off(d) < MIN_DOOR_GAP).sort((a, b) => off(a) - off(b))[0] ?? null;
-    const ports = dockPortsIn(doc3);
-    const there = nearest(ports) ?? nearest(doorsIn(doc3) ?? []);
-    if (there || !guess || !doorExistsIn(doc3, guess) || doorPlaceIn(doc3, guess)) return there;
-    return { doorId: guess, ...ports.find((p) => p.doorId === guess), wall: at.wall, lateral: at.lateral };
-  }
-  function farRoomOf(address) {
-    try {
-      return roomIdFromSeed(address);
-    } catch {
-      return "";
-    }
-  }
-  function releaseMoment(undockedAt, nowMs2) {
-    return Math.min(undockedAt, nowMs2);
-  }
-  function farBerth(doc3, farDoor) {
-    return { exists: doorExistsIn(doc3, farDoor), portFlag: dockPortFlagIn(doc3, farDoor) };
-  }
-  function berthAfterSettle(doc3, req, near) {
-    const record = readDoorFrom(doc3, req.farDoor);
-    if (holdsDockTo(record, near) && record?.paired) {
-      if (record.dockedAt === req.dockedAt) return null;
-      return {
-        ok: false,
-        reason: "superseded",
-        ...record.dockedAt !== void 0 ? { stamp: record.dockedAt } : {}
-      };
-    }
-    const now = farDockPatch(record, farBerth(doc3, req.farDoor), near, req.dockedAt, req.replacesUndockedAt);
-    return { ok: false, reason: now.action === "refuse" ? now.reason : "occupied" };
-  }
-
   // src/swaps.ts
   var matOf = (id2) => `mat-${id2.slice("swap-".length, -1)}`;
   var sideOf = (id2) => id2.endsWith("a") ? "a" : "b";
-  function shared({ in: put2, out }, given, took) {
+  function shared({ in: put3, out }, given, took) {
     const gone2 = moreOre(out, given);
-    return { lies: lessOre(put2, gone2), theirs: lessOre(given, took), back: lessOre(gone2, put2), twice: lessOre(took, given) };
+    return { lies: lessOre(put3, gone2), theirs: lessOre(given, took), back: lessOre(gone2, put3), twice: lessOre(took, given) };
   }
   var allOn = ({ lies, theirs, back, twice }) => ({ ore: moreOre(lies, theirs), owes: moreOre(back, twice) });
   var isNumber = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -17718,10 +17831,61 @@ ${err.toString()}`);
     }
   }
 
+  // src/oreDoc.ts
+  var MAX_SCAN = 512;
+  var MAX_ID5 = 128;
+  var boundDoc11 = null;
+  var digMap = null;
+  function docAlive11() {
+    return boundDoc11 !== null && boundDoc11.isDestroyed !== true;
+  }
+  var SEAM_ID = /^\d{1,2}:\d{1,2}$/;
+  var isUnits = (n) => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 1e3;
+  function recordOf2(value) {
+    const r = value;
+    if (!r || typeof r !== "object" || r.v !== 1 || typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
+    if (!r.n || typeof r.n !== "object") return null;
+    const n = {};
+    for (const [id2, units] of Object.entries(r.n).slice(0, 100)) if (SEAM_ID.test(id2) && isUnits(units)) n[id2] = units;
+    const on = typeof r.on === "string" && SEAM_ID.test(r.on) ? r.on : void 0;
+    return { v: 1, at: r.at, ...on === void 0 ? {} : { on }, n };
+  }
+  function keyParts(key) {
+    const m = /^d(\d{1,7}):(.+):\w{1,16}$/s.exec(key);
+    return m && m[2].length <= MAX_ID5 ? { day: Number(m[1]), player: m[2] } : null;
+  }
+  function recordsOf(day, map2 = docAlive11() ? digMap : null) {
+    const out = [];
+    if (!map2) return out;
+    let seen2 = 0;
+    for (const [key, value] of map2.entries()) {
+      if (++seen2 > MAX_SCAN) break;
+      const parts = keyParts(key);
+      if (parts?.day !== day) continue;
+      const record = recordOf2(value);
+      if (record) out.push({ player: parts.player, record });
+    }
+    return out;
+  }
+  function readDug(day, rocks, byRobots = {}, doc3) {
+    const out = /* @__PURE__ */ new Map();
+    const records = recordsOf(day, doc3?.getMap("oreDig"));
+    for (const seam of rocks.flatMap((r) => r.seams)) {
+      const taken = records.reduce((sum, { record }) => sum + (record.n[seam.id] ?? 0), byRobots[seam.id] ?? 0);
+      if (taken > 0) out.set(seam.id, Math.min(seam.units, taken));
+    }
+    return out;
+  }
+
   // src/robotDig.ts
   var UNIT_MS = 6e4;
+  var HOPPER_LIMIT = 50;
   var LOAD_PER_TILE = 25;
   var MAX_DIGGERS = 16;
+  var MAX_DAYS = 60;
+  function siteOf2({ left, site }) {
+    return left === null ? site ?? "ring" : null;
+  }
   function inHopper({ got, out }) {
     return lessOre(got, out);
   }
@@ -17731,22 +17895,167 @@ ${err.toString()}`);
   function loadOf2({ robots, cargo = 0, cans = 0 }) {
     return Object.values(robots).reduce((sum, r) => sum + (r.gone ? 0 : oreTotal(inHopper(r))), cargo + cans);
   }
+  function robotOf(book, dock) {
+    return Object.prototype.hasOwnProperty.call(book.robots, dock) ? book.robots[dock] : void 0;
+  }
+  function doingOf({ book, digging }, dock, now) {
+    const robot = robotOf(book, dock);
+    if (!robot?.works) return "idle";
+    if (oreTotal(inHopper(robot)) >= HOPPER_LIMIT) return "full";
+    if (loadOf2(book) >= loadLimit(book.tiles)) return "laden";
+    if (book.left !== null) return "away";
+    if (book.at > now) return "coming";
+    return digging.has(dock) ? "digging" : "bare";
+  }
+  var byId = ([a], [b]) => a < b ? -1 : a > b ? 1 : 0;
+  var rockOf = (seam) => seam?.split(":")[0];
+  function digOn(book, until, world) {
+    const filled2 = /* @__PURE__ */ new Map();
+    const all2 = Object.entries(book.robots).sort(byId).map(([dock, r]) => ({ ...r, dock, got: { ...r.got }, n: { ...r.n } }));
+    let dug = {};
+    for (const { n } of all2) for (const [seam, units] of Object.entries(n)) dug[seam] = (dug[seam] ?? 0) + units;
+    const site = siteOf2(book);
+    if (!site) return { book, next: Infinity, filled: filled2, digging: /* @__PURE__ */ new Map(), dug };
+    const robots = all2.filter((r) => r.works);
+    const limit = loadLimit(book.tiles);
+    let load = loadOf2(book);
+    let laden;
+    let last2;
+    const isFull2 = (r) => oreTotal(inHopper(r)) >= HOPPER_LIMIT;
+    const digs = (r) => load < limit && !isFull2(r);
+    let at = book.at;
+    const rocksOf = (day) => ({ day, seams: new Map(seamsOfDay(day, site).map((s) => [s.id, s])), byHand: world.byHand(day, site) });
+    let rocks = rocksOf(rockDay(at));
+    const dawn = (day) => {
+      rocks = rocksOf(day);
+      dug = {};
+      for (const r of all2) {
+        r.n = {};
+        r.at = void 0;
+      }
+    };
+    const hasOre = (r, id2) => {
+      const s = rocks.seams.get(id2 ?? "");
+      return s !== void 0 && (r.ore ? s.ore === r.ore : s.ore !== "ice") && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
+    };
+    const seamFor = (r) => {
+      if (hasOre(r, r.at)) return r.at;
+      let best;
+      let least = Infinity;
+      for (const s of rocks.seams.values()) {
+        if (!hasOre(r, s.id)) continue;
+        const others = robots.filter((o) => o !== r && o.at === s.id).length;
+        const cost2 = others * 1e3 + (rockOf(s.id) === rockOf(r.at) ? 0 : 100) - s.units;
+        if (cost2 < least) [best, least] = [s.id, cost2];
+      }
+      return best;
+    };
+    for (; ; ) {
+      for (const r of robots) if (!digs(r)) r.at = void 0;
+      const busy = robots.filter((r) => digs(r) && [...rocks.seams.keys()].some((id2) => hasOre(r, id2)));
+      const midnight = (rocks.day + 1) * ROCK_DAY_MS;
+      const next = Math.min(midnight, ...busy.map((r) => at + UNIT_MS - r.part));
+      if (at >= until) {
+        const now = all2.map(({ dock, ...r }) => [dock, r]);
+        const digging = /* @__PURE__ */ new Map();
+        for (const r of [...busy].sort((a, b) => b.part - a.part)) digging.set(r.dock, r.at = seamFor(r));
+        return { book: { ...book, at, robots: Object.fromEntries(now) }, next, filled: filled2, laden, last: last2, digging, dug };
+      }
+      const to = Math.min(until, next);
+      for (const r of busy) r.part += to - at;
+      at = to;
+      for (const r of busy) {
+        if (r.part < UNIT_MS || !digs(r)) continue;
+        const seam = rocks.seams.get(seamFor(r) ?? "");
+        if (!seam) continue;
+        r.at = seam.id;
+        for (const n of [r.n, dug]) n[seam.id] = (n[seam.id] ?? 0) + 1;
+        const held = oreTotal(inHopper(r));
+        r.got[seam.ore] += 1;
+        r.part = 0;
+        load += oreTotal(inHopper(r)) - held;
+        last2 = at;
+        if (isFull2(r)) filled2.set(r.dock, at);
+        if (load >= limit) laden = at;
+      }
+      if (at === midnight) dawn(rocks.day + 1);
+      if (at < until && (!robots.some(digs) || rocks.day - rockDay(book.at) > MAX_DAYS)) {
+        at = until;
+        if (rockDay(at) !== rocks.day) dawn(rockDay(at));
+      }
+    }
+  }
+  function movedTo(book, at) {
+    if (rockDay(book.at) === rockDay(at)) return { ...book, at };
+    const robots = Object.entries(book.robots).map(([dock, r]) => [dock, { ...r, n: {} }]);
+    return { ...book, at, robots: Object.fromEntries(robots) };
+  }
+  function siteNow(book, stay) {
+    if (!stay || stay.until !== void 0) return null;
+    const minded = book !== null && Object.values(book.robots).some((r) => r.works);
+    return stay.unsure && minded ? siteOf2(book) : stay.site;
+  }
+  function bookIsOld(book, { crew, stay, tiles, cargo, cans = 0, hasDock }, now) {
+    if (!book) return crew.size > 0;
+    const robots = Object.entries(book.robots);
+    if (robots.some(([dock, r]) => !!r.gone === hasDock(dock))) return true;
+    const digging = robots.filter(([, r]) => r.works);
+    if (digging.length !== crew.size || digging.some(([dock, r]) => !crew.has(dock) || crew.get(dock) !== r.ore)) return true;
+    if (crew.size === 0) return false;
+    const site = siteOf2(book);
+    return site !== siteNow(book, stay) || book.tiles !== tiles || (book.cargo ?? 0) !== cargo || (book.cans ?? 0) !== cans || site !== null && rockDay(book.at) < rockDay(now);
+  }
+  function bookAt(book, now, { crew, stay, tiles, cargo, cans = 0, hasDock, world, name }) {
+    const here = siteNow(book, stay);
+    const lands = here !== null && book !== null && siteOf2(book) !== here;
+    let was = book && digOn(book, Math.min(now, stay?.until ?? (lands ? stay?.from : void 0) ?? now), world).book;
+    const left = here ? null : was?.left ?? stay?.until ?? now;
+    if (was && lands) was = digOn({ ...movedTo(was, Math.max(was.at, stay?.from ?? now)), left, site: here }, now, world).book;
+    const at = Math.max(was?.at ?? 0, now, stay?.from ?? 0);
+    was = was && emptied(movedTo(was, at), world.taken);
+    const robots = [...crew].map(([dock, ore]) => {
+      const { got, out, n, part, ore: before, at: seam } = (was && robotOf(was, dock)) ?? { got: world.taken(dock), out: world.taken(dock), n: {}, part: 0 };
+      const stays = here !== null && ore === before && seam !== void 0;
+      return [dock, { got, out, n, part, works: true, ...ore && { ore }, ...stays && { at: seam } }];
+    });
+    for (const [dock, { got, out, n, part }] of Object.entries(was?.robots ?? {})) {
+      if (!crew.has(dock)) robots.push([dock, { got, out, n, part, works: false, ...!hasDock(dock) && { gone: true } }]);
+    }
+    return {
+      v: 1,
+      ships: was?.ships ?? [name()],
+      at,
+      left,
+      ...here === "moon" && { site: here },
+      tiles,
+      ...cargo > 0 && { cargo },
+      ...cans > 0 && { cans },
+      robots: Object.fromEntries(robots)
+    };
+  }
+  function emptied(book, taken) {
+    const robots = Object.entries(book.robots).map(([dock, r]) => [dock, { ...r, out: taken(dock) }]);
+    return { ...book, robots: Object.fromEntries(robots) };
+  }
   var MAX_SEAMS = 128;
   var NAME = /^\w{1,16}$/;
   var SEAM = /^\d{1,2}:\d{1,2}$/;
-  var isUnits = (v, most = 1e3) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= most;
+  var isUnits2 = (v, most = 1e3) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= most;
   var isTime6 = (v) => typeof v === "number" && v >= 0 && v < Infinity;
   function asDigger(value) {
     const r = value;
     const got = asOreCount(r?.got);
     if (!r || !got || typeof r.works !== "boolean") return null;
     if (typeof r.part !== "number" || !(r.part >= 0 && r.part <= UNIT_MS)) return null;
-    const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits(units));
+    const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits2(units));
     const robot = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
     if (r.gone === true) robot.gone = true;
     if (ORES.some((o) => o.kind === r.ore)) robot.ore = r.ore;
     if (typeof r.at === "string" && SEAM.test(r.at)) robot.at = r.at;
     return robot;
+  }
+  function digBookRecord(book) {
+    return book.site ? { ...book, left: book.at } : book;
   }
   function asDigBook(value) {
     const b = value;
@@ -17768,15 +18077,32 @@ ${err.toString()}`);
       at: Math.floor(b.at),
       left,
       ...moon && { site: "moon" },
-      ...isUnits(b.tiles) && { tiles: b.tiles },
-      ...isUnits(b.cargo, MOST_CRATED) && { cargo: b.cargo },
-      ...isUnits(b.cans, MOST_CRATED) && { cans: b.cans },
+      ...isUnits2(b.tiles) && { tiles: b.tiles },
+      ...isUnits2(b.cargo, MOST_CRATED) && { cargo: b.cargo },
+      ...isUnits2(b.cans, MOST_CRATED) && { cans: b.cans },
       robots: Object.fromEntries(robots)
     };
   }
+  function mergeBooks([first, ...later2], world) {
+    if (!first) return null;
+    const further = (a, b) => (oreTotal(a.got) - oreTotal(b.got) || a.part - b.part) > 0;
+    const all2 = later2.reduce((before, next) => {
+      const { book } = digOn(before, Math.min(next.at, next.left ?? next.at), world);
+      const robots = new Map(Object.entries(next.robots));
+      for (const [dock, robot] of Object.entries(movedTo(book, next.at).robots)) {
+        const known = robots.get(dock) ?? robot;
+        const { got, n, part } = further(robot, known) ? robot : known;
+        robots.set(dock, { ...known, got, out: mostOre(known.out, robot.out), n, part });
+      }
+      return { ...next, ships: [.../* @__PURE__ */ new Set([...next.ships, ...before.ships])], robots: Object.fromEntries(robots) };
+    }, first);
+    return emptied(all2, world.taken);
+  }
 
   // src/robotDigDoc.ts
+  var MANY_BOOKS = 16;
   var MAX_AHEAD_MS = 2 * ROCK_DAY_MS;
+  var ahead = /* @__PURE__ */ new Map();
   function booksIn(map2) {
     return [...map2.entries()].flatMap(([key, value]) => {
       const book = key.startsWith("book:") ? asDigBook(value) : null;
@@ -17784,6 +18110,39 @@ ${err.toString()}`);
     });
   }
   var lastBookIn = (doc3) => booksIn(doc3.getMap("oreRobots")).map(({ book }) => book).reduce((last2, book) => last2 && last2.at >= book.at ? last2 : book, void 0);
+  function readRecords(map2, now) {
+    const books = booksIn(map2).map(({ key, book }) => ({ key, book: inTime(key, book, now) }));
+    const world = {
+      taken: takenIn(map2),
+      byHand: (day, site) => readDug(day, [{ seams: seamsOfDay(day, site) }], {}, map2.doc)
+    };
+    books.sort((a, b) => a.book.at - b.book.at || (a.key < b.key ? -1 : 1));
+    return { book: mergeBooks(books.map(({ book }) => book), world), read: books.map(({ key }) => key), world };
+  }
+  function takings(map2) {
+    const out = /* @__PURE__ */ new Map();
+    for (const [key, value] of map2.entries()) {
+      const [, by, dock] = /^took:\w{1,16}:(\w{1,16}:\w{1,16}:(.*))$/s.exec(key) ?? [];
+      const all2 = by === void 0 ? null : asOreCount(value);
+      if (!all2) continue;
+      const known = out.get(by) ?? { dock, all: all2, keys: [] };
+      out.set(by, { dock, all: mostOre(known.all, all2), keys: [...known.keys, key] });
+    }
+    return out;
+  }
+  function takenIn(map2) {
+    const taken = /* @__PURE__ */ new Map();
+    for (const { dock, all: all2 } of takings(map2).values()) taken.set(dock, moreOre(taken.get(dock) ?? noOre(), all2));
+    return (dock) => taken.get(dock) ?? noOre();
+  }
+  function inTime(key, book, now) {
+    if (book.at <= now + MAX_AHEAD_MS) return book;
+    const which = `${key} ${book.at}`;
+    const at = Math.min(ahead.get(which) ?? now, now);
+    ahead.set(which, at);
+    return movedTo(book, at);
+  }
+  var hopperOf = (book, dock) => `${book.ships[0]}:${dock}`;
   function besides(doc3) {
     const [crated, spare] = [allInCrates(doc3), spareIn(doc3)];
     const made = asCargo(partsIn(crated));
@@ -17802,10 +18161,62 @@ ${err.toString()}`);
       limit: loadLimit(tilesOf(doc3))
     };
   }
+  function crewOf(doc3) {
+    const docks = [...robotsWorkingOn(doc3, "dig")].filter((dock) => dock !== "__proto__").sort().slice(0, MAX_DIGGERS);
+    return new Map(docks.map((dock) => [dock, robotConfigIn(doc3, dock)?.ore]));
+  }
   function tilesOf(doc3) {
     const dims = doc3.getMap("floorPlan").get("dims");
     const { cols, rows } = isRoomDims(dims) ? dims : DEFAULT_DIMS;
     return cols * rows;
+  }
+  var tendRobotDigIn = (doc3, stay, now = Date.now()) => tend(doc3.getMap("oreRobots"), stay, now, () => []);
+  var shipNow = (doc3, stay) => {
+    const { cargo, cans } = besides(doc3);
+    return { crew: crewOf(doc3), stay, tiles: tilesOf(doc3), cargo, cans, hasDock: (dock) => robotIsIn(doc3, dock) };
+  };
+  function tend(map2, stay, now, out) {
+    const doc3 = map2.doc;
+    const { book: was, read, world } = readRecords(map2, now);
+    const ship = shipNow(doc3, stay);
+    const taken = out(was);
+    if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return false;
+    doc3.transact(() => {
+      for (const { key, all: all2, instead } of taken) write2(map2, key, all2, instead);
+      putBook(map2, bookAt(was, now, {
+        ...ship,
+        world: { ...world, taken: takenIn(map2) },
+        name: () => `s${Math.random().toString(36).slice(2, 10)}`
+      }), read);
+    });
+    return true;
+  }
+  function digsUntil(doc3, stay, most, now = Date.now()) {
+    const { book: was, world } = readRecords(doc3.getMap("oreRobots"), now);
+    const ship = shipNow(doc3, stay);
+    if (ship.crew.size === 0) return null;
+    const { digging, last: last2 } = digOn(bookAt(was, now, { ...ship, world, name: () => "s" }), most, world);
+    return digging.size > 0 ? most : last2 ?? null;
+  }
+  function hoppersIn(doc3, now = Date.now()) {
+    const { book: was, world } = readRecords(doc3.getMap("oreRobots"), now);
+    if (!was) return [];
+    const run = digOn(was, now, world);
+    return Object.entries(run.book.robots).filter(([, { works }]) => works).sort(([a], [b]) => a < b ? -1 : 1).map(([dock, robot]) => ({ dock, doing: doingOf(run, dock, now), ore: inHopper(robot), hopper: hopperOf(run.book, dock) }));
+  }
+  var tookIn = (doc3, hopper, pack) => takings(doc3.getMap("oreRobots")).get(`${pack}:${hopper}`)?.all ?? noOre();
+  function noteTook(doc3, hopper, pack, all2) {
+    const map2 = doc3.getMap("oreRobots");
+    write2(map2, `took:${doc3.clientID}:${pack}:${hopper}`, all2, takings(map2).get(`${pack}:${hopper}`)?.keys ?? []);
+  }
+  function write2(map2, mine, value, instead) {
+    map2.doc.transact(() => {
+      for (const key of instead) if (key !== mine) map2.delete(key);
+      map2.set(mine, value);
+    });
+  }
+  function putBook(map2, book, read) {
+    write2(map2, `book:${map2.doc.clientID}`, digBookRecord(book), read);
   }
 
   // src/roomOwner.ts
@@ -17831,6 +18242,257 @@ ${err.toString()}`);
 
   // src/warehouseDoc.ts
   var isOut = (doc3, rack) => doc3.getMap("racks").get(`out:${rack}`) === true;
+
+  // src/hoppers.ts
+  var packOfRobot = (hopper) => `m${hash53(hopper)}`;
+  function cratesToFill(doc3) {
+    const owner = plainOwnerKey(doc3);
+    const layout = layoutIn(doc3);
+    const outOf = ({ id: id2 }) => {
+      const bay = asBay(layout.get(id2)?.bay);
+      return bay && isOut(doc3, bay.rack);
+    };
+    return cratesIn(doc3).filter((crate) => crate.stands && isCrate(crate.id) && !goesTo(crate.label) && outOf(crate) !== null && (owner === void 0 ? crate.label.opens === "all" : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT).sort((a, b) => Number(outOf(b)) - Number(outOf(a)) || oreTotal(b.ore) - oreTotal(a.ore) || (a.id < b.id ? -1 : 1));
+  }
+  var isAny = (ore) => ORES.some(({ kind }) => ore[kind] > 0);
+  function putIn(doc3, pack) {
+    const all2 = [...doc3.getMap("crates").entries()].filter(([key]) => key.startsWith("pack:") && key.endsWith(`:${pack}`));
+    return all2.reduce((sum, [, value]) => moreOre(sum, asCrateCount(value)?.in ?? noOre()), noOre());
+  }
+  function someOf(ore, room2) {
+    const out = noOre();
+    for (const { kind } of ORES) {
+      out[kind] = Math.min(ore[kind], room2);
+      room2 -= out[kind];
+    }
+    return out;
+  }
+  function emptyHoppers(doc3, now = Date.now()) {
+    let any2 = false;
+    const crates2 = cratesToFill(doc3).map(({ id: id2, ore }) => ({ id: id2, room: CRATE_LIMIT - oreTotal(ore) }));
+    doc3.transact(() => {
+      for (const { doing, ore, hopper } of hoppersIn(doc3, now)) {
+        const pack = packOfRobot(hopper);
+        const took = tookIn(doc3, hopper, pack);
+        const settled = mostOre(took, putIn(doc3, pack));
+        if (isAny(lessOre(settled, took))) {
+          noteTook(doc3, hopper, pack, settled);
+          any2 = true;
+          continue;
+        }
+        if (doing === "digging" || doing === "coming" || doing === "idle" || oreTotal(ore) === 0) continue;
+        let left = ore;
+        for (const crate of crates2) {
+          const some2 = someOf(left, crate.room);
+          if (!isAny(some2)) continue;
+          put(doc3, crate.id, pack, some2);
+          crate.room -= oreTotal(some2);
+          left = lessOre(left, some2);
+        }
+        const out = lessOre(ore, left);
+        if (!isAny(out)) continue;
+        noteTook(doc3, hopper, pack, moreOre(took, out));
+        any2 = true;
+      }
+    });
+    return any2;
+  }
+  function put(doc3, crate, pack, ore) {
+    const key = `pack:${crate}:${pack}`;
+    const crates2 = doc3.getMap("crates");
+    const { in: into, out } = asCrateCount(crates2.get(key)) ?? noCount();
+    crates2.set(key, { in: moreOre(into, ore), out, by: plainOwnerKey(doc3) ?? "" });
+  }
+  var hasCratesToFill = (doc3) => cratesToFill(doc3).length > 0;
+
+  // src/digStop.ts
+  var EMPTYING_MS = 15e3;
+  function digStayOf(route, f) {
+    const [here, next] = [route.stops[f.stopIndex], route.stops[f.nextStopIndex]];
+    if (f.status === "docked") {
+      if (here?.site) return { site: here.site, ...f.stayStart !== null && { from: f.stayStart } };
+      const before = f.legSeq > 0 ? route.stops[stopAt(route, f.legSeq - 1)]?.site : void 0;
+      return before && f.stayStart !== null ? { site: before, until: f.stayStart - SITES[before].travelMs } : null;
+    }
+    if (next?.site) return { site: next.site, ...f.arrivesAt !== null && { from: f.arrivesAt } };
+    return here?.site ? { site: here.site, until: f.departedAt ?? 0 } : null;
+  }
+  function digsAt(route, f) {
+    if (f.paused || f.stopping || f.ended !== null || f.holding) return null;
+    const flies = f.status !== "docked";
+    const [stop, legSeq, since] = flies ? [f.nextStopIndex, f.legSeq + 1, f.arrivesAt] : [f.stopIndex, f.legSeq, f.stayStart];
+    const { site, load } = route.stops[stop] ?? {};
+    return site && loadOf({ load }) === "dig" && since !== null && !(f.skipped && !flies) ? { stop, legSeq, since } : null;
+  }
+  var pilotIn = (e) => e.kind === "go" ? "person" : "pilot" in e ? e.pilot : void 0;
+  function digEntry(o) {
+    const { doc: doc3, route, flight: f, now } = o;
+    const at = digsAt(route, f);
+    if (!at) return null;
+    const { legSeq, since } = at;
+    const own = o.checkpoints.filter((e) => e.legSeq === legSeq).sort((a, b) => a.at - b.at);
+    const flies = f.status !== "docked";
+    const pilot = flies ? own.map(pilotIn).filter((one) => one !== void 0).at(-1) ?? f.pilot : f.pilot;
+    if (pilot !== "robot" || !flies && (f.takeoverAt !== null || f.departsAt === null || now >= f.departsAt - GUARD_BAND_MS)) return null;
+    const stop = route.stops[at.stop];
+    const most = since + longestOf(stop) * 1e3;
+    const last2 = digsUntil(doc3, { site: stop.site, from: since }, most, now);
+    const until = last2 === null ? Math.max(since, flies ? since : now + GUARD_BAND_MS) : Math.min(most, last2 + (last2 < most && hasCratesToFill(doc3) ? EMPTYING_MS : 0));
+    const entry = digCheckpoint(route, legSeq, { at: now, stayStart: since, until, pilot });
+    if (!entry) return null;
+    if (!flies) return last2 === null ? entry.departAt < f.departsAt ? entry : null : entry.departAt !== f.departsAt ? entry : null;
+    const written = own.filter((e) => e.kind === "dig").at(-1);
+    return written && written.stayStart === entry.stayStart && written.departAt === entry.departAt ? null : entry;
+  }
+  function awaitsDigEntry(route, checkpoints, f) {
+    const at = f.status !== "docked" ? digsAt(route, f) : null;
+    return at !== null && f.pilot === "robot" && !checkpoints.some((e) => e.kind === "dig" && e.legSeq === at.legSeq && e.stayStart === at.since);
+  }
+
+  // src/outpost.ts
+  function siteOfModule(doc3, now = Date.now()) {
+    const ferry = ferryTimetableIn({ doc: doc3, now, sameStation: (stop, room2) => stop.berth?.roomId === room2 });
+    if (ferry === "unread") return null;
+    const rec = ferry ? ferry.flight : flightIn(doc3);
+    if (!rec) return null;
+    const at = rec.status === "docked" ? rec.locationId : !ferry && flightArrived(rec, now) ? rec.destinationId : void 0;
+    return at !== void 0 && digSite(at) ? at : null;
+  }
+  function outpostStay(doc3, hasDock, now = Date.now()) {
+    const ferry = ferryTimetableIn({ doc: doc3, now, sameStation: (stop, room2) => stop.berth?.roomId === room2 });
+    if (ferry && ferry !== "unread") return digStayOf(ferry.route, ferry.flight);
+    const rec = flightIn(doc3);
+    const stay = rec && digStay(rec);
+    return stay && hasDock && rec.status === "docked" ? { ...stay, unsure: true } : stay ?? null;
+  }
+
+  // src/farDoorWrite.ts
+  function applyFarDockRequest(doc3, req, near, farRoomId = roomIdFromSeed(req.farAddress), nowMs2 = Date.now()) {
+    if (req.kind === "release") {
+      return roomDocLockedByMove(doc3, farRoomId, releaseMoment(req.undockedAt, nowMs2)) ? { result: { ok: false, reason: "moving" }, wrote: false } : { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
+    }
+    if (req.kind === "undock") {
+      const farDoor2 = req.farDoor || findFarDoor(readAllDoorsFrom(doc3), near.roomId, near.doorId);
+      if (!farDoor2) return { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
+      const patch2 = farUndockPatch(readDoorFrom(doc3, farDoor2), near, req.undockedAt, req.onlyDockedAt, req.at);
+      if (patch2.action === "skip") {
+        return { result: { ok: true, detail: "nothing-to-undo" }, wrote: false };
+      }
+      if (req.onlyDockedAt === void 0 && roomDocLockedByMove(doc3, farRoomId, releaseMoment(req.undockedAt, nowMs2))) {
+        return { result: { ok: false, reason: "moving" }, wrote: false };
+      }
+      writeDoorRecordTo(doc3, farDoor2, patch2.record);
+      return { result: { ok: true, detail: "written" }, wrote: true };
+    }
+    if (roomDocLockedByMove(doc3, farRoomId, nowMs2)) {
+      return { result: { ok: false, reason: "moving" }, wrote: false };
+    }
+    if (moduleUnderWayIn(doc3, nowMs2)) {
+      return { result: { ok: false, reason: "moving", underWay: true }, wrote: false };
+    }
+    if (req.site !== void 0 && siteOfModule(doc3, nowMs2) !== req.site) {
+      return { result: { ok: false, reason: "moving", away: true }, wrote: false };
+    }
+    const gate = req.farPlace ? doorAtPlace(doc3, req.farPlace, req.farDoor) : req.farDoor ? void 0 : gateForDock(doc3, req, near, farRoomId, nowMs2);
+    if (gate === null) {
+      const none2 = gatesInUseIn(doc3).complete && dockPortsIn(doc3).length === 0 && (!req.farPlace || doorsIn(doc3)?.length === 0);
+      return { result: { ok: false, reason: none2 ? "no-far-door" : "gone" }, wrote: false };
+    }
+    const farDoor = gate?.doorId ?? req.farDoor;
+    const named = gate ? { gate } : {};
+    const access = gateAccessIn(doc3, farDoor, req.requesterPub, near.roomId, nowMs2);
+    const patch = farDockPatch(
+      readDoorFrom(doc3, farDoor),
+      farBerth(doc3, farDoor),
+      near,
+      req.dockedAt,
+      req.replacesUndockedAt,
+      access
+    );
+    if (patch.action === "refuse") {
+      return {
+        result: {
+          ok: false,
+          reason: patch.reason,
+          ...named,
+          ...patch.stamp !== void 0 ? { stamp: patch.stamp } : {},
+          // 🚏⚓🚦 Which setting refused: a route's keeper tells a gate by
+          // permission (this rider's key) from one shut to the ship. Additive;
+          // the refusal itself is farDockPatch's, unchanged.
+          ...patch.reason === "not-allowed" && access.access !== "open" ? { gateAccess: access.access } : {}
+        },
+        wrote: false
+      };
+    }
+    const newPort = !dockPortFlagIn(doc3, farDoor);
+    const inUse = newPort ? gatesInUseIn(doc3) : null;
+    const free = inUse ? freeGateNumber(
+      withSharedAtlasOf(doc3, readAtlas(), farRoomOf(req.farAddress)),
+      farRoomOf(req.farAddress),
+      inUse.gates
+    ) : null;
+    if (newPort && free === null) {
+      return { result: { ok: false, reason: "no-gate" }, wrote: false };
+    }
+    const number = inUse && mayNumberNewPort(inUse) ? free : null;
+    doc3.transact(() => {
+      writeDoorRecordTo(doc3, farDoor, patch.record);
+      if (newPort) fitDockPortIn(doc3, farDoor, number);
+    });
+    return { result: { ok: true, detail: "written", ...named }, wrote: true };
+  }
+  function gateForDock(doc3, req, near, farRoomId, nowMs2) {
+    const rank = (doorId) => {
+      const record = readDoorFrom(doc3, doorId);
+      if (holdsDockTo(record, near)) return 0;
+      const access = gateAccessIn(doc3, doorId, req.requesterPub, near.roomId, nowMs2);
+      const patch = farDockPatch(record, farBerth(doc3, doorId), near, req.dockedAt, req.replacesUndockedAt, access);
+      if (patch.action === "write") return 1;
+      if (record?.paired) return 3;
+      return patch.reason === "not-allowed" && access.access === "pass" ? 2 : 4;
+    };
+    let best = null;
+    for (const port of dockPortsIn(doc3)) {
+      if (farRoomId === near.roomId && port.doorId === near.doorId) continue;
+      const r = rank(port.doorId);
+      if (!best || r < best.rank) best = { port, rank: r };
+    }
+    return best?.port ?? null;
+  }
+  function doorAtPlace(doc3, at, guess) {
+    const off = (d) => d.wall === at.wall ? Math.abs((d.lateral ?? 0) - at.lateral) : Infinity;
+    const nearest = (doors) => doors.filter((d) => off(d) < MIN_DOOR_GAP).sort((a, b) => off(a) - off(b))[0] ?? null;
+    const ports = dockPortsIn(doc3);
+    const there = nearest(ports) ?? nearest(doorsIn(doc3) ?? []);
+    if (there || !guess || !doorExistsIn(doc3, guess) || doorPlaceIn(doc3, guess)) return there;
+    return { doorId: guess, ...ports.find((p) => p.doorId === guess), wall: at.wall, lateral: at.lateral };
+  }
+  function farRoomOf(address) {
+    try {
+      return roomIdFromSeed(address);
+    } catch {
+      return "";
+    }
+  }
+  function releaseMoment(undockedAt, nowMs2) {
+    return Math.min(undockedAt, nowMs2);
+  }
+  function farBerth(doc3, farDoor) {
+    return { exists: doorExistsIn(doc3, farDoor), portFlag: dockPortFlagIn(doc3, farDoor) };
+  }
+  function berthAfterSettle(doc3, req, near) {
+    const record = readDoorFrom(doc3, req.farDoor);
+    if (holdsDockTo(record, near) && record?.paired) {
+      if (record.dockedAt === req.dockedAt) return null;
+      return {
+        ok: false,
+        reason: "superseded",
+        ...record.dockedAt !== void 0 ? { stamp: record.dockedAt } : {}
+      };
+    }
+    const now = farDockPatch(record, farBerth(doc3, req.farDoor), near, req.dockedAt, req.replacesUndockedAt);
+    return { ok: false, reason: now.action === "refuse" ? now.reason : "occupied" };
+  }
 
   // src/loaderDoc.ts
   var HAUL_MS = 8e3;
@@ -17870,12 +18532,16 @@ ${err.toString()}`);
     return all2.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   }
   function loadNoted(doc3, ship) {
-    const { stay, units, limit, full, lacks: lacks2, brings } = haulsOf(doc3).get(`stay:${ship}`) ?? {};
-    return typeof stay === "string" && Number.isFinite(units) && Number.isFinite(limit) ? { stay, units, limit, full: full === true, ...(lacks2 === "here" || lacks2 === "aboard") && { lacks: lacks2 }, ...Number.isSafeInteger(brings) && { brings } } : null;
+    const { stay, units, limit, full, lacks: lacks2, brings, busy } = haulsOf(doc3).get(`stay:${ship}`) ?? {};
+    return typeof stay === "string" && Number.isFinite(units) && Number.isFinite(limit) ? { stay, units, limit, full: full === true, ...(lacks2 === "here" || lacks2 === "aboard") && { lacks: lacks2 }, ...Number.isSafeInteger(brings) && { brings }, ...busy === true && { busy } } : null;
   }
   function isFull({ room: room2, doc: doc3 }, stay) {
     const [noted, { units, limit }] = [loadNoted(doc3, room2), loadIn(doc3)];
     return units >= limit || noted?.stay === stay && noted.full;
+  }
+  function isBusy({ room: room2, doc: doc3 }, stay) {
+    const noted = loadNoted(doc3, room2);
+    return noted?.stay === stay && noted.busy === true;
   }
   var loadersIn = (doc3) => Math.min(MOST_ROBOTS, robotsWorkingOn(doc3, "load").size);
   function yardIn({ doc: doc3 }) {
@@ -17884,17 +18550,26 @@ ${err.toString()}`);
     const taken = new Set([...bays.values()].map(({ rack, no }) => bayOf(rack, no)));
     const racks = [...layout].filter(([, { kind }]) => kind === RACK).sort(([a], [b]) => a < b ? -1 : 1).map(([id2, at]) => ({ id: id2, at, out: isOut(doc3, id2), free: BAYS.filter((no) => !taken.has(bayOf(id2, no))) }));
     const isOutRack = new Map(racks.map(({ id: id2, out }) => [id2, out]));
-    const lots = cratesIn(doc3).filter(({ id: id2, stands }) => stands && isCrate(id2)).map((crate) => ({ ...crate, out: isOutRack.get(bays.get(crate.id)?.rack ?? "") === true }));
-    return { lots, racks };
+    const lots2 = cratesIn(doc3).filter(({ id: id2, stands }) => stands && isCrate(id2)).map((crate) => ({ ...crate, out: isOutRack.get(bays.get(crate.id)?.rack ?? "") === true }));
+    return { lots: lots2, racks };
   }
   var racksFor = ({ racks }, which) => which === "any" ? [...racks.filter(({ out }) => out), ...racks.filter(({ out }) => !out)] : racks.filter(({ out }) => out === (which === "out"));
   var freeFor = (yard, which) => racksFor(yard, which).reduce((sum, { free }) => sum + free.length, 0);
   var older = (a, b) => (a.label.to?.at ?? a.label.at) - (b.label.to?.at ?? b.label.at) || (a.id < b.id ? -1 : 1);
-  function waitingFor({ here, ship, stay, next, isIn, before }, yard = yardIn(here)) {
+  var digsIn = (doc3) => robotsWorkingOn(doc3, "dig").size > 0;
+  var isEmpty2 = ({ ore, label }) => oreTotal(ore) === 0 && !goesTo(label);
+  var goesDigging = ({ next }) => next.some((stop) => loadOf(stop) === "dig");
+  function waitingFor({ here, ship, stay, next, isIn, before }, yard = yardIn(here), aboard = yardIn(ship)) {
     if (!stay || loadOf(stay.stop) === "none") return [];
     const brought = new Set(haulsIn(ship.doc).filter((haul) => haul.stay === stay.name).map(({ as }) => as));
     const goes = (lot, to) => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn);
-    return yard.lots.filter((lot) => !brought.has(lot.id) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
+    const isReady = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
+    const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
+    if (!goesDigging({ next }) || digsIn(here.doc)) return all2;
+    const has = aboard.lots.filter(isEmpty2).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
+    const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has);
+    const empties = yard.lots.filter((lot) => lot.out && isEmpty2(lot) && !brought.has(lot.id)).sort(older).slice(0, more);
+    return [...all2.filter((lot) => !isEmpty2(lot)), ...empties];
   }
   function takenUp({ left: _left, ...label }) {
     if (!label.came) return label;
@@ -17904,7 +18579,7 @@ ${err.toString()}`);
   function loaderLook(view) {
     const { here, ship, stay, isIn, robots, now } = view;
     const sides = [{ in: "here", from: here, to: ship }, { in: "ship", from: ship, to: here }];
-    const step = (where, what, write2) => ({ step: { in: where, what, write: write2 }, busy: true });
+    const step = (where, what, write3) => ({ step: { in: where, what, write: write3 }, busy: true });
     let onWay = [];
     let units = 0;
     for (const side of sides) {
@@ -17917,7 +18592,7 @@ ${err.toString()}`);
         if (now - at >= HAUL_MS) {
           if (oreTotal(has) === 0 && oreTotal(haul.ore) > 0) return step(side.in, `off ${id2} ${at}`, () => end(side.from, haul, "off"));
           const yard2 = yardIn(side.to);
-          if (stay && yard2.racks.length > 0) return step(side.in === "here" ? "ship" : "here", `put ${as}`, () => put(side.to, yard2, haul, has, ship.who));
+          if (stay && yard2.racks.length > 0) return step(side.in === "here" ? "ship" : "here", `put ${as}`, () => put2(side.to, yard2, haul, has, ship.who));
           if (stay || now - at >= BACK_MS) return step(side.in, `back ${id2} ${at}`, () => end(side.from, haul, "back"));
         }
         onWay = [...onWay, haul];
@@ -17939,14 +18614,17 @@ ${err.toString()}`);
     const free = robots - onWay.length;
     const [toHere, toShip] = [here, ship].map(({ room: room2 }) => onWay.filter(({ to }) => to === room2));
     const order = unloadOf(stay.stop);
-    const off = aboard.lots.filter(({ label }) => comesOff(label, stay.stop, isIn)).sort(older).map((lot) => {
+    const keeps = goesDigging(view);
+    const loaded = new Set(haulsIn(here.doc).filter((haul) => haul.to === ship.room && haul.stay === stay.name).map(({ as }) => as));
+    const off = aboard.lots.filter((lot) => !loaded.has(lot.id) && comesOff(lot.label, stay.stop, isIn) && !(keeps && isEmpty2(lot))).sort(older).map((lot) => {
+      if (isEmpty2(lot) && digsIn(here.doc)) return { lot, racks: "any" };
       const isHere = goesTo(lot.label) !== null && isIn(stay.stop, goesTo(lot.label));
       return { lot, racks: order !== "pass" || isHere ? "in" : goesTo(lot.label) ? "any" : "out" };
     });
     const next = off.find(({ racks }) => freeFor(yard, racks) > toHere.length);
     const load = loadIn(ship.doc);
     units += load.units;
-    const waits = waitingFor(view, yard);
+    const waits = waitingFor(view, yard, aboard);
     const berths = freeFor(aboard, "any") - toShip.length;
     const fits = berths > 0 ? waits.find(({ ore }) => units + oreTotal(ore) <= load.limit) : void 0;
     const brings = Math.max(...haulsIn(ship.doc).filter(({ to, stay: of }) => to === here.room && of === stay.name).map(({ at }) => at));
@@ -17956,7 +18634,8 @@ ${err.toString()}`);
       limit: load.limit,
       full: units >= load.limit || waits.length > 0 && !fits,
       ...off.length > 0 && !next && toHere.length === 0 ? { lacks: "here" } : waits.length > 0 && aboard.racks.length === 0 ? { lacks: "aboard" } : {},
-      ...brings > 0 && { brings }
+      ...brings > 0 && { brings },
+      ...(onWay.length > 0 || next || fits) && { busy: true }
     };
     for (const side of sides) {
       if (JSON.stringify(loadNoted(side.from.doc, ship.room)) !== JSON.stringify(noted)) return step(side.in, `load ${JSON.stringify(noted)}`, () => haulsOf(side.from.doc).set(`stay:${ship.room}`, noted));
@@ -18004,7 +18683,7 @@ ${err.toString()}`);
       if (sent) cratesOf(doc3).set(`took:${id2}`, { who, at: was.to.at });
     });
   }
-  function put({ room: room2, doc: doc3 }, yard, { at, as, racks, label, pays }, has, who) {
+  function put2({ room: room2, doc: doc3 }, yard, { at, as, racks, label, pays }, has, who) {
     const [all2, some2] = [racksFor(yard, racks), racksFor(yard, "any")];
     const rack = [...all2, ...some2].find(({ free }) => free.length > 0) ?? [...all2, ...some2][0];
     const no = rack.free[0] ?? BAYS.length;
@@ -18070,7 +18749,7 @@ ${err.toString()}`);
     return unloadOf(stop) === "none" && loadOf(stop) === "none" ? null : { name: stayName(route, f), stop };
   }
   function seenIn(doc3) {
-    const crates2 = cratesIn(doc3).filter(({ stands }) => stands).map(({ id: id2, label: { to, came } }) => [id2, to?.at, came?.key]);
+    const crates2 = cratesIn(doc3).filter(({ stands }) => stands).map(({ id: id2, ore, label: { to, came } }) => [id2, to?.at, came?.key, oreTotal(ore) >= CRATE_LIMIT]);
     return JSON.stringify([loadersIn(doc3), crates2, [...doc3.getMap("racks").keys()].filter((key) => key.startsWith("out:"))]);
   }
   function loaderWants(o) {
@@ -18093,7 +18772,7 @@ ${err.toString()}`);
     const next = stay ? route.stops.filter((stop, i) => !f.goneStops.includes(i) && !sameStation2(stop, here.room)) : [];
     const isIn = (stop, { station, room: room2 }) => {
       const at = stop;
-      return at.berth.roomId === room2 || at.stationId === station || sameStation2(at, room2);
+      return at.berth?.roomId === room2 || at.stationId === station || sameStation2(at, room2);
     };
     memory.loads = stay && loadOf(stay.stop) !== "none" ? { since: o.dockedAt, next } : null;
     const before = o.others.flatMap(({ ship: other, memory: { loads } }) => {
@@ -18101,7 +18780,7 @@ ${err.toString()}`);
       const noted = loadNoted(here.doc, other);
       return noted?.full || noted?.lacks === "aboard" ? [] : [loads.next];
     });
-    const inTime = !f || f.departsAt === null || now < f.departsAt - LAST_HAUL_MS;
+    const inTime2 = !f || f.departsAt === null || now < f.departsAt - LAST_HAUL_MS;
     const look = loaderLook({
       here,
       ship: { room: ship.room, doc: ship.doc, who: { key: `ship-${hash53(ship.room)}`, name: ship.name } },
@@ -18109,7 +18788,7 @@ ${err.toString()}`);
       next,
       isIn,
       before,
-      robots: o.mayTake && inTime ? crew : 0,
+      robots: o.mayTake && inTime2 ? crew : 0,
       now
     });
     memory.busy = look.busy;
@@ -18120,6 +18799,7 @@ ${err.toString()}`);
     const stop = route.stops[f.stopIndex];
     return stop !== void 0 && loadOf(stop) === "full" && isFull({ room: room2, doc: doc3 }, stayName(route, f));
   };
+  var isBusyAt = (doc3, room2, route, f) => isBusy({ room: room2, doc: doc3 }, stayName(route, f));
 
   // src/roomSession.ts
   var ROOM_SESSION_OPEN_MS = 45e3;
@@ -18134,6 +18814,7 @@ ${err.toString()}`);
   var GATE_STALE_MS = 6e4;
   var GATE_SETTLE_MS = 1500;
   var GATE_ACK_MS = 5e3;
+  var GATE_DIG_MS = 6e4;
   var NO_LATER = { dock: 0, castOff: 0, write: 0 };
   function holdsDock(record, near) {
     return record?.paired === true && isDockChain(record.segments) && record.farDoor === near.doorId && roomOf2(record.connectedRoomAddress) === near.roomId;
@@ -18179,10 +18860,12 @@ ${err.toString()}`);
     );
   }
   function dockableGates(gates, stop, shipRoomId) {
+    const { berth } = stop;
+    if (!berth) return [];
     const free = gates.filter((g2) => g2.record?.paired !== true && admitsFerry(g2, shipRoomId));
-    const own = free.filter((g2) => g2.doorId === stop.berth.farDoor);
-    if (!stop.berth.anyGate) return own;
-    const rest = free.filter((g2) => g2.doorId !== stop.berth.farDoor).sort((a, b) => (a.gate ?? Infinity) - (b.gate ?? Infinity) || (a.doorId < b.doorId ? -1 : a.doorId > b.doorId ? 1 : 0));
+    const own = free.filter((g2) => g2.doorId === berth.farDoor);
+    if (!berth.anyGate) return own;
+    const rest = free.filter((g2) => g2.doorId !== berth.farDoor).sort((a, b) => (a.gate ?? Infinity) - (b.gate ?? Infinity) || (a.doorId < b.doorId ? -1 : a.doorId > b.doorId ? 1 : 0));
     return [...own, ...rest];
   }
   function boardDocksOf(doors, shipRoomId, gates = {}) {
@@ -18200,7 +18883,7 @@ ${err.toString()}`);
   }
   function stationLook(ferry, roomId, docks, now, cache, aheadCache) {
     const route = ferry.route;
-    const isHere = (s) => !!s && s.berth.roomId === roomId;
+    const isHere = (s) => !!s && s.berth?.roomId === roomId;
     const { at, held } = ferryDocksHere(docks, route.shipPort);
     const liveDock = Object.assign(
       (s) => at !== null && isHere(s) ? at : null,
@@ -18212,7 +18895,13 @@ ${err.toString()}`);
       const a = routeFlightAt(route, ferry.checkpoints, liveDock, f.arrivesAt, ferry.capacity, aheadCache);
       if (a && a.status === "docked" && isHere(route.stops[a.stopIndex])) inbound = a;
     }
-    return { f, dockedAt: at, atHere: !!f && f.status === "docked" && isHere(route.stops[f.stopIndex]), inbound };
+    return {
+      f,
+      dockedAt: at,
+      atHere: !!f && f.status === "docked" && isHere(route.stops[f.stopIndex]),
+      inbound,
+      toDig: !!f && f.status !== "docked" && isHere(route.stops[f.stopIndex]) && awaitsDigEntry(route, ferry.checkpoints, f)
+    };
   }
   function lookCapacity(board, read) {
     return read === null ? MAX_CAPACITY : Math.max(board, read);
@@ -18225,6 +18914,7 @@ ${err.toString()}`);
       if (f.ended !== null || f.departsAt === null) return false;
       return now >= f.departsAt - GATE_PRE_DIAL_MS;
     }
+    if (look.toDig && f.departedAt !== void 0 && now < f.departedAt + GATE_DIG_MS) return true;
     const a = look.inbound;
     if (a) return !a.skipped && a.ended === null && f.arrivesAt !== null && now >= f.arrivesAt - GATE_PRE_DIAL_MS;
     if (!look.atHere || f.skipped || f.ended !== null) return false;
@@ -18284,6 +18974,8 @@ ${err.toString()}`);
         anchorSeq: newestTimedStay(checkpoints, f.legSeq),
         old: o.old === true,
         full: o.room !== void 0 && isFullAt(o.doc, o.room, route, f),
+        busy: o.room !== void 0 && isBusyAt(o.doc, o.room, route, f),
+        dig: () => digEntry({ doc: o.doc, route, checkpoints, flight: f, now: o.now }),
         memory: keeperMemoryAt(o.memory, route.startedAt, f.legSeq)
       },
       port: portRec,
@@ -18299,6 +18991,9 @@ ${err.toString()}`);
         return none("idle");
       case "write":
         if (step.why === "renew-hold") return none("renew");
+        if (step.why === "dig" && [f.stopIndex, ...f.status === "docked" ? [] : [f.nextStopIndex]].some((i) => look.view.route.stops[i]?.berth?.roomId === o.roomId)) {
+          return { kind: "write", why: step.why, entry: step.entry };
+        }
         if (!o.gates.some((g2) => holdsDock(look.port, o.near(g2.doorId)))) return none("not-ours");
         return { kind: "write", why: step.why, entry: step.entry };
       case "cast-off": {
@@ -18309,7 +19004,7 @@ ${err.toString()}`);
       }
       case "dock": {
         const stop = look.view.route.stops[f.stopIndex];
-        if (!stop || stop.berth.roomId !== o.roomId) return none("not-here");
+        if (stop?.berth?.roomId !== o.roomId) return none("not-here");
         if (o.moved === true) return none("moved");
         if ([...o.gates, ...o.settling ?? []].some((g2) => holdsFerry(g2.record, o.shipRoomId, look.view.route.shipPort))) {
           return none("claimed");
@@ -18640,6 +19335,7 @@ ${err.toString()}`);
           settled: /* @__PURE__ */ new Set(),
           due: null,
           loader: freshLoaderMemory(),
+          mines: null,
           unpublished: null,
           repair: false,
           managed: /* @__PURE__ */ new Set(),
@@ -18770,7 +19466,7 @@ ${err.toString()}`);
         portHeldFor: portHeldFor(w, now),
         locked,
         mayPair: safe(deps.mayPair, true),
-        overlap: (g2, mine) => overlapAt(w, g2.doorId, mine),
+        overlap: (g2, mine2) => overlapAt(w, g2.doorId, mine2),
         now
       });
       const live = /* @__PURE__ */ new Set();
@@ -18874,6 +19570,26 @@ ${err.toString()}`);
         else unacked(w, false);
       });
     };
+    const mine = (w, session, { view: { route, flight: f, old, towing } }, now) => {
+      if (old || towing) return false;
+      const what = JSON.stringify([route.startedAt, f.legSeq, f.status]);
+      if (w.mines?.what !== what) w.mines = { what, since: now };
+      if (now - w.mines.since < safe(deps.later, NO_LATER).write) return false;
+      const { doc: doc3 } = session;
+      const stay = digStayOf(route, f);
+      const since = encodeStateVector(doc3);
+      const wrote = [tendRobotDigIn(doc3, stay, now), emptyHoppers(doc3, now) && (tendRobotDigIn(doc3, stay, now), true)].some(Boolean);
+      if (!wrote) return false;
+      w.busy = true;
+      const gen = generation;
+      void session.confirm(since, GATE_ACK_MS).then((ok) => {
+        if (gen !== generation) return;
+        w.busy = false;
+        if (ok) w.ackBackoffMs = 0;
+        else unacked(w, false);
+      });
+      return true;
+    };
     const act = (w, ferry, gates, retired, berthing, now) => {
       const session = w.session;
       w.probed = true;
@@ -18894,7 +19610,7 @@ ${err.toString()}`);
         }
         w.unpublished = null;
       }
-      const sameStation2 = safe(deps.sameStation, null) ?? ((stop2, roomId2) => roomId2 === stop2.berth.roomId);
+      const sameStation2 = safe(deps.sameStation, null) ?? ((stop2, roomId2) => roomId2 === stop2.berth?.roomId);
       if (!isRouteRunning(news.route)) {
         load(w, ferry, null, false, sameStation2, now);
         return;
@@ -18918,10 +19634,11 @@ ${err.toString()}`);
       const route = look.view.route;
       const near = (doorId) => nearOf(w, doorId);
       const roomId = room2;
+      if (mine(w, session, look, now)) return;
       const step = keeperStep(look.view);
       const overlap = (g2) => berthing ? overlapAt(w, g2.doorId, berthing) : null;
       const stop = route.stops[look.view.flight.stopIndex];
-      const moved = !!stop && step.kind === "dock" && safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false);
+      const moved = !!stop && step.kind === "dock" && (stop.site ? !!deps.site && safe(() => deps.site(now), null) !== stop.stationId : safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false));
       const later2 = safe(deps.later, NO_LATER);
       const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, later: later2, now });
       const dockLocked = () => safe(() => deps.dockLocked?.([roomId, w.ship], now) === true, false);
@@ -19060,7 +19777,7 @@ ${err.toString()}`);
       }
     };
     const settledAt = (w, g2, shipPort) => holdsFerry(g2.record, w.ship, shipPort) && w.settled.has(pairKey(g2.doorId, g2.record));
-    const tend = (w, ferry, gates, doors, now) => {
+    const tend2 = (w, ferry, gates, doors, now) => {
       if (w.busy || w.dialing) return true;
       const shipPort = w.port;
       const noted = safe(() => deps.noted?.(w.ship), void 0);
@@ -19137,6 +19854,7 @@ ${err.toString()}`);
         if (!roomId) return;
         const now = clock();
         woke = awake(now, safe(deps.offline, false));
+        safe(() => deps.tendMiners?.(now), void 0);
         const gates = safe(deps.gates, null);
         const snapshot3 = gates ? safe(deps.doors, null) : null;
         if (!gates || !snapshot3) {
@@ -19165,13 +19883,13 @@ ${err.toString()}`);
         }
         const seen2 = /* @__PURE__ */ new Set();
         for (const ferry of safe(deps.ferries, [])) {
-          if (!ferry.route.stops.some((s) => s.berth.roomId === roomId)) continue;
+          if (!ferry.route.stops.some((s) => s.berth?.roomId === roomId)) continue;
           const key = watchKey(ferry.shipRoomId, ferry.route.shipPort);
           if (gates.length === 0 && !dockedAtOthers.has(ferry.shipRoomId) && !letGoAtOthers.has(key) && !watches.has(key)) continue;
           const w = watchOf(ferry.shipRoomId, ferry.route.shipPort);
           seen2.add(key);
           try {
-            tend(w, ferry, gates, doors, now);
+            tend2(w, ferry, gates, doors, now);
           } catch (err) {
             console.warn("[gate] keeper tick failed:", err);
           }
@@ -19181,7 +19899,7 @@ ${err.toString()}`);
           let wanted = w.busy;
           if (!wanted) {
             try {
-              wanted = tend(w, null, gates, doors, now);
+              wanted = tend2(w, null, gates, doors, now);
             } catch (err) {
               wanted = true;
               console.warn("[gate] keeper tick failed:", err);
@@ -19222,6 +19940,11 @@ ${err.toString()}`);
       roomId,
       // 📦 For the robots that load at its gates (gateLoader.ts).
       doc: o.doc,
+      // ⛏️ A ferry that comes to the rocks docks at an outpost that is there.
+      site: (now) => {
+        const doc3 = o.doc();
+        return doc3 ? siteOfModule(doc3, now) : null;
+      },
       // 🚏🤖 Bounded reads of peer-written maps, null when a peer flooded one:
       // the keeper then does nothing.
       gates: () => readAutoFerryGates()?.map(({ doorId, policy }) => ({
@@ -19297,6 +20020,9 @@ ${err.toString()}`);
       "hauls",
       "moduleBuild",
       "moves",
+      "oreDig",
+      "oreRobots",
+      "players",
       "racks",
       "robot",
       "roomInfo",
@@ -19318,9 +20044,11 @@ ${err.toString()}`);
       "hauls",
       "moduleBuild",
       "moves",
+      "oreDig",
       "oreRobots",
       "players",
       "racks",
+      "robot",
       "roomInfo",
       "ship",
       "stationKeeping",
@@ -19332,8 +20060,8 @@ ${err.toString()}`);
   };
   var IDLE = ["departureBoards", "doorGrants", "doorRequests"];
   var WRITES = {
-    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves"],
-    ferry: ["crates", "doors", "furniture", "hauls", "moves", "ship"],
+    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots"],
+    ferry: ["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "ship"],
     stop: ["departures"]
   };
   var missing = /* @__PURE__ */ new Set();
@@ -19404,9 +20132,9 @@ ${err.toString()}`);
       const done = new Promise((resolve) => {
         landed = resolve;
       });
-      const write2 = { id: ++lastWrite, gen, cells, landed, done };
-      outbox.push(write2);
-      unanswered.set(write2.id, write2);
+      const write3 = { id: ++lastWrite, gen, cells, landed, done };
+      outbox.push(write3);
+      unanswered.set(write3.id, write3);
     };
   }
   async function openRoom(id2, kind) {
@@ -19499,6 +20227,15 @@ ${err.toString()}`);
     }
     return roomLink;
   }
+  var MINERS_EVERY_MS = 1e4;
+  var minersAt = 0;
+  function tendMiners(now) {
+    if (!copy2 || now < minersAt) return;
+    minersAt = now + MINERS_EVERY_MS;
+    const stay = outpostStay(copy2, [...readPhysicalDoors().values()].some((door) => door.paired), now);
+    tendRobotDigIn(copy2, stay, now);
+    if (emptyHoppers(copy2, now)) tendRobotDigIn(copy2, stay, now);
+  }
   var startKeeper = () => createGateKeeper({
     ...gateRoom({
       roomId: () => room,
@@ -19526,7 +20263,8 @@ ${err.toString()}`);
     note: (_doorId, text3) => {
       notes.push(text3);
     },
-    later: () => later
+    later: () => later,
+    tendMiners
   });
   function start(id2, key) {
     if (room) throw new Error("ferryNodeEntry: this context stands in a room already");

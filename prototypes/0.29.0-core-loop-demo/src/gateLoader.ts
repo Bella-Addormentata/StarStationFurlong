@@ -10,11 +10,13 @@
 import type * as Y from 'yjs';
 import { loadOf, stayName, unloadOf } from './cargoOrders';
 import type { CargoStop } from './cargoOrders';
+import { CRATE_LIMIT } from './crates';
 import type { Place } from './crates';
 import { cratesIn } from './cratesDoc';
 import { hash53 } from './hash53';
-import { LAST_HAUL_MS, haulsIn, isFull, loadNoted, loadersIn, loaderLook } from './loaderDoc';
+import { LAST_HAUL_MS, haulsIn, isBusy, isFull, loadNoted, loadersIn, loaderLook } from './loaderDoc';
 import type { LoaderLook } from './loaderDoc';
+import { oreTotal } from './ore';
 import type { RouteFlight } from './pilotRoute';
 import type { RouteStop, ShipRoute } from './shipRoute';
 
@@ -48,7 +50,8 @@ function stayOf(route: ShipRoute, f: RouteFlight | null, dockedAt: number | null
 /** What there is to go by in the station's module: another text if anything changes that robots
  *  would do something about. */
 function seenIn(doc: Y.Doc): string {
-  const crates = cratesIn(doc).filter(({ stands }) => stands).map(({ id, label: { to, came } }) => [id, to?.at, came?.key]);
+  // (⛏️ Where robots fill them, one that is full can go.)
+  const crates = cratesIn(doc).filter(({ stands }) => stands).map(({ id, ore, label: { to, came } }) => [id, to?.at, came?.key, oreTotal(ore) >= CRATE_LIMIT]);
   return JSON.stringify([loadersIn(doc), crates, [...doc.getMap('racks').keys()].filter((key) => key.startsWith('out:'))]);
 }
 
@@ -97,7 +100,7 @@ export function loaderAt(o: {
   const next = stay ? route!.stops.filter((stop, i) => !f!.goneStops.includes(i) && !sameStation(stop, here.room)) : [];
   const isIn = (stop: CargoStop, { station, room }: Place): boolean => {
     const at = stop as RouteStop;
-    return at.berth.roomId === room || at.stationId === station || sameStation(at, room);
+    return at.berth?.roomId === room || at.stationId === station || sameStation(at, room);
   };
   memory.loads = stay && loadOf(stay.stop) !== 'none' ? { since: o.dockedAt!, next } : null;
   const before = o.others.flatMap(({ ship: other, memory: { loads } }) => {
@@ -120,3 +123,6 @@ export const isFullAt = (doc: Y.Doc, room: string, route: ShipRoute, f: RouteFli
   const stop = route.stops[f.stopIndex];
   return stop !== undefined && loadOf(stop) === 'full' && isFull({ room, doc }, stayName(route, f));
 };
+
+/** Do the robots at this stop still have something to unload or load? */
+export const isBusyAt = (doc: Y.Doc, room: string, route: ShipRoute, f: RouteFlight): boolean => isBusy({ room, doc }, stayName(route, f));

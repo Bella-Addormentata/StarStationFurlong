@@ -1330,10 +1330,14 @@ export function flightArrived(rec: FlightRecord, now: number): boolean {
  *  Not once its flight is over by the clock (flightArrived), whoever has yet to
  *  write so; and a room that keeps no flight is not going anywhere. */
 export function underWayIn(doc: Y.Doc, now: number = Date.now()): boolean {
+  const rec = flightIn(doc);
+  return rec !== null && rec.status !== 'docked' && !flightArrived(rec, now);
+}
+
+/** The flight record in any module's doc, or null for one that keeps none. */
+export function flightIn(doc: Y.Doc): FlightRecord | null {
   const raw = doc.getMap('ship').get('flight');
-  if (!isFlightRecord(raw)) return false;
-  const rec = sanitizeFlightRecord(raw);
-  return rec.status !== 'docked' && !flightArrived(rec, now);
+  return isFlightRecord(raw) ? sanitizeFlightRecord(raw) : null;
 }
 
 // ── Pairing / berth gate against flight state (pure — testable without a doc) ─

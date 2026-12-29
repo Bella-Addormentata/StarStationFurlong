@@ -33,8 +33,8 @@ const ferry = (route: ShipRoute, checkpoints: RouteCheckpoint[], over: Partial<D
 
 /** From stop `a` to stop `b`, with its docks where the player is. */
 const ends = (a: number, b: number, docks?: BoardDock[]): RideEnds => ({
-  isHere: ({ berth }) => berth.roomId === `room-${a}`,
-  isThere: ({ berth }) => berth.roomId === `room-${b}`,
+  isHere: ({ berth }) => berth!.roomId === `room-${a}`,
+  isThere: ({ berth }) => berth!.roomId === `room-${b}`,
   ...(docks ? { docks } : {}),
 });
 
@@ -95,7 +95,7 @@ describe('the next trip', () => {
     expect(flightAt(shuttle, now)).toBe('at 1');
     const ride = ferryRide(shuttle, ends(1, 2), now)!; // room-1 is its first stop
     expect(ride.via).toBe(1);
-    const direct = ferryRide(shuttle, { isHere: ({ berth }) => berth.roomId === 'room-0', isThere: ({ berth }) => berth.roomId === 'room-1' }, now)!;
+    const direct = ferryRide(shuttle, { isHere: ({ berth }) => berth!.roomId === 'room-0', isThere: ({ berth }) => berth!.roomId === 'room-1' }, now)!;
     expect(direct.via).toBe(0);
     // On the way back from 2 it passes stop 0, and is at 1 with nothing between.
     expect(flightAt(shuttle, direct.leavesAt!)).toBe('1 to 0');

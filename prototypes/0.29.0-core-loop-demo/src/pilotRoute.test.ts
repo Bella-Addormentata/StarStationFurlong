@@ -17,6 +17,7 @@ import {
   ROBOT_TAKEOVER_MS,
   checkpointsToPrune,
   createRouteWalkCache,
+  digCheckpoint,
   dockCheckpoint,
   fuelCheckpoint,
   goCheckpoint,
@@ -47,6 +48,10 @@ import {
 } from './pilotRoute';
 import type { LiveDockAt, RouteFlight } from './pilotRoute';
 import type { FlightRecord } from './shipDoc';
+import { SITES } from './digSites';
+import type { DigSite } from './stations';
+import { siteAt } from './stations';
+import { SITE_SLOT } from './shipRoute';
 import type { RouteCheckpoint, RoutePilot, RouteShape, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -1268,5 +1273,105 @@ describe('copying the timetable back (A4)', () => {
     const flown: FlightRecord = { status: 'in-flight', locationId: 'st-1', destinationId: 'x', departedAt: 1, etaAt: 2 };
     expect(routeSettleAction(flown, at(stopped, [s, pause], on[3].arrive), answered)).toBeNull();
     expect(routeSettleAction(flown, null, answered)).toBeNull();
+  });
+});
+
+// ── ⛏️ The Silent Ring and the moon ───────────────────────────────────────────
+
+describe('stops among the rocks', () => {
+  const rocks = (i: number, site: DigSite = 'ring', over: Partial<RouteStop> = {}): RouteStop =>
+    stop(i, SITE_SLOT, { stationId: siteAt(site, SOV), site, berth: undefined, load: 'dig', ...over });
+  const mine = (over: Partial<ShipRoute> = {}): ShipRoute => running([0, 1], 'backAndForth', { stops: [stop(0, 0), rocks(1)], ...over });
+  const r = mine();
+  const s = start(r);
+
+  it('are flown to and back on the whole minute, at the price and in the time of the helm', () => {
+    const [out, back] = [legWindowAfter(r, 0, T0 + 1)!, legWindowAfter(r, 1, T0 + MIN)!];
+    expect(out).toMatchObject({ departAt: T0 + MIN, arriveAt: T0 + MIN + SITES.ring.travelMs, fuelCost: SITES.ring.fuel });
+    expect(back).toMatchObject({ departAt: T0 + MIN, arriveAt: T0 + MIN + SITES.ring.travelMs, fuelCost: SITES.ring.fuel });
+    expect(legWindowAt(r, 0, T0 + MIN)).toMatchObject({ departAt: T0 + MIN });
+    expect(legWindowAt(r, 0, T0 + MIN + 30 * SEC)).toBeNull();
+    const moon = running([0, 1], 'loop', { stops: [stop(0, 0), rocks(1, 'moon')] });
+    expect(legWindowAfter(moon, 0, T0)).toMatchObject({ departAt: T0, fuelCost: SITES.moon.fuel });
+  });
+
+  it('are reached from the stations of their planet, and not from each other', () => {
+    expect(routeLegsPlannable([stop(0, 0), rocks(1), stop(2, 1), rocks(3, 'moon')], 'loop')).toBe(true);
+    expect(routeLegsPlannable([stop(0, 0), rocks(1), rocks(2, 'moon')], 'backAndForth')).toBe(false);
+    expect(routeLegsPlannable([stop(0, 0, { planetId: 'planet-aris' }), rocks(1)], 'loop')).toBe(false);
+  });
+
+  it('fill nobody\'s tanks: the first station of the route does', () => {
+    const first = running([0, 1], 'backAndForth', { stops: [rocks(0), stop(1, 0)], homeRefuel: true });
+    const begins = start(first, { fuel: 100 });
+    const back = legWindowAfter(first, 1, begins.arriveAt + MIN)!;
+    expect(at(first, [begins], begins.arriveAt + SEC, { capacity: 100 })).toMatchObject({ stopIndex: 1, fuel: 100 });
+    expect(at(first, [begins], back.arriveAt + SEC, { capacity: 100 })).toMatchObject({ stopIndex: 0, fuel: 100 - SITES.ring.fuel });
+  });
+
+  it('see the ferry leave after its minimum wait, as anywhere', () => {
+    expect(s).toMatchObject({ departAt: T0 + MIN, arriveAt: T0 + MIN + 90 * SEC });
+    const there = at(r, [s], s.arriveAt + SEC);
+    expect(there).toMatchObject({ status: 'docked', stopIndex: 1, stayStart: s.arriveAt, departsAt: T0 + 4 * MIN, locationId: siteAt('ring', SOV) });
+    expect(routeFlightPlaces(r, at(r, [s], s.departAt + SEC))!.to).toMatchObject({ id: siteAt('ring', SOV), site: 'ring' });
+  });
+
+  const dig = (until: number, o: { at?: number; stayStart?: number } = {}) =>
+    digCheckpoint(r, 1, { at: o.at ?? s.departAt + 10 * SEC, stayStart: o.stayStart ?? s.arriveAt, until, pilot: 'robot' })!;
+
+  it('keep it there until its robots are done, by what was written on the way', () => {
+    const until = s.arriveAt + 47 * MIN;
+    const d = dig(until);
+    expect(d.departAt).toBe(Math.ceil(until / MIN) * MIN);
+    // On the way it changes nothing yet.
+    expect(at(r, [s, d], s.arriveAt - SEC)).toMatchObject({ status: 'in-flight', legSeq: 0, etaAt: s.arriveAt });
+    for (const t of [s.arriveAt + SEC, until, d.departAt - SEC]) {
+      expect(at(r, [s, d], t)).toMatchObject({ status: 'docked', legSeq: 1, stayStart: s.arriveAt, departsAt: d.departAt, pilot: 'robot' });
+    }
+    expect(at(r, [s, d], d.departAt + SEC)).toMatchObject({ status: 'in-flight', legSeq: 1, etaAt: d.departAt + 90 * SEC });
+    expect(at(r, [s, d], d.arriveAt + SEC)).toMatchObject({ status: 'docked', legSeq: 2, stopIndex: 0 });
+  });
+
+  it('and never less than the minimum wait', () => {
+    expect(dig(s.arriveAt)).toMatchObject({ until: s.arriveAt, departAt: T0 + 4 * MIN });
+  });
+
+  it('go by the last word on it, also once it is there', () => {
+    const [first, sooner] = [dig(s.arriveAt + 47 * MIN), dig(s.arriveAt + 20 * MIN, { at: s.arriveAt + 5 * MIN })];
+    expect(at(r, [s, first, sooner], s.arriveAt + 6 * MIN).departsAt).toBe(sooner.departAt);
+    expect(at(r, [s, first, sooner], sooner.departAt + SEC)).toMatchObject({ status: 'in-flight', legSeq: 1 });
+  });
+
+  it('give way to a person who departs, and to SKIP', () => {
+    const d = dig(s.arriveAt + 47 * MIN);
+    const now = s.arriveAt + 10 * MIN;
+    const skip = skipCheckpoint(r, 1, { at: now, pilot: 'robot' })!;
+    expect(at(r, [s, d, skip], now + SEC)).toMatchObject({ skipped: true, departsAt: skip.departAt });
+  });
+
+  it('are not believed what no hopper can take, or of a stay that is not the next one', () => {
+    const honest = dig(s.arriveAt + 47 * MIN);
+    const now = s.arriveAt + 5 * MIN;
+    const onTime = at(r, [s], now).departsAt;
+    const bad = [
+      { ...honest, until: s.arriveAt + 25 * HOUR, departAt: s.arriveAt + 25 * HOUR },
+      { ...honest, until: s.arriveAt - MIN },
+      { ...honest, stayStart: s.arriveAt - MIN },
+      { ...honest, departAt: honest.departAt + 30 * SEC },
+    ];
+    for (const e of bad) expect(at(r, [s, e], now).departsAt).toBe(onTime);
+    expect(at(r, [s, honest], now).departsAt).toBe(honest.departAt);
+  });
+
+  it('keep what the timetable needs when old entries are cleared away', () => {
+    const d = dig(s.arriveAt + 47 * MIN);
+    const flying = s.departAt + 20 * SEC;
+    // Not yet there: all goes by START still.
+    expect(checkpointsToPrune(r, [s, d], flying)).toEqual([]);
+    const cycle = d.arriveAt + 10 * SEC;
+    const gone = checkpointsToPrune(r, [s, d], cycle);
+    const left = [s, d].filter((e) => !gone.some((g) => g.legSeq === e.legSeq && g.kind === e.kind));
+    expect(left).toContain(d);
+    expect(at(r, left, cycle)).toEqual(at(r, [s, d], cycle));
   });
 });

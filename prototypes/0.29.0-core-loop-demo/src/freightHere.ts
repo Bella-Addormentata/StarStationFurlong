@@ -64,6 +64,7 @@ export function stopsHere(now = performance.now()): readonly Place[] {
   const stops: Place[] = [];
   const ferries = readDepartureFerries().filter(({ route }) => isRouteRunning(route) && route.stops.some((stop) => same(stop, room)));
   for (const stop of [...(readShipRoute()?.stops ?? []), ...ferries.flatMap(({ route }) => route.stops)]) {
+    if (!stop.berth) continue; // ⛏️ (Nobody is there who could take it.)
     const place: Place = { station: stop.stationId, room: stop.berth.roomId, name: stop.name };
     if (stops.length < MOST_STOPS && !stops.some((one) => one.station === place.station || one.room === place.room) && !same(stop, room)) stops.push(place);
   }

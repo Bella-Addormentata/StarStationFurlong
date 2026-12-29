@@ -91,6 +91,7 @@
 
 import { longestOf, longestWords, stayName, withOrders } from './cargoOrders';
 import type { CargoOrders } from './cargoOrders';
+import { digSite } from './digSites';
 import { gateAdmits } from './dockRules';
 import type { DoorWall } from './doorLayoutDoc';
 import type { Load } from './loaderDoc';
@@ -132,6 +133,7 @@ import {
   MAX_WAIT_SECS,
   MIN_ROUTE_STOPS,
   MIN_WAIT_SECS,
+  SITE_SLOT,
   checkpointFromWire,
   checkpointToWire,
   finishShipRoute,
@@ -157,8 +159,9 @@ import type {
 } from './shipRoute';
 import { castOffPlaces } from './shipArrival';
 import { localStationId } from './stationDirectory';
+import type { StationDestination } from './stationDirectory';
 import { stationInTransit } from './stations';
-import type { StationBerthRecord, StationMove, StationOrbit } from './stations';
+import type { DigSite, StationBerthRecord, StationMove, StationOrbit } from './stations';
 
 // ── Constants (§2b, §5) ──────────────────────────────────────────────────────
 
@@ -280,8 +283,11 @@ export interface RouteGateChoice {
   held: boolean;
 }
 
-/** A station a stop can be added for, with the berths this ship may use. */
+/** A station a stop can be added for, with the berths this ship may use. ⛏️ Or
+ *  somewhere to dig (`site`), where it can stop without any: then its berths are
+ *  the gates of the outposts there that it knows. */
 export interface RouteStopCandidate {
+  site?: DigSite;
   stationId: string;
   name: string;
   planetId: string;
@@ -316,6 +322,8 @@ export interface RouteCandidateInput {
   liveDock?: (KnownBerth & { stationId: string }) | null;
   /** Does this game hold a pass for the room? */
   holdsPass?: (roomId: string) => boolean;
+  /** ⛏️ Where there is ore to dig off this planet (digSites.sitesFrom). */
+  sites?: readonly StationDestination[];
 }
 
 function berthKey(roomId: string, farDoor: string): string {
@@ -346,13 +354,28 @@ function cleanChoiceBerth(b: KnownBerth & { gate?: number }): Omit<RouteBerth, '
  * offered, and neither is a memory or dock that points at one. 🧭 At the
  * station the ship is docked at, the berth it is docked in comes FIRST (the
  * editor's default: START there is no gate change), and it is not "taken
- * now" (the ship taking it is this one). Pure.
+ * now" (the ship taking it is this one). ⛏️ A module that the ship knows as an
+ * outpost among the rocks isn't listed a second time as a station in the orbit
+ * that it left. Pure.
  */
 export function routeStopCandidates(input: RouteCandidateInput): RouteStopCandidate[] {
   const holds = input.holdsPass ?? (() => true);
   const out: RouteStopCandidate[] = [];
+  const rocks = (input.sites ?? []).flatMap(({ id, name, planetId }) => {
+    const site = digSite(id);
+    if (!site) return [];
+    const live = input.liveDock?.stationId === id ? input.liveDock : null;
+    const choices: RouteGateChoice[] = [];
+    for (const [known, source] of [[live, 'dock'], [input.remembered?.(id), 'memory']] as const) {
+      const berth = known && cleanChoiceBerth(known);
+      if (berth && choiceIndexFor(choices, berth) < 0) choices.push({ berth, source, held: holds(berth.roomId) });
+    }
+    return [{ site, stationId: id, name, planetId, orbitSlot: SITE_SLOT, choices }];
+  });
+  const isOutpost = (st: RouteStationLike): boolean => input.liveDock?.stationId !== st.id && !input.remembered?.(st.id)
+    && rocks.some(({ choices }) => choices.some(({ berth }) => berth.roomId === st.welcomeRoomId));
   const stations = input.stations
-    .filter((s) => s.planetId === input.planetId)
+    .filter((s) => s.planetId === input.planetId && !isOutpost(s))
     .slice()
     .sort((a, b) => a.orbitSlot - b.orbitSlot);
   for (const st of stations) {
@@ -406,12 +429,12 @@ export function routeStopCandidates(input: RouteCandidateInput): RouteStopCandid
       stationId: st.id, name: st.name, planetId: st.planetId, orbitSlot: st.orbitSlot, ...(st.orbit ? { orbit: st.orbit } : {}), choices,
     });
   }
-  return out;
+  return [...out, ...rocks];
 }
 
 /** The choice that is this berth (same room and door), or -1. */
-export function choiceIndexFor(choices: readonly RouteGateChoice[], berth: Pick<RouteBerth, 'roomId' | 'farDoor'>): number {
-  return choices.findIndex((c) => c.berth.roomId === berth.roomId && c.berth.farDoor === berth.farDoor);
+export function choiceIndexFor(choices: readonly RouteGateChoice[], berth: Pick<RouteBerth, 'roomId' | 'farDoor'> | undefined): number {
+  return !berth ? -1 : choices.findIndex((c) => c.berth.roomId === berth.roomId && c.berth.farDoor === berth.farDoor);
 }
 
 /** A choice's words in the gate picker. */
@@ -444,7 +467,7 @@ export interface RouteDraft {
 }
 
 function cloneStop(s: RouteStop): RouteStop {
-  return { ...s, berth: { ...s.berth } };
+  return { ...s, ...(s.berth && { berth: { ...s.berth } }) };
 }
 
 /** A draft of the saved route (or an empty one): the editor's start. A new
@@ -474,17 +497,19 @@ export function routeFromDraft(d: RouteDraft): ShipRoute | null {
 
 /** Add a stop for `cand` at its `choice`-th berth (default the first): any
  *  open gate allowed, the default minimum wait. Unchanged when the route is
- *  full or the station has no known berth. */
+ *  full or the station has no known berth. ⛏️ Where there is ore it docks only
+ *  where the ship is docked now, or was; without that it digs until it is full. */
 export function addDraftStop(d: RouteDraft, cand: RouteStopCandidate, choice = 0): RouteDraft {
-  const c = cand.choices[choice];
-  if (!c || d.stops.length >= MAX_ROUTE_STOPS) return d;
+  const c: RouteGateChoice | undefined = cand.choices[choice];
+  if ((!c && !cand.site) || d.stops.length >= MAX_ROUTE_STOPS) return d;
   const stop: RouteStop = {
     stationId: cand.stationId,
     name: cand.name,
     planetId: cand.planetId,
     orbitSlot: cand.orbitSlot,
     ...(cand.orbit ? { orbit: { ...cand.orbit } } : {}),
-    berth: { ...c.berth, anyGate: true },
+    ...(cand.site ? { site: cand.site, ...(c ? {} : { load: 'dig' as const }) } : {}),
+    ...(c ? { berth: { ...c.berth, anyGate: true } } : {}),
     waitSecs: DEFAULT_WAIT_SECS,
   };
   return { ...d, stops: [...d.stops.map(cloneStop), stop] };
@@ -517,19 +542,24 @@ export function setDraftOrders(d: RouteDraft, index: number, orders: CargoOrders
   return { ...d, stops: d.stops.map((s, i) => (i === index ? withOrders(cloneStop(s), { ...s, ...orders }) : cloneStop(s))) };
 }
 
-/** A stop's berth (the gate picker), keeping its pin. */
-export function setDraftBerth(d: RouteDraft, index: number, c: RouteGateChoice): RouteDraft {
+/** A stop's berth (the gate picker), keeping its pin. ⛏️ Null: it docks nowhere,
+ *  which only a stop among the rocks can do. */
+export function setDraftBerth(d: RouteDraft, index: number, c: RouteGateChoice | null): RouteDraft {
   const s = d.stops[index];
-  if (!s) return d;
-  const berth: RouteBerth = { ...c.berth, anyGate: s.berth.anyGate };
-  return { ...d, stops: d.stops.map((x, i) => (i === index ? { ...cloneStop(x), berth } : cloneStop(x))) };
+  if (!s || (!c && !s.site)) return d;
+  const berth: RouteBerth | null = c && { ...c.berth, anyGate: s.berth?.anyGate ?? true };
+  return { ...d, stops: d.stops.map((x, i) => {
+    const { berth: _was, ...stop } = cloneStop(x);
+    return i !== index ? cloneStop(x) : { ...stop, ...(berth && { berth }) };
+  }) };
 }
 
 /** Pin a stop to its gate (false), or allow any open gate (true). */
 export function setDraftAnyGate(d: RouteDraft, index: number, anyGate: boolean): RouteDraft {
   const s = d.stops[index];
-  if (!s) return d;
-  return { ...d, stops: d.stops.map((x, i) => (i === index ? { ...cloneStop(x), berth: { ...x.berth, anyGate } } : cloneStop(x))) };
+  if (!s?.berth) return d;
+  const berth = { ...s.berth, anyGate };
+  return { ...d, stops: d.stops.map((x, i) => (i === index ? { ...cloneStop(x), berth } : cloneStop(x))) };
 }
 
 /**
@@ -554,8 +584,8 @@ export function refreshDraftStops(
     out.planetId = st.planetId;
     out.orbitSlot = st.orbitSlot;
     if (st.orbit) out.orbit = { ...st.orbit }; else delete out.orbit;
-    const listed = (st.berths ?? []).find((b) => b.roomId === s.berth.roomId && b.doorId === s.berth.farDoor);
-    if (listed?.gate !== undefined) out.berth.gate = listed.gate;
+    const listed = (st.berths ?? []).find((b) => b.roomId === s.berth?.roomId && b.doorId === s.berth.farDoor);
+    if (listed?.gate !== undefined && out.berth) out.berth.gate = listed.gate;
     return out;
   });
   return { ...d, stops };
@@ -573,6 +603,8 @@ export type RouteProblem =
   | { kind: 'same-station'; from: number; to: number }
   | { kind: 'other-planet'; from: number; to: number }
   | { kind: 'shared-orbit'; from: number; to: number }
+  /** ⛏️ From one place with ore to the other ships fly by a station. */
+  | { kind: 'two-sites'; from: number; to: number }
   | { kind: 'leg-too-costly'; from: number; to: number; fuel: number; capacity: number }
   | { kind: 'cycle-too-costly'; fuel: number; capacity: number };
 
@@ -585,9 +617,11 @@ export interface RouteCheck {
 }
 
 /** Why a leg between two stops can't be flown, or null (its window). */
-function legProblem(stops: readonly RouteStop[], a: number, b: number): { window: LegWindow | null; kind: 'same-station' | 'other-planet' | 'shared-orbit' | null } {
+type LegProblem = 'same-station' | 'other-planet' | 'shared-orbit' | 'two-sites';
+function legProblem(stops: readonly RouteStop[], a: number, b: number): { window: LegWindow | null; kind: LegProblem | null } {
   if (stops[a].stationId === stops[b].stationId) return { window: null, kind: 'same-station' };
   if (stops[a].planetId !== stops[b].planetId) return { window: null, kind: 'other-planet' };
+  if (stops[a].site && stops[b].site) return { window: null, kind: 'two-sites' };
   const w = stopPairWindow(stops, a, b);
   return w ? { window: w, kind: null } : { window: null, kind: 'shared-orbit' };
 }
@@ -641,7 +675,7 @@ export function checkRouteDraft(
  *  (a loop's last stop returns to the first; a back-and-forth's last stop
  *  turns back), with its figures or why it can't be flown; null when no leg
  *  is listed there. */
-export function draftLegAfter(d: RouteDraft, index: number): { to: number; window: LegWindow | null; problem: 'same-station' | 'other-planet' | 'shared-orbit' | null } | null {
+export function draftLegAfter(d: RouteDraft, index: number): { to: number; window: LegWindow | null; problem: LegProblem | null } | null {
   const n = d.stops.length;
   if (n < 2 || !d.stops[index]) return null;
   const to = d.shape === 'loop' ? (index + 1) % n : index + 1;
@@ -662,6 +696,7 @@ export function describeRouteProblem(p: RouteProblem, stops: ReadonlyArray<{ nam
     case 'same-station': return `${name(p.from)} → ${name(p.to)}: the same station twice in a row.`;
     case 'other-planet': return `${name(p.from)} → ${name(p.to)}: they orbit different planets.`;
     case 'shared-orbit': return `${name(p.from)} → ${name(p.to)}: they share an orbit, so no transfer exists.`;
+    case 'two-sites': return `${name(p.from)} → ${name(p.to)}: ships fly from the one to the other only by a station. Put one between them.`;
     case 'leg-too-costly': return `${name(p.from)} → ${name(p.to)} burns ${p.fuel} fuel; the tanks hold ${p.capacity}. Fit more fuel tanks.`;
     case 'cycle-too-costly':
       return `A round trip burns ${p.fuel} fuel; the tanks hold ${p.capacity}, and the free refill is only at ${name(0)}. Fit more fuel tanks, or drop a stop.`;

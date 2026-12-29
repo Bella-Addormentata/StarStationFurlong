@@ -24,6 +24,7 @@ import {
   candidateFarDoors, pickFacingDoor, moduleHalves,
   FACE_MATCH_TOLERANCE, WALL_YAW,
 } from "./doorMatch";
+import { digSite } from "./digSites";
 import type { PhysicalDoorPose } from "./doorLayout";
 import type { DoorLayoutRecord, DoorWall } from "./doorLayoutDoc";
 import {
@@ -310,6 +311,9 @@ export type FarDockRequest =
       /** ⚓🚦 The docking captain's identity key, for a gate that docks by
        *  permission (doorPolicy gateAccess 'pass'). */
       requesterPub?: string;
+      /** ⛏️ This module is among the rocks there (digSites.ts), and the other
+       *  has to be, too (outpost.ts). */
+      site?: string;
     }
   | {
       /** 🚚 May this end let go of a legacy berth into the far room (a
@@ -356,6 +360,8 @@ export type FarDockResult = {
         | "moving";
       /** With `moving`: it is the far module itself that flies. */
       underWay?: true;
+      /** With `moving`: ⛏️ it isn't among the rocks here (any more). */
+      away?: true;
       /** With `superseded`: the stamp of the dock of this port the berth holds. */
       stamp?: number;
       /** With `unreachable`: the far write WAS made, but its acknowledgment
@@ -4065,6 +4071,8 @@ export class DoorDockingPortSystem {
     // lone module): the far write learns that room's moves, and a station
     // found gone from there since is out of this ship's reach.
     const berthAt = releasePlaceOf(port.roomId);
+    // ⛏️ Among the rocks, only what is there too can be docked with.
+    const site = digSite(readResolvedFlight().locationId) !== null ? readResolvedFlight().locationId : null;
     // The far berth is asked over an await, and a peer may dock, re-connect or
     // strip this port meanwhile — or the player may walk into another room,
     // whose doc is the bound one now: this side is only ever written over the
@@ -4110,6 +4118,7 @@ export class DoorDockingPortSystem {
           nearLateral: near.lateral,
           dockedAt,
           requesterPub: getIdentityPub() ?? undefined,
+          ...(site !== null ? { site } : {}),
         });
       } catch (err) {
         console.warn("[dock] far dock threw:", err);
@@ -4164,6 +4173,7 @@ export class DoorDockingPortSystem {
           {
             note: far.underWay
               ? `${name} is under way — dock when it arrives.`
+              : far.away ? `${name} isn't here any more.`
               : "That station is moving between planets — dock when it arrives.",
             tone: "bad",
           },

@@ -210,7 +210,7 @@ const entry = (over: Partial<DepartureFerry> = {}): DepartureFerry => ({
   shipRoomId: FERRY, name: 'FERRY ONE', capacity: CAPACITY, route: R, at: T0, checkpoints: [S], ...over,
 });
 
-const sameStation = (s: RouteStop, roomId: string) => roomId === s.berth.roomId;
+const sameStation = (s: RouteStop, roomId: string) => roomId === s.berth!.roomId;
 
 /** 🚚 The ferry's own station between planets from `at`, booked in its room:
  *  a move this install never heard of. */

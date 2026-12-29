@@ -31,7 +31,7 @@ import { atlasComponent, readAtlas, roomIdFromSeed } from './stationAtlas';
 import { dockLockedByMove, roomMovesKnown, stationLeftFrom } from './stationMove';
 import {
   altitudeChangedSince, currentRoomId, dockedStationFor, listStations, onPlaceOrbit, orbitChangeBase, planetById, stationForRoom, stationInTransit,
-  type AdriftPlace, type StationOrbit, type StationRecord,
+  type AdriftPlace, type DigSite, type StationOrbit, type StationRecord,
 } from './stations';
 import { stationFlyingFree } from './freeFlightPilot';
 import { readGatePick, writeGatePick } from './gatePick';
@@ -834,11 +834,12 @@ export function restBeside(locationId: string, now: number, docks: string[]): vo
  *  no trim (shipPlaceId). No copy: as restBeside. */
 export function restAtRouteEnd(
   locationId: string,
-  end: { planetId: string; orbitSlot: number; orbit?: StationOrbit } | null,
+  end: { planetId: string; orbitSlot: number; orbit?: StationOrbit; site?: DigSite } | null,
   now: number,
   docks: string[],
 ): void {
-  if (docks.length > 0 || !end) {
+  // ⛏️ (Among the rocks its flight record says all there is to say.)
+  if (docks.length > 0 || !end || end.site) {
     restBeside(locationId, now, docks);
     return;
   }

@@ -328,6 +328,11 @@ export function readRobotConfig(robotId: string): RobotConfig | null {
   return own;
 }
 
+/** The same in any room's doc, without its script. */
+export function robotConfigIn(doc: Y.Doc, robotId: string): RobotConfig | null {
+  return asRobotConfig(recordOf(doc.getMap('robot'), robotId).value);
+}
+
 /** Owner-only in practice (the programming UI gates on canEditRoom). */
 export function writeRobotConfig(robotId: string, config: RobotConfig): void {
   const map = ensureMap();
