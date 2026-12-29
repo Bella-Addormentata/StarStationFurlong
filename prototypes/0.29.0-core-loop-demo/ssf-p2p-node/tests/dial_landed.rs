@@ -136,6 +136,17 @@
 //! starts and puts its record on the DHT: the node's next look sees it, and
 //! the two are linked.
 //!
+//! And one holds when a node dials a computer that is on and does not answer
+//! (src/calls.rs `minute_of`): at one moment of every hour, which the two work
+//! out from their node ids and the clock, each for itself, so that their dials
+//! meet. There, the hour is a minute, and the test plays two computers that
+//! refuse every dial: one with its address record on the DHT, as a computer
+//! has that is on, and one with none. A page names both until nobody has
+//! answered, and says nothing after. At the moment that the test reckons for
+//! the node and the one with a record, the node dials it, and not before: a
+//! try of three attempts, and no whole call. The other one's moment passes
+//! with no dial.
+//!
 //! And one holds whom a node calls by itself, with no word from a page: whoever
 //! answered the last time, in every room whose page wants them. A page sends
 //! nothing while its room stands still, and is not told that a link is lost.
@@ -193,7 +204,9 @@
 //! computers tell each other twelve seconds at most, the one on where a dial
 //! sends nothing forty, most of it one attempt's length, the one on whom a
 //! node calls again a good minute, half of it the waits between the eight
-//! attempts of one call, the one on whom it calls by itself a minute and a half,
+//! attempts of one call, the one on the moment of two computers a minute and a
+//! half at most, in such waits and then in the wait for the moment, the one on
+//! whom it calls by itself a minute and a half,
 //! in the same waits and the time that three silent links in a row are given, the
 //! one on a link that the other computer made half a minute, in such waits,
 //! and the others about half a minute: the first most of it in the wait of (3), the second, which takes
@@ -725,6 +738,26 @@ impl Page {
             "payload": BASE64_STANDARD.encode(SYNC_STEP_1),
             "iroh_node_id": named[0],
             "iroh_direct_addrs": no_address,
+            "iroh_member_hints": hints,
+            "trust_tier": 2,
+        });
+        self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the question was not written: {e}", self.who));
+    }
+
+    /// [`Page::ask_naming_all`] with an address for each, as a room's record
+    /// names its holders.
+    async fn ask_naming_each(&mut self, named: &[(&str, String)]) {
+        self.seq += 1;
+        let hints: Vec<Value> = named.iter().map(|(node_id, at)| json!({ "irohNodeId": node_id, "irohDirectAddrs": [at] })).collect();
+        let envelope = json!({
+            "v": 1,
+            "room": self.room,
+            "kind": "ysync",
+            "seq": self.seq,
+            "author": BASE64_STANDARD.encode([0u8; 32]),
+            "payload": BASE64_STANDARD.encode(SYNC_STEP_1),
+            "iroh_node_id": named[0].0,
+            "iroh_direct_addrs": [&named[0].1],
             "iroh_member_hints": hints,
             "trust_tier": 2,
         });
@@ -2079,6 +2112,224 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         others.into_iter().for_each(Page::leave);
         node.must_run(&node_dir);
         back.must_run(&back_dir);
+    });
+}
+
+/// How long after an hour of `every_ms` began the computers `a` and `b` call
+/// each other, in milliseconds: worked out here once more, as the other
+/// computer of a pair works it out for itself (src/calls.rs `minute_of`). A
+/// node that came to another moment would call when nobody else does.
+fn their_moment(a: &str, b: &str, every_ms: u64) -> u64 {
+    let key = |node_id: &str| *node_id.parse::<iroh::PublicKey>().expect("a node id").as_bytes();
+    let (a, b) = (key(a), key(b));
+    let (first, second) = if a <= b { (a, b) } else { (b, a) };
+    let mut hasher = blake3::Hasher::new_derive_key("StarStationFurlong 2026-12-29 the moment at which two computers call each other v1");
+    hasher.update(&first);
+    hasher.update(&second);
+    let word: [u8; 8] = hasher.finalize().as_bytes()[..8].try_into().expect("eight bytes");
+    u64::from_le_bytes(word) % every_ms
+}
+
+/// 📞 Two computers that are both on and only look for each other dial each
+/// other at one moment of every hour, which both work out from their two ids
+/// and the clock (src/calls.rs `minute_of`, `call_at_their_minute` in
+/// src/main.rs): a router that lets nobody in lets the other in only while
+/// its own computer dials. There, the node's times run sixty times as fast,
+/// so that the hour is a minute, and the test plays two computers that refuse
+/// every dial and note when each came. One has its address record on the DHT,
+/// as a computer has that is on. The other has none, as one that has been off
+/// for long.
+///
+/// 1. A page names both, each at its address, and says nothing after, as one
+///    does whose room stands still. It stays open. Each is called once, and the
+///    page hears that nobody answered.
+/// 2. The moment of the node and the one with a record comes, by the test's
+///    own reckoning from the two ids. The node dials it then, and not before:
+///    a try of three attempts and no whole call, since a record says only
+///    that its computer was on. Its log says why. The page hears nothing of
+///    it: it would show a failed dial once an hour, with advice on routers.
+/// 3. The moment of the node and the one without a record passes, and nothing
+///    is dialed.
+/// 4. The page goes on saying nothing, and the node's looks for the two stop,
+///    as they do two hours after a computer was last named. From then on the
+///    node owes each a call for when it is named again. The moment of the one
+///    with a record keeps coming, and brings a try every time and never that
+///    call: in a room that stands still, a whole call an hour to a computer
+///    that went off days ago would be the endless calls once more.
+#[test]
+fn a_computer_that_is_on_is_tried_at_the_moment_that_the_two_have_in_common() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("moment");
+    /// The node's hour, at sixty times the speed.
+    const EVERY: Duration = Duration::from_secs(60);
+    /// How long the first call may take: eight attempts with their waits.
+    const ONE_CALL: Duration = Duration::from_secs(75);
+    /// How long after its moment the dial may come: the node's turn, which is
+    /// twenty times a second here, a look at the record on this computer's own
+    /// DHT, and the dial. The rest is room for a slow runner.
+    const LATE: Duration = Duration::from_secs(6);
+    /// And how long before it, by the clock that the test and the node share.
+    const EARLY: Duration = Duration::from_millis(100);
+    /// How many attempts a try has (`TRY_ATTEMPTS` in src/calls.rs).
+    const TRY: usize = 3;
+    /// How long a try takes that is refused at once: the waits between its
+    /// attempts, and room for a slow runner. A whole call would have brought
+    /// its fourth attempt by then.
+    const TRY_TAKES: Duration = Duration::from_secs(5);
+    /// How long after a computer was last named the looks for it stop where a
+    /// page has the room open (`kept_for` in src/calls.rs, two hours), at
+    /// sixty times the speed. And how long after that the next turn of the
+    /// looks has come for sure, which is the one that leaves the call owed.
+    const LOOKS_STOP: Duration = Duration::from_secs(120);
+    const A_TURN: Duration = Duration::from_secs(10);
+    let failure = |what: &str| -> String { format!("{what}\n── the node, last lines ──\n{}", tail(&dir.log())) };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+        // A computer that refuses every dial, and notes when each came.
+        let played = || async {
+            let (endpoint, at) = computer().await;
+            let key = endpoint.secret_key().clone();
+            let dials = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+            let noted = dials.clone();
+            tokio::spawn(async move {
+                while let Some(incoming) = endpoint.accept().await {
+                    noted.lock().unwrap().push(unix_ms());
+                    incoming.refuse();
+                }
+            });
+            (key, at, dials)
+        };
+        let ((on_key, on_at, on), (off_key, off_at, off)) = (played().await, played().await);
+        let (on_id, off_id) = (on_key.public().to_string(), off_key.public().to_string());
+        // The address record of the one that is on, as a computer puts it on
+        // the DHT (iroh-mainline-address-lookup): signed by its key, numbered
+        // with the time of its signing.
+        let record = {
+            let info = iroh::endpoint_info::EndpointInfo::from_parts(on_key.public(), iroh::endpoint_info::EndpointData::from_iter([iroh::TransportAddr::Ip(on_at)]));
+            let packet = info.to_pkarr_signed_packet(&on_key, 30).expect("a record");
+            let signer = n0_mainline::SigningKey::from_bytes(&on_key.to_bytes());
+            n0_mainline::MutableItem::new(&signer, packet.encoded_packet(), unix_ms() as i64 * 1_000, None)
+        };
+        let mut client = n0_mainline::DhtBuilder::default();
+        client.bootstrap(&dht.bootstrap);
+        client.build().expect("a DHT client").put_mutable(record, None).await.expect("the record of the computer that is on");
+
+        let mut node = Node::start_with(&dir, "the node", way_in, &[("SSF_CALLS_TEST_SPEED", "60")]);
+        let node_fp = fingerprint(node.http_port(&dir), "the node");
+        let named = [(on_id.as_str(), on_at.to_string()), (off_id.as_str(), off_at.to_string())];
+
+        // 1. Named, both are called, and nobody answers. The page hears of
+        // each, on a stream that the node opened, and says no word after its
+        // first: what it named stands for as long as it has the room open.
+        let mut page = Page::open("the page", &node_fp).await;
+        page.ask_naming_each(&named).await;
+        let named_at = unix_ms();
+        let mut ended = std::collections::BTreeSet::new();
+        while ended.len() < named.len() {
+            let heard = page.hear(ONE_CALL, |h| !h.own && h.dial_status().is_some_and(|(status, _)| status == "failed")).await;
+            let of = heard.and_then(|h| h.dial_status()).map(|(_, target)| target);
+            assert!(of.is_some(), "{}", failure(&format!("the page heard the end of {ended:?} alone within {ONE_CALL:?}. It heard:\n{}", page.passed())));
+            ended.extend(of);
+        }
+        // From here on no call runs, and a moment that comes is the node's to
+        // see to. (One that came while a call ran was that call's.)
+        let quiet = unix_ms();
+        let (on_before, off_before) = (on.lock().unwrap().len(), off.lock().unwrap().len());
+        assert!(on_before >= 8 && off_before >= 8, "{}", failure(&format!("a whole call is eight attempts, and {on_before} and {off_before} came")));
+
+        // 2. The page says nothing. The next moment of the node and the
+        // computer that is on, by the test's reckoning, and what came to that
+        // computer by then.
+        let every = EVERY.as_millis() as u64;
+        let next_moment = |node_id: &str| {
+            let after = their_moment(&node_fp.node_id, node_id, every);
+            (quiet.saturating_sub(after) / every + 1) * every + after
+        };
+        let (on_moment, off_moment) = (next_moment(&on_id), next_moment(&off_id));
+        assert_eq!(their_moment(&node_fp.node_id, &on_id, every), their_moment(&on_id, &node_fp.node_id, every), "whichever of the two asks");
+        let late = LATE.as_millis() as u64;
+        while unix_ms() < on_moment + late {
+            node.must_run(&dir);
+            tokio::time::sleep(POLL).await;
+        }
+        let on_dials: Vec<u64> = on.lock().unwrap()[on_before..].to_vec();
+        let about = |dials: &[u64], moment: u64| dials.iter().map(|at| format!("{:+} ms", *at as i64 - moment as i64)).collect::<Vec<_>>().join(", ");
+        let first = on_dials.first().copied();
+        assert!(
+            first.is_some_and(|first| first + EARLY.as_millis() as u64 >= on_moment && first <= on_moment + late),
+            "{}",
+            failure(&format!(
+                "the computer that is on was not dialed at the moment that it and the node have in common, {} ms after its first call ended. Its dials since then, from that moment: [{}]",
+                on_moment - quiet,
+                about(&on_dials, on_moment)
+            ))
+        );
+        assert!((TRY..8).contains(&on_dials.len()), "{}", failure(&format!("a try is {TRY} attempts and a whole call eight. These came, from the moment: [{}]", about(&on_dials, on_moment))));
+        println!("the computer that is on was dialed {} after the moment, which came {} ms after its first call ended", about(&on_dials, on_moment), on_moment - quiet);
+        let said = format!("{on_id} is tried for room {ROOM} at the moment of every 1 min that it and this computer have in common, with {TRY} attempts: its address record is on the DHT");
+        assert_eq!(dir.text().matches(&said).count(), 1, "{}", failure("the node says once why it tries the computer that is on"));
+        // The page hears nothing of the try, though the room has no link at
+        // all: not that it began, and not that nobody answered. It would show
+        // a dial that gave up and tell the player to look at their router,
+        // once an hour, for a computer that as a rule is off.
+        let of_a_dial = |h: &Heard| !h.own && h.dial_status().is_some();
+        let told = page.hear(TRY_TAKES, of_a_dial).await;
+        assert!(told.is_none(), "{}", failure(&format!("the page was told of the try: {}. Before that it heard:\n{}", told.map(|heard| heard.line()).unwrap_or_default(), page.passed())));
+
+        // 3. The moment of the node and the computer with no record: nothing
+        // came to it, then or since its first call.
+        while unix_ms() < off_moment + late {
+            node.must_run(&dir);
+            tokio::time::sleep(POLL).await;
+        }
+        let off_dials: Vec<u64> = off.lock().unwrap()[off_before..].to_vec();
+        assert!(
+            off_dials.is_empty(),
+            "{}",
+            failure(&format!("the computer with no record on the DHT was dialed. Its dials, from the moment that it and the node have in common: [{}]", about(&off_dials, off_moment)))
+        );
+
+        // 4. The looks have stopped, and the moment of the computer that is on
+        // comes once more. Every moment since its first call brought it one
+        // try, this one too, and nothing came between them.
+        let stopped = named_at + (LOOKS_STOP + A_TURN).as_millis() as u64;
+        let moments: Vec<u64> = (0..).map(|hour| on_moment + hour * every).take_while(|moment| *moment < stopped + every).collect();
+        let last = *moments.last().expect("the first moment");
+        let try_takes = TRY_TAKES.as_millis() as u64;
+        while unix_ms() < last + late + try_takes {
+            node.must_run(&dir);
+            tokio::time::sleep(POLL).await;
+        }
+        assert!(last >= stopped, "the last moment came after the looks had stopped: {moments:?}, {stopped}");
+        let on_dials: Vec<u64> = on.lock().unwrap()[on_before..].to_vec();
+        for (hour, moment) in moments.iter().enumerate() {
+            let its: Vec<u64> = on_dials.iter().copied().filter(|at| at + EARLY.as_millis() as u64 >= *moment && *at < moment + every - EARLY.as_millis() as u64).collect();
+            assert!(
+                its.len() == TRY && its.iter().all(|at| *at <= moment + late + try_takes),
+                "{}",
+                failure(&format!(
+                    "moment {hour} of the computer that is on, {} ms after it was named, brought no try of {TRY} attempts. Its dials, from that moment: [{}]",
+                    moment - named_at,
+                    about(&its, *moment)
+                ))
+            );
+        }
+        let log = dir.text();
+        assert_eq!(log.matches(&said).count(), moments.len(), "{}", failure(&format!("the node says at each of the {} moments why it tries the computer that is on", moments.len())));
+        let off_dials: Vec<u64> = off.lock().unwrap()[off_before..].to_vec();
+        assert!(off_dials.is_empty(), "{}", failure(&format!("the computer with no record on the DHT was dialed, {} times since its first call", off_dials.len())));
+        for begun in ["is called for room", "is tried for room"] {
+            assert!(!log.contains(&format!("{off_id} {begun}")), "{}", failure("the node says that it dials the computer with no record"));
+        }
+        assert!(!log.contains(&format!("{on_id} is called for room")), "{}", failure("the node says that it calls the computer that is on, which it only tries"));
+        // And the page has heard of none of the tries.
+        let told = page.hear(POLL, of_a_dial).await;
+        assert!(told.is_none(), "{}", failure(&format!("the page was told of a try: {}. Before that it heard:\n{}", told.map(|heard| heard.line()).unwrap_or_default(), page.passed())));
+        page.leave();
+        node.must_run(&dir);
     });
 }
 
