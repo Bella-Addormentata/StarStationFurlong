@@ -1158,6 +1158,12 @@ let welcomeRetryTimer: number | null = null;
 /** 🛰️ The dial-failure advice was said once in the welcome room: the node dials
  *  there again and again, and computers of people nobody here knows. */
 let welcomeDialFailureSaid = false;
+/** 📞 The computers that the phone has said do not answer any more, and how many
+ *  links there had been with each then: said once after each link. */
+const goneSaid = new Map<string, number>();
+/** What a player can do where two computers find no way to each other. */
+const NO_WAY_ADVICE =
+  "one side needs to forward UDP 44442 on their router (the node's default pinned port; SSF_IROH_PORT overrides) or use a relay (SSF_RELAYS).";
 /** 🛰️ First run (firstRunSteps.ts): what the title screen shows of the search
  *  for the welcome room. The dial reports of the welcome room's session, by
  *  computer; whether a boot or the latest probe found this computer's node
@@ -1216,7 +1222,9 @@ function boundFactsNow(): FirstRunFacts {
  *  the node does not call that computer for now, since nobody answered its
  *  last call, and looks for it on the DHT instead (ssf-p2p-node/src/calls.rs).
  *  It says so once, where this page first names the computer, so that the
- *  title stops counting it as being dialed. */
+ *  title stops counting it as being dialed. One with the mark `linked_before`
+ *  is a dial that failed, to a computer that was linked with this one since
+ *  its node started, and the mark says how many times. */
 function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: string }): void {
   if (env.kind !== "bridge" || typeof env.payload !== "string") return;
   try {
@@ -1225,6 +1233,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       status?: string;
       detail?: string;
       not_called?: boolean;
+      linked_before?: number;
     };
     const shortTarget = (status.target ?? "").slice(0, 8);
     // 🛰️ The title's steps count the welcome room's dials by computer
@@ -1241,6 +1250,9 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
         "#d4a84b",
       );
     } else if (status.status === "connected") {
+      // The node counts the links from its own start, and it can be started
+      // again under an open page.
+      goneSaid.delete(status.target ?? "");
       setNetworkRow(
         "network-bridge-status",
         `LINKED ↔ ${shortTarget}`,
@@ -1281,17 +1293,31 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       ) {
         return;
       }
+      const why = status.detail ?? "unknown error";
+      const inWelcome =
+        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId;
+      // 📞 One that was linked before has gone off as a rule: the node calls it
+      // once when its link is lost, and looks for it from then on. There was a
+      // way between the two then, so the advice about routers comes second. The
+      // player knows nobody of the welcome room, where nothing is said of it.
+      if (status.linked_before !== undefined) {
+        const target = status.target ?? "";
+        if (inWelcome || goneSaid.get(target) === status.linked_before) return;
+        goneSaid.set(target, status.linked_before);
+        logToPhoneSystem(
+          `📴 ${shortTarget}… does not answer any more: ${why}. As a rule its game is closed. If it is open, ${NO_WAY_ADVICE}`,
+        );
+        return;
+      }
       // 🛰️ In the welcome room the advice is said for the first failure
       // alone. For as long as nobody has let this one in, the node dials the
       // computers on the room's list there and those whose beacon is lit, up
       // to twenty after one read, and the player knows none of them. The
       // NETWORK row above shows every one.
-      const inWelcome =
-        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId;
       if (!inWelcome || !welcomeDialFailureSaid) {
         if (inWelcome) welcomeDialFailureSaid = true;
         logToPhoneSystem(
-          `⚠️ P2P dial to ${shortTarget}… failed: ${status.detail ?? "unknown error"}. If both stations are behind home routers, one side needs to forward UDP 44442 on their router (the node's default pinned port; SSF_IROH_PORT overrides) or use a relay (SSF_RELAYS).`,
+          `⚠️ P2P dial to ${shortTarget}… failed: ${why}. If both stations are behind home routers, ${NO_WAY_ADVICE}`,
         );
       }
     }

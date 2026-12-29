@@ -256,6 +256,31 @@ pub struct SsfEnvelope {
     pub node_proof: Option<NodeProof>,
 }
 
+impl SsfEnvelope {
+    /// 📞 What a call goes by to the computer that this frame of a page's names
+    /// first, its room's way in (calls.rs). Without a relay of its own, by those
+    /// this node was started with. Its trust is the page's word for it, which only
+    /// puts the computers in order; without one it is unvetted.
+    fn how_to_the_first(&self, configured_relays: &[String]) -> calls::How {
+        calls::How {
+            room: self.room.clone(),
+            relays: self.iroh_relay_urls.clone().filter(|hints| !hints.is_empty()).unwrap_or_else(|| configured_relays.to_vec()),
+            addrs: self.iroh_direct_addrs.clone().unwrap_or_default(),
+            tier: self.trust_tier.unwrap_or(TIER_UNVETTED),
+        }
+    }
+
+    /// 📞 And to another member of the room that it names.
+    fn how_to(&self, member: &MemberHint) -> calls::How {
+        calls::How {
+            room: self.room.clone(),
+            relays: member.iroh_relay_urls.clone().unwrap_or_default(),
+            addrs: member.iroh_direct_addrs.clone().unwrap_or_default(),
+            tier: TIER_ROOM,
+        }
+    }
+}
+
 /// 🤝 C3 (#332 review): a node's signature, with its iroh key, over a stamp
 /// and a frame's canonical bytes (`node_state_sign_bytes`), proving the node
 /// built that frame for that room and sequence. A visitor's tab counts such
@@ -949,11 +974,11 @@ enum Due {
 
 /// A KNOWN peer we are NOT yet connected to (learned from member hints, gossip,
 /// or a PX advert) — a trust-ranked graft candidate for M5.3 when the neighbor
-/// set falls below `D_LOW`.
+/// set falls below `D_LOW`. By its id alone: whoever names a computer has no say
+/// in where the packets to it go ([`meet`]).
 #[derive(Clone)]
 pub struct Candidate {
     pub tier: u8,
-    pub hints: PeerHints,
     /// M5.3 churn guard (review LOW): don't re-graft a candidate before this
     /// instant. A permanently-unreachable member that gossip keeps re-introducing
     /// (e.g. a CGNAT peer) would otherwise be re-dialed every maintenance cycle.
@@ -988,6 +1013,42 @@ fn insert_candidate_bounded(room: &mut Room, key: PublicKey, cand: Candidate) {
     room.candidates.insert(key, cand);
 }
 
+/// 📞 A link that is lost sooner than this did not last. After so many of those in
+/// a row this computer rests for as long before it calls by itself again
+/// ([`Room::lacks`]), and twice as long after each further one. So a line that
+/// comes and goes is called over again soon after it stays. What the looks at a
+/// computer's record begin (calls.rs) goes by no such rest.
+const LINK_LASTS: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+const SHORT_LINKS: u32 = 3;
+
+/// 📞 The links in a room that did not last, by the computer they were with: how
+/// many in a row, and when the last one was lost. As a rule one call that nobody
+/// answers ends this computer's own calls (calls.rs `answers`), but a computer
+/// can take every call and be silent soon after. Two that run with one node key
+/// do so: a third has one link for both, which goes to the one that called last,
+/// and the other calls again.
+#[derive(Default)]
+struct ShortLinks(HashMap<PublicKey, (u32, std::time::Instant)>);
+
+impl ShortLinks {
+    /// May this computer call `peer` by itself at `now`?
+    fn allow_a_call(&self, peer: &PublicKey, now: std::time::Instant) -> bool {
+        let Some((in_a_row, last)) = self.0.get(peer) else { return true };
+        let rest = in_a_row.checked_sub(SHORT_LINKS).map(|more| LINK_LASTS * (1 << more.min(11)));
+        rest.is_none_or(|rest| now.duration_since(*last) >= rest)
+    }
+
+    /// The link with `peer` is lost at `now`, which `stood` for so long.
+    fn lost(&mut self, peer: PublicKey, stood: std::time::Duration, now: std::time::Instant) {
+        if stood >= LINK_LASTS {
+            self.0.remove(&peer);
+        } else {
+            let (in_a_row, last) = self.0.entry(peer).or_insert((0, now));
+            (*in_a_row, *last) = (*in_a_row + 1, now);
+        }
+    }
+}
+
 // Global server state
 pub struct Room {
     pub doc: Doc,
@@ -999,6 +1060,11 @@ pub struct Room {
     pub candidates: HashMap<PublicKey, Candidate>,
     /// M5.4: recently-relayed reliable envelopes, retained to answer IWANT pulls.
     pub retained: RetainStore,
+    /// 📞 Whom each page that has the room open named in it with its last word
+    /// ([`keep_named`]), and what a call to each goes by. By the page's address.
+    named: HashMap<SocketAddr, Vec<(PublicKey, calls::How)>>,
+    /// 📞 The links here that did not last, with those that a page wants.
+    short_links: ShortLinks,
     /// C2 (room durability): a LOCAL browser participated in this room, so this
     /// node's doc is an authoritative-enough replica to ANSWER relayed SyncStep1s
     /// from remote peers — the room stays alive after the browser closes. A room
@@ -1024,6 +1090,8 @@ impl Room {
             remote_peers: HashMap::new(),
             candidates: HashMap::new(),
             retained: RetainStore::new(),
+            named: HashMap::new(),
+            short_links: ShortLinks::default(),
             served: false,
             is_here: false,
             kept_until: None,
@@ -1036,6 +1104,26 @@ impl Room {
     /// as if one had?
     fn is_open(&self) -> bool {
         !self.local_connections.is_empty() || self.kept_until.is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// 📞 Does a page that has the room open want `peer` in it, by its last word
+    /// ([`keep_named`])?
+    fn wants(&self, peer: &PublicKey) -> bool {
+        self.named.values().flatten().any(|(named, _)| named == peer)
+    }
+
+    /// 📞 Whom the pages that have the room open want in it, by the last word of
+    /// each ([`keep_named`]), and who is not linked in it. Each once, with the
+    /// most addresses that one of them named it with.
+    fn lacks(&self) -> HashMap<PublicKey, &calls::How> {
+        let mut lacks: HashMap<PublicKey, &calls::How> = HashMap::new();
+        for (peer, how) in self.named.values().flatten().filter(|(peer, _)| !self.remote_peers.contains_key(peer)) {
+            let with = lacks.entry(*peer).or_insert(how);
+            if how.addrs.len() > with.addrs.len() {
+                *with = how;
+            }
+        }
+        lacks
     }
 
     /// Has this computer the room, as it says it to others ([`Links::copy`])?
@@ -1183,17 +1271,17 @@ pub struct HubState {
     /// re-written at every confirmation timeout until the era's budget is spent.
     #[cfg(feature = "chia-read")]
     pub presence_publishing: std::sync::atomic::AtomicBool,
-    /// #231 P6b: knocks the dial ladder asked for, waiting for the publisher
-    /// (one spend per tick): queued when the hold toward a contact failed,
-    /// drained by the heartbeat loop. RAM only — a knock not yet sent is
-    /// re-decided by the next dial anyway.
+    /// #231 P6b: the knocks that were asked for, waiting for the publisher
+    /// (one spend per tick): queued at the end of a dial that nobody answered,
+    /// or by this node's clock after it ([`knock_without_a_call`]), drained by
+    /// the heartbeat loop. RAM only: a knock not yet sent is asked for again
+    /// anyway.
     #[cfg(feature = "chia-read")]
     pub knock_queue: Mutex<std::collections::VecDeque<chia_knock::KnockRequest>>,
     /// 🚪 The rooms a page said the player waits for, whose knock goes ahead
-    /// of this node's other writes, and the knocks a dial asked for while
-    /// LIST ME or the publisher was off, queued when LIST ME is on and a
-    /// page has the room open (`chia_knock::KnockAsks`). RAM only, like the
-    /// queue.
+    /// of this node's other writes, and the knocks asked for while LIST ME or
+    /// the publisher was off, queued when LIST ME is on and a page has the
+    /// room open (`chia_knock::KnockAsks`). RAM only, like the queue.
     #[cfg(feature = "chia-read")]
     pub knock_asks: Mutex<chia_knock::KnockAsks>,
     /// #231 P6b: the knock queue has a consumer — the heartbeat loop was
@@ -3458,6 +3546,9 @@ async fn node_main() -> Result<()> {
     // 📞 The looks at the address records of the computers that are not
     // called for now (calls.rs). Nothing without a DHT client.
     tokio::spawn(look_for_those_not_called(hub.clone(), iroh_endpoint.clone()));
+    // 🚪 And the knocks on those who did not answer, by a clock of their own.
+    #[cfg(feature = "chia-read")]
+    tokio::spawn(knock_on_those_who_did_not_answer(hub.clone()));
 
     // 🏠 The house's loop (house.rs). On a stop signal it steps down
     // (stop_on_signal): the tables it runs go on Friendly with no void.
@@ -3591,6 +3682,7 @@ async fn handle_wt_connection(
         let mut rooms = hub.rooms.lock().unwrap();
         for room in rooms.values_mut() {
             room.local_connections.remove(&remote_addr);
+            room.named.remove(&remote_addr);
         }
     }
     result
@@ -3897,6 +3989,10 @@ async fn handle_wt_connection_inner(
                             let _ = write_lane_envelope(&mut *s, &envelope.room, &tab_lane_id).await;
                         }
 
+                        // 📞 Whom the page names in the room stands until its
+                        // next word.
+                        keep_named(&hub_clone, &remote_addr_inner, &envelope);
+
                         // Dial a newly-advertised peer OFF this reader loop (issue #60
                         // symptoms 2 + 4): a hole-punch can take minutes, and dialing
                         // inline stalled every following ysync frame on this stream —
@@ -3931,12 +4027,7 @@ async fn handle_wt_connection_inner(
                                 // is dialed when that says something new
                                 // (calls.rs).
                                 let may = needs_dial
-                                    && may_call(&hub_clone, target_pub_key, &envelope.room, || calls::How {
-                                        room: envelope.room.clone(),
-                                        relays: envelope.iroh_relay_urls.clone().filter(|hints| !hints.is_empty()).unwrap_or_else(|| hub_clone.configured_relays.clone()),
-                                        addrs: envelope.iroh_direct_addrs.clone().unwrap_or_default(),
-                                        tier: envelope.trust_tier.unwrap_or(TIER_UNVETTED),
-                                    });
+                                    && may_call(&hub_clone, target_pub_key, &envelope.room, || envelope.how_to_the_first(&hub_clone.configured_relays));
                                 let claimed_dial = may && hub_clone.dialing.lock().unwrap().insert(target_pub_key);
                                 // Already linked, or not called for now: no dial
                                 // begins, so no dial reports. The page is told
@@ -3952,32 +4043,21 @@ async fn handle_wt_connection_inner(
                                     if !hub_clone.unanswered.lock().unwrap().contains(&target_pub_key) {
                                         println!("📡 Dispatching Iroh Dial to remote peer key: {}", target_node_id_str);
                                     }
-                                    let relay_hints = envelope
-                                        .iroh_relay_urls
-                                        .clone()
-                                        .filter(|hints| !hints.is_empty())
-                                        .unwrap_or_else(|| hub_clone.configured_relays.clone());
-                                    let direct_hints = envelope.iroh_direct_addrs.clone().unwrap_or_default();
                                     let hub_dial = hub_clone.clone();
                                     let iroh_dial = iroh_clone.clone();
-                                    let room_dial = envelope.room.clone();
+                                    let how = envelope.how_to_the_first(&hub_clone.configured_relays);
                                     let target_dial = target_node_id_str.clone();
                                     let send_dial = send.clone();
-                                    // M3: the local browser's trust tier for this target
-                                    // (advisory ordering; the WT lane is our own machine so
-                                    // the dial isn't sig-gated here — the untrusted gossip
-                                    // path below is). None ⇒ unvetted.
-                                    let dial_tier = envelope.trust_tier.unwrap_or(TIER_UNVETTED);
                                     tokio::spawn(async move {
                                         dial_peer_with_retry(
                                             hub_dial,
                                             iroh_dial,
-                                            room_dial,
+                                            how.room,
                                             target_pub_key,
                                             target_dial,
-                                            relay_hints,
-                                            direct_hints,
-                                            dial_tier,
+                                            how.relays,
+                                            how.addrs,
+                                            how.tier,
                                             Some(send_dial),
                                         )
                                         .await;
@@ -4004,12 +4084,7 @@ async fn handle_wt_connection_inner(
                                 };
                                 // 📞 By the same rule as the first one (calls.rs).
                                 let may = needs_dial
-                                    && may_call(&hub_clone, mk, &envelope.room, || calls::How {
-                                        room: envelope.room.clone(),
-                                        relays: mh.iroh_relay_urls.clone().unwrap_or_default(),
-                                        addrs: mh.iroh_direct_addrs.clone().unwrap_or_default(),
-                                        tier: TIER_ROOM,
-                                    });
+                                    && may_call(&hub_clone, mk, &envelope.room, || envelope.how_to(&mh));
                                 let claimed = may && hub_clone.dialing.lock().unwrap().insert(mk);
                                 // Already linked or not called for now, as for the
                                 // first computer above. A computer named both ways
@@ -4018,13 +4093,11 @@ async fn handle_wt_connection_inner(
                                 if claimed {
                                     let hub_m = hub_clone.clone();
                                     let iroh_m = iroh_clone.clone();
-                                    let room_m = envelope.room.clone();
+                                    let how = envelope.how_to(&mh);
                                     let target_m = mh.iroh_node_id.clone();
-                                    let relay_m = mh.iroh_relay_urls.clone().unwrap_or_default();
-                                    let direct_m = mh.iroh_direct_addrs.clone().unwrap_or_default();
                                     tokio::spawn(async move {
                                         dial_peer_with_retry(
-                                            hub_m, iroh_m, room_m, mk, target_m, relay_m, direct_m, TIER_ROOM, None,
+                                            hub_m, iroh_m, how.room, mk, target_m, how.relays, how.addrs, how.tier, None,
                                         )
                                         .await;
                                     });
@@ -4382,8 +4455,8 @@ fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.remote_peers.contains_key(peer))
 }
 
-/// 📞 May a call begin to `target`, which a page or the mesh names in `room`
-/// and which is not linked (calls.rs)? `how` is what it is named with.
+/// 📞 May a call begin to `target`, which a page names in `room` and which is
+/// not linked there (calls.rs)? `how` is what it is named with.
 fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
     #[cfg(feature = "chia-read")]
     let awaited = knock_awaited(hub, room);
@@ -4406,16 +4479,18 @@ fn looked_for(hub: &HubState, room_id: &str, peer: &PublicKey) -> Option<bool> {
     Some(!room.local_connections.is_empty())
 }
 
-/// 📞 A call that a look at the DHT begins (calls.rs): to `target`, with what
-/// it was last named with. One at a time for a computer, as every dial.
-fn call_after_a_look(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: calls::How) {
+/// 📞 A call that no frame of a page's begins (calls.rs): a look at the DHT
+/// does, or what a page said last ([`Room::lacks`]). To `target`, by what it was
+/// named with. One at a time for a computer, as every dial: whether it begins.
+fn begin_call(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: calls::How) -> bool {
     if target == iroh_ep.id() || !still_lacks(hub, &how.room, &target) || !hub.dialing.lock().unwrap().insert(target) {
-        return;
+        return false;
     }
     let (hub, iroh_ep) = (hub.clone(), iroh_ep.clone());
     tokio::spawn(async move {
         dial_peer_with_retry(hub, iroh_ep, how.room, target, target.to_string(), how.relays, how.addrs, how.tier, None).await;
     });
+    true
 }
 
 /// 🚏 The computers `nodes` have the room `room_id`, by its record: those it has
@@ -4425,7 +4500,7 @@ fn call_holders(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, nodes: V
     for target in nodes {
         let how = || calls::How { room: room_id.to_string(), relays: hub.configured_relays.clone(), addrs: Vec::new(), tier: TIER_INTRODUCED };
         if target != iroh_ep.id() && still_lacks(hub, room_id, &target) && may_call(hub, target, room_id, how) {
-            call_after_a_look(hub, iroh_ep, target, how());
+            begin_call(hub, iroh_ep, target, how());
         }
     }
 }
@@ -4444,18 +4519,12 @@ async fn look_for_those_not_called(hub: SharedHub, iroh_ep: IrohEndpoint) {
         tick.tick().await;
         let now = std::time::Instant::now();
         for due in hub.calls.due_for_a_look(now) {
-            // Linked by now, or its room is gone, or nobody has named it for
-            // long: not looked for. For longer where a page has the room open.
-            let wanted = looked_for(&hub, &due.room, &due.target)
-                .is_some_and(|page| now.saturating_duration_since(due.named) < if page { times.kept_for } else { times.named_for });
-            if !wanted {
-                hub.calls.passed_over(&due.target, now);
+            if !hub.calls.look_begins(&due, looked_for(&hub, &due.room, &due.target), now) {
                 continue;
             }
-            hub.calls.looks(&due.target, now);
             let found = calls::look_at(&dht, &due.target).await;
             if let Some(how) = hub.calls.looked(&due.target, found, std::time::Instant::now()) {
-                call_after_a_look(&hub, &iroh_ep, due.target, how);
+                begin_call(&hub, &iroh_ep, due.target, how);
             }
             break;
         }
@@ -4560,6 +4629,13 @@ fn dial_status_is_for_every_page(status: &str) -> bool {
 /// A status every page must hear ([`dial_status_is_for_every_page`]) is
 /// broadcast in both cases, and first: the broadcast waits on no page, while
 /// the write to `send` waits for that stream's lock and for its page to read.
+///
+/// 🤝 A dial that would end as `failed` ends as `connected` where the two are
+/// linked in the room by then, as by that computer's own dial while this one
+/// waited for the chain.
+///
+/// 📞 A `failed` for a computer that was linked with this one before carries a
+/// mark that says so ([`Mark::LinkedBefore`]).
 async fn report_dial_status(
     hub: &SharedHub,
     send: &Option<std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>>,
@@ -4568,15 +4644,20 @@ async fn report_dial_status(
     status: &str,
     detail: Option<&str>,
 ) {
+    let failed: Option<PublicKey> = target.parse().ok().filter(|_| status == "failed");
+    let linked = failed.is_some_and(|peer| linked_in_room(hub, room_id, &peer));
+    let (status, detail) = if linked { ("connected", Some("already linked")) } else { (status, detail) };
+    let links = failed.filter(|_| !linked).map_or(0, |peer| hub.calls.links_before(&peer));
+    let mark = (links > 0).then_some(Mark::LinkedBefore(links));
     match send {
         Some(s) => {
             if dial_status_is_for_every_page(status) {
-                broadcast_bridge_status(hub, room_id, target, status, detail).await;
+                broadcast_bridge_status(hub, room_id, target, status, detail, mark).await;
             }
             let mut g = s.lock().await;
-            let _ = write_bridge_status(&mut *g, room_id, target, status, detail, false).await;
+            let _ = write_bridge_status(&mut *g, room_id, target, status, detail, mark).await;
         }
-        None => broadcast_bridge_status(hub, room_id, target, status, detail).await,
+        None => broadcast_bridge_status(hub, room_id, target, status, detail, mark).await,
     }
 }
 
@@ -4646,14 +4727,13 @@ enum Owed {
 }
 
 impl Owed {
-    /// The status that says it, the node's words with it, and whether it
-    /// carries the mark that no dial stands behind it
-    /// ([`bridge_status_body`]).
-    fn word(self) -> Option<(&'static str, &'static str, bool)> {
+    /// The status that says it, the node's words with it, and the mark that no
+    /// dial stands behind it, where it carries that ([`bridge_status_body`]).
+    fn word(self) -> Option<(&'static str, &'static str, Option<Mark>)> {
         match self {
             Owed::Nothing => None,
-            Owed::AlreadyLinked => Some(("connected", "already linked", false)),
-            Owed::NotCalled => Some(("failed", calls::NOT_CALLED, true)),
+            Owed::AlreadyLinked => Some(("connected", "already linked", None)),
+            Owed::NotCalled => Some(("failed", calls::NOT_CALLED, Some(Mark::NotCalled))),
         }
     }
 }
@@ -4689,17 +4769,17 @@ impl NamedOnStream {
 /// computer that nobody answers for, with the mark that no dial stands behind
 /// it ([`bridge_status_body`]).
 fn tell_owed(send: &std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>, room_id: &str, target: &str, owed: Owed) {
-    let Some((status, detail, not_called)) = owed.word() else { return };
+    let Some((status, detail, mark)) = owed.word() else { return };
     let (send, room_id, target) = (send.clone(), room_id.to_string(), target.to_string());
     tokio::spawn(async move {
         let mut stream = send.lock().await;
-        let _ = write_bridge_status(&mut *stream, &room_id, &target, status, Some(detail), not_called).await;
+        let _ = write_bridge_status(&mut *stream, &room_id, &target, status, Some(detail), mark).await;
     });
 }
 
 #[cfg(test)]
 mod dial_status_tests {
-    use super::{bridge_status_body, calls, dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
+    use super::{bridge_status_body, calls, dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, Mark, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
     use iroh::SecretKey;
 
     fn computer(n: u16) -> iroh::PublicKey {
@@ -4785,19 +4865,22 @@ mod dial_status_tests {
     /// 📞 What the page is told of a computer that is not called for now is a
     /// `failed` with the mark that no dial stands behind it, and the mark is
     /// on nothing else: not on the word for a link that is up, and not on a
-    /// status without it, which reads as it did before there was a mark.
+    /// status without it, which reads as it did before there was a mark. A dial
+    /// that failed, to a computer that was linked before, has a mark of its own,
+    /// which says how many links there were.
     #[test]
     fn only_the_word_that_no_dial_stands_behind_carries_the_mark() {
         assert_eq!(Owed::Nothing.word(), None);
-        assert_eq!(Owed::AlreadyLinked.word(), Some(("connected", "already linked", false)));
-        assert_eq!(Owed::NotCalled.word(), Some(("failed", calls::NOT_CALLED, true)));
-        let body = |detail, not_called| serde_json::from_slice::<serde_json::Value>(&bridge_status_body("a node", "failed", detail, not_called)).expect("json");
-        assert_eq!(body(Some("no route"), false), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route" }));
-        assert_eq!(body(None, false), serde_json::json!({ "target": "a node", "status": "failed", "detail": null }));
+        assert_eq!(Owed::AlreadyLinked.word(), Some(("connected", "already linked", None)));
+        assert_eq!(Owed::NotCalled.word(), Some(("failed", calls::NOT_CALLED, Some(Mark::NotCalled))));
+        let body = |detail, mark| serde_json::from_slice::<serde_json::Value>(&bridge_status_body("a node", "failed", detail, mark)).expect("json");
+        assert_eq!(body(Some("no route"), None), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route" }));
+        assert_eq!(body(None, None), serde_json::json!({ "target": "a node", "status": "failed", "detail": null }));
         assert_eq!(
-            body(Some(calls::NOT_CALLED), true),
+            body(Some(calls::NOT_CALLED), Some(Mark::NotCalled)),
             serde_json::json!({ "target": "a node", "status": "failed", "detail": calls::NOT_CALLED, "not_called": true })
         );
+        assert_eq!(body(Some("no route"), Some(Mark::LinkedBefore(3))), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route", "linked_before": 3 }));
     }
 
     /// A stream that names computers without end fills the set and no
@@ -4843,7 +4926,13 @@ mod dial_status_tests {
         let body_end = reporter + src[reporter..].find("\n}\n").expect("the reporter's end");
         let body = &src[reporter..body_end];
         assert!(body.contains("if dial_status_is_for_every_page(status) {"), "the reporter asks the rule");
-        assert!(body.contains("broadcast_bridge_status(hub, room_id, target, status, detail).await;"), "and broadcasts");
+        assert!(body.contains("broadcast_bridge_status(hub, room_id, target, status, detail, mark).await;"), "and broadcasts");
+        // 🤝 No dial has failed where the two are linked by then.
+        assert!(body.contains("let linked = failed.is_some_and(|peer| linked_in_room(hub, room_id, &peer));\n    let (status, detail) = if linked { (\"connected\", Some(\"already linked\")) } else { (status, detail) };\n"), "a link that came meanwhile");
+        // 📞 And where the mark of a computer that was linked before is set,
+        // on the copy of every page alike.
+        assert!(body.contains("let links = failed.filter(|_| !linked).map_or(0, |peer| hub.calls.links_before(&peer));\n    let mark = (links > 0).then_some(Mark::LinkedBefore(links));\n"), "whom it is for");
+        assert!(body.contains(&["write_bridge_status(", "&mut *g, room_id, target, status, detail, mark).await;"].concat()), "and on the page's own stream");
         // Outside the reporter and the once-per-stream word of what no dial
         // reports (`tell_owed`: `connected` for a link already up, `failed`
         // for a computer that is not called for now, which the room's other
@@ -4963,14 +5052,65 @@ fn a_page_has_open(room: &Room) -> bool {
     room.local_connections.keys().any(chia_rooms::cap_source_is_local)
 }
 
+/// 🚪 Whether the computer `target` can be knocked on in `room`: the room uses
+/// cards, and the target's is held, since a knock is sealed to it.
+#[cfg(feature = "chia-read")]
+fn takes_a_knock(hub: &HubState, room: &str, target: &str) -> bool {
+    let uses_cards = hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards());
+    uses_cards && hub.peers.lock().unwrap().card_keys_of(target).is_some()
+}
+
+/// 📞 A page sent a frame of its room's state: whom it names there is kept for as
+/// long as it has the room open ([`Room::named`]). Every such frame carries the
+/// whole list (YjsSync.ts `#emitEnvelope`), so the page's last one counts, also
+/// where it names nobody. A page whose room stands still sends none for hours,
+/// and is not told when a link is lost: what it named last stands meanwhile, for
+/// the calls that the node begins by itself (`mesh_maintenance_loop`) and for the
+/// knocks ([`knock_without_a_call`]). Each page by itself: one that opens a room
+/// for a moment, to write something there, may know fewer of its computers than
+/// the one the player looks at.
+fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {
+    if envelope.kind != "ysync" {
+        return;
+    }
+    let first = envelope.iroh_node_id.iter().map(|node_id| (node_id, envelope.how_to_the_first(&hub.configured_relays)));
+    let others = envelope.iroh_member_hints.iter().flatten().map(|member| (&member.iroh_node_id, envelope.how_to(member)));
+    let named = first.chain(others).filter_map(|(node_id, how)| Some((node_id.parse().ok()?, how))).collect();
+    if let Some(room) = hub.rooms.lock().unwrap().get_mut(&envelope.room) {
+        if room.local_connections.contains_key(source) {
+            room.named.insert(*source, named);
+        }
+    }
+}
+
+/// 🚪 The room that the game on this computer wants a link with the computer
+/// `target` in, and where it can be knocked on ([`takes_a_knock`]): a page of
+/// this computer that has the room open named the computer there with its last
+/// word ([`keep_named`]), and the two are not linked in it. One that the player
+/// waits for first ([`knock_awaited`]): a host is knocked on once a week from
+/// here, for one room. `None` where there is none.
+#[cfg(feature = "chia-read")]
+fn wanted_in(hub: &HubState, target: &PublicKey) -> Option<String> {
+    let names_it = |(page, named): (&SocketAddr, &Vec<(PublicKey, calls::How)>)| chia_rooms::cap_source_is_local(page) && named.iter().any(|(peer, _)| peer == target);
+    let mut rooms: Vec<String> = hub
+        .rooms
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, room)| room.named.iter().any(names_it) && !room.remote_peers.contains_key(target))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let target = target.to_string();
+    rooms.retain(|room| takes_a_knock(hub, room, &target));
+    let awaited = rooms.iter().find(|room| knock_awaited(hub, room)).cloned();
+    awaited.or_else(|| rooms.into_iter().min())
+}
+
 /// 🚪 Whether the player waits for `room` ([`knock_awaited`]) and the computer
-/// `target` can be knocked on there: the room uses cards, and the target's is
-/// held, since a knock is sealed to it.
+/// `target` can be knocked on there ([`takes_a_knock`]).
 #[cfg(feature = "chia-read")]
 fn waits_for_a_knock_on(hub: &HubState, room: &str, target: &str) -> bool {
-    knock_awaited(hub, room)
-        && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards())
-        && hub.peers.lock().unwrap().card_keys_of(target).is_some()
+    knock_awaited(hub, room) && takes_a_knock(hub, room, target)
 }
 
 /// 🚪 The rooms the player waits for whose pass names the computer `target` by
@@ -4987,10 +5127,10 @@ fn waits_for_a_knock_on(hub: &HubState, room: &str, target: &str) -> bool {
 /// has a copy of the room, a computer on it is dialed again after five, and a
 /// dial that nobody answers takes about four and a half. And two friends who
 /// are both in a third one's room have their computers dial each other for
-/// that room, again and again while no way between them is found. A player who
-/// asked for the friend's own room then, or turned LIST ME on for it with LET
-/// FRIENDS FIND ME (the page's findMe.ts), would get no knock from a dial that
-/// ended with its own room.
+/// that room, again and again for a while (calls.rs). A player who asked for
+/// the friend's own room then, or turned LIST ME on for it with LET FRIENDS
+/// FIND ME (the page's findMe.ts), would get no knock from a dial that ended
+/// with its own room.
 #[cfg(feature = "chia-read")]
 pub(crate) fn rooms_waiting_on(hub: &HubState, target: &str) -> Vec<String> {
     let mut rooms = hub.knock_asks.lock().unwrap().rooms_naming(target, chia_knock::Moment::now());
@@ -5034,22 +5174,19 @@ pub(crate) fn rooms_open_here(hub: &HubState) -> std::collections::HashSet<Strin
     hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()
 }
 
-/// 🚪 Keep a knock rung 6 could not queue, LIST ME or the SSF wallet being
+/// 🚪 Keep a knock that could not be queued, LIST ME or the SSF wallet being
 /// off, for the publisher's first tick with both on and the room open in
 /// the game (`chia_knock::KnockAsks::keep`,
-/// `chia_publish::queue_kept_knocks`), and what the log says of it. Only where this run can come to write a knock:
-/// a build that only reads the chain never does, and neither does a run
-/// with the watcher off (`SSF_CHIA_WATCH=0`), which is set for the whole
-/// run. There the request is dropped, as it always was.
+/// `chia_publish::queue_kept_knocks`), and what the log says of it: nothing
+/// where the same one is kept already, since the log has said it then. A
+/// build that only reads the chain never comes to write one, and neither does
+/// a run with the watcher off (`SSF_CHIA_WATCH=0`), which is set for the whole
+/// run. There it is kept for the log's sake alone, and nobody takes it up.
 #[cfg(feature = "chia-read")]
-fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> &'static str {
-    #[cfg(feature = "chia-publish")]
-    if chia_watch::watch_enabled() {
-        hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());
-        return "not queued; kept for half an hour, and queued once LIST ME and the SSF wallet are on while the game has that room open";
-    }
-    let _ = (hub, req);
-    "not queued"
+fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> Option<&'static str> {
+    let new = hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());
+    let queued_later = cfg!(feature = "chia-publish") && chia_watch::watch_enabled();
+    new.then_some(if queued_later { "not queued; kept for half an hour after it was last asked for, and queued once LIST ME and the SSF wallet are on while the game has that room open" } else { "not queued" })
 }
 
 /// 📖 Whether LIST ME is on for the process's network (chia_listing.rs),
@@ -5081,26 +5218,32 @@ fn list_me_on(hub: &SharedHub) -> bool {
 /// knock is never judged or dialed on, so no knock is queued or promised and
 /// the log says what one needs (#272 review rounds 11 and 14). 📖 Nor is one
 /// queued while the player's LIST ME is off for this network
-/// (chia_listing.rs), which is asked at each dial, a knock being a Phone Book
+/// (chia_listing.rs), which is asked each time, a knock being a Phone Book
 /// write; the log says that instead ([`no_knock_reason`]). 🚪 The request is
-/// kept for half an hour then, where this run can come to write one
-/// ([`keep_knock`]), so a player who turns LIST ME on after this dial need not
-/// wait for a later one to fail as well. Nothing is written while it is off. A
-/// lobby dish with no mojo ready is the publisher's to report.
+/// kept for half an hour then ([`keep_knock`]), so a player who turns LIST ME
+/// on after this dial need not wait for a later one to fail as well. Nothing
+/// is written while it is off. A lobby dish with no mojo ready is the
+/// publisher's to report.
+///
+/// 📞 Asked too by this node's clock, while no call to the computer is made
+/// ([`knock_without_a_call`]). It goes by when the knock was last asked for, by
+/// either of them, which is noted here.
 #[cfg(feature = "chia-read")]
 fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
     if !hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards()) {
         return None;
     }
     let (ck_host, kx_host) = hub.peers.lock().unwrap().card_keys_of(target)?;
+    hub.knock_asks.lock().unwrap().asked_for(target, chia_knock::Moment::now());
     let req = chia_knock::KnockRequest { room: room.to_string(), host: target.to_string(), ck_host, kx_host, attempts: 0 };
     let publishing = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed);
     if !publishing || !list_me_on(hub) {
         let (why, detail) = no_knock_reason(chia_network::net(), publishing);
-        let kept = keep_knock(hub, req);
-        println!(
-            "⛓️ ChiaHub rung-6: {target} unreachable by every path — a knock through the chain for room {room} would reach it, but this node cannot write one: {why} ({kept})"
-        );
+        if let Some(kept) = keep_knock(hub, req) {
+            println!(
+                "⛓️ ChiaHub rung-6: {target} unreachable by every path — a knock through the chain for room {room} would reach it, but this node cannot write one: {why} ({kept})"
+            );
+        }
         return Some(detail);
     }
     if chia_knock::enqueue(&mut hub.knock_queue.lock().unwrap(), req) {
@@ -5109,6 +5252,77 @@ fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
         );
     }
     Some("no route; knocking through the chain".to_string())
+}
+
+/// 🚪 The knocks on the computers that did not answer, by this node's own clock:
+/// each is seen to every half minute ([`knock_without_a_call`]), for as long as
+/// the node runs.
+#[cfg(feature = "chia-read")]
+async fn knock_on_those_who_did_not_answer(hub: SharedHub) {
+    let mut tick = tokio::time::interval(hub.calls.times().look);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        for target in hub.calls.who_did_not_answer() {
+            knock_without_a_call(&hub, &target);
+        }
+    }
+}
+
+/// 📞 Nobody answered the last call to the computer `target`, and there has been
+/// no link since (calls.rs): the knock on it is asked for here, with no call, in
+/// a room that the game wants a link with it in ([`wanted_in`]), ten minutes
+/// after it was last asked for (`chia_knock::KnockAsks::is_due`).
+///
+/// A knock is asked for at the end of a call that nobody answered
+/// ([`dial_peer_inner`]). While a computer was called for as long as it was
+/// named, whatever a knock still waited for had come by the end of some later
+/// call. Now that the calls end, or come once an hour at most, these would bring
+/// none, or a late one:
+/// - another room that the computer is named in, and that the player does not
+///   wait for: the calls go by the computer, a knock is for a room, and the last
+///   call may have been for a public one, where nobody is knocked on. The game
+///   opens every room it has a pass to at its start, so one call then stands for
+///   all the rooms that name the computer;
+/// - the computer's card, come after the last call;
+/// - LIST ME or the SSF wallet turned on more than half an hour after the last
+///   call (`chia_knock::KEPT_FOR_SECS`);
+/// - a knock given up after its tries, or confirmed outside its era
+///   (`chia_knock::ASKED_AGAIN`);
+/// - the next era.
+///
+/// Nor would a page's naming of the computer be a time to ask at: a page whose
+/// room stands still names nobody for hours.
+///
+/// Nothing is asked for while a dial has the computer, whichever that is
+/// (`hub.dialing`). A call goes on to the chain after its attempts, and can link
+/// the two there: a knock written meanwhile would be a coin of the lobby dish
+/// spent for nothing, and the host's one knock of the era. One is written for
+/// each host and era, as ever (`chia_knock::KnockBook::knocked_this_era`), and
+/// none while LIST ME is off. While Chia is off on this computer nothing is
+/// asked for, as at the end of a call. The page is told nothing of it: it has
+/// heard the end of the call, or hears from [`tell_owed`] that nobody answers.
+///
+/// Only for a computer that a page of the game names, and not for one that the
+/// mesh alone does (its graft): that looks for further neighbors in a room that
+/// somebody has let this computer into.
+#[cfg(feature = "chia-read")]
+fn knock_without_a_call(hub: &SharedHub, target: &PublicKey) {
+    if chia_strict::strict() || hub.dialing.lock().unwrap().contains(target) {
+        return;
+    }
+    let host = target.to_string();
+    if !hub.knock_asks.lock().unwrap().is_due(&host, chia_knock::Moment::now()) {
+        return;
+    }
+    let Some(room) = wanted_in(hub, target) else { return };
+    // Knocked on in this era already, by the book: the publisher would drop
+    // the request, and the log would say that one is queued.
+    let era = hub.chia_peak.lock().unwrap().fresh(chia_resolve::unix_now()).map(chia_lane::era_of);
+    if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(&host, era)) {
+        return;
+    }
+    ask_for_knock(hub, &room, &host);
 }
 
 #[cfg(all(test, feature = "chia-read"))]
@@ -5164,7 +5378,7 @@ mod rooms_to_knock_in_tests {
         let src = include_str!("main.rs");
         let told = ["hub.calls.", "unanswered("].concat();
         assert_eq!(src.matches(&told).count(), 1, "the book of calls is told of an unanswered call in one place");
-        let place = ["    if nobody_answered && is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
+        let place = ["    if is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
         assert!(src.contains(&place), "and only of a whole call");
     }
 }
@@ -5227,6 +5441,14 @@ fn ruled_out_for(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) ->
         std::collections::HashSet::new()
     };
     not_there::RuledOut::new(not_there::Mine::of(iroh_ep), others)
+}
+
+/// 🚪 The addresses that a call to the computer `target` would go to (calls.rs
+/// `known_at`), without those it cannot be at ([`ruled_out_for`]): for the
+/// holds that a knock sets (chia_watch.rs `dialback_addrs`).
+#[cfg(feature = "chia-read")]
+pub(crate) fn called_at(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) -> Vec<SocketAddr> {
+    ruled_out_for(hub, iroh_ep, target).left(&hub.calls.known_at(target))
 }
 
 /// What came of an attempt that had nowhere to go ([`nowhere_to_go`]).
@@ -5378,11 +5600,10 @@ async fn dial_peer_inner(
     let mut attempt = 1;
     while attempt <= MAX_DIAL_ATTEMPTS {
         if !still_lacks(&hub, &room_id, &target_pub_key) {
-            // Already linked by another path. One of the room's list was
-            // dialed for what it has of the room.
-            if from_list.is_some() {
-                report_unasked(&hub, &room_id, &[target_pub_key]).await;
-            }
+            // Already linked by another path, as where that computer's own dial
+            // came first. The pages were told that this one began, and are to
+            // ask the computer for what it has of the room.
+            report_unasked(&hub, &room_id, &[target_pub_key]).await;
             return;
         }
         tried = std::time::Instant::now();
@@ -5531,14 +5752,16 @@ async fn dial_peer_inner(
         }
     }
 
+    // Linked by another path while the last attempt ran.
+    if linked_in_room(&hub, &room_id, &target_pub_key) {
+        report_unasked(&hub, &room_id, &[target_pub_key]).await;
+        return;
+    }
     if again {
         let failed: Vec<String> = failed.iter().map(|(why, times)| format!("{times} × {why}")).collect();
         eprintln!("⚠️ Nobody answered for {target_str} this time either: {}", failed.join(", "));
     }
-    let nobody_answered = !linked_in_room(&hub, &room_id, &target_pub_key);
-    if nobody_answered {
-        hub.unanswered.lock().unwrap().insert(target_pub_key);
-    }
+    hub.unanswered.lock().unwrap().insert(target_pub_key);
 
     // 🚪 One of those on the room's list ends here, save where the player
     // waits for this room and the target has it, or for one whose pass names
@@ -5556,7 +5779,7 @@ async fn dial_peer_inner(
     // one an hour where it was linked before. A dial that a room's list
     // began and that ends here is not counted: it would use that call up,
     // and put the hourly one off, with the chain never asked.
-    if nobody_answered && is_a_whole_call(&ask_for) {
+    if is_a_whole_call(&ask_for) {
         hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
     }
     let (room_id, from_list) = if ask_for.contains(&room_id) {
@@ -5964,7 +6187,10 @@ pub(crate) async fn hold_dial(
                 .unwrap_or(false)
         };
         if !still_needs {
-            return true; // linked by another path (or the room is gone) — nothing to do
+            // Linked by another path, which the pages are told of, or the room
+            // is gone.
+            report_unasked(&hub, &room_id, &[target_pub_key]).await;
+            return true;
         }
         let this_attempt: &[SocketAddr] =
             if attempt == 1 && !v6_only.is_empty() && v6_only.len() < addrs.len() { &v6_only } else { &addrs };
@@ -6035,7 +6261,8 @@ pub(crate) async fn hold_dial(
         Some(&format!("chain hold: no link after {attempt} attempts in {}s", HOLD_WINDOW.as_secs())),
     )
     .await;
-    false
+    // Another path may have linked the peer since the last attempt began.
+    linked_in_room(&hub, &room_id, &target_pub_key)
 }
 
 /// Handles one node↔node iroh connection. Returns a BOXED future because the
@@ -6425,29 +6652,43 @@ async fn broadcast_bridge_status(
     target_node_id: &str,
     status: &str,
     detail: Option<&str>,
+    mark: Option<Mark>,
 ) {
-    broadcast_local_envelope(hub, room_id, "bridge", bridge_status_body(target_node_id, status, detail, false)).await;
+    broadcast_local_envelope(hub, room_id, "bridge", bridge_status_body(target_node_id, status, detail, mark)).await;
+}
+
+/// 📞 What the page goes by beside a `failed`, and never by the words that the
+/// node says with it. A field of that name in the status, left out where there
+/// is no mark. A page from before the marks reads either one as a failed dial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// No dial stands behind it: the computer is not called for now (calls.rs),
+    /// and a page that has just named it is told so ([`NamedOnStream`]). The
+    /// page counts it as one that nobody answers for, and says nothing of a dial
+    /// that failed, since none was made.
+    NotCalled,
+    /// The dial was to a computer that was linked with this one since the node
+    /// started, so many times. As a rule it has gone off, and the node calls it
+    /// once for that by itself (`mesh_maintenance_loop`). So that is what the
+    /// page says, once after each link, and its advice about routers comes
+    /// second.
+    LinkedBefore(u32),
 }
 
 /// The payload of a `bridge` status, as the game's page reads it
 /// (`noteBridgeEnvelope` in main.ts): the computer, where its dial stands
-/// (`dialing`, `connected` or `failed`), and what the node says of it.
-///
-/// 📞 `not_called` is the mark of a `failed` that no dial stands behind: the
-/// computer is not called for now (calls.rs), and a page that has just named
-/// it is told so ([`NamedOnStream`]). The page goes by the mark and not by
-/// the words of `detail`: it counts the computer as one that nobody answers
-/// for, and says nothing of a dial that failed, since none was made. The
-/// mark is left out everywhere else, so a dial's own report reads as it did,
-/// and a page from before the mark reads this one as a failed dial.
-fn bridge_status_body(target_node_id: &str, status: &str, detail: Option<&str>, not_called: bool) -> Vec<u8> {
+/// (`dialing`, `connected` or `failed`), what the node says of it, and its
+/// [`Mark`].
+fn bridge_status_body(target_node_id: &str, status: &str, detail: Option<&str>, mark: Option<Mark>) -> Vec<u8> {
     let mut body = serde_json::json!({
         "target": target_node_id,
         "status": status,
         "detail": detail,
     });
-    if not_called {
-        body["not_called"] = serde_json::Value::Bool(true);
+    match mark {
+        Some(Mark::NotCalled) => body["not_called"] = true.into(),
+        Some(Mark::LinkedBefore(links)) => body["linked_before"] = links.into(),
+        None => {}
     }
     body.to_string().into_bytes()
 }
@@ -7312,6 +7553,99 @@ mod page_frame_tests {
             link_peer(&dialer.id(), &mut room, peer, MemberEntry::new(conn.clone(), TIER_ROOM, PeerHints::default()));
             assert_eq!(due(&mut room, true), (None, has_ours));
         }
+    }
+
+    /// 📞 Whom the room lacks is everybody that one of its pages named with its
+    /// last word and that is not linked in it: each once, whoever named it, with
+    /// the most addresses that one of them had for it.
+    #[tokio::test]
+    async fn a_room_lacks_whom_its_pages_named_last_and_who_is_not_linked() {
+        let dialer = loopback().await;
+        let (_other, conn) = linked(&dialer).await;
+        let [x, y, z] = computers(3)[..] else { panic!("three computers") };
+        let page = |port| SocketAddr::from(([127, 0, 0, 1], port));
+        let by = |addrs: &[&str]| calls::How { room: "a".into(), addrs: addrs.iter().map(|addr| addr.to_string()).collect(), ..calls::How::default() };
+        let lacks = |room: &Room| {
+            let mut lacks: Vec<(PublicKey, usize)> = room.lacks().into_iter().map(|(peer, how)| (peer, how.addrs.len())).collect();
+            lacks.sort();
+            lacks
+        };
+        let each = |mut wanted: Vec<(PublicKey, usize)>| {
+            wanted.sort();
+            wanted
+        };
+        let mut room = an_empty_room();
+        assert_eq!(lacks(&room), []);
+        room.named.insert(page(1), vec![(x, by(&["203.0.113.1:1"])), (y, by(&[]))]);
+        assert_eq!(lacks(&room), each(vec![(x, 1), (y, 0)]));
+        // A second page knows more of one, less of another, and one more.
+        room.named.insert(page(2), vec![(x, by(&[])), (y, by(&["203.0.113.2:1", "203.0.113.2:2"])), (z, by(&[]))]);
+        assert_eq!(lacks(&room), each(vec![(x, 1), (y, 2), (z, 0)]));
+        // Whoever is linked is not lacked, and is again when the link is gone.
+        link_peer(&dialer.id(), &mut room, y, silent(&conn, TIER_ROOM));
+        assert_eq!(lacks(&room), each(vec![(x, 1), (z, 0)]));
+        room.remote_peers.clear();
+        // A page's last word names nobody, and the other one is closed.
+        room.named.insert(page(1), Vec::new());
+        assert_eq!(lacks(&room), each(vec![(x, 0), (y, 2), (z, 0)]));
+        room.named.remove(&page(2));
+        assert_eq!(lacks(&room), []);
+    }
+
+    /// 📞 A computer that takes every call and is silent soon after is called by
+    /// this one less and less often. A link that lasts ends that.
+    #[test]
+    fn after_links_that_do_not_last_the_calls_rest() {
+        let [x, y] = computers(2)[..] else { panic!("two computers") };
+        let start = std::time::Instant::now();
+        let at = |minutes: u64| start + std::time::Duration::from_secs(60 * minutes);
+        let short = LINK_LASTS - std::time::Duration::from_millis(1);
+        let mut links = ShortLinks::default();
+        for minute in 1..u64::from(SHORT_LINKS) {
+            links.lost(x, short, at(minute));
+            assert!(links.allow_a_call(&x, at(minute)));
+        }
+        links.lost(x, short, at(10));
+        assert!(!links.allow_a_call(&x, at(11)) && links.allow_a_call(&x, at(12)), "as long as a link has to last");
+        links.lost(x, short, at(30));
+        assert!(!links.allow_a_call(&x, at(33)) && links.allow_a_call(&x, at(34)), "twice as long after one more");
+        assert!(links.allow_a_call(&y, at(30)), "each computer by itself");
+        for _ in 0..100 {
+            links.lost(x, short, at(60));
+        }
+        assert!(!links.allow_a_call(&x, at(60 + 24 * 60)));
+        links.lost(x, LINK_LASTS, at(70));
+        links.lost(x, short, at(71));
+        assert!(links.allow_a_call(&x, at(71)), "the count begins anew after one that lasted");
+    }
+
+    /// 📞 Whoever is lacked in several rooms is called first for one that the
+    /// player waits for, and then for the one that they came into last. A room
+    /// that the game only keeps open in the background comes after those, and so
+    /// does what is everybody's.
+    #[cfg(feature = "chia-read")]
+    #[test]
+    fn a_computer_is_called_first_for_the_room_the_player_is_in() {
+        let cap = |seq, commons| crate::chia_rooms::ChiaRoomCap {
+            room_key: [7; 32],
+            public_room: Some(commons),
+            share_card: true,
+            pass_private: false,
+            seq,
+            restored: false,
+            prefetch: false,
+            commons,
+        };
+        let caps = HashMap::from([
+            ("everybody's".to_string(), cap(40, true)),
+            ("in the background".to_string(), cap(0, false)),
+            ("left".to_string(), cap(20, false)),
+            ("waited for".to_string(), cap(10, false)),
+            ("where the player is".to_string(), cap(30, false)),
+        ]);
+        let mut rooms = ["everybody's", "in the background", "left", "waited for", "where the player is"];
+        rooms.sort_by_key(|room| turn_of(room, &["waited for".to_string()], &caps));
+        assert_eq!(rooms, ["waited for", "where the player is", "left", "everybody's", "in the background"]);
     }
 
     /// 🚪 A player waits for a room until a way in has brought it: a link to
@@ -8303,7 +8637,7 @@ async fn write_bridge_status<W: AsyncWriteExt + Unpin>(
     target_node_id: &str,
     status: &str,
     detail: Option<&str>,
-    not_called: bool,
+    mark: Option<Mark>,
 ) -> Result<()> {
     let env = SsfEnvelope {
         v: 1,
@@ -8311,7 +8645,7 @@ async fn write_bridge_status<W: AsyncWriteExt + Unpin>(
         kind: "bridge".to_string(),
         seq: 0,
         author: vec![],
-        payload: bridge_status_body(target_node_id, status, detail, not_called),
+        payload: bridge_status_body(target_node_id, status, detail, mark),
         sig: None,
         iroh_node_id: None,
         iroh_relay_urls: None,
@@ -8366,7 +8700,9 @@ async fn write_lane_envelope<W: AsyncWriteExt + Unpin>(writer: &mut W, room_id: 
 // ── Mesh control plane (M5.0/M5.1/M5.3/M5.4) ─────────────────────────────────
 
 /// A member/candidate advertised in a `roster` / `px` / `mesh-join` control
-/// payload: the peer's node id + trust tier + dial hints.
+/// payload: the peer's node id + trust tier. The two lists of addresses belong to
+/// the frame's form alone: no node has ever filled them, and none reads them
+/// ([`Candidate`]).
 #[derive(Serialize, Deserialize)]
 struct RosterMember {
     #[serde(rename = "pub")]
@@ -8813,9 +9149,10 @@ fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, by: &[u8], step: 
 /// SECURITY (review HIGH): by NODE ID ONLY, with EMPTY address hints: iroh
 /// resolves the real route via the sovereign Mainline DHT + mDNS. Whoever
 /// names a computer here could otherwise aim our QUIC handshake at an
-/// arbitrary IP (reflection/amplification). The browser-supplied roster (M4
-/// member hints on the WT lane) still carries addrs: that path is our own
-/// machine, not a third party.
+/// arbitrary IP (reflection/amplification). A [`Candidate`] has no address
+/// either, so neither do the graft's dial and what the book of calls has of it.
+/// The browser-supplied roster (M4 member hints on the WT lane) still carries
+/// addrs: that path is our own machine, not a third party.
 fn meet(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, peer: PublicKey) {
     if peer == iroh_ep.id() {
         return;
@@ -8824,7 +9161,7 @@ fn meet(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, peer: PublicKey)
         let mut rooms = hub.rooms.lock().unwrap();
         let Some(room) = rooms.get_mut(room_id).filter(|room| !room.remote_peers.contains_key(&peer)) else { return };
         if !room.candidates.contains_key(&peer) {
-            insert_candidate_bounded(room, peer, Candidate { tier: TIER_INTRODUCED, hints: PeerHints::default(), cooldown_until: None });
+            insert_candidate_bounded(room, peer, Candidate { tier: TIER_INTRODUCED, cooldown_until: None });
         }
     }
     {
@@ -8929,18 +9266,7 @@ async fn dispatch_control(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str
                     for m in p.members {
                         if let Ok(k) = m.pubkey.parse::<PublicKey>() {
                             if k != hub.secret_key.public() && !room.remote_peers.contains_key(&k) {
-                                insert_candidate_bounded(
-                                    room,
-                                    k,
-                                    Candidate {
-                                        tier: m.tier.min(TIER_INTRODUCED),
-                                        hints: PeerHints {
-                                            relay_urls: m.relay_urls,
-                                            direct_addrs: m.direct_addrs,
-                                        },
-                                        cooldown_until: None,
-                                    },
-                                );
+                                insert_candidate_bounded(room, k, Candidate { tier: m.tier.min(TIER_INTRODUCED), cooldown_until: None });
                                 linked.push(k);
                             }
                         }
@@ -9379,12 +9705,27 @@ async fn board_bundle_tick(hub: &SharedHub) {
     }
 }
 
+/// 📞 The turn of `room` among those that a computer is lacked in: first those
+/// that the player waits for (`awaited`), and then the one that they came into
+/// last, by the rooms' keys (`caps`).
+#[cfg(feature = "chia-read")]
+fn turn_of(room: &str, awaited: &[String], caps: &HashMap<String, chia_rooms::ChiaRoomCap>) -> (bool, std::cmp::Reverse<u64>) {
+    let entered = caps.get(room).map_or(0, |cap| cap.entered());
+    (!awaited.iter().any(|waited| waited == room), std::cmp::Reverse(entered))
+}
+
 /// M5.1 + M5.3 + M5.4: the node's periodic mesh maintenance — its first-ever
 /// liveness. Every `HEARTBEAT_INTERVAL_SECS` it: prunes peers silent past the
 /// miss window; chooses the bounded neighbor set anew and grafts where it is
 /// under D_LOW; heartbeats + IHAVE-adverts to
 /// neighbors. All room mutation happens under the lock; every send/dial runs
 /// AFTER the guard is dropped (no lock across await).
+///
+/// 📞 And it calls whoever answered the last time (calls.rs `answers`) in every
+/// room where a page wants them and they are not linked ([`Room::lacks`]): once
+/// when a link is lost, and once the computer is linked in one room for the
+/// others too, one at each beat ([`turn_of`]). A page whose room stands still
+/// names nobody, for hours at times, and it is not told that a link is lost.
 async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     let stale = std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECS * HEARTBEAT_MISS as u64);
@@ -9397,7 +9738,10 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
         /// in_mesh neighbors only — the bounded set that gets IHAVE adverts.
         neighbors: Vec<iroh::endpoint::Connection>,
         ihave_ids: Vec<MsgId>,
-        graft: Vec<(PublicKey, PeerHints, u8)>,
+        /// 📞 Whom a page wants in the room, who is not linked there and answered
+        /// the last time.
+        again: Vec<(PublicKey, calls::How)>,
+        graft: Vec<(PublicKey, u8)>,
         /// #231 P6a: connected peers that have not had our contact card yet.
         #[cfg(feature = "chia-read")]
         cards: Vec<(PublicKey, iroh::endpoint::Connection)>,
@@ -9433,6 +9777,10 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
             let now = std::time::Instant::now();
             let mut rooms = hub.rooms.lock().unwrap();
             for (room_id, room) in rooms.iter_mut() {
+                // 📞 Before the prune: whoever falls silent now is called at the
+                // next beat, unless they are heard by then on the link they have.
+                let called = |peer: &PublicKey| hub.calls.answers(peer) && room.short_links.allow_a_call(peer, now);
+                let again: Vec<(PublicKey, calls::How)> = room.lacks().into_iter().filter(|(peer, _)| called(peer)).map(|(peer, how)| (peer, how.clone())).collect();
                 // M5.1 prune silent peers (drops the Connection → stops doomed sends).
                 let dead: Vec<PublicKey> = room
                     .remote_peers
@@ -9441,7 +9789,9 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     .map(|(k, _)| *k)
                     .collect();
                 for k in &dead {
-                    room.remote_peers.remove(k);
+                    if let Some(member) = room.remote_peers.remove(k).filter(|_| room.wants(k)) {
+                        room.short_links.lost(*k, now.duration_since(member.since), now);
+                    }
                     println!("💀 PRUNE peer {} (silent > {}s) in room {}", k, stale.as_secs(), room_id);
                     // 📞 It is called as before for a while (calls.rs).
                     hub.calls.lost(*k, now);
@@ -9475,7 +9825,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                         if wanted == 0 {
                             break;
                         }
-                        let how = || calls::How { room: room_id.clone(), relays: c.hints.relay_urls.clone(), addrs: c.hints.direct_addrs.clone(), tier: c.tier };
+                        let how = || calls::How { room: room_id.clone(), tier: c.tier, ..calls::How::default() };
                         if hub.calls.ask(k, now, awaited, how).is_none() {
                             continue;
                         }
@@ -9483,7 +9833,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                         if let Some(entry) = room.candidates.get_mut(&k) {
                             entry.cooldown_until = Some(now + GRAFT_COOLDOWN);
                         }
-                        graft.push((k, c.hints, c.tier));
+                        graft.push((k, c.tier));
                     }
                 }
 
@@ -9526,11 +9876,20 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     heartbeat_conns,
                     neighbors,
                     ihave_ids,
+                    again,
                     graft,
                     #[cfg(feature = "chia-read")]
                     cards,
                 });
             }
+        }
+
+        // 📞 A computer that is lacked in several rooms is called for one at a
+        // time.
+        #[cfg(feature = "chia-read")]
+        {
+            let caps = hub.chia_rooms.lock().unwrap();
+            work.sort_by_key(|w| turn_of(&w.room, &awaited_rooms, &caps));
         }
 
         // Off-lock: heartbeats (datagram), IHAVE adverts (control), graft dials.
@@ -9618,7 +9977,12 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     }
                 }
             }
-            for (k, hints, tier) in w.graft {
+            for (k, how) in w.again {
+                if may_call(&hub, k, &w.room, || how.clone()) && begin_call(&hub, &iroh_ep, k, how) {
+                    println!("📞 {k} answered before and is not linked in room {}, where a page wants it: it is called", w.room);
+                }
+            }
+            for (k, tier) in w.graft {
                 let claimed = hub.dialing.lock().unwrap().insert(k);
                 if claimed {
                     println!("🌿 GRAFT dial to candidate {} (tier {}) in room {}", k, tier, w.room);
@@ -9628,7 +9992,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     let target = k.to_string();
                     tokio::spawn(async move {
                         dial_peer_with_retry(
-                            hub_g, iroh_g, room_g, k, target, hints.relay_urls, hints.direct_addrs, tier, None,
+                            hub_g, iroh_g, room_g, k, target, Vec::new(), Vec::new(), tier, None,
                         )
                         .await;
                     });
@@ -10416,9 +10780,10 @@ async fn turn_lane(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Valu
 /// (chia_listing.rs): the switch saves it and answers, and the node says its
 /// line. Turned off, the knocks rung 6 queued and the publisher has not yet
 /// written are dropped, and so are those it kept for a turn of this switch
-/// (`chia_knock::KnockAsks`): the player's word covers them too, and a later
-/// dial decides anew (both are in memory only). A build that only reads the
-/// chain has no switch.
+/// (`chia_knock::KnockAsks`): the player's word covers them too. While the
+/// game wants a link with such a computer its knock is asked for anew, and kept
+/// for the next turn to on ([`knock_without_a_call`]; all of it is in memory
+/// only). A build that only reads the chain has no switch.
 fn turn_listing(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Value) {
     #[cfg(feature = "chia-publish")]
     {

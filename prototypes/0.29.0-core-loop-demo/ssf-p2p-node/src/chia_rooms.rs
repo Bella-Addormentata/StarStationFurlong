@@ -122,6 +122,16 @@ impl ChiaRoomCap {
         self.public_room != Some(true)
     }
 
+    /// When the player came into the room last, by the page's clock: the number
+    /// of its last cap. The game keeps every room there is a pass to open in the
+    /// background, so the one the player is in is the one with the highest
+    /// number, not the open one. 0 for a room that was only opened there, and
+    /// for what is everybody's ([`Self::commons`]): that is no room a player is
+    /// in.
+    pub(crate) fn entered(&self) -> u64 {
+        if self.commons { 0 } else { self.seq }
+    }
+
     /// True when the browser never sent the N8 flag (pre-N8 build).
     pub fn posture_unknown(&self) -> bool {
         self.public_room.is_none()

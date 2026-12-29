@@ -460,9 +460,40 @@ describe('main.ts: the title is wired to the search', () => {
     expect(handler).not.toContain('not called for now');
     // The node's side: the one field, on the one word that no dial stands behind.
     const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
-    expect(node).toContain('body["not_called"] = serde_json::Value::Bool(true);');
-    expect(node).toContain('Owed::NotCalled => Some(("failed", calls::NOT_CALLED, true)),');
-    expect(node).toContain('Owed::AlreadyLinked => Some(("connected", "already linked", false)),');
+    expect(node).toContain('Some(Mark::NotCalled) => body["not_called"] = true.into(),');
+    expect(node).toContain('Owed::NotCalled => Some(("failed", calls::NOT_CALLED, Some(Mark::NotCalled))),');
+    expect(node).toContain('Owed::AlreadyLinked => Some(("connected", "already linked", None)),');
+  });
+
+  it('a computer that was linked before and does not answer is said to be off, once after each link', () => {
+    // 📞 The node calls a computer once by itself when its link is lost
+    // (ssf-p2p-node/src/main.rs `mesh_maintenance_loop`), and as a rule nobody
+    // answers: the friend has closed the game. The dial's end is marked
+    // `linked_before`, with how many links there were.
+    const handler = main.slice(main.indexOf('function noteBridgeEnvelope('), main.indexOf('/** 🛰️ Where the welcome mark is kept'));
+    const failed = handler.indexOf('} else if (status.status === "failed") {');
+    const mark = handler.indexOf('if (status.linked_before !== undefined) {', failed);
+    const over = handler.indexOf('\n      }\n', mark);
+    // The row says that the dial failed, as for any other, and each copy of
+    // the report is told apart from the first.
+    expect(mark).toBeGreaterThan(handler.indexOf('`FAILED → ${shortTarget} (see node log)`', failed));
+    expect(mark).toBeGreaterThan(handler.indexOf('isReportEcho(', failed));
+    // The phone says it with the node's own words, and once more only when there
+    // was a link in between, whichever of the two made it. Never in the welcome
+    // room, where the one time it gives its advice is not used up.
+    const said = handler.slice(mark, over);
+    expect(over).toBeGreaterThan(mark);
+    expect(said).toContain('if (inWelcome || goneSaid.get(target) === status.linked_before) return;\n        goneSaid.set(target, status.linked_before);\n        logToPhoneSystem(');
+    expect(said).toContain('does not answer any more: ${why}. As a rule its game is closed.');
+    expect(said.trimEnd().endsWith('return;')).toBe(true);
+    expect(handler.indexOf('logToPhoneSystem(', failed)).toBeGreaterThan(mark);
+    expect(handler.indexOf('welcomeDialFailureSaid = true;', failed)).toBeGreaterThan(over);
+    // The node counts the links from its own start, so a link that the page
+    // hears of ends what was said before it.
+    expect(handler.slice(handler.indexOf('} else if (status.status === "connected") {'), failed)).toContain('goneSaid.delete(status.target ?? "");');
+    expect(main.split('goneSaid').length).toBe(5);
+    const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
+    expect(node).toContain('Some(Mark::LinkedBefore(links)) => body["linked_before"] = links.into(),');
   });
 
   it('a computer that is not called for now goes from the ones being dialed to the ones that do not answer', () => {

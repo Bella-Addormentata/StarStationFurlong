@@ -1587,8 +1587,7 @@ pub(crate) mod mock {
         spawn_on("127.0.0.1:0".parse().unwrap(), network_id, node_type, genesis_prev, peak, handler).await
     }
 
-    /// [`spawn`] on a given address (a test that brings a node up on an
-    /// address a lane already knows).
+    /// [`spawn`] on a given address.
     pub(crate) async fn spawn_on(
         bind: SocketAddr,
         network_id: &str,
@@ -1600,10 +1599,25 @@ pub(crate) mod mock {
         spawn_as(bind, Arc::new(chia_ssl::ChiaCertificate::generate().unwrap()), network_id, node_type, genesis_prev, peak, handler).await
     }
 
+    /// [`spawn`] on a listener that the test has held until now (a node that
+    /// comes up on an address a lane already knows).
+    pub(crate) async fn spawn_at(
+        listener: tokio::net::TcpListener,
+        network_id: &str,
+        node_type: NodeType,
+        genesis_prev: Bytes32,
+        peak: Option<Peak>,
+        handler: Handler,
+    ) -> MockNode {
+        let cert = Arc::new(chia_ssl::ChiaCertificate::generate().unwrap());
+        spawn_full(listener, cert, network_id, node_type, Manner::default(), genesis_prev, peak, handler).await
+    }
+
     /// A full node of `net` that takes a hello in `manner`.
     pub(crate) async fn spawn_with(net: &Network, manner: Manner, peak: Option<Peak>, handler: Handler) -> MockNode {
         let cert = Arc::new(chia_ssl::ChiaCertificate::generate().unwrap());
-        spawn_full("127.0.0.1:0".parse().unwrap(), cert, &net.id, NodeType::FullNode, manner, net.genesis, peak, handler).await
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        spawn_full(listener, cert, &net.id, NodeType::FullNode, manner, net.genesis, peak, handler).await
     }
 
     /// [`spawn_on`] presenting a given certificate: a second address of a node
@@ -1618,12 +1632,13 @@ pub(crate) mod mock {
         peak: Option<Peak>,
         handler: Handler,
     ) -> MockNode {
-        spawn_full(bind, cert, network_id, node_type, Manner::default(), genesis_prev, peak, handler).await
+        let listener = tokio::net::TcpListener::bind(bind).await.unwrap();
+        spawn_full(listener, cert, network_id, node_type, Manner::default(), genesis_prev, peak, handler).await
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn spawn_full(
-        bind: SocketAddr,
+        listener: tokio::net::TcpListener,
         cert: Arc<chia_ssl::ChiaCertificate>,
         network_id: &str,
         node_type: NodeType,
@@ -1632,7 +1647,6 @@ pub(crate) mod mock {
         peak: Option<Peak>,
         handler: Handler,
     ) -> MockNode {
-        let listener = tokio::net::TcpListener::bind(bind).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let acceptor = acceptor(&cert);
         let peak = Arc::new(Mutex::new(peak));

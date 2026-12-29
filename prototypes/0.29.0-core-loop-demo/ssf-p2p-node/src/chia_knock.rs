@@ -18,6 +18,9 @@
 //! connected target is never dialed. No further spend: the schedule is
 //! derived from `h`, never written.
 //!
+//! One knock goes without that hold: where H's card came after the last dial to
+//! H had ended (`crate::knock_without_a_call`).
+//!
 //! A confirmation is final here only once a lookup on the agreed lane finds the
 //! knock's coin unmoved [`SETTLED_DEPTH`] blocks deep — never by age alone,
 //! since the node may have been away, or its lookups failing, while a
@@ -68,11 +71,22 @@ pub const AWAITED_FOR_SECS: u64 = 30 * 60;
 /// Rooms remembered as waited for at once; past it the one said longest ago
 /// is forgotten.
 pub const MAX_AWAITED_ROOMS: usize = 32;
-/// How long a knock a dial asked for is kept for a turn of LIST ME
+/// How long a knock that was asked for is kept for a turn of LIST ME
 /// ([`KnockAsks::keep`]), in seconds, and how many are kept at once, the
 /// oldest dropped.
 pub const KEPT_FOR_SECS: u64 = AWAITED_FOR_SECS;
-pub const MAX_KEPT: usize = 16;
+pub const MAX_KEPT: usize = MAX_QUEUE;
+/// How long after the knock on a computer was last asked for this node's clock
+/// asks for it again ([`KnockAsks::is_due`]), in seconds: ten minutes, in which
+/// a computer that nobody answered for was called twice before the calls went
+/// by a rule (`crate::calls`), each call asking for the knock at its end. One
+/// that the publisher gave up after its tries is not tried again at once so,
+/// and one that waits for LIST ME is kept for as long as it is asked for: this
+/// is well inside [`KEPT_FOR_SECS`].
+pub const ASK_AGAIN_SECS: u64 = 10 * 60;
+/// For how many computers that is remembered at once, the one asked for longest
+/// ago forgotten.
+pub const MAX_ASKED_HOSTS: usize = 256;
 
 /// #231 P6b (#272 review round 14): may rung 6 queue a knock? Only while BOTH
 /// halves of a knock run on this node: the publisher — the queue's consumer,
@@ -125,8 +139,9 @@ pub fn settled_by(confirmed: u32, peak: u32, seen_at: Option<u32>) -> bool {
     settled(confirmed, peak) && seen_at.is_some_and(|seen| settled(confirmed, seen))
 }
 
-/// A knock the dial ladder asked for, waiting for the publisher (RAM only: a
-/// knock not yet sent is re-decided by the next dial anyway).
+/// A knock that was asked for, at the end of a dial that nobody answered or by
+/// this node's clock after it (`crate::knock_without_a_call`), waiting for the
+/// publisher (RAM only: one not yet sent is asked for again anyway).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnockRequest {
     pub room: String,
@@ -178,8 +193,9 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
     }
 }
 
-/// What the pages said the player waits for, and the knocks a dial asked
-/// for that could not be queued (RAM only, like the queue).
+/// What the pages said the player waits for, the knocks that were asked for
+/// and could not be queued, and when the knock on each computer was last asked
+/// for (RAM only, like the queue).
 ///
 /// **Waited for.** A page says so on a room's `cap` when the player has
 /// just asked for that room, by pasting its pass or opening its link
@@ -200,23 +216,35 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// for the knock, whatever room it was begun for
 /// ([`KnockAsks::rooms_naming`], `crate::rooms_waiting_on`).
 ///
-/// **Kept.** A dial that ends with every path failed while LIST ME is off,
-/// or while no publisher runs, queues no knock: a knock is a Phone Book
-/// write, and the player's switch covers it. Its request is kept here
-/// instead, for [`KEPT_FOR_SECS`], and queued by the publisher at its first
-/// tick with LIST ME on (`chia_publish::queue_kept_knocks`), where a page
-/// still has the room open. Without that a player who turned LIST ME on
+/// **Kept.** A knock that is asked for while LIST ME is off, or while no
+/// publisher runs, is not queued: a knock is a Phone Book write, and the
+/// player's switch covers it. Its request is kept here instead, for
+/// [`KEPT_FOR_SECS`] and [`MAX_KEPT`] at once, and queued by the publisher at
+/// its first tick with LIST ME on (`chia_publish::queue_kept_knocks`), where a
+/// page still has the room open. Without that a player who turned LIST ME on
 /// after the dial had failed, which is where a node on a network of real
-/// coins starts, got no knock until some later dial failed again. Kept, a
+/// coins starts, got no knock until it was asked for again. Kept, a
 /// request writes nothing and is shown to nobody; LIST ME turned off by
 /// the player forgets it ([`KnockAsks::forget_kept`]).
 ///
-/// Both times are kept by two clocks ([`Moment`]), as the page keeps its
+/// **By the clock.** A computer that nobody answered for is called again once
+/// an hour at most for as long as nothing says that it is back, and as a rule
+/// not at all where the two were never linked (`crate::calls`), so for long no
+/// dial ends that would ask for its knock. Nor does a page say anything of it
+/// where its room stands still. This node's own clock asks then
+/// (`crate::knock_without_a_call`), [`ASK_AGAIN_SECS`] after the knock on that
+/// computer was last asked for, by a dial's end or by the clock
+/// ([`KnockAsks::is_due`]), and whatever the room: one knock is written for a
+/// host and era.
+///
+/// All three times are kept by two clocks ([`Moment`]), as the page keeps its
 /// own half hour.
 #[derive(Debug, Default)]
 pub struct KnockAsks {
     asked: HashMap<String, Asked>,
     kept: VecDeque<(KnockRequest, Moment)>,
+    /// When the knock on a computer was last asked for, by its node id.
+    hosts: HashMap<String, Moment>,
 }
 
 /// What a page said last of a room the player waits for: when, and whom the
@@ -302,23 +330,47 @@ impl KnockAsks {
         self.asked.get(room).and_then(|asked| asked.named.iter().position(|named| named == host)).unwrap_or(usize::MAX)
     }
 
-    /// Keep `req`, which a dial asked for at `now` and this node could not
-    /// queue. Once per (room, host): a later dial's request takes the
-    /// earlier one's place, with its own time. Bounded, the oldest dropped.
-    pub fn keep(&mut self, req: KnockRequest, now: Moment) {
-        self.kept.retain(|(kept, _)| !(kept.room == req.room && kept.host == req.host));
+    /// Keep `req`, which was asked for at `now` and this node could not
+    /// queue. Once per (room, host): a later request takes the earlier one's
+    /// place, with its own time. Bounded, the oldest dropped. Whether it is
+    /// new: none for the same room and host was kept that would still be
+    /// taken, so the log says it, or says it again.
+    pub fn keep(&mut self, req: KnockRequest, now: Moment) -> bool {
+        let before = self.kept.iter().position(|(kept, _)| kept.room == req.room && kept.host == req.host).and_then(|at| self.kept.remove(at));
         while self.kept.len() >= MAX_KEPT {
             self.kept.pop_front();
         }
         self.kept.push_back((req, now));
+        !before.is_some_and(|(_, at)| at.within(now, KEPT_FOR_SECS))
+    }
+
+    /// The knock on the computer `host` is asked for at `now`, whatever the
+    /// room. Bounded, the one asked for longest ago forgotten.
+    pub fn asked_for(&mut self, host: &str, now: Moment) {
+        if self.hosts.len() >= MAX_ASKED_HOSTS && !self.hosts.contains_key(host) {
+            self.hosts.retain(|_, at| at.within(now, ASK_AGAIN_SECS));
+            if self.hosts.len() >= MAX_ASKED_HOSTS {
+                if let Some(oldest) = self.hosts.iter().min_by_key(|(_, at)| at.steady).map(|(host, _)| host.clone()) {
+                    self.hosts.remove(&oldest);
+                }
+            }
+        }
+        self.hosts.insert(host.to_string(), now);
+    }
+
+    /// 📞 Whether this node's clock is to ask at `now` for the knock on the
+    /// computer `host`, whom nobody answered for: [`ASK_AGAIN_SECS`] after it
+    /// was last asked for ([`KnockAsks::asked_for`]).
+    pub fn is_due(&self, host: &str, now: Moment) -> bool {
+        !self.hosts.get(host).is_some_and(|at| at.within(now, ASK_AGAIN_SECS))
     }
 
     /// The kept requests that were asked for within [`KEPT_FOR_SECS`] before
     /// `now` and whose room a page has open (`open`), oldest first, taken
-    /// out of the list. The older ones are dropped, and a later dial
-    /// decides anew. One whose room no page has open, its pass taken off
-    /// the list or the game closed, is not wanted now: it stays for the
-    /// rest of its time, in case the room is opened again.
+    /// out of the list. The older ones are dropped: nobody has asked for them
+    /// since. One whose room no page has open, its pass
+    /// taken off the list or the game closed, is not wanted now: it stays for
+    /// the rest of its time, in case the room is opened again.
     pub fn take_kept(&mut self, now: Moment, open: impl Fn(&str) -> bool) -> Vec<KnockRequest> {
         let (wanted, left): (VecDeque<_>, VecDeque<_>) = self.kept.drain(..).filter(|(_, at)| at.within(now, KEPT_FOR_SECS)).partition(|(req, _)| open(&req.room));
         self.kept = left;
@@ -326,17 +378,26 @@ impl KnockAsks {
     }
 
     /// Forget the kept requests: the player turned LIST ME off, and that
-    /// word covers the knocks not yet written.
+    /// word covers the knocks not yet written. This node's clock asks for them
+    /// anew at its next turn, so that they are there at a turn to on soon after.
     pub fn forget_kept(&mut self) {
         self.kept.clear();
+        self.hosts.clear();
     }
 }
 
+/// What the log says of a knock that is given up for now, and of what brings
+/// the next: it is asked for again at the end of the next call to its host
+/// that nobody answers, and by this node's clock while none is made
+/// ([`KnockAsks::is_due`]). In either case only while its contact card is held.
+pub const ASKED_AGAIN: &str = "asked for again while the game names that computer, holds its contact card and has no link with it";
+
 /// The request to make again for `lost`, a knock of ours that never landed
 /// ([`crate::chia_resolve::WriteStanding::Dead`]): the host never saw it, and
-/// the dial that asked for it ended long before, so nothing else would ask.
-/// `None` once its era is over at the agreed peak `peak`, or when we hold no
-/// card of the host's any more (`keys`: the card's two keys).
+/// what asked for it is long over, so it is made again here and
+/// does not wait for the next ask ([`ASKED_AGAIN`]). `None` once its era is
+/// over at the agreed peak `peak`, or when we hold no card of the host's any
+/// more (`keys`: the card's two keys).
 pub fn knock_again(lost: &SentKnock, peak: Option<u32>, keys: Option<([u8; 32], [u8; 32])>) -> Option<KnockRequest> {
     let (ck_host, kx_host) = keys?;
     (era_of(peak?) == lost.era).then(|| KnockRequest { room: lost.room.clone(), host: lost.host.clone(), ck_host, kx_host, attempts: 0 })
@@ -642,8 +703,8 @@ impl KnockBook {
     /// A knock of ours that never counts — the chain confirmed it OUTSIDE its
     /// era (the host's reader rejects it, so nobody dials back), or its spend
     /// never landed ([`crate::chia_resolve::WriteStanding::Dead`]): forgotten,
-    /// and asked for again while its era lasts ([`knock_again`]) or by the
-    /// next dial exhaustion. Named by coin id AND hint, as
+    /// and asked for again while its era lasts ([`knock_again`]) or while a
+    /// page names the host ([`ASKED_AGAIN`]). Named by coin id AND hint, as
     /// [`Self::confirm_sent`]. Returns true when one went.
     pub fn drop_sent(&mut self, coin_id: &str, hint: &str) -> bool {
         let before = self.sent.len();
@@ -912,8 +973,8 @@ mod tests {
     /// A knock that never landed is asked for again while its era lasts, for
     /// the same host and room, from the card we hold of the host now and
     /// with its attempts whole. Not once the era is over, where the host no
-    /// longer looks under its hint and a new era's knock is another dial's
-    /// to ask, nor with no agreed peak, nor for a host whose card is gone.
+    /// longer looks under its hint and a new era's knock is asked for anew,
+    /// nor with no agreed peak, nor for a host whose card is gone.
     #[test]
     fn a_knock_that_never_landed_is_asked_for_again_while_its_era_lasts() {
         let lost = sent("H", 3, "c1", 100);
@@ -1311,10 +1372,10 @@ mod tests {
         let req = |room: &str, host: &str, attempts: u8| KnockRequest { room: room.into(), host: host.into(), ck_host: [1; 32], kx_host: [2; 32], attempts };
         let mut asks = KnockAsks::default();
         assert_eq!(asks.take_kept(t(0), open), vec![], "nothing kept, nothing to queue");
-        asks.keep(req("r", "H", 0), t(0));
-        asks.keep(req("s", "G", 0), t(60));
-        // The same room and host again: the later dial's request, once.
-        asks.keep(req("r", "H", 1), t(120));
+        assert!(asks.keep(req("r", "H", 0), t(0)), "new: the log says it");
+        assert!(asks.keep(req("s", "G", 0), t(60)));
+        // The same room and host again: the later request, once, and no news.
+        assert!(!asks.keep(req("r", "H", 1), t(120)));
         assert_eq!(asks.kept.len(), 2);
         // Taken within the time: both, oldest first, and none is kept on.
         let mut early = KnockAsks::default();
@@ -1345,10 +1406,15 @@ mod tests {
         assert_eq!(asks.take_kept(t(120), |_| false), vec![]);
         assert_eq!(asks.take_kept(t(180), |room| room == "r"), vec![req("r", "H", 0)]);
         assert_eq!((asks.kept.len(), asks.take_kept(t(2 + KEPT_FOR_SECS), open), asks.kept.len()), (1, vec![], 0));
+        // One that ran out, or was taken, is news when it is asked for again.
+        assert!(asks.keep(req("r", "H", 0), t(0)));
+        assert!(!asks.keep(req("r", "H", 0), t(KEPT_FOR_SECS - 1)));
+        assert!(asks.keep(req("r", "H", 0), t(2 * KEPT_FOR_SECS)));
+        assert_eq!(asks.take_kept(t(2 * KEPT_FOR_SECS), open).len(), 1);
+        assert!(asks.keep(req("r", "H", 0), t(2 * KEPT_FOR_SECS)));
         // LIST ME turned off forgets them.
-        asks.keep(req("r", "H", 0), t(0));
         asks.forget_kept();
-        assert_eq!(asks.take_kept(t(0), open), vec![]);
+        assert_eq!(asks.take_kept(t(2 * KEPT_FOR_SECS), open), vec![]);
         // Bounded, the oldest dropped.
         for i in 0..MAX_KEPT + 3 {
             asks.keep(req(&format!("t{i}"), "H", 0), t(0));
@@ -1356,6 +1422,49 @@ mod tests {
         assert_eq!(asks.kept.len(), MAX_KEPT);
         let rooms: Vec<String> = asks.take_kept(t(0), open).into_iter().map(|k| k.room).collect();
         assert_eq!((rooms.first().map(String::as_str), rooms.last().map(String::as_str)), (Some("t3"), Some(format!("t{}", MAX_KEPT + 2).as_str())));
+    }
+
+    /// 📞 This node's clock asks for the knock on a computer that nobody
+    /// answered for ten minutes after it was last asked for, whoever asked and
+    /// whatever the room.
+    #[test]
+    fn the_clock_asks_for_a_knock_ten_minutes_after_the_last_ask() {
+        let clocks = clocks();
+        let t = |secs: u64| clocks(secs, secs);
+        let mut asks = KnockAsks::default();
+        assert!(asks.is_due("H", t(0)), "nobody has asked for it");
+        asks.asked_for("H", t(0));
+        assert!(!asks.is_due("H", t(0)) && !asks.is_due("H", t(ASK_AGAIN_SECS - 1)));
+        assert!(asks.is_due("G", t(0)), "another computer's by itself");
+        assert!(asks.is_due("H", t(ASK_AGAIN_SECS)));
+        // A call that ends in between asks for it too.
+        asks.asked_for("H", t(300));
+        assert!(!asks.is_due("H", t(299 + ASK_AGAIN_SECS)) && asks.is_due("H", t(300 + ASK_AGAIN_SECS)));
+        // The ask of last night does not hold back the one of the morning.
+        assert!(!asks.is_due("H", t(301)) && asks.is_due("H", clocks(9 * 3600, 301)));
+        // LIST ME turned off forgets what was kept, so the clock asks anew.
+        asks.forget_kept();
+        assert!(asks.is_due("H", t(301)));
+        // Ten minutes, as the texts say: it is asked again well before what
+        // was kept runs out.
+        assert_eq!(ASK_AGAIN_SECS, 10 * 60);
+        assert!(2 * ASK_AGAIN_SECS < KEPT_FOR_SECS);
+        // Bounded: those that are due again go first, then the oldest.
+        let mut asks = KnockAsks::default();
+        asks.asked_for("due again", t(0));
+        for i in 1..MAX_ASKED_HOSTS as u64 {
+            asks.asked_for(&format!("h{i}"), t(ASK_AGAIN_SECS + i));
+        }
+        assert_eq!(asks.hosts.len(), MAX_ASKED_HOSTS);
+        let late = t(ASK_AGAIN_SECS + MAX_ASKED_HOSTS as u64);
+        asks.asked_for("one more", late);
+        assert_eq!(asks.hosts.len(), MAX_ASKED_HOSTS);
+        assert!(!asks.hosts.contains_key("due again") && !asks.is_due("h1", late));
+        asks.asked_for("and one more", late);
+        assert_eq!(asks.hosts.len(), MAX_ASKED_HOSTS);
+        assert!(asks.is_due("h1", late) && !asks.is_due("h2", late), "the oldest alone");
+        asks.asked_for("h2", late);
+        assert_eq!(asks.hosts.len(), MAX_ASKED_HOSTS, "one already there takes no new place");
     }
 
     #[test]
