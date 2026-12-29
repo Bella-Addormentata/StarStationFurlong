@@ -64,7 +64,7 @@ import {
   MAX_ROUTE_STOPS, readResolvedFlight, readRouteFlight, readShipRoute, refuelShipRoute, resolveShipFlight,
   routeRulesFlightNow, routeToWire, routeWithoutRun, writeShipRoute,
 } from './shipRoute';
-import type { ShipRoute } from './shipRoute';
+import type { ResolvedShipFlight, ShipRoute } from './shipRoute';
 // 🚏🧑‍✈️ The helm's ROUTE panel and a person flying the route (slice 4).
 import { isRouteRunning, routeRulesFlight, stopAt, stopPairWindow, type RouteFlight } from './pilotRoute';
 import {
@@ -1904,13 +1904,14 @@ const HELM_TICK_MS = 250;
  *  Exported for tests. */
 export function holotableStation(): StationRecord | null {
   // 🚏 A running route's timetable, when it rules the flight (A4).
-  const flight = readResolvedFlight();
+  const resolved = resolveShipFlight();
+  const { flight } = resolved;
   // 🕹️ Flown by hand (issue 203), a ship or a one-module station flying by
   // itself is at no station: not even its own, which has left its orbit.
   if (flight.status === 'free-flight') return null;
   if (!followsFlightRecord(flight.status, flightCapable(isShipReady()))) return currentStation();
   if (flight.status !== 'docked') return null;
-  const id = stationHere() ?? shipLocationId(flight, hasLiveDock());
+  const id = stationHere() ?? shipPlaceOf(resolved);
   return listStationRecords().find((st) => st.id === id) ?? null;
 }
 
@@ -2044,22 +2045,29 @@ export function robotCaptainOptions(): Array<{ dockId: string; label: string; el
   }));
 }
 
+/** Where the ship is by the flight every reader here follows (resolveShipFlight):
+ *  its docks say so, else a running route's timetable, else its stored record. */
+function shipPlaceOf({ flight, route }: Pick<ResolvedShipFlight, 'flight' | 'route'>): string {
+  return shipLocationId(flight, hasLiveDock(), route !== null);
+}
+
 /** Where the helm says this module is. A room that does not follow its flight
  *  record (a station's own room, or one that cannot fly) is where its station
  *  is, as the holotable and the room resolver place it; its record may be an
  *  empty doc's default. */
-function helmPlaceId(flight: FlightRecord): string {
-  return (followsFlightRecord(flight.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
-    ?? shipLocationId(flight, hasLiveDock());
+function helmPlaceId(resolved: Pick<ResolvedShipFlight, 'flight' | 'route'>): string {
+  return (followsFlightRecord(resolved.flight.status, flightCapable(isShipReady())) ? null : currentStation()?.id)
+    ?? shipPlaceOf(resolved);
 }
 
 /** ⛏️ The ship's flight as the rocks with ore follow it (digField.ts). One
  *  resting among them by its record may have docked at a station by hand since,
  *  which writes no flight: its docks say where it is (shipLocationId). */
 export function shipFlightHere(): FlightRecord {
-  const flight = readResolvedFlight();
+  const resolved = resolveShipFlight();
+  const { flight } = resolved;
   return flight.status === 'docked' && digSite(flight.locationId)
-    ? { ...flight, locationId: shipLocationId(flight, hasLiveDock()) } : flight;
+    ? { ...flight, locationId: shipPlaceOf(resolved) } : flight;
 }
 
 /** ⛏️ The ship's time among those rocks, for the robots that dig there
@@ -2145,7 +2153,7 @@ export interface HelmShip {
 export function readHelmShip(now = Date.now()): HelmShip {
   const { flight, route } = resolveShipFlight(now);
   const named = (id: string) => ({ id, name: placeNamed(id).name });
-  const at = helmPlaceId(flight);
+  const at = helmPlaceId({ flight, route });
   const capacity = shipFuelCapacity();
   return {
     flight,
@@ -2470,13 +2478,14 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
    *  the picker goes on to its destination, or the panel says why not. */
   const loadPlan = (plan: FlightPlan): HelmPlanAnswer => {
     const at = Date.now();
-    const { flight: f } = resolveShipFlight(at);
+    const resolved = resolveShipFlight(at);
+    const { flight: f } = resolved;
     let load: { ok: true; destId: string } | { ok: false; why: string };
     if (f.status !== 'docked') {
       load = { ok: false, why: 'The ship is under way: load a flight plan once it has docked.' };
     } else {
       // Where the ship is, as the panel names it.
-      const here = placeNamed(helmPlaceId(f));
+      const here = placeNamed(helmPlaceId(resolved));
       const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
       load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
     }
@@ -2561,7 +2570,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const commander = helmIsCommander();
     const chained = enumerateChainedDoors();
     const capable = flightCapable(isShipReady());
-    const location = placeNamed(helmPlaceId(flight));
+    const location = placeNamed(helmPlaceId({ flight, route: routeFlight }));
     const destination = flight.destinationId ? placeNamed(flight.destinationId) : null;
     const choices = destinationsFrom(location.id).filter((d) => !stationFliesFree(d.id, now));
     // 🚏 The ship's route: saved, running (a paused one included: routeRun),
@@ -3010,7 +3019,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           return;
         }
       }
-      const fromId = shipLocationId(nowResolved.flight, hasLiveDock());
+      const fromId = shipPlaceOf(nowResolved);
       const destId = pickerDestId && pickerDestId !== ROUTE_NEXT ? pickerDestId : '';
       const first = departureNow(fromId, destId);
       if (!first) {
@@ -3241,8 +3250,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
    *  use (helmRoute.routeStopCandidates over this game's station list). */
   const routeCandidatesNow = (): RouteStopCandidate[] => {
     const now = Date.now();
-    const flight = readResolvedFlight(now);
-    const locId = shipLocationId(flight, hasLiveDock());
+    const resolved = resolveShipFlight(now);
+    const { flight } = resolved;
+    const locId = shipPlaceOf(resolved);
     const records = listStationRecordsNow();
     const planetId = records.find((st) => st.id === locId)?.planetId ?? findDestination(locId).planetId;
     const shipRoom = currentRoomId();
@@ -3290,8 +3300,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const capacity = shipFuelCapacity();
     const fuel = clampFuelToCapacity(readFuelLevel(capacity), capacity);
     const fresh = refreshDraftStops(d, listStationRecordsNow(), localStationId, now);
-    const flight = readResolvedFlight(now);
-    const startStop = routeStopIndexAt(fresh.stops, shipLocationId(flight, hasLiveDock()), localStationId);
+    const resolved = resolveShipFlight(now);
+    const { flight } = resolved;
+    const startStop = routeStopIndexAt(fresh.stops, shipPlaceOf(resolved), localStationId);
     const ports = docking?.ports() ?? [];
     let firstLegFuel: number | null = null;
     if (startStop >= 0 && fresh.stops.length >= 2) {

@@ -163,6 +163,13 @@ its own record clears it (records more than 60 days old and the ones past the
 freshest 64, sixteen at a filing). In a room where nobody files any more, old
 records stay. Only the owner's record carries direct network addresses itself.
 
+A ferry's room gets such a record from afar as well. While you stand in a room
+with a gate that docks ferries by itself (AUTO-DOCK FERRIES), your game writes
+the docks of a ferry that calls there, so your computer has the ferry's room
+too, and files itself in it, though you never went aboard. It does so while
+fewer than eight others are on record there. That way the ferry goes on while
+its owner's computer is off.
+
 The list on the DHT says which of those computers are online now, by node id.
 Only someone who has the room's key can find it or read it: in a private room
 its members, in the welcome room anyone who has the game. Whoever can read it
@@ -187,7 +194,10 @@ others in a room you have open, and still keeps and hands on its copies; other
 players' games just no longer count a copy that came from it alone as the whole
 room. Your own game still does: it keeps a note on this computer of the rooms it
 has loaded (which room, on which node; never sent to anyone), so a room your
-computer holds still opens for you with nobody else online, listed or not.
+computer holds still opens for you with nobody else online, listed or not. A
+second note is of the rooms it has only had open in the background, such as that
+of a ferry that calls. Of those it goes by its own copy once nobody else has
+answered for six seconds, since nobody here was in there to see it change.
 
 The computers in a room get to know each other from the ones they are linked
 with, and dial each other. As soon as two are linked, each asks the other for

@@ -896,13 +896,19 @@ export function castOffPlaces(fromId: string, destinationId: string): Pick<Fligh
  * station, whatever the last flight wrote. Otherwise the flight record's
  * location stands, unless that station has moved on without the ship
  * (shipPlaceId).
+ *
+ * 🚏 `onRoute`: `rec` is a running route's timetable (shipRoute's
+ * resolveShipFlight().route is set). It says itself at which stop the ship is,
+ * whether or not a berth there took it. The doc's rest place is that of the
+ * last dock the ship let go of or arrived at, which is the stop before while
+ * it waits undocked: never read for it.
  */
-export function shipLocationId(rec: FlightRecord, hasLiveDock: boolean): string {
+export function shipLocationId(rec: FlightRecord, hasLiveDock: boolean, onRoute = false): string {
   if (rec.status === 'docked' && hasLiveDock) {
     const here = stationHere();
     if (here) return here;
   }
-  return shipPlaceId(rec);
+  return onRoute ? rec.locationId : shipPlaceId(rec);
 }
 
 /** Two pass seeds reach the same room (a seed's hints may differ). */

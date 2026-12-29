@@ -296,6 +296,8 @@ export interface Board {
   mine: Signed[];
   /** The entries that any game may clear away, by where they are filed. */
   prune: string[];
+  /** Others agree with this game's clock. */
+  rightClock: boolean;
 }
 
 /** Those that stand longest first, and in the same order in every game. (So whatever ended by itself
@@ -358,5 +360,6 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
     listings: board.filter((entry) => entry.until > now && entry.from <= now + GRACE).map(asListing).filter((listing) => listing !== null),
     mine: board.filter(({ seller }) => seller === me),
     prune,
+    rightClock,
   };
 }
