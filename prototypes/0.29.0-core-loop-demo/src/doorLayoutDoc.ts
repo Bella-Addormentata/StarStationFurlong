@@ -74,7 +74,7 @@ export function normalizeWall(v: unknown): DoorWall | undefined {
 }
 
 /** Marker key in the doorLayout map — see the DOOR-SET MARKER block below. */
-const META_KEY = '__meta';
+export const META_KEY = '__meta';
 
 /** Serializable door-membership record — one per door id. Plain JSON, the same
  *  discipline as the furniture map. */
@@ -378,33 +378,38 @@ export function readAllDoorLayout(): Map<string, DoorLayoutRecord> {
   const out = new Map<string, DoorLayoutRecord>();
   if (!docAlive()) return out;
   for (const [id, value] of doorLayoutMap!.entries()) {
-    if (isDoorLayoutRecord(value) && value.id === id) {
-      // 🧭 Stored walls may still speak compass — normalize to axis labels
-      // at the read boundary, like every other legacy value.
-      const place = placeNow(boundDoc!, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
-      // 🚪 withCompatSlot LAST: it substitutes the retired layout table's wall
-      // and lateral for an un-migrated cardinal, and those are already on-grid,
-      // so it must not be rounded back through the #91 normalization above.
-      const norm = withCompatSlot({ ...place, size: 'large', lateral: Math.round(place.lateral) });
-      // 🚪 #18 THE FOLD: the retired floorPlan slide store's residue joins the
-      // record's lateral HERE, once, at the read boundary — after the compat
-      // shim, whose substituted slot the old pose path also added the slide on
-      // top of. Every consumer now poses from the record alone; nothing else
-      // may read the slide store, or the door doubles its own drag.
-      if (id in LEGACY_ID_WALL) norm.lateral += doorSlideDelta(id);
-      // 🪧 …and the label, for the same reason the size and lateral are done
-      // here: the shape guard accepts any string so stored data is never
-      // rejected, which means an over-long, padded or whitespace-only label
-      // from an older or hostile peer would otherwise reach the renderer
-      // untouched. Normalizing at the read boundary makes every consumer safe
-      // without each of them having to remember (PR #103 review).
-      const label = sanitizeDoorLabel(norm.label);
-      if (label) norm.label = label;
-      else delete norm.label;
-      out.set(id, norm);
-    }
+    const door = doorOf(id, value);
+    if (door) out.set(id, door);
   }
   return out;
+}
+
+/** One of them, as the bound room's doors are read; null for what is none. `slide`: what its own slide adds. */
+export function doorOf(id: string, value: unknown, slide = id in LEGACY_ID_WALL ? doorSlideDelta(id) : 0): DoorLayoutRecord | null {
+  if (!isDoorLayoutRecord(value) || value.id !== id) return null;
+  // 🧭 Stored walls may still speak compass — normalize to axis labels
+  // at the read boundary, like every other legacy value.
+  const place = placeNow(boundDoc!, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
+  // 🚪 withCompatSlot LAST: it substitutes the retired layout table's wall
+  // and lateral for an un-migrated cardinal, and those are already on-grid,
+  // so it must not be rounded back through the #91 normalization above.
+  const norm = withCompatSlot({ ...place, size: 'large', lateral: Math.round(place.lateral) });
+  // 🚪 #18 THE FOLD: the retired floorPlan slide store's residue joins the
+  // record's lateral HERE, once, at the read boundary — after the compat
+  // shim, whose substituted slot the old pose path also added the slide on
+  // top of. Every consumer now poses from the record alone; nothing else
+  // may read the slide store, or the door doubles its own drag.
+  norm.lateral += slide;
+  // 🪧 …and the label, for the same reason the size and lateral are done
+  // here: the shape guard accepts any string so stored data is never
+  // rejected, which means an over-long, padded or whitespace-only label
+  // from an older or hostile peer would otherwise reach the renderer
+  // untouched. Normalizing at the read boundary makes every consumer safe
+  // without each of them having to remember (PR #103 review).
+  const label = sanitizeDoorLabel(norm.label);
+  if (label) norm.label = label;
+  else delete norm.label;
+  return norm;
 }
 
 /** The doors this room has: its own records, or the four of a room from before

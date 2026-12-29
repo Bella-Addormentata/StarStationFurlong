@@ -182,6 +182,12 @@ function isDoneJob(v: unknown): v is DoneJob {
   return isStr(d?.job, 2 * MAX_ID) && isMaterials(d.used) && isMaterials(d.back);
 }
 
+/** Did a job come to its end here that put this vat into the room? */
+export const wasBuiltHere = (doc: Y.Doc, id: string): boolean => {
+  const site = id.slice(vatOf({ site: '' }).length);
+  return vatOf({ site }) === id && isDoneJob(doc.getMap('moduleBuild').get(vatKey(site)));
+};
+
 /** A job added to an account: what was taken once and given back since is
  *  neither. */
 function added(account: DoneJob, last: DoneJob): DoneJob {

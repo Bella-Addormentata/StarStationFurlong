@@ -130,9 +130,13 @@ describe('the book of a company', () => {
     ann.tend();
     expect(ann.company(co)!.asks).toEqual([]);
     expect(room.has(asked)).toBe(true); // it may be this clock that is wrong
+    // (Nor what a later game has written there, whose kind this one doesn't know.)
+    const later = ann.as(({ book, keypair }) => book.signLine({ v: 1, k: 'plan', co, by: ann.key, at: ann.company(co)!.foundedAt } as never, keypair.signIdentity));
+    room.set(ann.as(({ book }) => book.lineId(later)), later);
+    await settle();
     ann.let(co, ben, 'fly');
     expect(room.has(asked)).toBe(false);
-    expect(room.size).toBe(4);
+    expect(room.size).toBe(5);
     expect(ann.game.kept.get('ssf-company-books')).not.toContain('"k":"hire"');
   });
 
@@ -407,6 +411,107 @@ describe('a room', () => {
     await skip(1000);
     ann.lend(two, 'hall', false);
     expect(ann.here()).toBeUndefined();
+  });
+});
+
+describe('who could build in a room', () => {
+  const HOUR = 60 * 60_000;
+  const could = (one: Member, who: Member, need: 'build' | 'deed', at?: number): number | null =>
+    one.as(({ books }) => books.couldSince(one.rooms.get('hall')!, 'hall', who.key, need, at));
+
+  it('is told by its deed and the company\'s book, for now and for any time before', async () => {
+    const [ann, ben, cid] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid')];
+    const now = (): number => ann.me().now;
+    const start = now();
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall');
+    await skip(HOUR);
+    const lent = now();
+    ann.lend(co, 'hall');
+    ann.let(co, ben, 'fly');
+    await skip(HOUR);
+    const let1 = now();
+    ann.let(co, ben, 'build');
+    await skip(HOUR);
+    const left = now();
+    ann.let(co, ben);
+    await skip(HOUR);
+    cid.enter('hall');
+    ann.meet(cid, 'hall');
+    await settle();
+    for (const one of [ann, cid]) {
+      expect([could(one, ann, 'build'), could(one, ann, 'deed'), could(one, ann, 'deed', start)]).toEqual([0, 0, 0]);
+      expect([start, lent, let1 - 1, let1, left - 1, left, undefined].map((at) => could(one, ben, 'build', at))).toEqual([null, null, null, let1, let1, null, null]);
+      expect([could(one, ben, 'deed', let1), could(one, cid, 'build')]).toEqual([null, null]);
+    }
+    // Ann takes the hall back: from then on nobody of Acme may, whatever they are let do.
+    ann.let(co, ben, 'build');
+    const again = now();
+    await skip(HOUR);
+    ann.lend(co, 'hall', false);
+    const back = now();
+    expect([could(ann, ben, 'build'), could(ann, ben, 'build', back - 1), could(ann, ben, 'build', back)]).toEqual([null, again, null]);
+    await skip(HOUR);
+    ann.lend(co, 'hall');
+    expect(could(ann, ben, 'build')).toBe(now()); // (since it is lent again)
+  });
+
+  it('is told by who has the deed and what they lent it to, not by what somebody had before, or says', async () => {
+    const [ann, ben, cid, eve] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid'), await Member.make('Eve')];
+    const now = (): number => ann.me().now;
+    const [one, two] = [ann.found('One'), ann.found('Two')];
+    ann.own('hall').enter('hall').lend(one, 'hall');
+    ann.let(one, cid, 'build');
+    ann.let(two, eve, 'build');
+    expect([could(ann, cid, 'build'), could(ann, eve, 'build')]).toEqual([now(), null]);
+    await skip(HOUR);
+    ann.lend(two, 'hall');
+    expect([could(ann, cid, 'build'), could(ann, eve, 'build')]).toEqual([null, now()]);
+    // Eve says that it is lent to a company of hers.
+    await skip(HOUR);
+    ann.let(two, eve);
+    eve.enter('hall');
+    ann.meet(eve, 'hall');
+    eve.lend(eve.found('Evil'), 'hall');
+    ann.meet(eve, 'hall');
+    await settle();
+    expect([could(ann, eve, 'build'), could(eve, eve, 'build')]).toEqual([null, null]); // (nor by her own game)
+    // Ben gets it, and gives it back: that it was lent is over.
+    ann.lend(one, 'hall');
+    expect(could(ann, cid, 'build')).toBe(now());
+    await skip(HOUR);
+    const give = (from: Member, to: Member): void => {
+      const hall = from.rooms.get('hall')!;
+      expect(from.as(({ deeds }) => deeds.giveDeed(hall, 'hall', to.key))).toBe(true);
+      hall.getMap('players').set(to.name, { name: to.name, keyB64: to.key }); // (which names the owner of an old room)
+      hall.getMap('roomInfo').set('owner', to.name);
+    };
+    const given = now();
+    give(ann, ben);
+    expect([could(ann, ben, 'deed'), could(ann, ben, 'deed', given - 1), could(ann, ann, 'build'), could(ann, cid, 'build')]).toEqual([given, null, null, null]);
+    ben.enter('hall');
+    ann.meet(ben, 'hall');
+    await skip(HOUR);
+    const back = now();
+    give(ben, ann);
+    ann.meet(ben, 'hall');
+    expect([could(ann, ann, 'build'), could(ann, cid, 'build'), could(ann, cid, 'build', given - 1)]).toEqual([back, null, given - HOUR]);
+  });
+
+  it('is told of a company\'s own as well, whose deed one of its managers keeps, and of who had it before', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall');
+    const start = ann.me().now;
+    ann.hire(co, ben);
+    await skip(HOUR);
+    const hall = ann.rooms.get('hall')!;
+    const given = ann.me().now;
+    ann.as(({ deeds }) => deeds.bringToCompany(hall, 'hall', co));
+    ann.sign(({ book, deeds }) => book.bring(ann.company(co)!, ann.me(), 'hall', 'Hall', deeds.deedIn(hall, 'hall')!.co!.by));
+    expect([could(ann, ben, 'build'), could(ann, ben, 'deed'), could(ann, ann, 'deed')]).toEqual([given, null, given]);
+    expect([could(ann, ben, 'build', given - 1), could(ann, ann, 'build', start)]).toEqual([null, 0]);
+    expect(ann.as(({ books }) => books.couldSince(newDoc(), 'den', ann.key, 'build'))).toBeNull();
   });
 });
 

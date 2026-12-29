@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { verifyIdentityStrict } from './keypair';
 import { offerSignBytes, type TransferOffer } from './offerBytes';
 import {
-  deedLineId, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine, toRemember,
+  deedLineId, deedThen, firstDeedLine, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, plainRoomName, readDeed, roomSalt, signDeedLine, toRemember,
   type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
@@ -436,6 +436,29 @@ describe('a room somebody filled with lines', () => {
       deed = { ...deed, head: deedLineId(draft), since: NOW + i };
     }
     expect(readDeed(MADE, lines, { verify: () => true })).toMatchObject({ owner: ann.pub, since: NOW + 4_000 });
+  });
+});
+
+describe('who had a room at some time', () => {
+  it('is who it was given to last until then, by which line, and since when', () => {
+    const lines = [first()];
+    lines.push(next(lines, ann, { k: 'gave', to: ben.pub }, NOW));
+    lines.push(next(lines, ben, { k: 'gave', to: cat.pub }, NOW + HOUR));
+    const deed = read(lines)!;
+    const [a, b, c] = [ann, ben, cat].map(({ pub }, i) => ({ to: pub, head: deedLineId(lines[i]), since: i ? NOW + (i - 1) * HOUR : 0 }));
+    expect([0, NOW - 1, NOW, NOW + HOUR - 1, NOW + HOUR, Infinity].map((at) => deedThen(deed, at))).toEqual([a, a, b, b, c, c]);
+    // (An offer that was taken back hands on nothing.)
+    lines.push(next(lines, cat, { k: 'ends', to: cat.pub, nonce: 'n1' }, NOW + 2 * HOUR));
+    expect(read(lines)!.lines).toHaveLength(4);
+    expect(deedThen(read(lines)!, Infinity)).toEqual(c);
+  });
+
+  it('is nobody where the deed says so, and whom it names where it says nothing more', () => {
+    const none: Deed = { ...read([first()])!, lines: [], owner: null };
+    expect(deedThen(none, NOW)).toBeNull();
+    const kept: Deed = { ...none, owner: ben.pub, head: 'h', since: NOW };
+    expect([deedThen(kept, NOW - 1), deedThen(kept, NOW)]).toEqual([null, { to: ben.pub, head: 'h', since: NOW }]);
+    expect(deedThen({ ...kept, co: { id: 'acme', by: 'h' } }, NOW)?.co).toBe('acme');
   });
 });
 

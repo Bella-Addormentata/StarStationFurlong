@@ -7483,17 +7483,20 @@ ${err.toString()}`);
     const out = /* @__PURE__ */ new Map();
     if (!docAlive2()) return out;
     for (const [id2, value] of doorLayoutMap.entries()) {
-      if (isDoorLayoutRecord(value) && value.id === id2) {
-        const place = placeNow(boundDoc2, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
-        const norm = withCompatSlot({ ...place, size: "large", lateral: Math.round(place.lateral) });
-        if (id2 in LEGACY_ID_WALL) norm.lateral += doorSlideDelta(id2);
-        const label = sanitizeDoorLabel(norm.label);
-        if (label) norm.label = label;
-        else delete norm.label;
-        out.set(id2, norm);
-      }
+      const door = doorOf(id2, value);
+      if (door) out.set(id2, door);
     }
     return out;
+  }
+  function doorOf(id2, value, slide = id2 in LEGACY_ID_WALL ? doorSlideDelta(id2) : 0) {
+    if (!isDoorLayoutRecord(value) || value.id !== id2) return null;
+    const place = placeNow(boundDoc2, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
+    const norm = withCompatSlot({ ...place, size: "large", lateral: Math.round(place.lateral) });
+    norm.lateral += slide;
+    const label = sanitizeDoorLabel(norm.label);
+    if (label) norm.label = label;
+    else delete norm.label;
+    return norm;
   }
   function doorLayoutDocSize() {
     return docAlive2() ? doorLayoutMap.size - (doorLayoutMap.has(META_KEY) ? 1 : 0) : 0;

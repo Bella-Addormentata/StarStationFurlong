@@ -321,7 +321,7 @@ import { setStationHelmCommanderCheck } from "./stationHelm";
 import { bindFlightComputerDoc, endFlightComputerSession, pilotGranted, setFlightComputerOwnerCheck, setHelmPresenceCheck } from "./flightComputerDoc";
 import { setRoomStateArrivedCheck, setSoleCroupierPredicate, setTableInRoomPredicate, tableOfGameAmong } from "./croupier";
 import { bindGamesDoc, readRoomOwnerKey } from "./games/gamesDoc";
-import { bindCasinoDoc, readChips } from "./casinoDoc";
+import { bindCasinoDoc, isTableHeld, readChips } from "./casinoDoc";
 import { leaveSlotMachineRoom } from "./slotCroupier";
 import { leaveCoinPusherRoom } from "./pusherCroupier";
 import { leaveComputedTables, setLocalFairOnlyStopped, setLocalHouse, setLocalHouseFold } from "./computedTable";
@@ -540,6 +540,7 @@ import {
   tendCompanies,
 } from "./companyBooks";
 import type { Right } from "./companyBook";
+import { bindRoomChanges, putBackWords, tendRoomChanges } from "./roomChangesDoc";
 import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, openCompany, paint, row, type Here } from "./companyView";
 import {
   isDeedHolder,
@@ -3381,6 +3382,8 @@ function tendBuilds(): void {
     tendMarket();
     tendStall();
     tendCompanies();
+    const undone = tendRoomChanges();
+    if (undone && canEditRoom().ok) tellNews([{ says: putBackWords(undone), about: "changes" }]);
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3889,6 +3892,10 @@ async function joinRoomAtEpoch(
     console.log(`🚪🔥 joined ${boot.roomId} from its warm replica`);
     roomReplicaSeeded = true;
   }
+  // ✍️ The signed list of what stands here by rights, as this computer has it
+  // from the last time: before anybody else's data comes in, who may have
+  // taken something out of it since.
+  bindRoomChanges(sync.doc, boot.roomId, { ready: () => yjsSync === sync && roomStateArrivedNow(), isHeld: isTableHeld });
   // 🛰️ First run (firstRunSteps.ts): the handshake below asks the node to
   // dial every computer this welcome session's record names. The title
   // counts those computers from the record itself, BEFORE the handshake
@@ -8041,6 +8048,11 @@ function resolveOwnerLabel(owner: string): string {
  *  (Until there were signed books, a company was a plain record that anybody
  *  in the room could write, with themselves in it. Nothing goes by that any
  *  more: ventures.ts.)
+ *
+ *  ✍️ Whoever changes something by one of these signs it, by themselves, and all
+ *  games in the room put back what nobody signed who could (roomChanges.ts
+ *  AREAS, which says what that is about so far, and what it takes: a new way
+ *  to change one of those has to be open to the same people here and there).
  *
  *  🔒 #141: the legacy `owner === 'Local-Clone'` clause is GONE. It granted
  *  owner authority over a room to EVERY peer at once, across every gate in

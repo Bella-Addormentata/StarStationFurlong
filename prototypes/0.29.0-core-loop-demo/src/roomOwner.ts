@@ -18,12 +18,15 @@
  * state "this player, let by the company" directly.
  *
  * ⚠️ WHAT THIS IS NOT. This decides what the LOCAL UI offers. It is not
- * write authorization: nothing authorizes a write to a room doc today, so a
- * modified client ignores every function in this file and writes the Yjs
- * record anyway. The gate becomes real at the keyed-room-id step, when write
- * authority becomes node-enforced grant-set membership. Until then, read
- * every check here as "should this client offer the action", never as
- * "can this peer do it".
+ * write authorization: a modified client ignores every function in this file
+ * and writes the Yjs record anyway. So read every check here as "should this
+ * client offer the action", never as "can this peer do it".
+ *
+ * ✍️ What the others hold it to is roomChanges.ts: whoever may build signs what
+ * they change in a room, and every game puts back what nobody signed who could.
+ * That covers the furniture, doors, windows and wall coverings, the room's name
+ * and theme, the racks' rules and who gets in. Everything else that
+ * canEditRoom() opens still rests on this file alone.
  */
 
 /** 🔏 Whose the room is by its signed deed (roomDeedDoc.ts deedOwnerIn), which

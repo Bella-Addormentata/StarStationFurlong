@@ -241,9 +241,11 @@ const FITS: { [K in Line['k']]: (line: Record<string, unknown>) => boolean } = {
   lent: ({ room, name, deed, on }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && typeof on === 'boolean',
 };
 const KINDS = new Map(Object.entries(FITS));
+/** (One of a kind that a later game knows is left as it is, and says nothing here.) */
+export const isKnownKind = ({ k }: Line): boolean => KINDS.has(k);
 
 /** A line as something written down has it; null for what is none. Whether its signature holds is not
- *  looked at. (One of a kind that a later game knows is left as it is, and says nothing here.) */
+ *  looked at. */
 export function asLine(raw: unknown): Line | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const line = raw as Record<string, unknown>;
