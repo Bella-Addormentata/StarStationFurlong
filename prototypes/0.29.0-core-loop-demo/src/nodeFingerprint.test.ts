@@ -23,6 +23,11 @@ describe('parseNodeFingerprint', () => {
     // #231 P6b: the node's card-sharing flag rides when it is a boolean, and only then.
     expect(parseNodeFingerprint({ hex: HEX, base64: B64, port: 4443, share_card: false })).toEqual({ hex: HEX, base64: B64, port: 4443, chia_net: TESTNET11, share_card: false });
     expect(parseNodeFingerprint({ hex: HEX, base64: B64, port: 4443, share_card: 'no' })?.share_card).toBeUndefined();
+    // 🧪 A node that plays a player for a test says so; anything else is a player's node.
+    expect(parseNodeFingerprint({ hex: HEX, base64: B64, port: 4443, unlisted: true })).toEqual({ hex: HEX, base64: B64, port: 4443, chia_net: TESTNET11, unlisted: true });
+    for (const said of [false, 'true', 1, null]) {
+      expect(parseNodeFingerprint({ hex: HEX, base64: B64, port: 4443, unlisted: said })).toEqual({ hex: HEX, base64: B64, port: 4443, chia_net: TESTNET11 });
+    }
   });
 
   it('keeps the node\'s receive address only in the shape of a testnet11 address (🏦 Bank app RECEIVE)', () => {

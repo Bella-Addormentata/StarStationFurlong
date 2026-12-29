@@ -35,6 +35,7 @@ import {
   needsRefile,
   noteRoomHeld,
   readHolderHints,
+  reachesOnlyItself,
   readHolders,
   resetRoomHoldersForTest,
   roomHeldBy,
@@ -130,6 +131,30 @@ describe('the signed record', () => {
     expect(holderNodeFromWire(rec)).toEqual(rec);
   });
 
+  it('names no route that leads only to the computer itself: 127.0.0.1 is everybody’s own', () => {
+    for (const own of ['127.0.0.1:44442', '127.8.9.10:1', '0.0.0.0:44442', '[::1]:44442', '[::]:44442', '[0:0:0:0:0:0:0:1]:5', '[::ffff:127.0.0.1]:44442', '[::FFFF:0.0.0.0]:1', '[::1]', '127.0.0.1']) {
+      expect(reachesOnlyItself(own), own).toBe(true);
+    }
+    for (const other of ['192.168.1.5:44442', '10.0.0.127:44442', '203.0.113.5:44442', '1.127.0.0:1', '[2001:db8::1]:44442', '[fe80::1]:44442', '[::2]:44442', '[1::]:44442', '[::1:0]:44442',
+      '[::ffff:203.0.113.5]:44442', 'localhost:44442', 'not an address', '', '[::1', '[1::2::3]:4']) {
+      expect(reachesOnlyItself(other), other).toBe(false);
+    }
+    // A node that started with no network advertises nothing else: its owner's record names no address then.
+    const offline = { irohDirectAddrs: ['127.0.0.1:44442', '[::1]:44442'] };
+    const alone = signHolderNode(ROOM, hint(node('a'), offline), NOW, ann)!;
+    expect(alone.addrs).toBeUndefined();
+    expect(readHolderHints(entries([ann, alone]), { roomId: ROOM, now: NOW })).toEqual([{ irohNodeId: node('a'), irohRelayUrls: undefined, irohDirectAddrs: undefined }]);
+    // Beside real addresses it is left out, and takes none of their six places.
+    const home = { irohDirectAddrs: ['127.0.0.1:44442', '192.168.1.5:44442', '203.0.113.5:44442', '0.0.0.0:44442', '[2001:db8::5]:44442'] };
+    expect(signHolderNode(ROOM, hint(node('a'), home), NOW, ann)!.addrs).toEqual(['192.168.1.5:44442', '203.0.113.5:44442', '[2001:db8::5]:44442']);
+    const many = { irohDirectAddrs: ['127.0.0.1:44442', ...Array.from({ length: 6 }, (_, i) => `192.168.1.${i + 1}:44442`)] };
+    expect(signHolderNode(ROOM, hint(node('a'), many), NOW, ann)!.addrs).toHaveLength(6);
+    // A record that names it, from before, is still read as it was signed: the node sends nothing there.
+    const before = { v: 1 as const, node: node('a'), addrs: ['127.0.0.1:44442'], at: NOW };
+    const old = { ...before, sig: ann.sign(holderNodeSignBytes(ROOM, ann.pub, before)) };
+    expect(readHolderHints(entries([ann, old]), { roomId: ROOM, now: NOW })).toEqual([{ irohNodeId: node('a'), irohRelayUrls: undefined, irohDirectAddrs: ['127.0.0.1:44442'] }]);
+  });
+
   it('keeps the co-host record’s signed bytes, so an older build’s record still counts', () => {
     const rec = { v: 1 as const, node: node('a'), relays: ['https://r1'], at: NOW };
     expect(new TextDecoder().decode(holderNodeSignBytes(ROOM, 'pub-x', rec))).toBe(
@@ -223,6 +248,17 @@ describe('refiling', () => {
     const without = at(NOW + 1000);
     expect(needsRefile(withAddrs, without, NOW + 1000)).toBe(true);
     expect(needsRefile(at(NOW), at(NOW + 1000, { irohDirectAddrs: ['1.1.1.1:1'] }), NOW + 1000)).toBe(false);
+  });
+
+  it('takes 127.0.0.1 out of an owner’s record from before at once, where the node has nothing else to name', () => {
+    const before = { v: 1 as const, node: node('a'), addrs: ['127.0.0.1:44442'], at: NOW };
+    const stored = { ...before, sig: ann.sign(holderNodeSignBytes(ROOM, ann.pub, before)) };
+    expect(needsRefile(stored, at(NOW + 1000, { irohDirectAddrs: ['127.0.0.1:44442'] }), NOW + 1000)).toBe(true);
+    // Where it has real addresses by now, they come at the hourly pace, as any new address does.
+    const next = (t: number) => at(t, { irohDirectAddrs: ['127.0.0.1:44442', '192.168.1.5:44442'] });
+    expect(next(NOW + 1000).addrs).toEqual(['192.168.1.5:44442']);
+    expect(needsRefile(stored, next(NOW + 1000), NOW + 1000)).toBe(false);
+    expect(needsRefile(stored, next(NOW + ADDRS_REFRESH_MS), NOW + ADDRS_REFRESH_MS)).toBe(true);
   });
 });
 
