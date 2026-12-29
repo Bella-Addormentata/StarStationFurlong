@@ -26,6 +26,11 @@
  * stops, or one in a rack that is marked OUT, and it leaves them shut. It sets them down in racks,
  * and nowhere else. What a crate pays goes to the owner of the ferry.
  *
+ * ⛏️ Where mining robots fill the crates (hoppers.ts), one that is sent nowhere waits until it is full,
+ * and empty ones are wanted: those that come to an outpost go in a rack that is marked OUT first, to
+ * be filled there. A ferry that digs itself keeps its empty ones, and takes some along out of the
+ * racks marked OUT, as many as it can fill.
+ *
  * All of it works on any two docs, not on those that are bound: the background program does it too.
  * Pinned by loaderDoc.test.ts, and with several computers that lose touch by loaderRandom.test.ts.
  */
@@ -33,7 +38,7 @@
 import type * as Y from 'yjs';
 import { comesOff, isWanted, loadOf, unloadOf } from './cargoOrders';
 import type { CargoStop, IsIn } from './cargoOrders';
-import { asCrateCount, asCrateLabel, asNamed, isCrate, noCount, payIdOf } from './crates';
+import { CRATE_LIMIT, asCrateCount, asCrateLabel, asNamed, isCrate, noCount, payIdOf } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
 import { cratesIn, noteBack } from './cratesDoc';
 import type { Cargo } from './cargo';
@@ -106,6 +111,8 @@ export interface Load {
   lacks?: 'here' | 'aboard';
   /** When the last one was taken up that is set down here, ms: whoever is here sees a robot bring it. */
   brings?: number;
+  /** There is something left for robots to move here: it doesn't leave in the middle of that. */
+  busy?: true;
 }
 
 const haulsOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('hauls');
@@ -135,15 +142,21 @@ export function haulsIn(doc: Y.Doc): Array<Haul & { id: string }> {
 
 /** What a room has down of a ferry's load, or null. */
 export function loadNoted(doc: Y.Doc, ship: string): Load | null {
-  const { stay, units, limit, full, lacks, brings } = (haulsOf(doc).get(`stay:${ship}`) ?? {}) as Partial<Record<keyof Load, unknown>>;
+  const { stay, units, limit, full, lacks, brings, busy } = (haulsOf(doc).get(`stay:${ship}`) ?? {}) as Partial<Record<keyof Load, unknown>>;
   return typeof stay === 'string' && Number.isFinite(units) && Number.isFinite(limit)
-    ? { stay, units: units as number, limit: limit as number, full: full === true, ...((lacks === 'here' || lacks === 'aboard') && { lacks }), ...(Number.isSafeInteger(brings) && { brings: brings as number }) } : null;
+    ? { stay, units: units as number, limit: limit as number, full: full === true, ...((lacks === 'here' || lacks === 'aboard') && { lacks }), ...(Number.isSafeInteger(brings) && { brings: brings as number }), ...(busy === true && { busy }) } : null;
 }
 
 /** Can the ferry take no more at this stay, by its own doc? */
 export function isFull({ room, doc }: Side, stay: string): boolean {
   const [noted, { units, limit }] = [loadNoted(doc, room), loadIn(doc)];
   return units >= limit || (noted?.stay === stay && noted.full);
+}
+
+/** Do robots here still have something to move at this stay, by its own doc? */
+export function isBusy({ room, doc }: Side, stay: string): boolean {
+  const noted = loadNoted(doc, room);
+  return noted?.stay === stay && noted.busy === true;
 }
 
 /** The robots that load at this room's gates. */
@@ -210,16 +223,29 @@ export interface LoaderLook {
 
 const older = (a: Lot, b: Lot): number => (a.label.to?.at ?? a.label.at) - (b.label.to?.at ?? b.label.at) || (a.id < b.id ? -1 : 1);
 
+/** ⛏️ Do robots here fill the crates? */
+const digsIn = (doc: Y.Doc): boolean => robotsWorkingOn(doc, 'dig').size > 0;
+const isEmpty = ({ ore, label }: Lot): boolean => oreTotal(ore) === 0 && !goesTo(label);
+/** ⛏️ Is this ferry on its way to dig? */
+const goesDigging = ({ next }: Pick<LoaderView, 'next'>): boolean => next.some((stop) => loadOf(stop) === 'dig');
+
 /** The crates in the station's module that the ferry would take along, those that are sent
  *  somewhere first, the oldest before the others. */
-export function waitingFor({ here, ship, stay, next, isIn, before }: LoaderView, yard = yardIn(here)): Lot[] {
+export function waitingFor({ here, ship, stay, next, isIn, before }: LoaderView, yard = yardIn(here), aboard = yardIn(ship)): Lot[] {
   if (!stay || loadOf(stay.stop) === 'none') return [];
   // (What it has just set down here stays here.)
   const brought = new Set(haulsIn(ship.doc).filter((haul) => haul.stay === stay.name).map(({ as }) => as));
   const goes = (lot: Lot, to: readonly CargoStop[]): boolean => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn);
-  return yard.lots
-    .filter((lot) => !brought.has(lot.id) && goes(lot, next) && !before.some((stops) => goes(lot, stops)))
+  const isReady = digsIn(here.doc) ? (lot: Lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
+  const all = yard.lots
+    .filter((lot) => !brought.has(lot.id) && isReady(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops)))
     .sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
+  if (!goesDigging({ next }) || digsIn(here.doc)) return all;
+  // (On their way there already, or aboard.)
+  const has = aboard.lots.filter(isEmpty).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
+  const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has);
+  const empties = yard.lots.filter((lot) => lot.out && isEmpty(lot) && !brought.has(lot.id)).sort(older).slice(0, more);
+  return [...all.filter((lot) => !isEmpty(lot)), ...empties];
 }
 
 /** What it says on a crate that a robot takes up. (One that had arrived goes on from there as any
@@ -275,14 +301,18 @@ export function loaderLook(view: LoaderView): LoaderLook {
   const free = robots - onWay.length;
   const [toHere, toShip] = [here, ship].map(({ room }) => onWay.filter(({ to }) => to === room));
   const order = unloadOf(stay.stop);
-  const off = aboard.lots.filter(({ label }) => comesOff(label, stay.stop, isIn)).sort(older).map((lot): { lot: Lot; racks: Racks } => {
+  const keeps = goesDigging(view);
+  // (What was taken aboard here stays aboard, though everything is unloaded.)
+  const loaded = new Set(haulsIn(here.doc).filter((haul) => haul.to === ship.room && haul.stay === stay.name).map(({ as }) => as));
+  const off = aboard.lots.filter((lot) => !loaded.has(lot.id) && comesOff(lot.label, stay.stop, isIn) && !(keeps && isEmpty(lot))).sort(older).map((lot): { lot: Lot; racks: Racks } => {
+    if (isEmpty(lot) && digsIn(here.doc)) return { lot, racks: 'any' };
     const isHere = goesTo(lot.label) !== null && isIn(stay.stop, goesTo(lot.label)!);
     return { lot, racks: order !== 'pass' || isHere ? 'in' : goesTo(lot.label) ? 'any' : 'out' };
   });
   const next = off.find(({ racks }) => freeFor(yard, racks) > toHere.length);
   const load = loadIn(ship.doc);
   units += load.units;
-  const waits = waitingFor(view, yard);
+  const waits = waitingFor(view, yard, aboard);
   const berths = freeFor(aboard, 'any') - toShip.length;
   const fits = berths > 0 ? waits.find(({ ore }) => units + oreTotal(ore) <= load.limit) : undefined;
 
@@ -290,7 +320,7 @@ export function loaderLook(view: LoaderView): LoaderLook {
   const noted: Load = {
     stay: stay.name, units, limit: load.limit, full: units >= load.limit || (waits.length > 0 && !fits),
     ...(off.length > 0 && !next && toHere.length === 0 ? { lacks: 'here' as const } : waits.length > 0 && aboard.racks.length === 0 ? { lacks: 'aboard' as const } : {}),
-    ...(brings > 0 && { brings }),
+    ...(brings > 0 && { brings }), ...((onWay.length > 0 || next || fits) && { busy: true as const }),
   };
   for (const side of sides) {
     if (JSON.stringify(loadNoted(side.from.doc, ship.room)) !== JSON.stringify(noted)) return step(side.in, `load ${JSON.stringify(noted)}`, () => haulsOf(side.from.doc).set(`stay:${ship.room}`, noted));

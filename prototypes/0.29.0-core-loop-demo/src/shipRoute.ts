@@ -135,8 +135,8 @@ import {
 import type { FlightRecord, Meters } from './shipDoc';
 import { isUsableOrbit } from './orbits';
 import { localStationId } from './stationDirectory';
-import { MAX_ORBIT_SLOTS, planetById } from './stations';
-import type { StationOrbit } from './stations';
+import { MAX_ORBIT_SLOTS, adriftPlace, planetById, siteAt } from './stations';
+import type { DigSite, StationOrbit } from './stations';
 
 // ── Stored shapes (A1, A9.6) ─────────────────────────────────────────────────
 
@@ -165,14 +165,26 @@ export interface RouteStop extends CargoOrders {
   /** Copied on save: the timetable plans from these, never from this game's
    *  station list. */
   planetId: string;
+  /** SITE_SLOT at a `site`. */
   orbitSlot: number;
   /** 🎚️ Copied on save too: the station's altitude orbit, when it flies one
    *  other than its slot's (stations.StationRecord.orbit). */
   orbit?: StationOrbit;
-  berth: RouteBerth;
+  /** ⛏️ Somewhere to dig instead of a station (digSites.ts): the Silent Ring, or
+   *  the moon of `planetId`. `stationId` is that place's own id (stations.siteAt). */
+  site?: DigSite;
+  /** Where it docks. Every station has one; at a site it is the gate of an
+   *  outpost there (outpost.ts), and without one the ferry only waits among the
+   *  rocks. */
+  berth?: RouteBerth;
   /** 30 to 600: the MINIMUM time at the berth. */
   waitSecs: number;
 }
+
+/** ⛏️ The slot of a stop at a site, which is in none. It also keeps a game from
+ *  before there were such stops from reading the route at all: it would take the
+ *  site for a station in orbit, and come to other times than everybody else. */
+export const SITE_SLOT = -1;
 
 export type RouteShape = 'loop' | 'backAndForth';
 
@@ -186,7 +198,7 @@ export interface ShipRoute {
   shipPort: string;
   /** The robot captain (its charging dock's item id); absent = people only. */
   robotDockId?: string;
-  /** Choice 4 (b): full tanks on each arrival at stops[0]. */
+  /** Choice 4 (b): full tanks on each arrival at the first stop (pilotRoute.homeStopOf). */
   homeRefuel?: boolean;
   /** Set on START; absent = not running. Also the run id. */
   startedAt?: number;
@@ -207,8 +219,8 @@ export const MAX_WAIT_SECS = 600;
 export type RoutePilot = 'robot' | 'person';
 export const ROUTE_PILOTS: readonly RoutePilot[] = ['robot', 'person'];
 
-export type CheckpointKind = 'start' | 'hold' | 'dock' | 'skip' | 'go' | 'helm' | 'pause' | 'fuel';
-export const CHECKPOINT_KINDS: readonly CheckpointKind[] = ['start', 'hold', 'dock', 'skip', 'go', 'helm', 'pause', 'fuel'];
+export type CheckpointKind = 'start' | 'hold' | 'dock' | 'dig' | 'skip' | 'go' | 'helm' | 'pause' | 'fuel';
+export const CHECKPOINT_KINDS: readonly CheckpointKind[] = ['start', 'hold', 'dock', 'dig', 'skip', 'go', 'helm', 'pause', 'fuel'];
 
 /** Every entry: its stay (from the key), when its writer saw the event (its
  *  own clock), and the stop's station id (the reader's stop check). */
@@ -249,6 +261,21 @@ export interface DockCheckpoint extends CheckpointCommon {
   /** 📦 It stays on until it is full (cargoOrders.ts), and has waited for that since then. Additive:
    *  an older reader goes by the departure alone, which is as good. */
   loads?: number;
+}
+/** ⛏️ The ferry stays among the rocks until its robots are done (digStop.ts).
+ *  Written as soon as it is on its way there, so that it stays that long also
+ *  when there is no computer left on to see it arrive, and again whenever they
+ *  turn out to be done at another time. */
+export interface DigCheckpoint extends CheckpointCommon {
+  kind: 'dig';
+  /** When it arrives, or did. */
+  stayStart: number;
+  /** When they are done: it leaves at the first window after that. */
+  until: number;
+  departAt: number;
+  arriveAt: number;
+  /** 🧭 The pilot the writer derived for the leg leaving this stay. */
+  pilot?: RoutePilot;
 }
 /** 🚀 Why a stay is skipped, for the robot captain's line (design §4):
  *  every gate `gone` (the berth door or its port was removed), every gate
@@ -303,6 +330,7 @@ export type RouteCheckpoint =
   | StartCheckpoint
   | HoldCheckpoint
   | DockCheckpoint
+  | DigCheckpoint
   | SkipCheckpoint
   | GoCheckpoint
   | HelmCheckpoint
@@ -366,14 +394,16 @@ export function routeStopFromWire(v: unknown): RouteStop | null {
   if (!isPlainObject(v)) return null;
   if (!isId(v.stationId) || !isId(v.planetId)) return null;
   if (!(typeof v.name === 'string' && v.name.length > 0 && v.name.length <= MAX_NAME_LEN)) return null;
+  const site = v.site === 'ring' || v.site === 'moon' ? v.site : undefined;
+  if (v.site !== undefined && !site) return null;
   const slot = v.orbitSlot;
-  if (!(typeof slot === 'number' && Number.isInteger(slot) && slot >= 0 && slot < MAX_ORBIT_SLOTS)) return null;
+  if (site ? slot !== SITE_SLOT || v.stationId !== siteAt(site, v.planetId) || adriftPlace(v.stationId)?.planetId !== v.planetId : !(typeof slot === 'number' && Number.isInteger(slot) && slot >= 0 && slot < MAX_ORBIT_SLOTS)) return null;
   const wait = v.waitSecs;
   if (!(typeof wait === 'number' && Number.isFinite(wait) && wait >= MIN_WAIT_SECS && wait <= MAX_WAIT_SECS)) return null;
-  const berth = routeBerthFromWire(v.berth);
-  if (!berth) return null;
+  const berth = v.berth === undefined && site ? undefined : routeBerthFromWire(v.berth);
+  if (berth === null) return null;
   let orbit: StationOrbit | undefined;
-  if (v.orbit !== undefined) {
+  if (v.orbit !== undefined && !site) {
     const o = v.orbit;
     if (!(isPlainObject(o) && typeof o.radiusKm === 'number' && Number.isFinite(o.radiusKm) && o.radiusKm > 0
       && typeof o.phase0 === 'number' && Number.isFinite(o.phase0) && Math.abs(o.phase0) <= 2 * Math.PI)) return null;
@@ -383,7 +413,8 @@ export function routeStopFromWire(v: unknown): RouteStop | null {
     if (!isUsableOrbit(planetById(v.planetId), orbit)) return null;
   }
   return {
-    stationId: v.stationId, name: v.name, planetId: v.planetId, orbitSlot: slot, ...(orbit ? { orbit } : {}), berth, waitSecs: wait,
+    stationId: v.stationId, name: v.name, planetId: v.planetId, orbitSlot: slot as number, ...(orbit ? { orbit } : {}), ...(site ? { site } : {}),
+    ...(berth ? { berth } : {}), waitSecs: wait,
     ...asCargoOrders(v),
   };
 }
@@ -434,14 +465,17 @@ export function routeToWire(route: ShipRoute): Record<string, unknown> {
       planetId: s.planetId,
       orbitSlot: s.orbitSlot,
       ...(s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {}),
-      berth: {
-        roomId: s.berth.roomId,
-        farDoor: s.berth.farDoor,
-        ...(s.berth.farWall !== undefined ? { farWall: s.berth.farWall } : {}),
-        ...(s.berth.farLateral !== undefined ? { farLateral: s.berth.farLateral } : {}),
-        ...(s.berth.gate !== undefined ? { gate: s.berth.gate } : {}),
-        anyGate: s.berth.anyGate,
-      },
+      ...(s.site ? { site: s.site } : {}),
+      ...(s.berth ? {
+        berth: {
+          roomId: s.berth.roomId,
+          farDoor: s.berth.farDoor,
+          ...(s.berth.farWall !== undefined ? { farWall: s.berth.farWall } : {}),
+          ...(s.berth.farLateral !== undefined ? { farLateral: s.berth.farLateral } : {}),
+          ...(s.berth.gate !== undefined ? { gate: s.berth.gate } : {}),
+          anyGate: s.berth.anyGate,
+        },
+      } : {}),
       waitSecs: s.waitSecs,
       ...asCargoOrders(s),
     })),
@@ -540,6 +574,14 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
         ...(v.pilot !== undefined ? { pilot: v.pilot as RoutePilot } : {}),
         ...(v.resume === true ? { resume: true as const } : {}),
         ...(isTime(v.loads) && v.loads <= v.at ? { loads: v.loads } : {}),
+      };
+    }
+    case 'dig': {
+      if (!isTime(v.stayStart) || !isTime(v.until) || !times()) return null;
+      if (v.pilot !== undefined && !isPilot(v.pilot)) return null;
+      return {
+        kind, ...common, stayStart: v.stayStart, until: v.until, departAt: v.departAt as number, arriveAt: v.arriveAt as number,
+        ...(v.pilot !== undefined ? { pilot: v.pilot as RoutePilot } : {}),
       };
     }
     case 'skip': {

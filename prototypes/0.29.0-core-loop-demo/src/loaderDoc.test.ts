@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cratesIn } from './cratesDoc';
 import { payIdOf } from './crates';
 import { layoutIn } from './furnitureDoc';
-import { BACK_MS, HAUL_MS, KEEP_MS, haulsIn, isFull, loadNoted, loaderLook } from './loaderDoc';
+import { BACK_MS, HAUL_MS, KEEP_MS, haulsIn, isBusy, isFull, loadNoted, loaderLook } from './loaderDoc';
 import type { LoaderView } from './loaderDoc';
 import { BO, CAPTAIN, T0, addCrate, addRack, iron, label, pickUp, rooms, standing, stop, view } from './loaderTestKit';
 import { loadIn } from './robotDigDoc';
@@ -64,6 +64,23 @@ describe('loading', () => {
     expect(isFull(of.ship, '1:1')).toBe(false);
     addCrate(of.ship, 'crate-more', label(), iron(10));
     expect(isFull(of.ship, '1:1')).toBe(true);
+  });
+
+  it('says for as long as there is something to move', () => {
+    const of = rooms();
+    addCrate(of.ship, 'crate-a', label('port'), iron(30));
+    addCrate(of.here, 'crate-b', label('mine'), iron(30));
+    work(of, {}, 4);
+    expect([loadNoted(of.here.doc, 'ferry')!.busy, isBusy(of.ship, '1:0'), isBusy(of.ship, '1:1')]).toEqual([true, true, false]);
+    work(of);
+    expect([standing(of.here).length, standing(of.ship).length]).toEqual([1, 1]);
+    expect(isBusy(of.ship, '1:0')).toBe(false);
+    // Nobody waits for what has nowhere to go.
+    const none = rooms();
+    none.here.doc.getMap('furniture').delete('rack-1');
+    addCrate(none.ship, 'crate-a', label('port'), iron(30));
+    work(none);
+    expect([loadNoted(none.here.doc, 'ferry')!.lacks, isBusy(none.ship, '1:0')]).toEqual(['here', false]);
   });
 
   it('is full where there is no rack aboard for what waits, and says so', () => {
@@ -156,6 +173,21 @@ describe('unloading', () => {
     expect(standing(of.here)).toEqual([[30, 'mine', 'rack-1:0']]);
     expect(taken(work(of, { stay: { name: '1:2', stop: stop(PORT) } }, 60, T0 + 600_000))).toEqual(['here take']);
     expect(standing(of.ship)).toEqual([[30, 'mine', 'rack-s:0']]);
+  });
+
+  it('unloads everything that it came with, and not what it takes along from here', () => {
+    const of = rooms();
+    addRack(of.here, 'rack-out', true, 4);
+    addCrate(of.ship, 'crate-a', label(), iron(10));
+    addCrate(of.here, 'crate-b', label('mine'), iron(20));
+    addCrate(of.here, 'crate-c', label(), iron(30), 'rack-out:0');
+    for (const unload of ['all', 'pass'] as const) {
+      const stay = { name: unload, stop: stop(PORT, { unload }) };
+      const next = [stop('mine', { unload: 'all' })];
+      work(of, { stay, next }, 300, unload === 'all' ? T0 : T0 + 900_000);
+      if (unload === 'all') expect([standing(of.ship).map(([units]) => units).sort(), standing(of.here).map(([units]) => units)]).toEqual([[20, 30], [10]]);
+      else expect(standing(of.ship)).toHaveLength(0);
+    }
   });
 
   it('passes one without an address on into a rack marked OUT only, and one that arrived never', () => {

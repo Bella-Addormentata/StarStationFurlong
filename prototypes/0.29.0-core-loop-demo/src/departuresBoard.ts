@@ -305,7 +305,7 @@ export function ferryRow(ferry: DepartureFerry, here: BoardHere, now: number, ca
   const f = routeFlightAt(route, checkpoints, liveDock, now, ferry.capacity, cache);
   if (!f) return null;
   const name = (i: number) => route.stops[i]?.name ?? '?';
-  const stopGate = (i: number) => route.stops[i]?.berth.gate;
+  const stopGate = (i: number) => route.stops[i]?.berth?.gate;
   const row = (dir: 'to' | 'from', place: string, gate: number | undefined, r: StayReading): DepartureRow => ({
     shipRoomId: ferry.shipRoomId,
     ferry: ferry.name,
@@ -590,8 +590,8 @@ export function routePortGate(
   farDoor: string | undefined,
   gateOf: (roomId: string, doorId: string | undefined) => number | undefined,
 ): number | undefined {
-  const own = farRoom === stop.berth.roomId && (farDoor === undefined || farDoor === stop.berth.farDoor);
-  return gateOf(farRoom, farDoor ?? (own ? stop.berth.farDoor : undefined)) ?? (own ? stop.berth.gate : undefined);
+  const own = farRoom === stop.berth?.roomId && (farDoor === undefined || farDoor === stop.berth.farDoor) ? stop.berth : undefined;
+  return gateOf(farRoom, farDoor ?? own?.farDoor) ?? own?.gate;
 }
 
 /**
@@ -622,18 +622,18 @@ export function routeSummaryFields(
   if (route.startedAt !== undefined) out.routeRun = route.startedAt;
   const news = newestRouteNews(checkpoints);
   if (news > 0) out.routeNews = news;
-  if (next) out.nextStopRoom = next.berth.roomId;
+  if (next?.berth) out.nextStopRoom = next.berth.roomId;
   if (f.paused) {
     out.routeStatus = 'paused';
     return out;
   }
   if (f.status !== 'docked') {
     out.routeStatus = 'on-time';
-    if (next?.berth.gate !== undefined) out.gate = next.berth.gate;
+    if (next?.berth?.gate !== undefined) out.gate = next.berth.gate;
     return out;
   }
   const r = stayReading(route, f, checkpoints, dock !== null, now);
-  const gate = dock?.gate ?? route.stops[f.stopIndex]?.berth.gate;
+  const gate = dock?.gate ?? route.stops[f.stopIndex]?.berth?.gate;
   if (gate !== undefined) out.gate = gate;
   if (f.departsAt !== null) out.departAt = f.departsAt;
   out.routeStatus = statusToWire(r.status);

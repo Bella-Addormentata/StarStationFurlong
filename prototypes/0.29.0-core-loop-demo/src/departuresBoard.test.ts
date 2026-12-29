@@ -87,7 +87,7 @@ function ferry(route: ShipRoute, checkpoints: RouteCheckpoint[], name = 'Ferry O
 function boardAt(i: number, docks: BoardDock | readonly BoardDock[] | null = null): BoardHere {
   const list: readonly BoardDock[] = docks === null ? [] : 'dockedAt' in docks ? [docks] : docks;
   return {
-    isHere: (s) => s.berth.roomId === `room-${i}`,
+    isHere: (s) => s.berth!.roomId === `room-${i}`,
     docksOf: (ship) => (ship === SHIP ? list : []),
   };
 }
@@ -320,7 +320,7 @@ describe('the board', () => {
   it('lists every ferry soonest first, or only its gate’s', () => {
     const second = ferry(other, [s2], 'Ferry Two', 'ship-room-2');
     const here: BoardHere = {
-      isHere: (st) => st.berth.roomId === 'room-0',
+      isHere: (st) => st.berth!.roomId === 'room-0',
       docksOf: (ship) => (ship === SHIP ? [{ dockedAt: T0 + SEC, gate: 1 }] : ship === 'ship-room-2' ? [{ dockedAt: T0 + MIN, gate: 3 }] : []),
     };
     const now = T0 + 70 * SEC;
@@ -562,7 +562,7 @@ describe('the route fields of the ferry’s own summary', () => {
     expect(routePortGate(st, 'room-0b', 'y-', (r, d) => (r === 'room-0b' && d === 'y-' ? 4 : undefined))).toBe(4);
     expect(routePortGate(st, 'room-0', 'x+', () => 7)).toBe(7);
     // …the live number first, for an older record too (by the berth's door).
-    expect(routePortGate(st, 'room-0', undefined, (r, d) => (r === 'room-0' && d === st.berth.farDoor ? 6 : undefined))).toBe(6);
+    expect(routePortGate(st, 'room-0', undefined, (r, d) => (r === 'room-0' && d === st.berth!.farDoor ? 6 : undefined))).toBe(6);
   });
 
   it('in flight: on time to the next stop’s gate; paused; nothing once over', () => {

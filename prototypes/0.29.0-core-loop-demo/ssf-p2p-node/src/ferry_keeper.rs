@@ -102,12 +102,12 @@ impl Kind {
         match self {
             Kind::Gate => &[
                 "atlas", "crates", "departures", "doorLayout", "doorPolicy", "doors", "exterior", "ferryBerths", "floorPlan", "furniture",
-                "hauls", "moduleBuild", "moves", "racks", "robot", "roomInfo", "ship", "shipSummaries", "stationKeeping", "stationMoves",
-                "stationSummaries", "swaps",
+                "hauls", "moduleBuild", "moves", "oreDig", "oreRobots", "players", "racks", "robot", "roomInfo", "ship", "shipSummaries",
+                "stationKeeping", "stationMoves", "stationSummaries", "swaps",
             ],
             Kind::Ferry => &[
                 "crates", "doorLayout", "doorPolicy", "doors", "exterior", "floorPlan", "furniture", "hauls", "moduleBuild", "moves",
-                "oreRobots", "players", "racks", "roomInfo", "ship", "stationKeeping", "stationMoves", "stationSummaries", "swaps",
+                "oreDig", "oreRobots", "players", "racks", "robot", "roomInfo", "ship", "stationKeeping", "stationMoves", "stationSummaries", "swaps",
             ],
             Kind::Stop => &["departures"],
         }
@@ -116,8 +116,8 @@ impl Kind {
     /// The ones that take a write of the keeper's: `WRITES` in the bundle.
     fn writes(self) -> &'static [&'static str] {
         match self {
-            Kind::Gate => &["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves"],
-            Kind::Ferry => &["crates", "doors", "furniture", "hauls", "moves", "ship"],
+            Kind::Gate => &["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots"],
+            Kind::Ferry => &["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "ship"],
             Kind::Stop => &["departures"],
         }
     }

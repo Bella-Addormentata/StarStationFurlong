@@ -44,6 +44,7 @@ import {
 } from './dockRules';
 import type { FarDockRequest, FarDockResult } from './docking';
 import { moduleUnderWayIn } from './ferryDoc';
+import { siteOfModule } from './outpost';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
 
 // ── The decision (pure over a doc) ───────────────────────────────────────────
@@ -104,6 +105,10 @@ export function applyFarDockRequest(
   // stop is not: its keeper there docks it.)
   if (moduleUnderWayIn(doc, nowMs)) {
     return { result: { ok: false, reason: 'moving', underWay: true }, wrote: false };
+  }
+  // ⛏️ Among the rocks there is only what flew there and has not left since.
+  if (req.site !== undefined && siteOfModule(doc, nowMs) !== req.site) {
+    return { result: { ok: false, reason: 'moving', away: true }, wrote: false };
   }
   const gate = req.farPlace
     ? doorAtPlace(doc, req.farPlace, req.farDoor)

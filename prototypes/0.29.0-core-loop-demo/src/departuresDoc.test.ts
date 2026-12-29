@@ -601,7 +601,7 @@ describe('where a publish goes', () => {
     expect(publishRoomOrder(route, 3)).toEqual(['room-1', 'room-0', 'room-2']); // back and forth: stay 3 is stop 1
     expect(publishRoomOrder({ ...route, startStop: 2 }, null)).toEqual(['room-2', 'room-0', 'room-1']);
     const shared = running([0, 1]);
-    shared.stops[1] = { ...shared.stops[1], berth: { ...shared.stops[0].berth } };
+    shared.stops[1] = { ...shared.stops[1], berth: { ...shared.stops[0].berth! } };
     expect(publishRoomOrder(shared, 1)).toEqual(['room-0']);
   });
 });

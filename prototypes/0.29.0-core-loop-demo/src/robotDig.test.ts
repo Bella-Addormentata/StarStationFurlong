@@ -216,7 +216,7 @@ describe('the book', () => {
     while (at < start + 150 * MIN) {
       at += Math.floor(draw() * 7 * MIN);
       often = write(often, at, crew, {}, world, ship);
-      expect(digOn(often, at, world)).toEqual({ ...digOn(book, at, world), filled: new Map(), laden: undefined });
+      expect(digOn(often, at, world)).toEqual({ ...digOn(book, at, world), filled: new Map(), laden: undefined, last: undefined });
     }
   });
 

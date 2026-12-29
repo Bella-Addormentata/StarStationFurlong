@@ -115,11 +115,11 @@ function keyParts(key: string): { day: number; player: string } | null {
 }
 
 /** Everyone's records of one day, with whose each is. */
-function recordsOf(day: number): Array<{ player: string; record: DigRecord }> {
+function recordsOf(day: number, map = docAlive() ? digMap : null): Array<{ player: string; record: DigRecord }> {
   const out: Array<{ player: string; record: DigRecord }> = [];
-  if (!docAlive() || !digMap) return out;
+  if (!map) return out;
   let seen = 0;
-  for (const [key, value] of digMap.entries()) {
+  for (const [key, value] of map.entries()) {
     if (++seen > MAX_SCAN) break;
     const parts = keyParts(key);
     if (parts?.day !== day) continue;
@@ -130,10 +130,10 @@ function recordsOf(day: number): Array<{ player: string; record: DigRecord }> {
 }
 
 /** How much of the day's rocks is gone: what all the players cut, and what the
- *  robots took of each seam (robotDigDoc.ts robotsDug). */
-export function readDug(day: number, rocks: ReadonlyArray<{ seams: readonly SeamOre[] }>, byRobots: Readonly<Record<string, number>> = {}): Dug {
+ *  robots took of each seam (robotDigDoc.ts robotsDug). (Of any ship's doc, if one is given.) */
+export function readDug(day: number, rocks: ReadonlyArray<{ seams: readonly SeamOre[] }>, byRobots: Readonly<Record<string, number>> = {}, doc?: Y.Doc): Dug {
   const out = new Map<string, number>();
-  const records = recordsOf(day);
+  const records = recordsOf(day, doc?.getMap('oreDig'));
   for (const seam of rocks.flatMap((r) => r.seams)) {
     const taken = records.reduce((sum, { record }) => sum + (record.n[seam.id] ?? 0), byRobots[seam.id] ?? 0);
     if (taken > 0) out.set(seam.id, Math.min(seam.units, taken));

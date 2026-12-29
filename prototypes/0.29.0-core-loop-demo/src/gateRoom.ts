@@ -13,6 +13,7 @@ import { readAutoFerryGates } from './doorPolicy';
 import { readAllDoorsIfComplete, readDoor, writeDoorRecordTo } from './doorsDoc';
 import { ferryBerthIn, noteFerryBerth } from './ferryBerths';
 import type { GateKeeperDeps } from './gateKeeper';
+import { siteOfModule } from './outpost';
 import { sameStationReader } from './routeKeeper';
 import { releasePlaceOf } from './shipArrival';
 import { pairingAllowedByFlight } from './shipDoc';
@@ -22,7 +23,7 @@ import { dockLockedByMove, towHoldsDock } from './stationMove';
 
 export type GateRoom = Pick<GateKeeperDeps,
   | 'roomId' | 'gates' | 'doors' | 'door' | 'ferries' | 'noted' | 'noteBerth' | 'doorPose' | 'overlap' | 'writeDoor'
-  | 'dockLocked' | 'stationPlace' | 'mayPair' | 'sameStation' | 'towing' | 'publishHere' | 'doc'>;
+  | 'dockLocked' | 'stationPlace' | 'mayPair' | 'sameStation' | 'towing' | 'publishHere' | 'doc' | 'site'>;
 
 export function gateRoom(o: {
   /** The room's id ('' when none) and its doc, the one that is bound. */
@@ -36,6 +37,11 @@ export function gateRoom(o: {
     roomId,
     // 📦 For the robots that load at its gates (gateLoader.ts).
     doc: o.doc,
+    // ⛏️ A ferry that comes to the rocks docks at an outpost that is there.
+    site: (now) => {
+      const doc = o.doc();
+      return doc ? siteOfModule(doc, now) : null;
+    },
     // 🚏🤖 Bounded reads of peer-written maps, null when a peer flooded one:
     // the keeper then does nothing.
     gates: () =>

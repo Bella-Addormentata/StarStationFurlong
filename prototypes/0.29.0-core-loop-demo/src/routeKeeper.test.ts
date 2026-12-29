@@ -29,6 +29,7 @@ import {
   GUARD_BAND_MS,
   HOLD_UNWATCHED_MS,
   ROUTE_ANCHOR_EVERY_STAYS,
+  digCheckpoint,
   dockCheckpoint,
   holdCheckpoint,
   helmCheckpoint,
@@ -76,6 +77,7 @@ import { YjsSync } from './network/YjsSync';
 import { arrivalRefusal, setBerthSeedResolver, type ShipDockingApi } from './shipArrival';
 import { bindShipDoc, holdCastOff, readStationBerth, releaseCastOff, writeFuelLevel } from './shipDoc';
 import {
+  SITE_SLOT,
   installRouteFlight,
   readRouteCheckpoints,
   readRouteFlight,
@@ -85,8 +87,9 @@ import {
   writeRouteCheckpoint,
   writeShipRoute,
 } from './shipRoute';
-import type { HoldCheckpoint, RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
+import type { HoldCheckpoint, RouteBerth, RouteCheckpoint, RouteStop, ShipRoute, StartCheckpoint } from './shipRoute';
 import type { StationBerth } from './stationDirectory';
+import { siteAt } from './stations';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -99,7 +102,8 @@ const CAP = 100;
 
 const seed = (room: string) => `ssf://room#room=${room}`;
 
-function stop(i: number, slot: number, over: Partial<RouteStop> = {}): RouteStop {
+type Berthed = RouteStop & { berth: RouteBerth };
+function stop(i: number, slot: number, over: Partial<Berthed> = {}): Berthed {
   return {
     stationId: `st-${i}`,
     name: `Stop ${i}`,
@@ -567,9 +571,80 @@ describe('📦 a stop where the ferry waits until it is full', () => {
     expect(stepAt(ckpts, leaves + SEC)).toEqual({ kind: 'cast-off', why: 'departure' });
   });
 
+  it('waits for the robots that still have crates to move, at any stop, for ten minutes at most', () => {
+    const at = (ckpts: readonly RouteCheckpoint[], now: number, busy = true) =>
+      keeperStep(view(R, flightAt(R, ckpts, now, live), now, { ...docked, busy }));
+    expect(at([S], S.departAt - 14 * SEC, false)).toMatchObject({ kind: 'idle' });
+    let ckpts: RouteCheckpoint[] = [S];
+    let leaves = S.departAt;
+    for (;;) {
+      const step = at(ckpts, leaves - 14 * SEC);
+      if (step.kind !== 'write') break;
+      expect(step).toMatchObject({ why: 'stay-on', entry: { loads: T0 } });
+      ckpts = [S, step.entry];
+      leaves = (step.entry as { departAt: number }).departAt;
+    }
+    expect(leaves).toBeGreaterThan(S.departAt);
+    expect(leaves).toBeGreaterThanOrEqual(T0 + 10 * MIN);
+    expect(leaves).toBeLessThan(T0 + 20 * MIN);
+    // A full one too, and not for a person who departs.
+    expect(stepAt([F], F.departAt - 14 * SEC, { full: true, busy: true })).toMatchObject({ why: 'stay-on' });
+    const helm = helmCheckpoint(R, 0, { at: T0 + 5 * SEC, pilot: 'person' })!;
+    expect(at([S, helm], S.departAt - 5 * SEC)).toMatchObject({ kind: 'idle' });
+  });
+
   it('leaves the departure to a person at the helm', () => {
     const helm = helmCheckpoint(W, 0, { at: T0 + 5 * SEC, pilot: 'person' });
     expect(stepAt([F, helm!], F.departAt - 5 * SEC)).toMatchObject({ kind: 'idle' });
+  });
+});
+
+describe('⛏️ a stop among the rocks', () => {
+  const rocks = (over: Partial<RouteStop> = {}): RouteStop => {
+    const { berth: _, ...bare } = stop(1, SITE_SLOT, { stationId: siteAt('ring', SOV), site: 'ring', load: 'dig' });
+    return { ...bare, ...over };
+  };
+  const bare = running({ stops: [stop(0, 0), rocks()] });
+  const post = running({ stops: [stop(0, 0), rocks({ berth: { roomId: 'post', farDoor: 'x+', anyGate: true } })] });
+  const start = startOf(bare);
+  const there = start.arriveAt + 20 * SEC;
+  const dig = digCheckpoint(bare, 1, { at: there, stayStart: start.arriveAt, until: start.arriveAt + 30 * MIN, pilot: 'robot' })!;
+  const stepAt = (r: typeof bare, now: number, over: Partial<KeeperView> = {}) => keeperStep(view(r, flightAt(r, [start], now), now, over));
+
+  it('has how long it digs there written on the way, and at the stop, once every so often', () => {
+    const write = { kind: 'write', why: 'dig', entry: dig };
+    for (const now of [start.departAt + 30 * SEC, there]) {
+      expect(stepAt(bare, now, { dig: () => dig })).toEqual(write);
+      expect(stepAt(bare, now, { dig: () => null }).kind).toBe('idle');
+      // Not by a copy of the room that may be old, nor again at once.
+      expect(stepAt(bare, now, { dig: () => dig, old: true }).kind).toBe('idle');
+      const memory = freshKeeperMemory(T0, now === there ? 1 : 0);
+      memory.wroteAt.dig = now - SEC;
+      expect(stepAt(bare, now, { dig: () => dig, memory }).kind).toBe('idle');
+    }
+  });
+
+  it('has nothing to dock at without an outpost, and leaves by the clock', () => {
+    expect(stepAt(bare, there)).toMatchObject({ kind: 'idle' });
+    expect(stepAt(bare, there + 60 * SEC)).toMatchObject({ kind: 'idle' });
+  });
+
+  it('is docked at where there is an outpost, and dug at all the same when that has no gate free', () => {
+    expect(stepAt(post, there)).toEqual({ kind: 'dock' });
+    expect(stepAt(post, there, { dig: () => dig })).toMatchObject({ kind: 'write', why: 'dig' });
+    const f = flightAt(post, [start], there);
+    for (const kind of ['hold', 'skip'] as const) {
+      const passed = keeperAfterPass(view(post, f, there, { memory: { ...freshKeeperMemory(T0, 1), passing: true } }), { legSeq: 1, verdict: { kind } });
+      expect(passed.write).toBeNull();
+      expect(passed.memory.passing).toBe(false);
+    }
+    // One that calls for the crates there waits, as at any station.
+    const calls = running({ stops: [stop(0, 0), rocks({ load: 'waiting', berth: post.stops[1].berth })] });
+    expect(keeperAfterPass(view(calls, flightAt(calls, [start], there), there, { memory: { ...freshKeeperMemory(T0, 1), passing: true } }), { legSeq: 1, verdict: { kind: 'hold' } }).write).toMatchObject({ why: 'hold' });
+  });
+
+  it('never moves', () => {
+    expect(stopStationMoved(rocks(), { planetId: 'planet-aris' })).toBe(false);
   });
 });
 
@@ -913,7 +988,7 @@ describe('a dock pass over the gate list', () => {
   const pass = (docking: ShipDockingApi, over: { mayDock?: () => boolean; stillWanted?: () => boolean } = {}) => runKeeperPass({
     docking,
     route,
-    stop: route.stops[1],
+    stop: route.stops[1] as Berthed,
     station,
     shipRoomId: 'ship-1',
     mayDock: over.mayDock ?? (() => true),
@@ -959,7 +1034,7 @@ describe('a dock pass over the gate list', () => {
     const at = (planetId: string) => runKeeperPass({
       docking: d.api,
       route,
-      stop: route.stops[1],
+      stop: route.stops[1] as Berthed,
       station: { ...station, planetId },
       shipRoomId: 'ship-1',
       mayDock: () => true,
@@ -977,7 +1052,7 @@ describe('a dock pass over the gate list', () => {
 
   it('🎚️ a stop whose station has changed altitude since the route copied it is skipped as gone', async () => {
     const d = fakeDocking(clock);
-    const stop = { ...route.stops[1], orbit: { radiusKm: 8_000, phase0: 0.2 } };
+    const stop = { ...(route.stops[1] as Berthed), orbit: { radiusKm: 8_000, phase0: 0.2 } };
     // The station as the game's directory lists it, orbit and all.
     const listed = (radiusKm: number) => destinationsFromRecords([{
       id: 'st', name: 'ST', planetId: stop.planetId, orbitSlot: stop.orbitSlot, welcomeRoomId: stop.berth.roomId,
@@ -1087,7 +1162,7 @@ describe('the keeper over a running ferry', () => {
   ) => createRouteKeeper({
     docking: () => d.api,
     shipRoomId: () => 'ship-1',
-    sameStation: (s, roomId) => roomId === s.berth.roomId,
+    sameStation: (s, roomId) => roomId === s.berth!.roomId,
     station: () => null,
     note: (o) => notes.push(o),
     clock,
@@ -1312,7 +1387,7 @@ describe('the keeper over a running ferry', () => {
     const gate = new Promise<void>((r) => { release = r; });
     const d = fakeDocking(clock, () => ({ ok: false, reason: 'occupied' }));
     const slow: ShipDockingApi = { ...d.api, dock: async (id, o) => { await gate; return d.api.dock(id, o); } };
-    const keeper = createRouteKeeper({ docking: () => slow, shipRoomId: () => 'ship-1', sameStation: (st, r) => r === st.berth.roomId, station: () => null, clock });
+    const keeper = createRouteKeeper({ docking: () => slow, shipRoomId: () => 'ship-1', sameStation: (st, r) => r === st.berth!.roomId, station: () => null, clock });
     const s = start();
     now = ms(s.departAt + SEC);
     keeper.tick();

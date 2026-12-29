@@ -521,9 +521,9 @@ export function publishRoomOrder(route: ShipRoute, legSeq: number | null): strin
     const first = legSeq === null || !isRouteRunning(route)
       ? (route.startStop ?? 0)
       : stopAt(route, legSeq);
-    add(route.stops[first]?.berth.roomId);
+    add(route.stops[first]?.berth?.roomId);
   }
-  for (const s of route.stops) add(s.berth.roomId);
+  for (const s of route.stops) add(s.berth?.roomId);
   return out;
 }
 

@@ -40,6 +40,8 @@
  *                                                    is over: write `dock`, the
  *                                                    stay goes on to the next
  *                                                    window
+ *   at S, robots still      docked at S              📦 the same, for 10 min
+ *   move its crates                                  at most
  *   at S                    not docked               DOCK PASS through the gate
  *                                                    list (not within 10 s of
  *                                                    departAt, not on a skipped
@@ -124,6 +126,7 @@ import {
   ROUTE_ANCHOR_EVERY_STAYS,
   dockCheckpoint,
   fillsSince,
+  worksSince,
   holdCheckpoint,
   isRouteRunning,
   isTimedCheckpoint,
@@ -133,6 +136,7 @@ import {
   stayOnCheckpoint,
   type RouteFlight,
 } from './pilotRoute';
+import { loadOf } from './cargoOrders';
 import {
   arrivalBerths,
   castOffForDeparture,
@@ -148,6 +152,7 @@ import {
   readRouteFlight,
   readShipRoute,
   writeRouteCheckpoint,
+  type DigCheckpoint,
   type HoldCheckpoint,
   type RouteBerth,
   type RouteCheckpoint,
@@ -242,7 +247,7 @@ export interface KeeperMemory {
   castOff: boolean;
 }
 
-export type KeeperWrite = 'end-hold' | 'restart' | 'renew-hold' | 'hold' | 'skip' | 'anchor' | 'stay-on';
+export type KeeperWrite = 'end-hold' | 'restart' | 'renew-hold' | 'hold' | 'skip' | 'anchor' | 'stay-on' | 'dig';
 
 export function freshKeeperMemory(run: number, legSeq: number): KeeperMemory {
   return {
@@ -289,6 +294,11 @@ export interface KeeperView {
   old?: boolean;
   /** 📦 It can carry no more (gateLoader.ts isFullAt). Absent: false. */
   full?: boolean;
+  /** 📦 Robots have something to move there yet (gateLoader.ts isBusyAt). Absent: false. */
+  busy?: boolean;
+  /** ⛏️ What there is to write of how long its robots dig at the stop that it is at or flies to
+   *  (digStop.ts digEntry). Absent: nothing. */
+  dig?: () => DigCheckpoint | null;
   memory: KeeperMemory;
 }
 
@@ -444,7 +454,7 @@ export type KeeperStep =
   /** Cast off: every dock the ferry has (`departure`, `in-flight`), or only
    *  the route's port, docked at the wrong stop (`wrong-stop`). */
   | { kind: 'cast-off'; why: 'departure' | 'in-flight' | 'wrong-stop' }
-  | { kind: 'write'; why: 'end-hold' | 'restart' | 'renew-hold' | 'anchor' | 'stay-on'; entry: RouteCheckpoint }
+  | { kind: 'write'; why: 'end-hold' | 'restart' | 'renew-hold' | 'anchor' | 'stay-on' | 'dig'; entry: RouteCheckpoint }
   /** Start a dock pass through the gate list. */
   | { kind: 'dock' };
 
@@ -474,13 +484,23 @@ function anchorStep(v: KeeperView): KeeperStep | null {
   return { kind: 'write', why: 'anchor', entry };
 }
 
+/** 📦 Since when it has waited there, if it does for longer: until it is full, or until the robots are
+ *  done with it. */
+const stayingSince = ({ route, flight: f, full, busy }: KeeperView): number | null => fillsSince(route, f, full) ?? worksSince(f, busy);
+
 /** 📦 What it writes to stay on then, once its departure is as near as that. */
 function stayOnStep(v: KeeperView): KeeperStep | null {
   const { flight: f, now, route, memory: mem } = v;
-  const since = fillsSince(route, f, v.full);
+  const since = stayingSince(v);
   if (since === null || now < f.departsAt! - STAY_ON_MS || !mayWrite(mem, 'stay-on', now)) return null;
   const entry = stayOnCheckpoint(route, f.legSeq, { at: now, departsAt: f.departsAt!, since, pilot: 'robot', resume: v.stayResume });
   return entry && entry.departAt > f.departsAt! ? { kind: 'write', why: 'stay-on', entry } : null;
+}
+
+/** ⛏️ What it writes of how long its robots dig, on the way to the rocks or there. */
+function digStep(v: KeeperView): KeeperStep | null {
+  const entry = v.dig && !v.old && mayWrite(v.memory, 'dig', v.now) ? v.dig() : null;
+  return entry && { kind: 'write', why: 'dig', entry };
 }
 
 /**
@@ -502,7 +522,7 @@ export function keeperStep(v: KeeperView): KeeperStep {
       if (f.arrivesAt !== null && now >= f.arrivesAt - CLOCK_AHEAD_MS) return idle('arriving');
       return port.busy ? idle('port-busy') : { kind: 'cast-off', why: 'in-flight' };
     }
-    return idle('in-flight');
+    return digStep(v) ?? idle('in-flight');
   }
 
   // At a stop, with the route's port docked at another stop: undock it first.
@@ -531,7 +551,7 @@ export function keeperStep(v: KeeperView): KeeperStep {
     }
     if (f.ended !== null) return idle('ended');
     if (personDeparts(f)) return idle('person-departs');
-    if (!dueToLeave(f, now)) return stayOnStep(v) ?? anchorStep(v) ?? idle('docked');
+    if (!dueToLeave(f, now)) return stayOnStep(v) ?? digStep(v) ?? anchorStep(v) ?? idle('docked');
     // 🛟 Another pairing this game may not release holds the ferry: no
     // cast-off (it would leave half-docked) and no restart (it would restart
     // every window) until someone with rights lets it go.
@@ -547,10 +567,14 @@ export function keeperStep(v: KeeperView): KeeperStep {
     if (!mayWrite(mem, 'restart', now)) return idle('wrote-recently');
     const entry = dockCheckpoint(route, f.legSeq, {
       at: now, stayStart: now, pilot: f.pilot, ...(v.stayResume === true ? { resume: true } : {}),
-      loads: fillsSince(route, f, v.full) ?? undefined,
+      loads: stayingSince(v) ?? undefined,
     });
     return entry ? { kind: 'write', why: 'restart', entry } : idle('unplannable');
   }
+
+  // ⛏️ Among the rocks, with nothing to dock at.
+  const stop = route.stops[f.stopIndex];
+  if (stop && !stop.berth) return digStep(v) ?? anchorStep(v) ?? idle('docked');
 
   // At this stop, not docked.
   if (f.ended !== null && v.hold) return idle('stopped-in-hold');
@@ -559,6 +583,8 @@ export function keeperStep(v: KeeperView): KeeperStep {
     return { kind: 'write', why: 'renew-hold', entry: renewedHold(v.hold, now) };
   }
   if (f.skipped) return idle('skipped');
+  const dig = digStep(v);
+  if (dig) return dig;
   if (mem.passing) return idle('passing');
   if (f.ended !== null && mem.verdict !== null) return idle('answered');
   if (inGuardBand(f, now)) return idle('guard-band');
@@ -582,10 +608,13 @@ function sameBerth(a: StationBerth, b: StationBerth): boolean {
   return ra !== '' && ra === roomOf(b.address) && (a.farDoor ?? '') === (b.farDoor ?? '');
 }
 
+/** A stop with somewhere to dock: any but one among the rocks (RouteStop.berth). */
+type Berthed = RouteStop & { berth: RouteBerth };
+const isBerthed = (stop: RouteStop | undefined): stop is Berthed => stop?.berth !== undefined;
+
 /** The stop's copied berth as a StationBerth, with the pass `address` this
  *  game holds for its room. */
-export function ownStopBerth(stop: RouteStop, address: string): StationBerth {
-  const b = stop.berth;
+export function ownStopBerth({ berth: b }: Pick<Berthed, 'berth'>, address: string): StationBerth {
   return {
     address,
     farDoor: b.farDoor,
@@ -607,7 +636,7 @@ export function ownStopBerth(stop: RouteStop, address: string): StationBerth {
  * station's answer is the truth — but after every other gate. Pure.
  */
 export function keeperBerths(o: {
-  stop: RouteStop;
+  stop: Pick<Berthed, 'berth'>;
   own: StationBerth | null;
   station: Pick<StationDestination, 'berth' | 'berths'> | null;
   shipRoomId: string;
@@ -757,6 +786,10 @@ export function keeperAfterPass(v: KeeperView, pass: { legSeq: number; verdict: 
   const stillHere = f.status === 'docked' && !f.paused && f.legSeq === pass.legSeq && f.ended === null
     && !f.skipped && v.docks.atStop === null && !inGuardBand(f, now);
   if (!stillHere) return { memory, write: null };
+  // ⛏️ A ferry that came to dig does, whatever becomes of the gate there: it doesn't hold for that,
+  // nor leave at once without it.
+  const stop = route.stops[f.stopIndex];
+  if (stop?.site && loadOf(stop) === 'dig') return { memory, write: null };
   if (pass.verdict.kind === 'hold') {
     if (!v.hold) {
       memory.wroteAt.hold = now;
@@ -836,7 +869,7 @@ export interface KeeperPassDeps {
   /** The docking system, IN KEEPER MODE (createRouteKeeper wraps it). */
   docking: ShipDockingApi;
   route: ShipRoute;
-  stop: RouteStop;
+  stop: Berthed;
   /** The stop's station in this game's directory (🚚 `planetId`: the planet
    *  it orbits now), or null when it is not listed. */
   station: Pick<StationDestination, 'berth' | 'berths' | 'orbit'> & { planetId?: string } | null;
@@ -863,11 +896,12 @@ export interface KeeperPassDeps {
  * station this game does not list, or one listed with no planet. Pure.
  */
 export function stopStationMoved(
-  stop: Pick<RouteStop, 'planetId' | 'orbit'>,
+  stop: Pick<RouteStop, 'planetId' | 'orbit' | 'site'>,
   station: { planetId?: string; orbit?: StationDestination['orbit'] } | null | undefined,
 ): boolean {
   const planetId = station?.planetId;
-  if (planetId === undefined) return false;
+  // ⛏️ (The rocks stay where they are; an outpost says itself whether it is there: outpost.ts.)
+  if (planetId === undefined || stop.site) return false;
   if (planetId !== stop.planetId) return true;
   const live = station?.orbit;
   const copied = stop.orbit;
@@ -1001,6 +1035,10 @@ export interface RouteKeeperDeps {
   offline?: () => boolean;
   /** 📦 Can it carry no more at this stop (gateLoader.ts isFullAt)? Default: no. */
   full?: (route: ShipRoute, flight: RouteFlight) => boolean;
+  /** 📦 Do robots have something to move there yet (gateLoader.ts isBusyAt)? Default: no. */
+  busy?: (route: ShipRoute, flight: RouteFlight) => boolean;
+  /** ⛏️ What there is to write of how long its robots dig (digStop.ts digEntry). Default: nothing. */
+  dig?: (route: ShipRoute, checkpoints: readonly RouteCheckpoint[], flight: RouteFlight, now: number) => DigCheckpoint | null;
   /** 🚚 Is a DEPART casting this ship off under the shared hold
    *  (shipDoc.CastOffHold, a person's at any helm aboard)? Its docks are
    *  that DEPART's until it ends: the keeper docks and casts off nothing
@@ -1024,7 +1062,7 @@ export interface RouteKeeper {
 /** What tells one station from another in a stop of a route. */
 export interface StopPlace {
   stationId: string;
-  berth: Pick<RouteBerth, 'roomId'>;
+  berth?: Pick<RouteBerth, 'roomId'>;
 }
 
 /**
@@ -1043,7 +1081,7 @@ export function sameStationReader<Stop extends StopPlace = RouteStop>(
   const rooms = new Map<string, Set<string>>();
   let atlas: ReturnType<typeof readAtlas> | null = null;
   return (stop, roomId) => {
-    if (!roomId) return false;
+    if (!roomId || !stop.berth) return false;
     if (roomId === stop.berth.roomId) return true;
     const key = `${stop.stationId}|${stop.berth.roomId}`;
     let set = rooms.get(key);
@@ -1072,7 +1110,7 @@ export function directoryStationFor(stop: StopPlace): StationDestination | null 
   const list = listStations();
   const id = localStationId(stop.stationId);
   if (isKnownStation(id)) return list.find((s) => s.id === id) ?? null;
-  const rec = stationForRoom(stop.berth.roomId);
+  const rec = stop.berth ? stationForRoom(stop.berth.roomId) : null;
   return rec ? list.find((s) => s.id === rec.id) ?? null : null;
 }
 
@@ -1203,6 +1241,8 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
       anchorSeq: newestTimedStay(ckpts, f.legSeq),
       old: mayBeOld(since, now, () => says(deps.othersKeep)),
       full: says(() => deps.full?.(route, f) === true),
+      busy: says(() => deps.busy?.(route, f) === true),
+      dig: () => deps.dig?.(route, ckpts, f, now) ?? null,
       memory,
     };
   };
@@ -1242,6 +1282,10 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
     const legSeq = v.flight.legSeq;
     const run = v.route.startedAt;
     const stop = v.route.stops[v.flight.stopIndex];
+    if (!isBerthed(stop)) {
+      mem.passing = false;
+      return;
+    }
     const k = keeperMode(docking);
     const lastVerdict = mem.verdict;
     const sameStation = samePredicate();
@@ -1356,7 +1400,7 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
       const route = readShipRoute();
       if (!isRouteRunning(route)) return true;
       const stop = route.stops[f.stopIndex];
-      if (!stop) return true;
+      if (!isBerthed(stop)) return true;
       const sameStation = samePredicate();
       if (liveBerthDocks().some((d) => sameStation(stop, d.roomId))) return true;
       if (standingHold(readRouteCheckpoints(), f.legSeq)) return true;

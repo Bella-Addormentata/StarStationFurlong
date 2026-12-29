@@ -39,9 +39,12 @@ import { ferryDoorsIn, roomOf } from './ferryDoc';
 import { bindFloorPlan, roomPlanArrived, subscribeFloorPlan } from './floorPlanDoc';
 import { createGateKeeper, type FerrySession, type GateKeeper, type GateKeeperLater } from './gateKeeper';
 import { gateRoom } from './gateRoom';
+import { emptyHoppers } from './hoppers';
+import { outpostStay } from './outpost';
 import {
   bindPlanetSummaryDoc, installKnownPlacesResolver, installTrimResolver, portableStationId, resolveStationAlias,
 } from './planetSummary';
+import { tendRobotDigIn } from './robotDigDoc';
 import { bindShipDoc } from './shipDoc';
 import { bindStationAtlasDoc, readAtlas } from './stationAtlas';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
@@ -60,12 +63,12 @@ export type RoomKind = 'gate' | 'ferry' | 'stop';
 export const MAPS: Readonly<Record<RoomKind, readonly string[]>> = {
   gate: [
     'atlas', 'crates', 'departures', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'ferryBerths', 'floorPlan', 'furniture',
-    'hauls', 'moduleBuild', 'moves', 'racks', 'robot', 'roomInfo', 'ship', 'shipSummaries', 'stationKeeping', 'stationMoves',
+    'hauls', 'moduleBuild', 'moves', 'oreDig', 'oreRobots', 'players', 'racks', 'robot', 'roomInfo', 'ship', 'shipSummaries', 'stationKeeping', 'stationMoves',
     'stationSummaries', 'swaps',
   ],
   ferry: [
     'crates', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'floorPlan', 'furniture', 'hauls', 'moduleBuild', 'moves',
-    'oreRobots', 'players', 'racks', 'roomInfo', 'ship', 'stationKeeping', 'stationMoves', 'stationSummaries', 'swaps',
+    'oreDig', 'oreRobots', 'players', 'racks', 'robot', 'roomInfo', 'ship', 'stationKeeping', 'stationMoves', 'stationSummaries', 'swaps',
   ],
   stop: ['departures'],
 };
@@ -77,8 +80,8 @@ const IDLE: readonly string[] = ['departureBoards', 'doorGrants', 'doorRequests'
  *  view of the atlas, of the stations and their moves) is for a player's game
  *  to say: such a map of a copy takes no write. */
 export const WRITES: Readonly<Record<RoomKind, readonly string[]>> = {
-  gate: ['crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves'],
-  ferry: ['crates', 'doors', 'furniture', 'hauls', 'moves', 'ship'],
+  gate: ['crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves', 'oreRobots'],
+  ferry: ['crates', 'doors', 'furniture', 'hauls', 'moves', 'oreRobots', 'ship'],
   stop: ['departures'],
 };
 
@@ -291,6 +294,19 @@ function addressIn(ferry: Y.Doc): string {
   return roomLink;
 }
 
+/** How often it looks after the module's own robots, ms. */
+const MINERS_EVERY_MS = 10_000;
+let minersAt = 0;
+/** ⛏️ The gate may be an outpost's, among the rocks (outpost.ts), with robots of its own that dig: a
+ *  player who is there keeps their book, and this keeper does with nobody there. */
+function tendMiners(now: number): void {
+  if (!copy || now < minersAt) return;
+  minersAt = now + MINERS_EVERY_MS;
+  const stay = outpostStay(copy, [...readPhysicalDoors().values()].some((door) => door.paired), now);
+  tendRobotDigIn(copy, stay, now);
+  if (emptyHoppers(copy, now)) tendRobotDigIn(copy, stay, now);
+}
+
 const startKeeper = (): GateKeeper => createGateKeeper({
   ...gateRoom({
     roomId: () => room,
@@ -317,6 +333,7 @@ const startKeeper = (): GateKeeper => createGateKeeper({
   },
   note: (_doorId, text) => { notes.push(text); },
   later: () => later,
+  tendMiners,
 });
 
 // ── What the background program calls ────────────────────────────────────────

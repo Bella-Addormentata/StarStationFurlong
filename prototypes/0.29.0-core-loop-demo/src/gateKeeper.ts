@@ -42,7 +42,14 @@
  *                         it, publishes the ferry to every stop's board it
  *                         can reach (a restart is a ferry found docked after
  *                         its departure: its stay starts again)
+ *   write dig             ⛏️ how long the ferry's robots dig at its next stop,
+ *                         among the rocks, as it leaves this room's gate:
+ *                         there may be no gate there, and nobody (digStop.ts)
  *   anything else         nothing: holds and skips are its riders' to write
+ *
+ * ⛏️ In that session it also keeps the book of the ferry's mining robots, and has
+ * them empty their hoppers (robotDigDoc.ts, hoppers.ts), which the game of anybody
+ * aboard does otherwise.
  *
  * ─── Docking from the station side ───────────────────────────────────────────
  *
@@ -181,8 +188,10 @@ import {
   type DoorRecord,
   type DoorTombstone,
 } from './doorsDoc';
+import { awaitsDigEntry, digEntry, digStayOf } from './digStop';
 import { applyFarDockRequest, berthAfterSettle } from './farDoorWrite';
-import { freshLoaderMemory, isFullAt, loaderAt, loaderWants, type LoaderMemory } from './gateLoader';
+import { freshLoaderMemory, isBusyAt, isFullAt, loaderAt, loaderWants, type LoaderMemory } from './gateLoader';
+import { emptyHoppers } from './hoppers';
 import { MAX_DOOR_ADDRESS_LEN, SHIP_MAP, ferryTimetableIn, roomOf, tankCapacityIn } from './ferryDoc';
 import {
   GUARD_BAND_MS,
@@ -223,6 +232,7 @@ import {
   type RouteStop,
   type ShipRoute,
 } from './shipRoute';
+import { tendRobotDigIn } from './robotDigDoc';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
 import { castOffHoldIn } from './shipDoc';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
@@ -257,6 +267,9 @@ export const GATE_STALE_MS = 60_000;
 export const GATE_SETTLE_MS = 1_500;
 /** How long the node may take to acknowledge a write. */
 export const GATE_ACK_MS = 5_000;
+/** ⛏️ So long after a ferry has left for the rocks its session stays open, for whoever is to write
+ *  down how long it digs there. */
+export const GATE_DIG_MS = 60_000;
 
 /** How much longer than a game's keeper another one waits, in ms, before it
  *  docks, casts off and writes a checkpoint: the background program's
@@ -394,11 +407,13 @@ function admitsFerry(g: GateView, shipRoomId: string): boolean {
  * when the stop allows a gate change — the others by gate number. Pure.
  */
 export function dockableGates(gates: readonly GateView[], stop: RouteStop, shipRoomId: string): GateView[] {
+  const { berth } = stop;
+  if (!berth) return [];
   const free = gates.filter((g) => g.record?.paired !== true && admitsFerry(g, shipRoomId));
-  const own = free.filter((g) => g.doorId === stop.berth.farDoor);
-  if (!stop.berth.anyGate) return own;
+  const own = free.filter((g) => g.doorId === berth.farDoor);
+  if (!berth.anyGate) return own;
   const rest = free
-    .filter((g) => g.doorId !== stop.berth.farDoor)
+    .filter((g) => g.doorId !== berth.farDoor)
     .sort((a, b) => (a.gate ?? Infinity) - (b.gate ?? Infinity) || (a.doorId < b.doorId ? -1 : a.doorId > b.doorId ? 1 : 0));
   return [...own, ...rest];
 }
@@ -436,6 +451,9 @@ export interface StationLook {
    *  the stop before it): the stay it makes here, as the timetable has it on
    *  arrival (a stop it passes, or where its route ends, shows). Else null. */
   inbound: RouteFlight | null;
+  /** ⛏️ It has left here for the rocks, to dig there, and nobody has written down
+   *  for how long. */
+  toDig: boolean;
 }
 
 /** The ferry's timetable as this room sees it (departuresBoard.ferryRow's
@@ -450,7 +468,7 @@ export function stationLook(
   aheadCache?: RouteWalkCache,
 ): StationLook {
   const route = ferry.route;
-  const isHere = (s: RouteStop | undefined): boolean => !!s && s.berth.roomId === roomId;
+  const isHere = (s: RouteStop | undefined): boolean => !!s && s.berth?.roomId === roomId;
   const { at, held } = ferryDocksHere(docks, route.shipPort);
   const liveDock: LiveDockAt = Object.assign(
     (s: RouteStop) => (at !== null && isHere(s) ? at : null),
@@ -465,7 +483,9 @@ export function stationLook(
     const a = routeFlightAt(route, ferry.checkpoints, liveDock, f.arrivesAt, ferry.capacity, aheadCache);
     if (a && a.status === 'docked' && isHere(route.stops[a.stopIndex])) inbound = a;
   }
-  return { f, dockedAt: at, atHere: !!f && f.status === 'docked' && isHere(route.stops[f.stopIndex]), inbound };
+  return { f, dockedAt: at, atHere: !!f && f.status === 'docked' && isHere(route.stops[f.stopIndex]), inbound,
+    toDig: !!f && f.status !== 'docked' && isHere(route.stops[f.stopIndex]) && awaitsDigEntry(route, ferry.checkpoints, f),
+  };
 }
 
 /** The tanks' capacity a station look plans the ferry's timetable with, to
@@ -486,7 +506,7 @@ export function lookCapacity(board: number, read: number | null): number {
  * before its arrival at a stop of this room (look.inbound), so a session is
  * ready to dock it however short the stay, until the guard band before its
  * departure (not a stay it passes, nor a route that has ended or is paused).
- * Pure.
+ * ⛏️ And for a while after it has left for the rocks (toDig). Pure.
  */
 export function gateSessionWanted(look: StationLook, now: number): boolean {
   const f = look.f;
@@ -496,6 +516,7 @@ export function gateSessionWanted(look: StationLook, now: number): boolean {
     if (f.ended !== null || f.departsAt === null) return false;
     return now >= f.departsAt - GATE_PRE_DIAL_MS;
   }
+  if (look.toDig && f.departedAt !== undefined && now < f.departedAt + GATE_DIG_MS) return true;
   const a = look.inbound;
   if (a) return !a.skipped && a.ended === null && f.arrivesAt !== null && now >= f.arrivesAt - GATE_PRE_DIAL_MS;
   if (!look.atHere || f.skipped || f.ended !== null) return false;
@@ -553,7 +574,8 @@ export function ferryLook(o: {
   towing?: boolean;
   /** 🕰️ May this copy be an old one (routeKeeper.mayBeOld)? */
   old?: boolean;
-  /** 📦 The ferry's room, to see whether it is full where it waits for that. */
+  /** 📦 The ferry's room, to see whether it is full where it waits for that, and whether robots are at
+   *  it. */
   room?: string;
   cache?: RouteWalkCache;
 }): FerryLook | null {
@@ -598,6 +620,8 @@ export function ferryLook(o: {
       anchorSeq: newestTimedStay(checkpoints, f.legSeq),
       old: o.old === true,
       full: o.room !== undefined && isFullAt(o.doc, o.room, route, f),
+      busy: o.room !== undefined && isBusyAt(o.doc, o.room, route, f),
+      dig: () => digEntry({ doc: o.doc, route, checkpoints, flight: f, now: o.now }),
       memory: keeperMemoryAt(o.memory, route.startedAt, f.legSeq),
     },
     port: portRec,
@@ -617,7 +641,7 @@ export type GateMove =
   /** Cast the ferry off this gate. */
   | { kind: 'cast-off'; gate: GateView }
   /** Write this checkpoint into the ferry's ship map. */
-  | { kind: 'write'; why: 'end-hold' | 'restart' | 'anchor' | 'stay-on'; entry: RouteCheckpoint };
+  | { kind: 'write'; why: 'end-hold' | 'restart' | 'anchor' | 'stay-on' | 'dig'; entry: RouteCheckpoint };
 
 const none = (why: Exclude<Extract<GateMove, { kind: 'none' }>['why'], 'overlap'>): GateMove => ({ kind: 'none', why });
 
@@ -655,6 +679,10 @@ export function gateMove(o: {
       // A renewal answers a hold this keeper saw the berth refuse: it never
       // writes holds.
       if (step.why === 'renew-hold') return none('renew');
+      // ⛏️ How long it digs is written by whoever has it here, or here last.
+      if (step.why === 'dig' && [f.stopIndex, ...(f.status === 'docked' ? [] : [f.nextStopIndex])].some((i) => look.view.route.stops[i]?.berth?.roomId === o.roomId)) {
+        return { kind: 'write', why: step.why, entry: step.entry };
+      }
       // The stay's entries are written for a dock one of this room's
       // auto-dock gates holds; a dock anywhere else is its maker's.
       if (!o.gates.some((g) => holdsDock(look.port, o.near(g.doorId)))) return none('not-ours');
@@ -667,7 +695,7 @@ export function gateMove(o: {
     }
     case 'dock': {
       const stop = look.view.route.stops[f.stopIndex];
-      if (!stop || stop.berth.roomId !== o.roomId) return none('not-here');
+      if (stop?.berth?.roomId !== o.roomId) return none('not-here');
       // 🚚🎚️ The station has left the orbit the route copied of it: the
       // timetable brought the ferry to where it was, out of every gate's
       // reach, and riders' keepers skip the stop (routeKeeper.runKeeperPass).
@@ -1282,6 +1310,11 @@ export interface GateKeeperDeps {
   note?: (doorId: string, text: string, tone: 'ok' | 'warn' | 'bad') => void;
   /** 📦 This room's own doc, for the robots that load at its gates. Default: none do. */
   doc?: () => Y.Doc | null | undefined;
+  /** ⛏️ At which of the places with ore this room's module is, by the location id, if it is an
+   *  outpost (outpost.ts). Default: wherever a route says. */
+  site?: (now: number) => string | null;
+  /** ⛏️ Keep the book of this room's own mining robots, where no game does that. Default: one does. */
+  tendMiners?: (now: number) => void;
   /** Default: no longer than a game's keeper. */
   later?: () => GateKeeperLater;
   clock?: () => number;
@@ -1341,6 +1374,8 @@ interface Watch {
   due: { what: string; since: number } | null;
   /** 📦 What this gate's loader robots do with it (gateLoader.ts). */
   loader: LoaderMemory;
+  /** ⛏️ The part of its trip that its robots' book is kept for now, and since when (GateKeeperLater). */
+  mines: { what: string; since: number } | null;
   /** The stay of a checkpoint this keeper wrote that was never acknowledged:
    *  it was published nowhere, and the next session tells every stop what
    *  the ferry's room really holds. */
@@ -1435,6 +1470,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
         settled: new Set(),
         due: null,
         loader: freshLoaderMemory(),
+        mines: null,
         unpublished: null,
         repair: false,
         managed: new Set(),
@@ -1749,6 +1785,29 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     });
   };
 
+  /** ⛏️ The book of the ferry's mining robots, and what they put in its crates: is there something to
+   *  write of that? Whoever is aboard does it first. */
+  const mine = (w: Watch, session: FerrySession, { view: { route, flight: f, old, towing } }: FerryLook, now: number): boolean => {
+    if (old || towing) return false;
+    const what = JSON.stringify([route.startedAt, f.legSeq, f.status]);
+    if (w.mines?.what !== what) w.mines = { what, since: now };
+    if (now - w.mines.since < safe(deps.later, NO_LATER).write) return false;
+    const { doc } = session;
+    const stay = digStayOf(route, f);
+    const since = Y.encodeStateVector(doc);
+    const wrote = [tendRobotDigIn(doc, stay, now), emptyHoppers(doc, now) && (tendRobotDigIn(doc, stay, now), true)].some(Boolean);
+    if (!wrote) return false;
+    w.busy = true;
+    const gen = generation;
+    void session.confirm(since, GATE_ACK_MS).then((ok) => {
+      if (gen !== generation) return;
+      w.busy = false;
+      if (ok) w.ackBackoffMs = 0;
+      else unacked(w, false);
+    });
+    return true;
+  };
+
   /** One in-session step for one watch: `gates` are the auto-dock gates,
    *  `retired` the ones switched off since with something left to settle.
    *  `ferry` is null when its entry here no longer calls here by the watch's
@@ -1798,7 +1857,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       w.unpublished = null;
     }
     const sameStation = safe(deps.sameStation, null)
-      ?? ((stop: RouteStop, roomId: string) => roomId === stop.berth.roomId);
+      ?? ((stop: RouteStop, roomId: string) => roomId === stop.berth?.roomId);
     if (!isRouteRunning(news.route)) {
       load(w, ferry, null, false, sameStation, now);
       return;
@@ -1831,6 +1890,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     const near = (doorId: string) => nearOf(w, doorId);
     const roomId = room;
 
+    if (mine(w, session, look, now)) return;
+
     // 2. The ferry's riders' decision, on the ferry's own doc.
     const step = keeperStep(look.view);
     // Where the ferry's port would put its module at each gate.
@@ -1839,7 +1900,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     // by this game's directory (as riders' keepers judge it)?
     const stop = route.stops[look.view.flight.stopIndex];
     const moved = !!stop && step.kind === 'dock'
-      && safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false);
+      && (stop.site ? !!deps.site && safe(() => deps.site!(now), null) !== stop.stationId
+        : safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false));
     const later = safe(deps.later, NO_LATER);
     const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, later, now });
     const dockLocked = (): boolean => safe(() => deps.dockLocked?.([roomId, w.ship], now) === true, false);
@@ -2132,6 +2194,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       if (!roomId) return;
       const now = clock();
       woke = awake(now, safe(deps.offline, false));
+      safe(() => deps.tendMiners?.(now), undefined);
       const gates = safe(deps.gates, null);
       const snapshot = gates ? safe(deps.doors, null) : null;
       // This room's gates or doors are more than a look reads (a peer may
@@ -2178,7 +2241,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       for (const ferry of safe(deps.ferries, [] as readonly DepartureFerry[])) {
         // A route that is not running (finished) is tended too: a gate's
         // claim on its ferry is still settled.
-        if (!ferry.route.stops.some((s) => s.berth.roomId === roomId)) continue;
+        if (!ferry.route.stops.some((s) => s.berth?.roomId === roomId)) continue;
         const key = watchKey(ferry.shipRoomId, ferry.route.shipPort);
         // With no auto-dock gate here, a ferry is this keeper's business only
         // while docked at another door, or let go of there by its port, or

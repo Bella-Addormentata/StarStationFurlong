@@ -196,6 +196,11 @@ export function readRobotConfig(dockId: string): RobotConfig | null {
   return placeNow(map.doc!, config, (c, by) => ({ ...c, script: movedScript(c.script!, by) }));
 }
 
+/** The same in any room's doc, without its script. */
+export function robotConfigIn(doc: Y.Doc, dockId: string): RobotConfig | null {
+  return asRobotConfig(doc.getMap('robot').get(`cfg:${dockId}`));
+}
+
 /** Owner-only in practice (the programming UI gates on canEditRoom). */
 export function writeRobotConfig(dockId: string, config: RobotConfig): void {
   const map = ensureMap();

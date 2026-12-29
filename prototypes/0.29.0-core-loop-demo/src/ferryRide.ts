@@ -15,7 +15,7 @@
 import { ferryDocksHere, type BoardDock } from './departuresBoard';
 import type { DepartureFerry } from './departuresDoc';
 import { arriveWith, isRouteRunning, legWindowAfter, routeCycleLength, routeFlightAt, stopAt, stopPairWindow, type LiveDockAt, type RouteWalkCache } from './pilotRoute';
-import type { RouteStop } from './shipRoute';
+import type { RouteBerth, RouteStop } from './shipRoute';
 
 /** Which stops are at the player's station, and which at the one they go to. */
 export interface RideEnds {
@@ -53,7 +53,8 @@ export interface FerryRide {
   via: number;
 }
 
-const rideStop = ({ berth }: RouteStop, gate = berth.gate): RideStop =>
+type Berthed = RouteStop & { berth: RouteBerth };
+const rideStop = ({ berth }: Berthed, gate = berth.gate): RideStop =>
   ({ roomId: berth.roomId, doorId: berth.farDoor, ...(gate !== undefined ? { gate } : {}), anyGate: berth.anyGate });
 
 /** Getting on at one stop, on the way to another. */
@@ -75,14 +76,15 @@ export function ferryRide(ferry: DepartureFerry, ends: RideEnds, now: number, ca
   const liveDock: LiveDockAt = Object.assign((stop: RouteStop) => (at !== null && ends.isHere(stop) ? at : null), { held });
   const f = routeFlightAt(route, checkpoints, liveDock, now, capacity, cache);
   if (!f || f.paused || f.stopping || f.ended !== null) return null;
-  const calls = (isAt: (stop: RouteStop) => boolean) => (i: number): boolean => !f.goneStops.includes(i) && isAt(route.stops[i]);
+  const calls = (isAt: (stop: RouteStop) => boolean) => (i: number): boolean => !f.goneStops.includes(i) && route.stops[i].berth !== undefined && isAt(route.stops[i]);
+  // ⛏️ (A stop without a gate, among the rocks, is no place to get on or off.)
   const [isHere, isThere] = [calls(ends.isHere), calls(ends.isThere)];
   const ride = (on: Boarded, to: number, leg: number, arrivesAt: number | null, more: Partial<FerryRide> = {}): FerryRide => ({
     shipRoomId: ferry.shipRoomId,
     shipPort: route.shipPort,
     ferry: ferry.name,
-    from: rideStop(route.stops[on.stop]),
-    to: rideStop(route.stops[to]),
+    from: rideStop(route.stops[on.stop] as Berthed),
+    to: rideStop(route.stops[to] as Berthed),
     leavesAt: arrivesAt === null ? null : on.leavesAt,
     arrivesAt,
     docked: false,
@@ -130,7 +132,7 @@ export function ferryRide(ferry: DepartureFerry, ends: RideEnds, now: number, ca
   for (let leg = f.legSeq; leg <= end; leg++) {
     const to = stopAt(route, leg + 1);
     if (on && isThere(to)) {
-      return ride(on, to, leg, arrivesAt, docked && on.leg === f.legSeq ? { docked, waits, from: rideStop(route.stops[on.stop], port?.gate) } : {});
+      return ride(on, to, leg, arrivesAt, docked && on.leg === f.legSeq ? { docked, waits, from: rideStop(route.stops[on.stop] as Berthed, port?.gate) } : {});
     }
     const next = legWindowAfter(route, leg + 1, arrivesAt + route.stops[to].waitSecs * 1000);
     if (!next || fuel < next.fuelCost) return null;

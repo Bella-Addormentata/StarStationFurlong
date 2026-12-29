@@ -8,7 +8,7 @@ const label = (room?: string, came = false): CrateLabel => ({
   ...(room && { to: { station: `st-${room}`, room, name: room, at: 2 } }), ...(came && { came: { key: 'bo', name: 'Bo' } }),
 });
 const stop = (roomId: string, orders: Partial<CargoStop> = {}): CargoStop => ({ berth: { roomId }, ...orders });
-const isIn = ({ berth }: CargoStop, { room }: Place): boolean => berth.roomId === room;
+const isIn = ({ berth }: CargoStop, { room }: Place): boolean => berth!.roomId === room;
 
 describe('the orders of a stop', () => {
   it('are standard where a route says nothing, or something that this version does not know', () => {
@@ -63,6 +63,6 @@ describe('in words', () => {
     expect(ordersWords({ unload: 'pass', load: 'full' })).toBe('unload and pass on · wait until full, 1 h at most');
     expect(ordersWords({ unload: 'none' })).toBe('unload nothing');
     expect(LONGEST_CHOICES.map(longestWords)).toEqual(['10 min', '30 min', '1 h', '3 h', '12 h']);
-    expect(LOADS).toHaveLength(3);
+    expect(LOADS).toHaveLength(4);
   });
 });

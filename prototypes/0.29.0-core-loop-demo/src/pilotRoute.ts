@@ -30,6 +30,9 @@
  *    at the FIRST LAUNCH WINDOW after it (orbits.planTransfer, priced by PR
  *    172's own stationDirectory.planRecordHop). No redocking beat: the ship
  *    is `in-flight` until arriveAt and `docked` at the next stop after it.
+ *  - ⛏️ To the Silent Ring or a moon and back (digSites.ts) there is no window to
+ *    wait for: those legs leave on the whole minute (SITE_LEG_EVERY_MS), so that
+ *    every rule about windows holds for them as well.
  *  - Legs plan on the ROUTE'S OWN COPY of each stop's planet and orbit slot,
  *    never on this game's station list (station ids and lists are kept per
  *    install). They plan as `route-stop:<index>`, an id no station-keeping
@@ -57,6 +60,9 @@
  *   dock   the dock landed after a hold (stayStart = the dock's own stamp),
  *          a keeper restarted a stay it found still docked after its
  *          departure, or RESUME (stayStart = at). A fresh minimum wait.
+ *   dig    ⛏️ among the rocks: leave at the first window after the ferry's robots
+ *          are done (digStop.ts). Written while it still flies there, it counts
+ *          from its arrival on.
  *   skip   the berth is gone or closed: leave at the first window after it.
  *   go     a person's route DEPART: in flight from `at`, burning at departAt.
  *   helm   TAKE THE HELM / HAND TO ROBOT / KEEP THE HELM: who flies next.
@@ -66,9 +72,10 @@
  *  📦 At a stop where the ferry waits until it is full (cargoOrders.ts), a keeper
  *  writes a `dock` shortly before the departure as long as it isn't: the stay goes
  *  on to the next window. `loads` says since when it has waited (stayOnCheckpoint).
+ *  The same where loader robots still have crates to move, for WORK_MS at most.
  *
  *  At one stay the entry with the latest `at` decides (ties: pause, skip, go,
- *  dock, helm, start, hold), and dock, go, skip and pause end a hold. A helm
+ *  dock, helm, start, dig, hold), and dock, go, skip and pause end a hold. A helm
  *  entry carries times only when it re-times the stay (HAND TO ROBOT at a stay
  *  that is not holding); one written in flight is keyed to the next stay.
  *
@@ -111,8 +118,8 @@
  *    more than 10 s before it leaves, else the next. From it on the ship is
  *    pinned `docked` there.
  *  - FUEL (A3.5, choice 4 b): the newest `fuel` (or `start`) level, less
- *    every leg since, reset to full on each arrival at stops[0] when
- *    `homeRefuel` is set, clamped with clampFuelToCapacity. A leg burns when
+ *    every leg since, reset to full on each arrival at the first stop (homeStopOf)
+ *    when `homeRefuel` is set, clamped with clampFuelToCapacity. A leg burns when
  *    the ship goes in flight. The route ends, docked, at the last stop the
  *    fuel reaches. (shipRoute.ts turns this level into the tank's 'route'
  *    draw meter, so on-time legs write no fuel either.)
@@ -126,14 +133,16 @@
  *  timetable has landed), along legal edges only (shipDoc.flightWritePath).
  */
 
-import { loadOf, longestOf } from './cargoOrders';
+import { MOST_LONGEST, loadOf, longestOf } from './cargoOrders';
+import { siteDestination } from './digSites';
 import { clampFuelToCapacity, flightWritePath } from './shipDoc';
 import type { FlightRecord, Meters } from './shipDoc';
 import { planRecordHop } from './stationDirectory';
 import type { StationRecordLike } from './stationDirectory';
-import type { StationOrbit } from './stations';
+import type { DigSite, StationOrbit } from './stations';
 import type {
   CheckpointKind,
+  DigCheckpoint,
   DockCheckpoint,
   FuelCheckpoint,
   GoCheckpoint,
@@ -171,6 +180,8 @@ export const WINDOW_TOLERANCE_MS = 1;
 /** 📦 Asked for the first window this long after a known one, the planner never answers with that
  *  one again. */
 const PAST_WINDOW_MS = 1_000;
+/** ⛏️ How often a ferry can leave for the rocks, or from there: every whole minute. */
+export const SITE_LEG_EVERY_MS = 60_000;
 /** The highest legSeq a checkpoint key may carry (about 200 years of 55 s
  *  legs); parsers refuse more. */
 export const MAX_LEG_SEQ = 99_999_999;
@@ -256,8 +267,21 @@ function stopRecord(stops: readonly RouteStop[], index: number): StationRecordLi
     planetId: s.planetId,
     orbitSlot: s.orbitSlot,
     ...(s.orbit ? { orbit: s.orbit } : {}),
-    welcomeRoomId: s.berth.roomId,
+    welcomeRoomId: s.berth?.roomId ?? '',
   };
+}
+
+/** ⛏️ The first departure at or after `base` between a station and somewhere to
+ *  dig off the same planet, or null: ships fly from the one of those places to
+ *  the other by a station. */
+function siteWindowAfter(stops: readonly RouteStop[], from: number, to: number, base: number): LegWindow | null {
+  const [a, b] = [stops[from], stops[to]];
+  const there = siteDestination((a.site ? a : b).stationId);
+  if ((a.site && b.site) || a.planetId !== b.planetId || !there) return null;
+  const departAt = Math.max(0, Math.ceil(base / SITE_LEG_EVERY_MS)) * SITE_LEG_EVERY_MS;
+  const arriveAt = departAt + there.travelMs;
+  if (!Number.isSafeInteger(arriveAt)) return null;
+  return { from, to, departAt, arriveAt, transferMs: there.travelMs, synodicMs: SITE_LEG_EVERY_MS, fuelCost: there.fuelCost };
 }
 
 /** The first window at or after `base` from stop `from` to stop `to`. Its
@@ -267,6 +291,7 @@ function stopRecord(stops: readonly RouteStop[], index: number): StationRecordLi
  *  and etaAt). Rounded up, so a ferry never burns before its window. */
 function pairWindowAfter(stops: readonly RouteStop[], from: number, to: number, base: number): LegWindow | null {
   if (!Number.isFinite(base) || !stops[from] || !stops[to]) return null;
+  if (stops[from].site || stops[to].site) return siteWindowAfter(stops, from, to, base);
   const hop = planRecordHop(stopRecord(stops, from), stopRecord(stops, to), base);
   if (!hop || !(hop.arriveAt > hop.departAt) || !(hop.windowEveryMs !== undefined && hop.windowEveryMs > 0)) return null;
   const departAt = Math.ceil(hop.departAt);
@@ -385,12 +410,12 @@ export function stopPairWindow(stops: readonly RouteStop[], from: number, to: nu
 
 /** Tie order at one stay: at equal `at`, the higher rank decides. */
 const TIE_RANK: Record<CheckpointKind, number> = {
-  pause: 7, skip: 6, go: 5, dock: 4, helm: 3, start: 2, hold: 1, fuel: 0,
+  pause: 8, skip: 7, go: 6, dock: 5, helm: 4, start: 3, dig: 2, hold: 1, fuel: 0,
 };
 
 /** Kind order inside one stay, for a deterministic sort. */
 const KIND_ORDER: Record<CheckpointKind, number> = {
-  start: 0, hold: 1, dock: 2, skip: 3, go: 4, helm: 5, pause: 6, fuel: 7,
+  start: 0, hold: 1, dock: 2, dig: 3, skip: 4, go: 5, helm: 6, pause: 7, fuel: 8,
 };
 
 function present<T>(v: T | null | undefined): v is T {
@@ -406,6 +431,7 @@ function newer(a: RouteCheckpoint, b: RouteCheckpoint): boolean {
 export type TimedCheckpoint =
   | StartCheckpoint
   | DockCheckpoint
+  | DigCheckpoint
   | SkipCheckpoint
   | GoCheckpoint
   | (HelmCheckpoint & { stayStart: number; departAt: number; arriveAt: number });
@@ -414,6 +440,7 @@ export function isTimedCheckpoint(e: RouteCheckpoint): e is TimedCheckpoint {
   switch (e.kind) {
     case 'start':
     case 'dock':
+    case 'dig':
     case 'skip':
     case 'go':
       return true;
@@ -431,6 +458,8 @@ function windowBase(e: TimedCheckpoint, waitMs: number): number {
     case 'start':
     case 'dock':
       return e.stayStart + waitMs;
+    case 'dig':
+      return Math.max(e.until, e.stayStart + waitMs);
     case 'skip':
       return e.at;
     case 'go':
@@ -455,6 +484,7 @@ interface StayEntries {
   start?: StartCheckpoint;
   hold?: HoldCheckpoint;
   dock?: DockCheckpoint;
+  dig?: DigCheckpoint;
   skip?: SkipCheckpoint;
   go?: GoCheckpoint;
   helm?: HelmCheckpoint;
@@ -480,7 +510,7 @@ type StayDecision =
 
 function newestTimedAt(s: StayEntries): TimedCheckpoint | null {
   let best: TimedCheckpoint | null = null;
-  for (const e of [s.start, s.dock, s.skip, s.go, s.helm]) {
+  for (const e of [s.start, s.dock, s.dig, s.skip, s.go, s.helm]) {
     if (e && isTimedCheckpoint(e) && (!best || newer(e, best))) best = e;
   }
   return best;
@@ -641,7 +671,7 @@ export function validateCheckpoints(
         bound = paused!.at;
       } else if (resumed) {
         bound = stayBound;
-      } else if (e.kind === 'helm' || e.kind === 'fuel') {
+      } else if (e.kind === 'helm' || e.kind === 'fuel' || e.kind === 'dig') {
         bound = Math.min(stayBound, chainDepart - GUARD_BAND_MS);
       } else {
         bound = stayBound;
@@ -671,7 +701,10 @@ export function validateCheckpoints(
     out.entries.push(...valid);
   }
   out.entries = normalize(out.entries);
-  out.anchor = newestOf(out.entries.filter(isTimedCheckpoint));
+  // ⛏️ One written on the way there says nothing until the ferry is there.
+  const begun = (e: TimedCheckpoint): boolean => e.kind !== 'dig' || e.stayStart <= now;
+  for (const e of out.entries) if (e.kind === 'dig' && !begun(e)) out.recheckAt = Math.min(out.recheckAt, e.stayStart);
+  out.anchor = newestOf(out.entries.filter(isTimedCheckpoint).filter(begun));
   return out;
 }
 
@@ -691,6 +724,9 @@ function stayStartFits(e: RouteCheckpoint, stayBound: number, intoTransfer: numb
     case 'go':
       // The stay began before the press (within clock skew).
       return e.stayStart >= stayBound && e.stayStart <= e.at + CLOCK_AHEAD_MS;
+    case 'dig':
+      if (!(e.until >= e.stayStart && e.until <= e.stayStart + MOST_LONGEST * 1000 + GUARD_BAND_MS)) return false;
+      return e.stayStart >= stayBound && e.stayStart <= e.at + intoTransfer + GUARD_BAND_MS + CLOCK_AHEAD_MS;
     case 'helm':
       if (e.stayStart === undefined) return true;
       // Written in flight it is the next arrival: at most one leg ahead.
@@ -755,6 +791,18 @@ export function fillsSince(route: ShipRoute, f: RouteFlight, full = false): numb
   return since !== null && f.departsAt < since + longestOf(stop) * 1000 ? since : null;
 }
 
+/** 📦 So long a ferry waits at most, from its arrival, for the robots that unload it or load what is
+ *  waiting, ms. */
+export const WORK_MS = 10 * 60_000;
+
+/** 📦 The same for one whose robots are still `busy` with its crates: it doesn't take home what it
+ *  came to bring. */
+export function worksSince(f: RouteFlight, busy = false): number | null {
+  if (!busy || f.stopping || f.pilot !== 'robot' || f.departsAt === null) return null;
+  const since = f.loadSince ?? f.stayStart;
+  return since !== null && f.departsAt < since + WORK_MS ? since : null;
+}
+
 /** 📦 Not full yet: the stay goes on to the first window after the departure it had, `departsAt`,
  *  as if it had begun so late that its minimum wait is over right after that. (A stay the ferry
  *  RESUMEd at begins at its own `at`, and so may miss a window.) `since`: when it began to wait. */
@@ -766,6 +814,21 @@ export function stayOnCheckpoint(
   const { at, since: loads, pilot, resume } = o;
   const stayStart = Math.max(at, o.departsAt) + PAST_WINDOW_MS - new Legs(route).waitMs(legSeq);
   return dockCheckpoint(route, legSeq, { at, stayStart: Math.min(at, stayStart), pilot, resume, loads });
+}
+
+/** ⛏️ The ferry's robots are done `until` then, at a stay that begins at
+ *  `stayStart` (it may still be on its way there): it leaves at the first window
+ *  after that, and after its minimum wait. */
+export function digCheckpoint(
+  route: ShipRoute,
+  legSeq: number,
+  o: { at: number; stayStart: number; until: number; pilot: RoutePilot },
+): DigCheckpoint | null {
+  const legs = new Legs(route);
+  const until = Math.min(Math.max(o.until, o.stayStart), o.stayStart + MOST_LONGEST * 1000);
+  const w = legs.windowAfter(legSeq, Math.max(until, o.stayStart + legs.waitMs(legSeq)));
+  if (!w) return null;
+  return { kind: 'dig', ...common(legs, legSeq, o.at), stayStart: o.stayStart, until, departAt: w.departAt, arriveAt: w.arriveAt, pilot: o.pilot };
 }
 
 /** The berth is gone or closed (or SKIP STOP): leave at the first window. */
@@ -872,7 +935,8 @@ export function checkpointsToPrune(
   const fuels = v.entries.filter((e) => e.kind === 'fuel');
   const newestFuel = newestOf(fuels);
   const fuelBefore = newestFuel && newestFuel.at > now - CLOCK_AHEAD_MS ? newestOf(fuels.filter((e) => e !== newestFuel)) : null;
-  const stable = newestOf(v.entries.filter((e) => isTimedCheckpoint(e) && e.kind !== 'helm'));
+  // ⛏️ (Nor a `dig` for a stay that a game whose clock runs behind has yet to come to.)
+  const stable = newestOf(v.entries.filter((e) => isTimedCheckpoint(e) && e.kind !== 'helm' && !(e.kind === 'dig' && e.stayStart > now - CLOCK_AHEAD_MS)));
   const floor = stable ? stable.legSeq : Number.NEGATIVE_INFINITY;
   const below = v.entries.filter((e) => e.legSeq < floor);
   const resumes = below.filter(isResume);
@@ -945,7 +1009,7 @@ export function liveDockFrom(
   const at = (stop: RouteStop): number | null => {
     let t: number | null = null;
     for (const d of docks) {
-      if (d.roomId !== stop.berth.roomId && !(sameStation?.(stop, d.roomId) ?? false)) continue;
+      if (d.roomId !== stop.berth?.roomId && !(sameStation?.(stop, d.roomId) ?? false)) continue;
       if (Number.isFinite(d.dockedAt) && (t === null || d.dockedAt > t)) t = d.dockedAt;
     }
     return t;
@@ -1120,6 +1184,7 @@ function pilotOf(e: RouteCheckpoint): RoutePilot | null {
     case 'helm':
       return e.pilot;
     case 'dock':
+    case 'dig':
     case 'skip':
       return e.pilot ?? null;
     case 'go':
@@ -1136,7 +1201,7 @@ function pilotOf(e: RouteCheckpoint): RoutePilot | null {
  *  dock, start: the array order, kept by the stable sort). */
 function pilotAfterStay(pilot: RoutePilot, s: StayEntries | undefined): RoutePilot {
   if (!s) return pilot;
-  const words: RouteCheckpoint[] = [s.start, s.dock, s.skip, s.go, s.helm]
+  const words: RouteCheckpoint[] = [s.start, s.dig, s.dock, s.skip, s.go, s.helm]
     .filter(present)
     .filter((e) => pilotOf(e) !== null)
     .sort((a, b) => a.at - b.at);
@@ -1150,11 +1215,17 @@ function allowedPilot(route: ShipRoute, p: RoutePilot): RoutePilot {
   return p === 'robot' && !route.robotDockId ? 'person' : p;
 }
 
+/** ⛽ The stop where the tanks are filled on every arrival (`homeRefuel`): the first one,
+ *  ⛏️ but for one among the rocks, where nobody gives any. */
+export function homeStopOf(stops: readonly Pick<RouteStop, 'site'>[]): number {
+  return Math.max(0, stops.findIndex(({ site }) => !site));
+}
+
 /** Fuel after one leg's burn and arrival at `to` (the home refill). The
  *  boards project later calls with it (departuresBoard.nextArrivalHere). */
 export function arriveWith(route: ShipRoute, fuel: number, cost: number, to: number, capacity: number): number {
   let v = clampFuelToCapacity(fuel - cost, capacity);
-  if (to === 0 && route.homeRefuel) v = clampFuelToCapacity(capacity, capacity);
+  if (route.homeRefuel && to === homeStopOf(route.stops)) v = clampFuelToCapacity(capacity, capacity);
   return v;
 }
 
@@ -1178,9 +1249,10 @@ function anchorCursor(route: ShipRoute, p: Prepared, capacity: number): StayCurs
     // ⏱️ The last arrival home before the anchor fills the tanks whatever
     // they held: fly on from there (at most one cycle back).
     if (route.homeRefuel) {
+      const home = homeStopOf(route.stops);
       const floor = Math.max(src.legSeq, a - routeCycleLength(route.stops.length, route.shape));
       for (let h = a - 1; h >= floor; h--) {
-        if (p.legs.stopAt(h + 1) === 0 && p.legs.leg(h)) {
+        if (p.legs.stopAt(h + 1) === home && p.legs.leg(h)) {
           fuel = clampFuelToCapacity(capacity, capacity);
           j = h + 1;
           break;
@@ -1546,6 +1618,8 @@ export interface RouteFlightPlace {
   /** 🎚️ The stop's copied altitude orbit (RouteStop.orbit), which its legs
    *  were priced on, when its station flew one. */
   orbit?: StationOrbit;
+  /** ⛏️ It is somewhere to dig, and no orbit (RouteStop.site). */
+  site?: DigSite;
 }
 
 /** 🚚 routeFlightPlaces's answer. */
@@ -1571,7 +1645,7 @@ export function routeFlightPlaces(
     const s = route.stops[i];
     return s ? {
       id: alias(s.stationId), planetId: s.planetId, orbitSlot: s.orbitSlot,
-      ...(s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {}),
+      ...(s.orbit ? { orbit: { radiusKm: s.orbit.radiusKm, phase0: s.orbit.phase0 } } : {}), ...(s.site ? { site: s.site } : {}),
     } : null;
   };
   const from = place(f.stopIndex);

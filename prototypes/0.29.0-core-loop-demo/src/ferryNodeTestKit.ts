@@ -228,7 +228,8 @@ export function world(): Map<string, Y.Doc> {
 /** What the ferry's hatch and the two gates say: whom each is docked to. */
 export function docks(rooms: Map<string, Y.Doc>): { ferry: string | null; den: string | null; port: string | null } {
   const at = (id: string, doorId: string): string | null => {
-    const door = readDoorFrom(rooms.get(id)!, doorId);
+    const doc = rooms.get(id);
+    const door = doc && readDoorFrom(doc, doorId);
     return door?.paired ? roomOf(door.connectedRoomAddress) : null;
   };
   return { ferry: at(FERRY, HATCH), den: at(DEN, GATE), port: at(PORT, GATE) };

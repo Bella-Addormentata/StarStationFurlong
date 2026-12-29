@@ -52,7 +52,7 @@ function ferry(...later: RouteCheckpoint[]): Y.Doc {
   });
   return doc;
 }
-const sameStation = (s: RouteStop, roomId: string) => roomId === s.berth.roomId;
+const sameStation = (s: RouteStop, roomId: string) => roomId === s.berth!.roomId;
 
 describe('is the module under way?', () => {
   it('a ferry is between its stops, by its timetable, and not at them', () => {

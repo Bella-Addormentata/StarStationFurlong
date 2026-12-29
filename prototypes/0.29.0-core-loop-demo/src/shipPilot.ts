@@ -208,9 +208,9 @@ export function pilotDockAt(
   if (!dock || !atStop) return null;
   // A dock record with no far door (an older writer's) into the berth room
   // reads as the own berth: nothing says otherwise.
-  const own = dock.roomId === stop.berth.roomId
-    && (dock.farDoor === undefined || dock.farDoor === stop.berth.farDoor);
-  const door = dock.farDoor ?? (own ? stop.berth.farDoor : undefined);
+  const own = dock.roomId === stop.berth?.roomId
+    && (dock.farDoor === undefined || dock.farDoor === stop.berth.farDoor) ? stop.berth : null;
+  const door = dock.farDoor ?? own?.farDoor;
   let gate: number | undefined;
   if (door !== undefined) {
     try {
@@ -219,7 +219,7 @@ export function pilotDockAt(
       gate = undefined;
     }
   }
-  if (!isGateNumber(gate) && own) gate = stop.berth.gate;
+  if (!isGateNumber(gate) && own) gate = own.gate;
   return { ...(isGateNumber(gate) ? { gate } : {}), gateChange: !own };
 }
 

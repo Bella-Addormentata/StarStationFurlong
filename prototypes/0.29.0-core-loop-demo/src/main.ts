@@ -281,7 +281,8 @@ import { ASK_FIRST_MS, roomAsk } from "./roomAsk";
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
 import { createGateKeeper } from "./gateKeeper";
-import { isFullAt } from "./gateLoader";
+import { isBusyAt, isFullAt } from "./gateLoader";
+import { digEntry } from "./digStop";
 import { gateRoom } from "./gateRoom";
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
@@ -3190,6 +3191,10 @@ const routeKeeper = createRouteKeeper({
   offline: () => !navigator.onLine,
   // 📦 Where it waits until it is full.
   full: (route, flight) => !!yjsSync && isFullAt(yjsSync.doc, activeBootstrap?.roomId ?? "", route, flight),
+  // And until the loader robots are done with it.
+  busy: (route, flight) => !!yjsSync && isBusyAt(yjsSync.doc, activeBootstrap?.roomId ?? "", route, flight),
+  // ⛏️ And where its robots dig until it is.
+  dig: (route, checkpoints, flight, now) => (yjsSync ? digEntry({ doc: yjsSync.doc, route, checkpoints, flight, now }) : null),
 });
 
 /** 🚏🤖 The seams a background room session opens through: the far dock
@@ -3689,7 +3694,7 @@ function departureBoardFor(itemId: string): BoardView {
   return departuresBoardView({
     ferries,
     here: {
-      isHere: (stop) => hereRooms.has(stop.berth.roomId) || same(stop, roomId),
+      isHere: (stop) => (stop.berth !== undefined && hereRooms.has(stop.berth.roomId)) || same(stop, roomId),
       docksOf: (ship) => docks.get(ship) ?? [],
       loadOf: loadOfFerry,
     },
