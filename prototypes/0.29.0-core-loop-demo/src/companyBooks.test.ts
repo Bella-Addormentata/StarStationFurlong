@@ -281,7 +281,8 @@ describe('the book of a company', () => {
     expect([ben.as(({ books }) => books.lookedFor()), ben.as(({ books }) => books.isOpen(co))]).toEqual([[], true]);
     // One that nobody ever answers for is given up.
     const none = 'A'.repeat(42) + '0';
-    ben.as(({ books }) => books.lookFor(none));
+    for (const one of ['B'.repeat(42) + '0', none, none]) ben.as(({ books }) => books.lookFor(one));
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([none, 'B'.repeat(42) + '0']);
     await skip(31 * DAY);
     ben.tend();
     expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);

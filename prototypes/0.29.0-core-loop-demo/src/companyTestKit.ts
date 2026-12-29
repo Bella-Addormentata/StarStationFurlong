@@ -1,6 +1,6 @@
 /** Players who are in companies together, each with a game of their own: a copy of the code, a browser that
  *  keeps things, and a copy of each room and of each company's record, which hears of the others' when the test
- *  says so. For companyBooks.test.ts, companyView.test.ts, companyRandom.test.ts and
+ *  says so. For companyBooks.test.ts, companyView.test.ts, companyRandom.test.ts, homesHere.test.ts and
  *  roomChangesDoc.test.ts. */
 
 import * as Y from 'yjs';
@@ -26,7 +26,10 @@ async function codeOf() {
   const plan = await import('./floorPlanDoc');
   const length = await import('./moduleLengthDoc');
   const keypair = await import('./keypair');
-  return { keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
+  const property = await import('./companyProperty');
+  const homes = await import('./homesHere');
+  const stations = await import('./stations');
+  return { property, homes, stations, keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 /** For a beforeAll: the first of all copies takes seconds, which would be more than a test has. */
@@ -95,7 +98,10 @@ export class Member {
   /** They come to this room, as they last heard of it. */
   enter(room: string): this {
     if (!this.rooms.has(room)) this.rooms.set(room, newDoc());
-    this.as(({ books }) => books.bindCompanyRoom(this.rooms.get(room)!, room));
+    this.as(({ books, stations }) => {
+      stations.setStationRoomSource(() => room);
+      books.bindCompanyRoom(this.rooms.get(room)!, room);
+    });
     return this;
   }
   /** …and their game looks after the list of what stands there by rights (roomChangesDoc.ts). `held`: tables that a game
