@@ -144,8 +144,10 @@ jobs:
       # (tests/fold_worker_process.rs, which also builds the binary). And the
       # node's side of it (6b-1c): the mirror of a room's tables, the feed to
       # the worker and the shadow comparison against the pages' checkpoints.
+      # `ferry_`: the ferry keeper, the game's own gate keeper in another such
+      # process (`--ferry-worker`, tests/ferry_worker_process.rs).
       - name: 🧪 cargo test --features house-fold (the QuickJS fold, its worker process and the shadow)
-        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins fold_view
+        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins fold_view ferry_
 
       # The release's lanes without mainnet: what a developer builds to run
       # them on testnet11.
@@ -189,7 +191,7 @@ jobs:
       # `::`: a YAML plain scalar cannot end in a colon.
       - name: 🧪 cargo test --features house-fold (the QuickJS fold, its worker process and the shadow)
         shell: bash
-        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins house::tests
+        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins house::tests ferry_
 
   node-check-macos:
     name: 🦀 Node cargo check + wallet tests on macOS (release features)
@@ -217,7 +219,7 @@ jobs:
       # binary, and the feed and shadow over them, the watch of the players
       # (fold_pins) and the house's own tests (`house::tests`).
       - name: 🧪 cargo test --features house-fold (the QuickJS fold, its worker process and the shadow)
-        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins house::tests
+        run: cargo test --features house-fold --manifest-path ${{ env.RELEASE_FRONTEND }}/ssf-p2p-node/Cargo.toml -- house_fold fold_wire fold_worker fold_supervisor house_mirror fold_feed fold_shadow fold_pins house::tests ferry_
 
       # 🏦 The SSF wallet's tests on APFS and the macOS API. With
       # SSF_KEYCHAIN_TESTS=1 the keychain tests run against temporary

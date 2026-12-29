@@ -37,8 +37,9 @@
  *   the stops' orbits and berths are copied fresh from this game's station
  *   list (refreshDraftStops), the route is saved with them, and the `start`
  *   checkpoint is written with the fuel ceiling first (shipRoute.ts).
- *   Choice 8 (a): with nobody aboard nothing docks or undocks, so START says
- *   "Stay aboard until the ferry casts off."
+ *   Choice 8 (a): with nobody aboard only a gate with AUTO-DOCK docks and
+ *   undocks it, so START says "Stay aboard until the ferry casts off, unless
+ *   its gate has AUTO-DOCK FERRIES on."
  *   STOP ends the route at the current stop, or the next one while in flight
  *   (A3 rule 6); main.ts's watch copies the timetable back once the ship is
  *   there. A paused route (or one no checkpoint anchors) has nothing to copy
