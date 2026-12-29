@@ -56,6 +56,8 @@ interface Sale {
   listing: Listing;
   units: number;
   cost: number;
+  /** The room never heard of it from the buyer's own game. */
+  cut: boolean;
 }
 
 async function story(seed: number, log: string[]): Promise<void> {
@@ -78,7 +80,7 @@ async function story(seed: number, log: string[]): Promise<void> {
     for (const waits of who.game.mail.values()) waits.length = 0;
     for (const key of [...who.game.kept.keys()]) if (/pack|market-mine/.test(key)) who.game.kept.delete(key);
     who.game.startAnew(all[0]!.game);
-    for (const key of [...who.game.entries.keys()]) who.game.entries.delete(key);
+    for (const map of [who.game.entries, who.game.sales]) for (const key of [...map.keys()]) map.delete(key);
     who.rooms.clear();
     // (No more than fits into a pack.)
     const ore = Object.fromEntries(ORES.slice(0, 4).map((kind) => [kind, pick(3) && pick(1 + PACK_LIMIT / 4)]));
@@ -208,7 +210,7 @@ async function story(seed: number, log: string[]): Promise<void> {
         log.push(`${name} buys ${units} ${listing.good} of ${listing.id}:${listing.rev} at ${at}: ${JSON.stringify(typeof bought === 'string' ? bought : [some(bought.got), some(bought.paid)])}`);
         if (typeof bought !== 'string') {
           const cost = (units / listing.price.for) * listing.price.pay;
-          sales.push({ room: who.room, listing, units, cost });
+          sales.push({ room: who.room, listing, units, cost, cut: cut !== null });
           expect([some(bought.got), some(bought.paid)]).toEqual([{ [listing.good]: units }, { [listing.price.good]: cost }]);
           const now = who.as(({ orePack }) => orePack.readPack());
           for (const kind of ORES) expect((now as Cargo)[kind], kind).toBe((had as Cargo)[kind]! + (kind === listing.good ? units : 0) - (kind === listing.price.good ? cost : 0));
@@ -314,6 +316,13 @@ async function story(seed: number, log: string[]): Promise<void> {
     }
   }
 
+  // …the board has what each went for, once, but for what the room never heard of…
+  const words = ({ id, good, units, against, cost }: { id: string; good: string; units: number; against: string; cost: number }): string => `${id}: ${units} ${good} for ${cost} ${against}`;
+  const told = [...all[0]!.game.sales.values()].map((line) => words(line as Parameters<typeof words>[0])).sort();
+  const heard = sales.filter(({ cut }) => !cut).map(({ listing: { id, good, price }, units, cost }) => words({ id, good, units, against: price.good, cost })).sort();
+  expect(told).toEqual(heard);
+  if (told.length > 0) note('told what it went for');
+
   // …and the sellers get it all: the ore into a pack that is empty, and the rest into crates.
   let empty: Cargo = noOre();
   for (const who of all.slice(0, 3)) {
@@ -353,6 +362,6 @@ describe('buying at the crate', () => {
 
   it('was tried in all these ways', () => {
     if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `${JSON.stringify(did)}\n`);
-    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
   });
 });

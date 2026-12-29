@@ -84,7 +84,7 @@ export class Game {
    *  have of its copy of the code. */
   static async make(name: string, others: readonly Game[] = [], same?: Game, also?: () => Promise<void>): Promise<Game> {
     const game = new Game(name);
-    for (const [key, text] of same?.kept ?? []) if (key !== 'ssf-market-mine') game.kept.set(key, text);
+    for (const [key, text] of same?.kept ?? []) if (!['ssf-market-mine', 'ssf-market-untold'].includes(key)) game.kept.set(key, text);
     vi.resetModules();
     await game.run(async () => {
       // (One after the other: the keys are of the same copy of the code as the board.)
@@ -161,6 +161,10 @@ export class Game {
     this.take(Y.encodeStateAsUpdate(from.node));
   }
 
+  /** What goods went for. */
+  get sales(): Y.Map<unknown> {
+    return this.node.getMap('sales');
+  }
   get entries(): Y.Map<unknown> {
     return this.node.getMap('entries');
   }

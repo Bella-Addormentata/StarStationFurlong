@@ -7,7 +7,9 @@
  * Three pages. GOODS has a line for each good, and behind it what is listed of that, each with its
  * place and how one gets there; two filters say from where, and whether for sale or wanted. SELL
  * lists what the player has in their crates and cans in this room, or what they look for. MINE has
- * what they listed, to change it or take it back.
+ * what they listed, to change it or take it back. The little chart icon opens what a good went for so far
+ * (crtMarketPrices.ts; Dorkmo: "maybe we could add a little chart icon to open the market price history graph
+ * of the good").
  *
  * What is on the board, and how it gets there, is marketBoard.ts's; what the pages make of it is
  * marketList.ts's. The trade itself is made at the crate: nothing here moves any goods.
@@ -24,13 +26,16 @@ import {
   type GoodKind, type Listing, type Terms,
 } from './market';
 import {
-  boardError, boardState, boardUnread, boardView, endListing, hasListed, listOnBoard, myEntries, onBoardChange, relist, wantBoard, type ListResult,
+  boardError, boardState, boardUnread, boardView, endListing, hasListed, listOnBoard, myEntries, onBoardChange, relist, tellSale, wantBoard, type ListResult,
 } from './marketBoard';
 import {
-  REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes,
+  REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes, payFor,
   placeWords, priceWords, span, titleOf, type Filter, type Row,
 } from './marketList';
+import { button, el, line, listOf, write, type Page } from './crtMarketParts';
+import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
+import { newSaleNo } from './marketSales';
 import { MOST_AT_ONCE, canCarry, isAtCrate } from './stall';
 import { flightTo, spotHere, wayReader } from './marketWay';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
@@ -174,7 +179,7 @@ button.crtk-item:hover, button.crtk-item:focus-visible { background: ${AMBER.dim
 .crtk input { font: inherit; width: 6em; padding: 4px 7px; color: ${AMBER.white}; background: rgba(0,0,0,0.35); border: 2px solid ${AMBER.mid}; text-shadow: inherit; }
 .crtk input:focus { border-color: ${AMBER.white}; outline: none; }
 .crtk-say { color: ${AMBER.white}; line-height: 1.35; }
-`;
+${PRICES_CSS}`;
 
 function ensureStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
@@ -182,66 +187,6 @@ function ensureStyles(): void {
   style.id = STYLE_ID;
   style.textContent = CSS;
   document.head.appendChild(style);
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-}
-
-function button(text: string, press: () => void, cls = 'crtd-btn'): HTMLButtonElement {
-  const b = el('button', cls, text);
-  b.type = 'button';
-  b.addEventListener('click', press);
-  return b;
-}
-
-const line = (...of: Array<HTMLElement | null>): HTMLDivElement => {
-  const row = el('div', 'crtk-row');
-  row.append(...of.filter((one) => one !== null));
-  return row;
-};
-
-function write(e: HTMLElement, text: string): void {
-  if (e.textContent !== text) e.textContent = text;
-}
-
-/** One line of a list, made once, then only what changes on it is written: so a button stays the one
- *  under the pointer, and the keys stay where they are. */
-interface Line<T> {
-  box: HTMLElement;
-  show(of: T): void;
-}
-
-/** A list of such lines, by what each is about. */
-function listOf<T>(keyOf: (of: T) => string, make: (of: T) => Line<T>): { box: HTMLDivElement; show(all: readonly T[]): void } {
-  const box = el('div', 'crtk-list');
-  const lines = new Map<string, Line<T>>();
-  return {
-    box,
-    show(all) {
-      const keep = new Set(all.map(keyOf));
-      for (const [key, one] of lines) {
-        if (keep.has(key)) continue;
-        one.box.remove();
-        lines.delete(key);
-      }
-      all.forEach((of, i) => {
-        const one = lines.get(keyOf(of)) ?? make(of);
-        lines.set(keyOf(of), one);
-        one.show(of);
-        if (box.children[i] !== one.box) box.insertBefore(one.box, box.children[i] ?? null);
-      });
-    },
-  };
-}
-
-/** A page: its boxes, and what to write on them anew each time. */
-interface Page {
-  box: HTMLElement;
-  show(): void;
 }
 
 const PAGES = ['goods', 'sell', 'mine'] as const;
@@ -303,6 +248,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   /** On GOODS: the good whose listings are up, and which of them. */
   let good: GoodKind | null = null;
   let open: string | null = null;
+  /** The good whose past prices are up, in what, and the page that they were opened from. */
+  let prices: { good: GoodKind; against: GoodKind | null; from: () => Page } | null = null;
   let draft = newDraft();
   /** What to say on MINE after something was done. */
   let said = '';
@@ -318,9 +265,22 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
   };
   const go = (id: PageId): void => {
-    [at, good, open] = [id, null, null];
+    [at, good, open, prices] = [id, null, null, null];
     if (id !== 'mine') said = '';
     turn(id === 'goods' ? goodsPage : id === 'sell' ? sellPage : minePage);
+  };
+
+  /** The little chart icon: what this good went for so far, in that one, or in whichever it went for the most
+   *  often. */
+  const pastPrices = (kind: () => GoodKind, against: () => GoodKind | null, from: () => Page, words = ''): HTMLButtonElement => {
+    const b = button(words, () => {
+      prices = { good: kind(), against: against(), from };
+      turn(() => pricesPage(prices!, back, refresh));
+    }, words ? 'crtd-btn crtk-past' : 'crtk-past');
+    b.prepend(chartIcon());
+    b.title = 'PAST PRICES';
+    if (!words) b.setAttribute('aria-label', `PAST PRICES OF ${codeOf(kind())}`);
+    return b;
   };
 
   /** A button that steps through some words, as SHOW does on a small monitor. */
@@ -352,11 +312,13 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const by = filters();
     const list = listOf((of: ReturnType<typeof goodLines>[number]) => of.good.kind, ({ good: { kind } }) => {
       const [name, much, sub] = [el('b'), el('span'), el('span', 'sub')];
-      const box = button('', () => {
+      const offers = button('', () => {
         good = kind;
         turn(offersPage);
       }, 'crtk-item');
-      box.append(name, much, sub);
+      offers.append(name, much, sub);
+      const box = el('div', 'crtk-good');
+      box.append(offers, pastPrices(() => kind, () => null, goodsPage));
       return {
         box,
         show(of) {
@@ -413,7 +375,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     });
     const none = el('div', 'crtk-line');
     const box = el('div', 'crtk');
-    box.append(line(button('◂ BACK', back), el('div', 'crtk-head', titleOf(goodOf(kind)!))), by.box, list.box, more, none);
+    box.append(line(button('◂ BACK', back), el('div', 'crtk-head', titleOf(goodOf(kind)!)), pastPrices(() => kind, () => null, offersPage)), by.box, list.box, more, none);
     return {
       box,
       show() {
@@ -552,6 +514,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     });
     const against = choice(GOODS.map(({ kind }) => kind), codeOf, () => draft.against, (kind) => { draft.against = kind; });
     const [units, pay, each, least] = [number('HOW MUCH', 'units'), number(draft.side === 'sell' ? 'ASK' : 'PAY', 'pay'), number('FOR EACH', 'each'), number('AT LEAST', 'least')];
+    const past = pastPrices(() => draft.good!, () => draft.against, sellPage, 'PAST PRICES');
     const parts = choice([true, false], (one) => (one ? 'ALSO IN PARTS' : 'ONLY ALL AT ONCE'), () => draft.inParts, (one) => { draft.inParts = one; });
     const days = choice(DAYS, (n) => `${n} DAY${n === 1 ? '' : 'S'}`, () => draft.days, (n) => { draft.days = n; });
     const put = button('LIST IT', () => {
@@ -577,7 +540,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (kinds.length > 0) {
       box.append(
         what.box, line(units.label, units.input), el('div', 'crtk-line', isSale ? 'WHAT YOU ASK FOR IT:' : 'WHAT YOU GIVE FOR IT:'), against.box,
-        line(pay.label, pay.input, each.label, each.input), parts.box, line(least.label, least.input), days.box, say, line(put),
+        line(pay.label, pay.input, each.label, each.input, past), parts.box, line(least.label, least.input), days.box, say, line(put),
       );
     }
     return {
@@ -588,6 +551,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         const terms = now();
         for (const one of [side, what, against, units, pay, each, least, parts, days]) one.show();
         for (const one of [least.label, least.input]) one.hidden = !draft.inParts;
+        past.hidden = !draft.good || !draft.against;
         const text = typeof terms === 'string' ? terms : `${dealWords(terms)} · ${priceWords(terms)} · ${partsWords(terms)}`;
         if (problem && text !== lastText) problem = '';
         lastText = text;
@@ -608,6 +572,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       let one = made;
       const end = (as: 'sold' | 'back', words: string): void => {
         const result = endListing(one.id, as);
+        // (What went at a crate is told by the game itself, sale by sale: dealHere.ts.)
+        if (result.ok && as === 'sold' && !isAtCrate(one)) tellSale(one.id, newSaleNo(), { good: one.good, units: one.units, against: one.price.good, cost: payFor(one), at: Date.now() });
         said = result.ok ? words : result.error;
         refresh();
       };
@@ -651,9 +617,14 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     };
   }
 
-  /** One page back: from a listing to its good, from there to all goods. */
+  /** One page back: from past prices to where they were opened, from a listing to its good, from there to
+   *  all goods. */
   function back(): void {
-    if (open) {
+    if (prices) {
+      const { from } = prices;
+      prices = null;
+      turn(from);
+    } else if (open) {
       open = null;
       turn(offersPage);
     } else go('goods');
@@ -688,8 +659,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   return {
     escape() {
-      if (at === 'goods' && good === null) return false;
-      if (at !== 'goods') {
+      if (at === 'goods' && good === null && !prices) return false;
+      if (at !== 'goods' && !prices) {
         draft = newDraft();
         go('goods');
       } else back();
