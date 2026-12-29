@@ -242,8 +242,8 @@ export function tendStall(now = Date.now()): void {
 function hangUp(now: number): void {
   const room = buildRoomId();
   const isForHere = (entry: Signed): boolean => isOpen(entry) && entry.until > now && asListing(entry)?.place.room === room;
-  // Whoever has a crate here may have something for sale here.
-  const sellers = new Set(crates().filter(({ id, stands }) => isCrate(id) && stands).map(({ label }) => label.by.key));
+  // Whoever has a crate here may have something for sale here, or has sold it.
+  const sellers = new Set(crates().filter(({ id, stands }) => (isCrate(id) || isTill(id)) && stands).map(({ label }) => label.by.key));
   const here = hangsHere(sellers);
   const known = new Set(here.map(listingKey));
   const heard = [...(sellers.has(getIdentityPub()) ? myEntries() : []), ...entriesBy(sellers)];
