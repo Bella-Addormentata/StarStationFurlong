@@ -134,10 +134,10 @@ impl std::fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
-/// What the node asks of the chain. Eight operations, one per thing a call
+/// What the node asks of the chain. Nine operations, one per thing a call
 /// site does. The write-side operations (`coin_records_by_names`,
-/// `transaction_block`, `spend_live`, `push_tx`) have callers only in a
-/// `chia-publish` build; the trait keeps one shape in both builds so an
+/// `transaction_block`, `block_time`, `spend_live`, `push_tx`) have callers
+/// only in a `chia-publish` build; the trait keeps one shape in both builds so an
 /// implementation is written once.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))]
 pub trait ChainAccess: Send + Sync {
@@ -194,6 +194,10 @@ pub trait ChainAccess: Send + Sync {
     /// compared with the last of them below the block it would land in,
     /// never with the peak.
     fn transaction_block(&self, from: u32, to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send;
+
+    /// The time in the block at `height`, unix seconds; `None` for a block
+    /// that is no transaction block, which carries none.
+    fn block_time(&self, height: u32) -> impl Future<Output = Result<Option<u64>, ChainError>> + Send;
 
     /// Whether a spend pushed earlier is still live: `bundle` is handed to the
     /// mempool again (the wallet protocol has no mempool query; plan §14 (6)).
@@ -361,6 +365,10 @@ pub(crate) mod testing {
         }
 
         fn transaction_block(&self, _from: u32, _to: u32) -> impl Future<Output = Result<Option<u32>, ChainError>> + Send {
+            async { Err(silence()) }
+        }
+
+        fn block_time(&self, _height: u32) -> impl Future<Output = Result<Option<u64>, ChainError>> + Send {
             async { Err(silence()) }
         }
 
@@ -533,6 +541,10 @@ pub(crate) mod testing {
             self.asked_headers.lock().unwrap().push((from, to));
             let found = self.transaction_blocks.as_ref().map(|all| all.iter().copied().find(|h| (from..=to).contains(h))).ok_or_else(silence);
             async move { found }
+        }
+
+        fn block_time(&self, _height: u32) -> impl Future<Output = Result<Option<u64>, ChainError>> + Send {
+            async { Err(silence()) }
         }
 
         fn spend_live(&self, _bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {

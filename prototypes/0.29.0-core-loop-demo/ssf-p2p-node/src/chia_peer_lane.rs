@@ -4276,6 +4276,19 @@ async fn transaction_block_on(peer: Arc<PeerConn>, from: u32, to: u32) -> Result
     Ok(None)
 }
 
+/// The time in the block at `height` by one peer's header, and the header's
+/// hash, so that two peers agree only on the same block.
+async fn block_time_on(peer: Arc<PeerConn>, height: u32) -> Result<Option<(u64, Bytes32)>, ChainError> {
+    let headers = peer
+        .request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(height, height, false))
+        .await
+        .map_err(ChainError::Unanswered)?
+        .map_err(|_| unanswered(format!("{} would not serve the header at {height}", peer.addr())))?
+        .header_blocks;
+    let header = headers.first().ok_or_else(|| unanswered(format!("{} left the header at {height} out", peer.addr())))?;
+    Ok(header.foliage_transaction_block.as_ref().map(|block| (block.timestamp, header.header_hash())))
+}
+
 impl ChainAccess for PeerLane {
     fn coin_records_by_hint(
         &self,
@@ -4352,6 +4365,13 @@ impl ChainAccess for PeerLane {
         async move {
             let found = self.lane.ask("transaction block", self.trust, move |peer| transaction_block_on(peer, from, to)).await?;
             Ok(found.map(|(height, _)| height))
+        }
+    }
+
+    fn block_time(&self, height: u32) -> impl Future<Output = Result<Option<u64>, ChainError>> + Send {
+        async move {
+            let found = self.lane.ask("block time", self.trust, move |peer| block_time_on(peer, height)).await?;
+            Ok(found.map(|(time, _)| time))
         }
     }
 
@@ -4601,6 +4621,29 @@ mod tests {
         let (c, d) = (spawned(300).await, spawned(299).await);
         let lane_cd = lane(vec![(c.addr, Source::Introducer), (d.addr, Source::Gossip)], vec![], false, None);
         let err = PeerLane::new(lane_cd, Trust::Agreed).transaction_block(1_190, 2_000).await.unwrap_err();
+        assert!(matches!(&err, ChainError::Unanswered(e) if e.to_string().contains("disagree")), "{err}");
+    }
+
+    /// The time of a block is the one that both peers' headers show there. A
+    /// block that is no transaction block has none, and peers that show
+    /// different ones are no verdict, nor is a peer without that block.
+    #[tokio::test]
+    async fn the_time_of_a_block_counts_when_both_peers_show_the_same_one() {
+        let from = |start: u64| -> Handler {
+            let headers = headers_by_range(2_000, move |height| (height % 3 == 0).then_some(start + u64::from(height)));
+            let rest = node(vec![], (1, None), vec![]);
+            Arc::new(move |m: &Message| if m.msg_type == chia_protocol::ProtocolMessageTypes::RequestBlockHeaders { headers(m) } else { rest(m) })
+        };
+        let spawned = |start: u64| spawn("mocknet", NodeType::FullNode, genesis(), Some(peak_at(2_000)), from(start));
+        let (a, b) = (spawned(1_700_000_000).await, spawned(1_700_000_000).await);
+        let money = PeerLane::new(lane(vec![(a.addr, Source::Introducer), (b.addr, Source::Gossip)], vec![], false, None), Trust::Agreed);
+        assert_eq!(money.block_time(1_200).await.unwrap(), Some(1_700_001_200));
+        assert_eq!(money.block_time(1_201).await.unwrap(), None, "no transaction block");
+        assert!(matches!(money.block_time(2_001).await, Err(ChainError::Unanswered(_))), "past what they have");
+
+        let (c, d) = (spawned(1_700_000_000).await, spawned(1_700_000_001).await);
+        let money = PeerLane::new(lane(vec![(c.addr, Source::Introducer), (d.addr, Source::Gossip)], vec![], false, None), Trust::Agreed);
+        let err = money.block_time(1_200).await.unwrap_err();
         assert!(matches!(&err, ChainError::Unanswered(e) if e.to_string().contains("disagree")), "{err}");
     }
 

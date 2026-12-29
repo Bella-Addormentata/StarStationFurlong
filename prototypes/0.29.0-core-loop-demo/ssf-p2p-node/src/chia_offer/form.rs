@@ -45,15 +45,15 @@ const MAX_COST: u64 = 500_000_000;
 
 /// What the network takes for each spend of test coins in the trade, as for
 /// a payment…
-pub(super) const COIN_FEE: u64 = GIVE_FEE_PER_COIN;
+pub(crate) const COIN_FEE: u64 = GIVE_FEE_PER_COIN;
 /// …and for each of units, whose puzzle is a good deal longer.
-pub(super) const UNIT_FEE: u64 = 2 * GIVE_FEE_PER_COIN;
+pub(crate) const UNIT_FEE: u64 = 2 * GIVE_FEE_PER_COIN;
 
 /// One side of a trade, as the node counts it. No asset: test coins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Side {
-    pub(super) asset: Option<Bytes32>,
-    pub(super) amount: u64,
+pub(crate) struct Side {
+    pub(crate) asset: Option<Bytes32>,
+    pub(crate) amount: u64,
 }
 
 impl Side {
@@ -117,9 +117,9 @@ pub(super) fn ensure_trade(give: &Side, want: &Side) -> Result<()> {
 
 /// Coins of one wallet that go into a trade.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Purse {
-    pub(super) coins: Vec<Coin>,
-    pub(super) units: Vec<Cat>,
+pub(crate) struct Purse {
+    pub(crate) coins: Vec<Coin>,
+    pub(crate) units: Vec<Cat>,
 }
 
 impl Purse {
@@ -315,9 +315,8 @@ impl Offered {
         let handed = self.handed.coin_id();
         let arrives = found.spends.iter().any(|s| s.coin_id == handed && matches!(&s.create_coin[..], [(to, held, _)] if *to == home && *held == amount));
         // By what was read, both of these hold. Here the spend itself says so.
-        ensure!(found.removal_amount - found.addition_amount == u128::from(fee) + u128::from(self.left), "the sums do not come out");
+        ensure_pays(&found, fee, self.left)?;
         ensure!(arrives, "what it gives does not arrive");
-        ensure!(u128::from(fee) >= u128::from(found.cost) * u128::from(MIN_FEE_PER_COST + 1), "it costs more to check than such a trade does");
         Ok(Taken { bundle, got: Coin::new(handed, home, amount), fee })
     }
 
@@ -363,13 +362,33 @@ pub(super) fn called_back(net: ChiaNet, wallet: &SecretKey, purse: Purse, fee: u
     sign_spends_of(net, &[wallet], spends)
 }
 
+/// `what` out of `purse`, `wallet`'s, to the address `to`. What the purse
+/// holds more comes back to the wallet. `last`: the block from which no more
+/// can hold it.
+pub(crate) fn handed_over(net: ChiaNet, wallet: &SecretKey, purse: Purse, what: Side, to: Bytes32, fee: u64, last: u32) -> Result<SpendBundle> {
+    let mut ctx = SpendContext::new();
+    // The hint lets the wallet that it goes to find it.
+    let hint = ctx.hint(to)?;
+    let actions = [Action::send(what.id(), to, what.amount, hint), Action::fee(fee)];
+    let spends = purse.spend(&mut ctx, wallet, None, &actions, Conditions::new().assert_before_height_absolute(last))?;
+    sign_spends_of(net, &[wallet], spends)
+}
+
 /// Chia's own check of a whole transaction, signature and all, by the rules
 /// of the height `peak`.
-fn worked_through(net: ChiaNet, bundle: &SpendBundle, peak: u32) -> Result<OwnedSpendBundleConditions> {
+pub(crate) fn worked_through(net: ChiaNet, bundle: &SpendBundle, peak: u32) -> Result<OwnedSpendBundleConditions> {
     let constants = net.constants();
     let flags = get_flags_for_height_and_constants(peak, constants);
     let (found, _) = validate_clvm_and_signature(bundle, MAX_COST, constants, flags, std::time::Duration::from_secs(10)).map_err(|e| anyhow!("it cannot be taken: {e:?}"))?;
     Ok(found)
+}
+
+/// `Err` unless a transaction leaves the farmers `fee`, with `left` beside it,
+/// and that is what they ask for its checking or more.
+pub(crate) fn ensure_pays(found: &OwnedSpendBundleConditions, fee: u64, left: u64) -> Result<()> {
+    ensure!(found.removal_amount - found.addition_amount == u128::from(fee) + u128::from(left), "the sums do not come out");
+    ensure!(u128::from(fee) >= u128::from(found.cost) * u128::from(MIN_FEE_PER_COST + 1), "it costs more to check than its fee is for");
+    Ok(())
 }
 
 /// What the owner of a plain wallet signed for its coin in `spend`, of test
@@ -390,14 +409,23 @@ fn signed_for(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<NodePtr> {
     Ok(solution.delegated_puzzle)
 }
 
+/// The conditions that `puzzle` gives, where they are written out in it as
+/// they stand. `Err` for one that has to be run to know, and where one of
+/// them is of a kind that is not known here.
+pub(crate) fn written_out(allocator: &Allocator, puzzle: NodePtr) -> Result<Vec<Condition>> {
+    let odd = || anyhow!("what it does is not written out");
+    let (_, conditions) = <(MatchByte<1>, NodePtr)>::from_clvm(allocator, puzzle).map_err(|_| odd())?;
+    let conditions = Vec::<Condition>::from_clvm(allocator, conditions).map_err(|_| odd())?;
+    ensure!(!conditions.iter().any(|condition| matches!(condition, Condition::Other(_))), odd());
+    Ok(conditions)
+}
+
 /// The conditions in what somebody `signed`, which are written there as they
 /// stand. Refused if they are to be worked out, or if they say more than an
 /// offer has to: such as that it holds only from some block on, or that
 /// somebody else signs too.
 fn plain_conditions(allocator: &Allocator, signed: NodePtr) -> Result<Vec<Condition>> {
-    let odd = || anyhow!("it is not made out of a plain wallet");
-    let (_, conditions) = <(MatchByte<1>, NodePtr)>::from_clvm(allocator, signed).map_err(|_| odd())?;
-    let conditions = Vec::<Condition>::from_clvm(allocator, conditions).map_err(|_| odd())?;
+    let conditions = written_out(allocator, signed).map_err(|_| anyhow!("it is not made out of a plain wallet"))?;
     let known = |condition: &Condition| {
         matches!(
             condition,

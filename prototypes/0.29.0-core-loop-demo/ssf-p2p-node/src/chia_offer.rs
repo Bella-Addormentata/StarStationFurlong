@@ -35,12 +35,13 @@ use serde::{Deserialize, Serialize};
 use crate::chia_faucet::FaucetContext;
 use crate::chia_network::ChiaNet;
 
-// The ops themselves, which need the wallet and what makes a spend.
+// The ops themselves, which need the wallet and what makes a spend. A
+// company's shares (chia_shares.rs) are handed over from the same desk.
 #[cfg(feature = "chia-publish")]
-mod desk;
+pub(crate) mod desk;
 // What an offer says, written and read.
 #[cfg(feature = "chia-publish")]
-mod form;
+pub(crate) mod form;
 // The offers that this node made, and their coins.
 #[cfg(feature = "chia-publish")]
 mod kept;
@@ -48,9 +49,9 @@ mod kept;
 #[cfg(feature = "chia-publish")]
 mod text;
 #[cfg(all(test, feature = "chia-publish"))]
-mod ledger;
+pub(crate) mod ledger;
 #[cfg(all(test, feature = "chia-publish"))]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(feature = "chia-publish")]
 pub use kept::{BOOK, OFFERS_FILE};
@@ -238,6 +239,8 @@ pub enum OfferWhy {
     Gone,
     /// It is not what the player was shown, or costs more than that.
     Other,
+    /// Somebody else has it already: a short name (chia_shares.rs).
+    Taken,
     /// Something else: `error` says what.
     Refused,
 }
