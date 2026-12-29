@@ -478,7 +478,10 @@ describe('what somebody may do', () => {
     expect([day(BEN), rightsWords(game.book.may.get(BEN)!), 'day' in game.heard.get(id)!]).toEqual([0, 'BUILD', false]);
     const line = { ...game.heard.get(id)!, at: game.now + 1 } as unknown as Record<string, unknown>;
     for (const units of [0, -1, 1.5, '7', null, MOST_A_DAY + 1]) expect(asLine({ ...line, may: ['stores'], day: units }), String(units)).toBeNull();
-    const without = asLine({ ...line, may: ['stores', 'fly'] })!;
+    const other = asLine({ ...line, may: ['build'], day: 7 })!; // by some other version of the game
+    game.heard.set(lineId(other), other);
+    expect(day(BEN)).toBe(0);
+    const without = asLine({ ...line, at: game.now + 2, may: ['stores', 'fly'] })!;
     game.heard.set(lineId(without), without);
     expect([day(BEN), game.may(BEN), mayDo(game.book, BEN, 'stores', game.now)]).toEqual([0, 'fly', false]);
   });

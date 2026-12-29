@@ -109,6 +109,13 @@ describe('the PACK page', () => {
     expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
   });
 
+  it('🚀 shows a company’s in a rack to who may take something out of it', () => {
+    const own = crate('crate-a', { label: { by: { key: 'co-id', name: 'Acme' }, at: 1, opens: [], co: true } });
+    const state = { crates: [own], bays: new Map([['crate-a', 0]]) };
+    expect(words(state)).toMatch(/1 of them stands in a rack and is not yours to open\.$/);
+    expect(words({ ...state, mayTake: ({ id }) => id === 'crate-a' })).toMatch(/🚀 ACME’S CRATE · 0 \/ 50 It is empty\. It belongs to the company Acme\. Its managers can open it, and whoever they let\. It stands in a rack, in bay 1\. GO TO IT$/);
+  });
+
   it('📮 has what the player earned here, as far as they have not taken it', () => {
     expect(words()).not.toContain('EARNED');
     const [pay, box] = [crate('pay-1', { ore: oreOf({ iron: 3, ice: 1 }) }), (said: string): string => /WHAT YOU EARNED HERE.*?(?= ✋)/.exec(said)![0]];

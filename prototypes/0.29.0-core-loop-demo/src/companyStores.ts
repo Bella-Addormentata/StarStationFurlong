@@ -80,7 +80,7 @@ export function allowanceIn(company: Company, now = Date.now()): Allowance {
 
 /** So much of that is used up. */
 export function noteTaken({ label }: Pick<Crate, 'label'>, units: number, now = Date.now()): void {
-  if (!label.co || units < 1) return;
+  if (!label.co) return;
   const hour = Math.floor(now / HOUR);
   const lately = tookLately(now);
   const same = lately.find(([co, at]) => co === label.by.key && at === hour);

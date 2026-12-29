@@ -211,6 +211,7 @@ describe('the stores', () => {
     // Another amount, below their name; a second tap puts the question away.
     ann.tap('✓ STORES 50 A DAY');
     expect(ann.text()).toMatch(/✓ STORES 50 A DAY How many units can Ben take/);
+    expect(ann.text().match(/How many units/g)).toHaveLength(1);
     ann.tap('✓ STORES 50 A DAY');
     expect(ann.has('200')).toBe(false);
     ann.tap('✓ STORES 50 A DAY');

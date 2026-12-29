@@ -88,6 +88,18 @@ describe('making a crate the company\'s', () => {
     expect(crateAt(ann, id).label).toEqual({ by: { key: co, name: 'Acme' }, at: expect.any(Number), opens: [], co: true });
   });
 
+  it('is not for who has nothing to do with the company any more', async () => {
+    const id = ann.crate({ iron: 5 });
+    ann.as(({ books, book }) => {
+      const [company, me] = [() => books.companyBook(co)!, () => ({ key: ann.key, now: Date.now() })];
+      signed(books.sign(book.askToFire(company(), me(), ann.key)));
+      signed(books.sign(book.giveShares(company(), me(), ben.key, 'Ben', 100, 0)));
+    });
+    // Her game still keeps its book, for the others to hear of that.
+    expect(ann.as(({ books, stores }) => [books.myCompanies().length, stores.companiesToGive().length])).toEqual([1, 0]);
+    expect(await give(ann, id)).toBe(false);
+  });
+
   it('is not for gas cans, nor for one that was put away', async () => {
     expect(await give(ann, ann.can({ H2: 5 } as never))).toBe(false);
     const id = ann.crate({ iron: 5 });
@@ -153,6 +165,7 @@ describe('taking something out', () => {
     await lets(ben, ['stores'], 10);
     expect(await goTo(ben, id).take('iron', 4)).toBe(4);
     expect(await goTo(ben, id).take('iron', 2)).toBe(2);
+    expect(JSON.parse(ben.game.kept.get('ssf-company-took')!)).toHaveLength(1);
     await skip(5 * HOUR);
     expect(await goTo(ben, id).take('iron')).toBe(4);
     await skip(19 * HOUR);
@@ -202,7 +215,7 @@ describe('taking something out', () => {
     const id = await companys({ iron: 10 });
     await lets(ben, ['stores'], 5);
     const hour = Math.floor(ben.as(() => Date.now()) / HOUR);
-    for (const text of ['nonsense', '{}', '[1,["x"],["y",1.5,2]]', JSON.stringify([[co, hour - 24, 5], ['other', hour, 5]])]) {
+    for (const text of ['nonsense', '{}', '[1,["x"],["y",1.5,2]]', JSON.stringify([[co, hour, '5'], [co, hour, 2.5], [co, `${hour}`, 5]]), JSON.stringify([[co, hour - 24, 5], ['other', hour, 5]])]) {
       ben.game.kept.set('ssf-company-took', text);
       expect(left(ben, id), text).toBe(5);
     }
@@ -224,6 +237,10 @@ describe('the crate itself', () => {
     ann.meet(ben);
     await pass(100);
     expect(crateAt(ben, put.id)).toMatchObject({ label: { by: { key: co }, co: true }, ore: { iron: 10 } });
+    const here = (one: Trader): number => one.as(({ stores }) => stores.storesHere(co).length);
+    expect(here(ben)).toBe(1);
+    ann.enter('store');
+    expect(here(ann)).toBe(0); // it was taken along
     expect(await goTo(ben, put.id).take('iron')).toBe(10);
   });
 
@@ -248,7 +265,14 @@ describe('the crate itself', () => {
     expect(why(ann)).toBeNull();
     const down = await ann.as(({ arms }) => arms.setDown(() => ({ x: 8, z: 8, bay: bayOf('rack', 0) }), around));
     expect(down).toMatchObject({ what: { id } });
-    expect(ann.inCrate((down as { id: string }).id)).toEqual({ iron: 18 });
+    const rack = (down as { id: string }).id;
+    expect(ann.inCrate(rack)).toEqual({ iron: 18 });
+    // The room's share is not the company's, so it isn't in what is written down for that.
+    await round();
+    await pass(1000);
+    ben.carry({ ice: 20 });
+    await goTo(ben, rack).put('ice');
+    expect(ben.as(({ stores }) => stores.storesLog(co)).slice(0, 2).map(({ did, what }) => [did, some(what)])).toEqual([['in', { ice: 18 }], ['put', { iron: 18 }]]);
   });
 });
 
@@ -271,7 +295,7 @@ describe('what is written down of it', () => {
     await round();
     const log = ben.as(({ stores }) => stores.storesLog(co)).map(({ by, did, crate, what }) => [all().find(({ key }) => key === by.key)?.name, did, crate === id, some(what)]);
     expect(log).toEqual([['Ann', 'put', true, { iron: 27, ice: 5 }], ['Ann', 'took', true, { iron: 27, ice: 5 }], ['Ben', 'out', true, { iron: 13 }], ['Cid', 'in', true, { ice: 5 }]]);
-    expect(ben.as(({ stores }) => [stores.storesHere(co).map((crate) => crate.id), stores.storesHere('other'), stores.storesLog('other')])).toEqual([[id], [], []]);
+    expect(ben.as(({ stores }) => [stores.storesHere(co).map((crate) => crate.id), stores.storesHere('other'), stores.storesLog('other'), stores.storesLog(ann.key)])).toEqual([[id], [], [], []]);
   });
 
   it('is on the panel of that crate, where its owner gives it away in two steps', async () => {
@@ -291,7 +315,7 @@ describe('what is written down of it', () => {
     expect([state().sure, crateAt(ann, id).label.co]).toEqual(['', undefined]);
     await press(`company:ask:${co}`);
     await press(`company:sure:${co}`);
-    expect([crateAt(ann, id).label.co, panel.refused()]).toEqual([true, '']);
+    expect([crateAt(ann, id).label.co, panel.refused(), state().companies]).toEqual([true, '', []]);
     await goTo(ann, other).take('ice');
     await goTo(ann, id).take('iron', 5);
     await pass(1000);
