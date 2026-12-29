@@ -44,6 +44,10 @@
  * their own computer's copy of a room once their record is gone from the
  * room (the switch turned off, or cleared from a full list), so such a
  * player can still open, alone, a room their computer holds.
+ * A room whose state came here only in the background is noted apart from
+ * those (`noteRoomKept`): a ferry that the station docked by itself, a module
+ * a ship docked at. The node has that copy as well, and answers for it. It
+ * counts once nobody else has answered for a moment (OWN_COPY_WAIT_MS).
  *
  * What a record is not: authority, or proof that a copy is complete or honest.
  * A hint is a route (iroh connects by key, so only the node a hint names can
@@ -310,6 +314,13 @@ export function setLocalHolderNode(node: string | null): void {
  *    game files a record only once the room's state has arrived, so without
  *    it they could never file one again. A first-time visitor's own node
  *    gains nothing: there is no record of theirs and no note to show.
+ *  - 🚏 or this machine's own node, where the room's state came here in the
+ *    background alone (roomKeptBy), but not at once: whoever else holds the
+ *    room has OWN_COPY_WAIT_MS to answer first. Nobody was in that room on
+ *    this computer, so its copy is as old as the last look at it, and what
+ *    is written on it (a ferry's docks, say) goes to everybody. Its record
+ *    on the room's list may stand by then (fileHolderNodeIn), for others to
+ *    go by: it makes this copy no newer.
  */
 export function holderNodeOk(
   node: string,
@@ -320,6 +331,10 @@ export function holderNodeOk(
   held: SwitchStore | null = ownStore(),
 ): boolean {
   if (!roomStateIn(doc)) return false;
+  if (localNode !== null && node === localNode && roomKeptBy(held, roomId) === node && roomHeldBy(held, roomId) !== node
+    && (me.length === 0 || ownerKeyIn(doc, roomId) !== me)) {
+    return othersHadTheirTurn(doc, now);
+  }
   if (holderNodesIn(doc, roomId, now).has(node)) return true;
   if (localNode === null || node !== localNode) return false;
   if (roomHeldBy(held, roomId) === node) return true;
@@ -327,6 +342,21 @@ export function holderNodeOk(
   if (ownerKeyIn(doc, roomId) === me) return true;
   const mine = holderNodeFromWire(doc.getMap(HOLDER_NODES_MAP).get(me));
   return !!mine && mine.node === node && cachedVerify(me, holderNodeSignBytes(roomId, me, mine), mine.sig);
+}
+
+/** How long this computer's own copy of a room that came here in the
+ *  background alone waits for another computer's answer. A linked one answers
+ *  within a second, and one that has to be dialed first mostly within a few.
+ *  A session to a room hosted elsewhere waits 20 s in all for its state
+ *  (roomSession.ts, farDoorWrite.ts), and asks again every two. */
+export const OWN_COPY_WAIT_MS = 6_000;
+/** When each session's doc was first offered this computer's own copy. */
+const ownCopyOffered = new WeakMap<Y.Doc, number>();
+
+function othersHadTheirTurn(doc: Y.Doc, now: number): boolean {
+  const first = ownCopyOffered.get(doc);
+  if (first === undefined) ownCopyOffered.set(doc, now);
+  return first !== undefined && now - first >= OWN_COPY_WAIT_MS;
 }
 
 /** YjsSync's `holderNode` for any room session. */
@@ -420,7 +450,10 @@ export function setListsThisComputer(store: SwitchStore | null | undefined, on: 
  *  reached it, each with the node that held the copy then: pairs of room id
  *  and node id, the most recently noted last. Never sent anywhere. */
 export const HELD_ROOMS_KEY = 'ssf-rooms-held';
-/** Rooms the note keeps, at most; past it the least recently noted go. */
+/** 🚏 …and of those whose state came here through a background session: read
+ *  or written from another room, with nobody of this install inside. */
+export const KEPT_ROOMS_KEY = 'ssf-rooms-kept';
+/** Rooms each note keeps, at most; past it the least recently noted go. */
 export const MAX_HELD_ROOMS = 256;
 const MAX_ROOM_ID = 128;
 
@@ -433,13 +466,19 @@ function ownStore(): SwitchStore | null {
   }
 }
 
-/** The note as this page made it, for where storage is closed. */
-const heldThisPage = new Map<string, string>();
+/** One of the two notes: its key, and itself as this page made it, for where
+ *  storage is closed. */
+interface RoomNote {
+  key: string;
+  here: Map<string, string>;
+}
+const HELD: RoomNote = { key: HELD_ROOMS_KEY, here: new Map() };
+const KEPT: RoomNote = { key: KEPT_ROOMS_KEY, here: new Map() };
 
-function readHeldRooms(store: SwitchStore | null | undefined): Array<[string, string]> {
+function readNote(note: RoomNote, store: SwitchStore | null | undefined): Array<[string, string]> {
   let raw: unknown = null;
   try {
-    raw = JSON.parse(store?.getItem(HELD_ROOMS_KEY) ?? 'null');
+    raw = JSON.parse(store?.getItem(note.key) ?? 'null');
   } catch {
     return [];
   }
@@ -455,32 +494,66 @@ function readHeldRooms(store: SwitchStore | null | undefined): Array<[string, st
   return out;
 }
 
+function notedIn(note: RoomNote, store: SwitchStore | null | undefined, roomId: string): string | null {
+  const here = note.here.get(roomId);
+  if (here !== undefined) return here;
+  for (const [room, node] of readNote(note, store)) if (room === roomId) return node;
+  return null;
+}
+
+function addTo(note: RoomNote, store: SwitchStore | null | undefined, roomId: string, node: string): void {
+  if (!roomId || roomId.length > MAX_ROOM_ID || !NODE_RE.test(node)) return;
+  if (note.here.get(roomId) === node) return;
+  note.here.delete(roomId);
+  note.here.set(roomId, node);
+  if (note.here.size > MAX_HELD_ROOMS) note.here.delete(note.here.keys().next().value as string);
+  const rooms = readNote(note, store);
+  if (rooms.some(([room, held]) => room === roomId && held === node)) return;
+  const next = [...rooms.filter(([room]) => room !== roomId), [roomId, node] as [string, string]].slice(-MAX_HELD_ROOMS);
+  try {
+    store?.setItem(note.key, JSON.stringify(next));
+  } catch {
+    /* privacy mode: the note lasts this page only */
+  }
+}
+
 /** The node that held `roomId` when its state last reached this install, by
  *  the install's own note; null when it never did. */
 export function roomHeldBy(store: SwitchStore | null | undefined, roomId: string): string | null {
-  const here = heldThisPage.get(roomId);
-  if (here !== undefined) return here;
-  for (const [room, node] of readHeldRooms(store)) if (room === roomId) return node;
-  return null;
+  return notedIn(HELD, store, roomId);
 }
 
 /** Note that `roomId`'s own state has reached this install while `node` was
  *  its computer's node (best effort where storage is closed: the page keeps
  *  it). Nothing is written when the note says so already. */
 export function noteRoomHeld(store: SwitchStore | null | undefined, roomId: string, node: string): void {
-  if (!roomId || roomId.length > MAX_ROOM_ID || !NODE_RE.test(node)) return;
-  if (heldThisPage.get(roomId) === node) return;
-  heldThisPage.delete(roomId);
-  heldThisPage.set(roomId, node);
-  if (heldThisPage.size > MAX_HELD_ROOMS) heldThisPage.delete(heldThisPage.keys().next().value as string);
-  const rooms = readHeldRooms(store);
-  if (rooms.some(([room, held]) => room === roomId && held === node)) return;
-  const next = [...rooms.filter(([room]) => room !== roomId), [roomId, node] as [string, string]].slice(-MAX_HELD_ROOMS);
-  try {
-    store?.setItem(HELD_ROOMS_KEY, JSON.stringify(next));
-  } catch {
-    /* privacy mode: the note lasts this page only */
-  }
+  addTo(HELD, store, roomId, node);
+}
+
+/** 🚏 The node that had `roomId` when its state last came to this install in
+ *  the background; null when it never did. */
+export function roomKeptBy(store: SwitchStore | null | undefined, roomId: string): string | null {
+  return notedIn(KEPT, store, roomId);
+}
+
+/**
+ * 🚏 A background session has `roomId`'s own state in `doc` (the wait for it
+ * is over, farDoorWrite.roomStateArrived), so this computer's node, which the
+ * session runs through at `wtUrl`, has it too: every frame of the room passes
+ * through it into its own copy, which it keeps on disk and answers from after
+ * a restart. The install notes that. Without the note only a computer whose
+ * player had been inside the room could stand in for one that is off: a
+ * station that had docked a ferry for weeks could not, with its owner's
+ * computer off.
+ */
+export function noteRoomKept(
+  doc: Y.Doc,
+  roomId: string,
+  wtUrl: string | undefined | null,
+  store: SwitchStore | null = ownStore(),
+): void {
+  if (localNode === null || !sessionOnOwnNode(wtUrl) || !roomStateIn(doc)) return;
+  addTo(KEPT, store, roomId, localNode);
 }
 
 // ── The bound store ──────────────────────────────────────────────────────────
@@ -585,6 +658,69 @@ export interface FilingFacts {
   ownerPub?: string;
 }
 
+/** What a filing did to the player's own record. */
+export type Filed = 'filed' | 'removed' | 'kept';
+
+/** The filing itself, in `doc` (fileMyHolderNode, fileHolderNodeFromAfar).
+ *  `noted`: the node this install noted for the room before now. `before`: a
+ *  record of this player's was filed here, or found standing, earlier in the
+ *  same visit; the answer says whether that holds from now on. `yields`: a
+ *  record of theirs that names another computer, no older than this, stays. */
+function fileIn(
+  doc: Y.Doc,
+  roomId: string,
+  me: FilingFacts,
+  hint: RoomMemberHint | null,
+  now: number,
+  signer: HolderSigner,
+  { noted, before, yields = 0 }: { noted: string | null; before: boolean; yields?: number },
+): { did: Filed; stands: boolean } {
+  const nodes = doc.getMap<unknown>(HOLDER_NODES_MAP);
+  const storedRaw = nodes.get(signer.pub);
+  if (!me.listed) {
+    // The switch is the computer's, so every record that names this computer
+    // comes down: the player's own, and one filed under another identity
+    // that played here (Contacts → Restore identity), which would keep it
+    // listed with its key no longer here to take it down. This computer is
+    // the node the game reads now and the one this install noted when the
+    // room last reached it (a node replaced since). A record under the
+    // player's key that names any other node is another computer's, where
+    // the same identity plays under a switch of its own: it stays, and so
+    // does every record while nothing here says which node this computer's
+    // is. What stands under the player's key and is no record at all goes.
+    // (Switched on again, it files afresh.)
+    const mine = new Set<string>();
+    for (const node of [hint?.irohNodeId, localNode, noted]) if (node) mine.add(node);
+    const keys: string[] = [];
+    for (const [pub, raw] of nodes.entries()) {
+      const record = holderNodeFromWire(raw);
+      if (record ? mine.has(record.node) : pub === signer.pub) keys.push(pub);
+    }
+    if (keys.length === 0) return { did: 'kept', stands: false };
+    doc.transact(() => {
+      for (const key of keys) nodes.delete(key);
+    });
+    return { did: 'removed', stands: false };
+  }
+  if (!me.holds || !hint) return { did: 'kept', stands: before };
+  const next = signHolderNode(roomId, hint, now, signer, me.owner);
+  if (!next) return { did: 'kept', stands: before };
+  // Cleared from a full list during this visit: the list has moved on.
+  if (storedRaw === undefined && before) return { did: 'kept', stands: true };
+  const stored = holderNodeFromWire(storedRaw);
+  const genuine = stored && verifyIdentityStrict(signer.pub, holderNodeSignBytes(roomId, signer.pub, stored), stored.sig) ? stored : null;
+  // A record of this player's that stands in this visit, filed in an earlier
+  // one: cleared from a full list later, it is not filed again either.
+  if (!needsRefile(genuine, next, now)) return { did: 'kept', stands: true };
+  if (genuine && genuine.node !== next.node && Math.abs(now - genuine.at) < yields) return { did: 'kept', stands: before };
+  const keep = new Set([signer.pub, ...(me.ownerPub ? [me.ownerPub] : [])]);
+  doc.transact(() => {
+    nodes.set(signer.pub, next);
+    for (const key of staleHolderKeys(nodes.entries(), { roomId, now, keep, verify: cachedVerify })) nodes.delete(key);
+  });
+  return { did: 'filed', stands: true };
+}
+
 /**
  * A game files (or refreshes) its computer's node in the bound room once it
  * holds the room, and takes its record down when the player has switched
@@ -605,58 +741,69 @@ export function fileMyHolderNode(
   now = Date.now(),
   signer: HolderSigner = localHolderSigner(),
   held: SwitchStore | null = ownStore(),
-): 'filed' | 'removed' | 'kept' {
+): Filed {
   if (!docAlive() || !roomId || !signer.pub) return 'kept';
   // The node this install noted for the room at an earlier visit, read
   // before this visit's note replaces it.
   const noted = roomHeldBy(held, roomId);
   if (me.holds && hint) noteRoomHeld(held, roomId, hint.irohNodeId);
-  const storedRaw = nodesMap!.get(signer.pub);
-  if (!me.listed) {
-    filedAs = null; // switched on again, it files afresh
-    // The switch is the computer's, so every record that names this computer
-    // comes down: the player's own, and one filed under another identity
-    // that played here (Contacts → Restore identity), which would keep it
-    // listed with its key no longer here to take it down. This computer is
-    // the node the game reads now and the one this install noted when the
-    // room last reached it (a node replaced since). A record under the
-    // player's key that names any other node is another computer's, where
-    // the same identity plays under a switch of its own: it stays, and so
-    // does every record while nothing here says which node this computer's
-    // is. What stands under the player's key and is no record at all goes.
-    const mine = new Set<string>();
-    for (const node of [hint?.irohNodeId, localNode, noted]) if (node) mine.add(node);
-    const keys: string[] = [];
-    for (const [pub, raw] of nodesMap!.entries()) {
-      const record = holderNodeFromWire(raw);
-      if (record ? mine.has(record.node) : pub === signer.pub) keys.push(pub);
-    }
-    if (keys.length === 0) return 'kept';
-    boundDoc!.transact(() => {
-      for (const key of keys) nodesMap!.delete(key);
-    });
-    return 'removed';
-  }
-  if (!me.holds || !hint) return 'kept';
-  const next = signHolderNode(roomId, hint, now, signer, me.owner);
-  if (!next) return 'kept';
-  // Cleared from a full list during this visit: the list has moved on.
-  if (storedRaw === undefined && filedAs === signer.pub) return 'kept';
-  const stored = holderNodeFromWire(storedRaw);
-  const genuine = stored && verifyIdentityStrict(signer.pub, holderNodeSignBytes(roomId, signer.pub, stored), stored.sig) ? stored : null;
-  if (!needsRefile(genuine, next, now)) {
-    // A record of this player's stands in this visit, filed in an earlier
-    // one: cleared from a full list later, it is not filed again either.
-    filedAs = signer.pub;
-    return 'kept';
-  }
-  const keep = new Set([signer.pub, ...(me.ownerPub ? [me.ownerPub] : [])]);
-  boundDoc!.transact(() => {
-    nodesMap!.set(signer.pub, next);
-    for (const key of staleHolderKeys(nodesMap!.entries(), { roomId, now, keep, verify: cachedVerify })) nodesMap!.delete(key);
-  });
-  filedAs = signer.pub;
-  return 'filed';
+  const { did, stands } = fileIn(boundDoc!, roomId, me, hint, now, signer, { noted, before: filedAs === signer.pub });
+  filedAs = stands ? signer.pub : null;
+  return did;
+}
+
+/** The rooms this page filed from afar, or found its record in, by room and
+ *  key: fileMyHolderNode's `filedAs`, which goes by the visit. */
+const filedFromAfar = new Set<string>();
+/** From afar, a record that names another computer of the same player's is
+ *  replaced only when it is older than this: both may have the room open in
+ *  the background, over and over, and would otherwise take turns. */
+export const AFAR_YIELDS_MS = 24 * 3600_000;
+
+/**
+ * 🚏 The same for a room this game has open in the background, though nobody
+ * of this computer need ever have been inside: a ferry that calls at the
+ * station the player stands in (gateKeeper.ts). Its docks are written from
+ * there, so this computer keeps up with it as a rider's does, and listed among
+ * its holders it can stand in for them where they are all off.
+ *
+ * `doc` is the session's, and `hint` null where that does not run through this
+ * computer's own node. Only where the room lists few others: the list and the
+ * passes made from it (MAX_HOLDER_HINTS) are for those who come and go there,
+ * and a busy station would push them out. A room that this game merely looked
+ * at is noted on this computer (noteRoomKept) and lists it nowhere.
+ */
+export function fileHolderNodeFromAfar(
+  doc: Y.Doc,
+  roomId: string,
+  me: Pick<FilingFacts, 'listed'>,
+  hint: RoomMemberHint | null,
+  now = Date.now(),
+  signer: HolderSigner = localHolderSigner(),
+  store: SwitchStore | null = ownStore(),
+): Filed {
+  if (!roomId || !signer.pub) return 'kept';
+  const ownerPub = ownerKeyIn(doc, roomId);
+  const others = readHolders(doc.getMap(HOLDER_NODES_MAP).entries(), { roomId, now, ownerPub, verify: cachedVerify })
+    .filter(({ pub }) => pub !== signer.pub);
+  const key = `${signer.pub}|${roomId}`;
+  const { did, stands } = fileIn(
+    doc,
+    roomId,
+    {
+      listed: me.listed,
+      holds: roomStateIn(doc) && others.length < MAX_HOLDER_HINTS,
+      owner: ownerPub !== undefined && ownerPub === signer.pub,
+      ...(ownerPub ? { ownerPub } : {}),
+    },
+    hint,
+    now,
+    signer,
+    { noted: roomKeptBy(store, roomId), before: filedFromAfar.has(key), yields: AFAR_YIELDS_MS },
+  );
+  if (stands) filedFromAfar.add(key);
+  else filedFromAfar.delete(key);
+  return did;
 }
 
 /** Test seam: forget the verdict cache, the binding and the local node. */
@@ -666,5 +813,7 @@ export function resetRoomHoldersForTest(): void {
   nodesMap = null;
   filedAs = null;
   localNode = null;
-  heldThisPage.clear();
+  HELD.here.clear();
+  KEPT.here.clear();
+  filedFromAfar.clear();
 }

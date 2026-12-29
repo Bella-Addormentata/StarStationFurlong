@@ -64,7 +64,7 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
-import { holderNodeTrust } from './roomHolders';
+import { holderNodeTrust, noteRoomKept } from './roomHolders';
 import { roomStateArrived, underWriteDeadline, withTimeout } from './farDoorWrite';
 import { applyDeparturesPublish, publishRoomOrder } from './departuresDoc';
 import type { DeparturesPublish } from './departuresDoc';
@@ -209,6 +209,7 @@ async function session(
       console.warn(`[departures] ${boot.roomId}: no room state within ${readyWithin} ms`);
       return 'unreachable';
     }
+    noteRoomKept(s.doc, boot.roomId, boot.wtUrl); // 🤝 this computer's node has it now, too
     if (!mayWrite()) return 'unreachable';
     // Read-before-write, as the far dock write: the merge sees the board
     // room's real entries, so a newer one there is kept.
