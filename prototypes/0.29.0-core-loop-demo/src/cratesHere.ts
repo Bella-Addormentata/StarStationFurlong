@@ -14,13 +14,17 @@
  * one be cut off in between (settleCrates). Nothing is done on a copy of the room from before
  * ('coming'). The same goes for 🎁 a sack (sacksHere.ts), 🗄️ a drawer (drawersHere.ts) and
  * 🧰 a trunk (trunksHere.ts). 🏬 Of what goes into a crate in a rack the room may get a share
- * (warehouseHere.ts).
+ * (warehouseHere.ts). 🚀 A player can also make one of theirs a company's: who may open it then, and
+ * how much they may take out, is in companyStores.ts.
  *
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
+import { isIn } from './companyBook';
+import { companyBook } from './companyBooks';
+import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
 import { CRATE_LIMIT, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
@@ -83,8 +87,8 @@ export const ownIn = (id: string): Cargo => inCrate([countBy(id, (by) => by === 
 
 /** What of it the player may take out: all there is, or what they put in themselves; that is
  *  as much as they did since they came to it, `back`, 🧰 but ever in a trunk, which is the
- *  room's. */
-export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, getIdentityPub(), isTrunk(crate.id) ? ownIn(crate.id) : back);
+ *  room's. 🚀 And of a company's as much as its managers let them in a day. */
+export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, getIdentityPub(), isTrunk(crate.id) ? ownIn(crate.id) : back, allowanceOf(crate).left);
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
@@ -144,8 +148,12 @@ export async function moveCargo(
     const share = due?.ore ?? noOre();
     if (!still(units, oreTotal(share))) return 0;
     const along = !isCrate(id) ? undefined : way === 'in' ? alongIn(crate, cargo, due) : alongOut(id, cargo);
-    const also = (): void => { if (bay) noteAtRack(bay, { did: way, crate: id, what: cargo, share: oreTotal(share) }); };
+    const also = (): void => {
+      if (bay) noteAtRack(bay, { did: way, crate: id, what: cargo, share: oreTotal(share) });
+      noteInStores(crate, way, way === 'in' ? lessOre(cargo, share) : cargo);
+    };
     if (!writeMove(crate, way, cargo, { parts: !!partOf(kind), along, also })) return 'unsaved';
+    if (way === 'out') noteTaken(crate, units - Math.min(units, unitsOf(at.back, kind)));
     at.back = way === 'in' ? moreOre(at.back, lessOre(cargo, share)) : lessOre(at.back, cargo);
     return units;
   });
@@ -321,6 +329,19 @@ export function letOpen(id: string, who: 'nobody' | 'all' | Named): void {
   if (crate && isMine(crate) && roomStateHere()) writeCrate(id, { ...crate.label, opens: opened(crate.label.opens, who) });
 }
 
+/** 🚀 The player makes their own crate the company's, with all that is in it. They can't take that back.
+ *  False where it isn't theirs to give, or not to that one. */
+export async function giveToCompany(id: string, co: string, now = Date.now()): Promise<boolean | 'coming' | 'unsaved'> {
+  return inTurn(() => {
+    const [crate, company] = [crateOf(id), companyBook(co)];
+    if (!crate?.stands || !isCrate(id) || !isMine(crate) || !company || !isIn(company, getIdentityPub())) return false;
+    callOff(crate);
+    const label = companysLabel(company, now);
+    // (Their pack is to know it as well, or it would be theirs again should this room lose its records.)
+    return writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) }) ? true : 'unsaved';
+  });
+}
+
 /** 📮 Send the player's own crate there, for anybody who goes there to take it along, or, with
  *  null, no longer (freight.ts). */
 export function sendTo(id: string, place: Place | null, now = Date.now()): void {
@@ -343,9 +364,9 @@ export function payFor(id: string, pays: OreCount): void {
   if (crate?.stands && isMine(crate) && roomStateHere() && goesTo(crate.label)) writeCrate(id, priced(crate.label, pays));
 }
 
-/** May the player take the crate itself away? An empty one: whose it is, and who may edit
- *  the room. */
-export const mayTakeAway = (crate: Crate, editsRoom: boolean): boolean => crate.stands && oreTotal(crate.ore) === 0 && (isMine(crate) || editsRoom);
+/** May the player take the crate itself away? An empty one: whose it is, 🚀 or who manages the company
+ *  that it is of, and who may edit the room. */
+export const mayTakeAway = (crate: Crate, editsRoom: boolean): boolean => crate.stands && oreTotal(crate.ore) === 0 && (isMine(crate) || managesIt(crate) || editsRoom);
 
 export function takeAway(id: string, editsRoom: boolean): void {
   const crate = crateOf(id);
@@ -359,7 +380,7 @@ export function takeAway(id: string, editsRoom: boolean): void {
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
  *  itself, as more is given in it. 🗄️ And a drawer is claimed anew: drawersHere.ts.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
-  !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || editsRoom);
+  !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || managesIt(crate) || editsRoom);
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

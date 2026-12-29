@@ -12,9 +12,15 @@ async function codeOf() {
   const deeds = await import('./roomDeedDoc');
   const view = await import('./companyView');
   const ventures = await import('./ventures');
-  return { book, books, deeds, view, ventures };
+  const cratesDoc = await import('./cratesDoc');
+  const furnitureDoc = await import('./furnitureDoc');
+  const warehouseDoc = await import('./warehouseDoc');
+  const stores = await import('./companyStores');
+  return { book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
+/** For a beforeAll: the first of all copies takes seconds, which would be more than a test has. */
+export const readCode = (): Promise<unknown> => codeOf();
 
 export class Member {
   readonly rooms = new Map<string, Y.Doc>();
@@ -115,7 +121,7 @@ export class Member {
   give = (co: string, to: Member, shares: number, chance = 0): string => this.sign(({ book }) => book.giveShares(this.company(co)!, this.me(), to.key, to.name, shares, chance));
   hire = (co: string, who: Member): string => this.sign(({ book }) => book.askToHire(this.company(co)!, this.me(), who.key, who.name));
   fire = (co: string, who: Member): string => this.sign(({ book }) => book.askToFire(this.company(co)!, this.me(), who.key));
-  let = (co: string, who: Member, ...may: Right[]): string => this.sign(({ book }) => book.letDo(this.company(co)!, this.me(), who.key, who.name, may));
+  let = (co: string, who: Member, ...may: Right[]): string => this.sign(({ book }) => book.letDo(this.company(co)!, this.me(), who.key, who.name, may, may.includes('stores') ? 50 : 0));
   lend = (co: string, room: string, on = true): string =>
     this.sign(({ book, deeds }) => book.lend(this.company(co)!, this.me(), room, room, deeds.deedIn(this.rooms.get(room)!, room)!.head, on));
   /** What they may do in the room they are in. */

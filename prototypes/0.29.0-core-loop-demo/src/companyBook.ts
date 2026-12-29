@@ -33,6 +33,7 @@
 
 import { sha256 } from '@noble/hashes/sha256';
 import { canonicalJson } from './chatSign';
+import { listed } from './ore';
 import { peerName } from './peerName';
 import { isDeedKey } from './roomDeed';
 
@@ -55,12 +56,15 @@ const AHEAD = 60 * 60_000;
 export const NAME_MAX = 48;
 const LINE_MAX = 16_000;
 
-/** What a manager can let somebody do in the company's modules. */
+/** What a manager can let somebody do in the company's modules, and with its crates (companyStores.ts). */
 export const RIGHTS = [
   { right: 'build', name: 'BUILD', says: 'move and place things, run its shop, tables and stores, name the module, open its doors to ships and lock them' },
   { right: 'fly', name: 'FLY', says: 'take the helm' },
+  { right: 'stores', name: 'STORES', says: 'take things out of its crates, wherever those are, up to so many units a day' },
 ] as const;
 export type Right = (typeof RIGHTS)[number]['right'];
+/** As much as a manager can let somebody take out in a day, units. */
+export const MOST_A_DAY = 1_000;
 
 // ── Lines ────────────────────────────────────────────────────────────────────
 
@@ -127,6 +131,8 @@ export interface Lets extends InBook {
   who: string;
   as: string;
   may: Right[];
+  /** Out of its stores, units a day, for who may do that. */
+  day?: number;
   from: string;
 }
 /** The owner of a module lends it to the company, or takes it back. It stays theirs. `deed`: the line of its
@@ -156,6 +162,7 @@ const isText = (value: unknown, most: number): value is string => typeof value =
 const isId = (value: unknown): value is string => typeof value === 'string' && isDeedKey(value);
 const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
 const isNumber = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SHARES;
+const isPerDay = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MOST_A_DAY;
 const isHeld = (value: unknown): value is Held[] =>
   Array.isArray(value) && value.length > 0 && value.length <= SHARES && value.every((one) => Array.isArray(one) && one.length === 3 && isId(one[0]) && isNumber(one[1]) && isNumber(one[2]) && one[1] <= one[2]);
 const isSplit = (value: unknown): boolean =>
@@ -169,7 +176,7 @@ const FITS: { [K in Line['k']]: (line: Record<string, unknown>) => boolean } = {
   hire: ({ who, as, of }) => isId(who) && isText(as, NAME_MAX) && isHeld(of),
   fire: ({ who, as, of, ends, keeps }) => isId(who) && isText(as, NAME_MAX) && isHeld(of) && isIds(ends) && ends.length > 0 && isIds(keeps),
   yes: ({ to, of }) => isId(to) && isHeld(of),
-  lets: ({ who, as, may, from }) => isId(who) && isText(as, NAME_MAX) && isId(from) && Array.isArray(may) && may.length <= 16 && may.every((right) => isText(right, 16)),
+  lets: ({ who, as, may, day, from }) => isId(who) && isText(as, NAME_MAX) && isId(from) && Array.isArray(may) && may.length <= 16 && may.every((right) => isText(right, 16)) && (day === undefined || isPerDay(day)),
   lent: ({ room, name, deed, on }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && typeof on === 'boolean',
 };
 const KINDS = new Map(Object.entries(FITS));
@@ -230,6 +237,17 @@ export interface Lending {
   on: boolean;
 }
 
+/** What somebody may do, by the last word of a manager on them, and which line that is. */
+export interface Allowed {
+  rights: readonly Right[];
+  /** Units a day out of its stores: 0 without that right. */
+  day: number;
+  id: string;
+  by: string;
+  from: string;
+  at: number;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -242,8 +260,8 @@ export interface Company {
   names: ReadonlyMap<string, string>;
   /** …now, and those who will be, soonest last. */
   managers: readonly Manager[];
-  /** What others may do, by a manager's last word on them, and which line that is. */
-  may: ReadonlyMap<string, { rights: readonly Right[]; id: string; by: string; from: string; at: number }>;
+  /** What others may do. */
+  may: ReadonlyMap<string, Allowed>;
   /** The latest first. */
   asks: readonly Ask[];
   /** The last word on each module by each who lent one. */
@@ -353,12 +371,13 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   }
 
   // What they let others do.
-  const may = new Map<string, { rights: readonly Right[]; id: string; by: string; from: string; at: number }>();
+  const may = new Map<string, Allowed>();
   for (const [id, line] of [...lines].filter((one): one is [string, Lets] => one[1].k === 'lets').sort(byTime)) {
     const manager = all.get(line.from);
     if (manager?.who !== line.by || line.at < manager.from || !(ended.get(line.from) ?? []).every((keeps) => keeps.has(id))) continue;
     counts.add(id);
-    may.set(line.who, { rights: RIGHTS.map(({ right }) => right).filter((right) => line.may.includes(right)), id, by: line.by, from: line.from, at: line.at });
+    const rights = RIGHTS.map(({ right }) => right).filter((right) => line.may.includes(right) && (right !== 'stores' || line.day !== undefined));
+    may.set(line.who, { rights, day: rights.includes('stores') ? line.day! : 0, id, by: line.by, from: line.from, at: line.at });
   }
 
   // The modules that somebody who has to do with the company lent to it.
@@ -410,6 +429,13 @@ export const managerOf = ({ managers }: Company, key: string, now: number): Mana
 /** May they do this in the company's modules? A manager may do all there is. */
 export const mayDo = (company: Company, key: string, right: Right, now: number): boolean =>
   managerOf(company, key, now) !== undefined || (company.may.get(key)?.rights.includes(right) ?? false);
+
+/** How many units they may take out of its stores in a day: there is no end to that for a manager. */
+export const mayTakeADay = (company: Company, key: string, now: number): number => (managerOf(company, key, now) ? Infinity : company.may.get(key)?.day ?? 0);
+
+/** "BUILD and STORES (50 units a day)"; '' for nothing at all. */
+export const rightsWords = ({ rights, day }: Pick<Allowed, 'rights' | 'day'>): string =>
+  listed(RIGHTS.filter(({ right }) => rights.includes(right)).map(({ right, name }) => (right === 'stores' ? `${name} (${day} ${day === 1 ? 'unit' : 'units'} a day)` : name)));
 
 /** Do they have to do with it: a share, or something that they manage or may do? */
 export const isIn = ({ shares, managers, may }: Company, key: string): boolean =>
@@ -499,11 +525,14 @@ export function askToFire(company: Company, me: Me, who: string): Written<Fire |
   return ask<Fire>(company, me, 'fire', who, (of) => ({ v: 1, k: 'fire', co: company.id, by: me.key, at: me.now, who, as, ends, keeps, of }));
 }
 
-export function letDo(company: Company, { key, now }: Me, who: string, as: string, may: readonly Right[]): Written<Lets> {
+/** `day`: units out of its stores, where they may do that. */
+export function letDo(company: Company, { key, now }: Me, who: string, as: string, may: readonly Right[], day = 0): Written<Lets> {
   const manager = managerOf(company, key, now);
   if (!manager) return { error: 'Only a manager can say that.' };
   if (!isId(who)) return { error: 'Pick who it is.' };
-  return { line: { v: 1, k: 'lets', co: company.id, by: key, at: after(now, company.may.get(who)?.at), who, as: cut(as), may: [...may], from: manager.id } };
+  const isStores = may.includes('stores');
+  if (isStores && !isPerDay(day)) return { error: `Say how many units a day, ${MOST_A_DAY} at most.` };
+  return { line: { v: 1, k: 'lets', co: company.id, by: key, at: after(now, company.may.get(who)?.at), who, as: cut(as), may: [...may], ...(isStores && { day }), from: manager.id } };
 }
 
 export function lend(company: Company, { key, now }: Me, room: string, name: string, deed: string, on: boolean): Written<Lent> {

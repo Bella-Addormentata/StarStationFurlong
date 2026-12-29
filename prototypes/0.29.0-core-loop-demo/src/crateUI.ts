@@ -2,7 +2,7 @@
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
  * between it and the player's pack, 🧱 and building materials between it and the room's, and
  * lets whose it is say who else can, 📮 where it is sent, and what that pays. 🏷️ And whoever may not
- * open it can buy there what its owner has listed on the market.
+ * open it can buy there what its owner has listed on the market. 🚀 Whose it is can also make it a company's.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
@@ -11,6 +11,7 @@ import { jackInHand } from './armsHere';
 import type { Stays } from './armsHere';
 import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
+import { allowanceOf } from './companyStores';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
@@ -24,6 +25,7 @@ import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
 import { buyingAt } from './stallUI';
+import { storesAt } from './storesUI';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
 
@@ -68,7 +70,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       const rack = share !== undefined && {
         uses: mayUse(editsRoom()), share, due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
       };
-      return { crate, me: getIdentityPub(), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+      return { crate, me: getIdentityPub(), ...(crate.label.co && { allowed: allowanceOf(crate) }), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
@@ -95,7 +97,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
 }
 
 export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
-  const [moving, sale, sends] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left })];
+  const [moving, sale, sends, stores] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left }), storesAt(itemId)];
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -107,16 +109,17 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
       const state = moving.state(crate);
       return cratePanelHtml({
         ...state,
-        refused: sale.refused() || sends.refused() || state.refused,
+        refused: sale.refused() || sends.refused() || stores.refused() || state.refused,
         deals: sale.deals(crate),
         people: isMine(crate) ? people() : [],
         sends: sends.state(crate),
+        stores: stores.state(crate),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
       });
     },
     async press(what) {
-      await Promise.all([moving.press(itemId, what), sale.press(what), sends.press(what)]);
+      await Promise.all([moving.press(itemId, what), sale.press(what), sends.press(what), stores.press(what)]);
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
       else if (what.startsWith('for:')) {
@@ -131,6 +134,7 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
       panel.unmount();
       moving.leave();
       sale.leave();
+      stores.leave();
     },
   };
 }

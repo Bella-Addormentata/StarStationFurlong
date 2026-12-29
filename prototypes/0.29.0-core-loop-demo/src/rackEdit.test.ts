@@ -18,7 +18,7 @@ const said = vi.hoisted(() => {
 vi.mock('./hud', () => ({ showHint: (text: string) => { said.hints.push(text); }, updateDebugHUD: () => undefined }));
 vi.mock('./deviceFocus', () => ({ isDeviceFocusActive: () => false, deviceFocus: {} }));
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann', getDefaultRoomId: () => 'home' }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 
 import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
 import { rebuildDevices } from './devices';

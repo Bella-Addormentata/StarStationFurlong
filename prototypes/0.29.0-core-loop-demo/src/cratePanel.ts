@@ -1,7 +1,7 @@
 /**
  * 📦 A crate in words: what its panel says (crateUI.ts), and the plate on it
  * (crateBuild.ts). What goes in and comes out is the same for 🗄️ a drawer (drawers.ts) and
- * 🧰 a trunk (trunks.ts).
+ * 🧰 a trunk (trunks.ts). 🚀 What there is to say of a company's is in storesPanel.ts.
  *
  * Pure: strings in, HTML out. Pinned by cratePanel.test.ts.
  */
@@ -10,6 +10,7 @@ import { ARMS_UNITS } from './arms';
 import { MANY_CRATES } from './armsBar';
 import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
+import type { Allowance } from './companyStores';
 import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import type { NotOut } from './cratesHere';
@@ -28,6 +29,7 @@ import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
 import { plateSale, priceWords, saleLines, unitsWords, type Deal } from './stallPanel';
+import { allowedLines, companyOpens, givingPart, storesLines, type StoresState } from './storesPanel';
 import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
 
@@ -52,6 +54,8 @@ export interface MovingState {
   rack?: RackTerms;
   /** The player's key. */
   me: string;
+  /** 🚀 What they may take out of it in a day, if it is a company's (companyStores.ts). */
+  allowed?: Allowance;
   pack: OreCount;
   /** 🧱 The building materials that the player can put in, out of the room's, and those that
    *  they can't, as the room has no way to note it (cratesHere.ts atHand). */
@@ -91,12 +95,14 @@ export interface CrateState extends MovingState {
   away: boolean;
   /** 🏷️ What its owner sells of what is in it (dealHere.ts). */
   deals: readonly Deal[];
+  stores: StoresState;
 }
 
 /** What the plate on it says: whose it is, and who else it is for; 📮 and where it goes, and what
  *  that pays; 🏷️ or what somebody pays for what is in it. */
 export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers: readonly Offer[] = []): [string, string] {
-  const { by, opens } = label;
+  const { by, opens, co } = label;
+  if (co) return [by.name.toUpperCase(), '🚀 COMPANY STORES'];
   const names = opens === 'all' ? ['EVERYBODY'] : opens.map(({ name }) => name.toUpperCase());
   const more = names.length > 2 ? ` +${names.length - 2}` : '';
   const [whose, whom] = [by.name.toUpperCase(), names.length === 0 ? '' : `FOR ${more ? `${names.slice(0, 2).join(', ')}${more}` : listed(names)}`];
@@ -106,14 +112,15 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
 
 /** Who can open it, to the player at it. */
 export function opensLine(label: CrateLabel, me: string): string {
+  if (label.co) return companyOpens(label.by.name);
   if (label.opens === 'all') return 'Everybody here can open it.';
   const opens = mayOpen(label, me);
   const all = [...(opens ? ['you'] : []), ...[label.by, ...label.opens].filter(({ key }) => key !== me).map(({ name }) => name)];
   return `Only ${listed(all)} can open it.${opens ? '' : ' You can put something in.'}`;
 }
 
-/** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN". */
-export const crateTitle = ({ id, label: { by } }: Pick<Crate, 'id' | 'label'>, me: string): string => `${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${nameOf(id).toUpperCase()}`;
+/** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN", 🚀 or "🚀 SPACE MINERS’S CRATE". */
+export const crateTitle = ({ id, label: { by, co } }: Pick<Crate, 'id' | 'label'>, me: string): string => `${co ? '🚀 ' : ''}${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${nameOf(id).toUpperCase()}`;
 
 /** What it says of what two took at the same time, while they had lost touch with each other;
  *  '' for nothing. */
@@ -175,9 +182,9 @@ function puttingIn(state: MovingState): string {
 }
 
 function takingOut(state: MovingState): string {
-  const { crate: { id, label, ore }, me, pack, fits } = state;
+  const { crate: { id, label, ore }, me, allowed, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
-  if (!mayOpen(label, me)) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
+  if (!mayOpen(label, me) && !allowed?.left) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
   const full = oreTotal(pack) >= PACK_LIMIT && CARGO.some(({ kind, part }) => !part && unitsOf(ore, kind) > 0);
   const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
@@ -281,18 +288,19 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, people, sends, lift, away, deals } = state;
+  const { crate, me, allowed, people, sends, lift, away, deals, stores } = state;
   const { label, ore } = crate;
   return [
     panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
-    panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
+    allowed ? allowedLines(label.by.name, allowed) : panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
     goesLine(crate),
     fullBar(ore),
     insideLines(ore),
     askedFor(crate, me, sends),
     saleLines(crate, deals, me),
     movingPart(state),
-    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, sends, deals) : '',
+    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, sends, deals) + givingPart(stores) : '',
+    storesLines(stores.log, me, stores.now),
     lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
   ].join('');

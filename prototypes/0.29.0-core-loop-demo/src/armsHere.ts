@@ -13,9 +13,10 @@
 
 import { ARMS_UNITS, JACK, cargo, isLight, isLiftable, isOwned } from './arms';
 import type { Carried, Move } from './arms';
+import { managesIt, noteInStores } from './companyStores';
 import { hasArms } from './armsTab';
 import { mayOpen } from './crates';
-import type { CrateLabel, Place } from './crates';
+import type { Crate, Place } from './crates';
 import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } from './cratesDoc';
 import { me, settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
@@ -94,8 +95,8 @@ function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boole
 }
 
 /** Why this piece stays where it is, or null. A crate, 🛢️ or a gas can, is taken by who may open
- *  it, 📮 and by anybody if it is sent somewhere (freight.ts), a jack by anybody, and the rest
- *  of the furniture by who may edit the room. */
+ *  it, 📮 and by anybody if it is sent somewhere (freight.ts), 🚀 a company's by who manages that
+ *  (companyStores.ts), a jack by anybody, and the rest of the furniture by who may edit the room. */
 function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { editsRoom, inUse, kept }: Lifting, jack: boolean): Stays | null {
   const piece = all.get(id);
   if (!piece) return 'gone';
@@ -105,7 +106,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   else if (!jack && !isLight(piece.kind)) return 'big';
   else if (isOwned(piece.kind)) {
     const crate = crateOf(id);
-    if (!crate || !mayCarry(crate.label, getIdentityPub())) return 'shut';
+    if (!crate || !(mayCarry(crate.label, getIdentityPub()) || managesIt(crate))) return 'shut';
     if (!jack && oreTotal(crate.ore) > ARMS_UNITS) return 'heavy';
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
@@ -158,7 +159,10 @@ export async function pickUp(id: string, around: Around, still = (): boolean => 
     const settled = crate ? oreIn(crate.ore) - unsettled(id) : 0;
     const what: Carried = { kind, id, room, ...(crate && { crate: { label: lifted(crate.label, getIdentityPub()), ore: crate.ore } }), ...(settled > 0 && { settled }) };
     const bay = bayWith(id);
-    const also = (): void => { if (crate && bay) noteAtRack(bay, { did: 'took', crate: id, what: crate.ore }); };
+    const also = (): void => {
+      if (crate && bay) noteAtRack(bay, { did: 'took', crate: id, what: crate.ore });
+      if (crate) noteInStores(crate, 'took', crate.ore);
+    };
     return follow(movePiece(what, { room, id }, known(id), crate ? alongOut(id, crate.ore) : undefined), also) ? what : 'unsaved';
   });
 }
@@ -179,7 +183,7 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
   if (!hasArms()) return 'elsewhere';
   if (!what.crate) return !editsRoom() ? 'not yours' : barred(what.kind) ? 'route' : null;
   if (to === 'floor' && isFullOfCrates()) return 'many';
-  const no = to === 'rack' && whyNoRack(what.crate.label, editsRoom());
+  const no = to === 'rack' && whyNoRack({ id: what.id, label: what.crate.label }, editsRoom());
   if (no) return no;
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)
@@ -187,8 +191,8 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
 }
 
 /** 🏬 Why this crate can't be put in a rack here by the player, or null. */
-const whyNoRack = (label: CrateLabel, editsRoom: boolean): 'racks' | 'share' | null =>
-  (!mayUse(editsRoom) ? 'racks' : shareFor(editsRoom) > 0 && !mayOpen(label, getIdentityPub()) ? 'share' : null);
+const whyNoRack = (crate: Pick<Crate, 'id' | 'label'>, editsRoom: boolean): 'racks' | 'share' | null =>
+  (!mayUse(editsRoom) ? 'racks' : shareFor(editsRoom) > 0 && !mayOpen(crate.label, getIdentityPub()) && !managesIt(crate) ? 'share' : null);
 
 /** What was set down, what it is called there, 📮 whether it has arrived with that, and what the
  *  player `got` for bringing it, and the `rest` that their pack had no room for. */
@@ -252,7 +256,7 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   const bay = crate && asBay(spot?.bay);
   if (crate && !bay && isFullOfCrates()) return 'many';
   if (!spot) return 'no floor';
-  const no = crate && bay && whyNoRack(crate.label, around.editsRoom());
+  const no = crate && bay && whyNoRack({ id: what.id, label: crate.label }, around.editsRoom());
   if (no) return no;
   const pay = payOf(what, around);
   const label = crate && (pay ? broughtBy(crate.label, me(), pay) : crate.label);
@@ -260,7 +264,10 @@ function down(what: Carried, find: FindSpot, room: string, around: Pick<Around, 
   const due = crate && bay ? dueOf(what, around) : null;
   const paid = pay && oreTotal(pay) > 0 ? payAlong(pay) : null;
   const along = crate && alongIn(crateOf(id) ?? { id, owes: noOre() }, crate.ore, due, settledHere(what));
-  const also = (): void => { if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: lessOre(crate.ore, pay ?? noOre()), share: oreTotal(due.ore) }); };
+  const also = (): void => {
+    if (crate && bay && due) noteAtRack(bay, { did: 'put', crate: id, what: lessOre(crate.ore, pay ?? noOre()), share: oreTotal(due.ore) });
+    if (crate) noteInStores({ id, label: crate.label }, 'put', lessOre(crate.ore, due?.ore ?? noOre()));
+  };
   if (!follow(movePiece(null, { room, id, put }, known(id), along && { ...along, gives: [...along.gives ?? [], ...(paid ? [paid.along] : [])] }), also)) return 'unsaved';
   return { id, what, came: !!label && isBrought(label), got: paid?.got ?? noOre(), rest: paid?.rest ?? noOre() };
 }

@@ -24,6 +24,9 @@
  * is in one of their own, too (payHere.ts). 🏷️ And so is what others paid somebody here for goods
  * out of their crates (dealHere.ts): one for each listing (market.ts).
  *
+ * 🚀 A player can make one of theirs a company's. Then nobody is named on it any more: who may
+ * open it is in the company's book (companyStores.ts).
+ *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
@@ -84,6 +87,8 @@ export interface CrateLabel {
   paid?: { who: Named; ore: OreCount };
   /** 🧬 It is what its owner had with them as they beamed out of the room (leftBehind.ts). */
   left?: true;
+  /** 🚀 It belongs to a company: `by` is that, by the id of its book (companyBook.ts). */
+  co?: true;
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -173,9 +178,11 @@ export function mayOpen({ by, opens }: CrateLabel, key: string): boolean {
 
 /** What a player may take out of it: all there is, or `back`, what they put in since they
  *  came to it, as far as it is still there. (Not all they ever put in: that may be long
- *  gone, and what is in there now somebody else's.) */
-export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: string, back: Cargo): Cargo {
-  return mayOpen(label, key) ? ore : leastOre(ore, back);
+ *  gone, and what is in there now somebody else's.) 🚀 `more`: so many units beside that, of
+ *  whatever kind, out of a company's. */
+export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: string, back: Cargo, more = 0): Cargo {
+  if (mayOpen(label, key)) return ore;
+  return more > 0 ? { ...ore, ...Object.fromEntries(Object.entries(ore).map(([kind, units]) => [kind, Math.min(units, (back[kind as keyof Cargo] ?? 0) + more)])) } : leastOre(ore, back);
 }
 
 /** 🧬 Is it something that the player with this key left as they beamed out, and can take back into
@@ -234,13 +241,13 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [asNamed(by), asSent(to)];
   if (!owner || !isTime(at)) return null;
   const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
   return {
-    by: owner, at, opens: asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
-    ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }),
+    by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
+    ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
   };
 }
 
