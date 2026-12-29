@@ -605,3 +605,26 @@ fn too_late(why: &str) -> bool {
 pub(crate) fn told(unanswered: &Option<String>) -> String {
     unanswered.as_ref().map_or_else(String::new, |why| format!(" (went out, not answered: {why})"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_little_as_can_be_goes_with_it() {
+        let coins = |amounts: &[u64]| -> Vec<Coin> { (0u8..).zip(amounts).map(|(n, amount)| Coin::new(Bytes32::new([n; 32]), Bytes32::default(), *amount)).collect() };
+        for (amounts, amount, most, want) in [
+            (&[5, 3, 9][..], 8, 8, Some(&[5, 3][..])), // just that
+            (&[5, 2, 20, 9], 8, 8, Some(&[9])),        // the smallest that holds it by itself
+            (&[5, 2, 4, 1], 8, 8, Some(&[5, 2, 1])),
+            (&[5, 2, 4], 8, 8, Some(&[5, 4])), // the largest
+            (&[1, 1, 1, 9], 3, 3, Some(&[1, 1, 1])),
+            (&[1, 1, 1, 9], 3, 2, Some(&[9])), // no more than so many
+            (&[1, 1, 1], 3, 2, None),
+            (&[5, 2], 8, 8, None),
+        ] {
+            let picked = pick(&coins(amounts), amount, most).map(|coins| coins.iter().map(|c| c.amount).collect::<Vec<_>>());
+            assert_eq!(picked.as_deref(), want, "{amount} out of {amounts:?}");
+        }
+    }
+}

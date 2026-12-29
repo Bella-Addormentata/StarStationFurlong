@@ -5,15 +5,21 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chia_protocol::{Bytes, Bytes32, Coin, SpendBundle};
+use chia_puzzle_types::cat::GenesisByCoinIdTailArgs;
+use chia_puzzle_types::standard::StandardSolution;
 use chia_puzzle_types::{DeriveSynthetic, Memos};
-use chia_sdk_driver::{Cat, Spend, SpendContext, StandardLayer};
+use chia_sdk_driver::{Cat, CatInfo, CatSpend, Spend, SpendContext, SpendWithConditions, StandardLayer};
+use chia_sdk_types::conditions::RunCatTail;
 use chia_sdk_types::{Condition, Conditions};
 use clvm_traits::clvm_quote;
+use clvm_utils::ToTreeHash;
+use clvmr::NodePtr;
 use serde_json::{json, Value};
 
-use super::desk::{Seen, Shares, MOST_MARKS, MOST_SPENDS};
+use super::desk::{is_unit, Seen, Shares, MOST_MARKS, MOST_SPENDS};
 use super::founding::{made_by, under_code, under_company, Making, ALL_UNITS, CODES, COMPANYS, MARKS_LIE_AT};
 use super::*;
+use crate::chia_chain::ChainAccess;
 use crate::chia_offer::desk::Desk;
 use crate::chia_offer::form::{COIN_FEE, UNIT_FEE};
 use crate::chia_offer::ledger::Ledger;
@@ -95,6 +101,12 @@ fn why(reply: &SharesReply) -> OfferWhy {
     reply.why.unwrap()
 }
 
+/// How many mojos, units among them, a Chia wallet finds that looks for what
+/// came to the address of `node`: it knows no company.
+async fn shown(chain: &Ledger, node: &Node) -> u64 {
+    chain.coin_records_by_hint(node.of.home(), None, false, None).await.unwrap().records.iter().map(|r| r.coin.amount).sum()
+}
+
 /// From the founder's click to the shares in both wallets: the cost is the
 /// one that was shown, and everybody who knows the company or its short name
 /// finds the same shares.
@@ -125,6 +137,7 @@ async fn a_company_gets_its_hundred_shares() {
     for (node, units) in [(&ann, 60_000), (&ben, 40_000), (&cid, 0)] {
         let reply = node.ask(&chain, json!({"op": "have", "assets": [&sent.asset]})).await;
         assert_eq!((reply.home, reply.have), (Some(node.home()), Some(vec![Holding { units, free: units }])));
+        assert_eq!(shown(&chain, node).await, units, "any other Chia wallet finds them, too");
     }
     let held = cid.ask(&chain, json!({"op": "held", "asset": &sent.asset, "homes": [cid.home(), ben.home(), ann.home()]})).await;
     assert_eq!((held.height, held.held), (Some(chain.height()), Some(vec![0, 40_000, 60_000])));
@@ -150,6 +163,14 @@ struct ByHand {
     /// How many more units come out of the same coin, to the founder, in a
     /// spend of their own that can wait.
     aside: u64,
+    /// How many more units that coin holds than it hands out. The first
+    /// holder, who is the founder, spends theirs along with it, and they come
+    /// out there: what goes in and what comes out is only the same over all
+    /// coins of units that are spent together.
+    within: i64,
+    /// The founder's coin is no plain wallet's. Where the owner of one would
+    /// sign, everything stands but what lies aside.
+    masked: bool,
     /// The two marks: where they lie, what is in them, and what they say.
     company: Option<Mark>,
     code: Option<Mark>,
@@ -157,6 +178,9 @@ struct ByHand {
     third: bool,
     /// Somebody who gets a mojo of the founder's coin.
     tip: Option<Bytes32>,
+    /// Where what is left of that coin goes, if not back to its address, and
+    /// what it is filed under.
+    rest: (Option<Bytes32>, Option<Bytes32>),
     /// One more thing in it that comes to nothing, by what it begins with.
     remark: Option<Vec<u8>>,
     /// What the founder signs is not written out: it has to be worked out.
@@ -164,6 +188,10 @@ struct ByHand {
 }
 
 type Mark = (Bytes32, u64, Vec<Vec<u8>>);
+
+/// A program that gives back the last of the three things that a plain
+/// wallet's coin is spent with.
+const MASK: u8 = 11;
 
 impl ByHand {
     fn of(way: &Way) -> Self {
@@ -173,10 +201,13 @@ impl ByHand {
             hidden: None,
             endless: false,
             aside: 0,
+            within: 0,
+            masked: false,
             company: Some((MARKS_LIE_AT, COMPANYS, vec![under_company(T11, Bytes32::new(way.company)).to_vec(), way.line.to_vec()])),
             code: Some((MARKS_LIE_AT, CODES, vec![under_code(T11, way.code).to_vec(), way.code.as_bytes().to_vec()])),
             third: false,
             tip: None,
+            rest: (None, None),
             remark: None,
             worked_out: false,
         }
@@ -185,27 +216,45 @@ impl ByHand {
     /// All of it signed, out of a new coin of `by`'s: what makes the shares,
     /// what makes those aside, and that coin.
     fn signed(self, chain: &Ledger, by: &Player) -> (SpendBundle, SpendBundle, Coin) {
-        let coin = chain.give(by.home(), TXCH);
+        let coin = chain.give(if self.masked { MASK.tree_hash().into() } else { by.home() }, TXCH);
+        let (bundle, aside) = self.signed_out_of(coin, chain, by);
+        (bundle, aside, coin)
+    }
+
+    fn signed_out_of(self, coin: Coin, chain: &Ledger, by: &Player) -> (SpendBundle, SpendBundle) {
+        let key = StandardLayer::new(by.key.public_key().derive_synthetic());
+        let mut waits = SpendContext::new();
+        let mut hides = Conditions::new();
+        if self.aside > 0 {
+            let out = Conditions::new().create_coin(by.home(), self.aside, Memos::None);
+            hides = Cat::single_issuance(&mut waits, coin.coin_id(), None, self.aside, out).unwrap().0;
+            key.spend(&mut waits, chain.give(by.home(), 10 * COIN_FEE), Conditions::new().reserve_fee(10 * COIN_FEE)).unwrap();
+        }
         let mut ctx = SpendContext::new();
-        let mut does = Conditions::new().create_coin(by.home(), TXCH / 2, Memos::None);
+        let (rest_to, under) = self.rest;
+        let filed = under.map_or(Memos::None, |under| ctx.hint(under).unwrap());
+        let mut does = Conditions::new().create_coin(rest_to.unwrap_or(coin.puzzle_hash), TXCH / 2, filed);
         if let Some(units) = self.units {
             let mut out = Conditions::new();
             for (to, units) in &self.hands {
                 out = out.create_coin(*to, *units, ctx.hint(*to).unwrap());
             }
-            let made = if self.endless {
-                Cat::multi_issuance(&mut ctx, coin.coin_id(), by.key.public_key().derive_synthetic(), self.hidden, units, out)
+            let made = if self.within != 0 {
+                let tail = ctx.curry(GenesisByCoinIdTailArgs::new(coin.coin_id())).unwrap();
+                let hands_out = ctx.delegated_spend(out.with(RunCatTail::new(tail, NodePtr::NIL))).unwrap();
+                let info = CatInfo::new(made_by(coin.coin_id()), None, ctx.tree_hash(hands_out.puzzle).into());
+                let all = Cat::new(Coin::new(coin.coin_id(), info.puzzle_hash().into(), units.checked_add_signed(self.within).unwrap()), None, info);
+                let first = all.child(by.home(), self.hands[0].1);
+                let grows = Conditions::new().create_coin(by.home(), first.coin.amount.checked_add_signed(self.within).unwrap(), Memos::None);
+                let grows = key.spend_with_conditions(&mut ctx, grows).unwrap();
+                Cat::spend_all(&mut ctx, &[CatSpend::new(all, hands_out), CatSpend::new(first, grows)]).unwrap();
+                Conditions::new().create_coin(all.coin.puzzle_hash, all.coin.amount, Memos::None)
+            } else if self.endless {
+                Cat::multi_issuance(&mut ctx, coin.coin_id(), by.key.public_key().derive_synthetic(), self.hidden, units, out).unwrap().0
             } else {
-                Cat::single_issuance(&mut ctx, coin.coin_id(), self.hidden, units, out)
+                Cat::single_issuance(&mut ctx, coin.coin_id(), self.hidden, units, out).unwrap().0
             };
-            does = does.extend(made.unwrap().0);
-        }
-        let mut waits = SpendContext::new();
-        let key = StandardLayer::new(by.key.public_key().derive_synthetic());
-        if self.aside > 0 {
-            let out = Conditions::new().create_coin(by.home(), self.aside, Memos::None);
-            does = does.extend(Cat::single_issuance(&mut waits, coin.coin_id(), None, self.aside, out).unwrap().0);
-            key.spend(&mut waits, chain.give(by.home(), 10 * COIN_FEE), Conditions::new().reserve_fee(10 * COIN_FEE)).unwrap();
+            does = does.extend(made);
         }
         let third = self.company.clone().filter(|_| self.third).map(|(to, _, says)| (to, 3, says));
         for (to, amount, says) in self.company.into_iter().chain(self.code).chain(third) {
@@ -218,7 +267,11 @@ impl ByHand {
         if let Some(begins) = self.remark {
             does = does.with(Condition::Other(ctx.alloc(&vec![Bytes::new(begins)]).unwrap()));
         }
-        if self.worked_out {
+        if self.masked {
+            let solution = StandardSolution { original_public_key: None, delegated_puzzle: clvm_quote!(does.clone()), solution: hides.extend(does) };
+            let (mask, solution) = (ctx.alloc(&MASK).unwrap(), ctx.alloc(&solution).unwrap());
+            ctx.spend(coin, Spend::new(mask, solution)).unwrap();
+        } else if self.worked_out {
             // A program that comes to the same: (a (q . (q . conditions)) 1),
             // run with nothing.
             let program = ctx.alloc(&(2, (clvm_quote!(clvm_quote!(does)), (1, ())))).unwrap();
@@ -226,9 +279,9 @@ impl ByHand {
             let spend = key.delegated_inner_spend(&mut ctx, Spend::new(program, nil)).unwrap();
             ctx.spend(coin, spend).unwrap();
         } else {
-            key.spend(&mut ctx, coin, does).unwrap();
+            key.spend(&mut ctx, coin, hides.extend(does)).unwrap();
         }
-        (sign_spends_of(T11, &[&by.key], ctx.take()).unwrap(), sign_spends_of(T11, &[&by.key], waits.take()).unwrap(), coin)
+        (sign_spends_of(T11, &[&by.key], ctx.take()).unwrap(), sign_spends_of(T11, &[&by.key], waits.take()).unwrap())
     }
 
     /// The same in a block, and what makes those aside.
@@ -247,6 +300,9 @@ async fn a_false_founding_is_no_founding() {
     let stranger = Bytes32::new([0x55; 32]);
     let cheats: Vec<(&str, Box<dyn Fn(&mut ByHand)>)> = vec![
         ("900 more shares lie aside, unspent", Box::new(|f| f.aside = 900 * UNITS)),
+        ("900 more lie aside, and the founder's coin does not show it", Box::new(|f| (f.masked, f.aside) = (true, 900 * UNITS))),
+        ("900 more come out of the founder's part of them", Box::new(|f| f.within = 900 * 1_000)),
+        ("60 of the founder's 120 come to nothing", Box::new(|f| (f.units, f.hands[0].1, f.within) = (Some(160 * UNITS), 120 * UNITS, -60 * 1_000))),
         ("somebody gets a coin that nobody was told of", Box::new(move |f| f.tip = Some(stranger))),
         ("there are 1000 shares", Box::new(|f| (f.units, f.hands) = (Some(10 * ALL_UNITS), f.hands.iter().map(|(to, units)| (*to, units * 10)).collect()))),
         ("there are 99", Box::new(|f| (f.units, f.hands[0].1) = (Some(ALL_UNITS - UNITS), f.hands[0].1 - UNITS))),
@@ -260,6 +316,7 @@ async fn a_false_founding_is_no_founding() {
         ("the company's mark names half a line", Box::new(|f| f.company.as_mut().unwrap().2[1].truncate(16))),
         ("the company's mark says more", Box::new(|f| f.company.as_mut().unwrap().2.push(vec![1]))),
         ("the short name's mark says another", Box::new(|f| f.code.as_mut().unwrap().2[1] = b"ACMF".to_vec())),
+        ("the short name's mark is filed under another", Box::new(|f| f.code.as_mut().unwrap().2[0] = under_code(T11, "ACMF").to_vec())),
         ("the short name's mark says it in small letters", Box::new(|f| f.code.as_mut().unwrap().2[1] = b"acme".to_vec())),
         ("the company's mark holds more", Box::new(|f| f.company.as_mut().unwrap().1 = 3)),
         ("a third mark lies beside them", Box::new(|f| f.third = true)),
@@ -301,6 +358,13 @@ async fn hidden_shares_are_real_ones_that_come_out_later() {
     chain.push(aside).expect("the chain takes these as well, whenever they come");
     chain.farm(0);
     assert_eq!(chain.held(ann.of.home_of(asset)), 960 * UNITS);
+    assert_eq!(ben.founded(&chain, &way).await.founding, None);
+
+    // Another way to the same: the coin with all units holds 1000 shares and
+    // hands out 100, and the founder's 60 become 960 in the same block.
+    let way = Way::of(3, "THIRD", &[(&ann, 60), (&ben, 40)]);
+    let (asset, _) = ByHand { within: 900 * 1_000, ..ByHand::of(&way) }.founded(&chain, &ann.of);
+    assert_eq!((chain.held(ann.of.home_of(asset)), chain.held(ben.of.home_of(asset))), (960 * UNITS, 40 * UNITS));
     assert_eq!(ben.founded(&chain, &way).await.founding, None);
 }
 
@@ -377,6 +441,10 @@ async fn a_founding_counts_only_as_the_book_has_it() {
         assert_eq!(cid.founded(&chain, other).await.founding.map(|f| f.asset), Some(hex::encode(made)));
         assert_eq!(cid.founded(&chain, &way).await.founding, None);
     }
+    // Another company's that is filed under this one as well.
+    let strays = ByHand { rest: (None, Some(under_company(T11, Bytes32::new(way.company)))), ..ByHand::of(&Way { company: [8; 32], ..way.clone() }) };
+    strays.founded(&chain, &ben.of);
+    assert_eq!(cid.founded(&chain, &way).await.founding, None);
     // The same holders in another order are the same holders.
     let turned = Way { hands: way.hands.iter().rev().cloned().collect(), ..way.clone() };
     let (made, _) = ByHand::of(&turned).founded(&chain, &ben.of);
@@ -547,6 +615,7 @@ async fn shares_are_sent_for_the_fee_that_was_shown() {
     assert_eq!(chain.held(ann.of.home()), before - cost.fee);
     assert_eq!(ann.ask(&chain, json!({"op": "have", "assets": [&asset]})).await.have.unwrap(), [Holding { units: 97_000, free: 97_000 }]);
     assert_eq!(ben.ask(&chain, json!({"op": "have", "assets": [&asset, &"00".repeat(32)]})).await.have.unwrap(), [Holding { units: 3_000, free: 3_000 }, Holding::default()]);
+    assert_eq!(shown(&chain, &ben).await, 3_000);
 
     ann.of.settle(&chain).await;
     for (to, amount, no) in [
@@ -563,6 +632,20 @@ async fn shares_are_sent_for_the_fee_that_was_shown() {
     assert_eq!(why(&reply), OfferWhy::Empty);
     assert!(reply.error.unwrap().contains("fee is paid in test coins"));
     assert_eq!(chain.waiting(), 0);
+
+    // It can't come later than that, when the wallet has long made other
+    // plans.
+    assert!(ann.ask(&chain, send("send", ben.home(), 1_000, TXCH)).await.ok);
+    let parcel = chain.drop_waiting().remove(0);
+    assert!(chain.judge(&parcel).is_ok());
+    chain.farm(PAY_WINDOW_BLOCKS);
+    assert_eq!(chain.judge(&parcel).unwrap_err(), "ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED");
+}
+
+/// What `bundle` leaves the farmers.
+fn fee_of(chain: &Ledger, bundle: &SpendBundle) -> u64 {
+    let found = chain.judge(bundle).unwrap();
+    u64::try_from(found.removal_amount - found.addition_amount).unwrap()
 }
 
 /// A founding goes into the chain whole or not at all: whoever passes it on
@@ -580,6 +663,15 @@ async fn no_part_of_a_founding_stands_alone() {
         part.coin_spends.remove(left_out);
         assert!(chain.judge(&part).is_err(), "without spend {left_out}");
     }
+    // Somebody comes along to have its fee.
+    let thief = Player::new(9);
+    let coin = chain.give(thief.home(), 1);
+    let mut ctx = SpendContext::new();
+    let has = Conditions::new().create_coin(thief.home(), 1 + fee_of(&chain, &whole), Memos::None);
+    StandardLayer::new(thief.key.public_key().derive_synthetic()).spend(&mut ctx, coin, has).unwrap();
+    let theirs = sign_spends_of(T11, &[&thief.key], ctx.take()).unwrap();
+    let no = chain.judge(&SpendBundle::aggregate(&[whole.clone(), theirs])).unwrap_err();
+    assert!(no.contains("ReserveFee"), "{no}");
     chain.farm(PAY_WINDOW_BLOCKS);
     assert_eq!(chain.judge(&whole).unwrap_err(), "ASSERT_BEFORE_HEIGHT_ABSOLUTE_FAILED", "nor after its time");
 }
@@ -830,17 +922,24 @@ fn a_spend_of_another_coin_proves_nothing() {
     let chain = Ledger::new();
     let ann = Node::new(1);
     let way = Way::of(1, "ACME", &[(&ann, 100)]);
-    let spends = [ByHand::of(&way), ByHand { units: Some(ALL_UNITS), hands: vec![(ann.of.home(), 40_000), (Bytes32::new([1; 32]), 60_000)], ..ByHand::of(&way) }].map(|f| {
-        let (bundle, _, coin) = f.signed(&chain, &ann.of);
+    let coin = chain.give(ann.of.home(), TXCH);
+    let elsewhere = Coin::new(coin.parent_coin_info, Bytes32::new([1; 32]), coin.amount);
+    let spends = |f: ByHand| {
+        let (bundle, _) = f.signed_out_of(coin, &chain, &ann.of);
         let of = |spend: &chia_protocol::CoinSpend| crate::chia_chain::PuzzleAndSolution { puzzle_reveal: spend.puzzle_reveal.clone(), solution: spend.solution.clone() };
         let (first, second) = bundle.coin_spends.iter().partition::<Vec<_>, _>(|s| s.coin == coin);
-        (coin, of(first[0]), of(second[0]))
-    });
-    let [(coin, first, second), (_, _, other)] = spends;
+        (of(first[0]), of(second[0]))
+    };
+    let (first, second) = spends(ByHand::of(&way));
+    let (_, other) = spends(ByHand { hands: vec![(ann.of.home(), 40_000), (Bytes32::new([1; 32]), 60_000)], ..ByHand::of(&way) });
     assert!(Making::read(T11, coin, &first).unwrap().finished(&second).is_some());
     assert!(Making::read(T11, coin, &first).unwrap().finished(&other).is_none());
-    let elsewhere = Coin::new(coin.parent_coin_info, Bytes32::new([1; 32]), coin.amount);
-    assert!(Making::read(T11, elsewhere, &first).is_none());
+    let (first_there, _) = spends(ByHand { rest: (Some(elsewhere.puzzle_hash), None), ..ByHand::of(&way) });
+    assert!(Making::read(T11, elsewhere, &first_there).is_none());
+
+    let (asset, all) = (made_by(coin.coin_id()), Making::read(T11, coin, &first).unwrap().made);
+    assert!(is_unit(all, &second, asset));
+    assert!(!is_unit(all, &other, asset) && !is_unit(all, &first, asset) && !is_unit(all, &second, Bytes32::new([1; 32])));
 }
 
 // ── Stories ──────────────────────────────────────────────────────────────────

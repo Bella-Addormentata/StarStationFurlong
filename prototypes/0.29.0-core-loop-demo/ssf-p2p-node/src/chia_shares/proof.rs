@@ -44,8 +44,7 @@ pub(super) fn address_of(net: ChiaNet, company: &str, claim: &Claim) -> Option<B
     let key: [u8; 48] = hex::decode(&claim.key).ok()?.try_into().ok()?;
     let sig: [u8; 96] = hex::decode(&claim.sig).ok()?.try_into().ok()?;
     let (key, sig) = (PublicKey::from_bytes(&key).ok()?, Signature::from_bytes(&sig).ok()?);
-    // (Anybody can sign for the key that is none.)
-    let holds = !key.is_inf() && is_name(&claim.who) && chia_bls::verify(&sig, &key, sentence(net, company, &claim.who));
+    let holds = is_name(&claim.who) && chia_bls::verify(&sig, &key, sentence(net, company, &claim.who));
     holds.then(|| StandardArgs::curry_tree_hash(key).into())
 }
 
@@ -87,7 +86,7 @@ mod tests {
         for (key, sig) in [("", ""), ("zz", &*proof.sig), (&*proof.key, "00"), (&proof.key[2..], &*proof.sig), (&*proof.key, &proof.sig[2..])] {
             assert_eq!(address_of(T11, &company, &Claim { who: "ann".into(), key: key.into(), sig: sig.into() }), None);
         }
-        // The key that is none, whose signature everybody knows.
+        // The key that is none, whose signature everybody could make.
         let nobody = Claim {
             who: "ann".into(),
             key: hex::encode(PublicKey::default().to_bytes()),
@@ -97,6 +96,8 @@ mod tests {
         // A name with more of a sentence in it.
         for who in ["", "ann.", "ann are those of player ben", &"a".repeat(65)] {
             assert!(!is_name(who), "{who:?}");
+            let Proof { key, sig, .. } = signed(T11, &wallet(1), &company, who);
+            assert_eq!(address_of(T11, &company, &Claim { who: who.into(), key, sig }), None, "{who:?}");
         }
         assert!(is_name("Ann_0-9"));
     }

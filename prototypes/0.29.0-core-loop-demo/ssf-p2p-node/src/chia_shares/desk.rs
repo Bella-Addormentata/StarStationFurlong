@@ -430,7 +430,7 @@ fn lie_at(asset: Bytes32, home: Bytes32) -> Bytes32 {
 /// Whether `coin`, whose spend this is, was units of `asset`. Then all that
 /// came out of it are as well. (The puzzle is not run: its hash is in the
 /// coin's id, and the coin's id in those of the coins that it made.)
-fn is_unit(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> bool {
+pub(super) fn is_unit(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> bool {
     let mut allocator = Allocator::new();
     let Ok(reveal) = spend.puzzle_reveal.to_clvm(&mut allocator) else {
         return false;

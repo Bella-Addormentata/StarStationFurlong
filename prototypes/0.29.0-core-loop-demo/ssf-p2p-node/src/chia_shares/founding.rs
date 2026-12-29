@@ -279,7 +279,7 @@ impl Making {
             match out.amount {
                 COMPANYS => company = Some((filed, Bytes32::try_from(says.as_ref()).ok()?)),
                 CODES => {
-                    let says = std::str::from_utf8(says).ok().filter(|says| is_code(says))?;
+                    let says = std::str::from_utf8(says).ok()?;
                     if filed != under_code(net, says) {
                         return None;
                     }
@@ -302,6 +302,13 @@ impl Making {
         }
         let units = CatLayer::<Puzzle>::parse_puzzle(&ctx, puzzle).ok().flatten()?;
         if units.asset_id != self.asset {
+            return None;
+        }
+        // It holds all units, and hands out all of them. Neither would be
+        // enough: what comes out has to be what went in only over all coins
+        // of units that are spent together, so what this one holds back could
+        // come out of one of the others.
+        if self.made.amount != ALL_UNITS {
             return None;
         }
         // (With a clause to take units back, another layer would lie in here,

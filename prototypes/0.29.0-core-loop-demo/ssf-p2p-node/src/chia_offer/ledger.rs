@@ -156,8 +156,8 @@ impl Ledger {
     /// `listing`, or its first coin alone while lists are cut short.
     fn cut(&self, mut listing: Result<CoinListing, ChainError>) -> Result<CoinListing, ChainError> {
         if let (true, Ok(listing)) = (self.0.lock().unwrap().cut_short, &mut listing) {
+            listing.truncated = listing.records.len() > 1;
             listing.records.truncate(1);
-            listing.truncated = true;
         }
         listing
     }

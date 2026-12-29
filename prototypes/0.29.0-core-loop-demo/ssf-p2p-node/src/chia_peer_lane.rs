@@ -4276,9 +4276,8 @@ async fn transaction_block_on(peer: Arc<PeerConn>, from: u32, to: u32) -> Result
     Ok(None)
 }
 
-/// The time in the block at `height` by one peer's header, and the header's
-/// hash, so that two peers agree only on the same block.
-async fn block_time_on(peer: Arc<PeerConn>, height: u32) -> Result<Option<(u64, Bytes32)>, ChainError> {
+/// The time in the block at `height` by one peer's header.
+async fn block_time_on(peer: Arc<PeerConn>, height: u32) -> Result<Option<u64>, ChainError> {
     let headers = peer
         .request_fallible::<RespondBlockHeaders, RejectBlockHeaders, _>(RequestBlockHeaders::new(height, height, false))
         .await
@@ -4286,7 +4285,7 @@ async fn block_time_on(peer: Arc<PeerConn>, height: u32) -> Result<Option<(u64, 
         .map_err(|_| unanswered(format!("{} would not serve the header at {height}", peer.addr())))?
         .header_blocks;
     let header = headers.first().ok_or_else(|| unanswered(format!("{} left the header at {height} out", peer.addr())))?;
-    Ok(header.foliage_transaction_block.as_ref().map(|block| (block.timestamp, header.header_hash())))
+    Ok(header.foliage_transaction_block.as_ref().map(|block| block.timestamp))
 }
 
 impl ChainAccess for PeerLane {
@@ -4369,10 +4368,7 @@ impl ChainAccess for PeerLane {
     }
 
     fn block_time(&self, height: u32) -> impl Future<Output = Result<Option<u64>, ChainError>> + Send {
-        async move {
-            let found = self.lane.ask("block time", self.trust, move |peer| block_time_on(peer, height)).await?;
-            Ok(found.map(|(time, _)| time))
-        }
+        async move { self.lane.ask("block time", self.trust, move |peer| block_time_on(peer, height)).await }
     }
 
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
