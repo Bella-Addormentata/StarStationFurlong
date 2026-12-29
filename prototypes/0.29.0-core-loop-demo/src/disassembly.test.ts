@@ -24,7 +24,7 @@ import { bindModuleBuildDoc, builtModules, readRoomBuilds } from './moduleBuildD
 import { newsOf, type BuildNews } from './moduleBuildNews';
 import { apartBill, apartSteps, moduleBill } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
-import { madeRoomId } from './roomDeed';
+import { madeRoomId, type Deed } from './roomDeed';
 import { beginDeed, giveDeed } from './roomDeedDoc';
 
 const store = new Map<string, string>();
@@ -172,14 +172,16 @@ describe('what a room can take apart', () => {
 
   it('takes apart no module whose signed deed says that it is another’s, or can’t be read', () => {
     const doors = hub();
-    const blocked = (owner: string | null | undefined, roomId = 'room-b') => removalBlocker(input(doors, {
+    const blocked = (owner: string | null | undefined, roomId = 'room-b', more: Partial<Deed> = {}) => removalBlocker(input(doors, {
       identityPub: 'my-key',
-      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, over: 0, ended: new Map() }),
+      deedOf: (id) => (id !== roomId || owner === undefined ? null : { owner, lines: [], head: '', since: 0, over: 0, ended: new Map(), ...more }),
     }), roomId);
     expect(blocked(undefined)).toBeNull(); // from before deeds
     expect(blocked('my-key')).toBeNull();
     expect(blocked('their-key')).toBe('it belongs to someone else');
     expect(blocked(null)).toBe('a newer version of the game wrote in its deed whose it is');
+    expect(blocked(null, 'room-b', { lacks: 'acme' })).toMatch(/^the book of the company that had it isn't known here yet/);
+    expect(blocked('my-key', 'room-b', { co: { id: 'acme', by: 'line' } })).toMatch(/^it belongs to a company/); // also for who keeps it
     // Whoever the station says it is.
     expect(blocked('my-key', 'room-c')).toBe('it belongs to Sam');
     // One that was made with a deed, as long as nobody here has seen that.

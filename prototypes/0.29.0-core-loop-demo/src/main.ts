@@ -532,6 +532,7 @@ import {
   companyHere,
   companyInLink,
   initCompanyBooks,
+  isCompanys,
   lentTo,
   letHere,
   lookFor,
@@ -8036,6 +8037,10 @@ function resolveOwnerLabel(owner: string): string {
  *    · the arcade cabinet's EJECT, and sitting down over a held P1 seat
  *      (#193 — setArcadeEjectPredicate; the panel paints from it).
  *
+ *  In a module that is a company's OWN (roomDeed.ts `corp`) that is whoever
+ *  keeps it for them (companyBook.ts keeperOf). They can neither hand it over
+ *  nor take it apart: only a sale that its shareholders voted for passes it on.
+ *
  *  The reason for the split: a module that is lent stays its owner's. What a
  *  company lets somebody do there can be undone, or done anew, by the next one
  *  who may; what is on the last list can hand the room away or lock it out.
@@ -8088,7 +8093,8 @@ function playerKey(id: string): string | undefined {
 /** The refusal text for an owner-gated action (roomOwner.ts), bound to this
  *  module's label resolver. */
 function ownerGateRefusal(owner: string, action: string): string {
-  const unread = deedOwnerHere() !== null ? undefined : deedIn(yjsSync!.doc, yjsSync!.roomId) ? "newer" : "missing";
+  const deed = deedOwnerHere() === null ? deedIn(yjsSync!.doc, yjsSync!.roomId) : undefined;
+  const unread = deed === undefined ? undefined : !deed ? "missing" : deed.lacks ? "book" : "newer";
   return ownerGateRefusalText(owner, action, resolveOwnerLabel, unread);
 }
 
@@ -10489,6 +10495,7 @@ function executeDeedHandover(toPlayerId: string, to: string): boolean {
   if (!toPlayerId || toPlayerId === getPlayerId()) return false;
   if (deedRecipientKey(toPlayerId) !== to) return false;
   const { doc, roomId } = yjsSync;
+  if (deedIn(doc, roomId)?.co) return false; // 🚀 the company's: they only keep it
   doc.transact(() => {
     giveDeed(doc, roomId, to, activeBootstrap?.roomKeyB64);
     doc.getMap("roomInfo").set("owner", toPlayerId);
@@ -10861,7 +10868,7 @@ function renderVenturesApp(): void {
       const own = (e.target as HTMLElement).closest<HTMLElement>("[data-company-act]");
       if (own) {
         const before = openCompany();
-        companyTap(own.dataset, companiesHere(), (text) => void navigator.clipboard?.writeText(text).catch(() => { /* not allowed */ }));
+        companyTap(own.dataset, companiesHere(), (text) => void navigator.clipboard?.writeText(text).catch(() => { /* not allowed */ }), renderVenturesApp);
         renderVenturesApp();
         if (openCompany() !== before) view.scrollTop = 0;
         return;
@@ -11065,19 +11072,24 @@ function renderVenturesApp(): void {
         deedDetail.name
       : deedDetail.name;
     const lent = (isHere ? companyHere() : lentTo(deedDetail.roomId))?.name;
+    const isTheirs = isCompanys(deedDetail.roomId); // 🚀 not lent, but the company's own
     const dockedLinks = Object.keys(
       readAtlas()[deedDetail.roomId]?.doors ?? {},
     ).length;
     // 🔏 roomDeed.ts, in words. From afar there is no room to look it up in.
     const signedBy = deedOwnerHere();
-    const signed = signedBy === myPub
+    const signed = signedBy === myPub && isTheirs
+      ? "🔏 By the deed in this module it belongs to the company."
+      : signedBy === myPub
       ? "🔏 The deed in this module is signed with your key. Nobody can take the module or give it away without it."
       : signedBy === null
         ? ownerGateRefusal("", "change")
         : "The deed in this module is not signed yet. The game does that by itself once everything in here has loaded.";
 
     let transferBlock = "";
-    if (isHere && currentRoomDeedIsMine()) {
+    if (isTheirs) {
+      transferBlock = "";
+    } else if (isHere && currentRoomDeedIsMine()) {
       // Recipients: every KEYED players entry in this doc except me, on my
       // other computers too — they have been here, so their pub resolves on
       // every owner surface.
@@ -11113,7 +11125,7 @@ function renderVenturesApp(): void {
     //    afar; creation is doc-free), send it anywhere, the recipient redeems
     //    standing in this module. Any hand-over meanwhile voids it.
     let offerBlock = "";
-    if (!isHere || currentRoomDeedIsMine()) {
+    if (!isTheirs && (!isHere || currentRoomDeedIsMine())) {
       const recipients: string[] = [];
       for (const c of listContacts())
         recipients.push(
@@ -11165,7 +11177,7 @@ function renderVenturesApp(): void {
       <div style="font-size:14px; font-weight:800; color:#f0c060;">🏠 ${esc(name)}</div>
       <div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">DEED · ${esc(plainRoomName(deedDetail.roomId))} · ${isHere ? "you are here" : "held from afar"}</div>
       ${isHere ? `<div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:4px;">${signed}</div>` : ""}
-      <div style="font-size:10px; margin-top:10px;">${lent ? `🚀 Lent to <b>${esc(lent)}</b>. Its managers say who builds and flies here. You can take it back on its page.` : isHere && signedBy === null ? "" : "Yours alone. Lend it to a company of yours, on that one's page, and others can build and fly here, too."}</div>
+      <div style="font-size:10px; margin-top:10px;">${isTheirs ? `🚀 It belongs to <b>${esc(lent ?? "a company")}</b>, and you keep it for them: you say who gets in. Its managers say who builds and flies here, and only its shareholders can sell it.` : lent ? `🚀 Lent to <b>${esc(lent)}</b>. Its managers say who builds and flies here. You can take it back on its page.` : isHere && signedBy === null ? "" : "Yours alone. Lend it to a company of yours, on that one's page, and others can build and fly here, too."}</div>
       ${dockedLinks > 0 ? `<div style="font-size:10px; margin-top:4px;">🚪 ${dockedLinks} docked link${dockedLinks === 1 ? "" : "s"}</div>` : ""}
       ${transferBlock}
       ${offerBlock}

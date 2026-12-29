@@ -1,7 +1,7 @@
 /**
  * 🚀 The pages of the VENTURES app about companies: which ones the player is in, and for each one whose
- * its shares are, who manages it, what its shareholders are asked, who may do what in its modules, which
- * modules those are, and what is in its stores here (companyStores.ts). What they show is in the
+ * its shares are, who manages it, what its shareholders are asked, what it sells, who may do what in its
+ * modules, which modules those are, and what is in its stores here (companyStores.ts). What they show is in the
  * company's signed book (companyBook.ts); what the player taps is a line that their key signs into it
  * (companyBooks.ts).
  *
@@ -10,13 +10,14 @@
  */
 
 import {
-  ASKED_FOR, HIRED_AFTER, NAME_MAX, NEEDS, RIGHTS, SHARES,
-  askToFire, askToHire, found, giveShares, lend, letDo, managerOf, rightsWords, sayYes,
-  type Ask, type Company, type Line, type Me, type Right, type Written,
+  ASKED_FOR, BIDS_FOR, BIDS_LATE, CLOSED_AFTER, HIRED_AFTER, MOST_BID, NAME_MAX, NEEDS, RIGHTS, SHARES, TURN,
+  askToClose, askToFire, askToHire, askToSell, bidFor, canBring, found, giveShares, isClosed, isSelling, lend, letDo, managerOf, rightsWords, sayYes, turnAt,
+  type Ask, type Company, type Line, type Me, type Owned, type Right, type Sale, type Written,
 } from './companyBook';
-import { companyBook, companyHere, companyLink, isOpen, lookedFor, myCompanies, sign } from './companyBooks';
+import { askWords, companyBook, companyHere, companyLink, dayWords, isOpen, isOwnHere, lookedFor, myCompanies, sign } from './companyBooks';
+import { giveModule, takeModule, toPayWith, toTakeHere } from './companyProperty';
 import { allowanceIn, storesHere, storesLog } from './companyStores';
-import { cargoList } from './cargo';
+import { CARGO, cargoList, unitsWords } from './cargo';
 import { contactFingerprint, listContacts } from './contacts';
 import { getIdentityPub } from './keypair';
 import { agoWords } from './marketList';
@@ -36,6 +37,8 @@ export interface Here {
   people: readonly { key: string; name: string }[];
   myName: string;
 }
+
+const DAY = 24 * 60 * 60_000;
 
 // ── How it looks ─────────────────────────────────────────────────────────────
 
@@ -75,6 +78,8 @@ let sure: { tap: string; ask: string } | null = null;
 let note = '';
 /** Whom the player is about to say an amount for, that they may take out of its stores in a day: their key, or ''. */
 let amountFor = '';
+/** The module of the company's that they are about to ask the others to sell, by the line of its deed, or ''. */
+let sellWhat = '';
 /** …one of these. */
 const AMOUNTS_A_DAY: readonly number[] = [10, 50, 200];
 /** What is in the fields, by their ids. */
@@ -87,7 +92,7 @@ export function closeCompany(): void {
 }
 function forget(): void {
   sure = null;
-  note = amountFor = '';
+  note = amountFor = sellWhat = '';
   typed.clear();
 }
 /** Is it one of these pages' own fields? */
@@ -123,7 +128,6 @@ const who = (company: Company, key: string): string =>
   `${isMe(key) ? '⭐' : '👤'} ${esc(nameOf(company, key))}${isMe(key) ? ' (you)' : ''} ${faint(esc(contactFingerprint(key)))}`;
 const sharesWords = (n: number): string => `${n} share${n === 1 ? '' : 's'}`;
 const can = (rights: readonly Right[]): string => listed(RIGHTS.filter(({ right }) => rights.includes(right)).map(({ name }) => name));
-const whenWords = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** Everybody the player can name: who is in it, who was in this room, their contacts. */
 function people(company: Company, here: Here): Map<string, string> {
@@ -227,29 +231,77 @@ export function companyPage(here: Here): string | null {
   return [
     top(company.name, `Founded by ${esc(nameOf(company, company.founder))}, ${new Date(company.foundedAt).toLocaleDateString()} · ${SHARES} shares`),
     says(),
+    closedPart(company),
     asksPart(company),
+    salesPart(company),
     sharesPart(company, here),
     managersPart(company, here),
     mayPart(company, here),
     storesPart(company),
     modulesPart(company, here),
+    closePart(company, here),
     linkPart(company),
   ].join('');
 }
+
+function closedPart(company: Company): string {
+  const { closes } = company;
+  if (!closes) return '';
+  const isDone = isClosed(company, Date.now());
+  const rest = `to ${isMe(closes.who) ? 'you' : esc(nameOf(company, closes.who))}: its modules, and what is in its crates.`;
+  return `${heading(isDone ? 'IT IS CLOSED' : 'IT IS BEING CLOSED')}
+    ${small(isDone ? `Its shareholders closed it on ${dayWords(closes.at)}. What is left of it goes ${rest}` : `Its shareholders have decided that. On ${dayWords(closes.at)} it has no managers any more, and what is left of it goes ${rest}`)}
+    ${takeButton(company, false)}`;
+}
+
+/** …the module the player is in, where it is theirs to take now. */
+function takeButton(company: Company, isSold: boolean): string {
+  const take = toTakeHere();
+  if (take?.company.id !== company.id || (take.price !== undefined) !== isSold) return '';
+  const has = take.price && toPayWith(take.price);
+  if (!has || has.units >= take.price!.units) return `<div style="margin-top:6px;">${button(take.price ? `🏠 PAY ${unitsWords(take.price.good, take.price.units).toUpperCase()} AND TAKE IT` : '🏠 TAKE THIS MODULE', { act: 'take' }, GREEN)}</div>`;
+  return small(`To pay, bring ${unitsWords(take.price!.good, take.price!.units)} here, in crates of yours with nothing else in them. ${has.units ? `There are ${has.units} so far.` : ''}`);
+}
+
+/** What was decided to be sold, and can still be bid for or taken. */
+function salesPart(company: Company): string {
+  const now = Date.now();
+  const selling = company.asks.flatMap(({ id, sale }) => (sale && isSelling(sale, now) ? [{ id, sale }] : []));
+  if (!selling.length) return '';
+  return heading('FOR SALE') + selling.map(({ id, sale }) => {
+    const { name, good, least, bids, until } = sale;
+    const canBid = now <= until!;
+    const field = `company-bid-${id}`;
+    const turn = turnAt(sale, now);
+    const how = canBid
+      ? `Everybody can bid until ${dayWords(until!)}, for ${unitsWords(good, least)} at least. The highest bid has it, from ${dayWords(until! + BIDS_LATE)} on.`
+      : !bids.length ? 'Nobody bid for it.'
+        : !turn ? `The bids are over. From ${dayWords(until! + BIDS_LATE)} on the highest one has it, should no other come in late from a computer that was out of touch.`
+          : `${isMe(turn.by) ? 'You have' : `${esc(nameOf(company, turn.by))} has`} until ${dayWords(turn.until)} to pay ${unitsWords(good, turn.units)} there, in crates, and take it over. Then it is the next one's turn.`;
+    return `${line(`🏠 ${esc(name)}`, bids.length ? esc(unitsWords(good, bids[0].units)) : 'no bid yet')}
+      ${bids.map(({ by, units }) => small(`${unitsWords(good, units)} · ${who(company, by)}`)).join('')}
+      ${canBid && !isMe(bids[0]?.by ?? '') ? fields(`<input type="number" id="${field}" min="${Math.max(least, (bids[0]?.units ?? 0) + 1)}" max="${MOST_BID}" placeholder="units" value="${esc(typed.get(field) ?? '')}" style="${FIELD}">`, button(`BID ${esc(goodName(good).toUpperCase())}`, { act: 'bid', id })) : ''}
+      ${small(how)}${turn && isMe(turn.by) ? takeButton(company, true) : ''}`;
+  }).join('');
+}
+const goodName = (good: string): string => CARGO.find(({ kind }) => kind === good)?.many ?? good;
 
 function asksPart(company: Company): string {
   const shown = company.asks.filter(({ state }, i) => state === 'open' || i < 5);
   if (!shown.length) return '';
   const now = Date.now();
   return heading('ASKED') + shown.map((ask) => {
-    const name = esc(nameOf(company, ask.who));
-    const words = ask.k === 'hire' ? `Shall <b>${name}</b> be a manager?` : `Shall <b>${name}</b> be no manager any more?`;
-    if (ask.state !== 'open') return line(faint(words), faint(ask.state === 'passed' ? `✓ YES, ${agoWords(ask.passed!, now)}` : 'NOT ENOUGH SAID YES'));
+    const words = esc(`${askWords(ask.k, nameOf(company, ask.who), ask.sale).replace(/^s/, 'S')}?`);
+    if (ask.state !== 'open') return line(faint(words), faint(ask.state === 'passed' ? outcome(company, ask, now) : 'NOT ENOUGH SAID YES'));
     const part = Math.min(100, (ask.yes.size / ask.needs) * 100);
-    return `${line(words, canSayYes(company, ask) ? button('SAY YES', { act: 'yes', id: ask.id }, GREEN) : '')}
+    return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px; font-size:10px;"><span>${words}</span>${canSayYes(company, ask) ? button('SAY YES', { act: 'yes', id: ask.id }, GREEN) : ''}</div>
       <div style="height:4px; border-radius:2px; background:rgba(212,168,75,0.15); margin-top:4px;"><div style="height:4px; border-radius:2px; width:${part.toFixed(1)}%; background:#69f0ae;"></div></div>
-      ${small(`${ask.yes.size} of ${SHARES} shares say yes, ${ask.needs} are needed. Asked by ${esc(nameOf(company, ask.by))}, open until ${whenWords(ask.at + ASKED_FOR)}.`)}`;
+      ${small(`${ask.yes.size} of ${SHARES} shares say yes, ${ask.needs} are needed. Asked by ${esc(nameOf(company, ask.by))}, open until ${dayWords(ask.at + ASKED_FOR)}.`)}`;
   }).join('');
+}
+function outcome(company: Company, { passed, sale }: Ask, now: number): string {
+  if (sale?.taken) return `SOLD to ${esc(nameOf(company, sale.taken.by))}`;
+  return sale && !isSelling(sale, now) ? 'NOBODY TOOK IT' : `✓ YES, ${agoWords(passed!, now)}`;
 }
 
 function sharesPart(company: Company, here: Here): string {
@@ -265,7 +317,7 @@ function managersPart(company: Company, here: Here): string {
   const mine = company.shares.get(getIdentityPub()) ?? 0;
   const rows = company.managers.map(({ who: key, id, from }) => {
     const asked = company.asks.some(({ k, state, who: about }) => k === 'fire' && state === 'open' && about === key);
-    const since = id === company.id ? 'founder' : from > now ? `from ${whenWords(from)}` : '';
+    const since = id === company.id ? 'founder' : from > now ? `from ${dayWords(from)}` : '';
     return line(`${who(company, key)}${since ? ` ${faint(`· ${since}`)}` : ''}`, mine && !asked ? button('REMOVE', { act: 'fire', who: key }) : '');
   });
   return `${heading('MANAGERS')}
@@ -313,15 +365,38 @@ function storesPart(company: Company): string {
 function modulesPart(company: Company, here: Here): string {
   const lending = lendingHere(here);
   const isHere = lending?.company.id === company.id;
-  const others = company.lent.filter(({ on, room }) => on && room !== here.room);
+  const own = company.owns.filter(({ gone }) => !gone);
+  const others = company.lent.filter(({ on, room }) => on && room !== here.room && !own.some((one) => one.room === room));
   const back = (by: string, room: string): string => (isMe(by) ? button('TAKE BACK', { act: 'back-home', id: room }) : '');
-  const inIt = company.shares.has(getIdentityPub()) || managerOf(company, getIdentityPub(), Date.now()) !== undefined;
+  const inIt = canBring(company, getIdentityPub(), Date.now());
+  const isOwn = isOwnHere();
   return `${heading('MODULES')}
+    ${own.map((module) => ownModule(company, module, here)).join('')}
     ${isHere ? line(`🏠 ${esc(here.name)} ${faint(`· here, lent by ${esc(nameOf(company, lending!.by))}`)}`, back(lending!.by, here.room)) : ''}
     ${others.map(({ room, name, by }) => line(`🏠 ${esc(name)} ${faint(`· lent by ${esc(nameOf(company, by))}`)}`, back(by, room))).join('')}
-    ${isHere || others.length ? '' : small('No module is lent to it yet.')}
-    ${here.mine && inIt && !isHere ? `<div style="margin-top:6px;">${here.deed ? button(`🏠 LEND IT ${esc(here.name.toUpperCase())}`, { act: 'lend' }) : small('This module can be lent to it once its deed is signed. The game does that by itself when everything in here has loaded.')}</div>` : ''}
-    ${small('A module that is lent stays its owner\'s: they keep the deed, and can take it back at any time. It is theirs alone to hand on, to take apart, and to say who gets in.')}`;
+    ${isHere || others.length || own.length ? '' : small(company.owns.length ? 'It has no module any more.' : 'It has no module yet.')}
+    ${here.mine && inIt && !isOwn ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">${here.deed ? `${isHere ? '' : button(`🏠 LEND IT ${esc(here.name.toUpperCase())}`, { act: 'lend' })}${button(`🖋 GIVE IT ${esc(here.name.toUpperCase())} FOR GOOD`, { act: 'bring' })}` : small('This module can be lent to it once its deed is signed. The game does that by itself when everything in here has loaded.')}</div>` : ''}
+    ${small(`A module that is lent stays its owner's: they keep the deed, and can take it back at any time. It is theirs alone to hand on, to take apart, and to say who gets in. One that is given to the company is its own. Whoever brought it still says who gets in, or else the one who has been a manager for longest. Nobody can take it apart or hand it on, but ${NEEDS.sell} of ${SHARES} shares can sell it.`)}`;
+}
+function ownModule(company: Company, { room, name, deed }: Owned, here: Here): string {
+  const now = Date.now();
+  const mine = company.shares.has(getIdentityPub());
+  const isSold = company.asks.some(({ sale }) => sale?.deed === deed && isSelling(sale, now));
+  const row = line(`🏠 ${esc(name)} ${faint(`· ${room === here.room ? 'here, ' : ''}its own`)}`, isSold ? faint('FOR SALE') : mine ? button('SELL', { act: 'sell', id: deed }) : '');
+  if (deed !== sellWhat || isSold || !mine) return row;
+  const good = typed.get('company-sell-for') ?? '';
+  return `${row}
+    ${fields(`<input type="number" id="company-sell-least" min="1" max="${MOST_BID}" placeholder="at least" value="${esc(typed.get('company-sell-least') ?? '')}" style="${FIELD} width:64px; flex:0 0 auto;">`,
+    `<select id="company-sell-for" style="${FIELD}"><option value="">Pick what is paid with</option>${CARGO.map(({ kind, many }) => `<option value="${kind}"${kind === good ? ' selected' : ''}>${esc(many)}</option>`).join('')}</select>`,
+    button('ASK THEM', { act: 'ask-sell', id: deed }))}
+    ${small(`${NEEDS.sell} of ${SHARES} shares have to say yes. Then everybody can bid for ${BIDS_FOR / DAY} days, and whoever bids most pays that into the company's stores and has the module.`)}`;
+}
+
+function closePart(company: Company, here: Here): string {
+  if (company.closes || !company.shares.has(getIdentityPub())) return '';
+  return `${heading('CLOSE THE COMPANY')}
+    ${fields(pick('company-close', company, here, undefined, [[getIdentityPub(), `${here.myName} (you)`]]), button('ASK THEM', { act: 'close' }, RED))}
+    ${small(`${NEEDS.close} of ${SHARES} shares close it, ${CLOSED_AFTER / DAY} days after they said yes. Then whoever is picked here has what is left of it, its modules and what is in its crates, to share it out among all. The game doesn't see to it that they do.`)}`;
 }
 
 function linkPart(company: Company): string {
@@ -358,7 +433,7 @@ function trySigning(tap: string, { written, ask, done }: Signing): string | null
   note = 'error' in result ? result.error : done;
   if (!('id' in result)) return null;
   typed.clear();
-  amountFor = '';
+  amountFor = sellWhat = '';
   return result.id;
 }
 
@@ -399,11 +474,41 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
       const ask = company.asks.find((one) => one.id === id);
       if (!ask) return null;
       const more = company.hands.filter(({ who: holder }, i) => isMe(holder) && !ask.yes.has(i + 1)).length;
-      const what = ask.k === 'hire' ? `${key4(ask.who)} as a manager` : `${key4(ask.who)} being no manager any more`;
+      const what = { hire: `${key4(ask.who)} as a manager`, fire: `${key4(ask.who)} being no manager any more`, sell: ask.sale && saleWords(ask.sale), close: `closing ${company.name}, so that ${key4(ask.who)} has what is left of it` }[ask.k];
       return {
         written: sayYes(company, me(), ask),
         ask: `Say yes with your ${sharesWords(more)} to ${what}? A yes stays said.${ask.yes.size + more >= ask.needs ? ' That decides it.' : ''}`,
         done: 'Your shares have said yes.',
+      };
+    }
+    case 'ask-sell': {
+      const module = company.owns.find(({ deed }) => deed === id);
+      if (!module) return null;
+      const [good, least] = [typed.get('company-sell-for') ?? '', Number(typed.get('company-sell-least') ?? '')];
+      return {
+        written: askToSell(company, me(), module, good, least),
+        ask: `Say yes with your ${sharesWords(mine)} to ${saleWords({ ...module, good, least })}? A yes stays said. ${votes(NEEDS.sell)}`,
+        done: 'Your shares have said yes.',
+      };
+    }
+    case 'close': {
+      const of = typed.get('company-close') ?? '';
+      return {
+        written: askToClose(company, me(), of, name(of)),
+        ask: `Say yes with your ${sharesWords(mine)} to closing ${company.name}, so that ${isMe(of) ? 'you have' : `${key4(of)} has`} what is left of it? A yes stays said. ${votes(NEEDS.close)}`,
+        done: 'Your shares have said yes.',
+      };
+    }
+    case 'bid': {
+      const ask = company.asks.find((one) => one.id === id);
+      if (!ask?.sale) return null;
+      const units = Number(typed.get(`company-bid-${id}`) ?? '');
+      const { good, name: module, until = 0 } = ask.sale;
+      const from = until + BIDS_LATE;
+      return {
+        written: bidFor(company, me(), here.myName, ask, units),
+        ask: `Bid ${unitsWords(good, units)} for ${module}? You can't take that back. If nobody bids more until ${dayWords(until)}, you have from ${dayWords(from)} to ${dayWords(from + TURN)} to bring them there.`,
+        done: 'Your bid is in. The game tells you here if somebody bids more, or once the module goes to you.',
       };
     }
     case 'let': {
@@ -439,10 +544,21 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
   }
 }
 
+const saleWords = ({ name, good, least }: Pick<Sale, 'name' | 'good' | 'least'>): string => `selling ${name} to whoever bids most, for ${unitsWords(good, least)} at least`;
+
+/** Ask once more; true once they tapped it again. */
+function isSureOf(tap: string, ask: string): boolean {
+  const was = sure?.tap === tap;
+  note = '';
+  sure = was ? null : { tap, ask };
+  return was;
+}
+
 const newSalt = (): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 
-/** One of these pages' own buttons was tapped. `copy`: put a text where the player can paste it from. */
-export function companyTap(data: Readonly<Record<string, string | undefined>>, here: Here, copy: (text: string) => void): void {
+/** One of these pages' own buttons was tapped. `copy`: put a text where the player can paste it from. `later`:
+ *  something came of it later, so the page has to be painted anew. */
+export function companyTap(data: Readonly<Record<string, string | undefined>>, here: Here, copy: (text: string) => void, later: () => void = () => {}): void {
   const tap: Tap = { act: data.companyAct ?? '', id: data.id, who: data.who, right: data.right };
   const id = tap.id ?? '';
   const name = tapOf(tap);
@@ -480,13 +596,33 @@ export function companyTap(data: Readonly<Record<string, string | undefined>>, h
       open = co;
       return;
     }
+    case 'sell':
+      sure = null;
+      note = '';
+      sellWhat = sellWhat === id ? '' : id;
+      return;
+    case 'bring': {
+      const company = companyBook(open);
+      if (!company) return;
+      if (!isSureOf(name, `Give ${here.name} to ${company.name} for good? It is no longer yours then: you can't take it back, hand it on or take it apart. Only ${NEEDS.sell} of its ${SHARES} shares can sell it, and you have ${company.shares.get(getIdentityPub()) ?? 0}.`)) return;
+      note = giveModule(company.id, here.name) ? `${here.name} is ${company.name}'s now.` : 'That can\'t be done now.';
+      return;
+    }
+    case 'take': {
+      const take = toTakeHere();
+      if (!take) return;
+      const [{ price }, pay] = [take, take.price && toPayWith(take.price)];
+      const more = price && pay!.units > price.units ? ` They hold ${pay!.units}, and all of it goes.` : '';
+      if (!isSureOf(name, price ? `Pay ${unitsWords(price.good, price.units)}, and have ${here.name}? You give ${pay!.crates === 1 ? 'a crate' : `${pay!.crates} crates`} to ${take.company.name} for it.${more}` : `Take ${here.name}? It is yours then, and no longer a module of ${take.company.name}.`)) return;
+      void takeModule(take).then((why) => {
+        note = why ?? `${here.name} is yours now.`;
+        later();
+      });
+      return;
+    }
     case 'drop':
       if (!here.mine || ventureRecord()?.id !== id) return;
-      if (sure?.tap !== name) {
-        sure = { tap: name, ask: 'Remove the old record from this module? Its founder can\'t sign the company\'s book out of it after that.' };
-        return;
-      }
-      sure = null;
+      if (!isSureOf(name, 'Remove the old record from this module? Its founder can\'t sign the company\'s book out of it after that.')) return;
       removeVenture();
       note = 'The old record is gone.';
       return;

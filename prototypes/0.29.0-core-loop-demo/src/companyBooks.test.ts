@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { Line } from './companyBook';
 import { Member, allMeet, readCode } from './companyTestKit';
-import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
+import { beginGames, chanceIs, endGames, newDoc, pass, skip } from './marketTestKit';
 
 const DAY = 24 * 60 * 60_000;
 let n = 0;
@@ -84,6 +84,20 @@ describe('the book of a company', () => {
     expect(room.has(signed[0])).toBe(true);
     expect(ann.company(co)!.may.size).toBe(0);
     expect(ann.game.kept.get('ssf-company-books')).not.toContain('Eve');
+  });
+
+  it('has no line that somebody signed over, also where this game knows the right one', async () => {
+    const ann = await Member.make('Ann');
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    const room = ann.rooms.get('hall')!.getMap<Line>('company');
+    const right = room.get(co)!;
+    room.set(co, { ...right, sig: 'x'.repeat(86) });
+    await settle();
+    expect(room.has(co)).toBe(false);
+    await skip(5 * 60_000 + 1);
+    ann.tend();
+    expect(room.get(co)).toEqual(right);
   });
 
   it('is put back where somebody deleted it, at once and then not all the time', async () => {
@@ -357,6 +371,31 @@ describe('a room', () => {
     expect([ann.here(), ben.here(), ben.may()]).toEqual(['Bens', 'Bens', 'build,fly']);
   });
 
+  it('that is a company\'s own has a game look for the book, where that isn\'t in it', async () => {
+    const [ann, cid] = [await Member.make('Ann'), await Member.make('Cid')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall');
+    const hall = ann.rooms.get('hall')!;
+    expect(ann.as(({ deeds }) => deeds.bringToCompany(hall, 'hall', co))).toBe(true);
+    ann.sign(({ book, deeds }) => book.bring(ann.company(co)!, ann.me(), 'hall', 'Hall', deeds.deedIn(hall, 'hall')!.co!.by));
+    // Somebody took the book out, and Cid comes when nobody is there to put it back.
+    const doc = newDoc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(hall));
+    doc.getMap('company').clear();
+    cid.rooms.set('hall', doc);
+    cid.enter('hall');
+    await settle();
+    const seen = () => cid.as(({ books, deeds }) => [deeds.deedIn(doc, 'hall')?.owner ?? null, books.companyHere()?.name, books.isOwnHere()]);
+    expect(seen()).toEqual([null, undefined, true]);
+    await allMeet([ann, cid], co);
+    expect(seen()).toEqual([ann.key, 'Acme', true]);
+    // It lies there again, for the next one who comes. And it is no longer looked for.
+    await skip(6 * 60_000);
+    expect(lines(cid, 'hall').map(({ k }) => k).sort()).toEqual(['brings', 'made']);
+    cid.tend();
+    expect(cid.as(({ books }) => books.isOpen(co))).toBe(false);
+  });
+
   it('is lent to the last of several, and to none once that one is over', async () => {
     const ann = await Member.make('Ann');
     const [one, two] = [ann.found('One'), ann.found('Two')];
@@ -402,6 +441,10 @@ describe('what is new', () => {
     cid.fire(co, ann);
     await allMeet([ann, ben, cid], co);
     expect(ann.news()).toEqual(['🚀 The shares of Acme sent you off: you are no manager any more.']);
+    // Nobody is told what they did themself.
+    cid.hire(co, cid);
+    cid.fire(co, cid);
+    expect(cid.news()).toEqual([]);
   });
 
   it('is told four at a time, and once also where nothing can be kept', async () => {

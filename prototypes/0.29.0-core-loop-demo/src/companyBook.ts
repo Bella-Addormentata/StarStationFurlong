@@ -19,6 +19,13 @@
  *  - In the same way a manager who was sent off could still sign what they let others do. So the
  *    question names what of theirs stays, and nothing else counts from then on.
  *
+ * A module can be the company's own (roomDeed.ts `corp`). Then the shares decide alone whether it is sold,
+ * and it goes to whoever bids most for it within a week, in the open. The shares can also close the
+ * company: a week later whoever they named for that has all that is left of it, to share it out.
+ *
+ * Whoever bids highest has it, as far as their game had heard. Should it have missed a higher bid for more than
+ * a day, it still counts that they took it, as they paid by then; but one who does so in their own turn comes first.
+ *
  * What it can't settle: whoever signs the same share over to two others signed both. A game stays
  * with what it heard of first, and one that hears of both at once goes by the earlier one. Only
  * something that everybody reads the same could do better, such as shares on a blockchain, which is
@@ -40,10 +47,21 @@ import { isDeedKey } from './roomDeed';
 const DAY = 24 * 60 * 60_000;
 export const SHARES = 100;
 /** How many shares have to say yes, of all there are. */
-export const NEEDS = { hire: 51, fire: 51 } as const;
+export const NEEDS = { hire: 51, fire: 51, sell: 67, close: 75 } as const;
 /** So long after it is decided, a manager is one: the others can still hear of it. (At once where
  *  every share said yes: there is nobody left to hear of it.) */
 export const HIRED_AFTER = DAY;
+/** So long everybody can bid for what is to be sold, once that is decided… */
+export const BIDS_FOR = 7 * DAY;
+/** …so much later the first of them can take it: a bid from a computer that was out of touch still gets around… */
+export const BIDS_LATE = DAY;
+/** …and so long each of them has for that, the highest bid first, for so many of them. */
+export const TURN = 2 * DAY;
+export const MOST_TURNS = 5;
+/** Units at most, in a bid or asked for: as much as twenty crates hold. */
+export const MOST_BID = 1_000;
+/** So long after that is decided a company is closed. */
+export const CLOSED_AFTER = 7 * DAY;
 /** So long a question stands. */
 export const ASKED_FOR = 30 * DAY;
 /** …and so much longer it is kept, for whoever hears of a yes late. */
@@ -120,6 +138,22 @@ export interface Fire extends Vote {
   ends: string[];
   keeps: string[];
 }
+/** Shall a module of the company's be sold, to whoever bids most units of this good, and no fewer than `least`?
+ *  `deed`: the line of its deed by which it is the company's. */
+export interface Sell extends Vote {
+  k: 'sell';
+  room: string;
+  name: string;
+  deed: string;
+  good: string;
+  least: number;
+}
+/** Shall the company be closed, and `who` have what is left of it? */
+export interface Close extends Vote {
+  k: 'close';
+  who: string;
+  as: string;
+}
 /** Yes, to that question. */
 export interface Yes extends Vote {
   k: 'yes';
@@ -144,9 +178,30 @@ export interface Lent extends InBook {
   deed: string;
   on: boolean;
 }
-export type Line = Made | Gave | Hire | Fire | Yes | Lets | Lent;
+/** The owner of a module gives it to the company, for good. `deed`: the line of its deed that does. */
+export interface Brings extends InBook {
+  k: 'brings';
+  room: string;
+  name: string;
+  deed: string;
+}
+/** Anybody bids so many units for what is sold by the question `to`. */
+export interface Bid extends InBook {
+  k: 'bid';
+  to: string;
+  as: string;
+  units: number;
+}
+/** A module that was the company's by that line of its deed is its signer's now, by that question. */
+export interface Took extends InBook {
+  k: 'took';
+  to: string;
+  deed: string;
+}
+export type Line = Made | Gave | Hire | Fire | Sell | Close | Yes | Lets | Lent | Brings | Bid | Took;
 export type Draft<L extends Line = Line> = L extends Line ? Omit<L, 'sig'> : never;
-type Question = Hire | Fire;
+type Question = Hire | Fire | Sell | Close;
+const QUESTIONS: ReadonlySet<string> = new Set(Object.keys(NEEDS));
 
 const utf8 = new TextEncoder();
 const base64Url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -162,6 +217,7 @@ const isText = (value: unknown, most: number): value is string => typeof value =
 const isId = (value: unknown): value is string => typeof value === 'string' && isDeedKey(value);
 const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
 const isNumber = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SHARES;
+const isUnits = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MOST_BID;
 const isPerDay = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MOST_A_DAY;
 const isHeld = (value: unknown): value is Held[] =>
   Array.isArray(value) && value.length > 0 && value.length <= SHARES && value.every((one) => Array.isArray(one) && one.length === 3 && isId(one[0]) && isNumber(one[1]) && isNumber(one[2]) && one[1] <= one[2]);
@@ -177,6 +233,11 @@ const FITS: { [K in Line['k']]: (line: Record<string, unknown>) => boolean } = {
   fire: ({ who, as, of, ends, keeps }) => isId(who) && isText(as, NAME_MAX) && isHeld(of) && isIds(ends) && ends.length > 0 && isIds(keeps),
   yes: ({ to, of }) => isId(to) && isHeld(of),
   lets: ({ who, as, may, day, from }) => isId(who) && isText(as, NAME_MAX) && isId(from) && Array.isArray(may) && may.length <= 16 && may.every((right) => isText(right, 16)) && (day === undefined || isPerDay(day)),
+  sell: ({ room, name, deed, good, least, of }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && isText(good, 16) && isUnits(least) && isHeld(of),
+  close: ({ who, as, of }) => isId(who) && isText(as, NAME_MAX) && isHeld(of),
+  brings: ({ room, name, deed }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed),
+  bid: ({ to, as, units }) => isId(to) && isText(as, NAME_MAX) && isUnits(units),
+  took: ({ to, deed }) => isId(to) && isId(deed),
   lent: ({ room, name, deed, on }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && typeof on === 'boolean',
 };
 const KINDS = new Map(Object.entries(FITS));
@@ -218,7 +279,10 @@ export interface Ask {
   k: Question['k'];
   by: string;
   at: number;
+  /** Whom it is about; '' where that is nobody. */
   who: string;
+  /** `sell`: what is to be sold. */
+  sale?: Sale;
   /** The numbers of the shares that said yes. */
   yes: ReadonlySet<number>;
   needs: number;
@@ -226,6 +290,48 @@ export interface Ask {
   passed?: number;
   /** `open`: more can say yes. `over`: the time was up. */
   state: 'open' | 'passed' | 'over';
+}
+
+/** A module that is sold, or would be. */
+export interface Sale extends Pick<Sell, 'room' | 'name' | 'deed' | 'good' | 'least'> {
+  /** The highest first, one of each who bids. Those that are too low for a turn are left out, but for that of who took it. */
+  bids: readonly (Pick<Bid, 'by' | 'at' | 'units'> & { id: string })[];
+  /** When the bids are over; undefined as long as it isn't decided. */
+  until?: number;
+  /** Who took it, when, and by which line. */
+  taken?: { id: string; by: string; at: number };
+}
+
+/** Whose turn it is at that time to take what is sold, for how many units, and until when. */
+export function turnAt({ bids, until }: Pick<Sale, 'bids' | 'until'>, at: number): { by: string; units: number; until: number } | null {
+  if (until === undefined) return null;
+  const nth = Math.floor((at - until - BIDS_LATE) / TURN);
+  const bid = nth < MOST_TURNS ? (bids[nth] as Sale['bids'][number] | undefined) : undefined;
+  return bid ? { by: bid.by, units: bid.units, until: until + BIDS_LATE + (nth + 1) * TURN } : null;
+}
+/** When the last turn is over. */
+const saleEnds = ({ bids, until = Infinity }: Pick<Sale, 'bids' | 'until'>): number => until + BIDS_LATE + Math.min(bids.length, MOST_TURNS) * TURN;
+/** Can they take it at that time? 2 in their own turn. 1 for anybody else who bid: a game that was out of touch when a
+ *  higher bid came in takes it for its player's turn, and they have paid then. That counts where nobody did it in
+ *  theirs, or some games would have it as sold and others not, for good. */
+function mayTakeIt(sale: Pick<Sale, 'bids' | 'until'>, key: string, at: number): 0 | 1 | 2 {
+  if (turnAt(sale, at)?.by === key) return 2;
+  return at >= sale.until! + BIDS_LATE && at < saleEnds(sale) && sale.bids.some(({ by }) => by === key) ? 1 : 0;
+}
+/** Is it being sold: can somebody still bid for it, or take it? */
+export const isSelling = (sale: Sale, now: number): boolean => sale.until !== undefined && !sale.taken && now < saleEnds(sale);
+
+/** A module that is the company's own, or was. */
+export interface Owned {
+  room: string;
+  name: string;
+  /** Who brought it, and when. */
+  by: string;
+  at: number;
+  /** The line of its deed by which it is the company's. */
+  deed: string;
+  /** Who has it now, and since when. */
+  gone?: { to: string; at: number };
 }
 
 export interface Lending {
@@ -266,6 +372,10 @@ export interface Company {
   asks: readonly Ask[];
   /** The last word on each module by each who lent one. */
   lent: readonly Lending[];
+  /** Its own modules, and those that were. */
+  owns: readonly Owned[];
+  /** Who has what is left of it, from when on. */
+  closes?: { id: string; who: string; at: number };
   /** The lines that all of this comes from: a game keeps these and passes them on. */
   counts: ReadonlySet<string>;
   /** Where each share is now, by its number less one. */
@@ -329,10 +439,30 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     return good;
   };
 
+  // What is sold by a question that was decided at that time, and who bid for it in time.
+  const answers = new Map<string, [id: string, line: Bid | Took][]>();
+  for (const [id, line] of lines) if (line.k === 'bid' || line.k === 'took') answers.set(line.to, [...(answers.get(line.to) ?? []), [id, line]]);
+  const saleBy = (ask: string, { room, name, deed, good, least }: Sell, decided?: number): Sale => {
+    const sale = { room, name: peerName(name, NAME_MAX, 'Module'), deed, good, least };
+    if (decided === undefined) return { ...sale, bids: [] };
+    const until = decided + BIDS_FOR;
+    const theirs = (answers.get(ask) ?? []).sort(byTime);
+    const best = new Map<string, Sale['bids'][number]>();
+    for (const [id, line] of theirs) {
+      if (line.k !== 'bid' || line.units < least || line.at < decided || line.at > until || line.units <= (best.get(line.by)?.units ?? 0)) continue;
+      best.set(line.by, { id, by: line.by, at: line.at, units: line.units });
+    }
+    const bids = [...best.values()].sort((a, b) => b.units - a.units || a.at - b.at || (a.id < b.id ? -1 : 1));
+    const how = ([, { by, at }]: [string, Bid | Took]): number => mayTakeIt({ bids, until }, by, at);
+    const [took] = theirs.filter((one) => one[1].k === 'took' && one[1].deed === deed && how(one)).sort((a, b) => how(b) - how(a));
+    const taken = took && { id: took[0], by: took[1].by, at: took[1].at };
+    return { ...sale, bids: bids.filter(({ by }, i) => i < MOST_TURNS || by === taken?.by), until, ...(taken && { taken }) };
+  };
+
   // What was asked, and who said yes in time.
   const yeses = new Map<string, [id: string, line: Yes][]>();
   for (const [id, line] of lines) if (line.k === 'yes') yeses.set(line.to, [...(yeses.get(line.to) ?? []), [id, line]]);
-  const asked = [...lines].filter((one): one is [string, Question] => one[1].k === 'hire' || one[1].k === 'fire').sort(byTime);
+  const asked = [...lines].filter((one): one is [string, Question] => QUESTIONS.has(one[1].k)).sort(byTime);
   const asks: Ask[] = [];
   const passed: { id: string; line: Question; from: number }[] = [];
   const times = new Map<string, number[]>();
@@ -355,15 +485,28 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     const at = sorted[needs - 1] as number | undefined;
     const isOver = at === undefined && now > line.at + ASKED_FOR;
     if (isOver && now > line.at + ASKED_FOR + KEPT_FOR) continue;
+    const sale = line.k === 'sell' ? saleBy(id, line, at) : undefined;
+    if (sale && !sale.taken && now > saleEnds(sale) + KEPT_FOR) continue; // (nobody took it)
     for (const one of spoke) counts.add(one);
-    asks.push({ id, k: line.k, by: line.by, at: line.at, who: line.who, yes: new Set(when.keys()), needs, passed: at, state: at !== undefined ? 'passed' : isOver ? 'over' : 'open' });
-    if (at !== undefined) passed.push({ id, line, from: line.k === 'hire' ? Math.min(at + HIRED_AFTER, sorted[SHARES - 1] ?? Infinity) : at });
+    for (const bid of sale?.bids ?? []) counts.add(bid.id);
+    asks.push({
+      id, k: line.k, by: line.by, at: line.at, who: line.k === 'sell' ? '' : line.who, ...(sale && { sale }),
+      yes: new Set(when.keys()), needs, passed: at, state: at !== undefined ? 'passed' : isOver ? 'over' : 'open',
+    });
+    if (at !== undefined) passed.push({ id, line, from: line.k === 'hire' ? Math.min(at + HIRED_AFTER, sorted[SHARES - 1] ?? Infinity) : line.k === 'close' ? at + CLOSED_AFTER : at });
   }
 
   // Who manages it: the founder, and whom the shares appointed, until they send them off.
   const all = new Map<string, Manager>([[co, { who: made.by, id: co, from: made.at }]]);
   for (const { id, line, from } of passed) if (line.k === 'hire') all.set(id, { who: line.who, id, from });
   const ended = new Map<string, ReadonlySet<string>[]>();
+  // Once it is closed, whoever they named for that: nobody else manages it, and nothing stands of what those let others do.
+  const closing = passed.filter(({ line }) => line.k === 'close').sort((a, b) => a.from - b.from || (a.id < b.id ? -1 : 1))[0] as { id: string; line: Close; from: number } | undefined;
+  const closes = closing && { id: closing.id, who: closing.line.who, at: closing.from };
+  if (closes && now >= closes.at) {
+    for (const [id, { from }] of all) if (from < closes.at) ended.set(id, [new Set()]);
+    all.set(closes.id, { who: closes.who, id: closes.id, from: closes.at });
+  }
   for (const { line } of passed) {
     if (line.k !== 'fire') continue;
     const keeps = new Set(line.keeps);
@@ -390,12 +533,30 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   }
   for (const [id] of lent.values()) counts.add(id);
 
+  // …and those that somebody gave it, until they were sold, or the company closed.
+  const owns = new Map<string, Owned>();
+  for (const [id, line] of [...lines].sort(byTime)) {
+    if (line.k !== 'brings' || !known.has(line.by) || owns.has(line.deed)) continue;
+    counts.add(id);
+    owns.set(line.deed, { room: line.room, name: peerName(line.name, NAME_MAX, 'Module'), by: line.by, at: line.at, deed: line.deed });
+  }
+  const took = [
+    ...asks.flatMap(({ sale }) => (sale?.taken ? [{ ...sale.taken, deed: sale.deed }] : [])),
+    ...(closes ? answers.get(closes.id) ?? [] : []).flatMap(([id, line]) => (line.k === 'took' && line.by === closes!.who && line.at >= closes!.at ? [{ id, by: line.by, at: line.at, deed: line.deed }] : [])),
+  ];
+  for (const { id, by, at, deed } of took.sort((a, b) => a.at - b.at)) {
+    counts.add(id);
+    const module = owns.get(deed);
+    if (module) module.gone ??= { to: by, at };
+  }
+
   const names = new Map<string, string>();
   const called = (key: string, as: string): void => void names.set(key, peerName(as, NAME_MAX, names.get(key) ?? 'Unknown-Clone'));
   for (const [to, , as] of made.split ?? []) called(to, as);
   for (const [id, line] of [...lines].sort(byTime)) {
     if (!counts.has(id)) continue;
     if (line.k === 'gave') called(line.to, line.as);
+    else if (line.k === 'bid') called(line.by, line.as);
     else if ('who' in line) called(line.who, line.as);
   }
   called(made.by, made.as); // by their own word
@@ -414,6 +575,8 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     may,
     asks: asks.reverse(),
     lent: [...lent.values()].map(([, lending]) => lending),
+    owns: [...owns.values()],
+    ...(closes && { closes }),
     counts,
     hands,
     said,
@@ -440,6 +603,28 @@ export const rightsWords = ({ rights, day }: Pick<Allowed, 'rights' | 'day'>): s
 /** Do they have to do with it: a share, or something that they manage or may do? */
 export const isIn = ({ shares, managers, may }: Company, key: string): boolean =>
   shares.has(key) || managers.some(({ who }) => who === key) || (may.get(key)?.rights.length ?? 0) > 0;
+
+/** Is it closed? */
+export const isClosed = ({ closes }: Company, now: number): boolean => closes !== undefined && now >= closes.at;
+/** Can they lend it a module, or give it one? Its shareholders and managers can. The book passes over what others say. */
+export const canBring = (company: Company, key: string, now: number): boolean =>
+  !isClosed(company, now) && (company.shares.has(key) || managerOf(company, key, now) !== undefined);
+
+/** Who keeps the company's own module for it: whoever brought it there, or else who has been a manager for longest.
+ *  (With no manager at all, whoever brought it.) */
+export function keeperOf({ managers }: Company, brought: string, now: number): string {
+  const all = managers.filter(({ from }) => from <= now);
+  return all.some(({ who }) => who === brought) ? brought : all[0]?.who ?? brought;
+}
+
+/** Can they take the module over that is the company's by the line `deed`, at that time: as it was sold to them by
+ *  the question `ask`, or the company is closed by it, and they have what is left? 0 for no; of two who can, the one
+ *  with more has it. */
+export function isTheirs({ asks, closes }: Company, ask: string, deed: string, key: string, at: number): 0 | 1 | 2 {
+  if (closes?.id === ask) return closes.who === key && at >= closes.at ? 2 : 0;
+  const sale = asks.find(({ id }) => id === ask)?.sale;
+  return sale?.until && sale.deed === deed ? mayTakeIt(sale, key, at) : 0;
+}
 
 export const openAsk = ({ asks }: Company, k: Question['k'], who: string): Ask | undefined => asks.find((ask) => ask.state === 'open' && ask.k === k && ask.who === who);
 
@@ -493,16 +678,16 @@ export function giveShares(company: Company, { key, now }: Me, to: string, as: s
   return { line: { v: 1, k: 'gave', co: company.id, by: key, at: now, to, as: cut(as), of: heldOf(company, given), said } };
 }
 
-export function sayYes(company: Company, { key, now }: Me, { id, yes, state, at }: Ask): Written<Yes> {
+export function sayYes(company: Company, { key, now }: Me, { id, yes, state, at, sale }: Ask): Written<Yes> {
   if (state !== 'open') return { error: state === 'over' ? 'The time for this is up.' : 'This is decided.' };
+  if (sale && company.asks.some((one) => one.sale?.deed === sale.deed && isSelling(one.sale, now))) return { error: 'It is being sold already.' };
   const more = sharesOf(company, key).filter((n) => !yes.has(n));
   if (!more.length) return { error: company.shares.has(key) ? 'All of your shares have said yes to this.' : 'Only shares have a vote, and you have none in it.' };
   return { line: { v: 1, k: 'yes', co: company.id, by: key, at: after(now, at), to: id, of: heldOf(company, more) } };
 }
 
-/** …or the question whether they shall be one or not, where nobody has asked it yet. */
-function ask<Q extends Question>(company: Company, me: Me, k: Q['k'], who: string, line: (of: Held[]) => Draft<Q>): Written<Q | Yes> {
-  const open = openAsk(company, k, who);
+/** …or the question, where nobody has asked it yet. */
+function ask<Q extends Question>(company: Company, me: Me, open: Ask | undefined, line: (of: Held[]) => Draft<Q>): Written<Q | Yes> {
   if (open) return sayYes(company, me, open);
   const mine = sharesOf(company, me.key);
   if (!mine.length) return { error: 'Only shares have a vote, and you have none in it.' };
@@ -514,7 +699,7 @@ function ask<Q extends Question>(company: Company, me: Me, k: Q['k'], who: strin
 export function askToHire(company: Company, me: Me, who: string, as: string): Written<Hire | Yes> {
   if (!isId(who)) return { error: 'Pick who it is.' };
   if (company.managers.some((manager) => manager.who === who)) return { error: 'They are a manager.' };
-  return ask<Hire>(company, me, 'hire', who, (of) => ({ v: 1, k: 'hire', co: company.id, by: me.key, at: me.now, who, as: cut(as), of }));
+  return ask<Hire>(company, me, openAsk(company, 'hire', who), (of) => ({ v: 1, k: 'hire', co: company.id, by: me.key, at: me.now, who, as: cut(as), of }));
 }
 
 export function askToFire(company: Company, me: Me, who: string): Written<Fire | Yes> {
@@ -522,7 +707,7 @@ export function askToFire(company: Company, me: Me, who: string): Written<Fire |
   if (!ends.length) return { error: 'They are no manager.' };
   const keeps = [...company.may.values()].filter(({ from }) => ends.includes(from)).map(({ id }) => id);
   const as = cut(company.names.get(who) ?? '');
-  return ask<Fire>(company, me, 'fire', who, (of) => ({ v: 1, k: 'fire', co: company.id, by: me.key, at: me.now, who, as, ends, keeps, of }));
+  return ask<Fire>(company, me, openAsk(company, 'fire', who), (of) => ({ v: 1, k: 'fire', co: company.id, by: me.key, at: me.now, who, as, ends, keeps, of }));
 }
 
 /** `day`: units out of its stores, where they may do that. */
@@ -536,7 +721,43 @@ export function letDo(company: Company, { key, now }: Me, who: string, as: strin
 }
 
 export function lend(company: Company, { key, now }: Me, room: string, name: string, deed: string, on: boolean): Written<Lent> {
-  if (on && !company.shares.has(key) && !managerOf(company, key, now)) return { error: 'Only its shareholders and managers can lend it a module.' };
+  if (on && !canBring(company, key, now)) return { error: 'Only its shareholders and managers can lend it a module.' };
   const last = company.lent.find((one) => one.by === key && one.room === room);
   return { line: { v: 1, k: 'lent', co: company.id, by: key, at: after(now, last?.at), room, name: cut(name), deed, on } };
+}
+
+/** The module is the company's already, by the line `deed` of its deed. */
+export function bring({ id }: Company, { key, now }: Me, room: string, name: string, deed: string): Written<Brings> {
+  return { line: { v: 1, k: 'brings', co: id, by: key, at: now, room, name: cut(name), deed } };
+}
+
+const units = (value: number): string => `Say how many, in whole units, ${value} at least and ${MOST_BID} at most.`;
+
+export function askToSell(company: Company, me: Me, { room, name, deed, gone }: Owned, good: string, least: number): Written<Sell | Yes> {
+  if (gone) return { error: 'It is no longer the company\'s.' };
+  if (company.asks.some(({ sale }) => sale?.deed === deed && isSelling(sale, me.now))) return { error: 'It is being sold already.' };
+  if (!good) return { error: 'Pick what is to be paid with.' };
+  if (!isUnits(least)) return { error: units(1) };
+  const same = company.asks.find(({ state, sale }) => state === 'open' && sale?.deed === deed && sale.good === good && sale.least === least);
+  return ask<Sell>(company, me, same, (of) => ({ v: 1, k: 'sell', co: company.id, by: me.key, at: me.now, room, name, deed, good, least, of }));
+}
+
+export function askToClose(company: Company, me: Me, who: string, as: string): Written<Close | Yes> {
+  if (company.closes) return { error: 'That is decided.' };
+  if (!isId(who)) return { error: 'Pick who has what is left of it.' };
+  return ask<Close>(company, me, openAsk(company, 'close', who), (of) => ({ v: 1, k: 'close', co: company.id, by: me.key, at: me.now, who, as: cut(as), of }));
+}
+
+export function bidFor(company: Company, { key, now }: Me, as: string, { id, sale, passed }: Ask, bid: number): Written<Bid> {
+  if (!sale?.until || now > sale.until) return { error: sale?.until ? 'The bids are over.' : 'It is not for sale.' };
+  const [best] = sale.bids;
+  const least = Math.max(sale.least, (best?.units ?? 0) + 1);
+  if (best?.by === key) return { error: 'Yours is the highest bid.' };
+  if (!isUnits(bid) || bid < least) return { error: units(least) };
+  return { line: { v: 1, k: 'bid', co: company.id, by: key, at: Math.max(now, passed!), to: id, as: cut(as), units: bid } };
+}
+
+/** The module that was the company's by the line `deed` is theirs by its deed already. */
+export function took({ id }: Company, { key, now }: Me, to: string, deed: string): Written<Took> {
+  return { line: { v: 1, k: 'took', co: id, by: key, at: now, to, deed } };
 }

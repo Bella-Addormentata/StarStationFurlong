@@ -4,7 +4,7 @@
  * offers (offers.ts) settled on it. Each player here has a computer of their
  * own, and the room's data is on all of them.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 let storage = new Map<string, string>();
@@ -24,7 +24,7 @@ const otherWindow = (key: string | null): void => { for (const fn of heard) fn({
 
 const { getIdentityPub, hasStoredIdentity, importRecoveryKey, previewRecoveryKey, signIdentity } = await import('./keypair');
 const {
-  DEED_MAP, beginDeed, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, keyByDeed, ownerKeyIn, plainOwnerKey, provenKey, takeDeed,
+  DEED_MAP, beginDeed, bringToCompany, companyWordChanged, deedIn, deedMender, deedOfferTime, deedOwnerIn, deedToMend, endDeedOffer, giveDeed, keptDeed, keyByDeed, ownerKeyIn, plainOwnerKey, provenKey, setCompanyWord, takeDeed, takeFromCompany,
 } = await import('./roomDeedDoc');
 const { deedLineId, firstDeedLine, madeRoomId, nextDeedLine, roomSalt, signDeedLine } = await import('./roomDeed');
 const {
@@ -620,19 +620,19 @@ describe('what a game remembers', () => {
   });
 });
 
-describe('offers', () => {
-  const offerOf = (who: Player, roomId: string, to?: Player) => {
-    who.plays();
-    const offer = makeOffer({ kind: 'deed', roomId, roomName: 'Den' }, who.name, to ? { toPub: to.pub } : {});
-    recordOfferMade(offer);
-    return offer;
-  };
-  const redeem = (doc: Y.Doc, who: Player, offer: ReturnType<typeof makeOffer>, roomId: string) => {
-    who.plays();
-    bindOffers(doc);
-    return redeemDeedOffer(offer, { currentRoomId: roomId, myPlayerId: who.id, myPub: who.pub, myName: who.name });
-  };
+const offerOf = (who: Player, roomId: string, to?: Player) => {
+  who.plays();
+  const offer = makeOffer({ kind: 'deed', roomId, roomName: 'Den' }, who.name, to ? { toPub: to.pub } : {});
+  recordOfferMade(offer);
+  return offer;
+};
+const redeem = (doc: Y.Doc, who: Player, offer: ReturnType<typeof makeOffer>, roomId: string) => {
+  who.plays();
+  bindOffers(doc);
+  return redeemDeedOffer(offer, { currentRoomId: roomId, myPlayerId: who.id, myPub: who.pub, myName: who.name });
+};
 
+describe('offers', () => {
   it('that are taken are signed, in a room from before deeds too', () => {
     for (const [id, doc] of [[MADE, room()], [OLD, room(false)]] as const) {
       const offer = offerOf(ann, id);
@@ -934,4 +934,86 @@ describe('offers', () => {
 it('the first line of a room is the maker’s own, on the maker’s own computer', () => {
   expect(hasStoredIdentity()).toBe(true);
   expect(firstDeedLine(MADE, getIdentityPub(), ROOM_KEY)).toMatchObject({ k: 'made', to: ann.pub });
+});
+
+describe('a company’s room', () => {
+  const ACME = 'c'.repeat(43);
+  const ASK = 'q'.repeat(43);
+  let keeper: string | null;
+  let buyer: string | null;
+  afterAll(() => setCompanyWord({ keeper: () => null, sold: () => null }));
+  beforeEach(() => {
+    [keeper, buyer] = [ann.pub, null];
+    setCompanyWord({ keeper: () => keeper, sold: (co, by, { ask, to }) => (co === ACME && by.length === 43 && ask === ASK && to === buyer ? 2 : 0) });
+  });
+
+  it('is given by its owner alone, and not by them again', () => {
+    const doc = room();
+    ben.plays();
+    expect(bringToCompany(doc, MADE, ACME)).toBe(false);
+    ann.plays();
+    expect([bringToCompany(doc, MADE, 'acme'), doc.getMap(DEED_MAP).size]).toEqual([false, 1]);
+    expect(bringToCompany(doc, MADE, ACME)).toBe(true);
+    expect(deedIn(doc, MADE)).toMatchObject({ owner: ann.pub, co: { id: ACME } });
+    const lines = doc.getMap(DEED_MAP).size;
+    expect(giveDeed(doc, MADE, ben.pub)).toBe(false);
+    expect(bringToCompany(doc, MADE, 'd'.repeat(43))).toBe(false);
+    endDeedOffer(doc, MADE, { nonce: 'n', issuedAt: 1 } as never);
+    takeDeed(doc, MADE, { makerPub: ann.pub, issuedAt: NOW } as never);
+    expect(doc.getMap(DEED_MAP).size).toBe(lines); // none of that is written there
+  });
+
+  it('is out of reach of an offer from before', () => {
+    const doc = room();
+    const offer = offerOf(ann, MADE);
+    vi.setSystemTime(NOW + 1_000);
+    ann.plays();
+    bringToCompany(doc, MADE, ACME);
+    expect(redeem(doc, ben, offer, MADE)).toEqual({ ok: false, error: 'The module belongs to a company now.' });
+    expect(deedIn(doc, MADE)?.co?.id).toBe(ACME);
+  });
+
+  it('is kept by whom the book names from the moment it says so', () => {
+    const doc = room();
+    bringToCompany(doc, MADE, ACME);
+    keeper = ben.pub;
+    expect(deedIn(doc, MADE)?.owner).toBe(ann.pub); // it is not looked up with every question
+    companyWordChanged();
+    expect(deedIn(doc, MADE)?.owner).toBe(ben.pub);
+    expect(keptDeed(MADE)?.owner).toBe(ben.pub);
+    // The plain line follows.
+    deedToMend(doc, MADE)!();
+    expect(doc.getMap('roomInfo').get('owner')).toBe(ben.id);
+  });
+
+  it('is taken over by who bought it, and by nobody else', () => {
+    const doc = room();
+    expect(takeFromCompany(doc, MADE, ASK)).toBe(false); // it is no company's
+    bringToCompany(doc, MADE, ACME);
+    const lines = doc.getMap(DEED_MAP).size;
+    ben.plays();
+    expect(takeFromCompany(doc, MADE, ASK)).toBe(false);
+    expect(doc.getMap(DEED_MAP).size).toBe(lines);
+    buyer = ben.pub;
+    companyWordChanged();
+    expect(takeFromCompany(doc, MADE, 'r'.repeat(43))).toBe(false);
+    expect(takeFromCompany(doc, MADE, ASK)).toBe(true);
+    expect(deedIn(doc, MADE)).toMatchObject({ owner: ben.pub });
+    // It stays theirs, should the book say something else later.
+    buyer = null;
+    companyWordChanged();
+    expect(deedIn(doc, MADE)).toMatchObject({ owner: ben.pub });
+    expect(giveDeed(doc, MADE, cat.pub)).toBe(true);
+  });
+
+  it('is not put right by a game that doesn’t have the book', () => {
+    const doc = room();
+    bringToCompany(doc, MADE, ACME);
+    keeper = null;
+    companyWordChanged();
+    cat.plays();
+    doc.getMap('roomInfo').set('owner', ben.id);
+    expect(deedOwnerIn(doc, MADE)).toBeNull();
+    expect(deedToMend(doc, MADE)).toBeNull();
+  });
 });

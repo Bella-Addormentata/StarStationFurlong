@@ -22,7 +22,7 @@
 
 import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
-import { isIn } from './companyBook';
+import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
 import { CRATE_LIMIT, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
@@ -334,12 +334,46 @@ export function letOpen(id: string, who: 'nobody' | 'all' | Named): void {
 export async function giveToCompany(id: string, co: string, now = Date.now()): Promise<boolean | 'coming' | 'unsaved'> {
   return inTurn(() => {
     const [crate, company] = [crateOf(id), companyBook(co)];
-    if (!crate?.stands || !isCrate(id) || !isMine(crate) || !company || !isIn(company, getIdentityPub())) return false;
-    callOff(crate);
-    const label = companysLabel(company, now);
-    // (Their pack is to know it as well, or it would be theirs again should this room lose its records.)
-    return writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) }) ? true : 'unsaved';
+    if (!crate || !canGive(crate) || !company || !isIn(company, getIdentityPub())) return false;
+    return makeOver(crate, company, now) ? true : 'unsaved';
   });
+}
+const canGive = (crate: Crate): boolean => crate.stands && isCrate(crate.id) && isMine(crate);
+/** False when the pack can't be kept. */
+function makeOver(crate: Crate, company: Company, now: number): boolean {
+  callOff(crate);
+  const [{ id }, label] = [crate, companysLabel(company, now)];
+  // (Their pack is to know it as well, or it would be theirs again should this room lose its records.)
+  return writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) });
+}
+
+/** 🚀 The player's own crates here with nothing but this in them, as few as hold so many units of it; and how many
+ *  they hold together, which is fewer where there aren't enough. */
+export function cratesToPay(good: string, units: number): { crates: Crate[]; units: number } {
+  const all = crates().filter((crate) => canGive(crate) && oreTotal(crate.ore) > 0 && oreTotal(crate.ore) === unitsOf(crate.ore, good as CargoKind))
+    .sort((a, b) => oreTotal(b.ore) - oreTotal(a.ore));
+  const [paying, holds]: [Crate[], () => number] = [[], () => paying.reduce((sum, { ore }) => sum + oreTotal(ore), 0)];
+  while (holds() < units && all.length) paying.push(all.shift()!);
+  // The last one can be the smallest that is enough.
+  const last = paying.pop();
+  if (last) paying.push(all.reverse().find(({ ore }) => holds() + oreTotal(ore) >= units) ?? last);
+  return { crates: paying, units: holds() };
+}
+
+/** 🚀 They pay a company with those, for something that they get at once: `get` says whether they did. Why it
+ *  didn't come to that, or null. */
+export async function payCompany(co: string, good: string, units: number, get: () => boolean, now = Date.now()): Promise<string | null> {
+  const done = await inTurn((): string | null => {
+    const [company, pay] = [companyBook(co), cratesToPay(good, units)];
+    if (!company || pay.units < units) return 'There is not enough in your crates here.';
+    let why: string | null = null;
+    atOnce(() => {
+      if (!get()) why = 'It is not yours to take any more.';
+      else if (!pay.crates.every((crate) => makeOver(crate, company, now))) why = 'This browser keeps nothing any more, so not all of it was paid.';
+    });
+    return why;
+  });
+  return done === 'coming' ? 'Not everything in this room has loaded yet. Try again in a moment.' : done;
 }
 
 /** 📮 Send the player's own crate there, for anybody who goes there to take it along, or, with
