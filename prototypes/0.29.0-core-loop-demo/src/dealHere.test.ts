@@ -544,6 +544,21 @@ describe('what it went for', () => {
     ben.tend();
     expect(left()).toBe(0);
   });
+
+  it('is told a few at a time, however much of it is in the room, and not of a listing that is none', async () => {
+    ann.crate({ iron: 50 });
+    await open(ann);
+    const sales = ann.rooms.get('store')!.getMap('sales');
+    const deal = { good: 'iron', units: 6, against: 'copper', cost: 3, at: Date.now() };
+    for (let i = 0; i < 25; i++) sales.set(`${ann.key}:${'b'.repeat(12)}:${String(i).padStart(8, '0')}`, deal);
+    sales.set(`${ann.key}:none:12345678`, deal);
+    const seen = [];
+    for (let i = 0; i < 2; i++) {
+      ann.tend();
+      seen.push([sales.size, ann.game.sales.size]);
+    }
+    expect([seen[0][0], seen[1]]).toEqual([6, [0, 25]]);
+  });
 });
 
 describe('who is cut off', () => {

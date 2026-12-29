@@ -244,10 +244,12 @@ export function tendStall(now = Date.now()): void {
     hangUp(now);
   }
   settleSold(now);
-  // The board hears what it went for from the seller's game, whenever that is here. (What is dated ahead
-  // was bought now.)
-  dropSold(soldHere(getIdentityPub()).filter(({ id, no, deal }) => !deal || tellSale(id, no, { ...deal, at: Math.min(deal.at, now) })).map(({ key }) => key));
+  // The board hears what it went for from the seller's game, whenever that is here. (Of a few at a time:
+  // to sign one takes a moment. What is dated ahead was bought now.)
+  dropSold(soldHere(getIdentityPub()).slice(0, TOLD_AT_ONCE).filter(({ id, no, deal }) => !deal || tellSale(id, no, { ...deal, at: Math.min(deal.at, now) })).map(({ key }) => key));
 }
+
+const TOLD_AT_ONCE = 20;
 
 function hangUp(now: number): void {
   const room = buildRoomId();

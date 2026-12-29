@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { GoodKind } from './market';
-import { MOST_SALES, asDeal, asSale, dotsOf, newSaleNo, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Sale } from './marketSales';
+import { KEPT_MS, MOST_SALES, asDeal, asSale, dotsOf, newSaleNo, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Sale } from './marketSales';
 
 const NOW = Date.UTC(2026, 11, 29);
 const [HOUR, DAY] = [3_600_000, 24 * 3_600_000];
@@ -19,8 +19,8 @@ describe('a line on the board', () => {
     expect(saleKey(one)).toBe(`copper/iron:${one.seller}:${one.id}:abcdefgh`);
     expect([pairOf('iron', 'copper'), pairOf('copper', 'iron')]).toEqual(['copper/iron', 'copper/iron']);
     expect(asSale(saleKey(one), one)).toEqual(one);
-    // (What else somebody writes into it isn't read.)
-    expect(asSale(saleKey(one), { ...one, more: 1 })).toEqual(one);
+    // (Nothing else may be in it: that would be under no signature.)
+    expect([asSale(saleKey(one), { ...one, more: 1 }), asSale(saleKey(one), { ...one, more: undefined })]).toEqual([null, null]);
     expect(newSaleNo()).toMatch(/^[A-Za-z0-9_-]{8}$/);
   });
 
@@ -46,8 +46,14 @@ describe('what is cleared away', () => {
   it('is what is over of two goods, the oldest first, once it is half as many again', () => {
     const [iron, ice] = [many(150), many(20, { good: 'ice' })];
     expect(salesToDrop(filed([...iron, ...ice]), NOW, true)).toEqual([]);
-    const more = sale({ at: NOW - 200 * DAY });
+    const more = sale({ at: NOW - 80 * DAY });
     expect(salesToDrop(filed([more, ...ice, ...iron]), NOW, true).sort()).toEqual([...iron.slice(MOST_SALES), more].map(saleKey).sort());
+  });
+
+  it('is what is 90 days old, by a clock that others agree with', () => {
+    const [old, not] = [sale({ at: NOW - KEPT_MS - 1 }), sale({ at: NOW - KEPT_MS })];
+    expect([salesToDrop(filed([old, not]), NOW, true), salesToDrop(filed([old, not]), NOW, false)]).toEqual([[saleKey(old)], []]);
+    expect(dotsOf([old, not], 'iron', 'copper', NOW).map(({ key }) => key)).toEqual([saleKey(not)]);
   });
 
   it('is no line at all, and what is dated ahead by a clock that others agree with', () => {

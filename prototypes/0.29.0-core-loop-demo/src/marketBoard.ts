@@ -372,12 +372,13 @@ const signedSales = signedOnce({
   map: () => session?.sales ?? null, read: asSale, isGood: async (sale: Sale) => isSignedBy(sale.seller, saleBytes(sale), sale.sig), done: tell,
 });
 
-/** Tell everybody what so much of a listing of this player's went for. False while the board isn't open:
- *  then nobody has heard of it. */
+/** Tell everybody what so much of a listing of this player's went for, if that makes sense. False while
+ *  the board isn't open: then nobody has heard of it. */
 export function tellSale(id: string, no: string, deal: Deal): boolean {
   if (!session?.sales) return false;
   const told = { seller: getIdentityPub(), id, no, ...deal };
-  const sale: Sale = { ...told, sig: signIdentity(saleBytes(told)) };
+  const sale = asSale(saleKey(told), { ...told, sig: signIdentity(saleBytes(told)) });
+  if (!sale) return true;
   signedSales.known(sale);
   session.sales.set(saleKey(sale), sale);
   return true;
