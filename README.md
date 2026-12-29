@@ -169,6 +169,23 @@ too, and files itself in it, though you never went aboard. It does so while
 fewer than eight others are on record there. That way the ferry goes on while
 its owner's computer is off.
 
+Ferries go on with nobody in the game, too. Any computer that is on and has a
+station's room and that of a ferry which calls there keeps the ferry on its
+timetable: its node docks it at the gates that have AUTO-DOCK FERRIES on, casts
+it off again, and calls the other computers that have the two rooms, so that all
+of them know
+([`ferry_keeper.rs`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/src/ferry_keeper.rs)).
+What it goes by is the game's own code
+([`ferryNodeEntry.ts`](prototypes/0.29.0-core-loop-demo/src/ferryNodeEntry.ts)), in
+a process of its own that has no network, no files and none of the player's keys.
+Where several computers are on, one does it and the others see that it is done;
+where a player stands at the gate, their game comes first. One that was off or
+asleep has the ferry as it was when it went, so it lets the others answer before
+it does anything, for two minutes at most. The node runs for as long as the game
+is open on that computer, in any room and minimized too, or for as long as
+`ssf-p2p-node` does that was started by itself. `SSF_FERRY_KEEPER=0` turns this
+off.
+
 The list on the DHT says which of those computers are online now, by node id.
 Only someone who has the room's key can find it or read it: in a private room
 its members, in the welcome room anyone who has the game. Whoever can read it
