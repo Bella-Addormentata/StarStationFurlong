@@ -11,7 +11,7 @@ import type { LogLine, RackState } from './rackPanel';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (over: Partial<Crate> = {}): Crate => ({ id: 'crate-a', label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const html = (over: Partial<RackState> = {}): string => rackPanelHtml({
-  page: 'bays', crates: new Map(), me: ann.key, held: null, why: null, due: 0, quote: 'told', uses: true, edits: false, who: 'all', share: 0, people: [], got: noOre(), fits: true, log: [], now: 0, refused: '', ...over,
+  page: 'bays', crates: new Map(), me: ann.key, held: null, why: null, due: 0, quote: 'told', uses: true, edits: false, out: false, who: 'all', share: 0, people: [], got: noOre(), fits: true, log: [], now: 0, refused: '', ...over,
 });
 const words = (over?: Partial<RackState>): string => html(over).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 /** What its buttons do, but for those that turn to another page. */
@@ -109,9 +109,20 @@ describe('what went in and out', () => {
 describe('what holds for the racks', () => {
   it('is said by who may edit the room: who else uses them, and the room’s share', () => {
     const rules = { page: 'rules', edits: true, people: [bo] } as const;
-    expect(words(rules)).toMatch(/^🏬 RACK BAYS LOG RULES You can edit this room, so you say WHO ELSE CAN PUT SOMETHING IN ITS RACKS: NOBODY BO &lt;B&gt; EVERYBODY And how much of their ore and ice is FOR THE ROOM: NOTHING 1 IN 20 1 IN 10 They see that before they press a button\./);
-    expect([buttons(rules), picked(rules)]).toEqual([['for:nobody', 'for:bo-key', 'for:all', 'share:0', 'share:20', 'share:10'], ['page:rules', 'for:all', 'share:0']]);
+    expect(words(rules)).toMatch(/^🏬 RACK BAYS LOG RULES You can edit this room, so you say WHO ELSE CAN PUT SOMETHING IN ITS RACKS: NOBODY BO &lt;B&gt; EVERYBODY And how much of their ore and ice is FOR THE ROOM: NOTHING 1 IN 20 1 IN 10 They see that before they press a button\. .* marked OUT, loader robots put all that stands in it aboard a ferry that unloads everything at a later stop\./);
+    expect([buttons(rules), picked(rules)]).toEqual([['for:nobody', 'for:bo-key', 'for:all', 'share:0', 'share:20', 'share:10', 'out:yes'], ['page:rules', 'for:all', 'share:0']]);
     expect(picked({ ...rules, who: [bo], share: 10 })).toEqual(['page:rules', 'for:bo-key', 'share:10']);
     expect(picked({ ...rules, who: [], share: 20 })).toEqual(['page:rules', 'for:nobody', 'share:20']);
+  });
+
+  it('🤖 says to everybody that it is marked OUT, and lets who may edit the room mark it', () => {
+    expect(words()).not.toContain('OUT:');
+    expect(words({ out: true })).toContain('This rack is marked OUT: loader robots put what stands in it aboard');
+    expect(buttons({ out: true })).toEqual(['new:0', 'new:1', 'new:2', 'new:3']);
+    const rules = { page: 'rules', edits: true } as const;
+    expect(buttons(rules).at(-1)).toBe('out:yes');
+    expect(buttons({ ...rules, out: true }).at(-1)).toBe('out:no');
+    expect(picked({ ...rules, out: true })).toContain('out:no');
+    expect(words({ page: 'rules', out: true })).toMatch(/^🏬 RACK BAYS LOG Four/);
   });
 });

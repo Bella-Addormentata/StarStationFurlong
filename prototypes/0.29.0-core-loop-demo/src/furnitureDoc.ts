@@ -186,12 +186,14 @@ const MOVABLE_KIND_OVERRIDE: Partial<Record<FurnitureKind, boolean>> = {
 /** Snapshot the whole layout as id → validated record (malformed entries are
  *  skipped, not fatal — a bad peer write degrades to "that item is absent").
  *  🏬 A crate in a rack is where that is, and says `bay` only if there is one. */
-export function readAllFurniture(): Map<string, FurnitureRecord> {
+export const readAllFurniture = (): Map<string, FurnitureRecord> => (docAlive() ? layoutIn(boundDoc!) : new Map());
+
+/** The same of any room's doc. */
+export function layoutIn(doc: Y.Doc): Map<string, FurnitureRecord> {
   const out = new Map<string, FurnitureRecord>();
-  if (!docAlive()) return out;
-  for (const [id, value] of furnitureMap!.entries()) {
+  for (const [id, value] of doc.getMap('furniture').entries()) {
     if (isFurnitureRecord(value)) {
-      const place = placeNow(boundDoc!, value, pieceNow);
+      const place = placeNow(doc, value, pieceNow);
       const override = MOVABLE_KIND_OVERRIDE[value.kind];
       out.set(id, override === undefined ? place : { ...place, movable: override });
     }

@@ -34,7 +34,7 @@ import { movedScript } from './roomShift';
  *  ⛏️ 'dig': the ship's mining robots, which dig for as long as the ship is
  *  among rocks with ore (robotDigDoc.ts). An older client's copy of one serves
  *  drinks. */
-export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'build' | 'dig';
+export type RobotRoutine = 'serve' | 'croupier' | 'idle' | 'custom' | 'coach' | 'dance' | 'pilot' | 'build' | 'dig' | 'load';
 
 /** 🤖 #77C s4: one bounded step of an owner-authored routine (a chip list, NOT
  *  a DSL). The robot loops the list: walk to a spot, say a line, or pause. */
@@ -59,7 +59,7 @@ export interface RobotConfig {
   ore?: OreKind;
 }
 
-export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build', 'dig'];
+export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build', 'dig', 'load'];
 
 /** Human labels for the routine dropdown. */
 export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
@@ -72,6 +72,7 @@ export const ROUTINE_LABELS: Record<RobotRoutine, string> = {
   pilot: '🚀 Ship pilot',
   build: '🏗️ Construction',
   dig: '⛏️ Mining',
+  load: '📦 Loader',
 };
 
 let boundDoc: Y.Doc | null = null;

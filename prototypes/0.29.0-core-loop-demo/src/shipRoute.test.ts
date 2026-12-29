@@ -293,6 +293,21 @@ describe('route guards', () => {
 
 // ── Checkpoint keys and values (A2) ──────────────────────────────────────────
 
+describe('📦 cargo orders', () => {
+  it('go with the stops of a route, and only where they are not standard', () => {
+    const plain = saved();
+    const route = { ...plain, stops: [stop(0, 0, { load: 'full', longest: 1800 }), stop(1, 1, { unload: 'pass', load: 'none' })] };
+    const value = wire(route) as { stops: Array<Record<string, unknown>> };
+    expect(value.stops[0]).toMatchObject({ load: 'full', longest: 1800 });
+    expect(shipRouteFromWire(value)!.stops).toEqual(route.stops);
+    expect(shipRouteFromWire(wire(plain))!.stops).toEqual(plain.stops);
+    expect(Object.keys((wire(plain).stops as object[])[0])).not.toEqual(expect.arrayContaining(['load']));
+    // What this version doesn't know is standard: the ferry flies.
+    value.stops[0].load = 'half';
+    expect(shipRouteFromWire(value)!.stops[0]).toEqual(plain.stops[0]);
+  });
+});
+
 describe('checkpoint keys', () => {
   it('round-trip for every kind', () => {
     for (const kind of CHECKPOINT_KINDS) {
@@ -324,6 +339,7 @@ describe('checkpoint guards', () => {
     const all: RouteCheckpoint[] = [
       dock,
       dockCheckpoint(route, 3, { at: T0 + HOUR, pilot: 'person', resume: true })!,
+      dockCheckpoint(route, 2, { at: T0 + HOUR, pilot: 'robot', loads: T0 + 5 * MIN })!,
       skipCheckpoint(route, 2, { at: T0 + HOUR, pilot: 'robot' })!,
       holdCheckpoint(route, 1, { at: T0 + HOUR }),
       pauseCheckpoint(route, 1, { at: T0 + HOUR }),

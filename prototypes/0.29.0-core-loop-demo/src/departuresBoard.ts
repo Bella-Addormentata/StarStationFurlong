@@ -24,6 +24,8 @@
  *   the ferry, here                status             time          note
  *   ─────────────────────────────────────────────────────────────────────────
  *   docked at this berth           BOARDING           departs       to B
+ *   there until it is full 📦      LOADING 60 OF 100  departs, if   the longest it
+ *                                                     full by then  waits for that
  *   due here, berth not holding it NOT DOCKED         departs       (nobody
  *                                                                   aboard to
  *                                                                   dock it)
@@ -66,7 +68,8 @@
  * Pure: no doc, no DOM, no clock of its own. Pinned by departuresBoard.test.ts.
  */
 
-import { formatClock, formatWait, goneWords } from './helmRoute';
+import { formatClock, formatWait, goneWords, loadingWords } from './helmRoute';
+import type { Load } from './loaderDoc';
 import { arriveWith, isRouteRunning, legWindowAfter, routeCycleLength, routeFlightAt, routeLegFuel, stopAt } from './pilotRoute';
 import type { LiveDockAt, RouteFlight, RouteWalkCache } from './pilotRoute';
 import { staySkipWhy } from './shipPilot';
@@ -79,6 +82,7 @@ import type { ShipRouteStatus, ShipSummary } from './planetSummary';
 
 export type DepartureStatus =
   | 'BOARDING'
+  | 'LOADING'
   | 'ON TIME'
   | 'HOLDING FOR BERTH'
   | 'DELAYED'
@@ -104,7 +108,9 @@ export function statusFromWire(s: RouteStatus): DepartureStatus {
   return WIRE_TO_STATUS[s];
 }
 
+/** (📦 In words that every version knows: how full it is only its gate knows.) */
 export function statusToWire(s: DepartureStatus): RouteStatus {
+  if (s === 'LOADING') return 'boarding';
   return (Object.keys(WIRE_TO_STATUS) as RouteStatus[]).find((k) => WIRE_TO_STATUS[k] === s)!;
 }
 
@@ -134,6 +140,8 @@ export interface DepartureRow {
   /** The departure, the arrival, or when a hold began; null when unknown. */
   at: number | null;
   status: DepartureStatus;
+  /** 📦 LOADING: what it has aboard. */
+  load?: Load;
   note?: string;
   /** From a ship summary: when the ship last said so. */
   asOf?: number;
@@ -147,6 +155,8 @@ export interface BoardHere {
   /** The doors of the board's room paired to this ship room (none when it
    *  is not docked here). */
   docksOf: (shipRoomId: string) => readonly BoardDock[];
+  /** 📦 What the loader robots here have noted of this ferry. */
+  loadOf?: (shipRoomId: string) => Load | null;
 }
 
 /** One door of the board's room paired to a ship: when it was docked, its
@@ -190,6 +200,7 @@ export function ferryDocksHere(
 export interface StayReading {
   status: DepartureStatus;
   at: number | null;
+  load?: Load;
   note?: string;
 }
 
@@ -204,6 +215,7 @@ export function stayReading(
   checkpoints: readonly RouteCheckpoint[],
   docked: boolean,
   now: number,
+  noted: Load | null = null,
 ): StayReading {
   const stop = route.stops[f.stopIndex];
   if (f.ended === 'fuel') return { status: 'ROUTE BLOCKED', at: null, note: 'out of fuel' };
@@ -228,6 +240,8 @@ export function stayReading(
     if (scheduled !== null && now >= scheduled && f.departsAt > scheduled) {
       return { status: 'DELAYED', at: f.departsAt, note: `now ${formatClock(f.departsAt)}` };
     }
+    const loading = docked ? loadingWords(route, f, noted) : null;
+    if (loading) return { status: 'LOADING', at: f.departsAt, ...loading };
     if (docked) return { status: 'BOARDING', at: f.departsAt };
     if (f.stayStart !== null && now - f.stayStart < BOARD_ARRIVING_MS) {
       return { status: 'ON TIME', at: f.departsAt, note: 'arriving' };
@@ -300,6 +314,7 @@ export function ferryRow(ferry: DepartureFerry, here: BoardHere, now: number, ca
     ...(gate !== undefined ? { gate } : {}),
     at: r.at,
     status: r.status,
+    ...(r.load && { load: r.load }),
     ...(r.note ? { note: r.note } : {}),
   });
   const atHere = hereIdx.includes(f.stopIndex);
@@ -321,7 +336,7 @@ export function ferryRow(ferry: DepartureFerry, here: BoardHere, now: number, ca
     if (atHere) {
       const docked = dock !== null;
       const gate = docked && dock.gate !== undefined ? dock.gate : stopGate(f.stopIndex);
-      return row('to', name(f.nextStopIndex), gate, stayReading(route, f, checkpoints, docked, now));
+      return row('to', name(f.nextStopIndex), gate, stayReading(route, f, checkpoints, docked, now, here.loadOf?.(ferry.shipRoomId)));
     }
     if (f.ended === 'fuel') {
       return row('from', name(f.stopIndex), stopGate(hereIdx[0]), { status: 'ROUTE BLOCKED', at: null, note: `out of fuel at ${name(f.stopIndex)}` });
@@ -531,7 +546,7 @@ export function rowText(r: DepartureRow): { ferry: string; place: string; gate: 
     place: `${r.dir === 'to' ? '→' : '←'} ${r.place.toUpperCase()}`,
     gate: r.gate !== undefined ? String(r.gate) : '—',
     time: r.at !== null ? formatClock(r.at) : '--:--:--',
-    status: r.status,
+    status: r.load ? `${r.status} ${r.load.units} OF ${r.load.limit}` : r.status,
     note: [r.note ?? '', r.asOf !== undefined ? `as of ${formatClock(r.asOf).slice(0, 5)}` : ''].filter(Boolean).join(' · '),
   };
 }

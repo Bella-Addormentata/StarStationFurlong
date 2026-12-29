@@ -67,6 +67,9 @@ import {
 import type { ResolvedShipFlight, ShipRoute } from './shipRoute';
 // 🚏🧑‍✈️ The helm's ROUTE panel and a person flying the route (slice 4).
 import { isRouteRunning, routeRulesFlight, stopAt, stopPairWindow, type RouteFlight } from './pilotRoute';
+import { LOADS, LOAD_HINTS, LOAD_WORDS, LONGEST_CHOICES, UNLOADS, UNLOAD_HINTS, UNLOAD_WORDS, loadOf, longestOf, longestWords, ordersWords, unloadOf } from './cargoOrders';
+import type { Load, Unload } from './cargoOrders';
+import { loadAboard } from './loaderHere';
 import {
   ROUTE_WAIT_CHOICES,
   addDraftStop, checkRouteDraft, choiceIndexFor, departRouteFromHelm, describeGateChoice, describeRouteProblem,
@@ -75,7 +78,7 @@ import {
   removeDraftStop, resumeRouteFromHelm, resumeStopIndex, routeDepartLine, routeDepartState, routeEndStopIndex, routeFromDraft,
   routeHelmView, routeNoteStands, routePathLabel, routeRenderKey, routeStartRefusal, routeStatusLine, routeStopCandidates,
   routeStopIndexAt, type RouteNoteTie,
-  setDraftAnyGate, setDraftBerth, setDraftWait, skipRouteStop, startRouteFromHelm, stopRouteFromHelm,
+  loadingWords, setDraftAnyGate, setDraftBerth, setDraftOrders, setDraftWait, skipRouteStop, startRouteFromHelm, stopRouteFromHelm,
   type RouteDraft, type RouteStopCandidate,
 } from './helmRoute';
 // 🛰️ #30 SH3: destinations are the other stations orbiting this planet.
@@ -248,6 +251,8 @@ import type { ShipStay } from './robotDig';
 import { subscribeCrates } from './cratesDoc';
 import { diggerAt, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
 import { digConsoleHtml, helmLoadHtml } from './robotDigPanel';
+import { loaderConsoleHtml } from './loaderPanel';
+import type { LoaderConsole } from './loaderPanel';
 import { isRobotVoiceEnabled, setRobotVoiceEnabled } from './robotVoice';
 // 🚀 The robot captain (slice 5): who may be named, and the captain's lock.
 import {
@@ -3611,6 +3616,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         return;
       }
       case 'wait': edit(setDraftWait(d, i, Number(value))); return;
+      case 'unload': edit(setDraftOrders(d, i, { unload: value as Unload })); return;
+      case 'load': edit(setDraftOrders(d, i, { load: value as Load })); return;
+      case 'longest': edit(setDraftOrders(d, i, { longest: Number(value) })); return;
       case 'gate': {
         const s = d.stops[i];
         if (!s) return;
@@ -3674,7 +3682,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         // ⛔ A stop found gone this run is flagged red: the ferry passes it.
         const gone = !!f && f.goneStops.includes(i);
         return `<div style="font-size:10px; line-height:1.5; color:${gone ? '#FF8A80' : here || bound ? '#F0C060' : 'rgba(212,168,75,0.55)'};">${here ? '▶' : bound ? '→' : '·'} ${i + 1}. ${esc(s.name)} · ${
-          s.berth.gate !== undefined ? `gate ${s.berth.gate}` : 'berth'}${s.berth.anyGate ? '' : ' (pinned)'} · wait ${formatWait(s.waitSecs)}${gone ? ' · GONE, passed' : ''}</div>`;
+          s.berth.gate !== undefined ? `gate ${s.berth.gate}` : 'berth'}${s.berth.anyGate ? '' : ' (pinned)'} · wait ${formatWait(s.waitSecs)}${ordersWords(s) && ` · 📦 ${ordersWords(s)}`}${gone ? ' · GONE, passed' : ''}</div>`;
       }).join('');
       const locked = `<div style="margin-top:8px;">${stopList}</div>${line('Stop the route to edit it.', 'rgba(212,168,75,0.45)')}`;
       if (!f || f.paused) {
@@ -3706,6 +3714,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
           ? `Robot takes the helm at ${formatClock(f.takeoverAt)} and leaves at the next window.`
           : `If nobody departs, the robot takes the helm at ${formatClock(f.takeoverAt)}.`, AMBER)
         : '';
+      const loading = loadingWords(route, f, loadAboard());
+      const loadLine = loading ? line(`📦 LOADING${loading.load ? ` ${loading.load.units} OF ${loading.load.limit}` : ''} · ${loading.note}`, '#00E676') : '';
       const helmButtons: string[] = [];
       if (view.take) helmButtons.push(btn('take', 'TAKE THE HELM', { enabled: c.commander }));
       if (view.hand) helmButtons.push(btn('hand', 'HAND TO ROBOT', { enabled: c.commander }));
@@ -3734,6 +3744,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       return box(
         title(`🚏 ROUTE · ${path}`, badge('RUNNING', '#00E676'))
         + line(esc(st.text), st.tone === 'ok' ? '#00E676' : st.tone === 'warn' ? AMBER : 'rgba(212,168,75,0.55)')
+        + loadLine
         + line(esc(pilotLine))
         + (announcer.shown && announcer.shown.run === route.startedAt
           ? line(`📢 ${esc(announcer.shown.text)}`, '#F0C060')
@@ -3790,6 +3801,17 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         : '') + choices.map((ch, k) => `<option value="${k}"${k === ci ? ' selected' : ''}>${esc(describeGateChoice(ch))}</option>`).join('');
       const waits = ROUTE_WAIT_CHOICES.includes(s.waitSecs) ? ROUTE_WAIT_CHOICES : [...ROUTE_WAIT_CHOICES, s.waitSecs].sort((a, b) => a - b);
       const waitOptions = waits.map((w) => `<option value="${w}"${w === s.waitSecs ? ' selected' : ''}>wait ${formatWait(w)}</option>`).join('');
+      const options = <T extends string | number>(all: readonly T[], on: T, says: (one: T) => string): string =>
+        all.map((one) => `<option value="${one}"${one === on ? ' selected' : ''}>${says(one)}</option>`).join('');
+      const [off, on, most] = [unloadOf(s), loadOf(s), longestOf(s)];
+      const longests = LONGEST_CHOICES.includes(most) ? LONGEST_CHOICES : [...LONGEST_CHOICES, most].sort((a, b) => a - b);
+      const order = (name: string, picks: string): string =>
+        `<div style="display:flex; gap:6px; align-items:center; margin-top:4px; font-size:10px;"><span style="flex:none; width:62px;">📦 ${name}</span>${picks}</div>`;
+      const cargoRow = `
+          ${order('UNLOAD', select(`helm-route-unload-${i}`, 'unload', options(UNLOADS, off, (one) => UNLOAD_WORDS[one]), i))}
+          ${order('LOAD', select(`helm-route-load-${i}`, 'load', options(LOADS, on, (one) => LOAD_WORDS[one]), i)
+            + (on === 'full' ? select(`helm-route-longest-${i}`, 'longest', options(longests, most, (one) => `${longestWords(one)} at most`), i) : ''))}
+          ${off === 'here' && on === 'waiting' ? '' : line(`${UNLOAD_HINTS[off]} ${LOAD_HINTS[on]}`)}`;
       const warns: string[] = [];
       if (!cand) warns.push('Not on your station list any more: the route keeps its own copy of it.');
       else if (cand.orbitSlot !== s.orbitSlot || cand.planetId !== s.planetId
@@ -3813,7 +3835,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
             ${select(`helm-route-wait-${i}`, 'wait', waitOptions, i)}
             ${select(`helm-route-gate-${i}`, 'gate', gateOptions, i, ' max-width:170px;')}
             ${btn('pin', s.berth.anyGate ? 'ANY OPEN GATE' : '📌 THIS GATE ONLY', { i, grow: false, enabled: c.commander, title: s.berth.anyGate ? 'Dock at any free gate this ship may use (a gate change is announced); click to pin this gate' : 'Dock only at this gate, waiting while it is taken; click to allow any open gate' })}
-          </div>
+          </div>${cargoRow}
           ${warns.map((w) => line(`⚠ ${esc(w)}`, AMBER)).join('')}
           ${legLine ? line(legLine, leg?.window ? 'rgba(212,168,75,0.7)' : '#FF8A80') : ''}
         </div>`;
@@ -3858,7 +3880,9 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       + addRow
       + shapeRow
       + `<div style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:10px;">PILOT ${select('helm-route-pilot', 'pilot', pilotOptions, undefined, ' flex:1;')}</div>`
-      + pilotHint + portRow + fuelLine + problems + changedUnder
+      + pilotHint + portRow + fuelLine
+      + (d.stops.length ? line('📦 UNLOAD and LOAD are for the loader robots at a stop: a robot dock set to 📦 Loader and a cargo rack in the gate’s module, AUTO-DOCK FERRIES on at the gate, and a cargo rack aboard. With none there, the ferry only carries what people bring.', 'rgba(212,168,75,0.5)') : '')
+      + problems + changedUnder
       + buttons([
         btn('save', 'SAVE ROUTE', { enabled: c.commander && check.ok && draftDirty }),
         btn('revert', 'REVERT', { enabled: draftDirty }),
@@ -4562,7 +4586,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       const routeKey = (now: number): string => {
         const flash = routeFlash !== null && now < routeFlash.until;
         try {
-          return `${routeRenderKey(readRouteFlight(now), now)}|${flash}`;
+          return `${routeRenderKey(readRouteFlight(now), now)}|${flash}|${JSON.stringify(loadAboard())}`;
         } catch {
           return `|${flash}`;
         }
@@ -5162,6 +5186,8 @@ export interface RobotDockUIDeps {
   takeApart?: (roomId: string) => string | null;
   /** 🧬 Put them to building a clone vat in the room, if they can. Why not, or null. */
   buildVat?: () => string | null;
+  /** 📦 What a loader robot of this room works with. */
+  loads?: () => Omit<LoaderConsole, 'parked'>;
 }
 
 /** 🏗️⛏️ How often an open screen redraws how far the robots' work is. */
@@ -5176,7 +5202,7 @@ function escAttr(s: string): string {
 /**
  * The charging dock's focused UI (#77C s3/s4): choose the robot's ROUTINE from a
  * short menu — Serve drinks / Table croupier / Idle at dock / Construction /
- * Mining / Custom script — and, for a custom routine, edit a bounded step list
+ * Mining / Loader / Custom script — and, for a custom routine, edit a bounded step list
  * (go-to / say / wait) the robot loops. Written to the synced `robot` map
  * (owner-only) so every client runs this dock's robot the same way.
  */
@@ -5221,7 +5247,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   };
   const workHtml = (): string => {
     const cfg = readRobotConfig(deps.itemId);
-    return (cfg?.routine === 'build' ? buildHtml(cfg.parked === true) : '') + digHtml(cfg);
+    const loads = cfg?.routine === 'load' ? deps.loads?.() : undefined;
+    return (cfg?.routine === 'build' ? buildHtml(cfg.parked === true) : '') + (loads ? workTitle('LOADING FERRIES') + loaderConsoleHtml({ ...loads, parked: cfg?.parked === true }) : '') + digHtml(cfg);
   };
   /** Drawn over only when it says something new, so that no button is swapped
    *  out under the pointer for the same one. */
@@ -5293,7 +5320,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       "><span>${ROUTINE_LABELS[r]}</span><span>${on ? '● ON' : ''}</span></button>`;
     };
     const routines = ROBOT_ROUTINES.filter((r) => (
-      r === 'pilot' ? pilotRoutineOffered({ flightCapable, current }) : r !== 'dig' || flightCapable || current === 'dig'));
+      r === 'pilot' ? pilotRoutineOffered({ flightCapable, current })
+        : r === 'load' ? current === 'load' || (deps.loads?.().docks ?? 0) > 0 : r !== 'dig' || flightCapable || current === 'dig'));
     const pilotNote = captain
       ? `🚀 Captain of this ship&apos;s route: it walks to the helm and the berth door and announces each stop. Stop the route at the helm to change its routine or remove its dock. ⏸ STOP here only parks it on its dock: the ferry keeps its timetable.`
       : current === 'pilot'
@@ -5540,7 +5568,7 @@ export function createDeparturesBoardUI(deps: DeparturesBoardUIDeps): DeviceUI {
       return `<span style="font-size:10px; color:${CH_DIM};">No ferries due${view.gate !== null ? ` at gate ${view.gate}` : ''}.</span>`;
     }
     const tone = (st: string) =>
-      st === 'BOARDING' || st === 'ON TIME' ? '#2fe6a0' : st === 'ROUTE BLOCKED' ? '#FF1744' : '#FFB300';
+      st === 'BOARDING' || st === 'ON TIME' || st.startsWith('LOADING') ? '#2fe6a0' : st === 'ROUTE BLOCKED' ? '#FF1744' : '#FFB300';
     return view.rows.map((r) => {
       const t = rowText(r);
       return `<div style="display:grid; grid-template-columns: 1.3fr 1.3fr 0.4fr 0.9fr; gap:4px; font-size:10px; align-items:baseline;">

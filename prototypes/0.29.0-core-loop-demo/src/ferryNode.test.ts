@@ -54,6 +54,8 @@ describe('the ferry bundle', () => {
     const tanks = (defs: object): string[] =>
       Object.entries(defs).filter(([, def]) => def.functions?.includes('fuelTank')).map(([kind]) => kind).sort();
     expect(tanks(exports.FURNITURE_DEFS!)).toEqual(tanks(FURNITURE_DEFS));
+    // …and nothing by a name that is not in it (the loader robots' things: loaderDoc.ts).
+    expect(Object.keys(FURNITURE_DEFS)).toEqual(expect.arrayContaining(Object.keys(exports.FURNITURE_DEFS!)));
   });
 
   it('brings a bare engine what it lacks, as Node has it', () => {

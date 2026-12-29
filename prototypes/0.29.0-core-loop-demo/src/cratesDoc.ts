@@ -212,7 +212,8 @@ export const drawersOf = (bunk: string): Array<Crate | undefined> => DRAWERS.map
 /** …and those of them with something in it. */
 export const fullDrawersOf = (bunk: string): Crate[] => drawersOf(bunk).filter((drawer) => drawer !== undefined).filter(({ ore }) => oreTotal(ore) > 0);
 
-const cratesIn = (doc: Y.Doc | null): readonly Crate[] => (doc === boundDoc ? crates() : recordsIn(doc!).crates);
+/** All that is in crates of any kind in this room's doc, the oldest first. */
+export const cratesIn = (doc: Y.Doc | null): readonly Crate[] => (doc === boundDoc ? crates() : recordsIn(doc!).crates);
 
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. (🛢️ But for what goes into gas cans, which counts
@@ -316,8 +317,8 @@ export function takeAlong(id: string): void {
 
 /** …and that it is here again, whatever it was called here before: nobody has it with them any more.
  *  (Whatever became of it in here after that, it would be on its way for good otherwise.) */
-export function noteBack(label: CrateLabel): void {
-  const [map, way] = [boundDoc!.getMap('crates'), wayOf(label)];
+export function noteBack(label: CrateLabel, doc = boundDoc!): void {
+  const [map, way] = [doc.getMap('crates'), wayOf(label)];
   for (const id of way ? [...map.keys()].flatMap((key) => TOOK.exec(key)?.[1] ?? []) : []) {
     const was = asCrateLabel(map.get(`crate:${id}`));
     if (was && wayOf(was) === way) for (const what of ['took', 'there', 'told']) map.delete(`${what}:${id}`);

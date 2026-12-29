@@ -50,6 +50,8 @@ export interface RackState {
   /** May they edit the room? They say who else puts something in, out of these `people`, and
    *  for which share, and they take out what the room `got` of it, if they have room for it. */
   edits: boolean;
+  /** 🤖 Is it marked OUT? */
+  out: boolean;
   who: CrateLabel['opens'];
   share: Share;
   people: readonly Named[];
@@ -67,7 +69,10 @@ const bayName = (no: number): string => (no < BAYS.length ? `BAY ${no + 1}` : 'O
 const row = (name: string, says: string, chip: string): string => `<div style="display:flex; align-items:center; gap:10px; min-height:36px; font-size:11px; line-height:1.5;">
   <span style="flex:none; width:44px; color:#F0C060; font-weight:800;">${name}</span><span style="flex:1; min-width:0; overflow-wrap:anywhere; color:#b8a57a;">${says}</span>${chip}</div>`;
 
-function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, fits }: RackState): string {
+/** 🤖 What the mark on it means, to everybody. */
+const OUT_SAYS = '🤖 This rack is marked OUT: loader robots put what stands in it aboard the next ferry that unloads everything at a later stop.';
+
+function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, fits, out }: RackState): string {
   const what = cargo(held);
   const has = what && rackFor(what.kind) === RACK ? held : null;
   const free = (no: number): string => (!has ? (uses ? panelChip('NEW CRATE', `new:${no}`) : '') : why ? '' : panelChip('PUT IT HERE', `put:${no}:${quote}`, undefined, '#2fe6a0'));
@@ -84,6 +89,7 @@ function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, 
       : !edits && share > 0 ? panelLine([shareWords(share), dueWords(due, 'what you have there')].join(' ')) : '',
     ...BAYS.map((no) => (crates.has(no) ? full([no, crates.get(no)!]) : row(bayName(no), 'free', free(no)))),
     ...all.filter(([no]) => no >= BAYS.length).map(full),
+    out ? panelLine(OUT_SAYS) : '',
     edits && oreTotal(got) > 0 ? panelLine(`THE ROOM’S SHARE of what others put in its racks: ${oreList(got)}.`) + (fits ? panelButton('TAKE IT', 'take') : panelLine('Your pack is full.', PANEL_BAD)) : '',
   ].join('');
 }
@@ -96,11 +102,13 @@ function logPart({ log, me, now }: RackState): string {
   }).join('');
 }
 
-const rulesPart = ({ who, share, people }: RackState): string => [
+const rulesPart = ({ who, share, people, out }: RackState): string => [
   letting('You can edit this room, so you say WHO ELSE CAN PUT SOMETHING IN ITS RACKS:', { opens: who }, people),
   panelLine('And how much of their ore and ice is FOR THE ROOM:'),
   panelChips(SHARES.map((one) => panelChip(one === 0 ? 'NOTHING' : `1 IN ${one}`, `share:${one}`, one === share))),
   panelLine('They see that before they press a button. It costs nothing to take something out, and nobody has to pay for what is there already. This holds for all the racks in this room.'),
+  panelLine(out ? OUT_SAYS : '🤖 And this rack alone: marked OUT, loader robots put all that stands in it aboard a ferry that unloads everything at a later stop. Out of any other they take only crates that are sent somewhere.'),
+  panelChips([panelChip(out ? 'MARKED OUT' : 'MARK IT OUT', out ? 'out:no' : 'out:yes', out)]),
 ].join('');
 
 export function rackPanelHtml(state: RackState): string {

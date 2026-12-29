@@ -89,12 +89,16 @@
  * helmRoute.test.ts.
  */
 
+import { longestOf, longestWords, stayName, withOrders } from './cargoOrders';
+import type { CargoOrders } from './cargoOrders';
 import { gateAdmits } from './dockRules';
 import type { DoorWall } from './doorLayoutDoc';
+import type { Load } from './loaderDoc';
 import { fuelAdvice, refuelsTo } from './iceFuel';
 import {
   GUARD_BAND_MS,
   dockCheckpoint,
+  fillsSince,
   fuelCheckpoint,
   goCheckpoint,
   helmCheckpoint,
@@ -507,6 +511,12 @@ export function setDraftWait(d: RouteDraft, index: number, secs: number): RouteD
   return { ...d, stops: d.stops.map((s, i) => (i === index ? { ...cloneStop(s), waitSecs } : cloneStop(s))) };
 }
 
+/** 📦 What the loader robots do with the ferry at a stop: this instead of that much of it. */
+export function setDraftOrders(d: RouteDraft, index: number, orders: CargoOrders): RouteDraft {
+  if (!d.stops[index]) return d;
+  return { ...d, stops: d.stops.map((s, i) => (i === index ? withOrders(cloneStop(s), { ...s, ...orders }) : cloneStop(s))) };
+}
+
 /** A stop's berth (the gate picker), keeping its pin. */
 export function setDraftBerth(d: RouteDraft, index: number, c: RouteGateChoice): RouteDraft {
   const s = d.stops[index];
@@ -901,6 +911,15 @@ export function routeStatusLine(route: ShipRoute | null, f: RouteFlight | null, 
     text: `${path} · ${who} · departs ${formatClock(f.departsAt)} for ${next}${tail ? ` · ${tail}` : ''}`,
     tone: 'ok',
   };
+}
+
+/** 📦 How it is with a ferry that waits at this stop until it is full, by what the loader robots
+ *  have noted (loaderDoc.ts); null when it leaves on time. Pure. */
+export function loadingWords(route: ShipRoute, f: RouteFlight, noted: Load | null): { load?: Load; note: string } | null {
+  const load = noted?.stay === stayName(route, f) ? noted : undefined;
+  if (f.status !== 'docked' || fillsSince(route, f, load?.full) === null) return null;
+  const why = { here: 'no free bay in a rack here', aboard: 'no rack aboard to put crates in', '': '' }[load?.lacks ?? ''];
+  return { ...(load && { load }), note: [why, `leaves when it is full, or after ${longestWords(longestOf(route.stops[f.stopIndex]))}`].filter(Boolean).join(' · ') };
 }
 
 /** ⛔ "B is gone", "B and C are gone": the stops found gone this run. */

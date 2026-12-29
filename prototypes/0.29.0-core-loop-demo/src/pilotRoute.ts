@@ -63,6 +63,10 @@
  *   pause  DEPART off the route: the route is paused (the stored flight rules).
  *   fuel   REFUEL: the tank level at that stay.
  *
+ *  📦 At a stop where the ferry waits until it is full (cargoOrders.ts), a keeper
+ *  writes a `dock` shortly before the departure as long as it isn't: the stay goes
+ *  on to the next window. `loads` says since when it has waited (stayOnCheckpoint).
+ *
  *  At one stay the entry with the latest `at` decides (ties: pause, skip, go,
  *  dock, helm, start, hold), and dock, go, skip and pause end a hold. A helm
  *  entry carries times only when it re-times the stay (HAND TO ROBOT at a stay
@@ -122,6 +126,7 @@
  *  timetable has landed), along legal edges only (shipDoc.flightWritePath).
  */
 
+import { loadOf, longestOf } from './cargoOrders';
 import { clampFuelToCapacity, flightWritePath } from './shipDoc';
 import type { FlightRecord, Meters } from './shipDoc';
 import { planRecordHop } from './stationDirectory';
@@ -163,6 +168,9 @@ export const STOP_GUARD_MS = 10_000;
 export const GUARD_BAND_MS = 10_000;
 /** Slack when a stored window is found again, or compared with its base. */
 export const WINDOW_TOLERANCE_MS = 1;
+/** 📦 Asked for the first window this long after a known one, the planner never answers with that
+ *  one again. */
+const PAST_WINDOW_MS = 1_000;
 /** The highest legSeq a checkpoint key may carry (about 200 years of 55 s
  *  legs); parsers refuse more. */
 export const MAX_LEG_SEQ = 99_999_999;
@@ -723,7 +731,7 @@ export function startCheckpoint(
 export function dockCheckpoint(
   route: ShipRoute,
   legSeq: number,
-  o: { at: number; stayStart?: number; pilot: RoutePilot; resume?: boolean },
+  o: { at: number; stayStart?: number; pilot: RoutePilot; resume?: boolean; loads?: number },
 ): DockCheckpoint | null {
   const legs = new Legs(route);
   const stayStart = o.resume ? o.at : (o.stayStart ?? o.at);
@@ -733,7 +741,31 @@ export function dockCheckpoint(
     kind: 'dock', ...common(legs, legSeq, o.at), stayStart,
     departAt: w.departAt, arriveAt: w.arriveAt, pilot: o.pilot,
     ...(o.resume ? { resume: true as const } : {}),
+    ...(o.loads !== undefined ? { loads: Math.min(o.loads, o.at) } : {}),
   };
+}
+
+/** 📦 Since when it has waited at this stop, if it does until it is `full`: as long as it isn't, and
+ *  not for longer than its longest wait. Null: it leaves on time. (A person at the helm leaves when
+ *  they want to.) */
+export function fillsSince(route: ShipRoute, f: RouteFlight, full = false): number | null {
+  const stop = route.stops[f.stopIndex];
+  if (!stop || loadOf(stop) !== 'full' || full || f.stopping || f.pilot !== 'robot' || f.departsAt === null) return null;
+  const since = f.loadSince ?? f.stayStart;
+  return since !== null && f.departsAt < since + longestOf(stop) * 1000 ? since : null;
+}
+
+/** 📦 Not full yet: the stay goes on to the first window after the departure it had, `departsAt`,
+ *  as if it had begun so late that its minimum wait is over right after that. (A stay the ferry
+ *  RESUMEd at begins at its own `at`, and so may miss a window.) `since`: when it began to wait. */
+export function stayOnCheckpoint(
+  route: ShipRoute,
+  legSeq: number,
+  o: { at: number; departsAt: number; since: number; pilot: RoutePilot; resume?: boolean },
+): DockCheckpoint | null {
+  const { at, since: loads, pilot, resume } = o;
+  const stayStart = Math.max(at, o.departsAt) + PAST_WINDOW_MS - new Legs(route).waitMs(legSeq);
+  return dockCheckpoint(route, legSeq, { at, stayStart: Math.min(at, stayStart), pilot, resume, loads });
 }
 
 /** The berth is gone or closed (or SKIP STOP): leave at the first window. */
@@ -949,6 +981,9 @@ export interface RouteFlight extends FlightRecord {
   arrivesAt: number | null;
   holding: boolean;
   holdSince: number | null;
+  /** 📦 Since when it has waited at this stop until it is full, if a keeper has kept it on for
+   *  that (DockCheckpoint.loads). */
+  loadSince?: number;
   /** Docked past departsAt: a live dock nobody cast off, or a person at the
    *  helm who let the departure pass. */
   overdue: boolean;
@@ -1235,6 +1270,7 @@ function stepStay(
   let skipped = false;
   let gone = false;
   let holding: HoldCheckpoint | null = null;
+  let loadSince: number | undefined;
   if (decision.kind === 'hold') {
     const h = decision.hold;
     if (now <= h.seenAt + HOLD_UNWATCHED_MS) {
@@ -1252,6 +1288,7 @@ function stepStay(
     if (e.kind !== 'skip') stayStart = e.stayStart;
     if (e.kind === 'go') goAt = e.at;
     if (e.kind === 'skip') skipped = true;
+    if (e.kind === 'dock') loadSince = e.loads;
   } else if (cur.arrival !== null && passGone && dockable > 0) {
     // ⛔ Found gone at an earlier visit: passed without docking, like a skip
     // written on arrival (it leaves at the first window after it).
@@ -1314,6 +1351,7 @@ function stepStay(
     takeoverAt,
     pilot: shownPilot,
     overdue: shownDepart !== null && now >= shownDepart,
+    ...(loadSince !== undefined && { loadSince }),
     ...o,
   });
   if (leaves === null) return { done: true, flight: stayed({}) };

@@ -26,9 +26,11 @@ import {
 } from './departuresBoard';
 import type { BoardDock, BoardHere } from './departuresBoard';
 import type { DepartureFerry } from './departuresDoc';
+import type { Load } from './loaderDoc';
 import { formatClock } from './helmRoute';
 import {
   ROBOT_TAKEOVER_MS,
+  dockCheckpoint,
   holdCheckpoint,
   legWindowAfter,
   liveDockFrom,
@@ -95,6 +97,8 @@ describe('status words', () => {
     for (const w of ROUTE_STATUSES) expect(statusToWire(statusFromWire(w))).toBe(w);
     expect(statusFromWire('holding')).toBe('HOLDING FOR BERTH');
     expect(statusToWire('ROUTE BLOCKED')).toBe('blocked');
+    // (📦 One that every version knows.)
+    expect(statusToWire('LOADING')).toBe('boarding');
   });
 });
 
@@ -112,6 +116,28 @@ describe('a ferry docked at this board’s stop', () => {
   it('a gate change shows the gate it really took', () => {
     const r = ferryRow(ferry(route, [s]), boardAt(0, { dockedAt: T0 + 2 * SEC, gate: 4 }), T0 + 10 * SEC);
     expect(r).toMatchObject({ gate: 4, status: 'BOARDING' });
+  });
+
+  it('📦 LOADING where it waits until it is full, with what it has aboard, until it is or has waited long enough', () => {
+    const fills = running({ stops: [{ ...stop(0, 0), load: 'full', longest: 600 }, stop(1, 1)] });
+    const first = start(fills);
+    const at = (noted: Load | null, now = T0 + 10 * SEC, checkpoints: RouteCheckpoint[] = [first]) => (
+      ferryRow(ferry(fills, checkpoints), { ...boardAt(0, { dockedAt: T0 + 2 * SEC }), loadOf: () => noted }, now)!);
+    const noted = { stay: `${T0}:0`, units: 60, limit: 100, full: false };
+    expect(at(noted)).toMatchObject({ status: 'LOADING', load: noted, at: first.departAt, note: 'leaves when it is full, or after 10 min' });
+    expect(rowText(at(noted)).status).toBe('LOADING 60 OF 100');
+    // Nobody has loaded anything yet, or what there is is of another stay.
+    for (const none of [null, { ...noted, stay: 'other' }]) expect([rowText(at(none)).status, at(none).load]).toEqual(['LOADING', undefined]);
+    expect(at({ ...noted, lacks: 'aboard' }).note).toContain('no rack aboard to put crates in');
+    expect(at({ ...noted, lacks: 'here' }).note).toContain('no free bay in a rack here');
+    // Full, it leaves on time.
+    expect(at({ ...noted, units: 100, full: true })).toMatchObject({ status: 'BOARDING', at: first.departAt });
+    // And so it does once it has waited for ten minutes.
+    const late = dockCheckpoint(fills, 0, { at: T0 + 9 * MIN, stayStart: T0 + 9 * MIN, pilot: 'robot', loads: T0 })!;
+    expect(late.departAt).toBeGreaterThan(T0 + 10 * MIN);
+    expect(at(noted, T0 + 9 * MIN + SEC, [first, late]).status).toBe('BOARDING');
+    // A board elsewhere has no such thing to say, nor one at a stop where it leaves on time.
+    expect(ferryRow(ferry(route, [s]), { ...boardAt(0, { dockedAt: T0 + 2 * SEC }), loadOf: () => noted }, T0 + 10 * SEC)!.status).toBe('BOARDING');
   });
 
   it('🛟 the gate and BOARDING are the route port’s: another ship door’s pairing only holds the stay', () => {
