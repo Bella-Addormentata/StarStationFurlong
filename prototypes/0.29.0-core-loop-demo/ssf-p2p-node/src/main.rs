@@ -197,6 +197,14 @@ mod fold_feed;
 mod fold_pins;
 #[cfg(feature = "house-fold")]
 mod fold_shadow;
+// 🚏 The game's own gate keeper, run by the node: ferries keep to their
+// timetable with nobody in the game (ferry_keeper.rs has the rooms,
+// `ssf-p2p-node --ferry-worker` the engine). Behind the same feature, which
+// brings QuickJS.
+#[cfg(all(feature = "house-fold", feature = "chia-read"))]
+mod ferry_keeper;
+#[cfg(feature = "house-fold")]
+mod ferry_worker;
 
 // 🛑 Refuse a v1 Yjs update that every page refuses, on the raw bytes, before
 // the node decodes it (yrs 0.27.2 crashes on a non-UTF-8 string, overflows on
@@ -1026,6 +1034,9 @@ pub struct Room {
     pub served: bool,
     /// The room itself has come into `doc` ([`the_room_is_in`]).
     pub is_here: bool,
+    /// Until when this computer keeps the room open with no page in it
+    /// (ferry_keeper.rs).
+    kept_until: Option<std::time::Instant>,
     /// When its links last changed, until a neighbor is asked again because of
     /// that, and when one last was ([`ask_one_again`]).
     links_changed: Option<std::time::Instant>,
@@ -1044,9 +1055,16 @@ impl Room {
             named: HashMap::new(),
             served: false,
             is_here: false,
+            kept_until: None,
             links_changed: None,
             asked_one: std::time::Instant::now(),
         }
+    }
+
+    /// Is the room open here: has a page it open, or does this computer keep it
+    /// as if one had?
+    fn is_open(&self) -> bool {
+        !self.local_connections.is_empty() || self.kept_until.is_some_and(|until| std::time::Instant::now() < until)
     }
 
     /// 📞 Whom the pages that have the room open want in it, by the last word of
@@ -2516,6 +2534,11 @@ fn main() -> Result<()> {
     if fold_worker::is_worker_invocation() {
         std::process::exit(fold_worker::run_stdio());
     }
+    // 🚏 And as `ssf-p2p-node --ferry-worker` the ferry keeper's.
+    #[cfg(feature = "house-fold")]
+    if ferry_worker::is_worker_invocation() {
+        std::process::exit(ferry_worker::run_stdio());
+    }
     node_main()
 }
 
@@ -3492,6 +3515,14 @@ async fn node_main() -> Result<()> {
     }
     tokio::spawn(stop_on_signal(hub.clone()));
 
+    // 🚏 Ferries keep to their timetable with nobody in the game.
+    #[cfg(all(feature = "house-fold", feature = "chia-read"))]
+    if fold_switched_off(std::env::var("SSF_FERRY_KEEPER").ok().as_deref()) {
+        println!("🚏 Ferry keeper off (SSF_FERRY_KEEPER)");
+    } else {
+        tokio::spawn(ferry_keeper::run(hub.clone(), iroh_endpoint.clone()));
+    }
+
     // 📌 #315: the board-bundle lane — seal this node's rooms' boards, tell
     // every connected peer what we carry, hand our tabs what others sealed.
     // On by default; SSF_BOARD_BUNDLES=0 turns it off.
@@ -4415,6 +4446,18 @@ fn begin_call(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: c
         dial_peer_with_retry(hub, iroh_ep, how.room, target, target.to_string(), how.relays, how.addrs, how.tier, None).await;
     });
     true
+}
+
+/// 🚏 The computers `nodes` have the room `room_id`, by its record: those it has
+/// no link with here are called for it, as where a page names them (calls.rs).
+#[cfg(all(feature = "house-fold", feature = "chia-read"))]
+fn call_holders(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, nodes: Vec<PublicKey>) {
+    for target in nodes {
+        let how = || calls::How { room: room_id.to_string(), relays: hub.configured_relays.clone(), addrs: Vec::new(), tier: TIER_INTRODUCED };
+        if target != iroh_ep.id() && still_lacks(hub, room_id, &target) && may_call(hub, target, room_id, how) {
+            begin_call(hub, iroh_ep, target, how());
+        }
+    }
 }
 
 /// 📞 The looks at the address records of the computers that are not called

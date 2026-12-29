@@ -204,7 +204,6 @@ import {
   bindShipDoc,
   flightArrived,
   hasShipRecord,
-  pairingAllowedByFlight,
   readFlightRecord,
   subscribeShip,
   writeFlightRecord,
@@ -227,7 +226,7 @@ import {
   watchMiners,
 } from "./devices";
 import {
-  berthPassFor, completeArrival, dockedToStation, keepRestPlace, releasePlaceOf, restAtRouteEnd, setBerthSeedResolver,
+  berthPassFor, completeArrival, dockedToStation, keepRestPlace, restAtRouteEnd, setBerthSeedResolver,
   shipPlaceId,
 } from "./shipArrival";
 // 🕹️ Free flight (issue 203): the coast watch and the shared pose.
@@ -258,7 +257,6 @@ import { isRouteRunning, liveDockFrom, type LiveDockAt, type RouteWalkCache } fr
 import { bindBoardDoc, boardKindOf, mergeBoardView, refreshBoards, retryBoardView, setBoardDeps } from "./boardDoc";
 import { bindChalkDoc, setChalkDeps } from "./chalkDoc";
 import {
-  applyDeparturesPublish,
   bindDeparturesDoc,
   boardGate,
   readBoardSetting,
@@ -281,8 +279,8 @@ import { ASK_FIRST_MS, roomAsk } from "./roomAsk";
 // 🚏🤖 …and a station's gate keeper: a gate set to AUTO-DOCK FERRIES docks
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
-import { ferryBerthIn, noteFerryBerth } from "./ferryBerths";
 import { createGateKeeper } from "./gateKeeper";
+import { gateRoom } from "./gateRoom";
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
 // 🛰️ Station keeping: a helm bolted into a station trims the station's orbit.
@@ -314,12 +312,10 @@ import {
 import {
   bindStationMoveDoc,
   cancelTowLeftBehind,
-  dockLockedByMove,
   installStationMoveResolver,
   isTowing,
   pinSettledArrivals,
   subscribeStationMove,
-  towHoldsDock,
 } from "./stationMove";
 import { setStationHelmCommanderCheck } from "./stationHelm";
 import { bindFlightComputerDoc, endFlightComputerSession, pilotGranted, setFlightComputerOwnerCheck, setHelmPresenceCheck } from "./flightComputerDoc";
@@ -414,9 +410,7 @@ import {
 import {
   bindDoorsDoc,
   writeDoorPairing,
-  writeDoorRecordTo,
   readAllDoors,
-  readAllDoorsIfComplete,
   readAllDoorsWithPhysical,
   readDoor,
   readPhysicalDoors,
@@ -427,8 +421,7 @@ import {
 } from "./doorsDoc";
 // ⚓ #163: the two-part docking adapter — dock facts for the transit mirror,
 // and the far room's end of every DOCK / UNDOCK.
-import { dockChain, isDockChain, projectionPoseFromWall, type ConnectorSegment } from "./adapter";
-import { halfAlongWall } from "./doorMatch";
+import { isDockChain, type ConnectorSegment } from "./adapter";
 import { gateAdmits, mirrorMayWrite } from "./dockRules";
 import { initFarDoorWrite, writeFarDock } from "./farDoorWrite";
 import type { FarDockRequest, FarDockResult } from "./docking";
@@ -472,7 +465,6 @@ import {
   dockGatesIfCompleteIn,
   dockPortsIn,
   gateAccessIn,
-  readAutoFerryGates,
   readDockGates,
   readDockGatesIfComplete,
   readGatesInUse,
@@ -521,6 +513,7 @@ import {
   holderNodeTrust,
   holdersHere,
   listsThisComputer,
+  othersKeepRoom,
   roomStateIn,
   sessionOnOwnNode,
   setListsThisComputer,
@@ -670,7 +663,6 @@ import {
   cleanAtlasOwner,
   freeGateNumberHere,
   readAtlas,
-  moduleOverlapAt,
   atlasComponent,
   bindStationAtlasDoc,
   noteGatesInAtlas,
@@ -3167,6 +3159,8 @@ const routeKeeper = createRouteKeeper({
   },
   // 🚚 A tug mid-tow is the station's engine: the keeper leaves it docked.
   towing: () => isTowing(activeBootstrap?.roomId ?? "", Date.now()),
+  othersKeep: () => !!yjsSync && othersKeepRoom(yjsSync.doc, activeBootstrap?.roomId ?? ""),
+  offline: () => !navigator.onLine,
 });
 
 /** 🚏🤖 The seams a background room session opens through: the far dock
@@ -3231,66 +3225,21 @@ function listAtFerry({ doc, roomId, onOwnNode }: RoomSession): void {
  * session to the ferry's room. A rider's own keeper (above) goes first.
  */
 const gateKeeper = createGateKeeper({
-  roomId: () => activeBootstrap?.roomId ?? "",
+  ...gateRoom({
+    roomId: () => activeBootstrap?.roomId ?? "",
+    doc: () => yjsSync?.doc,
+    doorPose: (doorId) => world?.dockingSystem?.doorWallLateral(doorId) ?? null,
+  }),
   // 🛰️ Never on a stale replica.
   ready: roomStateArrivedNow,
-  // 🚏🤖 Bounded reads of peer-written maps, null when a peer flooded one:
-  // the keeper then does nothing.
-  gates: () =>
-    readAutoFerryGates()?.map(({ doorId, policy }) => ({
-      doorId,
-      ...(policy.gate !== undefined ? { gate: policy.gate } : {}),
-      ...(policy.gateAccess ? { access: policy.gateAccess } : {}),
-      ...(policy.reservedFor ? { reservedFor: policy.reservedFor } : {}),
-      record: readDoor(doorId),
-    })) ?? null,
-  doors: readAllDoorsIfComplete,
-  door: readDoor,
-  ferries: readDepartureFerries,
-  noted: (ship) => (yjsSync ? ferryBerthIn(yjsSync.doc, ship) : undefined),
-  noteBerth: (ship, dock) => {
-    const calls = new Set(readDepartureFerries().map(({ shipRoomId }) => shipRoomId));
-    if (yjsSync) noteFerryBerth(yjsSync.doc, ship, dock, (id) => calls.has(id));
-  },
   open: async (address) => {
     const session = roomSessionDeps ? await openRoomSession(roomSessionDeps, address) : null;
     if (session) listAtFerry(session);
     return session;
   },
   ownAddress: resolveOwnRoomAddress,
-  doorPose: (doorId) => world?.dockingSystem?.doorWallLateral(doorId) ?? null,
-  // 🛰️ As a DOCK checks (docking.ts redockPortAnswer): the ferry, docked at
-  // this gate, must not land on another module of the station. Only the
-  // ferry's own module may sit there: the candidate is the ferry, so no
-  // module of the station near it counts as the berth being joined.
-  overlap: (doorId, ferry) => {
-    const pose = world?.dockingSystem?.doorWallLateral(doorId);
-    if (!pose) return null;
-    const at = projectionPoseFromWall(
-      pose.wall,
-      pose.lateral,
-      dockChain(),
-      ferry.farWall ?? null,
-      ferry.farLateral ?? 0,
-      ferry.farWall ? halfAlongWall(readAtlas()[ferry.roomId]?.dims, ferry.farWall) : undefined,
-    );
-    const candidate = { ...at, dims: readAtlas()[ferry.roomId]?.dims };
-    return moduleOverlapAt(activeBootstrap?.roomId ?? "", candidate, { joining: ferry.roomId })?.name ?? null;
-  },
-  writeDoor: (doorId, rec) => {
-    if (yjsSync) writeDoorRecordTo(yjsSync.doc, doorId, rec);
-  },
-  // 🚚 A station between planets, or a tug's tow, holds its docks.
-  dockLocked: dockLockedByMove,
-  // 🚚 …and a dock made over the ferry's room rechecks where this station
-  // orbits once that room's moves are learned (gateKeeper.stationDock).
-  stationPlace: releasePlaceOf,
-  mayPair: () => pairingAllowedByFlight(readResolvedFlight()).ok,
-  sameStation: sameStationReader,
-  towing: (shipRoomId, now) => towHoldsDock([shipRoomId], now),
-  publishHere: (pub) => {
-    if (yjsSync) applyDeparturesPublish(yjsSync.doc, pub);
-  },
+  othersKeep: (roomId, doc) => othersKeepRoom(doc, roomId),
+  offline: () => !navigator.onLine,
   publishTo: (roomId, pub) => {
     const seed = localSeedForRoom?.(roomId);
     if (seed) void writeDepartures(seed, pub);

@@ -289,6 +289,12 @@ export function holderNodesIn(doc: Y.Doc, roomId: string, now = Date.now()): Set
   return new Set(holders.map((h) => h.record.node));
 }
 
+/** Does a computer other than this one keep the room too, by the room's own
+ *  records? Its copy may be a newer one (routeKeeper.mayBeOld). */
+export function othersKeepRoom(doc: Y.Doc, roomId: string, now = Date.now()): boolean {
+  return [...holderNodesIn(doc, roomId, now)].some((node) => node !== localNode);
+}
+
 /** This machine's node (its fingerprint's iroh id), as main.ts last read it. */
 let localNode: string | null = null;
 

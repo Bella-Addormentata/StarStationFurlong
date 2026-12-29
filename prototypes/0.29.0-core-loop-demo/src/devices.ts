@@ -3366,8 +3366,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     draft = null;
     draftDirty = false;
     routeOpen = false;
-    // Choice 8 (a): with nobody aboard nothing docks or undocks.
-    setArrivalNote({ text: `Route started at ${c.fresh.stops[c.startStop].name}. Stay aboard until the ferry casts off.`, tone: 'ok' });
+    setArrivalNote({ text: `Route started at ${c.fresh.stops[c.startStop].name}. Stay aboard until the ferry casts off, unless its gate has AUTO-DOCK FERRIES on.`, tone: 'ok' });
     render();
   };
 
@@ -3723,7 +3722,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         ? line(`STOP pressed: the route ends at ${esc(route.stops[routeEndStopIndex(f)]?.name ?? 'the next stop')}; the helm flies by hand from there.`, AMBER)
         : '';
       const aboard = docked && f.ended === null
-        ? line('Riders keep the ferry running: stay aboard until it casts off.', 'rgba(212,168,75,0.5)')
+        ? line('Stay aboard until it casts off, unless its gate has AUTO-DOCK FERRIES on.', 'rgba(212,168,75,0.5)')
         : '';
       // 🛟 A5 Rights: another dock port or guest berth still paired holds
       // the ferry past its departure until someone with rights releases it.
@@ -3851,7 +3850,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const start = routeStartContext(d, c.now);
     const startNote = start.refusal
       ? line(esc(describeRouteStartRefusal(start.refusal, { stops: start.fresh.stops, firstLegFuel: start.firstLegFuel, fuel: readFuelLevel(c.capacity) })), 'rgba(212,168,75,0.55)')
-      : line(`START here at ${esc(start.fresh.stops[start.startStop].name)}: stay aboard until the ferry casts off.`, '#00E676');
+      : line(`START here at ${esc(start.fresh.stops[start.startStop].name)}: stay aboard until the ferry casts off, unless its gate has AUTO-DOCK FERRIES on.`, '#00E676');
     return box(
       title('🚏 ROUTE', btn('toggle', 'CLOSE', { grow: false }))
       + ended
