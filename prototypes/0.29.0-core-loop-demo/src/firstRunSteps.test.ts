@@ -460,9 +460,30 @@ describe('main.ts: the title is wired to the search', () => {
     expect(handler).not.toContain('not called for now');
     // The node's side: the one field, on the one word that no dial stands behind.
     const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
-    expect(node).toContain('body["not_called"] = serde_json::Value::Bool(true);');
-    expect(node).toContain('Owed::NotCalled => Some(("failed", calls::NOT_CALLED, true)),');
-    expect(node).toContain('Owed::AlreadyLinked => Some(("connected", "already linked", false)),');
+    expect(node).toContain('body[mark] = serde_json::Value::Bool(true);');
+    expect(node).toContain('const NOT_CALLED: &str = "not_called";');
+    expect(node).toContain('Owed::NotCalled => Some(("failed", calls::NOT_CALLED, Some(NOT_CALLED))),');
+    expect(node).toContain('Owed::AlreadyLinked => Some(("connected", "already linked", None)),');
+  });
+
+  it('a computer that was linked before and does not answer brings no advice about routers', () => {
+    // 📞 The node calls a computer once by itself when its link is lost
+    // (ssf-p2p-node/src/main.rs `mesh_maintenance_loop`), and as a rule nobody
+    // answers: the friend has closed the game. The dial's end is marked
+    // `linked_before`.
+    const handler = main.slice(main.indexOf('function noteBridgeEnvelope('), main.indexOf('/** 🛰️ Where the welcome mark is kept'));
+    const failed = handler.indexOf('} else if (status.status === "failed") {');
+    const mark = handler.indexOf('if (status.linked_before === true) return;', failed);
+    // The row says that the dial failed, as for any other, and each copy of
+    // the report is told apart from the first.
+    expect(mark).toBeGreaterThan(handler.indexOf('`FAILED → ${shortTarget} (see node log)`', failed));
+    expect(mark).toBeGreaterThan(handler.indexOf('isReportEcho(', failed));
+    // The phone says nothing, and in the welcome room the one time it gives its
+    // advice is not used up.
+    expect(handler.indexOf('welcomeDialFailureSaid = true;', failed)).toBeGreaterThan(mark);
+    expect(handler.indexOf('logToPhoneSystem(', failed)).toBeGreaterThan(mark);
+    const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
+    expect(node).toContain('const LINKED_BEFORE: &str = "linked_before";');
   });
 
   it('a computer that is not called for now goes from the ones being dialed to the ones that do not answer', () => {

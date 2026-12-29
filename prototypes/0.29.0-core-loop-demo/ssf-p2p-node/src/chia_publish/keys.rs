@@ -805,12 +805,13 @@ mod tests {
         ]);
         assert_eq!(lines("\nfn wanted_in("), [
             "fn wanted_in(hub: &HubState, target: &PublicKey) -> Option<String> {",
+            "let names_it = |(page, named): (&SocketAddr, &Vec<(PublicKey, calls::How)>)| chia_rooms::cap_source_is_local(page) && named.iter().any(|(peer, _)| peer == target);",
             "let mut rooms: Vec<String> = hub",
             ".rooms",
             ".lock()",
             ".unwrap()",
             ".iter()",
-            ".filter(|(_, room)| room.named.values().any(|named| named.contains(target)) && !room.remote_peers.contains_key(target))",
+            ".filter(|(_, room)| room.named.iter().any(names_it) && !room.remote_peers.contains_key(target))",
             ".map(|(id, _)| id.clone())",
             ".collect();",
             "let target = target.to_string();",
@@ -820,11 +821,12 @@ mod tests {
         ]);
         assert_eq!(lines("\nfn keep_named("), [
             "fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {",
-            "if envelope.kind != \"ysync\" || !chia_rooms::cap_source_is_local(source) {",
+            "if envelope.kind != \"ysync\" {",
             "return;",
             "}",
-            "let others = envelope.iroh_member_hints.iter().flatten().map(|hint| &hint.iroh_node_id);",
-            "let named = envelope.iroh_node_id.iter().chain(others).filter_map(|node_id| node_id.parse().ok()).collect();",
+            "let first = envelope.iroh_node_id.iter().map(|node_id| (node_id, envelope.how_to_the_first(&hub.configured_relays)));",
+            "let others = envelope.iroh_member_hints.iter().flatten().map(|member| (&member.iroh_node_id, envelope.how_to(member)));",
+            "let named = first.chain(others).filter_map(|(node_id, how)| Some((node_id.parse().ok()?, how))).collect();",
             "if let Some(room) = hub.rooms.lock().unwrap().get_mut(&envelope.room) {",
             "if room.local_connections.contains_key(source) {",
             "room.named.insert(*source, named);",
@@ -832,7 +834,7 @@ mod tests {
             "}",
         ]);
         // A page that is gone names nobody any more.
-        assert!(item(&main, "\nasync fn handle_wt_connection(").contains("room.local_connections.remove(&remote_addr);\n            #[cfg(feature = \"chia-read\")]\n            room.named.remove(&remote_addr);\n"));
+        assert!(item(&main, "\nasync fn handle_wt_connection(").contains("room.local_connections.remove(&remote_addr);\n            room.named.remove(&remote_addr);\n"));
         assert_eq!(code_lines(&main, "keep_named("), ["keep_named(&hub_clone, &remote_addr_inner, &envelope);", "fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {"]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
             "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",

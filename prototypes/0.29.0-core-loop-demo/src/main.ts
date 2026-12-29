@@ -1222,7 +1222,9 @@ function boundFactsNow(): FirstRunFacts {
  *  the node does not call that computer for now, since nobody answered its
  *  last call, and looks for it on the DHT instead (ssf-p2p-node/src/calls.rs).
  *  It says so once, where this page first names the computer, so that the
- *  title stops counting it as being dialed. */
+ *  title stops counting it as being dialed. One with the mark `linked_before`
+ *  is a dial that failed, to a computer that was linked with this one since
+ *  its node started. */
 function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: string }): void {
   if (env.kind !== "bridge" || typeof env.payload !== "string") return;
   try {
@@ -1231,6 +1233,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       status?: string;
       detail?: string;
       not_called?: boolean;
+      linked_before?: boolean;
     };
     const shortTarget = (status.target ?? "").slice(0, 8);
     // 🛰️ The title's steps count the welcome room's dials by computer
@@ -1287,6 +1290,10 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       ) {
         return;
       }
+      // 📞 As a rule that computer has gone off: the node calls it once when
+      // its link is lost, and looks for it from then on. There was a way
+      // between the two, so there is no advice about routers to give.
+      if (status.linked_before === true) return;
       // 🛰️ In the welcome room the advice is said for the first failure
       // alone. For as long as nobody has let this one in, the node dials the
       // computers on the room's list there and those whose beacon is lit, up

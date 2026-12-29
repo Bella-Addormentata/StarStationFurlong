@@ -8,6 +8,14 @@
 //! days, so a computer that was off for a month was called for a month, by
 //! every computer in the room.
 //!
+//! A page sends no frame for as long as nothing in its room changes, which can be
+//! for hours, and is not told when a link is lost. So what it said last stands,
+//! and a computer that answered the last time ([`Calls::answers`]) is called by
+//! the node itself wherever a page wants it and it is not linked (main.rs
+//! `mesh_maintenance_loop`): when its link is lost, and in every other room as
+//! soon as it is linked in one. That counts as a naming, and nobody answering
+//! ends it.
+//!
 //! The calls do pay where the other computer may be back any moment: they
 //! keep this home's router open toward it, so it is linked within a second of
 //! its return (brainstorming/MEASUREMENTS/
@@ -522,6 +530,22 @@ impl Calls {
         addrs
     }
 
+    /// Did `target` answer the last time: a link with it stood since the node
+    /// started, and no call to it has gone unanswered since? Such a computer is
+    /// called wherever a page wants a link with it, with no frame of the page's to
+    /// begin the call (main.rs `mesh_maintenance_loop`). One whole call that nobody
+    /// answers ends that, until there is a link again.
+    pub(crate) fn answers(&self, target: &PublicKey) -> bool {
+        self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before && known.vain.is_none())
+    }
+
+    /// Did a link with `target` stand since the node started? Then there is a way
+    /// between the two, and a call that nobody answers says that the computer is
+    /// off (main.rs `report_dial_status`).
+    pub(crate) fn linked_before(&self, target: &PublicKey) -> bool {
+        self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before)
+    }
+
     /// 🚪 The computers whose last call nobody answered, and that have not been
     /// linked since: whom this node's clock asks for a knock on (main.rs
     /// `knock_on_those_who_did_not_answer`).
@@ -896,9 +920,9 @@ mod tests {
         assert_eq!(ask(z, named + 123 * MIN), Some(Why::Due));
     }
 
-    /// 🚪 This node's clock asks for the knock on a computer from the end of a
-    /// call that nobody answered until there is a link, whether or not that
-    /// computer is called, looked for or named meanwhile.
+    /// 🚪 This node's clock goes through a computer from the end of a call that
+    /// nobody answered until there is a link, whether or not that computer is
+    /// called, looked for or named meanwhile.
     #[cfg(feature = "chia-read")]
     #[test]
     fn whoever_did_not_answer_is_one_of_them_until_there_is_a_link() {
@@ -919,13 +943,51 @@ mod tests {
         // Nobody names it for hours, and the looks for it stop.
         assert!(!calls.look_begins(&DueLook { target: x, room: "a".to_string(), named: late }, Some(true), late + 180 * MIN));
         assert_eq!(calls.who_did_not_answer(), [x]);
-        // A link, and a link that is lost: it is called first.
+        // A link, and a link that is lost: it is called first
+        // (`Calls::answers`).
         calls.linked(&x, late + 200 * MIN);
         assert!(calls.who_did_not_answer().is_empty());
         calls.lost(x, late + 210 * MIN);
         assert!(calls.who_did_not_answer().is_empty());
         in_vain(&calls, &x, late + 215 * MIN);
         assert_eq!(calls.who_did_not_answer(), [x]);
+    }
+
+    /// 📞 The node itself calls a computer that it had a link with, wherever a
+    /// page wants one: from the first link on, and until a call goes unanswered.
+    /// That a page named it while it was not linked has nothing to do with it,
+    /// nor how long ago, nor whether the DHT can be read.
+    #[test]
+    fn a_computer_answers_from_its_first_link_until_a_call_goes_unanswered() {
+        let start = Instant::now();
+        for dht in [true, false] {
+            let calls = Calls::new(start, dht, Times::REAL);
+            let (late, x, y) = (start + 20 * MIN, node(1), node(2));
+            // Named, called, and not there yet.
+            calls.ask(x, late, false, || how("a"));
+            assert!(!calls.answers(&x));
+            in_vain(&calls, &x, late + 5 * MIN);
+            assert!(!calls.answers(&x) && !calls.linked_before(&x));
+            // It is back, and linked for hours. A loss is the time for a call.
+            calls.linked(&x, late + 30 * MIN);
+            assert!(calls.answers(&x) && calls.linked_before(&x));
+            calls.lost(x, late + 300 * MIN);
+            assert!(calls.answers(&x));
+            assert_eq!(calls.ask(x, late + 300 * MIN + 5 * S, false, || how("a")), Some(Why::Lost));
+            // That call is a naming as well: the looks go on from it.
+            assert_eq!(calls.due_for_a_look(late + 301 * MIN).iter().map(|due| (due.target, due.named)).collect::<Vec<_>>(), if dht { vec![(x, late + 300 * MIN + 5 * S)] } else { Vec::new() });
+            // Nobody answered: once is enough, until there is a link again. That
+            // there was one stands.
+            in_vain(&calls, &x, late + 305 * MIN);
+            assert!(!calls.answers(&x) && calls.linked_before(&x));
+            calls.linked(&x, late + 400 * MIN);
+            assert!(calls.answers(&x));
+            // One that dialed this computer, and that nobody named before.
+            assert!(!calls.answers(&y));
+            calls.linked(&y, late);
+            calls.lost(y, late + MIN);
+            assert!(calls.answers(&y));
+        }
     }
 
     #[test]

@@ -227,10 +227,11 @@ pub fn next_request(queue: &mut VecDeque<KnockRequest>, awaited: impl Fn(&KnockR
 /// request writes nothing and is shown to nobody; LIST ME turned off by
 /// the player forgets it ([`KnockAsks::forget_kept`]).
 ///
-/// **By the clock.** A computer that nobody answered for is not called again
-/// for as long as nothing says that it is back (`crate::calls`), so no dial
-/// ends that would ask for its knock. Nor does a page say anything of it where
-/// its room stands still. This node's own clock asks then
+/// **By the clock.** A computer that nobody answered for is called again once
+/// an hour at most for as long as nothing says that it is back, and as a rule
+/// not at all where the two were never linked (`crate::calls`), so for long no
+/// dial ends that would ask for its knock. Nor does a page say anything of it
+/// where its room stands still. This node's own clock asks then
 /// (`crate::knock_without_a_call`), [`ASK_AGAIN_SECS`] after the knock on that
 /// computer was last asked for, by a dial's end or by the clock
 /// ([`KnockAsks::is_due`]), and whatever the room: one knock is written for a
@@ -393,7 +394,7 @@ pub const ASKED_AGAIN: &str = "asked for again while the game names that compute
 
 /// The request to make again for `lost`, a knock of ours that never landed
 /// ([`crate::chia_resolve::WriteStanding::Dead`]): the host never saw it, and
-/// the dial that asked for it ended long before, so it is made again here and
+/// what asked for it is long over, so it is made again here and
 /// does not wait for the next ask ([`ASKED_AGAIN`]). `None` once its era is
 /// over at the agreed peak `peak`, or when we hold no card of the host's any
 /// more (`keys`: the card's two keys).
