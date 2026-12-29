@@ -14,12 +14,13 @@ import {
   askToClose, askToFire, askToHire, askToSell, bidFor, canBring, found, giveShares, isClosed, isSelling, lend, letDo, managerOf, rightsWords, sayYes, turnAt,
   type Ask, type Company, type Line, type Me, type Owned, type Right, type Sale, type Written,
 } from './companyBook';
-import { askWords, companyBook, companyHere, companyLink, dayWords, isOpen, isOwnHere, lookedFor, myCompanies, sign } from './companyBooks';
+import { askWords, companyBook, companyHere, companyLink, dayWords, forgetCompany, isOpen, isOwnHere, lookedFor, myCompanies, sign, watched } from './companyBooks';
 import { giveModule, takeModule, toPayWith, toTakeHere } from './companyProperty';
 import { allowanceIn, storesHere, storesLog } from './companyStores';
 import { CARGO, cargoList, unitsWords } from './cargo';
 import { contactFingerprint, listContacts } from './contacts';
 import { getIdentityPub } from './keypair';
+import { salesOpen } from './marketHomes';
 import { agoWords } from './marketList';
 import { listed, moreOre, noOre } from './ore';
 import { storesWords } from './storesPanel';
@@ -160,14 +161,16 @@ const waiting = (company: Company): number => company.asks.filter((ask) => canSa
 
 // ── The list ─────────────────────────────────────────────────────────────────
 
-/** The companies the player is in, and the one that the room they are in is lent to. */
+/** The companies the player is in, the one that the room they are in is lent to, and those that they looked up. */
 export function companyRows(): string {
   const there = companyHere();
-  const mine = myCompanies();
-  const rows = [...(there && !mine.some(({ id }) => id === there.id) ? [there] : []), ...mine].map((company) => {
+  const [mine, others] = [myCompanies(), watched()];
+  const rows = [...(there && ![...mine, ...others].some(({ id }) => id === there.id) ? [there] : []), ...mine, ...others].map((company) => {
     const [shares, votes] = [company.shares.get(getIdentityPub()) ?? 0, waiting(company)];
     const mayI = managerOf(company, getIdentityPub(), Date.now()) ? 'MANAGER' : can(company.may.get(getIdentityPub())?.rights ?? []);
-    const right = [votes ? `<span style="color:#ffb300;">${votes === 1 ? 'A VOTE WAITS' : `${votes} VOTES WAIT`}</span>` : '', shares ? sharesWords(shares) : '', mayI].filter(Boolean).join(' · ');
+    const sales = salesOpen(company, Date.now()).length;
+    const right = [votes ? `<span style="color:#ffb300;">${votes === 1 ? 'A VOTE WAITS' : `${votes} VOTES WAIT`}</span>` : '', shares ? sharesWords(shares) : '', mayI, sales ? `${sales} FOR SALE` : '', others.includes(company) ? 'LOOKED UP' : '']
+      .filter(Boolean).join(' · ');
     return row(tapOf({ act: 'open', id: company.id }), `🚀 ${esc(company.name)}`, right, company.id === there?.id);
   });
   const known = new Set(mine.flatMap(({ was }) => was ?? []));
@@ -241,6 +244,7 @@ export function companyPage(here: Here): string | null {
     modulesPart(company, here),
     closePart(company, here),
     linkPart(company),
+    watched().some(({ id }) => id === company.id) ? `<div style="margin-top:8px;">${button('TAKE IT OFF THE LIST', { act: 'forget', id: company.id })}</div>` : '',
   ].join('');
 }
 
@@ -389,7 +393,7 @@ function ownModule(company: Company, { room, name, deed }: Owned, here: Here): s
     ${fields(`<input type="number" id="company-sell-least" min="1" max="${MOST_BID}" placeholder="at least" value="${esc(typed.get('company-sell-least') ?? '')}" style="${FIELD} width:64px; flex:0 0 auto;">`,
     `<select id="company-sell-for" style="${FIELD}"><option value="">Pick what is paid with</option>${CARGO.map(({ kind, many }) => `<option value="${kind}"${kind === good ? ' selected' : ''}>${esc(many)}</option>`).join('')}</select>`,
     button('ASK THEM', { act: 'ask-sell', id: deed }))}
-    ${small(`${NEEDS.sell} of ${SHARES} shares have to say yes. Then everybody can bid for ${BIDS_FOR / DAY} days, and whoever bids most pays that into the company's stores and has the module.`)}`;
+    ${small(`${NEEDS.sell} of ${SHARES} shares have to say yes. Then it is on the MARKET, everybody can bid for ${BIDS_FOR / DAY} days, and whoever bids most pays that into the company's stores and has the module.`)}`;
 }
 
 function closePart(company: Company, here: Here): string {
@@ -628,6 +632,7 @@ export function companyTap(data: Readonly<Record<string, string | undefined>>, h
       return;
     case 'forget':
       forgetStake(id);
+      forgetCompany(id);
       return closeCompany();
     default: {
       const company = companyBook(open);

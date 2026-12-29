@@ -383,6 +383,7 @@ import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
 import { isSoldHere, tendPaid, tendStall } from "./dealHere";
 import { askWords, tendAsks } from "./marketAsks";
+import { tendHomes } from "./homesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
@@ -3386,6 +3387,7 @@ function tendBuilds(): void {
     tendMarket();
     tendStall();
     tendCompanies();
+    tendHomes();
     const undone = tendRoomChanges();
     if (undone && canEditRoom().ok) tellNews([{ says: putBackWords(undone), about: "changes" }]);
     tendMiners();

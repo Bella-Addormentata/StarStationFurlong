@@ -177,6 +177,11 @@ export function saysWhere(at: { region: unknown; place: unknown }): at is Where 
 }
 const TERMS = ['side', 'good', 'units', 'price', 'least', 'region', 'place'] as const;
 
+/** A place in an entry about something else than goods (marketJobs.ts, marketHomes.ts), or null for none. */
+export const asWhere = (value: unknown): Where | null => (hasJust(value, ['region', 'place']) && saysWhere(value as { region: unknown; place: unknown })
+  ? { region: value.region as string, place: named(value.place as Spot) } : null);
+export const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
+
 // ── An entry on the board ────────────────────────────────────────────────────
 
 /** An entry's size, as JSON, at most: a listing takes some 500 characters, and a later one may have
@@ -198,6 +203,10 @@ export interface Entry {
   sig: string;
 }
 
+/** Which entry something is by. */
+export type Head = Pick<Entry, 'id' | 'rev' | 'from' | 'until'>;
+export const headOf = ({ id, rev, from, until }: Entry): Head => ({ id, rev, from, until });
+
 /** An entry with all that is in it. */
 export type Signed = Entry & Readonly<Record<string, unknown>>;
 
@@ -212,8 +221,8 @@ export function newListingId(): string {
 
 export const isOpen = ({ state }: Pick<Entry, 'state'>): boolean => state === 'open';
 /** What an entry is about: a listing, or 📋 something that is to be brought somewhere, or what became of that
- *  (marketJobs.ts). */
-export const aboutOf = (entry: Signed): 'listing' | 'job' | 'brings' => ('job' in entry ? 'job' : 'brings' in entry ? 'brings' : 'listing');
+ *  (marketJobs.ts), or 🏠 a module that a company sells (marketHomes.ts). */
+export const aboutOf = (entry: Signed): 'listing' | 'job' | 'brings' | 'home' => (['job', 'brings', 'home'] as const).find((kind) => kind in entry) ?? 'listing';
 export const listingKey = ({ seller, id }: Pick<Entry, 'seller' | 'id'>): string => `${seller}:${id}`;
 /** Where an entry is filed: each revision has a place of its own, and so has the end, which would
  *  be lost otherwise where another computer of the seller's made the same revision open. */
@@ -320,6 +329,8 @@ export interface Board {
   listings: Listing[];
   /** 📋 …and of what is to be brought somewhere, and what became of that (marketJobs.ts). */
   jobs: Signed[];
+  /** 🏠 …and of modules that companies sell (marketHomes.ts). */
+  homes: Signed[];
   /** The last entry of each of this player's own listings, the ended ones too. */
   mine: Signed[];
   /** The entries that any game may clear away, by where they are filed. */
@@ -348,6 +359,7 @@ const SHARES = [
   { of: (entry: Signed) => aboutOf(entry) === 'job' && isOpen(entry), share: MOST_OPEN },
   { of: (entry: Signed) => aboutOf(entry) === 'job' && !isOpen(entry), share: MOST_A_WEEK },
   { of: (entry: Signed) => aboutOf(entry) === 'brings', share: MOST_A_WEEK },
+  { of: (entry: Signed) => aboutOf(entry) === 'home', share: MOST_OPEN },
 ];
 
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
@@ -393,10 +405,11 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   }
 
   board.sort((one, other) => other.from - one.from || byEnd(one, other));
-  const [listed, jobs] = [[] as Signed[], [] as Signed[]];
-  for (const entry of board) if (entry.until > now && entry.from <= now + GRACE) (aboutOf(entry) === 'listing' ? listed : jobs).push(entry);
+  const [listed, jobs, homes] = [[] as Signed[], [] as Signed[], [] as Signed[]];
+  const lists = { listing: listed, job: jobs, brings: jobs, home: homes };
+  for (const entry of board) if (entry.until > now && entry.from <= now + GRACE) lists[aboutOf(entry)].push(entry);
   return {
-    listings: listed.map(asListing).filter((listing) => listing !== null), jobs,
+    listings: listed.map(asListing).filter((listing) => listing !== null), jobs, homes,
     mine: board.filter(({ seller }) => seller === me),
     prune,
     rightClock,

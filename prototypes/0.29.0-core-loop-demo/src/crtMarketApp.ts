@@ -5,7 +5,8 @@
  * locations?", "should we use ticker abbreviations like O2, CO2, H, H2O etc?").
  *
  * Four pages. GOODS has a line for each good, and behind it what is listed of that, each with its
- * place and how one gets there; two filters say from where, and whether for sale or wanted. 📋 JOBS has
+ * place and how one gets there; two filters say from where, and whether for sale or wanted. 🏠 One more line is for
+ * the modules that companies sell (crtMarketHomes.ts). 📋 JOBS has
  * what is to be brought from one station to another (crtMarketJobs.ts). SELL lists what the player has in
  * their crates and cans in this room, or what they look for. MINE has what they listed, to change it or
  * take it back. The little chart icon opens what a good went for so far (crtMarketPrices.ts; Dorkmo: "maybe
@@ -30,6 +31,7 @@ import {
   REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes, payFor,
   placeName, placeWords, priceWords, titleOf, type Row,
 } from './marketList';
+import { homePage, homeRows, homesInOrder, homesPage } from './crtMarketHomes';
 import { jobPage, jobsPage } from './crtMarketJobs';
 import { button, el, factsOf, line, listOf, stepper, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
@@ -231,6 +233,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   let open: string | null = null;
   /** 📋 On JOBS: the one that is up, by its key. */
   let job: string | null = null;
+  /** 🏠 On GOODS: the modules that are for sale, or the one that is up, by its key. */
+  let homes: { open: string | null } | null = null;
   /** The good whose past prices are up, in what, and the page that they were opened from. */
   let prices: { good: GoodKind; against: GoodKind | null; from: () => Page } | null = null;
   let draft = newDraft();
@@ -248,7 +252,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
   };
   const go = (id: PageId): void => {
-    [at, good, open, prices, job] = [id, null, null, null, null];
+    [at, good, open, prices, job, homes] = [id, null, null, null, null, null];
     if (id !== 'mine') said = '';
     turn({ goods: goodsPage, jobs: allJobs, sell: sellPage, mine: minePage }[id]);
   };
@@ -257,6 +261,14 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     refresh, empty: boardWords, open: (key) => {
       job = key;
       turn(() => jobPage(key, { back, refresh }));
+    },
+  });
+
+  /** 🏠 The modules that companies sell. */
+  const allHomes = (): Page => homesPage({
+    back, refresh, open: (key) => {
+      homes = { open: key };
+      turn(() => homePage(key, { back, refresh }));
     },
   });
 
@@ -282,10 +294,11 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   };
   /** Why a list is empty. */
   const emptyWords = (): string => {
-    if (marketRows().length === 0) return boardWords() ? '' : 'NOTHING IS LISTED. BE THE FIRST: PRESS SELL.';
+    const listed = marketRows().length + homeRows().length;
+    if (listed === 0) return boardWords() ? '' : 'NOTHING IS LISTED. BE THE FIRST: PRESS SELL.';
     return readFilter().reach === 'mine' && readFilter().places.length === 0
       ? 'YOU HAVE NO PLACES YET. OPEN A LISTING AND ADD ITS STATION.'
-      : `NOTHING THAT FITS, OF ${marketRows().length} LISTED. TRY EVERYWHERE.`;
+      : `NOTHING THAT FITS, OF ${listed} LISTED. TRY EVERYWHERE.`;
   };
 
   // ── GOODS ──
@@ -311,16 +324,28 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         },
       };
     });
+    const [much, sub] = [el('span'), el('span', 'sub')];
+    const modules = button('', () => {
+      homes = { open: null };
+      turn(allHomes);
+    }, 'crtk-item');
+    modules.append(el('b', '', 'MODULES'), much, sub);
     const none = el('div', 'crtk-line');
     const box = el('div', 'crtk');
-    box.append(by.box, list.box, none);
+    box.append(by.box, list.box, modules, none);
     return {
       box,
       show() {
         by.show();
         const all = goodLines(filtered());
         list.show(all);
-        write(none, all.length === 0 ? emptyWords() : '');
+        const sold = readFilter().sides === 'want' ? [] : homesInOrder(homeRows(), readFilter());
+        modules.hidden = sold.length === 0;
+        if (sold.length) {
+          write(much, `${sold.length} FOR SALE`);
+          write(sub, `${sold.length > 1 ? 'NEAREST: ' : ''}${WAY_WORDS[sold[0].at.way]} · BY COMPANIES, TO WHOEVER BIDS MOST`);
+        }
+        write(none, all.length + sold.length === 0 ? emptyWords() : '');
       },
     };
   }
@@ -622,6 +647,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const { from } = prices;
       prices = null;
       turn(from);
+    } else if (homes?.open) {
+      homes = { open: null };
+      turn(allHomes);
     } else if (job) {
       job = null;
       turn(allJobs);
@@ -660,7 +688,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   return {
     escape() {
-      if (at === 'goods' && good === null && !prices) return false;
+      if (at === 'goods' && good === null && !prices && !homes) return false;
       if (at !== 'goods' && !prices && !job) {
         draft = newDraft();
         go('goods');

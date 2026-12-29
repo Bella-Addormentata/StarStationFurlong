@@ -16,7 +16,7 @@
 
 import { CRATE_LIMIT, isCan, type Crate, type CrateLabel } from './crates';
 import { goesTo } from './freight';
-import { aboutOf, hasJust, isName, isOpen, named, playerName, saysWhere, type Board, type Entry, type Signed, type Where } from './market';
+import { aboutOf, asWhere, hasJust, headOf, isName, isOpen, isTime, named, playerName, type Board, type Head, type Signed, type Where } from './market';
 import { ORES, eachOre, oreTotal, type OreCount } from './ore';
 
 /** What its owner says of it. */
@@ -32,8 +32,6 @@ export interface JobTerms {
   /** What whoever brings it gets. */
   pays: OreCount;
 }
-
-type Head = Pick<Entry, 'id' | 'rev' | 'from' | 'until'>;
 
 export interface Job extends JobTerms {
   /** Whose it is, and what they were called. */
@@ -68,7 +66,6 @@ export const withList = (label: CrateLabel, on: boolean, at: number): CrateLabel
 
 // ── On the board ─────────────────────────────────────────────────────────────
 
-const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 const isKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 const kinds = ORES.map(({ kind }) => kind);
 
@@ -80,9 +77,6 @@ const asPay = (value: unknown): OreCount | null => {
   return oreTotal(pays) <= CRATE_LIMIT ? pays : null;
 };
 
-const asWhere = (value: unknown): Where | null => (hasJust(value, ['region', 'place']) && saysWhere(value as { region: unknown; place: unknown })
-  ? { region: value.region as string, place: named(value.place as Where['place']) } : null);
-
 /** What an entry has of these terms… */
 export function jobIn({ sent, again, what, from, to, pays }: JobTerms): Record<string, unknown> {
   const spot = ({ region, place }: Where): Where => ({ region, place: named(place) });
@@ -92,7 +86,6 @@ export function jobIn({ sent, again, what, from, to, pays }: JobTerms): Record<s
 export const bringsIn = ({ owner, sent, at }: Brings): Record<string, unknown> => ({ brings: { owner, sent, ...(at && { at: { region: at.region, place: named(at.place) } }) } });
 
 const HEAD = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'name'];
-const headOf = ({ id, rev, from, until }: Entry): Head => ({ id, rev, from, until });
 
 /** The job in an entry, or null for none that is open, or that this version of the game can read. */
 export function asJob(entry: Signed): Job | null {

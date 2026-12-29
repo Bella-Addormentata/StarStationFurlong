@@ -272,7 +272,8 @@ export function boardView(now = Date.now()): Board | null {
   const without = [...blocked].join();
   // (The same one again while nothing changed, as those who show it go by that.)
   if (s.shown?.of !== of || s.shown.without !== without) {
-    s.shown = { of, without, board: blocked.size ? { ...of, listings: of.listings.filter(({ seller }) => !blocked.has(seller)), jobs: of.jobs.filter(({ seller }) => !blocked.has(seller)) } : of };
+    const shown = <T extends { seller: string }>(all: readonly T[]): T[] => all.filter(({ seller }) => !blocked.has(seller));
+    s.shown = { of, without, board: blocked.size ? { ...of, listings: shown(of.listings), jobs: shown(of.jobs), homes: shown(of.homes) } : of };
   }
   return s.shown.board;
 }
@@ -519,12 +520,12 @@ const CLOCKS_APART = 60 * 60_000;
 /** 📋 Sign something that is no listing as the player's word, for as long as an entry can stand (marketJobs.ts):
  *  what is `in` it, and in place of which entry of theirs, if not of none. It comes `after` whatever was signed
  *  at that time, by whichever clock. `state`: it is over with that. */
-export function tellBoard(about: Record<string, unknown>, { last, after = 0, state = 'open' }: { last?: Pick<Entry, 'id' | 'rev' | 'from'>; after?: number; state?: string } = {}): void {
+export function tellBoard(about: Record<string, unknown>, { last, after = 0, state = 'open', until = Infinity }: { last?: Pick<Entry, 'id' | 'rev' | 'from'>; after?: number; state?: string; until?: number } = {}): void {
   const now = Date.now();
   // (Whoever has a clock that is far ahead has the last word, for as long as that is.)
   const from = Math.max(now, Math.min(after + 1, now + CLOCKS_APART), (last?.from ?? 0) + 1);
   sign(signed({
-    v: 1, seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from, until: from + LONGEST, state, name: playerName(deps?.myName() ?? 'Clone'), ...about,
+    v: 1, seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from, until: Math.max(from + 1, Math.min(from + LONGEST, until)), state, name: playerName(deps?.myName() ?? 'Clone'), ...about,
   }, signIdentity));
 }
 
