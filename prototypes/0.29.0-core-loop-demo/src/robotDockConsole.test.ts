@@ -104,6 +104,23 @@ it('leaves the robot as it is once the right to program it is gone', () => {
   ui.unmount();
 });
 
+it('📦 offers to load ferries where one can dock, and says what a loader robot has there', () => {
+  const shows = (routine: 'serve' | 'load', docks: number): [offers: boolean, says: string] => {
+    writeRobotConfig('d1', { routine });
+    const loads = () => ({ gates: [1], docks, racks: 1, out: 0, ferries: [{ name: 'THE SHUTTLE', load: null }] });
+    const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => true, loads });
+    ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+    ui.unmount();
+    return [panel.innerHTML.includes('📦 Loader'), panel.innerHTML + work.innerHTML];
+  };
+  expect(shows('serve', 0)[0], 'nothing docks in this module').toBe(false);
+  const [offers, says] = shows('serve', 1);
+  expect(offers).toBe(true);
+  expect(says, 'it has another job').not.toContain('LOADING FERRIES');
+  expect(shows('load', 0)[0], 'what it does stays there').toBe(true);
+  expect(shows('load', 1)[1]).toMatch(/LOADING FERRIES.*THE SHUTTLE/s);
+});
+
 it('leaves all else a robot is set to as it is while its script is edited', () => {
   writeRobotConfig('d1', { routine: 'custom', ore: 'iron', parked: true });
   const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => true });

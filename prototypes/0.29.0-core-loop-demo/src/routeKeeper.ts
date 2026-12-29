@@ -35,6 +35,11 @@
  *                                                    RESTARTS the stay (now, a
  *                                                    fresh minimum wait), and
  *                                                    cast off at its departure
+ *   at S, to wait           docked at S              📦 15 s before departAt,
+ *   until full              (not full yet)           and until the longest wait
+ *                                                    is over: write `dock`, the
+ *                                                    stay goes on to the next
+ *                                                    window
  *   at S                    not docked               DOCK PASS through the gate
  *                                                    list (not within 10 s of
  *                                                    departAt, not on a skipped
@@ -118,12 +123,14 @@ import {
   GUARD_BAND_MS,
   ROUTE_ANCHOR_EVERY_STAYS,
   dockCheckpoint,
+  fillsSince,
   holdCheckpoint,
   isRouteRunning,
   isTimedCheckpoint,
   renewedHold,
   routeRulesFlight,
   skipCheckpoint,
+  stayOnCheckpoint,
   type RouteFlight,
 } from './pilotRoute';
 import {
@@ -173,6 +180,9 @@ export const HOLD_RENEW_MS = 60_000;
 /** Still docked this long after departAt: cast off and the leg stands. Any
  *  later, and the stay restarts instead (nobody was aboard to cast off). */
 export const CAST_OFF_LATE_MS = 10_000;
+/** 📦 So long before its departure a ferry that waits until it is full stays on for the next one:
+ *  every other computer has heard of it by then. */
+export const STAY_ON_MS = 15_000;
 /** The same checkpoint write is not repeated within this long (a write the
  *  readers reject must not become a write every tick). */
 export const KEEPER_WRITE_GAP_MS = 5_000;
@@ -232,7 +242,7 @@ export interface KeeperMemory {
   castOff: boolean;
 }
 
-export type KeeperWrite = 'end-hold' | 'restart' | 'renew-hold' | 'hold' | 'skip' | 'anchor';
+export type KeeperWrite = 'end-hold' | 'restart' | 'renew-hold' | 'hold' | 'skip' | 'anchor' | 'stay-on';
 
 export function freshKeeperMemory(run: number, legSeq: number): KeeperMemory {
   return {
@@ -277,6 +287,8 @@ export interface KeeperView {
   anchorSeq?: number;
   /** 🕰️ This copy of the ferry's room may be an old one (mayBeOld). Absent: false. */
   old?: boolean;
+  /** 📦 It can carry no more (gateLoader.ts isFullAt). Absent: false. */
+  full?: boolean;
   memory: KeeperMemory;
 }
 
@@ -432,7 +444,7 @@ export type KeeperStep =
   /** Cast off: every dock the ferry has (`departure`, `in-flight`), or only
    *  the route's port, docked at the wrong stop (`wrong-stop`). */
   | { kind: 'cast-off'; why: 'departure' | 'in-flight' | 'wrong-stop' }
-  | { kind: 'write'; why: 'end-hold' | 'restart' | 'renew-hold' | 'anchor'; entry: RouteCheckpoint }
+  | { kind: 'write'; why: 'end-hold' | 'restart' | 'renew-hold' | 'anchor' | 'stay-on'; entry: RouteCheckpoint }
   /** Start a dock pass through the gate list. */
   | { kind: 'dock' };
 
@@ -460,6 +472,15 @@ function anchorStep(v: KeeperView): KeeperStep | null {
   // Only one that changes nothing.
   if (!entry || entry.departAt !== f.departsAt) return null;
   return { kind: 'write', why: 'anchor', entry };
+}
+
+/** 📦 What it writes to stay on then, once its departure is as near as that. */
+function stayOnStep(v: KeeperView): KeeperStep | null {
+  const { flight: f, now, route, memory: mem } = v;
+  const since = fillsSince(route, f, v.full);
+  if (since === null || now < f.departsAt! - STAY_ON_MS || !mayWrite(mem, 'stay-on', now)) return null;
+  const entry = stayOnCheckpoint(route, f.legSeq, { at: now, departsAt: f.departsAt!, since, pilot: 'robot', resume: v.stayResume });
+  return entry && entry.departAt > f.departsAt! ? { kind: 'write', why: 'stay-on', entry } : null;
 }
 
 /**
@@ -510,12 +531,14 @@ export function keeperStep(v: KeeperView): KeeperStep {
     }
     if (f.ended !== null) return idle('ended');
     if (personDeparts(f)) return idle('person-departs');
-    if (!dueToLeave(f, now)) return anchorStep(v) ?? idle('docked');
+    if (!dueToLeave(f, now)) return stayOnStep(v) ?? anchorStep(v) ?? idle('docked');
     // 🛟 Another pairing this game may not release holds the ferry: no
     // cast-off (it would leave half-docked) and no restart (it would restart
     // every window) until someone with rights lets it go.
     if ((docks.stuck ?? 0) > 0) return idle('held');
     if (now - f.departsAt! <= CAST_OFF_LATE_MS) {
+      const on = stayOnStep(v);
+      if (on) return on;
       return port.busy ? idle('port-busy') : { kind: 'cast-off', why: 'departure' };
     }
     // Found docked late (nobody aboard at the departure, or the port busy):
@@ -524,6 +547,7 @@ export function keeperStep(v: KeeperView): KeeperStep {
     if (!mayWrite(mem, 'restart', now)) return idle('wrote-recently');
     const entry = dockCheckpoint(route, f.legSeq, {
       at: now, stayStart: now, pilot: f.pilot, ...(v.stayResume === true ? { resume: true } : {}),
+      loads: fillsSince(route, f, v.full) ?? undefined,
     });
     return entry ? { kind: 'write', why: 'restart', entry } : idle('unplannable');
   }
@@ -975,6 +999,8 @@ export interface RouteKeeperDeps {
    *  without a network now (awakeSince)? Default: no. */
   othersKeep?: () => boolean;
   offline?: () => boolean;
+  /** 📦 Can it carry no more at this stop (gateLoader.ts isFullAt)? Default: no. */
+  full?: (route: ShipRoute, flight: RouteFlight) => boolean;
   /** 🚚 Is a DEPART casting this ship off under the shared hold
    *  (shipDoc.CastOffHold, a person's at any helm aboard)? Its docks are
    *  that DEPART's until it ends: the keeper docks and casts off nothing
@@ -1176,6 +1202,7 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
       towing: towingNow(),
       anchorSeq: newestTimedStay(ckpts, f.legSeq),
       old: mayBeOld(since, now, () => says(deps.othersKeep)),
+      full: says(() => deps.full?.(route, f) === true),
       memory,
     };
   };

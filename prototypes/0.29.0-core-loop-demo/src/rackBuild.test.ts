@@ -100,6 +100,26 @@ describe('a rack', () => {
     }
   });
 
+  it('🤖 has OUT on both sides, the right way round, once it is marked so', () => {
+    const group = built(rack());
+    const sign = meshes(group).find((mesh) => mesh.userData.out)!;
+    // Where there is a stroke of a letter, and where there is none: the U is open at the top, and the T at its sides.
+    const lit = [[-0.07, 0.033], [-0.07, -0.033], [-0.052, 0], [-0.018, 0], [0, -0.033], [0.018, 0], [0.07, 0.033], [0.07, 0]];
+    const dark = [[-0.07, 0], [0, 0.033], [0, 0], [0.052, -0.0165], [0.088, -0.0165], [0.07 + 0.018, -0.033]];
+    const seen = ([right, up]: number[], side: number): boolean => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(side * right, bayHigh(2) + 0.12 + up, side * 3), new THREE.Vector3(0, 0, -side), 0, 3);
+      return ray.intersectObject(sign).length > 0;
+    };
+    for (const [out, of] of [[false, []], [true, [...BAYS]]] as const) {
+      showRack(group, [...of], out);
+      group.updateMatrixWorld(true);
+      for (const side of [-1, 1]) {
+        expect(lit.map((at) => seen(at, side))).toEqual(lit.map(() => out));
+        expect(dark.map((at) => seen(at, side))).toEqual(dark.map(() => false));
+      }
+    }
+  });
+
   it('is clicked in its free bays, and what stands in the others is clicked there', () => {
     const of = rack();
     const group = built(of);

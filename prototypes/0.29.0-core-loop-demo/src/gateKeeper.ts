@@ -182,6 +182,7 @@ import {
   type DoorTombstone,
 } from './doorsDoc';
 import { applyFarDockRequest, berthAfterSettle } from './farDoorWrite';
+import { freshLoaderMemory, isFullAt, loaderAt, loaderWants, type LoaderMemory } from './gateLoader';
 import { MAX_DOOR_ADDRESS_LEN, SHIP_MAP, ferryTimetableIn, roomOf, tankCapacityIn } from './ferryDoc';
 import {
   GUARD_BAND_MS,
@@ -552,6 +553,8 @@ export function ferryLook(o: {
   towing?: boolean;
   /** 🕰️ May this copy be an old one (routeKeeper.mayBeOld)? */
   old?: boolean;
+  /** 📦 The ferry's room, to see whether it is full where it waits for that. */
+  room?: string;
   cache?: RouteWalkCache;
 }): FerryLook | null {
   const read = ferryTimetableIn(o);
@@ -594,6 +597,7 @@ export function ferryLook(o: {
       towing: o.towing === true,
       anchorSeq: newestTimedStay(checkpoints, f.legSeq),
       old: o.old === true,
+      full: o.room !== undefined && isFullAt(o.doc, o.room, route, f),
       memory: keeperMemoryAt(o.memory, route.startedAt, f.legSeq),
     },
     port: portRec,
@@ -613,7 +617,7 @@ export type GateMove =
   /** Cast the ferry off this gate. */
   | { kind: 'cast-off'; gate: GateView }
   /** Write this checkpoint into the ferry's ship map. */
-  | { kind: 'write'; why: 'end-hold' | 'restart' | 'anchor'; entry: RouteCheckpoint };
+  | { kind: 'write'; why: 'end-hold' | 'restart' | 'anchor' | 'stay-on'; entry: RouteCheckpoint };
 
 const none = (why: Exclude<Extract<GateMove, { kind: 'none' }>['why'], 'overlap'>): GateMove => ({ kind: 'none', why });
 
@@ -1276,6 +1280,8 @@ export interface GateKeeperDeps {
   publishTo?: (roomId: string, pub: DeparturesPublish) => void;
   /** Say what happened at a gate (the door panel's dock row). */
   note?: (doorId: string, text: string, tone: 'ok' | 'warn' | 'bad') => void;
+  /** 📦 This room's own doc, for the robots that load at its gates. Default: none do. */
+  doc?: () => Y.Doc | null | undefined;
   /** Default: no longer than a game's keeper. */
   later?: () => GateKeeperLater;
   clock?: () => number;
@@ -1333,6 +1339,8 @@ interface Watch {
   settled: Set<string>;
   /** The checkpoint this keeper would write, and since when (GateKeeperLater). */
   due: { what: string; since: number } | null;
+  /** 📦 What this gate's loader robots do with it (gateLoader.ts). */
+  loader: LoaderMemory;
   /** The stay of a checkpoint this keeper wrote that was never acknowledged:
    *  it was published nowhere, and the next session tells every stop what
    *  the ferry's room really holds. */
@@ -1426,6 +1434,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
         portSeen: new Map(),
         settled: new Set(),
         due: null,
+        loader: freshLoaderMemory(),
         unpublished: null,
         repair: false,
         managed: new Set(),
@@ -1710,6 +1719,36 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     return true;
   };
 
+  /** 📦 One thing that the loader robots do between this room and the ferry's, if there is any. Without
+   *  a `look` they only finish what they have on their way. */
+  const load = (w: Watch, ferry: DepartureFerry, look: FerryLook | null, holds: boolean, sameStation: (stop: RouteStop, roomId: string) => boolean, now: number): void => {
+    const [session, doc] = [w.session!, safe(deps.doc, null)];
+    if (!doc) return;
+    const { step } = loaderAt({
+      here: { room, doc }, ship: { room: w.ship, doc: session.doc, name: ferry.name },
+      route: look?.view.route ?? null, flight: look?.view.flight ?? null, dockedAt: holds && look?.port?.paired ? look.port.dockedAt ?? 0 : null, sameStation,
+      mayTake: !look?.view.old && !look?.view.towing, memory: w.loader,
+      others: [...watches.values()].filter((other) => other !== w).map(({ ship, loader }) => ({ ship, memory: loader })), now,
+    });
+    if (!step) return;
+    const { what } = step;
+    if (w.loader.due?.what !== what) w.loader.due = { what, since: now };
+    if (now - w.loader.due.since < safe(deps.later, NO_LATER).write) return;
+    w.loader.due = null;
+    const since = Y.encodeStateVector(session.doc);
+    step.write();
+    if (step.in === 'here') return;
+    // The next thing is done once the ferry's room holds this.
+    w.busy = true;
+    const gen = generation;
+    void session.confirm(since, GATE_ACK_MS).then((ok) => {
+      if (gen !== generation) return;
+      w.busy = false;
+      if (ok) w.ackBackoffMs = 0;
+      else unacked(w, false);
+    });
+  };
+
   /** One in-session step for one watch: `gates` are the auto-dock gates,
    *  `retired` the ones switched off since with something left to settle.
    *  `ferry` is null when its entry here no longer calls here by the watch's
@@ -1758,7 +1797,12 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       }
       w.unpublished = null;
     }
-    if (!isRouteRunning(news.route)) return;
+    const sameStation = safe(deps.sameStation, null)
+      ?? ((stop: RouteStop, roomId: string) => roomId === stop.berth.roomId);
+    if (!isRouteRunning(news.route)) {
+      load(w, ferry, null, false, sameStation, now);
+      return;
+    }
     // A newer route on another port than the entry here names (the refresh
     // above tells this board, and a watch on that port takes over): the
     // berthing and the gates' claims are this watch's port's, so nothing is
@@ -1769,8 +1813,6 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     // casts it off, nor writes its stay, meanwhile (as a rider's keeper
     // stands aside: routeKeeper.ts). The gate still follows its port (1.).
     if (castOffHoldIn(session.doc.getMap(SHIP_MAP), now)) return;
-    const sameStation = safe(deps.sameStation, null)
-      ?? ((stop: RouteStop, roomId: string) => roomId === stop.berth.roomId);
     const look = ferryLook({
       doc: session.doc,
       capacity,
@@ -1779,6 +1821,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       memory: w.memory,
       towing: safe(() => deps.towing?.(w.ship, now) === true, false),
       old: mayBeOld(w.openedAt > now ? woke : Math.max(w.openedAt, woke), now, () => safe(() => deps.othersKeep?.(w.ship, session.doc) === true, false)),
+      room: w.ship,
       cache: w.ferryCache,
     });
     if (!look) return;
@@ -1809,6 +1852,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
         if (move.why === 'overlap') {
           safe(() => deps.note?.(move.gate.doorId, `Can't dock ${ferry.name} here: it would overlap ${move.module}.`, 'bad'), undefined);
         }
+        load(w, ferry, look, gates.some((g) => holdsDock(look.port, near(g.doorId))), sameStation, now);
         return;
       case 'write': {
         const what = JSON.stringify([move.why, route.startedAt, move.entry.legSeq]);
@@ -2041,7 +2085,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     // paused, ended or finished, none would, and a dock its port holds alone
     // to one of these gates would stay (gateFixes takes it or lets it go).
     const probing = unprobed && !(admitting && !!look?.f && !look.f.paused && look.f.ended === null);
-    if (!unsettled && !probing && !(look && gateSessionWanted(look, now))) {
+    const loading = safe(() => loaderWants({ doc: deps.doc?.(), ship: w.ship, route: ferry?.route ?? null, look, memory: w.loader, now }), false);
+    if (!unsettled && !probing && !loading && !(look && gateSessionWanted(look, now))) {
       hangUp(w);
       return true;
     }

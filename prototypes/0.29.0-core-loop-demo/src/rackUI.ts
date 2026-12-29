@@ -26,7 +26,7 @@ import type { RackPage } from './rackPanel';
 import { bayOf } from './racks';
 import { inRack } from './racksHere';
 import { asShare, newest } from './warehouse';
-import { logsOf, shareNoted, usersNoted } from './warehouseDoc';
+import { isMarkedOut, logsOf, markOut, shareNoted, usersNoted } from './warehouseDoc';
 import { askShare, letUse, mayUse, noteAtRack, roomsShare } from './warehouseHere';
 
 export interface RackUIDeps {
@@ -66,7 +66,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
         crates: new Map([...inRack(itemId)].map(([no, id]) => [no, crateOf(id) ?? null])),
         me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'),
         due: oreTotal(dueOf(cargo(held), around).ore), quote: quoteFor(cargo(held), around), uses: mayUse(edits),
-        edits, who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
+        edits, out: isMarkedOut(itemId), who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
         log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), refused,
       });
     },
@@ -81,6 +81,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
         putIn(bayOf(itemId, Number(no)), quote);
       }
       else if (verb === 'new') putNew(Number(of));
+      else if (verb === 'out') { if (around.editsRoom()) markOut(itemId, of === 'yes'); }
       else if (verb === 'share') askShare(asShare(Number(of)), around.editsRoom());
       else if (verb === 'for') {
         const who = whoIsMeant(of, people(), usersNoted());

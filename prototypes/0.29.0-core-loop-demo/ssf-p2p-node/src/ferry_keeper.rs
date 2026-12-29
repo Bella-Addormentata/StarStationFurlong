@@ -101,12 +101,13 @@ impl Kind {
     fn reads(self) -> &'static [&'static str] {
         match self {
             Kind::Gate => &[
-                "atlas", "departures", "doorLayout", "doorPolicy", "doors", "exterior", "ferryBerths", "floorPlan", "furniture",
-                "moduleBuild", "roomInfo", "ship", "shipSummaries", "stationKeeping", "stationMoves", "stationSummaries",
+                "atlas", "crates", "departures", "doorLayout", "doorPolicy", "doors", "exterior", "ferryBerths", "floorPlan", "furniture",
+                "hauls", "moduleBuild", "moves", "racks", "robot", "roomInfo", "ship", "shipSummaries", "stationKeeping", "stationMoves",
+                "stationSummaries", "swaps",
             ],
             Kind::Ferry => &[
-                "doorLayout", "doorPolicy", "doors", "exterior", "furniture", "moduleBuild", "ship", "stationKeeping", "stationMoves",
-                "stationSummaries",
+                "crates", "doorLayout", "doorPolicy", "doors", "exterior", "floorPlan", "furniture", "hauls", "moduleBuild", "moves",
+                "oreRobots", "players", "racks", "roomInfo", "ship", "stationKeeping", "stationMoves", "stationSummaries", "swaps",
             ],
             Kind::Stop => &["departures"],
         }
@@ -115,8 +116,8 @@ impl Kind {
     /// The ones that take a write of the keeper's: `WRITES` in the bundle.
     fn writes(self) -> &'static [&'static str] {
         match self {
-            Kind::Gate => &["departures", "doors", "ferryBerths"],
-            Kind::Ferry => &["doors", "ship"],
+            Kind::Gate => &["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves"],
+            Kind::Ferry => &["crates", "doors", "furniture", "hauls", "moves", "ship"],
             Kind::Stop => &["departures"],
         }
     }
@@ -267,6 +268,11 @@ impl Copy {
                         map.insert(&mut txn, *key, any_of(value));
                     }
                     None => {
+                        // (Nothing is written where something is only deleted, and whoever moves the
+                        // same piece just then would have the last word: movesDoc.ts.)
+                        if *name == "furniture" {
+                            map.insert(&mut txn, *key, Any::Null);
+                        }
                         map.remove(&mut txn, key);
                     }
                 }
@@ -854,6 +860,30 @@ mod tests {
             assert_eq!(copy.land(&doc, &cells(json)), None, "{json}");
         }
         assert_eq!(at(&doc, "doors", "east").as_deref(), Some(r#"{"n":9}"#));
+    }
+
+    #[test]
+    fn a_crate_that_a_robot_takes_away_is_gone_or_moved_and_never_both() {
+        // Somebody moves the crate at the same moment, on another computer: the one of the two
+        // whose client id is higher has the last word, as everywhere in a room, with every copy alike.
+        for (node, page, stays) in [(9, 5, false), (5, 9, true)] {
+            let (doc, elsewhere) = (Doc::with_client_id(node), Doc::with_client_id(page));
+            let first = Doc::with_client_id(1);
+            put(&first, "furniture", "crate", Some("1"));
+            for doc in [&doc, &elsewhere] {
+                take_in(doc, &first.transact().encode_diff_v1(&yrs::StateVector::default()));
+            }
+            let mut copy = Copy::new(FERRY, Kind::Ferry);
+            copy.news(&doc.transact()).unwrap();
+            let gone = copy.land(&doc, &[vec!["furniture".into(), "crate".into()]]).unwrap().unwrap();
+            put(&elsewhere, "furniture", "crate", Some("2"));
+            let moved = elsewhere.transact().encode_diff_v1(&yrs::StateVector::default());
+            take_in(&doc, &moved);
+            take_in(&elsewhere, &gone);
+            for doc in [&doc, &elsewhere] {
+                assert_eq!(at(doc, "furniture", "crate").as_deref(), stays.then_some("2"), "node {node}, page {page}");
+            }
+        }
     }
 
     /// The whole way: the rooms' docs, a keeper for each station in a worker

@@ -93,6 +93,8 @@
  */
 
 import type * as Y from 'yjs';
+import { asCargoOrders } from './cargoOrders';
+import type { CargoOrders } from './cargoOrders';
 import type { DoorWall } from './doorLayoutDoc';
 import { isGateNumber } from './doorPolicy';
 import { isAcceptableDoorKey } from './doorsDoc';
@@ -154,8 +156,9 @@ export interface RouteBerth {
   anyGate: boolean;
 }
 
-/** One stop of a route. */
-export interface RouteStop {
+/** One stop of a route, 📦 with what is unloaded and loaded there where that isn't standard
+ *  (cargoOrders.ts). Additive: an older client leaves it out, also of a route that it saves. */
+export interface RouteStop extends CargoOrders {
   /** For the editor's flags and the reader's stop check only. */
   stationId: string;
   name: string;
@@ -243,6 +246,9 @@ export interface DockCheckpoint extends CheckpointCommon {
   pilot?: RoutePilot;
   /** 🧭 RESUME: the ship came back to the route here. */
   resume?: true;
+  /** 📦 It stays on until it is full (cargoOrders.ts), and has waited for that since then. Additive:
+   *  an older reader goes by the departure alone, which is as good. */
+  loads?: number;
 }
 /** 🚀 Why a stay is skipped, for the robot captain's line (design §4):
  *  every gate `gone` (the berth door or its port was removed), every gate
@@ -378,6 +384,7 @@ export function routeStopFromWire(v: unknown): RouteStop | null {
   }
   return {
     stationId: v.stationId, name: v.name, planetId: v.planetId, orbitSlot: slot, ...(orbit ? { orbit } : {}), berth, waitSecs: wait,
+    ...asCargoOrders(v),
   };
 }
 
@@ -436,6 +443,7 @@ export function routeToWire(route: ShipRoute): Record<string, unknown> {
         anyGate: s.berth.anyGate,
       },
       waitSecs: s.waitSecs,
+      ...asCargoOrders(s),
     })),
     shape: route.shape,
     shipPort: route.shipPort,
@@ -531,6 +539,7 @@ export function checkpointFromWire(kind: CheckpointKind, legSeq: number, v: unkn
         kind, ...common, stayStart: v.stayStart, departAt: v.departAt as number, arriveAt: v.arriveAt as number,
         ...(v.pilot !== undefined ? { pilot: v.pilot as RoutePilot } : {}),
         ...(v.resume === true ? { resume: true as const } : {}),
+        ...(isTime(v.loads) && v.loads <= v.at ? { loads: v.loads } : {}),
       };
     }
     case 'skip': {
