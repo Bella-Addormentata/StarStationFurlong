@@ -1,8 +1,9 @@
 /**
  * 🚀 The pages of the VENTURES app about companies: which ones the player is in, and for each one whose
- * its shares are, who manages it, what its shareholders are asked, who may do what in its modules, and
- * which modules those are. What they show is in the company's signed book (companyBook.ts); what the
- * player taps is a line that their key signs into it (companyBooks.ts).
+ * its shares are, who manages it, what its shareholders are asked, who may do what in its modules, which
+ * modules those are, and what is in its stores here (companyStores.ts). What they show is in the
+ * company's signed book (companyBook.ts); what the player taps is a line that their key signs into it
+ * (companyBooks.ts).
  *
  * HTML goes out and taps come in, by name: main.ts has the screen. So all of it can be tested without
  * one, by companyView.test.ts.
@@ -10,13 +11,17 @@
 
 import {
   ASKED_FOR, HIRED_AFTER, NAME_MAX, NEEDS, RIGHTS, SHARES,
-  askToFire, askToHire, found, giveShares, lend, letDo, managerOf, sayYes,
+  askToFire, askToHire, found, giveShares, lend, letDo, managerOf, rightsWords, sayYes,
   type Ask, type Company, type Line, type Me, type Right, type Written,
 } from './companyBook';
 import { companyBook, companyHere, companyLink, isOpen, lookedFor, myCompanies, sign } from './companyBooks';
+import { allowanceIn, storesHere, storesLog } from './companyStores';
+import { cargoList } from './cargo';
 import { contactFingerprint, listContacts } from './contacts';
 import { getIdentityPub } from './keypair';
 import { agoWords } from './marketList';
+import { listed, moreOre, noOre } from './ore';
+import { storesWords } from './storesPanel';
 import { forgetStake, oldStakes, removeVenture, ventureRecord } from './ventures';
 
 /** What the pages have to know of where the player is. */
@@ -68,6 +73,10 @@ let open = '';
 /** What asks once more before it is signed, as nobody can take it back. */
 let sure: { tap: string; ask: string } | null = null;
 let note = '';
+/** Whom the player is about to say an amount for, that they may take out of its stores in a day: their key, or ''. */
+let amountFor = '';
+/** …one of these. */
+const AMOUNTS_A_DAY: readonly number[] = [10, 50, 200];
 /** What is in the fields, by their ids. */
 const typed = new Map<string, string>();
 
@@ -78,7 +87,7 @@ export function closeCompany(): void {
 }
 function forget(): void {
   sure = null;
-  note = '';
+  note = amountFor = '';
   typed.clear();
 }
 /** Is it one of these pages' own fields? */
@@ -113,7 +122,7 @@ const nameOf = ({ names }: Company, key: string): string => listContacts().find(
 const who = (company: Company, key: string): string =>
   `${isMe(key) ? '⭐' : '👤'} ${esc(nameOf(company, key))}${isMe(key) ? ' (you)' : ''} ${faint(esc(contactFingerprint(key)))}`;
 const sharesWords = (n: number): string => `${n} share${n === 1 ? '' : 's'}`;
-const can = (rights: readonly Right[]): string => RIGHTS.filter(({ right }) => rights.includes(right)).map(({ name }) => name).join(' and ');
+const can = (rights: readonly Right[]): string => listed(RIGHTS.filter(({ right }) => rights.includes(right)).map(({ name }) => name));
 const whenWords = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** Everybody the player can name: who is in it, who was in this room, their contacts. */
@@ -222,6 +231,7 @@ export function companyPage(here: Here): string | null {
     sharesPart(company, here),
     managersPart(company, here),
     mayPart(company, here),
+    storesPart(company),
     modulesPart(company, here),
     linkPart(company),
   ].join('');
@@ -261,19 +271,43 @@ function managersPart(company: Company, here: Here): string {
   return `${heading('MANAGERS')}
     ${rows.length ? rows.join('') : small('Nobody manages it now.')}
     ${mine ? fields(pick('company-hire', company, here, (key) => company.managers.some(({ who: is }) => is === key), [[getIdentityPub(), `${here.myName} (you)`]]), button('APPOINT', { act: 'hire' })) : ''}
-    ${small(`They may do everything in the company's modules, and say who else may do what. ${NEEDS.hire} of ${SHARES} shares appoint one, which counts after ${HIRED_AFTER / 3_600_000} hours, and ${NEEDS.fire} remove one at once.`)}`;
+    ${small(`They may do everything in the company's modules and with its crates, and say who else may do what. ${NEEDS.hire} of ${SHARES} shares appoint one, which counts after ${HIRED_AFTER / 3_600_000} hours, and ${NEEDS.fire} remove one at once.`)}`;
 }
 
 function mayPart(company: Company, here: Here): string {
   const now = Date.now();
   const isManager = managerOf(company, getIdentityPub(), now) !== undefined;
   const manages = (key: string): boolean => managerOf(company, key, now) !== undefined;
-  const rows = [...company.may].filter(([key, { rights }]) => rights.length && !manages(key)).map(([key, { rights }]) =>
-    line(who(company, key), isManager ? RIGHTS.map(({ right, name }) => button(`${rights.includes(right) ? '✓' : '✗'} ${name}`, { act: 'let', who: key, right }, rights.includes(right) ? GREEN : '')).join('') : can(rights)));
+  const all = [...company.may].filter(([key, { rights }]) => rights.length && !manages(key));
+  const rows = all.map(([key, may]) => {
+    const has = (right: Right): boolean => may.rights.includes(right);
+    return line(who(company, key), isManager ? '' : rightsWords(may)) + (isManager ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">${RIGHTS.map(({ right, name }) =>
+      button(`${has(right) ? '✓' : '✗'} ${name}${right === 'stores' && has(right) ? ` ${may.day} A DAY` : ''}`, { act: 'let', who: key, right }, has(right) ? GREEN : '')).join('')}</div>` : '') + amounts(key);
+  });
+  /** To say how much, once they tapped STORES for somebody. */
+  function amounts(key: string): string {
+    if (!isManager || !key || key !== amountFor) return '';
+    const day = company.may.get(key)?.day ?? 0;
+    return `${small(`How many units can ${esc(people(company, here).get(key) ?? nameOf(company, key))} take out of its crates in a day?`)}
+      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">${[0, ...AMOUNTS_A_DAY].map((units) => button(units ? String(units) : 'NONE', { act: 'day', who: key, id: String(units) }, units === day ? GREEN : '')).join('')}</div>`;
+  }
   return `${heading('WHO MAY DO WHAT')}
-    ${rows.length ? rows.join('') : small('Nobody but the managers may do anything in its modules yet.')}
+    ${rows.length ? rows.join('') : small('Nobody but the managers may do anything yet.')}
     ${isManager ? fields(pick('company-let', company, here, (key) => manages(key) || (company.may.get(key)?.rights.length ?? 0) > 0), ...RIGHTS.map(({ right, name }) => button(`+ ${name}`, { act: 'let', right }))) : ''}
+    ${all.some(([key]) => key === amountFor) ? '' : amounts(amountFor)}
     ${small(RIGHTS.map(({ name, says: what }) => `<b>${name}</b>: ${what}.`).join(' '))}`;
+}
+
+/** So much of what was done with its crates here is shown. */
+const LOG_SHOWN = 6;
+function storesPart(company: Company): string {
+  const [crates, { day, left }, now] = [storesHere(company.id), allowanceIn(company), Date.now()];
+  const has = cargoList(crates.reduce((sum, { ore }) => moreOre(sum, ore), noOre()));
+  const mine = day === 0 || day === Infinity ? '' : ` You can take ${left} of ${day} units out of them today.`;
+  return `${heading('STORES')}
+    ${crates.length ? line(`📦 ${crates.length === 1 ? 'One crate' : `${crates.length} crates`} here`, esc(has || 'empty')) + (mine && small(mine)) : small('No crate of its stands in this room.')}
+    ${storesLog(company.id).slice(0, LOG_SHOWN).map((done) => small(`${esc(storesWords(done, getIdentityPub()))}, ${agoWords(done.at, now)}`)).join('')}
+    ${small('Walk up to a crate of yours to make it the company\'s, with what is in it. Its managers carry it, and take out what they like. Everybody can put something in.')}`;
 }
 
 function modulesPart(company: Company, here: Here): string {
@@ -324,6 +358,7 @@ function trySigning(tap: string, { written, ask, done }: Signing): string | null
   note = 'error' in result ? result.error : done;
   if (!('id' in result)) return null;
   typed.clear();
+  amountFor = '';
   return result.id;
 }
 
@@ -331,6 +366,10 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
   const name = (of: string): string => people(company, here).get(of) ?? (isMe(of) ? here.myName : nameOf(company, of));
   const key4 = (of: string): string => `${name(of)} (key ${contactFingerprint(of)})`;
   const mine = company.shares.get(getIdentityPub()) ?? 0;
+  const letting = (of: string, rights: readonly Right[], day: number): Signing => ({
+    written: letDo(company, me(), of, name(of), rights, day),
+    done: rights.length ? `${name(of)} has ${rightsWords({ rights, day })} now.` : `${name(of)} may do nothing in it any more.`,
+  });
   /** What comes of it if all of the player's say yes, and of what they still can say. */
   const votes = (needs: number, before = 0): string => (before + mine >= needs ? 'That decides it.' : `That is ${before + mine} of the ${needs} it takes, so others have to say yes as well.`);
   switch (act) {
@@ -369,9 +408,18 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
     }
     case 'let': {
       const of = key || (typed.get('company-let') ?? '');
-      const has = company.may.get(of)?.rights ?? [];
-      const rights = has.includes(right as Right) ? has.filter((one) => one !== right) : [...has, right as Right];
-      return { written: letDo(company, me(), of, name(of), rights), done: rights.length ? `${name(of)} may ${can(rights)} now.` : `${name(of)} may do nothing in its modules any more.` };
+      const { rights: has = [], day = 0 } = company.may.get(of) ?? {};
+      if (right === 'stores' && of) {
+        sure = null;
+        note = '';
+        amountFor = amountFor === of ? '' : of;
+        return null;
+      }
+      return letting(of, has.includes(right as Right) ? has.filter((one) => one !== right) : [...has, right as Right], day);
+    }
+    case 'day': {
+      const [day, others] = [Number(id), (company.may.get(key)?.rights ?? []).filter((one) => one !== 'stores')];
+      return letting(key, day ? [...others, 'stores'] : others, day);
     }
     case 'lend': {
       if (!here.mine || !here.deed) return null;
@@ -425,7 +473,7 @@ export function companyTap(data: Readonly<Record<string, string | undefined>>, h
       });
       if (!co) return;
       // They could build and fly before, too.
-      for (const [key, , as] of split) if (!isMe(key)) trySigning('', { written: letDo(companyBook(co)!, me(), key, as, RIGHTS.map(({ right }) => right)), done: note });
+      for (const [key, , as] of split) if (!isMe(key)) trySigning('', { written: letDo(companyBook(co)!, me(), key, as, ['build', 'fly']), done: note });
       if (here.mine && here.deed) trySigning('', { written: lend(companyBook(co)!, me(), here.room, here.name, here.deed, true), done: `Its book is signed, and ${here.name} is lent to it. Lend it the other modules that it had, each from inside.` });
       removeVenture();
       forgetStake(old.id);

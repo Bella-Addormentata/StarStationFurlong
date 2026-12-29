@@ -28,7 +28,7 @@ import { sha512 } from '@noble/hashes/sha512';
 import { bytesToHex } from '@noble/hashes/utils';
 import type * as Y from 'yjs';
 import {
-  ASKED_FOR, RIGHTS, asLine, byTime, isIn, isWritten, lineBytes, lineId, mayDo, readBook, signLine,
+  ASKED_FOR, asLine, byTime, isIn, isWritten, lineBytes, lineId, mayDo, readBook, rightsWords, signLine,
   type Company, type Line, type Right, type Written,
 } from './companyBook';
 import { getIdentityPub, signIdentity } from './keypair';
@@ -431,8 +431,8 @@ export function companyNews(now = Date.now()): CompanyNews[] {
     }
     const mine = may.get(me);
     if (mine && mine.by !== me && !managers.some(({ who, from }) => who === me && from <= now)) {
-      const can = RIGHTS.filter(({ right }) => mine.rights.includes(right)).map((right) => right.name).join(' and ');
-      news.push({ id: mine.id, text: can ? `🚀 ${called(mine.by)} lets you ${can} in the modules of ${name}.` : `🚀 ${called(mine.by)} took back what you could do in the modules of ${name}.` });
+      const can = rightsWords(mine);
+      news.push({ id: mine.id, text: can ? `🚀 ${called(mine.by)} says what you may do in ${name}: ${can}.` : `🚀 ${called(mine.by)} took back what you could do in ${name}.` });
     }
     return news;
   });

@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 
 const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { payOf, pickUp, quoteFor, setDown, settleMoves, type Around, type Down } from './armsHere';

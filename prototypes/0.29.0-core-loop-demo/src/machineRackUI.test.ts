@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann', getDefaultRoomId: () => 'home' }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 
 import { quoteFor } from './armsHere';
 import { bindCratesDoc } from './cratesDoc';

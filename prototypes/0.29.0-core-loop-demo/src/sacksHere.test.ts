@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 
 const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import { CRATE_LIMIT, MAX_CRATES, isSack, noCount } from './crates';
 import { bindCratesDoc, crateOf, crates, isFullOfCrates, noteCrateCount, unitsInCrates, writeCrate } from './cratesDoc';
