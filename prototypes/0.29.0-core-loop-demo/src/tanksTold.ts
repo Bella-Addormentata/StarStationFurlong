@@ -5,7 +5,9 @@
  * A game that is there works it out of a good many things: what the engine burnt, who breathes,
  * what the station's other modules say of their water. One next door has a copy of the room's
  * records, and little of all that. So the games in a module that has a door to another write down
- * what they see, in the `taps` map (tapsDoc.ts):
+ * what they see, in the `taps` map (tapsDoc.ts), and so do those in one of a station's with a gate:
+ * ⛽ a ship that docks there and fills up by itself goes by it (autoRefuel.ts), and there may be
+ * nobody in there by then.
  *
  *   `tanks` → { <fluid>: [has, holds, room, knew] }: what is in the tanks for it, what they hold,
  *             how much more goes in, and how much was ever poured in there by then, less what was
@@ -28,10 +30,13 @@
 import type * as Y from 'yjs';
 import { airHere } from './airState';
 import { moreCount, noCount, type CrateCount } from './crates';
+import { routeRulesTanksIn, tankCapacityIn } from './ferryDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { allTanks } from './gasCanHere';
+import { FREE_FUEL } from './iceFuel';
+import { iceFuelMadeIn } from './iceFuelDoc';
 import { noOre } from './ore';
-import { PROPELLANTS } from './propellants';
+import { PROPELLANTS, ofEach, type OfEach } from './propellants';
 import { routeRulesFlightNow } from './shipRoute';
 import { allTapsIn, noteTanksWord, noteTapsIn, tanksWord, tanksWordIn, tapped, tapsIn } from './tapsDoc';
 import { allCanned, allCannedIn, cannedIn, noteCannedIn, waterVisit } from './waterDoc';
@@ -91,6 +96,17 @@ export function tanksThere(doc: Y.Doc): TanksThere[] | null {
   });
 }
 
+/** ⛽ How much of the hydrogen there, and of the oxygen, may go out: what somebody who may edit that
+ *  module could fill cans with (gasCanHere.ts), by a copy of its records. */
+export function toSpare(doc: Y.Doc): OfEach {
+  const tanks = routeRulesTanksIn(doc) ? [] : tanksThere(doc) ?? [];
+  const [free, made, poured] = [Math.min(FREE_FUEL, tankCapacityIn(doc)), iceFuelMadeIn(doc), pouredOver(doc)];
+  return ofEach((one) => {
+    const there = tanks.find(({ kind }) => kind === one);
+    return Math.max(0, Math.floor(Math.min((there?.has ?? 0) - free, made + poured(one))));
+  });
+}
+
 /** How much a module has down of what one pack's player ever took out of its tanks ('in', as into a
  *  can) and poured into them, 💧 water too, by a copy of its records… */
 export const fluidsIn = (doc: Y.Doc, pack: string): CrateCount => {
@@ -126,8 +142,8 @@ const APART_MS = 10_000;
 let telling = { visit: 0, from: 0, due: null as number | null };
 
 /** Write down what this module's tanks have, if it isn't: once a second (main.ts tendBuilds).
- *  `door`: is there one to another module? `leaves`: does the player go now? Then they don't wait:
- *  there may be nobody else to do it. `now` is of a clock that nobody sets. */
+ *  `door`: is there one to another module, or a gate for ships? `leaves`: does the player go now?
+ *  Then they don't wait: there may be nobody else to do it. `now` is of a clock that nobody sets. */
 export function tellTanks(door: boolean, leaves = false, now = performance.now(), wait = waits): void {
   const visit = waterVisit();
   if (telling.visit !== visit) telling = { visit, from: 0, due: null };

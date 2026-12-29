@@ -51,19 +51,23 @@ export function bindIceFuelDoc(doc: Y.Doc): void {
   });
 }
 
-/** All the fuel ever made of ice here. Every entry is walked: these maps are in
- *  another order in another game, so a walk that left off somewhere would leave
- *  out somebody else's ice there. */
+/** All the fuel ever made of ice here. */
 export function iceFuelMade(): number {
   if (!docAlive()) return 0;
-  if (made !== null) return made;
-  made = 0;
-  for (const [key, fuel] of boundDoc!.getMap('iceFuel').entries()) {
-    if (key.startsWith('pack:') && isFuel(fuel)) made += fuel;
+  made ??= iceFuelMadeIn(boundDoc!);
+  return made;
+}
+
+/** …in the module that this is a copy of. Every entry is walked: these maps are in
+ *  another order in another game, so a walk that left off somewhere would leave
+ *  out somebody else's ice there. */
+export function iceFuelMadeIn(doc: Y.Doc): number {
+  let all = 0;
+  for (const [key, fuel] of doc.getMap('iceFuel').entries()) {
+    if (key.startsWith('pack:') && isFuel(fuel)) all += fuel;
   }
   // (More than a meter reads would count as none.)
-  made = Math.min(made, FUEL_METER_MAX);
-  return made;
+  return Math.min(all, FUEL_METER_MAX);
 }
 
 /** How much of it the module has down for one pack. */
