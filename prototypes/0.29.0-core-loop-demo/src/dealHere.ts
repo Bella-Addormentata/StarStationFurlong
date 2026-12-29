@@ -27,13 +27,13 @@ import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { getIdentityPub } from './keypair';
 import { asListing, costOf, entryKey, isOpen, listingKey, type Listing, type Signed } from './market';
-import { endListing, entriesBy, myEntries, onBoardChange, relistLeft } from './marketBoard';
+import { endListing, entriesBy, myEntries, onBoardChange, relistLeft, tellSale } from './marketBoard';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import { exchange, packRoom, readPack, type Leg } from './orePack';
 import { bayWith } from './racksHere';
 import { canCarry, cargoOf, intoThese, isAtCrate, isCargo, isPart, isStock, leftOf, mostOf, outOfThese, soldSince, type Purse } from './stall';
-import { hang, hangsHere, lastOfEach, tell as tellStall } from './stallDoc';
+import { dropSold, dropSoldBefore, hang, hangsHere, lastOfEach, noteSold, soldHere, tell as tellStall } from './stallDoc';
 import { alongIn, alongOut, noteAtRack, noteGiven } from './warehouseHere';
 
 // ── What is for sale here ────────────────────────────────────────────────────
@@ -140,6 +140,7 @@ export async function buyAt(crateId: string, { id, rev, units, ...told }: Wants,
         if (bay) noteAtRack(bay, { did: 'out', crate: from, what });
       }
       noteGiven(done.pack, done.all);
+      noteSold(offer.listing, { good: offer.listing.good, units, against: offer.listing.price.good, cost, at: now });
     });
     return { got: cargoOf(offer.listing.good, units), paid: cargoOf(offer.listing.price.good, cost) };
   });
@@ -243,6 +244,9 @@ export function tendStall(now = Date.now()): void {
     hangUp(now);
   }
   settleSold(now);
+  // The board hears what it went for from the seller's game, whenever that is here. (What is dated ahead
+  // was bought now.)
+  dropSold(soldHere(getIdentityPub()).filter(({ id, no, deal }) => !deal || tellSale(id, no, { ...deal, at: Math.min(deal.at, now) })).map(({ key }) => key));
 }
 
 function hangUp(now: number): void {
@@ -258,6 +262,7 @@ function hangUp(now: number): void {
   const last = new Map([...lastOfEach([...heard, ...here])].filter(([key, entry]) => known.has(key) || isForHere(entry)));
   const isLate = (entry: Signed, by = 0): boolean => entry.until + by <= now;
   hang([...last.values()], here.filter((entry) => entryKey(last.get(listingKey(entry))!) !== entryKey(entry) || isLate(entry, HANGS_ON_MS)));
+  dropSoldBefore(now - HANGS_ON_MS);
   const had = inTime;
   inTime = here.filter((entry) => !isLate(entry)).length;
   if (inTime < had) tellStall();

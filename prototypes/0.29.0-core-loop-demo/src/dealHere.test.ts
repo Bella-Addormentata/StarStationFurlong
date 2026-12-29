@@ -499,6 +499,53 @@ describe('the listing', () => {
   });
 });
 
+describe('what it went for', () => {
+  const told = (one: Trader, good: 'iron' | 'copper' = 'iron') => one.as(() => one.game.market.salesOf(good, good === 'iron' ? 'copper' : 'iron').map(({ seller, units, cost, at: when }) => `${units} for ${cost}${seller === ann.key ? '' : ', of somebody else’s'}, ${Math.round((Date.now() - when) / 60_000)} min ago`).sort());
+  const left = () => ben.rooms.get('store')!.getMap('sales').size;
+
+  it('is on the board as soon as the seller comes by, each sale by the price that was paid', async () => {
+    const crate = ann.crate({ iron: 50 });
+    const id = ann.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 });
+    ann.enter('attic');
+    await Promise.all([open(ann), open(ben)]);
+    await allHear([ann.game, ben.game]);
+    ben.carry({ copper: 40 });
+    ben.meet(ann, 'store');
+    await round(ben);
+    await ben.buy(crate, 6);
+    await pass(5 * 60_000);
+    ann.as(({ market }) => ann.game.market.relist({ id, rev: 1 }, { side: 'sell', good: 'iron', units: 40, price: market.priceOf('copper', 3, 1), least: 1, ...at('store') }, 3));
+    await ben.buy(crate, 4);
+    await allHear([ann.game, ben.game]);
+    ben.tend();
+    await ben.buy(crate, 5);
+    // (A minute goes by each time that the boards hear from each other.)
+    expect([left(), told(ben)]).toEqual([3, []]);
+    ann.enter('store');
+    for (let i = 0; i < 3; i++) await round();
+    await allHear([ann.game, ben.game]);
+    told(ben);
+    await pass(10);
+    expect(told(ben)).toEqual(['4 for 2, 2 min ago', '5 for 15, 1 min ago', '6 for 3, 7 min ago']);
+    expect([told(ann), left(), ben.as(() => ben.game.market.wentFor('copper'))]).toEqual([told(ben), 0, ['iron']]);
+  });
+
+  it('waits in the room while the seller has no board open, for a month at most, and is nothing but a sale', async () => {
+    const crate = ann.crate({ iron: 50 });
+    ann.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 });
+    await round();
+    ben.carry({ copper: 40 });
+    await ben.buy(crate, 6);
+    ben.rooms.get('store')!.getMap('sales').set(`${ann.key}:junk`, { units: 5 });
+    await round();
+    // (What makes no sense is gone at once.)
+    expect([left(), told(ann)]).toEqual([1, []]);
+    await skip(31 * 24 * 60 * 60_000);
+    ben.tend();
+    expect(left()).toBe(0);
+  });
+});
+
 describe('who is cut off', () => {
   it('has bought it or not, and the room hears of it the next time', async () => {
     const crate = ann.crate({ iron: 30 });

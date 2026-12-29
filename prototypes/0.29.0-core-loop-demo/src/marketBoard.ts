@@ -13,6 +13,9 @@
  * there. (A listing they take back stays on it as a note that it is over, so that no other copy of
  * it comes back.)
  *
+ * What goods went for is on it as well, in the document's 'sales' map: a line for each sale, signed by
+ * the seller's game (marketSales.ts). Nobody puts those back.
+ *
  * Players who are BLOCKed (chatRooms.ts) have nothing on this player's board.
  *
  * Pinned by marketBoard.test.ts, and with several games by marketRandom.test.ts.
@@ -25,10 +28,12 @@ import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
   LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
-  type Board, type Entry, type Listing, type Signed, type Terms,
+  type Board, type Entry, type GoodKind, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
+import { asSale, pairIn, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Deal, type Sale } from './marketSales';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
+import { signedOnce } from './signedOnce';
 
 const DAY = 24 * 60 * 60_000;
 
@@ -41,6 +46,7 @@ function boardOf(region: string): { id: string; nodeKeyB64: string } {
 const BOARD = boardOf('all');
 export const BOARD_ID = BOARD.id;
 const ENTRIES = 'entries';
+const SALES = 'sales';
 
 // ── What this player listed ──────────────────────────────────────────────────
 
@@ -133,6 +139,9 @@ interface Session {
   error: string;
   open: Awaited<ReturnType<BoardTransport>> | null;
   map: Y.Map<unknown> | null;
+  /** What goods went for, and whether it has changed since it was tidied. */
+  sales: Y.Map<unknown> | null;
+  newSales: boolean;
   /** What was found under each key, and the entry it is, or null for none. */
   read: Map<string, { raw: unknown; entry: Signed | null }>;
   /** The keys that are still to be looked at. */
@@ -189,7 +198,7 @@ export function openBoard(): Promise<void> {
   if (session?.state === 'live') return Promise.resolve();
   if (opening) return opening;
   const s: Session = {
-    state: 'connecting', error: '', open: null, map: null, read: new Map(), unread: new Set(), reading: false, whole: false,
+    state: 'connecting', error: '', open: null, map: null, sales: null, newSales: true, read: new Map(), unread: new Set(), reading: false, whole: false,
     view: null, viewAt: 0, shown: null, putAt: new Map(), stop: () => {},
   };
   session = s;
@@ -200,11 +209,18 @@ export function openBoard(): Promise<void> {
     const map = open.doc.getMap<unknown>(ENTRIES);
     const heard = (event: Y.YMapEvent<unknown>): void => read(s, event.keysChanged);
     map.observe(heard);
+    const sales = open.doc.getMap<unknown>(SALES);
+    const sold = (): void => {
+      s.newSales = true;
+      tell();
+    };
+    sales.observe(sold);
     const timer = setInterval(() => tend(s), TEND_EVERY_MS);
-    Object.assign(s, { state: 'live', open, map });
+    Object.assign(s, { state: 'live', open, map, sales });
     s.stop = () => {
       clearInterval(timer);
       map.unobserve(heard);
+      sales.unobserve(sold);
       void open.close();
     };
     void open.lost?.then(() => fail(s, 'LINK LOST'));
@@ -220,7 +236,7 @@ export function openBoard(): Promise<void> {
 function fail(s: Session, error: string): void {
   if (session !== s) return;
   s.stop();
-  session = { ...s, state: 'offline', error, open: null, map: null, view: null, read: new Map(), unread: new Set(), whole: false, stop: () => {} };
+  session = { ...s, state: 'offline', error, open: null, map: null, sales: null, view: null, read: new Map(), unread: new Set(), whole: false, stop: () => {} };
   tell();
 }
 
@@ -316,10 +332,10 @@ async function readOn(s: Session): Promise<void> {
 }
 
 /** Did its seller sign this? */
-export async function isSigned(entry: Signed): Promise<boolean> {
-  const bytes = entryBytes(entry);
-  const quick = await fastStrictCheck(entry.seller, bytes, entry.sig);
-  return quick ?? verifyIdentityStrict(entry.seller, bytes, entry.sig);
+export const isSigned = (entry: Signed): Promise<boolean> => isSignedBy(entry.seller, entryBytes(entry), entry.sig);
+
+async function isSignedBy(seller: string, bytes: Uint8Array, sig: string): Promise<boolean> {
+  return (await fastStrictCheck(seller, bytes, sig)) ?? verifyIdentityStrict(seller, bytes, sig);
 }
 
 /** Clear away what is over, and put back what is missing of this player's own; once all is read, as
@@ -330,6 +346,11 @@ function tend(s: Session): void {
   const board = look(s, now);
   const mine = myEntries();
   keep(mine);
+  if (s.newSales && s.sales) {
+    const over = salesToDrop(s.sales.entries(), now, board.rightClock);
+    if (over.length) s.open.doc.transact(() => { for (const key of over) s.sales!.delete(key); });
+    s.newSales = false;
+  }
 
   // (Not what others would clear away again for its date.)
   const back = mine.filter((entry) => !s.map!.has(entryKey(entry)) && entry.until > now && !isTooFar(entry, now)
@@ -344,6 +365,33 @@ function tend(s: Session): void {
     for (const key of clear) s.map!.delete(key);
   });
 }
+
+// ── What goods went for ──────────────────────────────────────────────────────
+
+const signedSales = signedOnce({
+  map: () => session?.sales ?? null, read: asSale, isGood: async (sale: Sale) => isSignedBy(sale.seller, saleBytes(sale), sale.sig), done: tell,
+});
+
+/** Tell everybody what so much of a listing of this player's went for. False while the board isn't open:
+ *  then nobody has heard of it. */
+export function tellSale(id: string, no: string, deal: Deal): boolean {
+  if (!session?.sales) return false;
+  const told = { seller: getIdentityPub(), id, no, ...deal };
+  const sale: Sale = { ...told, sig: signIdentity(saleBytes(told)) };
+  signedSales.known(sale);
+  session.sales.set(saleKey(sale), sale);
+  return true;
+}
+
+/** What went for each other of these two goods, as far as it was looked at by now, but for sales of who
+ *  is BLOCKed. */
+export function salesOf(one: GoodKind, other: GoodKind): Sale[] {
+  const [map, pair, blocked] = [session?.sales, pairOf(one, other), new Set(listBlocked())];
+  return map ? [...map.keys()].filter((key) => pairIn(key) === pair).flatMap((key) => signedSales.at(key, map.get(key)) ?? []).filter(({ seller }) => !blocked.has(seller)) : [];
+}
+
+/** The goods that this one went for, the most often first. */
+export const wentFor = (good: GoodKind): GoodKind[] => soldAgainst(session?.sales?.keys() ?? [], good);
 
 // ── Listing something ────────────────────────────────────────────────────────
 

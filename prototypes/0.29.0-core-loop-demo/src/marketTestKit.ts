@@ -161,6 +161,10 @@ export class Game {
     this.take(Y.encodeStateAsUpdate(from.node));
   }
 
+  /** What goods went for. */
+  get sales(): Y.Map<unknown> {
+    return this.node.getMap('sales');
+  }
   get entries(): Y.Map<unknown> {
     return this.node.getMap('entries');
   }

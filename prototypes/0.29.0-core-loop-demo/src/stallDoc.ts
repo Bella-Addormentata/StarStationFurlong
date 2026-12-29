@@ -4,7 +4,11 @@
  *   `<seller>:<id>:<rev>`, `<seller>:<id>:over` → an entry, filed as on the market's board
  *                                                 (market.ts entryKey)
  *
- * They are copies, and nobody has to trust who brought them: a listing is good by its seller's
+ * `sales` map: what was sold here, until the seller's game has told the board of it (dealHere.ts).
+ *
+ *   `<seller>:<id>:<sale>` → how much of what went for how much of what, and when (marketSales.ts Deal)
+ *
+ * The listings are copies, and nobody has to trust who brought them: a listing is good by its seller's
  * signature alone, which is checked here once for each. So any game that has heard of one, or that one is
  * over, may hang it here (dealHere.ts), and whoever comes in without the board knows as much.
  *
@@ -14,11 +18,10 @@
 import type * as Y from 'yjs';
 import { asEntry, entryKey, listingKey, outdoes, type Signed } from './market';
 import { isSigned } from './marketBoard';
+import { asDeal, isSaleNo, newSaleNo, type Deal } from './marketSales';
+import { signedOnce } from './signedOnce';
 
 let boundDoc: Y.Doc | null = null;
-/** What was found of each entry in the map, which is never changed: the entry that it is, null for none, or
- *  'soon' until its signature is checked. */
-const checked = new WeakMap<object, Signed | 'soon' | null>();
 const listeners = new Set<() => void>();
 let changes = 0;
 
@@ -36,6 +39,8 @@ export function tell(): void {
   }
 }
 
+const signed = signedOnce({ map: stallMap, read: asEntry, isGood: isSigned, done: tell });
+
 export function bindStallDoc(doc: Y.Doc): void {
   boundDoc = doc;
   doc.getMap('stall').observe(() => { if (boundDoc === doc) tell(); });
@@ -51,55 +56,11 @@ export function subscribeStall(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The entry that hangs under this key, if its signature was checked by now, and holds. */
-function entryAt(key: string, raw: unknown): Signed | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const known = checked.get(raw);
-  if (known === undefined) {
-    checked.set(raw, 'soon');
-    waiting.push({ key, raw });
-    void checkAll();
-  }
-  return known === 'soon' || !known ? null : known;
-}
-
-/** Those whose signature is to be checked still. */
-const waiting: Array<{ key: string; raw: object }> = [];
-let isChecking = false;
-
-/** Check them one by one, for a few ms at a time, and take down what nobody signed: whoever comes in
- *  next doesn't have to look at it then, however much of that somebody has put here. */
-async function checkAll(): Promise<void> {
-  if (isChecking) return;
-  isChecking = true;
-  let since = performance.now();
-  for (let next = waiting.shift(); next; next = waiting.shift()) {
-    const { key, raw } = next;
-    // (It may be another room by now, or something else in its place.)
-    const isThere = (): boolean => stallMap()?.get(key) === raw;
-    if (!isThere()) {
-      checked.delete(raw);
-      continue;
-    }
-    const entry = asEntry(key, raw);
-    const good = entry !== null && (await isSigned(entry).catch(() => false));
-    checked.set(raw, good ? entry : null);
-    if (!good && isThere()) stallMap()!.delete(key);
-    if (performance.now() - since > SLICE_MS) {
-      await new Promise((go) => setTimeout(go, 0));
-      since = performance.now();
-    }
-  }
-  isChecking = false;
-  tell();
-}
-const SLICE_MS = 8;
-
 /** What hangs here of these players', each as it was signed. (Of nobody else's: anybody can write here,
  *  and to check a signature takes a moment.) */
 export function hangsHere(sellers: ReadonlySet<string>): Signed[] {
   const map = stallMap();
-  return map ? [...map.keys()].filter((key) => sellers.has(key.slice(0, key.indexOf(':')))).flatMap((key) => entryAt(key, map.get(key)) ?? []) : [];
+  return map ? [...map.keys()].filter((key) => sellers.has(key.slice(0, key.indexOf(':')))).flatMap((key) => signed.at(key, map.get(key)) ?? []) : [];
 }
 
 /** The last word on each listing among these: the first that says it, where two say the same revision. */
@@ -116,7 +77,7 @@ export function lastOfEach(entries: Iterable<Signed>): Map<string, Signed> {
  *  The signatures of all of them are known to hold. */
 export function hang(entries: readonly Signed[], down: readonly Signed[]): void {
   const map = stallMap();
-  // (One that has its signature, and says something else, is taken down: `checkAll`.)
+  // (One that has its signature, and says something else, is taken down: signedOnce.ts.)
   const hangs = (entry: Signed): boolean => (map!.get(entryKey(entry)) as Partial<Signed> | null | undefined)?.sig === entry.sig;
   const missing = map ? entries.filter((entry) => !hangs(entry)) : [];
   const gone = map ? down.filter((entry) => map.has(entryKey(entry))) : [];
@@ -124,9 +85,42 @@ export function hang(entries: readonly Signed[], down: readonly Signed[]): void 
   boundDoc!.transact(() => {
     for (const entry of missing) {
       // (It is this very object that is found there then.)
-      checked.set(entry, entry);
+      signed.known(entry);
       map.set(entryKey(entry), entry);
     }
     for (const entry of gone) map.delete(entryKey(entry));
   });
 }
+
+// ── What was sold here ───────────────────────────────────────────────────────
+
+const salesMap = (): Y.Map<unknown> | null => (stallMap() ? boundDoc!.getMap('sales') : null);
+
+/** So much was sold of this listing. */
+export function noteSold({ seller, id }: Pick<Signed, 'seller' | 'id'>, deal: Deal): void {
+  salesMap()?.set(`${listingKey({ seller, id })}:${newSaleNo()}`, { ...deal });
+}
+
+export interface Sold {
+  key: string;
+  id: string;
+  no: string;
+  /** Null where it makes no sense. */
+  deal: Deal | null;
+}
+
+/** What was sold here of this seller's that the board hasn't been told of. */
+export function soldHere(seller: string): Sold[] {
+  return [...(salesMap()?.entries() ?? [])].filter(([key]) => key.startsWith(`${seller}:`)).map(([key, raw]) => {
+    const [, id = '', no = ''] = key.split(':');
+    return { key, id, no, deal: isSaleNo(no) ? asDeal(raw) : null };
+  });
+}
+
+export function dropSold(keys: readonly string[]): void {
+  const map = salesMap();
+  if (map && keys.length > 0) boundDoc!.transact(() => { for (const key of keys) map.delete(key); });
+}
+
+/** Of what was sold here before then, nobody has told the board, and nobody will. */
+export const dropSoldBefore = (at: number): void => dropSold([...(salesMap()?.entries() ?? [])].filter(([, raw]) => !((asDeal(raw)?.at ?? 0) > at)).map(([key]) => key));

@@ -139,6 +139,32 @@ describe("the market's board", () => {
     expect(shown(ann)).toHaveLength(MOST_OPEN);
   });
 
+  it('has what goods went for, by the seller’s word alone, and not of who is blocked', async () => {
+    await Promise.all([open(ann), open(ben)]);
+    const deal = { good: 'iron' as const, units: 10, against: 'copper' as const, cost: 5, at: Date.now() };
+    const sales = (game: Game) => game.run(() => game.market.salesOf('copper', 'iron').map(({ units, cost }) => [units, cost]));
+    expect(ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal))).toBe(true);
+    // (It is one sale, whichever of a seller's computers tells of it.)
+    ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal));
+    ann.run(() => ann.market.tellSale('no listing', 'one-sale', deal));
+    await allHear([ann, ben]);
+    const [[key, line]] = [...ben.sales.entries()] as Array<[string, object]>;
+    expect([ann, ben].map(sales)).toEqual([[[10, 5]], []]);
+    await pass(10);
+    expect([sales(ben), ben.run(() => [ben.market.wentFor('iron'), ben.market.wentFor('ice')])]).toEqual([[[10, 5]], [['copper'], []]]);
+    // What somebody else writes as hers is gone as soon as anybody looks at it.
+    ben.sales.set(key.replace('one-sale', 'two-sale'), { ...line, no: 'two-sale', cost: 500 });
+    sales(ben);
+    await pass(10);
+    expect([sales(ben), [...ben.sales.keys()]]).toEqual([[[10, 5]], [key]]);
+    const { setBlocked } = await ben.run(() => import('./chatRooms'));
+    ben.run(() => setBlocked(ann.key, true));
+    expect(sales(ben)).toEqual([]);
+    // And there is no line of it where nobody is told of any.
+    ann.run(() => ann.market.closeBoard());
+    expect(ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal))).toBe(false);
+  });
+
   it('lists anew what has seen its last day, as nobody may have told its seller yet that some was sold', async () => {
     await Promise.all([open(ann), open(ben)]);
     const id = idOf(list(ann, {}, 1));
