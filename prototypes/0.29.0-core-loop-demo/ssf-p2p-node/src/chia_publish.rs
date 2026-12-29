@@ -4223,7 +4223,9 @@ pub fn burners_env_note(raw: Option<&std::ffi::OsStr>) -> Option<String> {
 /// it, and a room this node does not serve has no doc to answer a sync with
 /// and nobody to relay to. So the beacon is written only while this node
 /// SERVES the welcome room — a local browser bound it, or it came back served
-/// from disk — known here by the bundled key its cap carries.
+/// from disk — known here by the bundled key its cap carries. And only once
+/// the room itself is here: a computer that waits for it like the newcomer
+/// has nothing to let them in with.
 pub fn serves_welcome_room(hub: &crate::SharedHub) -> bool {
     let welcome: Vec<String> = hub
         .chia_rooms
@@ -4234,7 +4236,7 @@ pub fn serves_welcome_room(hub: &crate::SharedHub) -> bool {
         .map(|(room, _)| room.clone())
         .collect();
     let rooms = hub.rooms.lock().unwrap();
-    welcome.iter().any(|room| rooms.get(room).is_some_and(|r| r.served))
+    welcome.iter().any(|room| rooms.get(room).is_some_and(|r| r.served && r.is_here))
 }
 
 const CTX_BEACON_WALLET: &str = "ssf-chia-beacon-wallet-v1";
@@ -7469,11 +7471,12 @@ pub async fn heartbeat_loop(
                 .map(|t| t.elapsed() >= Duration::from_secs(HEARTBEAT_RETRY_SECS))
                 .unwrap_or(true);
             // A beacon leads to the welcome room: none is written while
-            // this node does not serve it (#272 review round 3).
+            // this node does not serve it (#272 review round 3), or still
+            // waits for it.
             let serves_welcome = serves_welcome_room(&hub);
             if !serves_welcome && !welcome_warned {
                 eprintln!(
-                    "⛓️ ChiaHub beacon: not advertising — this node does not serve the welcome room (a beacon is an entry point to it; open the welcome room in the local browser once and the node keeps it)"
+                    "⛓️ ChiaHub beacon: not advertising — this node does not serve the welcome room, or still waits for it (a beacon is an entry point to it; once the game has been in the welcome room and the room has come in, the node keeps it)"
                 );
                 welcome_warned = true;
             }

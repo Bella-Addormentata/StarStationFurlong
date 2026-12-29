@@ -13,8 +13,9 @@
 //! build (the welcome room pass in `src/defaultStation.ts`) or whose passage
 //! policy is PUBLIC. No card is used or handed out under such a key — anyone
 //! can derive its hints — and nothing is READ under it either (D6: public
-//! rooms are public space; their hosts are reached by pass hints, beacons and
-//! the DHT). The browser stamps the flag, and the node ALSO recognises the
+//! rooms are public space; the computers that hold them are reached by pass
+//! hints, the DHT and, for the welcome room, beacons, whose hint is no room's).
+//! The browser stamps the flag, and the node ALSO recognises the
 //! bundled key itself, whatever a browser says of it.
 //!
 //! D3 (#231): reads are on by default, so ingest does not wait for the SSF
@@ -124,6 +125,12 @@ impl ChiaRoomCap {
     /// True when the browser never sent the N8 flag (pre-N8 build).
     pub fn posture_unknown(&self) -> bool {
         self.public_room.is_none()
+    }
+
+    /// Is this the welcome room, by the key that ships in every build? What is
+    /// everybody's ([`Self::commons`]) is none, whatever its key.
+    pub fn is_welcome(&self) -> bool {
+        self.public_room == Some(true) && !self.commons && is_bundled_room_key(&self.room_key)
     }
 }
 
@@ -762,6 +769,12 @@ mod tests {
         // Even an explicit `false` from the browser cannot make the bundled key private.
         let cap = parse_room_cap(&payload(welcome, ",\"publicRoom\":false")).unwrap();
         assert_eq!(cap.public_room, Some(true));
+        // It is the welcome room by that key alone, and so the one that is
+        // reached by a beacon: no other public room is, nor what is everybody's.
+        assert!(cap.is_welcome());
+        assert!(!parse_room_cap(&payload([8u8; 32], ",\"publicRoom\":true")).unwrap().is_welcome());
+        assert!(!parse_room_cap(&payload([8u8; 32], ",\"commons\":true")).unwrap().is_welcome());
+        assert!(!parse_room_cap(&payload(welcome, ",\"commons\":true")).unwrap().is_welcome());
     }
 
     #[test]

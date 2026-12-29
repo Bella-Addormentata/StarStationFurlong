@@ -478,9 +478,9 @@ export interface ChiaBeaconStatus {
  *  chia_beacon_switch.rs). Without `status` it says what the switch says,
  *  never whether anything was written. */
 export interface ChiaBeacon {
-  /** The beacon is lit: by the player's word here, or held on by
-   *  `SSF_CHIA_BEACON=1` in the node's environment. Off on every network
-   *  until then. */
+  /** The beacon is lit: by the player's word here, held on by
+   *  `SSF_CHIA_BEACON=1` in the node's environment, or, where nobody turned
+   *  it, by default on a test network. */
   on: boolean;
   /** The player turned the switch on this network (`false`: nobody did, or
    *  its file cannot be read). */

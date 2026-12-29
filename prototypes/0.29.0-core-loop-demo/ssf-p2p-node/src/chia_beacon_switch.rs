@@ -4,9 +4,9 @@
 //!
 //! A beacon is a public entry point to the welcome room. Once an edition a
 //! node that serves the welcome room and can be reached from outside writes
-//! its node id in the clear under a hint anyone can compute, and a newcomer
-//! whose node has nobody to dial for the welcome room reads those ids and
-//! dials them (main.rs `beacon_fallback`). D7 made the role opt-in: the
+//! its node id in the clear under a hint anyone can compute, and a computer
+//! that finds no way into the welcome room reads those ids and dials some of
+//! them (main.rs `beacon_fallback`). D7 made the role opt-in: the
 //! hint is derivable by anyone, and a roster of every active node id would
 //! be a public weekly directory. Until this switch the only way to opt in
 //! was `SSF_CHIA_BEACON=1` in the node's environment, which a player of the

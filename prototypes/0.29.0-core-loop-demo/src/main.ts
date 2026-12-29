@@ -1161,8 +1161,8 @@ let suppliedUrlPass: { roomId: string; seed: string } | null = null;
  *  (startRetryDelayMs), and the line is said for the first only. */
 let welcomeDockFailures = 0;
 let welcomeRetryTimer: number | null = null;
-/** 🛰️ The dial-failure advice was said once while seeking: the node dials
- *  again at every ask (seekWelcome), and the seek's own line says the rest. */
+/** 🛰️ The dial-failure advice was said once in the welcome room: the node dials
+ *  there again and again, and computers of people nobody here knows. */
 let welcomeDialFailureSaid = false;
 /** 🛰️ First run (firstRunSteps.ts): what the title screen shows of the search
  *  for the welcome room. The dial reports of the welcome room's session, by
@@ -1287,15 +1287,15 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       ) {
         return;
       }
-      // 🛰️ While this install waits at the welcome room its node dials
-      // again at every ask (seekWelcome): the advice is said for
-      // the first failure, and the seek's own line says the rest. The
+      // 🛰️ In the welcome room the advice is said for the first failure
+      // alone. For as long as nobody has let this one in, the node dials the
+      // computers on the room's list there and those whose beacon is lit, up
+      // to twenty after one read, and the player knows none of them. The
       // NETWORK row above shows every one.
-      const seekingHere =
-        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId &&
-        welcomeSeeking();
-      if (!seekingHere || !welcomeDialFailureSaid) {
-        if (seekingHere) welcomeDialFailureSaid = true;
+      const inWelcome =
+        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId;
+      if (!inWelcome || !welcomeDialFailureSaid) {
+        if (inWelcome) welcomeDialFailureSaid = true;
         logToPhoneSystem(
           `⚠️ P2P dial to ${shortTarget}… failed: ${status.detail ?? "unknown error"}. If both stations are behind home routers, one side needs to forward UDP 44442 on their router (the node's default pinned port; SSF_IROH_PORT overrides) or use a relay (SSF_RELAYS).`,
         );

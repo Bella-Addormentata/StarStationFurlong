@@ -186,9 +186,9 @@ pub fn startup_status(
         _ if !cfg!(feature = "chia-read") => "not built".to_string(),
         Some(source) => strict_status(source),
         None if std::env::var("SSF_CHIA_WATCH").ok().as_deref() == Some("0") => {
-            "rung-6 only (watcher off: SSF_CHIA_WATCH=0)".to_string()
+            "on demand only (watcher off: SSF_CHIA_WATCH=0)".to_string()
         }
-        None => "on (rung-6 resolve + beat watcher)".to_string(),
+        None => "on (on-demand reads + beat watcher)".to_string(),
     };
     let publish = match off {
         Some(source) if cfg!(feature = "chia-publish") => strict_status(source),
@@ -615,8 +615,8 @@ pub fn decode_presence_v2(bytes: &[u8], expected_era: u64) -> Result<PresenceV2>
 // BEACON — an opt-in public entry point (D7) writes one record per era, in
 // the CLEAR, under `blake3("ssf-chia-beacon-hint-v1", era)`, with G appended
 // on mainnet: its node id and nothing else (no address, no key), while its
-// own inbound bit is set. A newcomer with nobody to dial reads the newest
-// beacons and dials them by node id for the welcome room. Beacons spend from
+// own inbound bit is set. A computer that finds no way into the welcome
+// room reads the beacons and dials some of them by node id. Beacons spend from
 // a wallet key of their own, so a clear node id never shares coin lineage
 // with a sealed record. The tag gives each network its own beacon hint; the
 // node id in the clear is the same on any chain a node beacons on (stage 4
@@ -660,7 +660,8 @@ pub fn derive_inbox_hint(net: ChiaNet, ck_host: &[u8; 32], lane: &[u8; 32], era:
 
 /// The public beacon hint of an era on `net`: era_le, and the network's tag
 /// on mainnet (§3.5), under `ssf-chia-beacon-hint-v1`. Derivable by anyone,
-/// so it is only ever read additively behind a pass's own hints.
+/// so it is only ever read while a computer has no way into the welcome room
+/// (main.rs `beacon_fallback`).
 pub fn derive_beacon_hint(net: ChiaNet, era: u64) -> [u8; 32] {
     let mut material = Vec::with_capacity(8 + 32);
     material.extend_from_slice(&era.to_le_bytes());

@@ -134,6 +134,13 @@
 //! starts and puts its record on the DHT: the node's next look sees it, and
 //! the two are linked.
 //!
+//! And one holds that a node comes to read the beacons on the Chia chain for
+//! whoever waits in the welcome room and is led nowhere by its list, and for no
+//! other room: for a newcomer, whose pass names that room and no computer, and
+//! for a player who comes back, whose copy of the room names computers that are
+//! not called for long. Until then a node came to it only at the end of a dial
+//! that no list had begun.
+//!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
 //! another whose invite names the same computer. A computer is dialed once at a
@@ -171,6 +178,7 @@
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
 //! computer is listed for it, a second look, and three rounds of a dial's waits.
+//! The one on the beacons takes as long as such a wait and a second look do.
 //! So they run once per CI run, in the default feature set, which the cfg below
 //! names: what they guard is the same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
@@ -219,6 +227,9 @@ const ELSEWHERE: &str = "home-dial-landed-elsewhere";
 /// A room that nobody online has, and that two players wait for.
 #[cfg(feature = "chia-read")]
 const BOTH_WAIT: &str = "home-dial-landed-both-wait";
+/// One more, which is the welcome room by its key.
+#[cfg(feature = "chia-read")]
+const WELCOME: &str = "home-dial-landed-welcome";
 
 /// How long a node may take to start its HTTP API.
 const START_BOUND: Duration = Duration::from_secs(60);
@@ -1343,6 +1354,69 @@ fn a_newcomer_with_an_outdated_copy_goes_on_to_one_that_counts() {
         for (node, scratch) in [(&mut old, &old_dir), (&mut newcomer, &newcomer_dir), (&mut late, &late_dir)] {
             node.must_run(scratch);
         }
+    });
+}
+
+/// The key of the welcome room, as the node knows it (`BUNDLED_ROOM_KEYS_B64` in
+/// src/chia_rooms.rs): it ships in every build.
+#[cfg(feature = "chia-read")]
+fn welcome_rooms_key() -> [u8; 32] {
+    let source = include_str!("../src/chia_rooms.rs");
+    let (_, keys) = source.split_once("pub const BUNDLED_ROOM_KEYS_B64: &[&str] = &[\"").expect("the keys that ship in the game");
+    let key = keys.split('"').next().and_then(|b64| BASE64_URL_SAFE_NO_PAD.decode(b64).ok());
+    key.and_then(|bytes| bytes.try_into().ok()).expect("a room key")
+}
+
+/// 🛰️ A newcomer's pass names the welcome room and no computer. A player who
+/// comes back has the room, but the computers that their copy of it names are not
+/// called for long where nobody answers (src/calls.rs). Where the room's list
+/// leads their node nowhere it reads whose beacon is lit (`beacons_too` in
+/// src/room_list.rs): in the welcome room alone, since a beacon says of its
+/// computer that it holds that one.
+///
+/// Chia is off here, so no beacon is read: the node says so at the place where
+/// it would read them. The welcome room is one by its key. Here two rooms have
+/// it, one that the page has nothing of, and one that it has a copy of, which
+/// says that this computer was there yesterday and another one the day before.
+#[cfg(feature = "chia-read")]
+#[test]
+fn whoever_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("newcomer");
+    let comes_to_the_beacons = |room: &str| format!("ChiaHub beacons: there is no way into room {room} now");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let mut node = Node::start_on(&dir, "the player's node", Some(dht.bootstrap[0].as_str()));
+        let fp = fingerprint(node.http_port(&dir), "the player's node");
+        // They wait for another room as well, which is public too.
+        let mut elsewhere = Page::open_in(ELSEWHERE, "their page in the other room", &fp).await;
+        elsewhere.ask(None).await;
+        elsewhere.hand_cap(&[0x62; 32], true).await;
+        let mut page = Page::open("the newcomer's page", &fp).await;
+        page.ask(None).await;
+        page.hand_cap(&welcome_rooms_key(), true).await;
+        node.says(&dir, &comes_to_the_beacons(ROOM), WAY_IN_BOUND);
+
+        // The one that comes back names nobody either: it waits quietly.
+        let mut back = Page::open_in(WELCOME, "the page of a player who comes back", &fp).await;
+        back.write(state_of_a_room_called(NAME)).await;
+        let another = iroh::SecretKey::from_bytes(&[0x4e; 32]).public().to_string();
+        for (node_id, days) in [(fp.node_id.as_str(), 1), (another.as_str(), 2)] {
+            back.write(holder_record(node_id, Duration::from_secs(days * 24 * 60 * 60))).await;
+        }
+        back.ask(None).await;
+        assert!(back.hear(LINK_BOUND, |h| room_name_in(h).as_deref() == Some(NAME)).await.is_some(), "the node did not take the room that the page has. Its log ends:\n{}", tail(&dir.log()));
+        back.hand_cap(&welcome_rooms_key(), true).await;
+        node.says(&dir, &comes_to_the_beacons(WELCOME), WAY_IN_BOUND);
+        node.says(&dir, &format!("Room list: room {WELCOME}: {ON_THE_LIST}"), LIST_BOUND);
+
+        // Its computer is on the other room's list once it has looked at it in
+        // vain and waited a while.
+        node.says(&dir, &format!("Room list: room {ELSEWHERE}: {WAITS_ON_THE_LIST}"), WAITING_AFTER + LIST_BOUND);
+        assert!(!dir.text().contains(&comes_to_the_beacons(ELSEWHERE)), "the beacons were to be read for another room. The node's log ends:\n{}", tail(&dir.log()));
+        node.must_run(&dir);
     });
 }
 
