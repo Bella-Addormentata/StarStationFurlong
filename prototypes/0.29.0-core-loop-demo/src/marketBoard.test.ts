@@ -65,7 +65,7 @@ describe("the market's board", () => {
     const left = (rev: number, units: number, sold = 40 - units) => ann.run(() => ann.market.relistLeft({ id, rev }, units, sold));
     const last = () => ann.run(() => ann.market.myEntries())[0]!;
     // (Without the board nobody knows whether that is the last word on it.)
-    expect(left(1, 20)).toMatchObject({ ok: false });
+    expect([left(1, 20), ann.run(() => ann.market.endListing(id, 'sold', 1))]).toMatchObject([{ ok: false }, { ok: false }]);
     await open(ann);
     const { until } = last();
     await pass(60 * 60_000);

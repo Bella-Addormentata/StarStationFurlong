@@ -102,7 +102,7 @@ export function hangsHere(sellers: ReadonlySet<string>): Signed[] {
   return map ? [...map.keys()].filter((key) => sellers.has(key.slice(0, key.indexOf(':')))).flatMap((key) => entryAt(key, map.get(key)) ?? []) : [];
 }
 
-/** The last word on each listing among these. */
+/** The last word on each listing among these: the first that says it, where two say the same revision. */
 export function lastOfEach(entries: Iterable<Signed>): Map<string, Signed> {
   const last = new Map<string, Signed>();
   for (const entry of entries) {
@@ -116,8 +116,8 @@ export function lastOfEach(entries: Iterable<Signed>): Map<string, Signed> {
  *  The signatures of all of them are known to hold. */
 export function hang(entries: readonly Signed[], down: readonly Signed[]): void {
   const map = stallMap();
-  // (What nobody signed is taken down: `checkAll`.)
-  const hangs = (entry: Signed): boolean => typeof map!.get(entryKey(entry)) === 'object';
+  // (One that has its signature, and says something else, is taken down: `checkAll`.)
+  const hangs = (entry: Signed): boolean => (map!.get(entryKey(entry)) as Partial<Signed> | null | undefined)?.sig === entry.sig;
   const missing = map ? entries.filter((entry) => !hangs(entry)) : [];
   const gone = map ? down.filter((entry) => map.has(entryKey(entry))) : [];
   if (!map || missing.length + gone.length === 0) return;

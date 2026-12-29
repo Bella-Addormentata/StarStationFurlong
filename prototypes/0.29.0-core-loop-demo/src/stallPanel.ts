@@ -45,8 +45,8 @@ function whyNone({ listing, left, there }: Offer): string {
 const BUY = 'buy:';
 /** What a button that buys something stands for, or null for any other. */
 export function wantsOf(what: string): Wants | null {
-  const [, id, rev, n] = /^buy:([\w-]{12}):(\d{1,15}):(\d{1,7})$/.exec(what) ?? [];
-  return id ? { id, rev: Number(rev), units: Number(n) } : null;
+  const [, id, rev, n, good, cost, against] = /^buy:([\w-]{12}):(\d{1,15}):(\d{1,7}) ([a-z]+) for (\d{1,7}) ([a-z]+)$/.exec(what) ?? [];
+  return id ? { id, rev: Number(rev), units: Number(n), good, cost: Number(cost), against } : null;
 }
 
 /** To buy what is for sale at somebody else's crate; '' where nothing is. (What can be put in is right
@@ -56,7 +56,7 @@ export const buying = (deals: readonly Deal[]): string => (deals.length === 0 ? 
 function dealLines(deal: Deal): string {
   const { listing, most } = deal;
   const chips = amountsOf(listing, most).map((n) => panelChip(
-    `BUY ${units(n, listing.good).toUpperCase()} FOR ${units(payOf(listing, n), listing.price.good).toUpperCase()}`, `${BUY}${listing.id}:${listing.rev}:${n}`, undefined, infoOf(listing.good).css,
+    `BUY ${units(n, listing.good).toUpperCase()} FOR ${units(payOf(listing, n), listing.price.good).toUpperCase()}`, `${BUY}${listing.id}:${listing.rev}:${n} ${listing.good} for ${payOf(listing, n)} ${listing.price.good}`, undefined, infoOf(listing.good).css,
   ));
   return offerLines(deal) + (chips.length > 0 ? panelChips(chips) : panelLine(whyNone(deal)));
 }

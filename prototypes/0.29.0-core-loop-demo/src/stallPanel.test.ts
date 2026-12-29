@@ -23,7 +23,7 @@ describe('what is for sale', () => {
   it('says the price and what is left, with a button for each amount', () => {
     const html = buying([deal({ left: 14, most: 14 })]);
     expect(words(html)).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 14 left. BUY 2 IRON ORE FOR 1 COPPER ORE BUY 10 IRON ORE FOR 5 COPPER ORE BUY 14 IRON ORE FOR 7 COPPER ORE What you put in below is a present, and pays for nothing.');
-    expect(buttons(html).map(wantsOf)).toEqual([2, 10, 14].map((units) => ({ id: ID, rev: 3, units })));
+    expect(buttons(html).map(wantsOf)).toEqual([2, 10, 14].map((units) => ({ id: ID, rev: 3, units, good: 'iron', cost: units / 2, against: 'copper' })));
     expect(words(buying([deal({ good: 'plate', each: 1, pay: [2, 'iron'], units: 1 })]))).toBe('🏷️ FOR SALE: 2 iron ore for each hull plate. 1 left. BUY 1 HULL PLATE FOR 2 IRON ORE What you put in below is a present, and pays for nothing.');
     expect(words(buying([deal({ least: 6, units: 6 })]))).toBe('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 6 left. No less than 6 at a time. BUY 6 IRON ORE FOR 3 COPPER ORE What you put in below is a present, and pays for nothing.');
     expect(buying([])).toBe('');
@@ -39,7 +39,7 @@ describe('what is for sale', () => {
   });
 
   it('knows its own buttons from others', () => {
-    expect(['in:iron', 'buy', 'buy:', `buy:${ID}`, `buy:${ID}:3`, `buy:${ID}:3:x`, `buy:${ID}:3:-2`, `buy:short:3:2`, `xbuy:${ID}:3:2`, `buy:${ID}:3:2:1`].map(wantsOf)).toEqual(Array(10).fill(null));
+    expect(['in:iron', 'buy', 'buy:', `buy:${ID}`, `buy:${ID}:3:2`, `buy:${ID}:3:x iron for 1 copper`, `buy:${ID}:3:-2 iron for 1 copper`, 'buy:short:3:2 iron for 1 copper', `xbuy:${ID}:3:2 iron for 1 copper`, `buy:${ID}:3:2 iron for 1 copper:1`, `buy:${ID}:3:2 iron for 1`].map(wantsOf)).toEqual(Array(11).fill(null));
   });
 
   it('is on the plate of the crate, the last of it first', () => {

@@ -5,6 +5,7 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import type { CrateLabel } from './crates';
+import type { Wants } from './dealHere';
 import type { GoodKind, Terms } from './market';
 import { Game, newDoc } from './marketTestKit';
 import type { OreCount } from './ore';
@@ -124,11 +125,14 @@ export class Trader {
       });
     });
   }
-  /** Buy so many units of the last thing that is for sale at this crate, or whatever `wants` says. */
-  async buy(id: string, units: number, { ship = Infinity, ...wants }: { ship?: number; id?: string; rev?: number } = {}): Promise<Awaited<ReturnType<Code['deal']['buyAt']>>> {
+  /** Buy so many units of the last thing that is for sale at this crate, or whatever `wants` says, for what it
+   *  is said to cost there. */
+  async buy(id: string, units: number, { ship = Infinity, ...wants }: { ship?: number } & Partial<Wants> = {}): Promise<Awaited<ReturnType<Code['deal']['buyAt']>>> {
     return this.as(({ deal, cratesDoc }) => {
-      const offer = deal.offersAt(cratesDoc.crateOf(id)!).at(-1)?.listing;
-      return deal.buyAt(id, { id: '', rev: 0, ...(offer && { id: offer.id, rev: offer.rev }), units, ...wants }, () => ship);
+      const offers = deal.offersAt(cratesDoc.crateOf(id)!).map(({ listing }) => listing);
+      const { price, good = '', ...offer } = offers.find((one) => one.id === wants.id) ?? offers.at(-1) ?? { id: '', rev: 0, good: '' };
+      const told = { good, cost: price ? (units / price.for) * price.pay : 0, against: price?.good ?? '' };
+      return deal.buyAt(id, { id: offer.id, rev: offer.rev, units, ...told, ...wants }, () => ship);
     });
   }
 }

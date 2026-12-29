@@ -26,7 +26,7 @@ import { atOnce, countBy, crateCountOf, crateOf, crates, cratesVisit } from './c
 import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { getIdentityPub } from './keypair';
-import { asListing, costOf, isOpen, listingKey, type Listing, type Signed } from './market';
+import { asListing, costOf, entryKey, isOpen, listingKey, type Listing, type Signed } from './market';
 import { endListing, entriesBy, myEntries, onBoardChange, relistLeft } from './marketBoard';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
@@ -105,11 +105,15 @@ function purseFor({ good, price }: Offer['listing'], ship: number): Purse {
 /** How many units of it the player can buy now, at the most. */
 export const canBuy = (offer: Offer, ship: number): number => (offer.listing.seller === getIdentityPub() ? 0 : mostOf(offer.listing, offer.left, offer.there, purseFor(offer.listing, ship)));
 
-/** What they pressed: which revision of which listing, and how many units of it. */
+/** What they pressed: which revision of which listing, how many units of what, and what they were told
+ *  that these cost. */
 export interface Wants {
   id: string;
   rev: number;
   units: number;
+  good: string;
+  cost: number;
+  against: string;
 }
 
 export type Bought = { got: Cargo; paid: Cargo } | 'gone' | 'coming' | 'unsaved';
@@ -117,7 +121,7 @@ export type Bought = { got: Cargo; paid: Cargo } | 'gone' | 'coming' | 'unsaved'
 /** Buy so much of what is for sale at this crate, for what it says there: all of that or nothing.
  *  'gone': somebody else was first, or the seller has changed it, or it is too much for the player. `still`:
  *  are they at the crate even as their turn comes? */
-export async function buyAt(crateId: string, { id, rev, units }: Wants, ship: () => number, still = (): boolean => true, now = Date.now()): Promise<Bought> {
+export async function buyAt(crateId: string, { id, rev, units, ...told }: Wants, ship: () => number, still = (): boolean => true, now = Date.now()): Promise<Bought> {
   return inTurn((): Bought => {
     if (!still()) return 'gone';
     tendStall(now);
@@ -125,6 +129,7 @@ export async function buyAt(crateId: string, { id, rev, units }: Wants, ship: ()
     const offer = crate && offersAt(crate, now).find(({ listing }) => listing.id === id && listing.rev === rev);
     const cost = offer ? costOf(offer.listing, units) : null;
     if (!crate || !offer || cost === null || units > canBuy(offer, ship())) return 'gone';
+    if (told.cost !== cost || told.good !== offer.listing.good || told.against !== offer.listing.price.good) return 'gone';
     const legs = legsOf(crate, offer.listing, units, cost);
     if (!legs) return 'gone';
     const done = exchange(legs, buildRoomId());
@@ -224,8 +229,9 @@ const AGAIN_MS = 15_000;
 let lookedAt = { visit: -1, at: -Infinity };
 /** How many of those that hang here have not seen their last day. */
 let inTime = 0;
-/** One that has hangs here for so long yet, as some clocks are slow. */
-const HANGS_ON_MS = 24 * 60 * 60_000;
+/** One that has hangs here for so long yet: nobody can buy it any more, but the clock of whoever comes in
+ *  may be wrong by days, and others would miss it. */
+const HANGS_ON_MS = 30 * 24 * 60 * 60_000;
 
 /** Hang up here what is new of the listings for this room, and take down what is over; and have what is
  *  left of the player's own on the board, once some of it was sold here. */
@@ -248,9 +254,10 @@ function hangUp(now: number): void {
   const known = new Set(here.map(listingKey));
   const heard = [...(sellers.has(getIdentityPub()) ? myEntries() : []), ...entriesBy(sellers)];
   // The last word on each of all, and of those what is for here. (Whatever it says, where one hangs already.)
-  const last = new Map([...lastOfEach([...here, ...heard])].filter(([key, entry]) => known.has(key) || isForHere(entry)));
+  // (Two of a seller's computers may have signed the same revision: then it goes by the board.)
+  const last = new Map([...lastOfEach([...heard, ...here])].filter(([key, entry]) => known.has(key) || isForHere(entry)));
   const isLate = (entry: Signed, by = 0): boolean => entry.until + by <= now;
-  hang([...last.values()], here.filter((entry) => last.get(listingKey(entry)) !== entry || isLate(entry, HANGS_ON_MS)));
+  hang([...last.values()], here.filter((entry) => entryKey(last.get(listingKey(entry))!) !== entryKey(entry) || isLate(entry, HANGS_ON_MS)));
   const had = inTime;
   inTime = here.filter((entry) => !isLate(entry)).length;
   if (inTime < had) tellStall();
