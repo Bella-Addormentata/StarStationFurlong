@@ -156,15 +156,16 @@ export function isDeedHolder(owner: string | undefined, ctx: DeedContext): boole
  *
  * `action` is a verb phrase ("edit", "rename"). `unread`: why this game can't
  * tell whose the room is by its deed, where that is so: a `newer` game wrote on
- * in it, or the first line is `missing`.
+ * in it, the first line is `missing`, or the `book` of the company that has or had it.
  */
 export function ownerGateRefusal(
   owner: string,
   action: string,
   resolveOwnerLabel: (owner: string) => string,
-  unread?: 'newer' | 'missing',
+  unread?: 'newer' | 'missing' | 'book',
 ): string {
   if (unread === 'newer') return `A newer version of the game wrote in this module's deed whose it is. Update yours to ${action} it.`;
+  if (unread === 'book') return `By its deed this module belongs to a company, whose book has not come in yet. No one can ${action} it until it has.`;
   if (unread === 'missing') return `This module's signed deed has not come in yet, so no one can ${action} it until it has.`;
   return legacyOwnerMarker(owner)
     ? `This module predates room ownership, so no one can ${action} it. Its doc records no owner to check against (#141).`

@@ -260,6 +260,7 @@ function deedMoved(doc: Y.Doc, o: TransferOffer): string | null {
   const roomId = o.asset.kind === 'deed' ? o.asset.roomId : '';
   const deed = deedIn(doc, roomId);
   if (deed?.ended.has(o.nonce)) return 'The maker revoked this offer.';
+  if (deed?.co) return 'The module belongs to a company now.';
   if (ownerKeyIn(doc, roomId) !== o.makerPub || o.issuedAt <= (deed?.since ?? 0)) return 'The deed has changed hands since this offer was made.';
   return o.issuedAt <= (deed?.over ?? 0) ? 'The maker revoked this offer.' : null;
 }

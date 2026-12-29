@@ -20,6 +20,8 @@ const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/&
 /** What one of them has on the screen. */
 class Phone {
   copied: string[] = [];
+  /** How often something came of a tap later. */
+  painted = 0;
   /** Whom they can name but for who is in the company. */
   met: Member[] = [];
   room = '';
@@ -34,7 +36,7 @@ class Phone {
       room, name: room, myName: member.name, people: met.map(({ key, name }) => ({ key, name })),
       ...member.as(({ deeds }) => {
         const deed = doc && deeds.deedIn(doc, room);
-        return { mine: doc?.getMap('roomInfo').get('owner') === member.name, deed: deed?.head };
+        return { mine: doc?.getMap('roomInfo').get('owner') === member.name || deed?.owner === member.key, deed: deed?.head };
       }),
     };
   }
@@ -61,7 +63,7 @@ class Phone {
   }
   press(data: Record<string, string>): void {
     const here = this.here();
-    this.member.as(({ view }) => view.companyTap(data, here, (text) => this.copied.push(text)));
+    this.member.as(({ view }) => view.companyTap(data, here, (text) => this.copied.push(text), () => { this.painted += 1; }));
   }
   sure = (says: string, nth = 0): string => {
     this.tap(says, nth);
@@ -268,7 +270,7 @@ describe('a module', () => {
   it('is lent by who has its deed, from inside, and taken back from anywhere', async () => {
     const ann = await Phone.of('Ann');
     const co = ann.found('Acme');
-    expect(ann.text()).toMatch(/MODULES No module is lent to it yet/);
+    expect(ann.text()).toMatch(/MODULES It has no module yet/);
     expect(ann.has('LEND')).toBe(false);
     ann.member.enter('hall');
     ann.room = 'hall';
@@ -312,6 +314,186 @@ describe('a module', () => {
     expect(eve.buttons().map(({ words }) => words)).toEqual(['← ALL COMPANIES', '📋 COPY ITS LINK']);
     eve.tap('COPY ITS LINK');
     expect(eve.member.as(({ books }) => books.companyInLink(eve.copied[0]))).toBe(co);
+  });
+});
+
+describe('a module of the company\'s own', () => {
+  /** Ann, with 70 shares, and Ben, with 30, are in the hall, which is Ann's. */
+  const inHall = async (): Promise<[Phone, Phone, string]> => {
+    const [ann, ben] = [await Phone.of('Ann'), await Phone.of('Ben')];
+    const co = ann.found('Acme');
+    ann.member.own('hall').enter('hall').give(co, ben.member, 30);
+    const doc = ann.member.rooms.get('hall')!;
+    ben.member.rooms.set('hall', doc);
+    doc.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.member.key });
+    for (const phone of [ann, ben]) {
+      phone.room = 'hall';
+      phone.member.enter('hall').as(({ cratesDoc, furnitureDoc, moduleBuildDoc, croupier }) => {
+        furnitureDoc.bindFurnitureDoc(doc);
+        moduleBuildDoc.bindModuleBuildDoc(doc, 'hall');
+        cratesDoc.bindCratesDoc(doc);
+        croupier.setRoomStateArrivedCheck(() => true);
+      });
+    }
+    await pass(100);
+    ben.tap('Acme');
+    return [ann, ben, co];
+  };
+
+  it('is given to it from inside, once they said so twice', async () => {
+    const [ann, ben] = await inHall();
+    expect(ben.has('GIVE IT')).toBe(false);
+    expect(ann.tap('GIVE IT HALL FOR GOOD')).toBe("Give hall to Acme for good? It is no longer yours then: you can't take it back, hand it on or take it apart. Only 67 of its 100 shares can sell it, and you have 70.");
+    expect(ann.text()).toMatch(/MODULES It has no module yet/);
+    expect(ann.tap('CONFIRM')).toBe('hall is Acme\'s now.');
+    expect(ann.text()).toMatch(/MODULES 🏠 hall · here, its own SELL A module that is lent/);
+    expect([ann.has('GIVE IT'), ann.has('LEND IT')]).toEqual([false, false]);
+    ann.room = 'elsewhere';
+    ann.member.enter('elsewhere');
+    expect(ann.text()).toMatch(/MODULES 🏠 hall · its own SELL/);
+  });
+
+  it('is on the list once, where it was lent before', async () => {
+    const [ann] = await inHall();
+    ann.sure('LEND IT HALL');
+    expect(ann.text()).toMatch(/hall · here, lent by Ann/);
+    ann.sure('GIVE IT HALL FOR GOOD');
+    expect(ann.text().match(/🏠 hall/g)).toHaveLength(1);
+  });
+
+  it('is on it once also where who had it before lent it, wherever they are', async () => {
+    const [ann, ben, co] = await inHall();
+    ann.sure('LEND IT HALL');
+    ann.member.as(({ deeds }) => deeds.giveDeed(ann.member.rooms.get('hall')!, 'hall', ben.member.key));
+    ben.member.rooms.get('hall')!.getMap('roomInfo').set('owner', 'Ben');
+    await pass(100);
+    ben.sure('GIVE IT HALL FOR GOOD');
+    await pass(100);
+    expect(ann.member.company(co)!.lent.map(({ on }) => on)).toEqual([true]);
+    ann.room = 'elsewhere';
+    ann.member.enter('elsewhere');
+    expect(ann.text()).toMatch(/MODULES 🏠 hall · its own SELL A module/);
+  });
+
+  it('is put up for sale in a form that shuts again, by who has shares', async () => {
+    const [ann, ben, co] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    const form = (one = ann): boolean => one.html().includes('id="company-sell-least"');
+    const seen = [form()];
+    for (const words of ['SELL', 'SELL', 'SELL', 'ALL COMPANIES', 'Acme']) {
+      ann.tap(words);
+      seen.push(form());
+    }
+    expect(seen).toEqual([false, true, false, true, false, false]);
+    // It shuts once they asked the others…
+    ann.member.give(co, ben.member, 10);
+    ann.tap('SELL');
+    ann.type('company-sell-for', 'iron').type('company-sell-least', '20').sure('ASK THEM');
+    expect([ann.member.company(co)!.asks[0].state, form()]).toEqual(['open', false]);
+    // …and as soon as it is decided.
+    await pass(100);
+    ann.tap('SELL');
+    ben.tap('SELL');
+    expect([form(), form(ben)]).toEqual([true, true]);
+    ben.member.sign(({ book }) => book.sayYes(ben.member.company(co)!, ben.member.me(), ben.member.company(co)!.asks[0]));
+    await pass(100);
+    expect([form(), form(ben)]).toEqual([false, false]);
+    // Ann has no shares any more. She still manages it.
+    await skip(8 * DAY + 60_000);
+    expect(ann.has('SELL')).toBe(true);
+    ann.member.give(co, ben.member, 60);
+    expect([ann.has('SELL'), ben.has('SELL')]).toEqual([false, true]);
+  });
+
+  it('is sold by the shares, bid for, paid for and taken over', async () => {
+    const [ann, ben, co] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    expect(ann.has('ASK THEM')).toBe(true); // to close it
+    ann.tap('SELL');
+    expect(ann.tap('ASK THEM')).toBe('Pick what is to be paid with.');
+    expect(ann.html()).toMatch(/<option value="beam">steel beams<\/option>/);
+    ann.type('company-sell-for', 'iron').type('company-sell-least', '20');
+    expect(ann.html()).toMatch(/<option value="iron" selected>/);
+    expect(ann.tap('ASK THEM')).toBe('Say yes with your 70 shares to selling hall to whoever bids most, for 20 iron ore at least? A yes stays said. That decides it.');
+    expect(ann.tap('CONFIRM')).toBe('Your shares have said yes.');
+    expect(ann.text()).toMatch(/ASKED Shall hall be sold to whoever bids most, for 20 iron ore at least\? ✓ YES, JUST NOW FOR SALE 🏠 hall no bid yet BID IRON ORE Everybody can bid until .*, for 20 iron ore at least\. The highest bid has it, from .* on\./);
+    expect(ann.text()).toMatch(/hall · here, its own FOR SALE/);
+    await pass(100);
+    const ask = ben.member.company(co)!.asks[0].id;
+    expect(ben.tap('BID IRON ORE')).toBe('Say how many, in whole units, 20 at least and 1000 at most.');
+    expect(ben.type(`company-bid-${ask}`, '30').tap('BID IRON ORE')).toMatch(/^Bid 30 iron ore for hall\? You can't take that back\. If nobody bids more until .*, you have from .* to .* to bring them there\.$/);
+    expect(ben.tap('CONFIRM')).toMatch(/^Your bid is in\./);
+    expect(ben.text()).toMatch(/FOR SALE 🏠 hall 30 iron ore 30 iron ore · ⭐ Ben \(you\) \S+ Everybody can bid/);
+    expect(ben.has('BID IRON ORE')).toBe(false); // it is the highest
+    await skip(7 * DAY + 60_000);
+    expect([ann, ben].map((one) => /The bids are over\. From .* on the highest one has it/.test(one.text()))).toEqual([true, true]);
+    expect(ann.has('BID IRON ORE')).toBe(false);
+    await skip(DAY);
+    expect(ann.text()).toMatch(/Ben has until .* to pay 30 iron ore there, in crates, and take it over\. Then it is the next one's turn\./);
+    expect(ben.text()).toMatch(/You have until .* To pay, bring 30 iron ore here, in crates of yours with nothing else in them\. SHARES/);
+    const crate = (id: string, iron: number): void => ben.member.as(({ cratesDoc }) => {
+      cratesDoc.writeCrate(id, { by: { key: ben.member.key, name: 'Ben' }, at: 1, opens: [] }, { id, kind: 'cargo-crate', pos: { x: iron % 9, z: 1 }, rot: 0, movable: true });
+      cratesDoc.noteCrateCount(id, `pack${iron}`, { in: oreOf({ iron }), out: noOre() });
+    });
+    crate('crate-1', 25);
+    expect(ben.text()).toMatch(/There are 25 so far\. SHARES/);
+    crate('crate-2', 10);
+    expect(ben.tap('PAY 30 IRON ORE AND TAKE IT')).toBe('Pay 30 iron ore, and have hall? You give 2 crates to Acme for it. They hold 35, and all of it goes.');
+    ben.tap('CONFIRM');
+    await pass(100);
+    expect([ben.painted, ben.says()]).toEqual([1, 'hall is yours now.']);
+    expect(ben.text()).toMatch(/SOLD to Ben SHARES/);
+    expect(ben.text()).toMatch(/STORES 📦 2 crates here 35 iron ore/);
+    expect(ben.text()).toMatch(/MODULES It has no module any more\./);
+    expect(ben.has('LEND IT HALL')).toBe(true);
+  });
+
+  it('is paid for once, also while the company is being closed', async () => {
+    const [ann, ben, co] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    ann.tap('SELL');
+    ann.type('company-sell-for', 'iron').type('company-sell-least', '20').sure('ASK THEM');
+    ann.type('company-close', ann.member.key).sure('ASK THEM');
+    await skip(2 * DAY);
+    ben.type(`company-bid-${ben.member.company(co)!.asks.find(({ sale }) => sale)!.id}`, '30').sure('BID IRON ORE');
+    ben.sure('SAY YES');
+    await skip(6 * DAY + 60_000);
+    expect(ben.text()).toMatch(/IT IS BEING CLOSED/);
+    expect(ben.text().match(/To pay, bring 30 iron ore here/g)).toHaveLength(1);
+  });
+
+  it('says so where nobody bid, and can be asked again', async () => {
+    const [ann] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    ann.tap('SELL');
+    ann.type('company-sell-for', 'ice').type('company-sell-least', '5').sure('ASK THEM');
+    await skip(7 * DAY + 60_000);
+    expect(ann.text()).toMatch(/Nobody bid for it\./);
+    await skip(DAY);
+    expect(ann.text()).toMatch(/for 5 ice at least\? NOBODY TOOK IT SHARES/);
+    expect(ann.has('SELL')).toBe(true);
+  });
+
+  it('is left to whom the shares name as they close the company', async () => {
+    const [ann, ben] = await inHall();
+    ann.sure('GIVE IT HALL FOR GOOD');
+    ann.type('company-close', ben.member.key);
+    expect(ann.tap('ASK THEM')).toMatch(/^Say yes with your 70 shares to closing Acme, so that Ben \(key \S+\) has what is left of it\? A yes stays said\. That is 70 of the 75 it takes, so others have to say yes as well\.$/);
+    ann.tap('CONFIRM');
+    await pass(100);
+    expect(ben.text()).toMatch(/ASKED Shall the company be closed, and Ben have what is left of it\? SAY YES 70 of 100 shares say yes, 75 are needed/);
+    expect(ben.tap('SAY YES')).toMatch(/^Say yes with your 30 shares to closing Acme, so that Ben \(key \S+\) has what is left of it\? A yes stays said\. That decides it\.$/);
+    ben.tap('CONFIRM');
+    expect(ben.text()).toMatch(/IT IS BEING CLOSED Its shareholders have decided that\. On .* it has no managers any more, and what is left of it goes to you: its modules/);
+    expect(ben.has('ASK THEM')).toBe(false);
+    await skip(7 * DAY + 60_000);
+    expect(ann.text()).toMatch(/IT IS CLOSED Its shareholders closed it on .*\. What is left of it goes to Ben: its modules, and what is in its crates\./);
+    expect([ann, ben].map((one) => one.has('TAKE THIS MODULE'))).toEqual([false, true]);
+    expect(ben.tap('TAKE THIS MODULE')).toBe('Take hall? It is yours then, and no longer a module of Acme.');
+    ben.tap('CONFIRM');
+    await pass(100);
+    expect(ben.says()).toBe('hall is yours now.');
+    expect([ben.has('TAKE THIS MODULE'), ben.has('LEND IT'), ben.has('GIVE IT')]).toEqual([false, false, false]);
   });
 });
 

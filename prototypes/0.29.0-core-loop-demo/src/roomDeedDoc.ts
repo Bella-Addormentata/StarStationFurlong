@@ -19,7 +19,7 @@ import type { TransferOffer } from './offerBytes';
 import { legacyOwnerMarker } from './roomOwner';
 import {
   deedLineId, firstDeedLine, fitsRoomKey, isDeedKey, isMadeRoomId, madeRoomId, nextDeedLine, offeredDeed, readDeed, readDeedLine, roomSalt, signDeedLine, toRemember,
-  type Deed, type DeedDraft, type DeedLine, type DeedMemory,
+  type CompanyWord, type Deed, type DeedDraft, type DeedLine, type DeedMemory,
 } from './roomDeed';
 
 /** Lines by their id. */
@@ -80,6 +80,16 @@ function remember(seen: Remembered): void {
 
 // ── Whose a room is ─────────────────────────────────────────────────────────
 
+/** What the books of companies say of the rooms that are theirs. (Told by companyBooks.ts, which asks here
+ *  whose a room is.) */
+let word: CompanyWord | undefined;
+export function setCompanyWord(given: CompanyWord): void {
+  word = given;
+  changes += 1;
+}
+/** Another line was signed in one of them, or it is later now. */
+export const companyWordChanged = (): void => void (changes += 1);
+
 /** The owner's key as the room's plain lines have it: `roomInfo.owner` names a
  *  player whose `players` entry holds the key. Never for the legacy marker,
  *  which names no player (#141). */
@@ -122,7 +132,7 @@ export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
   if (last?.roomId === roomId && last.plain === plain && last.changes === changes
     && last.lines.length === lines.length && lines.every((line, i) => Object.is(line, last.lines[i]))) return last.deed;
   const known = keptOf(roomId);
-  const deed = believed(readDeed(roomId, lines, { known, plain, verify: verifyOnce }), known, plain);
+  const deed = believed(readDeed(roomId, lines, { known, plain, verify: verifyOnce, word }), known, plain);
   if (deed) {
     const id = plain !== undefined && deed.owner === plain ? String(doc.getMap('roomInfo').get('owner')) : known?.id ?? '';
     const seen: Remembered = { room: roomId, ...toRemember(deed, known?.from, DEED_MAX), id };
@@ -136,7 +146,7 @@ export function deedIn(doc: Y.Doc, roomId: string): Deed | null {
 /** The deed of a room the player is not in, as this game remembers it. */
 export function keptDeed(roomId: string): Deed | null {
   const known = keptOf(roomId);
-  return known ? readDeed(roomId, [], { known, verify: verifyOnce }) : null;
+  return known ? readDeed(roomId, [], { known, verify: verifyOnce, word }) : null;
 }
 
 /** Two ways into a room bring different keys, `roomKeyB64` and `other`. Is the
@@ -214,21 +224,42 @@ export function giveDeed(doc: Y.Doc, roomId: string, to: string, roomKeyB64?: st
   const me = getIdentityPub();
   if (to === me || !isDeedKey(to)) return false;
   const deed = beginDeed(doc, roomId, roomKeyB64);
-  return deed?.owner === me && write(doc, roomId, nextDeedLine(deed, { k: 'gave', to }, Date.now()))?.owner === to;
+  return isOwn(deed, me) && write(doc, roomId, nextDeedLine(deed, { k: 'gave', to }, Date.now()))?.owner === to;
+}
+
+/** Is it theirs alone, and not a company's that they keep it for? */
+const isOwn = (deed: Deed | null, key: string): deed is Deed => deed !== null && deed.owner === key && !deed.co;
+
+/** 🚀 The player gives their room to a company, for good. Is it the company's by its deed now? */
+export function bringToCompany(doc: Y.Doc, roomId: string, co: string, roomKeyB64?: string): boolean {
+  const me = getIdentityPub();
+  const deed = beginDeed(doc, roomId, roomKeyB64);
+  return isOwn(deed, me) && isDeedKey(co) && write(doc, roomId, nextDeedLine(deed, { k: 'corp', to: me, co }, Date.now()))?.co?.id === co;
+}
+
+/** 🚀 …and takes over one of a company's, which its shareholders sold them by the question `ask`. Is it theirs
+ *  now? */
+export function takeFromCompany(doc: Y.Doc, roomId: string, ask: string, now = Date.now()): boolean {
+  const deed = deedIn(doc, roomId);
+  if (!deed?.co || !word) return false;
+  const me = getIdentityPub();
+  const draft = nextDeedLine(deed, { k: 'sold', to: me, ask }, now);
+  // (Not a line that says nothing: it would lie there for good.)
+  return !!word.sold(deed.co.id, deed.co.by, { ...draft, sig: '' }) && isOwn(write(doc, roomId, draft), me);
 }
 
 /** The player takes the owner's offer of a room. */
 export function takeDeed(doc: Y.Doc, roomId: string, offer: TransferOffer): void {
   const deed = deedIn(doc, roomId) ?? (isMadeRoomId(roomId) ? null : offeredDeed(roomId, offer));
-  if (deed?.owner === offer.makerPub) write(doc, roomId, nextDeedLine(deed, { k: 'took', to: getIdentityPub(), offer }, Date.now()));
+  if (isOwn(deed, offer.makerPub)) write(doc, roomId, nextDeedLine(deed, { k: 'took', to: getIdentityPub(), offer }, Date.now()));
 }
 
 /** An offer the player made of their room stands no longer. That is never dated
  *  before the offer, also where the clock was set back in between: a game goes by the
  *  time alone once it forgets the number (toRemember). */
 export function endDeedOffer(doc: Y.Doc, roomId: string, { nonce, issuedAt }: TransferOffer, roomKeyB64?: string): void {
-  const deed = beginDeed(doc, roomId, roomKeyB64);
-  if (deed?.owner === getIdentityPub()) write(doc, roomId, nextDeedLine(deed, { k: 'ends', to: deed.owner, nonce }, Math.max(Date.now(), issuedAt)));
+  const [deed, me] = [beginDeed(doc, roomId, roomKeyB64), getIdentityPub()];
+  if (isOwn(deed, me)) write(doc, roomId, nextDeedLine(deed, { k: 'ends', to: me, nonce }, Math.max(Date.now(), issuedAt)));
 }
 
 /** When an offer of the player's room is made, for one made now: after the room
@@ -296,6 +327,6 @@ function wrongOwner(doc: Y.Doc, roomId: string, { owner }: Deed): string | undef
   // Another deed of the room holds as well, and other games go by that one. This
   // is between the two who signed them.
   const other = owner !== getIdentityPub() && plain !== undefined
-    && readDeed(roomId, doc.getMap(DEED_MAP).values(), { plain, verify: verifyOnce })?.owner === plain;
+    && readDeed(roomId, doc.getMap(DEED_MAP).values(), { plain, verify: verifyOnce, word })?.owner === plain;
   return other ? undefined : idOf(doc, owner, keptOf(roomId)?.id);
 }

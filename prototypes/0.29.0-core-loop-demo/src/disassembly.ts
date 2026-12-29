@@ -173,7 +173,8 @@ export function removalBlocker(input: CandidateInput, roomId: string): string | 
   if (verified && !ownerIsMe(owner, input)) return `it belongs to ${owner.name || 'someone else'}`;
   const deed = input.deedOf?.(roomId) ?? null;
   if (!deed && isMadeRoomId(roomId)) return "its deed isn't known here yet; step inside it once";
-  if (deed?.owner === null) return 'a newer version of the game wrote in its deed whose it is';
+  if (deed?.co) return 'it belongs to a company, whose shareholders can only sell it';
+  if (deed?.owner === null) return deed.lacks ? "the book of the company that had it isn't known here yet; step inside it once" : 'a newer version of the game wrote in its deed whose it is';
   if (deed && deed.owner !== input.identityPub) return 'it belongs to someone else';
   // What its own robots are at on the module itself.
   const own = entry.builds?.find((b) => b.roomId === roomId);

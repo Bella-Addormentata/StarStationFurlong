@@ -1,11 +1,11 @@
 /**
  * 📚 The books of companies (companyBook.ts) that this game knows: where they are kept, how they get
- * around, and which company the room the player is in is lent to.
+ * around, and which company the room the player is in belongs to, or is lent to.
  *
  * Nobody keeps a book for the others. Whoever has to do with a company keeps a copy of its book on
  * their own computer, and the lines get from one copy to the next in two ways:
  *
- *  - through the rooms that are lent to it: they lie in the map `company` of the room's doc, so that
+ *  - through its own rooms and those that are lent to it: they lie in the map `company` of the room's doc, so that
  *    whoever comes by reads them, and leaves what they know;
  *  - through a shared record of the company's own, as the market's board is one (openRecord.ts): while
  *    two who are in the same company play, one hears at once what the other one signs, wherever they are.
@@ -17,6 +17,9 @@
  * Anybody in a room can write into it, or delete something from it. So every line is signed, what is not
  * signed as it says goes, and what is missing is put back.
  *
+ * Whose a company's own room is, its deed asks here (roomDeed.ts): who keeps it for the company, and to whom
+ * it was sold. So the book stays in a room that was sold, for those who come there and don't have it.
+ *
  * Which company a room is lent to is its owner's own word: a line in that company's book that names the
  * room and the line of its deed that makes it theirs. Before there were books, anybody could write a
  * company into a room's data and be as good as its owner (#142).
@@ -27,15 +30,16 @@
 import { sha512 } from '@noble/hashes/sha512';
 import { bytesToHex } from '@noble/hashes/utils';
 import type * as Y from 'yjs';
+import { unitsWords } from './cargo';
 import {
-  ASKED_FOR, asLine, byTime, isIn, isWritten, lineBytes, lineId, mayDo, readBook, rightsWords, signLine,
-  type Company, type Line, type Right, type Written,
+  ASKED_FOR, asLine, byTime, isClosed, isIn, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, mayDo, readBook, rightsWords, signLine, turnAt,
+  type Ask, type Company, type Line, type Right, type Sale, type Written,
 } from './companyBook';
 import { getIdentityPub, signIdentity } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
 import { storageOf } from './playersHere';
-import { deedIn } from './roomDeedDoc';
+import { companyWordChanged, deedIn, keptDeed, setCompanyWord } from './roomDeedDoc';
 import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
 
 /** Where the lines lie in a room's doc, and in a company's own record, by their ids. */
@@ -120,11 +124,14 @@ function keep(): void {
   }
 }
 
+const heardOf = (id: string, line: Line): Line | undefined => known().get(line.k === 'made' ? id : line.co)?.lines.get(id);
+
 /** These lines are signed as they say. */
 function hear(lines: readonly [id: string, line: Line][]): void {
-  const fresh = lines.filter(([id, line]) => !known().get(line.k === 'made' ? id : line.co)?.lines.has(id));
+  const fresh = lines.filter(([id, line]) => !heardOf(id, line));
   if (!fresh.length) return;
   for (const [id, line] of fresh.sort(byTime)) put(known(), id, line);
+  companyWordChanged();
   keep();
   for (const place of places) spread(place);
   tell();
@@ -137,6 +144,19 @@ export function companyBook(co: string, now = Date.now()): Company | null {
   if (!book.read || Math.abs(now - book.read.at) > READ_AGAIN_MS) book.read = { at: now, company: readBook(co, book.lines, now) };
   return book.read.company;
 }
+/** A line of a deed from further ahead than this says nothing yet. */
+const AHEAD_MS = 60 * 60_000;
+setCompanyWord({
+  keeper(co, from) {
+    const company = companyBook(co);
+    return company && keeperOf(company, from, Date.now());
+  },
+  sold(co, by, { ask, to, at }) {
+    const company = companyBook(co);
+    return company && (at! <= Date.now() + AHEAD_MS ? isTheirs(company, ask!, by, to, at!) : 0);
+  },
+});
+
 const allCompanies = (): Company[] => [...known().keys()].flatMap((co) => companyBook(co) ?? []);
 
 /** When something was signed in it last. */
@@ -195,7 +215,8 @@ function openPlace(map: Y.Map<unknown>, whose: Place['whose']): Place {
         const line = asLine(raw);
         return line && lineId(line) === key ? line : null;
       },
-      isGood: (line) => isSignedBy(line.by, lineBytes(line), line.sig),
+      // (The books lie in many places. What this game knows already was looked at once.)
+      isGood: async (line) => heardOf(lineId(line), line)?.sig === line.sig || isSignedBy(line.by, lineBytes(line), line.sig),
       done: look,
     }),
     whose,
@@ -244,9 +265,11 @@ export function bindCompanyRoom(doc: Y.Doc, id: string): void {
   room?.place.close();
   room = null;
   const place = openPlace(doc.getMap(COMPANY_MAP), () => {
-    const own = wordOn(doc, id)?.company.id; // also that they took it back
-    if (deedIn(doc, id)?.owner) clearAway(doc, own); // (not before the deed is here, which says what own is)
-    return [...(own ? [own] : []), ...toLeave(doc).filter((co) => co !== own)];
+    const lent = wordOn(doc, id)?.company.id; // also that they took it back
+    const deed = deedIn(doc, id);
+    const own = new Set([...(lent ? [lent] : []), ...(deed?.lines ?? []).flatMap(({ k, co }) => (k === 'corp' && co ? [co] : [])), ...(deed?.co ? [deed.co.id] : [])]);
+    if (deed?.owner) clearAway(doc, own); // (not before the deed is here, which says what own is)
+    return [...own, ...toLeave(doc).filter((co) => !own.has(co))];
   });
   room = { doc, id, place };
   tell();
@@ -262,27 +285,33 @@ function toLeave(doc: Y.Doc): string[] {
   return others.length ? myCompanies().filter((company) => isRecent(company) && others.some((key) => isIn(company, key))).map(({ id }) => id) : [];
 }
 /** What lies here only to be taken along goes after a while. */
-function clearAway(doc: Y.Doc, own: string | undefined): void {
+function clearAway(doc: Y.Doc, own: ReadonlySet<string>): void {
   const map = doc.getMap(COMPANY_MAP);
-  const old = allCompanies().filter((company) => company.id !== own && map.has(company.id) && !isRecent(company));
+  const old = allCompanies().filter((company) => !own.has(company.id) && map.has(company.id) && !isRecent(company));
   if (old.length) doc.transact(() => old.forEach(({ id }) => [...known().get(id)!.lines.keys()].forEach((line) => map.delete(line))));
 }
 
-/** The last word of who has a room's deed on which company it is lent to. */
+/** The company that a room belongs to by its deed; or else the last word of who has that deed on which company
+ *  it is lent to. */
 function wordOn(doc: Y.Doc, id: string): { company: Company; on: boolean; at: number } | undefined {
   const deed = deedIn(doc, id);
   if (!deed?.owner) return undefined;
+  if (deed.co) return { company: companyBook(deed.co.id)!, on: true, at: deed.since };
   return allCompanies()
     .flatMap((company) => company.lent.filter((one) => one.room === id && one.by === deed.owner && one.deed === deed.head).map(({ on, at }) => ({ company, on, at })))
     .sort((a, b) => b.at - a.at)[0];
 }
-/** The company that a room is lent to. */
+/** The company that a room belongs to, or is lent to. */
 export function companyOfRoom(doc: Y.Doc, id: string): Company | null {
   const word = wordOn(doc, id);
   return word?.on ? word.company : null;
 }
-/** …and one of the player's own, wherever they are now: by their own word, as nobody else can lend it. */
+/** Does it belong to a company, by its deed as this game heard of it last? */
+export const isCompanys = (id: string): boolean => keptDeed(id)?.co !== undefined;
+/** …and one that is on the player's list, wherever they are now: by their own word, as nobody else can lend it. */
 export function lentTo(id: string): Company | null {
+  const co = keptDeed(id)?.co;
+  if (co) return companyBook(co.id);
   const me = getIdentityPub();
   const word = allCompanies()
     .flatMap((company) => company.lent.filter((one) => one.room === id && one.by === me).map(({ on, at }) => ({ company, on, at })))
@@ -290,8 +319,11 @@ export function lentTo(id: string): Company | null {
   return word?.on ? word.company : null;
 }
 const isGone = (doc: Y.Doc | null): boolean => (doc as { isDestroyed?: boolean } | null)?.isDestroyed === true;
-/** …of the room the player is in. */
+/** The room the player is in. */
+export const roomHere = (): { doc: Y.Doc; id: string } | null => (room && !isGone(room.doc) ? { doc: room.doc, id: room.id } : null);
 export const companyHere = (): Company | null => (room && !isGone(room.doc) ? companyOfRoom(room.doc, room.id) : null);
+/** Is that one its own, or only lent to it? */
+export const isOwnHere = (): boolean => room !== null && !isGone(room.doc) && deedIn(room.doc, room.id)?.co !== undefined;
 
 /** May the player do this in the room of this doc, since a manager of the company it is lent to lets them? */
 export function letIn(doc: Y.Doc, id: string, right: Right): boolean {
@@ -340,9 +372,11 @@ interface Open {
 }
 const open = new Map<string, Open>();
 
-/** Is anybody but the player in it, or somebody who may still have to hear that they are not any more? */
-function isShared({ shares, managers, may }: Company): boolean {
+/** Is there anybody else who has to hear of it, also that they are not in it any more? */
+function isShared({ shares, managers, may, owns }: Company): boolean {
   const me = getIdentityPub();
+  // (Whoever comes to one of its own modules needs the book to know whose it is. And anybody can bid for it.)
+  if (owns.some(({ gone }) => !gone)) return true;
   return [...shares.keys(), ...managers.map(({ who }) => who), ...may.keys()].some((who) => who !== me);
 }
 
@@ -373,9 +407,19 @@ export function lookFor(co: string, now = Date.now()): void {
   tendCompanies(now);
 }
 
+/** What changes in a company as time goes by alone: who manages it, a sale, its end. */
+const stageOf = (company: Company, now: number): unknown =>
+  [isClosed(company, now), company.managers.map(({ from }) => from <= now), company.asks.map(({ state, sale }) => [state, sale && [isSelling(sale, now), now <= sale.until!, turnAt(sale, now)?.by]])];
+let stages = '';
+
 /** Have the records of the player's companies open, as long as the game runs. Called every now and then. */
 export function tendCompanies(now = Date.now()): void {
-  const wanted = new Set([...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...lookedFor(now).slice(0, LOOKED_FOR_AT_ONCE)]);
+  companyWordChanged(); // it is later now
+  const was = stages;
+  stages = JSON.stringify(myCompanies().map((company) => stageOf(company, now)));
+  if (was && stages !== was) tell();
+  const lacks = room && !isGone(room.doc) ? deedIn(room.doc, room.id)?.lacks : undefined;
+  const wanted = new Set([...(lacks ? [lacks] : []), ...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...lookedFor(now).slice(0, LOOKED_FOR_AT_ONCE)]);
   for (const [co, one] of open) {
     if (wanted.has(co)) continue;
     open.delete(co);
@@ -424,11 +468,14 @@ export function companyNews(now = Date.now()): CompanyNews[] {
         news.push({ id, text: `🚀 ${called(line.by)} gave you ${shares} share${shares === 1 ? '' : 's'} of ${name}.` });
       }
     }
-    for (const { id, k, by, who, state, yes } of asks) {
-      if (state === 'passed' && who === me && by !== me) news.push({ id: `${id}+`, text: k === 'hire' ? `🚀 The shares of ${name} made you a manager.` : `🚀 The shares of ${name} sent you off: you are no manager any more.` });
+    for (const { id, k, by, who, state, yes, sale } of asks) {
+      if (state === 'passed' && who === me && by !== me && k === 'hire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} made you a manager.` });
+      if (state === 'passed' && who === me && by !== me && k === 'fire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} sent you off: you are no manager any more.` });
       const waits = state === 'open' && company.hands.some(({ who: holder }, i) => holder === me && !yes.has(i + 1));
-      if (waits) news.push({ id, text: `🚀 ${name} asks its shareholders: ${k === 'hire' ? `shall ${called(who)} be a manager` : `shall ${called(who)} be no manager any more`}? You have a vote, in VENTURES.` });
+      if (waits) news.push({ id, text: `🚀 ${name} asks its shareholders: ${askWords(k, called(who), sale)}? You have a vote, in VENTURES.` });
+      if (sale?.until) news.push(...saleNews(company, id, sale, now));
     }
+    if (company.closes) news.push({ id: `${company.closes.id}+`, text: `🚀 The shares of ${name} close it on ${dayWords(company.closes.at)}. ${company.closes.who === me ? 'You have' : `${called(company.closes.who)} has`} what is left of it then.` });
     const mine = may.get(me);
     if (mine && mine.by !== me && !managers.some(({ who, from }) => who === me && from <= now)) {
       const can = rightsWords(mine);
@@ -436,6 +483,27 @@ export function companyNews(now = Date.now()): CompanyNews[] {
     }
     return news;
   });
+}
+
+export const dayWords = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** What its shareholders are asked. */
+export function askWords(k: Ask['k'], who: string, sale: Sale | undefined): string {
+  if (sale) return `shall ${sale.name} be sold to whoever bids most, for ${unitsWords(sale.good, sale.least)} at least`;
+  return k === 'hire' ? `shall ${who} be a manager` : k === 'fire' ? `shall ${who} be no manager any more` : `shall the company be closed, and ${who} have what is left of it`;
+}
+
+/** What becomes of a sale that was decided: for those with a share in it, and those who bid. */
+function saleNews({ name, shares, names }: Company, id: string, sale: Sale, now: number): CompanyNews[] {
+  const me = getIdentityPub();
+  const [best] = sale.bids;
+  const turn = sale.taken ? null : turnAt(sale, now);
+  const isIn = shares.has(me);
+  if (sale.taken) return isIn && sale.taken.by !== me ? [{ id: `${id}=`, text: `🚀 ${sale.name} is sold to ${names.get(sale.taken.by) ?? 'Somebody'}, and is no longer a module of ${name}.` }] : [];
+  if (turn?.by === me) return [{ id: `${id}>${turn.until}`, text: `🚀 ${sale.name} goes to you for ${unitsWords(sale.good, turn.units)}. Bring them there in crates and take it over by ${dayWords(turn.until)}, in VENTURES.` }];
+  if (now > sale.until!) return [];
+  if (best && best.by !== me && sale.bids.some(({ by }) => by === me)) return [{ id: best.id, text: `🚀 Somebody bids more than you for ${sale.name}: ${unitsWords(sale.good, best.units)}. You can bid until ${dayWords(sale.until!)}, in VENTURES.` }];
+  return isIn ? [{ id: `${id}+`, text: `🚀 ${name} sells ${sale.name}. Everybody can bid until ${dayWords(sale.until!)}, in VENTURES.` }] : [];
 }
 
 const TOLD_KEY = 'ssf-company-told';

@@ -16,7 +16,9 @@ async function codeOf() {
   const furnitureDoc = await import('./furnitureDoc');
   const warehouseDoc = await import('./warehouseDoc');
   const stores = await import('./companyStores');
-  return { book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores };
+  const moduleBuildDoc = await import('./moduleBuildDoc');
+  const croupier = await import('./croupier');
+  return { book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 /** For a beforeAll: the first of all copies takes seconds, which would be more than a test has. */

@@ -53,6 +53,12 @@ export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ??
 /** What so many of a kind are called. */
 export const cargoName = ({ one, many }: CargoInfo, units: number): string => (units === 1 ? one : many);
 
+/** "12 iron ore", also of what only a later game knows. */
+export function unitsWords(kind: string, units: number): string {
+  const info = CARGO.find((one) => one.kind === kind);
+  return `${units} ${info ? cargoName(info, units) : kind}`;
+}
+
 /** "12 iron ore", "8 steel beams" and so on, of each kind that there is any of. */
 export const cargoPiles = (cargo: Cargo): string[] =>
   CARGO.filter(({ kind }) => unitsOf(cargo, kind) > 0).map((info) => `${unitsOf(cargo, info.kind)} ${cargoName(info, unitsOf(cargo, info.kind))}`);
