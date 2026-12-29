@@ -87,8 +87,8 @@ async function story(seed: number): Promise<string[]> {
       if (result.ok) log.push(`${who} lists ${result.id}`);
       note('listed');
     } else if (act === 2 && mine.length && game !== wrong) {
-      const { id } = one(mine);
-      if (game.run(() => market.relist(id, terms(), 1 + pick(7))).ok) log.push(`${who} changes ${id}`);
+      const { id, rev } = one(mine);
+      if (game.run(() => market.relist({ id, rev }, terms(), 1 + pick(7))).ok) log.push(`${who} changes ${id}`);
       note('changed');
     } else if (act === 3 && mine.length && game !== wrong) {
       const { id } = one(mine);

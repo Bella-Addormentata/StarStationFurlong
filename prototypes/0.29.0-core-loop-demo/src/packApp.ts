@@ -33,7 +33,9 @@ import { drawerTitle } from './drawers';
 import { emptyDrawer, ownDrawers } from './drawersHere';
 import { freightWords, goesTo } from './freight';
 import { takenAlong } from './freightHere';
+import { cargoList, partsIn, type Cargo } from './cargo';
 import { CAN_HOLDS, contentsOf, fullness } from './gasCan';
+import { anyMaterials } from './moduleBuild';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
@@ -43,6 +45,7 @@ import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
 import type { Waiting } from './orePack';
 import { earned, takePay } from './payHere';
+import { fetchPaid, paidHere } from './dealHere';
 import { phoneIsUp } from './phoneDock';
 import { wireButtonKeys } from './phoneKeys';
 import { BAYS } from './racks';
@@ -86,6 +89,8 @@ export interface PackPage {
   share: OreCount;
   /** 📮 What they earned here by bringing crates, and have not taken yet. */
   earned: Crate;
+  /** 🏷️ What others paid them here for goods out of their crates, and have not taken yet. */
+  paid: Cargo;
   /** 🧬 What they had in their arms as they beamed out of here, and what waits for them in other
    *  rooms, in words. */
   waits: readonly Waiting[];
@@ -151,6 +156,13 @@ const shareCard = ({ share, pack }: PackPage): string => box('<b>THIS ROOM’S S
 /** 📮 What the player earned here, and their pack had no room for. */
 const payCard = ({ earned, pack }: PackPage): string => box('<b>WHAT YOU EARNED HERE</b>', [
   insideLine(earned), owesLine(earned), ...(oreTotal(earned.ore) > 0 ? [panelLine('It is for the crates that you brought.'), emptying({ id: 'pay' }, 'TAKE IT', pack)] : []),
+]);
+
+/** 🏷️ What others paid the player here. */
+const paidCard = ({ paid, pack }: PackPage): string => box('<b>PAID FOR YOUR GOODS</b>', [
+  panelLine(`${cargoList(paid)}.`, 'color:#e0e2ee;'), panelLine('Others bought from your crates here.'),
+  anyMaterials(partsIn(paid)) ? panelLine('Building materials go into crates of your own that stand on the floor here.') : '',
+  packRoom(pack) > 0 || anyMaterials(partsIn(paid)) ? panelButton('TAKE IT', 'empty:paid') : panelLine('Your pack is full.', PANEL_BAD),
 ]);
 
 /** 🧬 What the player had in their pack as they beamed out of here… */
@@ -223,6 +235,7 @@ export function packPageHtml(page: PackPage): string {
     ...page.trunks.map((trunk) => trunkCard(trunk, page)),
     oreTotal(page.share) > 0 ? shareCard(page) : '',
     oreTotal(page.earned.ore) + oreTotal(page.earned.owes) > 0 ? payCard(page) : '',
+    oreTotal(page.paid) > 0 ? paidCard(page) : '',
     page.freeDrawer !== null && !drawers.some(({ stands }) => stands) ? panelButton('🗄️ GET A DRAWER UNDER A BUNK BED', `drawer:${page.freeDrawer}`) : '',
     armsPart(arms),
     panelButton('📦 PUT A CRATE DOWN HERE', 'new'),
@@ -298,7 +311,7 @@ function page(): PackPage {
   return {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
-    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(),
+    crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
     waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
@@ -312,7 +325,7 @@ async function press(what: string): Promise<void> {
   else if (verb === 'go') deps.toCrate(of);
   else if (verb === 'drawer') deps.toDrawer(of);
   else if (verb === 'empty') {
-    const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
+    const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : of === 'paid' ? fetchPaid() : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
     if (typeof out === 'string') refused = moveRefusal(out);
   }
   else if (verb === 'back') {

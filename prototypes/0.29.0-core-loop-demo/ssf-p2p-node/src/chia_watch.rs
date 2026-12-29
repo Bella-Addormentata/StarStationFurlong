@@ -615,8 +615,10 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
             !book.sent.is_empty() || !book.inbox.is_empty()
         };
         // A readable room is something to read for only where its v1
-        // records are read (`reads_v1`): off a test network a station with
-        // rooms and nothing else asks no full node at all.
+        // records are read (`reads_v1`): off a test network the watcher asks
+        // no full node at all for a station with rooms and nothing else. (The
+        // welcome room's beacons are not its business: `beacon_fallback` in
+        // main.rs.)
         let v1_rooms = reads_v1 && !readable.is_empty();
         if !v1_rooms && peers.is_empty() && !self_publishing && inbox_rooms.is_empty() && !knocks_live {
             continue;

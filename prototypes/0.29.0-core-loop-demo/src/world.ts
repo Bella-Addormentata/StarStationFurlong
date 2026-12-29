@@ -340,6 +340,8 @@ import { spotFacingPlayer } from "./spawnSpot";
 import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
+import { offersAt } from "./dealHere";
+import { stallChanged } from "./stallDoc";
 import { isAt, stopsHere } from "./freightHere";
 import { createSwapUI } from "./swapUI";
 import { matView } from "./swapMatFloor";
@@ -543,7 +545,10 @@ interface RobotPost {
 
 /** 📦 What is shown of the pieces that ore is kept in (updateCrates). */
 const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => void } = {
-  "cargo-crate": (piece, id) => showCrate(piece, crateOf(id)),
+  "cargo-crate": (piece, id) => {
+    const crate = crateOf(id);
+    showCrate(piece, crate, crate && offersAt(crate));
+  },
   "gas-can": (piece, id) => showCan(piece, crateOf(id)),
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
@@ -5125,11 +5130,12 @@ export class World {
    *  only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private swapsShown = -1;
+  private stallShown = -1;
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
-    const [now, said] = [crates(), swapsChanged()];
-    const same = now === this.cratesShown && said === this.swapsShown;
-    [this.cratesShown, this.swapsShown] = [now, said];
+    const [now, said, sells] = [crates(), swapsChanged(), stallChanged()];
+    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown;
+    [this.cratesShown, this.swapsShown, this.stallShown] = [now, said, sells];
     for (const { id, kind } of FURNITURE) {
       const show = SHOWS[kind];
       const group = show && this.furnitureGroups.get(id);

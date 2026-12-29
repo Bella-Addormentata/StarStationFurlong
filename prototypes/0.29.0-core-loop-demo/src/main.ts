@@ -381,6 +381,9 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
+import { tendPaid, tendStall } from "./dealHere";
+import { bindStallDoc } from "./stallDoc";
+import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -1155,8 +1158,8 @@ let suppliedUrlPass: { roomId: string; seed: string } | null = null;
  *  (startRetryDelayMs), and the line is said for the first only. */
 let welcomeDockFailures = 0;
 let welcomeRetryTimer: number | null = null;
-/** 🛰️ The dial-failure advice was said once while seeking: the node dials
- *  again at every ask (seekWelcome), and the seek's own line says the rest. */
+/** 🛰️ The dial-failure advice was said once in the welcome room: the node dials
+ *  there again and again, and computers of people nobody here knows. */
 let welcomeDialFailureSaid = false;
 /** 🛰️ First run (firstRunSteps.ts): what the title screen shows of the search
  *  for the welcome room. The dial reports of the welcome room's session, by
@@ -1281,15 +1284,15 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       ) {
         return;
       }
-      // 🛰️ While this install waits at the welcome room its node dials
-      // again at every ask (seekWelcome): the advice is said for
-      // the first failure, and the seek's own line says the rest. The
+      // 🛰️ In the welcome room the advice is said for the first failure
+      // alone. For as long as nobody has let this one in, the node dials the
+      // computers on the room's list there and those whose beacon is lit, up
+      // to twenty after one read, and the player knows none of them. The
       // NETWORK row above shows every one.
-      const seekingHere =
-        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId &&
-        welcomeSeeking();
-      if (!seekingHere || !welcomeDialFailureSaid) {
-        if (seekingHere) welcomeDialFailureSaid = true;
+      const inWelcome =
+        activeBootstrap?.roomId === DEFAULT_STATION.welcomeRoomId;
+      if (!inWelcome || !welcomeDialFailureSaid) {
+        if (inWelcome) welcomeDialFailureSaid = true;
         logToPhoneSystem(
           `⚠️ P2P dial to ${shortTarget}… failed: ${status.detail ?? "unknown error"}. If both stations are behind home routers, one side needs to forward UDP 44442 on their router (the node's default pinned port; SSF_IROH_PORT overrides) or use a relay (SSF_RELAYS).`,
         );
@@ -3361,6 +3364,7 @@ function tendBuilds(): void {
     void tendMats();
     keepPackAppUp();
     tendMarket();
+    tendStall();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3377,12 +3381,12 @@ function tendBuilds(): void {
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
   const edits = canEditRoom().ok;
-  const [left, taken, drawer, trunk, share, pay, own, came] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits)];
+  const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came),
+    came && tanksNews(came), paid && paidNews(paid),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -4121,6 +4125,7 @@ async function joinRoomAtEpoch(
   bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
+  bindStallDoc(sync.doc); // 🏷️ …and what of that is for sale
   bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks

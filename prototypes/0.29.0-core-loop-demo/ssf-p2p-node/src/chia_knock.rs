@@ -271,10 +271,16 @@ impl Moment {
         Self { wall: crate::chia_resolve::unix_now(), steady: Instant::now() }
     }
 
+    /// One for a test, by the unix second and by the other clock.
+    #[cfg(test)]
+    pub(crate) fn of(wall: u64, steady: Instant) -> Self {
+        Self { wall, steady }
+    }
+
     /// Whether fewer than `secs` seconds have passed at `now` since this
     /// moment, by both clocks. A wall clock that stands before it was set
     /// back since and says nothing: the other one decides.
-    fn within(&self, now: Moment, secs: u64) -> bool {
+    pub(crate) fn within(&self, now: Moment, secs: u64) -> bool {
         now.wall.saturating_sub(self.wall) < secs && now.steady.saturating_duration_since(self.steady).as_secs() < secs
     }
 }

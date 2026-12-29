@@ -42,7 +42,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isMat,
-  isPay, isPiece, isSack, isShare, isSwap, isTrunk, moreCount, mostCount, noCount,
+  isPay, isPiece, isSack, isShare, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo, wayOf } from './freight';
@@ -57,10 +57,11 @@ import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
 
 /** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
- *  somebody earned, or 🤝 a side of a swap has an id like theirs: whoever puts one out again writes
- *  over whatever has that id. Games from before gas cans take no notice of those.) */
-const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap)-\w{1,16}):\w{1,16}$/;
+ *  somebody earned, 🤝 a side of a swap or 🏷️ what others paid somebody has an id like theirs: whoever puts one out again writes
+ *  over whatever has that id. Games from before gas cans take no notice of those, nor those from before
+ *  🏷️ of what was paid.) */
+const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
@@ -155,7 +156,7 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
-    if (isShare(id) || isPay(id) || isSwap(id)) return true;
+    if (isShare(id) || isPay(id) || isSwap(id) || isTill(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
   };

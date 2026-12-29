@@ -13,6 +13,7 @@ import { CARGO, unitsOf } from './cargo';
 import type { Cargo } from './cargo';
 import type { Crate } from './crates';
 import { plateWords } from './cratePanel';
+import type { Offer } from './dealHere';
 import { goesTo } from './freight';
 import type { BuildCtx } from './furniture';
 import { MATERIAL_LOOKS } from './materialShapes';
@@ -171,12 +172,12 @@ export function paintPlate(
   if (then) write(then, h * 0.72, 32, small);
 }
 
-/** Show what is in a crate, and whose it is; nothing in it and a blank plate for one that
+/** Show what is in a crate, whose it is, 🏷️ and what of it is for sale; nothing in it and a blank plate for one that
  *  says nothing of itself. */
-export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined): void {
+export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined, offers: readonly Offer[] = []): void {
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
     look?.fill(crate?.ore ?? noOre());
-    look?.say(crate ? plateWords(crate) : ['', ''], !!crate && goesTo(crate.label) !== null);
+    look?.say(crate ? plateWords(crate, offers) : ['', ''], !!crate && goesTo(crate.label) !== null);
   });
 }

@@ -2,8 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isLeftBy, isMat, isPiece, isSack, isShare, isSwap,
-  isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isLeftBy, isMat, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf, isTill, tillIdOf,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -163,5 +162,14 @@ describe('🗄️ the label of a drawer', () => {
     expect(shareIdOf('home')).toBe('share-1447ada3cf9027');
     const ids = ['home', 'ship', ''].map(shareIdOf);
     expect([new Set(ids).size, ids.every((id) => /^share-[0-9a-f]{14}$/.test(id))]).toEqual([3, true]);
+  });
+
+  it('🏷️ is what the till of a listing is called by every game, for all revisions of it the same', () => {
+    const listing = { seller: 'ann', id: 'one' };
+    // (And under this.)
+    expect(tillIdOf('home', listing)).toBe('sale-0f8e14597a1e23');
+    const ids = [tillIdOf('home', listing), tillIdOf('ship', listing), ...[{ seller: 'bo' }, { id: 'two' }, { seller: 'anno', id: 'ne' }].map((other) => tillIdOf('home', { ...listing, ...other }))];
+    expect([new Set(ids).size, ids.every((id) => /^sale-[0-9a-f]{14}$/.test(id) && isTill(id) && !isPiece(id))]).toEqual([5, true]);
+    expect(tillIdOf('home', { ...listing, rev: 2 } as typeof listing)).toBe(ids[0]);
   });
 });

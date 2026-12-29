@@ -27,7 +27,7 @@
  */
 
 import { JACK, asCarried, asMove, type Carried, type Move } from './arms';
-import type { Cargo } from './cargo';
+import { asCargo, partsIn, type Cargo } from './cargo';
 import { asCrateCount, asCrateLabel, isSwap, moreCount, mostCount, noCount, type Crate, type CrateCount, type CrateLabel } from './crates';
 import { asEnded, endOf, whoEnded, type Ended } from './freight';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
@@ -357,6 +357,40 @@ export function moveCrated(
   }
   return write({ ...so, ore: way === 'in' ? lessOre(so.ore, cargo) : moreOre(so.ore, cargo) }) ? { pack: pack.id, ...counts } : null;
 }
+
+/** 🏷️ So much that comes out of a crate, or goes into it, along with other such moves. */
+export interface Leg extends Pick<Crate, 'id' | 'label'> {
+  way: 'in' | 'out';
+  what: Cargo;
+  /** As for stowFrom. */
+  known: (pack: string) => CrateCount;
+  along?: Along;
+}
+
+/** 🏷️ Do all of these at once, or none of it, inside withPack: what comes out of crates and does not go
+ *  into others is in the pack then, and what goes in and does not come out of one has come out of
+ *  the pack. Building materials are never in there: of those as much goes in as comes out. All that
+ *  ever went either way at each crate by now, with the pack's own name; or null when the pack does
+ *  not hold that much, or has no room for it, or the change cannot be kept. */
+export function exchange(legs: readonly Leg[], room: string): { pack: string; all: Gave[] } | null {
+  const pack = read();
+  const sum = (of: 'in' | 'out'): Cargo => legs.filter(({ way }) => way === of).reduce<Cargo>((all, { what }) => moreOre(all, what), noOre());
+  const [out, into] = [sum('out'), sum('in')];
+  const has = moreOre(pack.ore, out);
+  const ore = lessOre(has, into);
+  if (oreTotal(lessOre(into, has)) > 0 || packRoom(ore) < 0 || oreTotal(partsOf(ore)) > 0) return null;
+  let so = pack;
+  const all = legs.map(({ id, label, way, what, known, along }): Gave => {
+    const { so: next, all: count } = crated(so, { id, label }, room, way, what, known(pack.id), so.moves, along);
+    so = next;
+    return { id, label, all: count };
+  });
+  // (None of those is written down as none of it.)
+  const held = { ...noOre(), ...Object.fromEntries(Object.entries(ore).filter(([, n]) => n > 0)) };
+  return write({ ...so, ore: held }) ? { pack: pack.id, all } : null;
+}
+/** What of it are building materials. */
+const partsOf = (cargo: Cargo): OreCount => asCargo(partsIn(cargo));
 
 /** 🛢️ What something is poured out of, or into: a gas can in this room, or the room's own tanks. */
 export interface Vessel {
