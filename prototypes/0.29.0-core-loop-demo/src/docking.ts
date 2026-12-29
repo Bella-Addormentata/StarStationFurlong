@@ -4526,7 +4526,7 @@ export class DoorDockingPortSystem {
     // (its ON/OFF text alone would not, read on its own).
     const autoLabel = policyNow.autoFerry ? "ON" : "OFF";
     const autoBtn = owner
-      ? `<button type="button" data-dock-action="gate-auto-ferry" title="Dock scheduled ferries automatically: when a route ferry calls at this gate with nobody aboard, a game in this module docks it on arrival and casts it off at its departure. The ferry must have docked in this module once with someone aboard." aria-label="Dock scheduled ferries automatically" aria-pressed="${policyNow.autoFerry ? "true" : "false"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.autoFerry ? "#00e676" : "#f2efe6"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${autoLabel}</button>`
+      ? `<button type="button" data-dock-action="gate-auto-ferry" title="Dock scheduled ferries automatically: when a route ferry calls at this gate with nobody aboard, it is docked on arrival and cast off at its departure, as long as a computer is on that has this module and the ferry. The ferry must have docked in this module once with someone aboard." aria-label="Dock scheduled ferries automatically" aria-pressed="${policyNow.autoFerry ? "true" : "false"}" style="border-radius:4px; border:1px solid rgba(242,239,230,0.35); background:rgba(0,0,0,0.25); color:${policyNow.autoFerry ? "#00e676" : "#f2efe6"}; font-size:9px; font-weight:800; padding:1px 6px; cursor:pointer;">${autoLabel}</button>`
       : `<span>${autoLabel}</span>`;
     // ⚡ SHORE POWER: what goes over this dock, and the owner's switch.
     const shoreLabel = policyNow.shoreOff ? "OFF" : "ON";

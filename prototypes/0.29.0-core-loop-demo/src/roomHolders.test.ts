@@ -35,6 +35,7 @@ import {
   holderNodeOk,
   holderNodeSignBytes,
   holderNodesIn,
+  othersKeepRoom,
   holdersHere,
   listsThisComputer,
   needsRefile,
@@ -818,6 +819,15 @@ describe('🚏 a room that came to this computer in the background alone', () =>
     expect(takes(node('a'), ferry(), s, 0, cat.pub)).toBe(true);
     noteRoomHeld(s, ROOM, node('a'));
     expect(takes(node('a'), ferry(), s)).toBe(true);
+  });
+
+  it('tells whether others keep the room, whose copy may be a newer one', () => {
+    expect(othersKeepRoom(ferry([cat, node('c')]), ROOM, NOW)).toBe(true);
+    expect(othersKeepRoom(ferry([ann, node('a')], [cat, node('c')]), ROOM, NOW)).toBe(true);
+    // This computer alone, nobody, or somebody who was last there long ago.
+    expect(othersKeepRoom(ferry([ann, node('a')]), ROOM, NOW)).toBe(false);
+    expect(othersKeepRoom(ferry(), ROOM, NOW)).toBe(false);
+    expect(othersKeepRoom(ferry([cat, node('c')]), ROOM, NOW + 31 * DAY)).toBe(false);
   });
 
   it('notes nothing of an empty room, or where another computer’s node has it', () => {

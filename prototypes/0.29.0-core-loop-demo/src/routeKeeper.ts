@@ -275,7 +275,44 @@ export interface KeeperView {
   /** ⏱️ The stay of the newest timed entry at or before this one
    *  (newestTimedStay); absent when none is known. */
   anchorSeq?: number;
+  /** 🕰️ This copy of the ferry's room may be an old one (mayBeOld). Absent: false. */
+  old?: boolean;
   memory: KeeperMemory;
+}
+
+/** 🕰️ How long the other computers that keep a ferry's room have to answer, before a keeper takes
+ *  its own copy for how things stand: one that was linked before answers within seconds. */
+export const OLD_COPY_MS = 60_000;
+/** A keeper's ticks further apart than this: its computer slept. (A page nobody looks at may tick
+ *  once a minute.) */
+export const SLEPT_MS = 90_000;
+
+/** 🕰️ Told of every tick, and whether the computer is without a network then: since when it has been
+ *  awake, and back on its network. (A player who plays on without one is not held up by it.) */
+export function awakeSince(): (now: number, offline: boolean) => number {
+  let last = 0;
+  let without = false;
+  let since = 0;
+  return (now, offline) => {
+    if (Math.abs(now - last) > SLEPT_MS || (without && !offline)) since = now;
+    last = now;
+    without = offline;
+    return since;
+  };
+}
+
+/**
+ * 🕰️ May a keeper's copy of the ferry's room be an old one? As a computer
+ * comes back, its game goes by its own copy, from when it went, and the
+ * ferry stands in it where it stood then, long past its departure. If
+ * another computer kept it on time meanwhile, a stay begun again by that copy
+ * would set everybody's timetable back. So it isn't, for as long as the
+ * others may still answer: OLD_COPY_MS from `since`, as the room was opened
+ * here, the computer woke or its network was back (awakeSince). Nobody else
+ * keeps it (`others` false): never. Pure.
+ */
+export function mayBeOld(since: number, now: number, others: () => boolean): boolean {
+  return now - since < OLD_COPY_MS && others();
 }
 
 // ── Reading the stay's entries ───────────────────────────────────────────────
@@ -384,6 +421,9 @@ export type KeeperIdle =
   | 'wrote-recently'
   /** 🛟 A pairing this game may not release holds the ferry here. */
   | 'held'
+  /** 🕰️ Its stay begins again once the room's other computers had time to
+   *  answer (mayBeOld). */
+  | 'old-copy'
   /** 🚚 The ship is towing a station. */
   | 'towing';
 
@@ -480,6 +520,7 @@ export function keeperStep(v: KeeperView): KeeperStep {
     }
     // Found docked late (nobody aboard at the departure, or the port busy):
     // restart the stay from now, and cast off at its new departure.
+    if (v.old === true) return idle('old-copy');
     if (!mayWrite(mem, 'restart', now)) return idle('wrote-recently');
     const entry = dockCheckpoint(route, f.legSeq, {
       at: now, stayStart: now, pilot: f.pilot, ...(v.stayResume === true ? { resume: true } : {}),
@@ -930,6 +971,10 @@ export interface RouteKeeperDeps {
   mayRelease?: (doorId: string) => boolean;
   /** 🚚 Is this ship towing a station (stationMove.isTowing)? Default: no. */
   towing?: () => boolean;
+  /** 🕰️ Do other computers keep this room too (mayBeOld), and is this one
+   *  without a network now (awakeSince)? Default: no. */
+  othersKeep?: () => boolean;
+  offline?: () => boolean;
   /** 🚚 Is a DEPART casting this ship off under the shared hold
    *  (shipDoc.CastOffHold, a person's at any helm aboard)? Its docks are
    *  that DEPART's until it ends: the keeper docks and casts off nothing
@@ -1042,6 +1087,11 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
   let memory: KeeperMemory | null = null;
   /** Bumped by reset: a pass from before it is ignored when it answers. */
   let generation = 0;
+  /** 🕰️ Since when the room's state has been here (null: it isn't), and the
+   *  computer awake (mayBeOld). */
+  let arrived: number | null = null;
+  const awake = awakeSince();
+  let since = 0;
   const ready = (): boolean => {
     try {
       return deps.ready ? deps.ready() : true;
@@ -1059,6 +1109,13 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
   const towingNow = (): boolean => {
     try {
       return deps.towing?.() === true;
+    } catch {
+      return false;
+    }
+  };
+  const says = (dep: (() => boolean) | undefined): boolean => {
+    try {
+      return dep?.() === true;
     } catch {
       return false;
     }
@@ -1118,6 +1175,7 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
       stayResume: stayResumed(ckpts, f.legSeq),
       towing: towingNow(),
       anchorSeq: newestTimedStay(ckpts, f.legSeq),
+      old: mayBeOld(since, now, () => says(deps.othersKeep)),
       memory,
     };
   };
@@ -1218,8 +1276,9 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
   return {
     tick(): void {
       // 🛰️ Nothing before the room's shared state has arrived.
-      if (!ready()) return;
+      if (!ready()) { arrived = null; return; }
       const now = clock();
+      since = Math.max(arrived ??= now, awake(now, says(deps.offline)));
       if (!isRouteRunning(readShipRoute())) { memory = null; return; }
       const docking = deps.docking();
       if (!docking) return;
@@ -1298,6 +1357,7 @@ export function createRouteKeeper(deps: RouteKeeperDeps): RouteKeeper {
     reset(): void {
       generation++;
       memory = null;
+      arrived = null;
     },
   };
 }
