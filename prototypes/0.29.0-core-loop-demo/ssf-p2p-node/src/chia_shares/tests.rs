@@ -580,14 +580,14 @@ async fn a_part_of_the_marks_is_not_taken_for_all_of_them() {
     ByHand { units: None, ..ByHand::of(&way) }.founded(&chain, &ben.of);
     let sent = ann.found(&chain, &way).await.sent.unwrap();
     chain.farm(0);
-    chain.cut_short(true);
+    chain.cut_marks_short(true);
     for op in ["founded", "code"] {
         assert_eq!(why(&ben.ask(&chain, way.ask(op)).await), OfferWhy::Chain, "{op}: the first one is no founding");
     }
     let other = Way::of(2, "OTHER", &[(&ann, 100)]);
     let (made, _) = ByHand::of(&other).founded(&chain, &ben.of);
     assert_eq!(ben.founded(&chain, &other).await.first.unwrap().asset, hex::encode(made), "in the part that came");
-    chain.cut_short(false);
+    chain.cut_marks_short(false);
     assert_eq!(ben.founded(&chain, &way).await.founding.unwrap().asset, sent.asset);
 }
 

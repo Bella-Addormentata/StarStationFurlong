@@ -39,6 +39,7 @@ struct State {
     lost: bool,
     turned_away: Option<&'static str>,
     cut_short: bool,
+    marks_cut_short: bool,
     /// By how many blocks whoever is asked about coins by their ids is behind.
     behind: u32,
 }
@@ -142,24 +143,20 @@ impl Ledger {
         self.0.lock().unwrap().turned_away = with;
     }
 
-    /// Answer with a part of every list of coins at an address or under a
-    /// hint, the first coin alone.
+    /// Answer with a part of every list of coins at an address, the first
+    /// coin alone.
     pub(crate) fn cut_short(&self, short: bool) {
         self.0.lock().unwrap().cut_short = short;
+    }
+
+    /// The same for every list of coins under a hint.
+    pub(crate) fn cut_marks_short(&self, short: bool) {
+        self.0.lock().unwrap().marks_cut_short = short;
     }
 
     /// Ask nodes about coins by their ids that are `blocks` behind.
     pub(crate) fn fall_behind(&self, blocks: u32) {
         self.0.lock().unwrap().behind = blocks;
-    }
-
-    /// `listing`, or its first coin alone while lists are cut short.
-    fn cut(&self, mut listing: Result<CoinListing, ChainError>) -> Result<CoinListing, ChainError> {
-        if let (true, Ok(listing)) = (self.0.lock().unwrap().cut_short, &mut listing) {
-            listing.truncated = listing.records.len() > 1;
-            listing.records.truncate(1);
-        }
-        listing
     }
 
     /// Whether there ever was such a coin.
@@ -234,6 +231,16 @@ fn silence() -> ChainError {
     ChainError::Unanswered(anyhow::anyhow!("nobody listens (test chain)"))
 }
 
+/// `listing`, or the first coin in it alone, if it is to be `short`.
+fn cut(short: bool, listing: Result<CoinListing, ChainError>) -> Result<CoinListing, ChainError> {
+    let mut listing = listing?;
+    if short {
+        listing.records.truncate(1);
+        listing.truncated = true;
+    }
+    Ok(listing)
+}
+
 impl State {
     fn judge(&self, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, String> {
         let constants = T11.constants();
@@ -292,7 +299,7 @@ impl ChainAccess for Ledger {
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
         let filed: Vec<Bytes32> = self.0.lock().unwrap().hints.iter().filter(|(_, under)| **under == hint).map(|(id, _)| *id).collect();
         let listing = self.listing(include_spent, |r| r.confirmed_block_index >= start_height.unwrap_or(0) && filed.contains(&r.coin.coin_id()));
-        let listing = self.cut(listing);
+        let listing = cut(self.0.lock().unwrap().marks_cut_short, listing);
         async move { listing }
     }
 
@@ -303,7 +310,8 @@ impl ChainAccess for Ledger {
         include_spent: bool,
         _cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
-        let listing = self.cut(self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount));
+        let listing = self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
+        let listing = cut(self.0.lock().unwrap().cut_short, listing);
         async move { listing }
     }
 
