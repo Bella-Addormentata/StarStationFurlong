@@ -14,6 +14,9 @@ const ends = (by: string, at: number, who: string, ...keeps: Change[]): Ends => 
 /** Ann has the deed; Ben may build there from 10 until 50. */
 const could = (who: string, need: Need, at = 100): boolean => who === ANN || (who === BEN && need === 'build' && at >= 10 && at < 50);
 const read = (lines: readonly Change[], who = could) => readChanges(new Map(lines.map((one) => [changeId(one), one])), who);
+/** Of whom nobody has noted yet that they left: with what stays good of theirs, and when the last of it was. */
+const open = (lines: readonly Change[], who = could): Record<string, { keeps: string[]; at: number }> =>
+  Object.fromEntries([...read(lines, who).left].flatMap(([key, { isOpen, ...rest }]) => (isOpen ? [[key, rest]] : [])));
 const stands = (lines: readonly Change[], who = could): Record<string, unknown> => Object.fromEntries([...read(lines, who).things].map(([place, { value }]) => [place, value]));
 
 describe('signed changes', () => {
@@ -70,9 +73,12 @@ describe('signed changes', () => {
     const start = all(ANN, 1, { 'furniture/sofa': 1 });
 
     it('are named, until whoever may has noted them', () => {
-      expect([...read([start, one, two]).left]).toEqual([[BEN, { keeps: [changeId(one), changeId(two)], at: 30 }]]);
+      expect(open([start, one, two])).toEqual({ [BEN]: { keeps: [changeId(one), changeId(two)], at: 30 } });
+      expect(read([start, one, two]).noted.size).toBe(0);
       const noted = ends(ANN, 60, BEN, one, two);
-      expect(read([start, one, two, noted]).left.size).toBe(0);
+      expect(open([start, one, two, noted])).toEqual({});
+      expect([...read([start, one, two, noted]).noted]).toEqual([[BEN, 60]]);
+      expect(read([start, one, two, noted]).left.get(BEN)).toEqual({ keeps: [changeId(one), changeId(two)], at: 30, isOpen: false });
       expect(stands([start, one, two, noted])).toEqual({ 'furniture/sofa': 20, 'furniture/lamp': 30 });
     });
 
@@ -92,14 +98,21 @@ describe('signed changes', () => {
     it('are noted only by somebody who may build there now, and of nobody else who may', () => {
       expect(stands([start, one, ends(EVE, 60, BEN)])).toEqual({ 'furniture/sofa': 20 });
       expect(stands([start, one, ends(BEN, 45, ANN)])).toEqual({ 'furniture/sofa': 20 });
+    });
+
+    it('are the same ones when they are let again, and all they do from then on', () => {
       const again = (who: string, need: Need, at = 100): boolean => could(who, need, at) || (who === BEN && need === 'build' && at >= 70);
-      const [noted, more] = [ends(ANN, 60, BEN, one), set(BEN, 80, { 'furniture/lamp': 80 })];
-      // They may again: all that they signed when they could counts.
-      expect(stands([start, one, two, noted], again)).toEqual({ 'furniture/sofa': 20, 'furniture/lamp': 30 });
-      expect(stands([start, one, two, noted, more], again)).toEqual({ 'furniture/sofa': 20, 'furniture/lamp': 80 });
-      // …and no longer: what was noted the first time is noted with the rest.
+      const [noted, more] = [ends(ANN, 60, BEN, one), set(BEN, 80, { 'furniture/chair': 80 })];
+      expect(stands([start, one, two, noted, more], again)).toEqual({ 'furniture/sofa': 20, 'furniture/chair': 80 });
+      // Somebody who has not heard of that yet notes that they left: that is nothing, now and later.
+      const late = ends(ANN, 85, BEN, one);
+      expect(stands([start, one, two, noted, more, late], again)).toEqual({ 'furniture/sofa': 20, 'furniture/chair': 80 });
       const until90 = (who: string, need: Need, at = 100): boolean => again(who, need, at) && !(who === BEN && at >= 90);
-      expect(read([start, one, noted, more], until90).left.get(BEN)).toEqual({ keeps: [changeId(one), changeId(more)], at: 80 });
+      // …and they are dismissed again: what was noted the first time is noted with the rest.
+      for (const lines of [[start, one, two, noted, more], [start, one, two, noted, more, late]]) {
+        expect(stands(lines, until90)).toEqual({ 'furniture/sofa': 20, 'furniture/chair': 80 });
+        expect(open(lines, until90)[BEN]).toEqual({ keeps: [changeId(one), changeId(more)], at: 80 });
+      }
     });
   });
 
@@ -112,10 +125,10 @@ describe('signed changes', () => {
 
     it('still count, when they leave too', () => {
       expect(stands([start, bens, eves, late, noted], both)).toEqual({ 'furniture/sofa': 1, 'furniture/lamp': 20, 'furniture/chair': 25 });
-      expect(read([start, bens, eves, late, noted], both).left).toEqual(new Map([[BEN, { keeps: [changeId(bens), changeId(noted)], at: 45 }]]));
+      expect(open([start, bens, eves, late, noted], both)).toEqual({ [BEN]: { keeps: [changeId(bens), changeId(noted)], at: 45 } });
       const all3 = [start, bens, eves, late, noted, ends(ANN, 60, BEN, bens, noted)];
       expect(stands(all3, both)).toEqual({ 'furniture/sofa': 1, 'furniture/lamp': 20, 'furniture/chair': 25 });
-      expect(read(all3, both).left.size).toBe(0);
+      expect(open(all3, both)).toEqual({});
     });
 
     it('are nothing if they were dated back, also where they say that more of it stays good', () => {
@@ -130,8 +143,8 @@ describe('signed changes', () => {
       const [one, two] = [ends(ANN, 50, EVE, eves), ends(BEN, 49, EVE, more)];
       const can = (who: string, need: Need, at = 100): boolean => (who === BEN ? need === 'build' : both(who, need, at));
       expect(stands([start, eves, more, one, two], can)).toEqual({ 'furniture/sofa': 1, 'furniture/chair': 25, 'furniture/bed': 30 });
-      const list = read([start, eves, more, one, two, ends(ANN, 48, EVE, eves), set(ANN, 30 * DAY, { 'furniture/x': 1 })], can);
-      expect([list.over, list.left.size]).toEqual([[changeId(ends(ANN, 48, EVE, eves))], 0]);
+      const list = [start, eves, more, one, two, ends(ANN, 48, EVE, eves), set(ANN, 30 * DAY, { 'furniture/x': 1 })];
+      expect([read(list, can).over, open(list, can)]).toEqual([[changeId(ends(ANN, 48, EVE, eves))], {}]);
     });
 
     it('go once all of it has begun anew, and nothing from before that is noted', () => {
@@ -139,7 +152,7 @@ describe('signed changes', () => {
       const again = all(ANN, 60, { 'furniture/sofa': 60 }, every);
       const lines = [start, eves, ends(ANN, 50, EVE, eves), again, set(ANN, 30 * DAY, { 'furniture/x': 1 })];
       expect(read(lines, both).over).toEqual([start, eves, lines[2]].map(changeId));
-      expect(read([again, late], both).left.size).toBe(0);
+      expect([open([again, late], both), read(lines, both).since, read(lines.slice(0, 3), both).since]).toEqual([{}, 60, 0]);
       expect(stands([again, late], both)).toEqual({ 'furniture/sofa': 60 });
       // (Not as long as some of it goes on from before.)
       expect(read([...lines.slice(0, 3), all(ANN, 60, {}, every.slice(1)), lines[4]], both).over).not.toContain(changeId(lines[2]));

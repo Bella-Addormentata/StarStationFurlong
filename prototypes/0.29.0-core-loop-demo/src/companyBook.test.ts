@@ -563,6 +563,96 @@ describe('a book', () => {
   });
 });
 
+describe('a book as it was at some time', () => {
+  const then = (game: Game, at: number): Company => readBook(game.co, game.heard, game.now, at)!;
+  const could = (game: Game, who: string, at: number): string => (['build', 'fly'] as const).filter((right) => mayDo(then(game, at), who, right, at)).join();
+
+  it('has who managed it then, what others might do, and what was lent to it', () => {
+    const game = company([[BEN, 51]]);
+    const at: number[] = [];
+    const next = (): void => {
+      at.push(game.now);
+      game.now += 2 * DAY;
+    };
+    const lent = (on: boolean): string => game.write(lend(game.book, game.me(ANN), 'room-1', 'Hall', DEED, on));
+    next();
+    game.let(ANN, CID, 'build');
+    lent(true);
+    next();
+    game.let(ANN, CID, 'build', 'fly');
+    game.hire(BEN, DEE);
+    lent(false);
+    next();
+    game.fire(BEN, ANN);
+    game.write(bring(game.book, game.me(BEN), 'room-2', 'Den', DEED));
+    next();
+    game.let(DEE, CID);
+    next();
+    const all = [...at, at[2] + HIRED_AFTER - 1, at[2] + HIRED_AFTER, at[3] - 1, at[4] - 1];
+    expect(all.map((time) => could(game, CID, time))).toEqual(['', 'build', 'build,fly', 'build,fly', '', 'build,fly', 'build,fly', 'build,fly', 'build,fly']);
+    expect(all.map((time) => could(game, ANN, time) && 'x').join()).toBe('x,x,x,,,x,x,x,');
+    expect(all.map((time) => could(game, DEE, time) && 'x').join()).toBe(',,,x,x,,x,x,x');
+    expect(at.map((time) => then(game, time).lent.map(({ on }) => on))).toEqual([[], [true], [false], [false], [false]]);
+    expect(at.map((time) => then(game, time).owns.length)).toEqual([0, 0, 0, 1, 1]);
+    // (As it is now it is the same, and none of that is a line that a game no longer needs.)
+    expect(then(game, game.now)).toEqual(game.book);
+    for (const [id, line] of game.heard) if (line.k === 'lets') expect(game.book.counts.has(id)).toBe(true);
+  });
+
+  it('has what a manager had let somebody do, also where another one had the last word on that before they were sent off', () => {
+    const game = company([[BEN, 51]]);
+    game.hire(BEN, BEN);
+    game.now += DAY;
+    game.let(ANN, CID, 'build');
+    game.now += DAY;
+    game.let(BEN, CID, 'fly');
+    game.now += DAY;
+    game.fire(BEN, ANN);
+    expect([2, 1.5, 1, 0].map((days) => could(game, CID, game.now - days * DAY))).toEqual(['build', 'build', 'fly', 'fly']);
+    // (Dee, who never managed it, says that she has the last word on whom Ann had let do something.)
+    const late = apart(game);
+    const { id: _, ...line } = { ...[...game.heard.values()].find(({ k }) => k === 'lets')!, id: 0 };
+    for (const more of [{ by: ANN, who: DEE, at: game.now - 2 * DAY }, { by: DEE, who: DEE, at: game.now }]) late.write({ line: { ...line, ...more, sig: undefined } as unknown as Draft<Line> });
+    expect(could(late, DEE, game.now - DAY)).toBe('');
+  });
+
+  it('has nothing that somebody wrote after they were sent off, with a date from before', () => {
+    const game = company([[BEN, 51]]);
+    const start = game.now;
+    game.let(ANN, CID, 'build');
+    game.now += DAY;
+    const late = apart(game);
+    game.now += DAY;
+    game.fire(BEN, ANN);
+    late.let(ANN, DEE, 'build');
+    late.now += 5;
+    late.let(ANN, DEE, 'build', 'fly');
+    late.let(ANN, CID, 'build', 'fly');
+    game.hear(late);
+    expect([start, late.now - 1, late.now, game.now - 1, game.now].map((at) => [could(game, DEE, at), could(game, CID, at)])).toEqual([['', 'build'], ['', 'build'], ['', 'build'], ['', 'build'], ['', 'build']]);
+  });
+
+  it('has no vote of a share from before, once that is somebody else\'s who doesn\'t know of it', () => {
+    const game = company();
+    const late = apart(game);
+    game.now += DAY;
+    game.give(ANN, BEN, 100);
+    late.now += 5;
+    late.hire(ANN, DEE);
+    expect(could(late, DEE, late.now)).toBe('build,fly');
+    expect(could(game.hear(late), DEE, late.now)).toBe('');
+  });
+
+  it('is closed from then on, and not before', () => {
+    const game = company();
+    game.let(ANN, DEE, 'build');
+    game.write(askToClose(game.book, game.me(ANN), CID, 'Cid'));
+    const { at } = game.book.closes!;
+    game.now = at + DAY;
+    expect([at - 1, at].map((time) => [ANN, CID, DEE].map((who) => could(game, who, time)))).toEqual([['build,fly', '', 'build'], ['', 'build,fly', '']]);
+  });
+});
+
 describe('a module of the company\'s own', () => {
   const HOUR = 60 * 60_000;
   const [HALL, OTHER] = ['h'.repeat(43), 'o'.repeat(43)];

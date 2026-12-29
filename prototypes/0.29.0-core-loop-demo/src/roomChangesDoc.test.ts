@@ -567,9 +567,10 @@ describe('whoever may no longer build there', () => {
     ann.game.ahead = 50 * 60_000;
     ann.fire(co, ben);
     await live([cid], 15, [ann, ben]);
-    const last = Math.max(...lines(cid).filter(({ by }) => by === ben.key).map(({ at }) => at));
-    expect(last).toBeGreaterThan(Date.now() + 30 * 60_000);
-    expect(lines(cid).filter(({ k }) => k === 'ends')).toMatchObject([{ by: cid.key, at: last, keeps: [expect.any(String), expect.any(String)] }]);
+    const [noted, ...more] = lines(cid).filter(({ k }) => k === 'ends');
+    expect(more).toEqual([]);
+    expect(noted).toMatchObject({ by: cid.key, keeps: [expect.any(String), expect.any(String)] });
+    expect(noted.at).toBeGreaterThan(Date.now() + 49 * 60_000);
     expect([stands(cid).chair, puts.get(cid)]).toEqual([5, 0]);
   });
 
@@ -587,6 +588,88 @@ describe('whoever may no longer build there', () => {
     await live([ann, ben, cid], 20);
     expect(stands(cid)).toEqual({ sofa: 1, lamp: 5, chair: 4 });
     expect(lines(cid).filter(({ k }) => k === 'ends').map((line) => 'keeps' in line && line.keeps.length)).toEqual([1, 2]);
+  });
+
+  it('may do so again, and what they dated back meanwhile is nothing still', async () => {
+    const { co, ann, ben, cid } = await managed();
+    await skip(DAY);
+    const forged = ben.as(() => Date.now());
+    await skip(DAY);
+    ann.fire(co, ben);
+    await live([ann, ben, cid], 5);
+    const throne = { kind: 'lamp-table', x: -5, z: 0, rot: 0, movable: true };
+    sign(ben, { v: 1, k: 'set', room: 'hall', by: ben.key, at: forged, is: { 'furniture/lamp': throne } });
+    await live([ann, ben, cid], 5);
+    await skip(DAY);
+    ann.let(co, ben, 'build');
+    await live([ann, ben, cid], 20);
+    for (const one of [ann, ben, cid]) expect([stands(one), puts.get(one)], one.name).toEqual([{ sofa: 1, lamp: 2, chair: 4 }, 0]);
+  });
+
+  it('can\'t date anything back, also where they never changed anything there', async () => {
+    const [ann, ben, cid] = await hall('Ben', 'Cid');
+    const co = ann.found('Acme');
+    ann.lend(co, 'hall');
+    ann.let(co, ben, 'build');
+    ann.hire(co, cid);
+    await live([ann, ben, cid], 3);
+    await skip(DAY);
+    const forged = ann.as(() => Date.now());
+    await skip(DAY);
+    ann.let(co, ben, 'fly');
+    ann.fire(co, cid);
+    await live([ann, ben, cid], 5);
+    expect(lines(ann).filter(({ k }) => k === 'ends').map((line) => 'who' in line && [line.by, line.who, line.keeps]).sort()).toEqual([[ann.key, ben.key, []], [ann.key, cid.key, []]].sort());
+    for (const [one, x] of [[ben, -5], [cid, -4]] as const) sign(one, { v: 1, k: 'set', room: 'hall', by: one.key, at: forged, is: { 'furniture/lamp': { kind: 'lamp-table', x, z: 0, rot: 0, movable: true } } });
+    await live([ann, ben, cid], 20);
+    for (const one of [ann, ben, cid]) expect([stands(one), puts.get(one)], one.name).toEqual([{ sofa: 1, lamp: 2 }, 0]);
+    // (It is noted once.)
+    await live([ann, ben, cid], 60);
+    expect(lines(ann).filter(({ k }) => k === 'ends')).toHaveLength(2);
+  });
+
+  it('is of no matter where the list began after that', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    ann.let(co, ben, 'build');
+    const forged = ann.as(() => Date.now());
+    await skip(DAY);
+    ann.let(co, ben);
+    for (const one of [ann, ben]) one.guard('hall');
+    await live([ann, ben], 30);
+    sign(ben, { v: 1, k: 'set', room: 'hall', by: ben.key, at: forged, is: { 'furniture/lamp': { kind: 'lamp-table', x: 1, z: 0, rot: 0, movable: true } } });
+    await live([ann, ben], 20);
+    expect([lines(ann).filter(({ k }) => k !== 'set').map(({ k }) => k), stands(ann)]).toEqual([['all'], {}]);
+  });
+
+  it('can\'t say either, with a date from before, that they had let somebody else build there', async () => {
+    const { co, ann, ben, cid } = await managed();
+    await skip(DAY);
+    const [book, forged] = [ben.company(co)!, ben.as(() => Date.now())];
+    await skip(DAY);
+    ann.fire(co, ben);
+    await live([ann, ben, cid], 5);
+    ben.sign(({ book: { letDo } }) => letDo(book, { key: ben.key, now: forged }, cid.key, 'Cid', ['build']));
+    sign(cid, { v: 1, k: 'set', room: 'hall', by: cid.key, at: forged + 5, is: { 'furniture/lamp': { kind: 'lamp-table', x: -4, z: 0, rot: 0, movable: true } } });
+    await live([ann, ben, cid], 20);
+    for (const one of [ann, ben, cid]) expect([stands(one), puts.get(one)], one.name).toEqual([{ sofa: 1, lamp: 2, chair: 4 }, 0]);
+  });
+
+  it('was a manager, and what others built stays whom they let do that', async () => {
+    const { co, ann, ben, cid } = await managed();
+    ben.let(co, cid, 'build');
+    await live([ann, ben, cid], 3);
+    await skip(DAY);
+    put(cid, 'plant', 5);
+    await live([ann, ben, cid], 3);
+    ben.let(co, cid, 'build', 'fly');
+    await live([ann, ben, cid], 3);
+    await skip(DAY);
+    ann.fire(co, ben);
+    await live([ann, ben, cid], 20);
+    expect(cid.may()).toBe('build,fly');
+    for (const one of [ann, ben, cid]) expect([stands(one), puts.get(one)], one.name).toEqual([{ sofa: 1, lamp: 2, chair: 4, plant: 5 }, 0]);
   });
 
   it('gave the room away: all is as it was, and the next owner goes on from there', async () => {

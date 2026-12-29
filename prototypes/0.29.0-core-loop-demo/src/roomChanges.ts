@@ -12,7 +12,7 @@
  *  - `all`   the same, for all there is: what isn't in it, and in no later line, isn't there by rights. With one of
  *            those the list begins.
  *  - `ends`  somebody may no longer do that. Of what they signed until then these lines stay good, and no others:
- *            or a changed game could go on signing with a date from before.
+ *            or a changed game could go on signing with a date from before. That holds, also once they may again.
  *
  * Of each thing the last line says how it is, by its date. A line counts if its signer could do that at its date
  * (companyBooks.ts couldThen). Dates are those of who signs, but never before the last word on the same thing.
@@ -126,9 +126,13 @@ export interface Listed {
   counts: ReadonlySet<string>;
   /** The ones that nobody needs any more. */
   over: readonly string[];
-  /** Those who signed some of it, and may no longer do that: with all of their lines that count, and the time of the
-   *  last of those. */
-  left: ReadonlyMap<string, { keeps: string[]; at: number }>;
+  /** Those who signed some of it, and may no longer do that: with all of their lines that count, the time of the last
+   *  of those, and whether nobody has noted yet that one of them stays good. */
+  left: ReadonlyMap<string, { keeps: string[]; at: number; isOpen: boolean }>;
+  /** Until when it is noted of somebody which of their lines are good. */
+  noted: ReadonlyMap<string, number>;
+  /** What was signed before that says nothing any more: since then all there is on the list has begun anew. */
+  since: number;
   /** When the last of them was signed. */
   last: number;
 }
@@ -152,7 +156,8 @@ export function readChanges(lines: ReadonlyMap<string, Change>, may: (who: strin
   const could = (id: string, line: Change, need: Need): boolean =>
     (isNoted(line) ? ends.get(line.by)!.keeps.has(id) && (need === 'build' || may(line.by, need, line.at)) : may(line.by, need, line.at));
   for (const [id, line] of [...sorted].reverse()) {
-    if (line.k !== 'ends' || may(line.who, 'build') || !could(id, line, 'build')) continue;
+    // (Whoever noted it may not have heard yet that they were let again.)
+    if (line.k !== 'ends' || may(line.who, 'build', line.at) || !could(id, line, 'build')) continue;
     const { at, keeps, from } = ends.get(line.who) ?? { at: line.at, keeps: new Set<string>(), from: [] };
     ends.set(line.who, { at, keeps: new Set([...keeps, ...line.keeps]), from: [...from, [id, line]] });
   }
@@ -203,7 +208,7 @@ export function readChanges(lines: ReadonlyMap<string, Change>, may: (who: strin
   const over = sorted.filter(([id, { at, k }]) => KINDS.has(k) && !counts.has(id) && (outdone.get(id) ?? at) < last - KEPT_FOR).map(([id]) => id);
   const left = new Map([...theirs].flatMap(([who, all]) => {
     const still = all.filter(({ at }) => at >= since);
-    return still.some(({ isOpen }) => isOpen) ? [[who, { keeps: still.map(({ id }) => id), at: still[still.length - 1].at }] as const] : [];
+    return still.length ? [[who, { keeps: still.map(({ id }) => id), at: still[still.length - 1].at, isOpen: still.some(({ isOpen }) => isOpen) }] as const] : [];
   }));
-  return { begun, things, counts, over, left, last };
+  return { begun, things, counts, over, left, noted: new Map([...ends].map(([who, { at }]) => [who, at])), since, last };
 }

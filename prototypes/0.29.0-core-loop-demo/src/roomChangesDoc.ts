@@ -21,7 +21,7 @@
 
 import type * as Y from 'yjs';
 import { canonicalJson } from './chatSign';
-import { couldSince, onBooksChange } from './companyBooks';
+import { couldSince, everCould, onBooksChange } from './companyBooks';
 import { META_KEY, doorOf, isDoorLayoutRecord } from './doorLayoutDoc';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { changePieces, isFurnitureRecord, pieceOf } from './furnitureDoc';
@@ -285,12 +285,27 @@ function allOf(here: Guard, areas: ReadonlyMap<string, unknown>): Record<string,
   return is;
 }
 
+/** Of whom it may have to be noted that they can no longer build there: with what stays good of theirs, and no earlier
+ *  than when. Also those who never changed anything, or they could still sign something with a date from before. */
+function goneOf(here: Guard, { begun, left, noted, since }: Listed): Map<string, { keeps: string[]; after: number }> {
+  const gone = new Map([...left].filter(([, { isOpen }]) => isOpen).map(([who, { keeps, at }]) => [who, { keeps, after: at }]));
+  for (const [who, at] of begun.size ? everCould(here.doc, here.id) : []) {
+    if (at > since && at > (noted.get(who) ?? 0)) gone.set(who, { keeps: left.get(who)?.keeps ?? [], after: at });
+  }
+  return gone;
+}
+
 /** What a player who may build there signs by itself: the beginning of the list, and who may no longer do that. */
 function keepList(here: Guard, list: Listed, now: number): void {
   const { doc, id } = here;
   const me = getIdentityPub();
   if (!could(here, me, 'build') || now - here.readyAt < BEGINS_AFTER) return;
-  for (const [who, { keeps, at }] of list.left) write(here, { v: 1, k: 'ends', room: id, by: me, at: Math.max(now, at), who, keeps });
+  for (const [who, { keeps, after }] of goneOf(here, list)) {
+    // (It would say nothing of a time when they still could; and that may be later than now, by the clock of who
+    // dismissed them.)
+    const at = Math.max(now, after);
+    if (!could(here, who, 'build', at)) write(here, { v: 1, k: 'ends', room: id, by: me, at, who, keeps });
+  }
   const isLong = here.lines.size - list.over.length > MOST_LINES && list.counts.size > MOST_LINES / 2;
   const areas = new Map([...AREAS].flatMap(([area, need]) => {
     const since = isLong || !list.begun.has(area) ? couldSince(doc, id, me, need) : null;

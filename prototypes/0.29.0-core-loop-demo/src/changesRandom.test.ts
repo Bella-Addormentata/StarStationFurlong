@@ -6,9 +6,9 @@
 // CHANGES_RUNS=300 for more of them, CHANGES_SEED=17 for one alone, CHANGES_LOG=1 to have it told.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { Member, readCode } from './companyTestKit';
-import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
+import { beginGames, chanceIs, endGames, newDoc, pass, skip } from './marketTestKit';
 import { changeId, signChange, type Change } from './roomChanges';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -80,6 +80,11 @@ async function story(seed: number): Promise<void> {
   let nth = 0;
   const last = new Map<string, { x: number | null; by: Member; nth: number }>();
   const mayBuild = (who: Member): boolean => who === ann || who.may().includes('build');
+  /** …by what any of them has heard: they may not know it yet themselves. */
+  const isLet = (who: Member): boolean => honest.some((one) => {
+    const company = one.company(co);
+    return !!company && one.as(({ book }) => book.mayDo(company, who.key, 'build', Date.now()));
+  });
   const dismissed = new Set<Member>();
   let away = new Set<Member>();
 
@@ -87,7 +92,7 @@ async function story(seed: number): Promise<void> {
     const id = one(THINGS);
     const x = pick(5) === 0 ? null : 1 + pick(4);
     const is = who.as(({ furnitureDoc }) => furnitureDoc.readAllFurniture().get(id));
-    if (x === null ? !is : is?.x === x && is.z === 0) return; // (that is no change)
+    if (x === null ? !is || is.kind === 'cargo-crate' : is?.x === x && is.z === 0) return; // (that is no change, or none that is signed)
     who.as(({ furnitureDoc }) => {
       if (x === null) furnitureDoc.deleteFurnitureItem(id);
       else furnitureDoc.writeFurnitureItem({ id, kind: 'lamp-table', pos: { x, z: 0 }, rot: 0, movable: true });
@@ -124,7 +129,7 @@ async function story(seed: number): Promise<void> {
   ];
 
   for (let step = 0; step < STEPS; step += 1) {
-    const act = pick(16);
+    const act = pick(18);
     const here = honest.filter((who) => !away.has(who));
     if (act < 5) {
       const who = one(honest);
@@ -147,10 +152,32 @@ async function story(seed: number): Promise<void> {
       tell(`Ann ${may.length ? 'dismisses' : 'takes in'} ${who.name}`);
       note(may.length ? 'dismissed' : 'taken in');
       if (may.length) await together([ann], 7);
-    } else if (act === 9) {
-      // Somebody who was dismissed, and knows it, signs with a date from before.
+    } else if (act === 16) {
+      // Ann, who has all the shares, makes somebody a manager, or sends them off, and with them goes what they let others do.
       const who = one([ben, cid]);
-      if (isCalm || !dismissed.has(who) || mayBuild(who) || !map(who, 'changes').size) continue;
+      if (away.has(ann)) continue;
+      const is = ann.company(co)!.managers.some((manager) => manager.who === who.key);
+      if (is && isCalm) continue;
+      if (is) dismissed.add(who);
+      else dismissed.delete(who);
+      if (is) ann.fire(co, who);
+      else ann.hire(co, who);
+      tell(`Ann ${is ? 'sends off' : 'appoints'} ${who.name}`);
+      note(is ? 'sent off' : 'appointed');
+      if (is) await together([ann], 7);
+    } else if (act === 17) {
+      // A manager, as far as they know, lets the other one build, or no longer.
+      const [who, other] = pick(2) ? [ben, cid] : [cid, ben];
+      if (!who.company(co)?.managers.some((manager) => manager.who === who.key)) continue;
+      const lets = isCalm || pick(2) === 0;
+      dismissed.delete(other);
+      who.let(co, other, ...(lets ? ['build' as const] : []));
+      tell(`${who.name} ${lets ? 'lets' : 'no longer lets'} ${other.name} build`);
+      note(lets ? 'let by a manager' : 'let no longer by a manager');
+    } else if (act === 9) {
+      // Somebody who was dismissed signs with a date from before.
+      const who = one([ben, cid]);
+      if (isCalm || !dismissed.has(who) || isLet(who) || !map(who, 'changes').size) continue;
       const is = { [`furniture/${one(THINGS)}`]: { kind: 'lamp-table', x: WRONG, z: 0, rot: 0, movable: true } };
       const line = who.as(({ keypair }) => signChange({ v: 1, k: 'set', room: 'hall', by: who.key, at: Date.now() - pick(4 * HOUR), is }, keypair.signIdentity));
       map(who, 'changes').set(changeId(line), line);
@@ -158,7 +185,8 @@ async function story(seed: number): Promise<void> {
       note('dated back');
     } else if (act === 10) {
       const who = one(honest);
-      const doc = who.rooms.get('hall')!;
+      const doc = newDoc(); // (the page as it was goes on in the old one, and nobody hears of that)
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(who.rooms.get('hall')!));
       await who.reload();
       who.rooms.set('hall', doc);
       who.guard('hall');
