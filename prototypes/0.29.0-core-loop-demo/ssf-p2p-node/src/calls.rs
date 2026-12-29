@@ -297,8 +297,8 @@ struct Known {
     lost: Option<Instant>,
     vain: Option<Vain>,
     /// A call whose last attempt began before this does not count as
-    /// unanswered: something has been learned since. Nothing before the first
-    /// look.
+    /// unanswered: something has been learned since, or nobody has looked for
+    /// the computer for long. Nothing before the first look.
     call_after: Option<Instant>,
     look: Option<Looked>,
     /// When its record was last looked at, or passed over.
@@ -312,7 +312,7 @@ impl Known {
         Self { touched: now, named: None, since: now, linked_before: false, lost: None, vain: None, call_after: None, look: None, looked_at: None, held: false }
     }
 
-    /// Has a call to it gone unanswered with nothing learned since?
+    /// Has a call to it gone unanswered that still counts?
     fn waits(&self) -> bool {
         matches!((self.vain, self.call_after), (Some(vain), Some(after)) if vain.tried >= after)
     }
@@ -541,26 +541,30 @@ impl Calls {
         due.into_iter().map(|(_, due)| due).collect()
     }
 
-    /// `target` is not looked for now: it is linked, or its room is gone, or
-    /// nobody has named it for long (`for_long`). In that case nobody learns
-    /// meanwhile whether it is back, so it is called once when it is named
-    /// again.
-    pub(crate) fn passed_over(&self, target: &PublicKey, now: Instant, for_long: bool) {
-        if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
+    /// The turn of `due` has come at `now`: does a look at its record begin?
+    /// `open` says whether the computer is still looked for in the room it was
+    /// last named in, and then whether a page has that room open (main.rs
+    /// `looked_for`).
+    ///
+    /// None begins for one that is not: it is linked by now, or its room is
+    /// gone. And none for one that nobody has named for long, which is longer
+    /// where a page has the room open. Nobody learns then whether it is back, so
+    /// it is called once when it is named again.
+    pub(crate) fn look_begins(&self, due: &DueLook, open: Option<bool>, now: Instant) -> bool {
+        let mut book = self.book.lock().unwrap();
+        let named_for = if open == Some(true) { book.times.kept_for } else { book.times.named_for };
+        let for_long = now.saturating_duration_since(due.named) >= named_for;
+        let begins = open.is_some() && !for_long;
+        if begins {
+            book.last_look = Some(now);
+        }
+        if let Some(known) = book.known.get_mut(&due.target) {
             known.looked_at = Some(now);
             if for_long {
                 known.call_after = known.call_after.map(|_| now);
             }
         }
-    }
-
-    /// A look at `target`'s record begins.
-    pub(crate) fn looks(&self, target: &PublicKey, now: Instant) {
-        let mut book = self.book.lock().unwrap();
-        book.last_look = Some(now);
-        if let Some(known) = book.known.get_mut(target) {
-            known.looked_at = Some(now);
-        }
+        begins
     }
 
     /// What the look at `target`'s record found. Where a call to it is due
@@ -697,9 +701,20 @@ mod tests {
         Look::Read(Some((seq, vec![at("198.51.100.4:44442")])))
     }
 
+    /// The turn of `target` at `now`, last named just then by a page that has
+    /// the room open: a look begins.
+    fn looks(calls: &Calls, target: &PublicKey, now: Instant) {
+        assert!(calls.look_begins(&DueLook { target: *target, room: "a".to_string(), named: now }, Some(true), now));
+    }
+
+    /// The turn of `target` at `now`, which is linked by then: no look begins.
+    fn passes(calls: &Calls, target: &PublicKey, now: Instant) {
+        assert!(!calls.look_begins(&DueLook { target: *target, room: "a".to_string(), named: now }, None, now));
+    }
+
     /// A look at `target` that begins and ends at `now`.
     fn look(calls: &Calls, target: &PublicKey, found: Look, now: Instant) -> Option<How> {
-        calls.looks(target, now);
+        looks(calls, target, now);
         calls.looked(target, found, now)
     }
 
@@ -838,25 +853,35 @@ mod tests {
             in_vain(&calls, &target, late + 40 * S);
             assert_eq!(ask(target, late + MIN), None);
         }
+        let named = late + MIN;
+        let turn = |target, open, after: Duration| calls.look_begins(&DueLook { target, room: "a".to_string(), named }, open, named + after);
         // The room it was named in is gone, as one the player has left, and
         // another names it soon after: that is no news.
-        calls.passed_over(&x, late + 2 * MIN, false);
-        assert_eq!(ask(x, late + 3 * MIN), None);
-        // Nobody has named it for long, time after time.
-        for minute in [14, 18, 22] {
-            calls.passed_over(&x, late + minute * MIN, true);
+        assert!(!turn(x, None, MIN));
+        assert_eq!(ask(x, named + MIN), None);
+        // Where no page has the room open, it is looked for until ten minutes
+        // after it was last named, and then no more, time after time.
+        assert!(turn(x, Some(false), 10 * MIN - S));
+        assert_eq!(ask(x, named + 10 * MIN - S), None);
+        for minutes in [10, 14, 18] {
+            assert!(!turn(x, Some(false), minutes * MIN));
         }
-        assert_eq!([ask(x, late + 23 * MIN), ask(y, late + 23 * MIN)], [Some(Why::Due), None]);
-        in_vain(&calls, &x, late + 24 * MIN);
-        assert_eq!(ask(x, late + 24 * MIN + S), None);
-        assert_eq!(look(&calls, &x, record(100), late + 25 * MIN), None);
+        assert_eq!([ask(x, named + 19 * MIN), ask(y, named + 19 * MIN)], [Some(Why::Due), None]);
+        in_vain(&calls, &x, named + 20 * MIN);
+        assert_eq!(ask(x, named + 20 * MIN + S), None);
+        assert_eq!(look(&calls, &x, record(100), named + 21 * MIN), None);
+        // Where a page has, until two hours after.
+        assert!(turn(y, Some(true), 120 * MIN - S));
+        assert_eq!(ask(y, named + 120 * MIN - S), None);
+        assert!(!turn(y, Some(true), 120 * MIN));
+        assert_eq!(ask(y, named + 120 * MIN + S), Some(Why::Due));
         // One that no look was for yet is called until one was, as ever.
         let z = node(3);
-        ask(z, late + 30 * MIN);
-        in_vain(&calls, &z, late + 31 * MIN);
-        calls.passed_over(&z, late + 60 * MIN, true);
-        in_vain(&calls, &z, late + 62 * MIN);
-        assert_eq!(ask(z, late + 63 * MIN), Some(Why::Due));
+        ask(z, named);
+        in_vain(&calls, &z, named + 2 * MIN);
+        assert!(!turn(z, Some(false), 121 * MIN));
+        in_vain(&calls, &z, named + 122 * MIN);
+        assert_eq!(ask(z, named + 123 * MIN), Some(Why::Due));
     }
 
     #[test]
@@ -1084,12 +1109,12 @@ mod tests {
         assert_eq!(due(late + 3 * S), [node(1), node(2), node(3)]);
         assert_eq!(calls.due_for_a_look(late + 3 * S)[0], DueLook { target: node(1), room: "a".to_string(), named: late });
         // One look begins: no other for ten seconds, whoever it is for.
-        calls.looks(&node(1), late + 3 * S);
+        looks(&calls, &node(1), late + 3 * S);
         assert!(due(late + 12 * S).is_empty());
         assert_eq!(due(late + 13 * S), [node(2), node(3)]);
-        calls.looks(&node(2), late + 13 * S);
+        looks(&calls, &node(2), late + 13 * S);
         // The third is linked by now: it is passed over, which takes no turn.
-        calls.passed_over(&node(3), late + 14 * S, false);
+        passes(&calls, &node(3), late + 14 * S);
         assert!(due(late + 24 * S).is_empty(), "nobody is due before the half minute is over");
         // Half a minute after each one's look it is due again: the one that
         // waited longest first.
@@ -1097,18 +1122,18 @@ mod tests {
         assert_eq!(due(late + 45 * S), [node(1), node(2), node(3)]);
         // After an hour of waiting the looks come every four minutes.
         for target in [node(1), node(2), node(3)] {
-            calls.passed_over(&target, late + 61 * MIN, false);
+            passes(&calls, &target, late + 61 * MIN);
         }
         assert!(due(late + 64 * MIN).is_empty());
         assert_eq!(due(late + 65 * MIN + S).len(), 3);
         // A record that is new, or a link that is lost, and they come often
         // again for that one.
-        calls.looks(&node(1), late + 66 * MIN);
+        looks(&calls, &node(1), late + 66 * MIN);
         calls.looked(&node(1), record(100), late + 66 * MIN);
-        calls.looks(&node(1), late + 67 * MIN);
+        looks(&calls, &node(1), late + 67 * MIN);
         calls.looked(&node(1), record(200), late + 67 * MIN);
         for target in [node(2), node(3)] {
-            calls.passed_over(&target, late + 67 * MIN, false);
+            passes(&calls, &target, late + 67 * MIN);
         }
         assert_eq!(due(late + 67 * MIN + 31 * S), [node(1)]);
     }

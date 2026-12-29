@@ -941,11 +941,11 @@ enum Due {
 
 /// A KNOWN peer we are NOT yet connected to (learned from member hints, gossip,
 /// or a PX advert) — a trust-ranked graft candidate for M5.3 when the neighbor
-/// set falls below `D_LOW`.
+/// set falls below `D_LOW`. By its id alone: whoever names a computer has no say
+/// in where the packets to it go ([`meet`]).
 #[derive(Clone)]
 pub struct Candidate {
     pub tier: u8,
-    pub hints: PeerHints,
     /// M5.3 churn guard (review LOW): don't re-graft a candidate before this
     /// instant. A permanently-unreachable member that gossip keeps re-introducing
     /// (e.g. a CGNAT peer) would otherwise be re-dialed every maintenance cycle.
@@ -4408,16 +4408,9 @@ async fn look_for_those_not_called(hub: SharedHub, iroh_ep: IrohEndpoint) {
         tick.tick().await;
         let now = std::time::Instant::now();
         for due in hub.calls.due_for_a_look(now) {
-            // Linked by now, or its room is gone, or nobody has named it for
-            // long: not looked for. For longer where a page has the room open.
-            let wanted = looked_for(&hub, &due.room, &due.target);
-            let named_for = if wanted == Some(true) { times.kept_for } else { times.named_for };
-            let for_long = now.saturating_duration_since(due.named) >= named_for;
-            if for_long || wanted.is_none() {
-                hub.calls.passed_over(&due.target, now, for_long);
+            if !hub.calls.look_begins(&due, looked_for(&hub, &due.room, &due.target), now) {
                 continue;
             }
-            hub.calls.looks(&due.target, now);
             let found = calls::look_at(&dht, &due.target).await;
             if let Some(how) = hub.calls.looked(&due.target, found, std::time::Instant::now()) {
                 call_after_a_look(&hub, &iroh_ep, due.target, how);
@@ -8398,7 +8391,9 @@ async fn write_lane_envelope<W: AsyncWriteExt + Unpin>(writer: &mut W, room_id: 
 // ── Mesh control plane (M5.0/M5.1/M5.3/M5.4) ─────────────────────────────────
 
 /// A member/candidate advertised in a `roster` / `px` / `mesh-join` control
-/// payload: the peer's node id + trust tier + dial hints.
+/// payload: the peer's node id + trust tier. The two lists of addresses belong to
+/// the frame's form alone: no node has ever filled them, and none reads them
+/// ([`Candidate`]).
 #[derive(Serialize, Deserialize)]
 struct RosterMember {
     #[serde(rename = "pub")]
@@ -8845,9 +8840,9 @@ fn hand_on_to(room: &mut Room, from: &PublicKey, origin: &str, by: &[u8], step: 
 /// SECURITY (review HIGH): by NODE ID ONLY, with EMPTY address hints: iroh
 /// resolves the real route via the sovereign Mainline DHT + mDNS. Whoever
 /// names a computer here could otherwise aim our QUIC handshake at an
-/// arbitrary IP (reflection/amplification). [`dispatch_control`] files them by
-/// the id alone too, for the graft's dial and the book of calls. The
-/// browser-supplied roster (M4 member hints on the WT lane) still carries
+/// arbitrary IP (reflection/amplification). A [`Candidate`] has no address
+/// either, so neither do the graft's dial and what the book of calls has of it.
+/// The browser-supplied roster (M4 member hints on the WT lane) still carries
 /// addrs: that path is our own machine, not a third party.
 fn meet(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, peer: PublicKey) {
     if peer == iroh_ep.id() {
@@ -8857,7 +8852,7 @@ fn meet(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, peer: PublicKey)
         let mut rooms = hub.rooms.lock().unwrap();
         let Some(room) = rooms.get_mut(room_id).filter(|room| !room.remote_peers.contains_key(&peer)) else { return };
         if !room.candidates.contains_key(&peer) {
-            insert_candidate_bounded(room, peer, Candidate { tier: TIER_INTRODUCED, hints: PeerHints::default(), cooldown_until: None });
+            insert_candidate_bounded(room, peer, Candidate { tier: TIER_INTRODUCED, cooldown_until: None });
         }
     }
     {
@@ -8962,10 +8957,7 @@ async fn dispatch_control(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str
                     for m in p.members {
                         if let Ok(k) = m.pubkey.parse::<PublicKey>() {
                             if k != hub.secret_key.public() && !room.remote_peers.contains_key(&k) {
-                                // By its id alone, as [`meet`] dials it: whoever
-                                // names a computer has no say in where the packets
-                                // to it go. No node has ever sent an address with one.
-                                insert_candidate_bounded(room, k, Candidate { tier: m.tier.min(TIER_INTRODUCED), hints: PeerHints::default(), cooldown_until: None });
+                                insert_candidate_bounded(room, k, Candidate { tier: m.tier.min(TIER_INTRODUCED), cooldown_until: None });
                                 linked.push(k);
                             }
                         }
@@ -9422,7 +9414,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
         /// in_mesh neighbors only — the bounded set that gets IHAVE adverts.
         neighbors: Vec<iroh::endpoint::Connection>,
         ihave_ids: Vec<MsgId>,
-        graft: Vec<(PublicKey, PeerHints, u8)>,
+        graft: Vec<(PublicKey, u8)>,
         /// #231 P6a: connected peers that have not had our contact card yet.
         #[cfg(feature = "chia-read")]
         cards: Vec<(PublicKey, iroh::endpoint::Connection)>,
@@ -9500,7 +9492,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                         if wanted == 0 {
                             break;
                         }
-                        let how = || calls::How { room: room_id.clone(), relays: c.hints.relay_urls.clone(), addrs: c.hints.direct_addrs.clone(), tier: c.tier };
+                        let how = || calls::How { room: room_id.clone(), tier: c.tier, ..calls::How::default() };
                         if hub.calls.ask(k, now, awaited, how).is_none() {
                             continue;
                         }
@@ -9508,7 +9500,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                         if let Some(entry) = room.candidates.get_mut(&k) {
                             entry.cooldown_until = Some(now + GRAFT_COOLDOWN);
                         }
-                        graft.push((k, c.hints, c.tier));
+                        graft.push((k, c.tier));
                     }
                 }
 
@@ -9643,7 +9635,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     }
                 }
             }
-            for (k, hints, tier) in w.graft {
+            for (k, tier) in w.graft {
                 let claimed = hub.dialing.lock().unwrap().insert(k);
                 if claimed {
                     println!("🌿 GRAFT dial to candidate {} (tier {}) in room {}", k, tier, w.room);
@@ -9653,7 +9645,7 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     let target = k.to_string();
                     tokio::spawn(async move {
                         dial_peer_with_retry(
-                            hub_g, iroh_g, room_g, k, target, hints.relay_urls, hints.direct_addrs, tier, None,
+                            hub_g, iroh_g, room_g, k, target, Vec::new(), Vec::new(), tier, None,
                         )
                         .await;
                     });
