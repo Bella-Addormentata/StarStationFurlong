@@ -2162,7 +2162,7 @@ const buildDeparturesBoard = (ctx: BuildCtx) => {
   const screen = place(new THREE.PlaneGeometry(DB_W - 0.18, 0.5), mat, 0, DB_Y + 0.02, DB_D / 2 + 0.002);
 
   const tone = (status: string): string =>
-    status === "BOARDING" || status === "ON TIME" ? "#00E676" : status === "ROUTE BLOCKED" ? "#FF1744" : "#FFB300";
+    status === "BOARDING" || status === "ON TIME" || status.startsWith("LOADING") ? "#00E676" : status === "ROUTE BLOCKED" ? "#FF1744" : "#FFB300";
   const clip = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
   const draw = (board: DepartureScreen | undefined) => {

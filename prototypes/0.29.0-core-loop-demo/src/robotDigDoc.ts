@@ -127,6 +127,9 @@ function booksIn(map: Y.Map<unknown>): Array<{ key: string; book: DigBook }> {
   });
 }
 
+const lastBookIn = (doc: Y.Doc): DigBook | undefined =>
+  booksIn(doc.getMap('oreRobots')).map(({ book }) => book).reduce<DigBook | undefined>((last, book) => (last && last.at >= book.at ? last : book), undefined);
+
 /** The day from which the robots' digging is worked out, so that what the players
  *  cut by hand since is still needed for it: Infinity with none at work. */
 export function digsSince(): number {
@@ -257,9 +260,11 @@ function besides(doc: Y.Doc): { crates: number; parts: number; cargo: number; ca
 
 /** What the ship has in its hoppers as of now, in its crates and gas cans, and of building
  *  materials. */
-export function shipLoad(now = Date.now()): ShipLoad {
-  const robots = digNow(now)?.book.robots ?? {};
-  const doc = ensureMap().doc!;
+export const shipLoad = (now = Date.now()): ShipLoad => loadIn(ensureMap().doc!, digNow(now)?.book.robots);
+
+/** The same of any ship's doc: with what was in its hoppers as somebody last wrote that down, which
+ *  is all there is while it is docked. */
+export function loadIn(doc: Y.Doc, robots: DigBook['robots'] = lastBookIn(doc)?.robots ?? {}): ShipLoad {
   const { crates, parts, cargo, cans } = besides(doc);
   return {
     robots: Object.values(robots).filter((r) => r.works).length,

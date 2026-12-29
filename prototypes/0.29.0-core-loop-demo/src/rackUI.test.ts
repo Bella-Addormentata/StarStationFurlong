@@ -19,7 +19,7 @@ import { noOre, oreOf } from './ore';
 import { inArms, readPack } from './orePack';
 import { createRackUI } from './rackUI';
 import { bayOf } from './racks';
-import { bindWarehouseDoc, noteLog, shareNoted, usersNoted } from './warehouseDoc';
+import { bindWarehouseDoc, isMarkedOut, noteLog, racksChanged, shareNoted, usersNoted } from './warehouseDoc';
 import { askShare } from './warehouseHere';
 
 const rack: FurnitureItem = { id: 'rack', kind: 'cargo-rack', pos: { x: 1, z: 2 }, rot: 0, movable: true };
@@ -203,5 +203,21 @@ describe('at a rack', () => {
     noteLog('other', { by: bo, lines: [{ did: 'put', at: 1, crate: 'crate-b', no: 1, what: noOre(), share: 0 }] });
     await press('page:log');
     expect(reads()).toMatch(/LOG BAY 3 · just now You put 5 iron ore in YOUR CRATE\. BAY 3 · just now You put YOUR CRATE in, empty\. $/);
+  });
+
+  it('🤖 is marked OUT by who may edit the room, and by nobody else', async () => {
+    edits = true;
+    open();
+    await press('page:rules');
+    const before = racksChanged();
+    await press('out:yes');
+    expect([isMarkedOut('rack'), racksChanged() > before, reads().includes('This rack is marked OUT')]).toEqual([true, true, true]);
+    // The right to edit the room is gone since.
+    edits = false;
+    await press('out:no');
+    expect(isMarkedOut('rack')).toBe(true);
+    edits = true;
+    await press('out:no');
+    expect(isMarkedOut('rack')).toBe(false);
   });
 });

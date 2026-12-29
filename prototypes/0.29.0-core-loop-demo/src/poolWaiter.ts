@@ -23,6 +23,7 @@ import {
 } from "./pathfinding";
 import { backOffStep, occupied, segmentFree, steerStep, type XZ } from "./robotSpace";
 import type { WorkoutPose } from "./voxelCharacter";
+import { JackView } from "./jackView";
 import { buildMinerGear, type MinerGear } from "./minerGear";
 import { oreTotal, type OreCount } from "./ore";
 import type { RobotRoutine, RobotStep } from "./robotDoc";
@@ -31,6 +32,7 @@ import { readSpeaker } from "./partyDoc";
 import { isSpeakerPlaying, speakerBeat } from "./partyAudio";
 
 const WALK_SPEED = 1.15; // leisurely service pace (fox walks 2.8)
+const LOAD_SPEED = 2.2; // 📦 a loader robot's: there and back in the time that a crate takes
 const TURN_RATE = 9; // exponential turn smoothing factor
 /** Whole-bot scale: native build is 1.8 tall; ×1.4 ≈ 2.5 = 75% of the fox's
  *  measured 3.33 bbox height. The tray + drinks ride the same scale. */
@@ -307,6 +309,13 @@ export class PoolWaiter {
   private gear: MinerGear | null = null;
   private headband!: THREE.Mesh;
   private droneOut = false;
+  /** 📦 Loader routine: where the robot fetches a crate, or brings it to, or null for its charging
+   *  dock (world.updateLoaders); whether it is there; and its pallet jack, from when it first has
+   *  one, with a crate on it or without. */
+  private loadPost: { x: number; z: number; faceAngle: number } | null = null;
+  private atLoadPost = false;
+  private jack: JackView | null = null;
+  private jackLoaded = false;
   private activity: "PATROL" | "DOCK" | "CROUPIER" = "PATROL";
   private idleTimer = 0;
   /** 🤖 #77C s3: owner-programmed routine (the dock's console writes it, synced).
@@ -736,6 +745,14 @@ export class PoolWaiter {
     if (this.routine === "dig") {
       this.tray.visible = false;
       this.updateDig(dt);
+      return;
+    }
+
+    // 📦 A 'load' robot goes back and forth between the gate and the racks with its pallet jack
+    // while a ferry is loaded, and otherwise waits on its dock. Never serves or croupiers.
+    if (this.routine === "load") {
+      this.tray.visible = false;
+      this.updateLoad(dt);
       return;
     }
 
@@ -1497,6 +1514,59 @@ export class PoolWaiter {
     this.armR.rotation.x = steers ? 0.05 * Math.sin(this.time * 3.1) : 0;
   }
 
+  /** 📦 Where the loader robot is to go now, with a crate on its jack or without; null: nothing to
+   *  do. Re-sent about twice a second. */
+  public setLoading(post: { x: number; z: number; faceAngle: number } | null, loaded: boolean): void {
+    const was = this.loadPost;
+    if (post?.x !== was?.x || post?.z !== was?.z || loaded !== this.jackLoaded) this.atLoadPost = false;
+    this.loadPost = post;
+    this.jackLoaded = loaded;
+    if (this.routine !== "load") this.putJackAway();
+  }
+
+  /** 📦 …and is it there? */
+  public isAtLoadPost(): boolean {
+    return this.atLoadPost;
+  }
+
+  private putJackAway(): void {
+    if (!this.jack) return;
+    this.jack.dispose();
+    this.jack = null;
+    this.armR.rotation.set(0, 0, 0);
+  }
+
+  /** 📦 Walk there at a good pace, the jack behind it by its handle. With nothing to do the jack is
+   *  put away, and it waits on its dock. */
+  private updateLoad(dt: number): void {
+    const post = this.loadPost;
+    if (!post) {
+      this.putJackAway();
+      this.activity = "DOCK";
+      if (this.dockTarget) this.updateDock(dt);
+      else this.idlePose();
+      return;
+    }
+    this.activity = "PATROL";
+    this.atLoadPost = this.walkTo(dt, post.x, post.z, 0.25, false, LOAD_SPEED);
+    if (this.atLoadPost) {
+      this.turnToward(post.faceAngle, dt);
+      this.legL.rotation.x = 0;
+      this.legR.rotation.x = 0;
+      this.body.position.y = 0;
+    }
+    if (!this.jack) {
+      this.jack = new JackView();
+      this.scene.add(this.jack.group);
+    }
+    const { x, z } = this.group.position;
+    this.jack.show({ kind: "pallet-jack", ...(this.jackLoaded && { load: { kind: "cargo-crate" } }) });
+    this.jack.group.position.set(x, 0, z);
+    this.jack.step({ x, z }, this.heading, 0, ROBOT_SCALE, dt);
+    // The arm that has the handle, behind it: its elbow is bent for a tray, so it only turns down.
+    this.armR.rotation.set(1.25, 0, 0.1);
+  }
+
   /** 🎰 Walk to the wheel-head, then stand it: face the wheel with a small
    *  "dealing" idle bob. */
   private updateCroupierPost(dt: number): void {
@@ -1558,6 +1628,7 @@ export class PoolWaiter {
     tz: number,
     arriveDist: number,
     soft = false,
+    speed = WALK_SPEED,
   ): boolean {
     const pos = this.group.position;
     if (Math.hypot(tx - pos.x, tz - pos.z) < arriveDist) {
@@ -1639,13 +1710,14 @@ export class PoolWaiter {
       const nx = dir.x;
       const nz = dir.z;
       this.turnToward(Math.atan2(nx, nz), dt);
-      const step = Math.min(WALK_SPEED * dt, dist);
+      const step = Math.min(speed * dt, dist);
       pos.x += nx * step;
       pos.z += nz * step;
-      const swing = Math.sin(this.time * 5.2) * 0.45;
+      const pace = speed > WALK_SPEED ? 8.5 : 5.2;
+      const swing = Math.sin(this.time * pace) * 0.45;
       this.legL.rotation.x = swing;
       this.legR.rotation.x = -swing;
-      this.body.position.y = Math.abs(Math.sin(this.time * 5.2)) * 0.025;
+      this.body.position.y = Math.abs(Math.sin(this.time * pace)) * 0.025;
     }
     return false;
   }
@@ -2033,6 +2105,7 @@ export class PoolWaiter {
     for (const drink of this.drinks) {
       if (drink.group.parent !== this.tray) this.restock(drink);
     }
+    this.putJackAway();
     this.scene.remove(this.group);
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

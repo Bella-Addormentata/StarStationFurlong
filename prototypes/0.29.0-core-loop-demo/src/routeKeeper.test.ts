@@ -31,6 +31,7 @@ import {
   ROUTE_ANCHOR_EVERY_STAYS,
   dockCheckpoint,
   holdCheckpoint,
+  helmCheckpoint,
   legWindowAfter,
   liveDockFrom,
   pauseCheckpoint,
@@ -510,6 +511,65 @@ describe('one tick of the keeper', () => {
       const g = flightAt(R, [S, pause, step.entry, hold], now, dockedAtStop(0, dockedAt));
       expect(g).toMatchObject({ paused: false, holding: false, legSeq: 2, stayStart: dockedAt });
     });
+  });
+});
+
+describe('📦 a stop where the ferry waits until it is full', () => {
+  const W = running({ stops: [stop(0, 0, { load: 'full', longest: 1800 }), stop(1, 1)] });
+  const F = startOf(W);
+  const live = dockedAtStop(0, T0 - SEC);
+  const docked = { port: DOCKED_HERE, docks: { atStop: T0 - SEC, atNext: null, elsewhere: 0 } };
+  const stepAt = (ckpts: readonly RouteCheckpoint[], now: number, over: Partial<KeeperView> = {}) =>
+    keeperStep(view(W, flightAt(W, ckpts, now, live), now, { ...docked, ...over }));
+
+  it('keeps it on shortly before its departure, for the next window', () => {
+    expect(stepAt([F], F.departAt - 16 * SEC)).toMatchObject({ kind: 'idle' });
+    const now = F.departAt - 14 * SEC;
+    const step = stepAt([F], now);
+    expect(step).toMatchObject({ kind: 'write', why: 'stay-on', entry: { kind: 'dock', legSeq: 0, at: now, pilot: 'robot', loads: T0 } });
+    if (step.kind !== 'write') return;
+    const next = legWindowAfter(W, 0, F.departAt + SEC)!;
+    expect((step.entry as { departAt: number }).departAt).toBe(next.departAt);
+    // Everybody reads that departure, those too who know of no such orders.
+    for (const route of [W, running()]) {
+      expect(flightAt(route, [F, step.entry], now + SEC, live)).toMatchObject({ status: 'docked', departsAt: next.departAt, legSeq: 0, overdue: false });
+    }
+  });
+
+  it('casts it off on time once it is full, or with a robot at another stop', () => {
+    expect(stepAt([F], F.departAt - 14 * SEC, { full: true })).toMatchObject({ kind: 'idle' });
+    expect(stepAt([F], F.departAt + SEC, { full: true })).toEqual({ kind: 'cast-off', why: 'departure' });
+    expect(keeperStep(view(R, flightAt(R, [S], S.departAt - 14 * SEC, live), S.departAt - 14 * SEC, docked))).toMatchObject({ kind: 'idle' });
+  });
+
+  it('keeps it on also where nobody did before the departure', () => {
+    expect(stepAt([F], F.departAt + 2 * SEC)).toMatchObject({ kind: 'write', why: 'stay-on' });
+    // Later than that its stay starts again, and has waited since the same moment.
+    expect(stepAt([F], F.departAt + 45 * SEC)).toMatchObject({ kind: 'write', why: 'restart', entry: { loads: T0 } });
+  });
+
+  it('waits no longer than it may, window by window', () => {
+    let ckpts: RouteCheckpoint[] = [F];
+    let leaves = F.departAt;
+    const windows = [];
+    for (let i = 0; i < 50; i++) {
+      const step = stepAt(ckpts, leaves - 10 * SEC);
+      if (step.kind !== 'write') break;
+      ckpts = [F, step.entry];
+      expect((step.entry as { loads: number }).loads).toBe(T0);
+      expect((step.entry as { departAt: number }).departAt).toBeGreaterThan(leaves);
+      leaves = (step.entry as { departAt: number }).departAt;
+      windows.push(leaves);
+    }
+    expect(windows.length).toBeGreaterThan(1);
+    expect(leaves).toBeGreaterThanOrEqual(T0 + 30 * MIN);
+    expect(leaves).toBeLessThan(T0 + 30 * MIN + 2 * (windows[1] - windows[0]));
+    expect(stepAt(ckpts, leaves + SEC)).toEqual({ kind: 'cast-off', why: 'departure' });
+  });
+
+  it('leaves the departure to a person at the helm', () => {
+    const helm = helmCheckpoint(W, 0, { at: T0 + 5 * SEC, pilot: 'person' });
+    expect(stepAt([F, helm!], F.departAt - 5 * SEC)).toMatchObject({ kind: 'idle' });
   });
 });
 

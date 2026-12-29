@@ -6,7 +6,10 @@
 
 import * as THREE from "three";
 // 🚪↦ One-way door policy reads (hint flavor + the arrival turnstile).
-import { readDockGates, readDoorPolicy } from "./doorPolicy";
+import { readAutoFerryGates, readDockGates, readDoorPolicy } from "./doorPolicy";
+import { readDepartureFerries } from "./departuresDoc";
+import { roomOf } from "./ferryDoc";
+import { RACK } from "./racks";
 import { setLocalPresence } from "./localPresence";
 import {
   physicalDoorPose, physicalDoorPoseOrNull, setDoorRecords, isCardinalDoorId, poseFromWall,
@@ -332,7 +335,11 @@ import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
 import { showSlots } from "./machineRackBuild";
 import { bayView, rackView } from "./rackFloor";
+import { errands, goesToGate, loadOfFerry, nextWalks } from "./loaderHere";
+import type { Errand, Walk } from "./loaderHere";
+import type { LoaderConsole } from "./loaderPanel";
 import { createRackUI } from "./rackUI";
+import { isMarkedOut, racksChanged } from "./warehouseDoc";
 import { createMachineRackUI } from "./machineRackUI";
 import { asBay, highOf, isRack } from "./racks";
 import { bayWith, emptySlots, freeBays } from "./racksHere";
@@ -557,7 +564,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
-  "cargo-rack": (piece, id) => showRack(piece, freeBays(id)),
+  "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
 };
 
@@ -4801,6 +4808,7 @@ export class World {
       this.updateShipPilots();
       this.updateModuleBuilds();
       this.updateMiners();
+      this.updateLoaders();
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
     // (focused on a table too: its mesh is hidden but it still stands
@@ -5133,12 +5141,16 @@ export class World {
    *  only just come to stand there. */
   private cratesShown: readonly Crate[] = [];
   private swapsShown = -1;
+  private racksShown = -1;
+  /** 📦 What each loader robot is at, and at which door each ferry docked last. */
+  private loaderWalks: ReadonlyMap<string, Walk> = new Map();
+  private readonly shipDoors = new Map<string, string>();
   private stallShown = -1;
   private cratesDrawn = new WeakSet<THREE.Group>();
   private updateCrates(): void {
-    const [now, said, sells] = [crates(), swapsChanged(), stallChanged()];
-    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown;
-    [this.cratesShown, this.swapsShown, this.stallShown] = [now, said, sells];
+    const [now, said, sells, racks] = [crates(), swapsChanged(), stallChanged(), racksChanged()];
+    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown;
+    [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown] = [now, said, sells, racks];
     for (const { id, kind } of FURNITURE) {
       const show = SHOWS[kind];
       const group = show && this.furnitureGroups.get(id);
@@ -7231,6 +7243,45 @@ export class World {
     }
   }
 
+  /** 📦 The loader robots (loaderHere.ts), twice a second: each walks between the gate that has the
+   *  ferry and the rack that a crate stood in, or stands in by now. Local to this game, like all the
+   *  robots' walking: the crates move without it. */
+  private updateLoaders(): void {
+    const loaders = [...this.robots.keys()].filter((key) => readRobotConfig(key)?.routine === "load" && !readRobotConfig(key)?.parked).sort();
+    if (loaders.length === 0 && this.loaderWalks.size === 0) return;
+    for (const [doorId, door] of readPhysicalDoors()) if (door.paired) this.shipDoors.set(roomOf(door.connectedRoomAddress), doorId);
+    const postOf = (robot: string): RobotPost | null => {
+      const walk = this.loaderWalks.get(robot);
+      if (!walk) return null;
+      const post = goesToGate(walk) ? this.pilotDoorPost(this.shipDoors.get(walk.errand.ship) ?? "") : this.rackPost(walk.errand);
+      return post && this.workPost(post, loaders.indexOf(robot));
+    };
+    const arrived = new Set(loaders.filter((robot) => this.robots.get(robot)!.isAtLoadPost() || !postOf(robot)));
+    this.loaderWalks = nextWalks(this.loaderWalks, loaders, errands([...this.shipDoors.keys()], Date.now()), arrived, Date.now());
+    for (const [robot, bot] of this.robots) bot.setLoading(postOf(robot), this.loaderWalks.get(robot)?.leg === "with");
+  }
+
+  /** 📦 Before the rack that a loader robot goes to, or by where a crate stood on the floor. */
+  private rackPost({ rack, spot }: Errand): RobotPost | null {
+    const at = rack ?? (spot ? undefined : FURNITURE.find(({ kind }) => kind === RACK)?.id);
+    const device = at === undefined ? null : findDevice(at);
+    if (device) return { ...device.front, faceAngle: device.faceAngle };
+    const cell = spot && nearestWalkableCell(spot.x, spot.z, 2);
+    return cell ? { x: cell.x, z: cell.z, faceAngle: Math.atan2(spot.x - cell.x, spot.z - cell.z) } : null;
+  }
+
+  /** 📦 What a loader robot has to work with here, for its console. */
+  private loadsHere(): Omit<LoaderConsole, "parked"> {
+    const [gates, racks] = [readDockGates(), FURNITURE.filter(({ kind }) => kind === RACK)];
+    const auto = (readAutoFerryGates() ?? []).flatMap(({ policy: { gate } }) => gate ?? []);
+    const names = new Map(readDepartureFerries().map(({ shipRoomId, name }) => [shipRoomId, name]));
+    const ferries = [...readPhysicalDoors()].flatMap(([doorId, door]) => {
+      const ship = door.paired ? roomOf(door.connectedRoomAddress) : "";
+      return names.has(ship) ? [{ name: names.get(ship)!, gate: gates[doorId], load: loadOfFerry(ship) }] : [];
+    });
+    return { gates: auto.sort((a, b) => a - b), docks: Object.keys(gates).length, racks: racks.length, out: racks.filter(({ id }) => isMarkedOut(id)).length, ferries };
+  }
+
   /** 🏗️ Read what the robots are at, and put up or take down the drawings of
    *  it: twice a second, and at once when a record changes (main.ts). */
   public refreshBuilds(): ReturnType<typeof readRoomBuilds> {
@@ -7790,6 +7841,7 @@ export class World {
       routineOf(k) !== "pilot" && // 🚀 a ship pilot keeps to the helm and the berth door
       routineOf(k) !== "build" && // 🏗️ a construction robot stays on the job
       routineOf(k) !== "dig" && // ⛏️ and so does a mining one
+      routineOf(k) !== "load" && // 📦 …and a loader
       (!hasDedicated || routineOf(k) === "croupier");
     const operatorPost = (
       tableId: string,
@@ -8705,6 +8757,7 @@ export class World {
         takeApart: (roomId) => this.dockingSystem?.takeApart(roomId) ?? null,
         // 🧬 From the day on that clones take anything, this is how to come by a vat.
         buildVat: clonesCost() ? () => this.buildVat() : undefined,
+        loads: () => this.loadsHere(),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

@@ -22,7 +22,7 @@ import { dockLockedByMove, towHoldsDock } from './stationMove';
 
 export type GateRoom = Pick<GateKeeperDeps,
   | 'roomId' | 'gates' | 'doors' | 'door' | 'ferries' | 'noted' | 'noteBerth' | 'doorPose' | 'overlap' | 'writeDoor'
-  | 'dockLocked' | 'stationPlace' | 'mayPair' | 'sameStation' | 'towing' | 'publishHere'>;
+  | 'dockLocked' | 'stationPlace' | 'mayPair' | 'sameStation' | 'towing' | 'publishHere' | 'doc'>;
 
 export function gateRoom(o: {
   /** The room's id ('' when none) and its doc, the one that is bound. */
@@ -34,6 +34,8 @@ export function gateRoom(o: {
   const { roomId, doorPose } = o;
   return {
     roomId,
+    // 📦 For the robots that load at its gates (gateLoader.ts).
+    doc: o.doc,
     // 🚏🤖 Bounded reads of peer-written maps, null when a peer flooded one:
     // the keeper then does nothing.
     gates: () =>

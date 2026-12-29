@@ -75,6 +75,7 @@ import {
   routeStopIndexAt,
   setDraftAnyGate,
   setDraftBerth,
+  setDraftOrders,
   setDraftWait,
   skipRouteStop,
   startRouteFromHelm,
@@ -353,6 +354,12 @@ describe('the draft', () => {
     expect(setDraftWait(d, 0, 9999).stops[0].waitSecs).toBe(600);
     expect(setDraftWait(d, 1, 90.4).stops[1].waitSecs).toBe(90);
     expect(setDraftWait(d, 0, Number.NaN)).toBe(d);
+    // 📦 What the loader robots do there: each order by itself, and the standard ones are not written.
+    const full = setDraftOrders(setDraftOrders(d, 1, { load: 'full' }), 1, { longest: 600 });
+    expect([full.stops[0], full.stops[1]]).toEqual([d.stops[0], { ...d.stops[1], load: 'full', longest: 600 }]);
+    expect(setDraftOrders(full, 1, { unload: 'pass' }).stops[1]).toMatchObject({ load: 'full', longest: 600, unload: 'pass' });
+    expect(setDraftOrders(full, 1, { load: 'waiting' }).stops[1]).toEqual(d.stops[1]);
+    expect(setDraftOrders(d, 9, { load: 'full' })).toBe(d);
     const pinned = setDraftAnyGate(d, 1, false);
     expect(pinned.stops[1].berth.anyGate).toBe(false);
     expect(d.stops[1].berth.anyGate).toBe(true);

@@ -24,6 +24,7 @@ import { packLook, type PackLook } from "./backpack";
 import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
 import { shareNews } from "./warehouse";
+import { bindLoaderHere, loadOfFerry } from "./loaderHere";
 import { bindWarehouseDoc } from "./warehouseDoc";
 import { tendShare } from "./warehouseHere";
 import { leftForYou } from "./cratePanel";
@@ -280,6 +281,7 @@ import { ASK_FIRST_MS, roomAsk } from "./roomAsk";
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
 import { createGateKeeper } from "./gateKeeper";
+import { isFullAt } from "./gateLoader";
 import { gateRoom } from "./gateRoom";
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
@@ -3183,6 +3185,8 @@ const routeKeeper = createRouteKeeper({
   towing: () => isTowing(activeBootstrap?.roomId ?? "", Date.now()),
   othersKeep: () => !!yjsSync && othersKeepRoom(yjsSync.doc, activeBootstrap?.roomId ?? ""),
   offline: () => !navigator.onLine,
+  // 📦 Where it waits until it is full.
+  full: (route, flight) => !!yjsSync && isFullAt(yjsSync.doc, activeBootstrap?.roomId ?? "", route, flight),
 });
 
 /** 🚏🤖 The seams a background room session opens through: the far dock
@@ -3680,6 +3684,7 @@ function departureBoardFor(itemId: string): BoardView {
     here: {
       isHere: (stop) => hereRooms.has(stop.berth.roomId) || same(stop, roomId),
       docksOf: (ship) => docks.get(ship) ?? [],
+      loadOf: loadOfFerry,
     },
     gate: boardGate(readBoardSetting(itemId), Object.values(gates)),
     summaries: station ? shipsAroundPlanet(station.planetId, now) : [],
@@ -4142,6 +4147,7 @@ async function joinRoomAtEpoch(
   bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
+  bindLoaderHere(sync.doc, boot.roomId); // 🤖📦 …and what the robots do that load ferries
   bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
 
   // 🚀 #30 SH2 + SH3: the ship's own doc (fuel level + flight state machine)

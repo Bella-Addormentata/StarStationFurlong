@@ -38,7 +38,8 @@
  *                finish the building step under way (moduleBuildDoc.ts).
  *  - MINING    : mining robots for the ship, and an hour going by for them; ice
  *                for the player's pack, and full tanks
- *                (robotDigDoc.ts).
+ *                (robotDigDoc.ts); and loader robots for the ferries at
+ *                this module's gates (loaderDoc.ts).
  *  - VESTIBULE : toggle the PR-A adapter vestibule preview outside the east
  *                door (cosmetic — same as the ?vestibule=east flag).
  *
@@ -103,6 +104,7 @@ import {
 import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } from './moduleBuildDoc';
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
+import { loadersHere } from './loaderHere';
 import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
@@ -503,6 +505,14 @@ function addMiningRobot(): void {
   if (!dockId) return;
   writeRobotConfig(dockId, { routine: 'dig' });
   showHint('DEV: ⛏️ a mining robot came aboard. It digs while the ship is where there is ore.');
+}
+
+/** 📦 A charging dock whose robot loads ferries. */
+function addLoaderRobot(): void {
+  const dockId = spawnFurniture('charging-dock');
+  if (!dockId) return;
+  writeRobotConfig(dockId, { routine: 'load' });
+  showHint('DEV: 📦 a loader robot joined this room. It loads ferries at a gate with AUTO-DOCK FERRIES.');
 }
 
 function skipHourOfDigging(): void {
@@ -1121,6 +1131,7 @@ function buildPanel(): HTMLDivElement {
       case 'add-build-robot': addConstructionRobot(); break;
       case 'skip-build-step': finishBuildStep(); break;
       case 'add-mining-robot': addMiningRobot(); break;
+      case 'add-loader-robot': addLoaderRobot(); break;
       case 'skip-dig-hour': skipHourOfDigging(); break;
       case 'add-ice': void addIce(); break;
       case 'fill-tanks': fillTanks(); break;
@@ -1288,6 +1299,10 @@ function refreshDigRows(): void {
     rowOf(
       `⛏️ MINING ROBOT ${countOf(robots.length)}`,
       `<button type="button" data-dev-action="add-mining-robot" title="A robot dock set to Mining" style="${BTN_STYLE}">+1</button>`,
+    ),
+    rowOf(
+      `📦 LOADER ROBOT ${countOf(loadersHere())}`,
+      `<button type="button" data-dev-action="add-loader-robot" title="A robot dock set to Loader, in the module with a gate for ferries" style="${BTN_STYLE}">+1</button>`,
     ),
     rowOf(
       robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : `<span style="color:rgba(255,179,0,0.4);">none is digging: they do ${whereToDig()}</span>`,

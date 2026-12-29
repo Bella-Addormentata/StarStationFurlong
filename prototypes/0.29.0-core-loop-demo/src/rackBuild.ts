@@ -2,7 +2,8 @@
  * 🏬 A rack for four crates (racks.ts): blue posts, orange beams with the number of each bay on
  * them, and shelves of slats that one sees through.
  *
- * World shows which bays are free with showRack: a click there is on the bay. Local frame
+ * World shows which bays are free with showRack: a click there is on the bay. 🤖 And a green sign on
+ * a rack that is marked OUT, for the loader robots (loaderDoc.ts). Local frame
  * (rot 0): the front is at −z, as at every machine, but it is open on both sides. Pinned by
  * rackBuild.test.ts.
  */
@@ -44,6 +45,19 @@ export function numberOf(no: number): THREE.BufferGeometry[] {
   });
 }
 
+/** 🤖 The little sign on its middle posts, for "OUT". */
+const OUT_SIGN = { wide: 0.24, tall: 0.11, apart: 0.07, y: bayHigh(2) + 0.12, z: 0.4935 } as const;
+/** In the same strokes: each letter by those it has. The T has one more, down its middle. */
+function outLetters(): THREE.BufferGeometry[] {
+  const { tall, line, deep } = NUMBER;
+  const strokes = (letter: string, x: number): THREE.BufferGeometry[] => [...letter].map((one) => {
+    const [sx, sy, along] = STROKES[one];
+    const { wide } = NUMBER;
+    return box([along ? wide + line : line, along ? line : tall / 2 + line, deep, x + (sx * wide) / 2, (sy * tall) / 4, 0]);
+  });
+  return [...strokes('abcdef', -OUT_SIGN.apart), ...strokes('bcdef', 0), ...strokes('a', OUT_SIGN.apart), box([line, tall + line, deep, OUT_SIGN.apart, 0, 0])];
+}
+
 export function buildRack({ m, flat, place }: BuildCtx): void {
   place(mergeGeometries([
     ...[-0.98, 0, 0.98].flatMap((x) => ENDS.map((z) => box([x ? 0.04 : 0.07, HIGH, 0.07, x, HIGH / 2, z * 0.455]))),
@@ -57,9 +71,14 @@ export function buildRack({ m, flat, place }: BuildCtx): void {
     ...BAYS.flatMap((no) => [-0.39, -0.26, -0.13, 0, 0.13, 0.26, 0.39].map((x): Box => [0.05, 0.02, 0.92, bayLeft(no) + x, bayHigh(no) - 0.01, 0])),
     // Under the numbers.
     ...BAYS.flatMap((no) => ENDS.map((z): Box => [0.13, BEAM.tall - 0.006, 0.006, bayLeft(no), bayHigh(no) - BEAM.tall / 2, z * (BEAM.z + 0.016)])),
+    ...ENDS.map((z): Box => [OUT_SIGN.wide, OUT_SIGN.tall, 0.006, 0, OUT_SIGN.y, z * OUT_SIGN.z]),
   ]), m(0x1b222b, 0.7, 0.3), 0, 0, 0);
   place(mergeGeometries(BAYS.flatMap((no) => ENDS.flatMap((z) => numberOf(no).map((stroke) => (
     stroke.rotateY(z < 0 ? Math.PI : 0).translate(bayLeft(no), bayHigh(no) - BEAM.tall / 2, z * (BEAM.z + 0.02))))))), flat(0xffd27a), 0, 0, 0);
+  const out = place(mergeGeometries(ENDS.flatMap((z) => outLetters().map((one) => (
+    one.rotateY(z < 0 ? Math.PI : 0).translate(0, OUT_SIGN.y, z * (OUT_SIGN.z + 0.0051)))))), flat(0x2fe6a0), 0, 0, 0);
+  out.userData.out = true;
+  out.scale.setScalar(0);
   // Whoever clicks in a free bay means that, and not what is behind it.
   const unseen = new THREE.MeshBasicMaterial({ visible: false });
   for (const no of BAYS) {
@@ -68,9 +87,11 @@ export function buildRack({ m, flat, place }: BuildCtx): void {
   }
 }
 
-/** Which bays of a rack are free: a click on what stands in one of the others is for that. */
-export function showRack(rack: THREE.Object3D, free: readonly number[]): void {
+/** Which bays of a rack are free: a click on what stands in one of the others is for that. 🤖 And
+ *  whether it is marked OUT. */
+export function showRack(rack: THREE.Object3D, free: readonly number[], out = false): void {
   rack.traverse((part) => {
+    if (part.userData.out) part.scale.setScalar(out ? 1 : 0);
     const no = part.userData.bay as number | undefined;
     // (World shows every mesh of the furniture again as it likes, so hiding it won't do.)
     if (no !== undefined) part.raycast = free.includes(no) ? THREE.Mesh.prototype.raycast : () => {};

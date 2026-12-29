@@ -26,9 +26,13 @@ const BANNER =
  *  Any other is not there, and to call it throws. */
 export const STAND_INS = {
   three: 'exports.MathUtils = { degToRad: (degrees) => degrees * (Math.PI / 180) };',
-  // The kinds that hold a ferry's fuel (ferryDoc.tankCapacityIn): the test
-  // fails when the catalogue has others.
-  'src/furniture': `exports.FURNITURE_DEFS = { 'fuel-tank': { functions: ['fuelTank'] } };
+  // The kinds that hold a ferry's fuel (ferryDoc.tankCapacityIn), and those that
+  // the loader robots know (loaderDoc.ts): the test fails when the catalogue
+  // has others.
+  'src/furniture': `exports.FURNITURE_DEFS = {
+      'fuel-tank': { functions: ['fuelTank'] }, 'charging-dock': { functions: [] },
+      'cargo-crate': { functions: [] }, 'cargo-rack': { functions: [] },
+    };
     exports.FURNITURE = [];
     exports.DEFAULT_LOBBY_FURNITURE = [];
     exports.buildObstacleList = () => [];`,
