@@ -8,10 +8,10 @@
  * not. What they pay lies in a till here until the seller comes by for it: the crate never
  * overflows, and nobody has to be there.
  *
- * What is for sale is what the seller's signed listings for this room say (stallDoc.ts). Every game
- * that has the board open hangs up here what it has heard of them, so also that one is over. The
- * seller's own game writes on the board what is left of a listing, once it has seen here that some
- * was sold.
+ * What is for sale is what the seller's signed listings for this room say (stallDoc.ts), less what
+ * was sold since. Every game that has the board open hangs up here what it has heard of them, so
+ * also that one is over. The seller's own game writes on the board what is left of a listing, once
+ * it has seen here that some was sold.
  *
  * Two who lost touch with each other may buy the same units. Both paid for theirs, and what the
  * crate owes then is made up for by what the seller puts in next, as ever (crates.ts).
@@ -25,7 +25,6 @@ import type { Crate, CrateLabel } from './crates';
 import { atOnce, countBy, crateCountOf, crateOf, crates, cratesVisit } from './cratesDoc';
 import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { goesTo } from './freight';
 import { getIdentityPub } from './keypair';
 import { asListing, costOf, isOpen, listingKey, type Listing, type Signed } from './market';
 import { endListing, entriesBy, myEntries, onBoardChange, relistLeft } from './marketBoard';
@@ -33,7 +32,7 @@ import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import { exchange, packRoom, readPack, type Leg } from './orePack';
 import { bayWith } from './racksHere';
-import { canCarry, cargoOf, intoThese, isAtCrate, isCargo, isPart, leftOf, mostOf, outOfThese, soldFor, type Purse } from './stall';
+import { canCarry, cargoOf, intoThese, isAtCrate, isCargo, isPart, isStock, leftOf, mostOf, outOfThese, soldSince, type Purse } from './stall';
 import { hang, hangsHere, lastOfEach, tell as tellStall } from './stallDoc';
 import { alongIn, alongOut, noteAtRack, noteGiven } from './warehouseHere';
 
@@ -48,14 +47,12 @@ export interface Offer {
   there: number;
 }
 
-/** The crates that a player has standing here, but for those that are sent somewhere: these are on
- *  their way. */
-const cratesOf = (key: string): Crate[] => crates().filter(({ id, label, stands }) => isCrate(id) && stands && label.by.key === key && !goesTo(label));
+/** The crates here that a player sells out of. */
+const cratesOf = (key: string): Crate[] => crates().filter((crate) => crate.label.by.key === key && isStock(crate));
 const inThem = (key: string, kind: CargoKind): number => cratesOf(key).reduce((sum, { ore }) => sum + (ore[kind] ?? 0), 0);
 
-const tillOf = (listing: Pick<Listing, 'seller' | 'id' | 'rev'>): string => tillIdOf(buildRoomId(), listing);
-/** All that was ever paid for this one here. */
-const paidFor = (listing: Listing): number => (isCargo(listing.price.good) ? countBy(tillOf(listing), () => true).in[listing.price.good] ?? 0 : 0);
+/** Units of this one that were ever sold here. */
+const soldEver = (listing: Pick<Listing, 'seller' | 'id'>): number => countBy(tillIdOf(buildRoomId(), listing), () => true).tally ?? 0;
 
 /** The last word on what these players have listed, as far as anybody here knows. */
 const lastHere = (sellers: ReadonlySet<string>): Signed[] => [...lastOfEach(hangsHere(sellers)).values()];
@@ -64,22 +61,29 @@ function offerOf(entry: Signed, now: number): Offer | null {
   const listing = isOpen(entry) && entry.until > now ? asListing(entry) : null;
   if (!listing || listing.place.room !== buildRoomId() || !isAtCrate(listing) || !canCarry(listing)) return null;
   const { good } = listing;
-  const [left, there] = [leftOf(listing, paidFor(listing)), isCargo(good) ? inThem(listing.seller, good) : 0];
+  const [left, there] = [leftOf(listing, soldEver(listing)), isCargo(good) ? inThem(listing.seller, good) : 0];
   return { listing: listing as Offer['listing'], left, there };
 }
 
 /** What is for sale of whoever's crate this is, of what is in it: what they listed last comes last. */
 export function offersAt(crate: Pick<Crate, 'id' | 'label' | 'ore' | 'stands'>, now = Date.now()): Offer[] {
-  if (!isCrate(crate.id) || !crate.stands || goesTo(crate.label)) return [];
+  if (!isStock(crate)) return [];
   return lastHere(new Set([crate.label.by.key])).map((entry) => offerOf(entry, now))
     .filter((offer) => offer !== null && offer.left > 0 && (crate.ore[offer.listing.good] ?? 0) > 0)
     .sort((one, other) => one!.listing.from - other!.listing.from) as Offer[];
 }
 
+/** How many units of what is listed there are left to buy here, if anybody here knows. */
+export function leftHere({ seller, id }: Pick<Listing, 'seller' | 'id'>, now = Date.now()): number | null {
+  const last = lastHere(new Set([seller])).find((entry) => entry.id === id);
+  return last ? (isOpen(last) ? offerOf(last, now)?.left ?? null : 0) : null;
+}
+
 // ── Buying ───────────────────────────────────────────────────────────────────
 
-/** The player's own crates that building materials can go into as they buy them, or come out of. (Not in
- *  a rack: the room may ask for a share of what goes into those, warehouseHere.ts.) */
+/** The player's own crates that building materials can go into as they buy them, or come out of: such
+ *  as they would sell out of. (Not in a rack: the room may ask for a share of what goes into those,
+ *  warehouseHere.ts.) */
 const ownCrates = (): Crate[] => cratesOf(getIdentityPub()).filter(({ id }) => !bayWith(id));
 
 /** What the player has to pay with for this, and what they have room for. `ship`: units that the ship
@@ -111,13 +115,15 @@ export interface Wants {
 export type Bought = { got: Cargo; paid: Cargo } | 'gone' | 'coming' | 'unsaved';
 
 /** Buy so much of what is for sale at this crate, for what it says there: all of that or nothing.
- *  'gone': somebody else was first, or the seller has changed it, or it is too much for the player. */
-export async function buyAt(crateId: string, { id, rev, units }: Wants, ship: () => number, now = Date.now()): Promise<Bought> {
+ *  'gone': somebody else was first, or the seller has changed it, or it is too much for the player. `still`:
+ *  are they at the crate even as their turn comes? */
+export async function buyAt(crateId: string, { id, rev, units }: Wants, ship: () => number, still = (): boolean => true, now = Date.now()): Promise<Bought> {
   return inTurn((): Bought => {
+    if (!still()) return 'gone';
     tendStall(now);
     const crate = crateOf(crateId);
     const offer = crate && offersAt(crate, now).find(({ listing }) => listing.id === id && listing.rev === rev);
-    const cost = offer ? costOf({ ...offer.listing, units: offer.left }, units) : null;
+    const cost = offer ? costOf(offer.listing, units) : null;
     if (!crate || !offer || cost === null || units > canBuy(offer, ship())) return 'gone';
     const legs = legsOf(crate, offer.listing, units, cost);
     if (!legs) return 'gone';
@@ -137,8 +143,9 @@ export async function buyAt(crateId: string, { id, rev, units }: Wants, ship: ()
 type Move = Pick<Leg, 'id' | 'label' | 'way' | 'what' | 'along'>;
 
 /** All that moves then: the goods out of the seller's crates, this one first, and what is paid into
- *  the till. What is a building material comes out of the player's own crates, or goes into them. */
-function legsOf(crate: Crate, { good, price, seller, name, id, rev, from }: Offer['listing'], units: number, cost: number): Leg[] | null {
+ *  the till, where they are counted. What is a building material comes out of the player's own
+ *  crates, or goes into them. */
+function legsOf(crate: Crate, { good, price, seller, name, id, from }: Offer['listing'], units: number, cost: number): Leg[] | null {
   const theirs = [crate, ...cratesOf(seller).filter((other) => other.id !== crate.id)];
   const goods = outOfThese(theirs, good, units);
   const own = ownCrates();
@@ -148,20 +155,20 @@ function legsOf(crate: Crate, { good, price, seller, name, id, rev, from }: Offe
   const after = own.map((one) => ({ ...one, ore: lessOre(one.ore, cargoOf(price.good, pays.find(({ of }) => of.id === one.id)?.units ?? 0)) }));
   const puts = isPart(good) ? intoThese(after, units) : [];
   if (!puts) return null;
-  const till: { id: string; label: CrateLabel } = { id: tillIdOf(buildRoomId(), { seller, id, rev }), label: { by: { key: seller, name }, at: from, opens: [] } };
+  const till: { id: string; label: CrateLabel } = { id: tillIdOf(buildRoomId(), { seller, id }), label: { by: { key: seller, name }, at: from, opens: [] } };
   const out = (kind: CargoKind) => ({ of, units: n }: { of: Crate; units: number }): Move => ({ ...of, way: 'out', what: cargoOf(kind, n), along: alongOut(of.id, cargoOf(kind, n)) });
   const moves: Move[] = [
     ...goods.map(out(good)), ...pays.map(out(price.good)),
     ...puts.map(({ of, units: n }): Move => ({ ...of, way: 'in', what: cargoOf(good, n), along: alongIn(of, cargoOf(good, n), null) })),
-    { ...till, way: 'in', what: cargoOf(price.good, cost) },
+    { ...till, way: 'in', what: cargoOf(price.good, cost), along: { settles: units } },
   ];
   return moves.map(({ id: of, label, way, what, along }) => ({ id: of, label, way, what, along, known: (pack) => crateCountOf(of, pack) }));
 }
 
 // ── What others paid the player here ─────────────────────────────────────────
 
-/** The tills with something in them for the player, or that owe something. */
-export const tillsHere = (): Crate[] => crates().filter(({ id, label, ore, owes }) => isTill(id) && label.by.key === getIdentityPub() && oreTotal(ore) + oreTotal(owes) > 0);
+/** The tills with something in them for the player. */
+const tillsHere = (): Crate[] => crates().filter(({ id, label, ore }) => isTill(id) && label.by.key === getIdentityPub() && oreTotal(ore) > 0);
 
 /** All that waits in there. */
 export const paidHere = (): Cargo => tillsHere().reduce<Cargo>((sum, { ore }) => moreOre(sum, ore), noOre());
@@ -233,19 +240,17 @@ export function tendStall(now = Date.now()): void {
 }
 
 function hangUp(now: number): void {
-  const [me, room] = [getIdentityPub(), buildRoomId()];
-  const mine = myEntries();
+  const room = buildRoomId();
   const isForHere = (entry: Signed): boolean => isOpen(entry) && entry.until > now && asListing(entry)?.place.room === room;
-  // Whoever has a crate here may have something for sale here, and so has the player what is said to be.
+  // Whoever has a crate here may have something for sale here.
   const sellers = new Set(crates().filter(({ id, stands }) => isCrate(id) && stands).map(({ label }) => label.by.key));
-  if (mine.some(isForHere)) sellers.add(me);
   const here = hangsHere(sellers);
   const known = new Set(here.map(listingKey));
-  const heard = [...(sellers.has(me) ? mine : []), ...entriesBy(sellers)];
-  // (Where one was moved to another room, that is the last word on it here, too.)
-  const last = lastOfEach([...here, ...heard.filter((entry) => isForHere(entry) || known.has(listingKey(entry)))]);
+  const heard = [...(sellers.has(getIdentityPub()) ? myEntries() : []), ...entriesBy(sellers)];
+  // The last word on each of all, and of those what is for here. (Whatever it says, where one hangs already.)
+  const last = new Map([...lastOfEach([...here, ...heard])].filter(([key, entry]) => known.has(key) || isForHere(entry)));
   const isLate = (entry: Signed, by = 0): boolean => entry.until + by <= now;
-  hang([...last.values()].filter((entry) => !isLate(entry, HANGS_ON_MS)), here.filter((entry) => last.get(listingKey(entry)) !== entry || isLate(entry, HANGS_ON_MS)));
+  hang([...last.values()], here.filter((entry) => last.get(listingKey(entry)) !== entry || isLate(entry, HANGS_ON_MS)));
   const had = inTime;
   inTime = here.filter((entry) => !isLate(entry)).length;
   if (inTime < had) tellStall();
@@ -256,9 +261,10 @@ function settleSold(now: number): void {
   if (!crates().some(({ id, label }) => isTill(id) && label.by.key === me)) return;
   for (const entry of lastHere(new Set([me]))) {
     const offer = offerOf(entry, now);
-    if (!offer || soldFor(offer.listing, paidFor(offer.listing)) === 0) continue;
+    const ever = offer ? soldEver(offer.listing) : 0;
+    if (!offer || soldSince(offer.listing, ever) === 0) continue;
     if (offer.left === 0) endListing(offer.listing.id, 'sold', offer.listing.rev);
-    else relistLeft(offer.listing, offer.left);
+    else relistLeft(offer.listing, offer.left, ever);
   }
 }
 

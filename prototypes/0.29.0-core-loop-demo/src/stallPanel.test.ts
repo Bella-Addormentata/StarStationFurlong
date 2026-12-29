@@ -15,7 +15,7 @@ const buttons = (html: string): string[] => [...html.matchAll(/data-press="([^"]
 type Over = { good?: GoodKind; units?: number; pay?: [number, GoodKind]; each?: number; least?: number; most?: number; left?: number; there?: number };
 function deal({ good = 'iron', units = 20, pay: [pay, against] = [1, 'copper'], each = 2, least = each, most = units, left = units, there = 50 }: Over = {}): Deal {
   const place = { room: 'store', roomName: 'Store', station: 'dock', stationName: 'Dock' };
-  const listing = { seller: 'ann-key', id: ID, rev: 3, from: 1, until: 9, name: 'Ann', side: 'sell', good, units, price: priceOf(against, pay, each), least, region: 'here', place };
+  const listing = { seller: 'ann-key', id: ID, rev: 3, from: 1, until: 9, sold: 0, name: 'Ann', side: 'sell', good, units, price: priceOf(against, pay, each), least, region: 'here', place };
   return { listing: listing as Deal['listing'], left, there, most };
 }
 
@@ -62,6 +62,7 @@ describe('what is for sale', () => {
     expect(says('bo-key', [{ key: 'bo-key', name: 'Bo' }])).not.toContain('FOR SALE');
     const own = says('ann-key');
     expect(own).toContain('🏷️ FOR SALE: 1 copper ore for each 2 iron ore. 20 left. Others buy it here without you.');
+    expect([own, says('ann-key', 'all')].map((text) => text.includes('Once a friend of yours can open this crate, it is kept for them'))).toEqual([true, false]);
     expect([own, says('ann-key', 'all')].map((text) => [text.includes('BUY'), text.includes('nobody has to pay for it')])).toEqual([[false, false], [false, true]]);
     expect(selling([], true)).toBe('');
   });

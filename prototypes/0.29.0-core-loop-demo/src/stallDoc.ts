@@ -17,7 +17,7 @@ import { isSigned } from './marketBoard';
 
 let boundDoc: Y.Doc | null = null;
 /** What was found of each entry in the map, which is never changed: the entry that it is, null for none, or
- *  'soon' while its signature is being checked. */
+ *  'soon' until its signature is checked. */
 const checked = new WeakMap<object, Signed | 'soon' | null>();
 const listeners = new Set<() => void>();
 let changes = 0;
@@ -55,17 +55,45 @@ export function subscribeStall(listener: () => void): () => void {
 function entryAt(key: string, raw: unknown): Signed | null {
   if (!raw || typeof raw !== 'object') return null;
   const known = checked.get(raw);
-  if (known !== undefined) return known === 'soon' ? null : known;
-  const entry = asEntry(key, raw);
-  checked.set(raw, entry && 'soon');
-  if (entry) {
-    void isSigned(entry).catch(() => false).then((good) => {
-      checked.set(raw, good ? entry : null);
-      tell();
-    });
+  if (known === undefined) {
+    checked.set(raw, 'soon');
+    waiting.push({ key, raw });
+    void checkAll();
   }
-  return null;
+  return known === 'soon' || !known ? null : known;
 }
+
+/** Those whose signature is to be checked still. */
+const waiting: Array<{ key: string; raw: object }> = [];
+let isChecking = false;
+
+/** Check them one by one, for a few ms at a time, and take down what nobody signed: whoever comes in
+ *  next doesn't have to look at it then, however much of that somebody has put here. */
+async function checkAll(): Promise<void> {
+  if (isChecking) return;
+  isChecking = true;
+  let since = performance.now();
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const { key, raw } = next;
+    // (It may be another room by now, or something else in its place.)
+    const isThere = (): boolean => stallMap()?.get(key) === raw;
+    if (!isThere()) {
+      checked.delete(raw);
+      continue;
+    }
+    const entry = asEntry(key, raw);
+    const good = entry !== null && (await isSigned(entry).catch(() => false));
+    checked.set(raw, good ? entry : null);
+    if (!good && isThere()) stallMap()!.delete(key);
+    if (performance.now() - since > SLICE_MS) {
+      await new Promise((go) => setTimeout(go, 0));
+      since = performance.now();
+    }
+  }
+  isChecking = false;
+  tell();
+}
+const SLICE_MS = 8;
 
 /** What hangs here of these players', each as it was signed. (Of nobody else's: anybody can write here,
  *  and to check a signature takes a moment.) */

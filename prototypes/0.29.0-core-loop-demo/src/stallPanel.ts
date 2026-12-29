@@ -64,7 +64,8 @@ function dealLines(deal: Deal): string {
 /** What its owner sells of what is in it, to them. */
 export const selling = (offers: readonly Offer[], opensToAll: boolean): string => (offers.length === 0 ? '' : offers.map(offerLines).join('')
   + panelLine('Others buy it here without you. To change that, go to MARKET on a computer desk.')
-  + (opensToAll ? panelLine('Everybody can open this crate, so nobody has to pay for it.', PANEL_BAD) : ''));
+  + (opensToAll ? panelLine('Everybody can open this crate, so nobody has to pay for it.', PANEL_BAD)
+    : panelLine('Once a friend of yours can open this crate, it is kept for them, and nobody buys out of it.')));
 
 /** Why nothing was bought. */
 export const NOT_SOLD = 'That is not for sale like that any more. Look at the price again.';

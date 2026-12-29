@@ -445,7 +445,7 @@ describe('the page as it is on the phone', () => {
   it('🏷️ lets the player take what others paid them here, each kind where it goes', async () => {
     store.set('ssf-ore-pack', JSON.stringify({ id: 'p', iron: 20 }));
     const [till, other] = [{ by: ann, id: 'one' }, { by: bo, id: 'two' }].map(({ by, id }, at) => {
-      const of = tillIdOf('home', { seller: by.key, id, rev: 1 });
+      const of = tillIdOf('home', { seller: by.key, id });
       writeCrate(of, { by, at, opens: [] });
       noteCrateCount(of, 'other', { in: { ...oreOf({ ice: 5 }), beam: 3 }, out: noOre() });
       return of;

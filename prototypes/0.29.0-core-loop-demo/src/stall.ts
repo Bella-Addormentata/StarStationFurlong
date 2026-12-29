@@ -7,9 +7,11 @@
  * has to write a price on a crate, and nobody but the seller can change one: the entry itself hangs
  * in the room (stallDoc.ts), where whoever comes in finds it, also without the board.
  *
- * What is paid goes into a till, which is a crate that nobody ever sees: one for each revision of a
- * listing (crates.ts tillIdOf). How much was sold is worked out from what ever went into it, so
- * no game has to keep a count of that, and two who buy at the same time are both counted.
+ * What is paid goes into a till, which is a crate that nobody ever sees: one for each listing
+ * (crates.ts tillIdOf). Along with that, each buyer counts there how many units they got for it (the
+ * till's `tally`), so two who buy at the same time are both counted, by whichever revision they
+ * bought. A revision says how many were sold before it, as far as its seller had heard, and
+ * whatever was sold beyond that comes off its units.
  *
  * Ore and ice go through the pack. Building materials never do: they go from crate to crate, and
  * whoever buys them, or pays with them, needs one of their own in the room.
@@ -18,8 +20,9 @@
  */
 
 import { CARGO, type Cargo, type CargoKind } from './cargo';
-import { CRATE_LIMIT } from './crates';
-import { costOf, type GoodKind, type Terms } from './market';
+import { CRATE_LIMIT, isCrate, type Crate } from './crates';
+import { goesTo } from './freight';
+import { costOf, type GoodKind, type Listing, type Terms } from './market';
 import { noOre, oreTotal } from './ore';
 import { PACK_LIMIT } from './orePack';
 
@@ -39,13 +42,20 @@ export const isAtCrate = ({ side, good, price }: Pick<Terms, 'side' | 'good' | '
 /** Can anybody carry the least of it that there is to take, and what it costs? */
 export const canCarry = (terms: Asked): boolean => terms.least <= MOST_AT_ONCE && (costOf(terms, terms.least) ?? Infinity) <= MOST_AT_ONCE;
 
-/** How many units were sold, by all that was ever paid for them. */
-export const soldFor = ({ price }: Pick<Terms, 'price'>, paid: number): number => Math.floor(paid / price.pay) * price.for;
+/** Is what its owner sells here taken out of this crate? Not if it is to be brought somewhere, nor if it
+ *  is there for somebody: for the friends who can open it, or with what its owner left as they beamed
+ *  out. */
+export const isStock = ({ id, label, stands }: Pick<Crate, 'id' | 'label' | 'stands'>): boolean =>
+  isCrate(id) && stands && !goesTo(label) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
 
-/** How many are still for sale of a listing, once so much was paid. None, where that is less than the
- *  seller lets go. */
-export function leftOf(listing: Asked, paid: number): number {
-  const left = listing.units - soldFor(listing, paid);
+/** How many units were sold that this revision doesn't know of, of so many that ever were. */
+export const soldSince = ({ sold }: Pick<Listing, 'sold'>, ever: number): number => Math.max(0, ever - sold);
+
+/** How many are still for sale of a listing, once so many ever were sold: whole lots, as some may have
+ *  been sold by what it said before, in others. None, where that is less than the seller lets go. */
+export function leftOf(listing: Asked & Pick<Listing, 'sold'>, ever: number): number {
+  const [all, lot] = [listing.units - soldSince(listing, ever), listing.price.for];
+  const left = Math.floor(all / lot) * lot;
   return left >= listing.least ? left : 0;
 }
 

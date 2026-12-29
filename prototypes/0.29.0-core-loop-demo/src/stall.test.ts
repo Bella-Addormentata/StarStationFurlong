@@ -2,11 +2,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { CARGO } from './cargo';
+import type { CrateLabel } from './crates';
 import { GOODS, priceOf } from './market';
 import { oreOf } from './ore';
-import { amountsOf, canCarry, intoThese, isAtCrate, isCargo, isPart, leftOf, mostOf, outOfThese, soldFor } from './stall';
+import { amountsOf, canCarry, intoThese, isAtCrate, isCargo, isPart, isStock, leftOf, mostOf, outOfThese, soldSince } from './stall';
 
-const asked = (units: number, pay: number, each: number, least = each) => ({ side: 'sell' as const, good: 'iron' as const, units, price: priceOf('copper', pay, each), least });
+const asked = (units: number, pay: number, each: number, least = each) => ({ side: 'sell' as const, good: 'iron' as const, units, price: priceOf('copper', pay, each), least, sold: 0 });
 /** Somebody with so much to pay with, and room for so many units. */
 const purse = (has: number, room = Infinity) => ({ has, fits: (units: number, paid: number) => units - paid <= room });
 
@@ -22,12 +23,23 @@ describe('what can be bought at a crate', () => {
     expect([asked(90, 1, 1, 50), asked(90, 1, 1, 51), asked(90, 1, 1), asked(9, 50, 1), asked(9, 51, 1), asked(9, 26, 1, 2), asked(90, 1, 2, 60)].map(canCarry)).toEqual([true, false, true, true, false, false, false]);
   });
 
-  it('is what was not paid for yet, unless that is less than the seller lets go', () => {
-    expect([0, 1, 2, 3, 4].map((paid) => soldFor(asked(20, 2, 5), paid))).toEqual([0, 0, 5, 5, 10]);
-    expect([0, 2, 4, 6, 8, 10].map((paid) => leftOf(asked(20, 2, 5), paid))).toEqual([20, 15, 10, 5, 0, 0]);
-    expect([0, 2, 4, 6].map((paid) => leftOf(asked(20, 2, 5, 10), paid))).toEqual([20, 15, 10, 0]);
-    // (They got more for it than was for sale: two had bought the same.)
+  it('is what was not sold yet, unless that is less than the seller lets go', () => {
+    expect([0, 5, 10, 15, 20].map((sold) => leftOf(asked(20, 2, 5), sold))).toEqual([20, 15, 10, 5, 0]);
+    expect([0, 5, 10, 15].map((sold) => leftOf(asked(20, 2, 5, 10), sold))).toEqual([20, 15, 10, 0]);
+    // (Two had bought the same.)
     expect(leftOf(asked(20, 2, 5), 30)).toBe(0);
+    // What was sold before the seller signed it is not on it any more. (Whoever comes in may read that first.)
+    const later = { ...asked(20, 2, 5), sold: 10 };
+    expect([0, 5, 10, 15, 30].map((sold) => [soldSince(later, sold), leftOf(later, sold)])).toEqual([[0, 20], [0, 20], [0, 20], [5, 15], [20, 0]]);
+    // And what was sold in other lots leaves whole ones.
+    expect([10, 11, 14, 16, 26].map((sold) => leftOf(later, sold))).toEqual([20, 15, 15, 10, 0]);
+  });
+
+  it('is in crates that stand here for anybody, and are not for a friend, on their way, or what somebody left', () => {
+    const label: CrateLabel = { by: { key: 'ann', name: 'Ann' }, at: 1, opens: [] };
+    const crate = (over: Partial<CrateLabel> = {}, id = 'crate-1', stands = true) => isStock({ id, stands, label: { ...label, ...over } });
+    expect([crate(), crate({ opens: 'all' })]).toEqual([true, true]);
+    expect([crate({ opens: [{ key: 'bo', name: 'Bo' }] }), crate({ to: { station: 'moon', room: 'moon', name: 'Moon', at: 2 } }), crate({ left: true }), crate({}, 'crate-1', false), crate({}, 'can-1'), crate({}, 'sack-1')]).toEqual([false, false, false, false, false, false]);
   });
 });
 

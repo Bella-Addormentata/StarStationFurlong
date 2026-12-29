@@ -369,7 +369,8 @@ function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
   const others = myEntries().filter((entry) => entry.until > Date.now() && entry.id !== last?.id);
   if (others.filter(isOpen).length >= MOST_OPEN) return { ok: false, error: `YOU HAVE ${MOST_OPEN} LISTINGS UP. TAKE ONE BACK FIRST.` };
   if (others.length >= MOST_A_WEEK) return { ok: false, error: `YOU LISTED ${MOST_A_WEEK} THINGS IN A WEEK. TRY AGAIN TOMORROW.` };
-  const head = { seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from: Date.now(), until };
+  // (Who changes it may not have heard of all that was sold of it: that still counts then.)
+  const head = { seller: getIdentityPub(), id: last?.id ?? newListingId(), rev: (last?.rev ?? 0) + 1, from: Date.now(), until, sold: (last && asListing(last)?.sold) ?? 0 };
   return sign(listingEntry(head, deps?.myName() ?? 'Clone', terms, signIdentity));
 }
 
@@ -381,11 +382,16 @@ export const listOnBoard = (terms: Terms, days: number): ListResult => signTerms
 export function relist(id: string, terms: Terms, days: number): ListResult {
   if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
-  return last && isOpen(last) ? signTerms(terms, days, last) : { ok: false, error: 'THAT LISTING IS OVER.' };
+  if (!last || !isOpen(last)) return { ok: false, error: 'THAT LISTING IS OVER.' };
+  // (What was sold of it is counted in its room, in units of that good.)
+  const was = asListing(last);
+  if (was && (was.place.room !== terms.place.room || was.good !== terms.good)) return { ok: false, error: 'IT STAYS WHAT IT IS, AND WHERE. LIST ANYTHING ELSE ANEW.' };
+  return signTerms(terms, days, last);
 }
 
-/** …or have only so many units on this revision of it, once some were sold: until the same day as before. */
-export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: number): ListResult {
+/** …or have only so many units on this revision of it, once so many were `sold` by now: until the same
+ *  day as before. */
+export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: number, sold: number): ListResult {
   if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
   const listing = last && asListing(last);
@@ -395,7 +401,7 @@ export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: numb
   const error = termsProblem(terms);
   if (error) return { ok: false, error };
   const from = Math.min(Math.max(Date.now(), last.from), last.until - 1);
-  return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until }, name, terms, signIdentity));
+  return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until, sold }, name, terms, signIdentity));
 }
 
 /** …and end it, as it was sold, or as they take it back. `rev`: only if that is still the last of it. */

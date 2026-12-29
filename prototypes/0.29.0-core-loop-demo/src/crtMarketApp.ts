@@ -541,8 +541,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       turn(sellPage);
     });
     const kindsNow = (): GoodKind[] => {
-      const [other, stock] = [elsewhere(), stockHere()];
-      return GOODS.map(({ kind }) => kind).filter((kind) => draft.side === 'want' || (other ? kind === other.good : kind === draft.good || stock.some((one) => one.kind === kind)));
+      const stock = stockHere();
+      return GOODS.map(({ kind }) => kind).filter((kind) => (draft.changes ? kind === draft.changes.good : draft.side === 'want' || kind === draft.good || stock.some((one) => one.kind === kind)));
     };
     const kinds = kindsNow();
     const what = choice(kinds, (kind) => (draft.side === 'sell' ? amount(unlisted(kind), kind) : codeOf(kind)), () => draft.good, (kind) => {
@@ -572,7 +572,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const isSale = draft.side === 'sell';
     box.append(
       draft.changes ? line(el('div', 'crtk-head', 'CHANGE A LISTING'), button('LEAVE IT AS IT IS', () => { draft = newDraft(); go('mine'); })) : side.box,
-      el('div', 'crtk-line', kinds.length > 0 ? (isSale ? (elsewhere() ? `WHAT YOU HAVE IN ${draft.changes!.place.roomName.toUpperCase()}:` : 'WHAT YOU HAVE IN YOUR CRATES AND CANS IN THIS ROOM:') : 'WHAT YOU LOOK FOR:') : 'YOU HAVE NOTHING IN A CRATE OR GAS CAN IN THIS ROOM. PUT DOWN A CRATE, FILL IT, AND SELL IT FROM HERE.'),
+      el('div', 'crtk-line', kinds.length > 0 ? (isSale ? (elsewhere() ? `WHAT YOU HAVE IN ${draft.changes!.place.roomName.toUpperCase()}:` : 'WHAT YOU HAVE IN YOUR CRATES AND CANS IN THIS ROOM:') : 'WHAT YOU LOOK FOR:') : 'YOU HAVE NOTHING TO SELL IN A CRATE OR GAS CAN IN THIS ROOM. PUT DOWN A CRATE, FILL IT, AND SELL IT FROM HERE. (CRATES THAT ARE FOR A FRIEND OR GO SOMEWHERE DO NOT COUNT.)'),
     );
     if (kinds.length > 0) {
       box.append(

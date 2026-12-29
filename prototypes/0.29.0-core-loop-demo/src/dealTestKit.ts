@@ -23,8 +23,9 @@ async function codeOf() {
   const warehouseDoc = await import('./warehouseDoc');
   const crates = await import('./crates');
   const market = await import('./market');
+  const marks = await import('./marketMarks');
   croupier.setRoomStateArrivedCheck(() => true);
-  return { deal, cratesDoc, cratesHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market };
+  return { deal, cratesDoc, cratesHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 

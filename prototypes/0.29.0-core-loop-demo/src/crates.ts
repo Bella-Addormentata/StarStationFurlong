@@ -134,8 +134,8 @@ export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash5
 export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
 /** 📮 And for what the player with this key earned in it. */
 export const payIdOf = (room: string, key: string): string => `pay-${hash53(JSON.stringify([room, key]))}`;
-/** 🏷️ And for what others paid in it for this revision of a player's listing. */
-export const tillIdOf = (room: string, { seller, id, rev }: { seller: string; id: string; rev: number }): string => `sale-${hash53(JSON.stringify([room, seller, id, rev]))}`;
+/** 🏷️ And for what others paid in it for what a player has listed. */
+export const tillIdOf = (room: string, { seller, id }: { seller: string; id: string }): string => `sale-${hash53(JSON.stringify([room, seller, id]))}`;
 /** Whose the room's own are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 

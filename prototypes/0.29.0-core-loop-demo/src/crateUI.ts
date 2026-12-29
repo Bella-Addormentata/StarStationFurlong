@@ -96,6 +96,8 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
   const moving = movingAt({ left, editsRoom });
   /** 🏷️ Why nothing was bought with the last button, if so. */
   let notSold = '';
+  /** How often the player has left the panel: a press that still waits for its turn then buys nothing. */
+  let gone = 0;
 
   const panel = createMachinePanel({
     id: 'device-crate',
@@ -117,10 +119,11 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
     },
     async press(what) {
       notSold = '';
+      const before = gone;
       await moving.press(itemId, what);
       const wants = wantsOf(what);
       if (wants) {
-        const bought = await buyAt(itemId, wants, left);
+        const bought = await buyAt(itemId, wants, left, () => gone === before);
         if (typeof bought === 'string') notSold = bought === 'gone' ? NOT_SOLD : moveRefusal(bought);
       } else if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
@@ -142,6 +145,7 @@ export function createCrateUI({ itemId, left, people, stops, editsRoom, stays, p
     unmount() {
       panel.unmount();
       moving.leave();
+      gone++;
     },
   };
 }
