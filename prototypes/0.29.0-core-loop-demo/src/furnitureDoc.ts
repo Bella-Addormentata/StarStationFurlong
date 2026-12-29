@@ -191,15 +191,15 @@ export const readAllFurniture = (): Map<string, FurnitureRecord> => (docAlive() 
 /** The same of any room's doc. */
 export function layoutIn(doc: Y.Doc): Map<string, FurnitureRecord> {
   const out = new Map<string, FurnitureRecord>();
-  for (const [id, value] of doc.getMap('furniture').entries()) {
-    if (isFurnitureRecord(value)) {
-      const place = placeNow(doc, value, pieceNow);
-      const override = MOVABLE_KIND_OVERRIDE[value.kind];
-      out.set(id, override === undefined ? place : { ...place, movable: override });
-    }
-  }
+  for (const [id, value] of doc.getMap('furniture').entries()) if (isFurnitureRecord(value)) out.set(id, pieceOf(doc, value));
   settleBays(out);
   return out;
+}
+/** One of them, as it is read (but for the rack that it may be in). */
+export function pieceOf(doc: Y.Doc, value: FurnitureRecord): FurnitureRecord {
+  const place = placeNow(doc, value, pieceNow);
+  const override = MOVABLE_KIND_OVERRIDE[value.kind];
+  return override === undefined ? place : { ...place, movable: override };
 }
 
 /** 🔧 The checked record placed under `id` in `doc`'s layout, or null. It
@@ -269,6 +269,17 @@ export function deleteFurnitureItems(ids: readonly string[]): void {
   if (ids.length === 0) return;
   changeLayout((map) => {
     for (const id of ids) map.delete(id);
+  });
+}
+
+/** ✍️ What stands under these ids is this again, null for nothing (roomChangesDoc.ts). */
+export function changePieces(doc: Y.Doc, pieces: ReadonlyMap<string, unknown>): void {
+  if (doc !== boundDoc) return;
+  changeLayout((map) => {
+    for (const [id, value] of pieces) {
+      if (value === null) map.delete(id);
+      else map.set(id, value);
+    }
   });
 }
 

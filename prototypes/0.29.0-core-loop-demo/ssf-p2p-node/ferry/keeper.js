@@ -7711,17 +7711,20 @@ ${err.toString()}`);
     const out = /* @__PURE__ */ new Map();
     if (!docAlive2()) return out;
     for (const [id2, value] of doorLayoutMap.entries()) {
-      if (isDoorLayoutRecord(value) && value.id === id2) {
-        const place = placeNow(boundDoc2, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
-        const norm = withCompatSlot({ ...place, size: "large", lateral: Math.round(place.lateral) });
-        if (id2 in LEGACY_ID_WALL) norm.lateral += doorSlideDelta(id2);
-        const label = sanitizeDoorLabel(norm.label);
-        if (label) norm.label = label;
-        else delete norm.label;
-        out.set(id2, norm);
-      }
+      const door = doorOf(id2, value);
+      if (door) out.set(id2, door);
     }
     return out;
+  }
+  function doorOf(id2, value, slide = id2 in LEGACY_ID_WALL ? doorSlideDelta(id2) : 0) {
+    if (!isDoorLayoutRecord(value) || value.id !== id2) return null;
+    const place = placeNow(boundDoc2, { ...value, wall: normalizeWall(value.wall) ?? value.wall }, movedDoor);
+    const norm = withCompatSlot({ ...place, size: "large", lateral: Math.round(place.lateral) });
+    norm.lateral += slide;
+    const label = sanitizeDoorLabel(norm.label);
+    if (label) norm.label = label;
+    else delete norm.label;
+    return norm;
   }
   function doorLayoutDocSize() {
     return docAlive2() ? doorLayoutMap.size - (doorLayoutMap.has(META_KEY) ? 1 : 0) : 0;
@@ -13163,15 +13166,14 @@ ${err.toString()}`);
   };
   function layoutIn(doc3) {
     const out = /* @__PURE__ */ new Map();
-    for (const [id2, value] of doc3.getMap("furniture").entries()) {
-      if (isFurnitureRecord(value)) {
-        const place = placeNow(doc3, value, pieceNow);
-        const override = MOVABLE_KIND_OVERRIDE[value.kind];
-        out.set(id2, override === void 0 ? place : { ...place, movable: override });
-      }
-    }
+    for (const [id2, value] of doc3.getMap("furniture").entries()) if (isFurnitureRecord(value)) out.set(id2, pieceOf(doc3, value));
     settleBays(out);
     return out;
+  }
+  function pieceOf(doc3, value) {
+    const place = placeNow(doc3, value, pieceNow);
+    const override = MOVABLE_KIND_OVERRIDE[value.kind];
+    return override === void 0 ? place : { ...place, movable: override };
   }
   function placedFurnitureIn(doc3, id2) {
     const value = doc3.getMap("furniture").get(id2);

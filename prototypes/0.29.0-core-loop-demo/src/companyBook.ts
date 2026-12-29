@@ -241,9 +241,11 @@ const FITS: { [K in Line['k']]: (line: Record<string, unknown>) => boolean } = {
   lent: ({ room, name, deed, on }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && typeof on === 'boolean',
 };
 const KINDS = new Map(Object.entries(FITS));
+/** (One of a kind that a later game knows is left as it is, and says nothing here.) */
+export const isKnownKind = ({ k }: Line): boolean => KINDS.has(k);
 
 /** A line as something written down has it; null for what is none. Whether its signature holds is not
- *  looked at. (One of a kind that a later game knows is left as it is, and says nothing here.) */
+ *  looked at. */
 export function asLine(raw: unknown): Line | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const line = raw as Record<string, unknown>;
@@ -416,8 +418,13 @@ function handsOf(co: string, { by, split = [[by, SHARES, '']] }: Made, lines: Re
 /** What the book of company `co` says at the time `now`; null without its first line.
  *
  *  `heard`: all of its lines by their ids, signed as they say, in the order this game heard of them: of two
- *  that give the same share away, the one before the other counts. (Those that come at once, sorted `byTime`.) */
-export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: number): Company | null {
+ *  that give the same share away, the one before the other counts. (Those that come at once, sorted `byTime`.)
+ *
+ *  `then`: who managed it at that time, who might do what, and what was lent to it, by the dates of the lines. Which
+ *  of those are good is told by all that was heard since: or somebody who was sent off could write a line with a
+ *  date from before. */
+export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: number, then?: number): Company | null {
+  const isBy = (at: number): boolean => then === undefined || at <= then;
   const made = heard.get(co);
   if (made?.k !== 'made') return null;
   const lines = new Map([...heard].filter(([id, line]) => line.at <= now + AHEAD && (id === co || (line.k !== 'made' && line.co === co))));
@@ -499,26 +506,43 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   // Who manages it: the founder, and whom the shares appointed, until they send them off.
   const all = new Map<string, Manager>([[co, { who: made.by, id: co, from: made.at }]]);
   for (const { id, line, from } of passed) if (line.k === 'hire') all.set(id, { who: line.who, id, from });
+  /** Those who were sent off by then, and of all who ever were, what stays good of what they let others do. */
+  const gone = new Set<string>();
   const ended = new Map<string, ReadonlySet<string>[]>();
   // Once it is closed, whoever they named for that: nobody else manages it, and nothing stands of what those let others do.
   const closing = passed.filter(({ line }) => line.k === 'close').sort((a, b) => a.from - b.from || (a.id < b.id ? -1 : 1))[0] as { id: string; line: Close; from: number } | undefined;
   const closes = closing && { id: closing.id, who: closing.line.who, at: closing.from };
-  if (closes && now >= closes.at) {
-    for (const [id, { from }] of all) if (from < closes.at) ended.set(id, [new Set()]);
+  if (closes && (then ?? now) >= closes.at) {
+    for (const [id, { from }] of all) {
+      if (from >= closes.at) continue;
+      gone.add(id);
+      ended.set(id, [new Set()]);
+    }
     all.set(closes.id, { who: closes.who, id: closes.id, from: closes.at });
   }
-  for (const { line } of passed) {
+  for (const { line, from } of passed) {
     if (line.k !== 'fire') continue;
     const keeps = new Set(line.keeps);
-    for (const id of line.ends) if (all.get(id)?.who === line.who) ended.set(id, [...(ended.get(id) ?? []), keeps]);
+    for (const id of line.ends) {
+      if (all.get(id)?.who !== line.who) continue;
+      ended.set(id, [...(ended.get(id) ?? []), keeps]);
+      if (isBy(from)) gone.add(id);
+    }
   }
 
   // What they let others do.
   const may = new Map<string, Allowed>();
-  for (const [id, line] of [...lines].filter((one): one is [string, Lets] => one[1].k === 'lets').sort(byTime)) {
-    const manager = all.get(line.from);
-    if (manager?.who !== line.by || line.at < manager.from || !(ended.get(line.from) ?? []).every((keeps) => keeps.has(id))) continue;
+  const isManagers = ({ by, from, at }: Lets): boolean => all.get(from)?.who === by && at >= all.get(from)!.from;
+  const lets = [...lines].filter((one): one is [string, Lets] => one[1].k === 'lets' && isManagers(one[1])).sort(byTime);
+  const isKept = ([id, { from }]: [string, Lets]): boolean => (ended.get(from) ?? []).every((keeps) => keeps.has(id));
+  /** When the last word on each was that stays good. What was said of them before that was good, too, until then: as a
+   *  manager is sent off only the last one is named. */
+  const lastWord = new Map(lets.filter(isKept).map(([, { who, at }]) => [who, at]));
+  for (const one of lets) {
+    const [id, line] = one;
+    if (!isKept(one) && !(line.at < lastWord.get(line.who)!)) continue;
     counts.add(id);
+    if (!isBy(line.at)) continue;
     const rights = RIGHTS.map(({ right }) => right).filter((right) => line.may.includes(right) && (right !== 'stores' || line.day !== undefined));
     may.set(line.who, { rights, day: rights.includes('stores') ? line.day! : 0, id, by: line.by, from: line.from, at: line.at });
   }
@@ -526,7 +550,7 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   // The modules that somebody who has to do with the company lent to it.
   const known = new Set([...ways.flatMap((way) => way.map(({ who }) => who)), ...[...all.values()].map(({ who }) => who)]);
   const lent = new Map<string, [id: string, lending: Lending]>();
-  for (const [id, { k, ...line }] of [...lines].filter((one): one is [string, Lent] => one[1].k === 'lent' && known.has(one[1].by)).sort(byTime)) {
+  for (const [id, { k, ...line }] of [...lines].filter((one): one is [string, Lent] => one[1].k === 'lent' && known.has(one[1].by) && isBy(one[1].at)).sort(byTime)) {
     const key = `${line.by}:${line.room}`;
     lent.delete(key); // so that the last word comes last
     lent.set(key, [id, { room: line.room, name: peerName(line.name, NAME_MAX, 'Module'), by: line.by, at: line.at, deed: line.deed, on: line.on }]);
@@ -536,7 +560,7 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   // …and those that somebody gave it, until they were sold, or the company closed.
   const owns = new Map<string, Owned>();
   for (const [id, line] of [...lines].sort(byTime)) {
-    if (line.k !== 'brings' || !known.has(line.by) || owns.has(line.deed)) continue;
+    if (line.k !== 'brings' || !known.has(line.by) || owns.has(line.deed) || !isBy(line.at)) continue;
     counts.add(id);
     owns.set(line.deed, { room: line.room, name: peerName(line.name, NAME_MAX, 'Module'), by: line.by, at: line.at, deed: line.deed });
   }
@@ -571,7 +595,7 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     was: made.was,
     shares: new Map([...shares].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))),
     names,
-    managers: [...all.values()].filter(({ id }) => !ended.has(id)).sort((a, b) => a.from - b.from),
+    managers: [...all.values()].filter(({ id }) => !gone.has(id)).sort((a, b) => a.from - b.from),
     may,
     asks: asks.reverse(),
     lent: [...lent.values()].map(([, lending]) => lending),

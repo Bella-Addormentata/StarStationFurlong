@@ -32,13 +32,14 @@ import { bytesToHex } from '@noble/hashes/utils';
 import type * as Y from 'yjs';
 import { unitsWords } from './cargo';
 import {
-  ASKED_FOR, asLine, byTime, isClosed, isIn, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, mayDo, readBook, rightsWords, signLine, turnAt,
-  type Ask, type Company, type Line, type Right, type Sale, type Written,
+  ASKED_FOR, asLine, byTime, isClosed, isIn, isKnownKind, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, managerOf, mayDo, readBook, rightsWords, signLine, turnAt,
+  type Ask, type Company, type Lets, type Line, type Right, type Sale, type Written,
 } from './companyBook';
 import { getIdentityPub, signIdentity } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
 import { storageOf } from './playersHere';
+import { deedLineId, deedThen } from './roomDeed';
 import { companyWordChanged, deedIn, keptDeed, setCompanyWord } from './roomDeedDoc';
 import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
 
@@ -81,6 +82,8 @@ interface Book {
   /** In the order this game heard of them: of two that give the same share away, the first one counts. */
   lines: Map<string, Line>;
   read?: { at: number; company: Company | null };
+  /** …and what it said at some other times. */
+  then?: { at: number; of: Map<number, Company | null> };
 }
 let books: Map<string, Book> | null = null;
 
@@ -108,6 +111,7 @@ function put(into: Map<string, Book>, id: string, line: Line): boolean {
   into.set(co, book);
   book.lines.set(id, line);
   delete book.read;
+  delete book.then;
   return true;
 }
 
@@ -143,6 +147,18 @@ export function companyBook(co: string, now = Date.now()): Company | null {
   if (!book) return null;
   if (!book.read || Math.abs(now - book.read.at) > READ_AGAIN_MS) book.read = { at: now, company: readBook(co, book.lines, now) };
   return book.read.company;
+}
+/** So many times are kept of one book at a time, and for so long: by then a line may count that was too far ahead. */
+const THEN_MAX = 500;
+const THEN_FOR = 10 * 60_000;
+/** What it said at that time, by the dates of all that this game has heard since. */
+function companyThen(co: string, at: number, now = Date.now()): Company | null {
+  const book = known().get(co);
+  if (!book) return null;
+  if (!book.then || book.then.of.size >= THEN_MAX || Math.abs(now - book.then.at) > THEN_FOR) book.then = { at: now, of: new Map() };
+  const { of } = book.then;
+  if (!of.has(at)) of.set(at, readBook(co, book.lines, now, at));
+  return of.get(at)!;
 }
 /** A line of a deed from further ahead than this says nothing yet. */
 const AHEAD_MS = 60 * 60_000;
@@ -244,7 +260,7 @@ function spread({ map, whose, putAt, once }: Place): void {
     const { lines } = known().get(co)!;
     const newest = lastWord(company);
     for (const id of company.counts) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, lines.get(id)!]);
-    for (const [id, { at }] of lines) if (map.has(id) && !company.counts.has(id) && at < newest - STALE_AFTER) stale.push(id);
+    for (const [id, line] of lines) if (map.has(id) && !company.counts.has(id) && isKnownKind(line) && line.at < newest - STALE_AFTER) stale.push(id);
   }
   if (!missing.length && !stale.length) return;
   map.doc!.transact(() => {
@@ -331,6 +347,63 @@ export function letIn(doc: Y.Doc, id: string, right: Right): boolean {
   return company !== null && mayDo(company, getIdentityPub(), right, Date.now());
 }
 export const letHere = (right: Right): boolean => room !== null && !isGone(room.doc) && letIn(room.doc, room.id, right);
+
+/** Could they build in the room of this doc at that time, or can they now? By its deed, and by the book of the company
+ *  that it was lent to, or belonged to, as far as this game knows them. Since when, or null for no. `need`: with
+ *  'deed' it has to be the one who has that, or keeps it for a company. */
+export function couldSince(doc: Y.Doc, id: string, who: string, need: 'build' | 'deed', at?: number): number | null {
+  const deed = deedIn(doc, id);
+  const had = deed && deedThen(deed, at ?? Infinity); // (whoever has it now does so by any clock)
+  if (!had) return null;
+  const time = at ?? Date.now();
+  const bookOf = (co: string): Company | null => (at === undefined ? companyBook(co) : companyThen(co, time));
+  const since = (company: Company): number => managerOf(company, who, time)?.from ?? company.may.get(who)?.at ?? 0;
+  let company: Company | null = null;
+  let from = had.since;
+  if (had.co !== undefined) company = bookOf(had.co);
+  else {
+    if (had.to === who) return from;
+    const lendings = [...known()].filter(([, { lines }]) => [...lines.values()].some((line) => line.k === 'lent' && line.room === id)).flatMap(([co]) => {
+      const its = bookOf(co);
+      return (its?.lent ?? []).filter((one) => one.room === id && one.by === had.to && one.deed === had.head).map((lending) => ({ its, lending }));
+    });
+    const last = lendings.sort((a, b) => b.lending.at - a.lending.at)[0];
+    if (last?.lending.on) [company, from] = [last.its, last.lending.at];
+  }
+  if (!company) return null;
+  const isKeeper = had.co !== undefined && keeperOf(company, had.to, time) === who;
+  return isKeeper || (need === 'build' && mayDo(company, who, need, time)) ? Math.max(from, since(company)) : null;
+}
+
+/** Everybody who could ever build in the room of this doc, as far as this game knows its deed and the books, and when
+ *  that may have changed for them last: if they can't now, it was no later than that. */
+export function everCould(doc: Y.Doc, id: string): Map<string, number> {
+  const last = new Map<string, number>();
+  const deed = deedIn(doc, id);
+  if (!deed) return last;
+  const add = (who: string, at: number): void => void last.set(who, Math.max(at, last.get(who) ?? 0));
+  const hands = deed.lines.filter(({ k }) => k !== 'ends');
+  const heads = new Map(hands.map((line) => [deedLineId(line), line.to]));
+  const given = Math.max(deed.since, ...hands.map(({ at }) => at ?? 0));
+  for (const { to } of hands) add(to, given);
+  const own = new Set(hands.map(({ co }) => co));
+  for (const [co, { lines }] of known()) {
+    // (Anybody can say that they lend it: that counts of whoever had it.)
+    const lent = [...lines.values()].flatMap((line) => (line.k === 'lent' && line.room === id && heads.get(line.deed) === line.by ? [line.at] : []));
+    const company = lent.length || own.has(co) ? companyBook(co) : null;
+    if (!company) continue;
+    const { asks, closes, counts } = company;
+    const isOver = closes !== undefined && closes.at <= Date.now();
+    const bosses = new Set([company.founder, ...asks.flatMap(({ k, who, passed }) => (passed !== undefined && (k === 'hire' || k === 'close') ? [who] : []))]);
+    // (With a manager all those go whom they let do something.)
+    const at = Math.max(given, ...lent, ...asks.flatMap(({ k, passed }) => (k === 'fire' && passed !== undefined ? [passed] : [])), isOver ? closes.at : 0);
+    for (const who of bosses) add(who, at);
+    for (const [line, { k, ...lets }] of [...lines] as [string, Lets][]) {
+      if (k === 'lets' && (counts.has(line) || (isOver && bosses.has(lets.by) && lets.at < closes.at))) add(lets.who, Math.max(at, lets.at));
+    }
+  }
+  return last;
+}
 
 // ── Each company's own record ────────────────────────────────────────────────
 

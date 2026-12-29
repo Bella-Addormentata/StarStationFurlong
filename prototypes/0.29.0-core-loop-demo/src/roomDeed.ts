@@ -379,6 +379,14 @@ export function readDeed(
   return ends.find((deed) => deed.owner === plain) ?? ends[0] ?? null;
 }
 
+/** Who had the room at that time, by which line, and since when; null before all that the deed says. (Who keeps a
+ *  company's is in its book.) */
+export function deedThen({ lines, owner, head, since, co }: Deed, at: number): { to: string; head: string; since: number; co?: string } | null {
+  const line = lines.filter((one) => one.k !== 'ends' && (one.at ?? 0) <= at).pop();
+  if (line) return { to: line.to, head: deedLineId(line), since: line.at ?? 0, ...(line.k === 'corp' && { co: line.co }) };
+  return lines.length === 0 && owner !== null && since <= at ? { to: owner, head, since, ...(co && { co: co.id }) } : null;
+}
+
 /** How many of the offers that an owner took back a game remembers beside the lines
  *  that say so. */
 const BACK_MAX = 200;
