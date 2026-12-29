@@ -287,7 +287,12 @@ describe('🧊⛽ REFUEL at the helm, and ice at the Silent Ring from a day on',
   it('gives 100 from then on, and the helm says where more comes from', () => {
     clock(ICE);
     const more = 'An ELECTROLYSIS MACHINE in this module makes more, 20 out of each ice.';
-    expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more}`);
+    // ⛽ (Aboard a ship also that a station can do it: autoRefuel.ts.)
+    const byStation = 'And a station of the same owner fills the ship up by itself, with AUTO-REFUEL on at its gate.';
+    expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more} ${byStation}`);
+    setStationRoomCheck(() => 'lone-station');
+    expect(renderHelm()).toContain(`🧊 REFUEL is free up to 100. ${more}</div>`);
+    setStationRoomCheck(null);
     expect(refuel()).toEqual(['REFUEL', 'CONFIRM REFUEL', 'REFUEL IS FREE UP TO 100 (off)', 100]);
     expect(renderHelm()).toContain(`🧊 ${more}`); // (the button says the rest)
     noteIceFuel('ann', 500);

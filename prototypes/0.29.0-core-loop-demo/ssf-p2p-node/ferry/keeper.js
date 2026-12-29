@@ -13000,7 +13000,8 @@ ${err.toString()}`);
       ...raw?.adapter === true && isGateNumber(raw?.gate) ? { gate: raw.gate } : {},
       ...raw?.adapter === true ? cleanAccess(raw) : {},
       ...raw?.adapter === true && raw?.autoFerry === true ? { autoFerry: true } : {},
-      ...raw?.adapter === true && raw?.shoreOff === true ? { shoreOff: true } : {}
+      ...raw?.adapter === true && raw?.shoreOff === true ? { shoreOff: true } : {},
+      ...raw?.adapter === true && raw?.refuel === true ? { refuel: true } : {}
     };
   }
   function policyShape(policy) {
@@ -13012,7 +13013,8 @@ ${err.toString()}`);
       ...policy.adapter === true && isGateNumber(policy.gate) ? { gate: policy.gate } : {},
       ...policy.adapter === true ? cleanAccess(policy) : {},
       ...policy.adapter === true && policy.autoFerry === true ? { autoFerry: true } : {},
-      ...policy.adapter === true && policy.shoreOff === true ? { shoreOff: true } : {}
+      ...policy.adapter === true && policy.shoreOff === true ? { shoreOff: true } : {},
+      ...policy.adapter === true && policy.refuel === true ? { refuel: true } : {}
     };
   }
   function accessRecord(p) {
@@ -16781,14 +16783,17 @@ ${err.toString()}`);
     return roomId;
   }
   var MAX_FURNITURE_SCANNED = 1024;
-  function tankCapacityIn(doc3) {
-    let tanks = 0;
+  function countIn(doc3, fnTag) {
+    let count = 0;
     let scanned = 0;
     for (const value of doc3.getMap("furniture").values()) {
       if (++scanned > MAX_FURNITURE_SCANNED) break;
-      if (isFurnitureRecord(value) && import_furniture2.FURNITURE_DEFS[value.kind]?.functions?.includes("fuelTank") === true) tanks++;
+      if (isFurnitureRecord(value) && import_furniture2.FURNITURE_DEFS[value.kind]?.functions?.includes(fnTag) === true) count++;
     }
-    return Math.min(tanks * TANK_CAPACITY + capacityOf(engineTanks(tanksIn(doc3))), MAX_CAPACITY);
+    return count;
+  }
+  function tankCapacityIn(doc3) {
+    return Math.min(countIn(doc3, "fuelTank") * TANK_CAPACITY + capacityOf(engineTanks(tanksIn(doc3))), MAX_CAPACITY);
   }
   var MAX_FERRY_DOOR_KEYS = 4 * MAX_PAIRINGS;
   function ferryDoorsIn(doc3) {

@@ -478,6 +478,7 @@ import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAs
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
 import { createHoseUI } from "./hoseUI";
+import { createAutoRefuel } from "./autoRefuel";
 import { tanksNews, tendTanks } from "./tanksNews";
 import { tellTanks } from "./tanksTold";
 import { answerSays } from "./helmDocking";
@@ -3298,6 +3299,20 @@ const hose = createHoseUI({
   link: hoseLink,
 });
 
+/** ⛽ And so has a ship that fills up by itself at a station of its owner's (autoRefuel.ts), to the
+ *  modules there. (Not while the title is up: the player would hear nothing of it.) */
+const refuelLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+const autoRefuel = createAutoRefuel({
+  ship: () => (yjsSync && activeBootstrap && !document.body.classList.contains("pre-entry") && flightCapable(isShipReady()) ? { roomId: activeBootstrap.roomId, doc: yjsSync.doc } : null),
+  me: getIdentityPub,
+  passFor: (roomId) => localSeedForRoom?.(roomId) ?? undefined,
+  link: refuelLink,
+  tell: (says) => tellNews([{ says }]),
+});
+
 /** 🛂 The asks for a gate of this room its owner was told of. */
 let asksTold: ReadonlySet<string> = new Set();
 /** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
@@ -3322,10 +3337,13 @@ function tellOwnerOfAsks(): void {
 }
 
 /** 🛢️ Have it in the room's record what is in its tanks, with all that was poured in: a player next
- *  door goes by that who holds a hose to them (tanksTold.ts). `leaves`: this one goes now. */
+ *  door goes by that who holds a hose to them (tanksTold.ts), ⛽ and so does a ship that docks at a gate
+ *  here and fills up by itself, when nobody may be here any more. `leaves`: this one goes now. */
 function tellNextDoor(leaves = false): void {
   settleCo2();
-  tellTanks([...readAllDoors().values()].some(({ paired }) => paired), leaves);
+  const door = [...readAllDoors().values()].some(({ paired }) => paired);
+  // (Aboard a ship the fuel changes all the time as it flies, and nobody docks at it then.)
+  tellTanks(door || (!flightCapable(isShipReady()) && !!yjsSync && dockPortsIn(yjsSync.doc).length > 0), leaves);
 }
 
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
@@ -3333,7 +3351,8 @@ function tellNextDoor(leaves = false): void {
  *  station or comes off it by a player who may, and whoever started a build
  *  that was called off gets its parts back. 🏭 What was made here of this
  *  player's ore is in the stock, 💧 what melted here of their ice is in the
- *  water, ⛽ and the fuel made here of it in the tanks, 📦 what they put in a crate
+ *  water, ⛽ and the fuel made here of it in the tanks, a ship fills up at a station of
+ *  its owner's, 📦 what they put in a crate
  *  is in there, ✋ what they picked up is gone and what they set down is there, and
  *  they hear what is new for them, ⛏️ and the ship's robots dig for as long as it is
  *  among the rocks. Never from a stale replica. */
@@ -3347,6 +3366,7 @@ function tendBuilds(): void {
     tellNextDoor();
     hose.tend();
     world?.dockingSystem?.tendHose();
+    autoRefuel.tend();
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
@@ -4815,6 +4835,7 @@ async function joinRoomAtEpoch(
   gateKeeper.reset();
   gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
   hoseLink.wake();
+  refuelLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5672,6 +5693,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   gateKeeper.reset();
   gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
   hoseLink.close(); // 🛢️ …and the hose's to the tanks next door
+  refuelLink.close(); // ⛽ …and the one that fills up the ship
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
