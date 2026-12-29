@@ -1873,7 +1873,9 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
 ///    node's next look sees it, and the two are linked: no page of the returning
-///    computer names anybody, so the link is that look's.
+///    computer names anybody, so the link is that look's. Then the node calls it
+///    for the private room as well, whose page named it before and has said
+///    nothing since.
 #[test]
 fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2048,6 +2050,8 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         let log = node_dir.text();
         assert!(log.contains(&format!("{back_id} has an address record on the DHT where it had none: it is called")), "{}", failure("the node did not say that it saw the record"));
         assert_eq!(log.matches(&held(&back_id)).count(), 1, "{}", failure("said once, when the calls ended"));
+        let there_too = elsewhere.hear(LINK_BOUND, |h| !h.own && status(h, "connected")).await;
+        assert!(there_too.is_some(), "{}", failure("the computer that is back was not called for the private room, whose page named it before"));
         others.push(elsewhere);
         others.into_iter().for_each(Page::leave);
         node.must_run(&node_dir);
@@ -2065,11 +2069,15 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
 /// 1. One takes every dial. Pages of three rooms name it, and each hears that it
 ///    is linked there. The first of them says then that it knows of nobody, and
 ///    from then on none says a word. The node dials the computer again for the two
-///    rooms whose pages want it, and these hear of the new links. For the room
-///    whose page's last word names nobody it does not.
+///    rooms whose pages want it, first for the one that the player came into last,
+///    and these hear of the new links. For the room whose page's last word names
+///    nobody it does not.
 /// 2. The other takes the first dial and refuses every later one. It is called
 ///    once more, by a whole call, and its room's page is told of the end: nobody
 ///    answered, and the two were linked before. After that it is not called.
+/// 3. The first one has taken those calls too, and said nothing on the links. When
+///    three of them in a row did not last in a room (`SHORT_LINKS` in
+///    src/main.rs), the node rests before it calls again for that room.
 #[test]
 fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2080,9 +2088,10 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
     const UPSTAIRS: &str = "home-dial-landed-upstairs";
     /// What is noted for a dial that was refused, in place of its room.
     const REFUSED: &str = "refused";
-    /// How long the node may take to drop a silent link and dial again: one more
-    /// beat than the first takes, and the dial.
-    const AGAIN_BOUND: Duration = Duration::from_secs(SILENT_BOUND.as_secs() + 5 + 5);
+    /// How long the node may take to drop the silent links and dial again: a beat
+    /// more for each of the two rooms, since a computer is dialed for one room at
+    /// a time. The rest is room for a slow runner.
+    const AGAIN_BOUND: Duration = Duration::from_secs(SILENT_BOUND.as_secs() + 2 * 5 + 27);
     /// Two beats of the node and a little: one that called again would begin at
     /// the next.
     const QUIET: Duration = Duration::from_secs(12);
@@ -2144,6 +2153,11 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
         let [next_door, page, elsewhere, upstairs] = &mut pages[..] else { panic!("four pages") };
         // And the first one's last word names nobody.
         next_door.ask(None).await;
+        // The player came into the second room last, by the numbers of the rooms'
+        // caps, and has the third one open in the background.
+        page.clock += 60_000;
+        page.hand_cap(&[0x5f; 32], false).await;
+        elsewhere.hand_cap(&[0x60; 32], false).await;
 
         // 1. The links are dropped as silent, and the node dials again where a
         // page wants the computer.
@@ -2152,6 +2166,10 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
             node.must_run(&dir);
             assert!(since.elapsed() < AGAIN_BOUND, "{}", failure(&format!("the computer was not dialed again for both rooms within {AGAIN_BOUND:?}: {:?}", always.lock().unwrap())));
             tokio::time::sleep(POLL).await;
+        }
+        if cfg!(feature = "chia-read") {
+            let again: Vec<String> = always.lock().unwrap().iter().skip(3).cloned().collect();
+            assert_eq!(again, [ROOM, ELSEWHERE], "{}", failure("the room that the player came into last comes first"));
         }
         for page in [page, elsewhere] {
             assert!(
@@ -2173,9 +2191,73 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
         assert!(more.is_none(), "{}", failure(&format!("the computer was called again when a call had gone unanswered: {:?}", more.map(|h| h.line()))));
         assert_eq!((of(&once, UPSTAIRS), of(&once, REFUSED)), (1, refused), "{}", failure("the dials to the one that answered once"));
         assert_eq!(dir.text().matches(&format!("{once_id} answered before and is not linked in room {UPSTAIRS}")).count(), 1, "{}", failure("the node says that it calls the computer, once"));
+
+        // 3. The page's call and two of the node's own: each of the three links is
+        // dropped as silent, and no fourth call follows.
+        let lost = |room: &str| dir.text().lines().filter(|line| line.contains(&format!("{PRUNE} {always_id} ")) && line.ends_with(&format!(" in room {room}"))).count();
+        let since = Instant::now();
+        while lost(ROOM) < 3 || lost(ELSEWHERE) < 3 {
+            node.must_run(&dir);
+            assert!(since.elapsed() < 3 * AGAIN_BOUND, "{}", failure(&format!("the links with the computer that is silent on each: {:?}", always.lock().unwrap())));
+            tokio::time::sleep(POLL).await;
+        }
+        tokio::time::sleep(QUIET).await;
+        assert_eq!((of(&always, ROOM), of(&always, ELSEWHERE)), (3, 3), "{}", failure("the computer that is silent on every link is called without end"));
         assert_eq!(of(&always, NEXT_DOOR), 1, "{}", failure("the computer was dialed again for a room whose page's last word names nobody"));
         pages.into_iter().for_each(Page::leave);
     });
+    node.must_run(&dir);
+}
+
+/// 📞 Two friends' computers that have lost each other call each other at about
+/// the same time, and one of the two calls makes the link. The other's page was
+/// told that a dial began, and hears of the link all the same (`report_unasked`
+/// in src/main.rs): where that came between two attempts of the dial, and where
+/// it came during the last.
+#[test]
+fn a_page_is_told_of_the_link_where_the_computer_it_named_dialed_first() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("crossed");
+    let mut node = Node::start(&dir, "the node");
+    let fp = fingerprint(node.http_port(&dir), "the node");
+    let failure = |what: &str| -> String { format!("{what}\n── the node, last lines ──\n{}", tail(&dir.log())) };
+
+    /// A computer that refuses the node's attempts. While the one numbered `nth`
+    /// waits for its answer it dials the node itself, and is linked before it
+    /// refuses that one too.
+    async fn dials_back(endpoint: iroh::Endpoint, nth: usize, node: &Node, node_id: &str) -> Behind {
+        for _ in 1..nth {
+            endpoint.accept().await.expect("an attempt of the node's").refuse();
+        }
+        let waits = endpoint.accept().await.expect("an attempt of the node's");
+        let mut link = Behind::dial_from(endpoint, node, node_id).await;
+        link.says(None).await;
+        // The node says something of the room to those that are linked in it.
+        link.heard.recv().await.expect("the node's first word");
+        waits.refuse();
+        link
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let ((early, early_at), (late, late_at)) = (computer().await, computer().await);
+        let (early_id, late_id) = (early.id().to_string(), late.id().to_string());
+        let mut page = Page::open("the page", &fp).await;
+        for (node_id, at) in [(&early_id, early_at), (&late_id, late_at)] {
+            page.ask(Some((node_id, at.to_string()))).await;
+        }
+        let both = async { tokio::join!(dials_back(early, 3, &node, &fp.node_id), dials_back(late, 8, &node, &fp.node_id)) };
+        let _links = tokio::time::timeout(GIVE_UP_BOUND, both).await.unwrap_or_else(|_| panic!("{}", failure("the node did not make eight attempts")));
+        for (node_id, came) in [(&early_id, "between two attempts"), (&late_id, "during the last attempt")] {
+            assert!(
+                page.hear(LINK_BOUND, |h| is_connected(h, node_id)).await.is_some(),
+                "{}",
+                failure(&format!("the page was not told of the link that came {came}. It heard:\n{}", page.passed()))
+            );
+        }
+        page.leave();
+    });
+    assert!(!dir.text().contains(SECURED), "{}", failure("no dial of the node's landed"));
     node.must_run(&dir);
 }
 

@@ -835,6 +835,9 @@ mod tests {
         ]);
         // A page that is gone names nobody any more.
         assert!(item(&main, "\nasync fn handle_wt_connection(").contains("room.local_connections.remove(&remote_addr);\n            room.named.remove(&remote_addr);\n"));
+        // A call that the node begins by what a page named last is a naming too:
+        // where nobody answers it, the computer is looked for from then on.
+        assert_eq!(code_lines(item(&main, "\nasync fn mesh_maintenance_loop("), "begin_call("), ["if may_call(&hub, k, &w.room, || how.clone()) && begin_call(&hub, &iroh_ep, k, how) {"]);
         assert_eq!(code_lines(&main, "keep_named("), ["keep_named(&hub_clone, &remote_addr_inner, &envelope);", "fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {"]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
             "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",

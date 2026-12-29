@@ -1013,6 +1013,41 @@ fn insert_candidate_bounded(room: &mut Room, key: PublicKey, cand: Candidate) {
     room.candidates.insert(key, cand);
 }
 
+/// 📞 A link that is lost sooner than this did not last. After so many of those in
+/// a row this computer rests before it calls by itself again ([`Room::lacks`]):
+/// for so long, and twice as long after each further one.
+const LINK_LASTS: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+const SHORT_LINKS: u32 = 3;
+const CALLS_REST: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// 📞 The links in a room that did not last, by the computer they were with: how
+/// many in a row, and when the last one was lost. As a rule one call that nobody
+/// answers ends this computer's own calls (calls.rs `answers`), but a computer
+/// can take every call and be silent soon after. Two that run with one node key
+/// do so: a third has one link for both, which goes to the one that called last,
+/// and the other calls again.
+#[derive(Default)]
+struct ShortLinks(HashMap<PublicKey, (u32, std::time::Instant)>);
+
+impl ShortLinks {
+    /// May this computer call `peer` by itself at `now`?
+    fn allow_a_call(&self, peer: &PublicKey, now: std::time::Instant) -> bool {
+        let Some((in_a_row, last)) = self.0.get(peer) else { return true };
+        let rest = in_a_row.checked_sub(SHORT_LINKS).map(|more| CALLS_REST * (1 << more.min(8)));
+        rest.is_none_or(|rest| now.duration_since(*last) >= rest)
+    }
+
+    /// The link with `peer` is lost at `now`, which `stood` for so long.
+    fn lost(&mut self, peer: PublicKey, stood: std::time::Duration, now: std::time::Instant) {
+        if stood >= LINK_LASTS {
+            self.0.remove(&peer);
+        } else {
+            let (in_a_row, last) = self.0.entry(peer).or_insert((0, now));
+            (*in_a_row, *last) = (*in_a_row + 1, now);
+        }
+    }
+}
+
 // Global server state
 pub struct Room {
     pub doc: Doc,
@@ -1027,6 +1062,8 @@ pub struct Room {
     /// 📞 Whom each page that has the room open named in it with its last word
     /// ([`keep_named`]), and what a call to each goes by. By the page's address.
     named: HashMap<SocketAddr, Vec<(PublicKey, calls::How)>>,
+    /// 📞 The links here that did not last, with those that a page wants.
+    short_links: ShortLinks,
     /// C2 (room durability): a LOCAL browser participated in this room, so this
     /// node's doc is an authoritative-enough replica to ANSWER relayed SyncStep1s
     /// from remote peers — the room stays alive after the browser closes. A room
@@ -1053,6 +1090,7 @@ impl Room {
             candidates: HashMap::new(),
             retained: RetainStore::new(),
             named: HashMap::new(),
+            short_links: ShortLinks::default(),
             served: false,
             is_here: false,
             kept_until: None,
@@ -1065,6 +1103,12 @@ impl Room {
     /// as if one had?
     fn is_open(&self) -> bool {
         !self.local_connections.is_empty() || self.kept_until.is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// 📞 Does a page that has the room open want `peer` in it, by its last word
+    /// ([`keep_named`])?
+    fn wants(&self, peer: &PublicKey) -> bool {
+        self.named.values().flatten().any(|(named, _)| named == peer)
     }
 
     /// 📞 Whom the pages that have the room open want in it, by the last word of
@@ -5323,7 +5367,7 @@ mod rooms_to_knock_in_tests {
         let src = include_str!("main.rs");
         let told = ["hub.calls.", "unanswered("].concat();
         assert_eq!(src.matches(&told).count(), 1, "the book of calls is told of an unanswered call in one place");
-        let place = ["    if nobody_answered && is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
+        let place = ["    if is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
         assert!(src.contains(&place), "and only of a whole call");
     }
 }
@@ -5545,11 +5589,10 @@ async fn dial_peer_inner(
     let mut attempt = 1;
     while attempt <= MAX_DIAL_ATTEMPTS {
         if !still_lacks(&hub, &room_id, &target_pub_key) {
-            // Already linked by another path. One of the room's list was
-            // dialed for what it has of the room.
-            if from_list.is_some() {
-                report_unasked(&hub, &room_id, &[target_pub_key]).await;
-            }
+            // Already linked by another path, as where that computer's own dial
+            // came first. The pages were told that this one began, and are to
+            // ask the computer for what it has of the room.
+            report_unasked(&hub, &room_id, &[target_pub_key]).await;
             return;
         }
         tried = std::time::Instant::now();
@@ -5698,14 +5741,16 @@ async fn dial_peer_inner(
         }
     }
 
+    // Linked by another path while the last attempt ran.
+    if linked_in_room(&hub, &room_id, &target_pub_key) {
+        report_unasked(&hub, &room_id, &[target_pub_key]).await;
+        return;
+    }
     if again {
         let failed: Vec<String> = failed.iter().map(|(why, times)| format!("{times} × {why}")).collect();
         eprintln!("⚠️ Nobody answered for {target_str} this time either: {}", failed.join(", "));
     }
-    let nobody_answered = !linked_in_room(&hub, &room_id, &target_pub_key);
-    if nobody_answered {
-        hub.unanswered.lock().unwrap().insert(target_pub_key);
-    }
+    hub.unanswered.lock().unwrap().insert(target_pub_key);
 
     // 🚪 One of those on the room's list ends here, save where the player
     // waits for this room and the target has it, or for one whose pass names
@@ -5723,7 +5768,7 @@ async fn dial_peer_inner(
     // one an hour where it was linked before. A dial that a room's list
     // began and that ends here is not counted: it would use that call up,
     // and put the hourly one off, with the chain never asked.
-    if nobody_answered && is_a_whole_call(&ask_for) {
+    if is_a_whole_call(&ask_for) {
         hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
     }
     let (room_id, from_list) = if ask_for.contains(&room_id) {
@@ -6131,7 +6176,10 @@ pub(crate) async fn hold_dial(
                 .unwrap_or(false)
         };
         if !still_needs {
-            return true; // linked by another path (or the room is gone) — nothing to do
+            // Linked by another path, which the pages are told of, or the room
+            // is gone.
+            report_unasked(&hub, &room_id, &[target_pub_key]).await;
+            return true;
         }
         let this_attempt: &[SocketAddr] =
             if attempt == 1 && !v6_only.is_empty() && v6_only.len() < addrs.len() { &v6_only } else { &addrs };
@@ -6605,8 +6653,8 @@ const NOT_CALLED: &str = "not_called";
 
 /// 📞 The mark of a dial that failed, to a computer that was linked with this
 /// one since the node started: as a rule it has gone off, and the node calls
-/// it once for that by itself (`mesh_maintenance_loop`). There was a way between
-/// the two, so the page has no advice about routers to give.
+/// it once for that by itself (`mesh_maintenance_loop`). So that is what the page
+/// says, once, and its advice about routers comes second.
 const LINKED_BEFORE: &str = "linked_before";
 
 /// The payload of a `bridge` status, as the game's page reads it
@@ -7526,6 +7574,62 @@ mod page_frame_tests {
         assert_eq!(lacks(&room), each(vec![(x, 0), (y, 2), (z, 0)]));
         room.named.remove(&page(2));
         assert_eq!(lacks(&room), []);
+    }
+
+    /// 📞 A computer that takes every call and is silent soon after is called by
+    /// this one less and less often. A link that lasts ends that.
+    #[test]
+    fn after_links_that_do_not_last_the_calls_rest() {
+        let [x, y] = computers(2)[..] else { panic!("two computers") };
+        let start = std::time::Instant::now();
+        let at = |minutes: u64| start + std::time::Duration::from_secs(60 * minutes);
+        let short = LINK_LASTS - std::time::Duration::from_millis(1);
+        let mut links = ShortLinks::default();
+        for minute in 1..u64::from(SHORT_LINKS) {
+            links.lost(x, short, at(minute));
+            assert!(links.allow_a_call(&x, at(minute)));
+        }
+        links.lost(x, short, at(10));
+        assert!(!links.allow_a_call(&x, at(24)) && links.allow_a_call(&x, at(25)), "a quarter of an hour");
+        links.lost(x, short, at(30));
+        assert!(!links.allow_a_call(&x, at(59)) && links.allow_a_call(&x, at(60)), "twice as long after one more");
+        assert!(links.allow_a_call(&y, at(30)), "each computer by itself");
+        for _ in 0..100 {
+            links.lost(x, short, at(60));
+        }
+        assert!(!links.allow_a_call(&x, at(60 + 24 * 60)));
+        links.lost(x, LINK_LASTS, at(70));
+        links.lost(x, short, at(71));
+        assert!(links.allow_a_call(&x, at(71)), "the count begins anew after one that lasted");
+    }
+
+    /// 📞 Whoever is lacked in several rooms is called first for one that the
+    /// player waits for, and then for the one that they came into last. A room
+    /// that the game only keeps open in the background comes after those, and so
+    /// does what is everybody's.
+    #[cfg(feature = "chia-read")]
+    #[test]
+    fn a_computer_is_called_first_for_the_room_the_player_is_in() {
+        let cap = |seq, commons| crate::chia_rooms::ChiaRoomCap {
+            room_key: [7; 32],
+            public_room: Some(commons),
+            share_card: true,
+            pass_private: false,
+            seq,
+            restored: false,
+            prefetch: false,
+            commons,
+        };
+        let caps = HashMap::from([
+            ("everybody's".to_string(), cap(40, true)),
+            ("in the background".to_string(), cap(0, false)),
+            ("left".to_string(), cap(20, false)),
+            ("waited for".to_string(), cap(10, false)),
+            ("where the player is".to_string(), cap(30, false)),
+        ]);
+        let mut rooms = ["everybody's", "in the background", "left", "waited for", "where the player is"];
+        rooms.sort_by_key(|room| turn_of(room, &["waited for".to_string()], &caps));
+        assert_eq!(rooms, ["waited for", "where the player is", "left", "everybody's", "in the background"]);
     }
 
     /// 🚪 A player waits for a room until a way in has brought it: a link to
@@ -9585,6 +9689,15 @@ async fn board_bundle_tick(hub: &SharedHub) {
     }
 }
 
+/// 📞 The turn of `room` among those that a computer is lacked in: first those
+/// that the player waits for (`awaited`), and then the one that they came into
+/// last, by the rooms' keys (`caps`).
+#[cfg(feature = "chia-read")]
+fn turn_of(room: &str, awaited: &[String], caps: &HashMap<String, chia_rooms::ChiaRoomCap>) -> (bool, std::cmp::Reverse<u64>) {
+    let entered = caps.get(room).map_or(0, |cap| cap.entered());
+    (!awaited.iter().any(|waited| waited == room), std::cmp::Reverse(entered))
+}
+
 /// M5.1 + M5.3 + M5.4: the node's periodic mesh maintenance — its first-ever
 /// liveness. Every `HEARTBEAT_INTERVAL_SECS` it: prunes peers silent past the
 /// miss window; chooses the bounded neighbor set anew and grafts where it is
@@ -9594,9 +9707,9 @@ async fn board_bundle_tick(hub: &SharedHub) {
 ///
 /// 📞 And it calls whoever answered the last time (calls.rs `answers`) in every
 /// room where a page wants them and they are not linked ([`Room::lacks`]): once
-/// when a link is lost, and in all the other rooms as soon as the computer is
-/// linked in one. The page would name them only when something in its room
-/// changes, and is not told that a link is lost.
+/// when a link is lost, and once the computer is linked in one room for the
+/// others too, one at each beat ([`turn_of`]). A page whose room stands still
+/// names nobody, for hours at times, and it is not told that a link is lost.
 async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     let stale = std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECS * HEARTBEAT_MISS as u64);
@@ -9650,7 +9763,8 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
             for (room_id, room) in rooms.iter_mut() {
                 // 📞 Before the prune: whoever falls silent now is called at the
                 // next beat, unless they are heard by then on the link they have.
-                let again: Vec<(PublicKey, calls::How)> = room.lacks().into_iter().filter(|(peer, _)| hub.calls.answers(peer)).map(|(peer, how)| (peer, how.clone())).collect();
+                let called = |peer: &PublicKey| hub.calls.answers(peer) && room.short_links.allow_a_call(peer, now);
+                let again: Vec<(PublicKey, calls::How)> = room.lacks().into_iter().filter(|(peer, _)| called(peer)).map(|(peer, how)| (peer, how.clone())).collect();
                 // M5.1 prune silent peers (drops the Connection → stops doomed sends).
                 let dead: Vec<PublicKey> = room
                     .remote_peers
@@ -9659,7 +9773,9 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     .map(|(k, _)| *k)
                     .collect();
                 for k in &dead {
-                    room.remote_peers.remove(k);
+                    if let Some(member) = room.remote_peers.remove(k).filter(|_| room.wants(k)) {
+                        room.short_links.lost(*k, now.duration_since(member.since), now);
+                    }
                     println!("💀 PRUNE peer {} (silent > {}s) in room {}", k, stale.as_secs(), room_id);
                     // 📞 It is called as before for a while (calls.rs).
                     hub.calls.lost(*k, now);
@@ -9750,6 +9866,14 @@ async fn mesh_maintenance_loop(hub: SharedHub, iroh_ep: IrohEndpoint) {
                     cards,
                 });
             }
+        }
+
+        // 📞 A computer that is lacked in several rooms is called for one at a
+        // time.
+        #[cfg(feature = "chia-read")]
+        {
+            let caps = hub.chia_rooms.lock().unwrap();
+            work.sort_by_key(|w| turn_of(&w.room, &awaited_rooms, &caps));
         }
 
         // Off-lock: heartbeats (datagram), IHAVE adverts (control), graft dials.

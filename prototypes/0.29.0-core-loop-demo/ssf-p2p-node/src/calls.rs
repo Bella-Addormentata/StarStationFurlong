@@ -8,13 +8,13 @@
 //! days, so a computer that was off for a month was called for a month, by
 //! every computer in the room.
 //!
-//! A page sends no frame for as long as nothing in its room changes, which can be
-//! for hours, and is not told when a link is lost. So what it said last stands,
-//! and a computer that answered the last time ([`Calls::answers`]) is called by
-//! the node itself wherever a page wants it and it is not linked (main.rs
-//! `mesh_maintenance_loop`): when its link is lost, and in every other room as
-//! soon as it is linked in one. That counts as a naming, and nobody answering
-//! ends it.
+//! A page whose room stands still names nobody, for hours at times, and it is
+//! not told that a link is lost. So what it said last stands, and a computer
+//! that answered the last time ([`Calls::answers`]) is called by the node itself
+//! wherever a page wants it and it is not linked (main.rs
+//! `mesh_maintenance_loop`): when its link is lost, and once it is linked in one
+//! room for the others too, one after the other. That counts as a naming, and
+//! nobody answering ends it.
 //!
 //! The calls do pay where the other computer may be back any moment: they
 //! keep this home's router open toward it, so it is linked within a second of
@@ -539,9 +539,9 @@ impl Calls {
         self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before && known.vain.is_none())
     }
 
-    /// Did a link with `target` stand since the node started? Then there is a way
-    /// between the two, and a call that nobody answers says that the computer is
-    /// off (main.rs `report_dial_status`).
+    /// Did a link with `target` stand since the node started? Then a call that
+    /// nobody answers says as a rule that the computer is off (main.rs
+    /// `report_dial_status`).
     pub(crate) fn linked_before(&self, target: &PublicKey) -> bool {
         self.book.lock().unwrap().known.get(target).is_some_and(|known| known.linked_before)
     }
