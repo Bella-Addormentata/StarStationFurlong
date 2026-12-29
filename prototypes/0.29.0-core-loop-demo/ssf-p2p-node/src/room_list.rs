@@ -1523,7 +1523,7 @@ fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &s
 /// as any new link is ([`crate::MemberEntry::to_ask`]).
 async fn dial(hub: SharedHub, endpoint: IrohEndpoint, room: String, node: PublicKey, has_it: bool) {
     let relays = hub.configured_relays.clone();
-    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, Some(has_it)).await;
+    crate::dial_peer_inner(hub.clone(), endpoint, room, node, node.to_string(), relays, Vec::new(), crate::TIER_INTRODUCED, None, Some(has_it), crate::MAX_DIAL_ATTEMPTS).await;
     crate::release_dial(&hub, node);
 }
 
