@@ -448,8 +448,10 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   /** How one gets there, and what to do then. */
   function howWords({ listing, at: { way } }: Row): string {
     const at = isFluid(listing.good) ? 'GAS CAN' : 'CRATE';
-    const trade = listing.side === 'sell' ? `YOU BUY IT THERE, AT THE ${at}.` : `BRING THEM ${codeOf(listing.good)} THERE.`;
-    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. YOU BUY IT AT THE ${at}.` : `THEY WANT IT HERE, IN THIS ROOM.`;
+    // (SELL lists nothing like that, but others may.)
+    const heavy = listing.side === 'sell' && tooMuch(listing) !== null ? 'BUT NOBODY CARRIES THAT MUCH AT A TIME, SO NOBODY CAN BUY IT.' : '';
+    const trade = heavy || (listing.side === 'sell' ? `YOU BUY IT THERE, AT THE ${at}.` : `BRING THEM ${codeOf(listing.good)} THERE.`);
+    if (way === 'here') return listing.side === 'sell' ? `IT IS IN THIS ROOM. ${heavy || `YOU BUY IT AT THE ${at}.`}` : `THEY WANT IT HERE, IN THIS ROOM.`;
     if (way === 'station') return `IT IS ON THIS STATION. YOU CAN WALK THERE. ${trade}`;
     if (way === 'ferry') return `A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
     if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';

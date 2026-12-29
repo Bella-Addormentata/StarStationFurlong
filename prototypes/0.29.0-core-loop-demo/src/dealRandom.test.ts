@@ -16,7 +16,7 @@ import { GOODS, isOpen, type GoodKind, type Listing, type Signed } from './marke
 import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
 import { moreOre, noOre, oreTotal, type OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
-import { isStock, keptIn } from './stall';
+import { isStock, keptIn, mostAtOnce } from './stall';
 
 const RUNS = Number(process.env.DEAL_RUNS ?? 40);
 const FIRST = Number(process.env.DEAL_SEED ?? 1);
@@ -217,6 +217,14 @@ async function story(seed: number, log: string[]): Promise<void> {
       // (Rather what needs a crate or a can of their own: anybody has a pack.)
       const could = ((all) => (pick(2) === 0 ? all.filter(({ listing: { good, price } }) => [good, price.good].some((kind) => keptIn(kind) !== 'pack')) : all))(offers.filter(({ most }) => most > 0));
       if (offers.length > could.length) note('could not buy');
+      // They bring a can or a crate along with what somebody asks for.
+      const asked = offers.map(({ listing: { price } }) => price.good).find((kind) => keptIn(kind) !== 'pack');
+      if (asked && mine.length < 8 && !cut && pick(3) === 0) {
+        const isGas = keptIn(asked) === 'can';
+        const holds = { [asked]: isGas ? mostAtOnce(asked) : 25 };
+        given = moreOre(given, { ...noOre(), ...holds });
+        log.push(`${name} puts ${who[isGas ? 'can' : 'crate'](holds)} down with ${JSON.stringify(holds)}`);
+      }
       const { needs } = offers.find((offer) => offer.most === 0 && offer.needs !== null) ?? {};
       if (needs && mine.length < 8 && !cut) {
         const id = who[needs]({});
