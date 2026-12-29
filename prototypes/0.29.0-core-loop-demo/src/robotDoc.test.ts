@@ -10,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, replaceAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import {
-  bindRobotDoc, configWorksOn, readRobotConfig, releaseOrphanedDocks, robotsWorkingOn, subscribeRobot, writeRobotConfig,
+  MAX_AT_DOCK, addRobotAt, bindRobotDoc, clearRobotConfig, configWorksOn, moveRobot, readRobotConfig, releaseDock, releaseOrphanedDocks, robotHome, robotsAt,
+  robotsAtDock, robotsWorkingOn, sendRobotAway, subscribeRobot, writeRobotConfig,
 } from './robotDoc';
 
 const dock = (id: string, over: object = {}) => ({ id, kind: 'charging-dock' as const, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true, ...over });
@@ -183,5 +184,91 @@ describe('a construction robot whose dock is gone', () => {
     // One that puts something else where a dock was takes its robot off.
     replaceAllFurniture([moved, dock('d2', { kind: 'sofa-front' })]);
     expect([readRobotConfig('d1'), readRobotConfig('d2')]).toEqual([BUILDS, null]);
+  });
+});
+
+describe('🔌 robots that share a dock', () => {
+  it('each dock comes with its own, and others join it in the order that they come', () => {
+    roomWith('d1', 'd2');
+    expect(robotsAtDock('d1')).toEqual(['d1']);
+    expect(moveRobot('d2', 'd1', 20)).toBe(true);
+    const third = addRobotAt('d1', { routine: 'dig', ore: 'iron' }, 10)!;
+    expect(robotsAt(['d1', 'd2'])).toEqual(new Map([['d1', ['d1', third, 'd2']], ['d2', []]]));
+    expect([robotHome('d1'), robotHome('d2'), robotHome(third)]).toEqual(['d1', 'd1', 'd1']);
+    expect(readRobotConfig(third)).toEqual({ routine: 'dig', ore: 'iron' });
+  });
+
+  it('a robot keeps its job as it moves, and is at work wherever it charges', () => {
+    const doc = roomWith('d1', 'd2');
+    moveRobot('d2', 'd1');
+    expect(readRobotConfig('d2')).toEqual(BUILDS);
+    expect(robotsWorkingOn(doc, 'build')).toEqual(new Set(['d1', 'd2']));
+    writeRobotConfig('d2', { routine: 'serve', parked: true });
+    expect([readRobotConfig('d2'), robotHome('d2')]).toEqual([{ routine: 'serve', parked: true }, 'd1']);
+    clearRobotConfig('d2');
+    expect([readRobotConfig('d2'), robotHome('d2')]).toEqual([null, 'd1']);
+    writeRobotConfig('d2', BUILDS);
+    moveRobot('d2', 'd2');
+    expect([readRobotConfig('d2'), robotsAtDock('d1'), robotsAtDock('d2')]).toEqual([BUILDS, ['d1'], ['d2']]);
+    expect([...doc.getMap('robot').keys()].sort()).toEqual(['cfg:d1', 'cfg:d2']);
+  });
+
+  it('takes no more than it has room for', () => {
+    roomWith('d1', 'd2');
+    for (let i = 1; i < MAX_AT_DOCK; i++) expect(addRobotAt('d1')).not.toBeNull();
+    expect([addRobotAt('d1'), moveRobot('d2', 'd1'), robotHome('d2')]).toEqual([null, false, 'd2']);
+  });
+
+  it('one is sent away for good, and what it was set to goes with it', () => {
+    const doc = roomWith('d1');
+    const other = addRobotAt('d1', BUILDS)!;
+    sendRobotAway('d1');
+    expect([robotsAtDock('d1'), robotHome('d1'), readRobotConfig('d1')]).toEqual([[other], null, null]);
+    expect(robotsWorkingOn(doc, 'build')).toEqual(new Set([other]));
+    sendRobotAway(other);
+    expect([robotsAtDock('d1'), doc.getMap('robot').has(`bot:${other}`)]).toEqual([[], false]);
+    // The next that comes to it is its own again.
+    expect(addRobotAt('d1', BUILDS)).toBe('d1');
+    expect([robotsAtDock('d1'), readRobotConfig('d1')]).toEqual([['d1'], BUILDS]);
+  });
+
+  it('those at a dock that is taken out go with it', () => {
+    for (const how of ['here', 'while away'] as const) {
+      const doc = roomWith('d1', 'd2');
+      moveRobot('d2', 'd1');
+      const other = addRobotAt('d1', { routine: 'serve' })!;
+      if (how === 'here') {
+        releaseDock('d1');
+        expect(robotsWorkingOn(doc, 'build'), 'before the dock is gone').toEqual(new Set());
+      }
+      if (how === 'while away') {
+        const copy = copyOf(doc);
+        copy.getMap('furniture').delete('d1');
+        bindFurnitureDoc(copy);
+        bindRobotDoc(copy);
+        releaseOrphanedDocks();
+      } else deleteFurnitureItem('d1');
+      // The dock that d2 came with stands yet, and has it again.
+      expect([robotHome('d2'), readRobotConfig('d2'), readRobotConfig(other)], how).toEqual(['d2', null, null]);
+    }
+  });
+
+  it('…but not where a peer took it out who may not, as the games put it back', () => {
+    const doc = roomWith('d1', 'd2');
+    moveRobot('d2', 'd1');
+    const other = addRobotAt('d1', { routine: 'serve' })!;
+    const dock = doc.getMap('furniture').get('d1');
+    deleteFurnitureItem('d1');
+    expect(robotsWorkingOn(doc, 'build')).toEqual(new Set());
+    doc.getMap('furniture').set('d1', dock);
+    expect([robotsAtDock('d1').length, robotHome('d2'), readRobotConfig('d2'), readRobotConfig(other)]).toEqual([3, 'd1', null, { routine: 'serve' }]);
+  });
+
+  it('reads a peer\'s junk as no robot at all', () => {
+    const map = roomWith('d1').getMap('robot');
+    for (const [i, bad] of [null, 7, 'd1', {}, { dock: 3 }, { dock: 'x'.repeat(500) }].entries()) map.set(`bot:junk-${i}`, bad);
+    map.set('bot:odd', { dock: 'd1', since: 'then', routine: 'conquer' });
+    expect(robotsAtDock('d1')).toEqual(['d1', 'odd']);
+    expect(readRobotConfig('odd')).toBeNull();
   });
 });

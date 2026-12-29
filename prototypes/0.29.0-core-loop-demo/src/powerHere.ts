@@ -19,11 +19,18 @@ import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
 import { co2Room } from './hullTank';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
+import { robotsAt } from './robotDoc';
 import { isVat } from './water';
 import { ownWater } from './waterDoc';
 import { isWatered } from './waterHere';
 
-const kindsHere = (): FurnitureKind[] => [...readAllFurniture().values()].map(({ kind }) => kind);
+/** What stands here: 🔌 a charging dock as often as robots share it, as each of
+ *  them takes its power, and not at all while it has none. */
+function kindsHere(): FurnitureKind[] {
+  const all = [...readAllFurniture()];
+  const robots = robotsAt(all.filter(([, { kind }]) => kind === 'charging-dock').map(([id]) => id));
+  return all.flatMap(([id, { kind }]) => (kind === 'charging-dock' ? robots.get(id)!.map(() => kind) : [kind]));
+}
 /** 🌱 How many racks here have plants with water. */
 const racksHere = (): number => [...readAllFurniture()].filter(([id, { kind }]) => kind === 'plant-rack' && isWatered(id)).length;
 const own = (): ModulePower => modulePower(readRoomDims(), kindsHere(), cellArea(readHullPanels()));

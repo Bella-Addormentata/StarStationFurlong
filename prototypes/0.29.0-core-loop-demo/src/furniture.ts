@@ -126,6 +126,7 @@ import type { BoardKind, BoardScreen } from "./boardDoc";
 import { BOARD_FACE_H, BOARD_FACE_SCALE, BOARD_FACE_W, boardFaceKey, paintBoardFace } from "./boardFace";
 import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from "./chalkboardBuild";
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
+import { DOCK_BAR } from "./dockLine";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
@@ -1391,22 +1392,75 @@ const buildSkylight = ({ m, place, addLight }: BuildCtx) => {
   addLight(new THREE.PointLight(0xffe9c4, 0, 22), 0, 3.5, 0, 4.5);
 };
 
-// 🔌 Charging dock (#77) — a low pad + a back post with a green charge light
-// where the robot servant returns to recharge when idle. Footprint null (a low
-// pad you can step over); the bot stands on it. The world hands its world pose
-// to the PoolWaiter, which walks here after DOCK_AFTER_SECS of no fox nearby.
-const buildChargingDock = ({ m, place }: BuildCtx) => {
+// 🔌 Charging dock (#77): where the room's robots recharge when idle. The first
+// has a hand up on its bar and faces it; the others stand in line behind, each
+// with a hand on the shoulder of the one in front (dockLine.ts). It stands free on
+// a pad with a post, or, put against a wall in EDIT ROOM, hangs on that
+// (dockWallOf): one piece, drawn both ways, and showDockMount shows the one that
+// goes with where it is. Footprint null (a low pad you can step over). Its
+// screens look to either side, past the robots.
+const buildChargingDock = ({ m, attach }: BuildCtx) => {
   const metal = m(0x3a4048, 0.4, 0.7);
   const dark = m(0x14181e, 0.5, 0.5);
+  const plate = m(0xd8dde2, 0.35, 0.3); // the robots' own white plating
   const glow = m(0x2fe6a0, 0.2, 0.1, 0x2fe6a0, 1.2); // charge-green indicator
-  place(new THREE.CylinderGeometry(0.55, 0.62, 0.08, 20), metal, 0, 0.04, 0); // pad
-  place(new THREE.CylinderGeometry(0.42, 0.42, 0.02, 20), dark, 0, 0.09, 0); // inlay
-  place(new THREE.TorusGeometry(0.34, 0.03, 8, 28), glow, 0, 0.1, 0, Math.PI / 2); // ring
-  place(new THREE.BoxGeometry(0.16, 0.92, 0.16), metal, 0, 0.5, -0.5); // post
-  place(new THREE.BoxGeometry(0.26, 0.26, 0.03), dark, 0, 0.62, -0.42); // plate
-  place(new THREE.BoxGeometry(0.09, 0.18, 0.05), glow, -0.03, 0.66, -0.4); // ⚡ bolt
-  place(new THREE.BoxGeometry(0.09, 0.18, 0.05), glow, 0.03, 0.58, -0.4);
+  const screen = m(0x0b3a2c, 0.3, 0.1, 0x2fe6a0, 0.45);
+  const part = () => {
+    const group = new THREE.Group();
+    attach(group);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, turn: [number, number, number] = [0, 0, 0]): void => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(...turn);
+      group.add(mesh);
+    };
+    return { group, add };
+  };
+  const [both, free, wall] = [part(), part(), part()];
+  const { y: high, out, half } = DOCK_BAR;
+  const back = out + 0.1; // of the bar there is room for a hand
+  const flat = Math.PI / 2;
+  // The bar, lit from inside, on two brackets; the ⚡ under it.
+  both.add(new THREE.CylinderGeometry(0.03, 0.03, half * 2, 14), glow, 0, high, -out, [0, 0, flat]);
+  both.add(new THREE.BoxGeometry(1, 0.18, 0.05), dark, 0, high, -back);
+  both.add(new THREE.BoxGeometry(0.3, 0.42, 0.05), dark, 0, 2.08, -back);
+  both.add(new THREE.BoxGeometry(0.08, 0.2, 0.06), glow, -0.035, 2.15, -back);
+  both.add(new THREE.BoxGeometry(0.08, 0.2, 0.06), glow, 0.035, 2.01, -back);
+  for (const side of [-1, 1] as const) {
+    both.add(new THREE.BoxGeometry(0.07, 0.1, 0.16), dark, side * half, high, -out - 0.04);
+    both.add(new THREE.BoxGeometry(0.3, 0.22, 0.03), dark, side * 0.2, 1.35, -back + 0.04, [0, side * 0.95, 0]);
+    both.add(new THREE.BoxGeometry(0.24, 0.16, 0.035), screen, side * 0.202, 1.35, -back + 0.042, [0, side * 0.95, 0]);
+  }
+  // On the floor: the pad, a post at its back and a light on top.
+  free.add(new THREE.CylinderGeometry(0.55, 0.62, 0.08, 28), metal, 0, 0.04, 0);
+  free.add(new THREE.CylinderGeometry(0.42, 0.42, 0.02, 28), dark, 0, 0.09, 0);
+  free.add(new THREE.TorusGeometry(0.34, 0.025, 8, 36), glow, 0, 0.1, 0, [flat, 0, 0]);
+  free.add(new THREE.BoxGeometry(0.5, 0.08, 0.34), metal, 0, 0.04, -back - 0.1);
+  free.add(new THREE.BoxGeometry(0.2, 2.68, 0.14), metal, 0, 1.36, -back - 0.09);
+  free.add(new THREE.BoxGeometry(0.22, 0.05, 0.16), glow, 0, 2.72, -back - 0.09);
+  // On the wall: a panel flush with it that reaches to the bar, and a ring on the
+  // floor for the robot to stand in.
+  const deep = DOCK_WALL_GAP - back;
+  const mid = -back - deep / 2;
+  wall.add(new THREE.BoxGeometry(0.9, 2.14, deep - 0.05), plate, 0, 1.67, mid - 0.02);
+  wall.add(new THREE.BoxGeometry(0.56, 2.22, deep - 0.02), metal, 0, 1.67, mid);
+  for (const side of [-1, 1] as const) wall.add(new THREE.BoxGeometry(0.035, 1.7, deep - 0.02), glow, side * 0.36, 1.6, mid);
+  wall.add(new THREE.CylinderGeometry(0.46, 0.46, 0.012, 28), dark, 0, 0.008, 0);
+  wall.add(new THREE.TorusGeometry(0.42, 0.014, 6, 36), glow, 0, 0.014, 0, [flat, 0, 0]);
+  attach(Object.assign(new THREE.Object3D(), { name: DOCK_MOUNT, userData: { free: free.group, wall: wall.group } }));
 };
+const DOCK_MOUNT = "dockMount";
+
+/** 🔌 Show a dock's group as one that hangs on the wall behind it, or as one that
+ *  stands free, by where the group is now (also while it is in hand). */
+export function showDockMount(group: THREE.Object3D): void {
+  const parts = group.getObjectByName(DOCK_MOUNT)?.userData as Record<"free" | "wall", THREE.Object3D> | undefined;
+  if (!parts) return;
+  const turns = Math.round(group.rotation.y / (Math.PI / 2));
+  const hangs = dockWallOf(group.position, (((turns % 4) + 4) % 4) as Rot) !== null;
+  parts.wall.visible = hangs;
+  parts.free.visible = !hangs;
+}
 
 // Tall cherry blossom tree (no collision — footprint: null, documented drift).
 const buildCherryTree = ({ m, place }: BuildCtx) => {
@@ -5056,14 +5110,17 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     build: buildChargingDock,
     footprint: null,
     functions: ["robotDock"],
-    // 🤖 #77C s3: clicking the dock opens the robot PROGRAMMING panel. Approach
-    // from the pad's +z side and face the control post (at local -z, plate y≈0.62).
+    // 🤖 #77C s3: clicking the dock opens the robot PROGRAMMING panel. A player
+    // stands beside the robots at it, as those are in line before it, and looks
+    // at the screen on that side.
     device: {
       kind: "robotDock",
-      front: { x: 0, z: 1.0 },
-      faceAngle: Math.PI,
-      eye: { x: 0, y: 1.2, z: 0.85 },
-      anchor: { x: 0, y: 0.62, z: -0.4 },
+      front: { x: 1.0, z: 0.1 },
+      faceAngle: Math.atan2(-0.8, -0.55),
+      // Close along the charger, so that the robots stay out of the picture.
+      eye: { x: 0.95, y: 1.5, z: -0.25 },
+      anchor: { x: 0.21, y: 1.35, z: -0.49 },
+      mirrored: true,
     },
   },
   "rug-back": { kind: "rug-back", build: buildRugBack, footprint: null },
@@ -13743,7 +13800,7 @@ export const CASINO_FURNITURE: FurnitureItem[] = [
     id: "casino-charging-dock",
     kind: "charging-dock",
     pos: { x: 4.5, z: 4.5 },
-    rot: 0,
+    rot: 2, // its back to the wall: the robots line up into the room
     movable: true,
   },
   // 🎰 Neon halo over the gaming floor — the casino's light as a placeable
@@ -14822,7 +14879,12 @@ export function snapInteriorWall(
   z: number,
 ): { x: number; z: number; rot: Rot } | null {
   const spec = FURNITURE_DEFS[kind].wallMount;
-  if (!spec) return null;
+  return spec ? nearestWallStop(spec.halfW, WALL_MOUNT_INSET, x, z) : null;
+}
+
+/** The stop on the nearest wall for something this wide, its origin `inset` off
+ *  the wall. */
+function nearestWallStop(halfW: number, inset: number, x: number, z: number): { x: number; z: number; rot: Rot } {
   const { halfX, halfZ } = roomHalfExtents();
 
   // Nearest wall wins. Ties fall through to the z walls (north/south), which
@@ -14851,12 +14913,12 @@ export function snapInteriorWall(
   const { boundX, boundZ } = roomWalkBounds();
   const alongBound = wall === "y-" || wall === "y+" ? boundX : boundZ;
   const stop = Math.min(
-    Math.floor((alongHalf - spec.halfW) * 2) / 2,
+    Math.floor((alongHalf - halfW) * 2) / 2,
     Math.floor((alongBound - CELL / 2) * 2) / 2,
   );
   const along = Math.max(-stop, Math.min(stop, Math.round((wall === "y-" || wall === "y+" ? x : z) * 2) / 2));
 
-  const plane = (h: number) => h - WALL_MOUNT_INSET;
+  const plane = (h: number) => h - inset;
   const rot = WALL_MOUNT_ROT[wall];
   switch (wall) {
     case "y-": return { x: along, z: -plane(halfZ), rot };
@@ -14864,6 +14926,42 @@ export function snapInteriorWall(
     case "x-": return { x: -plane(halfX), z: along, rot };
     case "x+": return { x: plane(halfX), z: along, rot };
   }
+}
+
+// ── 🔌 A charging dock on a wall ─────────────────────────────────────────────
+//
+// Dorkmo 2026-12-29: "perhaps we should allow for it to be free standing or
+// mounted against the wall?" It is one kind of piece: put this near to a wall
+// and with its back to it, it hangs there. (A game from before this draws it on
+// its pad there, with the post at the wall.)
+
+/** From the wall to the middle of where the first robot stands. */
+export const DOCK_WALL_GAP = 0.65;
+const DOCK_HALF_W = 0.5;
+/** A dock carried this near to a wall goes onto it. */
+const DOCK_WALL_REACH = 1.25;
+
+/** The wall that a charging dock at this place hangs on, or null for one that
+ *  stands free. */
+export function dockWallOf({ x, z }: { x: number; z: number }, rot: Rot): DoorWall | null {
+  const { halfX, halfZ } = roomHalfExtents();
+  const wall = wallOfMountRot(rot);
+  const off = wall === "y-" ? z + halfZ : wall === "y+" ? halfZ - z : wall === "x-" ? x + halfX : halfX - x;
+  return Math.abs(off - DOCK_WALL_GAP) < 0.05 ? wall : null;
+}
+
+/** The wall that a piece hangs on where it is, or null for one that stands. */
+export function wallOf(kind: FurnitureKind, pos: { x: number; z: number }, rot: Rot): DoorWall | null {
+  if (isWallMounted(kind)) return wallOfMountRot(rot);
+  return kind === "charging-dock" ? dockWallOf(pos, rot) : null;
+}
+
+/** Where on the nearest wall a charging dock goes that is carried to (x, z), or
+ *  null where it is too far from one for that. */
+export function snapDockToWall(x: number, z: number): { x: number; z: number; rot: Rot } | null {
+  const { halfX, halfZ } = roomHalfExtents();
+  if (Math.min(halfX - Math.abs(x), halfZ - Math.abs(z)) >= DOCK_WALL_REACH) return null;
+  return nearestWallStop(DOCK_HALF_W, DOCK_WALL_GAP, x, z);
 }
 
 /**
@@ -14879,13 +14977,20 @@ export function wallMountBox(
   pos: { x: number; z: number },
   rot: Rot,
 ): Box | null {
-  const spec = FURNITURE_DEFS[kind].wallMount;
-  if (!spec) return null;
+  const halfW = wallMountHalfWidth(kind);
+  if (halfW === 0) return null;
+  let { x, z } = pos;
+  if (kind === "charging-dock") {
+    // 🔌 (One that stands free has none. Its origin is where a robot stands.)
+    if (!dockWallOf(pos, rot)) return null;
+    const out = rotXZ(0, DOCK_WALL_GAP - WALL_MOUNT_INSET, rot);
+    [x, z] = [x - out.x, z - out.z];
+  }
   const D = 0.15;
   const alongX = rot % 2 === 0; // north/south walls run along x
-  const hw = alongX ? spec.halfW : D;
-  const hd = alongX ? D : spec.halfW;
-  return { x0: pos.x - hw, z0: pos.z - hd, x1: pos.x + hw, z1: pos.z + hd };
+  const hw = alongX ? halfW : D;
+  const hd = alongX ? D : halfW;
+  return { x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd };
 }
 
 /** The wall-mounted piece already hanging where (kind, pos, rot) would hang
@@ -14912,10 +15017,10 @@ export function wallMountHungOver(
   return null;
 }
 
-/** A wall-mounted panel's half-width along its wall (0 for other kinds) — the
- *  span the doorway/window clearance checks measure against. */
+/** A wall-mounted panel's half-width along its wall (0 for kinds that never hang
+ *  on one) — the span the doorway/window clearance checks measure against. */
 export function wallMountHalfWidth(kind: FurnitureKind): number {
-  return FURNITURE_DEFS[kind].wallMount?.halfW ?? 0;
+  return FURNITURE_DEFS[kind].wallMount?.halfW ?? (kind === "charging-dock" ? DOCK_HALF_W : 0);
 }
 
 /** Is this kind the ROOM TERMINAL — the device whose focused UI hosts the
@@ -14939,10 +15044,26 @@ export function deviceFrontFor(
   aabb: Box | null,
   isWalkable: (x: number, z: number) => boolean,
 ): { x: number; z: number } | null {
-  const t = FURNITURE_DEFS[kind].device;
+  const t = deviceSide(kind, pos, rot, isWalkable);
   if (!t) return null;
   const fr = rotXZ(t.front.x, t.front.z, rot);
   return computeFront({ x: pos.x + fr.x, z: pos.z + fr.z }, aabb, isWalkable);
+}
+
+/** 🔌 A device's template, for one that can be used from either side the other
+ *  way round where there is no floor to stand on at the first. */
+function deviceSide(
+  kind: FurnitureKind, pos: { x: number; z: number }, rot: Rot, isWalkable: (x: number, z: number) => boolean,
+): DeviceTemplate | undefined {
+  const t = FURNITURE_DEFS[kind].device;
+  if (!t?.mirrored) return t;
+  const there = (x: number): boolean => {
+    const fr = rotXZ(x, t.front.z, rot);
+    return isWalkable(pos.x + fr.x, pos.z + fr.z);
+  };
+  if (there(t.front.x) || !there(-t.front.x)) return t;
+  const over = <T extends { x: number }>(at: T): T => ({ ...at, x: -at.x });
+  return { ...t, front: over(t.front), eye: over(t.eye), anchor: over(t.anchor), faceAngle: -t.faceAngle };
 }
 
 /** Derive the collision obstacle list (order = FURNITURE order). */
@@ -15041,7 +15162,7 @@ export function buildDeviceList(
 ): DeviceTarget[] {
   const devices: DeviceTarget[] = [];
   for (const item of items) {
-    const t = FURNITURE_DEFS[item.kind].device;
+    const t = deviceSide(item.kind, item.pos, item.rot, isWalkable);
     if (!t) continue;
     const eye = rotXZ(t.eye.x, t.eye.z, item.rot);
     const anchor = rotXZ(t.anchor.x, t.anchor.z, item.rot);
@@ -15212,6 +15333,11 @@ export function buildItemGroup(item: FurnitureItem): THREE.Group {
   };
   const def = FURNITURE_DEFS[item.kind];
   def.build(ctx);
+  if (item.kind === "charging-dock") {
+    group.position.set(item.pos.x, 0, item.pos.z);
+    group.rotation.y = furnitureVisualYaw(item);
+    showDockMount(group);
+  }
   if (item.id.startsWith("casino-game-")) {
     group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;

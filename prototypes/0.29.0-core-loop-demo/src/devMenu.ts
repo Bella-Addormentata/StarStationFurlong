@@ -33,8 +33,9 @@
  *  - MODULES   : provision a module seed IF a transit build exposes
  *                window.__ssfProvisionModule (T1 of #30 — not on every
  *                branch); resilient either way.
- *  - BUILDING  : building materials for this room, construction robots (a
- *                charging dock whose robot builds modules), and a way to
+ *  - BUILDING  : building materials for this room, robots, those that build
+ *                modules among them (at a charging dock here that has room in
+ *                its line, or at one of their own), and a way to
  *                finish the building step under way (moduleBuildDoc.ts).
  *  - MINING    : mining robots for the ship, and an hour going by for them; ice
  *                for the player's pack, and full tanks
@@ -108,7 +109,7 @@ import { loadersHere } from './loaderHere';
 import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
-import { writeRobotConfig } from './robotDoc';
+import { MAX_AT_DOCK, addRobotAt, robotsAt, writeRobotConfig, type RobotConfig } from './robotDoc';
 import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
 import { isVat } from './water';
@@ -481,11 +482,27 @@ function addBuildingMaterials(kind?: MaterialKind): void {
   showHint(`DEV: 🏗️ ${materialList(more)} put in this room.`);
 }
 
-/** 🤖 A charging dock whose robot builds modules. */
-function addConstructionRobot(): void {
+/** 🔌 One more robot, at the charging dock here that has the fewest of those with
+ *  room in their line, or at a new one of its own. False where there is no place. */
+function addRobot(config: RobotConfig): boolean {
+  const world = getWorld();
+  const docks = [...robotsAt(FURNITURE.filter((i) => i.kind === 'charging-dock').map((i) => i.id))]
+    .filter(([id, robots]) => robots.length < MAX_AT_DOCK && world?.lineTakesMore(id))
+    .sort(([, a], [, b]) => a.length - b.length);
+  if (world?.isPlayerActive() && docks.length > 0) return addRobotAt(docks[0][0], config) !== null;
   const dockId = spawnFurniture('charging-dock');
-  if (!dockId) return;
-  writeRobotConfig(dockId, { routine: 'build' });
+  if (dockId) writeRobotConfig(dockId, config);
+  return !!dockId;
+}
+
+/** 🤖 A robot that serves drinks, until it is set to something else. */
+function addServingRobot(): void {
+  if (addRobot({ routine: 'serve' })) showHint('DEV: 🤖 a robot joined this room. Pick what it does at its charging dock.');
+}
+
+/** 🤖 A robot that builds modules. */
+function addConstructionRobot(): void {
+  if (!addRobot({ routine: 'build' })) return;
   showHint('DEV: 🤖 a construction robot joined this room. It works on any module being built or taken apart from here.');
 }
 
@@ -495,23 +512,19 @@ function finishBuildStep(): void {
     : 'DEV: the construction robots have nothing to do in this room.');
 }
 
-/** ⛏️ A charging dock whose robot digs ore, aboard a ship. */
+/** ⛏️ A robot that digs ore, aboard a ship. */
 function addMiningRobot(): void {
   if (!isShipReady()) {
     showHint('DEV: mining robots work from a ship: board one first.');
     return;
   }
-  const dockId = spawnFurniture('charging-dock');
-  if (!dockId) return;
-  writeRobotConfig(dockId, { routine: 'dig' });
+  if (!addRobot({ routine: 'dig' })) return;
   showHint('DEV: ⛏️ a mining robot came aboard. It digs while the ship is where there is ore.');
 }
 
-/** 📦 A charging dock whose robot loads ferries. */
+/** 📦 A robot that loads ferries. */
 function addLoaderRobot(): void {
-  const dockId = spawnFurniture('charging-dock');
-  if (!dockId) return;
-  writeRobotConfig(dockId, { routine: 'load' });
+  if (!addRobot({ routine: 'load' })) return;
   showHint('DEV: 📦 a loader robot joined this room. It loads ferries at a gate with AUTO-DOCK FERRIES.');
 }
 
@@ -1129,6 +1142,7 @@ function buildPanel(): HTMLDivElement {
       case 'toggle-vestibule': void toggleVestibule(); break;
       case 'add-material': addBuildingMaterials(btn.dataset.kind as MaterialKind | undefined); break;
       case 'add-build-robot': addConstructionRobot(); break;
+      case 'add-robot': addServingRobot(); break;
       case 'skip-build-step': finishBuildStep(); break;
       case 'add-mining-robot': addMiningRobot(); break;
       case 'add-loader-robot': addLoaderRobot(); break;
@@ -1276,8 +1290,12 @@ function refreshBuildRows(): void {
       `<button type="button" data-dev-action="add-material" title="${materialList(all)}" style="${BTN_STYLE}">+1 SET</button>`,
     ),
     rowOf(
+      '🤖 ROBOT, FOR ANY JOB',
+      `<button type="button" data-dev-action="add-robot" title="It charges at a dock here if there is one with room in line, or else comes with one of its own. Pick what it does at the dock." style="${BTN_STYLE}">+1</button>`,
+    ),
+    rowOf(
       `🤖 CONSTRUCTION ROBOT ${countOf(robots.length)}`,
-      `<button type="button" data-dev-action="add-build-robot" title="A robot dock set to Construction" style="${BTN_STYLE}">+1</button>`,
+      `<button type="button" data-dev-action="add-build-robot" title="A robot set to Construction, at a charging dock here if there is one with room" style="${BTN_STYLE}">+1</button>`,
     ),
     open
       ? rowOf(`⏩ FINISH ${stepName(open.record.kind, open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
@@ -1298,11 +1316,11 @@ function refreshDigRows(): void {
   const rows = [
     rowOf(
       `⛏️ MINING ROBOT ${countOf(robots.length)}`,
-      `<button type="button" data-dev-action="add-mining-robot" title="A robot dock set to Mining" style="${BTN_STYLE}">+1</button>`,
+      `<button type="button" data-dev-action="add-mining-robot" title="A robot set to Mining, at a charging dock here if there is one with room" style="${BTN_STYLE}">+1</button>`,
     ),
     rowOf(
       `📦 LOADER ROBOT ${countOf(loadersHere())}`,
-      `<button type="button" data-dev-action="add-loader-robot" title="A robot dock set to Loader, in the module with a gate for ferries" style="${BTN_STYLE}">+1</button>`,
+      `<button type="button" data-dev-action="add-loader-robot" title="A robot set to Loader, in the module with a gate for ferries, at a charging dock there if there is one with room" style="${BTN_STYLE}">+1</button>`,
     ),
     rowOf(
       robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : `<span style="color:rgba(255,179,0,0.4);">none is digging: they do ${whereToDig()}</span>`,

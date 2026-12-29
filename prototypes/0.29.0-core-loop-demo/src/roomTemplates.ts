@@ -34,7 +34,7 @@ import { replaceAllFurniture, readAllFurniture, addFurniture, deleteFurnitureIte
 import { clonesCost } from "./cloneCost";
 import { activeRoomId, addToRoomInventory } from "./roomInventory";
 import { isVat } from "./water";
-import { clearRobotConfig, keepsHours, readRobotConfig, writeRobotConfig, type RobotRoutine } from "./robotDoc";
+import { releaseDock, writeRobotConfig, type RobotRoutine } from "./robotDoc";
 import { boardKindOf, forgetBoard } from "./boardDoc";
 import { forgetChalkboard, isChalkboardKind } from "./chalkDoc";
 import { roomHalfExtents } from "./floorPlanDoc";
@@ -977,7 +977,7 @@ function configureTemplateDocks(t: RoomTemplate, items: readonly FurnitureItem[]
 }
 
 /** 🔧🏗️ A layout about to replace the room's drops every charging dock it
- *  doesn't keep: a robot of one taking a module apart, or building one,
+ *  doesn't keep, 🔌 and the robots that share it: a robot of one taking a module apart, or building one,
  *  leaves the job first, while its dock is still placed, so the work it did
  *  is kept (editMode's REMOVE does the same for one dock). A dock is kept
  *  only by a dock of the same id: an id the layout gives a piece of another
@@ -985,7 +985,7 @@ function configureTemplateDocks(t: RoomTemplate, items: readonly FurnitureItem[]
 function releaseDroppedDocks(next: readonly FurnitureItem[]): void {
   const kept = new Set(next.filter((i) => i.kind === "charging-dock").map((i) => i.id));
   for (const [id, rec] of readAllFurniture()) {
-    if (rec.kind === "charging-dock" && !kept.has(id) && keepsHours(readRobotConfig(id))) clearRobotConfig(id);
+    if (rec.kind === "charging-dock" && !kept.has(id)) releaseDock(id);
   }
 }
 

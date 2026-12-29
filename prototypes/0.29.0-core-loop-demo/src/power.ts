@@ -108,7 +108,7 @@ const NAMES: Partial<Record<FurnitureKind, string>> = {
   'lamp-table': 'table lamp', 'casino-orb-lamp': 'orb lamp', 'casino-gold-wall': 'gold wall', 'fireplace-wall': 'fireplace',
   'bar-corner': 'bar', 'tiki-back-bar': 'tiki bar', 'pergola-roof': 'pergola lanterns', 'cashier-atm': 'cashier',
   'smart-tv': 'TV', 'tv-stand': 'TV', 'helm-console': 'helm', 'arcade-cabinet-2p': 'arcade cabinet for 2',
-  'arcade-cabinet-wide': 'arcade cabinet for 4', 'charging-dock': 'robot dock', 'classic-pool': 'pool', 'lazy-pool': 'pool',
+  'arcade-cabinet-wide': 'arcade cabinet for 4', 'charging-dock': 'charging robot', 'classic-pool': 'pool', 'lazy-pool': 'pool',
   'classic-hot-tub': 'hot tub',
 };
 
