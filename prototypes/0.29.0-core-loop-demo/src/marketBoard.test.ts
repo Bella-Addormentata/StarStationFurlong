@@ -143,7 +143,7 @@ describe("the market's board", () => {
     await Promise.all([open(ann), open(ben)]);
     const deal = { good: 'iron' as const, units: 10, against: 'copper' as const, cost: 5, at: Date.now() };
     const sales = (game: Game) => game.run(() => game.market.salesOf('copper', 'iron').map(({ units, cost }) => [units, cost]));
-    expect(ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal))).toBe(true);
+    ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal));
     // (It is one sale, whichever of a seller's computers tells of it.)
     ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal));
     ann.run(() => ann.market.tellSale('no listing', 'one-sale', deal));
@@ -160,10 +160,43 @@ describe("the market's board", () => {
     const { setBlocked } = await ben.run(() => import('./chatRooms'));
     ben.run(() => setBlocked(ann.key, true));
     expect(sales(ben)).toEqual([]);
-    // And there is no line of it where nobody is told of any.
-    ann.run(() => ann.market.closeBoard());
-    expect(ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal))).toBe(false);
+    // Nor does it show that iron went for copper, where all of that is Ann's.
+    ben.run(() => ben.market.tellSale('abcdefghijkl', 'some-ice', { ...deal, against: 'ice' }));
+    expect([ben, ann].map((game) => game.run(() => game.market.wentFor('iron')))).toEqual([['ice'], ['copper']]);
   });
+
+  it('hears of a sale once it is open, also after the game was closed', async () => {
+    const deal = { good: 'oxygen' as const, units: 100, against: 'water' as const, cost: 10, at: Date.now() };
+    ann.run(() => ann.market.tellSale('abcdefghijkl', 'one-sale', deal));
+    expect([ann.sales.size, ann.run(() => ann.market.toldOf('abcdefghijkl', 'water'))]).toEqual([0, null]);
+    ann.reload();
+    await open(ann);
+    await pass(16_000);
+    expect(ann.run(() => ann.market.salesOf('water', 'oxygen'))).toEqual([expect.objectContaining({ ...deal, seller: ann.key, no: 'one-sale' })]);
+    expect([ann.kept.get('ssf-market-untold'), ...(['water', 'ice'] as const).map((against) => ann.run(() => ann.market.toldOf('abcdefghijkl', against)))]).toEqual([undefined, { units: 100, cost: 10 }, { units: 100, cost: 0 }]);
+  });
+
+  it('lets no made up sales take the place of real ones', async () => {
+    // (Two others say what day it is.)
+    const cleo = await Game.make('Cleo', [ann, ben]);
+    await Promise.all([ann, ben, cleo].map(open));
+    for (const game of [ann, ben, cleo]) idOf(list(game));
+    await allHear([ann, ben, cleo]);
+    const deal = { good: 'iron' as const, units: 10, against: 'copper' as const, cost: 5, at: Date.now() };
+    for (const no of ['one-sale', 'two-sale']) ann.run(() => ann.market.tellSale('abcdefghijkl', no, deal));
+    const [real] = [...ann.sales.keys()];
+    for (let i = 0; i < 155; i++) {
+      const no = String(i).padStart(8, '0');
+      ben.sales.set(real.replace('one-sale', no), { ...(ann.sales.get(real) as object), no, at: deal.at + 1 });
+    }
+    await allHear([ann, ben, cleo]);
+    expect([[...ann.sales.keys()].sort(), ben.sales.size]).toEqual([[real, real.replace('one-sale', 'two-sale')], 2]);
+    // Of real ones the newest hundred stay, though Ann's game isn't there to see to it.
+    for (let i = 0; i < 155; i++) ann.run(() => ann.market.tellSale('abcdefghijkl', String(i).padStart(8, '0'), { ...deal, at: deal.at - 1_000 * i }));
+    ann.run(() => ann.market.closeBoard());
+    await allHear([ben, cleo, ann]);
+    expect([ben, cleo].map(({ sales }) => [sales.size, [...sales.keys()].every((key) => /two-sale|one-sale|000000/.test(key))])).toEqual([[100, true], [100, true]]);
+  }, 20_000);
 
   it('lists anew what has seen its last day, as nobody may have told its seller yet that some was sold', async () => {
     await Promise.all([open(ann), open(ben)]);

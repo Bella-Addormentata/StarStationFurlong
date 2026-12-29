@@ -91,18 +91,22 @@ const newest = (one: Sale, other: Sale): number => other.at - one.at || (saleKey
 
 /** The keys of what may be cleared away among all that is on the board: what is no line at all, and of
  *  each two goods what is old, or over. `rightClock`: this game's own clock agrees with others', so what
- *  is dated ahead of it is made up, and would be the newest there for ever. */
-export function salesToDrop(lines: Iterable<readonly [string, unknown]>, now: number, rightClock: boolean): string[] {
+ *  is dated ahead of it is made up, and would be the newest there for ever. `isSure`: the signature of
+ *  this one was checked, and holds. Nothing makes way for others before all of those were looked at. */
+export function salesToDrop(lines: Iterable<readonly [string, unknown]>, now: number, rightClock: boolean, isSure: (key: string, raw: unknown) => boolean): string[] {
   const drop: string[] = [];
-  const pairs = new Map<string, Sale[]>();
+  const pairs = new Map<string, Array<{ key: string; raw: unknown; sale: Sale }>>();
   for (const [key, raw] of lines) {
     const sale = asSale(key, raw);
     if (!sale || (rightClock && (sale.at > now + GRACE || sale.at < now - KEPT_MS))) drop.push(key);
-    else (pairs.get(pairIn(key)) ?? pairs.set(pairIn(key), []).get(pairIn(key))!).push(sale);
+    else (pairs.get(pairIn(key)) ?? pairs.set(pairIn(key), []).get(pairIn(key))!).push({ key, raw, sale });
   }
   // (Without that, what is made up may be among the newest: then only what is far too many is cleared.)
   const most = rightClock ? TOO_MANY : 10 * MOST_SALES;
-  for (const all of pairs.values()) if (all.length > most) drop.push(...all.sort(newest).slice(MOST_SALES).map(saleKey));
+  for (const all of pairs.values()) {
+    if (all.length <= most || all.filter(({ key, raw }) => !isSure(key, raw)).length > 0) continue;
+    drop.push(...all.sort((one, other) => newest(one.sale, other.sale)).slice(MOST_SALES).map(({ key }) => key));
+  }
   return drop;
 }
 
@@ -120,10 +124,12 @@ export interface Dot {
   each: number;
 }
 
-/** What this good went for in that one, the newest first: also where it was the pay for the other. (What
- *  is dated ahead, or old, is not shown.) */
+/** (What is dated ahead, or old, is not shown.) */
+const isInTime = ({ at }: Sale, now: number): boolean => at <= now + GRACE && at >= now - KEPT_MS;
+
+/** What this good went for in that one, the newest first: also where it was the pay for the other. */
 export function dotsOf(sales: readonly Sale[], good: GoodKind, against: GoodKind, now: number): Dot[] {
-  return sales.filter((sale) => sale.at <= now + GRACE && sale.at >= now - KEPT_MS && pairOf(sale.good, sale.against) === pairOf(good, against)).sort(newest).slice(0, MOST_SALES)
+  return sales.filter((sale) => isInTime(sale, now) && pairOf(sale.good, sale.against) === pairOf(good, against)).sort(newest).slice(0, MOST_SALES)
     .map((sale) => {
       const [units, cost] = sale.good === good ? [sale.units, sale.cost] : [sale.cost, sale.units];
       return { key: saleKey(sale), at: Math.min(sale.at, now), units, cost, each: cost / units };
@@ -131,12 +137,11 @@ export function dotsOf(sales: readonly Sale[], good: GoodKind, against: GoodKind
 }
 
 /** The goods that this one was sold for, or was the pay for, the one with the most sales first. */
-export function soldAgainst(keys: Iterable<string>, good: GoodKind): GoodKind[] {
+export function soldAgainst(sales: Iterable<Sale>, good: GoodKind, now: number): GoodKind[] {
   const count = new Map<GoodKind, number>();
-  for (const key of keys) {
-    const pair = pairIn(key).split('/');
-    const other = pair.length === 2 && pair.includes(good) ? goodOf(pair.find((one) => one !== good)) : null;
-    if (other) count.set(other.kind, (count.get(other.kind) ?? 0) + 1);
+  for (const sale of sales) {
+    const other = !isInTime(sale, now) ? null : sale.good === good ? sale.against : sale.against === good ? sale.good : null;
+    if (other) count.set(other, (count.get(other) ?? 0) + 1);
   }
   return [...count].sort(([one, n], [other, m]) => m - n || (one < other ? -1 : 1)).map(([kind]) => kind);
 }

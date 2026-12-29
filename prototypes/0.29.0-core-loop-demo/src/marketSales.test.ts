@@ -40,32 +40,44 @@ describe('a line on the board', () => {
   });
 });
 
+const many = (n: number, over: Partial<Sale> = {}): Sale[] => Array.from({ length: n }, (_, i) => sale({ at: NOW - i * HOUR, ...over }));
+
 describe('what is cleared away', () => {
-  const many = (n: number, over: Partial<Sale> = {}): Sale[] => Array.from({ length: n }, (_, i) => sale({ at: NOW - i * HOUR, ...over }));
+  const sure = () => true;
 
   it('is what is over of two goods, the oldest first, once it is half as many again', () => {
     const [iron, ice] = [many(150), many(20, { good: 'ice' })];
-    expect(salesToDrop(filed([...iron, ...ice]), NOW, true)).toEqual([]);
+    expect(salesToDrop(filed([...iron, ...ice]), NOW, true, sure)).toEqual([]);
     const more = sale({ at: NOW - 80 * DAY });
-    expect(salesToDrop(filed([more, ...ice, ...iron]), NOW, true).sort()).toEqual([...iron.slice(MOST_SALES), more].map(saleKey).sort());
+    expect(salesToDrop(filed([more, ...ice, ...iron]), NOW, true, sure).sort()).toEqual([...iron.slice(MOST_SALES), more].map(saleKey).sort());
+  });
+
+  it('makes way only for what was looked at, all of it', () => {
+    const [iron, ice] = [many(160), many(160, { good: 'ice' })];
+    const looked: string[] = [];
+    const dropped = salesToDrop(filed([...iron, ...ice, ...many(9, { good: 'beam' })]), NOW, true, (key) => {
+      looked.push(key);
+      return key !== saleKey(ice[3]) && key !== saleKey(ice[5]);
+    });
+    expect([dropped.sort(), looked.sort()]).toEqual([iron.slice(MOST_SALES).map(saleKey).sort(), [...iron, ...ice].map(saleKey).sort()]);
   });
 
   it('is what is 90 days old, by a clock that others agree with', () => {
     const [old, not] = [sale({ at: NOW - KEPT_MS - 1 }), sale({ at: NOW - KEPT_MS })];
-    expect([salesToDrop(filed([old, not]), NOW, true), salesToDrop(filed([old, not]), NOW, false)]).toEqual([[saleKey(old)], []]);
+    expect([salesToDrop(filed([old, not]), NOW, true, sure), salesToDrop(filed([old, not]), NOW, false, sure)]).toEqual([[saleKey(old)], []]);
     expect(dotsOf([old, not], 'iron', 'copper', NOW).map(({ key }) => key)).toEqual([saleKey(not)]);
   });
 
   it('is no line at all, and what is dated ahead by a clock that others agree with', () => {
     const [good, ahead] = [sale(), sale({ at: NOW + 2 * DAY })];
     const lines: Array<[string, unknown]> = [...filed([good, ahead]), ['junk', 5], ['iron/copper:x', { ...good }]];
-    expect(salesToDrop(lines, NOW, true)).toEqual([saleKey(ahead), 'junk', 'iron/copper:x']);
-    expect(salesToDrop(lines, NOW, false)).toEqual(['junk', 'iron/copper:x']);
+    expect(salesToDrop(lines, NOW, true, sure)).toEqual([saleKey(ahead), 'junk', 'iron/copper:x']);
+    expect(salesToDrop(lines, NOW, false, sure)).toEqual(['junk', 'iron/copper:x']);
     // Made up ones can't push out the others where nobody is sure of the time.
     const all = [...many(120), ...many(500, { at: NOW + 900 * DAY })];
-    expect(salesToDrop(filed(all), NOW, false)).toEqual([]);
-    expect(salesToDrop(filed(all), NOW, true)).toHaveLength(500);
-    expect(salesToDrop(filed(many(1_001)), NOW, false)).toHaveLength(1_001 - MOST_SALES);
+    expect(salesToDrop(filed(all), NOW, false, sure)).toEqual([]);
+    expect(salesToDrop(filed(all), NOW, true, sure)).toHaveLength(500);
+    expect(salesToDrop(filed(many(1_001)), NOW, false, sure)).toHaveLength(1_001 - MOST_SALES);
   });
 });
 
@@ -78,7 +90,7 @@ describe('what a good went for', () => {
   });
 
   it('names the goods that it went for, the most often first', () => {
-    const keys = [...filed([sale({ against: 'ice' }), sale(), sale({ good: 'copper', against: 'iron' }), sale({ good: 'beam', against: 'ice' })]).map(([key]) => key), 'junk', 'iron/gold:x'];
-    expect([soldAgainst(keys, 'iron'), soldAgainst(keys, 'ice'), soldAgainst(keys, 'water')]).toEqual([['copper', 'ice'], ['beam', 'iron'], []]);
+    const all = [sale({ against: 'ice' }), sale(), sale({ good: 'copper', against: 'iron' }), sale({ good: 'beam', against: 'ice' }), ...many(3, { against: 'beam', at: NOW - KEPT_MS - 1 })];
+    expect([soldAgainst(all, 'iron', NOW), soldAgainst(all, 'ice', NOW), soldAgainst(all, 'water', NOW)]).toEqual([['copper', 'ice'], ['beam', 'iron'], []]);
   });
 });

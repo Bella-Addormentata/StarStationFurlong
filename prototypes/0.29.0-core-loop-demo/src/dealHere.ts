@@ -27,7 +27,8 @@ import { inTurn, takeAll } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { getIdentityPub } from './keypair';
 import { asListing, costOf, entryKey, isOpen, listingKey, type Listing, type Signed } from './market';
-import { endListing, entriesBy, myEntries, onBoardChange, relistLeft, tellSale } from './marketBoard';
+import { boardView, endListing, entriesBy, myEntries, onBoardChange, relistLeft, tellSale, toldOf, wantBoard } from './marketBoard';
+import type { Deal } from './marketSales';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, moreOre, noOre, oreTotal } from './ore';
 import { exchange, packRoom, readPack, type Leg } from './orePack';
@@ -244,12 +245,34 @@ export function tendStall(now = Date.now()): void {
     hangUp(now);
   }
   settleSold(now);
-  // The board hears what it went for from the seller's game, whenever that is here. (Of a few at a time:
-  // to sign one takes a moment. What is dated ahead was bought now.)
-  dropSold(soldHere(getIdentityPub()).slice(0, TOLD_AT_ONCE).filter(({ id, no, deal }) => !deal || tellSale(id, no, { ...deal, at: Math.min(deal.at, now) })).map(({ key }) => key));
+  tellSold(now);
+}
+
+/** The board hears what it went for from the seller's game, whenever that is here. (Of a few at a time: to
+ *  sign one takes a moment. What is dated ahead was bought now.) */
+function tellSold(now: number): void {
+  const sold = soldHere(getIdentityPub());
+  if (sold.length === 0) return;
+  wantBoard(now);
+  const done: string[] = [];
+  for (const { key, id, no, deal } of sold.slice(0, TOLD_AT_ONCE)) {
+    const told = deal && toldOf(id, deal.against);
+    if (deal && !told) continue; // (The board isn't open yet.)
+    if (deal && isSale(id, deal, told!)) tellSale(id, no, { ...deal, at: Math.min(deal.at, now) });
+    done.push(key);
+  }
+  dropSold(done);
 }
 
 const TOLD_AT_ONCE = 20;
+
+/** Is that a sale of theirs? Anybody can write into the room, and what is told has the player's own
+ *  signature: so it can't be more in all than their till says, and is of the goods that they listed. */
+function isSale(id: string, { good, units, against, cost }: Deal, told: { units: number; cost: number }): boolean {
+  const till = countBy(tillIdOf(buildRoomId(), { seller: getIdentityPub(), id }), () => true);
+  const listing = lastHere(new Set([getIdentityPub()])).map(asListing).find((one) => one?.id === id);
+  return told.units + units <= (till.tally ?? 0) && isCargo(against) && told.cost + cost <= (till.in[against] ?? 0) && (!listing || listing.good === good);
+}
 
 function hangUp(now: number): void {
   const room = buildRoomId();
@@ -264,7 +287,8 @@ function hangUp(now: number): void {
   const last = new Map([...lastOfEach([...heard, ...here])].filter(([key, entry]) => known.has(key) || isForHere(entry)));
   const isLate = (entry: Signed, by = 0): boolean => entry.until + by <= now;
   hang([...last.values()], here.filter((entry) => entryKey(last.get(listingKey(entry))!) !== entryKey(entry) || isLate(entry, HANGS_ON_MS)));
-  dropSoldBefore(now - HANGS_ON_MS);
+  // (By a clock that others agree with: nobody puts those back.)
+  if (boardView()?.rightClock) dropSoldBefore(now - HANGS_ON_MS);
   const had = inTime;
   inTime = here.filter((entry) => !isLate(entry)).length;
   if (inTime < had) tellStall();

@@ -572,8 +572,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       let one = made;
       const end = (as: 'sold' | 'back', words: string): void => {
         const result = endListing(one.id, as);
-        // (What went at the crate is told by the game itself: dealHere.ts.)
-        if (result.ok && as === 'sold') tellSale(one.id, newSaleNo(), { good: one.good, units: one.units, against: one.price.good, cost: payFor(one), at: Date.now() });
+        // (What went at a crate is told by the game itself, sale by sale: dealHere.ts.)
+        if (result.ok && as === 'sold' && !isAtCrate(one)) tellSale(one.id, newSaleNo(), { good: one.good, units: one.units, against: one.price.good, cost: payFor(one), at: Date.now() });
         said = result.ok ? words : result.error;
         refresh();
       };

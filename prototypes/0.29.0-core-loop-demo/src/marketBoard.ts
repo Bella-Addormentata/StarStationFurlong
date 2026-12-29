@@ -31,7 +31,7 @@ import {
   type Board, type Entry, type GoodKind, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
-import { asSale, pairIn, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Deal, type Sale } from './marketSales';
+import { MOST_SALES, asSale, pairIn, pairOf, saleBytes, saleKey, salesToDrop, soldAgainst, type Deal, type Sale } from './marketSales';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
 import { signedOnce } from './signedOnce';
 
@@ -346,10 +346,19 @@ function tend(s: Session): void {
   const board = look(s, now);
   const mine = myEntries();
   keep(mine);
+  const late = untold();
+  if (late.length) {
+    for (const sale of late) put(sale);
+    keepUntold([]);
+  }
   if (s.newSales && s.sales) {
-    const over = salesToDrop(s.sales.entries(), now, board.rightClock);
-    if (over.length) s.open.doc.transact(() => { for (const key of over) s.sales!.delete(key); });
     s.newSales = false;
+    const over = salesToDrop(s.sales.entries(), now, board.rightClock, (key, raw) => {
+      const isSure = signedSales.at(key, raw) !== null;
+      if (!isSure) s.newSales = true; // (Then it is looked at again.)
+      return isSure;
+    });
+    if (over.length) s.open.doc.transact(() => { for (const key of over) s.sales!.delete(key); });
   }
 
   // (Not what others would clear away again for its date.)
@@ -372,27 +381,65 @@ const signedSales = signedOnce({
   map: () => session?.sales ?? null, read: asSale, isGood: async (sale: Sale) => isSignedBy(sale.seller, saleBytes(sale), sale.sig), done: tell,
 });
 
-/** Tell everybody what so much of a listing of this player's went for, if that makes sense. False while
- *  the board isn't open: then nobody has heard of it. */
-export function tellSale(id: string, no: string, deal: Deal): boolean {
-  if (!session?.sales) return false;
+/** Tell everybody what so much of a listing of this player's went for, if that makes sense: now, or as
+ *  soon as the board is open. */
+export function tellSale(id: string, no: string, deal: Deal): void {
   const told = { seller: getIdentityPub(), id, no, ...deal };
   const sale = asSale(saleKey(told), { ...told, sig: signIdentity(saleBytes(told)) });
-  if (!sale) return true;
+  if (!sale) return;
+  if (session?.sales) put(sale);
+  else keepUntold([...untold(), sale].slice(-MOST_SALES));
+}
+
+function put(sale: Sale): void {
   signedSales.known(sale);
-  session.sales.set(saleKey(sale), sale);
-  return true;
+  session!.sales!.set(saleKey(sale), sale);
+}
+
+const UNTOLD_KEY = 'ssf-market-untold';
+
+/** The sales that this computer has still to tell. (Where the browser keeps nothing, none.) */
+function untold(): Sale[] {
+  try {
+    const kept: unknown = JSON.parse(globalThis.localStorage.getItem(UNTOLD_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.map((raw) => asSale(saleKey((raw ?? {}) as Sale), raw)).filter((sale) => sale !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepUntold(sales: readonly Sale[]): void {
+  try {
+    if (sales.length) globalThis.localStorage.setItem(UNTOLD_KEY, JSON.stringify(sales));
+    else globalThis.localStorage.removeItem(UNTOLD_KEY);
+  } catch {
+    /* then nobody hears of them */
+  }
+}
+
+/** How much of this listing of the player's is on the board as sold, and for how much of this good in all;
+ *  null while that isn't known. */
+export function toldOf(id: string, against: GoodKind): { units: number; cost: number } | null {
+  const map = session?.sales;
+  if (!map) return null;
+  const all = [...map.keys()].filter((key) => key.includes(`:${getIdentityPub()}:${id}:`)).map((key) => signedSales.at(key, map.get(key)));
+  return all.reduce<{ units: number; cost: number } | null>((sum, sale) => sum && sale && { units: sum.units + sale.units, cost: sum.cost + (sale.against === against ? sale.cost : 0) }, { units: 0, cost: 0 });
 }
 
 /** What went for each other of these two goods, as far as it was looked at by now, but for sales of who
  *  is BLOCKed. */
 export function salesOf(one: GoodKind, other: GoodKind): Sale[] {
-  const [map, pair, blocked] = [session?.sales, pairOf(one, other), new Set(listBlocked())];
-  return map ? [...map.keys()].filter((key) => pairIn(key) === pair).flatMap((key) => signedSales.at(key, map.get(key)) ?? []).filter(({ seller }) => !blocked.has(seller)) : [];
+  const pair = pairOf(one, other);
+  return linesOf((key) => pairIn(key) === pair, (key, raw) => signedSales.at(key, raw));
 }
 
-/** The goods that this one went for, the most often first. */
-export const wentFor = (good: GoodKind): GoodKind[] => soldAgainst(session?.sales?.keys() ?? [], good);
+/** The goods that this one went for, the most often first: also by lines that weren't looked at yet. */
+export const wentFor = (good: GoodKind): GoodKind[] => soldAgainst(linesOf((key) => pairIn(key).split('/').includes(good), asSale), good, Date.now());
+
+function linesOf(isOne: (key: string) => boolean, read: (key: string, raw: unknown) => Sale | null): Sale[] {
+  const blocked = new Set(listBlocked());
+  return [...(session?.sales?.keys() ?? [])].filter(isOne).flatMap((key) => read(key, session!.sales!.get(key)) ?? []).filter(({ seller }) => !blocked.has(seller));
+}
 
 // ── Listing something ────────────────────────────────────────────────────────
 

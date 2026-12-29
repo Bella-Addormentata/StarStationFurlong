@@ -6,6 +6,7 @@ import { bayOf } from './racks';
 import type { Signed } from './market';
 import { allHear, beginGames, endGames, pass, skip } from './marketTestKit';
 
+const DAY = 24 * 60 * 60_000;
 let ann: Trader;
 let ben: Trader;
 beforeEach(async () => {
@@ -465,8 +466,10 @@ describe('the listing', () => {
     await round();
     ben.carry({ copper: 20 });
     await ben.buy(crate, 20);
+    ann.as(() => ann.game.market.setBoardTransport(() => Promise.reject(new Error('NO LINK'))));
     for (let i = 0; i < 3; i++) await round();
     expect(mine(ann)).toEqual(['open 20']);
+    ann.game.reload();
     await open(ann);
     for (let i = 0; i < 2; i++) await round();
     expect(mine(ann)).toEqual(['sold']);
@@ -530,34 +533,96 @@ describe('what it went for', () => {
     expect([told(ann), left(), ben.as(() => ben.game.market.wentFor('copper'))]).toEqual([told(ben), 0, ['iron']]);
   });
 
-  it('waits in the room while the seller has no board open, for a month at most, and is nothing but a sale', async () => {
+  it('waits in the room until the seller comes by, whose game opens the board for it, though they have nothing listed any more', async () => {
+    const crate = ann.crate({ iron: 50 });
+    ann.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 }, 1);
+    await round();
+    ann.enter('attic');
+    ben.carry({ copper: 40 });
+    await ben.buy(crate, 6);
+    await skip(9 * DAY);
+    await round(ben);
+    expect([left(), ann.as(() => [ann.game.market.boardState(), ann.game.market.hasListed()])]).toEqual([1, ['idle', false]]);
+    ann.meet(ben, 'store');
+    ann.enter('store');
+    for (let i = 0; i < 3; i++) await round();
+    await pass(10);
+    expect([left(), told(ann)]).toEqual([0, ['6 for 3, 12960 min ago']]);
+  });
+
+  it('is cleared away after a month, by a clock that others agree with', async () => {
     const crate = ann.crate({ iron: 50 });
     ann.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 });
     await round();
+    ann.enter('attic');
     ben.carry({ copper: 40 });
     await ben.buy(crate, 6);
-    ben.rooms.get('store')!.getMap('sales').set(`${ann.key}:junk`, { units: 5 });
-    await round();
-    // (What makes no sense is gone at once.)
-    expect([left(), told(ann)]).toEqual([1, []]);
-    await skip(31 * 24 * 60 * 60_000);
+    // (Ben's clock is a month ahead, and nobody says so.)
+    ben.game.ahead = 31 * DAY;
+    await open(ben);
+    await round(ben);
+    expect(left()).toBe(1);
+    const others = [await Trader.make('Cleo', [ann, ben]), await Trader.make('Dora', [ann, ben])];
+    const say = async (): Promise<void> => {
+      for (const one of others) {
+        if (!one.room) one.enter('home');
+        await open(one);
+        one.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 });
+        ben.game.meet(one.game);
+      }
+      await pass(1_000);
+      await round(ben);
+    };
+    await say();
+    expect(left()).toBe(1);
+    ben.game.ahead = 0;
+    await skip(31 * DAY);
+    await say();
+    await pass(16_000);
     ben.tend();
     expect(left()).toBe(0);
+    for (const one of others) one.as(() => one.game.market.closeBoard());
   });
 
-  it('is told a few at a time, however much of it is in the room, and not of a listing that is none', async () => {
-    ann.crate({ iron: 50 });
+  it('is no more than what is in the till, of what was listed, whatever somebody writes into the room', async () => {
+    const crate = ann.crate({ iron: 50 });
+    const id = ann.list({ good: 'iron', units: 40, against: 'copper', pay: 1, each: 2 });
+    await round();
+    ben.carry({ copper: 40 });
+    await ben.buy(crate, 6);
+    const sales = ben.rooms.get('store')!.getMap<object>('sales');
+    const [[key, deal]] = [...sales.entries()];
+    const wrong = [{ units: 7 }, { cost: 4 }, { good: 'ice' }, { against: 'ice' }, { against: 'gold' }, { units: 0 }];
+    sales.delete(key);
+    wrong.forEach((of, n) => sales.set(`${ann.key}:${id}:-------${n}`, { ...deal, ...of }));
+    sales.set(`${ann.key}:${'b'.repeat(12)}:12345678`, deal);
+    sales.set(`${ann.key}:junk`, deal);
+    for (let i = 0; i < 3; i++) await round();
+    expect([left(), ann.game.sales.size]).toEqual([0, 0]);
+    // The real one is told once.
+    sales.set(key, deal);
+    sales.set(`${ann.key}:${id}:zzzzzzzz`, deal);
+    for (let i = 0; i < 2; i++) await round();
+    expect([left(), told(ann), [...ann.game.sales.keys()].map((one) => one.slice(-8))]).toEqual([0, ['6 for 3, 0 min ago'], [key.slice(-8)]]);
+  });
+
+  it('is told a few at a time, however much of it is in the room', async () => {
     await open(ann);
     const sales = ann.rooms.get('store')!.getMap('sales');
-    const deal = { good: 'iron', units: 6, against: 'copper', cost: 3, at: Date.now() };
-    for (let i = 0; i < 25; i++) sales.set(`${ann.key}:${'b'.repeat(12)}:${String(i).padStart(8, '0')}`, deal);
-    sales.set(`${ann.key}:none:12345678`, deal);
+    const id = 'b'.repeat(12);
+    ann.as(({ cratesDoc, crates, ore }) => {
+      const till = crates.tillIdOf('store', { seller: ann.key, id });
+      cratesDoc.writeCrate(till, { by: { key: ann.key, name: 'Ann' }, at: 1, opens: [] });
+      cratesDoc.noteCrateCount(till, 'pben', { ...crates.noCount(), in: { ...ore.noOre(), copper: 75 }, tally: 150 });
+    });
+    for (let i = 0; i < 26; i++) sales.set(`${ann.key}:${id}:${String(i).padStart(8, '0')}`, { good: 'iron', units: 6, against: 'copper', cost: 3, at: Date.now() });
     const seen = [];
     for (let i = 0; i < 2; i++) {
       ann.tend();
       seen.push([sales.size, ann.game.sales.size]);
     }
-    expect([seen[0][0], seen[1]]).toEqual([6, [0, 25]]);
+    // (There were 25 sales in all, by the till.)
+    expect(seen).toEqual([[6, 20], [0, 25]]);
   });
 });
 
