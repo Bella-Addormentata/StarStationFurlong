@@ -215,7 +215,6 @@ const LISTENING: &str = "Unified Iroh Swarm listener online";
 /// of it but its name, as on a first visit before the door documents synced.
 const ROOM: &str = "home-dial-landed-test";
 /// Another room, for a page that stands elsewhere ([`Page::open_in`]).
-#[cfg(feature = "chia-read")]
 const ELSEWHERE: &str = "home-dial-landed-elsewhere";
 /// A room that nobody online has, and that two players wait for.
 #[cfg(feature = "chia-read")]
@@ -500,6 +499,12 @@ impl Heard {
         }
         let body: Value = serde_json::from_slice(&self.payload()).ok()?;
         Some((body["status"].as_str()?.to_string(), body["target"].as_str().unwrap_or("").to_string()))
+    }
+
+    /// Whether a dial status carries the node's mark that no dial stands
+    /// behind it (`not_called`): its computer is not called for now.
+    fn not_called(&self) -> bool {
+        self.kind() == "bridge" && serde_json::from_slice::<Value>(&self.payload()).is_ok_and(|body| body["not_called"] == json!(true))
     }
 
     /// A sync frame's subtype: 0 a question (SyncStep1), 1 its answer
@@ -1751,7 +1756,11 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 /// 1. Each is called once. When nobody answered, no call begins again, however
 ///    often the page names them: the node says that it looks for them instead.
 ///    A page that comes to the room then is told so at once, where the game's
-///    page would otherwise go on showing them as being dialed.
+///    page would otherwise go on showing them as being dialed. So is a page of
+///    another room that named the two while they were being called: that call
+///    was not its room's, and it heard nothing of its end. What they are told
+///    is `failed` with the mark that no dial stands behind it, which the end
+///    of a real call does not carry.
 /// 2. Another computer of the room says that the one that never comes is in
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
@@ -1795,8 +1804,13 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         let mut page = Page::open("the page", &node_fp).await;
         let began = page.naming(&named, LINK_BOUND, |h| h.own && status(h, "dialing")).await;
         assert!(began.is_some(), "{}", failure(&format!("the page was not told that a call began within {LINK_BOUND:?}. It heard:\n{}", page.passed())));
+        // A page of another room names the two while those calls run. They
+        // are not its room's: it begins none, and none reports to it.
+        let mut elsewhere = Page::open_in(ELSEWHERE, "the page of another room", &node_fp).await;
+        elsewhere.ask_naming_all(&named).await;
         let ended = page.naming(&named, ONE_CALL, |h| !h.own && status(h, "failed")).await;
         assert!(ended.is_some(), "{}", failure(&format!("the call did not end within {ONE_CALL:?}. It heard:\n{}", page.passed())));
+        assert!(ended.is_some_and(|heard| !heard.not_called()), "the end of a call that was made is not marked as one that was not");
         // Nobody answered, and the node's first quarter of an hour is over:
         // no call begins again, and the node says so, once for each.
         let since = Instant::now();
@@ -1813,23 +1827,28 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         }
         node.must_run(&node_dir);
 
-        // A page that comes to the room now names the two as well. No dial
-        // begins for it, so none reports, and the game's page counts a
-        // computer as being dialed until it is told otherwise: it is told at
-        // its first naming that nobody answers, once for each, on the stream
-        // its frame went out on.
+        // The page of the other room heard nothing of those calls, and the
+        // game's page counts a computer as being dialed until it is told
+        // otherwise. It names the two again: no dial begins, so none reports,
+        // and it is told that nobody answers, once for each, on the stream
+        // its frame went out on. So is a page that comes to the room now, at
+        // its first naming.
         let mut late_page = Page::open("the late page", &node_fp).await;
-        late_page.ask_naming_all(&named).await;
-        let mut told = std::collections::BTreeSet::new();
-        while told.len() < named.len() {
-            let heard = late_page.hear(LINK_BOUND, |h| h.own && h.dial_status().is_some_and(|(status, _)| status == "failed")).await;
-            let of = heard.and_then(|h| h.dial_status()).map(|(_, target)| target);
-            assert!(of.is_some(), "{}", failure(&format!("the late page was told of {told:?} alone within {LINK_BOUND:?}. It heard:\n{}", late_page.passed())));
-            told.extend(of);
+        for page in [&mut elsewhere, &mut late_page] {
+            page.ask_naming_all(&named).await;
+            let mut told = std::collections::BTreeSet::new();
+            while told.len() < named.len() {
+                let heard = page.hear(LINK_BOUND, |h| h.own && h.dial_status().is_some_and(|(status, _)| status == "failed")).await;
+                assert!(heard.as_ref().is_none_or(Heard::not_called), "{}", failure(&format!("{} was told of a dial that failed, and none was made: {:?}", page.who, heard.map(|h| h.line()))));
+                let of = heard.and_then(|h| h.dial_status()).map(|(_, target)| target);
+                assert!(of.is_some(), "{}", failure(&format!("{} was told of {told:?} alone within {LINK_BOUND:?}. It heard:\n{}", page.who, page.passed())));
+                told.extend(of);
+            }
+            assert_eq!(told, named.iter().map(|node_id| node_id.to_string()).collect(), "the two that {} named", page.who);
+            let again = page.naming(&named, SECOND_WORD, |h| h.dial_status().is_some()).await;
+            assert!(again.is_none(), "{}", failure(&format!("{} was told a second time: {:?}", page.who, again.map(|h| h.line()))));
         }
-        assert_eq!(told, named.iter().map(|node_id| node_id.to_string()).collect(), "the two it named");
-        let again = late_page.naming(&named, SECOND_WORD, |h| h.dial_status().is_some()).await;
-        assert!(again.is_none(), "{}", failure(&format!("the late page was told a second time: {:?}", again.map(|h| h.line()))));
+        elsewhere.leave();
         late_page.leave();
 
         // 2. A computer of the room says that the one that never comes is in

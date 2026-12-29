@@ -3902,15 +3902,17 @@ async fn handle_wt_connection_inner(
                                         addrs: envelope.iroh_direct_addrs.clone().unwrap_or_default(),
                                         tier: envelope.trust_tier.unwrap_or(TIER_UNVETTED),
                                     });
+                                let claimed_dial = may && hub_clone.dialing.lock().unwrap().insert(target_pub_key);
                                 // Already linked, or not called for now: no dial
                                 // begins, so no dial reports. The page is told
                                 // here, at this stream's first naming of the
-                                // computer (NamedOnStream).
+                                // computer (NamedOnStream). 📞 Where a call may
+                                // begin and another's dial has the computer, the
+                                // naming waits for that dial to end.
                                 if target_pub_key != iroh_clone.id() {
                                     let linked = linked_in_room(&hub_clone, &envelope.room, &target_pub_key);
-                                    tell_owed(&send, &envelope.room, target_node_id_str, named.owed(target_pub_key, linked, needs_dial && !may));
+                                    tell_owed(&send, &envelope.room, target_node_id_str, named.owed(target_pub_key, linked, needs_dial && !may, may && !claimed_dial));
                                 }
-                                let claimed_dial = may && hub_clone.dialing.lock().unwrap().insert(target_pub_key);
                                 if claimed_dial {
                                     if !hub_clone.unanswered.lock().unwrap().contains(&target_pub_key) {
                                         println!("📡 Dispatching Iroh Dial to remote peer key: {}", target_node_id_str);
@@ -3973,11 +3975,11 @@ async fn handle_wt_connection_inner(
                                         addrs: mh.iroh_direct_addrs.clone().unwrap_or_default(),
                                         tier: TIER_ROOM,
                                     });
+                                let claimed = may && hub_clone.dialing.lock().unwrap().insert(mk);
                                 // Already linked or not called for now, as for the
                                 // first computer above. A computer named both ways
                                 // is told once: the set is the stream's.
-                                tell_owed(&send, &envelope.room, &mh.iroh_node_id, named.owed(mk, linked_in_room(&hub_clone, &envelope.room, &mk), needs_dial && !may));
-                                let claimed = may && hub_clone.dialing.lock().unwrap().insert(mk);
+                                tell_owed(&send, &envelope.room, &mh.iroh_node_id, named.owed(mk, linked_in_room(&hub_clone, &envelope.room, &mk), needs_dial && !may, may && !claimed));
                                 if claimed {
                                     let hub_m = hub_clone.clone();
                                     let iroh_m = iroh_clone.clone();
@@ -4525,7 +4527,7 @@ async fn report_dial_status(
                 broadcast_bridge_status(hub, room_id, target, status, detail).await;
             }
             let mut g = s.lock().await;
-            let _ = write_bridge_status(&mut *g, room_id, target, status, detail).await;
+            let _ = write_bridge_status(&mut *g, room_id, target, status, detail, false).await;
         }
         None => broadcast_bridge_status(hub, room_id, target, status, detail).await,
     }
@@ -4571,8 +4573,17 @@ const NAMED_ON_STREAM_MAX: usize = 256;
 /// Once per stream and computer, whatever happens to the link afterwards: a
 /// page asks the room for its state again when it hears `connected`, and
 /// that question carries the same hints, so an answer to every naming would
-/// go round for ever. A computer first named while a dial to it runs or
-/// begins is reported by that dial.
+/// go round for ever. A computer first named where this stream's naming
+/// begins the dial is reported by that dial.
+///
+/// 📞 One that is named while another's dial has it is not noted yet. That
+/// dial may be for another room, whose pages alone hear how it ends, or one
+/// that a room's list began, which tells the pages nothing while the room has
+/// a link. Noted there, the computer would be owed nothing when the dial has
+/// ended and it is not called again, and the page would go on counting it as
+/// being dialed. So the naming counts once no such dial runs: the computer
+/// is linked by then, or not called for now, or this stream's naming begins
+/// a dial of its own.
 #[derive(Default)]
 struct NamedOnStream(std::collections::HashSet<PublicKey>);
 
@@ -4587,15 +4598,30 @@ enum Owed {
     NotCalled,
 }
 
+impl Owed {
+    /// The status that says it, the node's words with it, and whether it
+    /// carries the mark that no dial stands behind it
+    /// ([`bridge_status_body`]).
+    fn word(self) -> Option<(&'static str, &'static str, bool)> {
+        match self {
+            Owed::Nothing => None,
+            Owed::AlreadyLinked => Some(("connected", "already linked", false)),
+            Owed::NotCalled => Some(("failed", calls::NOT_CALLED, true)),
+        }
+    }
+}
+
 impl NamedOnStream {
     /// Note that the stream named `target`, which is linked in the room
     /// (`linked`), or is not and is not called for now (`held`), or is being
     /// dialed. What the page is owed: something at the first naming alone.
+    /// `elsewhere`: a call to it may begin, and a dial that this naming did
+    /// not begin has it. Nothing is noted then, and nothing owed yet.
     /// Past [`NAMED_ON_STREAM_MAX`] computers nothing more is remembered and
     /// nothing more is owed, so a stream cannot grow the set without bound
     /// and a computer that is not remembered is never told twice.
-    fn owed(&mut self, target: PublicKey, linked: bool, held: bool) -> Owed {
-        if self.0.len() >= NAMED_ON_STREAM_MAX && !self.0.contains(&target) {
+    fn owed(&mut self, target: PublicKey, linked: bool, held: bool, elsewhere: bool) -> Owed {
+        if elsewhere || (self.0.len() >= NAMED_ON_STREAM_MAX && !self.0.contains(&target)) {
             return Owed::Nothing;
         }
         match (self.0.insert(target), linked, held) {
@@ -4611,22 +4637,22 @@ impl NamedOnStream {
 /// in the room, or that it is not called for now. Off the reader loop, as a
 /// dial's reports are: the write waits for the stream's lock and for the page
 /// to read.
+///
+/// 📞 "Not called for now" goes out as `failed`, which every page counts as a
+/// computer that nobody answers for, with the mark that no dial stands behind
+/// it ([`bridge_status_body`]).
 fn tell_owed(send: &std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>, room_id: &str, target: &str, owed: Owed) {
-    let (status, detail) = match owed {
-        Owed::Nothing => return,
-        Owed::AlreadyLinked => ("connected", "already linked"),
-        Owed::NotCalled => ("failed", calls::NOT_CALLED),
-    };
+    let Some((status, detail, not_called)) = owed.word() else { return };
     let (send, room_id, target) = (send.clone(), room_id.to_string(), target.to_string());
     tokio::spawn(async move {
         let mut stream = send.lock().await;
-        let _ = write_bridge_status(&mut *stream, &room_id, &target, status, Some(detail)).await;
+        let _ = write_bridge_status(&mut *stream, &room_id, &target, status, Some(detail), not_called).await;
     });
 }
 
 #[cfg(test)]
 mod dial_status_tests {
-    use super::{dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
+    use super::{bridge_status_body, calls, dial_status_is_for_every_page, is_local_lane_kind, lane_body, tick_lane_id, NamedOnStream, Owed, NAMED_ON_STREAM_MAX};
     use iroh::SecretKey;
 
     fn computer(n: u16) -> iroh::PublicKey {
@@ -4643,35 +4669,88 @@ mod dial_status_tests {
     fn a_page_is_told_of_a_link_already_up_at_its_first_naming_alone() {
         let mut named = NamedOnStream::default();
         let (a, b) = (computer(1), computer(2));
-        assert_eq!(named.owed(a, true, false), Owed::AlreadyLinked);
-        assert_eq!(named.owed(a, true, false), Owed::Nothing);
-        // First named while not linked: its dial reports it, here nothing,
-        // and nothing later either, when the dial has landed.
-        assert_eq!(named.owed(b, false, false), Owed::Nothing);
-        assert_eq!(named.owed(b, true, false), Owed::Nothing);
+        assert_eq!(named.owed(a, true, false, false), Owed::AlreadyLinked);
+        assert_eq!(named.owed(a, true, false, false), Owed::Nothing);
+        // First named while not linked, and the naming begins its dial: that
+        // dial reports it, here nothing, and nothing later either, when the
+        // dial has landed.
+        assert_eq!(named.owed(b, false, false, false), Owed::Nothing);
+        assert_eq!(named.owed(b, true, false, false), Owed::Nothing);
         // A link that went and came back is not announced a second time.
-        assert_eq!(named.owed(a, false, false), Owed::Nothing);
-        assert_eq!(named.owed(a, true, false), Owed::Nothing);
+        assert_eq!(named.owed(a, false, false, false), Owed::Nothing);
+        assert_eq!(named.owed(a, true, false, false), Owed::Nothing);
     }
 
     /// 📞 A page is told once that a computer it names is not called for now
     /// (calls.rs): at the stream's first naming of it, where no dial begins
-    /// that would report. A page that named it while a dial ran or began
-    /// heard that dial's end, and is told nothing more when the calls stop.
+    /// that would report. A page whose naming began the dial heard that
+    /// dial's end, and is told nothing more when the calls stop.
     #[test]
     fn a_page_is_told_at_its_first_naming_that_a_computer_is_not_called() {
         let mut named = NamedOnStream::default();
         let (a, b, c) = (computer(1), computer(2), computer(3));
-        assert_eq!(named.owed(a, false, true), Owed::NotCalled);
-        assert_eq!(named.owed(a, false, true), Owed::Nothing);
+        assert_eq!(named.owed(a, false, true, false), Owed::NotCalled);
+        assert_eq!(named.owed(a, false, true, false), Owed::Nothing);
         // Its record changed and it is called and linked: the dial said so.
-        assert_eq!(named.owed(a, true, false), Owed::Nothing);
-        // First named while its dial ran: that dial's end was told to every
-        // page of the room.
-        assert_eq!(named.owed(b, false, false), Owed::Nothing);
-        assert_eq!(named.owed(b, false, true), Owed::Nothing);
+        assert_eq!(named.owed(a, true, false, false), Owed::Nothing);
+        // First named where the naming began its dial: that dial's end was
+        // told to every page of the room.
+        assert_eq!(named.owed(b, false, false, false), Owed::Nothing);
+        assert_eq!(named.owed(b, false, true, false), Owed::Nothing);
         // Linked counts before held: the two are never both.
-        assert_eq!(named.owed(c, true, true), Owed::AlreadyLinked);
+        assert_eq!(named.owed(c, true, true, false), Owed::AlreadyLinked);
+    }
+
+    /// 📞 A page that names a computer while another's dial has it is owed
+    /// nothing yet, and its naming is not noted: that dial may be for another
+    /// room, and its end is told to that room's pages alone. Once the dial
+    /// has ended, the page is told what stands, at its next naming: that the
+    /// computer is not called for now, or that it is linked. Noted at once,
+    /// it was told neither, and the game's title went on saying that the
+    /// computer is being dialed.
+    #[test]
+    fn a_naming_while_anothers_dial_runs_counts_once_that_dial_has_ended() {
+        let mut named = NamedOnStream::default();
+        let (a, b, c) = (computer(1), computer(2), computer(3));
+        // However often it is named meanwhile.
+        for _ in 0..3 {
+            assert_eq!(named.owed(a, false, false, true), Owed::Nothing);
+        }
+        assert!(named.0.is_empty(), "nothing is noted while that dial runs");
+        // Nobody answered, and it is not called again: told now, and once.
+        assert_eq!(named.owed(a, false, true, false), Owed::NotCalled);
+        assert_eq!(named.owed(a, false, true, false), Owed::Nothing);
+        // Or the dial landed, in this room.
+        assert_eq!(named.owed(b, false, false, true), Owed::Nothing);
+        assert_eq!(named.owed(b, true, false, false), Owed::AlreadyLinked);
+        assert_eq!(named.owed(b, true, false, false), Owed::Nothing);
+        // Or it may be called again and this naming begins the dial, which
+        // reports by itself: nothing here, and nothing when it has ended.
+        assert_eq!(named.owed(c, false, false, true), Owed::Nothing);
+        assert_eq!(named.owed(c, false, false, false), Owed::Nothing);
+        assert_eq!(named.owed(c, false, true, false), Owed::Nothing);
+        // One that the page was told of is told nothing new by such a dial.
+        assert_eq!(named.owed(a, false, false, true), Owed::Nothing);
+        assert_eq!(named.owed(a, false, true, false), Owed::Nothing);
+        assert_eq!(named.0.len(), 3);
+    }
+
+    /// 📞 What the page is told of a computer that is not called for now is a
+    /// `failed` with the mark that no dial stands behind it, and the mark is
+    /// on nothing else: not on the word for a link that is up, and not on a
+    /// status without it, which reads as it did before there was a mark.
+    #[test]
+    fn only_the_word_that_no_dial_stands_behind_carries_the_mark() {
+        assert_eq!(Owed::Nothing.word(), None);
+        assert_eq!(Owed::AlreadyLinked.word(), Some(("connected", "already linked", false)));
+        assert_eq!(Owed::NotCalled.word(), Some(("failed", calls::NOT_CALLED, true)));
+        let body = |detail, not_called| serde_json::from_slice::<serde_json::Value>(&bridge_status_body("a node", "failed", detail, not_called)).expect("json");
+        assert_eq!(body(Some("no route"), false), serde_json::json!({ "target": "a node", "status": "failed", "detail": "no route" }));
+        assert_eq!(body(None, false), serde_json::json!({ "target": "a node", "status": "failed", "detail": null }));
+        assert_eq!(
+            body(Some(calls::NOT_CALLED), true),
+            serde_json::json!({ "target": "a node", "status": "failed", "detail": calls::NOT_CALLED, "not_called": true })
+        );
     }
 
     /// A stream that names computers without end fills the set and no
@@ -4682,15 +4761,15 @@ mod dial_status_tests {
     fn a_full_set_remembers_no_more_and_owes_no_more() {
         let mut named = NamedOnStream::default();
         for n in 0..NAMED_ON_STREAM_MAX as u16 {
-            assert_eq!(named.owed(computer(n), true, false), Owed::AlreadyLinked, "{n}");
+            assert_eq!(named.owed(computer(n), true, false, false), Owed::AlreadyLinked, "{n}");
         }
         let past = computer(NAMED_ON_STREAM_MAX as u16);
         for held in [false, true] {
-            assert_eq!(named.owed(past, !held, held), Owed::Nothing);
-            assert_eq!(named.owed(past, !held, held), Owed::Nothing);
+            assert_eq!(named.owed(past, !held, held, false), Owed::Nothing);
+            assert_eq!(named.owed(past, !held, held, false), Owed::Nothing);
         }
         assert_eq!(named.0.len(), NAMED_ON_STREAM_MAX);
-        assert_eq!(named.owed(computer(0), true, false), Owed::Nothing);
+        assert_eq!(named.owed(computer(0), true, false, false), Owed::Nothing);
     }
 
     /// A dial's end is told to every page of the room, landed or given up:
@@ -5005,6 +5084,35 @@ mod rooms_to_knock_in_tests {
         assert!(rooms_to_knock_in(rooms(&[]), "waited for", waits_too, true).is_empty(), "nor for one that waits there itself");
         assert_eq!(rooms_to_knock_in(rooms(&["waited for"]), "waited for", waits_too, true), ["waited for"], "unless a pass names it");
     }
+
+    /// 📞 The call that calls.rs counts as the one nobody answered is a dial
+    /// that goes on to the chain: every dial that no list began, and one of a
+    /// list where the player waits for a room that the computer may let them
+    /// into. A list's dial that ends with the ladder is not counted: it would
+    /// use up the one call that a computer with a new record is owed, and put
+    /// off the hourly one, with the chain never asked. The count is taken in
+    /// one place, and that place asks this.
+    #[test]
+    fn a_dial_of_a_list_that_ends_with_the_ladder_is_not_the_call_that_counts() {
+        use super::is_a_whole_call;
+        let rooms = |rooms: &[&str]| rooms.iter().map(|room| room.to_string()).collect::<Vec<_>>();
+        let (no_list, has_it, waits_too) = (None, Some(true), Some(false));
+        // A page's naming, the mesh or a look began it: always, whoever waits.
+        assert!(is_a_whole_call(&rooms_to_knock_in(rooms(&[]), "shared", no_list, false)));
+        assert!(is_a_whole_call(&rooms_to_knock_in(rooms(&["waited for"]), "shared", no_list, true)));
+        // A list began it and nobody waits, or the computer waits as well.
+        assert!(!is_a_whole_call(&rooms_to_knock_in(rooms(&[]), "shared", has_it, false)));
+        assert!(!is_a_whole_call(&rooms_to_knock_in(rooms(&[]), "waited for", waits_too, true)));
+        // A list began it, and the player waits: it goes on to the chain.
+        assert!(is_a_whole_call(&rooms_to_knock_in(rooms(&[]), "waited for", has_it, true)));
+        assert!(is_a_whole_call(&rooms_to_knock_in(rooms(&["waited for"]), "shared", has_it, false)));
+        // (The words are joined here so that this test is not a second place.)
+        let src = include_str!("main.rs");
+        let told = ["hub.calls.", "unanswered("].concat();
+        assert_eq!(src.matches(&told).count(), 1, "the book of calls is told of an unanswered call in one place");
+        let place = ["    if nobody_answered && is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
+        assert!(src.contains(&place), "and only of a whole call");
+    }
 }
 
 #[cfg(all(test, feature = "chia-read"))]
@@ -5149,6 +5257,17 @@ async fn attempt_while_it_opens(
             }
         }
     }
+}
+
+/// 📞 Whether a dial that nobody answered was a whole call, the kind that
+/// calls.rs counts: one that goes on past the ladder, to the chain, in the
+/// rooms of `ask_for` ([`rooms_to_knock_in`], and in a build without the
+/// chain the dial's own room). That is every dial a page's naming, the mesh
+/// or a look began, and one of a room's list only where the player waits
+/// for a room that the computer may let them into. The other dials of a
+/// list end with the ladder: the list has more computers to try.
+fn is_a_whole_call(ask_for: &[String]) -> bool {
+    !ask_for.is_empty()
 }
 
 /// Bind the connection to `room_id` (so its inbound ticks fan out — issue #60
@@ -5361,9 +5480,9 @@ async fn dial_peer_inner(
         let failed: Vec<String> = failed.iter().map(|(why, times)| format!("{times} × {why}")).collect();
         eprintln!("⚠️ Nobody answered for {target_str} this time either: {}", failed.join(", "));
     }
-    if !linked_in_room(&hub, &room_id, &target_pub_key) {
+    let nobody_answered = !linked_in_room(&hub, &room_id, &target_pub_key);
+    if nobody_answered {
         hub.unanswered.lock().unwrap().insert(target_pub_key);
-        hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
     }
 
     // 🚪 One of those on the room's list ends here, save where the player
@@ -5376,6 +5495,15 @@ async fn dial_peer_inner(
     let ask_for = rooms_to_ask_for(&hub, &room_id, &target_str, from_list);
     #[cfg(not(feature = "chia-read"))]
     let ask_for = if from_list.is_none() { vec![room_id.clone()] } else { Vec::new() };
+    // 📞 The call that counts as the one nobody answered (calls.rs) is a
+    // whole one: it goes on from here, to the chain where that is asked. A
+    // computer is owed one such call when its record on the DHT is new, and
+    // one an hour where it was linked before. A dial that a room's list
+    // began and that ends here is not counted: it would use that call up,
+    // and put the hourly one off, with the chain never asked.
+    if nobody_answered && is_a_whole_call(&ask_for) {
+        hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
+    }
     let (room_id, from_list) = if ask_for.contains(&room_id) {
         (room_id, from_list)
     } else {
@@ -6169,12 +6297,30 @@ async fn broadcast_bridge_status(
     status: &str,
     detail: Option<&str>,
 ) {
-    let body = serde_json::json!({
+    broadcast_local_envelope(hub, room_id, "bridge", bridge_status_body(target_node_id, status, detail, false)).await;
+}
+
+/// The payload of a `bridge` status, as the game's page reads it
+/// (`noteBridgeEnvelope` in main.ts): the computer, where its dial stands
+/// (`dialing`, `connected` or `failed`), and what the node says of it.
+///
+/// 📞 `not_called` is the mark of a `failed` that no dial stands behind: the
+/// computer is not called for now (calls.rs), and a page that has just named
+/// it is told so ([`NamedOnStream`]). The page goes by the mark and not by
+/// the words of `detail`: it counts the computer as one that nobody answers
+/// for, and says nothing of a dial that failed, since none was made. The
+/// mark is left out everywhere else, so a dial's own report reads as it did,
+/// and a page from before the mark reads this one as a failed dial.
+fn bridge_status_body(target_node_id: &str, status: &str, detail: Option<&str>, not_called: bool) -> Vec<u8> {
+    let mut body = serde_json::json!({
         "target": target_node_id,
         "status": status,
         "detail": detail,
     });
-    broadcast_local_envelope(hub, room_id, "bridge", body.to_string().into_bytes()).await;
+    if not_called {
+        body["not_called"] = serde_json::Value::Bool(true);
+    }
+    body.to_string().into_bytes()
 }
 
 /// Push one node-authored envelope of a node-local `kind` (see
@@ -8028,19 +8174,15 @@ async fn write_bridge_status<W: AsyncWriteExt + Unpin>(
     target_node_id: &str,
     status: &str,
     detail: Option<&str>,
+    not_called: bool,
 ) -> Result<()> {
-    let body = serde_json::json!({
-        "target": target_node_id,
-        "status": status,
-        "detail": detail,
-    });
     let env = SsfEnvelope {
         v: 1,
         room: room_id.to_string(),
         kind: "bridge".to_string(),
         seq: 0,
         author: vec![],
-        payload: body.to_string().into_bytes(),
+        payload: bridge_status_body(target_node_id, status, detail, not_called),
         sig: None,
         iroh_node_id: None,
         iroh_relay_urls: None,

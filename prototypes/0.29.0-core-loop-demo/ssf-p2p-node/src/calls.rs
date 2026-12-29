@@ -42,6 +42,9 @@
 //! What is not held back: a computer that another one introduces (main.rs
 //! `meet`), one from a room's list (room_list.rs), and the holds of the chain
 //! (chia_watch.rs). The mesh's own repeat dial, the graft, goes by this rule.
+//! Nor are those counted as the call that nobody answered: that is a whole
+//! call, which goes on to the chain where the chain is asked, and a list's
+//! dial counts only where it does so (main.rs `is_a_whole_call`).
 //!
 //! What the rule cannot see: a computer that runs with the DHT off
 //! (`SSF_NO_DHT=1`) leaves no record. It calls as before itself, and is
@@ -200,7 +203,9 @@ fn span(time: Duration) -> String {
 }
 
 /// What a page is told of a computer that is not called for now, where it
-/// names it for the first time (main.rs `NamedOnStream`).
+/// names it for the first time (main.rs `NamedOnStream`). The words are for
+/// whoever reads them: the page goes by the mark that comes with them
+/// (main.rs `bridge_status_body`), since no dial stands behind this word.
 pub(crate) const NOT_CALLED: &str = "not called for now: nobody answered its last call, and its address record on the DHT says nothing new";
 
 /// Why a call to a computer may begin.
@@ -434,7 +439,8 @@ impl Calls {
     }
 
     /// The call to `target` ended and nobody answered. Its last attempt began
-    /// at `tried`.
+    /// at `tried`. A whole call: not a dial of a room's list that ends before
+    /// the chain is asked (main.rs `is_a_whole_call`).
     pub(crate) fn unanswered(&self, target: &PublicKey, tried: Instant, now: Instant) {
         if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
             known.vain = Some(Vain { tried, ended: now });
