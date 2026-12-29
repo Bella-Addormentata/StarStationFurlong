@@ -923,7 +923,7 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                         for (coin_hex, hint_hex, era, was, gone, standing) in verdicts {
                             match standing {
                                 WriteStanding::Confirmed { height, .. } if chia_lane::era_of(height) != era => {
-                                    println!("⛓️ ChiaHub knock: our knock confirmed at height {height}, outside era {era} — the host will not read it; forgotten, the next dial exhaustion knocks again");
+                                    println!("⛓️ ChiaHub knock: our knock confirmed at height {height}, outside era {era} — the host will not read it; forgotten, and {}", crate::chia_knock::ASKED_AGAIN);
                                     changed |= book.drop_sent(&coin_hex, &hint_hex);
                                 }
                                 WriteStanding::Confirmed { height, seen_at } => {
@@ -975,7 +975,7 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                     let again = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed)
                         && crate::chia_knock::knock_again(knock, knock_peak, keys)
                             .is_some_and(|req| crate::chia_knock::enqueue(&mut hub.knock_queue.lock().unwrap(), req));
-                    let next = if again { "knocking again" } else { "forgotten, the next dial exhaustion knocks again" };
+                    let next = if again { "knocking again".to_string() } else { format!("forgotten, and {}", crate::chia_knock::ASKED_AGAIN) };
                     println!("⛓️ ChiaHub knock: our knock on {} for room {} never landed — {why}; {next}", short(&knock.host), knock.room);
                 }
             }
@@ -1083,8 +1083,9 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
             // target's freshest presence when we hold its key, and, toward a
             // knocker, from the reply addresses its knock carried
             // ([`dialback_addrs`]): a knocker on its first visit hands out no
-            // key. With neither, iroh asks the DHT for the node id (the
-            // shipped posture for a bare id).
+            // key. After those come the addresses that a call to the target
+            // would go to (`crate::called_at`). iroh asks the DHT for the node
+            // id besides, whatever it is handed.
             // Only in a room this node still holds and still shares cards in
             // (a room gone public dials nobody back), never a linked target,
             // never past the room's hold slots. A boundary is planned (its
@@ -1113,9 +1114,12 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                     continue;
                 }
                 // Only a knocker's own knock says where to dial it back: when WE
-                // knocked, the host's listing is all we dial.
+                // knocked, the host's listing does, and it has none while its
+                // LIST ME is off. Then what the room's page named it with is
+                // all there is short of the DHT.
                 let said = if d.we_knocked { None } else { knock_reply.get(&d.target).map(|(issued_at, reply)| (*issued_at, reply.as_slice())) };
-                let addrs = dialback_addrs(node_cache.get(&d.target).map(|(_, f)| (f.record.issued_at, f.record.addrs.as_slice())), said);
+                let called_at = crate::called_at(&hub, &iroh_ep, &target_pub);
+                let addrs = dialback_addrs(node_cache.get(&d.target).map(|(_, f)| (f.record.issued_at, f.record.addrs.as_slice())), said, &called_at);
                 let source = if d.we_knocked { "knock rendezvous: we knocked" } else { "knock rendezvous: they knocked" };
                 if spawn_hold(&hub, &iroh_ep, &shared, &d.room, HoldCandidate { node_id: d.target.clone(), addrs }, source) {
                     planned.push(d);
@@ -1285,14 +1289,21 @@ fn spawn_hold(
 /// its first visit has no listing we can read (it hands out no contact key
 /// before it knows the room is private), and its knock's word is then all
 /// there is short of the DHT.
-fn dialback_addrs(listing: Option<(u64, &[String])>, knock: Option<(u64, &[SocketAddr])>) -> Vec<SocketAddr> {
+///
+/// 📞 Last come the addresses that a call to the target would go to
+/// (`called_at`: `crate::called_at`), in the places that are left. They reach
+/// a host with LIST ME off, of whom the chain says nothing, and who has no
+/// record on the DHT either: without them this side of the hold sends
+/// nothing, and our router stays shut to the host's side of it. While a
+/// computer was called for as long as it was named, those calls opened it.
+fn dialback_addrs(listing: Option<(u64, &[String])>, knock: Option<(u64, &[SocketAddr])>, called_at: &[SocketAddr]) -> Vec<SocketAddr> {
+    let public = |addrs: &[SocketAddr]| crate::chia_public_addrs(&addrs.iter().map(|addr| addr.to_string()).collect::<Vec<_>>());
     let knock_newer = matches!((listing, knock), (Some((listed_at, _)), Some((knocked_at, _))) if knocked_at > listed_at);
     let of_listing: Vec<SocketAddr> = listing.map(|(_, addrs)| crate::chia_public_addrs(addrs)).unwrap_or_default();
-    let of_knock: Vec<SocketAddr> =
-        knock.map(|(_, addrs)| crate::chia_public_addrs(&addrs.iter().map(|addr| addr.to_string()).collect::<Vec<_>>())).unwrap_or_default();
+    let of_knock: Vec<SocketAddr> = knock.map(|(_, addrs)| public(addrs)).unwrap_or_default();
     let (newer, older) = if knock_newer { (of_knock, of_listing) } else { (of_listing, of_knock) };
     let mut kept: Vec<SocketAddr> = Vec::new();
-    for addr in newer.into_iter().chain(older) {
+    for addr in newer.into_iter().chain(older).chain(public(called_at)) {
         if kept.len() == crate::CHIA_DIAL_ADDR_CAP {
             break;
         }
@@ -1441,32 +1452,32 @@ mod tests {
         let listing: Vec<String> = vec!["8.8.8.8:44442".into(), "[2001:4860:4860::8888]:44442".into(), "192.168.1.9:44442".into()];
         let knock = vec![sa("[2001:4860:4860::8844]:44452"), sa("8.8.8.8:44442"), sa("8.8.4.4:44452"), sa("10.0.0.7:44452"), sa("127.0.0.1:44452")];
         assert_eq!(
-            dialback_addrs(None, Some((50, &knock))),
+            dialback_addrs(None, Some((50, &knock)), &[]),
             vec![sa("[2001:4860:4860::8844]:44452"), sa("8.8.8.8:44442"), sa("8.8.4.4:44452")],
             "a first visit: the knock's public addresses, IPv6 first, never a LAN or loopback one"
         );
         assert_eq!(
-            dialback_addrs(Some((60, &listing)), Some((50, &knock))),
+            dialback_addrs(Some((60, &listing)), Some((50, &knock)), &[]),
             vec![sa("[2001:4860:4860::8888]:44442"), sa("[2001:4860:4860::8844]:44452"), sa("8.8.8.8:44442"), sa("8.8.4.4:44452")],
             "the listing newer: its addresses first within each family, the address they share once"
         );
         assert_eq!(
-            dialback_addrs(Some((50, &listing)), Some((60, &knock))),
+            dialback_addrs(Some((50, &listing)), Some((60, &knock)), &[]),
             vec![sa("[2001:4860:4860::8844]:44452"), sa("[2001:4860:4860::8888]:44442"), sa("8.8.8.8:44442"), sa("8.8.4.4:44452")],
             "the knock newer: its addresses first within each family"
         );
-        assert_eq!(dialback_addrs(Some((50, &listing)), Some((50, &knock))), dialback_addrs(Some((60, &listing)), Some((50, &knock))), "a tie goes to the listing");
-        assert_eq!(dialback_addrs(Some((50, &listing)), None), crate::chia_public_dial_addrs(&listing), "the listing alone: what a hold dialed before");
-        assert!(dialback_addrs(None, None).is_empty(), "neither: nothing to dial but the node id");
-        assert!(dialback_addrs(None, Some((50, &[]))).is_empty(), "a knock that carried none says nothing");
+        assert_eq!(dialback_addrs(Some((50, &listing)), Some((50, &knock)), &[]), dialback_addrs(Some((60, &listing)), Some((50, &knock)), &[]), "a tie goes to the listing");
+        assert_eq!(dialback_addrs(Some((50, &listing)), None, &[]), crate::chia_public_dial_addrs(&listing), "the listing alone: what a hold dialed before");
+        assert!(dialback_addrs(None, None, &[]).is_empty(), "neither: nothing to dial but the node id");
+        assert!(dialback_addrs(None, Some((50, &[])), &[]).is_empty(), "a knock that carried none says nothing");
         let many: Vec<SocketAddr> = (1..=12u8).map(|i| sa(&format!("8.8.{i}.8:44442"))).collect();
-        assert_eq!(dialback_addrs(None, Some((50, &many))).len(), 8, "capped as every hold's addresses are");
+        assert_eq!(dialback_addrs(None, Some((50, &many)), &[]).len(), 8, "capped as every hold's addresses are");
         // A listing cached from before an address change, full to the cap,
         // and a later knock that names where the knocker is now: the cap
         // cuts the older word, never the newer one.
         let full: Vec<String> = (1..=8u8).map(|i| format!("[2001:4860:4860::{i}]:44442")).collect();
         let moved = vec![sa("[2001:4860:4860::99]:44452"), sa("8.8.4.4:44452")];
-        let dial = dialback_addrs(Some((50, &full)), Some((60, &moved)));
+        let dial = dialback_addrs(Some((50, &full)), Some((60, &moved)), &[]);
         assert_eq!(dial.len(), 8);
         assert!(moved.iter().all(|addr| dial.contains(addr)), "both of the newer knock's addresses are dialed");
         assert_eq!(dial[0], moved[0], "its IPv6 address first");
@@ -1474,7 +1485,31 @@ mod tests {
         assert_eq!(dial[1..7], full[..6].iter().map(|s| sa(s)).collect::<Vec<_>>()[..], "the older listing fills the six places left");
         // The same two the other way round in time: the listing is the newer
         // word and fills the cap by itself.
-        assert_eq!(dialback_addrs(Some((60, &full)), Some((50, &moved))), full.iter().map(|s| sa(s)).collect::<Vec<_>>());
+        assert_eq!(dialback_addrs(Some((60, &full)), Some((50, &moved)), &[]), full.iter().map(|s| sa(s)).collect::<Vec<_>>());
+    }
+
+    /// 📞 The addresses a call would go to come after the target's own words,
+    /// each once, public ones only, and in the places that those leave. For a
+    /// host whose LIST ME is off they are all there is.
+    #[test]
+    fn a_dial_back_goes_last_to_where_a_call_would() {
+        let sa = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let called_at = vec![sa("8.8.4.4:44442"), sa("192.168.1.9:44442"), sa("[2001:4860:4860::8844]:44442"), sa("127.0.0.1:44442"), sa("8.8.8.8:44442")];
+        assert_eq!(
+            dialback_addrs(None, None, &called_at),
+            vec![sa("[2001:4860:4860::8844]:44442"), sa("8.8.4.4:44442"), sa("8.8.8.8:44442")],
+            "no listing and no knock of its own: these alone, never a LAN or loopback one"
+        );
+        let listing: Vec<String> = vec!["8.8.8.8:44442".into()];
+        assert_eq!(
+            dialback_addrs(Some((50, &listing)), None, &called_at),
+            vec![sa("[2001:4860:4860::8844]:44442"), sa("8.8.8.8:44442"), sa("8.8.4.4:44442")],
+            "the listing's first within its family, the address they share once"
+        );
+        let full: Vec<String> = (1..=8u8).map(|i| format!("[2001:4860:4860::{i}]:44442")).collect();
+        assert_eq!(dialback_addrs(Some((50, &full)), None, &called_at), dialback_addrs(Some((50, &full)), None, &[]), "a listing that fills the places leaves none");
+        let seven = &full[..7];
+        assert_eq!(dialback_addrs(Some((50, seven)), None, &called_at).last(), Some(&sa("[2001:4860:4860::8844]:44442")), "and one that leaves a place has it filled");
     }
 
     /// The reply addresses live as long as the book holds a read knock of

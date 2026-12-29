@@ -1162,16 +1162,16 @@ pub struct HubState {
     #[cfg(feature = "chia-read")]
     pub presence_publishing: std::sync::atomic::AtomicBool,
     /// #231 P6b: knocks the dial ladder asked for, waiting for the publisher
-    /// (one spend per tick): queued when the hold toward a contact failed,
-    /// drained by the heartbeat loop. RAM only — a knock not yet sent is
-    /// re-decided by the next dial anyway.
+    /// (one spend per tick): queued when the hold toward a contact failed, or
+    /// where a page names one that is not called for now
+    /// ([`knock_without_a_call`]), drained by the heartbeat loop. RAM only: a
+    /// knock not yet sent is asked for again anyway.
     #[cfg(feature = "chia-read")]
     pub knock_queue: Mutex<std::collections::VecDeque<chia_knock::KnockRequest>>,
     /// 🚪 The rooms a page said the player waits for, whose knock goes ahead
-    /// of this node's other writes, and the knocks a dial asked for while
-    /// LIST ME or the publisher was off, queued when LIST ME is on and a
-    /// page has the room open (`chia_knock::KnockAsks`). RAM only, like the
-    /// queue.
+    /// of this node's other writes, and the knocks asked for while LIST ME or
+    /// the publisher was off, queued when LIST ME is on and a page has the
+    /// room open (`chia_knock::KnockAsks`). RAM only, like the queue.
     #[cfg(feature = "chia-read")]
     pub knock_asks: Mutex<chia_knock::KnockAsks>,
     /// #231 P6b: the knock queue has a consumer — the heartbeat loop was
@@ -4347,9 +4347,11 @@ fn still_lacks(hub: &HubState, room_id: &str, peer: &PublicKey) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.remote_peers.contains_key(peer))
 }
 
-/// 📞 May a call begin to `target`, which a page or the mesh names in `room`
-/// and which is not linked (calls.rs)? `how` is what it is named with.
-fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
+/// 📞 May a call begin to `target`, which a page names in `room` and which is
+/// not linked there (calls.rs)? `how` is what it is named with. 🚪 Where none
+/// may, the knock that a call asks for at its end is asked for here
+/// ([`knock_without_a_call`]).
+fn may_call(hub: &SharedHub, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {
     #[cfg(feature = "chia-read")]
     let awaited = knock_awaited(hub, room);
     #[cfg(not(feature = "chia-read"))]
@@ -4357,7 +4359,12 @@ fn may_call(hub: &HubState, target: PublicKey, room: &str, how: impl FnOnce() ->
         let _ = room;
         false
     };
-    hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some()
+    let may = hub.calls.ask(target, std::time::Instant::now(), awaited, how).is_some();
+    #[cfg(feature = "chia-read")]
+    if !may {
+        knock_without_a_call(hub, room, &target.to_string());
+    }
+    may
 }
 
 /// 📞 Whether the computer `peer` is still looked for in `room_id`
@@ -4909,14 +4916,19 @@ fn a_page_has_open(room: &Room) -> bool {
     room.local_connections.keys().any(chia_rooms::cap_source_is_local)
 }
 
+/// 🚪 Whether the computer `target` can be knocked on in `room`: the room uses
+/// cards, and the target's is held, since a knock is sealed to it.
+#[cfg(feature = "chia-read")]
+fn takes_a_knock(hub: &HubState, room: &str, target: &str) -> bool {
+    let uses_cards = hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards());
+    uses_cards && hub.peers.lock().unwrap().card_keys_of(target).is_some()
+}
+
 /// 🚪 Whether the player waits for `room` ([`knock_awaited`]) and the computer
-/// `target` can be knocked on there: the room uses cards, and the target's is
-/// held, since a knock is sealed to it.
+/// `target` can be knocked on there ([`takes_a_knock`]).
 #[cfg(feature = "chia-read")]
 fn waits_for_a_knock_on(hub: &HubState, room: &str, target: &str) -> bool {
-    knock_awaited(hub, room)
-        && hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards())
-        && hub.peers.lock().unwrap().card_keys_of(target).is_some()
+    knock_awaited(hub, room) && takes_a_knock(hub, room, target)
 }
 
 /// 🚪 The rooms the player waits for whose pass names the computer `target` by
@@ -4980,22 +4992,19 @@ pub(crate) fn rooms_open_here(hub: &HubState) -> std::collections::HashSet<Strin
     hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()
 }
 
-/// 🚪 Keep a knock rung 6 could not queue, LIST ME or the SSF wallet being
+/// 🚪 Keep a knock that could not be queued, LIST ME or the SSF wallet being
 /// off, for the publisher's first tick with both on and the room open in
 /// the game (`chia_knock::KnockAsks::keep`,
-/// `chia_publish::queue_kept_knocks`), and what the log says of it. Only where this run can come to write a knock:
-/// a build that only reads the chain never does, and neither does a run
-/// with the watcher off (`SSF_CHIA_WATCH=0`), which is set for the whole
-/// run. There the request is dropped, as it always was.
+/// `chia_publish::queue_kept_knocks`), and what the log says of it: nothing
+/// where the same one is kept already, since the log has said it then. A
+/// build that only reads the chain never comes to write one, and neither does
+/// a run with the watcher off (`SSF_CHIA_WATCH=0`), which is set for the whole
+/// run. There it is kept for the log's sake alone, and nobody takes it up.
 #[cfg(feature = "chia-read")]
-fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> &'static str {
-    #[cfg(feature = "chia-publish")]
-    if chia_watch::watch_enabled() {
-        hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());
-        return "not queued; kept for half an hour, and queued once LIST ME and the SSF wallet are on while the game has that room open";
-    }
-    let _ = (hub, req);
-    "not queued"
+fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> Option<&'static str> {
+    let new = hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());
+    let queued_later = cfg!(feature = "chia-publish") && chia_watch::watch_enabled();
+    new.then_some(if queued_later { "not queued; kept for half an hour, and queued once LIST ME and the SSF wallet are on while the game has that room open" } else { "not queued" })
 }
 
 /// 📖 Whether LIST ME is on for the process's network (chia_listing.rs),
@@ -5029,10 +5038,13 @@ fn list_me_on(hub: &SharedHub) -> bool {
 /// queued while the player's LIST ME is off for this network
 /// (chia_listing.rs), which is asked at each dial, a knock being a Phone Book
 /// write; the log says that instead ([`no_knock_reason`]). 🚪 The request is
-/// kept for half an hour then, where this run can come to write one
-/// ([`keep_knock`]), so a player who turns LIST ME on after this dial need not
-/// wait for a later one to fail as well. Nothing is written while it is off. A
-/// lobby dish with no mojo ready is the publisher's to report.
+/// kept for half an hour then ([`keep_knock`]), so a player who turns LIST ME
+/// on after this dial need not wait for a later one to fail as well. Nothing
+/// is written while it is off. A lobby dish with no mojo ready is the
+/// publisher's to report.
+///
+/// 📞 Asked too while no call to the computer begins, by a page's naming of it
+/// ([`knock_without_a_call`]).
 #[cfg(feature = "chia-read")]
 fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
     if !hub.chia_rooms.lock().unwrap().get(room).is_some_and(|cap| cap.may_use_cards()) {
@@ -5043,10 +5055,11 @@ fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
     let publishing = hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed);
     if !publishing || !list_me_on(hub) {
         let (why, detail) = no_knock_reason(chia_network::net(), publishing);
-        let kept = keep_knock(hub, req);
-        println!(
-            "⛓️ ChiaHub rung-6: {target} unreachable by every path — a knock through the chain for room {room} would reach it, but this node cannot write one: {why} ({kept})"
-        );
+        if let Some(kept) = keep_knock(hub, req) {
+            println!(
+                "⛓️ ChiaHub rung-6: {target} unreachable by every path — a knock through the chain for room {room} would reach it, but this node cannot write one: {why} ({kept})"
+            );
+        }
         return Some(detail);
     }
     if chia_knock::enqueue(&mut hub.knock_queue.lock().unwrap(), req) {
@@ -5055,6 +5068,48 @@ fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {
         );
     }
     Some("no route; knocking through the chain".to_string())
+}
+
+/// 📞 A page names the computer `target` in `room`, and no call to it begins
+/// (calls.rs): the knock on it is asked for here, once in ten minutes for each
+/// room and computer (`chia_knock::KnockAsks::held_is_due`), where the page's
+/// room uses cards and the computer's is held.
+///
+/// A knock is asked for at the end of a call that nobody answered
+/// ([`dial_peer_inner`]). While a computer was called for as long as it was
+/// named, whatever a knock still waited for had come by the end of some later
+/// call. Now that the calls end, these would bring none:
+/// - LIST ME or the SSF wallet turned on, or the computer's card come, more
+///   than half an hour after the last call (`chia_knock::KEPT_FOR_SECS`);
+/// - another room of the same computer opened: the calls go by the computer, a
+///   knock is for a room, and the last call may have been for a public one,
+///   where nobody is knocked on;
+/// - a knock given up after its tries, or confirmed outside its era
+///   (`chia_knock::ASKED_AGAIN`);
+/// - the next era, on a node that runs for more than a week.
+///
+/// The computer has been called: it is held back since nobody answered its last
+/// call, which began after a look at its address record. No more knocks come of
+/// it than did of the calls: one for each host and era
+/// (`chia_knock::KnockBook::knocked_this_era`), and none while LIST ME is off.
+/// While Chia is off on this computer nothing is asked for, as at the end of a
+/// call. The page is told nothing of it here: it has heard that the computer is
+/// not called ([`tell_owed`]).
+///
+/// Only a page's naming asks, not the mesh's (its graft): it looks for further
+/// neighbors in a room that somebody has let this computer into.
+#[cfg(feature = "chia-read")]
+fn knock_without_a_call(hub: &SharedHub, room: &str, target: &str) {
+    if chia_strict::strict() || !takes_a_knock(hub, room, target) || !hub.knock_asks.lock().unwrap().held_is_due(room, target, chia_knock::Moment::now()) {
+        return;
+    }
+    // Knocked on in this era already, by the book: the publisher would drop
+    // the request, and the log would say that one is queued.
+    let era = hub.chia_peak.lock().unwrap().fresh(chia_resolve::unix_now()).map(chia_lane::era_of);
+    if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(target, era)) {
+        return;
+    }
+    ask_for_knock(hub, room, target);
 }
 
 #[cfg(all(test, feature = "chia-read"))]
@@ -5173,6 +5228,14 @@ fn ruled_out_for(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) ->
         std::collections::HashSet::new()
     };
     not_there::RuledOut::new(not_there::Mine::of(iroh_ep), others)
+}
+
+/// 🚪 The addresses that a call to the computer `target` would go to (calls.rs
+/// `known_at`), without those it cannot be at ([`ruled_out_for`]): for the
+/// holds that a knock sets (chia_watch.rs `dialback_addrs`).
+#[cfg(feature = "chia-read")]
+pub(crate) fn called_at(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) -> Vec<SocketAddr> {
+    ruled_out_for(hub, iroh_ep, target).left(&hub.calls.known_at(target))
 }
 
 /// What came of an attempt that had nowhere to go ([`nowhere_to_go`]).
@@ -10287,9 +10350,10 @@ async fn turn_lane(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Valu
 /// (chia_listing.rs): the switch saves it and answers, and the node says its
 /// line. Turned off, the knocks rung 6 queued and the publisher has not yet
 /// written are dropped, and so are those it kept for a turn of this switch
-/// (`chia_knock::KnockAsks`): the player's word covers them too, and a later
-/// dial decides anew (both are in memory only). A build that only reads the
-/// chain has no switch.
+/// (`chia_knock::KnockAsks`): the player's word covers them too. While the
+/// game names such a computer its knock is asked for anew, and kept for the
+/// next turn to on ([`knock_without_a_call`]; all of it is in memory only). A
+/// build that only reads the chain has no switch.
 fn turn_listing(hub: &SharedHub, on: bool) -> (&'static str, serde_json::Value) {
     #[cfg(feature = "chia-publish")]
     {

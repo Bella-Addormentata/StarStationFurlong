@@ -487,6 +487,23 @@ impl Calls {
         self.book.lock().unwrap().known.get(target).and_then(|known| known.look.as_ref()).map(|look| look.addrs.clone()).unwrap_or_default()
     }
 
+    /// 🚪 Every address that this computer knows `target` by: where the latest
+    /// record that a look saw says it is ([`Calls::found`]), then those it was
+    /// last named with. For the holds that a knock sets (chia_watch.rs), which
+    /// know of the addresses on the chain alone: while a computer was called
+    /// for as long as it was named, its calls went to these at the same time.
+    #[cfg(feature = "chia-read")]
+    pub(crate) fn known_at(&self, target: &PublicKey) -> Vec<SocketAddr> {
+        let mut addrs = self.found(target);
+        let named = self.book.lock().unwrap().known.get(target).and_then(|known| known.named.as_ref().map(|(_, how)| how.addrs.clone())).unwrap_or_default();
+        for addr in named.iter().filter_map(|addr| addr.parse::<SocketAddr>().ok()) {
+            if !addrs.contains(&addr) {
+                addrs.push(addr);
+            }
+        }
+        addrs
+    }
+
     /// The computers whose record a look is due at now, the one that waited
     /// longest first: none where the last look began less than
     /// [`Times::gap`] ago, or there is no DHT client.
@@ -739,6 +756,8 @@ mod tests {
         // from before: the looks have seen it, and it says nothing.
         assert_eq!(look(&calls, &x, record(100), late + 13 * MIN), None);
         assert_eq!(calls.found(&x), [at("198.51.100.4:44442")], "where the last look's record says it is");
+        #[cfg(feature = "chia-read")]
+        assert_eq!(calls.known_at(&x), [at("198.51.100.4:44442"), at("203.0.113.7:44442")], "and then where it was last named, each once");
         // An earlier one that no look has seen: the computer may be back with
         // its clock put back. One call, and that record is known from then on.
         assert_eq!(look(&calls, &x, record(50), late + 14 * MIN), Some(how("a")));

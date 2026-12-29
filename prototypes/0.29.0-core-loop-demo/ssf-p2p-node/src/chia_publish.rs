@@ -4245,8 +4245,8 @@ pub const BEACON_MARK_FILE: &str = "beacon_mark.json";
 /// ([`date_beacon_push`]).
 pub const BEACON_PUSHED_FILE: &str = "beacon_pushed.json";
 /// Attempts of a knock that failed to leave before the request is dropped;
-/// the next dial exhaustion queues it again. A knock is written from its
-/// own burner key K(h) (stage 4 design §5.2),
+/// it is asked for again later (`crate::chia_knock::ASKED_AGAIN`). A knock is
+/// written from its own burner key K(h) (stage 4 design §5.2),
 /// and one that only waits ([`is_typed_wait`]: K(h)'s spend in flight or
 /// settling, its listing cut short, no dish coin ready, the edition's gifts
 /// all given, the lease not parking, the chain unread, or busy or slow
@@ -4650,10 +4650,11 @@ fn knock_failed(mut req: KnockRequest, e: &anyhow::Error, now: Instant, queue: &
         queue.push_back(req);
     } else {
         eprintln!(
-            "⛓️ ChiaHub knock: knock on {} for room {} failed {} times: {e:#} — dropped; the next dial exhaustion asks again",
+            "⛓️ ChiaHub knock: knock on {} for room {} failed {} times: {e:#} — dropped, and {}",
             short(&req.host),
             req.room,
-            req.attempts
+            req.attempts,
+            crate::chia_knock::ASKED_AGAIN
         );
     }
 }
@@ -4701,9 +4702,9 @@ fn knock_dropped_line(req: &KnockRequest, e: &anyhow::Error) -> Option<String> {
 
 /// The hosts this run found its own knock already written to in one era
 /// (`claim_write::AlreadyKnocked`, stage 4 design §9), so that the knock arm
-/// skips them for the rest of that era ([`knock_skipped`]): the next dial
-/// exhaustion queues the knock again, and without this each one would read
-/// K(h)'s coins again only to find the same answer. It is per host,
+/// skips them for the rest of that era ([`knock_skipped`]): the knock is asked
+/// for again (`crate::chia_knock::ASKED_AGAIN`), and without this each request
+/// would read K(h)'s coins again only to find the same answer. It is per host,
 /// whatever the room, as the knock book's rule of one knock per host per era
 /// is (`KnockBook::knocked_this_era`, §5.2). RAM only, like the queue: a
 /// restart reads the key's coins once more. It holds one era at a time, and
@@ -5705,7 +5706,7 @@ fn awaited_knocks(hub: &crate::SharedHub, found: &ChainKnocked, era: u64) -> Awa
     AwaitedKnocks::of(&queued, &to_come)
 }
 
-/// 🚪 Queue the knocks a dial asked for while this node could write none,
+/// 🚪 Queue the knocks that were asked for while this node could write none,
 /// LIST ME or the SSF wallet being off (`chia_knock::KnockAsks::keep`):
 /// called by the heartbeat at a tick with LIST ME on, so the first tick
 /// after the player turns it on, or after the publisher starts with it
@@ -5717,13 +5718,15 @@ fn awaited_knocks(hub: &crate::SharedHub, found: &ChainKnocked, era: u64) -> Awa
 /// was not knocked on this era, the two are not linked meanwhile). The
 /// count queued.
 fn queue_kept_knocks(hub: &crate::SharedHub) -> usize {
-    let open = crate::rooms_open_here(hub);
-    let kept = hub.knock_asks.lock().unwrap().take_kept(crate::chia_knock::Moment::now(), |room| open.contains(room));
     // Without the watcher a written knock is never judged or dialed on,
-    // so none is queued (`crate::start_publisher`), a kept one neither.
+    // so none is queued (`crate::start_publisher`), a kept one neither. It is
+    // left where it is: the log has said of it that it is not queued, and
+    // says so again once it is new (`crate::keep_knock`).
     if !hub.knock_publishing.load(std::sync::atomic::Ordering::Relaxed) {
         return 0;
     }
+    let open = crate::rooms_open_here(hub);
+    let kept = hub.knock_asks.lock().unwrap().take_kept(crate::chia_knock::Moment::now(), |room| open.contains(room));
     let mut queue = hub.knock_queue.lock().unwrap();
     kept.into_iter().map(|req| crate::chia_knock::enqueue(&mut queue, req)).filter(|queued| *queued).count()
 }
@@ -6882,17 +6885,18 @@ pub async fn heartbeat_loop(
         // what the listing's and the knocks' writers below are handed; with
         // none, neither arm runs. The knocks rung 6 queued before a turn to
         // off are dropped with it (the route drops them too): the player's
-        // word covers them, and a later dial decides anew.
+        // word covers them, and one asked for later is kept for the next turn
+        // to on.
         let listed: Option<crate::chia_listing::Listed> = hub.list_me.listed();
         if listed.is_none() {
             hub.knock_queue.lock().unwrap().clear();
         } else {
-            // 🚪 On, and this run writes: the knocks a dial asked for while
-            // it was off, or while no publisher ran, are queued now, for
-            // the rooms the game has open ([`queue_kept_knocks`]).
+            // 🚪 On, and this run writes: the knocks asked for while it was
+            // off, or while no publisher ran, are queued now, for the rooms
+            // the game has open ([`queue_kept_knocks`]).
             let kept = queue_kept_knocks(&hub);
             if kept > 0 {
-                println!("⛓️ ChiaHub knock: {kept} knock(s) a dial asked for before this node could write one are queued now");
+                println!("⛓️ ChiaHub knock: {kept} knock(s) asked for before this node could write one are queued now");
             }
         }
         let findable = findable_now(listed.as_ref(), may_list);
@@ -7150,8 +7154,8 @@ pub async fn heartbeat_loop(
                 // the dial that may end in one still runs
                 // ([`AwaitedKnocks`]). The queue is read here and not at the
                 // tick's start (`knock_waiting`): the lookups above take
-                // seconds, and a knock a dial asked for during them waits as
-                // any other does.
+                // seconds, and a knock asked for during them waits as any
+                // other does.
                 let waited_for = awaited_knocks(&hub, &chain_knocked, era);
                 behind_a_knock = waited_for.any;
                 let due = listing_due(step, retry_ok, paused) && !waited_for.any;

@@ -129,7 +129,9 @@
 //! comes, on a DHT of this computer's own, and the node's times run sixty
 //! times as fast. Each is called once. When nobody answered, no call begins
 //! again, however often the page names them: the node looks at their address
-//! records instead. A computer of the room that says one of them is in the
+//! records instead. None begins either for a private room whose page names the
+//! one that is off, and the knock on it is asked for there without a call. A
+//! computer of the room that says one of them is in the
 //! room is still heard, and that one is dialed. Then the one that was off
 //! starts and puts its record on the DHT: the node's next look sees it, and
 //! the two are linked.
@@ -147,14 +149,15 @@
 //! well: that room's list names their computer, which does not have the room, so
 //! the chain is not asked for it.
 //!
-//! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`),
-//! no Mainline DHT (where one node looks for another by its id, as in the tests
-//! of the list, they join one made of eight nodes in the test itself), no
-//! mDNS, no public-address echo and no relay, and the dial's one address is
-//! loopback. Where the nodes have such a DHT they also ask the local network's
-//! router for a port (UPnP, src/port_map.rs), as they do for a player, and
-//! elsewhere `SSF_EXTERNAL_ADDRS=off` keeps them from it. The test's own
-//! `SSF_*` variables are not passed on to the nodes.
+//! Nothing outside this computer is spoken to: no Chia (`SSF_NO_CHIA_LANE=1`;
+//! the one node that has it on knows one full node, a socket of the test's that
+//! says nothing), no Mainline DHT (where one node looks for another by its id,
+//! as in the tests of the list, they join one made of eight nodes in the test
+//! itself), no mDNS, no public-address echo and no relay, and the dial's one
+//! address is loopback. Where the nodes have such a DHT they also ask the local
+//! network's router for a port (UPnP, src/port_map.rs), as they do for a
+//! player, and elsewhere `SSF_EXTERNAL_ADDRS=off` keeps them from it. The
+//! test's own `SSF_*` variables are not passed on to the nodes.
 //!
 //! The two nodes take the HTTP API's two ports (127.0.0.1:8080 and 8081), as
 //! tests/strict_lane.rs's node takes the first of them: cargo runs one test
@@ -1761,6 +1764,11 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 ///    was not its room's, and it heard nothing of its end. What they are told
 ///    is `failed` with the mark that no dial stands behind it, which the end
 ///    of a real call does not carry.
+///    🚪 That other room is a private one: its page is handed the room's key and
+///    the card of the computer that is off, as an invite carries them. The calls
+///    go by the computer, so none begins for this room either. A knock is for a
+///    room, and was asked for at the end of a call alone: it is asked for at the
+///    page's naming now, once.
 /// 2. Another computer of the room says that the one that never comes is in
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
@@ -1770,11 +1778,26 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (node_dir, back_dir) = (Scratch::new("looks"), Scratch::new("back"));
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
     // The computer that is off for now. Its id is a real one: its node is
     // started once with no DHT, so that it leaves no record there, and stopped.
+    // Its page is in a private room meanwhile, and is handed the computer's
+    // card, which the invites to that room carry.
+    let private_key = [0x60; 32];
+    let mut card: Option<Value> = None;
     let back_id = {
         let mut back = Node::start(&back_dir, "the node that is off");
-        fingerprint(back.http_port(&back_dir), "the node that is off").node_id
+        let back_fp = fingerprint(back.http_port(&back_dir), "the node that is off");
+        if cfg!(feature = "chia-read") {
+            card = runtime.block_on(async {
+                let mut page = Page::open_in(ELSEWHERE, "the page of the computer that is off", &back_fp).await;
+                page.ask(None).await;
+                page.hand(&private_key, json!({ "publicRoom": false, "listed": false })).await;
+                page.hear(LINK_BOUND, |h| h.kind() == "card").await.and_then(|heard| serde_json::from_slice(&heard.payload()).ok())
+            });
+            assert!(card.is_some(), "the page of the computer that is off was not handed its card. Its node's log ends:\n{}", tail(&back_dir.log()));
+        }
+        back_fp.node_id
     };
     let never_id = iroh::SecretKey::from_bytes(&[0x4e; 32]).public().to_string();
     /// How long a call may take that nobody answers: eight attempts, each as
@@ -1789,11 +1812,15 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
     const BACK_BOUND: Duration = Duration::from_secs(45);
     let failure = |what: &str| -> String { format!("{what}\n── the node, last lines ──\n{}", tail(&node_dir.log())) };
 
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
     runtime.block_on(async {
         let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
         let way_in = Some(dht.bootstrap[0].as_str());
-        let mut node = Node::start_with(&node_dir, "the node", way_in, &[("SSF_CALLS_TEST_SPEED", "60")]);
+        // Chia is on in this node, for the knock. The only full node it knows
+        // is a socket of this test's, which says nothing.
+        let mute = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a mute full node");
+        let full_node = mute.local_addr().expect("its address").to_string();
+        let more = [("SSF_CALLS_TEST_SPEED", "60"), ("SSF_NO_CHIA_LANE", "0"), ("SSF_CHIA_PIN_ONLY", "1"), ("SSF_CHIA_PEERS", full_node.as_str())];
+        let mut node = Node::start_with(&node_dir, "the node", way_in, &more);
         let node_fp = fingerprint(node.http_port(&node_dir), "the node");
         let named = [back_id.as_str(), never_id.as_str()];
         let status = |h: &Heard, wanted: &str| h.dial_status().is_some_and(|(status, target)| status == wanted && target == back_id);
@@ -1848,8 +1875,28 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
             let again = page.naming(&named, SECOND_WORD, |h| h.dial_status().is_some()).await;
             assert!(again.is_none(), "{}", failure(&format!("{} was told a second time: {:?}", page.who, again.map(|h| h.line()))));
         }
-        elsewhere.leave();
         late_page.leave();
+
+        // 🚪 The other room is a private one, and its page is handed the key
+        // and the card of the computer that is off. No call was made for this
+        // room, and none begins: the knock is asked for at the page's naming.
+        // The page is told no more than it was. This build only reads the
+        // chain, so what the node says is that it cannot write one, and it
+        // says so once, however often the page names the computer.
+        if let Some(card) = card {
+            elsewhere.hand(&private_key, json!({ "publicRoom": null, "memberCards": [card], "passPrivate": true, "listed": false })).await;
+            let told = elsewhere.naming(&named[..1], QUIET, |h| h.dial_status().is_some()).await;
+            assert!(told.is_none(), "{}", failure(&format!("the page of the private room was told of a call to the computer that is off: {:?}", told.map(|h| h.line()))));
+            let log = node_dir.text();
+            let asked = |room: &str| log.matches(&format!("ChiaHub rung-6: {back_id} unreachable by every path — a knock through the chain for room {room} would reach it")).count();
+            assert_eq!(
+                (asked(ELSEWHERE), asked(ROOM)),
+                (1, 0),
+                "{}",
+                failure(&format!("how often the knock on the computer that is off was asked for in the private room, and in the room it was called for, whose key the node does not have. The page of the private room heard:\n{}", elsewhere.passed()))
+            );
+        }
+        elsewhere.leave();
 
         // 2. A computer of the room says that the one that never comes is in
         // the room: that is dialed, whatever its last call came to.
