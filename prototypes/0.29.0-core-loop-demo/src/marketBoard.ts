@@ -377,16 +377,22 @@ function signTerms(terms: Terms, days: number, last?: Signed): ListResult {
 /** List something for so many days. */
 export const listOnBoard = (terms: Terms, days: number): ListResult => signTerms(terms, days);
 
-/** …change that, or let it stand for so many days from now on… (Only once the board is read: they
- *  may have changed it at another computer, and what is signed here has to come after that.) */
-export function relist(id: string, terms: Terms, days: number): ListResult {
+/** …change this revision of it, or let it stand for so many days from now on… (Only once the board is
+ *  read: they may have changed it at another computer, and what is signed here has to come after that.) */
+export function relist({ id, rev }: Pick<Listing, 'id' | 'rev'>, terms: Terms, days: number): ListResult {
   if (!session?.whole) return { ok: false, error: 'THE BOARD IS NOT OPEN YET.' };
   const last = myEntries().find((entry) => entry.id === id);
   if (!last || !isOpen(last)) return { ok: false, error: 'THAT LISTING IS OVER.' };
+  // (Some of it was sold meanwhile, perhaps, and the seller goes by what it was before.)
+  if (last.rev !== rev) return { ok: false, error: 'IT IS NOT WHAT IT WAS A MOMENT AGO. LOOK AT IT AGAIN.' };
   // (What was sold of it is counted in its room, in units of that good.)
   const was = asListing(last);
   if (was && (was.place.room !== terms.place.room || was.good !== terms.good)) return { ok: false, error: 'IT STAYS WHAT IT IS, AND WHERE. LIST ANYTHING ELSE ANEW.' };
-  return signTerms(terms, days, last);
+  if (last.until > Date.now()) return signTerms(terms, days, last);
+  // Its day has come, so it is listed anew: who knows how much was sold of the old one by then.
+  const result = signTerms(terms, days);
+  if (result.ok) endListing(id, 'back');
+  return result;
 }
 
 /** …or have only so many units on this revision of it, once so many were `sold` by now: until the same

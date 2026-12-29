@@ -116,7 +116,7 @@ export interface Listing extends Terms {
   from: number;
   until: number;
   /** Units that were sold of it before this revision, as far as its seller had heard: any more than
-   *  that come off `units` (stall.ts). */
+   *  that come off `units` (stall.ts). (An entry says so only where there were any.) */
   sold: number;
 }
 
@@ -240,7 +240,7 @@ const named = (place: Spot): Spot => ({
 /** The entry that lists this. */
 export function listingEntry(head: Pick<Entry, 'seller' | 'id' | 'rev' | 'from' | 'until'> & { sold?: number }, name: string, terms: Terms, sign: Signer): Signed {
   const { seller, id, rev, from, until, sold = 0 } = head;
-  return signed({ v: 1, seller, id, rev, from, until, sold, state: 'open', name: peerName(name, MAX_NAME, 'Clone'), ...terms, place: named(terms.place) }, sign);
+  return signed({ v: 1, seller, id, rev, from, until, ...(sold > 0 && { sold }), state: 'open', name: peerName(name, MAX_NAME, 'Clone'), ...terms, place: named(terms.place) }, sign);
 }
 
 /** The entry that ends a listing for good. It stands as long as an entry can, and so for longer than
@@ -249,17 +249,18 @@ export function endingEntry({ seller, id, rev }: Entry, how: 'sold' | 'back', no
   return signed({ v: 1, seller, id, rev: rev + 1, from: now, until: now + LONGEST, state: how }, sign);
 }
 
-const LISTED = ['v', 'seller', 'id', 'rev', 'from', 'until', 'sold', 'state', 'sig', 'name', ...TERMS];
+const LISTED = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'name', ...TERMS];
 
 /** The listing in an entry, or null for one that this version of the game can't read. */
 export function asListing(entry: Signed): Listing | null {
-  if (!hasJust(entry, LISTED) || entry.v !== 1 || !isOpen(entry) || !isText(entry.name, 2 * MAX_NAME)) return null;
+  const { sold = 0, ...rest } = entry;
+  if (!hasJust(rest, LISTED) || entry.v !== 1 || !isOpen(entry) || !isText(entry.name, 2 * MAX_NAME)) return null;
   const terms = Object.fromEntries(TERMS.map((field) => [field, entry[field]]));
-  if (termsProblem(terms) !== null || !Number.isSafeInteger(entry.sold) || (entry.sold as number) < 0) return null;
+  if (termsProblem(terms) !== null || !Number.isSafeInteger(sold) || (sold as number) < 0) return null;
   const { side, good, units, price, least, region, place } = terms as unknown as Terms;
   const { seller, id, rev, from, until, name } = entry;
   return {
-    seller, id, rev, from, until, sold: entry.sold as number, name: peerName(name, MAX_NAME, 'Clone'), side, good, units, price: { ...price }, least, region,
+    seller, id, rev, from, until, sold: sold as number, name: peerName(name, MAX_NAME, 'Clone'), side, good, units, price: { ...price }, least, region,
     place: named(place),
   };
 }

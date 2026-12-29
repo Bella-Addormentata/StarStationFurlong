@@ -105,12 +105,13 @@ async function story(seed: number, log: string[]): Promise<void> {
   };
 
   for (let step = 0; step < STEPS; step++) {
-    const who = one(all);
-    const name = `${who.name}${all.indexOf(who)}`;
     const act = pick(26);
+    // (It is whoever has something to fetch who does that, if anybody has.)
+    const who = one([9, 10].includes(act) ? [all.filter((other) => other.as(({ deal }) => oreTotal(deal.paidHere())) > 0), all].find((some) => some.length > 0)! : all);
+    const name = `${who.name}${all.indexOf(who)}`;
     const mine = mineOf(who);
     // Whatever they do next in this room, it never hears of it.
-    const cut = pick(10) === 0 ? { doc: Y.encodeStateAsUpdate(who.rooms.get(who.room)!), room: who.room } : null;
+    const cut = pick([9, 10].includes(act) ? 3 : 10) === 0 ? { doc: Y.encodeStateAsUpdate(who.rooms.get(who.room)!), room: who.room } : null;
     if (act < 2 && mine.length < 3) {
       const holds = Object.fromEntries(Array.from({ length: 2 }, () => [one(KINDS), 1 + pick(24)])) as Partial<Record<CargoKind, number>>;
       if (!cut) {
@@ -125,7 +126,7 @@ async function story(seed: number, log: string[]): Promise<void> {
         const good = one(kinds);
         const [pay, each] = [1 + pick(3), 1 + pick(3)];
         const units = each * (1 + pick(Math.max(1, Math.floor((has.ore[good] ?? 0) / each))));
-        const against = one((pick(3) === 0 ? KINDS : ORES.slice(0, 4)).filter((kind) => kind !== good));
+        const against = one((pick(3) > 0 ? ORES.slice(0, 4) : isPart(good) ? KINDS.filter(isPart) : KINDS).filter((kind) => kind !== good));
         const done = who.as(({ market }) => {
           const price = market.priceOf(against, pay, each);
           return who.game.market.listOnBoard({ side: 'sell', good, units, price, least: pick(4) === 0 ? units : price.for, region: 'planet-sovereign', place: { room: who.room, roomName: who.room, station: 'dock', stationName: 'Dock' } }, 1 + pick(7));
@@ -147,15 +148,16 @@ async function story(seed: number, log: string[]): Promise<void> {
       // They ask for something else for it, or put more or less of it on sale.
       const open = who.as(({ market }) => who.game.market.myEntries().flatMap((entry) => market.asListing(entry) ?? []));
       if (open.length > 0) {
-        const { id, side, good, sold, region, place } = one(open);
+        const { id, rev, side, good, sold, region, place } = one([open.filter((listing) => listing.sold > 0), open].find((some) => some.length > 0)!);
         const [pay, each] = [1 + pick(3), 1 + pick(3)];
         const [units, against] = [each * (1 + pick(12)), one(ORES.slice(0, 4).filter((kind) => kind !== good))];
-        const { ok } = who.as(({ market }) => {
+        const done = who.as(({ market }) => {
           const price = market.priceOf(against, pay, each);
-          return who.game.market.relist(id, { side, good, units, price, least: price.for, region, place }, 1 + pick(7));
+          return who.game.market.relist({ id, rev }, { side, good, units, price, least: price.for, region, place }, 1 + pick(7));
         });
-        if (ok) {
-          offered.get(id)!.add(units + sold);
+        if (done.ok) {
+          if (done.id === id) offered.get(id)!.add(units + sold);
+          else offered.set(done.id, new Set([units]));
           log.push(`${name} changes ${id}, of which ${sold} were sold, to ${units} for ${pay} ${against} each ${each}`);
           note('changed');
         }

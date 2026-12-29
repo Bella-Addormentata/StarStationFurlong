@@ -263,7 +263,7 @@ interface Draft {
   least: string;
   days: number;
   /** The listing that this changes, if it isn't a new one, and the place it has. */
-  changes: Pick<Listing, 'id' | 'place' | 'region' | 'good' | 'units'> | null;
+  changes: Pick<Listing, 'id' | 'rev' | 'place' | 'region' | 'good' | 'units'> | null;
 }
 
 const newDraft = (): Draft => ({ side: 'sell', good: null, units: '', against: null, pay: '1', each: '1', inParts: true, least: '', days: 3, changes: null });
@@ -558,7 +558,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const terms = now();
       if (typeof terms === 'string') return;
       const { changes } = draft;
-      done(changes ? relist(changes.id, terms, draft.days) : listOnBoard(terms, draft.days), changes ? 'CHANGED.' : 'LISTED.');
+      done(changes ? relist(changes, terms, draft.days) : listOnBoard(terms, draft.days), changes ? 'CHANGED.' : 'LISTED.');
     });
     const done = (result: ListResult, words: string): void => {
       if (!result.ok) return void write(say, (problem = result.error));
@@ -615,7 +615,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         const isOver = one.until <= Date.now();
         draft = {
           side: one.side, good: one.good, units: String(one.units), against: one.price.good, pay: String(one.price.pay), each: String(one.price.for),
-          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, place: one.place, region: one.region, good: one.good, units: one.units },
+          inParts: one.least < one.units, least: String(one.least), days: 3, changes: { id: one.id, rev: one.rev, place: one.place, region: one.region, good: one.good, units: one.units },
         };
         if (isOver) said = '';
         [at, good, open] = ['sell', null, null];

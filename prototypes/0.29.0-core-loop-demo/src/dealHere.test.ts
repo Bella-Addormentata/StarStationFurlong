@@ -203,6 +203,11 @@ it('is not of what is for a friend, and MARKET sees only what is left', async ()
   ann.crate({ iron: 30 });
   await round();
   expect(seen()).toBe(2);
+  // And none once it is over, though the board that Ben saw it on doesn't say so yet.
+  const listing = ben.as(({ market }) => market.asListing([...ben.rooms.get('store')!.getMap<Signed>('stall').values()][0]!)!);
+  ann.as(() => ann.game.market.endListing(id, 'back'));
+  await round();
+  expect(ben.as(({ marks }) => { marks.tendMarks([listing]); return marks.markOf(listing)?.units; })).toBe(0);
 });
 
 describe('building materials', () => {
@@ -293,14 +298,14 @@ describe('the listing', () => {
 
   it('counts what was sold of it over all its revisions, whichever of them the buyer had heard of', async () => {
     const crate = ann.crate({ iron: 50 });
-    const id = ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
     await Promise.all([open(ann), open(ben)]);
     await round();
     ben.carry({ copper: 30 });
     expect(await ben.buy(crate, 6)).toMatchObject({ got: { iron: 6 } });
     // Ann, who is elsewhere, asks for more, and hasn't heard of the six.
     ann.enter('attic');
-    const change = (units: number, pay: number) => ann.as(({ market }) => ann.game.market.relist(id, { side: 'sell', good: 'iron', units, price: market.priceOf('copper', pay, 1), least: 1, ...at('store') }, 3));
+    const change = (units: number, pay: number) => ann.as(({ market }) => ann.game.market.relist(ann.game.market.myEntries()[0]!, { side: 'sell', good: 'iron', units, price: market.priceOf('copper', pay, 1), least: 1, ...at('store') }, 3));
     expect(change(20, 2)).toMatchObject({ ok: true });
     // Four more are sold at the old price before anybody here has heard of the new one.
     expect(await ben.buy(crate, 4)).toMatchObject({ paid: { copper: 2 } });
@@ -396,13 +401,23 @@ describe('the listing', () => {
 
   it('hangs in the next room as soon as somebody who knows of it comes in', async () => {
     const crate = ann.crate({ iron: 30 });
-    ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
+    for (const pay of [1, 3]) ann.list({ good: 'iron', units: 20, against: 'copper', pay, each: 2 });
     await Promise.all([open(ann), open(ben)]);
     await allHear([ann.game, ben.game]);
     ben.meet(ann);
     ben.enter('attic').tend();
     ben.enter('store').tend();
-    expect(ben.offers(crate)).toHaveLength(1);
+    expect(ben.offers(crate)).toHaveLength(2);
+    // (Whoever goes out again before they had a look at the signature has it the next time.)
+    const cleo = (await Trader.make('Cleo')).enter('store');
+    cleo.carry({ copper: 1 });
+    cleo.meet(ben);
+    cleo.offers(crate);
+    cleo.enter('attic');
+    await pass(10);
+    cleo.enter('store').offers(crate);
+    await pass(10);
+    expect(cleo.offers(crate)).toHaveLength(2);
   });
 
   it('is right as soon as its seller comes by, though they have taken the crate away', async () => {
@@ -412,7 +427,7 @@ describe('the listing', () => {
     await round();
     ben.carry({ copper: 20 });
     await ben.buy(crate, 20);
-    ann.as(({ market }) => ann.game.market.relist(id, { side: 'sell', good: 'iron', units: 30, price: market.priceOf('copper', 2, 1), least: 1, ...at('store') }, 3));
+    ann.as(({ market }) => ann.game.market.relist({ id, rev: 1 }, { side: 'sell', good: 'iron', units: 30, price: market.priceOf('copper', 2, 1), least: 1, ...at('store') }, 3));
     ann.as(({ furnitureDoc }) => furnitureDoc.deleteFurnitureItem(crate));
     for (let i = 0; i < 3; i++) await round();
     expect([mine(ann), paid(ann)]).toEqual([['open 10'], { copper: 20 }]);

@@ -116,10 +116,8 @@ export function lastOfEach(entries: Iterable<Signed>): Map<string, Signed> {
  *  The signatures of all of them are known to hold. */
 export function hang(entries: readonly Signed[], down: readonly Signed[]): void {
   const map = stallMap();
-  const hangs = (entry: Signed): boolean => {
-    const raw = map!.get(entryKey(entry));
-    return !!raw && typeof raw === 'object' && checked.get(raw) !== null;
-  };
+  // (What nobody signed is taken down: `checkAll`.)
+  const hangs = (entry: Signed): boolean => typeof map!.get(entryKey(entry)) === 'object';
   const missing = map ? entries.filter((entry) => !hangs(entry)) : [];
   const gone = map ? down.filter((entry) => map.has(entryKey(entry))) : [];
   if (!map || missing.length + gone.length === 0) return;
