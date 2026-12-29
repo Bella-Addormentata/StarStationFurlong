@@ -1844,9 +1844,9 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
 ///    the card of the computer that is off, as an invite carries them. The calls
 ///    go by the computer, so none begins for this room either, and a knock is for
 ///    a room. The page says nothing from then on, as one does whose room stands
-///    still: the node asks for the knock by its own clock, once. It asks for none
-///    in a third room, just as private, whose page named the computer too and
-///    named nobody with its last word.
+///    still: the node asks for the knock by its own clock. It asks for none in a
+///    third room, just as private, whose page named the computer too and named
+///    nobody with its last word.
 /// 2. Another computer of the room says that the one that never comes is in
 ///    the room too. An introduction is not held back: it is dialed.
 /// 3. The one that was off starts, and puts its address record on the DHT. The
@@ -1961,7 +1961,11 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         // 🚪 No call was made for the rooms that follow, and none begins: the
         // node asks for the knock by its own clock, which turns twice a second
         // here. This build only reads the chain, so what it says is that it
-        // cannot write one.
+        // cannot write one, and it says so once for each room.
+        // The pages stay open to the end of the test: a computer is looked for
+        // by the room it was named in last, and not for long where that is
+        // closed.
+        let mut others = Vec::new();
         if let Some(card) = card {
             let knock = |room: &str| format!("ChiaHub rung-6: {back_id} unreachable by every path — a knock through the chain for room {room} would reach it");
             let asked = || [NEXT_DOOR, ELSEWHERE, ROOM].map(|room| node_dir.text().matches(&knock(room)).count());
@@ -1982,7 +1986,12 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
 
             // The other room is a private one as well. Its page named the two
             // before, is handed the key and the card, and says nothing after.
-            // It is told no more than it was, and the node asks once.
+            // A second page of the room comes and names nobody, as one may that
+            // knows less of the room: what the first one named stands. That one
+            // is told no more than it was.
+            let mut second = Page::open_in(ELSEWHERE, "a second page of the private room", &node_fp).await;
+            second.ask(None).await;
+            assert!(second.hear(LINK_BOUND, |h| h.own && h.sync_subtype() == Some(1)).await.is_some(), "{}", failure("the node did not answer the second page"));
             elsewhere.hand(&private_key, invite).await;
             node.says(&node_dir, &knock(ELSEWHERE), LINK_BOUND);
             let told = elsewhere.hear(QUIET, |h| h.dial_status().is_some()).await;
@@ -1991,9 +2000,9 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
                 asked(),
                 [0, 1, 0],
                 "{}",
-                failure("how often the knock on the computer that is off was asked for in the room next door, in the private one, and in the room it was called for, whose key the node does not have")
+                failure("whether the knock on the computer that is off was asked for in the room next door, in the private one, and in the room it was called for, whose key the node does not have")
             );
-            next_door.leave();
+            others.extend([next_door, second]);
         }
 
         // 2. A computer of the room says that the one that never comes is in
@@ -2017,7 +2026,8 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         let log = node_dir.text();
         assert!(log.contains(&format!("{back_id} has an address record on the DHT where it had none: it is called")), "{}", failure("the node did not say that it saw the record"));
         assert_eq!(log.matches(&held(&back_id)).count(), 1, "{}", failure("said once, when the calls ended"));
-        elsewhere.leave();
+        others.push(elsewhere);
+        others.into_iter().for_each(Page::leave);
         node.must_run(&node_dir);
         back.must_run(&back_dir);
     });

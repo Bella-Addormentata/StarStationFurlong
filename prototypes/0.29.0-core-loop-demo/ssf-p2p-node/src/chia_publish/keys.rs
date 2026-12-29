@@ -762,9 +762,9 @@ mod tests {
         // nobody answered for (`knock_without_a_call`), by the helper that a
         // dial's end calls. Not while Chia is off or a dial has the computer.
         // In a room that a page of this computer has open and names it in,
-        // by that page's last word, where the two are not linked: one that
-        // the player waits for before the others. A host knocked on in this
-        // era is left alone.
+        // each page by its own last word, where the two are not linked: one
+        // that the player waits for before the others. A host knocked on in
+        // this era is left alone.
         assert_eq!(code_lines(&main, "ask_for_knock("), [
             "fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {",
             "ask_for_knock(hub, &room, &host);",
@@ -810,7 +810,7 @@ mod tests {
             ".lock()",
             ".unwrap()",
             ".iter()",
-            ".filter(|(_, room)| a_page_has_open(room) && room.named.contains(target) && !room.remote_peers.contains_key(target))",
+            ".filter(|(_, room)| room.named.values().any(|named| named.contains(target)) && !room.remote_peers.contains_key(target))",
             ".map(|(id, _)| id.clone())",
             ".collect();",
             "let target = target.to_string();",
@@ -826,13 +826,16 @@ mod tests {
             "let others = envelope.iroh_member_hints.iter().flatten().map(|hint| &hint.iroh_node_id);",
             "let named = envelope.iroh_node_id.iter().chain(others).filter_map(|node_id| node_id.parse().ok()).collect();",
             "if let Some(room) = hub.rooms.lock().unwrap().get_mut(&envelope.room) {",
-            "room.named = named;",
+            "if room.local_connections.contains_key(source) {",
+            "room.named.insert(*source, named);",
+            "}",
             "}",
         ]);
+        // A page that is gone names nobody any more.
+        assert!(item(&main, "\nasync fn handle_wt_connection(").contains("room.local_connections.remove(&remote_addr);\n            #[cfg(feature = \"chia-read\")]\n            room.named.remove(&remote_addr);\n"));
         assert_eq!(code_lines(&main, "keep_named("), ["keep_named(&hub_clone, &remote_addr_inner, &envelope);", "fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {"]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
             "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",
-            ".filter(|(_, room)| a_page_has_open(room) && room.named.contains(target) && !room.remote_peers.contains_key(target))",
             "hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()",
         ]);
         // The word reaches the lease's rule: the arm's writer hands it to

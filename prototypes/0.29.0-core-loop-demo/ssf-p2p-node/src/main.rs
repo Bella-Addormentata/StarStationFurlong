@@ -991,10 +991,10 @@ pub struct Room {
     pub candidates: HashMap<PublicKey, Candidate>,
     /// M5.4: recently-relayed reliable envelopes, retained to answer IWANT pulls.
     pub retained: RetainStore,
-    /// 🚪 The computers that a page of this computer named in the room with its
-    /// last word ([`keep_named`]).
+    /// 🚪 Whom each page of this computer that has the room open named in it with
+    /// its last word ([`keep_named`]), by the page's address.
     #[cfg(feature = "chia-read")]
-    named: Vec<PublicKey>,
+    named: HashMap<SocketAddr, Vec<PublicKey>>,
     /// C2 (room durability): a LOCAL browser participated in this room, so this
     /// node's doc is an authoritative-enough replica to ANSWER relayed SyncStep1s
     /// from remote peers — the room stays alive after the browser closes. A room
@@ -1018,7 +1018,7 @@ impl Room {
             candidates: HashMap::new(),
             retained: RetainStore::new(),
             #[cfg(feature = "chia-read")]
-            named: Vec::new(),
+            named: HashMap::new(),
             served: false,
             is_here: false,
             links_changed: None,
@@ -3569,6 +3569,8 @@ async fn handle_wt_connection(
         let mut rooms = hub.rooms.lock().unwrap();
         for room in rooms.values_mut() {
             room.local_connections.remove(&remote_addr);
+            #[cfg(feature = "chia-read")]
+            room.named.remove(&remote_addr);
         }
     }
     result
@@ -4937,10 +4939,12 @@ fn takes_a_knock(hub: &HubState, room: &str, target: &str) -> bool {
 }
 
 /// 🚪 A page of this computer sent a frame of its room's state: whom it names
-/// there is kept ([`Room::named`]). Every such frame carries the whole list
-/// (YjsSync.ts `#emitEnvelope`), so the last one counts, also where it names
-/// nobody. A page whose room stands still sends none for hours, and what it
-/// named last stands meanwhile.
+/// there is kept for as long as it has the room open ([`Room::named`]). Every
+/// such frame carries the whole list (YjsSync.ts `#emitEnvelope`), so the page's
+/// last one counts, also where it names nobody. A page whose room stands still
+/// sends none for hours, and what it named last stands meanwhile. Each page by
+/// itself: one that opens a room for a moment, to write something there, may
+/// know fewer of its computers than the one the player looks at.
 #[cfg(feature = "chia-read")]
 fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {
     if envelope.kind != "ysync" || !chia_rooms::cap_source_is_local(source) {
@@ -4949,14 +4953,16 @@ fn keep_named(hub: &HubState, source: &SocketAddr, envelope: &SsfEnvelope) {
     let others = envelope.iroh_member_hints.iter().flatten().map(|hint| &hint.iroh_node_id);
     let named = envelope.iroh_node_id.iter().chain(others).filter_map(|node_id| node_id.parse().ok()).collect();
     if let Some(room) = hub.rooms.lock().unwrap().get_mut(&envelope.room) {
-        room.named = named;
+        if room.local_connections.contains_key(source) {
+            room.named.insert(*source, named);
+        }
     }
 }
 
 /// 🚪 The room that the game on this computer wants a link with the computer
-/// `target` in, and where it can be knocked on ([`takes_a_knock`]): a page has
-/// the room open ([`a_page_has_open`]) and names the computer there
-/// ([`keep_named`]), and the two are not linked in it. One that the player
+/// `target` in, and where it can be knocked on ([`takes_a_knock`]): a page that
+/// has the room open names the computer there ([`keep_named`]), and the two are
+/// not linked in it. One that the player
 /// waits for first ([`knock_awaited`]): a host is knocked on once a week from
 /// here, for one room. `None` where there is none.
 #[cfg(feature = "chia-read")]
@@ -4966,7 +4972,7 @@ fn wanted_in(hub: &HubState, target: &PublicKey) -> Option<String> {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(_, room)| a_page_has_open(room) && room.named.contains(target) && !room.remote_peers.contains_key(target))
+        .filter(|(_, room)| room.named.values().any(|named| named.contains(target)) && !room.remote_peers.contains_key(target))
         .map(|(id, _)| id.clone())
         .collect();
     let target = target.to_string();
