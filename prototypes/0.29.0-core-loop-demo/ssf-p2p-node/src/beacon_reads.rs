@@ -93,9 +93,11 @@ impl Reads {
     }
 
     /// Nobody waits for a way in any more. Whoever does so next has the beacons
-    /// read as at first, though not sooner after the last read than ever.
+    /// read as at first, though not sooner after the last read than ever. Those
+    /// that did not come about still count: a link that comes and goes says
+    /// nothing of the chain.
     pub(crate) fn rest(&mut self) {
-        (self.vain, self.failed) = (0, 0);
+        self.vain = 0;
         if let Some((_, wait)) = &mut self.last {
             *wait = (*wait).min(AFTER_VAIN);
         }
@@ -210,22 +212,23 @@ mod tests {
         // Let in five minutes after the last read, and alone again at once.
         reads.rest();
         assert_eq!(read_at(&mut reads, at, 156, 240), [160, 170, 190, 230], "ten minutes after the last read, and then as from the first on");
-        // The same for those that did not come about, of which the next is as
-        // near as it was.
-        for minute in [320, 322, 325] {
+        // Let in while a read runs that does not come about.
+        assert!(reads.begins(at(320)).is_some());
+        reads.rest();
+        reads.failed(at(320));
+        assert_eq!(read_at(&mut reads, at, 321, 360), [321, 331, 351]);
+        // The next one after a read that did not come about is as near as it
+        // was, and a row of them goes on.
+        let mut reads = Reads::default();
+        for minute in [0, 1, 3] {
             assert!(reads.begins(at(minute)).is_some(), "at {minute}");
-            reads.failed(at(minute));
+            assert_eq!(reads.failed(at(minute)), minute == 0);
         }
         reads.rest();
-        assert_eq!(reads.begins(at(328)), None);
-        assert!(reads.begins(at(329)).is_some());
-        assert!(reads.failed(at(329)), "said again");
-        assert_eq!(read_at(&mut reads, at, 330, 345), [330, 340]);
-        // And let in while a read runs that comes to nothing.
-        assert!(reads.begins(at(400)).is_some());
-        reads.rest();
-        reads.failed(at(400));
-        assert_eq!(read_at(&mut reads, at, 401, 440), [401, 411, 431]);
+        assert_eq!(reads.begins(at(6)), None);
+        assert!(reads.begins(at(7)).is_some());
+        assert!(!reads.failed(at(7)), "it was said");
+        assert_eq!(read_at(&mut reads, at, 8, 40), [15, 25]);
     }
 
     #[test]

@@ -601,8 +601,7 @@ pub fn rank_beacons(mut found: Vec<FoundItem<chia_lane::BeaconV2>>) -> Vec<Found
 /// ONE-SHOT: the beacons of this era and the last, one per node — the public
 /// entry points for a computer with no way into the welcome room (D7). The hint
 /// is derivable by anyone and may be flooded or pre-filled: the one-shot budget
-/// bounds the read, and of what it brings each has the same chance to be dialed
-/// (beacon_reads.rs `in_turn`). The hints are `net`'s (stage 4 design §3.5).
+/// bounds the read. The hints are `net`'s (stage 4 design §3.5).
 pub async fn read_beacons(net: ChiaNet, client: &impl ChainAccess, peak: u32, now: u64) -> Result<Vec<FoundItem<chia_lane::BeaconV2>>> {
     let mut all = Vec::new();
     let mut cursors: std::collections::HashMap<[u8; 32], HintCursor> = std::collections::HashMap::new();
@@ -617,7 +616,7 @@ pub async fn read_beacons(net: ChiaNet, client: &impl ChainAccess, peak: u32, no
             break;
         }
         if round == ONE_SHOT_MAX_ROUNDS {
-            eprintln!("⛓️ ChiaHub beacons: the beacon hints still had more after {round} rounds — budget spent, taking the newest read");
+            eprintln!("⛓️ ChiaHub beacons: the beacon hints still had more after {round} rounds — budget spent, going by those read");
         }
     }
     Ok(rank_beacons(all))

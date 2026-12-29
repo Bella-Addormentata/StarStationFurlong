@@ -40,7 +40,8 @@
 //! let nobody in: brainstorming/MEASUREMENTS/2026-12-28-calls-then-looks.md.
 //!
 //! What is not held back: a computer that another one introduces (main.rs
-//! `meet`), one from a room's list (room_list.rs), and the holds of the chain
+//! `meet`), one from a room's list (room_list.rs) or whose beacon is lit
+//! (main.rs `dial_by_their_beacons`), and the holds of the chain
 //! (chia_watch.rs). The mesh's own repeat dial, the graft, goes by this rule.
 //! Nor are those counted as the call that nobody answered: that is a whole
 //! call, which goes on to the chain where the chain is asked, and a list's

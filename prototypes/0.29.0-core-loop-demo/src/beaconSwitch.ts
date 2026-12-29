@@ -5,8 +5,8 @@
 // node's room_list.rs). A beacon is a door beside that one: once an edition
 // (about a week) a node that can be reached from outside and serves the
 // welcome room writes its node id in the clear, under a tag anyone can
-// compute, and a newcomer whose game has nobody else to load the welcome room
-// from reads those ids and dials some of them.
+// compute, and a computer that finds no way into the welcome room reads those
+// ids and dials some of them.
 //
 // That makes a lit beacon a public line in a weekly list of nodes, so it is
 // the player's to turn. Where the coins are real money it is out until they

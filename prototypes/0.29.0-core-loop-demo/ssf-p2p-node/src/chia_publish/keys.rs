@@ -849,13 +849,13 @@ mod tests {
     /// that its computer lets others into the welcome room, so one that has not
     /// got the room writes none. The beacons are read while a page waits for a
     /// way into that room, and into no other: at the end of a dial that no list
-    /// began, where a page names a computer that is not called for now, and by
-    /// the room's list where it leads nowhere. How often, and in which order the
-    /// computers are dialed, beacon_reads.rs says each time, and it is told what
-    /// came of it. They are dialed as the ones on the room's list are, so that
-    /// such a dial does not end at the beacons again, as unvetted members of the
-    /// room, and none any more once nobody waits. A reading of text, like the
-    /// pins above: a lit beacon is met on a real chain alone.
+    /// began, and by the room's list for as long as it leads nowhere. How often,
+    /// and in which order the computers are dialed, beacon_reads.rs says each
+    /// time, and it is told what came of it. They are dialed as the ones on the
+    /// room's list are, so that such a dial does not end at the beacons again,
+    /// as unvetted members of the room, and none any more once nobody waits. A
+    /// reading of text, like the pins above: a lit beacon is met on a real chain
+    /// alone.
     #[test]
     fn beacons_are_read_while_there_is_no_way_into_the_welcome_room() {
         let publish = lf(include_str!("../chia_publish.rs"));
@@ -891,11 +891,14 @@ mod tests {
 
         // Before each dial it is asked again whether a page waits.
         let dials = item(&main, "\nasync fn dial_by_their_beacons(");
-        let steps = ["Semaphore::new(BEACON_DIALS)", "acquire_owned()", "if !waits_for_a_way_into(", "hub.dialing.lock()", "reads.dials(", "dial_peer_inner(", "release_dial(", "drop(place)"];
+        let steps = ["BEACON_PLACES.acquire()", "if !waits_for_a_way_into(", "hub.dialing.lock()", "reads.dials(", "dial_peer_inner(", "release_dial(", "drop(place)"];
         assert_eq!(in_order(dials, &steps), steps, "in this order, and there alone");
+        assert_eq!(code_lines(&main, "BEACON_DIALS"), ["pub const BEACON_DIALS: usize = 3;", "static BEACON_PLACES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(BEACON_DIALS);"], "three at a time, of all reads together");
+        assert_eq!(code_lines(dials, "hub.dialing"), ["if node == iroh_ep.id() || linked_in_room(hub, room_id, &node) || !hub.dialing.lock().unwrap().insert(node) {"], "not this computer, none that is linked, and none that is dialed already");
+        assert!(block(dials, "\n        if node == iroh_ep.id() ", "\n        }\n").ends_with(" {\n            continue;"), "such a one is passed over, and the others are dialed");
         assert!(block(dials, "\n        if !waits_for_a_way_into(", "\n        }\n").ends_with("\n            return;"), "nobody is dialed for a page that waits no longer");
         assert_eq!(code_lines(dials, "dial_peer_inner("), [
-            "dial_peer_inner(hub.clone(), iroh_ep, room_id, node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;",
+            "dial_peer_inner(hub.clone(), iroh_ep, room_id.clone(), node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;",
         ]);
         let rests = item(&main, "\npub(crate) fn rest_the_beacons(");
         assert_eq!(in_order(rests, &["if !waits_for_a_way_into(", "beacon_reads::Reads::rest"]), ["if !waits_for_a_way_into(", "beacon_reads::Reads::rest"]);
@@ -914,14 +917,13 @@ mod tests {
                 lines.push((name, found));
             }
         }
-        assert_eq!(lines, [("chia_resolve.rs".to_string(), [0, 0, 0, 1]), ("main.rs".to_string(), [3, 2, 2, 1]), ("room_list.rs".to_string(), [1, 0, 0, 0])]);
+        assert_eq!(lines, [("chia_resolve.rs".to_string(), [0, 0, 0, 1]), ("main.rs".to_string(), [2, 2, 2, 1]), ("room_list.rs".to_string(), [1, 0, 0, 0])]);
         assert_eq!(code_lines(item(&main, "\nasync fn dial_peer_inner("), "beacon_fallback("), ["beacon_fallback(&hub, &iroh_ep, &room_id);"]);
-        assert!(item(&main, "\nfn may_call(").ends_with("\n    if !may {\n        beacon_fallback(hub, iroh_ep, room);\n    }\n    may"), "a page's naming, where no call begins");
         let list = lf(include_str!("../room_list.rs"));
         let list = code(&list);
         assert_eq!(code_lines(list, "beacons_too("), [
-            "fn beacons_too(&self, others: bool, listed: bool, now: Instant) -> bool {",
-            "if turn.beacons_too(others, hub.room_list.on(), now) {",
+            "fn beacons_too(&self, others: bool, now: Instant) -> bool {",
+            "if turn.beacons_too(others, now) {",
         ]);
         assert_eq!(code_lines(list, "beacon_fallback("), ["crate::beacon_fallback(hub, endpoint, &room);"]);
         assert_eq!(code_lines(list, "rest_the_beacons("), ["crate::rest_the_beacons(hub);"]);

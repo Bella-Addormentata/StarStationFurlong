@@ -54,12 +54,10 @@
 //!   them one, of any size ([`crate::choose_neighbors`]).
 //!
 //! **The welcome room has a second way in**: the beacons on the Chia chain, by
-//! which computers say that they are a door into that room. A page that waits
-//! for the room and names a computer there has them read by that
-//! ([`crate::beacon_fallback`]). The pass that ships in the game names the room
-//! and no computer, so for a newcomer's page they are read by the list, where it
-//! names nobody else, and after [`BEACONS_AFTER`] where nobody on it let this
-//! computer in ([`Turn::beacons_too`]).
+//! which computers say that they are a door into that room. They are read
+//! ([`crate::beacon_fallback`]) where the list names nobody else, and after
+//! [`BEACONS_AFTER`] where nobody on it let this computer in
+//! ([`Turn::beacons_too`]).
 //!
 //! **What is everybody's** has a list like a room: the lobby chat, and the board
 //! of the market (`ChiaRoomCap::commons`). Its key ships in the game, so each
@@ -100,8 +98,8 @@
 //! than any entry before it, and does not name the computer ([`off_name`]).
 //!
 //! Off with the DHT (`SSF_NO_DHT=1`) and with the knock (`SSF_DHT_KNOCK=0`):
-//! a computer that opens toward nobody is no way in for most. For a newcomer
-//! nobody asks for the welcome room's beacons then.
+//! a computer that opens toward nobody is no way in for most. The welcome
+//! room's beacons are read at the end of a dial alone then.
 #![cfg(feature = "chia-read")]
 
 use std::collections::{HashMap, HashSet};
@@ -721,9 +719,6 @@ struct Copy {
     filed_at: Option<u64>,
     /// A record that counts names a computer this one is linked with.
     from_holder: bool,
-    /// And one names another computer than this one, linked or not: where its
-    /// player is in the room, the page has somebody to dial by that.
-    names_others: bool,
     /// It is no room but what is everybody's (`ChiaRoomCap::commons`), and
     /// there is nothing more to it than what anybody ever wrote there: this copy
     /// does, whatever is in it. Its doc has no `state`, and isn't looked into.
@@ -791,8 +786,6 @@ fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
     for (_, std::cmp::Reverse(at_ms), _, node) in records.into_iter().take(FILED_MOST) {
         if *node == *me {
             copy.filed_at = copy.filed_at.max(Some(at_ms / 1000));
-        } else {
-            copy.names_others = true;
         }
         copy.from_holder |= links.iter().any(|link| *node == **link);
     }
@@ -1091,23 +1084,18 @@ impl Turn {
 
     /// 🛰️ Are the beacons to be asked for too, after a read of the list at `now`?
     /// They are read for the welcome room alone, and only now and then
-    /// ([`crate::beacon_fallback`]). Here they are asked for by a page that waits
-    /// for the room and names nobody there by itself: at once where no `others`
-    /// stand on the list, and else after [`BEACONS_AFTER`].
+    /// ([`crate::beacon_fallback`]). For every page that has the room open and no
+    /// way in: at once where no `others` stand on the list, and else after
+    /// [`BEACONS_AFTER`].
     ///
-    /// Not for a page that does: where its copy of the room names another
-    /// computer of the last month, it names that one while its player is in the
-    /// room, and the beacons are asked for by that. While its player is
-    /// elsewhere, the game only keeps the room open in the background, and
-    /// nobody waits for it.
-    ///
-    /// But a page that was let in by a computer whose own record does not count
-    /// still waits for the room ([`Copy::counts`]), and says nothing there, so it
-    /// names none of those in its copy. What tells it from the first is that
-    /// this computer has no record of its own yet, though it is `listed`.
-    fn beacons_too(&self, others: bool, listed: bool, now: Instant) -> bool {
-        let names = self.copy.state && self.copy.names_others && (self.copy.holds() || !listed);
-        !names && self.seeking.is_some_and(|since| !others || now >= since + BEACONS_AFTER)
+    /// Whomever the page itself names: the pass that ships in the game names
+    /// nobody, a computer that does not answer is not called for long
+    /// (calls.rs), and a page that waits quietly has nothing to say that would
+    /// name one. And wherever its player is: the game keeps the rooms open that
+    /// it has a pass to, and a computer with a way into this one is one more
+    /// that lets the others in.
+    fn beacons_too(&self, others: bool, now: Instant) -> bool {
+        self.seeking.is_some_and(|since| !others || now >= since + BEACONS_AFTER)
     }
 
     /// How long after a read of the list at `now` it is read again: every
@@ -1424,7 +1412,7 @@ fn note_done(hub: &SharedHub, endpoint: &IrohEndpoint, turns: &mut HashMap<Strin
                 knock.note_ahead(ahead);
             }
             let others = found.iter().any(|entry| entry.node != me);
-            if turn.beacons_too(others, hub.room_list.on(), now) {
+            if turn.beacons_too(others, now) {
                 crate::beacon_fallback(hub, endpoint, &room);
             }
             turn.note_look(ahead.is_some(), now);
@@ -2254,9 +2242,7 @@ mod tests {
         assert_eq!(copy().filed_at, None);
         filed.insert(&mut doc.transact_mut(), "b", record(&me, (NOW - 500) as f64 * 1000.0));
         filed.insert(&mut doc.transact_mut(), "c", record(&me, (NOW - 900) as f64 * 1000.0));
-        assert_eq!(copy(), Copy { state: true, filed_at: Some(NOW - 500), names_others: true, ..Copy::default() });
-        filed.remove(&mut doc.transact_mut(), "a");
-        assert!(!copy().names_others, "this computer's own records alone, and one that does not count");
+        assert_eq!(copy(), Copy { state: true, filed_at: Some(NOW - 500), ..Copy::default() });
         assert!(copy().holds() && copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs() - 1).holds());
         filed.remove(&mut doc.transact_mut(), "ahead");
         assert!(!copy_of(&doc, &me, &[], NOW - 500 + FILED_FOR.as_secs()).holds(), "thirty days after the last visit it is no holder");
@@ -2281,11 +2267,9 @@ mod tests {
             filed.insert(&mut doc.transact_mut(), key, record);
         };
         let counts = |links: &[&String]| copy_of(&doc, &me, &links.iter().map(|link| link.to_string()).collect::<Vec<_>>(), NOW).counts();
-        let names_others = || copy_of(&doc, &me, &[], NOW).names_others;
         file("old", &old, FILED_FOR);
-        assert!(!counts(&[]) && !counts(&[&old]) && !names_others(), "the record is past its time");
+        assert!(!counts(&[]) && !counts(&[&old]), "the record is past its time");
         file("other", &other, Duration::from_secs(3600));
-        assert!(names_others());
         assert!(!counts(&[&old]), "the other one is in the room's doc, and not linked");
         assert!(counts(&[&old, &other]) && counts(&[&other]));
         // A page goes by so many records and no more, the most recent ones.
@@ -2405,40 +2389,23 @@ mod tests {
         assert_eq!([wait(true, true, 300), wait(false, false, 300)], [RENEW, LOOK_LATER]);
     }
 
-    /// The pass that ships in the game names no computer, and neither does the
-    /// page of a newcomer whom the welcome room's list leads nowhere. Nor does
-    /// that of a player who comes back after more than a month: no record of
-    /// the room's others counts any more.
+    /// The pass that ships in the game names no computer, so a newcomer whom the
+    /// welcome room's list leads nowhere has the beacons and nothing else. Nor
+    /// has a player much more who comes back when nobody is there: whom their
+    /// copy of the room names is not called for long.
     #[test]
-    fn a_newcomer_whom_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
+    fn whoever_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
         let start = Instant::now();
-        let asks = |turn: &Turn, listed: bool, others: bool| [0, 59, 60, 3600].map(|secs| turn.beacons_too(others, listed, start + Duration::from_secs(secs)));
-        let waits = |copy: Copy| Turn { seeking: Some(start), copy, ..Turn::new(start) };
-        let nothing = Copy::default();
-        let long_ago = Copy { state: true, ..nothing };
-        let alone_lately = Copy { filed_at: Some(1), ..long_ago };
-        // Without the room itself, a record of others is none that a page goes by.
-        let half_a_copy = Copy { names_others: true, ..nothing };
-        for copy in [nothing, long_ago, alone_lately, half_a_copy] {
-            for listed in [true, false] {
-                // Nobody else on the list: at once. Else those on it have a minute.
-                assert_eq!([asks(&waits(copy), listed, false), asks(&waits(copy), listed, true)], [[true; 4], [false, false, true, true]]);
-            }
+        let asks = |turn: &Turn, others: bool| [0, 59, 60, 3600].map(|secs| turn.beacons_too(others, start + Duration::from_secs(secs)));
+        let lately = Copy { state: true, filed_at: Some(1), ..Copy::default() };
+        for copy in [Copy::default(), lately] {
+            let waits = Turn { seeking: Some(start), copy, ..Turn::new(start) };
+            // Nobody else on the list: at once. Else those on it have a minute.
+            assert_eq!([asks(&waits, false), asks(&waits, true)], [[true; 4], [false, false, true, true]]);
         }
-        // One that was there lately and knows of others: its page names them.
-        let lately = Copy { names_others: true, ..alone_lately };
         // One that has its way in waits for nothing.
-        let is_in = Turn { way_in: true, linked: true, ..Turn::new(start) };
-        for (turn, listed) in [(&waits(lately), true), (&waits(lately), false), (&is_in, true), (&is_in, false)] {
-            assert_eq!([asks(turn, listed, false), asks(turn, listed, true)], [[false; 4]; 2]);
-        }
-        // A newcomer let in by a computer whose own record does not count has
-        // records of others, and none of this computer's: its page still waits,
-        // and names none of them. With the switch off, a computer that was there
-        // lately has no record of its own either, and its page names them.
-        let of_others = Copy { names_others: true, ..long_ago };
-        assert_eq!(asks(&waits(of_others), true, false), [true; 4]);
-        assert_eq!(asks(&waits(of_others), false, false), [false; 4]);
+        let is_in = Turn { way_in: true, linked: true, copy: lately, ..Turn::new(start) };
+        assert_eq!([asks(&is_in, false), asks(&is_in, true)], [[false; 4]; 2]);
     }
 
     /// The lobby chat, or the board of the market. Nothing in it says who holds
