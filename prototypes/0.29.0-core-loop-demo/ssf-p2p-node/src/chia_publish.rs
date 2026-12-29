@@ -147,6 +147,11 @@ pub const MAX_RECONCILE_PAGES: usize = 8;
 /// ([`wallet_spending`]).
 pub struct WalletLease {
     gate: tokio::sync::Mutex<()>,
+    /// The coins of this wallet that lie in offers of its own (chia_offer.rs),
+    /// and until when, unix seconds: whoever takes the offer spends them, so
+    /// nothing else here may ([`WalletLease::is_on_offer`]). The offers' own
+    /// file keeps them across a restart.
+    on_offer: std::sync::Mutex<HashMap<Bytes32, u64>>,
     pending: std::sync::Mutex<HashMap<Bytes32, Parked>>,
     /// The spend bundle each parked spend pushed, and who pays for it, by
     /// spend number: what the liveness question hands the peers again
@@ -824,6 +829,7 @@ impl WalletLease {
     pub fn new() -> Self {
         Self {
             gate: tokio::sync::Mutex::new(()),
+            on_offer: std::sync::Mutex::new(HashMap::new()),
             pending: std::sync::Mutex::new(HashMap::new()),
             bundles: std::sync::Mutex::new(HashMap::new()),
             incoming: std::sync::Mutex::new(None),
@@ -1107,8 +1113,38 @@ impl WalletLease {
     /// a reorganization, and then the spend that consumed it is parked again
     /// and pushed again by the lease — never taken by a new write, which would
     /// race it in the mempool.
+    ///
+    /// Or on offer (chia_offer.rs): somebody else may spend it at any moment,
+    /// and a write that took it would end the offer.
     pub fn is_taken(&self, coin: &Bytes32) -> bool {
-        self.is_pending(coin) || self.is_settling(coin)
+        self.is_pending(coin) || self.is_settling(coin) || self.is_on_offer(coin)
+    }
+
+    /// Does `coin` lie in an offer of this wallet's that still stands?
+    pub fn is_on_offer(&self, coin: &Bytes32) -> bool {
+        self.on_offer.lock().unwrap().get(coin).is_some_and(|until| *until > crate::chia_resolve::unix_now())
+    }
+
+    /// Why none of `coins`, the wallet's, can be spent just now, for the player.
+    pub fn why_held<'c>(&self, mut coins: impl Iterator<Item = &'c Coin>) -> &'static str {
+        if coins.any(|coin| self.is_on_offer(&coin.coin_id())) {
+            "all of it lies in offers of yours that still stand, or in a spend that is still confirming"
+        } else {
+            "a spend from your wallet is still confirming (about a minute)"
+        }
+    }
+
+    /// The coins that lie in offers from now on, each with the time that it is
+    /// free again, in place of those that did.
+    pub fn put_on_offer(&self, coins: HashMap<Bytes32, u64>) {
+        *self.on_offer.lock().unwrap() = coins;
+    }
+
+    /// Is a spend of `coin`, this wallet's or anybody's, in a bundle that this
+    /// lease still waits for? Whoever takes an offer sends the seller's spends
+    /// along with their own, and only their own coins are parked for it.
+    pub fn is_sending(&self, coin: &Bytes32) -> bool {
+        self.bundles.lock().unwrap().values().any(|pushed| pushed.bundle.coin_spends.iter().any(|s| s.coin.coin_id() == *coin))
     }
 
     /// Remember why coins were released, for [`WalletLease::lease_word`].
@@ -2042,7 +2078,7 @@ impl WalletLease {
 
     /// [`WalletLease::reconcile`] on `net` at a given instant (the tests'
     /// network and clock).
-    async fn reconcile_at(&self, net: crate::chia_network::ChiaNet, client: &impl ChainAccess, now: Instant) {
+    pub(crate) async fn reconcile_at(&self, net: crate::chia_network::ChiaNet, client: &impl ChainAccess, now: Instant) {
         let due = self.due_at(now);
         let settling: Vec<(u64, Settling)> = self.settling.lock().unwrap().iter().map(|(spend, s)| (*spend, s.clone())).collect();
         if due.is_empty() && settling.is_empty() {
@@ -2161,6 +2197,14 @@ impl WalletLease {
         }
         let released = settle(&due, &spent_on_chain, &in_mempool, judged_complete);
         let mut words = release_words(&due, &released, &spent_on_chain, &in_mempool);
+        // One that another spend outran is over: it is not kept settling, or
+        // its other coins, unspent, would read as a reorganization, and be
+        // parked again and again.
+        let overtaken: Vec<&DueSpend> = due.iter().filter(|d| released.contains(&d.spend) && outrun(&d.coins, &spent_on_chain, &spent_heights, judged)).collect();
+        for d in &overtaken {
+            println!("⛓️ wallet lease: another spend took a coin of spend #{}; its other coins are free", d.spend);
+            words.extend(d.coins.iter().filter(|c| spent_on_chain.get(&c.coin_id) == Some(&false)).map(|c| (c.coin_id, LeaseWord::Dropped)));
+        }
         // Round 10: a spend released as SPENT keeps its bundle SETTLING, under
         // the height the chain spent its inputs at, until a listing finds them
         // spent SETTLED_DEPTH deep; one released on the peers' refusal, or on
@@ -2168,7 +2212,7 @@ impl WalletLease {
         // is forgotten as before.
         let now_settling: Vec<(u64, Settling)> = due
             .iter()
-            .filter(|d| released.contains(&d.spend))
+            .filter(|d| released.contains(&d.spend) && !overtaken.iter().any(|o| o.spend == d.spend))
             .filter_map(|d| {
                 let bundle = d.bundle.clone()?;
                 let spent_at = d.coins.iter().filter_map(|c| spent_heights.get(&c.coin_id).copied()).max()?;
@@ -2591,6 +2635,19 @@ pub fn settle(
         })
         .map(|d| d.spend)
         .collect()
+}
+
+/// Did ANOTHER spend take a coin out of `coins`, the inputs of one of ours? A
+/// block takes all inputs of a spend or none, so ours is not the one that
+/// landed when the listing, judged at or past the height it names one input
+/// spent at, still names another one unspent. It never can land now, short of
+/// a reorganization, and even then the coins are only ours. That is how a
+/// player's taking back of an offer ends when somebody took the offer first
+/// (chia_offer.rs): the coin that was on offer is spent, and the one that was
+/// to pay the fee is not.
+fn outrun(coins: &[ParkedInput], spent_on_chain: &HashMap<Bytes32, bool>, spent_heights: &HashMap<Bytes32, u32>, judged: Option<u32>) -> bool {
+    coins.iter().any(|c| spent_heights.get(&c.coin_id).is_some_and(|spent_at| judged.is_some_and(|j| j >= *spent_at)))
+        && coins.iter().any(|c| spent_on_chain.get(&c.coin_id) == Some(&false))
 }
 
 /// Why each coin of the spends [`settle`] released goes: SPENT when the chain
@@ -8965,6 +9022,48 @@ mod tests {
         lease.remember(&many);
         assert_eq!(lease.lease_word(&coin(1)), LeaseWord::Unknown, "the old verdicts went with the reset");
         assert_eq!(lease.lease_word(&many[0].0), LeaseWord::Dropped);
+    }
+
+    /// A spend of two coins, one of which another spend took: it is over, and
+    /// the other coin is free. It used to be kept settling, read as gone in a
+    /// reorganization a tick later, and parked again, without an end.
+    #[tokio::test]
+    async fn a_spend_that_another_one_overtook_lets_its_other_coins_go_for_good() {
+        use crate::chia_chain::{testing::Scripted, CoinListing, CoinRecord};
+        let [offered, paying] = [91u8, 92].map(|seed| Coin::new(Bytes32::new([seed; 32]), Bytes32::new([2u8; 32]), 1));
+        let (a, b) = (offered.coin_id(), paying.coin_id());
+        let listing = |of_a: Option<u32>, of_b: Option<u32>, judged_at: u32| {
+            let records = [(offered, of_a), (paying, of_b)]
+                .map(|(coin, at)| CoinRecord { coin, confirmed_block_index: 900, spent: at.is_some(), spent_block_index: at.unwrap_or(0) })
+                .to_vec();
+            Scripted::new(vec![CoinListing { records, truncated: false, next_cursor: None, judged_at: Some(judged_at) }])
+        };
+        let bundle = SpendBundle::new(vec![], Signature::default());
+        let later = Instant::now() + RECONCILE_GRACE + Duration::from_secs(1);
+        let parked = || {
+            let lease = WalletLease::new();
+            lease.park_with_bundle([(a, 900), (b, 900)], &bundle, money()).unwrap();
+            lease
+        };
+        let lease = parked();
+        for tick in 1..=3 {
+            lease.reconcile_at(crate::chia_network::ChiaNet::Testnet11, &listing(Some(1000), None, 1000 + tick), later).await;
+            assert!(!lease.is_taken(&a) && !lease.is_taken(&b), "tick {tick}");
+            assert_eq!((lease.lease_word(&a), lease.lease_word(&b)), (LeaseWord::Spent, LeaseWord::Dropped), "tick {tick}");
+        }
+        // Judged below the block that took the one, a listing says nothing of
+        // the other: the next one does.
+        let lease = parked();
+        lease.reconcile_at(crate::chia_network::ChiaNet::Testnet11, &listing(Some(1000), None, 999), later).await;
+        assert!(lease.is_taken(&b));
+        for judged_at in [1001, 1002, 1003] {
+            lease.reconcile_at(crate::chia_network::ChiaNet::Testnet11, &listing(Some(1000), None, judged_at), later + RECONCILE_GRACE * judged_at).await;
+        }
+        assert!(!lease.is_taken(&b));
+        // Our own landed: both are spent, and kept until that is settled.
+        let lease = parked();
+        lease.reconcile_at(crate::chia_network::ChiaNet::Testnet11, &listing(Some(1000), Some(1000), 1001), later).await;
+        assert!(lease.is_settling(&a) && lease.is_settling(&b));
     }
 
     #[test]
