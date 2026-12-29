@@ -114,6 +114,20 @@ describe('a module that a company sells', () => {
     expect([homes(ann), homes(dee)].map((all) => all.map(({ least, known }) => [least, !!known]))).toEqual([[[20, true]], [[1, false], [20, false]]]);
   });
 
+  it('has a place of its own beside another one of the same company', async () => {
+    await sells();
+    ann.enter('attic').own('attic').enter('attic');
+    expect(ann.as(({ property }) => property.giveModule(co, 'Attic'))).toBe(true);
+    ann.as(() => ann.game.kept.set('ssf-station-atlas', JSON.stringify({ den: { roomId: 'den', name: 'Den', lastSeen: 1, doors: {} } })));
+    const attic = ann.company(co)!.owns.find(({ room }) => room === 'attic')!;
+    const ask = ann.sign(({ book }) => book.askToSell(ann.company(co)!, ann.me(), attic, 'ice', 5));
+    await allMeet([ann, ben], co);
+    ben.sign(({ book }) => book.sayYes(ben.company(co)!, ben.me(), ben.company(co)!.asks.find(({ id }) => id === ask)!));
+    await live([ann, ben], 20);
+    expect(homes(ann).map(({ module }) => module).sort()).toEqual(['Attic', 'Den']);
+    expect(entries(ann).map(({ rev }) => rev)).toEqual([1, 1]);
+  });
+
   it('is off it as the bids are over', async () => {
     await sells();
     await live([ann, ben], 10);
@@ -162,10 +176,42 @@ describe('somebody who finds it there', () => {
     expect(watched()).toEqual([]); // she has to do with it now
   });
 
+  it('puts it up nowhere themselves, also if they have bid', async () => {
+    const ask = await sells();
+    dee.enter('den').as(({ books }) => books.lookFor(co));
+    await allMeet([ann, dee], co);
+    dee.sign(({ book }) => book.bidFor(dee.company(co)!, dee.me(), 'Dee', dee.company(co)!.asks.find(({ id }) => id === ask)!, 25));
+    expect(dee.as(({ books }) => books.myCompanies())).toHaveLength(1);
+    await live([dee], 100);
+    expect(entries(dee)).toEqual([]);
+  });
+
+  it('hears of it as the bids are over', async () => {
+    await sells();
+    dee.as(({ books }) => books.lookFor(co));
+    await allMeet([ann, dee], co);
+    let told = 0;
+    dee.as(({ books }) => books.onBooksChange(() => { told += 1; }));
+    dee.tend();
+    expect(told).toBe(0);
+    await skip(7 * DAY + 1_000);
+    dee.tend();
+    expect(told).toBe(1);
+  });
+
   it('has the book again after the page was loaded anew, until they no longer want it', async () => {
     await sells();
     dee.as(({ books }) => books.lookFor(co));
     await allMeet([ann, dee], co);
+    await dee.reload();
+    expect(dee.company(co)?.name).toBe('Acme');
+    // (Also if their game had the book before that, from a room of the company's.)
+    dee.as(({ books }) => books.forgetCompany(co));
+    dee.enter('den');
+    dee.meet(ann, 'den');
+    await pass(500);
+    expect(dee.company(co)?.name).toBe('Acme');
+    dee.as(({ books }) => books.lookFor(co));
     await dee.reload();
     expect(dee.company(co)?.name).toBe('Acme');
     dee.as(({ books }) => books.forgetCompany(co));

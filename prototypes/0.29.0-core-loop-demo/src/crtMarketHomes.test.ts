@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'me', hasStoredIdentity: () => true }));
 
 import type { Company, Sale } from './companyBook';
-import { homeHow, homesInOrder, leastNow, standsAt, type HomeRow } from './crtMarketHomes';
+import { homeHow, homesInOrder, leastNow, standsAt, whereWords, type HomeRow } from './crtMarketHomes';
 import type { Way } from './marketList';
 
 const NOW = 1_800_000_000_000;
@@ -34,9 +34,14 @@ describe('what is said of one', () => {
     expect(all.map(leastNow)).toEqual([20, 20, 32, 41]);
   });
 
+  it('is where it is, by its station', () => {
+    const { at } = row('ferry');
+    expect([at, { ...at, way: 'planet' as const }, { ...at, station: '' }, { ...at, way: 'station' as const }].map(whereWords)).toEqual(['HALF CROWN', 'HALF CROWN, SOVEREIGN', 'DEN', '']);
+  });
+
   it('and how one gets it, and there', () => {
     expect(homeHow(row('station'))).toBe('THE BIDS ARE IN THE BOOK OF THE COMPANY. LOOK THAT UP TO SEE THEM, AND TO BID. IT IS ON THIS STATION. YOU CAN WALK THERE.');
-    expect(homeHow(row('here', { bids: [] }))).toBe('WHOEVER BIDS MOST HAS IT. THEY CAN, FROM 24 H AFTER THE BIDS ARE OVER, AND FOR 2 DAYS, BRING THAT THERE IN CRATES, AND TAKE THE MODULE OVER ON THE PAGE OF ITS COMPANY, UNDER VENTURES ON THE PHONE. IT IS THE MODULE YOU ARE IN.');
-    expect(homeHow(row('ferry', { bids: [['me', 40]] }))).toMatch(/^YOURS IS THE HIGHEST BID\. IF NOBODY BIDS MORE, YOU CAN, FROM 24 H AFTER .* A FERRY THAT CALLS HERE GOES THERE\.$/);
+    expect(homeHow(row('here', { bids: [] }))).toBe('WHOEVER BIDS MOST CAN HAVE IT. THEY HAVE 2 DAYS, FROM 24 H AFTER THE BIDS ARE OVER ON, TO BRING THAT THERE IN CRATES AND TAKE THE MODULE OVER: ON THE PAGE OF THE COMPANY, UNDER VENTURES ON THE PHONE. IT IS THE MODULE YOU ARE IN.');
+    expect(homeHow(row('ferry', { bids: [['me', 40]] }))).toMatch(/^YOURS IS THE HIGHEST BID\. IF NOBODY BIDS MORE, YOU HAVE 2 DAYS, FROM 24 H AFTER .* A FERRY THAT CALLS HERE GOES THERE\.$/);
   });
 });

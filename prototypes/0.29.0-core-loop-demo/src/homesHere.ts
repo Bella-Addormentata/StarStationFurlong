@@ -14,7 +14,7 @@
 import { bidFor, isIn } from './companyBook';
 import { companyBook, lookFor, myCompanies, sign } from './companyBooks';
 import { getIdentityPub } from './keypair';
-import { boardUnread, boardView, myEntries, tellBoard, wantBoard } from './marketBoard';
+import { boardView, myEntries, tellBoard, wantBoard } from './marketBoard';
 import { asHome, forSaleOn, homeIn, homeKey, salesOpen, termsOfSale, type ForSale, type HomeTerms } from './marketHomes';
 import { spotIn } from './marketWay';
 
@@ -50,7 +50,7 @@ export function tendHomes(now = Date.now()): void {
   if (!selling.length) return missing.clear();
   wantBoard(now);
   const board = boardView(now);
-  if (!board || boardUnread() > 0) return;
+  if (!board) return;
   const there = new Set(board.homes.flatMap((entry) => asHome(entry) ?? []).map(homeKey));
   for (const { company, ask, sale } of selling) {
     const at = spotIn(sale.room); // (their game may never have been there)

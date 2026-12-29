@@ -475,6 +475,10 @@ describe('a module of the company\'s own', () => {
     await allMeet([ann.member, dee.member], co);
     expect(dee.text()).toMatch(/^🚀 Acme 1 FOR SALE · LOOKED UP FOUND/);
     expect(ann.has('TAKE IT OFF THE LIST')).toBe(false);
+    dee.member.rooms.set('hall', ann.member.rooms.get('hall')!);
+    dee.member.enter('hall');
+    expect(dee.text()).toMatch(/^🚀 Acme · here 1 FOR SALE · LOOKED UP FOUND/); // once
+    dee.member.enter('elsewhere');
     dee.tap('Acme');
     dee.tap('TAKE IT OFF THE LIST');
     expect(dee.text()).toMatch(/^You are in no company yet/);

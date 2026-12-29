@@ -53,13 +53,16 @@ export const standsAt = (home: ForSale): string => {
 /** The least that one can bid now. */
 export const leastNow = (home: ForSale): number => Math.max(home.least, (bestOf(home)?.units ?? 0) + 1);
 
+/** Where it is: the station, as the room is what is for sale. */
+export const whereWords = (at: Whereabouts): string => placeWords({ ...at, room: at.station ? '' : at.room });
+
 /** How one gets it. */
 export function homeHow({ home, at }: HomeRow): string {
-  const pays = `${span(BIDS_LATE)} AFTER THE BIDS ARE OVER, AND FOR ${span(TURN)}, BRING THAT THERE IN CRATES, AND TAKE THE MODULE OVER ON THE PAGE OF ITS COMPANY, UNDER VENTURES ON THE PHONE.`;
+  const turn = `${span(TURN)}, FROM ${span(BIDS_LATE)} AFTER THE BIDS ARE OVER ON, TO BRING THAT THERE IN CRATES AND TAKE THE MODULE OVER: ON THE PAGE OF THE COMPANY, UNDER VENTURES ON THE PHONE.`;
   return [
     !home.known ? 'THE BIDS ARE IN THE BOOK OF THE COMPANY. LOOK THAT UP TO SEE THEM, AND TO BID.'
-      : isMine(home) ? `YOURS IS THE HIGHEST BID. IF NOBODY BIDS MORE, YOU CAN, FROM ${pays}`
-        : `WHOEVER BIDS MOST HAS IT. THEY CAN, FROM ${pays}`,
+      : isMine(home) ? `YOURS IS THE HIGHEST BID. IF NOBODY BIDS MORE, YOU HAVE ${turn}`
+        : `WHOEVER BIDS MOST CAN HAVE IT. THEY HAVE ${turn}`,
     at.way === 'here' ? 'IT IS THE MODULE YOU ARE IN.' : at.way === 'station' ? 'IT IS ON THIS STATION. YOU CAN WALK THERE.' : tripWords(home.at, at.way),
   ].join(' ');
 }
@@ -78,7 +81,7 @@ export function homesPage({ open, back, refresh }: { open: (key: string) => void
       show(row) {
         write(name, row.home.module.toUpperCase());
         write(bid, standsAt(row.home));
-        write(sub, [WAY_WORDS[row.at.way], placeWords(row.at), row.home.company.toUpperCase(), leftWords(row.home.until, Date.now())].filter(Boolean).join(' · '));
+        write(sub, [WAY_WORDS[row.at.way], whereWords(row.at), row.home.company.toUpperCase(), leftWords(row.home.until, Date.now())].filter(Boolean).join(' · '));
       },
     };
   });
@@ -164,7 +167,7 @@ export function homePage(key: string, { back, refresh }: { back: () => void; ref
         ['COMPANY', home.company.toUpperCase()],
         ['BIDS', !isKnown ? `FROM ${units(home.least, home)} ON` : best ? `${units(best.units, home)}, ${isMine(home) ? 'YOURS' : `OF ${home.known!.sale.bids.length}`}` : `NONE YET, FROM ${units(home.least, home)} ON`],
         ['UNTIL', leftWords(home.until, Date.now())],
-        ['WHERE', placeWords({ ...row!.at, way: 'planet' })],
+        ['WHERE', whereWords({ ...row!.at, way: 'planet' })],
         ...(isKnown ? [] : [['SAYS', whoWords(home.who, home.name)] as const]),
       ]);
       place.show();
