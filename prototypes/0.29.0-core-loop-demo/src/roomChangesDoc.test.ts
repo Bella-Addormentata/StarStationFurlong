@@ -437,11 +437,12 @@ describe('what a changed game writes into the room', () => {
     expect([anew(), stands(ann).throne]).toEqual([1, undefined]);
     for (let i = 1; i < 300; i += 1) put(ann, `chair-${i % 200}`, i % 6);
     put(eve, 'sofa', -5, 'sofa-back');
+    put(eve, 'stool', 5); // (these come in at the same moment as the list is too long)
     ann.meet(eve, 'hall');
     await live([ann], 12, [eve]);
     expect(anew()).toBe(2);
     expect(stands(eve)).toMatchObject({ sofa: 1, lamp: 3 });
-    expect(stands(eve)).not.toHaveProperty('throne');
+    for (const id of ['throne', 'stool']) expect(stands(eve)).not.toHaveProperty(id);
   });
 
   it('is none of that, as long as only half of the list was read', async () => {
