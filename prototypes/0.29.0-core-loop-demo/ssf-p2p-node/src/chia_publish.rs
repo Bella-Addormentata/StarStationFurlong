@@ -4223,7 +4223,9 @@ pub fn burners_env_note(raw: Option<&std::ffi::OsStr>) -> Option<String> {
 /// it, and a room this node does not serve has no doc to answer a sync with
 /// and nobody to relay to. So the beacon is written only while this node
 /// SERVES the welcome room — a local browser bound it, or it came back served
-/// from disk — known here by the bundled key its cap carries.
+/// from disk — known here by the bundled key its cap carries. And only once
+/// the room itself is here: a computer that waits for it like the newcomer
+/// has nothing to let them in with.
 pub fn serves_welcome_room(hub: &crate::SharedHub) -> bool {
     let welcome: Vec<String> = hub
         .chia_rooms
@@ -4234,7 +4236,7 @@ pub fn serves_welcome_room(hub: &crate::SharedHub) -> bool {
         .map(|(room, _)| room.clone())
         .collect();
     let rooms = hub.rooms.lock().unwrap();
-    welcome.iter().any(|room| rooms.get(room).is_some_and(|r| r.served))
+    welcome.iter().any(|room| rooms.get(room).is_some_and(|r| r.served && r.is_here))
 }
 
 const CTX_BEACON_WALLET: &str = "ssf-chia-beacon-wallet-v1";

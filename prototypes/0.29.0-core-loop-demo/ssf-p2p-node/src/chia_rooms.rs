@@ -13,8 +13,9 @@
 //! build (the welcome room pass in `src/defaultStation.ts`) or whose passage
 //! policy is PUBLIC. No card is used or handed out under such a key — anyone
 //! can derive its hints — and nothing is READ under it either (D6: public
-//! rooms are public space; their hosts are reached by pass hints, beacons and
-//! the DHT). The browser stamps the flag, and the node ALSO recognises the
+//! rooms are public space; the computers that hold them are reached by pass
+//! hints, the DHT and, for the welcome room, beacons, whose hint is no room's).
+//! The browser stamps the flag, and the node ALSO recognises the
 //! bundled key itself, whatever a browser says of it.
 //!
 //! D3 (#231): reads are on by default, so ingest does not wait for the SSF

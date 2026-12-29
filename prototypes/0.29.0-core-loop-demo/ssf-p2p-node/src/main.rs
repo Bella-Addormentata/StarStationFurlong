@@ -89,6 +89,10 @@ mod chia_contact;
 mod chia_resolve;
 #[cfg(feature = "chia-read")]
 mod chia_watch;
+// 🛰️ When the welcome room's beacons are read, and whose computers are dialed
+// first (beacon_reads.rs).
+#[cfg(feature = "chia-read")]
+mod beacon_reads;
 /// #231 P6b: the knock book (knocks sent and read, the rendezvous schedule).
 #[cfg(feature = "chia-read")]
 mod chia_knock;
@@ -4863,7 +4867,8 @@ async fn attempt_while_it_opens(
 /// EndpointAddr from the hints each attempt, and re-check remote_peers before
 /// every attempt so a peer another path already linked is left alone.
 /// `from_list`: the target is one of those on the room's list (room_list.rs),
-/// and whether it has the room, by its entry there. Nobody answering, such a
+/// and whether it has the room, by its entry there; or its beacon is lit
+/// ([`dial_by_its_beacon`]), and it has. Nobody answering, such a
 /// dial ends without asking the chain (rung 6): the list has others. It goes on
 /// to it only for a room the player waits for (`rooms_to_knock_in`): this one,
 /// where the target has it and can be knocked on, or one whose pass names the
@@ -5228,15 +5233,15 @@ async fn dial_peer_inner(
             return;
         }
         // The WELCOME room (the bundled key): no inbox, no knock (N8). Dial
-        // the newest BEACONS instead (D7): nodes whose beacon is lit, its
-        // public entry points this era, by node id through the DHT, so the
-        // room is reached through any of them and its relay — additive,
-        // only after the pass's own hints failed, since the beacon hint is
-        // anyone's to fill. A pass that names nobody, as the one that ships
-        // in the game, begins no dial that could end here: for a newcomer
-        // with it the room's list asks (`beacons_too` in room_list.rs).
+        // those whose BEACON is lit instead (D7), its public entry points
+        // this era, by node id through the DHT, so the room is reached
+        // through any of them and its relay — additive, only after the pass's
+        // own hints failed, since the beacon hint is anyone's to fill. A pass
+        // that names nobody, as the one that ships in the game, begins no
+        // dial that could end here: for a newcomer with it the room's list
+        // asks (`beacons_too` in room_list.rs).
         if is_the_welcome_room(&hub, &room_id) {
-            beacon_fallback(&hub, &iroh_ep, &room_id, dial_tier).await;
+            beacon_fallback(&hub, &iroh_ep, &room_id).await;
         }
     }
 
@@ -5245,17 +5250,22 @@ async fn dial_peer_inner(
     }
 }
 
-/// #231 P6b/D7: beacons dialed per fall-through in the welcome room, at most.
+/// #231 P6b/D7: computers dialed after one read of the welcome room's beacons,
+/// at most.
 #[cfg(feature = "chia-read")]
 pub const BEACON_DIALS: usize = 3;
 
-/// #231 P6b/D7: when the welcome room's beacons were last read, per room id —
-/// one read per [`chia_watch::TARGET_COOLDOWN`], since every exhausted dial in
-/// the welcome room, and every look at its list in vain, would otherwise read
-/// the hint again.
+/// #231 P6b/D7: what the reads of the welcome room's beacons have come to, per
+/// room id: every dial there that nobody answers, and every look at the room's
+/// list in vain, asks for one (beacon_reads.rs).
 #[cfg(feature = "chia-read")]
-static BEACON_READ_AT: std::sync::LazyLock<Mutex<HashMap<String, std::time::Instant>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static BEACON_READS: std::sync::LazyLock<Mutex<HashMap<String, beacon_reads::Reads>>> = std::sync::LazyLock::new(Mutex::default);
+
+/// What `ask` learns from the reads of `room_id`'s beacons.
+#[cfg(feature = "chia-read")]
+fn of_beacon_reads<T>(room_id: &str, ask: impl FnOnce(&mut beacon_reads::Reads) -> T) -> T {
+    ask(BEACON_READS.lock().unwrap().entry(room_id.to_string()).or_default())
+}
 
 /// Is `room_id` the welcome room, by the cap that this computer's page gave for
 /// it? A beacon advertises a node, not membership in any other room: dialed for
@@ -5266,57 +5276,65 @@ pub(crate) fn is_the_welcome_room(hub: &HubState, room_id: &str) -> bool {
     hub.chia_rooms.lock().unwrap().get(room_id).is_some_and(chia_rooms::ChiaRoomCap::is_welcome)
 }
 
-/// Has nobody let this computer into `room_id` yet ([`Room::is_brought`])?
-/// Not so once the room is gone.
+/// Is there no way into `room_id` now ([`Room::is_brought`])? A room that is
+/// gone needs none.
 #[cfg(feature = "chia-read")]
-fn nobody_let_us_in(hub: &HubState, room_id: &str) -> bool {
+fn no_way_into(hub: &HubState, room_id: &str) -> bool {
     hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.is_brought())
 }
 
-/// #231 P6b/D7: the WELCOME room's last resort, while nobody has let this
-/// computer in — read this era's (and the last era's) beacons and hold-dial the
-/// newest few by node id, each on its own single-flight claim, as unvetted
-/// members of `room_id` (the welcome room, which every beacon serves:
-/// [`chia_publish::serves_welcome_room`]). Their addresses come from the DHT
-/// (the shipped posture for a bare node id); a beacon carries none. Nothing at
-/// all while Chia is off on this computer (chia_strict.rs).
-///
-/// Asked for at the end of a page's dial there that nobody answered, and by
-/// the room's list where it leads a newcomer nowhere (room_list.rs
-/// `beacons_too`).
+/// Somebody has let this computer into `room_id`: where its beacons were read
+/// for that, the next wait for a way in begins anew.
 #[cfg(feature = "chia-read")]
-pub(crate) async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, dial_tier: u8) {
-    if !nobody_let_us_in(hub, room_id) {
+pub(crate) fn let_into(room_id: &str) {
+    if let Some(reads) = BEACON_READS.lock().unwrap().get_mut(room_id) {
+        reads.let_in();
+    }
+}
+
+/// #231 P6b/D7: the WELCOME room's last resort, while there is no way into it
+/// for this computer: read this era's (and the last era's) beacons and dial a
+/// few of the computers that lit them ([`BEACON_DIALS`]), each on its own
+/// single-flight claim, for `room_id` (the welcome room, which every beacon
+/// serves: [`chia_publish::serves_welcome_room`]). Nothing at all while Chia is
+/// off on this computer (chia_strict.rs).
+///
+/// Asked for at the end of a dial there that nobody answered, save one to a
+/// computer on the room's list or one dialed for its beacon, and by that list
+/// where it leads a newcomer nowhere (room_list.rs `beacons_too`). How often it
+/// reads, and whom it dials first: beacon_reads.rs.
+#[cfg(feature = "chia-read")]
+pub(crate) async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str) {
+    if !no_way_into(hub, room_id) {
         return;
     }
-    // Said once: a computer that nobody lets in asks again and again.
-    let first = {
-        let mut last = BEACON_READ_AT.lock().unwrap();
-        if last.get(room_id).is_some_and(|t| t.elapsed() < chia_watch::TARGET_COOLDOWN) {
-            return;
-        }
-        last.insert(room_id.to_string(), std::time::Instant::now()).is_none()
-    };
+    let Some(first) = of_beacon_reads(room_id, |reads| reads.begins(std::time::Instant::now())) else { return };
+    // Said once: a computer with no way in asks again and again.
     if chia_strict::strict() {
         if first {
-            println!("⛓️ ChiaHub beacons: nobody has let this computer into room {room_id} yet. Chia is off on this computer, so no beacon is read.");
+            println!("⛓️ ChiaHub beacons: there is no way into room {room_id} now. Chia is off on this computer, so no beacon is read.");
         }
         return;
     }
     if first {
-        println!("⛓️ ChiaHub beacons: nobody has let this computer into room {room_id} yet; reading whose beacon is lit, once in ten minutes at most");
+        println!("⛓️ ChiaHub beacons: there is no way into room {room_id} now; reading whose beacon is lit. While that leads nowhere they are read again after ten minutes, then after twenty, and so on up to four hours");
     }
     // A beacon is signed by the node it names and checked when decoded, so the
     // chain is only its carrier: the first reachable peer will do (plan §14 (5)),
     // as for the presence reader and the watcher.
     let client = chia_chain::connect_carrier();
     let now = chia_resolve::unix_now();
-    let Some(peak) = chia_resolve::peak_height(&client).await else { return };
     // The node's own network's beacon hints (stage 4 design §3.5).
-    let beacons = match chia_resolve::read_beacons(chia_network::net(), &client, peak, now).await {
-        Ok(b) => b,
+    let read = match chia_resolve::peak_height(&client).await {
+        Some(peak) => chia_resolve::read_beacons(chia_network::net(), &client, peak, now).await,
+        None => Err(anyhow!("no full node said how high the chain is")),
+    };
+    let beacons = match read {
+        Ok(found) => of_beacon_reads(room_id, |reads| reads.in_turn(found, |lit| (lit.item.node_id, lit.item.era), &mut rand::thread_rng())),
         Err(e) => {
-            eprintln!("⛓️ ChiaHub beacons: read failed: {e:#}");
+            if of_beacon_reads(room_id, |reads| reads.failed(std::time::Instant::now())) {
+                eprintln!("⛓️ ChiaHub beacons: read failed: {e:#}. It is tried again after a minute, then after two, and so on up to ten");
+            }
             return;
         }
     };
@@ -5324,36 +5342,47 @@ pub(crate) async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, roo
         println!("⛓️ ChiaHub beacons: nobody beacons this era or last — room {room_id} stays unreached by the chain");
         return;
     }
-    // The read takes a while: somebody on the room's list may have answered.
-    if !nobody_let_us_in(hub, room_id) {
+    // The read takes a while: somebody may have let this computer in.
+    if !no_way_into(hub, room_id) {
         return;
     }
     let self_id = iroh_ep.id();
     let mut started = 0usize;
-    for b in beacons {
+    for lit in beacons {
         if started >= BEACON_DIALS {
             break;
         }
-        let pk = b.item.node_id;
-        if pk == self_id || linked_in_room(hub, room_id, &pk) || !hub.dialing.lock().unwrap().insert(pk) {
+        let node = lit.item.node_id;
+        if node == self_id || linked_in_room(hub, room_id, &node) || !hub.dialing.lock().unwrap().insert(node) {
             continue;
         }
         started += 1;
-        let target = pk.to_string();
+        of_beacon_reads(room_id, |reads| reads.dials(node, std::time::Instant::now()));
         println!(
             "⛓️ ChiaHub beacons: dialing beacon {} for room {room_id} (era {}, by node id through the DHT)",
-            &target[..target.len().min(16)],
-            b.item.era
+            &node.to_string()[..16],
+            lit.item.era
         );
-        let hub_b = hub.clone();
-        let ep_b = iroh_ep.clone();
-        let room_b = room_id.to_string();
-        let tier = dial_tier.min(TIER_UNVETTED);
-        tokio::spawn(async move {
-            hold_dial(hub_b.clone(), ep_b, room_b, pk, target, vec![], tier, None).await;
-            release_dial(&hub_b, pk);
-        });
+        dial_by_its_beacon(hub, iroh_ep, room_id, node);
     }
+}
+
+/// #231 P6b/D7: dial `node`, whose beacon is lit, for the welcome room
+/// `room_id`: as one of those on the room's list is dialed (room_list.rs
+/// `dial`), by its id alone and with a knock through the DHT, since it can be
+/// behind a router that lets nobody in by now. It is an unvetted member, for
+/// anybody can light a beacon. The caller made the claim (`hub.dialing`).
+///
+/// No `async fn`: a dial's future holds [`beacon_fallback`]'s, which would hold
+/// this one's.
+#[cfg(feature = "chia-read")]
+fn dial_by_its_beacon(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, node: PublicKey) {
+    let (hub, iroh_ep, room_id) = (hub.clone(), iroh_ep.clone(), room_id.to_string());
+    tokio::spawn(async move {
+        let relays = hub.configured_relays.clone();
+        dial_peer_inner(hub.clone(), iroh_ep, room_id, node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;
+        release_dial(&hub, node);
+    });
 }
 
 /// #231 P6b: hand this node's own contact card to the local tabs of `room_id`

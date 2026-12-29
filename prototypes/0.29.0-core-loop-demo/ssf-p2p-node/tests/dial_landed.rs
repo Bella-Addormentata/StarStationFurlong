@@ -113,10 +113,11 @@
 //! computer, and everybody else at once, also while a dial hangs whose caller
 //! went away in the middle.
 //!
-//! One holds that a newcomer whom the welcome room's list leads nowhere has the
-//! beacons on the Chia chain read. The pass that ships in the game names that
-//! room and no computer, and until then a node read them only at the end of a
-//! dial that a page had asked for: since v0.62.0 a newcomer's never did.
+//! One holds that a node comes to read the beacons on the Chia chain for a
+//! newcomer whom the welcome room's list leads nowhere, and for no other room.
+//! The pass that ships in the game names that room and no computer, and until
+//! then a node came to it only at the end of a dial that no list had begun:
+//! since v0.62.0 a newcomer has none.
 //!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
@@ -1303,7 +1304,7 @@ fn welcome_rooms_key() -> [u8; 32] {
 fn a_newcomer_whom_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = Scratch::new("newcomer");
-    let nobody_let_it_in = |room: &str| format!("ChiaHub beacons: nobody has let this computer into room {room} yet");
+    let comes_to_the_beacons = |room: &str| format!("ChiaHub beacons: there is no way into room {room} now");
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
     runtime.block_on(async {
@@ -1317,12 +1318,12 @@ fn a_newcomer_whom_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
         let mut page = Page::open("the newcomer's page", &fp).await;
         page.ask(None).await;
         page.hand_cap(&welcome_rooms_key(), true).await;
-        node.says(&dir, &nobody_let_it_in(ROOM), WAY_IN_BOUND);
+        node.says(&dir, &comes_to_the_beacons(ROOM), WAY_IN_BOUND);
 
         // Its computer is on the other room's list once it has looked at it in
         // vain and waited a while.
         node.says(&dir, &format!("Room list: room {ELSEWHERE}: {WAITS_ON_THE_LIST}"), WAITING_AFTER + LIST_BOUND);
-        assert!(!dir.text().contains(&nobody_let_it_in(ELSEWHERE)), "the beacons were to be read for another room. The node's log ends:\n{}", tail(&dir.log()));
+        assert!(!dir.text().contains(&comes_to_the_beacons(ELSEWHERE)), "the beacons were to be read for another room. The node's log ends:\n{}", tail(&dir.log()));
         node.must_run(&dir);
     });
 }

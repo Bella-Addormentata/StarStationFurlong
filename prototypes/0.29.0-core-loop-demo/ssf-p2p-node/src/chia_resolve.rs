@@ -590,7 +590,8 @@ pub fn decode_beacon_for(ciphertext: &[u8], era: u64, confirmed_height: u32, now
     Some(beacon)
 }
 
-/// Newest first, one per node: the order beacon readers rank in.
+/// Newest first, one per node: those a reader keeps. Whom it dials first is
+/// beacon_reads.rs's to say.
 pub fn rank_beacons(mut found: Vec<FoundItem<chia_lane::BeaconV2>>) -> Vec<FoundItem<chia_lane::BeaconV2>> {
     found.sort_by(|a, b| {
         b.item.issued_at.cmp(&a.item.issued_at).then_with(|| b.confirmed_height.cmp(&a.confirmed_height))
@@ -602,10 +603,10 @@ pub fn rank_beacons(mut found: Vec<FoundItem<chia_lane::BeaconV2>>) -> Vec<Found
 }
 
 /// ONE-SHOT: the newest [`BEACONS_KEPT`] beacons of this era and the last —
-/// the public entry points a newcomer with nobody to dial may try (D7). The
-/// hint is derivable by anyone and may be flooded or pre-filled: the one-shot
-/// budget bounds the read and the newest-first order keeps what matters. The
-/// hints are `net`'s (stage 4 design §3.5).
+/// the public entry points for a computer with no way into the welcome room
+/// (D7). The hint is derivable by anyone and may be flooded or pre-filled: the
+/// one-shot budget bounds the read and the newest-first order keeps what
+/// matters. The hints are `net`'s (stage 4 design §3.5).
 pub async fn read_beacons(net: ChiaNet, client: &impl ChainAccess, peak: u32, now: u64) -> Result<Vec<FoundItem<chia_lane::BeaconV2>>> {
     let mut all = Vec::new();
     let mut cursors: std::collections::HashMap<[u8; 32], HintCursor> = std::collections::HashMap::new();

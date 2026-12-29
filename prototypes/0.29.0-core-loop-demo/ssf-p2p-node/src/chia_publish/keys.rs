@@ -842,4 +842,45 @@ mod tests {
         let resolve = lf(include_str!("../chia_resolve.rs"));
         assert!(!code_lines(code(&resolve), "derive_hint(").is_empty(), "the reader still derives a v1 hint");
     }
+
+    /// 🛰️ Whose beacon a computer writes, and when others read it. A beacon says
+    /// that its computer lets others into the welcome room, so one that has not
+    /// got the room writes none. The beacons are read while there is no way into
+    /// that room, and into no other: at the end of a dial that no list began, and
+    /// by the room's list where it leads nowhere. How often, and whose computers
+    /// are dialed, beacon_reads.rs says each time, and it is told what came of
+    /// it. Those are dialed as the ones on the room's list are, which ends with
+    /// no word to the chain, as unvetted members of the room. A reading of text,
+    /// like the pins above: a lit beacon is met on a real chain alone.
+    #[test]
+    fn beacons_are_read_while_there_is_no_way_into_the_welcome_room() {
+        let publish = lf(include_str!("../chia_publish.rs"));
+        assert_eq!(code_lines(item(code(&publish), "\npub fn serves_welcome_room("), "served"), ["welcome.iter().any(|room| rooms.get(room).is_some_and(|r| r.served && r.is_here))"]);
+
+        let main = lf(include_str!("../main.rs"));
+        let read = item(&main, "\npub(crate) async fn beacon_fallback(");
+        assert_eq!(code_lines(item(&main, "\nfn no_way_into("), "hub."), ["hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.is_brought())"]);
+        let steps = ["if !no_way_into(", "reads.begins(", "chia_strict::strict()", "read_beacons(", "reads.in_turn(", "reads.failed(", "if !no_way_into(", "reads.dials(", "dial_by_its_beacon("];
+        let found: Vec<&str> = read.lines().filter_map(|line| steps.into_iter().find(|step| line.trim_start().starts_with("//").eq(&false) && line.contains(step))).collect();
+        assert_eq!(found, steps, "in this order, and there alone");
+        assert!(read.contains("    if !no_way_into(hub, room_id) {\n        return;\n    }\n    let Some(first) = of_beacon_reads(room_id, |reads| reads.begins(std::time::Instant::now())) else { return };\n"));
+        assert_eq!(code_lines(read, "chia_network::"), ["Some(peak) => chia_resolve::read_beacons(chia_network::net(), &client, peak, now).await,"], "this network's");
+        assert_eq!(code_lines(item(&main, "\nfn dial_by_its_beacon("), "dial_peer_inner("), [
+            "dial_peer_inner(hub.clone(), iroh_ep, room_id, node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;",
+        ]);
+
+        // The two that ask for them, each for the welcome room alone.
+        let dial = item(&main, "\nasync fn dial_peer_inner(");
+        assert!(dial.contains("        if is_the_welcome_room(&hub, &room_id) {\n            beacon_fallback(&hub, &iroh_ep, &room_id).await;\n        }\n"));
+        assert_eq!(code_lines(&main, "beacon_fallback(").len(), 2, "the function, and the dial's");
+        assert_eq!(code_lines(item(&main, "\npub(crate) fn is_the_welcome_room("), "is_welcome"), ["hub.chia_rooms.lock().unwrap().get(room_id).is_some_and(chia_rooms::ChiaRoomCap::is_welcome)"]);
+        let list = lf(include_str!("../room_list.rs"));
+        let list = code(&list);
+        assert_eq!(code_lines(list, "beacons_too("), [
+            "fn beacons_too(&self, others: bool, now: Instant) -> bool {",
+            "if turn.beacons_too(others, now) && crate::is_the_welcome_room(hub, &room) {",
+        ]);
+        assert_eq!(code_lines(list, "beacon_fallback("), ["tokio::spawn(async move { crate::beacon_fallback(&hub, &endpoint, &room).await });"]);
+        assert!(list.contains("        if way_in && !turn.way_in {\n            crate::let_into(&room.id);\n"), "and it says when somebody has let this computer in");
+    }
 }

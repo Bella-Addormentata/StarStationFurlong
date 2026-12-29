@@ -77,9 +77,9 @@ longer falls back to a module of its own, so a new player's first room depends
 on a computer that holds the room being in reach: any one on the room's list
 ([`room_list.rs`](prototypes/0.29.0-core-loop-demo/ssf-p2p-node/src/room_list.rs)) and,
 where that list leads nowhere, one whose beacon is lit (the BEACON row in SpacePhone →
-SETTINGS → NETWORK, which starts out on Chia's main network and lit on a test network;
-that path has not been run on two real computers yet). Once reached, the station stays
-one tap away in SpacePhone → ACCESS → DEFAULT STATION.
+SETTINGS → NETWORK: out on Chia's main network until the player lights it, lit from the
+start on a test network; that path has not been run on two real computers yet). Once
+reached, the station stays one tap away in SpacePhone → ACCESS → DEFAULT STATION.
 
 ### Every other start (back to the last room)
 
