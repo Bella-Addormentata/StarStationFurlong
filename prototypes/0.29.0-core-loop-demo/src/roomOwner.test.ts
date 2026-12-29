@@ -103,9 +103,10 @@ describe('🔏 a room with a signed deed', () => {
   });
 
   it('says why nobody can change it, then', () => {
-    const say = (unread: 'newer' | 'missing') => ownerGateRefusal(ME, 'edit', (o) => o, unread);
+    const say = (unread: 'newer' | 'missing' | 'book') => ownerGateRefusal(ME, 'edit', (o) => o, unread);
     expect(say('newer')).toMatch(/Update yours to edit it/);
     expect(say('missing')).toMatch(/has not come in yet, so no one can edit it/);
+    expect(say('book')).toMatch(/belongs to a company, whose book has not come in yet\. No one can edit it/);
   });
 });
 

@@ -1,7 +1,7 @@
 /** Players with a game and a pack each, who trade at the crates of rooms that they come to: each game
  *  has its own copy of the code, of the board (marketTestKit.ts) and of every room, and hears of the
- *  others when the test says so. For dealHere.test.ts, dealRandom.test.ts, companyStores.test.ts and
- *  storesRandom.test.ts. */
+ *  others when the test says so. For dealHere.test.ts, dealRandom.test.ts, companyStores.test.ts,
+ *  storesRandom.test.ts, companyProperty.test.ts and propertyRandom.test.ts. */
 
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
@@ -39,8 +39,11 @@ async function codeOf() {
   const books = await import('./companyBooks');
   const stores = await import('./companyStores');
   const storesUI = await import('./storesUI');
+  const deeds = await import('./roomDeedDoc');
+  const property = await import('./companyProperty');
+  const identity = await import('./identity');
   croupier.setRoomStateArrivedCheck(() => true);
-  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks, arms, asks, deliver, deliverUI, jobs, freight, movesDoc, stations, book, books, stores, storesUI };
+  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks, arms, asks, deliver, deliverUI, jobs, freight, movesDoc, stations, book, books, stores, storesUI, deeds, property, identity };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 

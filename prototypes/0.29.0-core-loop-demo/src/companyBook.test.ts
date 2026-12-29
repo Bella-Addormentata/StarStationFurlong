@@ -2,8 +2,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  ASKED_FOR, HIRED_AFTER, MOST_ASKS, NAME_MAX, SHARES, asLine, askToFire, askToHire, companyOf, found, giveShares, byTime, isIn, isWritten, lend, letDo, lineBytes, lineId, managerOf, mayDo,
-  MOST_A_DAY, mayTakeADay, openAsk, readBook, rightsWords, sayYes, signLine, type Company, type Draft, type Line, type Written,
+  ASKED_FOR, BIDS_FOR, BIDS_LATE, CLOSED_AFTER, HIRED_AFTER, MOST_A_DAY, MOST_ASKS, MOST_BID, MOST_TURNS, NAME_MAX, SHARES, TURN,
+  asLine, askToClose, askToFire, askToHire, askToSell, bidFor, bring, byTime, companyOf, found, giveShares, isClosed, isIn, isSelling, isTheirs, isWritten, keeperOf, lend, letDo,
+  lineBytes, lineId, managerOf, mayDo, mayTakeADay, openAsk, readBook, rightsWords, sayYes, signLine, took, turnAt, type Company, type Draft, type Line, type Written,
 } from './companyBook';
 
 const DAY = 24 * 60 * 60_000;
@@ -73,8 +74,13 @@ describe('a line', () => {
     game.write(sayYes(game.book, game.me(BEN), openAsk(game.book, 'hire', BEN)!));
     game.let(ANN, BEN, 'build');
     game.fire(ANN, ANN);
+    game.write(bring(game.book, game.me(ANN), 'room-2', 'Den', DEED));
+    const sale = game.write(askToSell(game.book, game.me(ANN), game.book.owns[0], 'iron', 5));
+    game.write({ line: { v: 1, k: 'bid', co: game.co, by: CID, at: NOW, to: sale, as: 'Cid', units: 5 } });
+    game.write(took(game.book, game.me(CID), sale, DEED));
+    game.write(askToClose(game.book, game.me(ANN), ANN, 'Ann'));
     const lines = [...game.heard.values()];
-    expect(new Set(lines.map(({ k }) => k)).size).toBe(7);
+    expect(new Set(lines.map(({ k }) => k)).size).toBe(12);
     for (const line of lines) {
       expect(asLine(JSON.parse(JSON.stringify(line)))).toEqual(line);
       // Each of its parts matters, but for a few that need not be there.
@@ -554,5 +560,283 @@ describe('a book', () => {
     }
     // …and out of the lines that count alone.
     expect(readBook(game.co, new Map(lines.filter(([id]) => game.book.counts.has(id))), game.now)).toMatchObject(plain);
+  });
+});
+
+describe('a module of the company\'s own', () => {
+  const HOUR = 60 * 60_000;
+  const [HALL, OTHER] = ['h'.repeat(43), 'o'.repeat(43)];
+  /** Ann, Ben and Cid have 40, 30 and 30 shares; Ann brought the hall. */
+  const withHall = (): Game => {
+    const game = company([[BEN, 30], [CID, 30]]);
+    game.write(bring(game.book, game.me(ANN), 'room-1', 'Hall', HALL));
+    return game;
+  };
+  const hall = (game: Game) => game.book.owns[0];
+  const saleOf = (game: Game, ask: string) => game.book.asks.find(({ id }) => id === ask)!;
+  /** Ann and Ben sell it, for 20 iron ore at least. */
+  const sells = (game: Game, least = 20): string => {
+    const ask = game.write(askToSell(game.book, game.me(ANN), hall(game), 'iron', least));
+    game.write(sayYes(game.book, game.me(BEN), saleOf(game, ask)));
+    return ask;
+  };
+  const bid = (game: Game, who: string, ask: string, units: number): string => game.write(bidFor(game.book, game.me(who), who.slice(0, 3), saleOf(game, ask), units));
+  const turn = (game: Game, ask: string, at = game.now): string | undefined => turnAt(saleOf(game, ask).sale!, at)?.by.slice(0, 3);
+
+  it('is on its list, once, by the word of somebody who has to do with it', () => {
+    const game = withHall();
+    expect(game.book.owns).toEqual([{ room: 'room-1', name: 'Hall', by: ANN, at: NOW, deed: HALL }]);
+    game.now += 5;
+    game.write(bring(game.book, game.me(BEN), 'room-2', 'Mine', HALL)); // the same one
+    game.write(bring(game.book, game.me(DEE), 'room-3', 'Den', OTHER)); // Dee is nobody in it
+    expect(game.book.owns.map(({ name }) => name)).toEqual(['Hall']);
+  });
+
+  it('is kept by who brought it as long as they manage it, or else by who has been a manager for longest', () => {
+    const game = withHall();
+    const keeper = (): string => keeperOf(game.book, ANN, game.now).slice(0, 3);
+    expect([keeper(), keeperOf(game.book, BEN, game.now)]).toEqual(['ann', ANN]);
+    const vote = game.hire(ANN, CID);
+    game.write(sayYes(game.book, game.me(BEN), saleOf(game, vote)));
+    game.now += 5;
+    const other = game.hire(ANN, BEN);
+    game.write(sayYes(game.book, game.me(CID), saleOf(game, other)));
+    game.write(askToFire(game.book, game.me(BEN), ANN));
+    game.write(sayYes(game.book, game.me(CID), openAsk(game.book, 'fire', ANN)!));
+    expect(keeper()).toBe('ann'); // there is no other one yet
+    game.now += HIRED_AFTER;
+    expect(keeper()).toBe('cid');
+  });
+
+  it('is sold by 67 shares, and not by 66', () => {
+    const game = company([[BEN, 27]]);
+    game.write(bring(game.book, game.me(ANN), 'room-1', 'Hall', HALL));
+    game.give(ANN, CID, 7); // Ann has 66 left
+    const ask = game.write(askToSell(game.book, game.me(ANN), hall(game), 'iron', 20));
+    expect(saleOf(game, ask)).toMatchObject({ k: 'sell', who: '', state: 'open', needs: 67, sale: { room: 'room-1', name: 'Hall', deed: HALL, good: 'iron', least: 20, bids: [] } });
+    expect(saleOf(game, ask).sale!.until).toBeUndefined();
+    expect(() => bid(game, DEE, ask, 30)).toThrow('It is not for sale.');
+    game.now += HOUR;
+    game.write(sayYes(game.book, game.me(CID), saleOf(game, ask)));
+    expect(saleOf(game, ask)).toMatchObject({ state: 'passed', passed: game.now, sale: { until: game.now + BIDS_FOR } });
+  });
+
+  it('is asked for in whole units of something, by who has shares', () => {
+    const game = withHall();
+    for (const least of [0, 1.5, MOST_BID + 1, NaN]) expect(askToSell(game.book, game.me(ANN), hall(game), 'iron', least)).toEqual({ error: 'Say how many, in whole units, 1 at least and 1000 at most.' });
+    expect(askToSell(game.book, game.me(ANN), hall(game), '', 5)).toEqual({ error: 'Pick what is to be paid with.' });
+    expect(askToSell(game.book, game.me(DEE), hall(game), 'iron', 5)).toEqual({ error: 'Only shares have a vote, and you have none in it.' });
+    // The same question again is a yes to it, another one is another one.
+    const ask = game.write(askToSell(game.book, game.me(ANN), hall(game), 'iron', 5));
+    expect(askToSell(game.book, game.me(BEN), hall(game), 'iron', 5)).toMatchObject({ line: { k: 'yes', to: ask } });
+    for (const [good, least] of [['ice', 5], ['iron', 6]] as const) expect(askToSell(game.book, game.me(BEN), hall(game), good, least)).toMatchObject({ line: { k: 'sell', good, least } });
+  });
+
+  it('goes to who bids most in time, and to the first of two who bid as much', () => {
+    const game = withHall();
+    const ask = sells(game);
+    const until = saleOf(game, ask).sale!.until!;
+    expect(() => bid(game, DEE, ask, 19)).toThrow('20 at least');
+    bid(game, DEE, ask, 20);
+    expect(() => bid(game, DEE, ask, 25)).toThrow('Yours is the highest bid.');
+    expect(() => bid(game, CID, ask, 20)).toThrow('21 at least');
+    bid(game, BEN, ask, 21);
+    bid(game, DEE, ask, 22);
+    const other = apart(game);
+    game.now += 5;
+    bid(game, CID, ask, 30);
+    other.now += 6;
+    bid(other, BEN, ask, 30); // out of touch with Cid
+    game.hear(other);
+    game.now += 5;
+    bid(game, DEE, ask, 31);
+    expect(saleOf(game, ask).sale!.bids.map(({ by, units }) => [by.slice(0, 3), units])).toEqual([['dee', 31], ['cid', 30], ['ben', 30]]);
+    // Nobody has a turn before a late one could have come in.
+    game.now = until + 1;
+    expect(() => bid(game, BEN, ask, 50)).toThrow('The bids are over.');
+    expect([until + 1, until + BIDS_LATE - 1, until + BIDS_LATE, until + BIDS_LATE + TURN - 1, until + BIDS_LATE + TURN, until + BIDS_LATE + 3 * TURN - 1, until + BIDS_LATE + 3 * TURN].map((at) => turn(game, ask, at)))
+      .toEqual([undefined, undefined, 'dee', 'dee', 'cid', 'ben', undefined]);
+    expect(turnAt(saleOf(game, ask).sale!, until + BIDS_LATE + TURN)).toEqual({ by: CID, units: 30, until: until + BIDS_LATE + 2 * TURN });
+  });
+
+  it('takes no bid from before it was decided or after the end, nor one that is too low, whatever they sign', () => {
+    const game = withHall();
+    const ask = sells(game);
+    const raw = (who: string, at: number, units: number, to = ask): string => game.write({ line: { v: 1, k: 'bid', co: game.co, by: who, at, to, as: 'X', units } });
+    const { passed, sale } = saleOf(game, ask);
+    raw(DEE, passed! - 1, 90);
+    raw(DEE, sale!.until! + 1, 90);
+    raw(DEE, passed!, 19);
+    game.now += BIDS_FOR + 5;
+    expect(saleOf(game, ask).sale!.bids).toEqual([]);
+    raw(DEE, game.now - 5, 22);
+    raw(DEE, game.now - 5, 21); // the lower one of two of theirs
+    expect(saleOf(game, ask).sale!.bids.map(({ units }) => units)).toEqual([22]);
+  });
+
+  it('keeps as many bids as there are turns, and those alone', () => {
+    const game = withHall();
+    const ask = sells(game);
+    const bidders = Array.from({ length: MOST_TURNS + 2 }, (_, i) => key(`bidder${i}`));
+    const ids = bidders.map((who, i) => bid(game, who, ask, 30 + i));
+    const { sale } = saleOf(game, ask);
+    expect(sale!.bids.map(({ units }) => units)).toEqual([36, 35, 34, 33, 32]);
+    expect(ids.map((id) => game.book.counts.has(id))).toEqual([false, false, true, true, true, true, true]);
+    expect(game.book.names.get(bidders[6])).toBe('bid');
+    // It ends with the last turn, though there are more who bid.
+    const end = sale!.until! + BIDS_LATE + MOST_TURNS * TURN;
+    expect([isSelling(sale!, end - 1), isSelling(sale!, end)]).toEqual([true, false]);
+    for (const who of bidders) game.write(took(game.book, { key: who, now: end }, ask, HALL));
+    game.now = end;
+    expect(hall(game).gone).toBeUndefined();
+  });
+
+  it('is theirs who take it in their turn, and leaves the company\'s list', () => {
+    const game = withHall();
+    const ask = sells(game);
+    bid(game, CID, ask, 30);
+    game.now += 5;
+    bid(game, DEE, ask, 40);
+    const start = saleOf(game, ask).sale!.until! + BIDS_LATE;
+    const theirs = (who: string, at: number, deed = HALL): number => isTheirs(game.book, ask, deed, who, at);
+    expect([theirs(DEE, start - 1), theirs(DEE, start), theirs(CID, start), theirs(DEE, start + TURN), theirs(CID, start + TURN), theirs(CID, start + 2 * TURN), theirs(DEE, start, OTHER), theirs(BEN, start)]).toEqual([0, 2, 1, 1, 2, 0, 0, 0]);
+    expect(isTheirs(game.book, 'x'.repeat(43), HALL, DEE, start)).toBe(0);
+    // Ben says so, who didn't bid, and Dee of another module, and too soon.
+    game.now = start;
+    game.write(took(game.book, game.me(BEN), ask, HALL));
+    game.write(took(game.book, game.me(DEE), ask, OTHER));
+    game.write(took(game.book, { key: DEE, now: start - 1 }, ask, HALL));
+    expect(hall(game).gone).toBeUndefined();
+    expect(isSelling(saleOf(game, ask).sale!, game.now)).toBe(true);
+    game.now += 5;
+    const id = game.write(took(game.book, game.me(DEE), ask, HALL));
+    expect(hall(game).gone).toEqual({ to: DEE, at: game.now });
+    expect(saleOf(game, ask).sale!.taken).toEqual({ id, by: DEE, at: game.now });
+    expect(isSelling(saleOf(game, ask).sale!, game.now)).toBe(false);
+    expect(askToSell(game.book, game.me(ANN), hall(game), 'iron', 5)).toEqual({ error: 'It is no longer the company\'s.' });
+    // It stays in the book for good, with all that bears it out.
+    game.now += 400 * DAY;
+    const again = readBook(game.co, new Map([...game.heard].filter(([line]) => game.book.counts.has(line))), game.now)!;
+    expect(again.owns).toEqual(game.book.owns);
+    expect(isTheirs(again, ask, HALL, DEE, start)).toBe(2);
+  });
+
+  it('is theirs who took it without having heard of a higher bid, unless that one takes it in their turn', () => {
+    const game = withHall();
+    const ask = sells(game);
+    bid(game, CID, ask, 30);
+    const cids = apart(game);
+    bid(game, DEE, ask, 40);
+    for (let i = 0; i < MOST_TURNS; i += 1) bid(game, key(`bidder${i}`), ask, 50 + i);
+    const start = saleOf(game, ask).sale!.until! + BIDS_LATE;
+    cids.now = start + 5;
+    const id = cids.write(took(cids.book, cids.me(CID), ask, HALL));
+    game.now = start + 9;
+    game.hear(cids);
+    // His bid is far from having a turn, and still there.
+    expect(saleOf(game, ask).sale).toMatchObject({ taken: { id, by: CID }, bids: { length: MOST_TURNS + 1, [MOST_TURNS]: { by: CID, units: 30 } } });
+    expect(game.book.owns[0].gone!.to).toBe(CID);
+    expect(readBook(game.co, new Map([...game.heard].filter(([line]) => game.book.counts.has(line))), game.now)!.owns).toEqual(game.book.owns);
+    const highest = key(`bidder${MOST_TURNS - 1}`);
+    game.write(took(game.book, game.me(highest), ask, HALL));
+    expect(game.book.owns[0].gone!.to).toBe(highest);
+  });
+
+  it('can be asked for again once nobody took it, and not while it is being sold', () => {
+    const game = withHall();
+    const other = game.write(askToSell(game.book, game.me(ANN), hall(game), 'ice', 7));
+    const ask = sells(game);
+    bid(game, DEE, ask, 40);
+    const { until } = saleOf(game, ask).sale!;
+    game.now = until! + BIDS_LATE + TURN - 1;
+    expect(askToSell(game.book, game.me(ANN), hall(game), 'iron', 5)).toEqual({ error: 'It is being sold already.' });
+    expect(sayYes(game.book, game.me(BEN), saleOf(game, other))).toEqual({ error: 'It is being sold already.' });
+    game.now += 1;
+    expect(isWritten(askToSell(game.book, game.me(ANN), hall(game), 'iron', 5))).toBe(true);
+    expect(isWritten(sayYes(game.book, game.me(BEN), saleOf(game, other)))).toBe(true);
+    // A week later nobody needs to know of it.
+    game.now += 7 * DAY;
+    expect(saleOf(game, ask)).toBeDefined();
+    game.now += 1;
+    expect(saleOf(game, ask)).toBeUndefined();
+  });
+});
+
+describe('closing the company', () => {
+  const HALL = 'h'.repeat(43);
+  /** Ann has 74 shares, Ben 20 and Cid 6. */
+  const closing = (who = CID): [Game, string] => {
+    const game = company([[BEN, 20], [CID, 6]]);
+    game.write(bring(game.book, game.me(ANN), 'room-1', 'Hall', HALL));
+    game.let(ANN, DEE, 'build');
+    return [game, game.write(askToClose(game.book, game.me(ANN), who, 'Cid'))];
+  };
+
+  it('takes 75 shares and a week, and then only whom they named for it manages it', () => {
+    const [game, ask] = closing();
+    expect(game.book.closes).toBeUndefined();
+    expect(askToClose(game.book, game.me(ANN), 'nobody', '')).toEqual({ error: 'Pick who has what is left of it.' });
+    game.now += 5;
+    game.write(askToClose(game.book, game.me(CID), CID, 'Cid')); // the same question
+    const { closes } = game.book;
+    expect(closes).toEqual({ id: ask, who: CID, at: game.now + CLOSED_AFTER });
+    expect(askToClose(game.book, game.me(ANN), BEN, 'Ben')).toEqual({ error: 'That is decided.' });
+    game.now = closes!.at - 1;
+    expect([isClosed(game.book, game.now), game.managers(), game.may(DEE)]).toEqual([false, ['ann'], 'build']);
+    game.now += 1;
+    expect([isClosed(game.book, game.now), game.managers(), game.may(DEE), game.may(ANN)]).toEqual([true, ['cid'], '', '']);
+    expect(keeperOf(game.book, ANN, game.now)).toBe(CID);
+    // Cid can let others do something, and the shares can still send Cid off.
+    game.let(CID, BEN, 'fly');
+    expect(game.may(BEN)).toBe('fly');
+    game.write(askToFire(game.book, game.me(ANN), CID));
+    expect(game.managers()).toEqual([]);
+  });
+
+  it('leaves its modules to them, from then on', () => {
+    const [game, ask] = closing(DEE);
+    game.write(sayYes(game.book, game.me(BEN), game.book.asks.find(({ id }) => id === ask)!));
+    const { at } = game.book.closes!;
+    expect([[DEE, at - 1], [DEE, at], [ANN, at]].map(([who, when]) => isTheirs(game.book, ask, HALL, who as string, when as number))).toEqual([0, 2, 0]);
+    game.now = at - 1;
+    game.write(took(game.book, game.me(DEE), ask, HALL));
+    expect(game.book.owns[0].gone).toBeUndefined();
+    game.now = at;
+    game.write(took(game.book, game.me(ANN), ask, HALL));
+    expect(game.book.owns[0].gone).toBeUndefined();
+    game.now += 1;
+    const id = game.write(took(game.book, game.me(DEE), ask, HALL));
+    expect(game.book.owns[0].gone).toEqual({ to: DEE, at: at + 1 });
+    expect(game.book.counts.has(id)).toBe(true);
+    game.now += 5;
+    game.write(took(game.book, game.me(DEE), ask, HALL)); // twice
+    expect(game.book.owns[0].gone).toEqual({ to: DEE, at: at + 1 });
+  });
+
+  it.each([['later', 20, 'ben'], ['earlier', 8, 'cid']])('goes by what was decided first, where two of them were (%s)', (_when, after, who) => {
+    const [game, ask] = closing();
+    const other = apart(game);
+    other.now += 9;
+    other.write(askToClose(other.book, other.me(ANN), BEN, 'Ben'));
+    other.write(askToClose(other.book, other.me(BEN), BEN, 'Ben'));
+    game.now += after;
+    game.write(sayYes(game.book, game.me(CID), game.book.asks.find(({ id }) => id === ask)!));
+    expect(game.book.closes!.who).toBe(CID);
+    game.now += 20;
+    game.hear(other);
+    expect(game.book.closes!.who.slice(0, 3)).toBe(who);
+    game.now += CLOSED_AFTER;
+    expect(game.managers()).toEqual([who]);
+  });
+
+  it('keeps whom the shares appoint for after that', () => {
+    const [game, ask] = closing();
+    game.write(sayYes(game.book, game.me(BEN), game.book.asks.find(({ id }) => id === ask)!));
+    game.now = game.book.closes!.at - DAY - 1;
+    game.hire(ANN, DEE); // counts a day later: just before it is closed
+    game.now += 1;
+    game.hire(ANN, BEN);
+    game.now += DAY;
+    expect(game.managers().sort()).toEqual(['ben', 'cid']);
   });
 });

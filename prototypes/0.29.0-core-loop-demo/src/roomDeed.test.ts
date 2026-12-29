@@ -438,3 +438,104 @@ describe('a room somebody filled with lines', () => {
     expect(readDeed(MADE, lines, { verify: () => true })).toMatchObject({ owner: ann.pub, since: NOW + 4_000 });
   });
 });
+
+describe('a room that is given to a company', () => {
+  const ACME = 'c'.repeat(43);
+  const ASK = 'q'.repeat(43);
+  const corp = ann.line(nextDeedLine(read([first()])!, { k: 'corp', to: ann.pub, co: ACME }, NOW));
+  const mine = [first(), corp];
+  const by = deedLineId(corp);
+  const sold = (who: Player, lines = mine, now = NOW + 5): DeedLine => who.line(nextDeedLine({ ...read(lines, [], undefined)!, head: deedLineId(lines[lines.length - 1]), since: NOW }, { k: 'sold', to: who.pub, ask: ASK }, now));
+  /** The book says that Ben keeps it, and who bought it. */
+  const word = (buyer?: Player, keeper: string | null = ben.pub) => ({
+    keeper: vi.fn(() => keeper),
+    sold: vi.fn((_co: string, _by: string, { to }: DeedLine): number => (to === buyer?.pub ? 2 : 0)),
+  });
+  const readBy = (lines: readonly unknown[], book: ReturnType<typeof word> | undefined, known: DeedMemory = { lines: [] }, plain?: string): Deed | null => readDeed(MADE, lines, { known, plain, word: book });
+
+  it('is the company’s, and kept by whom its book names', () => {
+    const book = word();
+    expect(readBy(mine, book)).toMatchObject({ owner: ben.pub, co: { id: ACME, by }, head: by, since: NOW, over: NOW });
+    expect(book.keeper).toHaveBeenCalledWith(ACME, ann.pub);
+    // Whoever doesn't have that book can't tell, and knows which one it takes.
+    expect(readBy(mine, undefined)).toMatchObject({ owner: null, co: { id: ACME, by }, lacks: ACME });
+  });
+
+  it('is given by nobody but its owner, and in their own name', () => {
+    expect(readBy([first(), ben.line({ ...corp, sig: undefined } as unknown as DeedDraft)], word())?.co).toBeUndefined();
+    for (const wrong of [{ to: ben.pub }, { co: undefined }, { co: 'acme' }]) expect(readBy([first(), ann.line({ ...corp, ...wrong, sig: undefined } as unknown as DeedDraft)], word())).toMatchObject({ owner: ann.pub, head: deedLineId(first()) });
+  });
+
+  it('goes on by nobody’s own signature, neither that of who brought it nor of who keeps it', () => {
+    const deed = { ...read([first()])!, head: by, since: NOW };
+    for (const who of [ann, ben]) {
+      const lines = [
+        ...(['gave', 'nft'] as const).map((k) => nextDeedLine(deed, { k, to: cat.pub }, NOW + 1)),
+        nextDeedLine(deed, { k: 'corp', to: who.pub, co: 'x'.repeat(43) }, NOW + 1), nextDeedLine(deed, { k: 'ends', to: who.pub, nonce: 'n1' }, NOW + 1),
+        nextDeedLine(deed, { k: 'took', to: cat.pub, offer: offer(who, { issuedAt: NOW + 1 }) }, NOW + 2),
+      ].map((draft) => (draft.k === 'took' ? cat : who).line(draft));
+      expect(readBy([...mine, ...lines], word(cat))).toMatchObject({ owner: ben.pub, co: { id: ACME }, lines: mine });
+    }
+  });
+
+  it('is theirs to whom it was sold, by their signature and the company’s book', () => {
+    const book = word(cat);
+    expect(readBy([...mine, sold(cat)], book)).toMatchObject({ owner: cat.pub, head: deedLineId(sold(cat)), since: NOW + 5 });
+    expect(readBy([...mine, sold(cat)], book)?.co).toBeUndefined();
+    expect(book.sold).toHaveBeenCalledWith(ACME, by, sold(cat));
+    expect(readBy([...mine, sold(ben)], book)?.co).toBeDefined(); // it wasn't sold to Ben
+    expect(readBy([...mine, ben.line({ ...sold(cat), sig: undefined } as unknown as DeedDraft)], book)?.co).toBeDefined(); // Ben signs for Cat
+    expect(readBy([...mine, cat.line({ ...sold(cat), ask: 'that one', sig: undefined } as unknown as DeedDraft)], book)?.co).toBeDefined();
+    // And they can do with it what they like.
+    const on = cat.line(nextDeedLine(readBy([...mine, sold(cat)], book)!, { k: 'gave', to: ann.pub }, NOW + 9));
+    expect(readBy([...mine, sold(cat), on], book)).toMatchObject({ owner: ann.pub });
+    // One that is no company's isn't sold in that way.
+    expect(readBy([first(), cat.line(nextDeedLine(read([first()])!, { k: 'sold', to: cat.pub, ask: ASK }, NOW))], book)?.owner).toBe(ann.pub);
+  });
+
+  it('is theirs who had more of a right to it, where two took it, whatever the plain line says', () => {
+    const [bens, cats] = [sold(ben), sold(cat, mine, NOW + 9)];
+    const both = (ben_: number, cat_: number) => ({ ...word(), sold: vi.fn((_co: string, _by: string, { to }: DeedLine) => (to === ben.pub ? ben_ : cat_)) });
+    expect(readBy([...mine, bens, cats], both(1, 2), undefined, ben.pub)?.owner).toBe(cat.pub);
+    expect(readBy([...mine, bens, cats], both(2, 1))?.owner).toBe(ben.pub);
+    expect(readBy([...mine, bens, cats], both(2, 2))?.owner).toBe(ben.pub); // the earlier one
+    expect(readBy([...mine, bens, cats], both(1, 1), undefined, cat.pub)?.owner).toBe(cat.pub);
+    // But for a game that saw one of them first.
+    const known = toRemember(readBy([...mine, bens], both(1, 2))!, undefined, 10_000);
+    expect(readBy([...mine, bens, cats], both(1, 2), known)?.owner).toBe(ben.pub);
+  });
+
+  it('stays theirs once a game has seen that, whatever the book says later', () => {
+    const lines = [...mine, sold(cat)];
+    const known = toRemember(readBy(lines, word(cat))!, undefined, 10_000);
+    expect(known.sold).toEqual([deedLineId(sold(cat))]);
+    for (const book of [word(), undefined]) expect(readBy([], book, known)?.owner).toBe(cat.pub);
+  });
+
+  it('is nobody’s that a game can tell without the book, which it doesn’t take for sold', () => {
+    const lines = [...mine, sold(cat)];
+    const doubt = readBy(lines, undefined)!;
+    expect(doubt).toMatchObject({ owner: null, lacks: ACME });
+    const known = toRemember(doubt, undefined, 10_000);
+    expect(known.sold).toBeUndefined();
+    expect(readBy(lines, word(), known)).toMatchObject({ owner: ben.pub, co: { id: ACME } });
+    expect(readBy(lines, word(cat), known)?.owner).toBe(cat.pub);
+  });
+
+  it('is remembered as sold by the company where there is no room for how it came to them', () => {
+    const lines = [...mine, sold(cat)];
+    const known = toRemember(readBy(lines, word(cat))!, undefined, JSON.stringify(sold(cat)).length + 1);
+    expect(known).toMatchObject({ lines: [sold(cat)], from: { owner: ann.pub, head: by, co: { id: ACME, by } } });
+    expect(readBy([], undefined, known)?.owner).toBe(cat.pub);
+    // One that was sold is a player's own again.
+    const on = cat.line(nextDeedLine(readBy(lines, word(cat))!, { k: 'gave', to: ann.pub }, NOW + 9));
+    const after = toRemember(readBy([...lines, on], word(cat))!, undefined, JSON.stringify(on).length + 1);
+    expect(after.from).toMatchObject({ owner: cat.pub });
+    expect(after.from!.co).toBeUndefined();
+    expect(readBy([], undefined, after)?.owner).toBe(ann.pub);
+  });
+
+  it('counts for the keeper where the plain line says so', () => {
+    expect(readBy(mine, word(), { lines: [] }, ben.pub)?.owner).toBe(ben.pub);
+  });
+});

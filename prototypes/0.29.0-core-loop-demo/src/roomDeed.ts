@@ -13,6 +13,10 @@
  *  - `gave`  its owner gave it to another key.
  *  - `took`  another key took the signed offer its owner had made (offers.ts).
  *  - `ends`  its owner took an offer back.
+ *  - `corp`  its owner gave it to a company. From then on no player's own signature
+ *            passes it on. The company's signed book (companyBook.ts) says who
+ *            keeps it, as its owner would…
+ *  - `sold`  …and to whom its shareholders sold it, which that one signs here.
  *
  * Every line but the first names the one its signer has the room by, or for
  * `took` the one its owner had it by. So a deed can't be cut up and put together
@@ -38,9 +42,9 @@ export interface DeedLine {
   /** It stays 1. An older game passes over a line of another version, and would
    *  go by the owner from before it: what is new gets a kind of its own. */
   v: 1;
-  k: 'made' | 'old' | 'gave' | 'took' | 'ends' | (string & {});
+  k: 'made' | 'old' | 'gave' | 'took' | 'ends' | 'corp' | 'sold' | (string & {});
   room: string;
-  /** The key that has the room from here on. */
+  /** The key that has the room from here on; on `corp` the one that gave it. */
   to: string;
   /** The line the room was had by until this one (deedLineId); none on a first
    *  line. */
@@ -54,7 +58,11 @@ export interface DeedLine {
   offer?: TransferOffer;
   /** `ends`: the number of the offer that no longer stands. */
   nonce?: string;
-  /** By the key that had the room before; by `to` on a first line and on `took`.
+  /** `corp`: which company it belongs to now. */
+  co?: string;
+  /** `sold`: what the company's shareholders said yes to, by its line in the book. */
+  ask?: string;
+  /** By the key that had the room before; by `to` on a first line, on `took` and `sold`.
    *  '' on a first line that the owner's offer stands in for ({@link offeredDeed}). */
   sig: string;
 }
@@ -64,9 +72,14 @@ export type DeedDraft = Omit<DeedLine, 'sig'>;
 
 /** What the lines of a room come to. */
 export interface Deed {
-  /** The key that has the room; null where a newer game wrote on in a way that
-   *  this one can't read. */
+  /** The key that has the room, for a company's the one that keeps it for them; null
+   *  where a newer game wrote on in a way that this one can't read, or it takes the
+   *  book of a company that this game doesn't have ({@link Deed.lacks}). */
   owner: string | null;
+  /** The company that it belongs to, and the line by which it does. */
+  co?: { id: string; by: string };
+  /** The company whose book it takes to say whose this is. */
+  lacks?: string;
   /** The lines it goes by, the first one first; where this game remembers it from a
    *  {@link DeedStart} on, the ones after that. */
   lines: DeedLine[];
@@ -82,7 +95,7 @@ export interface Deed {
 }
 
 /** What the first lines of a deed came to. */
-export type DeedStart = Pick<Deed, 'head' | 'since'> & { owner: string };
+export type DeedStart = Pick<Deed, 'head' | 'since' | 'co'> & { owner: string };
 
 /** What a game remembers of a deed: all of it, or of a long one what
  *  {@link toRemember} leaves. */
@@ -95,7 +108,19 @@ export interface DeedMemory {
   takenBack?: [nonce: string, at: number][];
   /** {@link Deed.over} */
   over?: number;
+  /** The `sold` lines among those that the company's book has borne out: that is so for good. */
+  sold?: string[];
 }
+
+/** What the signed books of companies say of their rooms (companyBooks.ts). */
+export interface CompanyWord {
+  /** Who keeps a room for the company that `from` brought it to; null where this game doesn't have its book. */
+  keeper(co: string, from: string): string | null;
+  /** Is the room theirs that is the company's by the line `by`, since its shareholders sold it to them? 0 for
+   *  no; where two of them say so, the one with more has it. Null where this game doesn't have its book. */
+  sold(co: string, by: string, line: DeedLine): number | null;
+}
+const NO_BOOKS: CompanyWord = { keeper: () => null, sold: () => null };
 
 type Verify = (pub: string, bytes: Uint8Array, sig: string) => boolean;
 
@@ -207,7 +232,7 @@ export function offeredDeed(roomId: string, { makerPub }: TransferOffer): Deed {
  *  whatever this computer's clock says: offers from before that are dead. */
 export function nextDeedLine(
   { lines: [{ room }], head, since }: Deed,
-  line: Pick<DeedDraft, 'k' | 'to' | 'offer' | 'nonce'>,
+  line: Pick<DeedDraft, 'k' | 'to' | 'offer' | 'nonce' | 'co' | 'ask'>,
   now: number,
 ): DeedDraft {
   return { v: 1, room, prev: head, at: Math.max(now, since + 1, (line.offer?.issuedAt ?? 0) + 1), ...line };
@@ -236,16 +261,37 @@ function begun(id: string, line: DeedLine, verify: Verify): Deed | null {
   return { owner: line.to, lines: [line], head: id, since: 0, over: 0, ended: new Map() };
 }
 
-/** The deed once `line` stands on it; null where that does not hold. */
-function withLine(deed: Deed, id: string, line: DeedLine, verify: Verify): Deed | null {
+/** The deed once `line` stands on it; null where that does not hold. `isSold`: does the book of the
+ *  company that has the room bear it out? */
+function withLine(deed: Deed, id: string, line: DeedLine, verify: Verify, isSold: (co: string, by: string) => number | null): Deed | null {
   if (deed.owner === null || line.at === undefined || line.at <= deed.since || line.k === 'made' || line.k === 'old') return null;
+  // A company's goes on by a sale alone, whatever who brought it there signs.
+  if ((line.k === 'sold') !== (deed.co !== undefined)) return null;
   if (line.k === 'took' && !offerHolds(line, deed, verify)) return null;
   if (line.k === 'ends' && !isNonce(line.nonce)) return null;
-  if (!verify(line.k === 'took' ? line.to : deed.owner, lineBytes(line), line.sig)) return null;
+  if (line.k === 'corp' && (line.to !== deed.owner || typeof line.co !== 'string' || !HASH.test(line.co))) return null;
+  if (line.k === 'sold' && (typeof line.ask !== 'string' || !HASH.test(line.ask))) return null;
+  if (!verify(line.k === 'took' || line.k === 'sold' ? line.to : deed.owner, lineBytes(line), line.sig)) return null;
   const lines = [...deed.lines, line];
   if (line.k === 'ends') return { ...deed, lines, ended: new Map(deed.ended).set(line.nonce!, line.at) };
   const since = Math.min(line.at, LATEST);
-  return { owner: line.k === 'gave' || line.k === 'took' ? line.to : null, lines, head: id, since, over: since, ended: new Map() };
+  const next: Deed = { owner: HANDS_ON.has(line.k) ? line.to : null, lines, head: id, since, over: since, ended: new Map() };
+  if (line.k === 'corp') next.co = { id: line.co!, by: id };
+  if (deed.co) {
+    const sold = isSold(deed.co.id, deed.co.by);
+    if (sold === 0) return null;
+    if (sold === null) return { ...next, owner: null, lacks: deed.co.id };
+  }
+  return next;
+}
+/** The kinds of lines after which this game knows whose the room is. */
+const HANDS_ON: ReadonlySet<string> = new Set(['gave', 'took', 'corp', 'sold']);
+
+/** …with who keeps a company's room for them. */
+function kept(deed: Deed, word: CompanyWord): Deed {
+  if (!deed.co || deed.owner === null) return deed;
+  const owner = word.keeper(deed.co.id, deed.owner);
+  return { ...deed, owner, ...(owner === null && { lacks: deed.co.id }) };
 }
 
 /**
@@ -263,7 +309,7 @@ function withLine(deed: Deed, id: string, line: DeedLine, verify: Verify): Deed 
 export function readDeed(
   roomId: string,
   raw: Iterable<unknown>,
-  { known = { lines: [] }, plain, verify = verifyIdentityStrict }: { known?: DeedMemory; plain?: string; verify?: Verify } = {},
+  { known = { lines: [] }, plain, verify = verifyIdentityStrict, word = NO_BOOKS }: { known?: DeedMemory; plain?: string; verify?: Verify; word?: CompanyWord } = {},
 ): Deed | null {
   const lines = new Map<string, [string, DeedLine]>(); // some may differ in their signature alone
   for (const source of [known.lines, raw]) {
@@ -297,8 +343,13 @@ export function readDeed(
     const ended = new Map(back.map(([nonce, at]) => [nonce, { at, sure: true }]));
     let here: Deed = { ...deed, ended: new Map(back) };
     const next: Deed[] = [];
+    const sold = new Map<string, number>();
     for (const [id, line] of after.get(deed.head) ?? []) {
-      const on = withLine(line.k === 'ends' ? here : deed, id, line, verify);
+      const on = withLine(line.k === 'ends' ? here : deed, id, line, verify, (co, by) => {
+        const how = known.sold?.includes(id) ? Infinity : word.sold(co, by, line);
+        sold.set(id, how ?? 0);
+        return how;
+      });
       if (!on) continue;
       if (line.k !== 'ends') next.push(on);
       else if (!here.ended.has(line.nonce!)) {
@@ -309,7 +360,8 @@ export function readDeed(
     const sure = next.find((on) => remembered.has(on.head));
     if (sure) return [{ at: sure.since, deed: sure, ended: false }];
     const takenBack = (on: Deed) => ended.get(on.lines[on.lines.length - 1].offer?.nonce ?? '');
-    const open = oneEach(next).filter((on) => !takenBack(on)?.sure);
+    const [how, most] = [(on: Deed): number => sold.get(on.head) ?? 0, Math.max(...sold.values())];
+    const open = oneEach(next).filter((on) => !takenBack(on)?.sure && (!sold.size || how(on) === most));
     const ways = open.map((on) => ({ at: on.since, deed: on, ended: false }));
     if (open.every(takenBack)) ways.push({ at: Math.min(...open.map((on) => takenBack(on)!.at)), deed: here, ended: true });
     return ways.sort((a, b) => a.at - b.at);
@@ -322,7 +374,7 @@ export function readDeed(
   const ends: Deed[] = [];
   for (let way = left.pop(); way; way = left.pop()) {
     if (!way.ended) left.push(...waysOn(way.deed).reverse());
-    else if (way.deed.lines.some((line) => line.sig !== '')) ends.push(way.deed);
+    else if (way.deed.lines.some((line) => line.sig !== '')) ends.push(kept(way.deed, word));
   }
   return ends.find((deed) => deed.owner === plain) ?? ends[0] ?? null;
 }
@@ -344,15 +396,19 @@ export function toRemember(deed: Deed, from: DeedStart | undefined, max: number)
     const end = lines.findIndex((line) => line.k === 'ends');
     const [line] = lines.splice(Math.max(end, 0), 1);
     left -= size(line);
-    if (end < 0) start = { owner: line.to, head: deedLineId(line), since: Math.min(line.at ?? 0, LATEST) };
+    if (end >= 0) continue;
+    const head = deedLineId(line);
+    start = { owner: line.to, head, since: Math.min(line.at ?? 0, LATEST), ...(line.k === 'corp' && { co: { id: line.co!, by: head } }) };
   }
   const said = new Set(lines.map((line) => line.nonce));
   const back = [...deed.ended].filter(([nonce]) => !said.has(nonce)).sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1));
   const [last] = back.splice(0, Math.max(0, back.length - BACK_MAX)).slice(-1);
+  const sold = lines.filter((line) => line.k === 'sold').map(deedLineId).filter((id) => id !== deed.head || !deed.lacks);
   return {
     lines: lines.filter((line) => line.sig !== ''),
     from: start,
     over: Math.max(deed.over, last?.[1] ?? 0),
     ...(back.length > 0 && { takenBack: back }),
+    ...(sold.length > 0 && { sold }),
   };
 }
