@@ -121,8 +121,11 @@ impl Desk<'_> {
         let purse = match give.asset {
             None => {
                 let view = self.view(client, wallet).await?;
-                let coins = pick(&view.spendable, give.amount, MAX_SELLER_COINS)
-                    .ok_or_else(|| Refused::short(reach(&view.spendable, MAX_SELLER_COINS), format!("your wallet can offer less than that right now, out of {MAX_SELLER_COINS} coins at most")))?;
+                let Some(coins) = pick(&view.spendable, give.amount, MAX_SELLER_COINS) else {
+                    whole(view.partial)?;
+                    let words = format!("your wallet can offer less than that right now, out of {MAX_SELLER_COINS} coins at most");
+                    return Err(Refused::short(reach(&view.spendable, MAX_SELLER_COINS), words));
+                };
                 Purse { coins, units: Vec::new() }
             }
             Some(asset) => Purse { coins: Vec::new(), units: self.units(client, wallet, asset, give.amount, MAX_SELLER_COINS).await?.0 },
@@ -162,7 +165,17 @@ impl Desk<'_> {
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let tried = offered.tried(self.net, peak)?;
         self.ensure_stands(client, &offered).await?;
-        Ok(OfferRead { fee: Some(tried.fee), ..read_out(&offered, self.is_ours(&offered)) })
+        let own = self.is_ours(&offered);
+        // Each coin that goes into it costs. Which ones do is known only here.
+        let fee = match self.wallet.filter(|_| !own) {
+            None => tried.fee,
+            Some(wallet) => match self.payment(client, wallet, &offered).await {
+                Ok((_, fee, _)) => fee,
+                Err(no) if matches!(no.why, OfferWhy::Empty | OfferWhy::Busy | OfferWhy::Short) => tried.fee,
+                Err(no) => return Err(no),
+            },
+        };
+        Ok(OfferRead { fee: Some(fee), ..read_out(&offered, own) })
     }
 
     /// `Err` unless the offer can still be taken.
@@ -199,6 +212,9 @@ impl Desk<'_> {
         self.ensure_stands(client, &offered).await?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let (purse, fee, inputs) = self.payment(client, wallet, &offered).await?;
+        if fee > req.fee {
+            return Err(Refused::new(OfferWhy::Other, format!("the network takes {fee} mojos for it by now, more than you were shown")));
+        }
         let taken = offered.taken(self.net, wallet, purse, fee, peak, peak.saturating_add(crate::chia_pay::PAY_WINDOW_BLOCKS))?;
         let unanswered = self.send(client, wallet, taken.bundle, inputs).await?;
         println!("⛓️🤝 offer: taking {}, fee {fee}{}", offered.id, told(&unanswered));
@@ -311,24 +327,30 @@ impl Desk<'_> {
             }
             return self.seen(client, &offers).await;
         }
+        // (The book is read with the wallet, and would be empty without.)
+        self.wallet()?;
         let (mut texts, mut offers) = (Vec::new(), Vec::new());
-        for own in self.book.own().into_iter().take(MAX_OFFERS_ASKED) {
+        for own in self.book.own() {
             if let Ok(offered) = Offered::read(&own.text) {
                 texts.push(own.text);
                 offers.push(offered);
             }
         }
-        let seen = self.seen(client, &offers).await?;
+        let mut seen = Vec::with_capacity(offers.len());
+        for some in offers.chunks(MAX_OFFERS_ASKED) {
+            seen.extend(self.seen(client, some).await?);
+        }
         Ok(seen.into_iter().zip(texts).map(|(seen, text)| OfferSeen { text: Some(text), ..seen }).collect())
     }
 
     /// The word on each of `offers`, in their order.
     async fn seen(&self, client: &impl ChainAccess, offers: &[Offered]) -> Result<Vec<OfferSeen>, Refused> {
-        let open: Vec<Offered> = offers.iter().filter(|o| self.book.settled(&o.id).is_none()).cloned().collect();
+        let known: Vec<Option<OfferSeen>> = offers.iter().map(|o| self.book.settled(&o.id)).collect();
+        let open: Vec<Offered> = offers.iter().zip(&known).filter(|(_, known)| known.is_none()).map(|(o, _)| o.clone()).collect();
         let (records, judged) = if open.is_empty() { Default::default() } else { self.records(client, &open).await? };
         let mut seen = Vec::with_capacity(offers.len());
-        for offered in offers {
-            seen.push(match self.book.settled(&offered.id) {
+        for (offered, known) in offers.iter().zip(known) {
+            seen.push(match known {
                 Some(known) => known,
                 None => self.word(client, offered, &records, judged).await?,
             });
@@ -396,6 +418,7 @@ impl Desk<'_> {
     async fn view(&self, client: &impl ChainAccess, wallet: &SecretKey) -> Result<WalletView, Refused> {
         let view = wallet_view_on(self.lease, client, wallet).await.map_err(chain_silent)?;
         if view.owned.is_empty() {
+            whole(view.partial)?;
             return Err(Refused::new(OfferWhy::Empty, "your wallet is empty"));
         }
         if view.spendable.is_empty() {
@@ -411,9 +434,10 @@ impl Desk<'_> {
         let reach = give_reach(&view.spendable);
         // The coins of a spend that the lease let go go first, as for a gift.
         let let_go = |c: &Coin| self.lease.lease_word(&c.coin_id()) == LeaseWord::Dropped;
-        let (coins, _) = pick_give_coins(view.spendable, amount, let_go).ok_or_else(|| {
-            Refused::short(reach, format!("your wallet can pay {reach} mojos right now, its own fee aside, and this takes {amount}"))
-        })?;
+        let Some((coins, _)) = pick_give_coins(view.spendable, amount, let_go) else {
+            whole(view.partial)?;
+            return Err(Refused::short(reach, format!("your wallet can pay {reach} mojos right now, its own fee aside, and this takes {amount}")));
+        };
         let inputs = coins.iter().map(|c| ParkedInput { coin_id: c.coin_id(), seen_at: view.seen_at.get(&c.coin_id()).copied() }).collect();
         Ok((coins, inputs))
     }
@@ -430,8 +454,10 @@ impl Desk<'_> {
     /// of them at most, and each as the lease parks it.
     async fn units(&self, client: &impl ChainAccess, wallet: &SecretKey, asset: Bytes32, amount: u64, most: usize) -> Result<(Vec<Cat>, Vec<ParkedInput>), Refused> {
         let home: Bytes32 = CatInfo::new(asset, None, our_puzzle_hash(wallet)).puzzle_hash().into();
-        let owned = unspent_at(client, home).await.map_err(chain_silent)?.coins;
+        let listing = unspent_at(client, home).await.map_err(chain_silent)?;
+        let owned: Vec<FaucetCoin> = listing.coins.into_iter().filter(|c| !self.book.is_no_units(&c.coin.coin_id())).collect();
         if owned.is_empty() {
+            whole(listing.partial)?;
             return Err(Refused::new(OfferWhy::Empty, "your wallet holds none of these units"));
         }
         let mut free: Vec<FaucetCoin> = owned.iter().cloned().filter(|c| !self.lease.is_taken(&c.coin.coin_id())).collect();
@@ -442,10 +468,11 @@ impl Desk<'_> {
         let mut false_ones = 0;
         while false_ones <= MAX_FALSE_UNITS {
             let coins: Vec<Coin> = free.iter().map(|c| c.coin).collect();
-            let picked = pick(&coins, amount, most).ok_or_else(|| {
+            let Some(picked) = pick(&coins, amount, most) else {
+                whole(listing.partial)?;
                 let reach = reach(&coins, most);
-                Refused::short(reach, format!("your wallet can hand over {reach} of these units right now, out of {most} coins at most"))
-            })?;
+                return Err(Refused::short(reach, format!("your wallet can hand over {reach} of these units right now, out of {most} coins at most")));
+            };
             let known = |c: &Coin| free.iter().find(|f| f.coin == *c).cloned().expect("picked out of these");
             let Some(next) = picked.iter().find(|c| !found.contains_key(&c.coin_id())).map(known) else {
                 let units = picked.iter().map(|c| found[&c.coin_id()]).collect();
@@ -463,7 +490,8 @@ impl Desk<'_> {
                 }
             }
         }
-        Err(Refused::new(OfferWhy::Refused, "your wallet holds too many coins that only look like these units"))
+        // (The next try passes over these, and gets further.)
+        Err(Refused::new(OfferWhy::Refused, "your wallet holds many coins that only look like these units; try again"))
     }
 
     /// `known` with the proof that a spend of units has to bring: who its
@@ -482,8 +510,21 @@ impl Desk<'_> {
         let solution = spend.solution.to_clvm(&mut allocator).map_err(read)?;
         let puzzle = Puzzle::parse(&allocator, reveal);
         let children = Cat::parse_children(&mut allocator, parent, puzzle, solution).ok().flatten().unwrap_or_default();
-        Ok(children.into_iter().find(|child| child.coin == known.coin))
+        let unit = children.into_iter().find(|child| child.coin == known.coin);
+        if unit.is_none() {
+            self.book.found_no_units(known.coin.coin_id());
+        }
+        Ok(unit)
     }
+}
+
+/// `Err` when a listing of the wallet's coins was cut short: what is missing
+/// in it may be there all the same.
+fn whole(partial: bool) -> Result<(), Refused> {
+    if partial {
+        return Err(chain_silent("the chain gave only a part of its answer"));
+    }
+    Ok(())
 }
 
 /// An offer's terms for an answer.

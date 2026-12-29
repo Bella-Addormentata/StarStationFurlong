@@ -117,7 +117,8 @@ pub struct Terms {
 /// `{ "op": "make" | "check" | "take" | "back" | "look", … }`
 /// - `make`: an offer of `give` for `want`, up to `ends`.
 /// - `check`: what the offer `text` says, and what taking it costs.
-/// - `take`: the offer `text`, which gives `give` for `want`.
+/// - `take`: the offer `text`, which gives `give` for `want`, for a `fee` to
+///   the network of what `check` said at most.
 /// - `back`: this wallet's own offer `text`, no longer on offer.
 /// - `look`: what became of `offers`, or of this node's own when none is
 ///   named.
@@ -131,6 +132,8 @@ struct OfferRequest {
     want: Option<Goods>,
     #[serde(default)]
     ends: u64,
+    #[serde(default)]
+    fee: u64,
     #[serde(default)]
     text: String,
     #[serde(default)]
@@ -154,8 +157,9 @@ pub struct OfferRead {
     /// than it gives. A coin is spent whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holds: Option<u64>,
-    /// `check`: what the network takes from whoever takes it, in mojos, when
-    /// one coin of theirs pays it all.
+    /// `check`: what the network takes from whoever takes it, in mojos: this
+    /// wallet as it is now, or one that pays with a single coin when this one
+    /// cannot take it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fee: Option<u64>,
 }
@@ -232,7 +236,7 @@ pub enum OfferWhy {
     Chain,
     /// It cannot be taken any more: taken, taken back or ended.
     Gone,
-    /// It is not what the player was shown.
+    /// It is not what the player was shown, or costs more than that.
     Other,
     /// Something else: `error` says what.
     Refused,

@@ -962,7 +962,7 @@ pub(crate) struct WalletView {
     pub(crate) seen_at: HashMap<Bytes32, u32>,
     /// The listing was cut short at [`MAX_FAUCET_PAGES`]: `owned` and
     /// `spendable` are what the pages read hold, not the whole wallet.
-    partial: bool,
+    pub(crate) partial: bool,
 }
 
 #[cfg(feature = "chia-publish")]

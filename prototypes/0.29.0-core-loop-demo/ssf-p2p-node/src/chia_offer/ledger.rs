@@ -27,12 +27,16 @@ struct State {
     coins: HashMap<Bytes32, CoinRecord>,
     spends: HashMap<Bytes32, PuzzleAndSolution>,
     mempool: Vec<SpendBundle>,
+    /// Bundles that lost to one in the mempool. A full node keeps such a one
+    /// and tries it again after the next block (its "conflict cache").
+    queued: Vec<SpendBundle>,
     given: u32,
     /// How many questions about one spend were asked.
     asked: usize,
     silent: bool,
     lost: bool,
     turned_away: Option<&'static str>,
+    cut_short: bool,
 }
 
 pub(super) struct Ledger(Mutex<State>);
@@ -76,6 +80,11 @@ impl Ledger {
         }
         state.height += 1;
         state.time += BLOCK_SECS;
+        for bundle in std::mem::take(&mut state.queued) {
+            if state.judge(&bundle).is_ok() {
+                state.mempool.push(bundle);
+            }
+        }
         state.height += more;
         state.time += u64::from(more) * BLOCK_SECS;
     }
@@ -129,6 +138,12 @@ impl Ledger {
         self.0.lock().unwrap().turned_away = with;
     }
 
+    /// Answer with a part of every list of coins at an address, the first
+    /// coin alone.
+    pub(super) fn cut_short(&self, short: bool) {
+        self.0.lock().unwrap().cut_short = short;
+    }
+
     /// Whether there ever was such a coin.
     pub(super) fn knows(&self, id: Bytes32) -> bool {
         self.0.lock().unwrap().coins.contains_key(&id)
@@ -149,6 +164,21 @@ impl Ledger {
     pub(super) fn spent(&self, id: Bytes32) -> (Coin, PuzzleAndSolution) {
         let state = self.0.lock().unwrap();
         (state.coins[&id].coin, state.spends[&id].clone())
+    }
+
+    /// Send a bundle as a full node takes it: one that another in its mempool
+    /// stands against is queued, and that is no refusal.
+    fn pass(&self, bundle: SpendBundle) -> Result<(), String> {
+        match self.push(bundle.clone()) {
+            Err(why) if why == "MEMPOOL_CONFLICT" => {
+                let mut state = self.0.lock().unwrap();
+                if !state.queued.iter().any(|b| b.name() == bundle.name()) {
+                    state.queued.push(bundle);
+                }
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// Send a bundle past the node, as anybody can.
@@ -244,7 +274,13 @@ impl ChainAccess for Ledger {
         include_spent: bool,
         _cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
-        let listing = self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
+        let mut listing = self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
+        if self.0.lock().unwrap().cut_short {
+            if let Ok(listing) = &mut listing {
+                listing.records.truncate(1);
+                listing.truncated = true;
+            }
+        }
         async move { listing }
     }
 
@@ -277,7 +313,7 @@ impl ChainAccess for Ledger {
     }
 
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
-        let live = if self.0.lock().unwrap().silent { Err(silence()) } else { Ok(self.push(bundle).is_ok()) };
+        let live = if self.0.lock().unwrap().silent { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
         async move { live }
     }
 
@@ -286,7 +322,7 @@ impl ChainAccess for Ledger {
             let mut state = self.0.lock().unwrap();
             (state.silent, std::mem::take(&mut state.lost), state.turned_away)
         };
-        let pushed = || turned_away.map_or_else(|| self.push(bundle), |why| Err(why.into()));
+        let pushed = || turned_away.map_or_else(|| self.pass(bundle), |why| Err(why.into()));
         let taken = if silent { Err(silence()) } else { pushed().map_err(|why| ChainError::Refused(format!("a peer: {why}"))) };
         let taken = if lost { Err(silence()) } else { taken };
         async move { taken }

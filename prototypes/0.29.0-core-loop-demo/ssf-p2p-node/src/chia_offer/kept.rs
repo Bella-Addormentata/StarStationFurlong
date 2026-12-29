@@ -2,7 +2,7 @@
 //! them. In a file beside the wallet's lease, so that a restart neither
 //! forgets an offer that somebody may still take nor spends its coins.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -23,7 +23,10 @@ pub(super) const MAX_STANDING: usize = 32;
 const MAX_KEPT: usize = 64;
 
 /// How many offers this run remembers the last word on ([`Book::settle`]).
-const MAX_SETTLED: usize = 1_000;
+pub(super) const MAX_SETTLED: usize = 1_000;
+
+/// How many coins this run remembers as no units ([`Book::no_units`]).
+const MAX_FALSE_KNOWN: usize = 10_000;
 
 /// The process's book, of the wallet whose lease is
 /// `chia_publish::WALLET_LEASE`.
@@ -50,20 +53,30 @@ pub struct Book {
     own: Mutex<Vec<Own>>,
     /// Where they are saved, once [`Book::restore`] has named the file.
     store: Mutex<Option<PathBuf>>,
+    /// Why nothing may be saved there: the file holds offers that this run
+    /// has not read, and saving would lose them.
+    sealed: Mutex<Option<String>>,
     /// What became of offers, anybody's, once nothing more can: by their id.
     /// The chain is not asked about these again. This run's memory only.
     settled: Mutex<HashMap<String, OfferSeen>>,
+    /// Coins that lie where units would and are none, as the chain has shown.
+    /// They never will be any. Anybody can send a wallet such coins, so each
+    /// is asked about once. This run's memory only.
+    no_units: Mutex<HashSet<Bytes32>>,
 }
 
 impl Book {
     /// Read the offers of an earlier run from `path`, keep their coins out of
     /// every other spend of `lease`, and save to that file from now on.
     ///
-    /// A file that does not read is set aside under another name, and the
+    /// A file that makes no sense is set aside under another name, and the
     /// node goes on without it. What is lost then is a promise, no money: a
     /// payment may take a coin that is on offer, and nobody can take that
-    /// offer any more.
+    /// offer any more. One that is there and cannot be read, or not be set
+    /// aside, stays as it is, and no offer is made in this run
+    /// ([`Book::keep`]).
     pub fn restore(&self, path: &Path, lease: &WalletLease) {
+        let mut sealed = None;
         let read = std::fs::read(path).map(|bytes| serde_json::from_slice::<OffersFile>(&bytes));
         match read {
             Ok(Ok(file)) if file.v == 1 => *self.own.lock().unwrap() = file.offers,
@@ -72,10 +85,15 @@ impl Book {
                 let aside = path.with_extension("json.unread");
                 let moved = std::fs::rename(path, &aside).map_or_else(|e| format!("could not be set aside: {e}"), |()| format!("is now {}", aside.display()));
                 eprintln!("⛓️🤝 offers: {} does not read ({why}) and {moved}. Offers made before may lose their coins to other payments", path.display());
+                sealed = path.exists().then(|| format!("{OFFERS_FILE} does not read, and {moved}"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => eprintln!("⛓️🤝 offers: cannot read {}: {e}", path.display()),
+            Err(e) => {
+                eprintln!("⛓️🤝 offers: cannot read {}: {e}. No offer is made until the node is started again", path.display());
+                sealed = Some(format!("{OFFERS_FILE} cannot be read: {e}; start the game again"));
+            }
         }
+        *self.sealed.lock().unwrap() = sealed;
         *self.store.lock().unwrap() = Some(path.to_path_buf());
         self.lock_up(lease);
     }
@@ -108,6 +126,9 @@ impl Book {
     }
 
     fn save(&self, offers: &[Own]) -> std::io::Result<()> {
+        if let Some(why) = self.sealed.lock().unwrap().clone() {
+            return Err(std::io::Error::other(why));
+        }
         let Some(path) = self.store.lock().unwrap().clone() else {
             return Ok(()); // in memory only, as in tests
         };
@@ -125,6 +146,19 @@ impl Book {
             }
         }
         lease.put_on_offer(coins);
+    }
+
+    /// `coin` was found to be no units.
+    pub(super) fn found_no_units(&self, coin: Bytes32) {
+        let mut known = self.no_units.lock().unwrap();
+        if known.len() >= MAX_FALSE_KNOWN {
+            known.clear();
+        }
+        known.insert(coin);
+    }
+
+    pub(super) fn is_no_units(&self, coin: &Bytes32) -> bool {
+        self.no_units.lock().unwrap().contains(coin)
     }
 
     /// What became of the offer `id`, when that was settled in this run.
@@ -168,6 +202,29 @@ mod tests {
         for n in 0..90u8 {
             assert_eq!(lease.is_on_offer(&Bytes32::new([n; 32])), n % 4 != 1, "{n}");
         }
+    }
+
+    /// A file that is there and cannot be read holds offers that somebody may
+    /// still take. It is not written over.
+    #[test]
+    fn a_file_that_cannot_be_read_just_now_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("ssf-offers-sealed-{}", std::process::id()));
+        // (A folder of that name: it is there, and no read of it works.)
+        let path = dir.join(OFFERS_FILE);
+        std::fs::create_dir_all(&path).unwrap();
+        let (book, lease) = (Book::default(), WalletLease::new());
+        book.restore(&path, &lease);
+        let now = crate::chia_resolve::unix_now();
+        let no = book.keep(&lease, own(1, now + 60), now).unwrap_err();
+        assert!(no.to_string().contains("start the game again"), "{no}");
+        assert!(book.own().is_empty() && !lease.is_on_offer(&Bytes32::new([1; 32])));
+        // Read at the next start, all is as it was.
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&OffersFile { v: 1, offers: vec![own(2, now + 60)] }).unwrap()).unwrap();
+        book.restore(&path, &lease);
+        book.keep(&lease, own(1, now + 60), now).unwrap();
+        assert_eq!(book.own(), [own(1, now + 60), own(2, now + 60)]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
