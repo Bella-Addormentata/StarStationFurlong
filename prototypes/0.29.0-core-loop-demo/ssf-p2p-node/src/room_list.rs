@@ -755,20 +755,40 @@ pub(crate) fn holds(doc: &yrs::Doc, me: &str) -> bool {
 
 /// Read [`Copy`] of `doc` at the unix second `now`, for the computer whose
 /// node id is `me` and which is linked with `links`.
-///
-/// The records that count are those a game goes by (src/roomHolders.ts
-/// `candidates`): the fresh ones, the owner's first and then the most recent,
-/// [`FILED_MOST`] at most. The signature on a record is left to the page:
-/// whoever can put a false record into the doc can as well file a true one of
-/// a computer of theirs.
 fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
-    use yrs::{Any, Map, Out, ReadTxn, Transact};
+    use yrs::Transact;
     let txn = doc.transact();
     let mut copy = Copy { state: crate::the_room_is_in(&txn), ..Copy::default() };
-    let Some(filed) = txn.get_map("coHostNodes") else { return copy };
-    let owner = crate::board_bundles::owner_pub(&txn);
+    for (at_ms, node) in records_that_count(&txn, now) {
+        if *node == *me {
+            copy.filed_at = copy.filed_at.max(Some(at_ms / 1000));
+        }
+        copy.from_holder |= links.iter().any(|link| *node == **link);
+    }
+    copy
+}
+
+/// The computers that the record of the room `doc` says hold it, as a page
+/// that has the room open names them to its node.
+#[cfg(all(feature = "house-fold", feature = "chia-read"))]
+pub(crate) fn on_record(doc: &yrs::Doc) -> Vec<PublicKey> {
+    use yrs::Transact;
+    records_that_count(&doc.transact(), crate::chia_resolve::unix_now()).iter().filter_map(|(_, node)| node.parse().ok()).collect()
+}
+
+/// The computers on the room's record that count at the unix second `now`, and
+/// when each was filed, in ms.
+///
+/// They are those a game goes by (src/roomHolders.ts `candidates`): the fresh
+/// ones, the owner's first and then the most recent, [`FILED_MOST`] at most.
+/// The signature on a record is left to the page: whoever can put a false
+/// record into the doc can as well file a true one of a computer of theirs.
+fn records_that_count(txn: &impl yrs::ReadTxn, now: u64) -> Vec<(u64, Arc<str>)> {
+    use yrs::{Any, Map, Out};
+    let Some(filed) = txn.get_map("coHostNodes") else { return Vec::new() };
+    let owner = crate::board_bundles::owner_pub(txn);
     let mut records = Vec::new();
-    for (key, record) in filed.iter(&txn) {
+    for (key, record) in filed.iter(txn) {
         let Out::Any(Any::Map(record)) = record else { continue };
         let Some(Any::String(node)) = record.get("node") else { continue };
         let at_ms = match record.get("at") {
@@ -783,13 +803,7 @@ fn copy_of(doc: &yrs::Doc, me: &str, links: &[String], now: u64) -> Copy {
         }
     }
     records.sort();
-    for (_, std::cmp::Reverse(at_ms), _, node) in records.into_iter().take(FILED_MOST) {
-        if *node == *me {
-            copy.filed_at = copy.filed_at.max(Some(at_ms / 1000));
-        }
-        copy.from_holder |= links.iter().any(|link| *node == **link);
-    }
-    copy
+    records.into_iter().take(FILED_MOST).map(|(_, std::cmp::Reverse(at_ms), _, node)| (at_ms, node)).collect()
 }
 
 // ── The switch ───────────────────────────────────────────────────────────────
@@ -1202,7 +1216,7 @@ struct Held {
     key: [u8; 32],
     /// It is everybody's (`ChiaRoomCap::commons`).
     commons: bool,
-    /// A page has it open.
+    /// It is open here ([`crate::Room::is_open`]).
     here: bool,
     links: Vec<PublicKey>,
     doc: yrs::Doc,
@@ -1223,7 +1237,7 @@ fn held_rooms(hub: &SharedHub) -> Vec<Held> {
                 id: id.clone(),
                 key,
                 commons,
-                here: !room.local_connections.is_empty(),
+                here: room.is_open(),
                 links: room.remote_peers.keys().copied().collect(),
                 doc: room.doc.clone(),
             })
@@ -1383,7 +1397,7 @@ async fn write_in_turn(
 
 /// By how many seconds this computer's clock is ahead of the others', as far as
 /// a room's list has said (dht_knock.rs, which knocks by it).
-fn clock_ahead(hub: &SharedHub) -> i64 {
+pub(crate) fn clock_ahead(hub: &SharedHub) -> i64 {
     hub.dht_knock.as_ref().map_or(0, crate::dht_knock::KnockDht::ahead)
 }
 
@@ -1469,7 +1483,7 @@ fn wanted(seeking: bool, again: bool, links: usize, rng: &mut impl Rng) -> usize
 /// page waits for the room it is asked for it ([`crate::report_unasked`]).
 fn dial_some(hub: &SharedHub, endpoint: &IrohEndpoint, turn: &mut Turn, room: &str, found: &[Listed]) {
     let (linked, here): (Vec<PublicKey>, bool) = match hub.rooms.lock().unwrap().get(room) {
-        Some(room) => (room.remote_peers.keys().copied().collect(), !room.local_connections.is_empty()),
+        Some(room) => (room.remote_peers.keys().copied().collect(), room.is_open()),
         None => return,
     };
     if !here {

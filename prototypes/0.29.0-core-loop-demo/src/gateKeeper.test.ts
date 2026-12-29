@@ -75,7 +75,7 @@ import { ferryBerthIn, noteFerryBerth } from './ferryBerths';
 import { noMaterials } from './moduleBuild';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
 import { GUARD_BAND_MS, legWindowAfter, pauseCheckpoint, skipCheckpoint, startCheckpoint } from './pilotRoute';
-import { CAST_OFF_LATE_MS, KEEPER_RETRY_MS, keeperStep, type KeeperPassDeps, type KeeperStep } from './routeKeeper';
+import { CAST_OFF_LATE_MS, KEEPER_RETRY_MS, OLD_COPY_MS, keeperStep, type KeeperPassDeps, type KeeperStep } from './routeKeeper';
 import { CAST_OFF_HOLD_MS, TANK_CAPACITY } from './shipDoc';
 import { readRememberedMoves, type StationMove } from './stationMove';
 import {
@@ -1663,6 +1663,80 @@ describe('the gate keeper over a stand-in session', () => {
     await tickAt(keeper, h, ms(next) + GATE_CAST_OFF_DEFER_MS);
     expect(readDoorFrom(h.station, 'x+')?.paired).toBe(false);
     expect(readDoorFrom(h.ferry, PORT)?.paired).toBe(false);
+  });
+
+  describe('🕰️ with a copy of the ferry that may be an old one', () => {
+    const LATE = DEPART + HOUR;
+    /** Found docked, an hour late, by a game whose computer has just come back. */
+    const back = (o: { others?: boolean } = {}) => {
+      const { h, deps } = harness({ port: portDockedAt(D0), gateRec: dockOf(D0) });
+      deps.othersKeep = (shipRoomId, doc) => shipRoomId === FERRY && doc === h.ferry && o.others !== false;
+      const beganAnew = () => routeIn(h.ferry.getMap('ship'), h.now).checkpoints.some((e) => e.kind === 'dock');
+      return { h, deps, keeper: createGateKeeper(deps), beganAnew };
+    };
+
+    it('begins no stay anew while the other computers that keep it may still answer', async () => {
+      const { h, keeper, beganAnew } = back();
+      await tickAt(keeper, h, LATE);
+      for (let t = LATE + SEC; t < LATE + OLD_COPY_MS; t += SEC) await tickAt(keeper, h, t);
+      expect(beganAnew()).toBe(false);
+      expect(keeper.sessions()).toEqual([FERRY]);
+      expect(h.published).toEqual([]);
+      await tickAt(keeper, h, LATE + OLD_COPY_MS);
+      expect(beganAnew()).toBe(true);
+    });
+
+    it('goes by what they answer: they had cast it off on time', async () => {
+      const { h, keeper, beganAnew } = back();
+      await tickAt(keeper, h, LATE);
+      await tickAt(keeper, h, LATE + SEC);
+      h.ferry.getMap('doors').set(PORT, buildDoorTombstone(seed(HERE), { farDoor: 'x+', undockedAt: DEPART + SEC }));
+      h.station.getMap('doors').set('x+', memoryOf(DEPART + SEC));
+      for (let t = LATE + 2 * SEC; t <= LATE + 2 * OLD_COPY_MS; t += SEC) await tickAt(keeper, h, t);
+      expect(beganAnew()).toBe(false);
+    });
+
+    it('gives them that time again once the computer has slept', async () => {
+      const { h, keeper, beganAnew } = back();
+      // It fell asleep as the ferry stood here, long before its departure.
+      await tickAt(keeper, h, D0 + SEC);
+      await tickAt(keeper, h, DEPART - GATE_PRE_DIAL_MS);
+      expect(keeper.sessions()).toEqual([FERRY]);
+      // (A session that old is opened anew too, a tick or two on.)
+      let t = LATE;
+      for (; !beganAnew() && t < LATE + 2 * OLD_COPY_MS; t += SEC) await tickAt(keeper, h, t);
+      expect(t - LATE).toBeGreaterThan(OLD_COPY_MS);
+      expect(t - LATE).toBeLessThan(OLD_COPY_MS + 5 * SEC);
+    });
+
+    it('gives them that time again once its network is back, and holds nobody up who plays on without one', async () => {
+      for (const { until, then } of [
+        { until: LATE + 40 * SEC, then: LATE + 40 * SEC + OLD_COPY_MS },
+        { until: LATE + HOUR, then: LATE + OLD_COPY_MS },
+      ]) {
+        const { h, deps, keeper, beganAnew } = back();
+        deps.offline = () => h.now < until;
+        let t = LATE;
+        for (; !beganAnew() && t < then + OLD_COPY_MS; t += SEC) await tickAt(keeper, h, t);
+        expect(t - then).toBeGreaterThan(-2 * SEC);
+        expect(t - then).toBeLessThan(5 * SEC);
+      }
+    });
+
+    it('waits for nobody where only this computer keeps it, or while it was awake all along', async () => {
+      const alone = back({ others: false });
+      await tickAt(alone.keeper, alone.h, LATE);
+      await tickAt(alone.keeper, alone.h, LATE + SEC);
+      expect(alone.beganAnew()).toBe(true);
+      // A game that stood there when the ferry left late (its gate locked, say).
+      const there = back();
+      for (let t = DEPART - GATE_PRE_DIAL_MS; t <= DEPART + CAST_OFF_LATE_MS + SEC; t += SEC) {
+        there.h.ferry.getMap('doors').set(PORT, portDockedAt(D0));
+        there.h.station.getMap('doors').set('x+', dockOf(D0));
+        await tickAt(there.keeper, there.h, t);
+      }
+      expect(there.beganAnew()).toBe(true);
+    });
   });
 
   // Copilot (PR 204): the ferry's tanks are read once a step, and the boards

@@ -46,6 +46,9 @@ import {
   KEEPER_RETRY_MAX_MS,
   KEEPER_RETRY_MS,
   KEEPER_WRITE_GAP_MS,
+  OLD_COPY_MS,
+  SLEPT_MS,
+  awakeSince,
   classifyKeeperRefusal,
   createRouteKeeper,
   freshKeeperMemory,
@@ -55,6 +58,7 @@ import {
   keeperMemoryAt,
   keeperNote,
   keeperStep,
+  mayBeOld,
   ownStopBerth,
   passVerdict,
   personDeparts,
@@ -251,6 +255,37 @@ describe('one tick of the keeper', () => {
     const after = [S, step.entry];
     const f2 = flightAt(R, after, w.departAt + SEC, dockedAtStop(0, T0 - SEC));
     expect(keeperStep(view(R, f2, w.departAt + SEC, { port: DOCKED_HERE, docks: { atStop: T0 - SEC, atNext: null, elsewhere: 0 } })))
+      .toEqual({ kind: 'cast-off', why: 'departure' });
+  });
+
+  it('🕰️ takes a copy for an old one while others may still answer, and a clock that jumped for a sleep', () => {
+    expect(mayBeOld(T0, T0 + OLD_COPY_MS - 1, () => true)).toBe(true);
+    expect(mayBeOld(T0, T0 + OLD_COPY_MS, () => true)).toBe(false);
+    expect(mayBeOld(T0, T0, () => false)).toBe(false);
+    const awake = awakeSince();
+    let at = T0;
+    const tick = (by: number, offline = false) => awake((at += by), offline);
+    expect(tick(0)).toBe(T0);
+    expect(tick(SLEPT_MS)).toBe(T0);
+    expect(tick(SLEPT_MS + 1)).toBe(at);
+    const woke = at;
+    expect(tick(-SEC)).toBe(woke);
+    expect(tick(-SLEPT_MS - 1)).toBe(at);
+    // A network that is gone holds nothing up; one that is back does.
+    const back = at;
+    expect(tick(SEC, true)).toBe(back);
+    expect(tick(SEC, true)).toBe(back);
+    expect(tick(SEC)).toBe(at);
+    expect(tick(SEC)).toBe(at - SEC);
+    // A page nobody looks at ticks once a minute.
+    expect(SLEPT_MS).toBeGreaterThan(60_000);
+    const now = S.departAt + 45 * SEC;
+    const late = view(R, flightAt(R, [S], now, dockedAtStop(0, T0 - SEC)), now, { port: DOCKED_HERE, docks: { atStop: T0 - SEC, atNext: null, elsewhere: 0 } });
+    expect(keeperStep({ ...late, old: true })).toEqual({ kind: 'idle', why: 'old-copy' });
+    expect(keeperStep({ ...late, old: false }).kind).toBe('write');
+    // It still casts off at a departure on time.
+    const onTime = S.departAt + SEC;
+    expect(keeperStep({ ...view(R, flightAt(R, [S], onTime, dockedAtStop(0, T0 - SEC)), onTime, { port: DOCKED_HERE, docks: { atStop: T0 - SEC, atNext: null, elsewhere: 0 } }), old: true }))
       .toEqual({ kind: 'cast-off', why: 'departure' });
   });
 
@@ -1119,6 +1154,43 @@ describe('the keeper over a running ferry', () => {
     await flush();
     expect(readRouteCheckpoints().find((e) => e.kind === 'skip')).toMatchObject({ legSeq: 1, at: now });
     expect(readRouteFlight(now)?.skipped).toBe(true);
+  });
+
+  it('🕰️ begins no stay anew by a copy that may be an old one, until the other computers had time to answer', () => {
+    const d = fakeDocking(clock);
+    let ready = true;
+    let others = true;
+    let offline = false;
+    const keeper = keeperWith(d, [], { ready: () => ready, othersKeep: () => others, offline: () => offline });
+    const beganAnew = () => readRouteCheckpoints().some((e) => e.kind === 'dock');
+    const late = ms(start().departAt + 40 * SEC);
+    const run = (from: number, to: number) => {
+      for (now = from; now <= to; now += SEC) keeper.tick();
+    };
+    run(late, late + OLD_COPY_MS - SEC);
+    expect(beganAnew()).toBe(false);
+    // The room was left and entered again, or the computer slept: from the start.
+    ready = false;
+    run(late + OLD_COPY_MS, late + OLD_COPY_MS + SEC);
+    ready = true;
+    const again = late + OLD_COPY_MS + 2 * SEC;
+    run(again, again + OLD_COPY_MS - SEC);
+    expect(beganAnew()).toBe(false);
+    const woke = again + OLD_COPY_MS + SLEPT_MS;
+    run(woke, woke + OLD_COPY_MS - SEC);
+    expect(beganAnew()).toBe(false);
+    // The network was gone for a second: from the start too.
+    offline = true;
+    now = woke + OLD_COPY_MS - SEC;
+    keeper.tick();
+    offline = false;
+    const online = woke + OLD_COPY_MS;
+    run(online, online + OLD_COPY_MS - SEC);
+    expect(beganAnew()).toBe(false);
+    // Nobody else keeps the room after all: nobody to wait for.
+    others = false;
+    keeper.tick();
+    expect(beganAnew()).toBe(true);
   });
 
   it('restarts a stay it finds still docked after its departure, then casts off at the new one', () => {

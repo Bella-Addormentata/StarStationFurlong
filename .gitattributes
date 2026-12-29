@@ -1,0 +1,3 @@
+# Written by programs (npm run build:ferry, npm run build:fold, vitest -u): the same bytes on every computer, and no part of a review.
+prototypes/*/ssf-p2p-node/ferry/* text eol=lf linguist-generated=true
+prototypes/*/ssf-p2p-node/fold/*.js text eol=lf linguist-generated=true

@@ -10,15 +10,16 @@
  * boards. A gate whose owner turned on AUTO-DOCK (doorPolicy `autoFerry`, the
  * gate line of the door panel) lets the STATION do it instead.
  *
- * Every game standing in a room with an auto-dock gate runs this keeper once
- * a second (main.ts's 1 Hz watch). It reads the ferries that call at the room
- * from the room's own departures map (departuresDoc.ts, what the boards
- * read), works out each one's timetable as the board does, and near an
- * arrival or a departure here opens a background session to the FERRY's room
- * (roomSession.ts). In that session it reads the ferry's own route,
- * checkpoints and doors, the ones its riders' keepers read, and runs their
- * decision on them (routeKeeper.keeperStep). It acts only on this room's
- * auto-dock gates:
+ * Every game standing in a room with an auto-dock gate runs this keeper once a
+ * second (main.ts's 1 Hz watch), and so does the background program of a
+ * computer that has the room, whoever is in it (ferryNodeEntry.ts). It reads
+ * the ferries that call at the room from the room's own departures map
+ * (departuresDoc.ts, what the boards read), works out each one's timetable as
+ * the board does, and near an arrival or a departure here opens a background
+ * session to the FERRY's room (roomSession.ts). In that session it reads the
+ * ferry's own route, checkpoints and doors, the ones its riders' keepers read,
+ * and runs their decision on them (routeKeeper.keeperStep). It acts only on
+ * this room's auto-dock gates:
  *
  *   keeperStep says       the gate keeper
  *   ───────────────       ───────────────
@@ -140,16 +141,15 @@
  *
  * ─── Limits (v1) ─────────────────────────────────────────────────────────────
  *
- * Someone must stand in the gate's room (a node-side keeper is the next
- * step). Only stops whose berth room is this room. Only gates open to all or
- * reserved for the ferry: a gate for granted captains admits people, and a
- * ferry with nobody aboard has no key. A station move under way, or this
- * room in flight, docks nothing. Nor is anything done while this room's
- * gates or doors, or the ferry's doors, are more than a look reads (a peer
- * may have flooded them): a gate or a dock left out could be the one a step
- * is about. A door address longer than MAX_DOOR_ADDRESS_LEN names no room
- * (each address is decoded once), and while this room's own address is
- * longer, no session is held.
+ * A computer must be on that has the gate's room and the ferry's. Only stops
+ * whose berth room is this room. Only gates open to all or reserved for the
+ * ferry: a gate for granted captains admits people, and a ferry with nobody
+ * aboard has no key. A station move under way, or this room in flight, docks
+ * nothing. Nor is anything done while this room's gates or doors, or the
+ * ferry's doors, are more than a look reads (a peer may have flooded them): a
+ * gate or a dock left out could be the one a step is about. A door address
+ * longer than MAX_DOOR_ADDRESS_LEN names no room (each address is decoded
+ * once), and while this room's own address is longer, no session is held.
  *
  * Pure decisions (ferryBerthingIn, berthToNote, dockableGates, stationLook,
  * gateSessionWanted, ferryLook, gateMove, gateFixes) over the departures
@@ -195,9 +195,11 @@ import {
 import {
   KEEPER_RETRY_MAX_MS,
   KEEPER_RETRY_MS,
+  awakeSince,
   directoryStationFor,
   keeperMemoryAt,
   keeperStep,
+  mayBeOld,
   newestTimedStay,
   standingHold,
   stayHasDock,
@@ -254,6 +256,16 @@ export const GATE_STALE_MS = 60_000;
 export const GATE_SETTLE_MS = 1_500;
 /** How long the node may take to acknowledge a write. */
 export const GATE_ACK_MS = 5_000;
+
+/** How much longer than a game's keeper another one waits, in ms, before it
+ *  docks, casts off and writes a checkpoint: the background program's
+ *  (ferryNodeEntry.ts), so that a player who is there does it. */
+export interface GateKeeperLater {
+  dock: number;
+  castOff: number;
+  write: number;
+}
+const NO_LATER: GateKeeperLater = { dock: 0, castOff: 0, write: 0 };
 
 // ── What this room knows ─────────────────────────────────────────────────────
 
@@ -538,6 +550,8 @@ export function ferryLook(o: {
   sameStation: (stop: RouteStop, roomId: string) => boolean;
   memory: KeeperMemory | null;
   towing?: boolean;
+  /** 🕰️ May this copy be an old one (routeKeeper.mayBeOld)? */
+  old?: boolean;
   cache?: RouteWalkCache;
 }): FerryLook | null {
   const read = ferryTimetableIn(o);
@@ -579,6 +593,7 @@ export function ferryLook(o: {
       stayResume: stayResumed(checkpoints, f.legSeq),
       towing: o.towing === true,
       anchorSeq: newestTimedStay(checkpoints, f.legSeq),
+      old: o.old === true,
       memory: keeperMemoryAt(o.memory, route.startedAt, f.legSeq),
     },
     port: portRec,
@@ -624,9 +639,10 @@ export function gateMove(o: {
   /** 🚚🎚️ Has the current stop's station left the orbit the route copied of
    *  it (routeKeeper.stopStationMoved)? Default: no. */
   moved?: boolean;
+  later?: GateKeeperLater;
   now: number;
 }): GateMove {
-  const { step, look, now } = o;
+  const { step, look, now, later = NO_LATER } = o;
   const f = look.view.flight;
   switch (step.kind) {
     case 'idle':
@@ -642,7 +658,7 @@ export function gateMove(o: {
     case 'cast-off': {
       const gate = o.gates.find((g) => holdsDock(look.port, o.near(g.doorId)));
       if (!gate) return none('not-ours');
-      if (step.why === 'departure' && f.departsAt !== null && now < f.departsAt + GATE_CAST_OFF_DEFER_MS) return none('defer');
+      if (step.why === 'departure' && f.departsAt !== null && now < f.departsAt + GATE_CAST_OFF_DEFER_MS + later.castOff) return none('defer');
       return { kind: 'cast-off', gate };
     }
     case 'dock': {
@@ -659,7 +675,7 @@ export function gateMove(o: {
       if ([...o.gates, ...(o.settling ?? [])].some((g) => holdsFerry(g.record, o.shipRoomId, look.view.route.shipPort))) {
         return none('claimed');
       }
-      if (f.stayStart !== null && now < f.stayStart + GATE_DOCK_DEFER_MS) return none('defer');
+      if (f.stayStart !== null && now < f.stayStart + GATE_DOCK_DEFER_MS + later.dock) return none('defer');
       // The first that fits: a gate where the ferry would overlap another
       // module of the station is passed over, as a DOCK refuses it.
       let clash: { gate: GateView; module: string } | null = null;
@@ -1219,8 +1235,9 @@ export interface GateKeeperDeps {
   noteBerth?: (shipRoomId: string, dock: DoorTombstone) => void;
   /** Open a session to the room `address` reaches (roomSession). */
   open: (address: string) => Promise<FerrySession | null>;
-  /** An address other rooms reach this room by. */
-  ownAddress: (roomId: string) => Promise<string | null>;
+  /** An address other rooms reach this room by, as it goes into the ferry's
+   *  doors (`ferry`: the address its room is dialled by). */
+  ownAddress: (roomId: string, ferry: string) => Promise<string | null>;
   /** A gate's wall and along-wall centre in this room (docking.ts). */
   doorPose: (doorId: string) => { wall: DoorWall; lateral: number } | null;
   /** The module of this station the ferry would overlap, docked at this
@@ -1248,12 +1265,19 @@ export interface GateKeeperDeps {
   station?: (stop: RouteStop) => KeeperPassDeps['station'];
   /** Is this ship towing a station? Default: no. */
   towing?: (shipRoomId: string, now: number) => boolean;
+  /** 🕰️ Do other computers keep this ship's room too, by its doc
+   *  (routeKeeper.mayBeOld), and is this one without a network now
+   *  (routeKeeper.awakeSince)? Default: no. */
+  othersKeep?: (shipRoomId: string, doc: Y.Doc) => boolean;
+  offline?: () => boolean;
   /** Publish a ferry snapshot to this room's departures map. */
   publishHere?: (pub: DeparturesPublish) => void;
   /** …and to another stop's room (best effort; needs a pass). */
   publishTo?: (roomId: string, pub: DeparturesPublish) => void;
   /** Say what happened at a gate (the door panel's dock row). */
   note?: (doorId: string, text: string, tone: 'ok' | 'warn' | 'bad') => void;
+  /** Default: no longer than a game's keeper. */
+  later?: () => GateKeeperLater;
   clock?: () => number;
   wait?: (ms: number) => Promise<void>;
 }
@@ -1307,6 +1331,8 @@ interface Watch {
    *  under way, or one never acknowledged (this keeper's own included), so a
    *  session stays open until they do, whatever the route does. */
   settled: Set<string>;
+  /** The checkpoint this keeper would write, and since when (GateKeeperLater). */
+  due: { what: string; since: number } | null;
   /** The stay of a checkpoint this keeper wrote that was never acknowledged:
    *  it was published nowhere, and the next session tells every stop what
    *  the ferry's room really holds. */
@@ -1354,6 +1380,9 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
   let room = '';
   /** Bumped by reset: work from before it is dropped when it answers. */
   let generation = 0;
+  /** 🕰️ Since when the computer has been awake (routeKeeper.mayBeOld). */
+  const awake = awakeSince();
+  let woke = 0;
 
   const safe = <T>(fn: (() => T) | undefined, fallback: T): T => {
     if (!fn) return fallback;
@@ -1396,6 +1425,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
         pairSeen: new Map(),
         portSeen: new Map(),
         settled: new Set(),
+        due: null,
         unpublished: null,
         repair: false,
         managed: new Set(),
@@ -1451,7 +1481,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     const roomId = room;
     void Promise.all([
       deps.open(address).catch(() => null),
-      deps.ownAddress(roomId).catch(() => null),
+      deps.ownAddress(roomId, address).catch(() => null),
     ]).then(([session, own]) => {
       w.dialing = false;
       if (gen !== generation || watches.get(watchKey(w.ship, w.port)) !== w) {
@@ -1748,6 +1778,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       sameStation,
       memory: w.memory,
       towing: safe(() => deps.towing?.(w.ship, now) === true, false),
+      old: mayBeOld(w.openedAt > now ? woke : Math.max(w.openedAt, woke), now, () => safe(() => deps.othersKeep?.(w.ship, session.doc) === true, false)),
       cache: w.ferryCache,
     });
     if (!look) return;
@@ -1766,7 +1797,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     const stop = route.stops[look.view.flight.stopIndex];
     const moved = !!stop && step.kind === 'dock'
       && safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false);
-    const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, now });
+    const later = safe(deps.later, NO_LATER);
+    const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, later, now });
     const dockLocked = (): boolean => safe(() => deps.dockLocked?.([roomId, w.ship], now) === true, false);
     switch (move.kind) {
       case 'none':
@@ -1779,6 +1811,9 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
         }
         return;
       case 'write': {
+        const what = JSON.stringify([move.why, route.startedAt, move.entry.legSeq]);
+        if (w.due?.what !== what) w.due = { what, since: now };
+        if (now - w.due.since < later.write) return;
         mem.wroteAt[move.why] = now;
         const since = Y.encodeStateVector(session.doc);
         const wrote = writeRouteCheckpointIn(session.doc, session.doc.getMap(SHIP_MAP), route.startedAt, move.entry, now);
@@ -2051,6 +2086,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
       }
       if (!roomId) return;
       const now = clock();
+      woke = awake(now, safe(deps.offline, false));
       const gates = safe(deps.gates, null);
       const snapshot = gates ? safe(deps.doors, null) : null;
       // This room's gates or doors are more than a look reads (a peer may
