@@ -125,6 +125,12 @@ impl ChiaRoomCap {
     pub fn posture_unknown(&self) -> bool {
         self.public_room.is_none()
     }
+
+    /// Is this the welcome room, by the key that ships in every build? What is
+    /// everybody's ([`Self::commons`]) is none, whatever its key.
+    pub fn is_welcome(&self) -> bool {
+        self.public_room == Some(true) && !self.commons && is_bundled_room_key(&self.room_key)
+    }
 }
 
 /// Wire shape of a `cap` envelope's JSON payload (browser camelCase).
@@ -762,6 +768,12 @@ mod tests {
         // Even an explicit `false` from the browser cannot make the bundled key private.
         let cap = parse_room_cap(&payload(welcome, ",\"publicRoom\":false")).unwrap();
         assert_eq!(cap.public_room, Some(true));
+        // It is the welcome room by that key alone, and so the one that is
+        // reached by a beacon: no other public room is, nor what is everybody's.
+        assert!(cap.is_welcome());
+        assert!(!parse_room_cap(&payload([8u8; 32], ",\"publicRoom\":true")).unwrap().is_welcome());
+        assert!(!parse_room_cap(&payload([8u8; 32], ",\"commons\":true")).unwrap().is_welcome());
+        assert!(!parse_room_cap(&payload(welcome, ",\"commons\":true")).unwrap().is_welcome());
     }
 
     #[test]

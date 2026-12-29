@@ -113,6 +113,11 @@
 //! computer, and everybody else at once, also while a dial hangs whose caller
 //! went away in the middle.
 //!
+//! One holds that a newcomer whom the welcome room's list leads nowhere has the
+//! beacons on the Chia chain read. The pass that ships in the game names that
+//! room and no computer, and until then a node read them only at the end of a
+//! dial that a page had asked for: since v0.62.0 a newcomer's never did.
+//!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
 //! another whose invite names the same computer. A computer is dialed once at a
@@ -148,6 +153,7 @@
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
 //! computer is listed for it, a second look, and three rounds of a dial's waits.
+//! The one on the beacons takes as long as such a wait and a second look do.
 //! So they run once per CI run, in the default feature set, which the cfg below
 //! names: what they guard is the same code in every feature set.
 #![cfg(not(any(feature = "chia-publish", feature = "torrent", feature = "house-fold")))]
@@ -1272,6 +1278,52 @@ fn a_newcomer_with_an_outdated_copy_goes_on_to_one_that_counts() {
         for (node, scratch) in [(&mut old, &old_dir), (&mut newcomer, &newcomer_dir), (&mut late, &late_dir)] {
             node.must_run(scratch);
         }
+    });
+}
+
+/// The key of the welcome room, as the node knows it (`BUNDLED_ROOM_KEYS_B64` in
+/// src/chia_rooms.rs): it ships in every build.
+#[cfg(feature = "chia-read")]
+fn welcome_rooms_key() -> [u8; 32] {
+    let source = include_str!("../src/chia_rooms.rs");
+    let (_, keys) = source.split_once("pub const BUNDLED_ROOM_KEYS_B64: &[&str] = &[\"").expect("the keys that ship in the game");
+    let key = keys.split('"').next().and_then(|b64| BASE64_URL_SAFE_NO_PAD.decode(b64).ok());
+    key.and_then(|bytes| bytes.try_into().ok()).expect("a room key")
+}
+
+/// 🛰️ A newcomer's pass names the welcome room and no computer. Where that
+/// room's list leads their node nowhere it reads whose beacon is lit
+/// (`beacons_too` in src/room_list.rs): in the welcome room alone, since a
+/// beacon says of its computer that it holds that one.
+///
+/// Chia is off here, so no beacon is read: the node says so at the place where
+/// it would read them.
+#[cfg(feature = "chia-read")]
+#[test]
+fn a_newcomer_whom_the_welcome_rooms_list_leads_nowhere_has_the_beacons_read() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = Scratch::new("newcomer");
+    let nobody_let_it_in = |room: &str| format!("ChiaHub beacons: nobody has let this computer into room {room} yet");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let mut node = Node::start_on(&dir, "the newcomer's node", Some(dht.bootstrap[0].as_str()));
+        let fp = fingerprint(node.http_port(&dir), "the newcomer's node");
+        // They wait for another room as well, which is public too.
+        let mut elsewhere = Page::open_in(ELSEWHERE, "their page in the other room", &fp).await;
+        elsewhere.ask(None).await;
+        elsewhere.hand_cap(&[0x62; 32], true).await;
+        let mut page = Page::open("the newcomer's page", &fp).await;
+        page.ask(None).await;
+        page.hand_cap(&welcome_rooms_key(), true).await;
+        node.says(&dir, &nobody_let_it_in(ROOM), WAY_IN_BOUND);
+
+        // Its computer is on the other room's list once it has looked at it in
+        // vain and waited a while.
+        node.says(&dir, &format!("Room list: room {ELSEWHERE}: {WAITS_ON_THE_LIST}"), WAITING_AFTER + LIST_BOUND);
+        assert!(!dir.text().contains(&nobody_let_it_in(ELSEWHERE)), "the beacons were to be read for another room. The node's log ends:\n{}", tail(&dir.log()));
+        node.must_run(&dir);
     });
 }
 

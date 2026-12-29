@@ -5232,12 +5232,10 @@ async fn dial_peer_inner(
         // public entry points this era, by node id through the DHT, so the
         // room is reached through any of them and its relay — additive,
         // only after the pass's own hints failed, since the beacon hint is
-        // anyone's to fill. A beacon advertises a node, not membership in
-        // any other room: dialed for another public room it would open a
-        // relay-only room with no doc and nobody in it (#272 review round
-        // 3), so other public rooms get neither knock nor beacon.
-        let cap = hub.chia_rooms.lock().unwrap().get(&room_id).cloned();
-        if cap.is_some_and(|cap| cap.public_room == Some(true) && chia_rooms::is_bundled_room_key(&cap.room_key)) {
+        // anyone's to fill. A pass that names nobody, as the one that ships
+        // in the game, begins no dial that could end here: for a newcomer
+        // with it the room's list asks (`beacons_too` in room_list.rs).
+        if is_the_welcome_room(&hub, &room_id) {
             beacon_fallback(&hub, &iroh_ep, &room_id, dial_tier).await;
         }
     }
@@ -5253,29 +5251,60 @@ pub const BEACON_DIALS: usize = 3;
 
 /// #231 P6b/D7: when the welcome room's beacons were last read, per room id —
 /// one read per [`chia_watch::TARGET_COOLDOWN`], since every exhausted dial in
-/// the welcome room would otherwise read the hint again.
+/// the welcome room, and every look at its list in vain, would otherwise read
+/// the hint again.
 #[cfg(feature = "chia-read")]
 static BEACON_READ_AT: std::sync::LazyLock<Mutex<HashMap<String, std::time::Instant>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// #231 P6b/D7: the WELCOME room's last resort — read this era's (and the last
-/// era's) beacons and hold-dial the newest few by node id, each on its own
-/// single-flight claim, as unvetted members of `room_id` (the welcome room,
-/// which every beacon serves: [`chia_publish::serves_welcome_room`]). Their
-/// addresses come from the DHT (the shipped posture for a bare node id); a
-/// beacon carries none. Nothing at all while Chia is off on this computer
-/// (chia_strict.rs).
+/// Is `room_id` the welcome room, by the cap that this computer's page gave for
+/// it? A beacon advertises a node, not membership in any other room: dialed for
+/// another public room it would open a relay-only room with no doc and nobody
+/// in it (#272 review round 3), so no other room is reached by one.
 #[cfg(feature = "chia-read")]
-async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, dial_tier: u8) {
-    if chia_strict::strict() {
+pub(crate) fn is_the_welcome_room(hub: &HubState, room_id: &str) -> bool {
+    hub.chia_rooms.lock().unwrap().get(room_id).is_some_and(chia_rooms::ChiaRoomCap::is_welcome)
+}
+
+/// Has nobody let this computer into `room_id` yet ([`Room::is_brought`])?
+/// Not so once the room is gone.
+#[cfg(feature = "chia-read")]
+fn nobody_let_us_in(hub: &HubState, room_id: &str) -> bool {
+    hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| !room.is_brought())
+}
+
+/// #231 P6b/D7: the WELCOME room's last resort, while nobody has let this
+/// computer in — read this era's (and the last era's) beacons and hold-dial the
+/// newest few by node id, each on its own single-flight claim, as unvetted
+/// members of `room_id` (the welcome room, which every beacon serves:
+/// [`chia_publish::serves_welcome_room`]). Their addresses come from the DHT
+/// (the shipped posture for a bare node id); a beacon carries none. Nothing at
+/// all while Chia is off on this computer (chia_strict.rs).
+///
+/// Asked for at the end of a page's dial there that nobody answered, and by
+/// the room's list where it leads a newcomer nowhere (room_list.rs
+/// `beacons_too`).
+#[cfg(feature = "chia-read")]
+pub(crate) async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str, dial_tier: u8) {
+    if !nobody_let_us_in(hub, room_id) {
         return;
     }
-    {
+    // Said once: a computer that nobody lets in asks again and again.
+    let first = {
         let mut last = BEACON_READ_AT.lock().unwrap();
         if last.get(room_id).is_some_and(|t| t.elapsed() < chia_watch::TARGET_COOLDOWN) {
             return;
         }
-        last.insert(room_id.to_string(), std::time::Instant::now());
+        last.insert(room_id.to_string(), std::time::Instant::now()).is_none()
+    };
+    if chia_strict::strict() {
+        if first {
+            println!("⛓️ ChiaHub beacons: nobody has let this computer into room {room_id} yet. Chia is off on this computer, so no beacon is read.");
+        }
+        return;
+    }
+    if first {
+        println!("⛓️ ChiaHub beacons: nobody has let this computer into room {room_id} yet; reading whose beacon is lit, once in ten minutes at most");
     }
     // A beacon is signed by the node it names and checked when decoded, so the
     // chain is only its carrier: the first reachable peer will do (plan §14 (5)),
@@ -5293,6 +5322,10 @@ async fn beacon_fallback(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id: &str,
     };
     if beacons.is_empty() {
         println!("⛓️ ChiaHub beacons: nobody beacons this era or last — room {room_id} stays unreached by the chain");
+        return;
+    }
+    // The read takes a while: somebody on the room's list may have answered.
+    if !nobody_let_us_in(hub, room_id) {
         return;
     }
     let self_id = iroh_ep.id();
