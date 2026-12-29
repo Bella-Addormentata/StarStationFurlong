@@ -60,7 +60,7 @@ import {
   FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, snapItemPos,
   // 🖥️ Interior wall mounts (the room terminal).
   isWallMounted, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
-  wallOfMountRot, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
+  wallOf, wallOfMountRot, snapDockToWall, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
 import {
@@ -134,7 +134,7 @@ import { addToRoomInventory, activeRoomId } from './roomInventory';
 import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
 import { readShipRoute } from './shipRoute';
-import { clearRobotConfig, keepsHours, readRobotConfig } from './robotDoc';
+import { releaseDock, robotHome, robotsAtDock } from './robotDoc';
 import { noOre, oreTotal } from './ore';
 import { isCan, isSack, nameOf } from './crates';
 import { crateOf, fullDrawersOf } from './cratesDoc';
@@ -362,6 +362,8 @@ export function validatePlacement(
   //    A wall-mounted panel's origin sits ON the wall plane, outside the
   //    walkable box by construction, so it is exempt: snapInteriorWall already
   //    clamps it to the wall and wallMountVerdict below owns its rules.
+  //    So is a charging dock put against a wall (🔌 dockWallOf).
+  const hangs = wallOf(item.kind, pos, rot) !== null;
   const { boundX: bX, boundZ: bZ } = roomPlaceBounds();
   if (box) {
     const { halfX, halfZ } = roomHalfExtents();
@@ -369,7 +371,7 @@ export function validatePlacement(
     if (box.x0 < -halfX - EPS || box.x1 > halfX + EPS || box.z0 < -halfZ - EPS || box.z1 > halfZ + EPS) {
       return { ok: false, reason: 'out of bounds' };
     }
-  } else if (!isWallMounted(item.kind)) {
+  } else if (!hangs) {
     if (pos.x < -bX || pos.x > bX || pos.z < -bZ || pos.z > bZ) {
       return { ok: false, reason: 'out of bounds' };
     }
@@ -445,7 +447,7 @@ export function validatePlacement(
   // (revalidateCarry runs from update()), and devMenu's spawn search would do
   // it for each of ~500 candidates × 3 margin passes — all to compute a grid
   // that, with no candidate box in it, is identical to the pre-move one.
-  if (blocking.length === 0 && !isWallMounted(item.kind)) return { ok: true };
+  if (blocking.length === 0 && !hangs) return { ok: true };
 
   // 5. Connectivity on a scratch grid: candidate box(es) + every OTHER item's
   //    current box (the original spot is vacated, the candidate is applied).
@@ -497,7 +499,7 @@ export function validatePlacement(
   //    to refuse. Widening to floor devices means fixing that first (predict
   //    the front against the scratch WALKABLE grid, then test reachability),
   //    which needs computeReachable to expose the grid it bakes internally.
-  if (isWallMounted(item.kind)) {
+  if (hangs) {
     // `box` is null here by construction (wall-mounted kinds declare
     // footprint: null); it is passed through so this call reads as literally
     // the same derivation buildDeviceList performs.
@@ -646,7 +648,7 @@ function wallMountVerdict(
   const wallPlane = wall === 'y-' ? -halfZ : wall === 'y+' ? halfZ
     : wall === 'x-' ? -halfX : halfX;
   const across = wall === 'y-' || wall === 'y+' ? pos.z : pos.x;
-  if (Math.abs(Math.abs(across) - Math.abs(wallPlane)) > 0.5 || Math.sign(across) !== Math.sign(wallPlane)) {
+  if (isWallMounted(item.kind) && (Math.abs(Math.abs(across) - Math.abs(wallPlane)) > 0.5 || Math.sign(across) !== Math.sign(wallPlane))) {
     return { ok: false, reason: 'it has to hang on a wall' };
   }
 
@@ -685,12 +687,17 @@ function wallMountVerdict(
   if (!FURNITURE_DEFS[item.kind].device) return { ok: true };
 
   // 3 + 4. Furniture occupying that stretch of wall, and furniture pinching
-  //        the stand-point the panel would be used from. `() => true` as the
-  //        walkable predicate makes deviceFrontFor return the PREFERRED front
-  //        unchanged: a wall mount's front is a fixed offset straight out from
-  //        the screen, and a fallback somewhere off to the side would face the
-  //        avatar at a wall, not at the device.
-  const front = deviceFrontFor(item.kind, pos, rot, null, () => true);
+  //        the stand-point the panel would be used from. With no box of its own
+  //        deviceFrontFor returns the PREFERRED front unchanged: a wall mount's
+  //        front is a fixed offset straight out from the screen, and a fallback
+  //        somewhere off to the side would face the avatar at a wall, not at the
+  //        device. (🔌 A charging dock has a screen on both sides: the front is
+  //        on the other one where nobody could stand on the first.)
+  const canStand = (x: number, z: number): boolean => insideRoomWalk(x, z) && !furniture.some((other) => {
+    const ob = other.id === item.id ? null : itemAabb(other);
+    return !!ob && blocksStand(ob, { x, z });
+  });
+  const front = deviceFrontFor(item.kind, pos, rot, null, canStand);
   for (const other of furniture) {
     if (other.id === item.id) continue;
     const ob = itemAabb(other);
@@ -720,7 +727,7 @@ function wallFixturesVerdict(item: FurnitureItem, box: Box, panelMakesWay = fals
     }
   }
   for (const other of FURNITURE) {
-    if (other.id === item.id || !isWallMounted(other.kind) || !FURNITURE_DEFS[other.kind].device) continue;
+    if (other.id === item.id || !FURNITURE_DEFS[other.kind].device) continue;
     if (panelMakesWay && isRoomTerminalKind(other.kind)) continue;
     const panel = wallMountBox(other.kind, other.pos, other.rot);
     if (panel && boxesOverlap(box, panel)) {
@@ -917,7 +924,7 @@ type DoorOpening = { id: string; wall: DoorWall; lateral: number };
  * record's wall+lateral IS the live physical pose for every door (the read
  * boundary shims un-migrated slots and folds legacy slide residue). #28 S6b.
  */
-function currentDoorOpenings(): DoorOpening[] {
+export function currentDoorOpenings(): DoorOpening[] {
   const openings: DoorOpening[] = [];
   // 🚪 #18: one currency — a record's wall+lateral IS the live physical pose
   // (the read boundary shims un-migrated slots and folds legacy slide
@@ -1227,8 +1234,7 @@ export function validateWindowPlacement(
   const wall = wallForSideSurface(surface);
   if (wall !== null) {
     for (const item of FURNITURE) {
-      if (!isWallMounted(item.kind)) continue;
-      if (wallOfMountRot(item.rot) !== wall) continue;
+      if (wallOf(item.kind, item.pos, item.rot) !== wall) continue;
       const itemAlong = wall === 'y-' || wall === 'y+' ? item.pos.x : item.pos.z;
       if (Math.abs(itemAlong - along) < w / 2 + wallMountHalfWidth(item.kind) + WINDOW_PANEL_MARGIN) {
         return { ok: false, reason: `${item.id} is on that wall` };
@@ -2449,9 +2455,10 @@ class RoomEditController {
     // wall so the screen always faces into the room. Same 1-D gesture as a
     // door drag — except the wall itself can change mid-carry, since a panel
     // (unlike a doorway) has no hole in the shell to keep aligned.
-    if (isWallMounted(c.item.kind)) {
-      const m = snapInteriorWall(c.item.kind, px, pz);
-      if (!m) return;
+    // 🔌 A charging dock goes onto a wall that it is brought near to, and stands
+    // free anywhere else.
+    const m = c.item.kind === 'charging-dock' ? snapDockToWall(px, pz) : snapInteriorWall(c.item.kind, px, pz);
+    if (m) {
       if (m.x === c.candidatePos.x && m.z === c.candidatePos.z && m.rot === c.candidateRot) return;
       c.candidatePos = { x: m.x, z: m.z };
       c.candidateRot = m.rot;
@@ -2503,6 +2510,10 @@ class RoomEditController {
     // 🖥️ Nor can wall-mounted panels — their facing IS their wall's.
     if (isWallMounted(c.item.kind)) {
       showHint('WALL MOUNT — faces into the room automatically; drag it to another wall instead.', 2600);
+      return;
+    }
+    if (c.item.kind === 'charging-dock' && wallOf(c.item.kind, c.candidatePos, c.candidateRot)) {
+      showHint('ON THE WALL — it faces into the room. Drag it out into the room to have it stand free, then R turns it.', 3200);
       return;
     }
     // 🚀 Exterior fittings can't rotate freely — the facing IS the anchor's.
@@ -2783,7 +2794,8 @@ class RoomEditController {
     // 🚀 The robot captain's charging dock (itself, or mounted under the item)
     // can't go while the ship's route runs: the route names it, and its robot
     // walks the helm and the berth door. Stop the route at the helm first.
-    const captainDock = readRouteCaptainDockId();
+    const captain = readRouteCaptainDockId();
+    const captainDock = captain && robotHome(captain);
     if (captainDock && (itemId === captainDock || mountDescendantsOf(itemId).some((c) => c.id === captainDock))) {
       showHint(`CAN'T REMOVE — ${CAPTAIN_LOCK_REFUSAL}.`, 2800);
       return;
@@ -2793,8 +2805,14 @@ class RoomEditController {
       showHint("CAN'T REMOVE — the robots build a clone vat here. Click it outside EDIT ROOM to call that off.", 3200);
       return;
     }
+    // 🔌 Nor a dock that several robots share: it goes with one, the others would be lost.
+    const crew = item.kind === 'charging-dock' ? robotsAtDock(itemId) : [];
+    if (crew.length > 1) {
+      showHint(`CAN'T REMOVE — ${crew.length} robots charge here. Move them to another dock, or send them away, at its console first.`, 3600);
+      return;
+    }
     // ⛏️ Nor can a dock whose robot has ore in its hopper: that would go with it.
-    if (oreTotal(diggerAt(itemId)?.ore ?? noOre()) > 0) {
+    if (crew.some((robot) => oreTotal(diggerAt(robot)?.ore ?? noOre()) > 0)) {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
       return;
     }
@@ -2851,7 +2869,7 @@ class RoomEditController {
     // crew with its dock, released while the dock is still in the layout (the
     // crew counts placed docks only), so the job keeps the work done so far.
     for (const d of [item, ...cascade]) {
-      if (d.kind === 'charging-dock' && keepsHours(readRobotConfig(d.id))) clearRobotConfig(d.id);
+      if (d.kind === 'charging-dock') releaseDock(d.id);
     }
     for (const child of cascade) {
       if (this.hoveredId === child.id) this.setHovered(null);

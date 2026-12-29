@@ -76,7 +76,9 @@ import { noOre } from "./ore";
 import type { Doing } from "./robotDig";
 import { diggerAt } from "./robotDigDoc";
 import { minerLine } from "./robotDigPanel";
-import { readRobotConfig, subscribeRobot } from "./robotDoc";
+import { readRobotConfig, robotsAt, subscribeRobot } from "./robotDoc";
+import { DockLines } from "./dockLine";
+import { dockFloor } from "./dockFloor";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import {
@@ -119,6 +121,7 @@ import {
   isFloorCutKind,
   isRoomSizedKind,
   rotXZ,
+  showDockMount,
   tableStandView,
   type Rot,
 } from "./furniture";
@@ -591,6 +594,8 @@ export class World {
   private sideWalls: THREE.Mesh[] = [];
   /** 🚪 Glassy north wall backing the paired doors (no coverage rule). */
   private northWall: THREE.Mesh | null = null;
+  /** 🔌 The robots in line at each charging dock (dockLine.ts). */
+  private readonly dockLines = new DockLines();
   /** 🤖 #77C: service/croupier robots, keyed by the CHARGING-DOCK item id they
    *  belong to — one robot per placed dock. A room with NO dock has NO robot
    *  (owner request 2026-07-21: robots come ONLY from the docking system). */
@@ -979,7 +984,8 @@ export class World {
 
     // 🤖 #77C s3: re-drive robot routines the instant a dock console edit syncs
     // (no furniture reconcile needed). Lifetime subscription (one World).
-    subscribeRobot(() => this.applyRobotRoutines());
+    // 🔌 A robot added to a dock, moved to another or sent away shows at once.
+    subscribeRobot(() => (this.robotsPatrol ? this.reconcileRobots(this.robotsPatrol) : this.applyRobotRoutines()));
 
     // 💦 Pool water entry → splash burst at the surface (big = dive landing).
     this.player.onWaterEntry = (x, y, z, big) => this.spawnSplash(x, y, z, big);
@@ -4809,6 +4815,7 @@ export class World {
       this.updateModuleBuilds();
       this.updateMiners();
       this.updateLoaders();
+      if (this.robots.size > 0) this.dockLines.layOut(dockFloor(), this.robots);
     }
     // 🤖↔🦊 Robots keep out of everyone's personal space — the local fox
     // (focused on a table too: its mesh is hidden but it still stands
@@ -4823,8 +4830,18 @@ export class World {
       const p = avatar.rig.masterGroup.position;
       avatars.push({ x: p.x, z: p.z });
     }
+    // 🔌 Those at a charging dock keep in line there, and nobody on their
+    // rounds walks through them.
+    this.dockLines.step(this.robots);
+    // …which hangs on the wall that it is at, or stands free: as it is in hand too.
+    for (const item of FURNITURE) {
+      const dock = item.kind === "charging-dock" ? this.furnitureGroups.get(item.id) : undefined;
+      if (dock) showDockMount(dock);
+    }
+    const inLine = this.dockLines.standing(this.robots);
     for (const bot of this.robots.values()) {
       bot.setAvatars(avatars);
+      bot.setInLine(inLine);
       bot.update(deltaTime, activePlayer);
     }
 
@@ -6947,10 +6964,9 @@ export class World {
    * The robot's walk/pose is local ambience; the game writes are single-writer.
    */
   /**
-   * 🤖 #77C: bring the live robot SET in line with the room. ONE robot per
-   * placed charging-dock (spawned at + returning to ITS dock); if the room has
-   * NO dock but its theme still wants an ambient waiter, keep a single dockless
-   * patroller (the pre-#77C behaviour). A patrol-route change (a transit) or a
+   * 🤖 #77C: bring the live robot SET in line with the room: the robots of
+   * every placed charging-dock (spawned at + returning to THEIR dock), and none
+   * in a room without a dock. A patrol-route change (a transit) or a
    * roomless route rebuilds all robots; otherwise it just spawns/disposes the
    * delta, so it is cheap to call on every furniture change (add/remove a dock).
    */
@@ -6960,6 +6976,11 @@ export class World {
    *  charging-dock would otherwise not spawn its robot. Idempotent + cheap. */
   public refreshRobots(): void {
     this.reconcileRobots(this.computeRobotPatrol());
+  }
+
+  /** 🔌 Has the line at this charging dock the floor for one more robot? */
+  public lineTakesMore(dockId: string): boolean {
+    return this.dockLines.takesMore(dockId, dockFloor(), this.robots);
   }
 
   /** 🤖 The robot patrol route from the room's CURRENT CONTENTS alone — never
@@ -7012,44 +7033,33 @@ export class World {
       return;
     }
     const docks = FURNITURE.filter((i) => i.kind === "charging-dock");
-    // 🤖 Robots come ONLY from placed charging-docks (owner request) — one per
-    // dock, and NONE when the room has no dock. (Previously a dockless room
-    // showed a single ambient theme robot; that fallback is removed.)
-    const wanted = docks.map((d) => d.id);
-    // Dispose robots whose dock is gone.
+    // 🤖 Robots come ONLY from placed charging-docks (owner request): the one
+    // that came with each, and 🔌 those that share it (robotDoc.ts). NONE when
+    // the room has no dock.
+    const at = robotsAt(docks.map((d) => d.id));
+    const wanted = new Set([...at.values()].flat());
+    // Dispose robots that are gone, or whose dock is.
     for (const [key, bot] of [...this.robots]) {
-      if (!wanted.includes(key)) {
+      if (!wanted.has(key)) {
         bot.dispose();
         this.robots.delete(key);
       }
     }
-    // Spawn missing robots (a dock robot starts AT its dock).
+    this.dockLines.set(docks.map((d) => ({ id: d.id, x: d.pos.x, z: d.pos.z, rot: d.rot })), at);
+    const floor = dockFloor();
+    this.dockLines.layOut(floor, this.robots);
+    // Spawn missing robots, each at its place in line at its dock: a moved or
+    // turned dock has them walk over. A robot that changed docks walks too.
     for (const key of wanted) {
       if (this.robots.has(key)) continue;
-      const dock = docks.find((d) => d.id === key);
-      this.robots.set(
-        key,
-        new PoolWaiter(
-          this.scene,
-          waiterPatrol,
-          dock ? { x: dock.pos.x, z: dock.pos.z } : undefined,
-        ),
-      );
+      this.dockLines.begin(key);
+      const berth = this.dockLines.berthOf(key)!;
+      this.robots.set(key, new PoolWaiter(this.scene, waiterPatrol, berth));
     }
-    // (Re)point each dock robot at ITS dock (a moved/rotated dock is reflected);
-    // the ambient robot has no dock and simply patrols.
-    for (const [key, bot] of this.robots) {
-      const dock = docks.find((d) => d.id === key);
-      bot.setDock(
-        dock
-          ? {
-              x: dock.pos.x,
-              z: dock.pos.z,
-              faceAngle: Math.atan2(-dock.pos.x, -dock.pos.z),
-            }
-          : null,
-      );
+    for (const dock of docks) {
+      for (const [nth, key] of at.get(dock.id)!.entries()) this.robots.get(key)!.setHome(dock.pos.x, dock.pos.z, nth);
     }
+    this.dockLines.step(this.robots);
     this.applyRobotRoutines();
   }
 
@@ -7600,8 +7610,8 @@ export class World {
     return { x: cell.x, z: cell.z, faceAngle: base.faceAngle };
   }
 
-  /** 🤖 #77C s3: push each dock's owner-programmed routine to its robot (an
-   *  unconfigured dock defaults to 'serve'). Cheap; also run on every robotDoc
+  /** 🤖 #77C s3: push what each robot is set to by its owner to the robot (one
+   *  that was never set to anything serves). Cheap; also run on every robotDoc
    *  change so a console edit re-drives behaviour without a reconcile. */
   private applyRobotRoutines(): void {
     for (const [key, bot] of this.robots) {
@@ -8758,6 +8768,7 @@ export class World {
         // 🧬 From the day on that clones take anything, this is how to come by a vat.
         buildVat: clonesCost() ? () => this.buildVat() : undefined,
         loads: () => this.loadsHere(),
+        roomInLine: () => this.dockLines.room(deviceId),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
