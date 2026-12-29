@@ -27,7 +27,7 @@ import type * as Y from 'yjs';
 import { listBlocked } from './chatRooms';
 import { fastStrictCheck, getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import {
-  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsProblem,
+  LONGEST, MOST_A_WEEK, MOST_OPEN, asEntry, asListing, endingEntry, entryBytes, entryKey, isOpen, isTooFar, listingEntry, newListingId, readBoard, termsIn, termsProblem,
   type Board, type Entry, type GoodKind, type Listing, type Signed, type Terms,
 } from './market';
 import type { RoomMemberHint } from './network/protocol';
@@ -79,6 +79,9 @@ export function myEntries(): Signed[] {
   const there = session?.map ? look(session, Date.now()).mine : [];
   return lastOf([...stored(), ...there].filter(({ seller }) => seller === me), me);
 }
+
+/** …of these, what they have for sale now, or look for. */
+export const myListings = (now = Date.now()): Listing[] => myEntries().filter((entry) => isOpen(entry) && entry.until > now).flatMap((entry) => asListing(entry) ?? []);
 
 /** Does the player have anything on the board now, or a note that something of theirs is over, which
  *  others may still have to hear? */
@@ -483,7 +486,7 @@ export function relist({ id, rev }: Pick<Listing, 'id' | 'rev'>, terms: Terms, d
   if (last.rev !== rev) return { ok: false, error: 'IT IS NOT WHAT IT WAS A MOMENT AGO. LOOK AT IT AGAIN.' };
   // (What was sold of it is counted in its room, in units of that good.)
   const was = asListing(last);
-  if (was && (was.place.room !== terms.place.room || was.good !== terms.good)) return { ok: false, error: 'IT STAYS WHAT IT IS, AND WHERE. LIST ANYTHING ELSE ANEW.' };
+  if (was && (was.place.room !== terms.place.room || was.good !== terms.good || was.sent !== terms.sent)) return { ok: false, error: 'IT STAYS WHAT IT IS, AND WHERE. LIST ANYTHING ELSE ANEW.' };
   if (last.until > Date.now()) return signTerms(terms, days, last);
   // Its day has come, so it is listed anew: who knows how much was sold of the old one by then.
   const result = signTerms(terms, days);
@@ -498,12 +501,11 @@ export function relistLeft({ id, rev }: Pick<Listing, 'id' | 'rev'>, units: numb
   const last = myEntries().find((entry) => entry.id === id);
   const listing = last && asListing(last);
   if (!last || !listing || last.rev !== rev || last.until <= Date.now()) return { ok: false, error: 'THAT LISTING IS OVER.' };
-  const { side, good, price, least, region, place, name } = listing;
-  const terms: Terms = { side, good, units, price, least, region, place };
+  const terms: Terms = { ...termsIn(listing), units };
   const error = termsProblem(terms);
   if (error) return { ok: false, error };
   const from = Math.min(Math.max(Date.now(), last.from), last.until - 1);
-  return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until, sold }, name, terms, signIdentity));
+  return sign(listingEntry({ seller: last.seller, id, rev: rev + 1, from, until: last.until, sold }, listing.name, terms, signIdentity));
 }
 
 /** …and end it, as it was sold, or as they take it back. `rev`: only if that is still the last of it, which

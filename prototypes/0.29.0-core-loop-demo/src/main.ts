@@ -379,7 +379,8 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
-import { tendPaid, tendStall } from "./dealHere";
+import { isSoldHere, tendPaid, tendStall } from "./dealHere";
+import { askWords, tendAsks } from "./marketAsks";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
@@ -3341,7 +3342,7 @@ function tendBuilds(): void {
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
  *  room got as its share, 🛢️ what somebody put into its tanks, 📮 what became of crates that are sent somewhere, and what still waits for them
- *  of what they earned with these, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
+ *  of what they earned with these, what others ask them to send, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
@@ -3351,7 +3352,7 @@ function tellWhatIsNew(): void {
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }

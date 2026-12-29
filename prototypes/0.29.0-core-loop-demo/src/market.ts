@@ -105,6 +105,13 @@ export interface Terms {
   least: number;
   region: string;
   place: Spot;
+  /** 📮 For something that is sent there (deliverHere.ts): it is sold out of the one crate, or gas can, that was
+   *  sent there at that time, by the seller's clock (crates.ts CrateLabel `to`), and only once that has arrived.
+   *  (What a crate is called changes from room to room.) */
+  sent?: number;
+  /** 📮 For something that is wanted: they ask this player, who sells that somewhere else, to send it to them
+   *  (an identity key, as `seller` is; marketAsks.ts). */
+  asks?: string;
 }
 
 export interface Listing extends Terms {
@@ -143,17 +150,20 @@ const hasJust = (value: unknown, fields: readonly string[]): value is Record<str
 
 /** What is wrong with these terms, for whoever sets them, or null. Every reader goes by the same. */
 export function termsProblem(terms: unknown): string | null {
-  if (!hasJust(terms, TERMS)) return 'THAT CANNOT BE LISTED.';
-  const { side, good, units, price, least, region, place } = terms;
+  const { sent, asks, ...all } = Object(terms) as Record<string, unknown>;
+  if (!hasJust(all, TERMS)) return 'THAT CANNOT BE LISTED.';
+  const { side, good, units, price, least, region, place } = all;
   if (side !== 'sell' && side !== 'want') return 'THAT CANNOT BE LISTED.';
+  if (sent !== undefined && !(side === 'sell' && Number.isSafeInteger(sent) && (sent as number) >= 1)) return 'THAT CANNOT BE LISTED.';
+  if (asks !== undefined && !(side === 'want' && typeof asks === 'string' && KEY.test(asks))) return 'THAT CANNOT BE LISTED.';
   if (!hasJust(price, ['good', 'pay', 'for']) || !goodOf(good) || !goodOf(price.good)) return 'PICK WHAT TO TRADE FOR WHAT.';
   if (good === price.good) return 'ASK FOR SOMETHING ELSE THAN YOU GIVE.';
   if (![units, price.pay, price.for, least].every(isCount)) return `WHOLE UNITS ONLY, UP TO ${MOST_UNITS.toLocaleString('en-US')}.`;
-  const [all, pay, lot, from] = [units, price.pay, price.for, least] as number[];
+  const [most, pay, lot, from] = [units, price.pay, price.for, least] as number[];
   if (gcd(pay, lot) !== 1) return 'THAT CANNOT BE LISTED.';
-  if (all % lot !== 0 || from % lot !== 0) return `AT THAT PRICE IT GOES IN LOTS OF ${lot}.`;
-  if (from > all) return 'THE LEAST CANNOT BE MORE THAN ALL OF IT.';
-  if ((all / lot) * pay > MOST_UNITS) return 'THAT IS TOO MUCH FOR ONE LISTING.';
+  if (most % lot !== 0 || from % lot !== 0) return `AT THAT PRICE IT GOES IN LOTS OF ${lot}.`;
+  if (from > most) return 'THE LEAST CANNOT BE MORE THAN ALL OF IT.';
+  if ((most / lot) * pay > MOST_UNITS) return 'THAT IS TOO MUCH FOR ONE LISTING.';
   if (!isText(region, MAX_PLACE) || !region) return 'IT NEEDS A PLACE.';
   if (!hasJust(place, ['room', 'roomName', 'station', 'stationName']) || !place.room) return 'IT NEEDS A PLACE.';
   if (![place.room, place.station].every((id) => isText(id, MAX_ID)) || ![place.roomName, place.stationName].every((name) => isText(name, 2 * MAX_PLACE))) return 'IT NEEDS A PLACE.';
@@ -253,17 +263,21 @@ const LISTED = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'na
 
 /** The listing in an entry, or null for one that this version of the game can't read. */
 export function asListing(entry: Signed): Listing | null {
-  const { sold = 0, ...rest } = entry;
+  const { sold = 0, sent, asks, ...rest } = entry;
   if (!hasJust(rest, LISTED) || entry.v !== 1 || !isOpen(entry) || !isText(entry.name, 2 * MAX_NAME)) return null;
-  const terms = Object.fromEntries(TERMS.map((field) => [field, entry[field]]));
+  const about = { ...(sent !== undefined && { sent }), ...(asks !== undefined && { asks }) } as Pick<Terms, 'sent' | 'asks'>;
+  const terms = { ...Object.fromEntries(TERMS.map((field) => [field, entry[field]])), ...about };
   if (termsProblem(terms) !== null || !Number.isSafeInteger(sold) || (sold as number) < 0) return null;
   const { side, good, units, price, least, region, place } = terms as unknown as Terms;
   const { seller, id, rev, from, until, name } = entry;
   return {
     seller, id, rev, from, until, sold: sold as number, name: peerName(name, MAX_NAME, 'Clone'), side, good, units, price: { ...price }, least, region,
-    place: named(place),
+    place: named(place), ...about,
   };
 }
+
+/** What a listing says, without whose it is. */
+export const termsIn = ({ seller: _seller, name: _name, id: _id, rev: _rev, from: _from, until: _until, sold: _sold, ...terms }: Listing): Terms => terms;
 
 // ── The board ────────────────────────────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 /** 🏷️ Four games, two of them one player's, in two rooms with crates and gas cans, that lose touch with each other
  *  now and then. In a random order their players put those down and away, move things in and out,
  *  list what is in them, change that and end it, keep some for a friend, buy from each other, fetch what
- *  they were paid, and are cut off in the middle of it. Once they have all heard from each other, no unit was lost and none came from
+ *  they were paid, ask each other to send something, do that, take it to the other room, and are cut off in the middle of it. Once they have all heard from each other, no unit was lost and none came from
  *  nowhere, whoever bought has paid the price that the seller had signed, all of that got to the
  *  seller, and every game reads the same. */
 
@@ -16,6 +16,7 @@ import { GOODS, isOpen, type GoodKind, type Listing, type Signed } from './marke
 import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
 import { moreOre, noOre, oreTotal, type OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { goesTo } from './freight';
 import { isStock, keptIn, mostAtOnce } from './stall';
 
 const RUNS = Number(process.env.DEAL_RUNS ?? 40);
@@ -72,12 +73,16 @@ async function story(seed: number, log: string[]): Promise<void> {
   const one = <T,>(from: readonly T[]): T => from[pick(from.length)]!;
   /** All that anybody had at first. */
   let given: Cargo = noOre();
+  /** Do they send each other things in this one? */
+  const sends = seed % 2 === 0;
   const sales: Sale[] = [];
   /** Every revision that its seller ever signed. */
   const signed = new Map<string, Listing>();
   /** Of each listing, how many units its seller ever wanted to sell of it, with those that were sold before
    *  they said so. (Only their hand changes that, never the sales.) */
   const offered = new Map<string, Set<number>>();
+  /** What somebody asked for. */
+  const asks = new Set<string>();
 
   for (const who of all) {
     for (const waits of who.game.mail.values()) waits.length = 0;
@@ -109,14 +114,133 @@ async function story(seed: number, log: string[]): Promise<void> {
     for (const room of ROOMS) who.meet(other, room);
   };
 
+  /** 📮 They send it to the other room, or, with null, no longer… */
+  const send = (who: Trader, crate: string, to: 'there' | null): void => {
+    const was = new Map(who.as(() => who.game.market.myListings()).map(({ id, rev }) => [id, rev]));
+    const place = to && { station: 'other', room: ROOMS.find((room) => room !== who.room)!, name: 'Other' };
+    const why = who.as(({ deliver }) => deliver.sendWithPrice(crate, place));
+    const lists = who.as(() => who.game.market.myListings()).filter(({ id, rev }) => was.get(id) !== rev);
+    for (const { id, units, sold } of lists) {
+      if (!was.has(id)) offered.set(id, new Set([units]));
+      else offered.get(id)!.add(units + sold);
+    }
+    log.push(`${who.name}${all.indexOf(who)} sends ${crate} to the ${place?.room ?? '-'}${why}: ${lists.map(({ id, units, good, sent }) => `${id} ${units} ${good}${sent ? ' there' : ''}`).join(', ')}`);
+    if (lists.some(({ sent }) => sent)) note('sent with its price');
+  };
+  /** …and somebody takes it along, or, where there are too many already, back. */
+  const take = async (who: Trader, id: string): Promise<boolean> => {
+    const from = who.room;
+    if (await who.lift(id) !== null) return false;
+    const put = await who.enter(ROOMS.find((room) => room !== from)!).setDown().catch(() => who.enter(from).setDown());
+    log.push(`${who.name}${all.indexOf(who)} takes ${id} to the ${who.room}, where it is ${put.id}${oreTotal({ ...noOre(), ...put.got }) > 0 ? ` and pays ${JSON.stringify(put.got)}` : ''}`);
+    note(put.came ? 'brought' : 'moved');
+    return put.came;
+  };
+  /** They buy some of that, or as much as they can. */
+  const buys = async (who: Trader, { listing, at, most }: { listing: Listing; at: string; most: number }, isCut: boolean): Promise<void> => {
+    const name = `${who.name}${all.indexOf(who)}`;
+    const lots = Math.max(1, Math.ceil(listing.least / listing.price.for));
+    const units = listing.price.for * (lots + pick(most / listing.price.for - lots + 1));
+    const had = who.as(({ orePack }) => orePack.readPack());
+    const kept = () => who.as(({ cratesDoc }) => cratesDoc.crates().filter((crate) => (isCrate(crate.id) || isCan(crate.id)) && !isStock(crate)).map(({ id, ore }) => `${id} ${JSON.stringify(some(ore))}`));
+    const before = kept();
+    const bought = await who.buy(at, units, { id: listing.id, rev: listing.rev });
+    log.push(`${name} buys ${units} ${listing.good} of ${listing.id}:${listing.rev} at ${at}: ${JSON.stringify(typeof bought === 'string' ? bought : [some(bought.got), some(bought.paid)])}`);
+    if (typeof bought !== 'string') {
+      const cost = (units / listing.price.for) * listing.price.pay;
+      sales.push({ room: who.room, listing, units, cost, cut: isCut });
+      expect([some(bought.got), some(bought.paid)]).toEqual([{ [listing.good]: units }, { [listing.price.good]: cost }]);
+      const now = who.as(({ orePack }) => orePack.readPack());
+      for (const kind of ORES) expect((now as Cargo)[kind], kind).toBe((had as Cargo)[kind]! + (kind === listing.good ? units : 0) - (kind === listing.price.good ? cost : 0));
+      expect(kept()).toEqual(before);
+      if (before.length > 0) note('bought beside a crate for a friend');
+      note(isCut ? 'bought, and cut off' : 'bought');
+      if (listing.sent) note('bought where it was sent');
+      const [gets, pays] = [keptIn(listing.good), keptIn(listing.price.good)];
+      if (gets !== 'pack' || pays !== 'pack') note([gets, pays].includes('can') ? `a ${gets} for a ${pays}` : 'building materials');
+      if (gets === 'crate' && pays === 'crate') note('building materials for others');
+    }
+  };
+  /** They come to this room, and hear of all that others know of it, and of the board. */
+  const comes = async (who: Trader, room: string): Promise<void> => {
+    who.enter(room);
+    for (const other of all) if (other !== who) {
+      meet(who, other);
+      while (other.game.mail.get(who.game)!.length > 0) who.game.hear(other.game, 0);
+    }
+    await who.as(() => who.game.market.openBoard());
+    for (let i = 0; i < 2; i++) {
+      await pass(100);
+      who.tend();
+    }
+  };
+  /** 📮 Somebody asks for something from the other room, its seller sends it, somebody brings it, and who asked buys it:
+   *  one of these at a time, with whatever else happens in between. */
+  let errand: { buyer: Trader; seller: Trader; listing: Listing; step: 1 | 2 | 3; at?: number } | null = null;
+  const onErrand = async (): Promise<void> => {
+    const nameOf = (who: Trader): string => `${who.name}${all.indexOf(who)}`;
+    const on = errand;
+    errand = null;
+    if (!on) {
+      const buyer = one(all);
+      await comes(buyer, buyer.room);
+      const far = buyer.as(() => buyer.game.market.boardView()?.listings ?? []).filter(({ side, seller, sent, place }) => side === 'sell' && seller !== buyer.key && !sent && ROOMS.includes(place.room));
+      if (far.length === 0) return;
+      const listing = one(far);
+      if (listing.place.room === buyer.room) await comes(buyer, ROOMS.find((room) => room !== buyer.room)!);
+      const done = buyer.as(({ asks: those }) => those.askFor(listing, listing.price.for * (1 + pick(listing.units / listing.price.for))));
+      if (!done.ok) return;
+      asks.add(done.id);
+      log.push(`${nameOf(buyer)} asks for ${listing.good} of ${listing.id}: ${done.id}`);
+      note('asked for');
+      errand = { buyer, listing, seller: one(all.filter(({ key }) => key === listing.seller)), step: 1 };
+    } else if (on.step === 1) {
+      await comes(on.seller, on.listing.place.room);
+      const asked = mineOf(on.seller).filter((crate) => on.seller.as(({ deliver }) => deliver.askedAt(crate)).some(({ of }) => of.id === on.listing.id));
+      if (asked.length === 0) return;
+      const { id } = one(asked);
+      send(on.seller, id, 'there');
+      note('sent as somebody asked');
+      errand = { ...on, step: 2, at: on.seller.as(({ cratesDoc }) => cratesDoc.crateOf(id)!.label.to!.at) };
+    } else if (on.step === 2) {
+      const from = on.listing.place.room;
+      const rider = one(all);
+      await comes(rider, from);
+      const goes = rider.as(({ cratesDoc }) => cratesDoc.crates().find(({ label, stands }) => stands && goesTo(label) !== null && label.to?.at === on.at));
+      // (Somebody else may have done so by now.)
+      if (!goes || await take(rider, goes.id)) errand = { ...on, step: 3 };
+    } else {
+      const { buyer, listing } = on;
+      await comes(buyer, ROOMS.find((room) => room !== listing.place.room)!);
+      const { price } = listing;
+      const kept = keptIn(price.good);
+      if (kept !== 'pack') {
+        const holds = { [price.good]: kept === 'can' ? mostAtOnce(price.good) : 25 };
+        given = moreOre(given, { ...noOre(), ...holds });
+        log.push(`${nameOf(buyer)} puts ${buyer[kept](holds)} down with ${JSON.stringify(holds)}`);
+      } else {
+        const [pack, good] = [buyer.as(({ orePack }) => orePack.readPack()), price.good as OreKind];
+        const more = Math.min(PACK_LIMIT - oreTotal(pack), 10);
+        buyer.carry({ ...pack, [good]: pack[good] + more });
+        given = moreOre(given, { ...noOre(), [good]: more });
+        log.push(`${nameOf(buyer)} has ${more} ${good} more`);
+      }
+      if (keptIn(listing.good) !== 'pack') log.push(`${nameOf(buyer)} puts ${buyer[keptIn(listing.good) as 'crate' | 'can']({})} down for what they asked for`);
+      const offers = buyer.as(({ cratesDoc, deal }) => cratesDoc.crates().flatMap((crate) => deal.offersAt(crate).map((offer) => ({ ...offer, at: crate.id, most: deal.canBuy(offer, Infinity) })))).filter((offer) => offer.listing.sent === on.at && offer.most > 0);
+      if (offers.length > 0) await buys(buyer, one(offers), false);
+    }
+  };
   for (let step = 0; step < STEPS; step++) {
-    const act = pick(26);
-    // (It is whoever has something to fetch who does that, if anybody has.)
-    const who = one([9, 10].includes(act) ? [all.filter((other) => other.as(({ deal }) => oreTotal(deal.paidHere())) > 0), all].find((some) => some.length > 0)! : all);
+    // (There has to be something for sale before anybody asks for it.)
+    const act = sends && (errand || step > STEPS / 3) && pick(4) === 0 ? 31 : pick(sends ? 32 : 26);
+    // (It is whoever has something to fetch who does that, if anybody has, or is asked to send something.)
+    const has = (what: (who: Trader) => boolean): Trader[] => [all.filter(what), all].find((some) => some.length > 0)!;
+    const who = one([9, 10].includes(act) ? has((other) => other.as(({ deal }) => oreTotal(deal.paidHere())) > 0)
+      : [27, 28].includes(act) ? has((other) => mineOf(other).some((crate) => other.as(({ deliver }) => deliver.askedAt(crate)).length > 0)) : all);
     const name = `${who.name}${all.indexOf(who)}`;
     const mine = mineOf(who);
     // Whatever they do next in this room, it never hears of it.
-    const cut = pick([9, 10].includes(act) ? 3 : 10) === 0 ? { doc: Y.encodeStateAsUpdate(who.rooms.get(who.room)!), room: who.room } : null;
+    let cut = pick([9, 10].includes(act) ? 3 : 10) === 0 ? { doc: Y.encodeStateAsUpdate(who.rooms.get(who.room)!), room: who.room } : null;
     if (act < 2 && mine.length < 6) {
       const isGas = pick(2) === 0;
       const fluid = one(FLUIDS);
@@ -156,21 +280,22 @@ async function story(seed: number, log: string[]): Promise<void> {
       // They ask for something else for it, or put more or less of it on sale.
       const open = who.as(({ market }) => who.game.market.myEntries().flatMap((entry) => market.asListing(entry) ?? []));
       if (open.length > 0) {
-        const { id, rev, side, good, sold, region, place } = one([open.filter((listing) => listing.sold > 0), open].find((some) => some.length > 0)!);
+        const { id, rev, side, good, sold, region, place, sent, asks: asked } = one([open.filter((listing) => listing.sold > 0), open].find((some) => some.length > 0)!);
         const [pay, each] = [1 + pick(3), lotOf(good) * (1 + pick(3))];
         const [units, against] = [each * (1 + pick(12)), one(ORES.slice(0, 4).filter((kind) => kind !== good))];
         const done = who.as(({ market }) => {
           const price = market.priceOf(against, pay, each);
-          return who.game.market.relist({ id, rev }, { side, good, units, price, least: price.for, region, place }, 1 + pick(7));
+          return who.game.market.relist({ id, rev }, { side, good, units, price, least: price.for, region, place, ...(sent && { sent }), ...(asked && { asks: asked }) }, 1 + pick(7));
         });
         if (done.ok) {
-          if (done.id === id) offered.get(id)!.add(units + sold);
+          if (side === 'want') asks.add(done.id);
+          else if (done.id === id) offered.get(id)!.add(units + sold);
           else offered.set(done.id, new Set([units]));
           log.push(`${name} changes ${id}, of which ${sold} were sold, to ${units} for ${pay} ${against} each ${each}`);
           note('changed');
         }
       }
-    } else if (act === 25 && mine.length > 0) {
+    } else if (act === 25 && !sends && mine.length > 0) {
       const { id, label } = one(mine);
       who.as(({ cratesHere }) => cratesHere.letOpen(id, label.opens === 'all' || label.opens.length > 0 ? 'nobody' : { key: 'dan-key', name: 'Dan' }));
       log.push(`${name} has ${id} for ${label.opens.length > 0 ? 'nobody' : 'Dan'}`);
@@ -207,6 +332,25 @@ async function story(seed: number, log: string[]): Promise<void> {
       const isOpenNow = who.as(() => market.boardState()) === 'live';
       await who.as(() => (isOpenNow ? market.closeBoard() : market.openBoard()));
       log.push(`${name} ${isOpenNow ? 'closes' : 'opens'} the board`);
+    } else if (act > 28) {
+      // 📮 They take something along that is sent somewhere, or anything of their own.
+      const goes = who.as(({ cratesDoc }) => cratesDoc.crates().filter(({ id, label, stands }) => (isCrate(id) || isCan(id)) && stands && (goesTo(label) || label.by.key === who.key || label.came?.key === who.key)));
+      const what = goes.length > 0 ? one([goes.filter(({ label }) => goesTo(label)), pick(4) === 0 ? goes : []].find((some) => some.length > 0) ?? [null]) : null;
+      if (what) await take(who, what.id);
+    } else if (act > 26 && mine.length > 0) {
+      // 📮 They send something to the other room, rather what somebody asks for, or no longer.
+      const goes = one([mine.filter((crate) => who.as(({ deliver }) => deliver.askedAt(crate)).length > 0), mine.filter(({ ore }) => oreTotal(ore) > 0), mine].find((some) => some.length > 0)!);
+      const place = goesTo(goes.label) && pick(2) === 0 ? null : 'there';
+      send(who, goes.id, place);
+      if (place && isCan(goes.id) && !cut) {
+        const paid = await who.as(({ gasCanHere, ore }) => gasCanHere.payWithCan(goes.id, ore.oreOf({ [one(ORES)]: 1 + pick(5) }), () => Infinity));
+        if (paid === null) note('a can that pays');
+      }
+    } else if (act === 25 || act > 30) {
+      cut = null;
+      // (What happens in between may well put an end to it.)
+      do await onErrand();
+      while (errand && pick(3) > 0);
     } else if (act < 16) {
       const other = one(all.filter((one) => one !== who));
       meet(who, other);
@@ -231,29 +375,7 @@ async function story(seed: number, log: string[]): Promise<void> {
         log.push(`${name} puts ${id} down for what they buy`);
         note('put one of their own down');
       }
-      if (could.length > 0) {
-        const { listing, at, most } = one(could);
-        const lots = Math.max(1, Math.ceil(listing.least / listing.price.for));
-        const units = listing.price.for * (lots + pick(most / listing.price.for - lots + 1));
-        const had = who.as(({ orePack }) => orePack.readPack());
-        const kept = () => who.as(({ cratesDoc }) => cratesDoc.crates().filter((crate) => (isCrate(crate.id) || isCan(crate.id)) && !isStock(crate)).map(({ id, ore }) => `${id} ${JSON.stringify(some(ore))}`));
-        const before = kept();
-        const bought = await who.buy(at, units, { id: listing.id, rev: listing.rev });
-        log.push(`${name} buys ${units} ${listing.good} of ${listing.id}:${listing.rev} at ${at}: ${JSON.stringify(typeof bought === 'string' ? bought : [some(bought.got), some(bought.paid)])}`);
-        if (typeof bought !== 'string') {
-          const cost = (units / listing.price.for) * listing.price.pay;
-          sales.push({ room: who.room, listing, units, cost, cut: cut !== null });
-          expect([some(bought.got), some(bought.paid)]).toEqual([{ [listing.good]: units }, { [listing.price.good]: cost }]);
-          const now = who.as(({ orePack }) => orePack.readPack());
-          for (const kind of ORES) expect((now as Cargo)[kind], kind).toBe((had as Cargo)[kind]! + (kind === listing.good ? units : 0) - (kind === listing.price.good ? cost : 0));
-          expect(kept()).toEqual(before);
-          if (before.length > 0) note('bought beside a crate for a friend');
-          note(cut ? 'bought, and cut off' : 'bought');
-          const [gets, pays] = [keptIn(listing.good), keptIn(listing.price.good)];
-          if (gets !== 'pack' || pays !== 'pack') note([gets, pays].includes('can') ? `a ${gets} for a ${pays}` : 'building materials');
-          if (gets === 'crate' && pays === 'crate') note('building materials for others');
-        }
-      }
+      if (could.length > 0) await buys(who, one(could), cut !== null);
     }
     see();
     if (cut) {
@@ -333,7 +455,7 @@ async function story(seed: number, log: string[]): Promise<void> {
   // (Less than a lot goes missing where some was sold in other lots, by what it had said before.)
   const spareOf = ({ rev, price }: Listing): number => (price.for - 1) * rev;
   for (const who of all) {
-    for (const entry of who.as(() => who.game.market.myEntries())) {
+    for (const entry of who.as(() => who.game.market.myEntries()).filter(({ id }) => !asks.has(id))) {
       const [listing, sold, wanted] = [who.as(({ market }) => market.asListing(entry)), soldOf(entry.id), [...offered.get(entry.id)!]];
       if (listing) {
         expect(listing.sold, `sold of ${entry.id}`).toBe(sold);
@@ -396,6 +518,6 @@ describe('buying at the crate', () => {
 
   it('was tried in all these ways', () => {
     if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `${JSON.stringify(did)}\n`);
-    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'a can for a pack', 'a pack for a can', 'a can for a can', 'poured over', 'put one of their own down', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'a can for a pack', 'a pack for a can', 'a can for a can', 'poured over', 'put one of their own down', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed', 'asked for', 'sent as somebody asked', 'sent with its price', 'brought', 'a can that pays', 'bought where it was sent']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
   });
 });

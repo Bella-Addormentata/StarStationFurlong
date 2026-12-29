@@ -7,20 +7,21 @@
  * Pinned by marketWay.test.ts.
  */
 
+import type { Place } from './crates';
 import { stopsHere } from './freightHere';
 import type { Spot, Terms } from './market';
 import type { Way, Whereabouts } from './marketList';
 import { DERIVED_PREFIX, LEARNED_PREFIX } from './planetSummary';
 import { atlasComponents, ownValue, readAtlas } from './stationAtlas';
-import { localStationId, planHop, withStationSnapshot } from './stationDirectory';
+import { localStationId, planHop, portableStationId, withStationSnapshot } from './stationDirectory';
 import { PLANETS, currentRoomId, listStations, planetForRoom, stationForRoom, type StationRecord } from './stations';
 
-type Place = Pick<Terms, 'place' | 'region'>;
+type At = Pick<Terms, 'place' | 'region'>;
 
 const planetName = (id: string): string => PLANETS.find((planet) => planet.id === id)?.name ?? 'ANOTHER PLANET';
 
 /** Where the player is, as their listings say it: null in no room. */
-export function spotHere(): Place | null {
+export function spotHere(): At | null {
   const room = currentRoomId();
   if (!room) return null;
   const atlas = readAtlas();
@@ -52,7 +53,7 @@ function stationAt({ room, station }: Pick<Spot, 'room' | 'station'>, { atlas, s
 
 /** Where a ferry that calls here goes, and the names its station may have there (routeKeeper.ts
  *  RouteStop): each game has its own for a station, but for those by its welcome room. */
-function stopAt({ station, room }: ReturnType<typeof stopsHere>[number], charted: Chart) {
+function stopAt({ station, room }: Pick<Place, 'station' | 'room'>, charted: Chart) {
   const id = localStationId(station);
   return {
     room, at: charted.stations.find((one) => one.id === id) ?? stationAt({ room, station: '' }, charted),
@@ -60,22 +61,47 @@ function stopAt({ station, room }: ReturnType<typeof stopsHere>[number], charted
   };
 }
 
+/** Is that the stop for this place, which is at the station `theirs`, as far as this game knows? */
+const isStopFor = ({ room, at, isBy }: ReturnType<typeof stopAt>, place: Spot, theirs: StationRecord | null): boolean =>
+  (theirs ? at?.id === theirs.id : room === place.room || isBy(place.station));
+
+/** 📮 Where to send something for it to come to this place: the stop there of a ferry that calls here, or, if
+ *  there is none, the place itself. */
+export function sendingTo({ place }: Pick<At, 'place'>): Place {
+  const charted = chart();
+  const theirs = stationAt(place, charted);
+  return stopsHere().find((stop) => isStopFor(stopAt(stop, charted), place, theirs)) ?? {
+    station: theirs ? portableStationId(theirs.id) : DERIVED_PREFIX + (place.station || place.room), room: place.room,
+    name: theirs?.name ?? (place.stationName || place.roomName),
+  };
+}
+
+/** 📮 …and how a listing says where that is. */
+export function spotAt(to: Place): At {
+  const charted = chart();
+  const { at } = stopAt(to, charted);
+  return {
+    region: at?.planetId ?? planetForRoom(to.room, charted.atlas).id,
+    place: { room: to.room, roomName: ownValue(charted.atlas, to.room)?.name ?? '', station: at?.welcomeRoomId ?? '', stationName: at?.name ?? to.name },
+  };
+}
+
 /** Where listings are, as things are now. (Make a new one for each look: it works out each place
  *  once.) */
-export function wayReader(): (listing: Place) => Whereabouts {
+export function wayReader(): (listing: At) => Whereabouts {
   const [here, charted] = [currentRoomId(), chart()];
   const { atlas, stations } = charted;
   const mine = stationForRoom(here, atlas, stations);
   const planet = planetForRoom(here, atlas).id;
   const stops = withStationSnapshot(() => stopsHere().map((stop) => stopAt(stop, charted)));
 
-  const look = ({ place, region }: Place): Whereabouts => {
+  const look = ({ place, region }: At): Whereabouts => {
     const theirs = stationAt(place, charted);
     const way = (): Way => {
       if (place.room === here) return 'here';
       // (Not every station is listed: a planet has only so many places for them.)
       if (theirs ? theirs.id === mine?.id : charted.joined.get(here)?.has(place.room)) return 'station';
-      if (stops.some(({ room, at, isBy }) => (theirs ? at?.id === theirs.id : room === place.room || isBy(place.station)))) return 'ferry';
+      if (stops.some((stop) => isStopFor(stop, place, theirs))) return 'ferry';
       if ((theirs?.planetId ?? region) !== planet) return 'planet';
       return theirs ? 'fly' : 'unmapped';
     };
@@ -94,7 +120,7 @@ export function wayReader(): (listing: Place) => Whereabouts {
 }
 
 /** What it takes to fly there from here, for a ship at this station: null where nobody can say. */
-export function flightTo({ place }: Place, now = Date.now()): { fuel: number; waits: number; takes: number } | null {
+export function flightTo({ place }: At, now = Date.now()): { fuel: number; waits: number; takes: number } | null {
   const charted = chart();
   const [mine, theirs] = [stationForRoom(currentRoomId(), charted.atlas, charted.stations), stationAt(place, charted)];
   const hop = mine && theirs && planHop(mine.id, theirs.id, now);

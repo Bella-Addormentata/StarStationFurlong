@@ -121,6 +121,30 @@ describe('a listing whose room the player stands in', () => {
     expect(markOf(moved)).toBe(null);
   });
 
+  it('📮 has none for something that was sent here, until it has come, and then for that one crate', () => {
+    put('ann-key', { ice: 8 });
+    const one = listing({ sent: 77 });
+    noteLooked(one, NOW);
+    tendMarks([one], NOW);
+    expect(markOf(one)).toBe(null);
+    const id = put('ann-key', { ice: 30 });
+    const label = { by: { key: 'ann-key', name: 'ann-key' }, at: 1, opens: [], to: { station: 'cold', room: 'cold', name: 'Cold store', at: 77 } };
+    writeCrate(id, label, { id, kind: crateKind(id), pos: { x: 5, z: 2 }, rot: 0, movable: true });
+    tendMarks([one], NOW + 1);
+    expect(markOf(one)).toBe(null);
+    writeCrate(id, { ...label, came: { key: 'bo-key', name: 'Bo' } }, { id, kind: crateKind(id), pos: { x: 5, z: 2 }, rot: 0, movable: true });
+    tendMarks([one], NOW + 2);
+    expect(markOf(one)).toEqual({ at: NOW + 2, units: 30 });
+    // Somebody takes it along: nobody can say how much there will be.
+    deleteFurnitureItem(id);
+    tendMarks([one], NOW + 3);
+    expect(markOf(one)).toEqual({ at: NOW + 2, units: 30 });
+    // It says so after the page was loaded again, too.
+    forgetMarksForTest();
+    tendMarks([], NOW + 4);
+    expect(markOf(one)).toEqual({ at: NOW + 2, units: 30 });
+  });
+
   it('keeps its mark when the player looks at it again, and after the page was loaded again', () => {
     const one = listing();
     tendMarks([one], NOW);

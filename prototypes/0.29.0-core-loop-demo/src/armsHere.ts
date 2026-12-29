@@ -24,7 +24,7 @@ import { broughtBy, goesTo, isBrought, lifted, mayCarry, paysTo } from './freigh
 import type { FurnitureKind } from './furniture';
 import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
-import { canLoad } from './gasCan';
+import { loadWithFare } from './gasCan';
 import { getIdentityPub } from './keypair';
 import { buildRoomId } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
@@ -183,7 +183,7 @@ export function whyNotDown({ editsRoom, barred, left }: Pick<Around, 'editsRoom'
   if (no) return no;
   // (One that was picked up here was aboard already: the robots may have filled up what it
   // left free, and there has to be a way to get rid of it.)
-  return what.room === buildRoomId() || (what.kind === 'gas-can' ? canLoad : oreTotal)(what.crate.ore) <= left() ? null : 'load';
+  return what.room === buildRoomId() || (what.kind === 'gas-can' ? loadWithFare : oreTotal)(what.crate.ore) <= left() ? null : 'load';
 }
 
 /** 🏬 Why this crate can't be put in a rack here by the player, or null. */

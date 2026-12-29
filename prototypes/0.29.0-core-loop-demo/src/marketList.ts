@@ -12,7 +12,7 @@
  * Pure: no DOM, no docs. Pinned by marketList.test.ts.
  */
 
-import { GOODS, goodOf, type Good, type GoodKind, type Listing, type Terms } from './market';
+import { GOODS, goodOf, type Good, type GoodKind, type Listing, type Spot, type Terms } from './market';
 
 // ── How one gets there ───────────────────────────────────────────────────────
 
@@ -173,6 +173,9 @@ export function markWords(mark: Mark | null, listing: Pick<Listing, 'least' | 'u
   if (isGone(mark, listing)) return `GONE, YOU LOOKED ${when}`;
   return mark.units < listing.units ? `${amount(mark.units, listing.good)} LEFT, SEEN ${when}` : `SEEN ${when}`;
 }
+
+/** What to call a place in one word, by what its listing says: the station, or the room where that isn't at one. */
+export const placeName = ({ station, stationName, roomName }: Spot): string => (station ? stationName : roomName);
 
 /** The names of the place, the nearer one first; of the station only where it is another one. */
 export function placeWords({ way, room, station, planet }: Whereabouts): string {

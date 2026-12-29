@@ -48,7 +48,7 @@ import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo, wayOf } from './freight';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
-import { canLoad, withoutFluids } from './gasCan';
+import { canLoad, loadWithFare, withoutFluids } from './gasCan';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { asOreCount, moreOre, noOre, oreTotal } from './ore';
@@ -221,7 +221,7 @@ export const allInCrates = (doc = boundDoc): Cargo =>
   cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) ? sum : moreOre(sum, withoutFluids(ore))), noOre());
 
 /** 🛢️ And the units that all that is in its gas cans counts as, 🏷️ with what somebody paid out of one. */
-export const loadInCans = (doc = boundDoc): number => Math.min(MOST_CRATED, cratesIn(doc).reduce((sum, { ore }) => sum + canLoad(ore), 0));
+export const loadInCans = (doc = boundDoc): number => Math.min(MOST_CRATED, cratesIn(doc).reduce((sum, { id, ore }) => sum + (isCan(id) ? loadWithFare : canLoad)(ore), 0));
 
 /** The units of all that, 🛢️ with what is in the cans. */
 export const unitsInCrates = (doc = boundDoc): number => Math.min(MOST_CRATED, oreTotal(allInCrates(doc)) + loadInCans(doc));

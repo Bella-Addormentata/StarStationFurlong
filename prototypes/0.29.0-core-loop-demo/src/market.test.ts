@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CARGO } from './cargo';
 import {
   ENTRY_MAX, GOODS, LONGEST, MOST_LISTED, MOST_OPEN, MOST_UNITS, asEntry, asListing, costOf, endingEntry, entryBytes, entryKey, goodOf, listingEntry,
-  newListingId, priceOf, readBoard, termsProblem, type Entry, type Signed, type Terms,
+  newListingId, priceOf, readBoard, termsIn, termsProblem, type Entry, type Signed, type Terms,
 } from './market';
 
 const DAY = 24 * 60 * 60_000;
@@ -73,6 +73,16 @@ describe('what may be listed', () => {
     for (const [part, why] of wrong) expect(termsProblem({ ...TERMS, ...part }), JSON.stringify(part)).toMatch(why);
     expect(termsProblem(null)).not.toBeNull();
   });
+
+  it('📮 may be sent there, or be what somebody asks a seller to send', () => {
+    const whom = seller(2);
+    const says = (part: object): boolean => termsProblem({ ...TERMS, ...part }) === null;
+    expect([says({ sent: NOW }), says({ side: 'want', asks: whom }), says({ side: 'want', asks: whom, units: 10 })]).toEqual([true, true, true]);
+    // Nobody sends what they want, or asks for what they sell; and there are no other times, and no other names.
+    for (const part of [{ side: 'want', sent: NOW }, { asks: whom }]) expect(termsProblem({ ...TERMS, ...part })).toBe('THAT CANNOT BE LISTED.');
+    for (const sent of [0, -1, 1.5, NaN, `${NOW}`, null]) expect(says({ sent }), String(sent)).toBe(false);
+    for (const asks of ['', whom.slice(1), `${whom}0`, whom.replace('k', ' '), `${whom}\n`, 5, null]) expect(says({ side: 'want', asks }), String(asks)).toBe(false);
+  });
 });
 
 describe('an entry', () => {
@@ -86,6 +96,11 @@ describe('an entry', () => {
     // How many were sold before is in it only where there were any.
     expect([listing.sold, 'sold' in entry]).toEqual([0, false]);
     expect([1, 0, -1, 1.5, '1'].map((sold) => asListing({ ...entry, sold })?.sold)).toEqual([1, 0, undefined, undefined, undefined]);
+    // 📮 So are when it was sent, and whom they ask; and what it says, without whose it is, can be listed as it is.
+    const [sent, asks] = [listed(1, { terms: { sent: 9 } }), listed(1, { terms: { side: 'want', asks: seller(2) } })];
+    expect([listing, asListing(sent)!, asListing(asks)!].map((one) => ['sent' in one && one.sent, 'asks' in one && one.asks])).toEqual([[false, false], [9, false], [false, seller(2)]]);
+    expect([termsIn(asListing(sent)!), termsIn(asListing(asks)!)]).toEqual([{ ...TERMS, sent: 9 }, { ...TERMS, side: 'want', asks: seller(2) }]);
+    expect([{ ...sent, sent: -9 }, { ...asks, asks: 'me' }].map(asListing)).toEqual([null, null]);
   });
 
   it('is refused for anything it has to be in every version of the game', () => {

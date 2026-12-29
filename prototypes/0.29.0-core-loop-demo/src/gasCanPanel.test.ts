@@ -2,13 +2,15 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Cargo } from './cargo';
-import type { Crate, CrateLabel } from './crates';
+import type { Sending } from './cratePanel';
+import type { Crate, CrateLabel, Place } from './crates';
+import type { Asked } from './deliverHere';
 import { FLUIDS } from './gasCan';
 import type { Fluid } from './gasCan';
 import type { TanksFor } from './gasCanHere';
 import { canPlate, gasCanPanelHtml, insideBars, unitsAt } from './gasCanPanel';
 import type { GasCanState } from './gasCanPanel';
-import { noOre } from './ore';
+import { noOre, oreOf } from './ore';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
 import type { Deal } from './stallPanel';
 
@@ -21,9 +23,11 @@ const can = (inside: Partial<Cargo> = {}, by = ann, more: Partial<CrateLabel> = 
 /** What the tanks of a module have in them, of which all may go out, unless `more` says so. */
 const tanks = (has: Partial<Record<Fluid, number>> = {}, more: Partial<Record<Fluid, Partial<TanksFor>>> = {}): TanksFor[] =>
   FLUIDS.map(({ kind }) => ({ kind, has: has[kind] ?? 0, holds: has[kind] === undefined ? 0 : 2000, out: has[kind] ?? 0, room: has[kind] === undefined ? 0 : 2000 - has[kind], ...more[kind] }));
+/** These are the stops to pick from. */
+const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room }) => room), asked: [], sells: [] });
 /** Ann at an empty can of Ann’s own, in a module without tanks; as much fits as `over.fits` says. */
 const at = (over: Partial<GasCanState> = {}): GasCanState =>
-  ({ can: can(), me: ann.key, tanks: tanks(), edits: true, beside: [], fits: () => 0, left: Infinity, part: 'all', refused: '', people: [], stops: [], lift: false, away: false, deals: [], ...over });
+  ({ can: can(), me: ann.key, tanks: tanks(), edits: true, beside: [], fits: () => 0, left: Infinity, part: 'all', refused: '', people: [], sends: to(), pack: noOre(), lift: false, away: false, deals: [], ...over });
 /** 20 oxygen for each ice, of which the player can buy all. */
 const sale = { listing: { good: 'oxygen', price: { good: 'ice', pay: 1, for: 20 }, least: 20, id: 'abcdefghij-1', rev: 1 }, left: 400, there: 400, most: 400, needs: null } as Deal;
 /** So much of each goes in out of the tanks, comes out into them, and goes over into other cans. */
@@ -148,11 +152,37 @@ describe('one with something in it', () => {
 
 describe('what else can be done with it', () => {
   it('its owner lets others open it, and sends it to a stop of the ship', () => {
-    const with_ = { people: [bo, cy], stops: [moon] };
+    const with_ = { people: [bo, cy], sends: to(moon) };
     expect(buttons(with_)).toEqual(['for:nobody', 'for:bo-key', 'for:cy-key', 'for:all', 'send:', 'send:moon-dock']);
     // (Nor does it matter who else may open it.)
     expect([buttons({ ...with_, me: bo.key }), buttons({ ...with_, me: bo.key, can: can({}, ann, { opens: 'all' }) })]).toEqual([[], []]);
     expect(words({ can: can({}, ann, { to: { ...moon, at: 9 } }), ...with_ })).toMatch(/^🛢️ YOUR GAS CAN Only you can open it\. .*Moon base/);
+  });
+
+  it('📮 has who asks for it, to its owner', () => {
+    const sends = { ...to(moon), asked: [{ ask: { name: 'Cy <3', units: 1000, good: 'oxygen' }, of: {}, place: moon } as unknown as Asked] };
+    expect(words({ can: can({ oxygen: 400 }), sends })).toContain('OXYGEN 400 of 1,000 📮 Cy &lt;3 asks you to send 1,000 oxygen to Moon base. SEND IT TO MOON BASE ');
+    expect(words({ can: can({ oxygen: 400 }), sends, me: bo.key })).not.toContain('asks you');
+  });
+
+  it('📮 pays whoever takes it there out of its owner’s pack, and has what is still with it to take back', () => {
+    const pays = (over: Partial<GasCanState>): string[] => buttons(over).filter((what) => what.startsWith('pay:'));
+    const sent = (inside: Partial<Cargo>, more: Partial<CrateLabel> = {}) => ({ can: can({ oxygen: 400, ...inside }, ann, { to: { ...moon, at: 9 }, ...more }), sends: to(moon) });
+    // Before it goes anywhere there is nothing to say, whatever is in the pack.
+    expect(pays({ sends: to(moon), pack: oreOf({ iron: 12 }) })).toEqual([]);
+    expect(pays({ ...sent({}), pack: oreOf({ iron: 12, ice: 5 }) })).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);
+    expect(words({ ...sent({}), pack: oreOf({ iron: 12 }) })).toMatch(/WHOEVER TAKES IT THERE GETS, out of your pack NOTHING 5 IRON ORE 10 IRON ORE$/);
+    // What is with it already counts as well: the owner may give more of that, or something else.
+    const paid = { ...sent({ iron: 5 }, { pays: oreOf({ iron: 5 }) }), pack: oreOf({ iron: 6, ice: 9 }) };
+    expect([pays(paid), picked(paid)]).toEqual([['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5'], ['part:all', 'for:nobody', 'send:moon-dock', 'pay:iron:5']]);
+    expect(words(paid)).toMatch(/^🛢️ YOUR GAS CAN Only you can open it\. 📮 It goes to Moon base\. Whoever takes it there gets 5 iron ore .*OXYGEN 400 of 1,000/);
+    // Something of it stayed behind.
+    for (const [ore, says] of [[{ iron: 5, ice: 2 }, '5 iron ore and 2 ice of yours are still with it, for'], [{ ice: 1 }, '1 ice of yours is still with it, for']] as const) {
+      const left = { can: can({ oxygen: 400, ...ore }), sends: to() };
+      expect([words(left).includes(says), pays(left)]).toEqual([true, ['pay:']]);
+      expect(pays({ ...left, me: bo.key })).toEqual([]);
+    }
+    expect(words({ can: can({ iron: 5 }) })).toContain('IT IS EMPTY');
   });
 
   it('is lifted with a pallet jack, or says that it takes one, and an empty one is taken away', () => {

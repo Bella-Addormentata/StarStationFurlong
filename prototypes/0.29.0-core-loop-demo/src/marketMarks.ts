@@ -11,14 +11,14 @@
  */
 
 import { roomStateHere } from './croupier';
-import { leftHere, unitsHere } from './dealHere';
+import { isSoldHere, leftHere, thereIs, unitsHere } from './dealHere';
 import { getIdentityPub } from './keypair';
 import { GOODS, listingKey, type GoodKind, type Listing } from './market';
 import type { Mark } from './marketList';
 import { buildRoomId } from './moduleBuildDoc';
 
 /** Of a listing, what it takes to look for it. */
-type Sought = Pick<Listing, 'seller' | 'id' | 'good' | 'until'> & { room: string };
+type Sought = Pick<Listing, 'seller' | 'id' | 'good' | 'until' | 'sent'> & { room: string };
 interface Note extends Sought {
   /** When the player looked at the listing last, or their game at the goods. */
   noted: number;
@@ -36,9 +36,9 @@ const AGAIN_MS = 60_000;
 let notes: Map<string, Note> | null = null;
 
 const isNote = (value: unknown): value is Note => {
-  const { seller, id, good, until, room, noted, isPicked, mark } = (value ?? {}) as Partial<Note>;
+  const { seller, id, good, until, room, sent = 1, noted, isPicked, mark } = (value ?? {}) as Partial<Note>;
   return [seller, id, room].every((text) => typeof text === 'string') && GOODS.some(({ kind }) => kind === good)
-    && typeof isPicked === 'boolean' && [until, noted].every(Number.isFinite) && (mark === null || (Number.isFinite(mark?.at) && Number.isFinite(mark?.units)));
+    && typeof isPicked === 'boolean' && [until, noted, sent].every(Number.isFinite) && (mark === null || (Number.isFinite(mark?.at) && Number.isFinite(mark?.units)));
 };
 
 function read(): Map<string, Note> {
@@ -63,7 +63,13 @@ function write(all: Iterable<Note>, now: number): void {
   }
 }
 
-const sought = ({ seller, id, good, until, place }: Listing): Sought => ({ seller, id, good, until, room: place.room });
+const sought = ({ seller, id, good, until, place, sent }: Listing): Sought => ({ seller, id, good, until, room: place.room, ...(sent && { sent }) });
+
+/** How much of it is in this room; null for something that is sent here and hasn't come yet. */
+function foundHere({ room, ...note }: Sought): number | null {
+  const at = { ...note, place: { room } };
+  return isSoldHere(at) ? thereIs(at) : null;
+}
 
 /** The player looks at this listing: their game looks for the goods once they are there. */
 export function noteLooked(listing: Listing, now = Date.now()): void {
@@ -95,7 +101,9 @@ export function tendMarks(shown: readonly Listing[], now = Date.now()): void {
   let isNew = false;
   for (const [key, note] of all) {
     if (note.room !== room || note.until <= now) continue;
-    const units = Math.min(unitsHere(note.seller, note.good), leftHere(note, now) ?? Infinity);
+    const found = foundHere(note);
+    if (found === null) continue;
+    const units = Math.min(found, leftHere(note, now) ?? Infinity);
     if (note.mark?.units === units && Math.abs(now - note.mark.at) < AGAIN_MS) continue;
     all.set(key, { ...note, noted: now, mark: { at: now, units } });
     isNew = true;

@@ -14,18 +14,20 @@ import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, name
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import type { NotOut } from './cratesHere';
 import type { Offer } from './dealHere';
+import type { Asked } from './deliverHere';
 import { whereToDig } from './digSites';
 import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
-import { contentsOf } from './gasCan';
+import { contentsOf, fareOf } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import type { Listing } from './market';
 import { anyMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, listed, oreAndMore, oreTotal } from './ore';
-import type { OreCount } from './ore';
+import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper } from './ore';
+import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
-import { plateSale, saleLines, type Deal } from './stallPanel';
+import { plateSale, priceWords, saleLines, unitsWords, type Deal } from './stallPanel';
 import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
 
@@ -64,10 +66,21 @@ export interface MovingState {
   refused: string;
 }
 
-export interface CrateState extends MovingState {
-  /** The players to pick from who else may open it, 📮 and the stops to send it to. */
-  people: readonly Named[];
+/** 📮 Where the player can send one of theirs, and what there is to know of that (deliverUI.ts). */
+export interface Sending {
+  /** The places to pick from, and the rooms of those that a ferry calls at. */
   stops: readonly Place[];
+  calls: readonly string[];
+  /** Who asks for what of it, and where to send it for them… */
+  asked: readonly Asked[];
+  /** …and what is in it that is for sale where it goes. */
+  sells: readonly Listing[];
+}
+
+export interface CrateState extends MovingState {
+  /** The players to pick from who else may open it. */
+  people: readonly Named[];
+  sends: Sending;
   /** Can the player pick it up as it is (arms.ts), or 🛒 lift it with the pallet jack that they
    *  have by the handle, or would they need one, for all that is in it? */
   lift: boolean | 'jack' | 'heavy';
@@ -212,24 +225,40 @@ export function goesLine(crate: Pick<Crate, 'label' | 'ore'>): string {
 /** 📮 So much of one ore an owner can let whoever takes it there have. */
 const PAYS: readonly number[] = [5, 10, 20];
 
-/** 📮 To say where it is sent, if there is any place to pick. (One that was sent somewhere else
- *  before may have none of these.) */
-export function sending({ label, ore }: Pick<Crate, 'label' | 'ore'>, stops: readonly Place[]): string {
-  const to = goesTo(label);
-  const all = [...stops, ...(to && !stops.some(({ room }) => room === to.room) ? [to] : [])];
-  if (all.length === 0) return '';
-  return panelLine('SEND IT TO a stop of a ferry?') + panelChips([
-    panelChip('NOWHERE', 'send:', to === null), ...all.map(({ room, name }) => panelChip(esc(name.toUpperCase()), `send:${room}`, room === to?.room)),
-  ]) + (to
-    ? panelLine('Anybody can pick it up now, to take it there. It stays shut to who may not open it.') + paying(label.pays, ore)
-    : panelLine('Then anybody who goes there can take it along for you.'));
+/** 📮 To its owner: who asks for what of it, and a button for each place to send it to. */
+export function askedFor({ label }: Pick<Crate, 'label'>, me: string, { asked, calls }: Pick<Sending, 'asked' | 'calls'>): string {
+  if (label.by.key !== me || asked.length === 0) return '';
+  const places = asked.map(({ place }) => place).filter(({ room }, i, all) => all.findIndex((one) => one.room === room) === i);
+  return asked.map(({ ask, place }) => panelLine(`📮 ${esc(ask.name)} asks you to send ${unitsWords(ask.units, ask.good)} to ${esc(place.name)}.${calls.includes(place.room) ? '' : ` No ferry from here calls at ${esc(place.name)}.`}`, 'color:#f5c518;')).join('')
+    + panelChips(places.map(({ room, name }) => panelChip(`SEND IT TO ${esc(name.toUpperCase())}`, `send:${room}`)));
 }
 
-/** …and what whoever does that gets, as far as there is that much in it. */
-function paying(pays: OreCount | undefined, ore: Cargo): string {
+/** 📮 To say where it is sent, if there is any place to pick. (One that was sent somewhere else
+ *  before may have none of these.) `pack`: 🛢️ out of that comes what whoever takes a gas can along gets, as there
+ *  is no ore in one. */
+export function sending(crate: Pick<Crate, 'id' | 'label' | 'ore'>, { stops, calls, sells }: Sending, deals: readonly Deal[], pack = noOre()): string {
+  const { id, label, ore } = crate;
+  const to = goesTo(label);
+  const all = [...stops, ...(to && !stops.some(({ room }) => room === to.room) ? [to] : [])];
+  const [isGas, fare] = [isCan(id), fareOf(ore)];
+  const kept = isGas && !to && oreTotal(fare) > 0
+    ? panelLine(`${upper(oreAndMore(fare))} of yours ${oreTotal(fare) === 1 ? 'is' : 'are'} still with it, for whoever would have brought it.`) + panelChips([panelChip('TAKE THAT BACK', 'pay:')]) : '';
+  if (all.length === 0) return kept;
+  return [
+    panelLine(calls.length > 0 ? 'SEND IT TO a stop of a ferry?' : 'SEND IT THERE?'),
+    panelChips([panelChip('NOWHERE', 'send:', to === null), ...all.map(({ room, name }) => panelChip(esc(name.toUpperCase()), `send:${room}`, room === to?.room))]),
+    to ? panelLine('Anybody can pick it up now, to take it there. It stays shut to who may not open it.') + sells.map((one) => panelLine(`🏷️ For sale there: ${unitsWords(one.units, one.good)}, ${priceWords(one)}. What others pay waits for you there.`)).join('')
+      + (isGas ? paying(label.pays, moreOre(pack, fare), 'out of your pack') : paying(label.pays, ore, 'out of it'))
+      : panelLine(`Then anybody who goes there can take it along for you.${deals.length > 0 ? ' It is no longer for sale here then, but there, for the same.' : ''}`),
+    kept,
+  ].join('');
+}
+
+/** …and what whoever does that gets, as far as there is that much to give. */
+function paying(pays: OreCount | undefined, ore: Pick<OreCount, OreKind>, from: string): string {
   const all = ORES.flatMap(({ kind, name, css }) => PAYS.filter((n) => n <= ore[kind]).map((n) => ({ kind, n, name, css })));
   if (all.length === 0 && !pays) return '';
-  return panelLine('WHOEVER TAKES IT THERE GETS, out of it') + panelChips([
+  return panelLine(`WHOEVER TAKES IT THERE GETS, ${from}`) + panelChips([
     panelChip('NOTHING', 'pay:', !pays),
     ...all.map(({ kind, n, name, css }) => panelChip(`${n} ${name.toUpperCase()}`, `pay:${kind}:${n}`, !!pays && oreTotal(pays) === n && pays[kind] === n, css)),
   ]);
@@ -242,7 +271,7 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, people, stops, lift, away, deals } = state;
+  const { crate, me, people, sends, lift, away, deals } = state;
   const { label, ore } = crate;
   return [
     panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
@@ -250,9 +279,10 @@ export function cratePanelHtml(state: CrateState): string {
     goesLine(crate),
     fullBar(ore),
     insideLines(ore),
+    askedFor(crate, me, sends),
     saleLines(crate, deals, me),
     movingPart(state),
-    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, stops) : '',
+    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, sends, deals) : '',
     lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',
   ].join('');

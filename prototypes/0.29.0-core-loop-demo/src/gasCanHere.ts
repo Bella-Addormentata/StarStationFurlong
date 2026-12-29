@@ -25,19 +25,21 @@ import { ownCo2, settleCo2 } from './co2Here';
 import { isCan } from './crates';
 import type { Crate, CrateCount } from './crates';
 import { atOnce, crateCountOf, crateOf, noteCrateCount } from './cratesDoc';
-import { forMe, inTurn, knownParts, noteParts } from './cratesHere';
+import { forMe, inTurn, isMine, knownParts, noteParts, payFor } from './cratesHere';
 import type { AtCrate, Moved } from './cratesHere';
-import { FLUIDS, fluidOf, roomFor, type Fluid } from './gasCan';
+import { goesTo } from './freight';
+import { FLUIDS, fareOf, fluidOf, roomFor, type Fluid } from './gasCan';
 import { FREE_FUEL } from './iceFuel';
 import { iceFuelMade } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
-import { lessOre, moreOre, noOre } from './ore';
-import { pour, type Vessel } from './orePack';
+import { lessOre, moreOre, noOre, oreTotal, type OreCount } from './ore';
+import { exchange, packRoom, pour, readPack, type Vessel } from './orePack';
 import { capacityOf, type Propellant } from './propellants';
 import { readPropellants, refoldFuel, tankRoom } from './shipDoc';
 import { routeRulesFlightNow } from './shipRoute';
 import { shipTanks } from './shipTanks';
 import { tapped } from './tapsDoc';
+import { noteGiven } from './warehouseHere';
 import { waterHere } from './waterHere';
 
 /** This module's tanks for one of them. */
@@ -95,6 +97,31 @@ export function pourable(can: Crate, way: 'in' | 'out', kind: Fluid, at: AtCrate
   if (way === 'out') return Math.min(fluidOf(forMe(can, at.back), kind), tanks ? tanks.room : roomFor(beside!, kind));
   const there = tanks ? (at.editsRoom() ? tanks.out : 0) : fluidOf(forMe(beside!), kind);
   return Math.min(there, roomFor(can, kind, tanks ? at.left() : undefined));
+}
+
+/** 📮 Let whoever takes this can of the player's where it goes have so much ore for that. It comes out of the
+ *  player's pack and goes along with the can, and what went along before is in the pack again. Null once that
+ *  is so, or why nothing was done: their pack doesn't hold that much, or has no room for the other, or the ship
+ *  can't carry it. */
+export async function payWithCan(id: string, pays: OreCount, left: () => number): Promise<'gone' | 'full' | 'load' | 'coming' | 'unsaved' | null> {
+  return inTurn(() => {
+    const can = crateOf(id);
+    if (!can?.stands || !isCan(id) || !isMine(can)) return null;
+    const [had, has, pack] = [fareOf(can.ore), goesTo(can.label) ? pays : noOre(), readPack()];
+    const [more, less] = [lessOre(has, had), lessOre(had, has)];
+    if (oreTotal(lessOre(more, pack)) > 0) return 'gone';
+    if (oreTotal(more) - oreTotal(less) > left()) return 'load';
+    if (oreTotal(less) - oreTotal(more) > packRoom(pack)) return 'full';
+    const legs = ([['in', more], ['out', less]] as const).filter(([, what]) => oreTotal(what) > 0)
+      .map(([way, what]) => ({ id, label: can.label, way, what, known: (of: string) => crateCountOf(id, of) }));
+    const done = legs.length > 0 ? exchange(legs, buildRoomId()) : null;
+    if (legs.length > 0 && !done) return 'unsaved';
+    atOnce(() => {
+      if (done) noteGiven(done.pack, done.all);
+      payFor(id, has);
+    });
+    return null;
+  });
 }
 
 /** …and pour that, `most` at most, as much as it comes to when it is this tab's turn. `still`: does

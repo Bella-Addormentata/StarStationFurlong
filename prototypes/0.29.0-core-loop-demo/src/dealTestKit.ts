@@ -26,8 +26,14 @@ async function codeOf() {
   const crates = await import('./crates');
   const market = await import('./market');
   const marks = await import('./marketMarks');
+  const arms = await import('./armsHere');
+  const asks = await import('./marketAsks');
+  const deliver = await import('./deliverHere');
+  const deliverUI = await import('./deliverUI');
+  const movesDoc = await import('./movesDoc');
+  const stations = await import('./stations');
   croupier.setRoomStateArrivedCheck(() => true);
-  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks };
+  return { deal, cratesDoc, cratesHere, gasCanHere, croupier, furnitureDoc, moduleBuildDoc, ore, orePack, stallDoc, warehouseDoc, crates, market, marks, arms, asks, deliver, deliverUI, movesDoc, stations };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 
@@ -39,7 +45,9 @@ export const at = (room: string): Pick<Terms, 'region' | 'place'> => ({ region: 
 export class Trader {
   readonly rooms = new Map<string, Y.Doc>();
   room = '';
-  private constructor(readonly name: string, readonly game: Game, readonly code: Code) {}
+  private constructor(readonly name: string, readonly game: Game, readonly code: Code) {
+    this.as(({ stations }) => stations.setStationRoomSource(() => this.room));
+  }
 
   static async make(name: string, others: readonly Trader[] = [], same?: Trader): Promise<Trader> {
     let code: Code | null = null;
@@ -68,12 +76,13 @@ export class Trader {
     const doc = this.rooms.get(room) ?? newDoc();
     this.rooms.set(room, doc);
     this.room = room;
-    this.as(({ furnitureDoc, cratesDoc, moduleBuildDoc, stallDoc, warehouseDoc }) => {
+    this.as(({ furnitureDoc, cratesDoc, moduleBuildDoc, stallDoc, warehouseDoc, movesDoc }) => {
       furnitureDoc.bindFurnitureDoc(doc);
       moduleBuildDoc.bindModuleBuildDoc(doc, room);
       cratesDoc.bindCratesDoc(doc);
       stallDoc.bindStallDoc(doc);
       warehouseDoc.bindWarehouseDoc(doc);
+      movesDoc.bindMovesDoc(doc);
       if (furnitureDoc.furnitureDocSize() === 0) furnitureDoc.writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
     });
     return this;
@@ -110,6 +119,33 @@ export class Trader {
     return some(this.as(({ cratesDoc }) => cratesDoc.crateOf(id)?.ore ?? ({} as Cargo)));
   }
 
+  /** 📮 They take this crate, or gas can, to another room, on a pallet jack, and set it down there: what it is
+   *  called there, and what they got for that. */
+  async bring(id: string, to: string): Promise<{ id: string; got: Partial<Cargo>; came: boolean }> {
+    const lifted = await this.lift(id);
+    if (lifted !== null) throw new Error(lifted);
+    return this.enter(to).setDown();
+  }
+  /** …why it stays where it is, or null… */
+  async lift(id: string): Promise<string | null> {
+    return this.as(async ({ arms }) => {
+      if (!arms.jackInHand()) await arms.getJack();
+      const got = await arms.pickUp(id, this.around());
+      return typeof got === 'string' ? got : null;
+    });
+  }
+  async setDown(): Promise<{ id: string; got: Partial<Cargo>; came: boolean }> {
+    return this.as(async ({ arms }) => {
+      const put = await arms.setDown(() => ({ x: made++ % 9, z: 3 }), this.around());
+      if (typeof put === 'string') throw new Error(put);
+      return { id: put.id, got: some(put.got), came: put.came };
+    });
+  }
+  /** (A room is a station here.) */
+  private around(): Parameters<Code['arms']['setDown']>[1] {
+    return { editsRoom: () => false, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt: ({ room }) => room === this.room };
+  }
+
   /** They list something that is in this room. */
   list(terms: Pick<Terms, 'good' | 'units'> & { against: GoodKind; pay: number; each: number; least?: number }, days = 3): string {
     const { good, units, against, pay, each, least = each } = terms;
@@ -120,7 +156,8 @@ export class Trader {
 
   /** What goes on once a second, with a look at all the crates here. */
   tend(): void {
-    this.as(({ cratesDoc, cratesHere, deal }) => {
+    this.as(({ cratesDoc, cratesHere, deal, arms }) => {
+      arms.settleMoves();
       cratesHere.settleCrates();
       deal.tendStall();
       for (const crate of cratesDoc.crates()) deal.offersAt(crate);
