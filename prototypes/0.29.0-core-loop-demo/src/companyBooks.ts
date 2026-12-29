@@ -119,7 +119,7 @@ function put(into: Map<string, Book>, id: string, line: Line): boolean {
  *  meanwhile: what it knows is taken in first.) */
 function keep(): void {
   for (const lines of stored()) for (const line of lines) put(known(), lineId(line), line);
-  const mine = myCompanies().slice(0, KEPT_MAX).map(({ id, counts }) => [...known().get(id)!.lines].filter(([line]) => counts.has(line)).map(([, line]) => line));
+  const mine = [...myCompanies(), ...watched()].slice(0, KEPT_MAX).map(({ id, counts }) => [...known().get(id)!.lines].filter(([line]) => counts.has(line)).map(([, line]) => line));
   try {
     const text = JSON.stringify(mine);
     if (storage.getItem(STORE_KEY) !== text) storage.setItem(STORE_KEY, text);
@@ -462,22 +462,40 @@ const LOOKED_FOR_KEY = 'ssf-company-links'; // [[company, since], …]
 const LOOKED_FOR_MAX = 10;
 /** …of those, so many are looked for at a time. */
 const LOOKED_FOR_AT_ONCE = 2;
-/** The companies whose links the player pasted, and that this game doesn't know yet. */
-export function lookedFor(now = Date.now()): string[] {
+/** The companies whose links the player pasted, or that they looked up on the market's board (homesHere.ts), and since when. */
+function lookedUp(now: number): [co: string, since: number][] {
   try {
     const all: unknown = JSON.parse(storage.getItem(LOOKED_FOR_KEY) ?? '[]');
-    return (Array.isArray(all) ? all : []).flatMap((one: unknown) => (Array.isArray(one) && typeof one[0] === 'string' && one[1] > now - LEFT_FOR && !companyBook(one[0], now) ? [one[0]] : []));
+    return (Array.isArray(all) ? all : []).flatMap((one: unknown) => (Array.isArray(one) && typeof one[0] === 'string' && one[1] > now - LEFT_FOR ? [[one[0], one[1]]] : []));
   } catch {
     return [];
   }
 }
-export function lookFor(co: string, now = Date.now()): void {
+function setLookedUp(all: readonly [co: string, since: number][]): void {
   try {
-    storage.setItem(LOOKED_FOR_KEY, JSON.stringify([co, ...lookedFor(now).filter((one) => one !== co)].slice(0, LOOKED_FOR_MAX).map((one) => [one, now])));
+    storage.setItem(LOOKED_FOR_KEY, JSON.stringify(all.slice(0, LOOKED_FOR_MAX)));
   } catch {
-    /* full: it can be pasted again */
+    /* full: it can be done again */
   }
+}
+/** …of those, the ones that this game doesn't know yet. */
+export const lookedFor = (now = Date.now()): string[] => lookedUp(now).map(([co]) => co).filter((co) => !companyBook(co, now));
+/** …and those that it knows, and that the player has nothing to do with but for that. */
+export function watched(now = Date.now()): Company[] {
+  const mine = new Set(myCompanies().map(({ id }) => id));
+  return lookedUp(now).flatMap(([co]) => (mine.has(co) ? [] : companyBook(co, now) ?? []));
+}
+export function lookFor(co: string, now = Date.now()): void {
+  setLookedUp([[co, now], ...lookedUp(now).filter(([one]) => one !== co)]);
+  keep();
   tendCompanies(now);
+}
+/** They no longer want to hear of it. */
+export function forgetCompany(co: string, now = Date.now()): void {
+  setLookedUp(lookedUp(now).filter(([one]) => one !== co));
+  keep();
+  tendCompanies(now);
+  tell();
 }
 
 /** What changes in a company as time goes by alone: who manages it, a sale, its end. */
@@ -489,10 +507,10 @@ let stages = '';
 export function tendCompanies(now = Date.now()): void {
   companyWordChanged(); // it is later now
   const was = stages;
-  stages = JSON.stringify(myCompanies().map((company) => stageOf(company, now)));
+  stages = JSON.stringify([...myCompanies(), ...watched(now)].map((company) => stageOf(company, now)));
   if (was && stages !== was) tell();
   const lacks = room && !isGone(room.doc) ? deedIn(room.doc, room.id)?.lacks : undefined;
-  const wanted = new Set([...(lacks ? [lacks] : []), ...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...lookedFor(now).slice(0, LOOKED_FOR_AT_ONCE)]);
+  const wanted = new Set([...(lacks ? [lacks] : []), ...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...[lookedFor(now), watched(now).map(({ id }) => id)].flatMap((all) => all.slice(0, LOOKED_FOR_AT_ONCE))]);
   for (const [co, one] of open) {
     if (wanted.has(co)) continue;
     open.delete(co);
