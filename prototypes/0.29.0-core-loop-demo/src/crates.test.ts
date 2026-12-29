@@ -54,6 +54,14 @@ describe('who may open a crate', () => {
     expect(mayTake({ label: label([bo]), ore }, 'bo-key', noOre())).toEqual(ore);
   });
 
+  it('🚀 takes so many units more out of a company’s, of whatever kind', () => {
+    const crate = { label: { ...label(), co: true as const }, ore: { ...oreOf({ iron: 20, ice: 2 }), beam: 9 } };
+    expect(mayTake(crate, 'bo-key', noOre(), 5)).toEqual({ ...oreOf({ iron: 5, ice: 2 }), beam: 5 });
+    expect(mayTake(crate, 'bo-key', { ...oreOf({ iron: 3, silica: 4 }), beam: 1 }, 5)).toEqual({ ...oreOf({ iron: 8, ice: 2 }), beam: 6 });
+    expect(mayTake(crate, 'bo-key', noOre(), Infinity)).toEqual(crate.ore);
+    expect(mayTake(crate, 'bo-key', oreOf({ iron: 3 }), 0)).toMatchObject(oreOf({ iron: 3 }));
+  });
+
   it('is said by name, one more or one fewer at a time', () => {
     expect(opened([], bo)).toEqual([bo]);
     expect(opened([bo, ann], { ...bo, name: 'Bo the Second' })).toEqual([ann]);
@@ -94,6 +102,14 @@ describe('what others wrote', () => {
     for (const junk of [null, 5, 'crate', {}, { ...label(), by: 'ann' }, { ...label(), at: 'now' }, { ...label(), at: NaN }]) expect(asCrateLabel(junk)).toBeNull();
     const crowd = Array.from({ length: 200 }, (_, i) => ({ key: `k${i}`, name: `N${i}` }));
     expect(asCrateLabel({ ...label(), opens: crowd })?.opens).toHaveLength(MAX_NAMED);
+  });
+
+  it('🚀 is read as a company’s, which names nobody who may open it', () => {
+    expect(asCrateLabel({ ...label(), co: true })).toEqual({ ...label(), co: true });
+    expect(asCrateLabel({ ...label('all'), co: true })?.opens).toEqual([]);
+    expect(asCrateLabel({ ...label([bo]), co: 'yes' })).toEqual(label([bo]));
+    const named = { ...label(), by: { key: 'co-id', name: 'x'.repeat(60) } };
+    expect([asCrateLabel({ ...named, co: true })?.by.name.length, asCrateLabel(named)?.by.name.length]).toEqual([48, 24]);
   });
 
   it('📮 is read as where it is sent, and who brought it there, or as neither', () => {

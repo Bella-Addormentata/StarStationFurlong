@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 
 const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import { setAirHere } from './airState';
 import { settleCo2 } from './co2Here';

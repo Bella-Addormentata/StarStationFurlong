@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 
 const player = vi.hoisted(() => ({ key: 'ben-key' }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.key, getPlayerName: () => player.key }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => player.key }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.key, hasStoredIdentity: () => true }));
 
 import { noCount, type CrateCount, type CrateLabel } from './crates';
 import { bindCratesDoc, crateKind, noteCrateCount, writeCrate } from './cratesDoc';

@@ -35,7 +35,7 @@ const endless = (): number => Infinity;
 async function modules(who: Named) {
   vi.resetModules();
   vi.doMock('./identity', () => ({ getPlayerId: () => who.name, getPlayerName: () => who.name }));
-  vi.doMock('./keypair', () => ({ getIdentityPub: () => who.key }));
+  vi.doMock('./keypair', () => ({ getIdentityPub: () => who.key, hasStoredIdentity: () => true }));
   return {
     ...await import('./swapsHere'), ...await import('./swapsDoc'), ...await import('./cratesDoc'), ...await import('./furnitureDoc'),
     ...await import('./moduleBuildDoc'), ...await import('./croupier'), ...await import('./cratesHere'), ...await import('./orePack'),

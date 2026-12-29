@@ -74,6 +74,15 @@ describe('loading', () => {
     expect(loadNoted(of.here.doc, 'ferry')).toMatchObject({ full: true, lacks: 'aboard' });
   });
 
+  it('🚀 leaves a crate that belongs to a company the company\'s, by its whole name', () => {
+    const of = rooms();
+    const co = { by: { key: 'book-1', name: 'The Silent Ring Mining and Freight Company' }, co: true } as const;
+    addRack(of.here, 'rack-out', true, 4);
+    addCrate(of.here, 'crate-1', label(undefined, co), iron(30), 'rack-out:0');
+    work(of, { next: [stop('mine', { unload: 'all' })] });
+    expect(cratesIn(of.ship.doc).filter(({ stands }) => stands).map(({ label: says, ore }) => [says.by, says.co, ore.iron])).toEqual([[co.by, true, 30]]);
+  });
+
   it('leaves alone what a ferry takes that docked before it', () => {
     const of = rooms();
     addCrate(of.here, 'crate-a', label('mine'), iron(30));

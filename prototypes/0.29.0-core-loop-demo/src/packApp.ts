@@ -23,6 +23,7 @@ import { staysWords, wasWithThem, withThem } from './armsBar';
 import { waitsThere } from './cloneTrip';
 import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
+import { allowanceOf } from './companyStores';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
 import type { FindSpot } from './cratesHere';
@@ -97,6 +98,8 @@ export interface PackPage {
   elsewhere: readonly string[];
   /** The player's key. */
   me: string;
+  /** 🚀 Is it a company's, and may the player take something out of it? */
+  mayTake(crate: Crate): boolean;
   /** May the player put out one that was put away? */
   mayPutOut(crate: Crate): boolean;
   /** Why nothing came of the last button, if so: to give something, 🤝 to swap something, or any
@@ -208,7 +211,7 @@ export function packPageHtml(page: PackPage): string {
   // (An empty one that was put away is of no interest to anybody.)
   const [here, cans] = [isCrate, isCan].map((isOne) => page.crates.filter((crate) => isOne(crate.id) && !left.includes(crate) && (crate.stands || page.mayPutOut(crate))));
   // (🏬 Of those in racks that the player can't open there may be a great many.)
-  const shut = here.filter(({ id, label }) => page.bays.has(id) && !mayOpen(label, me) && !goesTo(label));
+  const shut = here.filter((crate) => page.bays.has(crate.id) && !mayOpen(crate.label, me) && !goesTo(crate.label) && !page.mayTake(crate));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
   const sacks = page.crates.filter((crate) => isSack(crate.id) && (page.mayPutOut(crate)
     || (mayOpen(crate.label, me) && (crate.stands || (crate.label.by.key === me && oreTotal(crate.owes) > 0)))));
@@ -305,7 +308,7 @@ function page(): PackPage {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 

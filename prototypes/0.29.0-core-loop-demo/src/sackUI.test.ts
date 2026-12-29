@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 
 const [me, said] = vi.hoisted(() => [{ key: 'ann-key', name: 'Ann' }, [] as string[]]);
 vi.mock('./identity', () => ({ getPlayerId: () => me.name, getPlayerName: () => me.name }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => me.key }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => me.key, hasStoredIdentity: () => true }));
 vi.mock('./hud', () => ({ showHint: (text: string) => { said.push(text); }, updateDebugHUD: () => undefined }));
 
 import { bindCratesDoc, crateOf } from './cratesDoc';

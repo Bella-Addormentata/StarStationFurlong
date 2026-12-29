@@ -1,13 +1,14 @@
 // companyBooks.ts: how the books of companies get from one game to the next, and which company a room is lent to.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { Line } from './companyBook';
-import { Member, allMeet } from './companyTestKit';
+import { Member, allMeet, readCode } from './companyTestKit';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 
 const DAY = 24 * 60 * 60_000;
 let n = 0;
+beforeAll(readCode, 60_000);
 beforeEach(() => {
   beginGames();
   n = 0;
@@ -389,7 +390,7 @@ describe('what is new', () => {
     ann.let(co, ben, 'build', 'fly');
     ann.hire(co, ben);
     await allMeet([ann, ben, cid], co);
-    expect(ben.news()).toEqual(['🚀 Acme asks its shareholders: shall Ben be a manager? You have a vote, in VENTURES.', '🚀 Ann lets you BUILD and FLY in the modules of Acme.']);
+    expect(ben.news()).toEqual(['🚀 Acme asks its shareholders: shall Ben be a manager? You have a vote, in VENTURES.', '🚀 Ann says what you may do in Acme: BUILD and FLY.']);
     expect(cid.news()).toEqual(['🚀 Acme asks its shareholders: shall Ben be a manager? You have a vote, in VENTURES.']);
     expect(ann.news()).toEqual([]);
     await cid.reload();
@@ -397,7 +398,7 @@ describe('what is new', () => {
     ann.let(co, ben);
     cid.hire(co, ben);
     await allMeet([ann, ben, cid], co);
-    expect(ben.news()).toEqual(['🚀 The shares of Acme made you a manager.', '🚀 Ann took back what you could do in the modules of Acme.']);
+    expect(ben.news()).toEqual(['🚀 The shares of Acme made you a manager.', '🚀 Ann took back what you could do in Acme.']);
     cid.fire(co, ann);
     await allMeet([ann, ben, cid], co);
     expect(ann.news()).toEqual(['🚀 The shares of Acme sent you off: you are no manager any more.']);

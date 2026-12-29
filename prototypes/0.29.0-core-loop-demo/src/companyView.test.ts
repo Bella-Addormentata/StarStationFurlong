@@ -1,11 +1,13 @@
 // companyView.ts: the pages of the VENTURES app about companies, as a player reads and taps them.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Member, allMeet } from './companyTestKit';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Member, allMeet, readCode } from './companyTestKit';
 import type { Here } from './companyView';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
+import { noOre, oreOf } from './ore';
 
 const DAY = 24 * 60 * 60_000;
+beforeAll(readCode, 60_000);
 beforeEach(() => {
   beginGames();
   let n = 0;
@@ -159,14 +161,14 @@ describe('votes', () => {
     expect(ben.has('+ BUILD')).toBe(true);
     expect(ben.tap('+ BUILD')).toMatch(/Pick who/);
     ben.type('company-let', cid.member.key);
-    expect(ben.tap('+ BUILD')).toBe('Cid may BUILD now.');
-    expect(ben.tap('✗ FLY')).toBe('Cid may BUILD and FLY now.');
-    expect(ben.tap('✓ BUILD')).toBe('Cid may FLY now.');
+    expect(ben.tap('+ BUILD')).toBe('Cid has BUILD now.');
+    expect(ben.tap('✗ FLY')).toBe('Cid has BUILD and FLY now.');
+    expect(ben.tap('✓ BUILD')).toBe('Cid has FLY now.');
     await meet();
     // Cid manages nothing, so there is nothing there to tap.
     expect(cid.text()).toMatch(/WHO MAY DO WHAT ⭐ Cid \(you\) \S+ FLY <?/);
     expect(cid.has('✓ FLY')).toBe(false);
-    expect(ben.tap('✓ FLY')).toBe('Cid may do nothing in its modules any more.');
+    expect(ben.tap('✓ FLY')).toBe('Cid may do nothing in it any more.');
     expect(ben.member.company(co)!.may.get(cid.member.key)?.rights).toEqual([]);
     expect(ben.text()).toMatch(/Nobody but the managers may do anything/);
   });
@@ -186,6 +188,79 @@ describe('votes', () => {
     await skip(30 * DAY + 1);
     expect(ann.text()).toMatch(/Shall Ann be a manager\? NOT ENOUGH SAID YES/);
     expect(ann.text()).toMatch(/✓ YES, 30 DAYS AGO/);
+  });
+});
+
+describe('the stores', () => {
+  it('are for whom a manager lets take so much a day out of them', async () => {
+    const [ann, ben] = [await Phone.of('Ann'), await Phone.of('Ben')];
+    const co = ann.found('Acme');
+    ann.met = [ben.member];
+    expect(ann.tap('+ STORES')).toMatch(/Pick who/);
+    expect(ann.has('50')).toBe(false);
+    ann.type('company-let', ben.member.key);
+    expect(ann.tap('+ STORES')).toBe('');
+    expect(ann.text()).toMatch(/How many units can Ben take out of its crates in a day\? NONE 10 50 200 BUILD/);
+    expect(ann.tap('50')).toBe('Ben has STORES (50 units a day) now.');
+    expect(ann.has('200')).toBe(false); // asked and answered
+    const may = () => ann.member.company(co)!.may.get(ben.member.key);
+    expect(may()).toMatchObject({ rights: ['stores'], day: 50 });
+    // Another right leaves the amount as it is.
+    ann.tap('✗ BUILD');
+    expect(may()).toMatchObject({ rights: ['build', 'stores'], day: 50 });
+    // Another amount, below their name; a second tap puts the question away.
+    ann.tap('✓ STORES 50 A DAY');
+    expect(ann.text()).toMatch(/✓ STORES 50 A DAY How many units can Ben take/);
+    expect(ann.text().match(/How many units/g)).toHaveLength(1);
+    ann.tap('✓ STORES 50 A DAY');
+    expect(ann.has('200')).toBe(false);
+    ann.tap('✓ STORES 50 A DAY');
+    ann.tap('200');
+    expect(may()).toMatchObject({ rights: ['build', 'stores'], day: 200 });
+    ann.member.as(({ books }) => books.lookFor(co));
+    ben.member.as(({ books }) => books.lookFor(co));
+    await allMeet([ann.member, ben.member], co);
+    ben.tap('Acme');
+    expect(ben.text()).toMatch(/Ben \(you\) \S+ BUILD and STORES \(200 units a day\)/);
+    expect(ben.has('STORES')).toBe(false);
+    ann.tap('✓ STORES 200 A DAY');
+    expect(ann.tap('NONE')).toBe('Ben has BUILD now.');
+    expect(may()).toMatchObject({ rights: ['build'], day: 0 });
+    // Whom it asks about is forgotten with the page.
+    ann.tap('✗ STORES');
+    ann.tap('ALL COMPANIES');
+    ann.tap('Acme');
+    expect(ann.has('200')).toBe(false);
+  });
+
+  it('are on its page, with what is in them here and who did what', async () => {
+    const [ann, ben] = [await Phone.of('Ann'), await Phone.of('Ben')];
+    const co = ann.found('Acme');
+    expect(ann.text()).toMatch(/STORES No crate of its stands in this room\./);
+    ann.member.let(co, ben.member, 'stores');
+    const doc = ann.member.enter('hall').rooms.get('hall')!;
+    ben.member.rooms.set('hall', doc);
+    ben.member.as(({ books }) => books.lookFor(co));
+    await allMeet([ann.member, ben.member], co);
+    for (const { member } of [ann, ben]) {
+      member.as(({ cratesDoc, furnitureDoc, warehouseDoc }) => {
+        furnitureDoc.bindFurnitureDoc(doc);
+        cratesDoc.bindCratesDoc(doc);
+        warehouseDoc.bindWarehouseDoc(doc);
+      });
+    }
+    ann.member.as(({ cratesDoc, stores }) => {
+      for (const [id, iron] of [['crate-1', 5], ['crate-2', 7]] as const) {
+        const label = stores.companysLabel(ann.member.company(co)!, 1);
+        cratesDoc.writeCrate(id, label, { id, kind: 'cargo-crate', pos: { x: iron, z: 1 }, rot: 0, movable: true });
+        cratesDoc.noteCrateCount(id, 'pack', { in: oreOf({ iron, ice: 1 }), out: noOre() });
+        stores.noteInStores({ id, label }, 'in', oreOf({ iron, ice: 1 }));
+      }
+    });
+    expect(ann.text()).toMatch(/STORES 📦 2 crates here 12 iron ore and 2 ice You put 7 iron ore and 1 ice in, JUST NOW You put 5 iron ore and 1 ice in, JUST NOW Walk up/);
+    ben.tap('Acme');
+    ben.member.as(({ stores, cratesDoc }) => stores.noteTaken(cratesDoc.crateOf('crate-1')!, 20));
+    expect(ben.text()).toMatch(/📦 2 crates here 12 iron ore and 2 ice You can take 30 of 50 units out of them today\./);
   });
 });
 

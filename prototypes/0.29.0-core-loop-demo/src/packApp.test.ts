@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann' }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 // (It watches the phone's own class names.)
 vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 
@@ -28,7 +28,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], me: ann.key, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -107,6 +107,13 @@ describe('the PACK page', () => {
     const away = { crates: [crate('crate-a', { ore: oreOf({ ice: 1 }), stands: false, label: { by: ann, at: 1, opens: [], to } })], mayPutOut: () => true };
     expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'can', 'out:crate-a']);
     expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
+  });
+
+  it('🚀 shows a company’s in a rack to who may take something out of it', () => {
+    const own = crate('crate-a', { label: { by: { key: 'co-id', name: 'Acme' }, at: 1, opens: [], co: true } });
+    const state = { crates: [own], bays: new Map([['crate-a', 0]]) };
+    expect(words(state)).toMatch(/1 of them stands in a rack and is not yours to open\.$/);
+    expect(words({ ...state, mayTake: ({ id }) => id === 'crate-a' })).toMatch(/🚀 ACME’S CRATE · 0 \/ 50 It is empty\. It belongs to the company Acme\. Its managers can open it, and whoever they let\. It stands in a rack, in bay 1\. GO TO IT$/);
   });
 
   it('📮 has what the player earned here, as far as they have not taken it', () => {

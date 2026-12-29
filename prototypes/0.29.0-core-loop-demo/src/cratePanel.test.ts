@@ -11,6 +11,7 @@ import type { Listing } from './market';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf } from './ore';
+import { PACK_LIMIT } from './orePack';
 import type { Deal } from './stallPanel';
 
 const ann = { key: 'ann-key', name: 'Ann' };
@@ -28,7 +29,7 @@ const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room })
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
@@ -74,6 +75,12 @@ describe('whose it is and who opens it', () => {
     expect(opensLine(label('all'), 'cy-key')).toBe('Everybody here can open it.');
   });
 
+  it('🚀 is said of a company’s', () => {
+    const of = { id: 'crate-1', label: { ...label([], { key: 'co-id', name: 'Acme <3' }), co: true as const } };
+    expect([crateTitle(of, 'ann-key'), plateWords({ ...crate({ iron: 5 }), ...of })]).toEqual(['🚀 ACME <3’S CRATE', ['ACME <3', '🚀 COMPANY STORES']]);
+    expect(opensLine(of.label, 'ann-key')).toBe('It belongs to the company Acme <3. Its managers can open it, and whoever they let.');
+  });
+
   it('is a friend’s to hear of as they come in', () => {
     expect(leftForYou([crate({ iron: 20, ice: 1 }, [bo])], 'bo-key')).toBe('📦 Ann left a crate here for you: 20 iron ore and 1 ice.');
     expect(leftForYou([crate({ iron: 1 }, [bo]), crate({ iron: 2 }, [bo])], 'bo-key')).toBe('📦 2 crates here have your name on them.');
@@ -105,6 +112,29 @@ describe('the panel', () => {
     expect(buttons(state)).toEqual(['amount:1', 'amount:10', 'amount:all', 'in:iron', 'in:silica', 'out:iron', 'out:ice', 'for:nobody', 'for:all']);
     expect(picked({ ...state, amount: 10 })).toEqual(['amount:10', 'for:nobody']);
     expect(cratePanelHtml(at(state))).toContain('width:44.0%');
+  });
+
+  it('🚀 lets out of a company’s what the player may take in a day, and who did what', () => {
+    const [says, now] = [{ ...label([], { key: 'co-id', name: 'Acme' }), co: true as const }, 9_000_000];
+    const log = [{ did: 'out' as const, at: now - 3_600_000, crate: 'crate-a', no: 0, what: oreOf({ iron: 5 }), share: 0, by: bo }];
+    const state = (left: number, day = 50, over: Partial<CrateState> = {}): Partial<CrateState> => ({
+      crate: crate({ iron: 20 }, [], { label: says }), allowed: { day, left }, fits: fits({}, { iron: Math.min(20, left) }), stores: { companies: [{ id: 'other', name: 'Other' }], sure: '', log, now }, ...over,
+    });
+    expect(words(state(7))).toMatch(/^📦 🚀 ACME’S CRATE It belongs to the company Acme\. You can take 7 more of 50 units out of its crates today\. IN IT 20 \/ 50 .* TAKE OUT, into your pack − 7 IRON ORE 1 h ago · Bo took 5 iron ore out$/);
+    expect(buttons(state(7))).toEqual(['amount:1', 'amount:10', 'amount:all', 'out:iron']);
+    // Nothing left, but for what they just put in; and where they may take nothing at all.
+    expect(words(state(0, 50, { fits: fits({}, { iron: 2 }) }))).toContain('TAKE BACK what you just put in − 2 IRON ORE');
+    expect(words(state(0, 0))).toContain('Its managers can open it, and whoever they let. You can put something in.');
+    // With a full pack.
+    expect(words(state(7, 50, { fits: () => 0, pack: oreOf({ iron: PACK_LIMIT }) }))).toContain('Your pack is full.');
+  });
+
+  it('🚀 lets its owner make it a company’s', () => {
+    const stores = { companies: [{ id: 'co-id', name: 'Acme <3' }], sure: '', log: [], now: 0 };
+    expect(words({ stores })).toMatch(/ MAKE IT A COMPANY’S, with all that is in it\? 🚀 ACME &lt;3$/);
+    expect(buttons({ stores }).at(-1)).toBe('company:ask:co-id');
+    expect(buttons({ stores: { ...stores, sure: 'co-id' } }).slice(-2)).toEqual(['company:sure:co-id', 'company:']);
+    expect(words({ stores, crate: crate({}, [], { label: label([], bo) }) })).not.toContain('COMPANY');
   });
 
   it('lets building materials in and out, too: the room’s, and never the pack’s', () => {

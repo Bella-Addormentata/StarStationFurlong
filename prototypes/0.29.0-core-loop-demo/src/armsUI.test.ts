@@ -12,7 +12,7 @@ import { stubDom } from './computedCrapsUiKit';
 const said = vi.hoisted(() => ({ hints: [] as string[], long: 0 }));
 vi.mock('./hud', () => ({ showHint: (text: string, ms: number) => { said.hints.push(text); said.long = ms; }, updateDebugHUD: () => undefined }));
 vi.mock('./identity', () => ({ getPlayerId: () => 'ann', getPlayerName: () => 'Ann' }));
-vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key' }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 /** Which of the player's tabs has their arms (armsTab.ts), and whether this one said it is done
  *  with them. */
 const tab = vi.hoisted(() => ({ has: true, tell: () => {}, done: [] as boolean[] }));

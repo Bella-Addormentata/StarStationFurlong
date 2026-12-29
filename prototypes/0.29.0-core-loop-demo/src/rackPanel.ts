@@ -10,7 +10,6 @@ import { cargo } from './arms';
 import type { Held } from './arms';
 import { notDownWords, withThem } from './armsBar';
 import type { NotDown } from './armsHere';
-import { cargoList } from './cargo';
 import { crateTitle, letting } from './cratePanel';
 import { CRATE_LIMIT } from './crates';
 import type { Crate, CrateLabel, Named } from './crates';
@@ -20,6 +19,7 @@ import { noteAge } from './noteAge';
 import { oreList, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { BAYS, RACK, rackFor } from './racks';
+import { didWords } from './storesPanel';
 import { NOT_FOR_YOU, SHARES, dueWords, shareWords } from './warehouse';
 import type { Line, Share } from './warehouse';
 
@@ -96,11 +96,9 @@ function baysPart({ crates, me, held, why, due, quote, uses, edits, share, got, 
 
 function logPart({ log, me, now }: RackState): string {
   if (log.length === 0) return panelLine('Nothing went in or out so far.');
-  return log.map(({ did, at, no, what, share, by, crate: id, label }) => {
-    const [who, crate, ore] = [by.key === me ? 'You' : by.name, label ? crateTitle({ id, label }, me) : 'A CRATE', cargoList(what)];
-    const inIt = ore ? `, with ${ore} in it` : ', empty';
-    const words = { in: `put ${ore} in ${crate}`, out: `took ${ore} out of ${crate}`, put: `put ${crate} in${inIt}`, took: `took ${crate} out${inIt}` }[did];
-    return panelLine(`<b style="color:#F0C060;">${bayName(no)}</b> · ${noteAge(at, now)}<br>${esc(`${who} ${words}.${share > 0 ? ` ${share} of that went to this room.` : ''}`)}`);
+  return log.map(({ at, no, share, crate: id, label, ...line }) => {
+    const words = didWords(line, me, label ? crateTitle({ id, label }, me) : 'A CRATE');
+    return panelLine(`<b style="color:#F0C060;">${bayName(no)}</b> · ${noteAge(at, now)}<br>${esc(`${words}.${share > 0 ? ` ${share} of that went to this room.` : ''}`)}`);
   }).join('');
 }
 

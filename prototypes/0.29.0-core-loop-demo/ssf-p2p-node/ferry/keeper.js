@@ -7144,6 +7144,7 @@ ${err.toString()}`);
   var MAX_NAMED = 8;
   var MOST_CRATED = 1e6;
   var MAX_NAME = 24;
+  var MAX_COMPANY = 48;
   var MAX_PLACE = 64;
   var isCrate = (id2) => id2.startsWith("crate-");
   var isCan = (id2) => id2.startsWith("can-");
@@ -7166,9 +7167,10 @@ ${err.toString()}`);
     const [into, out] = [all2("in"), all2("out")];
     return { ore: lessOre(into, out), owes: lessOre(out, into) };
   }
-  function asNamed(value) {
+  var asNamed = (value) => calledUpTo(MAX_NAME, value);
+  function calledUpTo(most, value) {
     const { key, name } = value ?? {};
-    return typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, MAX_NAME, "Somebody") } : null;
+    return typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, "Somebody") } : null;
   }
   var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[01]$/.test(value);
   var isTurn = (value) => Number.isSafeInteger(value) && value > 0;
@@ -7186,20 +7188,21 @@ ${err.toString()}`);
     return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
   }
   function asCrateLabel(value) {
-    const { by, at, opens, berth, turn, to, pays, came, paid, left } = value ?? {};
-    const [owner, sent] = [asNamed(by), asSent(to)];
+    const { by, at, opens, berth, turn, to, pays, came, paid, left, co } = value ?? {};
+    const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
     if (!owner || !isTime(at)) return null;
     const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
     return {
       by: owner,
       at,
-      opens: asOpens(opens),
+      opens: co === true ? [] : asOpens(opens),
       ...isBerth(berth) && { berth },
       ...isTurn(turn) && { turn },
       ...sent && { to: sent },
       ...brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay },
       ...got && { paid: got },
-      ...left === true && { left }
+      ...left === true && { left },
+      ...co === true && { co }
     };
   }
   function asCrateCount(value) {

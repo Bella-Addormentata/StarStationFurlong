@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASKED_FOR, HIRED_AFTER, MOST_ASKS, NAME_MAX, SHARES, asLine, askToFire, askToHire, companyOf, found, giveShares, byTime, isIn, isWritten, lend, letDo, lineBytes, lineId, managerOf, mayDo,
-  openAsk, readBook, sayYes, signLine, type Company, type Draft, type Line, type Written,
+  MOST_A_DAY, mayTakeADay, openAsk, readBook, rightsWords, sayYes, signLine, type Company, type Draft, type Line, type Written,
 } from './companyBook';
 
 const DAY = 24 * 60 * 60_000;
@@ -458,6 +458,32 @@ describe('what somebody may do', () => {
     expect(says(line(BEN, game.co, NOW + DAY))).toBe(''); // by what Ann is one
     expect(says(line(DEE, hired, NOW + DAY))).toBe('');
     expect(says(line(BEN, DEED, NOW + DAY))).toBe('');
+  });
+
+  it('is to take things out of its stores, so much a day', () => {
+    const game = company([[BEN, 10]]);
+    const day = (who: string): number => mayTakeADay(game.book, who, game.now);
+    const lets = (may: Parameters<typeof letDo>[4], units?: number): string => {
+      game.now += 1;
+      return game.write(letDo(game.book, game.me(ANN), BEN, 'Ben', may, units));
+    };
+    expect([day(ANN), day(BEN)]).toEqual([Infinity, 0]);
+    for (const units of [undefined, 0, -1, 1.5, NaN, MOST_A_DAY + 1]) expect(() => lets(['stores'], units), String(units)).toThrow(/how many units/);
+    lets(['fly', 'stores'], MOST_A_DAY);
+    expect([day(BEN), mayDo(game.book, BEN, 'stores', game.now), rightsWords(game.book.may.get(BEN)!)]).toEqual([1000, true, 'FLY and STORES (1000 units a day)']);
+    lets(['stores'], 1);
+    expect([day(BEN), rightsWords(game.book.may.get(BEN)!)]).toEqual([1, 'STORES (1 unit a day)']);
+    // An amount is nothing without the right, nor the other way round.
+    const id = lets(['build'], 7);
+    expect([day(BEN), rightsWords(game.book.may.get(BEN)!), 'day' in game.heard.get(id)!]).toEqual([0, 'BUILD', false]);
+    const line = { ...game.heard.get(id)!, at: game.now + 1 } as unknown as Record<string, unknown>;
+    for (const units of [0, -1, 1.5, '7', null, MOST_A_DAY + 1]) expect(asLine({ ...line, may: ['stores'], day: units }), String(units)).toBeNull();
+    const other = asLine({ ...line, may: ['build'], day: 7 })!; // by some other version of the game
+    game.heard.set(lineId(other), other);
+    expect(day(BEN)).toBe(0);
+    const without = asLine({ ...line, at: game.now + 2, may: ['stores', 'fly'] })!;
+    game.heard.set(lineId(without), without);
+    expect([day(BEN), game.may(BEN), mayDo(game.book, BEN, 'stores', game.now)]).toEqual([0, 'fly', false]);
   });
 
   it('is only what this game knows of', () => {
