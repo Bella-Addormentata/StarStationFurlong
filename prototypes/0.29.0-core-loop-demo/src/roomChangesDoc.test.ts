@@ -312,6 +312,24 @@ describe('what a changed game writes into the room', () => {
     expect(stands(eve).sofa).toBe(1);
   });
 
+  it('may be the mark on a rack, for robots that load ferries', async () => {
+    const [ann, ben, eve] = await hall('Ben', 'Eve');
+    const marks = (one: Member): string[] => [...map(one, 'racks').keys()].filter((key) => key.startsWith('out:'));
+    put(ann, 'r:1', 3, 'cargo-rack');
+    put(ann, 'r:2', 4, 'cargo-rack');
+    ann.as(({ warehouseDoc }) => (warehouseDoc.bindWarehouseDoc(ann.rooms.get('hall')!), warehouseDoc.markOut('r:1', true)));
+    await live([ann, ben], 2, [eve]);
+    map(eve, 'racks').delete('out:r:1');
+    map(eve, 'racks').set('out:r:2', true);
+    await live([ben], 12, [eve]);
+    expect([marks(ben), puts.get(ben)]).toEqual([['out:r:1'], 2]);
+    // It goes with the rack.
+    ann.as(({ warehouseDoc }) => warehouseDoc.forgetLogs('r:1'));
+    take(ann, 'r:1');
+    await live([ann, ben], 30, [eve]);
+    expect([marks(ben), Object.keys(stands(ben)), puts.get(ann), puts.get(ben)]).toEqual([[], ['sofa', 'lamp', 'r:2'], 0, 2]);
+  });
+
   it('may be the list itself: the lines come back, and what Eve signs is nothing', async () => {
     const [ann, ben, eve] = await hall('Ben', 'Eve');
     put(ann, 'chair', 4);

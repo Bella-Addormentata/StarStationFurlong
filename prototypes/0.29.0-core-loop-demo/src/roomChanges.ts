@@ -30,11 +30,12 @@ import { isDeedKey } from './roomDeed';
 /** What it takes: to be let build there, or to have the deed. */
 export type Need = 'build' | 'deed';
 
-/** What the list is about: maps of a room's document, or single things in them, and what each takes. */
+/** What the list is about: maps of a room's document, or single things in them, or all whose keys begin like that (up to
+ *  a colon), and what each takes. */
 export const AREAS: ReadonlyMap<string, Need> = new Map([
   ['furniture', 'build'], ['doorLayout', 'build'], ['windowLayout', 'build'], ['wallpaperLayout', 'build'],
   ['roomInfo/name', 'build'], ['roomInfo/theme', 'build'], ['roomInfo/accessMode', 'deed'],
-  ['racks/who', 'build'], ['racks/share', 'build'],
+  ['racks/who', 'build'], ['racks/share', 'build'], ['racks/out:', 'build'],
 ]);
 /** What a thing is called on the list: by its map, and its key in there. */
 export const placeOf = (map: string, key: string): string => `${map}/${key}`;
@@ -45,8 +46,7 @@ export function inPlace(place: string): { map: string; key: string } {
 export const MAPS: ReadonlySet<string> = new Set([...AREAS.keys()].map((area) => area.split('/')[0]));
 /** Which of those a thing is in; null for what isn't on the list at all. */
 export function areaOf(place: string): string | null {
-  const { map } = inPlace(place);
-  return AREAS.has(place) ? place : AREAS.has(map) ? map : null;
+  return [place, inPlace(place).map, place.slice(0, place.indexOf(':') + 1)].find((area) => AREAS.has(area)) ?? null;
 }
 /** What it takes to change it. */
 export const needFor = (place: string): Need | null => AREAS.get(areaOf(place) ?? '') ?? null;

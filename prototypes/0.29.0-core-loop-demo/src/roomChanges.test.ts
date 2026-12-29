@@ -148,7 +148,7 @@ describe('signed changes', () => {
     });
 
     it('go once all of it has begun anew, and nothing from before that is noted', () => {
-      const every = ['furniture', 'doorLayout', 'windowLayout', 'wallpaperLayout', 'roomInfo/name', 'roomInfo/theme', 'roomInfo/accessMode', 'racks/who', 'racks/share'];
+      const every = ['furniture', 'doorLayout', 'windowLayout', 'wallpaperLayout', 'roomInfo/name', 'roomInfo/theme', 'roomInfo/accessMode', 'racks/who', 'racks/share', 'racks/out:'];
       const again = all(ANN, 60, { 'furniture/sofa': 60 }, every);
       const lines = [start, eves, ends(ANN, 50, EVE, eves), again, set(ANN, 30 * DAY, { 'furniture/x': 1 })];
       expect(read(lines, both).over).toEqual([start, eves, lines[2]].map(changeId));
@@ -206,9 +206,9 @@ describe('a line', () => {
 
 it('knows what the list is about, and what that takes', () => {
   expect([...AREAS].map(([area, need]) => `${area} ${need}`)).toEqual([
-    'furniture build', 'doorLayout build', 'windowLayout build', 'wallpaperLayout build', 'roomInfo/name build', 'roomInfo/theme build', 'roomInfo/accessMode deed', 'racks/who build', 'racks/share build',
+    'furniture build', 'doorLayout build', 'windowLayout build', 'wallpaperLayout build', 'roomInfo/name build', 'roomInfo/theme build', 'roomInfo/accessMode deed', 'racks/who build', 'racks/share build', 'racks/out: build',
   ]);
-  expect(['furniture/a/b', 'roomInfo/name', 'roomInfo/owner', 'racks/share', 'racks/log:1', 'constructor/x', 'crates/x'].map(areaOf))
-    .toEqual(['furniture', 'roomInfo/name', null, 'racks/share', null, null, null]);
+  expect(['furniture/a/b', 'doorLayout/d:1', 'roomInfo/name', 'roomInfo/owner', 'racks/share', 'racks/out:a:b', 'racks/out', 'racks/log:1', 'constructor/x', 'crates/x'].map(areaOf))
+    .toEqual(['furniture', 'doorLayout', 'roomInfo/name', null, 'racks/share', 'racks/out:', null, null, null, null]);
   expect(['windowLayout/w', 'roomInfo/accessMode', 'players/x'].map(needFor)).toEqual(['build', 'deed', null]);
 });
