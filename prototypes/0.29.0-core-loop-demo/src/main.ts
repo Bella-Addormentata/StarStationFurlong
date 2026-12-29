@@ -1213,7 +1213,13 @@ function boundFactsNow(): FirstRunFacts {
  *  record's first computer, and any computer of the record the node was
  *  already linked to; YjsSync hands those over, `onOtherEnvelope`), and
  *  on a stream of its own to every page in the room (the record's other
- *  computers, and the dials the node starts by itself). Both end here. */
+ *  computers, and the dials the node starts by itself). Both end here.
+ *
+ *  📞 A `failed` with the node's mark `not_called` is no dial that failed:
+ *  the node does not call that computer for now, since nobody answered its
+ *  last call, and looks for it on the DHT instead (ssf-p2p-node/src/calls.rs).
+ *  It says so once, where this page first names the computer, so that the
+ *  title stops counting it as being dialed. */
 function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: string }): void {
   if (env.kind !== "bridge" || typeof env.payload !== "string") return;
   try {
@@ -1221,6 +1227,7 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       target?: string;
       status?: string;
       detail?: string;
+      not_called?: boolean;
     };
     const shortTarget = (status.target ?? "").slice(0, 8);
     // 🛰️ The title's steps count the welcome room's dials by computer
@@ -1254,6 +1261,10 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
       yjsSync?.markPeerLinked();
       yjsSync?.resync();
     } else if (status.status === "failed") {
+      // 📞 Not called for now: counted above as a computer that nobody
+      // answers for, and that is all. No dial was made, so there is none to
+      // show as failed, and no router to give advice about.
+      if (status.not_called === true) return;
       setNetworkRow(
         "network-bridge-status",
         `FAILED → ${shortTarget} (see node log)`,

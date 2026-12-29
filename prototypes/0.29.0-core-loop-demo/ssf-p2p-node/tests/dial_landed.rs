@@ -124,6 +124,16 @@
 //! link is gone, the address is nobody's, and the dial goes there within
 //! seconds.
 //!
+//! And one holds whom a node calls again (src/calls.rs). A page names two
+//! computers with every frame, one that is off for now and one that never
+//! comes, on a DHT of this computer's own, and the node's times run sixty
+//! times as fast. Each is called once. When nobody answered, no call begins
+//! again, however often the page names them: the node looks at their address
+//! records instead. A computer of the room that says one of them is in the
+//! room is still heard, and that one is dialed. Then the one that was off
+//! starts and puts its record on the DHT: the node's next look sees it, and
+//! the two are linked.
+//!
 //! The last test holds that a dial which the room's list began asks the chain
 //! too, once nobody answered it, where the player waits for that room, or for
 //! another whose invite names the same computer. A computer is dialed once at a
@@ -154,8 +164,9 @@
 //! the eighth to the tenth a quarter of a minute each, in the second look a
 //! node takes at what it wrote into the list, the five about what a room's
 //! computers tell each other twelve seconds at most, the one on where a dial
-//! sends nothing forty, most of it one attempt's length, and the others about
-//! half a minute: the first most of it in the wait of (3), the second, which takes
+//! sends nothing forty, most of it one attempt's length, the one on whom a
+//! node calls again three quarters of a minute, most of it the eight attempts
+//! of one call, and the others about half a minute: the first most of it in the wait of (3), the second, which takes
 //! twice that, in the waits between the eight attempts of two dials, the fourth
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
@@ -204,7 +215,6 @@ const LISTENING: &str = "Unified Iroh Swarm listener online";
 /// of it but its name, as on a first visit before the door documents synced.
 const ROOM: &str = "home-dial-landed-test";
 /// Another room, for a page that stands elsewhere ([`Page::open_in`]).
-#[cfg(feature = "chia-read")]
 const ELSEWHERE: &str = "home-dial-landed-elsewhere";
 /// A room that nobody online has, and that two players wait for.
 #[cfg(feature = "chia-read")]
@@ -335,6 +345,11 @@ impl Node {
     /// [`Node::start`], on the DHT whose way in is `dht` when one is given:
     /// the node then publishes its loopback address there under its id.
     fn start_on(scratch: &Scratch, who: &'static str, dht: Option<&str>) -> Self {
+        Self::start_with(scratch, who, dht, &[])
+    }
+
+    /// [`Node::start_on`], with the variables `more` set for the node too.
+    fn start_with(scratch: &Scratch, who: &'static str, dht: Option<&str>, more: &[(&str, &str)]) -> Self {
         let (iroh_port, wt_port) = free_udp_ports();
         let log = File::create(scratch.log()).expect("the node's log");
         let mut command = Command::new(BIN);
@@ -357,6 +372,7 @@ impl Node {
             None => command.env("SSF_NO_DHT", "1").env("SSF_EXTERNAL_ADDRS", "off"),
             Some(way_in) => command.env("SSF_DHT_BOOTSTRAP", way_in).env("SSF_EXTERNAL_ADDRS", format!("127.0.0.1:{iroh_port}")),
         };
+        command.envs(more.iter().copied());
         let child = command.spawn().expect("the node starts");
         Self { child: Some(child), who, iroh_port }
     }
@@ -483,6 +499,12 @@ impl Heard {
         }
         let body: Value = serde_json::from_slice(&self.payload()).ok()?;
         Some((body["status"].as_str()?.to_string(), body["target"].as_str().unwrap_or("").to_string()))
+    }
+
+    /// Whether a dial status carries the node's mark that no dial stands
+    /// behind it (`not_called`): its computer is not called for now.
+    fn not_called(&self) -> bool {
+        self.kind() == "bridge" && serde_json::from_slice::<Value>(&self.payload()).is_ok_and(|body| body["not_called"] == json!(true))
     }
 
     /// A sync frame's subtype: 0 a question (SyncStep1), 1 its answer
@@ -624,6 +646,43 @@ impl Page {
             envelope["trust_tier"] = json!(2);
         }
         self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the question was not written: {e}", self.who));
+    }
+
+    /// [`Page::ask_naming`] for several computers, each by its id alone: the
+    /// first as the one the page asks, and all of them as the room's, which
+    /// is how the game's page names the holders of its room with every frame.
+    async fn ask_naming_all(&mut self, named: &[&str]) {
+        self.seq += 1;
+        let no_address: [String; 0] = [];
+        let hints: Vec<Value> = named.iter().map(|node_id| json!({ "irohNodeId": node_id, "irohDirectAddrs": no_address })).collect();
+        let envelope = json!({
+            "v": 1,
+            "room": self.room,
+            "kind": "ysync",
+            "seq": self.seq,
+            "author": BASE64_STANDARD.encode([0u8; 32]),
+            "payload": BASE64_STANDARD.encode(SYNC_STEP_1),
+            "iroh_node_id": named[0],
+            "iroh_direct_addrs": no_address,
+            "iroh_member_hints": hints,
+            "trust_tier": 2,
+        });
+        self.own.write_all(&framed(&envelope)).await.unwrap_or_else(|e| panic!("{}: the question was not written: {e}", self.who));
+    }
+
+    /// Name `named` twice a second, as a page does with every change of its
+    /// room, until `wanted` is heard or `bound` has passed.
+    async fn naming(&mut self, named: &[&str], bound: Duration, wanted: impl Fn(&Heard) -> bool) -> Option<Heard> {
+        let until = Instant::now() + bound;
+        loop {
+            self.ask_naming_all(named).await;
+            if let Some(heard) = self.hear(Duration::from_millis(500), &wanted).await {
+                return Some(heard);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+        }
     }
 
     /// The first envelope `wanted` takes, heard within `bound`; what is
@@ -1412,6 +1471,23 @@ impl Behind {
         self.send(&envelope).await;
     }
 
+    /// Say that the computer `node_id` is in the room too, by its id alone,
+    /// as a computer says of those it is linked with (`RosterMember` in
+    /// src/main.rs).
+    async fn introduces(&mut self, node_id: &str) {
+        let payload = serde_json::to_vec(&json!({ "members": [{ "pub": node_id }] })).expect("a payload");
+        let envelope = json!({
+            "v": 1,
+            "room": ROOM,
+            "kind": "mesh-join",
+            "seq": 0,
+            "author": BASE64_STANDARD.encode(self.key.public().as_bytes()),
+            "payload": BASE64_STANDARD.encode(&payload),
+            "sig": self.signs(&[&sign_bytes("mesh-join", 0, &payload)]),
+        });
+        self.send(&envelope).await;
+    }
+
     fn signs(&self, bytes: &[&[u8]]) -> String {
         BASE64_STANDARD.encode(self.key.sign(&bytes.concat()).to_bytes())
     }
@@ -1668,6 +1744,137 @@ fn a_dial_sends_nothing_to_its_own_computer_or_to_one_that_is_linked() {
         assert!(!came().contains(&at_home), "{}", failure("the dial that means a computer at the node's own address went to another computer"));
     });
     node.must_run(&dir);
+}
+
+/// 📞 A computer that is off is called while a call pays, and then looked for
+/// on the DHT (src/calls.rs). There, a page names two computers with every
+/// frame, twice a second: one that is off for now, and one that never comes.
+/// Neither has an address record on the DHT. The node's times run sixty times
+/// as fast (`SSF_CALLS_TEST_SPEED`), so its first quarter of an hour, in which
+/// it calls as before, is over before the first call is.
+///
+/// 1. Each is called once. When nobody answered, no call begins again, however
+///    often the page names them: the node says that it looks for them instead.
+///    A page that comes to the room then is told so at once, where the game's
+///    page would otherwise go on showing them as being dialed. So is a page of
+///    another room that named the two while they were being called: that call
+///    was not its room's, and it heard nothing of its end. What they are told
+///    is `failed` with the mark that no dial stands behind it, which the end
+///    of a real call does not carry.
+/// 2. Another computer of the room says that the one that never comes is in
+///    the room too. An introduction is not held back: it is dialed.
+/// 3. The one that was off starts, and puts its address record on the DHT. The
+///    node's next look sees it, and the two are linked: no page of the returning
+///    computer names anybody, so the link is that look's.
+#[test]
+fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (node_dir, back_dir) = (Scratch::new("looks"), Scratch::new("back"));
+    // The computer that is off for now. Its id is a real one: its node is
+    // started once with no DHT, so that it leaves no record there, and stopped.
+    let back_id = {
+        let mut back = Node::start(&back_dir, "the node that is off");
+        fingerprint(back.http_port(&back_dir), "the node that is off").node_id
+    };
+    let never_id = iroh::SecretKey::from_bytes(&[0x4e; 32]).public().to_string();
+    /// How long a call may take that nobody answers: eight attempts, each as
+    /// long as the DHT takes to say that it has no record, and the waits
+    /// between them.
+    const ONE_CALL: Duration = Duration::from_secs(120);
+    /// For how long the page goes on naming the two once nobody answered. A
+    /// node that called again would begin within one naming.
+    const QUIET: Duration = Duration::from_secs(12);
+    /// How long the link may take once the computer has started: its start,
+    /// its record, the node's next look (every 4 s at this speed) and a dial.
+    const BACK_BOUND: Duration = Duration::from_secs(45);
+    let failure = |what: &str| -> String { format!("{what}\n── the node, last lines ──\n{}", tail(&node_dir.log())) };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let dht = n0_mainline::Testnet::new(8).await.expect("a DHT on this computer");
+        let way_in = Some(dht.bootstrap[0].as_str());
+        let mut node = Node::start_with(&node_dir, "the node", way_in, &[("SSF_CALLS_TEST_SPEED", "60")]);
+        let node_fp = fingerprint(node.http_port(&node_dir), "the node");
+        let named = [back_id.as_str(), never_id.as_str()];
+        let status = |h: &Heard, wanted: &str| h.dial_status().is_some_and(|(status, target)| status == wanted && target == back_id);
+        let held = |node_id: &str| format!("{node_id} is not called again for now");
+
+        // 1. Named, both are called. The page is told of the call to the one
+        // it asks, on the stream its frames go out on.
+        let mut page = Page::open("the page", &node_fp).await;
+        let began = page.naming(&named, LINK_BOUND, |h| h.own && status(h, "dialing")).await;
+        assert!(began.is_some(), "{}", failure(&format!("the page was not told that a call began within {LINK_BOUND:?}. It heard:\n{}", page.passed())));
+        // A page of another room names the two while those calls run. They
+        // are not its room's: it begins none, and none reports to it.
+        let mut elsewhere = Page::open_in(ELSEWHERE, "the page of another room", &node_fp).await;
+        elsewhere.ask_naming_all(&named).await;
+        let ended = page.naming(&named, ONE_CALL, |h| !h.own && status(h, "failed")).await;
+        assert!(ended.is_some(), "{}", failure(&format!("the call did not end within {ONE_CALL:?}. It heard:\n{}", page.passed())));
+        assert!(ended.is_some_and(|heard| !heard.not_called()), "the end of a call that was made is not marked as one that was not");
+        // Nobody answered, and the node's first quarter of an hour is over:
+        // no call begins again, and the node says so, once for each.
+        let since = Instant::now();
+        loop {
+            let again = page.naming(&named, Duration::from_secs(1), |h| h.own && status(h, "dialing")).await;
+            assert!(again.is_none(), "{}", failure("the computer that is off was called again when its call had gone unanswered"));
+            let log = node_dir.text();
+            let said = named.map(|node_id| log.matches(&held(node_id)).count());
+            if said == [1, 1] && since.elapsed() >= QUIET {
+                break;
+            }
+            assert!(said.iter().all(|times| *times <= 1), "{}", failure(&format!("the node said {said:?} times that it calls them no more")));
+            assert!(since.elapsed() < ONE_CALL, "{}", failure(&format!("the node did not say of both that it calls them no more: {said:?}")));
+        }
+        node.must_run(&node_dir);
+
+        // The page of the other room heard nothing of those calls, and the
+        // game's page counts a computer as being dialed until it is told
+        // otherwise. It names the two again: no dial begins, so none reports,
+        // and it is told that nobody answers, once for each, on the stream
+        // its frame went out on. So is a page that comes to the room now, at
+        // its first naming.
+        let mut late_page = Page::open("the late page", &node_fp).await;
+        for page in [&mut elsewhere, &mut late_page] {
+            page.ask_naming_all(&named).await;
+            let mut told = std::collections::BTreeSet::new();
+            while told.len() < named.len() {
+                let heard = page.hear(LINK_BOUND, |h| h.own && h.dial_status().is_some_and(|(status, _)| status == "failed")).await;
+                assert!(heard.as_ref().is_none_or(Heard::not_called), "{}", failure(&format!("{} was told of a dial that failed, and none was made: {:?}", page.who, heard.map(|h| h.line()))));
+                let of = heard.and_then(|h| h.dial_status()).map(|(_, target)| target);
+                assert!(of.is_some(), "{}", failure(&format!("{} was told of {told:?} alone within {LINK_BOUND:?}. It heard:\n{}", page.who, page.passed())));
+                told.extend(of);
+            }
+            assert_eq!(told, named.iter().map(|node_id| node_id.to_string()).collect(), "the two that {} named", page.who);
+            let again = page.naming(&named, SECOND_WORD, |h| h.dial_status().is_some()).await;
+            assert!(again.is_none(), "{}", failure(&format!("{} was told a second time: {:?}", page.who, again.map(|h| h.line()))));
+        }
+        elsewhere.leave();
+        late_page.leave();
+
+        // 2. A computer of the room says that the one that never comes is in
+        // the room: that is dialed, whatever its last call came to.
+        let mut friend = Behind::dial(&node, &node_fp.node_id).await;
+        friend.says(None).await;
+        friend.introduces(&never_id).await;
+        node.says(&node_dir, &format!("Peer {never_id} is in the room too: mesh-upgrade dial"), LINK_BOUND);
+        drop(friend);
+
+        // 3. The computer that was off is back, on the DHT now. Its node has
+        // no page, and names nobody.
+        let mut back = Node::start_on(&back_dir, "the node that is back", way_in);
+        let linked = page.naming(&named, BACK_BOUND, |h| !h.own && status(h, "connected")).await;
+        assert!(
+            linked.is_some(),
+            "{}\n── the node that is back, last lines ──\n{}",
+            failure(&format!("the page heard of no link with the computer that is back within {BACK_BOUND:?}. It heard:\n{}", page.passed())),
+            tail(&back_dir.log())
+        );
+        let log = node_dir.text();
+        assert!(log.contains(&format!("{back_id} has an address record on the DHT where it had none: it is called")), "{}", failure("the node did not say that it saw the record"));
+        assert_eq!(log.matches(&held(&back_id)).count(), 1, "{}", failure("said once, when the calls ended"));
+        node.must_run(&node_dir);
+        back.must_run(&back_dir);
+    });
 }
 
 /// What the signature on a frame of the room is over (src/network/signBytes.ts).

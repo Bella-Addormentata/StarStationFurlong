@@ -5,6 +5,8 @@
 > **Result:** the calls have no pause between them, and it stays that way. They keep a router open toward the computer that is off: when it came back after four or five minutes, it was linked after 0.4 to 20 s. Where there had been pauses it took 45 to 95 s. They cost about 1.1 kB/s for each computer that is off. Only the log is shorter now.
 >
 > **How to read it:** a call is a dial of the node: eight tries, over after some four and a half minutes where nobody answers. IP addresses and node ids are left out.
+>
+> **Since then:** the calls go on without a pause for a quarter of an hour after a link was lost, and no longer for as long as the room names the computer. After that the node looks for it on the DHT ([Calls for a while, then looks at the DHT](2026-12-28-calls-then-looks.md)). What was measured here is why the first quarter of an hour was kept.
 
 ## 1. What was found
 
