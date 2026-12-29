@@ -51,7 +51,7 @@ export interface StationGatesDeps {
   /** The helm's docking, for UNDOCK at its own room's gates (null: none). */
   docking: HelmDockingDeps | null;
   /** Does this player own the module the helm stands in? The door panel's
-   *  own rule, which counts a venture's shareholders. */
+   *  own rule: also whoever a company lets build there. */
   ownsHere: () => boolean;
 }
 

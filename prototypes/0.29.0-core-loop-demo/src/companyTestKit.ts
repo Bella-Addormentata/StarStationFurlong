@@ -1,6 +1,6 @@
 /** Players who are in companies together, each with a game of their own: a copy of the code, a browser that
  *  keeps things, and a copy of each room and of each company's record, which hears of the others' when the test
- *  says so. For companyBooks.test.ts and companyRandom.test.ts. */
+ *  says so. For companyBooks.test.ts, companyView.test.ts and companyRandom.test.ts. */
 
 import * as Y from 'yjs';
 import type { Company, Line, Right, Written } from './companyBook';
@@ -10,7 +10,9 @@ async function codeOf() {
   const book = await import('./companyBook');
   const books = await import('./companyBooks');
   const deeds = await import('./roomDeedDoc');
-  return { book, books, deeds };
+  const view = await import('./companyView');
+  const ventures = await import('./ventures');
+  return { book, books, deeds, view, ventures };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 

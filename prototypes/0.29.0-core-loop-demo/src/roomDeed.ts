@@ -216,8 +216,8 @@ export function nextDeedLine(
 // ── What they come to ───────────────────────────────────────────────────────
 
 /** Did the owner of `deed` make the offer that `line` took, for who took it? One
- *  made out to a venture is for any of its shareholders. Who they are is not
- *  written in here, so as far as the deed goes it is for whoever holds it. Whether
+ *  made out to a company (from before those had signed books: offers.ts) is, as
+ *  far as the deed goes, for whoever holds it. Whether
  *  it had run out goes by the clock of who took it: nobody else was there. */
 function offerHolds({ room, to, at, offer }: DeedLine, { owner, over }: Deed, verify: Verify): boolean {
   if (offer?.v !== 1 || offer.kind !== 'transfer-offer' || offer.price !== 0 || !isNonce(offer.nonce)) return false;

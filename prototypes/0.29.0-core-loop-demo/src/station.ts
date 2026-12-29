@@ -9,8 +9,8 @@
  *
  * DURABLE vs SEED — the split that lets us change ownership without re-baking:
  *   • ROOM_ID + ROOM_KEY_B64 are the station's PERMANENT identity + encryption
- *     key. Bake once, never change. Ownership (roomInfo.owner / a company
- *     venture record) is a LIVE property of the room doc, so we can go
+ *     key. Bake once, never change. Ownership (the room's deed, and which
+ *     company it is lent to) is a LIVE property of the room doc, so we can go
  *     personal-owned → company-owned later with zero re-bake.
  *   • SEED_HINTS is the bootstrap seed: the always-on host's iroh node id +
  *     relay url(s) + direct addrs, so a hint-less fresh install can dial the

@@ -459,7 +459,7 @@ const after = (now: number, ...times: (number | undefined)[]): number => Math.ma
 export function giveShares(company: Company, { key, now }: Me, to: string, as: string, shares: number, chance: number): Written<Gave> {
   const mine = sharesOf(company, key);
   if (!isId(to) || to === key) return { error: 'Pick who gets them.' };
-  if (!isNumber(shares)) return { error: 'Say how many, in whole shares.' };
+  if (!Number.isInteger(shares) || shares < 1) return { error: 'Say how many, in whole shares.' };
   if (shares > mine.length) return { error: mine.length ? `You have ${mine.length} share${mine.length === 1 ? '' : 's'}.` : 'You have no shares in it.' };
   const from = Math.floor(chance * mine.length);
   const given = new Set([...mine.slice(from), ...mine.slice(0, from)].slice(0, shares));

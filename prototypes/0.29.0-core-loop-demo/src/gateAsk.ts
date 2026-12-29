@@ -47,14 +47,14 @@ export function moduleName(roomId: string, atlas: Readonly<Record<string, AtlasE
 }
 
 /** Does this player own the module `roomId`, whose room this is? By the raw
- *  owner: a venture's shareholders are known only for the room they stand in. */
+ *  owner: this is what lets one of the captain's own ships in unasked. */
 export function ownsRoomIn(doc: Y.Doc | null, roomId: string): boolean {
   const owner = doc?.getMap('roomInfo').get('owner');
   return !!doc && typeof owner === 'string' && isRoomOwner(owner, {
     playerId: getPlayerId(),
     identityPub: getIdentityPub(),
     deedOwner: deedOwnerIn(doc, roomId),
-    isVentureShareholder: false,
+    companyLetsMe: false,
     ownerHasMyKey: () => plainOwnerKey(doc) === getIdentityPub(),
   });
 }

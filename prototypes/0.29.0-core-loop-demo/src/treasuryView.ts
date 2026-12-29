@@ -880,9 +880,9 @@ export type RoomOwnerKey =
 
 /**
  * How a held binding's signer relates to the room's owner key. Owner ONLY,
- * and the RAW owner: venture shareholders do pass the shareholder-extended
- * owner gate for room edits, docking and door policies (main.ts
- * isLocalPlayerRoomOwner), but a deed is the personal owner's alone
+ * and the RAW owner: whoever a company lets build in a room that is lent to it
+ * does pass the gate for room edits, docking and door policies (main.ts
+ * ownsOrMay), but a deed is the personal owner's alone
  * (currentRoomDeedIsMine), and a binding is a statement about the room's
  * deed, not about its edit rights — so the deed holder's key is the one that
  * signs it. Widening to the company is PR F's call, through the

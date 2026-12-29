@@ -3,7 +3,7 @@
  *
  * There is no global ownership registry: `roomInfo.owner` lives inside each
  * room's own doc and the client holds ONE doc at a time. So the deeds list
- * accumulates the way the venture ledger and the station atlas do — by
+ * accumulates the way the station atlas does — by
  * VISITATION: every room you join that names YOU its personal owner upserts a
  * deed entry here (localStorage); a recorded room seen with a DIFFERENT owner
  * drops out (you handed its deed over, or a peer claimed it). Complete in
@@ -11,20 +11,13 @@
  * standing in the room, so every deed passed through a harvest moment. The V3
  * Registry anchor (#68) replaces walk-to-learn with shared truth.
  *
- * PERSONAL ownership only — venture property is deliberately NOT mirrored
- * here (it lists under each venture's PROPERTY section); a module both
- * personally owned AND venture-linked carries its venture tag on the deed.
+ * PERSONAL ownership only. A module that its owner lent to a company is theirs
+ * all the same; which company that is, is in that one's book (companyBooks.ts).
  */
 
 export interface DeedEntry {
   roomId: string;
   name: string;
-  /** Venture this module was assigned to at harvest (office or property link). */
-  ventureId?: string;
-  ventureName?: string;
-  /** True when the venture record here was the OFFICE — the charter holds the
-   *  office's deed, so personal hand-over is refused there. */
-  isOffice?: boolean;
   lastSeen: number;
   /** 🏠 Whose deed it is: the owner's public key (#79). Absent on an entry
    *  from before it was kept, which is the player's who is on this computer

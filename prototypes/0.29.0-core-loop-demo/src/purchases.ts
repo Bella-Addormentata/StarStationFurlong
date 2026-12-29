@@ -14,6 +14,7 @@
 
 import type * as Y from 'yjs';
 import type { ChiaNetwork } from './chiaNetwork';
+import { letIn } from './companyBooks';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { MOST_ASKED, SILENT, askToPay, paysOn, type PayReply, type SaleAsked } from './pay';
@@ -21,7 +22,6 @@ import { storageOf } from './playersHere';
 import { goesFree, priceOn, priceWords, type Sold } from './priceTag';
 import { nextNumber } from './sales';
 import { salesIn, tagIn, writeSale } from './salesDoc';
-import { isVentureShareholder, ventureIn } from './ventures';
 
 /** What is asked of the player for something. */
 export interface Fee {
@@ -82,10 +82,10 @@ function change(coin: string, state: Purchase['state'] | null): void {
 }
 
 /** What it costs the player there, or undefined where they have it for nothing: there is no price,
- *  they are named on the tag, or the room is as good as theirs. */
+ *  they are named on the tag, or they run the room for the company it is lent to. */
 export function feeOf(doc: Y.Doc, room: string, what: Sold): Fee | Unpayable | undefined {
   const [tag, me] = [tagIn(doc, room, what), getIdentityPub()];
-  if (!tag?.prices.length || goesFree(tag, me) || isVentureShareholder(me, ventureIn(doc))) return undefined;
+  if (!tag?.prices.length || goesFree(tag, me) || letIn(doc, room, 'build')) return undefined;
   const net = paysOn();
   const price = priceOn(tag.prices, net);
   if (!net || !price) return { unpayable: priceWords(tag.prices) };

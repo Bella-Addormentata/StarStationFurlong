@@ -1,0 +1,449 @@
+/**
+ * 🚀 The pages of the VENTURES app about companies: which ones the player is in, and for each one whose
+ * its shares are, who manages it, what its shareholders are asked, who may do what in its modules, and
+ * which modules those are. What they show is in the company's signed book (companyBook.ts); what the
+ * player taps is a line that their key signs into it (companyBooks.ts).
+ *
+ * HTML goes out and taps come in, by name: main.ts has the screen. So all of it can be tested without
+ * one, by companyView.test.ts.
+ */
+
+import {
+  ASKED_FOR, HIRED_AFTER, NAME_MAX, NEEDS, RIGHTS, SHARES,
+  askToFire, askToHire, found, giveShares, lend, letDo, managerOf, sayYes,
+  type Ask, type Company, type Line, type Me, type Right, type Written,
+} from './companyBook';
+import { companyBook, companyHere, companyLink, isOpen, lookedFor, myCompanies, sign } from './companyBooks';
+import { contactFingerprint, listContacts } from './contacts';
+import { getIdentityPub } from './keypair';
+import { agoWords } from './marketList';
+import { forgetStake, oldStakes, removeVenture, ventureRecord } from './ventures';
+
+/** What the pages have to know of where the player is. */
+export interface Here {
+  /** The room; '' where there is none. */
+  room: string;
+  name: string;
+  /** Does the player have its deed? And the newest line of that, once it is signed. */
+  mine: boolean;
+  deed?: string;
+  /** Who was in this room, by their keys. */
+  people: readonly { key: string; name: string }[];
+  myName: string;
+}
+
+// ── How it looks ─────────────────────────────────────────────────────────────
+
+export const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+export const PILL =
+  'display:inline-block; padding:2px 8px; border-radius:6px; font-size:9px; font-weight:700; cursor:pointer; background:rgba(212,168,75,0.10); border:1px solid rgba(212,168,75,0.3); color:#f0c060;';
+export const RED = ' background:rgba(255,23,68,0.10); border-color:rgba(255,23,68,0.35); color:#ff8a80;';
+export const FIELD =
+  'flex:1; min-width:0; font-size:9px; padding:4px 6px; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.25); border-radius:5px; color:#f0c060;';
+const GREEN = ' background:rgba(0,230,118,0.10); border-color:rgba(0,230,118,0.35); color:#69f0ae;';
+export const heading = (text: string): string =>
+  `<div style="font-size:10px; font-weight:800; letter-spacing:1px; color:rgba(212,168,75,0.95); margin-top:14px;">${text}</div>`;
+export const small = (html: string): string => `<div style="font-size:9px; color:rgba(212,168,75,0.7); margin-top:3px;">${html}</div>`;
+const line = (left: string, right = ''): string =>
+  `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px; font-size:10px;"><span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${left}</span><span style="flex-shrink:0; display:flex; gap:4px; align-items:center; color:#f0c060;">${right}</span></div>`;
+const faint = (text: string): string => `<span style="color:rgba(212,168,75,0.7);">${text}</span>`;
+export const row = (tap: string, left: string, right: string, isHere = false): string =>
+  `<button type="button" ${tap} style="display:flex; width:100%; justify-content:space-between; gap:8px; text-align:left; background:rgba(212,168,75,${isHere ? '0.06' : '0.04'}); border:1px solid rgba(212,168,75,${isHere ? '0.2' : '0.14'}); border-radius:8px; padding:8px 10px; margin-top:6px; color:#f0c060; cursor:pointer;"><span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${left}${isHere ? ` <span style="color:rgba(212,168,75,0.7); font-size:9px;">· here</span>` : ''}</span><span style="flex-shrink:0; font-size:9px;">${right}</span></button>`;
+
+/** Put a page on the screen. What the player is typing into stays as it is: any news paints the page anew. */
+export function paint(view: HTMLElement, html: string): void {
+  const at = document.activeElement;
+  const typing = at instanceof HTMLInputElement && at.id && view.contains(at) ? { id: at.id, from: at.type === 'text' ? at.selectionStart : null } : null;
+  view.innerHTML = html;
+  const field = typing && document.getElementById(typing.id);
+  if (!(field instanceof HTMLInputElement)) return;
+  field.focus({ preventScroll: true });
+  if (typing!.from !== null) field.setSelectionRange(typing!.from, typing!.from);
+}
+
+// ── What is open, and what was typed ─────────────────────────────────────────
+
+/** The company whose page is open; '' for the list. */
+let open = '';
+/** What asks once more before it is signed, as nobody can take it back. */
+let sure: { tap: string; ask: string } | null = null;
+let note = '';
+/** What is in the fields, by their ids. */
+const typed = new Map<string, string>();
+
+export const openCompany = (): string => open;
+export function closeCompany(): void {
+  open = '';
+  forget();
+}
+function forget(): void {
+  sure = null;
+  note = '';
+  typed.clear();
+}
+/** Is it one of these pages' own fields? */
+export function companyTyped(field: { id: string; value: string }): boolean {
+  if (!field.id.startsWith('company-')) return false;
+  typed.set(field.id, field.value);
+  const armed = sure;
+  sure = null;
+  return armed !== null; // it asked about something else
+}
+
+type Tap = { act: string; id?: string; who?: string; right?: string };
+const tapOf = ({ act, id, who, right }: Tap): string =>
+  [`data-company-act="${act}"`, ...Object.entries({ id, who, right }).flatMap(([name, value]) => (value ? [`data-${name}="${esc(value)}"`] : []))].join(' ');
+const button = (words: string, tap: Tap, look = ''): string => {
+  const isSure = sure?.tap === tapOf(tap);
+  return `<button type="button" ${tapOf(tap)} style="${PILL}${isSure ? RED : look}">${isSure ? '⚠ CONFIRM' : words}</button>`;
+};
+const says = (): string => `<div style="font-size:9px; color:#ffb300; margin-top:4px; min-height:11px;">${esc(sure?.ask ?? note)}</div>`;
+
+// ── Who is who ───────────────────────────────────────────────────────────────
+
+const me = (): Me => ({ key: getIdentityPub(), now: Date.now() });
+const isMe = (key: string): boolean => key === getIdentityPub();
+const nameOf = ({ names }: Company, key: string): string => listContacts().find(({ pub }) => pub === key)?.name ?? names.get(key) ?? 'Unknown-Clone';
+/** With a piece of their key, since what they are called is theirs to pick. */
+const who = (company: Company, key: string): string =>
+  `${isMe(key) ? '⭐' : '👤'} ${esc(nameOf(company, key))}${isMe(key) ? ' (you)' : ''} ${faint(esc(contactFingerprint(key)))}`;
+const sharesWords = (n: number): string => `${n} share${n === 1 ? '' : 's'}`;
+const can = (rights: readonly Right[]): string => RIGHTS.filter(({ right }) => rights.includes(right)).map(({ name }) => name).join(' and ');
+const whenWords = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Everybody the player can name: who is in it, who was in this room, their contacts. */
+function people(company: Company, here: Here): Map<string, string> {
+  const all = new Map<string, string>();
+  for (const { key, name } of here.people) all.set(key, name);
+  for (const key of company.names.keys()) all.set(key, nameOf(company, key));
+  for (const { pub, name } of listContacts()) all.set(pub, name);
+  all.delete(getIdentityPub());
+  return new Map([...all].sort(([, a], [, b]) => a.localeCompare(b)));
+}
+/** A list to pick one of them from. */
+function pick(id: string, company: Company, here: Here, but: (key: string) => boolean = () => false, first: readonly [key: string, name: string][] = []): string {
+  const options = [...first, ...people(company, here)].filter(([key]) => !but(key));
+  const picked = typed.get(id);
+  return `<select id="${id}" style="${FIELD}"><option value="">${options.length ? 'Pick somebody' : 'Nobody to pick: add them to CONTACTS'}</option>${options
+    .map(([key, name]) => `<option value="${esc(key)}"${key === picked ? ' selected' : ''}>${esc(name)} · ${esc(contactFingerprint(key))}</option>`).join('')}</select>`;
+}
+const fields = (...html: string[]): string => `<div style="display:flex; gap:4px; margin-top:4px; align-items:center;">${html.join('')}</div>`;
+
+/** Is the room the player is in lent to it, by whom, and since when? */
+const lendingHere = ({ room, deed }: Here): { company: Company; at: number; by: string } | null => {
+  const company = companyHere();
+  const word = company?.lent.find((one) => one.on && one.room === room && (deed === undefined || one.deed === deed));
+  return company && word ? { company, at: word.at, by: word.by } : null;
+};
+
+/** Which shares of the player's haven't said yes to it? */
+const canSayYes = (company: Company, { state, yes }: Ask): boolean => state === 'open' && company.hands.some(({ who: key }, i) => isMe(key) && !yes.has(i + 1));
+const waiting = (company: Company): number => company.asks.filter((ask) => canSayYes(company, ask)).length;
+
+// ── The list ─────────────────────────────────────────────────────────────────
+
+/** The companies the player is in, and the one that the room they are in is lent to. */
+export function companyRows(): string {
+  const there = companyHere();
+  const mine = myCompanies();
+  const rows = [...(there && !mine.some(({ id }) => id === there.id) ? [there] : []), ...mine].map((company) => {
+    const [shares, votes] = [company.shares.get(getIdentityPub()) ?? 0, waiting(company)];
+    const mayI = managerOf(company, getIdentityPub(), Date.now()) ? 'MANAGER' : can(company.may.get(getIdentityPub())?.rights ?? []);
+    const right = [votes ? `<span style="color:#ffb300;">${votes === 1 ? 'A VOTE WAITS' : `${votes} VOTES WAIT`}</span>` : '', shares ? sharesWords(shares) : '', mayI].filter(Boolean).join(' · ');
+    return row(tapOf({ act: 'open', id: company.id }), `🚀 ${esc(company.name)}`, right, company.id === there?.id);
+  });
+  const known = new Set(mine.flatMap(({ was }) => was ?? []));
+  const old = oldStakes().filter(({ id }) => !known.has(id)).map(({ id, name }) => row(tapOf({ act: 'open', id }), `🚀 ${esc(name)}`, 'OLD RECORD'));
+  const looked = lookedFor().length;
+  return [
+    rows.length + old.length ? '' : small('You are in no company yet. Found one below, or ask somebody who is in one to give you shares.'),
+    ...rows, ...old,
+    looked ? small(`🔎 Looking for ${looked === 1 ? 'a company' : `${looked} companies`} by the link you pasted. It shows up once somebody who is in it plays at the same time as you.`) : '',
+  ].join('');
+}
+
+/** …what is under it: founding one, and what the room has of one from before. */
+export function companyBlocks(here: Here): string {
+  return `${heading('FOUND A COMPANY')}
+    ${small(`It has ${SHARES} shares, and all of them are yours to begin with. Give some away to bring others in, and lend it modules, so that several can build and fly there.`)}
+    ${fields(`<input type="text" id="company-name" maxlength="${NAME_MAX}" placeholder="what it is called" value="${esc(typed.get('company-name') ?? '')}" style="${FIELD} font-size:10px; padding:5px 8px;">`, button('🖋 FOUND IT', { act: 'found' }))}
+    ${open ? '' : says()}
+    ${oldRecord(here)}`;
+}
+
+/** A company's plain record in this room, from before books: nothing goes by it any more (ventures.ts). */
+function oldRecord(here: Here): string {
+  const old = ventureRecord();
+  if (!old) return '';
+  const again = myCompanies().find(({ was }) => was === old.id);
+  const isFounder = isMe(old.founderPub) && old.isOffice;
+  const split = Object.entries(old.shares).map(([key, shares]) => `${esc(old.holderNames[key] ?? 'Unknown-Clone')} ${shares}`).join(', ');
+  const how = again
+    ? `Its book is signed. ${here.mine ? 'Open 🚀 ' : 'Whoever has this module can open 🚀 '}${esc(again.name)} above to lend it this module again.`
+    : isFounder
+      ? `You founded it. Sign its book, and everybody keeps their shares (${split}) and may build and fly in its modules as before.`
+      : 'Its founder can sign its book, in the module where they founded it. Then everybody keeps their shares.';
+  return `${heading('OLD COMPANY RECORD')}
+    ${small(`This module has a record of 🚀 <b>${esc(old.name)}</b> from before companies had a signed book. Anybody could write one, so it opens nothing any more. ${how}`)}
+    <div style="display:flex; gap:4px; margin-top:6px;">
+      ${isFounder && !again ? button('🖋 SIGN ITS BOOK', { act: 'renew', id: old.id }, GREEN) : ''}
+      ${here.mine ? button('REMOVE THE RECORD', { act: 'drop', id: old.id }) : ''}
+    </div>`;
+}
+
+// ── A company's page ─────────────────────────────────────────────────────────
+
+/** The page that is open; null for the list. */
+export function companyPage(here: Here): string | null {
+  if (!open) return null;
+  const back = button('← ALL COMPANIES', { act: 'back' });
+  const top = (name: string, under: string): string =>
+    `${back}<div style="font-size:14px; font-weight:800; color:#f0c060; margin-top:8px;">🚀 ${esc(name)}</div><div style="font-size:9px; color:rgba(212,168,75,0.8); margin-top:2px;">${under}</div>`;
+  const company = companyBook(open);
+  if (!company) {
+    const old = oldStakes().find(({ id }) => id === open);
+    if (!old) {
+      closeCompany();
+      return null;
+    }
+    return `${top(old.name, `You had ${sharesWords(old.myShares)} in it`)}
+      ${small('This company is from before companies had a signed book, and its shares open nothing any more. Its founder can sign its book in the module where they founded it. Then you have your shares again, once you were there.')}
+      <div style="margin-top:8px;">${button('TAKE IT OFF THE LIST', { act: 'forget', id: old.id })}</div>`;
+  }
+  return [
+    top(company.name, `Founded by ${esc(nameOf(company, company.founder))}, ${new Date(company.foundedAt).toLocaleDateString()} · ${SHARES} shares`),
+    says(),
+    asksPart(company),
+    sharesPart(company, here),
+    managersPart(company, here),
+    mayPart(company, here),
+    modulesPart(company, here),
+    linkPart(company),
+  ].join('');
+}
+
+function asksPart(company: Company): string {
+  const shown = company.asks.filter(({ state }, i) => state === 'open' || i < 5);
+  if (!shown.length) return '';
+  const now = Date.now();
+  return heading('ASKED') + shown.map((ask) => {
+    const name = esc(nameOf(company, ask.who));
+    const words = ask.k === 'hire' ? `Shall <b>${name}</b> be a manager?` : `Shall <b>${name}</b> be no manager any more?`;
+    if (ask.state !== 'open') return line(faint(words), faint(ask.state === 'passed' ? `✓ YES, ${agoWords(ask.passed!, now)}` : 'NOT ENOUGH SAID YES'));
+    const part = Math.min(100, (ask.yes.size / ask.needs) * 100);
+    return `${line(words, canSayYes(company, ask) ? button('SAY YES', { act: 'yes', id: ask.id }, GREEN) : '')}
+      <div style="height:4px; border-radius:2px; background:rgba(212,168,75,0.15); margin-top:4px;"><div style="height:4px; border-radius:2px; width:${part.toFixed(1)}%; background:#69f0ae;"></div></div>
+      ${small(`${ask.yes.size} of ${SHARES} shares say yes, ${ask.needs} are needed. Asked by ${esc(nameOf(company, ask.by))}, open until ${whenWords(ask.at + ASKED_FOR)}.`)}`;
+  }).join('');
+}
+
+function sharesPart(company: Company, here: Here): string {
+  const mine = company.shares.get(getIdentityPub()) ?? 0;
+  return `${heading('SHARES')}
+    ${[...company.shares].map(([key, shares]) => line(who(company, key), String(shares))).join('')}
+    ${mine ? `${fields(`<input type="number" id="company-shares" min="1" max="${mine}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`, pick('company-give-to', company, here), button('GIVE', { act: 'give' }))}
+    ${small('A share is a vote, and lets nobody do anything by itself. What a share has said yes to stays said, whoever has it later.')}` : ''}`;
+}
+
+function managersPart(company: Company, here: Here): string {
+  const now = Date.now();
+  const mine = company.shares.get(getIdentityPub()) ?? 0;
+  const rows = company.managers.map(({ who: key, id, from }) => {
+    const asked = company.asks.some(({ k, state, who: about }) => k === 'fire' && state === 'open' && about === key);
+    const since = id === company.id ? 'founder' : from > now ? `from ${whenWords(from)}` : '';
+    return line(`${who(company, key)}${since ? ` ${faint(`· ${since}`)}` : ''}`, mine && !asked ? button('REMOVE', { act: 'fire', who: key }) : '');
+  });
+  return `${heading('MANAGERS')}
+    ${rows.length ? rows.join('') : small('Nobody manages it now.')}
+    ${mine ? fields(pick('company-hire', company, here, (key) => company.managers.some(({ who: is }) => is === key), [[getIdentityPub(), `${here.myName} (you)`]]), button('APPOINT', { act: 'hire' })) : ''}
+    ${small(`They may do everything in the company's modules, and say who else may do what. ${NEEDS.hire} of ${SHARES} shares appoint one, which counts after ${HIRED_AFTER / 3_600_000} hours, and ${NEEDS.fire} remove one at once.`)}`;
+}
+
+function mayPart(company: Company, here: Here): string {
+  const now = Date.now();
+  const isManager = managerOf(company, getIdentityPub(), now) !== undefined;
+  const manages = (key: string): boolean => managerOf(company, key, now) !== undefined;
+  const rows = [...company.may].filter(([key, { rights }]) => rights.length && !manages(key)).map(([key, { rights }]) =>
+    line(who(company, key), isManager ? RIGHTS.map(({ right, name }) => button(`${rights.includes(right) ? '✓' : '✗'} ${name}`, { act: 'let', who: key, right }, rights.includes(right) ? GREEN : '')).join('') : can(rights)));
+  return `${heading('WHO MAY DO WHAT')}
+    ${rows.length ? rows.join('') : small('Nobody but the managers may do anything in its modules yet.')}
+    ${isManager ? fields(pick('company-let', company, here, (key) => manages(key) || (company.may.get(key)?.rights.length ?? 0) > 0), ...RIGHTS.map(({ right, name }) => button(`+ ${name}`, { act: 'let', right }))) : ''}
+    ${small(RIGHTS.map(({ name, says: what }) => `<b>${name}</b>: ${what}.`).join(' '))}`;
+}
+
+function modulesPart(company: Company, here: Here): string {
+  const lending = lendingHere(here);
+  const isHere = lending?.company.id === company.id;
+  const others = company.lent.filter(({ on, room }) => on && room !== here.room);
+  const back = (by: string, room: string): string => (isMe(by) ? button('TAKE BACK', { act: 'back-home', id: room }) : '');
+  const inIt = company.shares.has(getIdentityPub()) || managerOf(company, getIdentityPub(), Date.now()) !== undefined;
+  return `${heading('MODULES')}
+    ${isHere ? line(`🏠 ${esc(here.name)} ${faint(`· here, lent by ${esc(nameOf(company, lending!.by))}`)}`, back(lending!.by, here.room)) : ''}
+    ${others.map(({ room, name, by }) => line(`🏠 ${esc(name)} ${faint(`· lent by ${esc(nameOf(company, by))}`)}`, back(by, room))).join('')}
+    ${isHere || others.length ? '' : small('No module is lent to it yet.')}
+    ${here.mine && inIt && !isHere ? `<div style="margin-top:6px;">${here.deed ? button(`🏠 LEND IT ${esc(here.name.toUpperCase())}`, { act: 'lend' }) : small('This module can be lent to it once its deed is signed. The game does that by itself when everything in here has loaded.')}</div>` : ''}
+    ${small('A module that is lent stays its owner\'s: they keep the deed, and can take it back at any time. It is theirs alone to hand on, to take apart, and to say who gets in.')}`;
+}
+
+function linkPart(company: Company): string {
+  const others = [...company.shares.keys(), ...company.may.keys()].some((key) => !isMe(key));
+  return `${heading('HOW THE OTHERS HEAR OF IT')}
+    ${small('What you sign here reaches them while you both play, or in a room you were both in, or in a module of the company\'s. Somebody who is new to it can also paste its link in VENTURES.')}
+    <div style="display:flex; gap:6px; margin-top:4px; align-items:center;">${button('📋 COPY ITS LINK', { act: 'link', id: company.id })}${others ? faint(`<span style="font-size:9px;">${isOpen(company.id) ? '🟢 linked' : '⚪ not linked yet'}</span>`) : ''}</div>`;
+}
+
+// ── What a tap does ──────────────────────────────────────────────────────────
+
+/** What is to be signed now; undefined where it only asks once more, or did something else. */
+interface Signing {
+  written: Written<Line>;
+  /** What to ask before that, where it can't be taken back. */
+  ask?: string;
+  done: string;
+}
+
+/** Sign it, if the player is sure. */
+function trySigning(tap: string, { written, ask, done }: Signing): string | null {
+  const wasSure = sure?.tap === tap;
+  sure = null;
+  if ('error' in written) {
+    note = written.error;
+    return null;
+  }
+  if (ask && !wasSure) {
+    note = '';
+    sure = { tap, ask };
+    return null;
+  }
+  const result = sign<Line>(written);
+  note = 'error' in result ? result.error : done;
+  if (!('id' in result)) return null;
+  typed.clear();
+  return result.id;
+}
+
+function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company, here: Here): Signing | null {
+  const name = (of: string): string => people(company, here).get(of) ?? (isMe(of) ? here.myName : nameOf(company, of));
+  const key4 = (of: string): string => `${name(of)} (key ${contactFingerprint(of)})`;
+  const mine = company.shares.get(getIdentityPub()) ?? 0;
+  /** What comes of it if all of the player's say yes, and of what they still can say. */
+  const votes = (needs: number, before = 0): string => (before + mine >= needs ? 'That decides it.' : `That is ${before + mine} of the ${needs} it takes, so others have to say yes as well.`);
+  switch (act) {
+    case 'give': {
+      const [to, shares] = [typed.get('company-give-to') ?? '', Number(typed.get('company-shares') ?? '')];
+      return {
+        written: giveShares(company, me(), to, name(to), shares, Math.random()),
+        ask: `Give ${sharesWords(shares)} to ${key4(to)}? You can't take them back.${shares === mine ? ' Those are all you have.' : ''}`,
+        done: `${name(to)} has ${sharesWords(shares)} more now. Their game hears of it as it says at the bottom.`,
+      };
+    }
+    case 'hire': {
+      const of = typed.get('company-hire') ?? '';
+      return {
+        written: askToHire(company, me(), of, name(of)),
+        ask: `Say yes with your ${sharesWords(mine)} to ${isMe(of) ? 'yourself' : key4(of)} as a manager? A yes stays said. ${votes(NEEDS.hire)}`,
+        done: 'Your shares have said yes.',
+      };
+    }
+    case 'fire':
+      return {
+        written: askToFire(company, me(), key),
+        ask: `Say yes with your ${sharesWords(mine)} to ${isMe(key) ? 'you' : key4(key)} being no manager any more? A yes stays said. What they let others do stays until another manager changes it. ${votes(NEEDS.fire)}`,
+        done: 'Your shares have said yes.',
+      };
+    case 'yes': {
+      const ask = company.asks.find((one) => one.id === id);
+      if (!ask) return null;
+      const more = company.hands.filter(({ who: holder }, i) => isMe(holder) && !ask.yes.has(i + 1)).length;
+      const what = ask.k === 'hire' ? `${key4(ask.who)} as a manager` : `${key4(ask.who)} being no manager any more`;
+      return {
+        written: sayYes(company, me(), ask),
+        ask: `Say yes with your ${sharesWords(more)} to ${what}? A yes stays said.${ask.yes.size + more >= ask.needs ? ' That decides it.' : ''}`,
+        done: 'Your shares have said yes.',
+      };
+    }
+    case 'let': {
+      const of = key || (typed.get('company-let') ?? '');
+      const has = company.may.get(of)?.rights ?? [];
+      const rights = has.includes(right as Right) ? has.filter((one) => one !== right) : [...has, right as Right];
+      return { written: letDo(company, me(), of, name(of), rights), done: rights.length ? `${name(of)} may ${can(rights)} now.` : `${name(of)} may do nothing in its modules any more.` };
+    }
+    case 'lend': {
+      if (!here.mine || !here.deed) return null;
+      const before = lendingHere(here);
+      return {
+        written: lend(company, { key: getIdentityPub(), now: Math.max(Date.now(), (before?.at ?? 0) + 1) }, here.room, here.name, here.deed, true),
+        ask: `Lend ${here.name} to ${company.name}? Its managers then say who may build and fly in it.${before ? ` It is no longer lent to ${before.company.name} then.` : ''}`,
+        done: `${here.name} is lent to ${company.name}.`,
+      };
+    }
+    case 'back-home': {
+      const lending = company.lent.find(({ room, by, on }) => room === id && on && isMe(by));
+      return lending ? { written: lend(company, me(), lending.room, lending.name, lending.deed, false), done: `${lending.name} is not lent to it any more.` } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+const newSalt = (): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+
+/** One of these pages' own buttons was tapped. `copy`: put a text where the player can paste it from. */
+export function companyTap(data: Readonly<Record<string, string | undefined>>, here: Here, copy: (text: string) => void): void {
+  const tap: Tap = { act: data.companyAct ?? '', id: data.id, who: data.who, right: data.right };
+  const id = tap.id ?? '';
+  const name = tapOf(tap);
+  switch (tap.act) {
+    case 'open':
+      forget();
+      open = id;
+      return;
+    case 'back':
+      return closeCompany();
+    case 'link':
+      copy(companyLink(id));
+      note = '📋 Copied. Send it to whoever is in the company with you.';
+      return;
+    case 'found': {
+      const co = trySigning(name, { written: found(me(), here.myName, typed.get('company-name') ?? '', newSalt()), done: 'It is founded, and you are its manager. Lend it a module, and give shares to whoever is in it with you.' });
+      if (co) open = co;
+      return;
+    }
+    case 'renew': {
+      const old = ventureRecord();
+      if (!old || old.id !== id) return;
+      const split = Object.entries(old.shares).map(([key, shares]): [string, number, string] => [key, shares, old.holderNames[key] ?? '']);
+      const co = trySigning(name, {
+        written: found(me(), here.myName, old.name, newSalt(), { was: old.id, split }),
+        ask: `Sign the book of ${old.name}, with ${split.map(([key, shares, as]) => `${shares} for ${isMe(key) ? 'you' : as || 'Unknown-Clone'}`).join(', ')}? The shares can't be taken back.`,
+        done: 'Its book is signed. Lend it the modules that it had, each from inside.',
+      });
+      if (!co) return;
+      // They could build and fly before, too.
+      for (const [key, , as] of split) if (!isMe(key)) trySigning('', { written: letDo(companyBook(co)!, me(), key, as, RIGHTS.map(({ right }) => right)), done: note });
+      if (here.mine && here.deed) trySigning('', { written: lend(companyBook(co)!, me(), here.room, here.name, here.deed, true), done: `Its book is signed, and ${here.name} is lent to it. Lend it the other modules that it had, each from inside.` });
+      removeVenture();
+      forgetStake(old.id);
+      open = co;
+      return;
+    }
+    case 'drop':
+      if (!here.mine || ventureRecord()?.id !== id) return;
+      if (sure?.tap !== name) {
+        sure = { tap: name, ask: 'Remove the old record from this module? Its founder can\'t sign the company\'s book out of it after that.' };
+        return;
+      }
+      sure = null;
+      removeVenture();
+      note = 'The old record is gone.';
+      return;
+    case 'forget':
+      forgetStake(id);
+      return closeCompany();
+    default: {
+      const company = companyBook(open);
+      const signing = company && signingOf(tap, company, here);
+      if (signing) trySigning(name, signing);
+    }
+  }
+}

@@ -116,7 +116,8 @@ describe('the shares', () => {
     expect(() => game.give(DEE, ANN, 1)).toThrow('You have no shares in it.');
     expect(() => game.give(ANN, ANN, 1)).toThrow('Pick who gets them.');
     expect(() => game.give(ANN, 'ben', 1)).toThrow('Pick who gets them.');
-    for (const shares of [0, -1, 1.5, NaN, 101]) expect(() => game.give(ANN, BEN, shares)).toThrow('whole shares');
+    for (const shares of [0, -1, 1.5, NaN]) expect(() => game.give(ANN, BEN, shares)).toThrow('whole shares');
+    for (const shares of [78, 101]) expect(() => game.give(ANN, BEN, shares)).toThrow('You have 77 shares.');
     game.give(CID, BEN, 3);
     expect(game.shares()).toEqual({ ann: 77, ben: 23 });
     expect(isIn(game.book, CID)).toBe(false);

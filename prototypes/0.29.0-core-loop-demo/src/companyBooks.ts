@@ -10,6 +10,10 @@
  *  - through a shared record of the company's own, as the market's board is one (openRecord.ts): while
  *    two who are in the same company play, one hears at once what the other one signs, wherever they are.
  *
+ * Somebody who gets shares for the first time doesn't know of the company yet. So its book also lies for a
+ * while in any other room where one who is in it meets another one, or was after them; and there is a link
+ * to send, which says no more than which company it is.
+ *
  * Anybody in a room can write into it, or delete something from it. So every line is signed, what is not
  * signed as it says goes, and what is missing is put back.
  *
@@ -44,6 +48,8 @@ const READ_AGAIN_MS = 5_000;
 const PUT_BACK_EVERY_MS = 5 * 60_000;
 /** What doesn't count goes from a room once the book has moved on by this much, by the dates in it. */
 const STALE_AFTER = ASKED_FOR + 10 * DAY;
+/** So long after the last word in it, a book lies in a room for others to take along. */
+const LEFT_FOR = 30 * DAY;
 
 const listeners = new Set<() => void>();
 /** Told of any change of a book, and of which room the player is in. */
@@ -136,14 +142,17 @@ const allCompanies = (): Company[] => [...known().keys()].flatMap((co) => compan
 /** When something was signed in it last. */
 const lastWord = ({ id, counts }: Company): number => Math.max(...[...counts].map((line) => known().get(id)!.lines.get(line)!.at));
 
-/** The companies that the player has to do with: a share, something to manage or that they may do, or a
- *  module that they lent. First those in whose book the player signed something, as anybody can found a
- *  company and give them a share; the ones where something happened last in front. */
+const isRecent = (company: Company): boolean => lastWord(company) > Date.now() - LEFT_FOR;
+
+/** The companies that the player has to do with: a share, something to manage or that they may do, a module
+ *  that they lent, or something that they signed lately, which the others may not have heard of yet. First
+ *  those in whose book the player signed something, as anybody can found a company and give them a share; the
+ *  ones where something happened last in front. */
 export function myCompanies(): Company[] {
   const me = getIdentityPub();
   const signed = ({ id, counts }: Company): boolean => [...counts].some((line) => known().get(id)!.lines.get(line)!.by === me);
-  return allCompanies().filter((company) => isIn(company, me) || company.lent.some(({ by, on }) => on && by === me))
-    .map((company) => ({ company, mine: signed(company), last: lastWord(company) }))
+  return allCompanies().map((company) => ({ company, mine: signed(company), last: lastWord(company) }))
+    .filter(({ company, mine }) => isIn(company, me) || company.lent.some(({ by, on }) => on && by === me) || (mine && isRecent(company)))
     .sort((a, b) => Number(b.mine) - Number(a.mine) || b.last - a.last)
     .map(({ company }) => company);
 }
@@ -162,8 +171,8 @@ export function sign<L extends Line>(written: Written<L>): { id: string } | { er
 interface Place {
   map: Y.Map<unknown>;
   once: SignedOnce<Line>;
-  /** The company whose book belongs here, if this game knows. */
-  whose: () => string | undefined;
+  /** The companies whose books belong here, as far as this game knows. */
+  whose: () => readonly string[];
   putAt: Map<string, number>;
   close: () => void;
 }
@@ -203,18 +212,21 @@ function openPlace(map: Y.Map<unknown>, whose: Place['whose']): Place {
 
 /** Put there what is missing, and clear away what no longer counts. */
 function spread({ map, whose, putAt, once }: Place): void {
-  const co = whose();
-  const company = co && companyBook(co);
-  if (!company || (map.doc as { isDestroyed?: boolean } | null)?.isDestroyed) return;
+  if ((map.doc as { isDestroyed?: boolean } | null)?.isDestroyed) return;
   const now = Date.now();
-  const { lines } = known().get(company.id)!;
-  const missing = [...company.counts].filter((id) => !map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS);
-  const newest = Math.max(...[...company.counts].map((id) => lines.get(id)!.at));
-  const stale = [...map.keys()].filter((id) => !company.counts.has(id) && (lines.get(id)?.at ?? Infinity) < newest - STALE_AFTER);
+  const missing: [string, Line][] = [];
+  const stale: string[] = [];
+  for (const co of whose()) {
+    const company = companyBook(co);
+    if (!company) continue;
+    const { lines } = known().get(co)!;
+    const newest = lastWord(company);
+    for (const id of company.counts) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, lines.get(id)!]);
+    for (const [id, { at }] of lines) if (map.has(id) && !company.counts.has(id) && at < newest - STALE_AFTER) stale.push(id);
+  }
   if (!missing.length && !stale.length) return;
   map.doc!.transact(() => {
-    for (const id of missing) {
-      const line = lines.get(id)!;
+    for (const [id, line] of missing) {
       once.known(line);
       putAt.set(id, now);
       map.set(id, line);
@@ -230,9 +242,29 @@ let room: { doc: Y.Doc; id: string; place: Place } | null = null;
 export function bindCompanyRoom(doc: Y.Doc, id: string): void {
   room?.place.close();
   room = null;
-  const place = openPlace(doc.getMap(COMPANY_MAP), () => wordOn(doc, id)?.company.id); // also that they took it back
+  const place = openPlace(doc.getMap(COMPANY_MAP), () => {
+    const own = wordOn(doc, id)?.company.id; // also that they took it back
+    if (deedIn(doc, id)?.owner) clearAway(doc, own); // (not before the deed is here, which says what own is)
+    return [...(own ? [own] : []), ...toLeave(doc).filter((co) => co !== own)];
+  });
   room = { doc, id, place };
   tell();
+}
+
+/** The player's companies in which something happened lately, and that another one is in who was in this room. */
+function toLeave(doc: Y.Doc): string[] {
+  const me = getIdentityPub();
+  const others = [...doc.getMap('players').values()].flatMap((raw) => {
+    const key = (raw as { keyB64?: unknown } | null)?.keyB64;
+    return typeof key === 'string' && key !== me ? [key] : [];
+  });
+  return others.length ? myCompanies().filter((company) => isRecent(company) && others.some((key) => isIn(company, key))).map(({ id }) => id) : [];
+}
+/** What lies here only to be taken along goes after a while. */
+function clearAway(doc: Y.Doc, own: string | undefined): void {
+  const map = doc.getMap(COMPANY_MAP);
+  const old = allCompanies().filter((company) => company.id !== own && map.has(company.id) && !isRecent(company));
+  if (old.length) doc.transact(() => old.forEach(({ id }) => [...known().get(id)!.lines.keys()].forEach((line) => map.delete(line))));
 }
 
 /** The last word of who has a room's deed on which company it is lent to. */
@@ -246,6 +278,14 @@ function wordOn(doc: Y.Doc, id: string): { company: Company; on: boolean; at: nu
 /** The company that a room is lent to. */
 export function companyOfRoom(doc: Y.Doc, id: string): Company | null {
   const word = wordOn(doc, id);
+  return word?.on ? word.company : null;
+}
+/** …and one of the player's own, wherever they are now: by their own word, as nobody else can lend it. */
+export function lentTo(id: string): Company | null {
+  const me = getIdentityPub();
+  const word = allCompanies()
+    .flatMap((company) => company.lent.filter((one) => one.room === id && one.by === me).map(({ on, at }) => ({ company, on, at })))
+    .sort((a, b) => b.at - a.at)[0];
   return word?.on ? word.company : null;
 }
 /** …of the room the player is in. */
@@ -299,12 +339,41 @@ interface Open {
 const open = new Map<string, Open>();
 
 /** Is anybody but the player in it? */
-const isShared = ({ shares, managers, may }: Company): boolean =>
-  new Set([...shares.keys(), ...managers.map(({ who }) => who), ...[...may].flatMap(([who, { rights }]) => (rights.length ? [who] : []))]).size > 1;
+function isShared({ shares, managers, may }: Company): boolean {
+  const me = getIdentityPub();
+  return [...shares.keys(), ...managers.map(({ who }) => who), ...[...may].flatMap(([who, { rights }]) => (rights.length ? [who] : []))].some((who) => who !== me);
+}
+
+// A link to a company says which one it is. Its book comes out of its record, once somebody plays who knows it.
+const LINK = 'ssf://company?c=';
+export const companyLink = (co: string): string => LINK + co;
+export const companyInLink = (text: string): string | null => /^\s*ssf:\/\/company\?c=([A-Za-z0-9_-]{43})\s*$/.exec(text)?.[1] ?? null;
+
+const LOOKED_FOR_KEY = 'ssf-company-links'; // [[company, since], …]
+const LOOKED_FOR_MAX = 10;
+/** …of those, so many are looked for at a time. */
+const LOOKED_FOR_AT_ONCE = 2;
+/** The companies whose links the player pasted, and that this game doesn't know yet. */
+export function lookedFor(now = Date.now()): string[] {
+  try {
+    const all: unknown = JSON.parse(storage.getItem(LOOKED_FOR_KEY) ?? '[]');
+    return (Array.isArray(all) ? all : []).flatMap((one: unknown) => (Array.isArray(one) && typeof one[0] === 'string' && one[1] > now - LEFT_FOR && !companyBook(one[0], now) ? [one[0]] : []));
+  } catch {
+    return [];
+  }
+}
+export function lookFor(co: string, now = Date.now()): void {
+  try {
+    storage.setItem(LOOKED_FOR_KEY, JSON.stringify([co, ...lookedFor(now).filter((one) => one !== co)].slice(0, LOOKED_FOR_MAX).map((one) => [one, now])));
+  } catch {
+    /* full: it can be pasted again */
+  }
+  tendCompanies(now);
+}
 
 /** Have the records of the player's companies open, as long as the game runs. Called every now and then. */
 export function tendCompanies(now = Date.now()): void {
-  const wanted = new Set(myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id));
+  const wanted = new Set([...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...lookedFor(now).slice(0, LOOKED_FOR_AT_ONCE)]);
   for (const [co, one] of open) {
     if (wanted.has(co)) continue;
     open.delete(co);
@@ -317,7 +386,7 @@ export function tendCompanies(now = Date.now()): void {
     open.set(co, one);
     (transport ?? viaNode)(co).then((record) => {
       if (open.get(co) !== one) return void record.close();
-      const place = openPlace(record.doc.getMap(COMPANY_MAP), () => co);
+      const place = openPlace(record.doc.getMap(COMPANY_MAP), () => [co]);
       one.close = () => {
         delete one.close;
         place.close();

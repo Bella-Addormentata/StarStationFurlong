@@ -140,11 +140,65 @@ describe('the book of a company', () => {
     ann.tend();
     await settle();
     expect(ann.as(({ books }) => books.isOpen(co))).toBe(true);
-    // Without a share, and nothing to manage any more, there is no need for it.
+    // Without a share, and nothing to manage any more, there is no need for it, once Ben can have heard of that.
     ann.fire(co, ann);
     ann.give(co, ben, 90);
     ann.tend();
+    expect(ann.as(({ books }) => books.isOpen(co))).toBe(true);
+    await skip(30 * DAY);
+    ann.tend();
     expect(ann.as(({ books }) => books.isOpen(co))).toBe(false);
+  });
+
+  it('lies for a while in a room where two of them were, so that the other one hears of it', async () => {
+    const [ann, ben, cid] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Cid')];
+    cid.own('pub').enter('pub');
+    ann.enter('pub').meet(cid, 'pub');
+    await skip(1000);
+    const [co, alone] = [ann.found('Acme'), ann.found('Alone')];
+    ann.give(co, ben, 10);
+    ann.tend();
+    const lying = (member: Member): string[] => [...new Set(lines(member, 'pub').map((line) => (line.k === 'made' ? line.name : 'more')))].sort();
+    expect(lying(ann)).toEqual([]);
+    ben.own('den').enter('pub').meet(ann, 'pub');
+    ben.rooms.get('pub')!.getMap('players').set('Ben', { name: 'Ben', keyB64: ben.key });
+    ann.meet(ben, 'pub');
+    ann.tend();
+    expect([lying(ann), ann.company(alone)?.name]).toEqual([['Acme', 'more'], 'Alone']);
+    ann.meet(cid, 'pub');
+    ben.meet(cid, 'pub'); // Ann is gone by now
+    await settle();
+    expect(ben.company(co)?.shares.get(ben.key)).toBe(10);
+    expect([cid.here(), cid.may()]).toEqual([undefined, '']); // it is lent to nobody
+    // A month later it goes from there, and what the room is lent to stays.
+    const own = cid.found('Pub Ltd');
+    cid.lend(own, 'pub');
+    await skip(31 * DAY);
+    cid.tend();
+    expect(lines(cid, 'pub').map((line) => line.k).sort()).toEqual(['lent', 'made']);
+    expect(cid.here()).toBe('Pub Ltd');
+  });
+
+  it('is looked for by a link that says which company it is', async () => {
+    const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 10);
+    const link = ann.as(({ books }) => books.companyLink(co));
+    expect(ben.as(({ books }) => [link, ` ${link}\n`, co, 'ssf://company?c=x', `${link}x`].map(books.companyInLink))).toEqual([co, co, null, null, null]);
+    ben.as(({ books }) => books.lookFor(co));
+    await ben.reload();
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([co]);
+    await allMeet([ann, ben], co);
+    expect(ben.company(co)?.shares.get(ben.key)).toBe(10);
+    expect([ben.as(({ books }) => books.lookedFor()), ben.as(({ books }) => books.isOpen(co))]).toEqual([[], true]);
+    // One that nobody ever answers for is given up.
+    const none = 'A'.repeat(42) + '0';
+    ben.as(({ books }) => books.lookFor(none));
+    await skip(31 * DAY);
+    ben.tend();
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);
+    ben.game.kept.set('ssf-company-links', '[7, ["x"], null');
+    expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);
   });
 
   it('goes to the four that the player signed something in, if they are in more', async () => {

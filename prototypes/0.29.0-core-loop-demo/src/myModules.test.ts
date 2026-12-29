@@ -36,11 +36,10 @@ describe('the list on one computer', () => {
     expect(sayOfModule(ME, { roomId: 'den', is: 'building', name: '', key: 'k', nodes: ['a'], pick }, NOW)).toBe(true);
     expect(sayOfModule(ME, { roomId: 'den', is: 'building', name: '', key: 'k', nodes: ['a'], pick }, NOW + 5)).toBe(false);
     expect(myModules(ME, NOW)).toEqual([{ roomId: 'den', at: NOW, is: 'building', name: '', key: 'k', nodes: ['a'], pick }]);
-    // The first visit: it has a name and a venture, and nothing to pick any more.
-    const venture = { id: 'v', name: 'Foxes Ltd', office: true };
-    expect(sayOfModule(ME, { roomId: 'den', is: 'own', name: 'The Den', venture, pick: undefined }, NOW + 10)).toBe(true);
-    expect(myModules(ME, NOW)).toEqual([{ roomId: 'den', at: NOW + 10, is: 'own', name: 'The Den', key: 'k', nodes: ['a'], venture }]);
-    sayOfModule(ME, { roomId: 'den', is: 'own', name: 'The Den', nodes: ['b', 'a'], venture: undefined, pick: undefined }, NOW + 20);
+    // The first visit: it has a name, and nothing to pick any more.
+    expect(sayOfModule(ME, { roomId: 'den', is: 'own', name: 'The Den', pick: undefined }, NOW + 10)).toBe(true);
+    expect(myModules(ME, NOW)).toEqual([{ roomId: 'den', at: NOW + 10, is: 'own', name: 'The Den', key: 'k', nodes: ['a'] }]);
+    sayOfModule(ME, { roomId: 'den', is: 'own', name: 'The Den', nodes: ['b', 'a'], pick: undefined }, NOW + 20);
     expect(myModule(ME, 'den', NOW)).toEqual({ roomId: 'den', at: NOW + 20, is: 'own', name: 'The Den', key: 'k', nodes: ['b', 'a'] });
     expect(myModule(ME, 'attic', NOW)).toBeNull();
   });
@@ -261,7 +260,7 @@ describe('a module of a newer game', () => {
   it('keeps what this game does not know of it, through all this one says of it', () => {
     expect(readModule(JSON.parse(JSON.stringify(newer)))).toEqual(newer);
     hearOfModules(ME, [newer], NOW);
-    sayOfModule(ME, { roomId: 'den', is: 'own', name: 'Renamed', pick: undefined, venture: undefined }, NOW);
+    sayOfModule(ME, { roomId: 'den', is: 'own', name: 'Renamed', pick: undefined }, NOW);
     expect(myModules(ME, NOW)).toEqual([{ ...newer, at: NOW + 1, name: 'Renamed' }]);
     // …but for one that is not theirs any more.
     sayGone(ME, 'den', NOW);
@@ -274,7 +273,7 @@ describe('a module of a newer game', () => {
   });
 
   it('loses only what is not as it should be', () => {
-    expect(readModule({ roomId: 'den', at: NOW, is: 'own', by: 7, name: 7, key: 7, nodes: ['a', 7, 'b', 'c', 'd', 'e'], venture: { id: 7 }, pick: { templateId: 7 } }))
+    expect(readModule({ roomId: 'den', at: NOW, is: 'own', by: 7, name: 7, key: 7, nodes: ['a', 7, 'b', 'c', 'd', 'e'], pick: { templateId: 7 } }))
       .toEqual({ roomId: 'den', at: NOW, is: 'own', name: '', nodes: ['a', 'b', 'c', 'd'] });
   });
 });

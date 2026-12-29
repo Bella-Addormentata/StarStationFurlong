@@ -14,10 +14,10 @@ import { isDeedHolder, isRoomOwner, legacyOwnerMarker, ownerGateRefusal } from '
 const ME = 'player-me';
 const THEM = 'player-them';
 
-/** The ordinary case: a real player, holding no shares anywhere. */
-const plain = { playerId: ME, identityPub: 'key-me', isVentureShareholder: false, ownerHasMyKey: () => false };
-/** Same player, holding shares in the venture registered in THIS room. */
-const shareholder = { ...plain, isVentureShareholder: true };
+/** The ordinary case: a real player, in no company. */
+const plain = { playerId: ME, identityPub: 'key-me', companyLetsMe: false, ownerHasMyKey: () => false };
+/** Same player, where a company that the room is lent to lets them do it. */
+const let_ = { ...plain, companyLetsMe: true };
 
 describe('isRoomOwner — the retired wildcard (#141)', () => {
   it('grants when the owner is my player id', () => {
@@ -46,33 +46,11 @@ describe('isRoomOwner — the retired wildcard (#141)', () => {
     expect(isRoomOwner('', plain)).toBe(false);
   });
 
-  it('still grants to a venture shareholder — #68’s V1 owner rule is intact', () => {
-    // Retiring the wildcard must not take joint ownership down with it.
-    expect(isRoomOwner(THEM, shareholder)).toBe(true);
-  });
-
-  it('refuses a legacy owner EVEN FOR A SHAREHOLDER', () => {
-    // Review caught this: the venture branch never consults `owner`, so with
-    // the legacy check ordered last a legacy room merely CONTAINING a venture
-    // record stayed writable and the read-only guarantee was false.
-    expect(isRoomOwner('Local-Clone', shareholder)).toBe(false);
-    expect(isRoomOwner('', shareholder)).toBe(false);
-  });
-
-  it('a planted venture record cannot buy authority over a legacy room', () => {
-    // Why the ordering is security-relevant and not cosmetic. A venture office
-    // record is an unauthenticated peer write (#142), so if the shareholder
-    // branch were reachable here, planting one would hand the attacker every
-    // legacy room — moving the takeover from "walk in" to "plant one record"
-    // rather than removing it.
-    const attacker = { ...shareholder, playerId: 'player-attacker' };
-    expect(isRoomOwner('Local-Clone', attacker)).toBe(false);
-  });
-
-  it('grants nothing to a shareholder of a DIFFERENT room’s venture', () => {
-    // The flag means "of the venture registered HERE" — the caller resolves it
-    // against the current room, so a false flag must not leak a grant.
-    expect(isRoomOwner(THEM, plain)).toBe(false);
+  it('grants nothing by a company in a room without a signed deed', () => {
+    // Which company a room is lent to goes by its deed. Before, a plain record
+    // that anybody could write opened such a room, a legacy one too (#142).
+    for (const owner of [THEM, 'Local-Clone', '']) expect(isRoomOwner(owner, let_)).toBe(false);
+    expect(isRoomOwner(ME, let_)).toBe(true);
   });
 });
 
@@ -111,14 +89,15 @@ describe('🔏 a room with a signed deed', () => {
     }
   });
 
-  it("is still open to its venture's shareholders, but for what the deed alone allows", () => {
-    expect(isRoomOwner(THEM, { ...shareholder, deedOwner: 'key-them' })).toBe(true);
-    expect(isDeedHolder(THEM, { ...shareholder, deedOwner: 'key-them', ownerKeyB64: () => undefined })).toBe(false);
+  it('is open to whom the company it is lent to lets, but for what the deed alone allows', () => {
+    expect(isRoomOwner(THEM, { ...let_, deedOwner: 'key-them' })).toBe(true);
+    expect(isRoomOwner(THEM, { ...plain, deedOwner: 'key-them' })).toBe(false);
+    expect(isDeedHolder(THEM, { ...let_, deedOwner: 'key-them', ownerKeyB64: () => undefined })).toBe(false);
   });
 
   it("is nobody's where this game can't tell whose it is", () => {
     for (const owner of owners) {
-      expect(isRoomOwner(owner, { ...shareholder, deedOwner: null, ownerHasMyKey: () => true })).toBe(false);
+      expect(isRoomOwner(owner, { ...let_, deedOwner: null, ownerHasMyKey: () => true })).toBe(false);
       expect(isDeedHolder(owner, { ...plain, deedOwner: null, ownerKeyB64: () => 'key-me' })).toBe(false);
     }
   });
@@ -141,12 +120,9 @@ describe('legacyOwnerMarker — explains, never grants', () => {
   });
 
   it('agrees with isRoomOwner: everything it calls legacy is refused', () => {
-    // Both share contexts, so this holds for the shareholder branch too — the
-    // gap review found was exactly a legacy owner refused under one context
-    // and granted under the other.
     for (const owner of ['Local-Clone', '']) {
       expect(legacyOwnerMarker(owner)).toBe(true);
-      for (const ctx of [plain, shareholder]) {
+      for (const ctx of [plain, let_]) {
         expect(isRoomOwner(owner, ctx)).toBe(false);
       }
     }
@@ -185,22 +161,16 @@ describe('ownerGateRefusal — a legacy room reads as legacy', () => {
 });
 
 /**
- * 🔒 #142 — the destructive room surfaces must gate on the DEED, not on the
- * shareholder-extended predicate above.
- *
- * `isVentureShareholder` reads the current room's own venture map entry, which
- * is shape-checked, peer-written, and tied to nothing about this room or its
- * owner. So a fabricated office record passes `isRoomOwner` — and while that
- * is intended for room edits, docking and door policy, it must not carry the
- * right to lock the room out. The deed hand-over and the croupier election
- * already sit with the raw deed holder; #142 moved the access mode to join
- * them. (Co-host accept/deny/revoke moved with it, and left the game when
- * rooms came to be served by every computer that holds them: roomHolders.ts.)
+ * 🔒 #142 — the destructive room surfaces must gate on the DEED, not on
+ * `isRoomOwner` above, which whoever a company lets build passes as well: that
+ * is for room edits, docking and door policy, and must not carry the right to
+ * lock the room out. The deed hand-over and the croupier election sit with the
+ * raw deed holder, too.
  *
  * ⚠️ Read what this proves, and no more. Both gates live in `main.ts`, which
  * runs the whole client on import and so cannot be loaded by vitest — this
  * SCANS THE SOURCE for the predicate each one calls. It catches the regression
- * that matters (someone widening the gate back to `isLocalPlayerRoomOwner`)
+ * that matters (someone widening the gate back to `ownsOrMay`)
  * and nothing else: it cannot tell you the gate is reached, or that the UI
  * agrees with it.
  *
@@ -227,7 +197,7 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
     const body = bodyOf('setRoomAccessMode');
     expect(body).toContain('currentRoomDeedIsMine()');
     // The widening this exists to prevent.
-    expect(body).not.toContain('isLocalPlayerRoomOwner');
+    expect(body).not.toContain('ownsOrMay');
     expect(body).not.toContain('isLocalOwnerOfCurrentRoom');
   });
 
@@ -237,9 +207,9 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
     const body = bodyOf('applyAccessModeUI');
     expect(body).toContain('currentRoomDeedIsMine()');
     // Absence matters as much as presence: `currentRoomDeedIsMine() ||
-    // isLocalPlayerRoomOwner(...)` satisfies the line above while handing the
-    // selector straight back to shareholders.
-    expect(body).not.toContain('isLocalPlayerRoomOwner');
+    // ownsOrMay(...)` satisfies the line above while handing the
+    // selector to whoever may build.
+    expect(body).not.toContain('ownsOrMay');
     expect(body).not.toContain('isLocalOwnerOfCurrentRoom');
   });
 
@@ -258,7 +228,7 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
 
   it('a deed that can\'t be read is not called one that is still to be signed, nor the module the player\'s alone', () => {
     expect(bodyOf('renderVenturesApp')).toMatch(/: signedBy === null\s+\? ownerGateRefusal\("", "change"\)\s+: "The deed in this module is not signed yet\./);
-    expect(bodyOf('renderVenturesApp')).toContain(': here && signedBy === null ? "" : "Held outright — sole personal owner."');
+    expect(bodyOf('renderVenturesApp')).toContain(': isHere && signedBy === null ? "" : "Yours alone.');
     for (const unread of ['newer', 'missing'] as const) expect(ownerGateRefusal('', 'change', () => 'nobody', unread)).toMatch(/change it/);
   });
 
@@ -281,28 +251,30 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
   it('the arcade cabinet ejects P1 on the deed predicate and curates on the edit gate', () => {
     // EJECT (and sitting down over a held seat) unseats someone; the shelf
     // does not. Two seams, pinned apart: the eject one must never be the
-    // shareholder-extended gate, which a peer-written venture record passes.
+    // edit gate, which whoever a company lets build passes.
     expect(main).toContain('setArcadeEjectPredicate(() => currentRoomDeedIsMine())');
     expect(main).toContain('setArcadeHostPredicate(() => canEditRoom().ok)');
     expect(main).not.toMatch(/setArcadeEjectPredicate\(\(\) => canEditRoom/);
-    expect(main).not.toMatch(/setArcadeEjectPredicate\(\(\) => isLocalPlayerRoomOwner/);
+    expect(main).not.toMatch(/setArcadeEjectPredicate\(\(\) => ownsOrMay/);
   });
 
-  it('the documented authority split still covers every shareholder surface', () => {
-    // WHY a bare count: main.ts's isLocalPlayerRoomOwner docblock lists the
-    // surfaces shareholders reach, and that list is hand-maintained.
-    // Twice in review it was wrong — first claiming co-hosts after they left,
-    // then calling itself exhaustive while omitting the room-name editor. A
-    // count cannot check the prose, but it does catch the thing that makes the
-    // prose go stale: a caller more or less with nobody revisiting it.
+  it('the documented authority split still covers every surface that a company can open', () => {
+    // WHY a bare count: main.ts's ownsOrMay docblock lists them, and that list
+    // is hand-maintained. Twice in review it was wrong. A count cannot check the
+    // prose, but it does catch the thing that makes the prose go stale: a caller
+    // more or less with nobody revisiting it.
     //
     // If this fails you have added or removed a caller. Update the split in
-    // that docblock — it is the single source of truth, roomOwner.ts and
-    // ventures.ts both point at it — then change this number.
-    const calls = (main.match(/isLocalPlayerRoomOwner\(/g) ?? []).length;
-    const declarations = (main.match(/function isLocalPlayerRoomOwner\(/g) ?? []).length;
+    // that docblock — it is the single source of truth, and roomOwner.ts points
+    // at it — then change this number.
+    const calls = (main.match(/ownsOrMay\(\s*[^)]/g) ?? []).length;
+    const declarations = (main.match(/function ownsOrMay\(/g) ?? []).length;
     expect(declarations).toBe(1);
     expect(calls - declarations).toBe(5);
+    // The helm goes by FLY, also to set the PIN that lets others fly; all else by BUILD.
+    expect(bodyOf('isLocalHelmCommander')).toContain('ownsOrMay(ownerVal, "fly")');
+    expect(main.match(/ownsOrMay\([^;]*?"build",?\s*\)/g)).toHaveLength(4);
+    expect(main).toContain('setFlightComputerOwnerCheck(isLocalHelmCommander)');
   });
 
   it('the owner-dependent ACCESS rows repaint when either map behind the deed check moves', () => {
@@ -333,7 +305,7 @@ describe('#142 — destructive surfaces gate on the deed (source scan)', () => {
     expect(main).not.toMatch(/coHostRequests|getMap\(["']coHosts["']\)/);
     const body = bodyOf('renderRoomHoldersSection');
     expect(body).not.toContain('currentRoomDeedIsMine');
-    expect(body).not.toContain('isLocalPlayerRoomOwner');
+    expect(body).not.toContain('ownsOrMay');
     expect(body).not.toContain('isLocalOwnerOfCurrentRoom');
     // Its one control is the player's own switch.
     const actions = [...body.matchAll(/data-holder-action="([a-z-]+)"/g)].map((m) => m[1]);
@@ -413,12 +385,8 @@ describe('isDeedHolder — the deed, not owner-equivalence', () => {
     expect(called).toBe(false);
   });
 
-  it('is NARROWER than isRoomOwner — a shareholder holds no deed', () => {
-    // The #142 split, stated as a test: a venture shareholder passes the
-    // owner-equivalent gate and must not pass this one. A fabricated office
-    // record is an unauthenticated peer write, so if the deed followed
-    // shareholding, planting one would buy the right to sell the module.
-    expect(isRoomOwner('player-them', shareholder)).toBe(true);
+  it('is NARROWER than isRoomOwner — who a company lets build holds no deed', () => {
+    expect(isRoomOwner('player-them', { ...let_, deedOwner: 'key-them' })).toBe(true);
     expect(isDeedHolder('player-them', noEntries)).toBe(false);
   });
 });
