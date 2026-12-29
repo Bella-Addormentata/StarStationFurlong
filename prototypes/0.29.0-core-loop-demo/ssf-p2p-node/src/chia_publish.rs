@@ -7471,11 +7471,12 @@ pub async fn heartbeat_loop(
                 .map(|t| t.elapsed() >= Duration::from_secs(HEARTBEAT_RETRY_SECS))
                 .unwrap_or(true);
             // A beacon leads to the welcome room: none is written while
-            // this node does not serve it (#272 review round 3).
+            // this node does not serve it (#272 review round 3), or still
+            // waits for it.
             let serves_welcome = serves_welcome_room(&hub);
             if !serves_welcome && !welcome_warned {
                 eprintln!(
-                    "⛓️ ChiaHub beacon: not advertising — this node does not serve the welcome room (a beacon is an entry point to it; open the welcome room in the local browser once and the node keeps it)"
+                    "⛓️ ChiaHub beacon: not advertising — this node does not serve the welcome room, or still waits for it (a beacon is an entry point to it; once the game has been in the welcome room and the room has come in, the node keeps it)"
                 );
                 welcome_warned = true;
             }

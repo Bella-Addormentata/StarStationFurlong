@@ -2,228 +2,263 @@
 //! first (main.rs `beacon_fallback`).
 //!
 //! A computer with no way into the welcome room asks the Chia chain whose
-//! beacon is lit, and dials three of those computers. It may have to wait for
-//! hours: nobody else is online, and the game goes on, which keeps the room open
-//! in the background while its player is elsewhere. So nothing here goes on as
-//! it began:
+//! beacon is lit, and dials those computers, a few at a time, until somebody
+//! has let it in. It may have to wait for hours: nobody else is online, and the
+//! game goes on, which keeps the room open in the background while its player is
+//! elsewhere. So the reads become rare:
 //!
 //! - After a read that led nowhere the beacons are not read again for ten
-//!   minutes, then for twenty, and so on up to four hours ([`Reads::begins`]).
-//!   Once somebody has let this computer in, the next wait begins anew
-//!   ([`Reads::let_in`]).
+//!   minutes, then for twenty, and so on up to four hours ([`Reads::begins`]),
+//!   counted from the last of its dials ([`Reads::dials`]). The next wait
+//!   begins anew once nobody waits any more: somebody has let this computer in,
+//!   or its page is gone ([`Reads::rest`]).
 //! - A read that did not come about, as at a start with no network yet, uses
-//!   none of that up. It is tried again after a minute, then after two, and so
+//!   none of that up. The next may come after a minute, then after two, and so
 //!   on up to ten ([`Reads::failed`]).
-//! - The computers take turns ([`Reads::in_turn`]). A beacon stands for up to
-//!   two weeks, however soon its computer goes off, and with one order for
-//!   everybody and for every read the same three would be dialed each time.
+//!
+//! The time is kept by two clocks ([`Moment`]): a wait of last night's is over
+//! when the lid is opened in the morning.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
-use iroh::PublicKey;
 use rand::seq::SliceRandom;
 use rand::Rng;
 
+use crate::chia_knock::Moment;
+
 /// How long the beacons are not read again after the first read that led
-/// nowhere. It doubles with each one after that.
-const AFTER_VAIN: Duration = Duration::from_secs(10 * 60);
+/// nowhere, in seconds. It doubles with each one after that.
+const AFTER_VAIN: u64 = 10 * 60;
 /// And no longer than this.
-const AFTER_VAIN_MOST: Duration = Duration::from_secs(4 * 60 * 60);
+const AFTER_VAIN_MOST: u64 = 4 * 60 * 60;
 /// How long after the first read that did not come about. It doubles too, up
 /// to [`AFTER_VAIN`].
-const AFTER_FAILED: Duration = Duration::from_secs(60);
+const AFTER_FAILED: u64 = 60;
+/// How many computers are dialed after one read, at most. A dial that nobody
+/// answers takes about four and a half minutes, so three at a time are through
+/// with them in half an hour.
+const DIALED_MOST: usize = 20;
 
 /// `first`, doubled `times` times, and `most` at the most.
-fn grown(first: Duration, times: u32, most: Duration) -> Duration {
-    first.saturating_mul(1u32.checked_shl(times).unwrap_or(u32::MAX)).min(most)
+fn grown(first: u64, times: u32, most: u64) -> u64 {
+    first.saturating_mul(1u64.checked_shl(times).unwrap_or(u64::MAX)).min(most)
 }
 
 /// What the reads for one room have come to since the node started.
 #[derive(Debug, Default)]
 pub(crate) struct Reads {
-    /// When the last read began, and from when on the next one may. Neither
-    /// before the first.
-    began: Option<Instant>,
-    next: Option<Instant>,
-    /// How many reads led nowhere since somebody last let this computer in,
-    /// the one that runs included.
+    /// When the last read began or the last of its dials did, and for how many
+    /// seconds from then on none begins. `None` before the first.
+    last: Option<(Moment, u64)>,
+    /// How many reads led nowhere since a page began to wait, the one that runs
+    /// included.
     vain: u32,
     /// How many in a row did not come about.
     failed: u32,
-    /// When each computer was last dialed for its beacon.
-    dialed: HashMap<PublicKey, Instant>,
 }
 
 impl Reads {
     /// May the beacons be read at `now`? Then that read counts as one that
     /// leads nowhere until something else is said of it. `Some(true)` for the
     /// first one of all.
-    pub(crate) fn begins(&mut self, now: Instant) -> Option<bool> {
-        if self.next.is_some_and(|next| now < next) {
+    pub(crate) fn begins(&mut self, now: Moment) -> Option<bool> {
+        if self.last.is_some_and(|(at, wait)| at.within(now, wait)) {
             return None;
         }
-        self.next = Some(now + grown(AFTER_VAIN, self.vain, AFTER_VAIN_MOST));
+        let first = self.last.replace((now, grown(AFTER_VAIN, self.vain, AFTER_VAIN_MOST))).is_none();
         self.vain = self.vain.saturating_add(1);
-        Some(self.began.replace(now).is_none())
+        Some(first)
     }
 
     /// The read that began last did not come about: by `now` the chain has
     /// said nothing. Whether it is the first in a row.
-    pub(crate) fn failed(&mut self, now: Instant) -> bool {
+    pub(crate) fn failed(&mut self, now: Moment) -> bool {
         self.vain = self.vain.saturating_sub(1);
-        self.next = Some(now + grown(AFTER_FAILED, self.failed, AFTER_VAIN));
+        self.last = Some((now, grown(AFTER_FAILED, self.failed, AFTER_VAIN)));
         self.failed = self.failed.saturating_add(1);
         self.failed == 1
     }
 
-    /// Somebody has let this computer in. What it reads once it is alone again
-    /// begins anew, though not sooner after the last read than it ever does.
-    pub(crate) fn let_in(&mut self) {
-        (self.vain, self.failed) = (0, 0);
-        self.next = self.began.map(|began| began + AFTER_VAIN);
-    }
-
-    /// The beacons that a read has `found`, in the order in which their
-    /// computers are to be dialed; `about` says of one whose it is, and of
-    /// which era.
-    ///
-    /// Those that were not dialed yet come first, then those dialed longest
-    /// ago. Among them, those of the last era come after this one's, and the
-    /// rest is left to chance, so that newcomers do not all come to the same
-    /// three. The newest is not the likeliest to be on: a computer that always
-    /// is writes its beacon on the era's first day.
-    pub(crate) fn in_turn<T>(&mut self, mut found: Vec<T>, about: impl Fn(&T) -> (PublicKey, u64), rng: &mut impl Rng) -> Vec<T> {
+    /// It did: the chain has said whose beacon is lit.
+    pub(crate) fn came_about(&mut self) {
         self.failed = 0;
-        self.dialed.retain(|node, _| found.iter().any(|beacon| about(beacon).0 == *node));
-        found.shuffle(rng);
-        found.sort_by_key(|beacon| {
-            let (node, era) = about(beacon);
-            (self.dialed.get(&node).copied(), Reverse(era))
-        });
-        found
     }
 
-    /// `node` is dialed for its beacon at `now`.
-    pub(crate) fn dials(&mut self, node: PublicKey, now: Instant) {
-        self.dialed.insert(node, now);
+    /// One of the computers it named is dialed at `now`: the wait for the next
+    /// read begins with the last of them.
+    pub(crate) fn dials(&mut self, now: Moment) {
+        if let Some((at, _)) = &mut self.last {
+            *at = now;
+        }
     }
+
+    /// Nobody waits for a way in any more. Whoever does so next has the beacons
+    /// read as at first, though not sooner after the last read than ever.
+    pub(crate) fn rest(&mut self) {
+        (self.vain, self.failed) = (0, 0);
+        if let Some((_, wait)) = &mut self.last {
+            *wait = (*wait).min(AFTER_VAIN);
+        }
+    }
+}
+
+/// The beacons that a read has `found`, one for each computer, in the order in
+/// which these are dialed, and [`DIALED_MOST`] at the most; `era` says of which
+/// era one is.
+///
+/// Those of this era come before the last one's, and the rest is left to
+/// chance. The newest is not the likeliest to be on: a computer that always is
+/// writes its beacon on the era's first day. Nor can anybody who lights many
+/// of them late in the era keep the others out.
+pub(crate) fn in_turn<T>(mut found: Vec<T>, era: impl Fn(&T) -> u64, rng: &mut impl Rng) -> Vec<T> {
+    found.shuffle(rng);
+    found.sort_by_key(|beacon| Reverse(era(beacon)));
+    found.truncate(DIALED_MOST);
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iroh::SecretKey;
     use rand::{rngs::StdRng, SeedableRng};
+    use std::time::{Duration, Instant};
 
-    const MIN: Duration = Duration::from_secs(60);
+    /// Moments after a common start: by so many minutes on the wall clock, and
+    /// by so many on the one that stands still while the computer sleeps.
+    fn clocks() -> impl Fn(u64, u64) -> Moment + Copy {
+        let steady = Instant::now();
+        move |wall, on| Moment::of(1_800_000_000 + 60 * wall, steady + Duration::from_secs(60 * on))
+    }
 
-    /// The minutes after `start`, of those `from` one `until` another, at which
-    /// a computer that asks every minute has the beacons read.
-    fn read_at(reads: &mut Reads, start: Instant, from: u32, until: u32) -> Vec<u32> {
-        (from..until).filter(|minute| reads.begins(start + *minute * MIN).is_some()).collect()
+    /// The minutes, of those `from` one `until` another, at which a computer
+    /// that asks every minute has the beacons read.
+    fn read_at(reads: &mut Reads, at: impl Fn(u64) -> Moment, from: u64, until: u64) -> Vec<u64> {
+        (from..until).filter(|minute| reads.begins(at(*minute)).is_some()).collect()
     }
 
     #[test]
     fn reads_that_lead_nowhere_become_rare() {
-        let start = Instant::now();
+        let clocks = clocks();
+        let at = |minutes: u64| clocks(minutes, minutes);
         let mut reads = Reads::default();
-        assert_eq!(reads.begins(start), Some(true), "the first is said in the log");
-        assert_eq!(reads.begins(start), None, "a second caller, while it runs");
-        assert_eq!(reads.begins(start + 10 * MIN - Duration::from_secs(1)), None);
+        assert_eq!(reads.begins(at(0)), Some(true), "the first is said in the log");
+        assert_eq!(reads.begins(at(0)), None, "a second caller, while it runs");
         // Ten minutes, twenty, and so on up to four hours: ten reads in the
         // first day, where one in ten minutes would make 144.
-        assert_eq!(read_at(&mut reads, start, 1, 24 * 60), [10, 30, 70, 150, 310, 550, 790, 1030, 1270]);
+        assert_eq!(read_at(&mut reads, at, 1, 24 * 60), [10, 30, 70, 150, 310, 550, 790, 1030, 1270]);
         // However long it lasts.
-        reads.vain = u32::MAX;
-        assert_eq!(reads.begins(start + 48 * 60 * MIN), Some(false));
-        assert_eq!((reads.vain, reads.next), (u32::MAX, Some(start + 52 * 60 * MIN)));
+        for (read, vain) in (0..).zip([31, 32, 33, 63, 64, 65, u32::MAX]) {
+            let begun = 10_000 + 1_000 * read;
+            reads.vain = vain;
+            assert_eq!(reads.begins(at(begun)), Some(false));
+            assert_eq!(read_at(&mut reads, at, begun + 1, begun + 300), [begun + 240], "after {vain} of them");
+        }
+        assert_eq!(reads.vain, u32::MAX);
     }
 
     #[test]
-    fn a_read_that_did_not_come_about_is_tried_again_soon() {
-        let start = Instant::now();
-        let at = |minutes: u32| start + minutes * MIN;
+    fn a_read_that_did_not_come_about_is_followed_by_another_soon() {
+        let clocks = clocks();
+        let at = |minutes: u64| clocks(minutes, minutes);
         let mut reads = Reads::default();
-        // A start with no network: tried again after a minute, two, four,
-        // eight, and then every ten.
+        // A start with no network: again after a minute, two, four, eight, and
+        // then every ten. It counts from when the read has failed, here a
+        // minute after it began.
         let mut tried = Vec::new();
         for minute in 0..60 {
             if reads.begins(at(minute)).is_some() {
-                assert_eq!(reads.failed(at(minute)), tried.is_empty(), "said once for a row of them");
+                assert_eq!(reads.failed(at(minute + 1)), tried.is_empty(), "said once for a row of them");
                 tried.push(minute);
             }
         }
-        assert_eq!(tried, [0, 1, 3, 7, 15, 25, 35, 45, 55]);
+        assert_eq!(tried, [0, 2, 5, 10, 19, 30, 41, 52]);
         // The chain answers, and nobody's beacon is lit: ten minutes, as after
-        // the first read that leads nowhere.
-        assert_eq!(reads.begins(at(65)), Some(false));
-        let nobody: Vec<(PublicKey, u64)> = reads.in_turn(Vec::new(), |beacon| *beacon, &mut rand::thread_rng());
-        assert!(nobody.is_empty());
-        assert_eq!(read_at(&mut reads, start, 66, 100), [75, 95]);
-        // Once it has answered, a read that fails is the first in a row again.
-        assert!(reads.begins(at(135)).is_some());
-        assert!(reads.failed(at(135)));
-        assert_eq!(read_at(&mut reads, start, 136, 140), [136]);
+        // the first read that leads nowhere, and then twenty.
+        assert_eq!(reads.begins(at(70)), Some(false));
+        reads.came_about();
+        assert_eq!(read_at(&mut reads, at, 71, 101), [80, 100]);
+        // Once it has answered, a read that fails is the first in a row again,
+        // and those that led nowhere still count.
+        assert!(reads.begins(at(140)).is_some());
+        assert!(reads.failed(at(140)));
+        assert_eq!(read_at(&mut reads, at, 141, 260), [141, 221]);
     }
 
+    /// All that a read found are dialed, which takes half an hour for twenty.
     #[test]
-    fn once_let_in_the_next_wait_begins_anew() {
-        let start = Instant::now();
+    fn the_wait_for_the_next_read_begins_with_the_last_dial() {
+        let clocks = clocks();
+        let at = |minutes: u64| clocks(minutes, minutes);
         let mut reads = Reads::default();
-        reads.let_in();
-        assert_eq!(reads.begins(start), Some(true), "nothing was read before: the first may begin");
-        assert_eq!(read_at(&mut reads, start, 1, 160), [10, 30, 70, 150]);
-        // Let in five minutes after the last read, and alone again at once.
-        reads.let_in();
-        assert_eq!(read_at(&mut reads, start, 156, 240), [160, 170, 190, 230], "ten minutes after the last read, and then as from the first on");
+        reads.dials(at(0));
+        assert!(reads.begins(at(1)).is_some());
+        for minute in [1, 6, 11, 16, 21, 26] {
+            assert_eq!(reads.begins(at(minute)), None, "at {minute}");
+            reads.dials(at(minute));
+        }
+        assert_eq!(read_at(&mut reads, at, 27, 100), [36, 56, 96]);
     }
 
     #[test]
-    fn those_whose_beacon_is_lit_take_turns() {
-        let start = Instant::now();
-        let node = |n: u8| SecretKey::from_bytes(&[n; 32]).public();
-        // The three dialed after a read that found these at `minute`.
-        let dials = |reads: &mut Reads, found: &[(u8, u64)], minute: u32, rng: &mut StdRng| -> Vec<u8> {
-            let order = reads.in_turn(found.to_vec(), |(n, era)| (node(*n), *era), rng);
-            let three: Vec<u8> = order.into_iter().take(3).map(|(n, _)| n).collect();
-            three.iter().for_each(|n| reads.dials(node(*n), start + minute * MIN));
-            three
-        };
-        let five: Vec<(u8, u64)> = (1..=5).map(|n| (n, 300)).collect();
+    fn once_nobody_waits_the_next_wait_begins_anew() {
+        let clocks = clocks();
+        let at = |minutes: u64| clocks(minutes, minutes);
+        let mut reads = Reads::default();
+        reads.rest();
+        assert_eq!(reads.begins(at(0)), Some(true), "nothing was read before: the first may begin");
+        assert_eq!(read_at(&mut reads, at, 1, 160), [10, 30, 70, 150]);
+        // Let in five minutes after the last read, and alone again at once.
+        reads.rest();
+        assert_eq!(read_at(&mut reads, at, 156, 240), [160, 170, 190, 230], "ten minutes after the last read, and then as from the first on");
+        // The same for those that did not come about, of which the next is as
+        // near as it was.
+        for minute in [320, 322, 325] {
+            assert!(reads.begins(at(minute)).is_some(), "at {minute}");
+            reads.failed(at(minute));
+        }
+        reads.rest();
+        assert_eq!(reads.begins(at(328)), None);
+        assert!(reads.begins(at(329)).is_some());
+        assert!(reads.failed(at(329)), "said again");
+        assert_eq!(read_at(&mut reads, at, 330, 345), [330, 340]);
+        // And let in while a read runs that comes to nothing.
+        assert!(reads.begins(at(400)).is_some());
+        reads.rest();
+        reads.failed(at(400));
+        assert_eq!(read_at(&mut reads, at, 401, 440), [401, 411, 431]);
+    }
+
+    #[test]
+    fn a_wait_of_last_nights_is_over_in_the_morning() {
+        let clocks = clocks();
+        let mut reads = Reads::default();
+        assert_eq!(read_at(&mut reads, |minutes| clocks(minutes, minutes), 0, 320), [0, 10, 30, 70, 150, 310]);
+        // The lid was closed at minute 320 for eight hours, in which one of the
+        // clocks stood still.
+        assert!(reads.begins(clocks(800, 320)).is_some());
+        // And a wall clock that is set back holds nothing up.
+        assert_eq!(read_at(&mut reads, |minutes| clocks(100, minutes), 321, 700), [560]);
+    }
+
+    #[test]
+    fn those_of_this_era_are_dialed_first_and_the_rest_is_left_to_chance() {
         let mut first_of = [0; 6];
+        let mut kept = [0; 40];
         for seed in 0..200 {
             let rng = &mut StdRng::seed_from_u64(seed);
-            let mut reads = Reads::default();
-            let first = dials(&mut reads, &five, 0, rng);
-            first_of[usize::from(first[0])] += 1;
-            // The next read's: the two that were not dialed yet, and then one
-            // that was.
-            let second = dials(&mut reads, &five, 10, rng);
-            assert!(second[..2].iter().all(|n| !first.contains(n)), "{first:?}, {second:?}");
-            assert!(first.contains(&second[2]), "{first:?}, {second:?}");
-            // And after that the two dialed longest ago.
-            let third = dials(&mut reads, &five, 30, rng);
-            assert!(third[..2].iter().all(|n| first.contains(n) && !second.contains(n)), "{first:?}, {second:?}, {third:?}");
-            // One lit since goes before all of them, and one that is lit no
-            // longer is forgotten.
-            let sixth = dials(&mut reads, &[(6, 300), (1, 300), (2, 300), (3, 300)], 70, rng);
-            assert_eq!(sixth[0], 6);
-            assert_eq!(reads.dialed.len(), 4);
+            let five = in_turn((1..=5usize).map(|n| (n, 300)).collect(), |(_, era)| *era, rng);
+            first_of[five[0].0] += 1;
+            let two_eras = in_turn(vec![(1, 299), (2, 300), (3, 299), (4, 300), (5, 299)], |(_, era)| *era, rng);
+            assert_eq!(two_eras.iter().map(|(_, era)| *era).collect::<Vec<_>>(), [300, 300, 299, 299, 299]);
+            // Forty lit in one era: each has its chance.
+            let many = in_turn((0..40usize).map(|n| (n, 300)).collect(), |(_, era)| *era, rng);
+            assert_eq!(many.len(), DIALED_MOST);
+            many.iter().for_each(|(n, _)| kept[*n] += 1);
         }
-        assert!(first_of[1..].iter().all(|times| (20..=60).contains(times)), "left to chance: {first_of:?}");
-        // Those of the last era come after this one's, among those not dialed
-        // yet and among the others alike.
-        for seed in 0..50 {
-            let rng = &mut StdRng::seed_from_u64(seed);
-            let mut reads = Reads::default();
-            let two_eras = [(1, 299), (2, 300), (3, 299), (4, 300), (5, 299)];
-            let first = dials(&mut reads, &two_eras, 0, rng);
-            assert!(matches!(first[..], [2, 4, _] | [4, 2, _]), "{first:?}");
-            let second = dials(&mut reads, &two_eras, 10, rng);
-            assert!(second[..2].iter().all(|n| [1, 3, 5].contains(n)), "{first:?}, {second:?}");
-            assert!([2, 4].contains(&second[2]), "{first:?}, {second:?}");
-        }
+        assert!(first_of[1..].iter().all(|times| (20..=60).contains(times)), "{first_of:?}");
+        assert!(kept.iter().all(|times| (70..=130).contains(times)), "{kept:?}");
+        // The last era's fill the places that this one's leave.
+        let mixed = in_turn((0..40usize).map(|n| (n, if n < 5 { 300 } else { 299 })).collect(), |(_, era)| *era, &mut StdRng::seed_from_u64(7));
+        assert!(mixed[..5].iter().all(|(n, _)| *n < 5) && mixed.len() == DIALED_MOST);
     }
 }

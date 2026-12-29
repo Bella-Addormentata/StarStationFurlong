@@ -188,7 +188,7 @@ pub fn startup_status(
         None if std::env::var("SSF_CHIA_WATCH").ok().as_deref() == Some("0") => {
             "on demand only (watcher off: SSF_CHIA_WATCH=0)".to_string()
         }
-        None => "on (rung-6 resolve + beat watcher)".to_string(),
+        None => "on (on-demand reads + beat watcher)".to_string(),
     };
     let publish = match off {
         Some(source) if cfg!(feature = "chia-publish") => strict_status(source),
@@ -660,8 +660,8 @@ pub fn derive_inbox_hint(net: ChiaNet, ck_host: &[u8; 32], lane: &[u8; 32], era:
 
 /// The public beacon hint of an era on `net`: era_le, and the network's tag
 /// on mainnet (§3.5), under `ssf-chia-beacon-hint-v1`. Derivable by anyone,
-/// so it is only ever read once the welcome room's other ways in, a pass's own
-/// hints and the room's list, have led nowhere.
+/// so it is only ever read while a computer has no way into the welcome room
+/// (main.rs `beacon_fallback`).
 pub fn derive_beacon_hint(net: ChiaNet, era: u64) -> [u8; 32] {
     let mut material = Vec::with_capacity(8 + 32);
     material.extend_from_slice(&era.to_le_bytes());
