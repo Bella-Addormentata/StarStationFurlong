@@ -168,8 +168,8 @@
 //! node takes at what it wrote into the list, the five about what a room's
 //! computers tell each other twelve seconds at most, the one on where a dial
 //! sends nothing forty, most of it one attempt's length, the one on whom a
-//! node calls again three quarters of a minute, most of it the eight attempts
-//! of one call, and the others about half a minute: the first most of it in the wait of (3), the second, which takes
+//! node calls again a good minute, half of it the waits between the eight
+//! attempts of one call, and the others about half a minute: the first most of it in the wait of (3), the second, which takes
 //! twice that, in the waits between the eight attempts of two dials, the fourth
 //! in such second looks, the fifth in the wait for the next look at the list,
 //! and the last, two minutes and a quarter, in the time a page waits before its
@@ -1896,7 +1896,6 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
                 failure(&format!("how often the knock on the computer that is off was asked for in the private room, and in the room it was called for, whose key the node does not have. The page of the private room heard:\n{}", elsewhere.passed()))
             );
         }
-        elsewhere.leave();
 
         // 2. A computer of the room says that the one that never comes is in
         // the room: that is dialed, whatever its last call came to.
@@ -1919,6 +1918,7 @@ fn a_computer_that_is_off_is_looked_for_and_called_when_it_is_back() {
         let log = node_dir.text();
         assert!(log.contains(&format!("{back_id} has an address record on the DHT where it had none: it is called")), "{}", failure("the node did not say that it saw the record"));
         assert_eq!(log.matches(&held(&back_id)).count(), 1, "{}", failure("said once, when the calls ended"));
+        elsewhere.leave();
         node.must_run(&node_dir);
         back.must_run(&back_dir);
     });

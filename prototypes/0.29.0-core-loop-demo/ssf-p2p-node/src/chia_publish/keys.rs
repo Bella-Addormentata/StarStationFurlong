@@ -693,7 +693,7 @@ mod tests {
             "if !hub.knock_asks.lock().unwrap().awaited(room, chia_knock::Moment::now()) {",
             "let mut rooms = hub.knock_asks.lock().unwrap().rooms_naming(target, chia_knock::Moment::now());",
             "let new = hub.knock_asks.lock().unwrap().keep(req, chia_knock::Moment::now());",
-            "if chia_strict::strict() || !takes_a_knock(hub, room, target) || !hub.knock_asks.lock().unwrap().held_is_due(room, target, chia_knock::Moment::now()) {",
+            "if !takes_a_knock(hub, room, &target) || !hub.knock_asks.lock().unwrap().held_is_due(&target, chia_knock::Moment::now()) {",
             "hub.knock_asks.lock().unwrap().forget_kept();",
         ]);
         // The page's word is noted for a cap that says it, and for no other:
@@ -757,22 +757,38 @@ mod tests {
         assert!(code_lines(list, "dial_peer_inner(")[0].ends_with("None, Some(has_it)).await;"), "and it is the dial's");
         // 📞 And where no call begins to a computer that a page names, the
         // naming asks for the knock in its room (`knock_without_a_call`): in
-        // the one place that says whether a page's naming begins a call, and
-        // only where it does not. A host knocked on in this era is left
-        // alone, and the helper that a dial's end calls asks for the knock.
+        // the one place that says whether a page's naming begins a call, which
+        // the page's two namings ask and the mesh does not, and only where it
+        // does not. Not while Chia is off or a dial has the computer, before
+        // anything is noted. A host knocked on in this era is left alone, and
+        // the helper that a dial's end calls asks for the knock.
         assert_eq!(code_lines(&main, "ask_for_knock("), [
             "fn ask_for_knock(hub: &SharedHub, room: &str, target: &str) -> Option<String> {",
-            "ask_for_knock(hub, room, target);",
+            "ask_for_knock(hub, room, &target);",
             ".filter_map(|room| ask_for_knock(&hub, &room, &target_str).map(|said| (room, said)))",
         ]);
-        assert_eq!(code_lines(&main, "knock_without_a_call("), [
-            "knock_without_a_call(hub, room, &target.to_string());",
-            "fn knock_without_a_call(hub: &SharedHub, room: &str, target: &str) {",
+        assert_eq!(code_lines(&main, "knock_without_a_call(").len(), 2, "one place asks it");
+        assert!(item(&main, "\nfn may_call(").contains("    if !may {\n        knock_without_a_call(hub, room, &target);\n    }\n"), "where no call begins");
+        assert_eq!(code_lines(&main, "may_call("), [
+            "&& may_call(&hub_clone, target_pub_key, &envelope.room, || calls::How {",
+            "&& may_call(&hub_clone, mk, &envelope.room, || calls::How {",
+            "fn may_call(hub: &SharedHub, target: PublicKey, room: &str, how: impl FnOnce() -> calls::How) -> bool {",
         ]);
-        assert!(item(&main, "\nfn may_call(").contains("    if !may {\n        knock_without_a_call("), "no call begins");
-        let naming = item(&main, "\nfn knock_without_a_call(");
-        assert_eq!(code_lines(naming, "ask_for_knock("), ["ask_for_knock(hub, room, target);"]);
-        assert_eq!(code_lines(naming, "knocked_this_era("), ["if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(target, era)) {"]);
+        assert_eq!(code_lines(item(&main, "\nfn knock_without_a_call("), "").into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>(), [
+            "fn knock_without_a_call(hub: &SharedHub, room: &str, target: &PublicKey) {",
+            "if chia_strict::strict() || hub.dialing.lock().unwrap().contains(target) {",
+            "return;",
+            "}",
+            "let target = target.to_string();",
+            "if !takes_a_knock(hub, room, &target) || !hub.knock_asks.lock().unwrap().held_is_due(&target, chia_knock::Moment::now()) {",
+            "return;",
+            "}",
+            "let era = hub.chia_peak.lock().unwrap().fresh(chia_resolve::unix_now()).map(chia_lane::era_of);",
+            "if era.is_some_and(|era| hub.knocks.lock().unwrap().knocked_this_era(&target, era)) {",
+            "return;",
+            "}",
+            "ask_for_knock(hub, room, &target);",
+        ]);
         assert_eq!(code_lines(&main, "a_page_has_open(room)"), [
             "hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.is_brought() && a_page_has_open(room))",
             "hub.rooms.lock().unwrap().iter().filter(|(_, room)| a_page_has_open(room)).map(|(id, _)| id.clone()).collect()",
@@ -785,7 +801,7 @@ mod tests {
         assert_eq!(code_lines(&main, "keep_knock("), ["fn keep_knock(hub: &SharedHub, req: chia_knock::KnockRequest) -> Option<&'static str> {", "if let Some(kept) = keep_knock(hub, req) {"]);
         assert_eq!(code_lines(item(&main, "\nfn keep_knock("), "queued_later"), [
             "let queued_later = cfg!(feature = \"chia-publish\") && chia_watch::watch_enabled();",
-            "new.then_some(if queued_later { \"not queued; kept for half an hour, and queued once LIST ME and the SSF wallet are on while the game has that room open\" } else { \"not queued\" })",
+            "new.then_some(if queued_later { \"not queued; kept for half an hour after it was last asked for, and queued once LIST ME and the SSF wallet are on while the game has that room open\" } else { \"not queued\" })",
         ], "the log promises a later knock where a run can come to write one");
         assert!(main.contains("        if !on {\n            hub.knock_asks.lock().unwrap().forget_kept();\n        }\n"), "forgotten at the player's word, off");
 

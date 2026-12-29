@@ -1083,9 +1083,9 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
             // target's freshest presence when we hold its key, and, toward a
             // knocker, from the reply addresses its knock carried
             // ([`dialback_addrs`]): a knocker on its first visit hands out no
-            // key. After those come the addresses that a call to the target
-            // would go to (`crate::called_at`). iroh asks the DHT for the node
-            // id besides, whatever it is handed.
+            // key. The places left go to the addresses that a call to the
+            // target would go to (`crate::called_at`). iroh asks the DHT for
+            // the node id besides, whatever it is handed.
             // Only in a room this node still holds and still shares cards in
             // (a room gone public dials nobody back), never a linked target,
             // never past the room's hold slots. A boundary is planned (its
@@ -1115,8 +1115,8 @@ pub async fn watch_loop(hub: crate::SharedHub, iroh_ep: iroh::Endpoint) {
                 }
                 // Only a knocker's own knock says where to dial it back: when WE
                 // knocked, the host's listing does, and it has none while its
-                // LIST ME is off. Then what the room's page named it with is
-                // all there is short of the DHT.
+                // LIST ME is off. Then what a page or the mesh last named it
+                // with is all there is short of the DHT.
                 let said = if d.we_knocked { None } else { knock_reply.get(&d.target).map(|(issued_at, reply)| (*issued_at, reply.as_slice())) };
                 let called_at = crate::called_at(&hub, &iroh_ep, &target_pub);
                 let addrs = dialback_addrs(node_cache.get(&d.target).map(|(_, f)| (f.record.issued_at, f.record.addrs.as_slice())), said, &called_at);
@@ -1288,12 +1288,12 @@ fn spawn_hold(
 /// point a dial at a LAN or loopback address), then IPv6 first. A knocker on
 /// its first visit has no listing we can read (it hands out no contact key
 /// before it knows the room is private), and its knock's word is then all
-/// there is short of the DHT.
+/// that it has said itself.
 ///
-/// 📞 Last come the addresses that a call to the target would go to
-/// (`called_at`: `crate::called_at`), in the places that are left. They reach
-/// a host with LIST ME off, of whom the chain says nothing, and who has no
-/// record on the DHT either: without them this side of the hold sends
+/// 📞 The addresses that a call to the target would go to (`called_at`:
+/// `crate::called_at`) fill the places that are left; IPv6 still goes first.
+/// They reach a host with LIST ME off, of whom the chain says nothing, and who
+/// has no record on the DHT either: without them this side of the hold sends
 /// nothing, and our router stays shut to the host's side of it. While a
 /// computer was called for as long as it was named, those calls opened it.
 fn dialback_addrs(listing: Option<(u64, &[String])>, knock: Option<(u64, &[SocketAddr])>, called_at: &[SocketAddr]) -> Vec<SocketAddr> {
@@ -1488,11 +1488,12 @@ mod tests {
         assert_eq!(dialback_addrs(Some((60, &full)), Some((50, &moved)), &[]), full.iter().map(|s| sa(s)).collect::<Vec<_>>());
     }
 
-    /// 📞 The addresses a call would go to come after the target's own words,
-    /// each once, public ones only, and in the places that those leave. For a
-    /// host whose LIST ME is off they are all there is.
+    /// 📞 The addresses a call would go to get the places that the target's own
+    /// words leave, each once, public ones only, and an IPv6 one of them is
+    /// dialed first like every other. For a host whose LIST ME is off they are
+    /// all there is.
     #[test]
-    fn a_dial_back_goes_last_to_where_a_call_would() {
+    fn a_dial_back_goes_where_a_call_would_in_the_places_left() {
         let sa = |s: &str| s.parse::<SocketAddr>().unwrap();
         let called_at = vec![sa("8.8.4.4:44442"), sa("192.168.1.9:44442"), sa("[2001:4860:4860::8844]:44442"), sa("127.0.0.1:44442"), sa("8.8.8.8:44442")];
         assert_eq!(
@@ -1510,6 +1511,29 @@ mod tests {
         assert_eq!(dialback_addrs(Some((50, &full)), None, &called_at), dialback_addrs(Some((50, &full)), None, &[]), "a listing that fills the places leaves none");
         let seven = &full[..7];
         assert_eq!(dialback_addrs(Some((50, seven)), None, &called_at).last(), Some(&sa("[2001:4860:4860::8844]:44442")), "and one that leaves a place has it filled");
+        // The target's two words together leave two places: both keep all of
+        // theirs, the newer one's first.
+        let older: Vec<String> = (1..=3u8).map(|i| format!("9.9.9.{i}:44442")).collect();
+        let newer = [sa("1.1.1.1:44452"), sa("1.0.0.1:44452"), sa("8.8.8.8:44452")];
+        assert_eq!(
+            dialback_addrs(Some((50, &older)), Some((60, &newer)), &called_at),
+            [vec![sa("[2001:4860:4860::8844]:44442")], newer.to_vec(), older.iter().map(|addr| sa(addr)).collect(), vec![sa("8.8.4.4:44442")]].concat()
+        );
+    }
+
+    /// 📞 Every dial-back is handed those addresses, whichever side knocked,
+    /// and they are what the book of calls knows, without the ones that the
+    /// target cannot be at. Read from the sources, since the watcher's loop
+    /// plans the dial-backs itself.
+    #[test]
+    fn a_dial_back_is_handed_the_addresses_of_a_call() {
+        let source = include_str!("chia_watch.rs").replace("\r\n", "\n");
+        // Joined here so that this test's own lines are not counted.
+        let known = ["let called_at = crate::called_at", "&hub, &iroh_ep, &target_pub);\n"].join("(");
+        let handed = ["let addrs = dialback_addrs", "node_cache.get(&d.target).map(|(_, f)| (f.record.issued_at, f.record.addrs.as_slice())), said, &called_at);\n"].join("(");
+        assert_eq!(source.matches(&[known, handed].join("                ")).count(), 1, "one place plans them");
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert_eq!(main.matches("\npub(crate) fn called_at(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: &PublicKey) -> Vec<SocketAddr> {\n    ruled_out_for(hub, iroh_ep, target).left(&hub.calls.known_at(target))\n}\n").count(), 1);
     }
 
     /// The reply addresses live as long as the book holds a read knock of

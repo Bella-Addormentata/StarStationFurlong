@@ -34,8 +34,9 @@
 //! where there was none, says that the computer is back, and it is called:
 //! once, also at the addresses of that record, by the look itself where no
 //! page names the computer just then. One call follows too when the DHT can
-//! be read again, and once an hour for a computer that was linked with this
-//! one since the node started, in case its record says nothing. What each
+//! be read again; when a computer is named again after the looks for it had
+//! stopped; and once an hour for a computer that was linked with this one
+//! since the node started, in case its record says nothing. What each
 //! way of calling less cost, and what this one came to between routers that
 //! let nobody in: brainstorming/MEASUREMENTS/2026-12-28-calls-then-looks.md.
 //!
@@ -87,6 +88,10 @@ pub(crate) struct Times {
     /// And where a page has: a page that has nothing to say of its room names
     /// nobody, and the game keeps every room it has a pass to open.
     pub(crate) kept_for: Duration,
+    /// For how long what a computer was named with is used before it is taken
+    /// anew: a page names it many times a second. One that was named without
+    /// an address is asked for one at every naming.
+    pub(crate) how_for: Duration,
 }
 
 impl Times {
@@ -100,6 +105,7 @@ impl Times {
         again: Duration::from_secs(60 * 60),
         named_for: Duration::from_secs(10 * 60),
         kept_for: Duration::from_secs(2 * 60 * 60),
+        how_for: Duration::from_secs(30),
     };
 
     /// 🧪 The same, `speed` times as fast.
@@ -115,6 +121,7 @@ impl Times {
             again: self.again / speed,
             named_for: self.named_for / speed,
             kept_for: self.kept_for / speed,
+            how_for: self.how_for / speed,
         }
     }
 
@@ -152,10 +159,6 @@ const SEEN_MOST: usize = 16;
 /// How many computers the book holds at most. Each room names eight, and the
 /// mesh a few hundred at most.
 const KNOWN_MOST: usize = 4096;
-
-/// For how long what a computer was named with is used before it is taken
-/// anew: a page names it many times a second.
-const HOW_FOR: Duration = Duration::from_secs(30);
 
 /// For how long an address that this computer had is still one of its own:
 /// one that is gone and back within that time is not new ([`OwnAddrs`]).
@@ -418,8 +421,17 @@ impl Calls {
         let (times, fresh, reads) = (book.times, now < book.fresh_until, book.dht && book.reads == Some(true));
         let known = book.entry(target, now);
         match &mut known.named {
-            Some((at, _)) if now.saturating_duration_since(*at) < HOW_FOR => {}
-            named => *named = Some((now, how())),
+            Some((at, had)) if !had.addrs.is_empty() && now.saturating_duration_since(*at) < times.how_for => {}
+            // One room names a computer with its addresses, by the pass that
+            // the player has just pasted, and another by its id alone. What
+            // comes without any leaves those it had.
+            named => {
+                let mut how = how();
+                if how.addrs.is_empty() {
+                    how.addrs = named.take().map(|(_, had)| had.addrs).unwrap_or_default();
+                }
+                *named = Some((now, how));
+            }
         }
         Book::once_in_a_while(&times, &target, known, now);
         let why = known.why(now, awaited, fresh, reads, times.lost);
@@ -487,11 +499,12 @@ impl Calls {
         self.book.lock().unwrap().known.get(target).and_then(|known| known.look.as_ref()).map(|look| look.addrs.clone()).unwrap_or_default()
     }
 
-    /// 🚪 Every address that this computer knows `target` by: where the latest
+    /// 🚪 The addresses that a call to `target` goes by: where the latest
     /// record that a look saw says it is ([`Calls::found`]), then those it was
     /// last named with. For the holds that a knock sets (chia_watch.rs), which
     /// know of the addresses on the chain alone: while a computer was called
-    /// for as long as it was named, its calls went to these at the same time.
+    /// for as long as it was named, its calls went to these, and kept the holds
+    /// from running.
     #[cfg(feature = "chia-read")]
     pub(crate) fn known_at(&self, target: &PublicKey) -> Vec<SocketAddr> {
         let mut addrs = self.found(target);
@@ -527,10 +540,16 @@ impl Calls {
         due.into_iter().map(|(_, due)| due).collect()
     }
 
-    /// `target` is not looked for now: it is linked, or nobody waits for it.
-    pub(crate) fn passed_over(&self, target: &PublicKey, now: Instant) {
+    /// `target` is not looked for now: it is linked, or its room is gone, or
+    /// nobody has named it for long (`for_long`). In that case nobody learns
+    /// meanwhile whether it is back, so it is called once when it is named
+    /// again.
+    pub(crate) fn passed_over(&self, target: &PublicKey, now: Instant, for_long: bool) {
         if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
             known.looked_at = Some(now);
+            if for_long {
+                known.call_after = known.call_after.map(|_| now);
+            }
         }
     }
 
@@ -757,7 +776,7 @@ mod tests {
         assert_eq!(look(&calls, &x, record(100), late + 13 * MIN), None);
         assert_eq!(calls.found(&x), [at("198.51.100.4:44442")], "where the last look's record says it is");
         #[cfg(feature = "chia-read")]
-        assert_eq!(calls.known_at(&x), [at("198.51.100.4:44442"), at("203.0.113.7:44442")], "and then where it was last named, each once");
+        assert_eq!(calls.known_at(&x), [at("198.51.100.4:44442"), at("203.0.113.7:44442")], "and then where it was last named");
         // An earlier one that no look has seen: the computer may be back with
         // its clock put back. One call, and that record is known from then on.
         assert_eq!(look(&calls, &x, record(50), late + 14 * MIN), Some(how("a")));
@@ -765,6 +784,78 @@ mod tests {
         for (step, found) in [record(50), record(200), record(100)].into_iter().enumerate() {
             assert_eq!(look(&calls, &x, found, late + (step as u32 + 16) * MIN), None);
         }
+    }
+
+    /// One room names a computer by its id alone, and another, whose pass the
+    /// player has just pasted, with its addresses, for less than half a minute.
+    /// Whichever comes first, the addresses are kept until others come, for its
+    /// calls and for the holds of a knock.
+    #[test]
+    fn the_addresses_that_a_computer_was_named_with_are_kept_until_others_come() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        let by_its_id = |room: &str| How { addrs: Vec::new(), ..how(room) };
+        let moved = || How { addrs: vec!["203.0.113.9:44442".to_string(), "198.51.100.4:44442".to_string(), "no address".to_string()], ..how("c") };
+        // What a call that a look begins goes by now.
+        let called_with = |now| look(&calls, &x, Look::Read(None), now).expect("no call has gone unanswered yet");
+        calls.ask(x, late, false, || by_its_id("a"));
+        assert_eq!(called_with(late + S), by_its_id("a"));
+        // The pass's room is taken at once, and the other one, half a minute
+        // later, does not take its addresses away.
+        calls.ask(x, late + 2 * S, false, || how("b"));
+        calls.ask(x, late + 3 * S, false, || by_its_id("a"));
+        assert_eq!(called_with(late + 4 * S), how("b"));
+        calls.ask(x, late + 40 * S, false, || by_its_id("a"));
+        assert_eq!(called_with(late + 41 * S), how("a"));
+        // Others take their place, half a minute after the last.
+        calls.ask(x, late + 50 * S, false, moved);
+        assert_eq!(called_with(late + 51 * S), how("a"));
+        calls.ask(x, late + 70 * S, false, moved);
+        assert_eq!(called_with(late + 71 * S), moved());
+        // A knock's holds go where its record says it is and then to these,
+        // each once.
+        look(&calls, &x, record(100), late + 72 * S);
+        #[cfg(feature = "chia-read")]
+        assert_eq!(calls.known_at(&x), [at("198.51.100.4:44442"), at("203.0.113.9:44442")]);
+        #[cfg(feature = "chia-read")]
+        assert!(calls.known_at(&node(2)).is_empty(), "nobody has named that one");
+    }
+
+    /// Where nobody names a computer for long the looks for it stop. Whether it
+    /// has come back meanwhile nobody knows then, so it is called once when it
+    /// is named again.
+    #[test]
+    fn a_computer_that_is_named_again_after_the_looks_had_stopped_is_called_once() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x, y) = (start + 20 * MIN, node(1), node(2));
+        let ask = |target, now| calls.ask(target, now, false, || how("a"));
+        for target in [x, y] {
+            ask(target, late);
+            look(&calls, &target, record(100), late + S);
+            in_vain(&calls, &target, late + 40 * S);
+            assert_eq!(ask(target, late + MIN), None);
+        }
+        // The room it was named in is gone, as one the player has left, and
+        // another names it soon after: that is no news.
+        calls.passed_over(&x, late + 2 * MIN, false);
+        assert_eq!(ask(x, late + 3 * MIN), None);
+        // Nobody has named it for long, time after time.
+        for minute in [14, 18, 22] {
+            calls.passed_over(&x, late + minute * MIN, true);
+        }
+        assert_eq!([ask(x, late + 23 * MIN), ask(y, late + 23 * MIN)], [Some(Why::Due), None]);
+        in_vain(&calls, &x, late + 24 * MIN);
+        assert_eq!(ask(x, late + 24 * MIN + S), None);
+        assert_eq!(look(&calls, &x, record(100), late + 25 * MIN), None);
+        // One that no look was for yet is called until one was, as ever.
+        let z = node(3);
+        ask(z, late + 30 * MIN);
+        in_vain(&calls, &z, late + 31 * MIN);
+        calls.passed_over(&z, late + 60 * MIN, true);
+        in_vain(&calls, &z, late + 62 * MIN);
+        assert_eq!(ask(z, late + 63 * MIN), Some(Why::Due));
     }
 
     #[test]
@@ -997,7 +1088,7 @@ mod tests {
         assert_eq!(due(late + 13 * S), [node(2), node(3)]);
         calls.looks(&node(2), late + 13 * S);
         // The third is linked by now: it is passed over, which takes no turn.
-        calls.passed_over(&node(3), late + 14 * S);
+        calls.passed_over(&node(3), late + 14 * S, false);
         assert!(due(late + 24 * S).is_empty(), "nobody is due before the half minute is over");
         // Half a minute after each one's look it is due again: the one that
         // waited longest first.
@@ -1005,7 +1096,7 @@ mod tests {
         assert_eq!(due(late + 45 * S), [node(1), node(2), node(3)]);
         // After an hour of waiting the looks come every four minutes.
         for target in [node(1), node(2), node(3)] {
-            calls.passed_over(&target, late + 61 * MIN);
+            calls.passed_over(&target, late + 61 * MIN, false);
         }
         assert!(due(late + 64 * MIN).is_empty());
         assert_eq!(due(late + 65 * MIN + S).len(), 3);
@@ -1016,7 +1107,7 @@ mod tests {
         calls.looks(&node(1), late + 67 * MIN);
         calls.looked(&node(1), record(200), late + 67 * MIN);
         for target in [node(2), node(3)] {
-            calls.passed_over(&target, late + 67 * MIN);
+            calls.passed_over(&target, late + 67 * MIN, false);
         }
         assert_eq!(due(late + 67 * MIN + 31 * S), [node(1)]);
     }
@@ -1117,5 +1208,6 @@ mod tests {
         assert_eq!(Times::by(Some("60"), false), Times::REAL, "the real DHT");
         let fast = Times::by(Some(" 60 "), true);
         assert_eq!((fast.fresh, fast.lost, fast.look, fast.look_later, fast.again), (15 * S, 15 * S, S / 2, 4 * S, MIN));
+        assert_eq!((fast.named_for, fast.kept_for, fast.how_for), (10 * S, 2 * MIN, S / 2));
     }
 }
