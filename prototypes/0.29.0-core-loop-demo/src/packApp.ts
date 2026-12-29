@@ -19,28 +19,28 @@
 
 import { JACK } from './arms';
 import type { Held } from './arms';
-import { MANY_CRATES, staysWords, wasWithThem, withThem } from './armsBar';
+import { staysWords, wasWithThem, withThem } from './armsBar';
 import { waitsThere } from './cloneTrip';
 import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
 import { crates, subscribeCrates } from './cratesDoc';
 import { mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
-import type { FindSpot, NotOut } from './cratesHere';
-import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, owesLine } from './cratePanel';
+import type { FindSpot } from './cratesHere';
+import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, outRefusal, owesLine } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { whereToDig } from './digSites';
 import { drawerTitle } from './drawers';
 import { emptyDrawer, ownDrawers } from './drawersHere';
 import { freightWords, goesTo } from './freight';
 import { takenAlong } from './freightHere';
-import { cargoList, partsIn, type Cargo } from './cargo';
-import { CAN_HOLDS, contentsOf, fullness } from './gasCan';
+import { partsIn, type Cargo } from './cargo';
+import { CAN_HOLDS, contentsOf, fluidsIn, fullness, goodsList } from './gasCan';
 import { anyMaterials } from './moduleBuild';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
-import { ORES, noOre, oreList, oreTotal } from './ore';
+import { ORES, listed, noOre, oreList, oreTotal, upper } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
 import type { Waiting } from './orePack';
@@ -106,14 +106,6 @@ export interface PackPage {
   refused: string;
 }
 
-/** Why no crate was put out, 🛢️ no gas can, 🎁 no sack, 🤝 or no mat. */
-export const outRefusal = (why: NotOut, what: string): string => ({
-  coming: 'This room is still coming in: try again in a moment.',
-  bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
-  many: MANY_CRATES,
-  'no floor': what === 'mat' ? 'There is no free floor for a mat that both of you can get to.' : `There is no free floor for a ${what} here.`,
-}[why]);
-
 /** A box around all there is to one of them. */
 const box = (title: string, parts: readonly string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${panelLine(title, 'color:#f0c060;')}${parts.join('')}</div>`;
 const insideLine = (crate: Crate): string => panelLine(oreTotal(crate.ore) > 0 ? `${contentsOf(crate)}.` : 'It is empty.', 'color:#e0e2ee;');
@@ -160,9 +152,10 @@ const payCard = ({ earned, pack }: PackPage): string => box('<b>WHAT YOU EARNED 
 
 /** 🏷️ What others paid the player here. */
 const paidCard = ({ paid, pack }: PackPage): string => box('<b>PAID FOR YOUR GOODS</b>', [
-  panelLine(`${cargoList(paid)}.`, 'color:#e0e2ee;'), panelLine('Others bought from your crates here.'),
+  panelLine(`${goodsList(paid)}.`, 'color:#e0e2ee;'), panelLine('Others bought from you here.'),
   anyMaterials(partsIn(paid)) ? panelLine('Building materials go into crates of your own that stand on the floor here.') : '',
-  packRoom(pack) > 0 || anyMaterials(partsIn(paid)) ? panelButton('TAKE IT', 'empty:paid') : panelLine('Your pack is full.', PANEL_BAD),
+  fluidsIn({ ore: paid }).length > 0 ? panelLine(`🛢️ ${upper(listed(fluidsIn({ ore: paid }).map(({ name }) => name)))} ${fluidsIn({ ore: paid }).length > 1 ? 'go' : 'goes'} into gas cans of your own here.`) : '',
+  packRoom(pack) > 0 || anyMaterials(partsIn(paid)) || fluidsIn({ ore: paid }).length > 0 ? panelButton('TAKE IT', 'empty:paid') : panelLine('Your pack is full.', PANEL_BAD),
 ]);
 
 /** 🧬 What the player had in their pack as they beamed out of here… */

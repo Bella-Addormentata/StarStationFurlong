@@ -10,6 +10,7 @@ import { canPlate, gasCanPanelHtml, insideBars, unitsAt } from './gasCanPanel';
 import type { GasCanState } from './gasCanPanel';
 import { noOre } from './ore';
 import { TANKS_LOCK_REFUSAL } from './routeParts';
+import type { Deal } from './stallPanel';
 
 const ann = { key: 'ann-key', name: 'Ann' };
 const bo = { key: 'bo-key', name: 'Bo' };
@@ -22,7 +23,9 @@ const tanks = (has: Partial<Record<Fluid, number>> = {}, more: Partial<Record<Fl
   FLUIDS.map(({ kind }) => ({ kind, has: has[kind] ?? 0, holds: has[kind] === undefined ? 0 : 2000, out: has[kind] ?? 0, room: has[kind] === undefined ? 0 : 2000 - has[kind], ...more[kind] }));
 /** Ann at an empty can of Ann’s own, in a module without tanks; as much fits as `over.fits` says. */
 const at = (over: Partial<GasCanState> = {}): GasCanState =>
-  ({ can: can(), me: ann.key, tanks: tanks(), edits: true, beside: [], fits: () => 0, left: Infinity, part: 'all', refused: '', people: [], stops: [], lift: false, away: false, ...over });
+  ({ can: can(), me: ann.key, tanks: tanks(), edits: true, beside: [], fits: () => 0, left: Infinity, part: 'all', refused: '', people: [], stops: [], lift: false, away: false, deals: [], ...over });
+/** 20 oxygen for each ice, of which the player can buy all. */
+const sale = { listing: { good: 'oxygen', price: { good: 'ice', pay: 1, for: 20 }, least: 20, id: 'abcdefghij-1', rev: 1 }, left: 400, there: 400, most: 400, needs: null } as Deal;
 /** So much of each goes in out of the tanks, comes out into them, and goes over into other cans. */
 const fits = (goes: Partial<Record<Fluid, number>>, comes: Partial<Record<Fluid, number>> = {}, over: Record<string, number> = {}): GasCanState['fits'] =>
   (way, kind, other) => (other ? over[other] : (way === 'in' ? goes : comes)[kind]) ?? 0;
@@ -36,6 +39,11 @@ describe('the plate on a can', () => {
   it('says what is in it, and under that whose it is and who else it is for', () => {
     expect([canPlate(can()), canPlate(can({ hydrogen: 1000 }, bo)), canPlate(can({ carbondioxide: 7 }, ann, { opens: 'all' })), canPlate(can({ oxygen: 5, water: 2 }))]).toEqual([
       ['EMPTY', 'ANN'], ['1,000 HYDROGEN', 'BO'], ['7 CO₂', 'ANN, FOR EVERYBODY'], ['5 OXYGEN AND 2 WATER', 'ANN']]);
+  });
+
+  it('🏷️ says what somebody asks for it', () => {
+    const oxygen = can({ oxygen: 400 }, ann, { opens: [bo] });
+    expect([canPlate(oxygen, [sale]), canPlate(can({ oxygen: 400 }, ann, { to: { ...moon, at: 9 } }), [sale])]).toEqual([['400 OXYGEN', 'ANN, 20 O2 FOR 1 ICE'], ['TO MOON BASE', '400 OXYGEN, FROM ANN']]);
   });
 
   it('📮 says where it goes first, until it is there', () => {
@@ -154,5 +162,15 @@ describe('what else can be done with it', () => {
 
   it('says why nothing came of a button', () => {
     expect(words({ refused: 'Not now.' })).toContain('Not now. WHO CAN OPEN IT');
+  });
+});
+
+describe('🏷️ one whose owner sells what is in it', () => {
+  it('has a button for others to buy it, tells its owner so, and is open for their friends', () => {
+    const of = (me: typeof ann, more: Partial<CrateLabel> = {}) => ({ can: can({ oxygen: 400 }, ann, more), me: me.key, deals: [sale] });
+    expect(buttons(of(bo)).filter((what) => what.startsWith('buy:'))).toEqual([20, 200, 400].map((n) => `buy:abcdefghij-1:1:${n} oxygen for ${n / 20} ice`));
+    expect(words(of(ann))).toContain('FOR SALE: 1 ice for each 20 oxygen. 400 left. Others buy it here without you. To change that, go to MARKET on a computer desk. Once a friend of yours can open this gas can, it is kept for them');
+    expect(words(of(ann, { opens: 'all' }))).toContain('Everybody can open this gas can, so nobody has to pay for it.');
+    expect(words(of(bo, { opens: [bo] }))).not.toContain('FOR SALE');
   });
 });

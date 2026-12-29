@@ -549,7 +549,10 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
     const crate = crateOf(id);
     showCrate(piece, crate, crate && offersAt(crate));
   },
-  "gas-can": (piece, id) => showCan(piece, crateOf(id)),
+  "gas-can": (piece, id) => {
+    const can = crateOf(id);
+    showCan(piece, can, can && offersAt(can));
+  },
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
@@ -8545,6 +8548,7 @@ export class World {
         left: cargoLeft,
         people: () => this.peopleToName(),
         stops: stopsHere,
+        find: (item) => spotFacingPlayer(this, item, at),
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),

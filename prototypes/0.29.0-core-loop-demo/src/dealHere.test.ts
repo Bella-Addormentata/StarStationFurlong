@@ -1,6 +1,7 @@
 // dealHere.ts: buying at a crate without its owner, what they are paid, and how the listing follows.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import { Trader, at, some } from './dealTestKit';
 import { bayOf } from './racks';
 import type { Signed } from './market';
@@ -54,11 +55,11 @@ describe('buying at a crate', () => {
     await round();
     expect(ben.offers(crate)).toEqual([]);
     ann.list({ good: 'iron', units: 30, against: 'copper', pay: 1, each: 5, least: 10 }, 1);
-    // What is in another room, what somebody only looks for, and gas are not for sale here.
+    // What is in another room, and what somebody only looks for, is not for sale here.
     ann.as(({ market }) => {
       const { listOnBoard } = ann.game.market;
       const terms = { side: 'sell' as const, good: 'silica' as const, units: 9, price: market.priceOf('copper', 1, 1), least: 1, ...at('store') };
-      for (const other of [{ ...at('attic') }, { side: 'want' as const }, { good: 'oxygen' as const }, { price: market.priceOf('hydrogen', 1, 1) }]) expect(listOnBoard({ ...terms, ...other }, 1)).toMatchObject({ ok: true });
+      for (const other of [{ ...at('attic') }, { side: 'want' as const }]) expect(listOnBoard({ ...terms, ...other }, 1)).toMatchObject({ ok: true });
       // Nor what nobody could carry.
       expect(listOnBoard({ ...terms, units: 100, least: 100 }, 1)).toMatchObject({ ok: true });
     });
@@ -160,18 +161,122 @@ describe('buying at a crate', () => {
   });
 });
 
+describe('🛢️ what goes into tanks', () => {
+  it('is bought at a gas can, and poured over into one of the buyer’s own', async () => {
+    const [can, other] = [ann.can({ oxygen: 300 }), ann.can({ oxygen: 900 })];
+    ann.crate({ ice: 9 });
+    ann.list({ good: 'oxygen', units: 1200, against: 'ice', pay: 1, each: 20, least: 100 });
+    await round();
+    ben.carry({ ice: 50 });
+    // (Ben has no can here yet, only one with water in it, and one that is for a friend.)
+    const [water, friends] = [ben.can({ water: 5 }), ben.can({}, [{ key: 'cleo-key', name: 'Cleo' }])];
+    const needs = () => ben.as(({ deal, cratesDoc }) => deal.offersAt(cratesDoc.crateOf(can)!).map(deal.needsOwn));
+    expect([ben.offers(can), needs()]).toEqual([['1200 oxygen for 1 ice each 20, buys 0'], ['can']]);
+    expect(await ben.buy(can, 100)).toBe('gone');
+    const own = ben.can();
+    // (What is poured from can to can aboard a ship weighs as much as before, but the ice doesn't.)
+    expect([ben.offers(can), needs(), ben.offers(can, 7)]).toEqual([['1200 oxygen for 1 ice each 20, buys 1000'], [null], ['1200 oxygen for 1 ice each 20, buys 140']]);
+    expect(await ben.buy(can, 400)).toMatchObject({ got: { oxygen: 400 }, paid: { ice: 20 } });
+    // It comes out of that can first, and then out of her next.
+    expect([ben.inCrate(own), ben.inCrate(can), ben.inCrate(other), ben.pack()]).toEqual([{ oxygen: 400 }, {}, { oxygen: 800 }, { ice: 30 }]);
+    expect([ben.inCrate(water), ben.inCrate(friends)]).toEqual([{ water: 5 }, {}]);
+    // His can takes 600 more. With another one he can buy more at once than a can holds.
+    expect(ben.offers(other)).toEqual(['800 oxygen for 1 ice each 20, buys 600']);
+    const next = ben.can();
+    ben.carry({ ice: 40 });
+    expect(await ben.buy(other, 780)).toMatchObject({ got: { oxygen: 780 }, paid: { ice: 39 } });
+    expect([ben.inCrate(own), ben.inCrate(next), ben.offers(other)]).toEqual([{ oxygen: 1000 }, { oxygen: 180 }, []]);
+    ann.meet(ben);
+    expect([paid(ann), ann.inCrate(other)]).toEqual([{ ice: 59 }, { oxygen: 20 }]);
+  });
+
+  it('pays for something, too, and waits for the seller to have a can for it', async () => {
+    const crate = ann.crate({ iron: 30 });
+    ann.list({ good: 'iron', units: 30, against: 'hydrogen', pay: 50, each: 1 });
+    const gas = ann.can({ carbondioxide: 40 });
+    const co2 = ann.list({ good: 'carbondioxide', units: 40, against: 'hydrogen', pay: 20, each: 1 });
+    await round();
+    const [one, two] = [ben.can({ hydrogen: 700 }), ben.can({ hydrogen: 400 })];
+    expect(ben.offers(crate)).toEqual(['30 iron for 50 hydrogen each 1, buys 22']);
+    expect(await ben.buy(crate, 16)).toMatchObject({ got: { iron: 16 }, paid: { hydrogen: 800 } });
+    expect([ben.pack(), ben.inCrate(one), ben.inCrate(two)]).toEqual([{ iron: 16 }, {}, { hydrogen: 300 }]);
+    // One gas for another needs a can for each: here it is the one that is empty by now.
+    expect(ben.offers(gas)).toEqual(['40 carbondioxide for 20 hydrogen each 1, buys 15']);
+    expect(await ben.buy(gas, 15, { id: co2 })).toMatchObject({ got: { carbondioxide: 15 }, paid: { hydrogen: 300 } });
+    expect([ben.inCrate(one), ben.inCrate(two), ben.offers(gas)]).toEqual([{ carbondioxide: 15 }, {}, ['25 carbondioxide for 20 hydrogen each 1, buys 0']]);
+    // 1,100 hydrogen in the tills are as much aboard a ship as 55 units of ice, and not 1,100 of them.
+    const load = () => ben.as(({ cratesDoc }) => [cratesDoc.unitsInCrates(), cratesDoc.allInCrates().hydrogen ?? 0, cratesDoc.loadInCans()]);
+    expect(load()).toEqual([14 + 40 + 55, 0, 40 + 55]);
+    ann.meet(ben);
+    expect([paid(ann), await ann.as(({ deal }) => deal.fetchPaid())]).toMatchObject([{ hydrogen: 1100 }, { rest: { hydrogen: 1100 } }]);
+    const [hers, next] = [ann.can(), ann.can({ hydrogen: 950 })];
+    expect(await ann.as(({ deal }) => deal.fetchPaid())).toMatchObject({ took: { hydrogen: 1050 }, rest: { hydrogen: 50 } });
+    expect([ann.inCrate(hers), ann.inCrate(next), paid(ann)]).toEqual([{ hydrogen: 1000 }, { hydrogen: 1000 }, { hydrogen: 50 }]);
+    // (None of it was ever in anybody's pack.)
+    expect([ann.pack(), ben.pack()]).toEqual([{}, { iron: 16 }]);
+  });
+
+  it('is never in a crate, nor building materials in a gas can', async () => {
+    const [can, crate] = [ann.can({ water: 30 }), ann.crate({ beam: 30 })];
+    for (const good of ['water', 'beam'] as const) ann.list({ good, units: 30, against: 'ice', pay: 1, each: 1 });
+    await round();
+    ben.carry({ ice: 30 });
+    const buys = () => [...ben.offers(can), ...ben.offers(crate)].map((offer) => offer.split(', ')[1]);
+    ben.can();
+    expect(buys()).toEqual(['buys 30', 'buys 0']);
+    ben.as(({ furnitureDoc, cratesDoc }) => furnitureDoc.deleteFurnitureItem(cratesDoc.crates().find(({ label }) => label.by.key === ben.key)!.id));
+    ben.crate({});
+    expect(buys()).toEqual(['buys 0', 'buys 30']);
+  });
+
+  it('is in both cans again after the room lost what the buyer did, and told to the board as what it went for', async () => {
+    const can = ann.can({ water: 50 });
+    ann.list({ good: 'water', units: 50, against: 'ice', pay: 1, each: 1 });
+    await open(ann);
+    await round();
+    ben.carry({ ice: 30 });
+    const own = ben.can();
+    const before = Y.encodeStateAsUpdate(ben.rooms.get('store')!);
+    expect(await ben.buy(can, 30)).toMatchObject({ got: { water: 30 } });
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, before);
+    ben.rooms.set('store', doc);
+    ben.enter('store');
+    expect([ben.inCrate(can), ben.inCrate(own), ben.pack()]).toEqual([{ water: 50 }, {}, {}]);
+    ben.tend();
+    await pass(1);
+    expect([ben.inCrate(can), ben.inCrate(own), ben.offers(can)]).toEqual([{ water: 20 }, { water: 30 }, ['20 water for 1 ice each 1, buys 0']]);
+    await round();
+    expect([paid(ann), mine(ann), ann.as(({ marks }) => marks.stockHere())]).toEqual([{ ice: 30 }, ['open 20'], [{ kind: 'water', units: 20 }]]);
+    expect(await ben.buy(can, 20)).toBe('gone');
+    ben.carry({ ice: 20 });
+    expect(await ben.buy(can, 20)).toMatchObject({ got: { water: 20 }, paid: { ice: 20 } });
+    await round();
+    expect([mine(ann), [...ann.game.sales.values()]]).toMatchObject([['sold'], [{ good: 'water', units: 20, against: 'ice', cost: 20 }]]);
+  });
+});
+
+/** Somebody at the panel of a crate or a gas can here. `spot`: where there is room for one of their own. */
+async function atPanel(who: Trader, id: string, spot: { x: number; z: number } | null = null) {
+  const { createCrateUI } = await who.as(() => import('./crateUI'));
+  const { createGasCanUI } = await who.as(() => import('./gasCanUI'));
+  let on: ((e: unknown) => Promise<void>) | undefined;
+  const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
+  vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
+  const ui = who.as(() => (id.startsWith('can-') ? createGasCanUI : createCrateUI)({
+    itemId: id, left: () => Infinity, people: () => [], stops: () => [], find: () => spot, editsRoom: () => false, stays: () => 'shut', pickUp: () => undefined,
+  }));
+  who.as(() => ui.mount({ appendChild: () => undefined } as unknown as HTMLElement));
+  const press = (what: string) => who.as(() => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }));
+  return { panel, ui, press };
+}
+
 it('is bought at the crate’s own panel, which says so when it is not for sale like that any more', async () => {
   const crate = ann.crate({ iron: 30 });
   const id = ann.list({ good: 'iron', units: 20, against: 'copper', pay: 1, each: 2 });
   await round();
   ben.carry({ copper: 8 });
-  const { createCrateUI } = await ben.as(() => import('./crateUI'));
-  let on: ((e: unknown) => Promise<void>) | undefined;
-  const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
-  vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = ben.as(() => createCrateUI({ itemId: crate, left: () => Infinity, people: () => [], stops: () => [], editsRoom: () => false, stays: () => 'shut', pickUp: () => undefined }));
-  ben.as(() => ui.mount({ appendChild: () => undefined } as unknown as HTMLElement));
-  const press = (what: string) => ben.as(() => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }));
+  const { panel, ui, press } = await atPanel(ben, crate);
   expect(panel.innerHTML).toContain(`data-press="buy:${id}:1:10 iron for 5 copper"`);
   expect(panel.innerHTML).toContain('BUY 16 IRON ORE FOR 8 COPPER ORE');
   await press(`buy:${id}:1:10 iron for 5 copper`);
@@ -189,6 +294,36 @@ it('is bought at the crate’s own panel, which says so when it is not for sale 
   done();
   await late;
   expect(ben.pack()).toEqual({ iron: 12, copper: 2 });
+});
+
+it('🛢️ is bought at a gas can’s panel, which puts down a can for whoever has none', async () => {
+  const can = ann.can({ oxygen: 1000 });
+  const id = ann.list({ good: 'oxygen', units: 1000, against: 'ice', pay: 1, each: 20 });
+  await round();
+  ben.carry({ ice: 8 });
+  const full = await atPanel(ben, can);
+  await full.press('own:can');
+  expect(full.panel.innerHTML).toContain('There is no free floor for a gas can here.');
+  const { panel, ui, press } = await atPanel(ben, can, { x: 5, z: 5 });
+  expect([panel.innerHTML.includes('PUT DOWN A GAS CAN OF YOUR OWN'), panel.innerHTML.includes('BUY')]).toEqual([true, false]);
+  await press('own:can');
+  const cans = () => ben.as(({ cratesDoc }) => cratesDoc.crates().filter((one) => one.label.by.key === ben.key).map((one) => [one.stands, some(one.ore)]));
+  expect([cans(), panel.innerHTML.includes('PUT DOWN')]).toEqual([[[true, {}]], false]);
+  await press(`buy:${id}:1:160 oxygen for 8 ice`);
+  expect([cans(), ben.pack(), ben.inCrate(can), panel.innerHTML.includes('not for sale like that')]).toEqual([[[true, { oxygen: 160 }]], {}, { oxygen: 840 }, false]);
+  await press(`buy:${id}:1:160 oxygen for 8 ice`);
+  expect(panel.innerHTML).toContain('not for sale like that');
+  await press('part:tenth');
+  expect(panel.innerHTML).not.toContain('not for sale like that');
+  // What a building material needs is a crate, at a crate.
+  const crate = ann.crate({ beam: 5 });
+  ann.list({ good: 'beam', units: 5, against: 'oxygen', pay: 20, each: 1 });
+  await round();
+  ui.unmount();
+  const next = await atPanel(ben, crate, { x: 2, z: 5 });
+  expect(next.panel.innerHTML).toContain('PUT DOWN A CRATE OF YOUR OWN');
+  await next.press('own:crate');
+  expect(next.panel.innerHTML).toContain('BUY 5 STEEL BEAMS FOR 100 OXYGEN');
 });
 
 it('is not of what is for a friend, and MARKET sees only what is left', async () => {

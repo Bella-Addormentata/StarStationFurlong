@@ -206,10 +206,21 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
   return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
 }
 
+/** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
+export type Sight = Readonly<Record<'eye' | 'anchor', { x: number; z: number }>>;
+/** What stands this near to the line between the two is in their way, m. */
+const IN_THE_WAY = 1;
+function isInTheWay({ eye, anchor }: Sight, { x, z }: { x: number; z: number }): boolean {
+  const [dx, dz] = [anchor.x - eye.x, anchor.z - eye.z];
+  const along = Math.max(0, Math.min(1, ((x - eye.x) * dx + (z - eye.z) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - eye.x - along * dx, z - eye.z - along * dz) < IN_THE_WAY;
+}
+
 /** The same for a piece that is as wide as it is deep: close by if there is room, and with
- *  its front to the player. */
-export function spotFacingPlayer(world: World, item: FurnitureItem): SpawnSpot | null {
-  const spot = findSpawnSpot(world, item, CLOSE_BY);
+ *  its front to the player. `sight`: and, if there is any other spot, not in front of what they are at. */
+export function spotFacingPlayer(world: World, item: FurnitureItem, sight?: Sight): SpawnSpot | null {
+  const aside = sight ? findSpawnSpot(world, item, CLOSE_BY, { ok: (at) => !isInTheWay(sight, at) }) : null;
+  const spot = aside ?? findSpawnSpot(world, item, CLOSE_BY);
   const front = FURNITURE_DEFS[item.kind].device?.front;
   if (!spot || !front) return spot;
   const p = world.getPlayer().getPosition();
