@@ -4,12 +4,12 @@
  * offer? perhaps we should include a filter option for trading material only located at certain
  * locations?", "should we use ticker abbreviations like O2, CO2, H, H2O etc?").
  *
- * Three pages. GOODS has a line for each good, and behind it what is listed of that, each with its
- * place and how one gets there; two filters say from where, and whether for sale or wanted. SELL
- * lists what the player has in their crates and cans in this room, or what they look for. MINE has
- * what they listed, to change it or take it back. The little chart icon opens what a good went for so far
- * (crtMarketPrices.ts; Dorkmo: "maybe we could add a little chart icon to open the market price history graph
- * of the good").
+ * Four pages. GOODS has a line for each good, and behind it what is listed of that, each with its
+ * place and how one gets there; two filters say from where, and whether for sale or wanted. 📋 JOBS has
+ * what is to be brought from one station to another (crtMarketJobs.ts). SELL lists what the player has in
+ * their crates and cans in this room, or what they look for. MINE has what they listed, to change it or
+ * take it back. The little chart icon opens what a good went for so far (crtMarketPrices.ts; Dorkmo: "maybe
+ * we could add a little chart icon to open the market price history graph of the good").
  *
  * What is on the board, and how it gets there, is marketBoard.ts's; what the pages make of it is
  * marketList.ts's. The trade itself is made at the crate: nothing here moves any goods.
@@ -18,8 +18,6 @@
  */
 
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
-import { setBlocked } from './chatRooms';
-import { contactFingerprint, getContact } from './contacts';
 import { getIdentityPub } from './keypair';
 import {
   GOODS, MOST_OPEN, asListing, goodOf, isOpen, listingKey, priceOf, termsProblem,
@@ -30,16 +28,19 @@ import {
 } from './marketBoard';
 import {
   REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes, payFor,
-  placeName, placeWords, priceWords, span, titleOf, type Filter, type Row,
+  placeName, placeWords, priceWords, titleOf, type Row,
 } from './marketList';
-import { button, el, line, listOf, write, type Page } from './crtMarketParts';
+import { jobPage, jobsPage } from './crtMarketJobs';
+import { button, el, factsOf, line, listOf, stepper, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
+import { blockButton, placeButton, whoWords } from './crtMarketWho';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
 import { newSaleNo } from './marketSales';
 import { askFor, asksFor, myAskFor, sentFor } from './marketAsks';
 import { isSoldHere } from './dealHere';
 import { amountsOf, isFluid, mostAtOnce, tooMuch } from './stall';
-import { flightTo, spotHere, wayReader } from './marketWay';
+import { forgetFilterForTest, readFilter, setFilter } from './marketFilter';
+import { spotHere, tripWords, wayReader } from './marketWay';
 import { PIXEL_ADVANCE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 
 export interface CrtMarketDeps {
@@ -54,37 +55,6 @@ export interface CrtMarketApp {
 }
 
 // ── What there is to show ────────────────────────────────────────────────────
-
-const FILTER_KEY = 'ssf-market-filter';
-let filter: Filter | null = null;
-
-function readFilter(): Filter {
-  if (filter) return filter;
-  let kept: Partial<Filter> = {};
-  try {
-    kept = (JSON.parse(globalThis.localStorage.getItem(FILTER_KEY) ?? '{}') ?? {}) as Partial<Filter>;
-  } catch {
-    /* as at first */
-  }
-  filter = {
-    reach: REACHES.find((one) => one === kept.reach) ?? 'everywhere',
-    sides: SIDES.find((one) => one === kept.sides) ?? 'both',
-    places: Array.isArray(kept.places) ? kept.places.filter((id) => typeof id === 'string').slice(-MOST_PLACES) : [],
-  };
-  return filter;
-}
-
-/** So many stations fit into MY PLACES. */
-const MOST_PLACES = 50;
-
-function setFilter(changed: Partial<Filter>): void {
-  filter = { ...readFilter(), ...changed };
-  try {
-    globalThis.localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
-  } catch {
-    /* this session only */
-  }
-}
 
 /** All that is listed, each with where it is: worked out anew where something changed, and every few
  *  seconds, as the player and the ferries move. */
@@ -191,9 +161,9 @@ function ensureStyles(): void {
   document.head.appendChild(style);
 }
 
-const PAGES = ['goods', 'sell', 'mine'] as const;
+const PAGES = ['goods', 'jobs', 'sell', 'mine'] as const;
 type PageId = (typeof PAGES)[number];
-const PAGE_WORDS: Record<PageId, string> = { goods: 'GOODS', sell: 'SELL', mine: 'MINE' };
+const PAGE_WORDS: Record<PageId, string> = { goods: 'GOODS', jobs: 'JOBS', sell: 'SELL', mine: 'MINE' };
 
 /** So many listings of one good are shown at first, and with each MORE. */
 const SHOWN = 50;
@@ -259,6 +229,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   /** On GOODS: the good whose listings are up, and which of them. */
   let good: GoodKind | null = null;
   let open: string | null = null;
+  /** 📋 On JOBS: the one that is up, by its key. */
+  let job: string | null = null;
   /** The good whose past prices are up, in what, and the page that they were opened from. */
   let prices: { good: GoodKind; against: GoodKind | null; from: () => Page } | null = null;
   let draft = newDraft();
@@ -276,10 +248,17 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
   };
   const go = (id: PageId): void => {
-    [at, good, open, prices] = [id, null, null, null];
+    [at, good, open, prices, job] = [id, null, null, null, null];
     if (id !== 'mine') said = '';
-    turn(id === 'goods' ? goodsPage : id === 'sell' ? sellPage : minePage);
+    turn({ goods: goodsPage, jobs: allJobs, sell: sellPage, mine: minePage }[id]);
   };
+  /** 📋 What there is to bring. */
+  const allJobs = (): Page => jobsPage({
+    refresh, empty: boardWords, open: (key) => {
+      job = key;
+      turn(() => jobPage(key, { back, refresh }));
+    },
+  });
 
   /** The little chart icon: what this good went for so far, in that one, or in whichever it went for the most
    *  often. */
@@ -294,18 +273,10 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     return b;
   };
 
-  /** A button that steps through some words, as SHOW does on a small monitor. */
-  const stepper = <T extends string>(all: readonly T[], words: Record<T, string>, now: () => T, pick: (one: T) => void) => {
-    const b = button('', () => {
-      pick(all[(all.indexOf(now()) + 1) % all.length]);
-      refresh();
-    });
-    return { box: b, show: () => write(b, `${words[now()]} ▸`) };
-  };
   const filters = () => {
     const [place, sides] = [
-      stepper(REACHES, REACH_WORDS, () => readFilter().reach, (reach) => setFilter({ reach })),
-      stepper(SIDES, SIDE_WORDS, () => readFilter().sides, (one) => setFilter({ sides: one })),
+      stepper(REACHES, REACH_WORDS, () => readFilter().reach, (reach) => { setFilter({ reach }); refresh(); }),
+      stepper(SIDES, SIDE_WORDS, () => readFilter().sides, (one) => { setFilter({ sides: one }); refresh(); }),
     ];
     return { box: line(place.box, sides.box), show: () => { place.show(); sides.show(); } };
   };
@@ -404,24 +375,10 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const key = open!;
     const box = el('div', 'crtk');
     const deal = el('div', 'crtk-head');
-    const facts = el('div', 'crtk-facts');
+    const facts = factsOf();
     const how = el('div', 'crtk-say');
-    const place = button('', () => {
-      const id = rowNow()?.at.placeId;
-      const { places } = readFilter();
-      if (id) setFilter({ places: places.includes(id) ? places.filter((one) => one !== id) : [...places, id].slice(-MOST_PLACES) });
-      refresh();
-    });
-    let sure = false;
-    const block = button('', () => {
-      const row = rowNow();
-      if (!sure || !row) sure = true;
-      else {
-        setBlocked(row.listing.seller, true);
-        back();
-      }
-      refresh();
-    });
+    const place = placeButton(() => rowNow()?.at, refresh);
+    const block = blockButton(() => rowNow()?.listing.seller, back, refresh);
     const mine = button('CHANGE IT IN MINE', () => go('mine'));
     const [bring, brings] = [el('div', 'crtk-say'), line()];
     /** Why the board didn't take what they asked for, and for which amounts there are buttons. */
@@ -446,7 +403,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       bring.hidden = !bring.textContent;
       brings.hidden = offer.length === 0;
     };
-    box.append(line(button('◂ BACK', back), deal), facts, how, bring, brings, line(place, block, mine));
+    box.append(line(button('◂ BACK', back), deal), facts.box, how, bring, brings, line(place.box, block.box, mine));
     const rowNow = (): Row | undefined => marketRows().find(({ listing }) => listingKey(listing) === key);
     const first = rowNow();
     if (first) noteLooked(first.listing);
@@ -454,24 +411,21 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       box,
       show() {
         const row = rowNow();
-        for (const one of [facts, bring, brings, place, block, mine]) one.hidden = !row;
+        for (const one of [facts.box, bring, brings, place.box, block.box, mine]) one.hidden = !row;
         write(deal, row ? dealWords(row.listing) : 'NOT ON THE BOARD ANY MORE');
         write(how, row ? howWords(row) : 'IT WAS SOLD, TAKEN BACK, OR IS OVER.');
         if (!row) return;
         const { listing, at: where } = row;
-        const [now, isMine, contact] = [Date.now(), listing.seller === getIdentityPub(), getContact(listing.seller)];
-        const rows: Array<[string, string]> = [
+        const [now, isMine] = [Date.now(), listing.seller === getIdentityPub()];
+        facts.show([
           ['PRICE', priceWords(listing)], ['PARTS', partsWords(listing)],
-          [listing.side === 'sell' ? 'SELLER' : 'BUYER', isMine ? 'YOU' : `${(contact?.name ?? listing.name).toUpperCase()} · ${contact ? 'YOUR CONTACT' : `KEY ${contactFingerprint(listing.seller)}`}`],
+          [listing.side === 'sell' ? 'SELLER' : 'BUYER', isMine ? 'YOU' : whoWords(listing.seller, listing.name)],
           ['PLACE', placeWords({ ...where, way: 'planet' })], ['UP FOR', leftWords(listing.until, now)],
           ...(listing.side === 'sell' ? [['SEEN', markWords(markOf(listing), listing, now) || 'NOT BY YOU YET'] as [string, string]] : []),
-        ];
-        while (facts.childElementCount > 2 * rows.length) facts.lastElementChild!.remove();
-        while (facts.childElementCount < 2 * rows.length) facts.append(el('span'));
-        rows.flat().forEach((text, i) => write(facts.children[i] as HTMLElement, text));
-        write(place, readFilter().places.includes(where.placeId) ? '★ TAKE OUT OF MY PLACES' : '☆ ADD TO MY PLACES');
-        write(block, sure ? 'SURE? HIDE ALL OF THEIRS, AND THEIR CHAT' : 'BLOCK THEM');
-        block.hidden = isMine;
+        ]);
+        place.show();
+        block.show();
+        block.box.hidden = isMine;
         mine.hidden = !isMine;
         showBring(row);
       },
@@ -489,11 +443,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const comes = isComing ? 'THE SELLER SENT IT THERE, AND IT MAY STILL BE ON ITS WAY. ' : '';
     if (way === 'here') return listing.side === 'sell' ? `${isComing ? 'THE SELLER SENT IT TO THIS ROOM, AND IT MAY STILL BE ON ITS WAY.' : 'IT IS IN THIS ROOM.'} ${heavy || `YOU BUY IT AT THE ${at}.`}` : `THEY WANT IT HERE, IN THIS ROOM.`;
     if (way === 'station') return `${isComing ? 'THE SELLER SENT IT TO THIS STATION, AND IT MAY STILL BE ON ITS WAY.' : 'IT IS ON THIS STATION. YOU CAN WALK THERE.'} ${trade}`;
-    if (way === 'ferry') return `${comes}A FERRY THAT CALLS HERE GOES THERE. ${trade}`;
-    if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
-    const trip = way === 'fly' ? flightTo(listing) : null;
-    if (way === 'unmapped') return `${comes}YOUR GAME DOES NOT KNOW THE WAY THERE. ASK THEM FOR A PASS. ${trade}`;
-    return `${comes}YOU NEED A SHIP.${trip ? ` THE FLIGHT TAKES ${trip.fuel} FUEL AND ${span(trip.takes)}${trip.waits >= 60_000 ? `, AND LEAVES IN ${span(trip.waits)}` : ''}.` : ''} ${trade}`;
+    return way === 'planet' ? tripWords(listing, way) : `${comes}${tripWords(listing, way)} ${trade}`;
   }
 
   // ── SELL ──
@@ -672,6 +622,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const { from } = prices;
       prices = null;
       turn(from);
+    } else if (job) {
+      job = null;
+      turn(allJobs);
     } else if (open) {
       open = null;
       turn(offersPage);
@@ -708,7 +661,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   return {
     escape() {
       if (at === 'goods' && good === null && !prices) return false;
-      if (at !== 'goods' && !prices) {
+      if (at !== 'goods' && !prices && !job) {
         draft = newDraft();
         go('goods');
       } else back();
@@ -725,7 +678,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 }
 
 export function forgetMarketAppForTest(): void {
-  filter = null;
+  forgetFilterForTest();
   looked = { of: [], at: -Infinity, rows: [] };
   askedAt = -Infinity;
 }

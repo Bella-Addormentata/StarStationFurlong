@@ -10,7 +10,7 @@ import { AMBER } from './crtDeskScreen';
 import { button, el, line, listOf, write, type Page } from './crtMarketParts';
 import type { GoodKind } from './market';
 import { boardState, boardUnread, salesOf, wentFor } from './marketBoard';
-import { amount, codeOf, span } from './marketList';
+import { agoWords, amount, codeOf } from './marketList';
 import { dotsOf, type Dot } from './marketSales';
 
 // ── What there is to draw ────────────────────────────────────────────────────
@@ -57,8 +57,6 @@ export function figure(n: number): string {
   const digits = n >= 100 ? 0 : n >= 10 ? 1 : n >= 1 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(Math.max(n, 1e-6))));
   return n === 0 ? '0' : n.toLocaleString('en-US', { maximumFractionDigits: digits });
 }
-
-const ago = (at: number, now: number): string => (now - at < 60_000 ? 'JUST NOW' : `${span(now - at)} AGO`);
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
@@ -144,7 +142,7 @@ export function pricesPage({ good, against }: { good: GoodKind; against: GoodKin
       box: row,
       show(dot) {
         write(deal, dealOf(dot));
-        write(when, ago(dot.at, Date.now()));
+        write(when, agoWords(dot.at, Date.now()));
       },
     };
   });
@@ -177,8 +175,8 @@ export function pricesPage({ good, against }: { good: GoodKind; against: GoodKin
       ticks.show(drawn.ticks);
       drawn.ticks.forEach((_, i) => { (ticks.box.children[i] as HTMLElement).style.bottom = `${(100 * i) / (drawn.ticks.length - 1)}%`; });
       dots.show(drawn.points);
-      write(first, ago(all[all.length - 1].at, now));
-      write(say, `${dealOf(at)}, WHICH IS ${figure(at.each * drawn.per)} · ${ago(at.at, now)}`);
+      write(first, agoWords(all[all.length - 1].at, now));
+      write(say, `${dealOf(at)}, WHICH IS ${figure(at.each * drawn.per)} · ${agoWords(at.at, now)}`);
       write(last, all.length === 1 ? 'THE ONLY SALE SO FAR.' : `${all.length} SALES. HALF OF THEM WENT FOR ${figure(drawn.middle)} OR LESS.`);
     },
   };

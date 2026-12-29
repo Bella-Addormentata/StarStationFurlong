@@ -60,6 +60,21 @@ describe("the market's board", () => {
     expect([ann.entries.size, shown(ann)]).toEqual([1, ['Ann 40']]);
   });
 
+  it('📋 has what else a player says of something in the order in which it was said, by whichever clocks', async () => {
+    await open(ann);
+    const said = (after: number, last?: { id: string; rev: number; from: number }): number => {
+      ann.run(() => ann.market.tellBoard({ brings: { owner: ben.key, sent: 1 } }, { after, last }));
+      return ann.run(() => Math.max(...ann.market.myEntries().map(({ from }) => from)));
+    };
+    const now = Date.now();
+    expect(said(0)).toBe(now);
+    expect(said(now + 60_000)).toBe(now + 60_001);
+    // Her own last word was signed by a clock that was ahead.
+    expect(said(0, { ...ann.run(() => ann.market.myEntries()[0]!), from: now + 120_000 })).toBe(now + 120_001);
+    // A clock that is hours ahead has the last word for that long, or everybody's would run away with it.
+    expect(said(now + 9 * 60 * 60_000)).toBe(now + 60 * 60_000);
+  });
+
   it('has what is left on a listing once some of it was sold, until the same day, and only if nobody changed it since', async () => {
     const id = idOf(list(ann));
     const left = (rev: number, units: number, sold = 40 - units) => ann.run(() => ann.market.relistLeft({ id, rev }, units, sold));

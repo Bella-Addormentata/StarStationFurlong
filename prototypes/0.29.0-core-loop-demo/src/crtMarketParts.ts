@@ -1,6 +1,6 @@
 /**
- * 🧩 What the pages of the MARKET app are made of (crtMarketApp.ts, crtMarketPrices.ts): elements, buttons,
- * and lists that keep each line for as long as what it is about is there.
+ * 🧩 What the pages of the MARKET app are made of (crtMarketApp.ts, crtMarketPrices.ts, crtMarketJobs.ts):
+ * elements, buttons, and lists that keep each line for as long as what it is about is there.
  */
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -53,6 +53,25 @@ export function listOf<T>(keyOf: (of: T) => string, make: (of: T) => Line<T>): {
         one.show(of);
         if (box.children[i] !== one.box) box.insertBefore(one.box, box.children[i] ?? null);
       });
+    },
+  };
+}
+
+/** A button that steps through some words, as SHOW does on a small monitor. */
+export function stepper<T extends string>(all: readonly T[], words: Record<T, string>, now: () => T, pick: (one: T) => void): { box: HTMLButtonElement; show(): void } {
+  const box = button('', () => pick(all[(all.indexOf(now()) + 1) % all.length]));
+  return { box, show: () => write(box, `${words[now()]} ▸`) };
+}
+
+/** Some facts, each with what it is about before it. */
+export function factsOf(): { box: HTMLDivElement; show(rows: ReadonlyArray<readonly [string, string]>): void } {
+  const box = el('div', 'crtk-facts');
+  return {
+    box,
+    show(rows) {
+      while (box.childElementCount > 2 * rows.length) box.lastElementChild!.remove();
+      while (box.childElementCount < 2 * rows.length) box.append(el('span'));
+      rows.flat().forEach((text, i) => write(box.children[i] as HTMLElement, text));
     },
   };
 }

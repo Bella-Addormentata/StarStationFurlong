@@ -1,9 +1,10 @@
 /** 🏷️ Four games, two of them one player's, in two rooms with crates and gas cans, that lose touch with each other
  *  now and then. In a random order their players put those down and away, move things in and out,
  *  list what is in them, change that and end it, keep some for a friend, buy from each other, fetch what
- *  they were paid, ask each other to send something, do that, take it to the other room, and are cut off in the middle of it. Once they have all heard from each other, no unit was lost and none came from
+ *  they were paid, ask each other to send something, do that, take it to the other room, and are cut off
+ *  in the middle of it. Once they have all heard from each other, no unit was lost and none came from
  *  nowhere, whoever bought has paid the price that the seller had signed, all of that got to the
- *  seller, and every game reads the same. */
+ *  seller, 📋 what is still to be brought is on the list, and every game reads the same. */
 
 import { appendFileSync } from 'node:fs';
 import * as Y from 'yjs';
@@ -12,11 +13,12 @@ import type { Cargo } from './cargo';
 import { CRATE_LIMIT, isCan, isCrate, isTill } from './crates';
 import { Trader, nameFrom, some } from './dealTestKit';
 import { fluidInfo, fluidsIn, type Fluid, type FluidInfo } from './gasCan';
-import { GOODS, isOpen, type GoodKind, type Listing, type Signed } from './market';
+import { GOODS, aboutOf, isOpen, type GoodKind, type Listing, type Signed } from './market';
 import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
 import { moreOre, noOre, oreTotal, type OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
-import { goesTo } from './freight';
+import { goesTo, wayOf } from './freight';
+import { isOnList, jobKey } from './marketJobs';
 import { isStock, keptIn, mostAtOnce } from './stall';
 
 const RUNS = Number(process.env.DEAL_RUNS ?? 40);
@@ -126,6 +128,8 @@ async function story(seed: number, log: string[]): Promise<void> {
     }
     log.push(`${who.name}${all.indexOf(who)} sends ${crate} to the ${place?.room ?? '-'}${why}: ${lists.map(({ id, units, good, sent }) => `${id} ${units} ${good}${sent ? ' there' : ''}`).join(', ')}`);
     if (lists.some(({ sent }) => sent)) note('sent with its price');
+    // 📋 (Not every time: a can that pays is on the list by itself.)
+    if (place && log.length % 4 > 0) who.as(({ jobs }) => jobs.setOnList(crate, true));
   };
   /** …and somebody takes it along, or, where there are too many already, back. */
   const take = async (who: Trader, id: string): Promise<boolean> => {
@@ -269,12 +273,21 @@ async function story(seed: number, log: string[]): Promise<void> {
         }
       }
     } else if (act === 6 && pick(2) === 0) {
-      const open = who.as(() => who.game.market.myEntries()).filter(isOpen);
+      const open = who.as(() => who.game.market.myEntries()).filter((entry) => isOpen(entry) && aboutOf(entry) === 'listing');
       if (open.length > 0) {
         const { id } = one(open);
         who.as(() => who.game.market.endListing(id, 'back'));
         log.push(`${name} ends ${id}`);
         note('ended');
+      }
+    } else if (act === 6) {
+      // 📋 One of theirs is off the list, from wherever they are.
+      const jobs = who.as(({ jobs }) => jobs.myJobs());
+      if (jobs.length > 0) {
+        const job = one(jobs);
+        who.as(({ jobs }) => jobs.takeOffList(job));
+        log.push(`${name} takes ${jobKey(job)} off the list`);
+        note('off the list');
       }
     } else if (act === 24) {
       // They ask for something else for it, or put more or less of it on sale.
@@ -434,6 +447,18 @@ async function story(seed: number, log: string[]): Promise<void> {
   };
   sumUp();
 
+  // 📋 What is still to be brought is on the list, where it stands, for each of them, and nothing else is.
+  // (There may be two of a crate that two players took while they were out of touch, and one of them there by now.)
+  const goes = new Map<string, string[]>();
+  const over = new Set(all.flatMap((who) => who.as(({ orePack }) => [...orePack.waysOver().keys()])));
+  for (const room of ROOMS) for (const { label, stands } of all[0]!.enter(room).as(({ cratesDoc }) => cratesDoc.crates())) if (stands && isOnList(label)) goes.set(wayOf(label), [...goes.get(wayOf(label)) ?? [], room]);
+  for (const who of all) {
+    const list = who.as(({ jobs }) => jobs.jobsNow());
+    expect([...new Set([...list.map(({ job }) => jobKey(job)), ...[...goes.keys()].filter((way) => over.has(way))])].sort(), 'the list').toEqual([...goes.keys()].sort());
+    for (const { job, at, has } of list) expect([goes.get(jobKey(job))!.includes(at.place.room), has?.name], `${jobKey(job)} in the ${at.place.room}`).toEqual([true, undefined]);
+  }
+  if (goes.size > 0) note('still to be brought');
+
   // Whoever bought has paid what the seller had signed, into the till for it.
   for (const room of ROOMS) {
     all[0]!.enter(room);
@@ -455,7 +480,7 @@ async function story(seed: number, log: string[]): Promise<void> {
   // (Less than a lot goes missing where some was sold in other lots, by what it had said before.)
   const spareOf = ({ rev, price }: Listing): number => (price.for - 1) * rev;
   for (const who of all) {
-    for (const entry of who.as(() => who.game.market.myEntries()).filter(({ id }) => !asks.has(id))) {
+    for (const entry of who.as(() => who.game.market.myEntries()).filter((entry) => aboutOf(entry) === 'listing' && !asks.has(entry.id))) {
       const [listing, sold, wanted] = [who.as(({ market }) => market.asListing(entry)), soldOf(entry.id), [...offered.get(entry.id)!]];
       if (listing) {
         expect(listing.sold, `sold of ${entry.id}`).toBe(sold);
@@ -518,6 +543,6 @@ describe('buying at the crate', () => {
 
   it('was tried in all these ways', () => {
     if (process.env.DEAL_LOG) appendFileSync(process.env.DEAL_LOG, `${JSON.stringify(did)}\n`);
-    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'a can for a pack', 'a pack for a can', 'a can for a can', 'poured over', 'put one of their own down', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed', 'asked for', 'sent as somebody asked', 'sent with its price', 'brought', 'a can that pays', 'bought where it was sent']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
+    for (const what of ['bought', 'bought, and cut off', 'fetched', 'fetched, and cut off', 'could not buy', 'building materials', 'building materials for others', 'a can for a pack', 'a pack for a can', 'a can for a can', 'poured over', 'put one of their own down', 'bought twice of one', 'bought beside a crate for a friend', 'changed', 'some left', 'some left of one that was changed', 'told what it went for', 'sold out', 'ended', 'owed', 'asked for', 'sent as somebody asked', 'sent with its price', 'brought', 'a can that pays', 'bought where it was sent', 'still to be brought']) expect(did[what] ?? 0, what).toBeGreaterThan(0);
   });
 });

@@ -153,9 +153,9 @@ describe('📮 where to send something for somebody', () => {
 
   it('is said in a listing by the names that this game has for it, or else by those of the stop', () => {
     expect(spotAt({ station: 'shared:moon-dock', room: 'moon-gate-9', name: 'The Moon' })).toEqual({
-      region: 'planet-sovereign', place: { room: 'moon-gate-9', roomName: '', station: 'moon-dock', stationName: 'Moon base' } });
+      region: 'planet-sovereign', place: { room: 'moon-gate-9', roomName: 'The Moon', station: 'moon-dock', stationName: 'Moon base' } });
     expect(spotAt({ station: 'far', room: 'far-store', name: 'Far' })).toEqual({ region: 'planet-aris', place: { room: 'far-store', roomName: 'Far off store', station: 'far-dock', stationName: 'Far off' } });
-    expect(spotAt({ station: 'station:nowhere', room: 'nowhere', name: 'Yard' }).place).toEqual({ room: 'nowhere', roomName: '', station: '', stationName: 'Yard' });
+    expect(spotAt({ station: 'station:nowhere', room: 'nowhere', name: 'Yard' }).place).toEqual({ room: 'nowhere', roomName: 'Yard', station: '', stationName: 'Yard' });
     // Everybody who looks for it finds the way.
     expect(wayReader()(spotAt(sendingTo({ place: spot('moon-store') })))).toMatchObject({ way: 'fly', station: 'Moon base', placeId: 'moon-dock' });
   });

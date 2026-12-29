@@ -73,8 +73,9 @@ export interface CrateLabel {
    *  the second (cratesDoc.ts turnAt). */
   turn?: number;
   /** 📮 Where it is sent, and since when, ms, and how often who had brought it there has taken it
-   *  up again since… */
-  to?: Place & { at: number; again?: number };
+   *  up again since, 📋 and whether its owner has it on the list of all that is to be brought, or not
+   *  (marketJobs.ts), if they said so, and when… */
+  to?: Place & { at: number; again?: number; list?: { on: boolean; at: number } };
   /** …what whoever takes it there gets of what is in it… */
   pays?: OreCount;
   /** …who brought it there: with that it has arrived… */
@@ -219,9 +220,10 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 📮 Where one is sent, or null for anything else. */
 function asSent(value: unknown): CrateLabel['to'] | null {
-  const { station, room, name, at, again } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
-  return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at, ...(isTurn(again) && { again }) } : null;
+  const { station, room, name, at, again, list } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
+  return isId(station) && isId(room) && isTime(at) ? { station, room, name: peerName(name, MAX_PLACE, 'a station'), at, ...(isTurn(again) && { again }), ...(isChoice(list) && { list: { on: list.on, at: list.at } }) } : null;
 }
+const isChoice = (value: unknown): value is { on: boolean; at: number } => typeof (value as { on?: unknown } | null)?.on === 'boolean' && isTime((value as { at?: unknown }).at);
 
 /** …and who got what for bringing it there. */
 function asPaid(value: unknown): CrateLabel['paid'] | null {

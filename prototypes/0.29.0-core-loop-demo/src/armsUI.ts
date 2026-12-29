@@ -28,6 +28,7 @@ import { pickPiece } from './firstPersonPick';
 import type { PieceHit } from './firstPersonPick';
 import { FloorFrame } from './floorFrame';
 import { arrivedWords } from './freight';
+import { noteJobs } from './jobsHere';
 import { FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { frontToFox, lengthwise } from './heldView';
@@ -323,6 +324,7 @@ export class ArmsUI {
       if (typeof got === 'string') {
         if (bound()) showHint(staysWords(got));
       } else {
+        noteJobs();
         this.lookAtPack(this.lift?.turn);
         this.lifted = this.lift !== null;
         this.lift?.by.end();
@@ -409,6 +411,7 @@ export class ArmsUI {
         return spot;
       }, this.deps.around);
       if (typeof down !== 'string') {
+        noteJobs();
         if (was) this.glides.push(new Glide(down.id, was));
         if (down.came) showHint(arrivedWords({ id: down.id, label: down.what.crate!.label }, down.got, down.rest), oreTotal(down.rest) > 0 ? 8000 : 5000);
       } else if (still()) showHint(into && down === 'no floor' ? staysWords('gone') : notDownWords(down));

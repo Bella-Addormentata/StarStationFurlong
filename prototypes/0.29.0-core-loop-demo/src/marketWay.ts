@@ -10,7 +10,7 @@
 import type { Place } from './crates';
 import { stopsHere } from './freightHere';
 import type { Spot, Terms } from './market';
-import type { Way, Whereabouts } from './marketList';
+import { span, type Way, type Whereabouts } from './marketList';
 import { DERIVED_PREFIX, LEARNED_PREFIX } from './planetSummary';
 import { atlasComponents, ownValue, readAtlas } from './stationAtlas';
 import { localStationId, planHop, portableStationId, withStationSnapshot } from './stationDirectory';
@@ -82,7 +82,8 @@ export function spotAt(to: Place): At {
   const { at } = stopAt(to, charted);
   return {
     region: at?.planetId ?? planetForRoom(to.room, charted.atlas).id,
-    place: { room: to.room, roomName: ownValue(charted.atlas, to.room)?.name ?? '', station: at?.welcomeRoomId ?? '', stationName: at?.name ?? to.name },
+    // (Of a room that this game doesn't know, it knows what the stop there is called.)
+    place: { room: to.room, roomName: ownValue(charted.atlas, to.room)?.name ?? to.name, station: at?.welcomeRoomId ?? '', stationName: at?.name ?? to.name },
   };
 }
 
@@ -125,4 +126,13 @@ export function flightTo({ place }: At, now = Date.now()): { fuel: number; waits
   const [mine, theirs] = [stationForRoom(currentRoomId(), charted.atlas, charted.stations), stationAt(place, charted)];
   const hop = mine && theirs && planHop(mine.id, theirs.id, now);
   return hop ? { fuel: Math.ceil(hop.fuelCost), waits: Math.max(0, hop.departAt - now), takes: hop.arriveAt - hop.departAt } : null;
+}
+
+/** How one gets to a place that is not on this station. */
+export function tripWords(at: At, way: Way): string {
+  if (way === 'ferry') return 'A FERRY THAT CALLS HERE GOES THERE.';
+  if (way === 'planet') return 'IT IS AROUND ANOTHER PLANET. NO SHIP FLIES THERE YET.';
+  if (way === 'unmapped') return 'YOUR GAME DOES NOT KNOW THE WAY THERE. ASK THEM FOR A PASS.';
+  const trip = flightTo(at);
+  return `YOU NEED A SHIP.${trip ? ` THE FLIGHT TAKES ${trip.fuel} FUEL AND ${span(trip.takes)}${trip.waits >= 60_000 ? `, AND LEAVES IN ${span(trip.waits)}` : ''}.` : ''}`;
 }

@@ -26,7 +26,7 @@ export const WAY_WORDS: Record<Way, string> = {
   here: 'HERE', station: 'THIS STATION', ferry: 'FERRY', fly: 'FLY', unmapped: 'NOT ON YOUR MAP', planet: 'OTHER PLANET',
 };
 
-const farther = (one: Way, other: Way): number => WAYS.indexOf(one) - WAYS.indexOf(other);
+export const farther = (one: Way, other: Way): number => WAYS.indexOf(one) - WAYS.indexOf(other);
 
 /** Where a listing is, as this player's own game has it. */
 export interface Whereabouts {
@@ -52,6 +52,9 @@ export const SIDE_WORDS: Record<Sides, string> = { both: 'ALL DEALS', sell: 'FOR
 export interface Filter {
   reach: Reach;
   sides: Sides;
+  /** 📋 …and of what is to be brought: from where, and to where. */
+  from: Reach;
+  to: Reach;
   /** The stations the player picked. */
   places: readonly string[];
 }
@@ -62,13 +65,13 @@ export interface Row {
   at: Whereabouts;
 }
 
-const inReach = ({ way, placeId }: Whereabouts, { reach, places }: Filter): boolean => {
+export const inReach = ({ way, placeId }: Whereabouts, { reach, places }: Pick<Filter, 'reach' | 'places'>): boolean => {
   if (reach === 'everywhere') return true;
   if (reach === 'mine') return places.includes(placeId);
   return way === 'here' || (reach === 'station' && way === 'station');
 };
 
-export const passes = ({ listing, at }: Row, filter: Filter): boolean =>
+export const passes = ({ listing, at }: Row, filter: Pick<Filter, 'reach' | 'sides' | 'places'>): boolean =>
   (filter.sides === 'both' || filter.sides === listing.side) && inReach(at, filter);
 
 // ── The pages ────────────────────────────────────────────────────────────────
@@ -154,6 +157,9 @@ export function span(ms: number): string {
   return `${Math.max(1, Math.round(ms / MINUTE))} MIN`;
 }
 
+/** So long ago that was: "3 DAYS AGO". */
+export const agoWords = (at: number, now: number): string => (now - at < MINUTE ? 'JUST NOW' : `${span(now - at)} AGO`);
+
 export const leftWords = (until: number, now: number): string => (until > now ? `${span(until - now)} LEFT` : 'OVER');
 
 /** What the player's own game found when they were in the room it names (marketMarks.ts). */
@@ -169,7 +175,7 @@ export const isGone = (mark: Mark | null, { least }: Pick<Terms, 'least'>): bool
 /** …in short, or '' where they weren't there. */
 export function markWords(mark: Mark | null, listing: Pick<Listing, 'least' | 'units' | 'good'>, now: number): string {
   if (!mark) return '';
-  const when = now - mark.at < MINUTE ? 'NOW' : `${span(now - mark.at)} AGO`;
+  const when = now - mark.at < MINUTE ? 'NOW' : agoWords(mark.at, now);
   if (isGone(mark, listing)) return `GONE, YOU LOOKED ${when}`;
   return mark.units < listing.units ? `${amount(mark.units, listing.good)} LEFT, SEEN ${when}` : `SEEN ${when}`;
 }
