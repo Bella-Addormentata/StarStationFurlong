@@ -58,11 +58,11 @@ export const whereWords = (at: Whereabouts): string => placeWords({ ...at, room:
 
 /** How one gets it. */
 export function homeHow({ home, at }: HomeRow): string {
-  const turn = `${span(TURN)}, FROM ${span(BIDS_LATE)} AFTER THE BIDS ARE OVER ON, TO BRING THAT THERE IN CRATES AND TAKE THE MODULE OVER: ON THE PAGE OF THE COMPANY, UNDER VENTURES ON THE PHONE.`;
+  const [starts, lasts] = [span(BIDS_LATE), span(TURN)];
   return [
     !home.known ? 'THE BIDS ARE IN THE BOOK OF THE COMPANY. LOOK THAT UP TO SEE THEM, AND TO BID.'
-      : isMine(home) ? `YOURS IS THE HIGHEST BID. IF NOBODY BIDS MORE, YOU HAVE ${turn}`
-        : `WHOEVER BIDS MOST CAN HAVE IT. THEY HAVE ${turn}`,
+      : isMine(home) ? `YOURS IS THE HIGHEST BID. IF NOBODY BIDS MORE, IT IS YOUR TURN ${starts} AFTER THE BIDS END: BRING WHAT YOU BID THERE IN CRATES WITHIN ${lasts}, AND TAKE THE MODULE OVER UNDER VENTURES ON YOUR PHONE.`
+        : `WHOEVER BIDS MOST CAN HAVE IT. THEIR TURN STARTS ${starts} AFTER THE BIDS END: THEY BRING WHAT THEY BID THERE IN CRATES WITHIN ${lasts}, AND TAKE THE MODULE OVER UNDER VENTURES ON THE PHONE.`,
     at.way === 'here' ? 'IT IS THE MODULE YOU ARE IN.' : at.way === 'station' ? 'IT IS ON THIS STATION. YOU CAN WALK THERE.' : tripWords(home.at, at.way),
   ].join(' ');
 }
