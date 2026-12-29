@@ -488,7 +488,10 @@ describe('main.ts: the title is wired to the search', () => {
     expect(said.trimEnd().endsWith('return;')).toBe(true);
     expect(handler.indexOf('logToPhoneSystem(', failed)).toBeGreaterThan(mark);
     expect(handler.indexOf('welcomeDialFailureSaid = true;', failed)).toBeGreaterThan(over);
-    expect(main.split('goneSaid').length).toBe(4);
+    // The node counts the links from its own start, so a link that the page
+    // hears of ends what was said before it.
+    expect(handler.slice(handler.indexOf('} else if (status.status === "connected") {'), failed)).toContain('goneSaid.delete(status.target ?? "");');
+    expect(main.split('goneSaid').length).toBe(5);
     const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/main.rs', import.meta.url)), 'utf8');
     expect(node).toContain('Some(Mark::LinkedBefore(links)) => body["linked_before"] = links.into(),');
   });

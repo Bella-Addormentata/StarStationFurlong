@@ -215,6 +215,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::*;
@@ -353,12 +354,22 @@ fn tail(log: &Path) -> String {
 
 /// Two UDP ports free on every IPv4 address of this computer at this
 /// moment, which is how a node binds them: one for its game socket and one
-/// for its page socket. Both sockets are held until both numbers are read,
-/// so the two differ.
+/// for its page socket. No number is given twice, and the system gives none of
+/// them to a socket that takes any free port (Linux has those from 32768 up,
+/// Windows and macOS from 49152 up). One that it did give could be another
+/// socket's by the time the node binds it, and the node ends then: "Address
+/// already in use".
 fn free_udp_ports() -> (u16, u16) {
-    let a = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a free port");
-    let b = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a second free port");
-    (a.local_addr().expect("its address").port(), b.local_addr().expect("its address").port())
+    const PORTS: std::ops::Range<u16> = 20_000..32_000;
+    static GIVEN: AtomicUsize = AtomicUsize::new(0);
+    // Another run of the tests beside this one begins elsewhere.
+    let first = std::process::id() as usize;
+    let next = || {
+        let nth = first.wrapping_add(GIVEN.fetch_add(1, Ordering::Relaxed));
+        PORTS.start + (nth % PORTS.len()) as u16
+    };
+    let mut free = std::iter::repeat_with(next).take(PORTS.len()).filter(|port| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, *port)).is_ok());
+    (free.next().expect("a free port"), free.next().expect("a second free port"))
 }
 
 /// A node as a child process, its stdout and stderr in the scratch log.
@@ -2225,7 +2236,8 @@ fn a_computer_that_answered_is_called_again_without_a_word_from_a_page() {
 /// the same time, and one of the two calls makes the link. The other's page was
 /// told that a dial began, and hears of the link all the same (`report_unasked`
 /// in src/main.rs): where that came during one of the first attempts, so that the
-/// next is not made, and where it came during the last.
+/// next is not made, and where it came during the last, which then counts as no
+/// call that nobody answered and does not go on to the chain.
 #[test]
 fn a_page_is_told_of_the_link_where_the_computer_it_named_dialed_first() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2270,6 +2282,7 @@ fn a_page_is_told_of_the_link_where_the_computer_it_named_dialed_first() {
         page.leave();
     });
     assert!(!dir.text().contains(SECURED), "{}", failure("no dial of the node's landed"));
+    assert!(!dir.text().contains("unreachable by every direct path"), "{}", failure("a dial went on to the chain though the two were linked"));
     node.must_run(&dir);
 }
 

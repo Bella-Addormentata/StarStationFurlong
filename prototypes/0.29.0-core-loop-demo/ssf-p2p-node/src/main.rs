@@ -1016,7 +1016,8 @@ fn insert_candidate_bounded(room: &mut Room, key: PublicKey, cand: Candidate) {
 /// 📞 A link that is lost sooner than this did not last. After so many of those in
 /// a row this computer rests for as long before it calls by itself again
 /// ([`Room::lacks`]), and twice as long after each further one. So a line that
-/// comes and goes is called over again soon after it stays.
+/// comes and goes is called over again soon after it stays. What the looks at a
+/// computer's record begin (calls.rs) goes by no such rest.
 const LINK_LASTS: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 const SHORT_LINKS: u32 = 3;
 

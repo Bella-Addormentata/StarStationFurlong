@@ -4367,7 +4367,7 @@ impl ChainAccess for PeerLane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chia_peer::mock::{header_at, headers_by_range, reply, spawn, spawn_as, spawn_on, Handler, MockNode};
+    use crate::chia_peer::mock::{header_at, headers_by_range, reply, spawn, spawn_as, spawn_at, spawn_on, Handler, MockNode};
     use crate::chia_peer::{tls_client_config, DIAL_TIMEOUT};
     use chia_protocol::{Coin, Message, NewPeakWallet, NodeType, Program, PuzzleSolutionResponse, TimestampedPeerInfo};
     use chia_traits::Streamable;
@@ -4614,30 +4614,39 @@ mod tests {
     }
 
     /// A [`closed`] address a mock node can take over later (a pin coming
-    /// back up): [`Vacancy::release`] drops the listener an instant before the
-    /// mock binds the same address.
+    /// back up): [`Vacancy::release`] hands over the listener itself, for an
+    /// address that is let go of and bound again can be another test's by then.
     struct Vacancy {
         addr: SocketAddr,
-        keeper: tokio::task::JoinHandle<()>,
+        release: tokio::sync::oneshot::Sender<()>,
+        keeper: tokio::task::JoinHandle<tokio::net::TcpListener>,
     }
 
     impl Vacancy {
-        async fn release(self) -> SocketAddr {
-            self.keeper.abort();
-            let _ = self.keeper.await;
-            self.addr
+        async fn release(self) -> tokio::net::TcpListener {
+            self.release.send(()).unwrap();
+            self.keeper.await.unwrap()
         }
     }
 
     async fn vacancy() -> Vacancy {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (release, released) = tokio::sync::oneshot::channel();
         let keeper = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                drop(stream);
+            let turns_away = async {
+                while let Ok((stream, _)) = listener.accept().await {
+                    drop(stream);
+                }
+            };
+            tokio::select! {
+                () = turns_away => {}
+                // Not where the sender is gone, as in `closed`.
+                Ok(()) = released => {}
             }
+            listener
         });
-        Vacancy { addr, keeper }
+        Vacancy { addr, release, keeper }
     }
 
     #[tokio::test]
@@ -6410,7 +6419,7 @@ mod tests {
         assert_eq!(carrier.peak_height().await.unwrap(), 100, "the carrier reads from the public peer while the pin is down");
         // The pin comes up on its address. Until its cooldown passes the public
         // connection keeps serving and the pin is left alone...
-        let pin = crate::chia_peer::mock::spawn_on(vacancy.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let pin = spawn_at(vacancy.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
         assert_eq!(carrier.peak_height().await.unwrap(), 100);
         assert!(!pin.seen.lock().unwrap().contains(&chia_protocol::ProtocolMessageTypes::Handshake), "not dialled while cooling down");
         // ...and once it has, the pin is dialled before the public peer is used again.
@@ -6531,7 +6540,7 @@ mod tests {
         let money = PeerLane::new(lane.clone(), Trust::Agreed);
         assert!(money.peak_height().await.is_err());
         assert!(lane.state.lock().await.candidates.iter().any(|c| c.addr == closed), "the failed dial keeps its place");
-        let _late = crate::chia_peer::mock::spawn_on(vacancy.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let _late = spawn_at(vacancy.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
         lane.expire_pin_cooldown().await;
         assert_eq!(money.peak_height().await.unwrap(), 100, "dialled again once it came up");
     }
@@ -6851,7 +6860,7 @@ mod tests {
         let pins_up = |conns: Vec<Arc<PeerConn>>| conns.iter().filter(|c| c.source() == Source::Pin).count();
         assert_eq!(money.peak_height().await.unwrap(), 100);
         assert_eq!(pins_up(pinned.live_conns().await), 1);
-        let _second = spawn_on(second.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
+        let _second = spawn_at(second.release().await, "mocknet", NodeType::FullNode, genesis(), Some(peak_at(100)), node(vec![], (1, None), vec![])).await;
         assert_eq!(money.peak_height().await.unwrap(), 100);
         assert_eq!(pins_up(pinned.live_conns().await), 1, "the cooldown holds: a live pin is no reason to hurry");
         pinned.expire_pin_cooldown().await;

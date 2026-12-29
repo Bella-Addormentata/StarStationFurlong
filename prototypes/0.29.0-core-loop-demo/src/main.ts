@@ -1249,6 +1249,9 @@ function noteBridgeEnvelope(env: { kind?: string; payload?: string; room?: strin
         "#d4a84b",
       );
     } else if (status.status === "connected") {
+      // The node counts the links from its own start, and it can be started
+      // again under an open page.
+      goneSaid.delete(status.target ?? "");
       setNetworkRow(
         "network-bridge-status",
         `LINKED ↔ ${shortTarget}`,
