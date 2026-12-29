@@ -117,7 +117,7 @@ const WRITERS = [
   'addToRoomInventory',
   'clearDoorSlide', // floorPlanDoc — planMap.delete inside a transact
   'writeCupolaWalls', // floorPlanDoc — planMap.set/delete inside a transact
-  'clearRobotConfig', // robotDoc — setConfigIn inside a transact on the room doc
+  'releaseDock', // robotDoc — a robot's own transacts on the room doc
   'forgetBoard', // boardDoc — boardNotes.delete inside a transact (✕ REMOVE takes a board's notes with it)
   'forgetChalkboard', // chalkDoc — chalkMarks.delete inside a transact (✕ REMOVE takes a chalkboard's marks with it)
   // Not imported: reached through `this.world`, whose type arrives as
@@ -3269,7 +3269,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'insideRoomWalk', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
-      './robotDoc': ['clearRobotConfig', 'keepsHours', 'readRobotConfig'],
+      './robotDoc': ['releaseDock', 'robotHome', 'robotsAtDock'],
       // diggerAt works out what is in a mining robot's hopper by now.
       './robotDigDoc': ['diggerAt'],
       // crateOf adds up what is in a crate, and fullDrawersOf what is in the drawers under a

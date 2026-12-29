@@ -20,7 +20,7 @@ import { doorsHeld, finishModuleBuild, startModuleBuild } from './moduleBuildDoc
 import { inTheWay, itemOf, newMiddle, withLength, type RoomLayout } from './moduleLength';
 import { acrossOf, endWallsOf, lengthOf, lengthSteps, metresLonger, ringsBill } from './moduleSize';
 import { givenName } from './playerHome';
-import { readRobotConfig, writeRobotConfig, type RobotConfig } from './robotDoc';
+import { readRobotConfig, robotsAt, writeRobotConfig, type RobotConfig } from './robotDoc';
 import { boxesOverlap } from './roomFit';
 import { atlasLayout, moduleOnDoor, modulesOverlap, ownValue, readAtlas, type PlacedModule } from './stationAtlas';
 import { readAllWindowLayout, writeWindowLayout } from './windowLayoutDoc';
@@ -53,8 +53,8 @@ export function likelyEnd(doorId: string | null): DoorWall {
 function layoutNow(): RoomLayout {
   const furniture = readAllFurniture();
   const robots = new Map<string, RobotConfig>();
-  for (const [id, f] of furniture) {
-    const config = f.kind === 'charging-dock' ? readRobotConfig(id) : null;
+  for (const id of [...robotsAt([...furniture].filter(([, f]) => f.kind === 'charging-dock').map(([dock]) => dock)).values()].flat()) {
+    const config = readRobotConfig(id);
     if (config) robots.set(id, config);
   }
   return {

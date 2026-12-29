@@ -27,6 +27,8 @@ import { JackView } from "./jackView";
 import { buildMinerGear, type MinerGear } from "./minerGear";
 import { oreTotal, type OreCount } from "./ore";
 import type { RobotRoutine, RobotStep } from "./robotDoc";
+import type { Berth, Holds, LineRobot, XYZ } from "./dockLine";
+import { FOREARM, HANGING, UPPER_ARM, bendTo, type ArmBend } from "./robotReach";
 import { FURNITURE, type FurnitureItem } from "./furniture";
 import { readSpeaker } from "./partyDoc";
 import { isSpeakerPlaying, speakerBeat } from "./partyAudio";
@@ -40,6 +42,7 @@ const ROBOT_SCALE = 1.4;
 /** 🦵 Hip pivot height — squats drop the hips (and torso) by the thigh-fold
  *  shortening so the feet stay planted while the knees bend. */
 const HIP_Y = 0.98;
+const SHOULDER_AT = { x: 0.27, y: 1.6 } as const;
 /** 🗨️ World-space anchor for the bot's overhead lines — just above the
  *  scaled hair and headset (≈2.9), co-owned with the geometry so a rebuild
  *  that changes the bot's height updates the bubbles with it. */
@@ -58,6 +61,12 @@ const BLOCKED_TURN_SECS = 2; // 🤖↔🦊 patrol held up this long → turn ba
 /** 🧭 Last straight hop allowed off the planned route onto a goal that isn't
  *  clear floor itself (a dock, a croupier post or a stand beside a table). */
 const FINAL_HOP = 0.8;
+/** 🔌 A robot this near to its place in line walks straight onto it. */
+const STRAIGHT_IN = 1.6;
+const REACH_SECS = 0.6; // 🔌 a hand goes up to the bar, or onto a shoulder
+/** 🔌 Its light strips: cyan, and green while it charges. */
+const LIT = new THREE.Color(0x35e6ff);
+const CHARGING = new THREE.Color(0x2fe6a0);
 /** 🧭 Longest walk over cramped floor (cells beside furniture) allowed at the
  *  end of a route onto a post. Further than this and the post counts as out
  *  of reach: the robot waits on the nearest clear floor instead of edging
@@ -227,6 +236,9 @@ const DRINKS: Array<{ body: number; garnish: number }> = [
   { body: 0x74c04e, garnish: 0xffffff }, // lime green / cream
 ];
 
+/** 🔌 Where it charges, and which way it faces there. */
+type DockTarget = Pick<Berth, "x" | "z" | "faceAngle"> & Partial<Berth>;
+
 type ServePhase = "NONE" | "OFFER" | "FLY" | "SIP" | "GULP";
 
 interface DrinkSlot {
@@ -237,7 +249,7 @@ interface DrinkSlot {
   refillAt: number;
 }
 
-export class PoolWaiter {
+export class PoolWaiter implements LineRobot {
   public group = new THREE.Group();
 
   private scene: THREE.Scene;
@@ -248,6 +260,10 @@ export class PoolWaiter {
   /** 🏋️ Shoulder-pivoted arm groups (rotation zero = tray-carry pose). */
   private armL!: THREE.Group;
   private armR!: THREE.Group;
+  /** 🔌 In each arm, by its side (right is +x): what reaches out over the pose
+   *  that the routine gives the arm, and the elbow (reachOut). */
+  private hands!: Record<"R" | "L", { side: 1 | -1; arm: THREE.Group; reach: THREE.Group; elbow: THREE.Group }>;
+  private lights!: THREE.MeshStandardMaterial;
   /** 🦵 Knee-pivoted shin subgroups (inside legL/legR) — squat knee bend. */
   private shinL!: THREE.Group;
   private shinR!: THREE.Group;
@@ -279,7 +295,22 @@ export class PoolWaiter {
    *  the world from a placed 'charging-dock' item; null ⇒ pure patrol (no dock
    *  behaviour). When idle past DOCK_AFTER_SECS with no fox near, the bot walks
    *  here and plays a charge pose until a fox approaches. */
-  private dockTarget: { x: number; z: number; faceAngle: number } | null = null;
+  private dockTarget: DockTarget | null = null;
+  /** 🔌 Its place in the line at its dock (dockLine.ts), which the world hands
+   *  over every frame: what to have a hand on, whether that has power, and how
+   *  many are in front. */
+  private link: { holds: Holds | null; live: boolean; nth: number } = { holds: null, live: false, nth: 0 };
+  private mayWake = true;
+  private someoneBehind = false;
+  /** On its way to its dock or at it, and standing at it as it should. */
+  private docking = false;
+  private inPlace = false;
+  /** How far its hand is there, 0 to 1, which hand, and what it is on. */
+  private reach = 0;
+  private reachWith: "R" | "L" = "R";
+  private reachTo = new THREE.Vector3();
+  /** 🔌 Its dock itself, and its number among the robots there. */
+  private home: { x: number; z: number; nth: number } | null = null;
   /** 👙 The bikini's one shared material: red on duty, black for the dancer. */
   private bikiniMat!: THREE.MeshStandardMaterial;
   /** 🎰🤖 #77 Phase B: the roulette wheel-head post (world pos + facing). When
@@ -395,6 +426,7 @@ export class PoolWaiter {
     const [sx, sz] = spawnPos ? [spawnPos.x, spawnPos.z] : this.patrol[0];
     this.group.position.set(sx, 0, sz);
     scene.add(this.group);
+    this.docking = spawnPos !== undefined;
   }
 
   /** 🤖↔🦊 Avatar positions to keep clear of (the world refreshes them every
@@ -402,6 +434,12 @@ export class PoolWaiter {
   public setAvatars(avatars: readonly XZ[]): void {
     this.avatars = avatars;
   }
+
+  /** 🔌 The robots that stand in line at a dock, for one on its rounds. */
+  public setInLine(spots: readonly XZ[]): void {
+    this.inLine = spots;
+  }
+  private inLine: readonly XZ[] = [];
 
   /** Clear floor at (x,z) — a robot-clear cell, with the robot's whole body
    *  clear of furniture at that exact spot — where a swerve or step-back may
@@ -522,6 +560,7 @@ export class PoolWaiter {
     const RED = this.mat(BIKINI_RED, 0.45, 0.1); // red bikini (black on a dancer — see setRoutine)
     this.bikiniMat = RED;
     const GLOW = this.mat(0x35e6ff, 0.4, 0.1, 0x35e6ff, 1.6); // cyan light strips
+    this.lights = GLOW;
     const HAIR = this.mat(0x8a5a33, 0.6, 0.1); // long medium-brown hair
     const BROW = this.mat(0x5a381e, 0.7, 0.05); // brows a shade darker than the hair
     const EYE = this.mat(0xffffff, 0.3, 0.0);
@@ -594,20 +633,29 @@ export class PoolWaiter {
     // Shoulder-pivoted arms: white plated upper arm and forearm, dark elbow
     // joint and mechanical hand. Group rotation (0,0,0) is the tray-carry
     // pose (same pivot geometry as before, so the coach's raises still read).
-    for (const side of [-1, 1] as const) {
+    const buildArm = (side: 1 | -1) => {
       const arm = new THREE.Group();
-      arm.position.set(side * 0.27, 1.6, 0);
+      arm.position.set(side * SHOULDER_AT.x, SHOULDER_AT.y, 0);
       this.body.add(arm);
-      const upper = this.tube(arm, 0.05, 0.3, PLATE, 0, -0.16, 0.1);
+      const reach = new THREE.Group();
+      arm.add(reach);
+      const upper = this.tube(reach, 0.05, 0.3, PLATE, 0, -0.16, 0.1);
       upper.rotation.x = -0.55; // upper arm angled forward-down
-      const elbow = this.tube(arm, 0.048, 0.05, MECH, side * -0.02, -0.3, 0.2);
-      elbow.rotation.x = -1.35;
-      const fore = this.tube(arm, 0.052, 0.28, PLATE, side * -0.04, -0.33, 0.28);
+      // 🔌 The elbow bends too, for a hand on the charger or a shoulder
+      // (robotReach.ts has these lengths).
+      const elbow = new THREE.Group();
+      elbow.position.set(side * UPPER_ARM.x, UPPER_ARM.y, UPPER_ARM.z);
+      reach.add(elbow);
+      this.tube(elbow, 0.048, 0.05, MECH, 0, 0, 0).rotation.x = -1.35;
+      const fore = this.tube(elbow, 0.052, 0.28, PLATE, side * -0.02, -0.03, 0.08);
       fore.rotation.x = -1.35; // forearm reaching level to the tray
-      this.tube(arm, 0.04, 0.08, MECH, side * -0.07, -0.33, 0.4); // hand
-      if (side < 0) this.armL = arm;
-      else this.armR = arm;
-    }
+      this.tube(elbow, 0.057, 0.02, GLOW, side * -0.02, -0.052, 0.178).rotation.x = -1.35; // wrist light
+      this.tube(elbow, 0.04, 0.08, MECH, side * FOREARM.x, FOREARM.y, FOREARM.z); // hand
+      return { side, arm, reach, elbow };
+    };
+    this.hands = { R: buildArm(1), L: buildArm(-1) };
+    this.armR = this.hands.R.arm;
+    this.armL = this.hands.L.arm;
     // Slim power pack low on the back (the hair falls over the upper back).
     this.box(this.body, 0.24, 0.2, 0.08, PLATE, 0, 1.32, -0.15);
     this.box(this.body, 0.02, 0.14, 0.012, GLOW, 0, 1.32, -0.195);
@@ -683,6 +731,13 @@ export class PoolWaiter {
 
   /** `player` is null while the local player is not active in the room. */
   update(dt: number, player: Player | null): void {
+    this.docking = false;
+    this.inPlace = false;
+    this.act(dt, player);
+    this.reachOut(dt);
+  }
+
+  private act(dt: number, player: Player | null): void {
     this.time += dt;
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.smalltalkCooldown > 0)
@@ -793,8 +848,12 @@ export class PoolWaiter {
     // 🔌 #77 Phase A: idle→dock. A fox within range (or no dock at all) keeps
     // the bot awake on patrol/serve; otherwise idle accrues and, past the
     // threshold, the bot heads to its charging dock and holds a charge pose.
+    // (🔌 Of several that share a dock, one at a time: dockLine.ts.)
     const foxNear = foxDist < DOCK_WAKE_RANGE;
-    if (foxNear || !this.dockTarget) {
+    if (!this.mayWake && this.dockTarget) {
+      this.idleTimer = 0;
+      this.activity = "DOCK";
+    } else if (foxNear || !this.dockTarget) {
       this.idleTimer = 0;
       this.activity = "PATROL";
     } else {
@@ -896,7 +955,7 @@ export class PoolWaiter {
     // 🎥 The class is staged for the SCREEN: face the camera when the world
     // provides the stage yaw (workout-video framing), else fall back to the
     // dock's room-facing.
-    const face = this.stageYaw ?? this.dockTarget?.faceAngle;
+    const face = this.stageYaw ?? this.awayFromDock();
     if (face !== undefined) this.turnToward(face, dt);
 
     const move = COACH_MOVES[this.coachMove];
@@ -965,7 +1024,7 @@ export class PoolWaiter {
    *  own set's floor, not the first one in the list, and a floor it cannot
    *  reach is passed over for the next (Copilot review, PR #169). */
   private danceFloorsByDistance(): FurnitureItem[] {
-    const from = this.dockTarget ?? { x: this.group.position.x, z: this.group.position.z };
+    const from = this.home ?? this.dockTarget ?? { x: this.group.position.x, z: this.group.position.z };
     return FURNITURE.filter((i) => i.kind === "dance-floor")
       .map((i) => ({ i, d: Math.hypot(i.pos.x - from.x, i.pos.z - from.z) }))
       .sort((a, b) => a.d - b.d)
@@ -976,7 +1035,8 @@ export class PoolWaiter {
     const here = { x: this.group.position.x, z: this.group.position.z };
     const floors = this.danceFloorsByDistance();
     if (floors.length === 0) return this.findCoachStage();
-    const d = this.dockTarget;
+    const d = this.home ?? this.dockTarget;
+    const nth = this.home?.nth ?? 0; // 🔌 those who share a dock each have a spot of their own
     const INSET = 1.5; // the pad is ±2 m; stay half a metre inside its edge
     const clamp = (v: number, c: number) => Math.max(c - INSET, Math.min(c + INSET, v));
     for (const floor of floors) {
@@ -989,10 +1049,14 @@ export class PoolWaiter {
       for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
         candidates.push({ x: floor.pos.x + ox * 1.0, z: floor.pos.z + oz * 1.0 });
       }
+      const spots: Array<{ x: number; z: number }> = [];
       for (const c of candidates) {
         const cell = nearestReachableCell(c.x, c.z, 1, here);
-        if (cell && onPad(cell)) return cell;
+        if (!cell || !onPad(cell) || spots.some((s) => Math.hypot(s.x - cell.x, s.z - cell.z) < 0.9)) continue;
+        spots.push(cell);
+        if (spots.length > nth) return cell;
       }
+      if (spots.length > 0) return spots[nth % spots.length];
     }
     return null;
   }
@@ -1015,8 +1079,8 @@ export class PoolWaiter {
     // Every floor, in the order they are tried: a move of any of them, or of
     // the dock the order comes from, re-derives the spot.
     const floors = this.danceFloorsByDistance().map((f) => `${f.pos.x},${f.pos.z}`).join(";") || "-";
-    const d = this.dockTarget;
-    const key = `${floors}|${d ? `${d.x},${d.z}` : "-"}|${walkableGridRevision()}`;
+    const d = this.home ?? this.dockTarget;
+    const key = `${floors}|${d ? `${d.x},${d.z},${this.home?.nth ?? 0}` : "-"}|${walkableGridRevision()}`;
     if (key !== this.danceSpotKey) {
       this.danceSpot = this.findDanceSpot();
       this.danceSpotKey = key;
@@ -1040,7 +1104,7 @@ export class PoolWaiter {
       this.idlePose();
       return;
     }
-    const face = this.stageYaw ?? this.dockTarget?.faceAngle ?? 0;
+    const face = this.stageYaw ?? this.awayFromDock() ?? 0;
     if (!this.musicOn()) {
       this.resetExercisePose();
       this.idlePose();
@@ -1290,12 +1354,127 @@ export class PoolWaiter {
   /** 🔌 Point the bot at a charging dock (world pos + facing). The world calls
    *  this after locating a 'charging-dock' item; a room without one stays on
    *  pure patrol. Passing null clears the dock and returns the bot to patrol. */
-  public setDock(dock: { x: number; z: number; faceAngle: number } | null): void {
+  public setDock(dock: DockTarget | null, someoneBehind = false): void {
     this.dockTarget = dock;
+    this.someoneBehind = someoneBehind;
     if (!dock && this.activity === "DOCK") {
       this.activity = "PATROL";
       this.idleTimer = 0;
     }
+  }
+
+  /** 🔌 Which dock it belongs to, and its number among the robots there. Those
+   *  who share one set out on their rounds from different ends of the room. */
+  public setHome(x: number, z: number, nth: number): void {
+    if (!this.home) this.patrolIndex = (nth * 2) % this.patrol.length;
+    this.home = { x, z, nth };
+  }
+
+  // ── 🔌 In line at the dock (dockLine.ts LineRobot) ─────────────────────────
+
+  public isDocking(): boolean {
+    return this.docking;
+  }
+
+  public isInPlace(): boolean {
+    return this.inPlace;
+  }
+
+  public isHolding(): boolean {
+    return this.reach > 0.95 && this.link.holds !== null;
+  }
+
+  public hasHopper(): boolean {
+    return this.gear?.hopper.visible === true;
+  }
+
+  public serving(): "out" | "in" | null {
+    if (this.routine !== "serve" || this.parked || this.croupierPost) return null;
+    return this.docking ? "in" : "out";
+  }
+
+  /** Over its shoulders, or on the rim of the hopper that is behind them. */
+  public shoulders(): Holds {
+    const [y, z] = this.hasHopper() ? [1.8, -0.36] : [1.71, -0.02];
+    const at = (side: number): XYZ => {
+      const [x, up] = [side * (SHOULDER_AT.x - 0.02), y + this.body.position.y];
+      const [sin, cos] = [Math.sin(this.heading), Math.cos(this.heading)];
+      const { x: px, z: pz } = this.group.position;
+      return { x: px + (x * cos + z * sin) * ROBOT_SCALE, y: up * ROBOT_SCALE, z: pz + (z * cos - x * sin) * ROBOT_SCALE };
+    };
+    return [at(1), at(-1)];
+  }
+
+  public setLink(holds: Holds | null, live: boolean, nth: number): void {
+    this.link = { holds, live, nth };
+  }
+
+  public setMayWake(may: boolean): void {
+    this.mayWake = may;
+  }
+
+  private awayFromDock(): number | undefined {
+    return this.dockTarget ? this.dockTarget.faceAngle + Math.PI : undefined;
+  }
+
+  /** `at` in the room, from the shoulder on this side, in the body's own measure. */
+  private fromShoulder(at: XYZ, side: number): THREE.Vector3 {
+    const { x, z } = this.group.position;
+    const [sin, cos] = [Math.sin(this.heading), Math.cos(this.heading)];
+    const [dx, dz] = [(at.x - x) / ROBOT_SCALE, (at.z - z) / ROBOT_SCALE];
+    return new THREE.Vector3(
+      dx * cos - dz * sin - side * SHOULDER_AT.x,
+      at.y / ROBOT_SCALE - this.body.position.y - SHOULDER_AT.y,
+      dx * sin + dz * cos,
+    );
+  }
+
+  /** 🔌 Have a hand on the charger's bar, or on the shoulder of the robot in
+   *  front, while it stands in line, and the other down at its side. It goes over
+   *  whatever the routine does with the arms, and leaves that as it is. */
+  private reachOut(dt: number): void {
+    const holds = this.inPlace ? this.link.holds : null;
+    if (holds) {
+      if (this.reach === 0) {
+        // Whichever arm has the shorter way: round a corner that is not the same one.
+        const ways = (["R", "L"] as const).flatMap((hand) =>
+          holds.map((at) => ({ hand, far: this.fromShoulder(at, this.hands[hand].side).length() })));
+        this.reachWith = ways.reduce((a, b) => (b.far < a.far - 0.01 ? b : a)).hand;
+      }
+      const { side } = this.hands[this.reachWith];
+      const [a, b] = holds;
+      const near = this.fromShoulder(a, side).lengthSq() <= this.fromShoulder(b, side).lengthSq() + 0.01 ? a : b;
+      this.reachTo.set(near.x, near.y, near.z);
+    }
+    this.reach = THREE.MathUtils.clamp(this.reach + (holds ? dt : -dt) / REACH_SECS, 0, 1);
+    const part = this.reach * this.reach * (3 - 2 * this.reach);
+
+    const [with_, free] = this.reachWith === "R" ? [this.hands.R, this.hands.L] : [this.hands.L, this.hands.R];
+    // ⛏️ The box that steers its drone goes over to the free hand.
+    const control = this.gear?.control;
+    if (control) control.position.set(0, 1.26, 0.44).lerp(new THREE.Vector3(free.side * 0.33, 1.2, 0.2), part);
+    if (part === 0) {
+      for (const { reach, elbow } of [with_, free]) {
+        reach.quaternion.identity();
+        elbow.rotation.x = 0;
+      }
+    } else {
+      this.bend(with_, bendTo(this.fromShoulder(this.reachTo, with_.side), with_.side), part);
+      this.bend(free, control?.visible ? bendTo(new THREE.Vector3(free.side * 0.03, -0.41, 0.16), free.side) : HANGING, part);
+    }
+
+    // Its lights are green while it charges, brighter as it passes down the line.
+    const charges = this.link.live && this.isHolding();
+    this.lights.emissive.copy(charges ? CHARGING : LIT);
+    this.lights.color.copy(this.lights.emissive);
+    this.lights.emissiveIntensity = charges ? 1.5 + 0.9 * Math.sin(performance.now() / 320 - this.link.nth * 1.1) : 1.6;
+  }
+
+  private bend({ arm, reach, elbow }: PoolWaiter["hands"]["R"], to: ArmBend, part: number): void {
+    // What the routine has the shoulder turned by is taken off again.
+    const turn = arm.quaternion.clone().invert().multiply(to.shoulder);
+    reach.quaternion.identity().slerp(turn, part);
+    elbow.rotation.x = to.elbow * part;
   }
 
   /** 🤖 #77C s3: set the owner-programmed routine (from the dock's console). */
@@ -1629,6 +1808,7 @@ export class PoolWaiter {
     arriveDist: number,
     soft = false,
     speed = WALK_SPEED,
+    around = this.avatars,
   ): boolean {
     const pos = this.group.position;
     if (Math.hypot(tx - pos.x, tz - pos.z) < arriveDist) {
@@ -1668,7 +1848,7 @@ export class PoolWaiter {
     while (
       this.path.length > 0 &&
       ((dist < CELL_SIZE * 0.5 && (dist < 0.02 || onwardClear())) ||
-        (occupied(target, this.avatars) &&
+        (occupied(target, around) &&
           segmentFree(pos, this.path[1] ?? end, PoolWaiter.isFree)))
     ) {
       this.path.shift();
@@ -1683,7 +1863,7 @@ export class PoolWaiter {
       const dir = steerStep(
         pos,
         { x: dx / dist, z: dz / dist },
-        this.avatars,
+        around,
         PoolWaiter.isFree,
         undefined,
         // Look no further than the point it is walking to (the next
@@ -1722,6 +1902,16 @@ export class PoolWaiter {
     return false;
   }
 
+  /** 🔌 Where a robot steps to that leaves its place in line for `goal`: to the
+   *  side of it that is nearer there, clear of those before and behind it. */
+  private stepOutOfLine(pos: XZ, goal: XZ): XZ | null {
+    const berth = this.dockTarget;
+    if (!berth?.aside?.length || !this.someoneBehind) return null;
+    if (Math.hypot(pos.x - berth.x, pos.z - berth.z) > 0.3 || Math.hypot(goal.x - berth.x, goal.z - berth.z) < 0.5) return null;
+    const far = (at: XZ): number => Math.hypot(at.x - goal.x, at.z - goal.z);
+    return berth.aside.reduce((a, b) => (far(b) < far(a) ? b : a));
+  }
+
   /**
    * 🧭 Plan this.path / this.routeEnd from `pos` to (tx,tz).
    *
@@ -1742,6 +1932,23 @@ export class PoolWaiter {
     soft: boolean,
   ): void {
     const goal = { x: tx, z: tz };
+    const berth = this.dockTarget;
+    if (berth && !soft) {
+      // 🔌 Straight on to its place in line, or up to the one in front.
+      const onto = Math.hypot(berth.x - tx, berth.z - tz) < 0.01 && Math.hypot(tx - pos.x, tz - pos.z) < STRAIGHT_IN;
+      if (onto && segmentFree(pos, goal, (x, z) => !insideObstacle(x, z))) {
+        this.path = [];
+        this.routeEnd = goal;
+        return;
+      }
+    }
+    const out = this.stepOutOfLine(pos, goal);
+    if (out) {
+      this.planRoute(out, tx, tz, soft);
+      this.path.unshift(out);
+      this.routeEnd ??= out;
+      return;
+    }
     const path: Array<{ x: number; z: number }> = [];
     // Departure: a robot on cramped floor (beside a table, at a post) walks
     // the plain grid to the nearest clear floor, never cutting across a
@@ -1884,9 +2091,18 @@ export class PoolWaiter {
    *  update, which flips activity back to PATROL). Is it there? */
   private updateDock(dt: number): boolean {
     const dock = this.dockTarget;
-    if (!dock || !this.walkTo(dt, dock.x, dock.z, 0.12)) return false;
+    if (!dock) return false;
+    this.docking = true;
+    // 🔌 Up from behind, not through those who stand in front.
+    const { x, z } = this.group.position;
+    const { via } = dock;
+    if (via && Math.hypot(dock.x - x, dock.z - z) > 0.3 && (x - dock.x) * (via.x - dock.x) + (z - dock.z) * (via.z - dock.z) < 0.15) {
+      if (!this.walkTo(dt, via.x, via.z, 0.25)) return false;
+    }
+    if (!this.walkTo(dt, dock.x, dock.z, 0.01)) return false;
     // Charging: face the dock, legs settle, a slow recharge bob.
     this.turnToward(dock.faceAngle, dt);
+    this.inPlace = Math.hypot(dock.x - x, dock.z - z) < 0.2 && Math.cos(dock.faceAngle - this.heading) > 0.98;
     this.legL.rotation.x = 0;
     this.legR.rotation.x = 0;
     this.body.position.y = Math.sin(this.time * 1.6) * 0.012;
@@ -1896,15 +2112,17 @@ export class PoolWaiter {
   private updatePatrol(dt: number): void {
     const [tx, tz] = this.patrol[this.patrolIndex];
     // 🤖↔🦊 Someone standing on the waypoint, or a player blocking the aisle
-    // for a while: turn back along the route rather than push through.
-    if (occupied({ x: tx, z: tz }, this.avatars) || this.blockedSecs > BLOCKED_TURN_SECS) {
+    // for a while: turn back along the route rather than push through. (🔌 Or
+    // through the robots in line at a dock.)
+    const around = this.inLine.length > 0 ? [...this.avatars, ...this.inLine] : this.avatars;
+    if (occupied({ x: tx, z: tz }, around) || this.blockedSecs > BLOCKED_TURN_SECS) {
       this.blockedSecs = 0;
       this.patrolDir = -this.patrolDir as 1 | -1;
       const next = this.patrolIndex + this.patrolDir;
       if (next >= 0 && next < this.patrol.length) this.patrolIndex = next;
       return;
     }
-    if (this.walkTo(dt, tx, tz, 0.1, true)) {
+    if (this.walkTo(dt, tx, tz, 0.1, true, WALK_SPEED, around)) {
       // Reached this waypoint → ping-pong to the next.
       const next = this.patrolIndex + this.patrolDir;
       if (next < 0 || next >= this.patrol.length)

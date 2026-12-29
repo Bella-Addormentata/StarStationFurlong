@@ -52,6 +52,20 @@ describe('a mining robot and the crates of its module', () => {
     expect(loadIn(doc)).toMatchObject({ crates: 50, limit: 100 });
   });
 
+  it('digs what it is set to, and keeps its hopper, at a dock that it shares', () => {
+    const doc = digger();
+    doc.getMap('robot').set('bot:robot-2', { routine: 'dig', ore: 'silica', dock: 'dock-1', since: DAY });
+    look(doc, RING, DAY);
+    look(doc, RING, DAY + 10 * MIN);
+    const [first, second] = hoppersIn(doc, DAY + 10 * MIN);
+    expect([first.dock, oreTotal(first.ore), second.dock, second.ore]).toEqual(['dock-1', 10, 'robot-2', { ...noOre(), silica: 10 }]);
+    // It moves to a dock of its own, with what it has.
+    doc.getMap('furniture').set('dock-2', { kind: 'charging-dock', x: 2, z: 1, rot: 0, movable: true });
+    doc.getMap('robot').set('bot:robot-2', { routine: 'dig', ore: 'silica', dock: 'dock-2', since: DAY + 10 * MIN });
+    look(doc, RING, DAY + 12 * MIN);
+    expect(inHoppers(doc, DAY + 12 * MIN)).toEqual([12, 12]);
+  });
+
   it('goes on until the ship has all it can carry', () => {
     const doc = digger();
     for (const [i, id] of ['crate-a', 'crate-b'].entries()) addCrate(side(doc), id, label(undefined, { opens: 'all' }), iron(0), `rack-s:${i}`);

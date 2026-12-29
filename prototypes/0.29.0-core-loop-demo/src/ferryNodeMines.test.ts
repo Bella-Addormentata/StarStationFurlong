@@ -64,12 +64,10 @@ function mines(den: Partial<RouteStop>, rocks: Partial<RouteStop>, outpost: bool
   return { rooms, leaves: start.departAt };
 }
 
-/** Mining robots in a module. */
+/** Mining robots in a module, which share a charging dock. */
 function miners(doc: Y.Doc, n: number): void {
-  for (let i = 0; i < n; i++) {
-    doc.getMap('furniture').set(`miner-${i}`, { kind: 'charging-dock', x: i + 1, z: 1, rot: 0, movable: true });
-    doc.getMap('robot').set(`cfg:miner-${i}`, { routine: 'dig' });
-  }
+  doc.getMap('furniture').set('miner-0', { kind: 'charging-dock', x: 1, z: 1, rot: 0, movable: true });
+  for (let i = 0; i < n; i++) doc.getMap('robot').set(i ? `bot:miner-${i}` : 'cfg:miner-0', { routine: 'dig', ...(i && { dock: 'miner-0', since: T0 }) });
 }
 
 function programs(rooms: Map<string, Y.Doc>) {

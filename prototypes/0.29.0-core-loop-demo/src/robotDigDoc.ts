@@ -54,7 +54,7 @@ import {
   MAX_DIGGERS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, loadLimit, loadOf, mergeBooks, movedTo, robotOf, siteOf,
 } from './robotDig';
 import type { DigBook, DigCrew, DigRun, DigWorld, Digger, Doing, ShipLoad, ShipNow, ShipStay } from './robotDig';
-import { robotConfigIn, robotDockPlaced, robotsWorkingOn } from './robotDoc';
+import { robotConfigIn, robotIsIn, robotsWorkingOn } from './robotDoc';
 import type { DigSite } from './stations';
 
 /** With more books than this they are written down as one, so that there never are
@@ -347,7 +347,7 @@ export const tendRobotDigIn = (doc: Y.Doc, stay: ShipStay, now = Date.now()): bo
 
 const shipNow = (doc: Y.Doc, stay: ShipStay): ShipNow => {
   const { cargo, cans } = besides(doc);
-  return { crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotDockPlaced(doc, dock) };
+  return { crew: crewOf(doc), stay, tiles: tilesOf(doc), cargo, cans, hasDock: (dock) => robotIsIn(doc, dock) };
 };
 
 function tend(map: Y.Map<unknown>, stay: ShipStay, now: number, out: (was: DigBook | null) => ReturnType<typeof owed>): boolean {

@@ -145,7 +145,7 @@ describe('🔋 what a module can do with hydrogen', () => {
 it('in words', () => {
   expect([0, 300, 12_000, 12_549, 1_234_000].map(kw)).toEqual(['0 kW', '0.3 kW', '12 kW', '12.5 kW', '1,234 kW']);
   expect(powerName('ore-cutter')).toBe('ore cutter');
-  expect(powerName('charging-dock')).toBe('robot dock');
+  expect(powerName('charging-dock')).toBe('charging robot');
   expect(lineName({ name: 'slot machine', count: 4 })).toBe('4 × slot machine');
   expect(lineName({ name: 'helm', count: 1 })).toBe('helm');
 });

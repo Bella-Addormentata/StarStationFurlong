@@ -13,7 +13,7 @@ import {
 import { DOOR_OPENING_WIDTH, DOOR_POST_WIDTH } from './doorLayout';
 import type { DoorWall } from './doorLayoutDoc';
 import { roomHalfExtents } from './floorPlanDoc';
-import { isWallMounted, wallMountBox, type Box, type FurnitureKind, type Rot } from './furniture';
+import { wallMountBox, wallOf, type Box, type FurnitureKind, type Rot } from './furniture';
 import { PLAYER_R } from './obstacles';
 import type { WindowLayoutRecord } from './windowLayoutDoc';
 
@@ -86,7 +86,7 @@ export function cupolaClearsItem(
   box: Box | null,
   featureBoxes: readonly Box[] = [],
 ): boolean {
-  if (isWallMounted(kind)) {
+  if (wallOf(kind, pos, rot)) {
     const mount = wallMountBox(kind, pos, rot);
     return !mount || !boxInCupolaTaper(plan, mount);
   }
