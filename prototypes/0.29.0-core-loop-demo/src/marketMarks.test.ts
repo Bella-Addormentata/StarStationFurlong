@@ -7,7 +7,7 @@ const player = vi.hoisted(() => ({ key: 'ben-key' }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.key, getPlayerName: () => player.key }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.key }));
 
-import { noCount, type CrateCount } from './crates';
+import { noCount, type CrateCount, type CrateLabel } from './crates';
 import { bindCratesDoc, crateKind, noteCrateCount, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem } from './furnitureDoc';
@@ -29,14 +29,14 @@ function enter(id: string): void {
   bindCratesDoc(doc);
 }
 /** A crate or a can of theirs that stands in this room, with this in it. */
-function put(owner: string, holds: Partial<Record<GoodKind, number>>, of = 'crate'): string {
+function put(owner: string, holds: Partial<Record<GoodKind, number>>, of = 'crate', opens: CrateLabel['opens'] = []): string {
   const id = `${of}-${made++}`;
-  writeCrate(id, { by: { key: owner, name: owner }, at: made, opens: [] }, { id, kind: crateKind(id), pos: { x: made % 8, z: 2 }, rot: 0, movable: true });
+  writeCrate(id, { by: { key: owner, name: owner }, at: made, opens }, { id, kind: crateKind(id), pos: { x: made % 8, z: 2 }, rot: 0, movable: true });
   noteCrateCount(id, owner.replace('-', '_'), { ...noCount(), in: { ...noOre(), ...holds } } as CrateCount);
   return id;
 }
 const listing = (over: Partial<Listing> = {}): Listing => ({
-  seller: 'ann-key', name: 'Ann', id: `id-${made++}`, rev: 1, from: NOW - DAY, until: NOW + DAY, side: 'sell', good: 'ice', units: 30, least: 5,
+  seller: 'ann-key', name: 'Ann', id: `id-${made++}`, rev: 1, from: NOW - DAY, until: NOW + DAY, sold: 0, side: 'sell', good: 'ice', units: 30, least: 5,
   price: priceOf('iron', 1, 1), region: 'planet-sovereign', place: { room: 'cold', roomName: 'Cold store', station: '', stationName: '' }, ...over,
 });
 
@@ -50,11 +50,12 @@ beforeEach(() => {
 });
 
 describe('what stands in a room', () => {
-  it("is counted over all of a player's crates and cans there, and no others", () => {
+  it("is counted over all of a player's crates and cans there that are for sale, and no others", () => {
     put('ann-key', { ice: 30, iron: 5 });
     put('ann-key', { ice: 12 });
     put('ann-key', { oxygen: 700 }, 'can');
     put('ann-key', { ice: 9 }, 'sack');
+    put('ann-key', { ice: 7 }, 'crate', [{ key: 'bo-key', name: 'Bo' }]);
     put('bo-key', { ice: 50 });
     const away = put('ann-key', { ice: 40 });
     deleteFurnitureItem(away);

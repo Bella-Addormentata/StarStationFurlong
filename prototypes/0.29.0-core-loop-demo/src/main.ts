@@ -381,6 +381,9 @@ import { buildMapHologram } from "./mapHologram";
 import { setSparkProvider } from "./mapHologramSplats";
 import { initMarketBoard } from "./marketBoard";
 import { tendMarket } from "./crtMarketApp";
+import { tendPaid, tendStall } from "./dealHere";
+import { bindStallDoc } from "./stallDoc";
+import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
 import { jobIdOf } from "./moduleBuild";
@@ -3342,6 +3345,7 @@ function tendBuilds(): void {
     void tendMats();
     keepPackAppUp();
     tendMarket();
+    tendStall();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();
@@ -3358,12 +3362,12 @@ function tendBuilds(): void {
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
   const edits = canEditRoom().ok;
-  const [left, taken, drawer, trunk, share, pay, own, came] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits)];
+  const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came),
+    came && tanksNews(came), paid && paidNews(paid),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -4102,6 +4106,7 @@ async function joinRoomAtEpoch(
   bindWaterDoc(sync.doc, isOfficialRoom(boot.roomId)); // 💧 how full the pools in it are
   bindFurnitureDoc(sync.doc);
   bindCratesDoc(sync.doc); // 📦 …and what is in the crates among it
+  bindStallDoc(sync.doc); // 🏷️ …and what of that is for sale
   bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks

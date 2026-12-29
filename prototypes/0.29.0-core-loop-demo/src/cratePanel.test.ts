@@ -23,7 +23,7 @@ const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...mo
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], stops: [], lift: false, away: false, refused: '', ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], stops: [], lift: false, away: false, refused: '', deals: [], ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;

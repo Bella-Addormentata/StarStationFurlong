@@ -15,7 +15,7 @@ const at = (way: Way, over: Partial<Whereabouts> = {}): Whereabouts => ({ way, r
 let made = 0;
 /** 100 oxygen for 10 water, in lots of 10, unless it says something else. */
 const listing = (over: Partial<Listing> = {}): Listing => ({
-  seller: 'ann', name: 'Ann', id: `id-${made++}`, rev: 1, from: NOW, until: NOW + 3 * DAY, side: 'sell', good: 'oxygen', units: 100, least: 10,
+  seller: 'ann', name: 'Ann', id: `id-${made++}`, rev: 1, from: NOW, until: NOW + 3 * DAY, sold: 0, side: 'sell', good: 'oxygen', units: 100, least: 10,
   price: priceOf('water', 1, 10), region: 'planet-sovereign', place: { room: 'cold', roomName: 'Cold store', station: 'furlong-dock', stationName: 'Furlong' }, ...over,
 });
 const row = (way: Way, over: Partial<Listing> = {}, where: Partial<Whereabouts> = {}): Row => ({ listing: listing(over), at: at(way, where) });

@@ -3,13 +3,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Cargo } from './cargo';
-import type { CrateCount, CrateLabel } from './crates';
+import { noCount, type CrateCount, type CrateLabel } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { noOre, oreOf, oreTotal } from './ore';
 import type { Carried } from './arms';
 import type { Round } from './swaps';
-import { PACK_LIMIT, cratedAll, drawIce, drawnFor, fetchLeft, forgetLeft, forgetMoves, fuelFor, holdJack, inArms, keepPack, leaveArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, noteOver, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, waiting, waysOver, withPack } from './orePack';
+import { type Leg, PACK_LIMIT, cratedAll, drawIce, drawnFor, exchange, fetchLeft, forgetLeft, forgetMoves, fuelFor, holdJack, inArms, keepPack, leaveArms, madeFor, meltedFor, moveCrated, movePiece, movesMade, noteOver, packRoom, readPack, spendIce, spendOre, splitFor, splitWater, stowFrom, stowOre, subscribePack, tookAll, waiting, waysOver, withPack } from './orePack';
 
 const store = new Map<string, string>();
 let full = false;
@@ -116,6 +116,28 @@ describe('the ore pack', () => {
     full = true;
     expect(stowFrom('h1', oreOf({ iron: 1 }), nothing)).toBeNull();
     expect(readPack()).toEqual(noOre());
+  });
+
+  it('🏷️ exchanges what is in several crates at once: all of it, or nothing', () => {
+    const start = JSON.stringify({ iron: 0, copper: 6, ice: 40, id: 'a1' });
+    store.set(KEY, start);
+    const leg = (id: string, way: 'in' | 'out', what: Partial<Cargo>): Leg => ({ id, label: { by: { key: 'bo', name: 'Bo' }, at: 1, opens: [] }, way, what: { ...noOre(), ...what }, known: () => noCount() });
+    const goods = [leg('crate-1', 'out', { iron: 5 }), leg('crate-2', 'out', { iron: 1 })];
+    expect(exchange([...goods, leg('sale-1', 'in', { copper: 7 })], 'home')).toBeNull();
+    expect(exchange([leg('crate-1', 'out', { iron: 11 }), leg('sale-1', 'in', { copper: 6 })], 'home')).toBeNull();
+    // (Building materials are never in a pack: as much goes in as comes out.)
+    expect(exchange([leg('crate-1', 'out', { beam: 2 }), leg('crate-3', 'in', { beam: 1 })], 'home')).toBeNull();
+    expect(exchange([leg('crate-3', 'in', { beam: 1 })], 'home')).toBeNull();
+    full = true;
+    expect(exchange([...goods, leg('sale-1', 'in', { copper: 6 })], 'home')).toBeNull();
+    full = false;
+    expect(store.get(KEY)).toBe(start);
+    const done = exchange([...goods, leg('crate-4', 'out', { beam: 2 }), leg('crate-3', 'in', { beam: 2 }), leg('sale-1', 'in', { copper: 6 })], 'home');
+    expect(done?.all.map(({ id, all }) => [id, all.in.iron + all.in.copper + (all.in.beam ?? 0), all.out.iron + (all.out.beam ?? 0)])).toEqual([['crate-1', 0, 5], ['crate-2', 0, 1], ['crate-4', 0, 2], ['crate-3', 2, 0], ['sale-1', 6, 0]]);
+    expect([done?.pack, readPack(), [...cratedAll().crates.keys()].sort()]).toEqual(['a1', oreOf({ iron: 6, ice: 40 }), ['crate-1', 'crate-2', 'crate-3', 'crate-4', 'sale-1']]);
+    // It goes on from what it did at each of them before.
+    const again = exchange([leg('crate-1', 'out', { iron: 4 }), leg('sale-1', 'in', { ice: 4 })], 'home');
+    expect(again?.all.map(({ all }) => [all.out.iron, all.in.copper, all.in.ice])).toEqual([[9, 0, 0], [0, 6, 4]]);
   });
 
   it("goes on from the room's word when that says more than its own", () => {

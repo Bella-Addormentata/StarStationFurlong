@@ -37,6 +37,13 @@ describe('what a player lists', () => {
       'YOU CAN LIST 700 O2 AT MOST.', 'THE LEAST CANNOT BE MORE THAN ALL OF IT.', 'ASK FOR SOMETHING ELSE THAN YOU GIVE.', 'IT NEEDS A PLACE.',
     ]);
   });
+
+  it('is no more at a time than somebody can carry off, where it is bought at the crate', () => {
+    const iron = (over: Partial<Draft>) => made({ good: 'iron', against: 'copper', units: '60', ...over });
+    const tooMuch = 'NOBODY CARRIES MORE THAN 50 UNITS AT A TIME. LET IT GO IN SMALLER PARTS.';
+    expect([iron({ least: '50' }), iron({ units: '50', inParts: false })]).toMatchObject([{ least: 50 }, { least: 50 }]);
+    expect([iron({ least: '60' }), iron({ inParts: false }), iron({ pay: '51', each: '1' }), iron({ inParts: false, side: 'want' })]).toMatchObject([tooMuch, tooMuch, tooMuch, { least: 60 }]);
+  });
 });
 
 describe('MARKET on the tube', () => {

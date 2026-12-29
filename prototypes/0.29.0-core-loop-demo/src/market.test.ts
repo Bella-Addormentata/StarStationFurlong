@@ -83,6 +83,9 @@ describe('an entry', () => {
     expect(listing).toMatchObject({ seller: seller(1), name: 'Seller 1', side: 'sell', good: 'iron', units: 40, least: 10, price: { good: 'copper', pay: 1, for: 2 } });
     expect(listing.place).toEqual({ ...PLACE, roomName: `Bay <b>${'🦊'.repeat(57)}`, stationName: 'a station' });
     expect(newListingId()).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    // How many were sold before is in it only where there were any.
+    expect([listing.sold, 'sold' in entry]).toEqual([0, false]);
+    expect([1, 0, -1, 1.5, '1'].map((sold) => asListing({ ...entry, sold })?.sold)).toEqual([1, 0, undefined, undefined, undefined]);
   });
 
   it('is refused for anything it has to be in every version of the game', () => {
