@@ -13,32 +13,39 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   ADDRS_REFRESH_MS,
+  AFAR_YIELDS_MS,
   HELD_ROOMS_KEY,
   HOLDER_NODES_MAP,
+  KEPT_ROOMS_KEY,
   LIST_COMPUTER_KEY,
   MAX_AGE_MS,
   MAX_HELD_ROOMS,
   MAX_HOLDERS,
   MAX_HOLDER_HINTS,
   MAX_PRUNE,
+  OWN_COPY_WAIT_MS,
   PRUNE_AGE_MS,
   REFRESH_MS,
   bindHolderNodes,
+  fileHolderNodeFromAfar,
   fileMyHolderNode,
   holderHintsHere,
   holderIsThisComputer,
   holderNodeFromWire,
   holderNodeOk,
   holderNodeSignBytes,
+  holderNodesIn,
   holdersHere,
   listsThisComputer,
   needsRefile,
   noteRoomHeld,
+  noteRoomKept,
   readHolderHints,
   reachesOnlyItself,
   readHolders,
   resetRoomHoldersForTest,
   roomHeldBy,
+  roomKeptBy,
   roomStateIn,
   sessionOnOwnNode,
   setListsThisComputer,
@@ -747,6 +754,163 @@ describe('the bound store', () => {
   });
 });
 
+describe('🚏 a room that came to this computer in the background alone', () => {
+  const OWN = 'https://127.0.0.1:4443';
+  beforeEach(() => {
+    resetRoomHoldersForTest();
+    setLocalHolderNode(node('a'));
+  });
+  afterEach(() => resetRoomHoldersForTest());
+  /** The ferry's room, cat's, who is away: the doc of one session. */
+  const ferry = (...who: [HolderSigner, string][]): Y.Doc => {
+    const d = new Y.Doc();
+    d.getMap('roomInfo').set('owner', 'player-1');
+    d.getMap('roomInfo').set('name', 'THE SHUTTLE');
+    d.getMap('players').set('player-1', { keyB64: cat.pub });
+    for (const [s, n] of who) d.getMap(HOLDER_NODES_MAP).set(s.pub, signHolderNode(ROOM, hint(n), NOW - 1000, s, false));
+    return d;
+  };
+  /** Does ann's game take what `n` has of the room for the room's own, `after` it began to ask? */
+  const takes = (n: string, d: Y.Doc, s: ReturnType<typeof memStore>, after = 0, me = ann.pub) => holderNodeOk(n, d, ROOM, NOW + after, me, s);
+
+  it('goes by its own copy once nobody else has answered for a moment, in each session anew', () => {
+    const s = memStore();
+    // Never here before: its own copy counts for nothing, however long it asks.
+    const first = ferry([cat, node('c')]);
+    expect(takes(node('a'), first, s)).toBe(false);
+    expect(takes(node('a'), first, s, 60_000)).toBe(false);
+    // Cat's computer answered that session, so this computer's node has the room now.
+    noteRoomKept(first, ROOM, OWN, s);
+    expect(roomKeptBy(s, ROOM)).toBe(node('a'));
+    expect(roomHeldBy(s, ROOM)).toBeNull();
+    expect(JSON.parse(s.m.get(KEPT_ROOMS_KEY)!)).toEqual([[ROOM, node('a')]]);
+    for (let session = 0; session < 2; session++) {
+      const d = ferry([cat, node('c')]);
+      const at = session * 1_000_000;
+      expect(takes(node('a'), d, s, at)).toBe(false);
+      expect(takes(node('a'), d, s, at + OWN_COPY_WAIT_MS - 1)).toBe(false);
+      // Whoever else has the room is believed at once, before and after.
+      expect(takes(node('c'), d, s, at)).toBe(true);
+      expect(takes(node('a'), d, s, at + OWN_COPY_WAIT_MS)).toBe(true);
+    }
+    // The next start of the game knows it too.
+    resetRoomHoldersForTest();
+    setLocalHolderNode(node('a'));
+    const later = ferry();
+    expect(takes(node('a'), later, s, DAY)).toBe(false);
+    expect(takes(node('a'), later, s, DAY + OWN_COPY_WAIT_MS)).toBe(true);
+  });
+
+  it('waits though its own record is on the list, which makes the copy no newer', () => {
+    const s = memStore();
+    const d = ferry([ann, node('a')]);
+    noteRoomKept(d, ROOM, OWN, s);
+    expect(takes(node('a'), d, s)).toBe(false);
+    expect(takes(node('a'), d, s, OWN_COPY_WAIT_MS)).toBe(true);
+    // For everybody else that record is as good as any.
+    expect(holderNodesIn(d, ROOM, NOW).has(node('a'))).toBe(true);
+  });
+
+  it('does not make a player wait who has been inside, or whose room it is', () => {
+    const s = memStore();
+    const d = ferry([cat, node('c')]);
+    noteRoomKept(d, ROOM, OWN, s);
+    expect(takes(node('a'), ferry(), s, 0, cat.pub)).toBe(true);
+    noteRoomHeld(s, ROOM, node('a'));
+    expect(takes(node('a'), ferry(), s)).toBe(true);
+  });
+
+  it('notes nothing of an empty room, or where another computer’s node has it', () => {
+    const s = memStore();
+    noteRoomKept(new Y.Doc(), ROOM, OWN, s);
+    noteRoomKept(ferry(), ROOM, 'https://192.168.1.20:4443', s);
+    noteRoomKept(ferry(), ROOM, undefined, s);
+    setLocalHolderNode(null);
+    noteRoomKept(ferry(), ROOM, OWN, s);
+    expect(s.writes).toBe(0);
+    expect(roomKeptBy(s, ROOM)).toBeNull();
+    // Nor does the note hold for a node that took the old one's place.
+    setLocalHolderNode(node('a'));
+    noteRoomKept(ferry(), ROOM, OWN, s);
+    setLocalHolderNode(node('b'));
+    const d = ferry();
+    expect(takes(node('b'), d, s)).toBe(false);
+    expect(takes(node('b'), d, s, OWN_COPY_WAIT_MS)).toBe(false);
+  });
+
+  it('is noted by each session that waits for a room’s state, as soon as that is there', () => {
+    for (const file of ['roomSession', 'farDoorWrite', 'departuresWrite']) {
+      const src = readFileSync(fileURLToPath(new URL(`./${file}.ts`, import.meta.url)), 'utf8');
+      const waits = src.indexOf('if (!(await roomStateArrived(s, ');
+      expect(waits, file).toBeGreaterThan(0);
+      expect(src.indexOf('noteRoomKept(s.doc, boot.roomId, boot.wtUrl);', waits), file).toBeGreaterThan(waits);
+    }
+  });
+
+  describe('that it keeps up with', () => {
+    const file = (d: Y.Doc, s: ReturnType<typeof memStore>, over: { listed?: boolean; node?: string | null; at?: number; by?: HolderSigner } = {}) =>
+      fileHolderNodeFromAfar(d, ROOM, { listed: over.listed ?? true }, over.node === null ? null : hint(over.node ?? node('a'), { irohDirectAddrs: ['203.0.113.5:44442'] }), over.at ?? NOW, over.by ?? ann, s);
+    const listed = (d: Y.Doc, by = ann) => holderNodeFromWire(d.getMap(HOLDER_NODES_MAP).get(by.pub));
+
+    it('lists it as a holder others can go by, once, and without its addresses', () => {
+      const s = memStore();
+      const d = ferry([cat, node('c')]);
+      expect(file(d, s)).toBe('filed');
+      expect(holderNodesIn(d, ROOM, NOW)).toEqual(new Set([node('c'), node('a')]));
+      expect(listed(d)!.addrs).toBeUndefined();
+      // Another player's game, which has never met ann, believes it.
+      expect(holderNodeOk(node('a'), d, ROOM, NOW, ben.pub, memStore())).toBe(true);
+      expect(file(d, s, { at: NOW + 3 * 60_000 })).toBe('kept');
+      // The owner's own computer has its addresses there, as when they are inside.
+      expect(file(d, s, { by: cat, node: node('d'), at: NOW + AFAR_YIELDS_MS })).toBe('filed');
+      expect(listed(d, cat)).toMatchObject({ node: node('d'), addrs: ['203.0.113.5:44442'] });
+    });
+
+    it('does so only where few others are listed, and for a session of its own node with the room in it', () => {
+      const s = memStore();
+      const others = Array.from({ length: MAX_HOLDER_HINTS }, (_, i): [HolderSigner, string] => [signer(`rider ${i}`), nodeN(i + 1)]);
+      expect(file(ferry(...others), s)).toBe('kept');
+      expect(file(ferry(...others.slice(1)), s)).toBe('filed');
+      resetRoomHoldersForTest();
+      expect(file(ferry(), s, { node: null })).toBe('kept');
+      expect(file(new Y.Doc(), s)).toBe('kept');
+    });
+
+    it('takes the record down with the switch off, also one of the node this computer had before', () => {
+      const s = memStore();
+      const d = ferry([cat, node('c')]);
+      noteRoomKept(d, ROOM, OWN, s);
+      expect(file(d, s)).toBe('filed');
+      setLocalHolderNode(node('b'));
+      expect(file(d, s, { listed: false, node: node('b') })).toBe('removed');
+      expect(holderNodesIn(d, ROOM, NOW)).toEqual(new Set([node('c')]));
+      expect(file(d, s, { listed: false, node: node('b') })).toBe('kept');
+      // On again, it is listed again.
+      expect(file(d, s, { node: node('b') })).toBe('filed');
+    });
+
+    it('leaves the record of another computer of the same player’s for a day', () => {
+      const s = memStore();
+      const d = ferry([ann, node('b')]);
+      expect(file(d, s)).toBe('kept');
+      expect(listed(d)!.node).toBe(node('b'));
+      expect(file(d, s, { at: NOW + AFAR_YIELDS_MS })).toBe('filed');
+      expect(listed(d)!.node).toBe(node('a'));
+    });
+
+    it('does not file again once a full list cleared it, as long as the page stays', () => {
+      const s = memStore();
+      const d = ferry([cat, node('c')]);
+      expect(file(d, s)).toBe('filed');
+      d.getMap(HOLDER_NODES_MAP).delete(ann.pub);
+      expect(file(d, s)).toBe('kept');
+      expect(listed(d)).toBeNull();
+      resetRoomHoldersForTest();
+      expect(file(d, s)).toBe('filed');
+    });
+  });
+});
+
 describe('the node a session runs through', () => {
   it('is this computer’s own for a loopback address, and nobody’s for anything else', () => {
     for (const own of ['https://127.0.0.1:4443', 'https://127.0.0.1:4444/', 'https://localhost:4443', 'https://[::1]:4443', 'https://127.8.9.1:4443', 'https://127.1:4443']) {
@@ -781,5 +945,12 @@ describe('the node a session runs through', () => {
     // The one hint the filing is given: nothing else hands it the node.
     expect(body.match(/getLocalNodeHint\(/g)).toHaveLength(1);
     expect(body).toMatch(/hint \? routeHint\(hint\) : null,/);
+    // 🚏 Nor in a ferry's room, which it has open from the station.
+    const afar = main.indexOf('function listAtFerry({ doc, roomId, onOwnNode }: RoomSession): void {');
+    expect(afar).toBeGreaterThan(0);
+    const there = main.slice(afar, main.indexOf('\n}\n', afar));
+    expect(there).toMatch(/const hint = localFingerprint && onOwnNode \? getLocalNodeHint\(localFingerprint\) : null;/);
+    expect(there.match(/getLocalNodeHint\(/g)).toHaveLength(1);
+    expect(there).toMatch(/\{ listed: listsMyComputer\(\) \}, hint \? routeHint\(hint\) : null\)/);
   });
 });

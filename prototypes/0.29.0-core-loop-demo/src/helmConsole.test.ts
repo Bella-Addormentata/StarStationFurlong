@@ -23,14 +23,15 @@ import { bindRobotDigDoc, tendRobotDig } from './robotDigDoc';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import {
   CAST_OFF_HOLD_MS, bindShipDoc, readCastOffHold, readFlightRecord, readFuelLevel, setFuelDrawMeter, writeFlightRecord, writeFuelLevel,
+  writeRestPlace,
 } from './shipDoc';
 import { installRouteFlight, readRouteCheckpoints, readRouteFlight, type RouteStop } from './shipRoute';
 import { startRouteFromHelm } from './helmRoute';
 import {
-  DEFAULT_STATIONS, TRAVEL_MS_MIN, directoryFromStationRecords, setStationDirectory, setStationRoomCheck,
+  DEFAULT_STATIONS, TRAVEL_MS_MIN, adriftAt, directoryFromStationRecords, setStationDirectory, setStationRoomCheck,
 } from './stationDirectory';
 import { BURN_MS, MAX_LOG, TRIM_FUEL, bindStationKeepingDoc, isBurnLogFull, readFuelDrawn } from './stationKeeping';
-import { DEFAULT_PLANET_ID, registerStation, setStationRoomSource } from './stations';
+import { DEFAULT_PLANET_ID, listStations, registerStation, setStationRoomSource } from './stations';
 import type { HelmDockingDeps } from './devices';
 
 // devices.ts hangs debug handles on window as it loads.
@@ -468,6 +469,47 @@ describe("a fitted station room's helm", () => {
         expect(html).toContain('ALL SYSTEMS FITTED — but this is the station\'s own room');
         expect(html).toContain('This is the station\'s own room');
       }
+    }
+  });
+});
+
+describe('🚏 the helm of a ferry that waits undocked at a stop', () => {
+  it('names the stop its timetable has it at, and offers what lies beyond it', () => {
+    vi.useFakeTimers();
+    const t0 = Date.UTC(2026, 8, 27, 14, 0, 0);
+    vi.setSystemTime(t0);
+    const off = installRouteFlight({ capacity: () => 100, clock: () => Date.now() });
+    try {
+      registerStation({ id: 'aris', name: 'ARIS', planetId: DEFAULT_PLANET_ID, orbitSlot: 3, welcomeRoomId: 'room-aris' });
+      setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null));
+      const stop = (stationId: string): RouteStop => {
+        const st = listStations().find(({ id }) => id === stationId)!;
+        return {
+          stationId, name: st.name, planetId: st.planetId, orbitSlot: st.orbitSlot,
+          berth: { roomId: `room-${stationId}`, farDoor: 'x+', anyGate: true }, waitSecs: 60,
+        };
+      };
+      writeFlightRecord({ status: 'docked', locationId: 'furlong-station' });
+      const route = {
+        stops: [stop('furlong-station'), stop('aris')], shape: 'backAndForth' as const, shipPort: 'x-', homeRefuel: true,
+        robotDockId: 'dock-1',
+      };
+      expect(startRouteFromHelm({ route, now: t0, startStop: 0, fuel: 100, capacity: 100 })).not.toBeNull();
+      const start = readRouteCheckpoints().find((e) => e.kind === 'start') as { departAt: number };
+      // Cast off at Furlong as it left, which is what the ship's doc keeps of
+      // where it rests: no berth at ARIS took it since.
+      const home = listStations().find(({ id }) => id === 'furlong-station')!;
+      expect(writeRestPlace({ at: adriftAt(home.planetId, home.orbitSlot, home.orbit), since: start.departAt })).toBe(true);
+      vi.setSystemTime(start.departAt + 1000);
+      expect(renderHelm()).toContain(`LOCATION</span><span>leaving ${home.name}</span>`);
+      vi.setSystemTime(readRouteFlight(start.departAt + 1000)!.etaAt! + 30_000);
+      expect(readRouteFlight(Date.now())).toMatchObject({ status: 'docked', locationId: 'aris' });
+      const html = renderHelm();
+      expect(html).toContain('LOCATION</span><span>ARIS</span>');
+      expect(html).toContain(`<option value="furlong-station" selected>`);
+    } finally {
+      off();
+      vi.useRealTimers();
     }
   });
 });

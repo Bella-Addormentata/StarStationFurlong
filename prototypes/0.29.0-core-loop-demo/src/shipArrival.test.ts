@@ -702,6 +702,19 @@ describe('shipLocationId', () => {
       status: 'in-flight', locationId: 'high-orbit', destinationId: 'furlong-station', departedAt: 1, etaAt: 2,
     }, true)).toBe('high-orbit');
   });
+
+  it('🚏 trusts a running route over the place where the ship last let go of a dock', () => {
+    bindShipDoc(new Y.Doc());
+    // The ferry let go at Furlong and its timetable has it at High Orbit,
+    // where no berth took it yet: the rest is still Furlong's.
+    expect(writeRestPlace({ at: placeOfStation('furlong-station'), since: Date.now() - 60_000 })).toBe(true);
+    const stay: FlightRecord = { status: 'docked', locationId: 'high-orbit' };
+    expect(shipLocationId(stay, false)).toBe(placeOfStation('furlong-station'));
+    expect(shipLocationId(stay, false, true)).toBe('high-orbit');
+    // A dock into a station says it for a ferry as well.
+    setStationDirectory({ stations: () => DEFAULT_STATIONS, here: () => 'l4-anchorage' });
+    expect(shipLocationId(stay, true, true)).toBe('l4-anchorage');
+  });
 });
 
 describe('where a ship with no live dock is', () => {

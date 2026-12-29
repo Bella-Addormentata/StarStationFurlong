@@ -276,12 +276,14 @@ import { createDeparturesPublisher, initDeparturesWrite, writeDepartures } from 
 // 🚏🛟 A5: the route's keeper — docks and casts off a running ferry in every
 // game in the ship's room, on the timetable's moments.
 import { createRouteKeeper, routeRoomReady, sameStationReader } from "./routeKeeper";
+// 🛰️ …which this game asks for until somebody who has the room answers.
+import { ASK_FIRST_MS, roomAsk } from "./roomAsk";
 // 🚏🤖 …and a station's gate keeper: a gate set to AUTO-DOCK FERRIES docks
 // a ferry that calls with nobody aboard, through a background session to the
 // ferry's room.
 import { ferryBerthIn, noteFerryBerth } from "./ferryBerths";
 import { createGateKeeper } from "./gateKeeper";
-import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSessionDeps } from "./roomSession";
+import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
 // 🛰️ Station keeping: a helm bolted into a station trims the station's orbit.
 // Its trim record rides the room doc (bound beside the ship doc) and its
@@ -512,6 +514,7 @@ import { bindDeskGearDoc, setDeskOwnerCheck } from "./deskGearDoc";
 import {
   MAX_HOLDER_HINTS,
   bindHolderNodes,
+  fileHolderNodeFromAfar,
   fileMyHolderNode,
   holderHintsHere,
   holderIsThisComputer,
@@ -3204,6 +3207,15 @@ function refreshWarmNeighbours(): void {
   }, 300);
 }
 
+/** 🚏🤝 A ferry that calls here is on this computer now, as its docks are
+ *  written from here: its room lists this computer among its holders, where
+ *  few others are, so whoever else needs the ferry can go by this copy while
+ *  its owner's computer is off (roomHolders.fileHolderNodeFromAfar). */
+function listAtFerry({ doc, roomId, onOwnNode }: RoomSession): void {
+  const hint = localFingerprint && onOwnNode ? getLocalNodeHint(localFingerprint) : null;
+  fileHolderNodeFromAfar(doc, roomId, { listed: listsMyComputer() }, hint ? routeHint(hint) : null);
+}
+
 /**
  * 🚏🤖 The station's gate keeper (gateKeeper.ts, robot pilot routes open
  * choice 8): once a second, in EVERY game standing in a room with a gate
@@ -3233,7 +3245,11 @@ const gateKeeper = createGateKeeper({
     const calls = new Set(readDepartureFerries().map(({ shipRoomId }) => shipRoomId));
     if (yjsSync) noteFerryBerth(yjsSync.doc, ship, dock, (id) => calls.has(id));
   },
-  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  open: async (address) => {
+    const session = roomSessionDeps ? await openRoomSession(roomSessionDeps, address) : null;
+    if (session) listAtFerry(session);
+    return session;
+  },
   ownAddress: resolveOwnRoomAddress,
   doorPose: (doorId) => world?.dockingSystem?.doorWallLateral(doorId) ?? null,
   // 🛰️ As a DOCK checks (docking.ts redockPortAnswer): the ferry, docked at
@@ -5418,26 +5434,32 @@ async function joinRoomAtEpoch(
   // background prefetch already claimed the node's shared dial single-flight (so
   // this session never receives a 'connected' status). Result: movement ticks
   // flow (separate unsigned lane) but the room shows "Lobby" with no furniture
-  // forever. Re-issue SyncStep1 on a bounded cadence until the host's roomInfo
-  // lands (owner present), then stop. A room we OWN already set its own owner
-  // via claimRoomDefaults, so this no-ops there. Verified: a single post-link
-  // resync pulls the full roomInfo/players/furniture SyncStep2.
+  // forever. Re-issue SyncStep1 until the host's roomInfo lands (owner present),
+  // then stop. A room we OWN already set its own owner via claimRoomDefaults, so
+  // this no-ops there. Verified: a single post-link resync pulls the full
+  // roomInfo/players/furniture SyncStep2.
+  //
+  // 💾 Tier A counter-fix (plan §3.2): a restored cache has an owner at t=0 with
+  // STALE state, so then it asks over the whole first half minute (idempotent
+  // SyncStep1s, ~15 tiny frames worst case) instead of stopping on the cache's
+  // own echo. 🛰️ Nor does an owner in the copy that this computer's node has
+  // say that the room has come: it asks on, more seldom, until somebody who has
+  // the room has answered (roomAsk.ts).
   if (!claimRoomDefaults) {
-    const backfillEpoch = epoch;
-    const backfillDeadline = performance.now() + 30_000;
-    const backfillTick = () => {
-      if (backfillEpoch !== sessionEpoch) return; // superseded by a newer join
-      // 💾 Tier A counter-fix (plan §3.2): a restored cache satisfies
-      // `roomMap.has('owner')` at t=0 with STALE state — so when we restored
-      // from cache, keep the bounded resync cadence running for the full window
-      // (idempotent SyncStep1s, ~15 tiny frames worst case) instead of stopping
-      // on the cache's own echo. Freshness still lands via the normal SyncStep2.
-      if (!restoredFromCache && roomMap.has("owner")) return; // host state arrived — done
-      if (performance.now() >= backfillDeadline) return;
-      yjsSync?.resync();
-      window.setTimeout(backfillTick, 2_000);
+    const askEpoch = epoch;
+    const cameIn = performance.now();
+    const askTick = () => {
+      if (askEpoch !== sessionEpoch || yjsSync !== sync) return; // superseded by a newer join, or left
+      const { ask, next } = roomAsk({
+        since: performance.now() - cameIn,
+        arrived: roomStateArrivedNow(),
+        hasOwner: roomMap.has("owner"),
+        fromCache: restoredFromCache,
+      });
+      if (ask) sync.resync();
+      if (next !== null) window.setTimeout(askTick, next);
     };
-    window.setTimeout(backfillTick, 1_500);
+    window.setTimeout(askTick, ASK_FIRST_MS);
   }
 
   // Bind shared chat array updates to SpacePhone interface (Task Task 3.3/4.1)

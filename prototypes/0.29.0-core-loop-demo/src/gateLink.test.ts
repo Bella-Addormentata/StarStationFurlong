@@ -55,6 +55,7 @@ function rooms() {
     const s = {
       roomId,
       doc,
+      onOwnNode: true,
       hungUp: false,
       get closed() { return this.hungUp; },
       confirm: async () => {
