@@ -14,7 +14,7 @@ import { span, type Way, type Whereabouts } from './marketList';
 import { DERIVED_PREFIX, LEARNED_PREFIX } from './planetSummary';
 import { atlasComponents, ownValue, readAtlas } from './stationAtlas';
 import { localStationId, planHop, portableStationId, withStationSnapshot } from './stationDirectory';
-import { PLANETS, currentRoomId, listStations, planetForRoom, stationForRoom, type StationRecord } from './stations';
+import { PLANETS, currentRoomId, listStations, planetForRoom, stationAmongRocks, stationForRoom, type StationRecord } from './stations';
 
 type At = Pick<Terms, 'place' | 'region'>;
 
@@ -127,7 +127,9 @@ export function wayReader(): (listing: At) => Whereabouts {
 export function flightTo({ place }: At, now = Date.now()): { fuel: number; waits: number; takes: number } | null {
   const charted = chart();
   const [mine, theirs] = [stationForRoom(currentRoomId(), charted.atlas, charted.stations), stationAt(place, charted)];
-  const hop = mine && theirs && planHop(mine.id, theirs.id, now);
+  // (⛏️ An outpost is among the rocks, and not in its orbit.)
+  const at = (station: StationRecord): string => stationAmongRocks(station, charted.atlas) ?? station.id;
+  const hop = mine && theirs && planHop(at(mine), at(theirs), now);
   return hop ? { fuel: Math.ceil(hop.fuelCost), waits: Math.max(0, hop.departAt - now), takes: hop.arriveAt - hop.departAt } : null;
 }
 

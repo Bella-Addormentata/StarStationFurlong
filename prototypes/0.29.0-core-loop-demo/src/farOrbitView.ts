@@ -67,7 +67,7 @@ import { flightCapable, followsFlightRecord, groundedBy } from './stationDirecto
 import { MAX_ENTRIES, atlasComponents, atlasLayout, readAtlas } from './stationAtlas';
 import {
   adriftAt, adriftPlace, altitudeChangesSince, orbitChangeBase, currentRoomId, currentStation, dockedStationFor, latestMoveOf, listStations, planetById,
-  planetForRoom, roomAdriftPlace, siteAt, stationInTransit,
+  planetForRoom, roomAdriftPlace, siteAt, stationAmongRocks, stationInTransit,
 } from './stations';
 import type { DigSite, StationMove, StationRecord } from './stations';
 
@@ -628,7 +628,8 @@ function readSource(now: number): Source {
     // while it flies free (remembered past its summary, until a move of its
     // own is booked: stationFlyingFree), drawn as a ship while its summary
     // lasts; parked, it is one again.
-    .filter((s) => !stationFlyingFree(s, now) && (!flying.has(s.welcomeRoomId) || !s.derived))
+    // ⛏️ Nor is one there whose module is parked among the rocks.
+    .filter((s) => !stationFlyingFree(s, now) && (!flying.has(s.welcomeRoomId) || !s.derived) && !stationAmongRocks(s, atlas))
     .filter((s) => planetById(s.planetId).id === planetId && !reallyMoving(s, now))
     .map((record) => {
       const shape = shapeOf(atlas, record.welcomeRoomId, roomId);

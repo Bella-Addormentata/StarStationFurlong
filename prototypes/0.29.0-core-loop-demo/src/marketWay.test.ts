@@ -12,7 +12,7 @@ import type { Spot } from './market';
 import { flightTo, sendingTo, spotAt, spotHere, wayReader } from './marketWay';
 import { portableStationId, resolveStationAlias } from './planetSummary';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
-import { listStations, registerStation, setRoomStationResolver, setStationRoomSource } from './stations';
+import { listStations, registerStation, setRoomStationResolver, setStationRoomSource, siteAt } from './stations';
 
 const stores = new Map<string, string>();
 let here = '';
@@ -134,6 +134,16 @@ describe('what it takes to fly there', () => {
     expect(trip!.fuel).toBeGreaterThan(0);
     expect(trip!.takes).toBeGreaterThan(0);
     expect([flightTo({ place: spot('far-store'), region: 'planet-aris' }), flightTo({ place: spot('nowhere'), region: 'planet-sovereign' })]).toEqual([null, null]);
+  });
+
+  it('goes to where an outpost is parked, and not to the orbit that it left', () => {
+    joined(['mine', 'MINE ONE']);
+    expect(flightTo({ place: spot('mine'), region: 'planet-sovereign' })!.fuel).not.toBe(35);
+    Object.assign(known.atlas.mine as AtlasEntry, { rocks: { site: siteAt('ring', 'planet-sovereign'), at: 1 } });
+    expect(flightTo({ place: spot('mine'), region: 'planet-sovereign' })).toEqual({ fuel: 35, waits: 0, takes: 90_000 });
+    here = 'mine';
+    expect(flightTo({ place: spot('moon-store'), region: 'planet-sovereign' })).toEqual({ fuel: 35, waits: 0, takes: 90_000 });
+    expect(flightTo({ place: spot('mine'), region: 'planet-sovereign' })).toBeNull();
   });
 });
 

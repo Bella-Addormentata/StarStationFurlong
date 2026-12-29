@@ -328,6 +328,8 @@ describe('MAPS', () => {
     expect(tripQuote(end(home), end(home), ctx).kind).toBe('same');
     expect(tripQuote(end(home), { kind: 'other', id: 'belt-ring', name: 'THE SILENT RING' }, ctx))
       .toEqual({ kind: 'none', why: 'NO ROUTES TO THE SILENT RING YET.' });
+    // …unless the map says what there is to say of it.
+    expect(tripQuote({ kind: 'other', id: 'belt-ring', name: 'THE SILENT RING', why: 'PICK IT AT A HELM.' }, end(home), ctx)).toEqual({ kind: 'none', why: 'PICK IT AT A HELM.' });
   });
 
   it('says a span by its two largest units', async () => {

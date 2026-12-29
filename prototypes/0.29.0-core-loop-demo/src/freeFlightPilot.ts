@@ -25,9 +25,10 @@ import type { FreePose, FreeStation, StickInput } from './freeFlight';
 import { angleAt, baseOrbit, stationPointAt } from './orbits';
 import { readStore } from './planetSummary';
 import { readFlightRecord, readFuelLevel, readStoredFuelLevel, shipDocHandle, writeFlightRecord, writeFuelLevel } from './shipDoc';
+import { readAtlas } from './stationAtlas';
 import { localStationId, portableStationId } from './stationDirectory';
 import { isAbortedAltitudeChange } from './stationMove';
-import { adriftPlace, currentRoomId, latestMoveOf, listStations, planetById, stationInTransit } from './stations';
+import { adriftPlace, currentRoomId, latestMoveOf, listStations, planetById, stationAmongRocks, stationInTransit } from './stations';
 import type { StationRecord } from './stations';
 
 /** The ship map key the pose lives under (old clients never read it). */
@@ -168,7 +169,7 @@ let stationCache: { planetId: string; room: string; at: number; list: FreeStatio
  * The stations around `planetId` a free-flying ship can meet: listed, not
  * between planets, and not a ship (a ship's room is listed as its own
  * derived one-module station: this one's, and every ship the planet summary
- * knows).
+ * knows, ⛏️ and an outpost, which is parked among the rocks).
  */
 export function freeStationsAround(planetId: string, now = Date.now()): FreeStation[] {
   const room = currentRoomId();
@@ -184,11 +185,12 @@ export function freeStationsAround(planetId: string, now = Date.now()): FreeStat
   }
   // 🅿️ A one-module station flying by itself is a ship until it parks: it
   // holds no frame (a move of its own booked since ends that: PARK).
-  const list: FreeStation[] = listStations()
+  const atlas = readAtlas();
+  const list: FreeStation[] = listStations(atlas)
     // Only a derived one-module stand-in is a ship; a saved or built-in
     // station keeps its zones whoever stands in it or claims its room,
     // unless it is flying free itself.
-    .filter((s) => !!s.welcomeRoomId && !stationFlyingFree(s, now)
+    .filter((s) => !!s.welcomeRoomId && !stationFlyingFree(s, now) && !stationAmongRocks(s, atlas)
       && (!s.derived || (s.welcomeRoomId !== room && !ships.has(s.welcomeRoomId))))
     .flatMap((s) => {
       const st = timedStation(s, planet);

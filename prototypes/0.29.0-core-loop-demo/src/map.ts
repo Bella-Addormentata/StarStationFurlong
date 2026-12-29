@@ -7,7 +7,8 @@
  * long-distance travel system (v006 §8.2 / Phase 2 Feature 1 & 2).
  */
 
-import { siteName } from './digSites';
+import { outpostWords, siteName } from './digSites';
+import { readAtlas } from './stationAtlas';
 import { DEFAULT_STATION_ID, currentStation, listStations, planetById } from './stations';
 import type { StationRecord } from './stations';
 import { angleAt, baseOrbit, realMsFor, slotPosition, stationOrbit } from './orbits';
@@ -76,11 +77,14 @@ function formatSpan(ms: number): string {
  * Furlong body always stood.
  */
 export function stationBodies(stations: StationRecord[], nowMs: number = Date.now()): MapBody[] {
+  const atlas = readAtlas();
   return stations.map((s) => {
     const orbit = stationOrbit(s);
     const readout = `${Math.round(orbit.altitudeKm).toLocaleString('en-US')} km up · ${orbit.speedKmS.toFixed(2)} km/s · `
       + `one orbit every ${formatSpan((orbit.periodS / 60) * 1000)}.`;
     const moving = s.move ? ` ${describeMove(s.move, nowMs)}` : '';
+    // ⛏️ An outpost is drawn in the orbit that it left, for want of a better place: its card says so.
+    const parked = outpostWords(s, atlas);
     return {
       id: s.id,
       name: s.name,
@@ -97,9 +101,11 @@ export function stationBodies(stations: StationRecord[], nowMs: number = Date.no
       ...(s.move && !orbitChangePlanOf(s.move) && planetById(s.move.fromPlanetId).id !== planetById(s.move.toPlanetId).id
         ? { transit: { from: planetById(s.move.fromPlanetId).id, to: planetById(s.move.toPlanetId).id } }
         : {}),
-      description: (s.id === DEFAULT_STATION_ID
-        ? `Sovereign-serverless terminal, lounge, and trade hub for all clones. ${readout}`
-        : `Station around ${orbit.planet.name}: ${readout}`) + moving,
+      description: parked
+        ? `An outpost: its module is parked ${parked}, and no longer in this orbit.`
+        : (s.id === DEFAULT_STATION_ID
+          ? `Sovereign-serverless terminal, lounge, and trade hub for all clones. ${readout}`
+          : `Station around ${orbit.planet.name}: ${readout}`) + moving,
     };
   });
 }
