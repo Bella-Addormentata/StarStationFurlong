@@ -15,6 +15,9 @@
  * (farDoorWrite.roomStateArrived: a room hosted on this machine's node may
  * answer from its replica, one hosted elsewhere only through a fresh answer
  * from its live host), so nothing is decided on an empty or stale replica.
+ * 🤝 The state has then come to this computer's node as well, which keeps it:
+ * the install notes so (roomHolders.noteRoomKept), and can go by that copy
+ * another time, when nobody else who has the room is there to answer.
  * The whole open is bounded; a session that comes too late is hung up, never
  * handed over. Each write's acknowledgment is the node's
  * (YjsSync.confirmOwnWrites). Never throws.
@@ -25,7 +28,7 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
-import { holderNodeTrust } from './roomHolders';
+import { holderNodeTrust, noteRoomKept, sessionOnOwnNode } from './roomHolders';
 import { roomStateArrived, withTimeout } from './farDoorWrite';
 
 /** The same seams the far writes are given (main.ts wires them alike). */
@@ -43,6 +46,9 @@ export interface RoomSession {
   readonly roomId: string;
   /** The room's replica, kept in sync while the session is open. */
   readonly doc: Y.Doc;
+  /** 🤝 It runs through this computer's own node, which therefore has the
+   *  room too (roomHolders.sessionOnOwnNode). */
+  readonly onOwnNode: boolean;
   /** Has the node acknowledged every write made to `doc` since `since` (a
    *  state vector taken before them)? False once closed. */
   confirm(since: Uint8Array, timeoutMs: number): Promise<boolean>;
@@ -138,9 +144,11 @@ export function openRoomSession(deps: RoomSessionDeps, address: string): Promise
       return null;
     }
     if (late) return null;
+    noteRoomKept(s.doc, boot.roomId, boot.wtUrl);
     return {
       roomId: boot.roomId,
       doc: s.doc,
+      onOwnNode: sessionOnOwnNode(boot.wtUrl),
       confirm: async (since, timeoutMs) => {
         if (closed) return false;
         const ok = await s.confirmOwnWrites(since, timeoutMs).catch(() => false);

@@ -31,7 +31,7 @@ import { NetworkProvider } from './network/NetworkProvider';
 import { YjsSync } from './network/YjsSync';
 import type { RoomBootstrap } from './network/protocol';
 import { ysyncSigner } from './keypair';
-import { holderNodeTrust } from './roomHolders';
+import { holderNodeTrust, noteRoomKept } from './roomHolders';
 import { readAllDoorsFrom, readDoorFrom, writeDoorRecordTo } from './doorsDoc';
 import {
   dockPortFlagIn, dockPortsIn, fitDockPortIn, gateAccessIn, gatesInUseIn, mayNumberNewPort, type DockPortAt,
@@ -510,6 +510,7 @@ async function session(
       );
       return { ok: false, reason: 'unreachable' };
     }
+    noteRoomKept(s.doc, boot.roomId, boot.wtUrl); // 🤝 this computer's node has it now, too
     // Past the overall deadline the caller has already been told `unreachable`:
     // it must not now find a write it was never told about. Otherwise the
     // write begins, and its outcome is this session's to report.

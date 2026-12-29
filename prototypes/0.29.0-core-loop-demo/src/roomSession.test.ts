@@ -89,6 +89,8 @@ vi.mock('./farDoorWrite', async (importOriginal) => {
 });
 
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSessionDeps } from './roomSession';
+import { resetRoomHoldersForTest, roomKeptBy, setLocalHolderNode } from './roomHolders';
+import type * as Y from 'yjs';
 
 const BOOT = { roomId: 'ferry-1' } as RoomBootstrap;
 
@@ -139,6 +141,32 @@ describe('opening a room session', () => {
     // Closed, nothing is acknowledged, and the transport is not asked.
     net.confirm = () => { throw new Error('asked after close'); };
     expect(await s!.confirm(new Uint8Array(), 1000)).toBe(false);
+  });
+
+  it("🤝 notes that this computer's own node has the room now, once its state has arrived", async () => {
+    const mine = 'a'.repeat(64);
+    const filled = (sync: unknown): Promise<boolean> => {
+      const info = (sync as { doc: Y.Doc }).doc.getMap('roomInfo');
+      info.set('owner', 'player-1');
+      info.set('name', 'THE SHUTTLE');
+      return Promise.resolve(true);
+    };
+    const at = (wtUrl: string) => deps({ hostedHere: () => false, resolve: async (boot) => ({ ...boot, wtUrl }) });
+    try {
+      setLocalHolderNode(mine);
+      // Nobody answered: there is nothing to keep.
+      net.ready = (sync) => filled(sync).then(() => false);
+      expect(await openRoomSession(at('https://127.0.0.1:4443'), 'x')).toBeNull();
+      expect(roomKeptBy(null, 'ferry-1')).toBeNull();
+      // Through another computer's node: that one has it, not this one's.
+      net.ready = filled;
+      expect((await openRoomSession(at('https://192.168.1.20:4443'), 'x'))!.onOwnNode).toBe(false);
+      expect(roomKeptBy(null, 'ferry-1')).toBeNull();
+      expect((await openRoomSession(at('https://127.0.0.1:4443'), 'x'))!.onOwnNode).toBe(true);
+      expect(roomKeptBy(null, 'ferry-1')).toBe(mine);
+    } finally {
+      resetRoomHoldersForTest();
+    }
   });
 
   it('acknowledges nothing once hung up, even a confirm already waiting', async () => {

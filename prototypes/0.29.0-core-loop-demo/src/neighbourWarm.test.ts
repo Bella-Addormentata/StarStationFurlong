@@ -19,6 +19,7 @@ function fakeSession(roomId: string, fill?: (doc: Y.Doc) => void): FakeSession {
   const s = {
     roomId,
     doc,
+    onOwnNode: true,
     closes: 0,
     closed: false,
     confirm: () => Promise.resolve(true),
