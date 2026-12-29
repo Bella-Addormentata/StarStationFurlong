@@ -3332,6 +3332,7 @@ async fn node_main() -> Result<()> {
         dialing: Mutex::new(std::collections::HashSet::new()),
         unanswered: Mutex::new(std::collections::HashSet::new()),
         calls: calls::Calls::new(
+            secret_key.public(),
             std::time::Instant::now(),
             own_dht.is_some(),
             calls::Times::by(std::env::var("SSF_CALLS_TEST_SPEED").ok().as_deref(), dht_bootstrap.is_some()),
@@ -3546,6 +3547,10 @@ async fn node_main() -> Result<()> {
     // 📞 The looks at the address records of the computers that are not
     // called for now (calls.rs). Nothing without a DHT client.
     tokio::spawn(look_for_those_not_called(hub.clone(), iroh_endpoint.clone()));
+    // 📞 And one call an hour to whoever is not linked, at the moment that the
+    // two computers have in common.
+    let clock = calls::Clock::by(std::env::var("SSF_CALLS_TEST_CLOCK").ok().as_deref(), dht_bootstrap.is_some());
+    tokio::spawn(call_at_their_minute(hub.clone(), iroh_endpoint.clone(), clock));
     // 🚪 And the knocks on those who did not answer, by a clock of their own.
     #[cfg(feature = "chia-read")]
     tokio::spawn(knock_on_those_who_did_not_answer(hub.clone()));
@@ -4493,6 +4498,27 @@ fn begin_call(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: c
     true
 }
 
+/// 📞 A try at the moment of two computers (calls.rs `AtTheMoment::Try`), for
+/// a computer that only its address record speaks for: `target` is dialed as
+/// one of a room's list that is not said to have the room, with
+/// [`calls::TRY_ATTEMPTS`] attempts and the knock through the DHT beside them.
+/// Nobody answering, it ends there. It is not the call that counts, the chain
+/// is asked only where the player waits for a room whose pass names the
+/// computer, and the room's pages hear of it only where it lands
+/// ([`is_a_try`]). One dial at a time for a computer, as ever: whether it
+/// begins.
+fn begin_try(hub: &SharedHub, iroh_ep: &IrohEndpoint, target: PublicKey, how: calls::How) -> bool {
+    if target == iroh_ep.id() || !still_lacks(hub, &how.room, &target) || !hub.dialing.lock().unwrap().insert(target) {
+        return false;
+    }
+    let (hub, iroh_ep) = (hub.clone(), iroh_ep.clone());
+    tokio::spawn(async move {
+        dial_peer_inner(hub.clone(), iroh_ep, how.room, target, target.to_string(), how.relays, how.addrs, how.tier, None, Some(false), calls::TRY_ATTEMPTS).await;
+        release_dial(&hub, target);
+    });
+    true
+}
+
 /// 🚏 The computers `nodes` have the room `room_id`, by its record: those it has
 /// no link with here are called for it, as where a page names them (calls.rs).
 #[cfg(all(feature = "house-fold", feature = "chia-read"))]
@@ -4527,6 +4553,88 @@ async fn look_for_those_not_called(hub: SharedHub, iroh_ep: IrohEndpoint) {
                 begin_call(&hub, &iroh_ep, due.target, how);
             }
             break;
+        }
+    }
+}
+
+/// 📞 Whom the pages want in a room that they have open, by the last word of
+/// each ([`Room::lacks`]), and who is not linked there: each with what a call
+/// goes by. One that several rooms lack, in the first of them by their ids:
+/// the other computer of the pair then means the same room, where it has the
+/// same ones open.
+fn wanted_by_pages(hub: &HubState, own: &PublicKey) -> HashMap<PublicKey, calls::How> {
+    let rooms = hub.rooms.lock().unwrap();
+    let mut ids: Vec<&String> = rooms.keys().collect();
+    ids.sort();
+    let mut wanted = HashMap::new();
+    for id in ids {
+        for (peer, how) in rooms[id].lacks() {
+            if peer != *own {
+                wanted.entry(peer).or_insert_with(|| how.clone());
+            }
+        }
+    }
+    wanted
+}
+
+/// 📞 Once an hour for a computer that is not linked, at the moment that it
+/// and this one have in common (calls.rs `minute_of`), for as long as the node
+/// runs. Two computers that are both on and only look for each other dial at
+/// that moment, both of them, and each one's router lets the other in while
+/// its own computer dials. No page has to say a word for it, and nothing has
+/// to pass between the two first.
+///
+/// Whom, and how (calls.rs `Calls::at_its_minute`): a computer that was linked
+/// with this one before is called, while it is still looked for
+/// ([`looked_for`]), whatever its record says. It is a whole call, as a look
+/// begins one ([`begin_call`]), and it counts as one where nobody answers. Any
+/// other that a page wants in a room it has open ([`wanted_by_pages`]) has its
+/// address record looked at, and is tried where it has one ([`begin_try`]).
+/// Not one that a dial has just then: that one is being dialed.
+async fn call_at_their_minute(hub: SharedHub, iroh_ep: IrohEndpoint, clock: calls::Clock) {
+    let Some(dht) = hub.own_dht.clone() else { return };
+    let beat = (hub.calls.times().again / 3600).clamp(std::time::Duration::from_millis(50), std::time::Duration::from_secs(1));
+    let mut tick = tokio::time::interval(beat);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut before = clock.now();
+    loop {
+        tick.tick().await;
+        let to = clock.now();
+        let from = calls::turn_from(before, to);
+        before = to;
+        let wanted = wanted_by_pages(&hub, &iroh_ep.id());
+        let names: Vec<PublicKey> = wanted.keys().copied().collect();
+        for due in hub.calls.whose_minute(&names, from, to) {
+            let now = std::time::Instant::now();
+            let wanted = wanted.get(&due.target).cloned();
+            let still = |(room, named): &(String, std::time::Instant)| looked_for(&hub, room, &due.target).is_some_and(|open| hub.calls.named_lately(*named, open, now));
+            let looked_for = due.linked_before && due.named.as_ref().is_some_and(still);
+            if (wanted.is_none() && !looked_for) || hub.dialing.lock().unwrap().contains(&due.target) {
+                continue;
+            }
+            let (hub, iroh_ep, dht) = (hub.clone(), iroh_ep.clone(), dht.clone());
+            tokio::spawn(async move {
+                // One question to the DHT, an hour apart for each computer
+                // that only a page's last word speaks for: one with no record
+                // has been off for long, and is not tried.
+                let found = if looked_for { None } else { Some(calls::look_at(&dht, &due.target).await) };
+                let every = calls::span(hub.calls.times().again);
+                match hub.calls.at_its_minute(due.target, found, wanted, looked_for, std::time::Instant::now()) {
+                    Some(calls::AtTheMoment::Call(how, why)) => {
+                        let room = how.room.clone();
+                        if begin_call(&hub, &iroh_ep, due.target, how) {
+                            println!("📞 {} is called for room {room} at the moment of every {every} that it and this computer have in common: {why}", due.target);
+                        }
+                    }
+                    Some(calls::AtTheMoment::Try(how, why)) => {
+                        let room = how.room.clone();
+                        if begin_try(&hub, &iroh_ep, due.target, how) {
+                            println!("📞 {} is tried for room {room} at the moment of every {every} that it and this computer have in common, with {} attempts: {why}", due.target, calls::TRY_ATTEMPTS);
+                        }
+                    }
+                    None => {}
+                }
+            });
         }
     }
 }
@@ -4586,6 +4694,7 @@ async fn dial_peer_with_retry(
         dial_tier,
         send,
         None,
+        MAX_DIAL_ATTEMPTS,
     )
     .await;
     release_dial(&hub, target_pub_key);
@@ -4941,6 +5050,24 @@ mod dial_status_tests {
         // a third.)
         let direct = src.matches(&["write_bridge_status(", "&mut"].concat()).count();
         assert_eq!(direct, 2, "the reporter's own write and the once-per-stream answer");
+    }
+
+    /// 📞 A try at the moment of two computers (`begin_try`) is told to the
+    /// room's pages where it lands, as every link is, and not where it began
+    /// or nobody answered: the node makes one an hour, most often for a
+    /// computer that is off, and a page shows a dial that gave up in red,
+    /// with advice on routers. A call, and a dial of a room's list, are told
+    /// as before.
+    #[test]
+    fn the_pages_hear_of_a_try_only_where_it_lands() {
+        use super::{is_a_try, MAX_DIAL_ATTEMPTS};
+        assert!(is_a_try(calls::TRY_ATTEMPTS));
+        assert!(!is_a_try(MAX_DIAL_ATTEMPTS));
+        let src = include_str!("main.rs");
+        let began = "    let a_try = is_a_try(attempts);\n    if !(a_try || from_list.is_some() && has_a_link(&room_id)) {\n        report_dial_status(&hub, &send, &room_id, &target_str, \"dialing\", None).await;\n";
+        assert!(src.contains(began), "that it began");
+        let gave_up = "        if !a_try && !has_a_link(&room_id) {\n            report_dial_status(&hub, &send, &room_id, &target_str, \"failed\", Some(&no_route)).await;\n";
+        assert!(src.contains(gave_up), "that nobody answered, where it ends with the ladder");
     }
 
     /// 🦊 A `lane` envelope names the lane in the hex the page reads off an
@@ -5356,10 +5483,12 @@ mod rooms_to_knock_in_tests {
     /// 📞 The call that calls.rs counts as the one nobody answered is a dial
     /// that goes on to the chain: every dial that no list began, and one of a
     /// list where the player waits for a room that the computer may let them
-    /// into. A list's dial that ends with the ladder is not counted: it would
-    /// use up the one call that a computer with a new record is owed, and put
-    /// off the hourly one, with the chain never asked. The count is taken in
-    /// one place, and that place asks this.
+    /// into. A list's dial that ends with the ladder is not counted, nor is a
+    /// try at the moment of two computers, which is dialed as one of a list:
+    /// it would use up the one call that a computer is owed with a new
+    /// record, or at that moment where it was linked with this one before,
+    /// and the chain would never be asked. The count is taken in one place,
+    /// and that place asks this.
     #[test]
     fn a_dial_of_a_list_that_ends_with_the_ladder_is_not_the_call_that_counts() {
         use super::is_a_whole_call;
@@ -5378,7 +5507,7 @@ mod rooms_to_knock_in_tests {
         let src = include_str!("main.rs");
         let told = ["hub.calls.", "unanswered("].concat();
         assert_eq!(src.matches(&told).count(), 1, "the book of calls is told of an unanswered call in one place");
-        let place = ["    if is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried, std::time::Instant::now());\n    }\n"].concat();
+        let place = ["    if is_a_whole_call(&ask_for) {\n        ", told.as_str(), "&target_pub_key, tried);\n    }\n"].concat();
         assert!(src.contains(&place), "and only of a whole call");
     }
 }
@@ -5546,6 +5675,16 @@ fn is_a_whole_call(ask_for: &[String]) -> bool {
     !ask_for.is_empty()
 }
 
+/// 📞 Whether a dial of so many attempts is a try at the moment of two
+/// computers ([`begin_try`]): the node's own, once an hour, and most often for
+/// a computer that is off. The room's pages hear of one where it lands, and
+/// not that it began or that nobody answered. A page shows a dial that gave
+/// up in red and tells the player to look at their router, and for a try it
+/// would do so once an hour, for a computer that is not there.
+fn is_a_try(attempts: u32) -> bool {
+    attempts < MAX_DIAL_ATTEMPTS
+}
+
 /// Bind the connection to `room_id` (so its inbound ticks fan out — issue #60
 /// symptom 4), report dialing/connected/failed to the browser, rebuild the
 /// EndpointAddr from the hints each attempt, and re-check remote_peers before
@@ -5557,7 +5696,11 @@ fn is_a_whole_call(ask_for: &[String]) -> bool {
 /// to it only for a room the player waits for (`rooms_to_knock_in`): this one,
 /// where the target has it and can be knocked on, or one whose pass names the
 /// target by its card. And the room's pages hear that one began, or gave up,
-/// only while the room has no way in.
+/// only while the room has no way in. A try at the moment of two computers is
+/// dialed the same way ([`begin_try`]), as one that nothing says has the room.
+/// `attempts`: how many the dial makes. [`MAX_DIAL_ATTEMPTS`], and fewer for
+/// such a try, which the room's pages hear of only where it lands
+/// ([`is_a_try`]).
 async fn dial_peer_inner(
     hub: SharedHub,
     iroh_ep: IrohEndpoint,
@@ -5569,9 +5712,11 @@ async fn dial_peer_inner(
     dial_tier: u8,
     send: Option<std::sync::Arc<tokio::sync::Mutex<wtransport::SendStream>>>,
     from_list: Option<bool>,
+    attempts: u32,
 ) {
     let has_a_link = |room: &str| hub.rooms.lock().unwrap().get(room).is_some_and(|room| !room.remote_peers.is_empty());
-    if !(from_list.is_some() && has_a_link(&room_id)) {
+    let a_try = is_a_try(attempts);
+    if !(a_try || from_list.is_some() && has_a_link(&room_id)) {
         report_dial_status(&hub, &send, &room_id, &target_str, "dialing", None).await;
     }
     // 🚪 While this dial runs, a knock through the DHT (dht_knock.rs): a
@@ -5598,7 +5743,7 @@ async fn dial_peer_inner(
     // came before it has missed nothing (calls.rs).
     let mut tried = std::time::Instant::now();
     let mut attempt = 1;
-    while attempt <= MAX_DIAL_ATTEMPTS {
+    while attempt <= attempts {
         if !still_lacks(&hub, &room_id, &target_pub_key) {
             // Already linked by another path, as where that computer's own dial
             // came first. The pages were told that this one began, and are to
@@ -5679,7 +5824,7 @@ async fn dial_peer_inner(
                 drop(knocking);
                 println!(
                     "🎯 Iroh connection secured to peer node (attempt {}/{}).",
-                    attempt, MAX_DIAL_ATTEMPTS
+                    attempt, attempts
                 );
                 {
                     let mut rooms = hub.rooms.lock().unwrap();
@@ -5710,7 +5855,7 @@ async fn dial_peer_inner(
             Err(ended) => {
                 let why = ended.as_ref().map_or_else(|| not_there::UNSENT.to_string(), |e| format!("{e:?}"));
                 if !again {
-                    eprintln!("⚠️ Dial attempt {attempt}/{MAX_DIAL_ATTEMPTS} to {target_str} failed: {why}");
+                    eprintln!("⚠️ Dial attempt {attempt}/{attempts} to {target_str} failed: {why}");
                 }
                 *failed.entry(why).or_default() += 1;
                 // 🚪 Where the computer may be, as far as this attempt has
@@ -5735,7 +5880,7 @@ async fn dial_peer_inner(
                         std::time::Duration::from_millis(DIAL_BACKOFF_CAP_MS),
                     );
                 }
-                if attempt <= MAX_DIAL_ATTEMPTS {
+                if attempt <= attempts {
                     // Once it opens toward this computer, or has dialed it
                     // itself, there is nothing left to wait for.
                     #[cfg(feature = "chia-read")]
@@ -5768,7 +5913,7 @@ async fn dial_peer_inner(
     // the target, and the chain may know the way (`rooms_to_knock_in`). For
     // another room the dial goes on in its name; the list says nothing of the
     // target there.
-    let no_route = format!("no route after {MAX_DIAL_ATTEMPTS} attempts");
+    let no_route = format!("no route after {attempts} attempts");
     #[cfg(feature = "chia-read")]
     let ask_for = rooms_to_ask_for(&hub, &room_id, &target_str, from_list);
     #[cfg(not(feature = "chia-read"))]
@@ -5776,16 +5921,17 @@ async fn dial_peer_inner(
     // 📞 The call that counts as the one nobody answered (calls.rs) is a
     // whole one: it goes on from here, to the chain where that is asked. A
     // computer is owed one such call when its record on the DHT is new, and
-    // one an hour where it was linked before. A dial that a room's list
-    // began and that ends here is not counted: it would use that call up,
-    // and put the hourly one off, with the chain never asked.
+    // one that was linked with this computer before is owed one an hour, at
+    // the moment that the two have in common. A dial that a room's list
+    // began and that ends here is not counted, nor is a try at that moment
+    // (`begin_try`): it would use that call up, with the chain never asked.
     if is_a_whole_call(&ask_for) {
-        hub.calls.unanswered(&target_pub_key, tried, std::time::Instant::now());
+        hub.calls.unanswered(&target_pub_key, tried);
     }
     let (room_id, from_list) = if ask_for.contains(&room_id) {
         (room_id, from_list)
     } else {
-        if !has_a_link(&room_id) {
+        if !a_try && !has_a_link(&room_id) {
             report_dial_status(&hub, &send, &room_id, &target_str, "failed", Some(&no_route)).await;
         }
         match ask_for.into_iter().next() {
@@ -6122,7 +6268,7 @@ async fn dial_by_their_beacons(hub: &SharedHub, iroh_ep: &IrohEndpoint, room_id:
         let (hub, iroh_ep, room_id) = (hub.clone(), iroh_ep.clone(), room_id.to_string());
         tokio::spawn(async move {
             let relays = hub.configured_relays.clone();
-            dial_peer_inner(hub.clone(), iroh_ep, room_id.clone(), node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;
+            dial_peer_inner(hub.clone(), iroh_ep, room_id.clone(), node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true), MAX_DIAL_ATTEMPTS).await;
             release_dial(&hub, node);
             // The room comes a moment after the link: nobody else is dialed
             // in between.

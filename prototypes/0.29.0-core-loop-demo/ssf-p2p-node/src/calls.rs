@@ -42,11 +42,45 @@
 //! where there was none, says that the computer is back, and it is called:
 //! once, also at the addresses of that record, by the look itself where no
 //! page names the computer just then. One call follows too when the DHT can
-//! be read again; when a computer is named again after the looks for it had
-//! stopped; and once an hour for a computer that was linked with this one
-//! since the node started, in case its record says nothing. What each
-//! way of calling less cost, and what this one came to between routers that
-//! let nobody in: brainstorming/MEASUREMENTS/2026-12-28-calls-then-looks.md.
+//! be read again, and when a computer is named again after the looks for it
+//! had stopped. What each way of calling less cost, and what this one came to
+//! between routers that let nobody in:
+//! brainstorming/MEASUREMENTS/2026-12-28-calls-then-looks.md.
+//!
+//! And once an hour, at a moment that both computers know. Two that are both
+//! on and only look for each other find nothing new in each other's record.
+//! Called an hour after the last call each, they called at moments of their
+//! own, and a router that lets nobody in lets the other's call in only while
+//! its own computer calls: the two calls have to meet. So every pair of
+//! computers has a moment in each hour, worked out from the two node ids
+//! ([`minute_of`]) and counted by the clock, the same whichever of the two
+//! asks. When it has come (main.rs `call_at_their_minute`):
+//!
+//! - a computer that was linked with this one since the node started is called
+//!   once, for as long as it is looked for, whatever its record says: a whole
+//!   call, as it was called once an hour before;
+//! - any other computer that a page wants in a room it has open, and that is
+//!   not linked there, has its record looked at. Where it has one, or the DHT
+//!   did not answer, it is tried: [`TRY_ATTEMPTS`] attempts with the knock
+//!   through the DHT beside them, a minute and a half, as a room's list has
+//!   its computers dialed (main.rs `begin_try`). That is no call, and does
+//!   not count as one, and the room's pages hear of it only where it lands
+//!   (main.rs `is_a_try`). A record says that its computer was on, not that it
+//!   is: a computer puts its record again every hour for as long as it runs,
+//!   and the DHT's nodes keep one for as long as they see fit after that. So
+//!   a computer that went off days ago may be tried once an hour by whoever
+//!   still names it, which a whole call would be too much for. It goes on for
+//!   as long as the page has the room open, also when the looks above have
+//!   stopped: a page whose room stands still names nobody for hours. A record
+//!   that no look had seen is the computer's one call, here as at any look.
+//!
+//! The other computer goes by the same rule at the same moment, so nothing has
+//! to pass between the two first: no knock, no list and no chain. Their clocks
+//! have to agree to within the time that one of the two goes on for: a try a
+//! minute and a half, a call four and a half
+//! (brainstorming/MEASUREMENTS/2026-12-29-calls-at-the-same-minute.md). A
+//! clock that is whole hours off, as one set by hand to another zone's time,
+//! changes nothing: the moment is the same in every hour.
 //!
 //! What is not held back: a computer that another one introduces (main.rs
 //! `meet`), one from a room's list (room_list.rs) or whose beacon is lit
@@ -92,8 +126,8 @@ pub(crate) struct Times {
     /// From the begin of one look to the begin of the next at least, whoever
     /// they are for.
     pub(crate) gap: Duration,
-    /// After how long a computer that was linked with this one since the node
-    /// started is called once more, whatever its record says.
+    /// How often two computers that are not linked call each other at the
+    /// moment that both work out ([`minute_of`]). Both have to go by the same.
     pub(crate) again: Duration,
     /// For how long after it was last named a computer is looked for where no
     /// page has its room open.
@@ -136,6 +170,13 @@ impl Times {
             kept_for: self.kept_for / speed,
             how_for: self.how_for / speed,
         }
+    }
+
+    /// Was a computer named a short while ago, at `named`: within the time
+    /// that it is looked for after, which is longer where a page has its room
+    /// open (`open`)?
+    fn named_lately(&self, named: Instant, open: bool, now: Instant) -> bool {
+        now.saturating_duration_since(named) < if open { self.kept_for } else { self.named_for }
     }
 
     /// The times a node goes by. 🧪 `SSF_CALLS_TEST_SPEED=<n>` makes them `n`
@@ -208,9 +249,99 @@ impl OwnAddrs {
     }
 }
 
+/// For how long after it came the moment of two computers still counts
+/// ([`Calls::whose_minute`]). The node looks every second. A computer that
+/// slept through the moment, or whose clock was put forward over it, has missed
+/// it: the other one called then, and a call now would meet nobody.
+pub(crate) const MINUTE_STANDS: Duration = Duration::from_secs(5);
+
+/// From when on the moments count that a turn of the node at `to` sees to,
+/// where the turn before was at `before`, both by the clock: all since that
+/// one, and none that came longer ago than [`MINUTE_STANDS`].
+pub(crate) fn turn_from(before: Duration, to: Duration) -> Duration {
+    before.max(to.saturating_sub(MINUTE_STANDS))
+}
+
+/// 📞 When in every stretch of `every` the computers `a` and `b` call each other
+/// where they are not linked: so long after the stretch began, the stretches
+/// counted from 1970 by the clock. The same whichever of the two asks, and
+/// another moment for every pair, so that a computer's calls do not all begin
+/// at once. Nothing secret is in it: it follows from the two node ids.
+///
+/// Both computers have to work out the same moment. A change to the words
+/// below, to how the ids go in or to [`Times::again`] parts the computers that
+/// have it from those that do not.
+pub(crate) fn minute_of(a: &PublicKey, b: &PublicKey, every: Duration) -> Duration {
+    let (first, second) = if a.as_bytes() <= b.as_bytes() { (a, b) } else { (b, a) };
+    let mut hasher = blake3::Hasher::new_derive_key("StarStationFurlong 2026-12-29 the moment at which two computers call each other v1");
+    hasher.update(first.as_bytes());
+    hasher.update(second.as_bytes());
+    let mut word = [0u8; 8];
+    word.copy_from_slice(&hasher.finalize().as_bytes()[..8]);
+    Duration::from_millis(u64::from_le_bytes(word) % (every.as_millis() as u64).max(1))
+}
+
+/// The last moment at or before `clock` that lies `after` into a stretch of
+/// `every`, the stretches counted from 1970 as `clock` is. None before the
+/// first one.
+fn last_moment(clock: Duration, after: Duration, every: Duration) -> Option<Duration> {
+    let (clock, after, every) = (clock.as_millis(), after.as_millis(), every.as_millis().max(1));
+    let stretches = clock.checked_sub(after)? / every;
+    Some(Duration::from_millis((stretches * every + after) as u64))
+}
+
+/// The clock that the moments of two computers are counted by: the time since
+/// 1970, as this computer has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Clock {
+    /// 🧪 By how many milliseconds it counts as ahead of the computer's own.
+    ahead: i64,
+}
+
+impl Clock {
+    /// The clock a node goes by. 🧪 `SSF_CALLS_TEST_CLOCK=<seconds>` makes it
+    /// count as so many seconds ahead of the computer's own, or behind it
+    /// where that is negative, for a test of two computers whose clocks
+    /// differ: only on a DHT of the test's own (`SSF_DHT_BOOTSTRAP`), and the
+    /// node says so.
+    pub(crate) fn by(ahead: Option<&str>, own_dht_net: bool) -> Self {
+        match ahead.map(str::trim).and_then(|ahead| ahead.parse::<i32>().ok()).filter(|ahead| *ahead != 0) {
+            Some(ahead) if own_dht_net => {
+                println!("🧪 Calls: this node's clock counts as {ahead} s ahead for the moment at which two computers call each other (SSF_CALLS_TEST_CLOCK, on a DHT of a test's own)");
+                Self { ahead: i64::from(ahead) * 1_000 }
+            }
+            Some(_) => {
+                eprintln!("⚠️ SSF_CALLS_TEST_CLOCK is for a test on a DHT of its own (SSF_DHT_BOOTSTRAP): it changes nothing here");
+                Self::default()
+            }
+            None => Self::default(),
+        }
+    }
+
+    /// What it says where the computer's own says `own`.
+    fn at(&self, own: Duration) -> Duration {
+        Duration::from_millis((own.as_millis() as u64).saturating_add_signed(self.ahead))
+    }
+
+    /// The time now.
+    pub(crate) fn now(&self) -> Duration {
+        self.at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())
+    }
+}
+
+/// How far into its hour the moment of two computers comes, for the log: in
+/// minutes and whole seconds, as a clock shows it.
+fn how_far_in(after: Duration) -> String {
+    match (after.as_secs() / 60, after.as_secs() % 60) {
+        (0, s) => format!("{s} s"),
+        (min, 0) => format!("{min} min"),
+        (min, s) => format!("{min} min {s} s"),
+    }
+}
+
 /// A time of the rule for the log: in minutes where it is whole ones, and
 /// else in seconds.
-fn span(time: Duration) -> String {
+pub(crate) fn span(time: Duration) -> String {
     match time.as_millis() {
         ms if ms >= 60_000 && ms % 60_000 == 0 => format!("{} min", ms / 60_000),
         ms if ms % 1_000 == 0 => format!("{} s", ms / 1_000),
@@ -258,15 +389,6 @@ pub(crate) enum Look {
     Read(Option<(i64, Vec<SocketAddr>)>),
 }
 
-/// The last call to a computer that nobody answered.
-#[derive(Clone, Copy, Debug)]
-struct Vain {
-    /// When its last attempt began. The network library looks the computer
-    /// up anew for each attempt.
-    tried: Instant,
-    ended: Instant,
-}
-
 /// What the looks at a computer's record have found.
 #[derive(Clone, Debug)]
 struct Looked {
@@ -308,7 +430,10 @@ struct Known {
     /// one was lost.
     links: u32,
     lost: Option<Instant>,
-    vain: Option<Vain>,
+    /// When the last attempt began of the last call to it that nobody
+    /// answered: the network library looks the computer up anew for each
+    /// attempt. None once a link with it stands.
+    vain: Option<Instant>,
     /// A call whose last attempt began before this does not count as
     /// unanswered: something has been learned since, or nobody has looked for
     /// the computer for long. Nothing before the first look.
@@ -327,7 +452,7 @@ impl Known {
 
     /// Has a call to it gone unanswered that still counts?
     fn waits(&self) -> bool {
-        matches!((self.vain, self.call_after), (Some(vain), Some(after)) if vain.tried >= after)
+        matches!((self.vain, self.call_after), (Some(tried), Some(after)) if tried >= after)
     }
 
     /// Why a call to it may begin at `now`, if it may. `fresh`: this computer
@@ -359,7 +484,38 @@ pub(crate) struct DueLook {
     pub(crate) named: Instant,
 }
 
+/// How many attempts a try at the moment of two computers has (main.rs
+/// `begin_try`), of the eight of a call: a minute and a half. The other
+/// computer's try or call has to begin within that, and it is long enough
+/// for a computer that is on to see the knock through the DHT and open
+/// (dht_knock.rs: it looks every 30 s).
+pub(crate) const TRY_ATTEMPTS: u32 = 3;
+
+/// What the moment of two computers brings for one of them
+/// ([`Calls::at_its_minute`]), with what it is dialed by, and why, for the
+/// log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AtTheMoment {
+    /// One whole call: where nobody answers, it counts.
+    Call(How, &'static str),
+    /// A try of [`TRY_ATTEMPTS`] attempts, which does not.
+    Try(How, &'static str),
+}
+
+/// A computer whose moment with this one has come ([`Calls::whose_minute`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Minute {
+    pub(crate) target: PublicKey,
+    /// The room it was last named in while it was not linked, and when. None
+    /// where nobody has named it so.
+    pub(crate) named: Option<(String, Instant)>,
+    /// Whether a link with it began since the node started.
+    pub(crate) linked_before: bool,
+}
+
 struct Book {
+    /// This computer.
+    own: PublicKey,
     times: Times,
     /// Whether the node has a DHT client at all.
     dht: bool,
@@ -389,14 +545,61 @@ impl Book {
         known
     }
 
-    /// 📞 Once an hour a computer that was linked with this one is called,
-    /// whatever its record says: a record can fail to say that it is back.
-    fn once_in_a_while(times: &Times, target: &PublicKey, known: &mut Known, now: Instant) {
-        let Some(vain) = known.vain else { return };
-        if known.links > 0 && known.waits() && now.saturating_duration_since(vain.ended) >= times.again {
-            known.call_after = Some(now);
-            known.held = false;
-            println!("📞 {target} was linked with this computer before, and its last call ended {} ago: it is called once", span(times.again));
+    /// What a look at `target`'s record found is taken down. None where the
+    /// DHT did not answer. Else whether it is news: a record that none of the
+    /// looks before had seen, or one where they found none. A computer's
+    /// first look brings no news: what it finds is what the next ones are held
+    /// against.
+    fn looked(&mut self, target: &PublicKey, found: Look, now: Instant) -> Option<bool> {
+        let record = match found {
+            Look::Unread => {
+                if self.reads != Some(false) {
+                    println!("📞 The DHT did not answer a look at a computer's address record: until it does, whoever does not answer is called again at once, as before");
+                }
+                self.reads = Some(false);
+                return None;
+            }
+            Look::Read(record) => record,
+        };
+        if self.reads == Some(false) {
+            println!("📞 The DHT answers again: every computer that is waited for is called once");
+            for known in self.known.values_mut().filter(|known| known.look.is_some()) {
+                known.call_after = Some(now);
+                known.held = false;
+            }
+        }
+        self.reads = Some(true);
+        let Some(known) = self.known.get_mut(target) else { return Some(false) };
+        match (&mut known.look, record) {
+            // The first look: what it found is what the next ones are held
+            // against, and a call counts as unanswered from here on.
+            (None, record) => {
+                let (seen, addrs) = record.map_or((Vec::new(), Vec::new()), |(seq, addrs)| (vec![seq], addrs));
+                known.look = Some(Looked { seen, gone: 0, addrs });
+                known.call_after = Some(now);
+                Some(false)
+            }
+            (Some(look), Some((seq, addrs))) => {
+                let had_one = !look.seen.is_empty();
+                look.gone = 0;
+                look.addrs = addrs;
+                let news = look.is_new(seq);
+                if news {
+                    println!("📞 {target} has an address record on the DHT {}: it is called", if had_one { "that no look has seen" } else { "where it had none" });
+                    known.call_after = Some(now);
+                    known.since = now;
+                    known.held = false;
+                }
+                Some(news)
+            }
+            (Some(look), None) => {
+                look.gone = look.gone.saturating_add(1);
+                if look.gone >= GONE_LOOKS {
+                    look.seen.clear();
+                    look.addrs.clear();
+                }
+                Some(false)
+            }
         }
     }
 }
@@ -408,19 +611,20 @@ pub(crate) struct Calls {
 }
 
 impl Calls {
-    /// The book of a node that started at `now`, with a DHT client or
+    /// The book of the node `own` that started at `now`, with a DHT client or
     /// without.
-    pub(crate) fn new(now: Instant, dht: bool, times: Times) -> Self {
+    pub(crate) fn new(own: PublicKey, now: Instant, dht: bool, times: Times) -> Self {
         if dht {
             println!(
-                "📞 Calls: a computer that nobody answers for is called again at once for this computer's first {}, for {} after a link with it was lost, and while its room is waited for. After that its address record on the DHT is looked at, and it is called when that changes",
+                "📞 Calls: a computer that nobody answers for is called again at once for this computer's first {}, for {} after a link with it was lost, and while its room is waited for. After that its address record on the DHT is looked at, and it is called when that changes. Once every {}, at a moment that the two computers have in common, it is called if it was linked with this one before, and tried for a short while if a page wants it and it has a record",
                 span(times.fresh),
-                span(times.lost)
+                span(times.lost),
+                span(times.again)
             );
         } else {
             println!("📞 Calls: no DHT client in this run, so a computer that nobody answers for is called again at once, for as long as it is named");
         }
-        Self { book: Mutex::new(Book { times, dht, fresh_until: now + times.fresh, reads: None, last_look: None, known: HashMap::new() }) }
+        Self { book: Mutex::new(Book { own, times, dht, fresh_until: now + times.fresh, reads: None, last_look: None, known: HashMap::new() }) }
     }
 
     pub(crate) fn times(&self) -> Times {
@@ -432,7 +636,7 @@ impl Calls {
     /// where that is not known or no longer new.
     pub(crate) fn ask(&self, target: PublicKey, now: Instant, awaited: bool, how: impl FnOnce() -> How) -> Option<Why> {
         let mut book = self.book.lock().unwrap();
-        let (times, fresh, reads) = (book.times, now < book.fresh_until, book.dht && book.reads == Some(true));
+        let (own, times, fresh, reads) = (book.own, book.times, now < book.fresh_until, book.dht && book.reads == Some(true));
         let known = book.entry(target, now);
         match &mut known.named {
             Some((at, had)) if !had.addrs.is_empty() && now.saturating_duration_since(*at) < times.how_for => {}
@@ -447,15 +651,16 @@ impl Calls {
                 *named = Some((now, how));
             }
         }
-        Book::once_in_a_while(&times, &target, known, now);
         let why = known.why(now, awaited, fresh, reads, times.lost);
         match why {
             None if !known.held => {
                 known.held = true;
                 println!(
-                    "📞 {target} is not called again for now: nobody answered, and its address record on the DHT says nothing new. The record is looked at every {}, later every {}, and it is called when that changes",
+                    "📞 {target} is not called again for now: nobody answered, and its address record on the DHT says nothing new. The record is looked at every {}, later every {}, and it is called when that changes. Once every {}, at the two computers' moment, which comes {} into it by the clock, it is called or tried",
                     span(times.look),
-                    span(times.look_later)
+                    span(times.look_later),
+                    span(times.again),
+                    how_far_in(minute_of(&own, &target, times.again))
                 );
             }
             Some(_) => known.held = false,
@@ -467,9 +672,9 @@ impl Calls {
     /// The call to `target` ended and nobody answered. Its last attempt began
     /// at `tried`. A whole call: not a dial of a room's list that ends before
     /// the chain is asked (main.rs `is_a_whole_call`).
-    pub(crate) fn unanswered(&self, target: &PublicKey, tried: Instant, now: Instant) {
+    pub(crate) fn unanswered(&self, target: &PublicKey, tried: Instant) {
         if let Some(known) = self.book.lock().unwrap().known.get_mut(target) {
-            known.vain = Some(Vain { tried, ended: now });
+            known.vain = Some(tried);
         }
     }
 
@@ -589,8 +794,7 @@ impl Calls {
     /// it is called once when it is named again.
     pub(crate) fn look_begins(&self, due: &DueLook, open: Option<bool>, now: Instant) -> bool {
         let mut book = self.book.lock().unwrap();
-        let named_for = if open == Some(true) { book.times.kept_for } else { book.times.named_for };
-        let for_long = now.saturating_duration_since(due.named) >= named_for;
+        let for_long = !book.times.named_lately(due.named, open == Some(true), now);
         let begins = open.is_some() && !for_long;
         if begins {
             book.last_look = Some(now);
@@ -608,58 +812,84 @@ impl Calls {
     /// now, what to call it with.
     pub(crate) fn looked(&self, target: &PublicKey, found: Look, now: Instant) -> Option<How> {
         let mut book = self.book.lock().unwrap();
-        let record = match found {
-            Look::Unread => {
-                if book.reads != Some(false) {
-                    println!("📞 The DHT did not answer a look at a computer's address record: until it does, whoever does not answer is called again at once, as before");
-                }
-                book.reads = Some(false);
-                return None;
-            }
-            Look::Read(record) => record,
-        };
-        if book.reads == Some(false) {
-            println!("📞 The DHT answers again: every computer that is waited for is called once");
-            for known in book.known.values_mut().filter(|known| known.look.is_some()) {
-                known.call_after = Some(now);
-                known.held = false;
-            }
-        }
-        book.reads = Some(true);
-        let times = book.times;
-        let known = book.known.get_mut(target)?;
-        match (&mut known.look, record) {
-            // The first look: what it found is what the next ones are held
-            // against, and a call counts as unanswered from here on.
-            (None, record) => {
-                let (seen, addrs) = record.map_or((Vec::new(), Vec::new()), |(seq, addrs)| (vec![seq], addrs));
-                known.look = Some(Looked { seen, gone: 0, addrs });
-                known.call_after = Some(now);
-            }
-            (Some(look), Some((seq, addrs))) => {
-                let had_one = !look.seen.is_empty();
-                look.gone = 0;
-                look.addrs = addrs;
-                if look.is_new(seq) {
-                    println!("📞 {target} has an address record on the DHT {}: it is called", if had_one { "that no look has seen" } else { "where it had none" });
-                    known.call_after = Some(now);
-                    known.since = now;
-                    known.held = false;
-                }
-            }
-            (Some(look), None) => {
-                look.gone = look.gone.saturating_add(1);
-                if look.gone >= GONE_LOOKS {
-                    look.seen.clear();
-                    look.addrs.clear();
-                }
-            }
-        }
-        Book::once_in_a_while(&times, target, known, now);
+        book.looked(target, found, now)?;
+        let known = book.known.get(target)?;
         if known.waits() {
             return None;
         }
         known.named.as_ref().map(|(_, how)| how.clone())
+    }
+
+    /// Was a computer named a short while ago, at `named`, as the looks count
+    /// it ([`Calls::look_begins`])? `open`: a page has the room open that it
+    /// was named in.
+    pub(crate) fn named_lately(&self, named: Instant, open: bool, now: Instant) -> bool {
+        self.book.lock().unwrap().times.named_lately(named, open, now)
+    }
+
+    /// 📞 The computers whose moment with this one ([`minute_of`]) came after
+    /// `from` and by `to`, two times of the clock: of those that a page wants
+    /// (`wanted`), and of those that were linked with this one since the node
+    /// started and that somebody has named since. Each comes once in every
+    /// [`Times::again`], for whoever asks again from where they asked last.
+    pub(crate) fn whose_minute(&self, wanted: &[PublicKey], from: Duration, to: Duration) -> Vec<Minute> {
+        let book = self.book.lock().unwrap();
+        let every = book.times.again;
+        let came = |target: &PublicKey| *target != book.own && last_moment(to, minute_of(&book.own, target, every), every).is_some_and(|at| at > from);
+        let of = |target: &PublicKey| {
+            let known = book.known.get(target);
+            Minute { target: *target, named: known.and_then(|known| known.named.as_ref()).map(|(at, how)| (how.room.clone(), *at)), linked_before: known.is_some_and(|known| known.links > 0) }
+        };
+        let linked_before = book.known.iter().filter(|(target, known)| known.links > 0 && known.named.is_some() && !wanted.contains(*target)).map(|(target, _)| target);
+        let mut due: Vec<Minute> = wanted.iter().chain(linked_before).filter(|target| came(target)).map(of).collect();
+        due.sort_by_key(|due| *due.target.as_bytes());
+        due
+    }
+
+    /// 📞 The moment of this computer and `target` has come: what begins for
+    /// it now? The other computer asks itself the same just now.
+    ///
+    /// `looked_for`: it is still looked for in the room that it was last
+    /// named in ([`Calls::named_lately`]). Then one that was linked with this
+    /// computer since the node started is called, whatever its record says,
+    /// and no look is made for it (`found` is None).
+    ///
+    /// `wanted`: a page that has a room open wants it there, where it is not
+    /// linked, and this is what a dial goes by. Its record was looked at
+    /// then, and `found` is what the look found. It is tried where it has a
+    /// record, by this look or by one of the last few, since a look can miss
+    /// one; and where the DHT did not answer, which says nothing. Where the
+    /// look saw a record that none before it had seen, that is the
+    /// computer's one call, as at any look, and it is made now.
+    ///
+    /// Nothing else makes a call of a try. Not the call that the book owes a
+    /// computer once nobody has named it for long ([`Calls::look_begins`]):
+    /// that one is for whoever names it again, and the moment is no naming.
+    /// In a room that stands still it comes every hour, and a call each time
+    /// would be the calls to computers that are off once more.
+    ///
+    /// A call is one call: the next that nobody answers counts.
+    pub(crate) fn at_its_minute(&self, target: PublicKey, found: Option<Look>, wanted: Option<How>, looked_for: bool, now: Instant) -> Option<AtTheMoment> {
+        let mut book = self.book.lock().unwrap();
+        if wanted.is_some() {
+            book.entry(target, now);
+        }
+        let looked = found.map(|found| book.looked(&target, found, now));
+        let known = book.known.get_mut(&target)?;
+        if known.links > 0 && looked_for {
+            known.call_after = Some(now);
+            known.held = false;
+            let how = wanted.or_else(|| known.named.as_ref().map(|(_, how)| how.clone()))?;
+            return Some(AtTheMoment::Call(how, "it was linked with this computer before"));
+        }
+        let how = wanted?;
+        let has_a_record = known.look.as_ref().is_some_and(|look| !look.seen.is_empty());
+        match looked? {
+            None => Some(AtTheMoment::Try(how, "the DHT did not answer, and nothing else says that it is off")),
+            Some(true) => Some(AtTheMoment::Call(how, "its address record on the DHT is one that no look had seen")),
+            Some(false) if has_a_record => Some(AtTheMoment::Try(how, "its address record is on the DHT")),
+            Some(false) => None,
+        }
     }
 }
 
@@ -722,16 +952,21 @@ mod tests {
         addr.parse().expect("an address")
     }
 
+    /// This computer, in these tests.
+    fn own() -> PublicKey {
+        node(200)
+    }
+
     /// A node with a DHT client that started at `start`, and its first
     /// quarter of an hour over at `start + 15 * MIN`.
     fn calls(start: Instant) -> Calls {
-        Calls::new(start, true, Times::REAL)
+        Calls::new(own(), start, true, Times::REAL)
     }
 
     /// One call to `target` that nobody answers: it ends at `ended`, and its
     /// last attempt began half a minute before.
     fn in_vain(calls: &Calls, target: &PublicKey, ended: Instant) {
-        calls.unanswered(target, ended - 30 * S, ended);
+        calls.unanswered(target, ended - 30 * S);
     }
 
     fn record(seq: i64) -> Look {
@@ -747,6 +982,19 @@ mod tests {
     /// The turn of `target` at `now`, which is linked by then: no look begins.
     fn passes(calls: &Calls, target: &PublicKey, now: Instant) {
         assert!(!calls.look_begins(&DueLook { target: *target, room: "a".to_string(), named: now }, None, now));
+    }
+
+    /// What the moment brings ([`AtTheMoment`]): a whole call, or a try.
+    const CALL: bool = true;
+    const TRY: bool = false;
+
+    /// [`Calls::at_its_minute`]: which of the two it brings, and what the
+    /// computer is dialed by.
+    fn at_its_minute(calls: &Calls, target: PublicKey, found: Option<Look>, wanted: Option<How>, looked_for: bool, now: Instant) -> Option<(bool, How)> {
+        calls.at_its_minute(target, found, wanted, looked_for, now).map(|brings| match brings {
+            AtTheMoment::Call(how, _) => (CALL, how),
+            AtTheMoment::Try(how, _) => (TRY, how),
+        })
     }
 
     /// A look at `target` that begins and ends at `now`.
@@ -818,7 +1066,7 @@ mod tests {
         assert_eq!(ask(late + 10 * MIN + S), Some(Why::Due));
         // A call that was running when the look came does not count: its last
         // attempt began before.
-        calls.unanswered(&x, late + 10 * MIN - 5 * S, late + 10 * MIN + 2 * S);
+        calls.unanswered(&x, late + 10 * MIN - 5 * S);
         assert_eq!(ask(late + 10 * MIN + 3 * S), Some(Why::Due));
         // The one after it does, and that is the last.
         in_vain(&calls, &x, late + 11 * MIN);
@@ -962,7 +1210,7 @@ mod tests {
     fn a_computer_answers_from_its_first_link_until_a_call_goes_unanswered() {
         let start = Instant::now();
         for dht in [true, false] {
-            let calls = Calls::new(start, dht, Times::REAL);
+            let calls = Calls::new(own(), start, dht, Times::REAL);
             let (late, x, y) = (start + 20 * MIN, node(1), node(2));
             // Named, called, and not there yet.
             calls.ask(x, late, false, || how("a"));
@@ -1163,7 +1411,7 @@ mod tests {
     #[test]
     fn a_node_with_no_dht_client_calls_as_before() {
         let start = Instant::now();
-        let calls = Calls::new(start, false, Times::REAL);
+        let calls = Calls::new(own(), start, false, Times::REAL);
         let (late, x) = (start + 20 * MIN, node(1));
         for minute in 0..120 {
             assert_eq!(calls.ask(x, late + minute * MIN, false, || how("a")), Some(Why::Blind));
@@ -1172,8 +1420,208 @@ mod tests {
         }
     }
 
+    /// Both computers of a pair work the moment out for themselves, and the
+    /// two calls meet only where they come to the same one. So does a computer
+    /// on another version of the game: the numbers here are what this one
+    /// comes to, and a change to them parts the two.
     #[test]
-    fn a_computer_that_was_linked_before_is_called_once_an_hour() {
+    fn two_computers_work_out_the_same_moment_and_every_pair_its_own() {
+        let hour = 60 * MIN;
+        let (a, b, c) = (node(1), node(2), node(3));
+        assert_eq!(minute_of(&a, &b, hour), minute_of(&b, &a, hour), "whichever of the two asks");
+        assert_eq!([minute_of(&a, &b, hour), minute_of(&a, &c, hour), minute_of(&b, &c, hour)].map(|at| at.as_millis()), [PIN_AB, PIN_AC, PIN_BC]);
+        // Within the hour, and spread over it: a computer's calls do not all
+        // begin together.
+        let moments: Vec<Duration> = (10..210).map(|n| minute_of(&a, &node(n), hour)).collect();
+        assert!(moments.iter().all(|at| *at < hour));
+        for quarter in 0..4 {
+            let there = moments.iter().filter(|at| at.as_secs() / (15 * 60) == quarter).count();
+            assert!((30..=70).contains(&there), "{there} of 200 in quarter {quarter} of the hour");
+        }
+        // The times of a test run faster, and the moment lies within them.
+        assert!(minute_of(&a, &b, MIN) < MIN);
+        assert_eq!(minute_of(&a, &b, Duration::ZERO), Duration::ZERO);
+    }
+
+    /// What [`minute_of`] comes to for the computers of these tests, in
+    /// milliseconds after the hour.
+    const PIN_AB: u128 = 3_256_994;
+    const PIN_AC: u128 = 2_656_023;
+    const PIN_BC: u128 = 383_312;
+
+    #[test]
+    fn the_last_moment_is_found_by_the_clock_and_a_turn_sees_to_those_since_the_last() {
+        let (hour, after) = (60 * MIN, 17 * MIN + 3 * S);
+        assert_eq!([how_far_in(after), how_far_in(45 * S + Duration::from_millis(900)), how_far_in(12 * MIN)], ["17 min 3 s", "45 s", "12 min"], "as the log says it");
+        assert_eq!(last_moment(Duration::ZERO, after, hour), None);
+        assert_eq!(last_moment(after - S, after, hour), None);
+        assert_eq!(last_moment(after, after, hour), Some(after));
+        assert_eq!(last_moment(after + hour - S, after, hour), Some(after));
+        assert_eq!(last_moment(after + hour, after, hour), Some(after + hour));
+        let now = Duration::from_secs(500_000 * 3600) + 5 * MIN;
+        assert_eq!(last_moment(now, after, hour), Some(Duration::from_secs(499_999 * 3600) + after));
+        assert_eq!(last_moment(now + 15 * MIN, after, hour), Some(Duration::from_secs(500_000 * 3600) + after));
+
+        // A turn a second after the last sees to that second.
+        assert_eq!(turn_from(now, now + S), now);
+        // The computer slept for an hour, or its clock was put forward: the
+        // moments that came meanwhile are over, the others called then.
+        assert_eq!(turn_from(now, now + hour), now + hour - MINUTE_STANDS);
+        // Its clock was put back: this turn sees to nothing, and the next one
+        // goes on from the clock as it is then.
+        assert_eq!(turn_from(now, now - MIN), now);
+    }
+
+    #[test]
+    fn the_moment_of_a_computer_comes_once_in_every_hour() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (hour, x, y) = (60 * MIN, node(1), node(2));
+        let (of_x, of_y) = (minute_of(&own(), &x, hour), minute_of(&own(), &y, hour));
+        // An hour that begins by the clock, and the turns of a node in it.
+        let begins = Duration::from_secs(500_000 * 3600);
+        let turn = |wanted: &[PublicKey], from: Duration, to: Duration| calls.whose_minute(wanted, begins + from, begins + to);
+        let came = |wanted: &[PublicKey], from: Duration, to: Duration| turn(wanted, from, to).into_iter().map(|due| due.target).collect::<Vec<_>>();
+
+        // No page wants anybody, and nobody was linked: no moment is anybody's.
+        assert!(came(&[], Duration::ZERO, hour).is_empty());
+        // A page wants two. Each one's moment comes in the turn that the clock
+        // passes it in, and in no other until an hour later.
+        let both = [x, y];
+        assert_eq!(came(&both, hour + of_x - S, hour + of_x), [x]);
+        assert!(came(&both, hour + of_x, hour + of_x + S).is_empty(), "it has come");
+        assert_eq!(came(&both, 2 * hour + of_x - S, 2 * hour + of_x + S), [x], "and comes an hour later");
+        assert_eq!(came(&both, hour + of_y - S / 2, hour + of_y + S / 2), [y]);
+        assert_eq!(came(&both, hour, 2 * hour).len(), 2, "each once in an hour");
+        // Nothing is known of them: nobody has named them while they were not
+        // linked, and no link stood.
+        assert_eq!(turn(&both, hour + of_x - S, hour + of_x), [Minute { target: x, named: None, linked_before: false }]);
+        // This computer is nobody to call.
+        assert!(came(&[own()], Duration::ZERO, 2 * hour).is_empty());
+
+        // One that was linked before has a moment with no page that wants it,
+        // once somebody has named it since.
+        calls.linked(&x, start);
+        calls.lost(x, start + S);
+        assert!(came(&[], hour + of_x - S, hour + of_x).is_empty(), "nobody has named it");
+        calls.ask(x, start + 2 * S, false, || how("a"));
+        let linked_before = Minute { target: x, named: Some(("a".to_string(), start + 2 * S)), linked_before: true };
+        assert_eq!(turn(&[], hour + of_x - S, hour + of_x), [linked_before.clone()]);
+        assert_eq!(turn(&both, hour + of_x - S, hour + of_x), [linked_before], "once, where a page wants it as well");
+        // One that was named and never linked has none without a page.
+        calls.ask(y, start + 3 * S, false, || how("b"));
+        assert!(came(&[], hour + of_y - S, hour + of_y).is_empty());
+        assert_eq!(turn(&both, hour + of_y - S, hour + of_y), [Minute { target: y, named: Some(("b".to_string(), start + 3 * S)), linked_before: false }]);
+    }
+
+    /// At their moment a computer that a page wants is tried where it has a
+    /// record on the DHT: a short dial that is no call. One whose record no
+    /// look had seen gets its call there, and one without a record nothing.
+    #[test]
+    fn at_their_moment_a_computer_that_a_page_wants_is_tried_where_it_has_a_record() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, on, off) = (start + 20 * MIN, node(1), node(2));
+        // Both were called after a look, nobody answered, and they are looked
+        // for: the one has a record on the DHT, the other has none.
+        for (target, found) in [(on, record(100)), (off, Look::Read(None))] {
+            calls.ask(target, late, false, || how("a"));
+            look(&calls, &target, found, late + S);
+            in_vain(&calls, &target, late + 40 * S);
+            assert_eq!(calls.ask(target, late + MIN, false, || how("a")), None);
+        }
+        let ask = |target, now| calls.ask(target, now, false, || how("a"));
+        // What the page wants each with, in the room that it has open.
+        let wanted = || Some(How { addrs: vec!["203.0.113.8:44442".to_string()], ..how("b") });
+        let tried = || wanted().map(|how| (TRY, how));
+        let called = || wanted().map(|how| (CALL, how));
+
+        // The one with a record is tried, by what the page wants it with.
+        // That is no call: a page that names it then is held back as before.
+        // The one without a record is not tried.
+        assert_eq!(at_its_minute(&calls, on, Some(record(100)), wanted(), false, late + 30 * MIN), tried());
+        assert_eq!([ask(on, late + 30 * MIN + S), ask(on, late + 31 * MIN)], [None; 2]);
+        assert_eq!(at_its_minute(&calls, off, Some(Look::Read(None)), wanted(), false, late + 30 * MIN), None);
+        assert_eq!(ask(off, late + 30 * MIN + S), None);
+        // No page wants it: nothing, whatever its record, since it was never
+        // linked with this computer. And nothing where no look was made.
+        assert_eq!(at_its_minute(&calls, on, Some(record(100)), None, true, late + 90 * MIN), None);
+        assert_eq!(at_its_minute(&calls, on, None, None, true, late + 90 * MIN), None);
+        assert_eq!(at_its_minute(&calls, on, None, wanted(), true, late + 90 * MIN), None);
+
+        // A look can miss a record: the one that the last looks saw counts.
+        assert_eq!(at_its_minute(&calls, on, Some(Look::Read(None)), wanted(), false, late + 90 * MIN), tried());
+        // Three looks in a row find none: the computer has been off for long,
+        // and is not tried.
+        for minute in [100, 104] {
+            assert_eq!(look(&calls, &on, Look::Read(None), late + minute * MIN), None);
+        }
+        assert_eq!(at_its_minute(&calls, on, Some(Look::Read(None)), wanted(), false, late + 150 * MIN), None);
+        assert_eq!(ask(on, late + 150 * MIN + S), None);
+        // It is back, with a record that no look has seen. The look at the
+        // moment is the one that sees it, where the other looks have stopped
+        // by then, and that is the computer's one call, as at any look.
+        assert_eq!(at_its_minute(&calls, on, Some(record(300)), wanted(), false, late + 210 * MIN), called());
+        assert_eq!(ask(on, late + 210 * MIN + S), Some(Why::Due), "while that call runs");
+        in_vain(&calls, &on, late + 215 * MIN);
+        assert_eq!(ask(on, late + 215 * MIN + S), None);
+        // An hour on the record says nothing new, and the computer is tried.
+        assert_eq!(at_its_minute(&calls, on, Some(record(300)), wanted(), false, late + 270 * MIN), tried());
+        assert_eq!(ask(on, late + 270 * MIN + S), None);
+
+        // Nobody names it for hours, in a room that stands still, and the
+        // looks for it stop: each of their turns from then on leaves it owed
+        // one call, for when it is named again. The moment is no naming. It
+        // brings a try, hour after hour, and never that call: a computer that
+        // has been off for days would get a whole call an hour else, for as
+        // long as its record stands.
+        let named = late + 270 * MIN + S;
+        for hour in 0..4 {
+            let moment = named + (150 + 60 * hour) * MIN;
+            assert!(!calls.look_begins(&DueLook { target: on, room: "a".to_string(), named }, Some(true), moment - 2 * MIN), "its looks have stopped");
+            assert_eq!(at_its_minute(&calls, on, Some(record(300)), wanted(), false, moment), tried(), "{hour} h on");
+        }
+        // The call is still there for whoever names it again.
+        assert!(!calls.look_begins(&DueLook { target: on, room: "a".to_string(), named }, Some(true), named + 400 * MIN));
+        assert_eq!(ask(on, named + 401 * MIN), Some(Why::Due));
+
+        // A computer that the book knows nothing of: a page named it while it
+        // was linked, and nobody has since. The look at the moment is its
+        // first, which can see nothing new. With a record it is tried, as it
+        // is an hour on.
+        let (unnamed, unnamed_and_off) = (node(3), node(4));
+        assert_eq!(at_its_minute(&calls, unnamed, Some(record(7)), wanted(), false, late + 30 * MIN), tried());
+        assert_eq!(at_its_minute(&calls, unnamed, Some(record(7)), wanted(), false, late + 90 * MIN), tried());
+        assert_eq!(at_its_minute(&calls, unnamed, Some(record(8)), wanted(), false, late + 150 * MIN), called(), "a record that no look has seen");
+        assert_eq!(at_its_minute(&calls, unnamed_and_off, Some(Look::Read(None)), wanted(), false, late + 30 * MIN), None);
+        assert!(calls.due_for_a_look(late + 31 * MIN).iter().all(|due| ![unnamed, unnamed_and_off].contains(&due.target)), "the moment is no naming: no other look begins for them");
+        // And nothing is kept of one that no page wants and nobody named.
+        assert_eq!(at_its_minute(&calls, node(5), Some(record(7)), None, true, late + 30 * MIN), None);
+        assert!(!calls.book.lock().unwrap().known.contains_key(&node(5)));
+    }
+
+    #[test]
+    fn at_their_moment_a_computer_is_tried_where_the_dht_did_not_answer() {
+        let start = Instant::now();
+        let calls = calls(start);
+        let (late, x) = (start + 20 * MIN, node(1));
+        calls.ask(x, late, false, || how("a"));
+        look(&calls, &x, Look::Read(None), late + S);
+        in_vain(&calls, &x, late + 40 * S);
+        assert_eq!(at_its_minute(&calls, x, Some(Look::Read(None)), Some(how("b")), false, late + 30 * MIN), None);
+        // Nothing says that it is off, and nothing would say that it is back.
+        assert_eq!(at_its_minute(&calls, x, Some(Look::Unread), Some(how("b")), false, late + 90 * MIN), Some((TRY, how("b"))));
+        assert_eq!(calls.ask(x, late + 90 * MIN + S, false, || how("a")), Some(Why::Blind), "as after any look that the DHT did not answer");
+        // Not where no page wants it.
+        assert_eq!(at_its_minute(&calls, node(2), Some(Look::Unread), None, true, late + 90 * MIN), None);
+    }
+
+    /// A computer that was linked with this one before is called at their
+    /// moment whatever its record says, for as long as it is looked for: once
+    /// an hour, as it was before the moments, when each of two computers
+    /// counted the hour from the end of its own last call.
+    #[test]
+    fn at_their_moment_a_computer_that_was_linked_before_is_called_while_it_is_looked_for() {
         let start = Instant::now();
         let calls = calls(start);
         let (late, linked, never) = (start + 20 * MIN, node(1), node(2));
@@ -1181,19 +1629,61 @@ mod tests {
         calls.lost(linked, start + 2 * MIN);
         for target in [linked, never] {
             calls.ask(target, late, false, || how("a"));
-            look(&calls, &target, record(100), late + S);
+            look(&calls, &target, Look::Read(None), late + S);
             in_vain(&calls, &target, late + 40 * S);
         }
         let ask = |target, now| calls.ask(target, now, false, || how("a"));
-        assert_eq!([ask(linked, late + 59 * MIN), ask(never, late + 59 * MIN)], [None; 2]);
-        // An hour after its last call ended, the one that was linked is called
-        // once. While that call runs, it is not due a second time.
-        assert_eq!([ask(linked, late + 61 * MIN), ask(linked, late + 61 * MIN + 20 * S), ask(never, late + 61 * MIN)], [Some(Why::Due), Some(Why::Due), None]);
-        in_vain(&calls, &linked, late + 62 * MIN);
-        assert_eq!([ask(linked, late + 62 * MIN + S), ask(linked, late + 121 * MIN)], [None; 2]);
-        // Where no page names it just then, a look does the same.
-        assert_eq!(look(&calls, &never, record(100), late + 123 * MIN), None);
-        assert_eq!(look(&calls, &linked, record(100), late + 123 * MIN), Some(how("a")));
+        // Between the moments nothing begins, however long ago its last call
+        // ended, by a page's naming or by a look.
+        assert_eq!([ask(linked, late + 59 * MIN), ask(linked, late + 61 * MIN), ask(linked, late + 119 * MIN), ask(never, late + 119 * MIN)], [None; 4]);
+        assert_eq!(look(&calls, &linked, Look::Read(None), late + 119 * MIN), None);
+        // At its moment it is called, with what it was last named with. No
+        // page need want it, and no look is made for it.
+        assert_eq!(at_its_minute(&calls, linked, None, None, true, late + 120 * MIN), Some((CALL, how("a"))));
+        assert_eq!([ask(linked, late + 120 * MIN + S), ask(linked, late + 120 * MIN + 20 * S)], [Some(Why::Due); 2], "while that call runs");
+        in_vain(&calls, &linked, late + 122 * MIN);
+        assert_eq!(ask(linked, late + 122 * MIN + S), None);
+        // The one that was never linked is not.
+        assert_eq!(at_its_minute(&calls, never, None, None, true, late + 120 * MIN), None);
+        assert_eq!(at_its_minute(&calls, never, Some(Look::Read(None)), Some(how("b")), true, late + 120 * MIN), None);
+
+        // Nobody has named it for long, and the looks for it have stopped:
+        // nothing for having been linked, also where a page wants it.
+        assert_eq!(at_its_minute(&calls, linked, None, None, false, late + 180 * MIN), None);
+        assert_eq!(at_its_minute(&calls, linked, Some(Look::Read(None)), Some(how("b")), false, late + 180 * MIN), None);
+        // While it is looked for, it is called, by what the page wants it
+        // with, and a record that it has changes nothing in that.
+        assert_eq!(at_its_minute(&calls, linked, None, Some(how("b")), true, late + 185 * MIN), Some((CALL, how("b"))));
+        in_vain(&calls, &linked, late + 190 * MIN);
+        look(&calls, &linked, record(5), late + 191 * MIN);
+        in_vain(&calls, &linked, late + 196 * MIN);
+        assert_eq!(at_its_minute(&calls, linked, None, Some(how("b")), true, late + 240 * MIN), Some((CALL, how("b"))));
+        in_vain(&calls, &linked, late + 245 * MIN);
+        // No longer looked for, it is tried as any computer that a page wants
+        // and that has a record.
+        assert_eq!(at_its_minute(&calls, linked, Some(record(5)), Some(how("b")), false, late + 300 * MIN), Some((TRY, how("b"))));
+    }
+
+    #[test]
+    fn a_computer_is_looked_for_for_longer_where_a_page_has_its_room_open() {
+        let start = Instant::now();
+        let calls = calls(start);
+        assert!(calls.named_lately(start, false, start + 10 * MIN - S) && !calls.named_lately(start, false, start + 10 * MIN));
+        assert!(calls.named_lately(start, true, start + 120 * MIN - S) && !calls.named_lately(start, true, start + 120 * MIN));
+    }
+
+    #[test]
+    fn the_test_clock_counts_only_on_a_dht_of_the_tests_own() {
+        let own = Duration::from_secs(1_800_000_000);
+        assert_eq!(Clock::by(None, true).at(own), own);
+        for raw in ["", "0", "soon", "1.5"] {
+            assert_eq!(Clock::by(Some(raw), true), Clock::default(), "{raw:?}");
+        }
+        assert_eq!(Clock::by(Some("90"), false), Clock::default(), "the real DHT");
+        assert_eq!(Clock::by(Some(" 90 "), true).at(own), own + 90 * S);
+        assert_eq!(Clock::by(Some("-90"), true).at(own), own - 90 * S);
+        // The computer's own clock, where no test says otherwise.
+        assert!(Clock::default().now() > Duration::from_secs(1_700_000_000));
     }
 
     #[test]

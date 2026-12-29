@@ -757,7 +757,7 @@ mod tests {
         assert_eq!(code_lines(list, "entry.holds &&"), ["let has_it = |node: &PublicKey| found.iter().any(|entry| entry.holds && entry.node == *node.as_bytes());"]);
         assert_eq!(code_lines(list, "spawn(dial("), ["tokio::spawn(dial(hub.clone(), endpoint.clone(), room.to_string(), node, has_it(&node)));"]);
         assert_eq!(code_lines(list, "dial_peer_inner(").len(), 1);
-        assert!(code_lines(list, "dial_peer_inner(")[0].ends_with("None, Some(has_it)).await;"), "and it is the dial's");
+        assert!(code_lines(list, "dial_peer_inner(")[0].ends_with("None, Some(has_it), crate::MAX_DIAL_ATTEMPTS).await;"), "and it is the dial's, a whole one");
         // 📞 And the node's own clock asks for the knock on a computer that
         // nobody answered for (`knock_without_a_call`), by the helper that a
         // dial's end calls. Not while Chia is off or a dial has the computer.
@@ -987,7 +987,7 @@ mod tests {
         assert!(block(dials, "\n        if node == iroh_ep.id() ", "\n        }\n").ends_with(" {\n            continue;"), "such a one is passed over, and the others are dialed");
         assert!(block(dials, "\n        if !waits_for_a_way_into(", "\n        }\n").ends_with("\n            return;"), "nobody is dialed for a page that waits no longer");
         assert_eq!(code_lines(dials, "dial_peer_inner("), [
-            "dial_peer_inner(hub.clone(), iroh_ep, room_id.clone(), node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true)).await;",
+            "dial_peer_inner(hub.clone(), iroh_ep, room_id.clone(), node, node.to_string(), relays, Vec::new(), TIER_UNVETTED, None, Some(true), MAX_DIAL_ATTEMPTS).await;",
         ]);
         let rests = item(&main, "\npub(crate) fn rest_the_beacons(");
         assert_eq!(in_order(rests, &["if !waits_for_a_way_into(", "beacon_reads::Reads::rest"]), ["if !waits_for_a_way_into(", "beacon_reads::Reads::rest"]);
