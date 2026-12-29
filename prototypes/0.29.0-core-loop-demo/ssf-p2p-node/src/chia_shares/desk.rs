@@ -3,6 +3,7 @@
 //! and sending some of them on.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::hash::Hash;
 use std::sync::{LazyLock, Mutex};
 
@@ -15,7 +16,7 @@ use futures_util::future::join_all;
 use super::founding::{code_of, id_of, made_by, under_code, Founded, Making, Plan, ALL_UNITS, MARKS_LIE_AT};
 use super::proof;
 use super::*;
-use crate::chia_chain::{ChainAccess, CoinRecord, PagedRecords, PuzzleAndSolution};
+use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
 use crate::chia_faucet::{records_from, records_named, MAX_FAUCET_PAGES};
 use crate::chia_offer::desk::{chain_silent, told, whole, Desk, Refused, MAX_UNIT_COINS};
 use crate::chia_offer::form::{ensure_pays, handed_over, worked_through, Purse, Side, COIN_FEE, UNIT_FEE};
@@ -147,9 +148,6 @@ impl Shares<'_> {
     async fn ready(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Plan, From, u32), Refused> {
         let wallet = self.desk.wallet()?;
         let plan = Plan::of(self.desk.net, req)?;
-        if !self.desk.lease.held_writes_under_locked(plan.company).is_empty() {
-            return Err(Refused::new(OfferWhy::Busy, "the shares of this company are being made already"));
-        }
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let mut left = MOST_MARKS;
         if self.by(client, &plan, peak, &mut left).await?.is_some() {
@@ -157,6 +155,12 @@ impl Shares<'_> {
         }
         if self.named(client, &plan.code, peak, &mut left).await?.is_some() {
             return Err(Refused::new(OfferWhy::Taken, format!("another company's shares go by the name {} already", plan.code)));
+        }
+        // None is there, but this wallet may have sent one.
+        for (under, what) in [(plan.company, "the shares of this company"), (under_code(self.desk.net, &plan.code), "shares by this short name")] {
+            if !self.desk.lease.held_writes_under_locked(under).is_empty() {
+                return Err(Refused::new(OfferWhy::Busy, format!("{what} are being made already")));
+            }
         }
         let view = self.desk.view(client, wallet).await?;
         let needed = plan.cost().total;
@@ -204,7 +208,10 @@ impl Shares<'_> {
     /// the one whose coin has the lower id: a rule that everybody comes to the
     /// same answer by. `left`: how many marks may still be read.
     async fn first(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, is_it: impl Fn(&Founded) -> bool) -> Result<Option<There>, Refused> {
-        let (marks, partial) = marks(client, hint).await?;
+        // The block that each mark is in, and the coin that made it. (What was
+        // sent to an address of that name is listed as well.)
+        let (records, partial) = listed(peak, |cursor| client.coin_records_by_hint(hint, None, true, cursor)).await?;
+        let marks: BTreeSet<(u32, Bytes32)> = records.iter().filter(|r| r.coin.puzzle_hash == MARKS_LIE_AT).map(|r| (r.confirmed_block_index, r.coin.parent_coin_info)).collect();
         let unread: Vec<Bytes32> = marks.iter().map(|(_, by)| *by).filter(|by| self.seen.foundings.get(by).is_none()).take(*left).collect();
         let makers = if unread.is_empty() { HashMap::new() } else { records_named(client, unread).await.map_err(chain_silent)?.0 };
         for (height, by) in marks {
@@ -235,8 +242,17 @@ impl Shares<'_> {
         let Some(making) = Making::read(self.desk.net, maker, &first) else {
             return Ok(None);
         };
-        let second = fetch_coin_spend(client, making.made.coin_id(), height).await.map_err(chain_silent)?;
-        let Some(founded) = second.and_then(|second| making.finished(&second)) else {
+        // Was the coin with the units spent in that block? A node that does
+        // not know the spend says the same as one that knows of none.
+        let id = making.made.coin_id();
+        let (records, judged) = records_named(client, vec![id]).await.map_err(chain_silent)?;
+        match records.get(&id) {
+            Some(made) if made.spent && made.spent_block_index == height => {}
+            None if judged.is_some_and(|judged| judged < height) => return Err(chain_silent("a coin is missing")),
+            _ => return Ok(None),
+        }
+        let second = fetch_coin_spend(client, id, height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
+        let Some(founded) = making.finished(&second) else {
             return Ok(None);
         };
         let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;
@@ -268,13 +284,16 @@ impl Shares<'_> {
         if at > peak {
             return Err(chain_silent("the chain has no such block yet"));
         }
-        let there = |r: &CoinRecord| req.at.map_or(!r.spent, |at| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at));
+        // As of that one block for all of them, whatever else comes while they
+        // are asked for: what goes from one to another is counted once.
+        let there = |r: &CoinRecord| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at);
         // All coins there first, and then whether they are units, so that
         // holders whose coins came out of one spend share the question.
         let mut coins = Vec::new();
         for some in homes.chunks(AT_ONCE) {
-            for listed in join_all(some.iter().map(|home| records_from(client, lie_at(asset, *home), UNITS))).await {
-                let (records, partial) = listed.map_err(chain_silent)?;
+            let lists = some.iter().map(|home| listed(at, |cursor| client.coin_records_by_puzzle_hash(lie_at(asset, *home), UNITS, true, cursor)));
+            for listed in join_all(lists).await {
+                let (records, partial) = listed?;
                 whole(partial)?;
                 coins.extend(records.into_iter().filter(there));
             }
@@ -401,14 +420,20 @@ struct Parcel {
     inputs: Vec<ParkedInput>,
 }
 
-/// The marks under `hint`: the block each is in, and the coin that made it.
-/// The earliest come first. And whether later ones may be missing.
-async fn marks(client: &impl ChainAccess, hint: Bytes32) -> Result<(Vec<(u32, Bytes32)>, bool), Refused> {
+/// A list of coins as of the block at `at` or a later one, all its pages
+/// together, and whether some may be missing in it.
+async fn listed<F>(at: u32, page: impl Fn(Option<String>) -> F) -> Result<(Vec<CoinRecord>, bool), Refused>
+where
+    F: Future<Output = Result<CoinListing, ChainError>>,
+{
     let mut gathered = PagedRecords::default();
     let mut cursor = None;
     let mut partial = true;
     for _ in 0..MAX_FAUCET_PAGES {
-        let page = client.coin_records_by_hint(hint, None, true, cursor.take()).await.map_err(chain_silent)?;
+        let page = page(cursor.take()).await.map_err(chain_silent)?;
+        if page.judged_at.is_some_and(|judged| judged < at) {
+            return Err(chain_silent("the chain's nodes have not come to that block yet"));
+        }
         gathered.fold(page.records);
         match page.next_cursor {
             Some(next) if page.truncated => cursor = Some(next),
@@ -418,8 +443,7 @@ async fn marks(client: &impl ChainAccess, hint: Bytes32) -> Result<(Vec<(u32, By
             }
         }
     }
-    let marks: BTreeSet<(u32, Bytes32)> = gathered.into_records().into_iter().map(|r| (r.confirmed_block_index, r.coin.parent_coin_info)).collect();
-    Ok((marks.into_iter().collect(), partial))
+    Ok((gathered.into_records(), partial))
 }
 
 /// Where on the chain units of `asset` lie that belong to the address `home`.

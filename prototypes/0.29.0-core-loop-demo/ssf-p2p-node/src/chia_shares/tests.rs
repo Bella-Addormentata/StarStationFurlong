@@ -22,7 +22,7 @@ use super::*;
 use crate::chia_chain::ChainAccess;
 use crate::chia_offer::desk::Desk;
 use crate::chia_offer::form::{COIN_FEE, UNIT_FEE};
-use crate::chia_offer::ledger::Ledger;
+use crate::chia_offer::ledger::{By, Ledger};
 use crate::chia_offer::tests::Player;
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
@@ -101,10 +101,11 @@ fn why(reply: &SharesReply) -> OfferWhy {
     reply.why.unwrap()
 }
 
-/// How many mojos, units among them, a Chia wallet finds that looks for what
-/// came to the address of `node`: it knows no company.
+/// How many units a Chia wallet finds that looks for what is there for the
+/// address of `node`: it knows no company.
 async fn shown(chain: &Ledger, node: &Node) -> u64 {
-    chain.coin_records_by_hint(node.of.home(), None, false, None).await.unwrap().records.iter().map(|r| r.coin.amount).sum()
+    let home = node.of.home();
+    chain.coin_records_by_hint(home, None, false, None).await.unwrap().records.iter().filter(|r| r.coin.puzzle_hash != home).map(|r| r.coin.amount).sum()
 }
 
 /// From the founder's click to the shares in both wallets: the cost is the
@@ -144,9 +145,25 @@ async fn a_company_gets_its_hundred_shares() {
     assert_eq!(chain.held(ann.of.home()), 4 * TXCH - cost.total);
     assert!(chain.unspent(ann.of.home()).contains(&larger), "made out of the smallest coin that does");
 
-    assert_eq!(why(&ann.found(&chain, &way).await), OfferWhy::Busy, "the wallet still minds it");
-    let again = Node::with(&chain, 1, TXCH).found(&chain, &way).await;
+    let again = ann.found(&chain, &way).await;
     assert_eq!((why(&again), again.error.as_deref()), (OfferWhy::Refused, Some("the shares of this company are made already")));
+    chain.fall_behind(By::Hint, 1);
+    assert_eq!(why(&cid.ask(&chain, way.ask("founded")).await), OfferWhy::Chain, "nodes that have not heard of it don't say that there is none");
+}
+
+/// Two companies of one founder can't have one short name, not even while the
+/// first is on its way.
+#[tokio::test]
+async fn a_founder_does_not_pay_for_a_name_twice() {
+    let chain = Ledger::new();
+    let ann = Node::with(&chain, 1, TXCH);
+    chain.give(ann.of.home(), TXCH);
+    assert!(ann.found(&chain, &Way::of(1, "ACME", &[(&ann, 100)])).await.ok);
+    let second = Way::of(2, "ACME", &[(&ann, 100)]);
+    assert_eq!(why(&ann.found(&chain, &second).await), OfferWhy::Busy);
+    chain.farm(0);
+    assert_eq!(why(&ann.found(&chain, &second).await), OfferWhy::Taken);
+    assert!(ann.found(&chain, &Way { code: "OTHER", ..second }).await.ok);
 }
 
 /// A founding put together by hand. As it stands it is one that every node
@@ -551,23 +568,34 @@ async fn whoever_held_the_shares_after_a_block_did() {
 
     // Part of a list says nothing about who holds how much, nor do nodes that
     // have not heard of the latest blocks.
-    chain.cut_short(true);
+    chain.cut_short(&[By::Address]);
     assert_eq!(why(&held(None).await), OfferWhy::Chain);
-    chain.cut_short(false);
-    chain.fall_behind(3);
+    chain.cut_short(&[]);
     let late = Node::new(4);
-    assert_eq!(why(&late.ask(&chain, json!({"op": "held", "asset": &asset, "homes": &homes})).await), OfferWhy::Chain);
-    chain.fall_behind(0);
+    for by in [By::Address, By::Id] {
+        chain.fall_behind(by, 3);
+        assert_eq!(why(&late.ask(&chain, json!({"op": "held", "asset": &asset, "homes": &homes})).await), OfferWhy::Chain);
+        chain.fall_behind(by, 0);
+    }
     // More of what only looks like shares than is looked into at once: the
     // next question gets further.
     for _ in 0..MOST_SPENDS + 5 {
         chain.give(cid.of.home_of(id), 1_000);
     }
-    let ask = json!({"op": "held", "asset": &asset, "homes": &homes});
-    let reply = late.ask(&chain, ask.clone()).await;
+    let counted = || late.ask(&chain, json!({"op": "held", "asset": &asset, "homes": &homes}));
+    let reply = counted().await;
     assert_eq!(why(&reply), OfferWhy::Chain);
     assert!(reply.error.unwrap().contains("try again"));
-    assert_eq!(late.ask(&chain, ask).await.held, Some(vec![70_000, 29_500, 0]));
+    assert_eq!(counted().await.held, Some(vec![70_000, 29_500, 0]));
+
+    // ann gives ben the rest just as somebody counts.
+    ann.of.settle(&chain).await;
+    let sent = ann.ask(&chain, json!({"op": "send", "asset": &asset, "to": ben.home(), "amount": 70_000, "fee": TXCH})).await;
+    assert!(sent.ok, "{sent:?}");
+    chain.farm_after_a_list();
+    let (before, reply) = (chain.height(), counted().await);
+    assert_eq!((reply.height, reply.held), (Some(before), Some(vec![70_000, 29_500, 0])));
+    assert_eq!(counted().await.held, Some(vec![0, 99_500, 0]));
 }
 
 /// A list of marks that was cut short shows who came first as long as that
@@ -580,14 +608,59 @@ async fn a_part_of_the_marks_is_not_taken_for_all_of_them() {
     ByHand { units: None, ..ByHand::of(&way) }.founded(&chain, &ben.of);
     let sent = ann.found(&chain, &way).await.sent.unwrap();
     chain.farm(0);
-    chain.cut_marks_short(true);
+    chain.cut_short(&[By::Hint]);
     for op in ["founded", "code"] {
         assert_eq!(why(&ben.ask(&chain, way.ask(op)).await), OfferWhy::Chain, "{op}: the first one is no founding");
     }
     let other = Way::of(2, "OTHER", &[(&ann, 100)]);
     let (made, _) = ByHand::of(&other).founded(&chain, &ben.of);
     assert_eq!(ben.founded(&chain, &other).await.first.unwrap().asset, hex::encode(made), "in the part that came");
-    chain.cut_marks_short(false);
+    chain.cut_short(&[]);
+    assert_eq!(ben.founded(&chain, &way).await.founding.unwrap().asset, sent.asset);
+}
+
+/// Nodes that don't know a founding yet, or not all of it, are not taken for
+/// ones that know of none: who asks would pay for a second one.
+#[tokio::test]
+async fn a_founding_that_nodes_know_half_of_is_not_taken_for_none() {
+    let chain = Ledger::new();
+    let (ann, ben) = (Node::with(&chain, 1, TXCH), Node::with(&chain, 2, TXCH));
+    let way = Way::of(1, "ACME", &[(&ann, 100)]);
+    chain.farm(0);
+    let sent = ann.found(&chain, &way).await.sent.unwrap();
+    let spends = chain.mempool().remove(0).coin_spends;
+    chain.farm(0);
+    let all = spends.iter().map(|s| s.coin).find(|c| c.amount == ALL_UNITS).unwrap();
+    let unsure = async |what: &str| {
+        for op in ["founded", "code", "check", "found"] {
+            assert_eq!(why(&ben.ask(&chain, way.ask(op)).await), OfferWhy::Chain, "{what}: {op}");
+        }
+    };
+    chain.fall_behind(By::Id, 1);
+    unsure("the coin with the units").await;
+    chain.fall_behind(By::Id, 0);
+    for coin in [all, spends.iter().map(|s| s.coin).find(|c| *c != all).unwrap()] {
+        chain.hide_the_spend(Some(coin.coin_id()));
+        unsure("a spend").await;
+    }
+    chain.hide_the_spend(None);
+    assert_eq!(ben.founded(&chain, &way).await.founding.unwrap().asset, sent.asset);
+}
+
+/// Somebody has the reward for a block go to an address that is called as the
+/// marks under a name are. A full node lists it among them, and it comes out
+/// of no coin.
+#[tokio::test]
+async fn a_name_cannot_be_blocked_by_farming_to_it() {
+    let chain = Ledger::new();
+    let (ann, ben) = (Node::with(&chain, 1, TXCH), Node::new(2));
+    let way = Way::of(1, "ACME", &[(&ann, 100)]);
+    for name in [under_code(T11, "ACME"), under_company(T11, Bytes32::new(way.company))] {
+        chain.give(name, COMPANYS);
+        chain.give(name, CODES);
+    }
+    let sent = ann.found(&chain, &way).await.sent.unwrap();
+    chain.farm(0);
     assert_eq!(ben.founded(&chain, &way).await.founding.unwrap().asset, sent.asset);
 }
 
@@ -776,9 +849,9 @@ async fn a_founding_that_cannot_be_is_refused_before_anything_is_sent() {
     }
     let reply = ben.found(&chain, &way).await;
     assert_eq!((why(&reply), reply.reach), (OfferWhy::Short, Some(cost.total - 1)));
-    chain.cut_short(true);
+    chain.cut_short(&[By::Address]);
     assert_eq!(why(&ben.found(&chain, &way).await), OfferWhy::Chain, "the wallet may hold more than that");
-    chain.cut_short(false);
+    chain.cut_short(&[]);
     chain.give(ben.of.home(), cost.total);
     assert_eq!(chain.waiting(), 0);
     assert!(ben.found(&chain, &way).await.ok, "one coin of just that much is enough");

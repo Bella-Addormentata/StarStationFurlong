@@ -16,7 +16,7 @@ use chia_sdk_types::Conditions;
 use super::desk::{Desk, MAX_UNIT_COINS};
 use super::form::{Offered, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::kept::{Book, Own, MAX_SETTLED, MAX_STANDING};
-use super::ledger::{Ledger, BLOCK_SECS};
+use super::ledger::{By, Ledger, BLOCK_SECS};
 use super::*;
 use crate::chia_publish::{our_puzzle_hash, sign_spends_of, WalletLease};
 
@@ -1114,7 +1114,7 @@ async fn a_part_of_a_wallet_is_not_taken_for_all_of_it() {
     let none = mint(&chain, &ben, &[1]);
     chain.push(gone(&ben, &chain, none)).unwrap();
     chain.farm(0);
-    chain.cut_short(true);
+    chain.cut_short(&[By::Address]);
     let make = |who: &Player, give: Goods| {
         let asked = serde_json::json!({"op": "make", "give": give, "want": if give.asset.is_some() { coins(HALF) } else { units(asset, 1) }, "ends": chain.time() + HOUR});
         serde_json::from_value::<OfferRequest>(asked).map(|asked| (who.again(), asked)).unwrap()

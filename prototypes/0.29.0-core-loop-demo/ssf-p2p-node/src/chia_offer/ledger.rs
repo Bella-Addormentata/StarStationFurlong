@@ -19,6 +19,14 @@ const T11: ChiaNet = ChiaNet::Testnet11;
 /// How long a block takes here, seconds.
 pub(crate) const BLOCK_SECS: u64 = 50;
 
+/// What coins are asked for by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum By {
+    Address,
+    Hint,
+    Id,
+}
+
 #[derive(Default)]
 struct State {
     height: u32,
@@ -38,10 +46,13 @@ struct State {
     silent: bool,
     lost: bool,
     turned_away: Option<&'static str>,
-    cut_short: bool,
-    marks_cut_short: bool,
-    /// By how many blocks whoever is asked about coins by their ids is behind.
-    behind: u32,
+    cut_short: Vec<By>,
+    /// By how many blocks the nodes are behind that are asked for coins so.
+    behind: HashMap<By, u32>,
+    /// The coin whose spend no node wants to know.
+    hidden: Option<Bytes32>,
+    /// A block comes as soon as the next list of coins was given.
+    block_comes: bool,
 }
 
 pub(crate) struct Ledger(Mutex<State>);
@@ -143,20 +154,26 @@ impl Ledger {
         self.0.lock().unwrap().turned_away = with;
     }
 
-    /// Answer with a part of every list of coins at an address, the first
-    /// coin alone.
-    pub(crate) fn cut_short(&self, short: bool) {
-        self.0.lock().unwrap().cut_short = short;
+    /// Answer with a part of every list of coins that is asked for `by` one
+    /// of these: the first coin alone.
+    pub(crate) fn cut_short(&self, by: &[By]) {
+        self.0.lock().unwrap().cut_short = by.to_vec();
     }
 
-    /// The same for every list of coins under a hint.
-    pub(crate) fn cut_marks_short(&self, short: bool) {
-        self.0.lock().unwrap().marks_cut_short = short;
+    /// Answer those who ask for coins `by` this as nodes do that have not
+    /// heard of the latest `blocks`.
+    pub(crate) fn fall_behind(&self, by: By, blocks: u32) {
+        self.0.lock().unwrap().behind.insert(by, blocks);
     }
 
-    /// Ask nodes about coins by their ids that are `blocks` behind.
-    pub(crate) fn fall_behind(&self, blocks: u32) {
-        self.0.lock().unwrap().behind = blocks;
+    /// Say of the spend of this coin that there is none.
+    pub(crate) fn hide_the_spend(&self, of: Option<Bytes32>) {
+        self.0.lock().unwrap().hidden = of;
+    }
+
+    /// Farm a block as soon as the next list of coins at an address was given.
+    pub(crate) fn farm_after_a_list(&self) {
+        self.0.lock().unwrap().block_comes = true;
     }
 
     /// Whether there ever was such a coin.
@@ -216,29 +233,28 @@ impl Ledger {
         Ok(())
     }
 
-    fn listing(&self, include_spent: bool, wanted: impl Fn(&CoinRecord) -> bool) -> Result<CoinListing, ChainError> {
+    fn listing(&self, by: By, include_spent: bool, wanted: impl Fn(&CoinRecord) -> bool) -> Result<CoinListing, ChainError> {
         let state = self.0.lock().unwrap();
         if state.silent {
             return Err(silence());
         }
-        let mut records: Vec<CoinRecord> = state.coins.values().filter(|r| (include_spent || !r.spent) && wanted(r)).cloned().collect();
+        let known = state.height - state.behind.get(&by).copied().unwrap_or(0);
+        let as_known = |r: &CoinRecord| match r.spent_block_index {
+            at if at > known => CoinRecord { spent: false, spent_block_index: 0, ..r.clone() },
+            _ => r.clone(),
+        };
+        let mut records: Vec<CoinRecord> = state.coins.values().filter(|r| r.confirmed_block_index <= known && wanted(r)).map(as_known).filter(|r| include_spent || !r.spent).collect();
         records.sort_by_key(|r| (r.confirmed_block_index, r.coin.coin_id()));
-        Ok(CoinListing { records, truncated: false, next_cursor: None, judged_at: Some(state.height) })
+        let truncated = state.cut_short.contains(&by);
+        if truncated {
+            records.truncate(1);
+        }
+        Ok(CoinListing { records, truncated, next_cursor: None, judged_at: Some(known) })
     }
 }
 
 fn silence() -> ChainError {
     ChainError::Unanswered(anyhow::anyhow!("nobody listens (test chain)"))
-}
-
-/// `listing`, or the first coin in it alone, if it is to be `short`.
-fn cut(short: bool, listing: Result<CoinListing, ChainError>) -> Result<CoinListing, ChainError> {
-    let mut listing = listing?;
-    if short {
-        listing.records.truncate(1);
-        listing.truncated = true;
-    }
-    Ok(listing)
 }
 
 impl State {
@@ -298,8 +314,10 @@ impl ChainAccess for Ledger {
         _cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
         let filed: Vec<Bytes32> = self.0.lock().unwrap().hints.iter().filter(|(_, under)| **under == hint).map(|(id, _)| *id).collect();
-        let listing = self.listing(include_spent, |r| r.confirmed_block_index >= start_height.unwrap_or(0) && filed.contains(&r.coin.coin_id()));
-        let listing = cut(self.0.lock().unwrap().marks_cut_short, listing);
+        // (A full node takes what lies at an address of that name for filed
+        // under it as well.)
+        let is_there = |r: &CoinRecord| filed.contains(&r.coin.coin_id()) || r.coin.puzzle_hash == hint;
+        let listing = self.listing(By::Hint, include_spent, |r| r.confirmed_block_index >= start_height.unwrap_or(0) && is_there(r));
         async move { listing }
     }
 
@@ -310,8 +328,11 @@ impl ChainAccess for Ledger {
         include_spent: bool,
         _cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
-        let listing = self.listing(include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
-        let listing = cut(self.0.lock().unwrap().cut_short, listing);
+        let listing = self.listing(By::Address, include_spent, |r| r.coin.puzzle_hash == puzzle_hash && r.coin.amount >= min_amount);
+        let comes = std::mem::take(&mut self.0.lock().unwrap().block_comes);
+        if comes {
+            self.farm(0);
+        }
         async move { listing }
     }
 
@@ -321,19 +342,14 @@ impl ChainAccess for Ledger {
         include_spent: bool,
         _cursor: Option<String>,
     ) -> impl Future<Output = Result<CoinListing, ChainError>> + Send {
-        let (height, behind) = (self.height(), self.0.lock().unwrap().behind);
-        let known = height - behind;
-        let mut listing = self.listing(include_spent, |r| names.contains(&r.coin.coin_id()) && r.confirmed_block_index <= known);
-        if let Ok(listing) = &mut listing {
-            listing.judged_at = Some(known);
-        }
+        let listing = self.listing(By::Id, include_spent, |r| names.contains(&r.coin.coin_id()));
         async move { listing }
     }
 
     fn puzzle_and_solution(&self, coin_id: Bytes32, height: u32) -> impl Future<Output = Result<Option<PuzzleAndSolution>, ChainError>> + Send {
         let mut state = self.0.lock().unwrap();
         state.asked += 1;
-        let there = state.coins.get(&coin_id).is_some_and(|r| r.spent && r.spent_block_index == height);
+        let there = state.hidden != Some(coin_id) && state.coins.get(&coin_id).is_some_and(|r| r.spent && r.spent_block_index == height);
         let spend = if state.silent { Err(silence()) } else { Ok(state.spends.get(&coin_id).filter(|_| there).cloned()) };
         async move { spend }
     }
