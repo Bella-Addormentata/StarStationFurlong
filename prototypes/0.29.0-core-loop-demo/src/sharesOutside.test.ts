@@ -56,8 +56,9 @@ describe('what the player shows outside', () => {
     expect([shownOutside('one'), shownOutside('two')]).toEqual([{ times: 1, at: NOW }, { times: 1, at: NOW + SECOND }]);
     const later = await over(NOW + 3 * SECOND, 100 * 60, ['one']);
     const minutes = later.map(([s, what]) => [(s + 3) / 60, what]);
-    expect(minutes).toEqual([[2, 'ONE'], [6, 'one'], [14, 'ONE'], [30, 'one'], [60, 'ONE'], [90, 'one']]);
-    expect(shownOutside('one')).toEqual({ times: 7, at: NOW + 90 * MINUTE });
+    // (As it is, it follows soon: not everybody reads capitals.)
+    expect(minutes).toEqual([[2, 'ONE'], [4, 'one'], [8, 'ONE'], [10, 'one'], [18, 'ONE'], [20, 'one'], [36, 'ONE'], [38, 'one'], [68, 'ONE'], [70, 'one'], [100, 'ONE']]);
+    expect(shownOutside('one')).toEqual({ times: 12, at: NOW + 100 * MINUTE });
     // What isn't shown any more isn't handed over, and begins anew when it is.
     expect(await over(NOW + 3 * 60 * MINUTE, 60, [])).toEqual([]);
     expect(shownOutside('one')).toEqual({ times: 0 });

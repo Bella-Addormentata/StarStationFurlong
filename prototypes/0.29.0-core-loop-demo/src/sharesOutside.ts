@@ -100,6 +100,8 @@ let trouble: { why: 'nosplash' | 'alone'; at: number } | null = null;
 const MINUTE = 60_000;
 /** Again after so many minutes, and then every so often: who wasn't there the last time can be there by now. */
 const AGAIN_MIN = [2, 4, 8, 16, 30];
+/** …but soon after one in capitals: the Sage wallet, for one, knows no offer in parts by those. */
+const again = (times: number): number => AGAIN_MIN[times % 2 ? 0 : Math.min(times / 2, AGAIN_MIN.length - 1)] * MINUTE;
 /** …or where it came to nothing. */
 const RETRY_MS = MINUTE;
 
@@ -110,8 +112,8 @@ export function shownOutside(text: string): Told {
 }
 
 /** Splash passes no text on that it still has in mind, and where nothing else goes by it has the last ones in mind for good.
- *  In capitals an offer is another text, and the same to every wallet (Bech32 has it so): each of the two makes it forget
- *  the other, a minute after that one. */
+ *  In capitals an offer is another text, and by the rules of Bech32 the same offer: each of the two makes it forget the
+ *  other, a minute after that one. */
 const otherwise = (text: string, times: number): string => (times % 2 ? text.toUpperCase() : text);
 
 async function show(text: string, now: number): Promise<boolean> {
@@ -123,7 +125,7 @@ async function show(text: string, now: number): Promise<boolean> {
   else trouble = why === 'nosplash' ? { why, at: now } : null;
   if (trouble) return true; // (it is handed over as soon as that is over)
   const { times, at } = telling.get(text) ?? { times: 0 };
-  telling.set(text, ok ? { times: times + 1, at: now, tried: now, wait: AGAIN_MIN[Math.min(times, AGAIN_MIN.length - 1)] * MINUTE } : { times, at, words: error, tried: now, wait: RETRY_MS });
+  telling.set(text, ok ? { times: times + 1, at: now, tried: now, wait: again(times) } : { times, at, words: error, tried: now, wait: RETRY_MS });
   return true;
 }
 
