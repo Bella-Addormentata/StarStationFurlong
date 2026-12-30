@@ -37,6 +37,7 @@ const meshesOf = (thing: THREE.Object3D): THREE.Mesh[] => {
 };
 const seen = (bot: PoolWaiter): THREE.Mesh[] => meshesOf(bot.group).filter((mesh) => mesh.scale.length() > 0.01);
 const poseOf = (bot: PoolWaiter): Array<number[]> => meshesOf(bot.group).map((mesh) => [...mesh.position, ...mesh.scale].map((n) => Math.round(n * 1e6) / 1e6 + 0));
+const lamps = (): number[] => [...new Set(meshesOf(scene).flatMap(({ material }) => (material instanceof THREE.MeshStandardMaterial && material.emissiveIntensity > 1 ? [material.emissive.getHex()] : [])))];
 const begin = () => {
   const bot = new PoolWaiter(scene, [[-3, 3], [3, 3]], AT);
   bot.standStill(0); // (it has no tray in its hands till it is at work)
@@ -104,4 +105,28 @@ it('is gone with all that belongs to it when it is called off, and out of sight 
   expect(scene.children.every(({ visible }) => visible)).toBe(true);
   site.dispose();
   expect(scene.children).toHaveLength(0);
+});
+
+it('📈 stays in the frame if it came out broken: it leans, with red lamps and sparks, until it is repaired', () => {
+  const { bot, whole, site } = begin();
+  const good = lamps();
+  vi.setSystemTime(T0 + 3 * MIN); // (as another computer's clock may have it)
+  site.isBroken = true;
+  let sparks = 0;
+  const flies = scene.children.flatMap((o) => meshesOf(o)).find((mesh) => mesh.geometry instanceof THREE.OctahedronGeometry)!;
+  const spots = new Set<string>();
+  for (let i = 0; i < 600; i++) {
+    site.update(1 / 60);
+    if (flies.scale.x < 0.1) continue;
+    sparks++;
+    spots.add(flies.position.toArray().map((n) => n.toFixed(2)).join());
+  }
+  expect([sparks > 30, sparks < 500, spots.size > 3]).toEqual([true, true, true]);
+  // All of the machine is there, and it leans over, but stays inside the frame.
+  expect(seen(bot)).toEqual(meshesOf(bot.group).filter((mesh) => bot.isMachine(mesh)));
+  expect([bot.group.rotation.z > 0.05, bot.group.rotation.z < 0.2, lamps().includes(0xff4a36)]).toEqual([true, true, true]);
+  expect(good).not.toContain(0xff4a36);
+  // Repaired, it is whole and upright.
+  expect(site.finish()).toBe(bot);
+  expect([bot.group.rotation.z, poseOf(bot)]).toEqual([0, whole]);
 });

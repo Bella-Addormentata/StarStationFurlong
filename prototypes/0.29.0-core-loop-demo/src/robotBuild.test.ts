@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import { addMaterialsTo, eachKind, materialList, noMaterials, type DoorBuild, type Materials } from './moduleBuild';
-import { addMaterials, bindModuleBuildDoc, noteCratedParts, readRoomBuilds, startModuleBuild, startRobot, tendModuleBuilds } from './moduleBuildDoc';
+import { addMaterials, bindModuleBuildDoc, noteCratedParts, readRoomBuilds, repairRobot, startModuleBuild, startRobot, takeRobotApart, tendModuleBuilds } from './moduleBuildDoc';
 import { buildSteps, moduleBill } from './moduleSize';
 import { ROBOT } from './recipes';
+import { lostOf, repairOf } from './skills';
 import {
-  MAX_AT_DOCK, bindRobotDoc, builtIn, isBeingBuilt, leaveDockEmpty, madeOf, moveRobot, releaseDock, robotsAtDock, sendRobotAway, skipRobotBuild, tendRobots,
+  MAX_AT_DOCK, bindRobotDoc, builtIn, countBuilt, isBeingBuilt, isBroken, leaveDockEmpty, madeOf, moveRobot, releaseDock, robotsAtDock, sendRobotAway, skipRobotBuild, tendRobots,
   writeRobotConfig,
 } from './robotDoc';
 
@@ -149,6 +150,50 @@ it('is refused where the dock is full, and nothing is taken for it', () => {
   expect(spare()).toEqual(ROBOT.takes);
 });
 
+it('📈 does nothing if it came out broken, until it is repaired, which takes some of the room’s materials for good', () => {
+  addMaterials(times(ROBOT.takes, 2), T0);
+  expect(startRobot('d1', ROBIN, { ...ROBOT, broken: true }, T0)).toBeNull();
+  const [id] = robotsAtDock('d1');
+  writeRobotConfig(id, { routine: 'build' });
+  tend(8);
+  expect([isBeingBuilt(id), isBroken(madeOf(id)!), readRoomBuilds(at(8)).robots, moveRobot(id, 'd2')]).toEqual([true, true, [], false]);
+  // What the room lacks is not taken, and what it has is, once.
+  const needs = repairOf(ROBOT.takes, ROBOT.level, 0);
+  expect(repairRobot(id, mats({ beam: 9 }), at(8))).toBe('the room is short of 6 steel beams');
+  expect([isBroken(madeOf(id)!), spare(8)]).toEqual([true, ROBOT.takes]);
+  expect(repairRobot(id, needs, at(8))).toBeNull();
+  expect([isBeingBuilt(id), readRoomBuilds(at(8)).robots, addMaterialsTo(spare(8), needs)]).toEqual([false, [id], ROBOT.takes]);
+  // Taken apart later, it gives what it was made of. What the repair took is gone.
+  takeRobotApart(id, at(9));
+  tend(9);
+  expect(addMaterialsTo(spare(9), needs)).toEqual(times(ROBOT.takes, 2));
+
+  // A broken one that is taken apart gives all but what is of no use any more.
+  expect(startRobot('d1', ROBIN, { ...ROBOT, broken: true }, at(9))).toBeNull();
+  const [other] = robotsAtDock('d1');
+  tend(17);
+  takeRobotApart(other, at(17));
+  tend(17);
+  expect(addMaterialsTo(addMaterialsTo(spare(17), needs), lostOf(ROBOT.takes))).toEqual(times(ROBOT.takes, 2));
+  // Called off before it is ready, nobody knows that it would have been, and all comes back.
+  const was = spare(17);
+  addMaterials(ROBOT.takes, at(17));
+  expect(startRobot('d1', ROBIN, { ...ROBOT, broken: true }, at(17))).toBeNull();
+  takeRobotApart(robotsAtDock('d1')[0], at(18));
+  expect(spare(18)).toEqual(addMaterialsTo(was, ROBOT.takes));
+});
+
+it('📈 counts once for the skill of who had it built, as soon as it is ready', () => {
+  addMaterials(times(ROBOT.takes, 2), T0);
+  begin();
+  begin();
+  expect(countBuilt(ROBIN.key)).toEqual([]);
+  tend(8);
+  expect([countBuilt('bo-key'), countBuilt(ROBIN.key), countBuilt(ROBIN.key)]).toMatchObject([[], [{ took: ROBOT.takes }], []]);
+  tend(16);
+  expect([countBuilt(ROBIN.key), countBuilt(ROBIN.key)]).toMatchObject([[{ took: ROBOT.takes }], []]);
+});
+
 describe('two games that hear of each other only now and then', () => {
   /** The same numbers each time (mulberry32). */
   const draws = (seed: number) => () => {
@@ -175,7 +220,8 @@ describe('two games that hear of each other only now and then', () => {
         const views = docs.map((d) => {
           bind(d);
           const { robots } = builtIn(d);
-          const took = robots.reduce((sum, { made }) => addMaterialsTo(sum, made.took), noMaterials());
+          const repairs = [...d.getMap('moduleBuild').entries()].flatMap(([key, value]) => (key.startsWith('done:repair:') ? [(value as { used: Materials }).used] : []));
+          const took = [...repairs, ...robots.map(({ made }) => made.took)].reduce(addMaterialsTo, noMaterials());
           const { stock, partial } = readRoomBuilds(at(min));
           expect([stock, partial], where).toEqual([eachKind((k) => Math.max(0, put[k] - took[k])), false]);
           return JSON.stringify([robots.sort((a, b) => (a.id < b.id ? -1 : 1)), stock, ['d1', 'd2', 'd3'].map(robotsAtDock)]);
@@ -199,10 +245,12 @@ describe('two games that hear of each other only now and then', () => {
           const more = eachKind(() => Math.floor(r() * 6));
           put = addMaterialsTo(put, more);
           addMaterials(more, now);
-        } else if (what < 0.4 && dockId) tally(startRobot(dockId, ROBIN, ROBOT, now) ? 'refused' : 'begun');
+        } else if (what < 0.4 && dockId) tally(startRobot(dockId, ROBIN, { ...ROBOT, ...(r() < 0.5 && { broken: true }) }, now) ? 'refused' : 'begun');
         else if (what < 0.5 && robot) {
           tally(isBeingBuilt(robot) ? 'called off' : 'taken apart');
-          sendRobotAway(robot);
+          takeRobotApart(robot, now);
+        } else if (what < 0.54 && robot && madeOf(robot) && isBroken(madeOf(robot)!)) {
+          tally(repairRobot(robot, repairOf(ROBOT.takes, ROBOT.level, r() < 0.5 ? 0 : 100), now) ? 'not repaired' : 'repaired');
         } else if (what < 0.58 && robot && dockId) tally(moveRobot(robot, dockId, now) ? 'moved' : 'stays');
         else if (what < 0.66 && robot) writeRobotConfig(robot, { routine: r() < 0.5 ? 'build' : 'dig' });
         else if (what < 0.68) skipRobotBuild();
@@ -232,7 +280,7 @@ describe('two games that hear of each other only now and then', () => {
       }
     }
     expect(Object.fromEntries(seen)).toMatchObject({
-      begun: expect.any(Number), refused: expect.any(Number), 'called off': expect.any(Number), 'taken apart': expect.any(Number), moved: expect.any(Number),
+      repaired: expect.any(Number), 'not repaired': expect.any(Number), begun: expect.any(Number), refused: expect.any(Number), 'called off': expect.any(Number), 'taken apart': expect.any(Number), moved: expect.any(Number),
       stays: expect.any(Number), 'dock gone': expect.any(Number),
     });
   });

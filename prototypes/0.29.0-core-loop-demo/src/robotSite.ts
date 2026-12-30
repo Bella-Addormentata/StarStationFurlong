@@ -6,6 +6,9 @@
  * the moment that it is ready. Then the frame is gone, and the same robot walks over to its place in line
  * (world.ts).
  *
+ * 📈 One that comes out broken stays in there: it leans, its bar and lamps are red, and sparks fly, until it is
+ * repaired (skills.ts).
+ *
  * How far it is comes from the clock (dockBuildPanel.ts says the same), so every game shows it alike.
  */
 
@@ -26,6 +29,11 @@ const PART = 0.035;
 const FROM = 0.16;
 /** As good as not there: a size of nothing at all has no inverse. */
 const NONE = 1e-4;
+
+/** The color of its lamps, while all is well, and if not. */
+const [GOOD, BAD] = [0x2fe6a0, 0xff4a36];
+/** How far one that is broken leans over, radians. */
+const LEANS = 0.1;
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 const within = (t: number): number => Math.min(1, Math.max(0, t));
@@ -65,8 +73,11 @@ export class RobotSite {
   private readonly parts: Part[];
   /** What goes over it in the end, and how large that is. */
   private readonly covers: Array<{ mesh: THREE.Mesh; size: THREE.Vector3 }>;
+  private readonly inner = new THREE.Group();
+  private readonly glow = new THREE.MeshStandardMaterial({ color: GOOD, roughness: 0.2, metalness: 0.1, emissive: GOOD, emissiveIntensity: 1.2 });
   private shown = -1;
   private time = 0;
+  private broken = false;
 
   /** `bot` stands at `at` for as long as it is built, turned to `faceAngle`; `begins` and `ready` are when. */
   constructor(
@@ -81,7 +92,7 @@ export class RobotSite {
     const metal = new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.4, metalness: 0.7 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x14181e, roughness: 0.5, metalness: 0.5 });
     const amber = new THREE.MeshStandardMaterial({ color: 0xd99a2b, roughness: 0.7, metalness: 0.1 });
-    const glow = new THREE.MeshStandardMaterial({ color: 0x2fe6a0, roughness: 0.2, metalness: 0.1, emissive: 0x2fe6a0, emissiveIntensity: 1.2 });
+    const { glow, inner } = this;
     const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4ae, roughness: 0.4, metalness: 0.25 });
     const copper = new THREE.MeshStandardMaterial({ color: 0xc9783f, roughness: 0.4, metalness: 0.25 });
     const add = (to: THREE.Object3D, size: [number, number, number], mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
@@ -109,7 +120,6 @@ export class RobotSite {
     this.frame.position.set(at.x, 0, at.z);
     this.frame.rotation.y = faceAngle;
     const { position, rotation, scale } = bot.group;
-    const inner = new THREE.Group();
     inner.position.copy(position);
     inner.rotation.copy(rotation);
     inner.scale.copy(scale);
@@ -131,7 +141,21 @@ export class RobotSite {
     for (const { mesh } of this.covers) mesh.scale.setScalar(NONE);
   }
 
+  /** 📈 It came out broken. */
+  get isBroken(): boolean {
+    return this.broken;
+  }
+
+  set isBroken(is: boolean) {
+    if (is === this.broken) return;
+    this.broken = is;
+    for (const group of [this.bot.group, this.inner]) group.rotation.z = is ? LEANS : 0;
+    this.glow.color.set(is ? BAD : GOOD);
+    this.glow.emissive.copy(this.glow.color);
+  }
+
   private partDone(now = Date.now()): number {
+    if (this.broken) return 1;
     const { begins, ready } = this.when;
     return within((now - begins) / Math.max(1, ready - begins));
   }
@@ -141,7 +165,11 @@ export class RobotSite {
     this.time += dt;
     this.show(this.partDone());
     const { time: t } = this;
-    this.spark.scale.setScalar(this.shown < 1 && Math.sin(t * 31) + Math.sin(t * 47) > 0.2 ? 0.5 + 0.5 * Math.abs(Math.sin(t * 90)) : NONE);
+    // (Of a broken one now here, now there, and with a rest between.)
+    const at = Math.floor(t * 0.7);
+    if (this.broken) this.spark.position.copy(this.parts[(at * 7) % this.parts.length].middle);
+    const flies = this.broken ? t * 0.7 - at < 0.45 : this.shown < 1;
+    this.spark.scale.setScalar(flies && Math.sin(t * 31) + Math.sin(t * 47) > 0.2 ? 0.5 + 0.5 * Math.abs(Math.sin(t * 90)) : NONE);
   }
 
   private show(done: number): void {
@@ -168,6 +196,7 @@ export class RobotSite {
   /** It is ready: here is the robot, whole. */
   finish(): PoolWaiter {
     this.show(1);
+    this.isBroken = false;
     for (const { mesh, size } of this.covers) mesh.scale.copy(size);
     this.clearAway();
     return this.bot;

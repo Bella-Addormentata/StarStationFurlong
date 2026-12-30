@@ -7,7 +7,8 @@
  * and is unpacked in the room where it is to stand. So each of these fits into a crate, and so
  * light that a fox can carry it in its arms.
  *
- * benchHere.ts does it, and benchPanel.ts says it. Nothing here ever fails.
+ * benchHere.ts does it, and benchPanel.ts says it. Nothing here ever fails, but a beginner's machine may come out
+ * broken, and has to be repaired (skills.ts).
  *
  * Pure: no DOM, no docs. Pinned by benchRecipes.test.ts.
  */
@@ -30,16 +31,20 @@ export interface BenchRecipe {
   /** Labor hours: minutes of one player's work, or of one robot's. */
   hours: number;
   at: readonly BenchKind[];
+  /** 📈 The ASSEMBLY that it takes to never have it come out broken: 0 for what never does… */
+  level: number;
+  /** …and how far making it teaches that. */
+  teaches: number;
 }
 
 const of = (beam: number, plate: number, insulation: number, copper: number): Materials => ({ beam, plate, insulation, copper });
 
 export const BENCH_RECIPES: readonly BenchRecipe[] = [
-  { makes: 'cargo-rack', name: 'a cargo rack', icon: '🏬', does: 'Holds crates and gas cans, one above the other.', needs: of(4, 0, 0, 0), hours: 2, at: ['workbench'] },
-  { makes: 'workbench', name: 'a workbench', icon: '🛠️', does: 'Makes machines out of building materials.', needs: of(4, 2, 0, 0), hours: 4, at: ['workbench', 'workshop'] },
-  { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'] },
-  { makes: 'ore-cutter', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'] },
-  { makes: 'workshop', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'] },
+  { makes: 'cargo-rack', name: 'a cargo rack', icon: '🏬', does: 'Holds crates and gas cans, one above the other.', needs: of(4, 0, 0, 0), hours: 2, at: ['workbench'], level: 0, teaches: 30 },
+  { makes: 'workbench', name: 'a workbench', icon: '🛠️', does: 'Makes machines out of building materials.', needs: of(4, 2, 0, 0), hours: 4, at: ['workbench', 'workshop'], level: 0, teaches: 40 },
+  { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'], level: 0, teaches: 50 },
+  { makes: 'ore-cutter', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
+  { makes: 'workshop', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'], level: 50, teaches: 100 },
 ];
 
 export const recipesAt = (bench: BenchKind): BenchRecipe[] => BENCH_RECIPES.filter(({ at }) => at.includes(bench));

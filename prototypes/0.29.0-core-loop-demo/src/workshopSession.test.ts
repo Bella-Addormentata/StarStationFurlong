@@ -13,6 +13,9 @@ import { lengthSteps } from './moduleSize';
 import { oreOf } from './ore';
 import type { OreCount } from './ore';
 import { readPack } from './orePack';
+import { piecesFor } from './skills';
+import { oreSaved, skillLevel } from './skillsHere';
+import type { WorkshopTo } from './workshopScreen';
 import { pressWorkshop } from './workshopSession';
 import { asCargo } from './cargo';
 import { CRATE_LIMIT } from './crates';
@@ -54,7 +57,9 @@ beforeEach(() => {
 });
 
 /** A press in a module that is no ship, or in one that can carry so much. */
-const press = (act: Parameters<typeof pressWorkshop>[0], left = Infinity) => pressWorkshop(act, () => left);
+const press = (act: Parameters<typeof pressWorkshop>[0], left = Infinity, to?: WorkshopTo) => pressWorkshop(act, () => left, to).then(saysMade);
+/** What it says of what was made, without what was learned by it, which has a test of its own. */
+const saysMade = (done: Awaited<ReturnType<typeof pressWorkshop>>) => done && { ...done, line: done.line.replace(/\. METALWORK \d+$/, '') };
 const carry = (ore: Partial<OreCount>) => store.set('ssf-ore-pack', JSON.stringify(ore));
 const stock = () => {
   const { beam, insulation, plate, copper } = readRoomBuilds().stock;
@@ -78,6 +83,30 @@ describe('a press at the workshop', () => {
     expect(await press('insulation:all')).toEqual({ made: 'insulation', line: '+1 INSULATION BLANKET' });
     expect(readPack()).toEqual(oreOf({ iron: 1, silica: 1 }));
     expect(stock()).toEqual([3, 1, 0, 0]);
+  });
+
+  it('📈 is learned from, and costs less ore as they get better at it', async () => {
+    const makes = async (act: Parameters<typeof pressWorkshop>[0], left = Infinity) => (await pressWorkshop(act, () => left))?.line;
+    carry({ iron: 24 });
+    expect([await makes('beam:one'), await makes('beam:all')]).toEqual(['+1 STEEL BEAM. METALWORK 1', '+11 STEEL BEAMS. METALWORK 11']);
+    expect([skillLevel('metalwork'), oreSaved().toFixed(3)]).toEqual([11, '0.022']);
+    // Somebody at 50: every tenth costs no ore, however they are made.
+    store.set('ssf-skills', JSON.stringify({ metalwork: piecesFor(50), assembly: 0, saved: 0 }));
+    carry({ iron: 20, anorthite: 30 });
+    expect([await makes('beam:all'), readPack().iron, oreSaved().toFixed(3)]).toEqual(['+11 STEEL BEAMS', 0, '0.100']);
+    let plates = 0;
+    while (readPack().anorthite >= 3) {
+      expect(await makes('plate:one')).toMatch(/^\+1 HULL PLATE/);
+      plates++;
+    }
+    expect([plates, stock()[2], readPack().anorthite]).toEqual([11, 11, 0]);
+    // The ship has room for one more, so it is one.
+    carry({ iron: 20 });
+    expect([await makes('beam:all', 1), stock()[0]]).toEqual(['+1 STEEL BEAM', 24]);
+    // And what can't be saved is not learned from either.
+    const before = store.get('ssf-skills');
+    full = true;
+    expect([await makes('beam:one'), store.get('ssf-skills') === before]).toEqual(['YOUR PACK CANNOT BE SAVED HERE', true]);
   });
 
   it('makes pipes of copper ore', async () => {
@@ -262,7 +291,7 @@ describe('what was made', () => {
 });
 
 describe('🛠️ into a crate of the player’s own', () => {
-  const into = (act: Parameters<typeof pressWorkshop>[0], left = Infinity) => pressWorkshop(act, () => left, 'crate');
+  const into = (act: Parameters<typeof pressWorkshop>[0], left = Infinity) => press(act, left, 'crate');
   beforeEach(() => {
     const doc = new Y.Doc();
     bindFurnitureDoc(doc);

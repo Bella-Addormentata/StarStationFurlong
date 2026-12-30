@@ -12,12 +12,16 @@
  * it (boxOf). It goes wherever a crate goes. Unpacked, where the player may edit the room, what it was
  * made of is used up and the machine stands there; taken apart, it is a crate with that in it again.
  *
+ * 📈 What a beginner makes may come out broken (skills.ts). Then it stays in its box until somebody repairs
+ * it, anywhere: out of the same materials as something is made of.
+ *
  * Pinned by benchHere.test.ts.
  */
 
 import type { FurnitureKind } from './furniture';
 import type { Around } from './armsHere';
 import { settleMoves } from './armsHere';
+import type { ToRepair } from './benchPanel';
 import { benchSteps, boxedName, isBench, recipeFor, recipesAt, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
 import { asCargo, partsIn } from './cargo';
 import { managesIt } from './companyStores';
@@ -30,11 +34,15 @@ import { readRoomDims } from './floorPlanDoc';
 import { readAllFurniture } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { anyMaterials, eachKind, jobIdOf, type MakeBuild, type Materials } from './moduleBuild';
-import { buildRoomId, cancelModuleBuild, finishModuleBuild, makeBuilds, readRoomBuilds, startMakeBuild, workByHand } from './moduleBuildDoc';
+import { buildRoomId, cancelModuleBuild, finishModuleBuild, makeBuilds, readRoomBuilds, repairHere, startMakeBuild, workByHand } from './moduleBuildDoc';
 import { doMoves, lastMove, moveOfOthers } from './movesDoc';
 import { noOre, oreTotal } from './ore';
 import { exchange, unpackBox, type KnownOfPiece, type Leg } from './orePack';
 import { bayWith } from './racksHere';
+import { ROBOT } from './recipes';
+import { countBuilt, isBroken } from './robotDoc';
+import { lostOf, piecesIn, repairOf } from './skills';
+import { begun, learn, skillLevel, skillLine } from './skillsHere';
 import { alongOut, noteAtRack, noteGiven } from './warehouseHere';
 
 /** Which bench that is, or null for none, or one that is gone. */
@@ -100,8 +108,10 @@ export async function startMaking(bench: string, makes: string, editsRoom: () =>
     const box = { id: newName(), label: { by: me(), at: now, opens: [] } satisfies CrateLabel };
     const begin = (): void => {
       writeCrate(box.id, box.label);
+      const { hours, broken } = begun(recipe);
       startMakeBuild({
-        kind: 'make', roomId: buildRoomId(), name: recipe.name, dims: readRoomDims(), steps: benchSteps(recipe), bench, box: box.id, makes: recipe.makes, parts: recipe.needs, by: me(),
+        kind: 'make', roomId: buildRoomId(), name: recipe.name, dims: readRoomDims(), steps: benchSteps({ hours }), bench, box: box.id, makes: recipe.makes, parts: recipe.needs,
+        ...(broken && { broken }), by: me(),
       }, now);
     };
     const what = asCargo(recipe.needs);
@@ -153,7 +163,7 @@ export function endMake(job: MakeBuild, find: FindSpot): string | null {
     over();
     return null;
   }
-  return boxDown(crate, { ...crate.label, holds: { kind: job.makes, parts: job.parts } }, find, over);
+  return boxDown(crate, { ...crate.label, holds: { kind: job.makes, parts: job.parts, ...(job.broken && { broken: true }) } }, find, over);
 }
 
 /** Call it off: what it would have been made of is in a crate of whose it is. (Where there is no floor for
@@ -167,9 +177,9 @@ export function callOffMake(job: MakeBuild, find: FindSpot): void {
 // ── Unpacking it ─────────────────────────────────────────────────────────────
 
 /** Why a box stays shut: the room is still on its way, it is not there any more, it is not the player's to
- *  open, or the room not theirs to furnish, only a later game knows what is in it, the route of the ship around
+ *  open, 📈 what is in it has to be repaired first, or the room is not theirs to furnish, only a later game knows what is in it, the route of the ship around
  *  it lets no such thing aboard, there is no floor for it, or the pack can't be kept. */
-export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'unsaved';
+export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'unsaved';
 
 /** May the player open this one, whatever is in it? */
 const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
@@ -181,6 +191,7 @@ export function whyShut(crate: Crate | undefined, { editsRoom, barred }: Pick<Ar
   if (!isTheirs(crate)) return 'shut';
   const recipe = recipeFor(holds.kind);
   if (!recipe) return 'unknown';
+  if (holds.broken) return 'broken';
   if (!editsRoom()) return 'not yours';
   return barred(recipe.makes) ? 'route' : null;
 }
@@ -216,13 +227,71 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
   });
 }
 
-/** Take what is in it apart: the crate is one like any other again, with what that was made of in it. */
+// ── 📈 Repairing it ──────────────────────────────────────────────────────────
+
+/** What it takes this player to repair what is in a box, or null where nothing is broken that this game knows. */
+export function toRepair(crate: Pick<Crate, 'label' | 'ore'>, editsRoom: () => boolean): ToRepair | null {
+  const holds = boxOf(crate);
+  const recipe = holds?.broken && recipeFor(holds.kind);
+  if (!recipe) return null;
+  const level = skillLevel('assembly');
+  return { needs: repairOf(holds.parts, recipe.level, level), at: materialsAt(editsRoom), asks: recipe.level, level };
+}
+
+/** Why nothing was repaired: see NotMade and NotUnpacked. */
+export type NotRepaired = 'coming' | 'gone' | 'shut' | 'lacks' | 'unsaved';
+
+/** Repair what is in a box, wherever that stands, out of the room's building materials, for who may edit the room, or
+ *  out of the player's own crates there. Anybody may who can open it. Null once it is whole. */
+export async function repairBox(id: string, editsRoom: () => boolean): Promise<NotRepaired | null> {
+  return inTurn((): NotRepaired | null => {
+    if (!roomStateHere()) return 'coming';
+    const crate = crateOf(id);
+    const holds = crate?.stands ? boxOf(crate) : null;
+    const repair = holds && toRepair(crate!, editsRoom);
+    if (!crate || !holds || !repair) return 'gone';
+    if (!isTheirs(crate)) return 'shut';
+    const { needs, at } = repair;
+    const source = sourceFor({ needs }, at);
+    if (!source) return 'lacks';
+    const { broken: _, ...whole } = holds;
+    const label: CrateLabel = { ...crate.label, holds: whole };
+    if (source === 'room') {
+      if (repairHere(id, needs, () => writeCrate(id, label))) return 'lacks';
+    } else if (!useUp(outOfCrates(ownCrates(), needs)!, needs, () => writeCrate(id, label))) return 'unsaved';
+    learn('assembly', piecesIn(needs), recipeFor(holds.kind)!.teaches);
+    return null;
+  });
+}
+
+/** What comes out of these crates is gone for good, and `also` is so then. False when it can't be kept. */
+function useUp(legs: readonly Leg[], what: Materials, also: () => void): boolean {
+  const done = exchange(legs, buildRoomId(), asCargo(what));
+  if (!done) return false;
+  atOnce(() => {
+    for (const { id, what: took } of legs) {
+      const bay = bayWith(id);
+      if (bay) noteAtRack(bay, { did: 'out', crate: id, what: took });
+    }
+    also();
+    noteGiven(done.pack, done.all);
+  });
+  return true;
+}
+
+/** Take what is in it apart: the crate is one like any other again, with what that was made of in it. 📈 Of something
+ *  broken, some of that is of no use any more. */
 export async function takeApartBox(id: string): Promise<NotUnpacked | null> {
   return inTurn((): NotUnpacked | null => {
     const crate = crateOf(id);
     if (!crate?.stands || !boxOf(crate)) return 'gone';
     if (!isTheirs(crate)) return 'shut';
-    const { holds: _, ...label } = crate.label;
+    const { holds, ...label } = crate.label;
+    if (holds?.broken) {
+      const lost = lostOf(holds.parts);
+      const leg: Leg = { id, label, way: 'out', what: asCargo(lost), known: (pack) => crateCountOf(id, pack), along: alongOut(id, asCargo(lost)) };
+      return useUp([leg], lost, () => writeCrate(id, label)) ? null : 'unsaved';
+    }
     // (Their pack is to know it as well.)
     return writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) }) ? null : 'unsaved';
   });
@@ -243,6 +312,30 @@ export function tendMakes(): string[] {
   own = { room, makes: now };
   return [...was].filter(([box]) => !now.has(box)).flatMap(([box, makes]) => {
     const crate = crateOf(box);
-    return crate?.stands && boxOf(crate) ? [`🛠️ You made ${boxedName(makes)}. It is in its box beside the bench: unpack it there, or carry it to where it is to stand.`] : [];
+    const holds = crate?.stands ? boxOf(crate) : null;
+    if (!holds) return [];
+    return [holds.broken ? `🛠️ You made ${boxedName(makes)}, and it came out broken. It is in its box beside the bench, and can be repaired there.`
+      : `🛠️ You made ${boxedName(makes)}. It is in its box beside the bench: unpack it there, or carry it to where it is to stand.`];
   });
+}
+
+/** 📈 What the player had made here counts for their skill as they see it: the boxes that they find, and the robots that
+ *  a dock built for them. Each once, on whichever of their computers that is. In words: whether they got better by it,
+ *  and which robots came out broken. */
+export function tendSkills(): string[] {
+  if (!roomStateHere() || buildRoomId() === '') return [];
+  const mine = getIdentityPub();
+  let better: number | null = null;
+  for (const crate of crates()) {
+    const holds = crate.stands && crate.label.by.key === mine ? boxOf(crate) : null;
+    if (!holds || holds.counted) continue;
+    writeCrate(crate.id, { ...crate.label, holds: { ...holds, counted: true } });
+    better = learn('assembly', piecesIn(holds.parts), recipeFor(holds.kind)?.teaches ?? 0) ?? better;
+  }
+  const built = countBuilt(mine);
+  for (const { took } of built) better = learn('assembly', piecesIn(took), ROBOT.teaches) ?? better;
+  return [
+    ...built.filter(isBroken).map(() => '🔧 The robot that you had built came out broken. It can be repaired at its charging dock.'),
+    ...(better === null ? [] : [`${skillLine('assembly', better)}: you learned from what you made.`]),
+  ];
 }

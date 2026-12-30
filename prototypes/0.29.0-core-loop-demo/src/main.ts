@@ -43,7 +43,7 @@ import { swapWords } from "./swapPanel";
 import { forgetNews, tellNews } from "./tellNews";
 import { bindSwapsDoc, subscribeSwaps } from "./swapsDoc";
 import { tendSwaps } from "./swapsHere";
-import { tendMakes } from "./benchHere";
+import { tendMakes, tendSkills } from "./benchHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
@@ -3417,7 +3417,7 @@ function tellWhatIsNew(): void {
   const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
-    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(),
+    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
     ...newsToTell().map(({ text }) => text),

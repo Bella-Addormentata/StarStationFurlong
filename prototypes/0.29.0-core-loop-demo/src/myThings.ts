@@ -21,9 +21,10 @@ import { NODES_MAX, playerList, saying, type Entry, type News } from './playerLi
 import { momentAfter } from './sealedNotes';
 
 /** What an entry is on: a contact by their key, a room by its id, an offer by its
- *  nonce, and one of the player's computers by what the rooms know them as there
- *  (identity.ts `getPlayerId`). */
-export type Kind = 'contact' | 'room' | 'offer' | 'computer';
+ *  nonce, one of the player's computers by what the rooms know them as there
+ *  (identity.ts `getPlayerId`), and 📈 what they made on that one, for their
+ *  skills (skillsHere.ts). */
+export type Kind = 'contact' | 'room' | 'offer' | 'computer' | 'skills';
 export const thingId = (kind: Kind, id: string): string => `${kind}:${id}`;
 
 /** A name on the list is no longer than this, but for one in a whole card. */
@@ -53,6 +54,8 @@ export interface Thing extends Entry {
   /** The way into a room, beside the computers that keep it. */
   key?: string;
   offer?: TransferOffer;
+  /** 📈 How many pieces of each skill (skillsHere.ts reads that). */
+  pieces?: unknown;
 }
 
 const isCard = (v: unknown): v is CardOnList => Number.isFinite((v as { issuedAt?: unknown } | null)?.issuedAt);
@@ -138,6 +141,7 @@ export function sayThingGone(pub: string, thing: string, now: number): boolean {
 }
 
 const COMPUTER = thingId('computer', '');
+const SKILLS = thingId('skills', '');
 
 /** What the rooms know the player as on each of their computers. */
 export const myComputers = (pub: string, now: number): string[] =>
@@ -156,7 +160,8 @@ export const THINGS: Travelling<Thing> = {
     const told = things
       .filter((t) => !t.gone || now - t.at < PASSING_MS)
       .map((t) => (t.card ? { ...t, card: { issuedAt: t.card.issuedAt, name: t.card.name?.slice(0, NAME_MAX) } } : t));
-    const isComputer = ({ thing }: Thing): boolean => thing.startsWith(COMPUTER);
+    // (📈 Those say next to nothing, too.)
+    const isComputer = ({ thing }: Thing): boolean => thing.startsWith(COMPUTER) || thing.startsWith(SKILLS);
     return [...told.filter(isComputer), ...told.filter((t) => !isComputer(t))];
   },
 };

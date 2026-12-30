@@ -9,10 +9,16 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
+/** 📈 What a beginner makes comes out broken when this is under what it asks for, of 1. */
+const luck = vi.hoisted(() => ({ is: 0.999 }));
+vi.mock('./skillsHere', async (original) => {
+  const all = await original<typeof import('./skillsHere')>();
+  return { ...all, begun: (recipe: Parameters<typeof all.begun>[0]) => all.begun(recipe, luck.is) };
+});
 
 import { getJack, pickUp, setDown, settleMoves, whyStays, type Around } from './armsHere';
 import { armsWords } from './arms';
-import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, startMaking, takeApartBox, tendMakes, unpack, whyShut, workOn } from './benchHere';
+import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, repairBox, startMaking, takeApartBox, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
 import { workingAt } from './benchUI';
 import { benchSteps, recipeFor } from './benchRecipes';
 import { asCargo, partsIn, type Cargo } from './cargo';
@@ -21,12 +27,15 @@ import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cr
 import { atHand, letOpen, mayPutOut, movable, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { HANDS_ON_MS, addMaterialsTo, anyMaterials, buildStatusText, jobIdOf, noMaterials, type Materials } from './moduleBuild';
-import { addMaterials, bindModuleBuildDoc, boxesInWork, makeBuilds, readRoomBuilds } from './moduleBuildDoc';
+import { HANDS_ON_MS, addMaterialsTo, anyMaterials, buildStatusText, jobIdOf, noMaterials, totalHours, type Materials } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, boxesInWork, makeBuilds, readRoomBuilds, startRobot } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal } from './ore';
 import { inArms } from './orePack';
-import { bindRobotDoc, robotsAt, writeRobotConfig } from './robotDoc';
+import { ROBOT } from './recipes';
+import { bindRobotDoc, leaveDockEmpty, robotsAt, tendRobots, writeRobotConfig } from './robotDoc';
+import { piecesFor } from './skills';
+import { learn, piecesOf, skillLevel } from './skillsHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
@@ -100,7 +109,7 @@ vi.spyOn(Date, 'now').mockImplementation(() => clock);
 
 beforeEach(() => {
   stores.clear();
-  [full, arrived, clock] = [false, true, 1_000_000_000_000];
+  [full, arrived, clock, luck.is] = [false, true, 1_000_000_000_000, 0.999];
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => stores.get(player.me.key)!.get(k) ?? null,
     setItem: (k: string, v: string) => {
@@ -381,7 +390,158 @@ describe('the box', () => {
   });
 });
 
+describe('📈 what a beginner makes', () => {
+  const cutter = recipeFor('ore-cutter')!;
+  const lots = mats({ beam: 20, plate: 20, insulation: 20, copper: 20 });
+  /** One that came out broken, in its box. */
+  async function brokenBox(makes = 'ore-cutter'): Promise<string> {
+    luck.is = 0.1;
+    const id = await made(makes);
+    luck.is = 0.999;
+    expect(boxOf(crateOf(id)!)).toEqual({ kind: makes, parts: recipeFor(makes)!.needs, broken: true });
+    return id;
+  }
+
+  it('comes out broken at times, and has to be repaired before it is unpacked: with a third of its materials', async () => {
+    addMaterials(lots);
+    // (What never does, doesn't.)
+    luck.is = 0;
+    expect(boxOf(crateOf(await made('cargo-rack'))!)?.broken).toBeUndefined();
+    expect(tendMakes()).toEqual([]);
+    luck.is = 0.1;
+    expect(await startMaking('bench', 'ore-cutter', edits, clock)).toBeNull();
+    const { record } = ownMake('bench')!;
+    tendMakes();
+    workDone(jobIdOf(record));
+    expect(endMake(record, beside)).toBeNull();
+    expect(tendMakes()).toEqual(['🛠️ You made an ore cutter, and it came out broken. It is in its box beside the bench, and can be repaired there.']);
+    const [id, before] = [record.box, stock()];
+    expect([whyShut(crateOf(id)!, around), await unpack(id, beside, around), kinds().includes('ore-cutter')]).toEqual(['broken', 'broken', false]);
+
+    const { needs, asks, level } = toRepair(crateOf(id)!, edits)!;
+    expect([needs, asks, level]).toEqual([mats({ beam: 1, plate: 1, copper: 2 }), 40, 0]);
+    expect(await repairBox(id, edits)).toBeNull();
+    expect(addMaterialsTo(stock(), needs)).toEqual(before);
+    expect([boxOf(crateOf(id)!), inside(id), toRepair(crateOf(id)!, edits), await repairBox(id, edits)]).toEqual([{ kind: 'ore-cutter', parts: cutter.needs }, cutter.needs, null, 'gone']);
+    // They learned from it, and it is as good as any other.
+    expect(piecesOf('assembly')).toBe(4);
+    expect(await unpack(id, beside, around)).toMatchObject({ kind: 'ore-cutter' });
+    expect(kinds()).toContain('ore-cutter');
+  });
+
+  it('is repaired with a single pipe by somebody who is good at it, out of a crate of their own', async () => {
+    addMaterials(lots);
+    const id = await brokenBox();
+    play(bo, {});
+    learn('assembly', piecesFor(40), 100);
+    crateWith({ beam: 9 });
+    expect(await repairBox(id, edits)).toBe('shut');
+    play(ann);
+    letOpen(id, bo);
+    play(bo);
+    expect(toRepair(crateOf(id)!, edits)).toMatchObject({ needs: mats({ copper: 1 }), level: 40, at: { room: null } });
+    expect(await repairBox(id, edits)).toBe('lacks');
+    const own = crateWith({ copper: 3 });
+    const room = stock();
+    full = true;
+    expect([await repairBox(id, edits), boxOf(crateOf(id)!)?.broken]).toEqual(['unsaved', true]);
+    full = false;
+    arrived = false;
+    expect(await repairBox(id, edits)).toBe('coming');
+    arrived = true;
+    expect(await repairBox(id, edits)).toBeNull();
+    expect([inside(own), stock(), boxOf(crateOf(id)!)]).toEqual([mats({ copper: 2 }), room, { kind: 'ore-cutter', parts: cutter.needs }]);
+    // It is Ann's as before, and she unpacks it.
+    play(ann);
+    expect([crateOf(id)!.label.by, await unpack(id, beside, around)]).toMatchObject([ann, { kind: 'ore-cutter' }]);
+  });
+
+  it('gives back all but what is of no use any more, taken apart, and nothing of it is there twice', async () => {
+    addMaterials(lots);
+    const id = await brokenBox('workshop');
+    const [parts, before] = [recipeFor('workshop')!.needs, allThereIs()];
+    full = true;
+    expect([await takeApartBox(id), boxOf(crateOf(id)!)?.broken]).toEqual(['unsaved', true]);
+    full = false;
+    expect(await takeApartBox(id)).toBeNull();
+    const lost = mats({ beam: 2, plate: 1, insulation: 1, copper: 1 });
+    expect([boxOf(crateOf(id)!), addMaterialsTo(inside(id), lost), addMaterialsTo(allThereIs(), lost)]).toEqual([null, parts, before]);
+    settleCrates();
+    expect(addMaterialsTo(inside(id), lost)).toEqual(parts);
+    // Whatever comes out of it can be used again.
+    expect(await moveCargo(id, 'out', 'beam', 1, { left: () => Infinity, editsRoom: edits, back: noOre() })).toBeGreaterThan(0);
+  });
+
+  it('stays broken on its way to another room, and can be repaired there', async () => {
+    addMaterials(lots);
+    const id = await brokenBox();
+    expect(await pickUp(id, around)).toMatchObject({ crate: { label: { holds: { broken: true } } } });
+    enter(new Y.Doc(), 'away');
+    writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
+    addMaterials(lots);
+    expect(await setDown(beside, around)).toMatchObject({ what: { kind: 'cargo-crate' } });
+    const [there] = crates();
+    expect([boxOf(there)?.broken, await repairBox(there.id, edits), boxOf(crateOf(there.id)!)?.broken]).toEqual([true, null, undefined]);
+  });
+
+  it('counts for the skill of who made it as they find its box, once, however often it is opened', async () => {
+    addMaterials(lots);
+    expect(tendSkills()).toEqual([]);
+    const id = await made('workbench');
+    // Somebody else sees it first.
+    play(bo, {});
+    expect([tendSkills(), piecesOf('assembly')]).toEqual([[], 0]);
+    play(ann);
+    expect([tendSkills(), tendSkills(), skillLevel('assembly')]).toEqual([['📈 ASSEMBLY 6: you learned from what you made.'], [], 6]);
+    expect(boxOf(crateOf(id)!)).toMatchObject({ kind: 'workbench' });
+    // A broken one does, too, and what is easy to make teaches only so far.
+    await brokenBox();
+    expect([tendSkills().length, piecesOf('assembly')]).toEqual([1, 20]);
+    learn('assembly', piecesFor(30), 30);
+    await made('cargo-rack');
+    expect([tendSkills(), skillLevel('assembly')]).toEqual([[], 30]);
+  });
+
+  it('counts as well as a robot that a dock built for them, and they hear of it if that came out broken', () => {
+    addMaterials(lots);
+    leaveDockEmpty('dock', clock);
+    writeFurnitureItem({ id: 'dock', kind: 'charging-dock', pos: { x: 3, z: 3 }, rot: 0, movable: true });
+    expect(startRobot('dock', ann, { ...ROBOT, broken: true }, clock)).toBeNull();
+    expect(startRobot('dock', ann, ROBOT, clock)).toBeNull();
+    clock += 8 * MIN;
+    tendRobots(clock);
+    expect(tendSkills()).toEqual(['🔧 The robot that you had built came out broken. It can be repaired at its charging dock.', '📈 ASSEMBLY 10: you learned from what you made.']);
+    clock += 8 * MIN;
+    tendRobots(clock);
+    expect([tendSkills(), tendSkills()]).toEqual([['📈 ASSEMBLY 15: you learned from what you made.'], []]);
+  });
+
+  it('is done sooner by who is good at it, whoever helps them', async () => {
+    addMaterials(lots);
+    learn('assembly', piecesFor(100), 100);
+    luck.is = 0;
+    expect(await startMaking('bench', 'ore-cutter', edits, clock)).toBeNull();
+    const { record } = ownMake('bench')!;
+    expect([record.broken, totalHours(record.steps).toFixed(2)]).toEqual([undefined, (cutter.hours * 2 / 3).toFixed(2)]);
+  });
+});
+
 describe('two games out of touch', () => {
+  it('📈 repair one thing: both paid at most what one repair takes, and it is whole', async () => {
+    addMaterials(mats({ beam: 20, plate: 20, insulation: 20, copper: 20 }));
+    luck.is = 0.1;
+    const id = await made('ore-cutter');
+    const [a, b, before] = [room, copyOf(room), stock()];
+    expect(await repairBox(id, edits)).toBeNull();
+    enter(b);
+    expect(await repairBox(id, edits)).toBeNull();
+    meet(a, b);
+    for (const doc of [a, b]) {
+      enter(doc);
+      expect([addMaterialsTo(stock(), mats({ beam: 1, plate: 1, copper: 2 })), boxOf(crateOf(id)!)?.broken]).toEqual([before, undefined]);
+    }
+  });
+
   it('unpack one machine, not two, and one crate is gone', async () => {
     addMaterials(NEEDS);
     const id = await made('workbench');

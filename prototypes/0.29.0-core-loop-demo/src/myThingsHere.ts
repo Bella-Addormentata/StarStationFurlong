@@ -17,6 +17,7 @@ import { givenName } from './playerHome';
 import { NODES_MAX } from './playerList';
 import { takenOver } from './playersHere';
 import { listPasses, onPassChange, passSeed, removePass, type RoomPass } from './roomPasses';
+import { onSkillUp, piecesHere } from './skillsHere';
 
 export interface HereDeps {
   /** A pass as the game reads it. */
@@ -67,6 +68,8 @@ function passSaid({ roomId, name, seed }: RoomPass, { decode }: HereDeps): Said 
 }
 
 const offerSaid = (offer: TransferOffer): Said => ({ thing: thingId('offer', offer.nonce), offer });
+/** 📈 What the player made on this computer. */
+const skillsSaid = (): Said => ({ thing: thingId('skills', getPlayerId()), pieces: piecesHere() });
 
 /** Is it for something else to tell the way into this room? Every game has the
  *  one to the welcome room. For a module of the player's, or one that was taken
@@ -171,6 +174,9 @@ function bringAbout(things: readonly Thing[], deps: HereDeps): Arrived {
  *  beside that comes about here. */
 export function listThingsHere(deps: HereDeps): void {
   addWhatIsHere(deps);
+  // 📈 (Between two levels they made something that the list was not told of.)
+  const { pieces } = skillsSaid();
+  if (Object.values(pieces as object).some((n) => n > 0)) sayThing(getIdentityPub(), skillsSaid(), deps.now());
   bringAbout(myThings(getIdentityPub(), deps.now()), deps);
 }
 
@@ -187,6 +193,7 @@ export function followChanges(deps: HereDeps): void {
   };
   onContactChange((pub, contact) => say(thingId('contact', pub), contact && contactSaid(contact)));
   onOfferChange((nonce, offer) => say(thingId('offer', nonce), offer && offerSaid(offer)));
+  onSkillUp(() => say(thingId('skills', getPlayerId()), skillsSaid()));
   onPassChange((roomId, pass) => {
     const room = thingId('room', roomId);
     // (The list may have one that is theirs now, from when it was a friend's.)

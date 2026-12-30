@@ -106,6 +106,9 @@ describe('🛠️ the box of a machine', () => {
   it('has what is in it on its plate, whose it is, and where it goes', () => {
     expect([plateWords(boxed()), plateWords(boxed([bo])), plateWords(boxed('all'))]).toEqual([['WORKBENCH', 'BY ANN'], ['WORKBENCH', 'BY ANN, FOR BO'], ['WORKBENCH', 'BY ANN, FOR EVERYBODY']]);
     expect(plateWords(boxed([], { to: { ...moon, at: 9 } }))).toEqual(['MOON BASE', 'WORKBENCH, FROM ANN']);
+    // 📈 What came out broken says so.
+    const broken = { holds: { kind: 'workbench', parts, broken: true as const } };
+    expect([plateWords(boxed([bo], broken)), plateWords(boxed([], { ...broken, to: { ...moon, at: 9 } }))]).toEqual([['WORKBENCH', 'BROKEN, BY ANN, FOR BO'], ['MOON BASE', 'BROKEN, WORKBENCH, FROM ANN']]);
     // With something else in it, or not all of it, it is a crate.
     expect(plateWords({ ...boxed(), ore: { ...noOre(), beam: 4 } })).toEqual(['ANN', '']);
   });
@@ -117,6 +120,14 @@ describe('🛠️ the box of a machine', () => {
     expect(buttons(state).filter((what) => /^(in|out|amount|pays|sell)/.test(what))).toEqual([]);
     expect(words({ ...state, unpacks: { why: null, sure: true } })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
     expect(words({ ...state, refused: 'No.' })).toContain('No.');
+  });
+
+  it('📈 is repaired first if it came out broken, by whoever it is let to', () => {
+    const crate = boxed([], { holds: { kind: 'workbench', parts, broken: true } });
+    const repair = { needs: mats({ beam: 1, plate: 1 }), at: { room: mats({ beam: 3, plate: 3 }), crates: noMaterials() }, asks: 40, level: 2 };
+    const state: Partial<CrateState> = { crate, unpacks: { why: 'broken', sure: false, repair } };
+    expect([buttons(state).slice(0, 2), words(state).includes('WHO CAN REPAIR IT, beside you?'), words(state).includes('UNPACK')]).toEqual([['repair', 'apart'], true, false]);
+    expect(words({ crate: boxed(), unpacks: { why: null, sure: false, repair: null, whole: true } })).toContain('✅ It is whole again. 🛠️ A workbench , in its box.');
   });
 
   it('stays shut to whoever it is not for, and where the room is not theirs', () => {
