@@ -8,7 +8,7 @@
 import type { DeviceUI } from './devices';
 import { escapeHtml as esc } from './htmlEscape';
 
-const PANEL_CSS = `
+export const PANEL_CSS = `
   position:absolute; top:50%; left:24px; transform:translateY(-50%); width:290px; max-width:calc(100vw - 48px); max-height:90vh; overflow-y:auto;
   box-sizing:border-box; padding:18px; display:flex; flex-direction:column; gap:12px; pointer-events:auto;
   background:rgba(4,8,22,0.94); border:1px solid rgba(212,168,75,0.28); border-radius:12px; box-shadow:0 12px 64px rgba(0,0,0,0.9);

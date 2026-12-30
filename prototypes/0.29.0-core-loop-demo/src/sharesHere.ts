@@ -15,7 +15,7 @@
 
 import { MOST_LOOKED, askOffers, noOfferWords, type OfferSeen, type OfferWord } from './chiaOffers';
 import { isClosed, type Company } from './companyBook';
-import { companyBook, dayWords, lookFor, myCompanies, watched } from './companyBooks';
+import { companyBook, dayWords, lookFor, myCompanies, newsToTell as newsOfBooks, watched } from './companyBooks';
 import { sentOff } from './companyChain';
 import type { Done, Move } from './companyMoves';
 import { ON_ITS_WAY, UNITS } from './companyOnChia';
@@ -396,8 +396,10 @@ function tellOf({ k, company, shares, price, word }: Deal, how: Standing): void 
   } else if (how === 'done') news.push(`📜 The ${what} that you bought ${shares === 1 ? 'is' : 'are'} in your wallet. Show in VENTURES that ${shares === 1 ? 'it is' : 'they are'} yours, and you have a vote.`);
   else news.push(`📜 You did not get the ${what}${word === 'paid' ? ', as somebody else was first' : word === 'back' ? ', as the seller took them back' : ''}. You paid nothing.`);
 }
-/** What is new for the player, each thing once. */
+/** What is new for the player with their trades, each thing once, … */
 export const tradeNews = (): string[] => news.splice(0);
+/** …and with their companies as well. */
+export const newsToTell = (): { text: string }[] => [...newsOfBooks(), ...tradeNews().map((text) => ({ text }))];
 
 /** All that the node has of the player's own: some may have been made by a game that is not here any more, or that had no
  *  answer to it. */

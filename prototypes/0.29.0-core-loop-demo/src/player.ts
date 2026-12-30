@@ -69,6 +69,7 @@ import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import type { HeldView } from "./heldView";
 import type { PackLook } from "./backpack";
+import type { Garment } from "./garment";
 import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
@@ -1209,6 +1210,11 @@ export class Player {
   }
 
   /** 🎒 The fox has a backpack on with this at its top, or none (backpack.ts). */
+  /** 🧵 What the fox wears from now on (garment.ts). */
+  public wearClothes(garment: Garment | null): void {
+    this.character.wearClothes(garment);
+  }
+
   public wearPack(look: PackLook | null): void {
     this.character.wearPack(look);
   }

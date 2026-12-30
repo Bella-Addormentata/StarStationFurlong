@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { isLaneId, laneFromEnvelope, laneOfPeerId, looksByLane, outfitsByLane } from './peerLooks';
+import { readyCuts } from './cuts';
 import { DEFAULT_LOOK } from './foxLook';
+import { PATTERNS } from './knitting';
 import { ADDRESSED_TICK_BYTES, unpackAddressedTick } from './network/protocol';
 
 /** A `lane` envelope's payload as the node writes it: base64 of the JSON. */
@@ -134,6 +136,14 @@ describe('the looks by lane', () => {
     const has = (pack: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, pack }]]).get(LANE_A);
     expect(has(['iron', 'ice', 'stones'])).toEqual({ outfitId: 'ember', look: null, pack: ['iron', 'ice'] });
     for (const pack of [undefined, null, 7, 'iron', [], ['stones']]) expect(has(pack)).toEqual({ outfitId: 'ember', look: null });
+  });
+
+  it('🧵 carries what it wears, whole, or not at all', () => {
+    const [cut] = readyCuts();
+    const wears = { cut, knit: PATTERNS[1], by: { key: 'ann', name: 'Ann' } };
+    const on = (what: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, wears: what }]]).get(LANE_A);
+    expect(on({ ...wears, more: 'of it' })).toEqual({ outfitId: 'ember', look: null, wears });
+    for (const what of [null, 7, 'sweater', { ...wears, knit: 1 }, { ...wears, cut: { ...cut, shape: { ...cut.shape, sleeve: 99 } } }]) expect(on(what)).toEqual({ outfitId: 'ember', look: null });
   });
 
   it('cleans a look it cannot read into the default, and leaves out the same entries the outfits do', () => {

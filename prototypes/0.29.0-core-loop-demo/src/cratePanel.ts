@@ -115,7 +115,7 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
   const [to, pay] = [goesTo(label), oreAndMore(paysNow({ label, ore })).toUpperCase()];
   const boxed = boxOf({ label, ore });
   if (boxed) {
-    const what = boxed.knit?.name ?? boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
+    const what = boxed.garment?.cut.name ?? boxed.knit?.name ?? boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
     const is = boxed.broken ? 'BROKEN, ' : '';
     return to ? [to.name.toUpperCase(), `${is}${what}, FROM ${whose}`] : [what, `${is}BY ${whose}${whom ? `, ${whom}` : ''}`];
   }
@@ -311,7 +311,7 @@ export function cratePanelHtml(state: CrateState): string {
       unpacks.whole ? panelLine('✅ It is whole again.', PANEL_GOOD) : '',
       boxPart(boxed, { ...unpacks, open: unpacks.why !== 'shut' }),
       refused ? panelLine(refused, PANEL_BAD) : '',
-      label.by.key === me ? letting(`WHO CAN ${boxed.broken ? 'REPAIR' : 'UNPACK'} IT, beside you?`, label, people) + sending(crate, sends, []) : '',
+      label.by.key === me ? letting(`WHO CAN ${boxed.broken ? 'REPAIR IT' : boxed.garment ? 'HAVE IT' : 'UNPACK IT'}, beside you?`, label, people) + sending(crate, sends, []) : '',
       lifting(lift),
     ].join('');
   }

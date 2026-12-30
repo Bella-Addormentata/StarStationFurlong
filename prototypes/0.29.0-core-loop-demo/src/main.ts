@@ -15,12 +15,14 @@ import { bindOreDoc } from "./oreDoc";
 import { bindWaterDoc, vatsIn } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
-import { leftForMe } from "./cratesHere";
+import { leftForMe, type FindSpot } from "./cratesHere";
 import { carriedNow, isNothing, leaveIn, leaveThings, takeAgain, tendLeft, type Stayed } from "./leftBehind";
 import type { Held } from "./arms";
 import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
 import { packLook, type PackLook } from "./backpack";
+import { worn } from "./closetHere";
+import type { Garment } from "./garment";
 import { readPack, subscribePack } from "./orePack";
 import { bindMovesDoc } from "./movesDoc";
 import { shareNews } from "./warehouse";
@@ -46,6 +48,8 @@ import { tendSwaps } from "./swapsHere";
 import { tendMakes, tendSkills } from "./benchHere";
 import { tendKnitting } from "./knittingHere";
 import { bindKnittingDoc } from "./knittingDoc";
+import { bindSewingDoc } from "./sewingDoc";
+import { tendSewing } from "./sewingHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
@@ -389,7 +393,7 @@ import { tendMarket } from "./crtMarketApp";
 import { isSoldHere, tendPaid, tendStall } from "./dealHere";
 import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
-import { tendShares, tradeNews } from "./sharesHere";
+import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
@@ -544,7 +548,6 @@ import {
   letHere,
   lookFor,
   myCompanies,
-  newsToTell,
   onBooksChange,
   tendCompanies,
 } from "./companyBooks";
@@ -3434,12 +3437,14 @@ function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
   const edits = canEditRoom().ok;
   const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
+  const beside = (machine: string): FindSpot => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null);
+  tendSewing(beside);
   const news = [
     own && `🧬 ${waitsHere(own)}`,
-    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendKnitting((machine) => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null)), ...tendSkills(),
+    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
-    ...newsToTell().map(({ text }) => text), ...tradeNews(),
+    ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -4190,6 +4195,7 @@ async function joinRoomAtEpoch(
   bindStallDoc(sync.doc); // 🏷️ …and what of that is for sale
   bindSales(sync.doc, boot.roomId); // 🏷️ what its owner asks for something in it, and what was paid
   bindKnittingDoc(sync.doc); // 🧶 …and what its knitting machines knit
+  bindSewingDoc(sync.doc); // ✂️ …and what lies on its sewing benches
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
   bindLoaderHere(sync.doc, boot.roomId); // 🤖📦 …and what the robots do that load ferries
@@ -4915,6 +4921,7 @@ async function joinRoomAtEpoch(
     tendBuilds();
     arms?.tend();
     showOwnPack(); // 🎒 …as our fox comes out of the clone vat
+    showOwnClothes();
     tendPower();
     void tendClone();
     void tendPurchases((one) => tellNews([{ says: `🧾 ${missedWords(one, knownRoomName(one.room))}` }]));
@@ -7932,6 +7939,8 @@ interface PlayerEntry {
   arms?: Held;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
+  /** 🧵 What it wears (garment.ts). */
+  wears?: Garment;
 }
 
 /** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
@@ -7949,6 +7958,16 @@ function showOwnPack(): void {
   if ((look?.join() ?? "") === packSeen) return;
   packSeen = look?.join() ?? "";
   world.getPlayer().wearPack(look);
+  updateLocalPlayerEntry();
+}
+
+/** 🧵 And what they have on (closetHere.ts), the same way. */
+let clothesSeen: Garment | null = null;
+function showOwnClothes(): void {
+  const garment = world?.getPlayer().isShapeHeld() ? null : worn();
+  if (garment === clothesSeen || JSON.stringify(garment) === JSON.stringify(clothesSeen)) return;
+  clothesSeen = garment;
+  world.getPlayer().wearClothes(garment);
   updateLocalPlayerEntry();
 }
 
@@ -8022,6 +8041,7 @@ function updateLocalPlayerEntry(): void {
     ...(eating ? { snack: eating.snack } : {}),
     ...(held ? { arms: held } : {}),
     ...(pack ? { pack } : {}),
+    ...(clothesSeen ? { wears: clothesSeen } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -15875,12 +15895,14 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
   subscribePack(showOwnPack);
   showOwnPack();
+  subscribePack(showOwnClothes);
+  showOwnClothes();
   arms = new ArmsUI({
     world, scene, around: world.around,
     // (Not in the airlock either, where the room on screen is a stand-in.)

@@ -9,6 +9,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import type { Stays } from './armsHere';
+import type { NotOn } from './closetHere';
 import type { Place } from './crates';
 import { createCrateUI } from './crateUI';
 import { asCargo } from './cargo';
@@ -16,7 +17,10 @@ import { boxOf } from './crates';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
+import { readyCuts } from './cuts';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { GARMENT } from './garment';
+import { PATTERNS, goodsOf } from './knitting';
 import { noMaterials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
@@ -33,6 +37,7 @@ let why: Stays | null = 'shut';
 let stops: Place[] = [];
 const pickUp = vi.fn();
 const unpacked = vi.fn();
+const putOn = vi.fn<(still: () => boolean) => Promise<NotOn | null>>(async () => null);
 let floor: { x: number; z: number } | null = null;
 
 /** This player's browser, with this in their pack. */
@@ -45,8 +50,8 @@ function play(who: typeof bo, ore: Parameters<typeof oreOf>[0]): void {
 function atCrate(edits = false, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
-  vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => floor, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked });
+  vi.stubGlobal('document', { activeElement: null, createElement: (tag: string) => (tag === 'canvas' ? { getContext: () => null, toDataURL: () => '' } : panel) });
+  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => floor, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked, putOn });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }
@@ -306,4 +311,23 @@ it('🛠️ unpacks a machine there, by who may edit the room, or takes it apart
   floor = null;
   expect(unpacked.mock.calls).toEqual([['workbench']]);
   expect([...readAllFurniture().values()].filter(({ kind }) => kind === 'workbench')).toHaveLength(1);
+});
+
+it('🧵 has a garment put on, by who may open its box, and says why that can’t be', async () => {
+  const [[cut], knit] = [readyCuts(), PATTERNS[1]];
+  id = (newCrate(() => ({ x: 4, z: 4 })) as { id: string }).id;
+  noteCrateCount(id, 'before', { in: goodsOf(knit), out: noOre() });
+  writeCrate(id, { ...crateOf(id)!.label, holds: { kind: GARMENT, parts: noMaterials(), goods: goodsOf(knit), garment: { cut, knit, by: { key: 'ann-key', name: 'Ann' } } } });
+  const { panel, press } = atCrate(false);
+  expect(panel.innerHTML).toContain('WHO CAN HAVE IT');
+  putOn.mockResolvedValueOnce('clothes');
+  await press('wear');
+  expect([putOn.mock.calls.length, panel.innerHTML.includes('12 clothes')]).toEqual([1, true]);
+  await press('wear');
+  expect([putOn.mock.calls.length, panel.innerHTML.includes('12 clothes')]).toEqual([2, false]);
+  await press('apart');
+  expect(panel.innerHTML).toContain('ONLY COTTON AND DYES ARE LEFT THEN');
+  player.me = bo;
+  stores.set(bo.key, new Map());
+  expect(atCrate(false).panel.innerHTML).not.toContain('data-press="wear"');
 });

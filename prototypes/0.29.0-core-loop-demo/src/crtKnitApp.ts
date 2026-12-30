@@ -11,10 +11,11 @@
  * take a yarn and Z takes a step back.
  */
 
+import { RULER, button, cellFor, createCadList, css, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { me } from './cratesHere';
-import { DYES, KNIT_H, KNIT_W, REPEATS, STARTS, at, dyeOf, dyesOf, isPurl, takesOf, yarnOf, type Dye, type Stitches, type YarnNo } from './knit';
+import { DYES, KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, dyeOf, dyesOf, isPurl, takesOf, yarnOf, type Dye, type Start, type Stitches, type YarnNo } from './knit';
 import { TOOLS, createKnitEditor, type KnitEditor } from './knitEditor';
 import { colorsOf, paintFabric } from './knitPaint';
 import { dropKnit, keepKnit, keptKnits } from './knitsHere';
@@ -41,15 +42,6 @@ const SHADES = ['#ffb84d', '#c06a18', '#73390d', '#341704'] as const;
 const BARS = ['#c06a18', '#ffb84d', '#c06a18', '#8a4710'] as const;
 
 // ── Drawing the grid ─────────────────────────────────────────────────────────
-
-/** Room for the numbers beside the grid and over it, px. */
-const RULER = { left: 24, top: 14 };
-
-/** How big a stitch is on the grid, px, where there is so much room for it. */
-export const cellFor = (w: number, h: number): number => {
-  const cell = Math.floor(Math.min((w - RULER.left - 2) / KNIT_W, (h - RULER.top - 2) / KNIT_H));
-  return Number.isFinite(cell) ? Math.max(3, Math.min(16, cell)) : 3;
-};
 
 /** Which stitch is at this point of the grid's canvas, or null for none. */
 export function stitchAt(x: number, y: number, cell: number): [number, number] | null {
@@ -99,25 +91,7 @@ export function takesWords({ cotton, ores, co2 }: ReturnType<typeof takesOf>): s
 
 // ── Styles ───────────────────────────────────────────────────────────────────
 
-const STYLE_ID = 'crt-knit-styles';
 const CSS = `
-.crtd-content.knit { padding: 10px; overflow: hidden; }
-.crtk-box { container-type: inline-size; height: 100%; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
-.crtk { display: grid; grid-template-columns: 112px minmax(0, 1fr) 224px; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; height: 100%; min-height: 0; font-size: 16px; }
-.crtk-file { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.crtk .crtd-btn { font-size: 16px; padding: 2px 8px; border-width: 1px; }
-.crtk .crtd-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
-.crtk input { font: inherit; width: 13em; padding: 2px 6px; background: ${AMBER.black}; color: ${AMBER.white}; border: 1px solid ${AMBER.mid}; text-transform: uppercase; }
-.crtk input:focus { outline: none; border-color: ${AMBER.white}; }
-.crtk-col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
-.crtk-pane { display: flex; flex-direction: column; border: 1px solid ${AMBER.mid}; flex: none; }
-.crtk-pane > b { font-weight: normal; padding: 1px 6px; background: rgba(184,102,26,0.35); color: ${AMBER.white}; border-bottom: 1px solid ${AMBER.mid}; }
-.crtk-pane > div { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
-.crtk-pane .crtd-btn { text-align: left; border-color: transparent; }
-.crtk-pane .crtd-btn:hover, .crtk-pane .crtd-btn:focus-visible { border-color: ${AMBER.hot}; }
-.crtk-pane .row { display: flex; flex-wrap: wrap; gap: 4px; }
-.crtk-pane .row .crtd-btn { border-color: ${AMBER.dim}; }
-.crtk-pane canvas { width: 100%; display: block; }
 .crtk-yarn { display: flex; align-items: center; gap: 8px; }
 .crtk-yarn i, .crtk-dye i { flex: none; width: 18px; height: 14px; border: 1px solid ${AMBER.black}; box-shadow: 0 0 0 1px ${AMBER.mid}; }
 .crtk-pane .row .crtk-dye { padding: 4px; }
@@ -125,61 +99,15 @@ const CSS = `
 .crtk-pane .row.repeat { flex-wrap: nowrap; }
 .crtk-pane .row.repeat .crtd-btn { flex: 1; padding: 2px 0; text-align: center; }
 .crtk-takes { white-space: pre-line; }
-.crtk-field { position: relative; min-width: 0; min-height: 0; border: 1px solid ${AMBER.mid}; display: flex; align-items: center; justify-content: center; overflow: hidden; outline: none; }
-.crtk-field:focus-visible { border-color: ${AMBER.white}; }
-.crtk-field canvas { cursor: crosshair; touch-action: none; }
-.crtk-list { position: absolute; inset: 0; padding: 10px; background: ${AMBER.black}; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
-.crtk-list .row { display: flex; gap: 6px; }
-.crtk-list .row .crtd-btn { flex: none; }
-.crtk-list .row .crtd-btn:first-child:nth-last-child(2) { flex: 1; text-align: left; }
-.crtk-status { grid-column: 1 / -1; color: ${AMBER.mid}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.crtk-status b { color: ${AMBER.hot}; font-weight: normal; }
-/* On a small screen: the grid first, as wide as there is, and the panes under it, to scroll to. */
-@container (max-width: 640px) {
-  .crtk { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); grid-template-rows: auto auto auto auto; height: auto; }
-  .crtk-field { grid-column: 1 / -1; grid-row: 2; height: calc(75cqw + 4px); }
-  .crtk-status { grid-row: 3; }
-  .crtk-col { overflow: visible; }
-}
 `;
-
-function ensureStyles(): void {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  document.head.appendChild(style);
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-}
-
-function button(text: string, onClick: () => void, cls = ''): HTMLButtonElement {
-  const b = el('button', `crtd-btn ${cls}`.trim(), text);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-}
-
-const pane = (title: string, ...inside: HTMLElement[]): HTMLElement => {
-  const [box, body] = [el('div', 'crtk-pane'), el('div')];
-  body.append(...inside);
-  box.append(el('b', '', title), body);
-  return box;
-};
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
 // ── The window ───────────────────────────────────────────────────────────────
 
 const ICONS = { pencil: '✎ PENCIL', line: '╱ LINE', fill: '▣ FILL', erase: '▱ ERASE' } as const;
 
 export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
-  ensureStyles();
-  host.classList.add('knit');
+  ensureCadStyles('crt-knit-styles', CSS);
+  host.classList.add('cad');
   const [box, root] = [el('div', 'crtk-box'), el('div', 'crtk')];
   box.append(root);
   host.append(box);
@@ -190,30 +118,15 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
 
   // ── FILE ──
   const file = el('div', 'crtk-file');
-  const name = el('input');
-  name.maxLength = 24;
-  name.autocomplete = 'off';
-  name.spellcheck = false;
-  name.setAttribute('aria-label', 'What this knit is called');
-  name.addEventListener('input', () => {
-    edit.rename(name.value);
+  const name = nameInput('What this knit is called', MAX_KNIT_NAME, (to) => {
+    edit.rename(to);
     refresh();
-  });
-  name.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter' || e.key === 'Escape') {
-      e.preventDefault();
-      field.focus({ preventScroll: true });
-    }
-  });
-  const open = button('NEW / OPEN', () => (list ? closeList() : openList()));
+  }, () => field.focus({ preventScroll: true }));
+  const open = button('NEW / OPEN', () => (list.isOpen ? list.close() : list.open()));
   const save = button('SAVE', act(() => {
     const kept = keepKnit(edit.knit(me()), edit.id);
-    if (typeof kept === 'object') {
-      edit.kept(kept.id);
-      return 'KEPT, FOR THE KNITTING MACHINE';
-    }
-    return kept === 'many' ? 'THERE IS NO ROOM FOR MORE: DELETE ONE UNDER OPEN' : 'THIS BROWSER CAN KEEP NOTHING';
+    if (typeof kept === 'object') edit.kept(kept.id);
+    return keptWords(kept, 'THE KNITTING MACHINE');
   }));
   const undo = button('UNDO', act(() => edit.undo()));
   file.append(name, save, open, undo);
@@ -271,47 +184,20 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   root.append(file, left, field, right, status);
 
   // ── OPEN ──
-  let list: HTMLElement | null = null;
-  let armed: string | null = null;
-  function closeList(): void {
-    list?.remove();
-    list = null;
-    armed = null;
-    refresh();
-  }
-  function opened(): void {
-    said = '';
-    closeList();
-    field.focus({ preventScroll: true });
-  }
-  function openList(): void {
-    const had = list;
-    list = el('div', 'crtk-list');
-    const kept = keptKnits();
-    const news = el('div', 'row');
-    news.append(...STARTS.map((start) => button(start, () => {
-      edit.begin(start);
-      opened();
-    })));
-    list.append(el('div', '', 'START A NEW ONE'), news, el('div', '', kept.length > 0 ? 'OR GO ON WITH ONE THAT YOU KEPT' : 'NOTHING IS KEPT YET. SAVE KEEPS WHAT IS ON THE SCREEN.'), ...kept.map(({ id, knit }) => {
-      const row = el('div', 'row');
-      row.append(button(`${knit.name}  ·  ${dyesOf(knit).map((dye) => dye.name).join(', ')}`, () => {
-        edit.open(knit, id);
-        opened();
-      }), button(armed === id ? 'DELETE IT?' : '✕', () => {
-        if (armed === id) {
-          dropKnit(id);
-          armed = null;
-        } else armed = id;
-        openList();
-      }));
-      return row;
-    }));
-    had?.remove();
-    field.append(list);
-    list.querySelector('button')?.focus({ preventScroll: true });
-    refresh();
-  }
+  const list = createCadList(field, {
+    starts: STARTS,
+    begin: (start) => edit.begin(start as Start),
+    kept: () => keptKnits().map(({ id, knit }) => ({ id, says: `${knit.name}  ·  ${dyesOf(knit).map((dye) => dye.name).join(', ')}` })),
+    take: (id) => {
+      const one = keptKnits().find((kept) => kept.id === id);
+      if (one) edit.open(one.knit, id);
+    },
+    drop: dropKnit,
+    changed: () => {
+      said = '';
+      refresh();
+    },
+  });
 
   // ── Showing it ──
   function drawGrid(): void {
@@ -346,7 +232,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
     knits.classList.toggle('on', !edit.purl);
     purls.classList.toggle('on', edit.purl);
     undo.disabled = !edit.canUndo;
-    open.classList.toggle('on', list !== null);
+    open.classList.toggle('on', list.isOpen);
     for (const { yarn, b, own, words } of yarns) {
       b.classList.toggle('on', edit.yarn === yarn);
       own.style.background = css(dyeOf(edit.yarns[yarn]).color);
@@ -363,10 +249,10 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
     deps.onPicture();
   }
   function showStatus(): void {
-    status.replaceChildren(...[
+    status.replaceChildren(...statusLine([
       ['CURSOR', cursor ? needleAndRow(cursor) : '-- --'], ['ACTIVE', edit.tool === 'erase' ? 'ERASE' : `${edit.purl ? 'PURL' : 'KNIT'} (Y${edit.yarn + 1})`], ['GRID', `${KNIT_W}x${KNIT_H}`],
       ['STATUS', said || (edit.changed ? 'NOT KEPT YET' : 'READY')],
-    ].flatMap(([what, is], i) => [`${i > 0 ? ' | ' : ''}${what}: `, el('b', '', is)]));
+    ]));
   }
   /** A button's work, with what there is to say of it. */
   function act(what: () => string | void): () => void {
@@ -377,12 +263,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   }
 
   // ── The pointer and the keys ──
-  const pointAt = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
-    const p = deps.localPoint?.(grid, e);
-    if (p && grid.offsetWidth > 0) return { x: (p.x / grid.offsetWidth) * grid.width, y: (p.y / grid.offsetHeight) * grid.height };
-    const r = grid.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * grid.width, y: ((e.clientY - r.top) / r.height) * grid.height };
-  };
+  const pointAt = (e: PointerEvent): { x: number; y: number } => pointOn(grid, e, deps.localPoint);
   let pointer: number | null = null;
   grid.addEventListener('pointerdown', (e) => {
     const p = pointAt(e);
@@ -441,7 +322,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
     said = '';
     refresh();
   });
-  field.addEventListener('click', () => { if (!list) field.focus({ preventScroll: true }); });
+  field.addEventListener('click', () => { if (!list.isOpen) field.focus({ preventScroll: true }); });
 
   const fit = (): void => {
     cell = cellFor(field.clientWidth, field.clientHeight);
@@ -461,14 +342,14 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
         refresh();
         return true;
       }
-      if (!list) return false;
-      closeList();
+      if (!list.isOpen) return false;
+      list.close();
       return true;
     },
     unmount() {
       edit.drop();
       sizer?.disconnect();
-      host.classList.remove('knit');
+      host.classList.remove('cad');
       box.remove();
     },
   };

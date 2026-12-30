@@ -2,6 +2,8 @@
 // company finds them there, looks up its book, and buys. Each player has a game of their own, and a node and a wallet on
 // a pretended chain (sharesTestKit.ts).
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Move } from './companyMoves';
 import { markBytes } from './companyOnChia';
@@ -149,6 +151,18 @@ describe('shares that somebody sells', () => {
     for (const one of all) expect([...one.company(co)!.shares]).toEqual([[ann.key, 55], [ben.key, 40], [dee.key, 5]]);
     dee.enter('den');
     expect([dee.company(co)!.managers.map(({ who }) => who), dee.company(co)!.may.size, dee.may()]).toEqual([[ann.key], 0, '']);
+  });
+
+  it('are news beside what is new with the companies, each thing once', async () => {
+    const told = (one: Member): string[] => one.as(({ market }) => market.newsToTell().map(({ text }) => text));
+    await sells(ann);
+    await finds();
+    await buys(dee);
+    await blocks([ann, dee], 8);
+    expect(told(ann)).toEqual([expect.stringMatching(/^🚀 .* are on Chia's test network now, as ACME\.$/), '📜 Somebody bought your 5 shares of Acme for 0.1 TXCH. The test coins are in your wallet.']);
+    expect(told(ann)).toEqual([]);
+    // (The game tells the player what this says, main.ts.)
+    expect(readFileSync(fileURLToPath(new URL('./main.ts', import.meta.url)), 'utf8')).toContain('import { newsToTell, tendShares } from "./sharesHere";');
   });
 
   it('go to whoever is first, and the other one pays nothing', async () => {

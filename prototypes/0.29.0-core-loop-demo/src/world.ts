@@ -362,6 +362,8 @@ import { otherSide } from "./swaps";
 import { swapsChanged } from "./swapsDoc";
 import { onMat } from "./swapsHere";
 import type { Held } from "./arms";
+import { putOn } from "./closetHere";
+import type { Garment } from "./garment";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
 import { Holding } from "./holding";
@@ -383,6 +385,8 @@ import { showBenches } from "./workbenchBuild";
 import { showRug } from "./knitBuild";
 import { RUG } from "./knit";
 import { createKnittingUI } from "./knittingUI";
+import { createSewingUI } from "./sewingUI";
+import { sewingTopOf } from "./sewingBuild";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
@@ -432,6 +436,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
+  /** 🧵 What it wears (garment.ts). */
+  wears?: Garment;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -541,6 +547,8 @@ interface RemoteAvatar {
   holding: Holding;
   /** 🎒 What its entry says there is to see of its backpack, as text; "" for nothing. */
   pack?: string;
+  /** 🧵 What its entry says that it wears. */
+  wears?: Garment;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -5249,6 +5257,11 @@ export class World {
       avatar.holding.show(dress?.arms ?? null);
       avatar.arms = arms;
     }
+    // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
+    if (dress?.wears !== avatar.wears) {
+      if (JSON.stringify(dress?.wears) !== JSON.stringify(avatar.wears)) avatar.rig.wearClothes(dress?.wears ?? null);
+      avatar.wears = dress?.wears;
+    }
     const pack = dress?.pack?.join() ?? "";
     if (pack !== (avatar.pack ?? "")) {
       avatar.rig.wearPack(dress?.pack ?? null);
@@ -5685,6 +5698,7 @@ export class World {
     root.parent?.remove(root);
     avatar.rig.hold(null);
     avatar.rig.wearPack(null);
+    avatar.rig.wearClothes(null);
     // VoxelCharacter has no dispose(): free geometries/materials by hand.
     // Dedupe (outline shells share their host's geometry; one material serves
     // many meshes) and NEVER dispose the shared OUTLINE_MAT.
@@ -8711,6 +8725,11 @@ export class World {
         unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
           ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
           : `🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
+        putOn: async (still) => {
+          const why = await putOn(deviceId, this.around, still);
+          if (!why) deviceFocus.releaseThen(() => showHint("🧵 You have it on. Take it off on the PACK page of your phone."));
+          return why;
+        },
       }));
       return;
     }
@@ -8747,6 +8766,14 @@ export class World {
     if (device.kind === "knittingMachine") {
       deviceFocus.beginFocus(this.player, device, createKnittingUI({
         itemId: deviceId, editsRoom: () => canEditRoom().ok, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
+      }));
+      return;
+    }
+
+    if (device.kind === "sewingBench") {
+      deviceFocus.beginFocus(this.player, device, createSewingUI({
+        itemId: deviceId, top: sewingTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
+        find: (item) => spotNear(this, item, findDevice(deviceId)?.front), putOn: (id) => putOn(id, this.around),
       }));
       return;
     }

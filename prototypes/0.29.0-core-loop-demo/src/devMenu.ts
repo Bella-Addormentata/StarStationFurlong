@@ -146,6 +146,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'workshop': '🏭 WORKSHOP (ORE INTO BUILDING MATERIALS)',
   'workbench': '🛠️ WORKBENCH (BUILDING MATERIALS INTO MACHINES)',
   'knitting-machine': '🧶 KNITTING MACHINE (COTTON INTO FABRIC)',
+  'sewing-bench': '✂️ SEWING BENCH (FABRIC INTO CLOTHES)',
   'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (OXYGEN, HYDROGEN TO STORE, FUEL OF ICE)',
   'air-scrubber': '🌀 AIR SCRUBBER (TAKES CARBON OUT)',
   'plant-rack': '🌱 PLANT RACK (AIR FOR 1 MORE)',

@@ -40,7 +40,7 @@ function atCan(edits = true, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createGasCanUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => null, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked: () => undefined });
+  const ui = createGasCanUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => null, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked: () => undefined, putOn: async () => null });
   const mount = (): void => ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   mount();
   return { ui, mount, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };

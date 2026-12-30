@@ -22,7 +22,7 @@ describe('how a skill grows', () => {
   it('gets to the top by the hardest things alone', () => {
     const teach = [...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches);
     expect([Math.max(...teach), teach.filter((level) => level === TOP).length]).toEqual([TOP, 1]);
-    expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY']);
+    expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY', 'TAILORING']);
   });
 });
 
@@ -63,7 +63,7 @@ describe('ASSEMBLY', () => {
     expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
     // Nobody's first steps go by luck.
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
-      ['cargo-rack', 0], ['workbench', 0], ['knitting-machine', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50], ['a robot', 30],
+      ['cargo-rack', 0], ['workbench', 0], ['knitting-machine', 20], ['sewing-bench', 0], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50], ['a robot', 30],
     ]);
   });
 

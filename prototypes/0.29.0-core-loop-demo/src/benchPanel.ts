@@ -7,6 +7,9 @@
 
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
 import { boxedName, recipesAt, sourceFor, type AtBench, type BenchKind, type BenchRecipe } from './benchRecipes';
+import { garmentPart } from './closetPanel';
+import type { Garment } from './garment';
+import { garmentPicture } from './garmentPicture';
 import { escapeHtml as esc } from './htmlEscape';
 import type { Knit } from './knit';
 import { knitPicture } from './knitPaint';
@@ -195,10 +198,11 @@ function repairPart({ needs, at, asks, level }: ToRepair, open: boolean): string
  *  them, wherever there may be floor for it, `open` whether it is theirs to open at all, `sure` that they
  *  pressed once to take it apart, and 📈 `repair` what it takes to repair it, if it is broken. */
 export function boxPart(
-  { kind, parts, broken, goods, knit }: { kind: string; parts: Materials; broken?: true; goods?: OreCount; knit?: Knit },
+  { kind, parts, broken, goods, knit, garment }: { kind: string; parts: Materials; broken?: true; goods?: OreCount; knit?: Knit; garment?: Garment },
   { why, open, sure, repair = null }: { why: NotUnpacked | null; open: boolean; sure: boolean; repair?: ToRepair | null },
 ): string {
   const apart = broken ? `PRESS AGAIN: ALL COMES BACK BUT ${materialList(lostOf(parts)).toUpperCase()}` : 'PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN';
+  if (garment) return garmentPart(garment, goods ?? noOre(), garmentPicture(garment), { open, sure });
   if (knit) {
     return [
       rollWords(knit, goods ?? noOre(), knitPicture(knit)),
