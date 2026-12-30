@@ -13,39 +13,18 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { boxOf, type Crate } from './crates';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
-import { KNIT_H, KNIT_W, dyeOf, unpackStitches, type Knit } from './knit';
+import { KNIT_H, KNIT_W, dyeOf } from './knit';
+import { knitCloth, type KnitCloth } from './knitCloth';
 import { RUG_SIZE, rowsDone } from './knitting';
 import { knittingAt } from './knittingDoc';
-import { colorsOf, paintFabric } from './knitPaint';
 
 const NONE = 1e-4;
 type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: number];
 const boxes = (list: readonly Box[]): THREE.BufferGeometry =>
   mergeGeometries(list.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z)));
 
-/** A canvas with a knit on it, for a piece of fabric. `show` says whether there was anything new to paint. */
-function cloth(of: THREE.MeshStandardMaterial): (knit: Pick<Knit, 'yarns' | 'stitches'>) => boolean {
-  const canvas = document.createElement('canvas');
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  of.map = map;
-  // (A little light of its own: it often hangs or lies in the shade.)
-  of.emissive.setHex(0xffffff);
-  of.emissiveMap = map;
-  of.emissiveIntensity = 0.22;
-  let shown = '';
-  return ({ yarns, stitches }) => {
-    const [next, all] = [`${yarns.join()}:${stitches}`, unpackStitches(stitches)];
-    if (next === shown || !all) return false;
-    shown = next;
-    paintFabric(canvas, all, colorsOf(yarns));
-    // (The canvas may be of another size than before, and then the old picture can't be kept.)
-    map.dispose();
-    map.needsUpdate = true;
-    return true;
-  };
-}
+/** The light of its own that fabric in a room has. */
+const OWN_LIGHT = 0.22;
 
 /** The fabric in the machine, m, and where its needles are. */
 const WIDE = 1.28;
@@ -107,7 +86,7 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
   // The fabric, that hangs from the needles, the first row at the bottom, and a bar that pulls it down.
   const fabric = m(0xffffff, 0.95, 0);
   fabric.side = THREE.DoubleSide;
-  const show = cloth(fabric);
+  const cloth = knitCloth(fabric, OWN_LIGHT);
   const sheet = place(new THREE.PlaneGeometry(WIDE, 1).rotateY(Math.PI).translate(0, -0.5, 0), fabric, 0, BED.y - 0.005, BED.z);
   const weight = place(boxes([[WIDE + 0.06, 0.03, 0.03, 0, 0, 0]]), steel(), 0, 0, BED.z);
 
@@ -117,7 +96,7 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
       const one = knittingAt(itemId);
       const rows = one ? rowsDone(one, Date.now()) : 0;
       const works = one !== null && rows < KNIT_H;
-      if (one && (show(one.knit) || white)) {
+      if (one && (cloth.show(one.knit) || white)) {
         one.knit.yarns.forEach((id, i) => yarn[i].color.setHex(dyeOf(id).color));
         white = false;
       } else if (!one && !white) {
@@ -127,7 +106,7 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
       const part = rows / KNIT_H;
       sheet.scale.set(part > 0 ? 1 : NONE, Math.max(NONE, part * TALL), part > 0 ? 1 : NONE);
       // (The rows that are done are at the bottom of the picture.)
-      fabric.map!.repeat.set(1, Math.max(NONE, part));
+      cloth.upTo(Math.max(NONE, part));
       weight.position.y = BED.y - 0.01 - part * TALL;
       weight.scale.setScalar(one ? 1 : NONE);
       // Across and back, a row each way.
@@ -156,17 +135,17 @@ export function buildKnitRug({ m, place }: BuildCtx): void {
   const { w, d } = RUG_SIZE;
   place(new THREE.BoxGeometry(w - 0.02, THICK - 0.004, d - 0.02), m(0xcfc6b2, 0.98, 0), 0, (THICK - 0.004) / 2, 0);
   const look = m(0xffffff, 0.98, 0);
-  const show = cloth(look);
+  const cloth = knitCloth(look, OWN_LIGHT);
   // (The right way up for who stands in front of it.)
   const top = place(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).rotateY(Math.PI), look, 0, THICK, 0);
   // Fringes at both ends.
   place(mergeGeometries([-1, 1].flatMap((s) => Array.from({ length: 40 }, (_, i) =>
     new THREE.BoxGeometry(0.07, 0.008, 0.012).translate(s * (w / 2 + 0.03), 0.012, (i + 0.5 - 20) * (d / 40))))), m(0xf3ecdc, 0.98, 0), 0, 0, 0);
-  top.userData.rugLook = show;
+  top.userData.rugLook = cloth;
 }
 
 /** Show what is knitted into it (World). */
 export function showRug(piece: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined): void {
   const knit = crate && boxOf(crate)?.knit;
-  if (knit) piece.traverse((part) => (part.userData.rugLook as ReturnType<typeof cloth> | undefined)?.(knit));
+  if (knit) piece.traverse((part) => (part.userData.rugLook as KnitCloth | undefined)?.show(knit));
 }

@@ -386,6 +386,7 @@ import { showRug } from "./knitBuild";
 import { RUG } from "./knit";
 import { createKnittingUI } from "./knittingUI";
 import { createSewingUI } from "./sewingUI";
+import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
@@ -8774,6 +8775,13 @@ export class World {
       deviceFocus.beginFocus(this.player, device, createSewingUI({
         itemId: deviceId, top: sewingTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
         find: (item) => spotNear(this, item, findDevice(deviceId)?.front), putOn: (id) => putOn(id, this.around),
+      }));
+      return;
+    }
+
+    if (device.kind === "fabricCutter") {
+      deviceFocus.beginFocus(this.player, device, createCutterUI({
+        itemId: deviceId, editsRoom: () => canEditRoom().ok, goTo: (id) => deviceFocus.releaseThen(() => this.requestDeviceFocus(id)),
       }));
       return;
     }

@@ -34,10 +34,13 @@ export interface Dye {
   ores: readonly DugKind[];
   /** …and so much CO₂, out of the station's tanks. */
   co2?: number;
+  /** 🌟 Does it glitter, or give off light of its own? */
+  look?: 'glitters' | 'glows';
 }
 
 /** The colours of a yarn. Cotton is white by itself; the others are made of what everybody can dig. (Blue is what the
- *  Egyptians made of silica, copper and lime, and there is lime in anorthite.) */
+ *  Egyptians made of silica, copper and lime, and there is lime in anorthite.) 🌟 The last three take something rare, of
+ *  which there is a rock only one day a week (oreRocks.ts). */
 export const DYES = [
   { id: 'white', name: 'COTTON WHITE', color: 0xf3ecdc, ores: [] },
   { id: 'rust', name: 'RUST RED', color: 0xb5492a, ores: ['iron'] },
@@ -45,6 +48,9 @@ export const DYES = [
   { id: 'green', name: 'VERDIGRIS', color: 0x4f9b7e, ores: ['copper'] },
   { id: 'blue', name: 'EGYPTIAN BLUE', color: 0x2f62b5, ores: ['silica', 'copper', 'anorthite'] },
   { id: 'black', name: 'SOOT BLACK', color: 0x2b2a30, ores: [], co2: 1 },
+  { id: 'violet', name: 'COBALT VIOLET', color: 0x7b3fb8, ores: ['cobalt'] },
+  { id: 'gold', name: 'GOLD THREAD', color: 0xd9a62b, ores: ['gold'], look: 'glitters' },
+  { id: 'glow', name: 'GLOWING GREEN', color: 0x6dff8a, ores: ['willemite'], look: 'glows' },
 ] as const satisfies readonly Dye[];
 export type DyeId = (typeof DYES)[number]['id'];
 

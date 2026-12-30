@@ -26,7 +26,7 @@ describe('a line on the board', () => {
 
   it('is none where anything of it makes no sense, or it is filed elsewhere', () => {
     for (const wrong of [
-      { good: 'gold' as GoodKind }, { against: 'iron' as const }, { units: 0 }, { units: 1.5 }, { units: 1_000_001 }, { cost: -1 }, { cost: '5' as never }, { at: 0 }, { at: NaN },
+      { good: 'silver' as GoodKind }, { against: 'iron' as const }, { units: 0 }, { units: 1.5 }, { units: 1_000_001 }, { cost: -1 }, { cost: '5' as never }, { at: 0 }, { at: NaN },
       { seller: 'short' }, { id: 'short' }, { no: 'short' }, { sig: 'x'.repeat(101) }, { sig: 5 as never },
     ]) expect(asSale(saleKey({ ...sale(), ...wrong }), { ...sale(), ...wrong }), JSON.stringify(wrong)).toBeNull();
     expect(asSale(saleKey(sale()), sale())).toBeNull();

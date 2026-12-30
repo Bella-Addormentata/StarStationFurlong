@@ -27,9 +27,9 @@ import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreTotal } from './ore';
-import { nextOf } from './sewing';
-import { bindSewingDoc, rollsOnBenches, sewingAt } from './sewingDoc';
-import { asLastTime, callOffSewing, cutOut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing, tendSewing } from './sewingHere';
+import { cutBy, nextOf, type Sewing } from './sewing';
+import { bindSewingDoc, cuttingAt, rollsOnBenches, sewingAt } from './sewingDoc';
+import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing, stopCutter, tendSewing } from './sewingHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { piecesOf as practised, skillLevel } from './skillsHere';
 
@@ -71,6 +71,8 @@ function roll(id: string, by = ann): void {
   writeCrate(id, { by, at: 1, opens: [], holds: { kind: FABRIC, parts: noMaterials(), goods, knit: PATTERNS[1] } }, { id, kind: 'cargo-crate', pos: { x: 1 + spots++, z: 1 }, rot: 0, movable: true });
   noteCrateCount(id, `${by.name}knitted`, { in: goods, out: noOre() });
 }
+const T = 1_000_000;
+const sweaterAt = (): Pick<Sewing, 'cut'> => ({ cut: sweater });
 const edge = (off: number): number[] => Array(EDGE_SPOTS).fill(off);
 /** Do so many steps of what is on it (all, unless told otherwise). */
 function work(bench = 'bench', steps = Infinity, off = 1): void {
@@ -241,4 +243,52 @@ it('two who were out of touch and took the same roll make one garment of it', as
   meet(home, other);
   expect(typeof (await pickUp('crate-a', around))).toBe('object');
   expect([readAllFurniture().has('crate-a'), oreTotal(crateOf('crate-a')?.ore ?? noOre())]).toEqual([false, 0]);
+});
+
+it('⚙️ has a FABRIC CUTTER in the room cut it out, exactly, and is sewn by hand then', async () => {
+  await startSewing('bench', 'crate-a', sweater, 5);
+  expect([freeCutters(), letCut('bench')]).toEqual([[], false]);
+  writeFurnitureItem({ id: 'cutter', kind: 'fabric-cutter', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+  work('bench', 1);
+  // Only its maker has it do that.
+  play(bo);
+  expect(letCut('bench', 'cutter', T)).toBe(false);
+  play(ann);
+  expect([freeCutters(), letCut('bench', 'cutter', T)]).toEqual([['cutter'], true]);
+  expect([freeCutters(), cuttingAt('cutter')?.bench, letCut('bench', 'cutter', T)]).toEqual([[], 'bench', false]);
+  // Nobody cuts it by hand meanwhile.
+  cutOut('bench', 'back', edge(1));
+  expect([sewingAt('bench')!.stage.cut, asLastTime('bench', beside)]).toEqual([['front'], false]);
+  const { left } = cutBy(sweaterAt(), sewingAt('bench')!.stage, T)!;
+  tendSewing(() => beside, T + left - 10);
+  expect(cuttingAt('cutter')).not.toBeNull();
+  // Whoever is there sees to it.
+  play(bo);
+  tendSewing(() => beside, T + left);
+  play(ann);
+  expect([cuttingAt('cutter'), sewingAt('bench')!.stage]).toEqual([null, { at: 5, cut: piecesOf(sweater.shape), edges: { front: expect.any(Array) }, sewn: 0 }]);
+  work();
+  const { garment } = boxOf(crateOf('crate-a')!)!;
+  // One piece by hand, and four seams; the next one is not done without a hand.
+  expect([Object.keys(garment!.edges!), practised('tailoring'), lastTime(sweater)]).toEqual([['front'], 5, null]);
+});
+
+it('⚙️ takes up by hand what a machine has not done, also if that is gone', async () => {
+  writeFurnitureItem({ id: 'cutter', kind: 'fabric-cutter', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+  await startSewing('bench', 'crate-a', sweater, 5);
+  letCut('bench', 'cutter', T);
+  const { left } = cutBy(sweaterAt(), sewingAt('bench')!.stage, T)!;
+  stopCutter('bench', T + left - 100);
+  expect(sewingAt('bench')!.stage).toEqual({ at: 5, cut: ['front', 'back', 'left'], edges: {}, sewn: 0 });
+  letCut('bench', 'cutter', T);
+  deleteFurnitureItem('cutter');
+  tendSewing(() => beside, T + 10);
+  expect([sewingAt('bench')!.stage.cutter, sewingAt('bench')!.stage.cut.length]).toEqual([undefined, 3]);
+  // Called off before it was through the first piece, the roll is whole.
+  roll('crate-b');
+  writeFurnitureItem({ id: 'cutter', kind: 'fabric-cutter', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+  await startSewing('other', 'crate-b', vest, 6);
+  letCut('other', 'cutter', T);
+  callOffSewing('other', beside, T + 500);
+  expect([cuttingAt('cutter'), rollsHere().map(({ id }) => id)]).toEqual([null, ['crate-b']]);
 });

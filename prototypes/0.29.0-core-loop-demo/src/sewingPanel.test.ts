@@ -10,7 +10,7 @@ import { readyCuts } from './cuts';
 import { KNIT_H, KNIT_W } from './knit';
 import { PATTERNS } from './knitting';
 import { MAT_AT, STITCH_AT, TOP } from './sewingBuild';
-import { nextOf, noStage, seamsOf, type Sewing, type Stage } from './sewing';
+import { cutBy, nextOf, noStage, seamsOf, type Sewing, type Stage } from './sewing';
 import { piecesOf } from './garment';
 import { sewRefusal, sewingPanelHtml, workBarHtml, type SewingState } from './sewingPanel';
 import { regionOf, workView } from './sewingUI';
@@ -20,7 +20,7 @@ const cuts = readyCuts().map((cut, i) => ({ id: `own${i}`, cut }));
 const [sweater] = readyCuts();
 const sewing: Sewing = { by: bo, at: 1, roll: 'crate-a', knit: PATTERNS[1], cut: sweater };
 const all = piecesOf(sweater.shape);
-const state = (over: Partial<SewingState> = {}): SewingState => ({ on: null, own: false, blocked: null, mayStop: false, sure: false, rolls: [], roll: null, cuts, sewn: null, notOn: null, level: 0, refused: '', picture: () => 'pic', ...over });
+const state = (over: Partial<SewingState> = {}): SewingState => ({ on: null, own: false, now: 0, blocked: null, mayStop: false, sure: false, rolls: [], roll: null, cuts, sewn: null, notOn: null, level: 0, refused: '', picture: () => 'pic', ...over });
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const presses = (html: string): string[] => [...html.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
@@ -50,6 +50,16 @@ it('says who is at work on it, how far that is, and lets who may clear it do so 
   expect(words(sewingPanelHtml(state({ on: done, own: true, mayStop: true, blocked: 'there is no floor' })))).toMatch(/YOU ARE AT WORK .* Done\. Its box can’t be put down yet: there is no floor\.$/);
 });
 
+it('⚙️ says how far a FABRIC CUTTER is with it, and lets its maker take over', () => {
+  const on = { sewing, stage: { ...noStage(1), cutter: { id: 'cutter', at: 1000 } } };
+  const { left } = cutBy(sewing, on.stage, 1000)!;
+  const html = sewingPanelHtml(state({ on, own: true, now: 1000, mayStop: true }));
+  expect(words(html)).toMatch(/0 \/ 8 ⚙️ The FABRIC CUTTER is at it, 2 min to go\./);
+  expect(presses(html)).toEqual(['hand', 'off']);
+  expect(words(sewingPanelHtml(state({ on, now: 1000 + left - 4000 })))).toMatch(/3 \/ 8 .* 4 s to go/);
+  expect(presses(sewingPanelHtml(state({ on, now: 1000 })))).toEqual([]);
+});
+
 it('offers to put on what was just sewn, and says why that isn’t so', () => {
   const sewn = { cut: sweater, knit: PATTERNS[1], by: ann };
   expect(presses(sewingPanelHtml(state({ sewn })))).toEqual(['wear', 'more']);
@@ -58,13 +68,15 @@ it('offers to put on what was just sewn, and says why that isn’t so', () => {
 });
 
 it('the bar says what is next, and how', () => {
-  const plain = { lost: false, begun: false, again: false, sure: false };
+  const plain = { lost: false, begun: false, again: false, cutter: false, sure: false };
   const bar = (stage: Stage, over = {}): string => words(workBarHtml({ sewing, stage }, { ...plain, ...over }));
   expect(bar(noStage(1))).toMatch(/^✂️ CUT OUT: FRONT 1 OF 8 Press on its chalk line/);
   expect(bar(noStage(1), { begun: true })).toContain('Go on around it');
   expect(bar(noStage(1), { begun: true, lost: true })).toContain('The scissors wait where you left the line');
   expect(bar({ ...noStage(1), cut: all, sewn: 2 })).toMatch(/^🪡 SEW: LEFT SLEEVE 7 OF 8 .*from hole to hole/);
   expect([bar(noStage(1), { sure: true }), bar({ ...noStage(1), cut: ['front'] }, { sure: true })]).toEqual([expect.stringContaining('the roll goes back into its box'), expect.stringContaining('only its cotton and dyes are left then')]);
+  // (A machine cuts, and doesn't sew.)
+  expect([presses(workBarHtml({ sewing, stage: noStage(1) }, { ...plain, cutter: true })), presses(workBarHtml({ sewing, stage: { ...noStage(1), cut: all } }, { ...plain, cutter: true }))]).toEqual([['cutter', 'later', 'off'], ['later', 'off']]);
   expect(presses(workBarHtml({ sewing, stage: noStage(1) }, { ...plain, again: true }))).toEqual(['again', 'later', 'off']);
 });
 

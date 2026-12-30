@@ -8,8 +8,7 @@
 import * as THREE from 'three';
 import type { Garment } from './garment';
 import { bodyCloth, collarCloth, isLong, sleeveCloth, type Cloth } from './garmentShape';
-import { unpackStitches } from './knit';
-import { colorsOf, paintFabric } from './knitPaint';
+import { knitCloth, type KnitCloth } from './knitCloth';
 
 function geometry({ at, on, faces }: Cloth): THREE.BufferGeometry {
   const made = new THREE.BufferGeometry();
@@ -37,19 +36,16 @@ export class Clothes {
   /** A long skirt as the fox stands, and as it sits. */
   private readonly skirts: readonly [stands: THREE.Group, sits: THREE.Group] | null;
   private readonly fabric: THREE.MeshToonMaterial;
+  private readonly look: KnitCloth;
   /** Does its collar stand up? */
   readonly high: boolean;
 
   /** `shades`: how the fox itself is lit; `edge` its outlines. */
   constructor({ cut, knit, edges }: Garment, shades: THREE.Texture | null, private readonly edge: THREE.Material) {
     this.high = cut.shape.collar === 2;
-    const canvas = document.createElement('canvas');
-    const all = unpackStitches(knit.stitches);
-    if (all) paintFabric(canvas, all, colorsOf(knit.yarns));
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
-    this.fabric = new THREE.MeshToonMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.08, gradientMap: shades, side: THREE.DoubleSide });
+    this.fabric = new THREE.MeshToonMaterial({ gradientMap: shades, side: THREE.DoubleSide });
+    this.look = knitCloth(this.fabric, 0.08);
+    this.look.show(knit);
     const [stands, sits] = [new THREE.Group(), new THREE.Group()];
     this.put(stands, bodyCloth(cut, edges));
     this.body.add(stands);
@@ -78,7 +74,7 @@ export class Clothes {
   }
 
   dispose(): void {
-    this.fabric.map?.dispose();
+    this.look.dispose();
     this.fabric.dispose();
     for (const group of [this.body, ...this.sleeves]) {
       group.removeFromParent();

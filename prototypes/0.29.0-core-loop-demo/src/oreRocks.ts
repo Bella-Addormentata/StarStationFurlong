@@ -4,8 +4,8 @@
  *
  * Nobody hands the rocks out and nobody keeps them. Every game works them out
  * from the day's number alone, so all of them see the same six rocks at a
- * place, and two of ice besides at the Ring, with the same seams of the same
- * size, tumbling the same way on the same clock. Only what was dug is ever
+ * place, two of ice besides at the Ring, and one day a week a rare one at
+ * either (rareOn), with the same seams of the same size, tumbling the same way on the same clock. Only what was dug is ever
  * written down (oreDoc.ts), and a new day (UTC) brings new rocks: at the Ring
  * others drift in, and on the moon, which its planet pulls at, others are
  * shaken up out of the ground.
@@ -22,7 +22,8 @@
  * Pure: no DOM, no Three, no docs. Pinned by oreRocks.test.ts.
  */
 
-import type { DugKind } from './ore';
+import { RARE } from './ore';
+import type { DugKind, RareKind } from './ore';
 import type { DigSite } from './stations';
 
 /** A point or a direction. The Y axis is up, as in a room. */
@@ -130,6 +131,21 @@ const ICE_LOTS = 100;
 const ICE_NAMES = [
   'Snow Cone', 'Frozen Pea', 'Brain Freeze', 'Cold Feet', 'The Popsicle', 'Slush Fund', 'Fridge Magnet', 'Ice Cream Van',
   'Lost Mitten', 'Penguin Egg', 'The Sorbet', 'Cold Potato',
+] as const;
+
+/** 🌟 One day a week there is a rock besides those with something rare in it, that yarn is dyed with
+ *  (knit.ts): cobalt ore or gold at the Ring, or willemite on the moon, each of them once in three
+ *  weeks. On all the other days there is none anywhere, so the helm and KNIT-CAD say when the next one
+ *  comes (rareWords.ts). Robots leave it to the players (robotDig.ts). It is drawn apart as well, from
+ *  the 1st of January 2027 on. */
+export const RARE_DAY = 20_819;
+const WEEK = 7;
+const RARE_SEAMS = [0, 1] as const;
+const RARE_UNITS = { min: 3, max: 6 } as const;
+const RARE_LOTS = 200;
+const RARE_NAMES = [
+  'Lucky Clover', 'Magpie Nest', 'Crown Jewel', 'Fairy Ring', 'Pirate Tooth', 'The Heirloom', 'Dragon Egg', 'Four-Leaf Moss',
+  'Wishing Well', 'Peacock', 'Birthday Cake', 'The Trinket',
 ] as const;
 
 /** On the moon: always anorthite, enough for the plates of two modules or so
@@ -243,9 +259,38 @@ function filled(first: number, makes: Makes, names: readonly string[], amounts: 
 function contentsOf(day: number, site: DigSite): Contents[] {
   const makes = site === 'moon' ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
   const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
-  return site === 'ring' && day >= ICE_DAY
-    ? [...rocks, ...filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)))]
-    : rocks;
+  const ice = site === 'ring' && day >= ICE_DAY ? filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS))) : [];
+  return [...rocks, ...ice, ...rareAt(day, site)];
+}
+
+/** 🌟 The rare thing there is to dig on a day, if any, and where. */
+export function rareOn(day: number): { ore: RareKind; site: DigSite } | null {
+  const since = day - RARE_DAY;
+  const week = Math.floor(since / WEEK);
+  if (since < 0 || since % WEEK !== lots(seedOf(week, RARE_LOTS))() % WEEK) return null;
+  const { kind, site } = shuffled(RARE, lots(seedOf(Math.floor(week / RARE.length), RARE_LOTS + 1)))[week % RARE.length];
+  return { ore: kind, site };
+}
+
+/** …and the first day from `day` on that there is some, of one kind if that is all that counts. */
+export function nextRare(day: number, of?: RareKind): { day: number; ore: RareKind; site: DigSite } {
+  for (let on = Math.max(day, RARE_DAY); ; on++) {
+    const rare = rareOn(on);
+    if (rare && (of === undefined || rare.ore === of)) return { day: on, ...rare };
+  }
+}
+
+/** The rock that it is in: a number of its own at either site, after all of those that are always there. */
+const RARE_ROCK: Record<DigSite, number> = { ring: ROCKS_A_DAY + ICE_MAKES.length, moon: FIRST.moon + MOON_MAKES.length };
+function rareAt(day: number, site: DigSite): Contents[] {
+  const rare = rareOn(day);
+  if (rare?.site !== site) return [];
+  const lot = lots(seedOf(day, RARE_LOTS + 2));
+  const index = RARE_ROCK[site];
+  return [{
+    index, name: RARE_NAMES[lot() % RARE_NAMES.length],
+    seams: RARE_SEAMS.map((seam) => ({ id: `${index}:${seam}`, ore: rare.ore, units: RARE_UNITS.min + lot() % (RARE_UNITS.max - RARE_UNITS.min + 1) })),
+  }];
 }
 
 /** The day's seams at a site without their rocks' shapes, which are most of the
@@ -308,14 +353,18 @@ function around(index: number, nearest: number, { between }: Draws): { x: number
  *  one on either side of the ship. */
 const beyond = (index: number, draw: Draws): { x: number; z: number } => around(1.5 + ((index - ROCKS_A_DAY) * ROCKS_A_DAY) / ICE_MAKES.length, 56, draw);
 
+/** 🌟 …and the rare one: in such a gap too, one that has no ice in it. */
+const RARE_GAP = 2.5;
+
 /** One of the Ring's. */
 function rockOf({ index, name, seams }: Contents, draw: Draws): OreRock {
   const { lot, between, anyway } = draw;
-  const { x, z } = index < ROCKS_A_DAY ? around(index, 36, draw) : beyond(index, draw);
+  const rare = index === RARE_ROCK.ring;
+  const { x, z } = rare ? around(RARE_GAP, 52, draw) : index < ROCKS_A_DAY ? around(index, 36, draw) : beyond(index, draw);
   const rock: OreRock = {
     index,
     name,
-    radius: between(5.6, 8),
+    radius: rare ? between(4.6, 5.6) : between(5.6, 8),
     at: { x, y: between(-6, 3), z },
     axis: anyway(),
     turnS: between(120, 220) * (lot() % 2 ? 1 : -1),
@@ -333,7 +382,7 @@ function rockOf({ index, name, seams }: Contents, draw: Draws): OreRock {
 /** One of the moon's. */
 function boulderOf({ index, name, seams }: Contents, draw: Draws): OreRock {
   const { between, anyway } = draw;
-  const { x, z } = around(index, 42, draw);
+  const { x, z } = index === RARE_ROCK.moon ? around(FIRST.moon + RARE_GAP, 58, draw) : around(index, 42, draw);
   const radius = 5.5 + 0.85 * seams.length + between(-0.25, 0.25);
   const rock: OreRock = {
     index,

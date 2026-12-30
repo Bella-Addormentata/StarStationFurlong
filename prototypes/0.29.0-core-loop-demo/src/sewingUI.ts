@@ -24,7 +24,7 @@ import { createCutting, createStitching, nextOf, type Cutting, type Next, type S
 import { MAT_AT, STITCH_AT, TOP, type SewingTop } from './sewingBuild';
 import { MAT } from './sewingPaint';
 import { sewingAt, type OnBench } from './sewingDoc';
-import { asLastTime, callOffSewing, cutOut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing } from './sewingHere';
+import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
 import { sewRefusal, sewingPanelHtml, workBarHtml } from './sewingPanel';
 import { skillLevel } from './skillsHere';
 
@@ -92,7 +92,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
   let pointer: number | null = null;
   const own = (): OnBench | null => {
     const on = ownAt(itemId);
-    return on && nextOf(on.sewing, on.stage) ? on : null;
+    return on && !on.stage.cutter && nextOf(on.sewing, on.stage) ? on : null;
   };
   function takeUp(on: OnBench): void {
     const next = nextOf(on.sewing, on.stage)!;
@@ -232,7 +232,9 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
     } else if (what === 'again') {
       const on = own();
       if (asLastTime(itemId, find)) noteSewn(on);
-    } else if (what === 'later') deviceFocus.release();
+    } else if (what === 'cutter') letCut(itemId);
+    else if (what === 'hand') stopCutter(itemId);
+    else if (what === 'later') deviceFocus.release();
     else if (what === 'more') sewn = null;
     else if (what === 'wear' && sewn) {
       notOn = await putOn(sewn.id);
@@ -266,7 +268,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
           const rolls = on ? [] : rollsHere().map((crate) => ({ id: crate.id, knit: boxOf(crate)!.knit! }));
           if (!rolls.some(({ id }) => id === roll)) roll = rolls[0]?.id ?? null;
           return sewingPanelHtml({
-            on, own: !!on && ownAt(itemId) !== null, blocked: sewingBlocked(itemId), mayStop: !!on && mayCallOffSewing(on.sewing, editsRoom()), sure,
+            on, own: !!on && ownAt(itemId) !== null, now: Date.now(), blocked: sewingBlocked(itemId), mayStop: !!on && mayCallOffSewing(on.sewing, editsRoom()), sure,
             rolls, roll, cuts, sewn: sewn?.garment ?? null, notOn, level: skillLevel('tailoring'), refused, picture,
           });
         },
@@ -275,7 +277,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
       showBar = showLive(bar, {
         html() {
           const on = own();
-          return on ? workBarHtml(on, { lost: work?.cutting?.lost ?? false, begun: work?.cutting?.from != null, again: lastTime(on.sewing.cut) !== null, sure }) : '';
+          return on ? workBarHtml(on, { lost: work?.cutting?.lost ?? false, begun: work?.cutting?.from != null, again: lastTime(on.sewing.cut) !== null, cutter: freeCutters().length > 0, sure }) : '';
         },
         press,
       });

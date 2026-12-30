@@ -11462,11 +11462,18 @@ ${err.toString()}`);
     { kind: "copper", name: "copper ore", color: 3133580, css: "#5fdca6", site: "ring" },
     { kind: "anorthite", name: "anorthite", color: 11832575, css: "#cdb4ff", site: "moon" },
     { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" },
-    { kind: "cotton", name: "cotton", color: 16183780, css: "#efe6d2" }
+    { kind: "cotton", name: "cotton", color: 16183780, css: "#efe6d2" },
+    // The bloom on cobalt ore is crimson; willemite is a stone of zinc that glows green.
+    { kind: "cobalt", name: "cobalt ore", color: 14696575, css: "#ff86b4", site: "ring", rare: true },
+    { kind: "gold", name: "gold", color: 16764735, css: "#ffdf70", site: "ring", rare: true },
+    { kind: "willemite", name: "willemite", color: 5111658, css: "#8dff9c", site: "moon", rare: true }
   ];
   var DUG = ORES.filter((ore) => ore.site !== void 0);
+  var RARE = DUG.filter((ore) => ore.rare === true);
+  var MINED = DUG.filter((ore) => !ore.rare);
+  var isRare = (kind) => RARE.some((ore) => ore.kind === kind);
   function noOre() {
-    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0 };
+    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
   }
   function eachOre(of) {
     const out = noOre();
@@ -11494,9 +11501,10 @@ ${err.toString()}`);
     return Object.values(ore).reduce((sum, n) => sum + n, 0);
   }
   var MAX_COUNT = 1e6;
+  var MOST_KINDS = 64;
   function asOreCount(value, most = MAX_COUNT) {
     if (typeof value !== "object" || value === null) return null;
-    const counts = Object.entries(value).slice(0, 16).filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= most);
+    const counts = Object.entries(value).slice(0, MOST_KINDS).filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= most);
     return { ...noOre(), ...Object.fromEntries(counts) };
   }
 
@@ -11574,7 +11582,10 @@ ${err.toString()}`);
     { id: "ochre", name: "OCHRE", color: 14260794, ores: ["iron", "anorthite"] },
     { id: "green", name: "VERDIGRIS", color: 5217150, ores: ["copper"] },
     { id: "blue", name: "EGYPTIAN BLUE", color: 3105461, ores: ["silica", "copper", "anorthite"] },
-    { id: "black", name: "SOOT BLACK", color: 2828848, ores: [], co2: 1 }
+    { id: "black", name: "SOOT BLACK", color: 2828848, ores: [], co2: 1 },
+    { id: "violet", name: "COBALT VIOLET", color: 8077240, ores: ["cobalt"] },
+    { id: "gold", name: "GOLD THREAD", color: 14263851, ores: ["gold"], look: "glitters" },
+    { id: "glow", name: "GLOWING GREEN", color: 7208842, ores: ["willemite"], look: "glows" }
   ];
   var isDye = (id2) => DYES.some((dye) => dye.id === id2);
   var blank = () => new Uint8Array(STITCHES);
@@ -11773,6 +11784,25 @@ ${err.toString()}`);
     "The Sorbet",
     "Cold Potato"
   ];
+  var RARE_DAY = 20819;
+  var WEEK = 7;
+  var RARE_SEAMS = [0, 1];
+  var RARE_UNITS = { min: 3, max: 6 };
+  var RARE_LOTS = 200;
+  var RARE_NAMES = [
+    "Lucky Clover",
+    "Magpie Nest",
+    "Crown Jewel",
+    "Fairy Ring",
+    "Pirate Tooth",
+    "The Heirloom",
+    "Dragon Egg",
+    "Four-Leaf Moss",
+    "Wishing Well",
+    "Peacock",
+    "Birthday Cake",
+    "The Trinket"
+  ];
   var MOON_MAKES = [5, 5, 4, 4, 3, 3].map((seams) => Array.from({ length: seams }, () => "anorthite"));
   var FIRST = { ring: 0, moon: 10 };
   var NAMES = {
@@ -11867,7 +11897,27 @@ ${err.toString()}`);
   function contentsOf(day, site) {
     const makes = site === "moon" ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
     const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
-    return site === "ring" && day >= ICE_DAY ? [...rocks, ...filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)))] : rocks;
+    const ice = site === "ring" && day >= ICE_DAY ? filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS))) : [];
+    return [...rocks, ...ice, ...rareAt(day, site)];
+  }
+  function rareOn(day) {
+    const since = day - RARE_DAY;
+    const week = Math.floor(since / WEEK);
+    if (since < 0 || since % WEEK !== lots(seedOf(week, RARE_LOTS))() % WEEK) return null;
+    const { kind, site } = shuffled(RARE, lots(seedOf(Math.floor(week / RARE.length), RARE_LOTS + 1)))[week % RARE.length];
+    return { ore: kind, site };
+  }
+  var RARE_ROCK = { ring: ROCKS_A_DAY + ICE_MAKES.length, moon: FIRST.moon + MOON_MAKES.length };
+  function rareAt(day, site) {
+    const rare = rareOn(day);
+    if (rare?.site !== site) return [];
+    const lot = lots(seedOf(day, RARE_LOTS + 2));
+    const index = RARE_ROCK[site];
+    return [{
+      index,
+      name: RARE_NAMES[lot() % RARE_NAMES.length],
+      seams: RARE_SEAMS.map((seam) => ({ id: `${index}:${seam}`, ore: rare.ore, units: RARE_UNITS.min + lot() % (RARE_UNITS.max - RARE_UNITS.min + 1) }))
+    }];
   }
   function seamsOfDay(day, site) {
     return contentsOf(day, site).flatMap(({ seams }) => seams);
@@ -13570,7 +13620,7 @@ ${err.toString()}`);
     const c = value;
     const config = c?.routine === "disassemble" ? { script: c.script, parked: c.parked, routine: "build" } : value;
     if (!isRobotConfig(config)) return null;
-    if (config.ore === void 0 || DUG.some((o) => o.kind === config.ore)) return config;
+    if (config.ore === void 0 || MINED.some((o) => o.kind === config.ore)) return config;
     const { ore: _, ...rest } = config;
     return rest;
   }
@@ -18131,7 +18181,7 @@ ${err.toString()}`);
     };
     const hasOre = (r, id2) => {
       const s = rocks.seams.get(id2 ?? "");
-      return s !== void 0 && (r.ore ? s.ore === r.ore : s.ore !== "ice") && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
+      return s !== void 0 && (r.ore ? s.ore === r.ore : s.ore !== "ice" && !isRare(s.ore)) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
     };
     const seamFor = (r) => {
       if (hasOre(r, r.at)) return r.at;
@@ -18245,7 +18295,7 @@ ${err.toString()}`);
     const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits2(units));
     const robot = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
     if (r.gone === true) robot.gone = true;
-    if (DUG.some((o) => o.kind === r.ore)) robot.ore = r.ore;
+    if (MINED.some((o) => o.kind === r.ore)) robot.ore = r.ore;
     if (typeof r.at === "string" && SEAM.test(r.at)) robot.at = r.at;
     return robot;
   }

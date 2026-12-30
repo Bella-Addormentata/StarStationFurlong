@@ -46,6 +46,7 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'workbench', name: 'a workbench', icon: '🛠️', does: 'Makes machines out of building materials.', needs: of(4, 2, 0, 0), hours: 4, at: ['workbench', 'workshop'], level: 0, teaches: 40 },
   { makes: 'knitting-machine', name: 'a knitting machine', icon: '🧶', does: 'Knits fabric out of cotton, after a pattern of yours.', needs: of(2, 2, 0, 3), hours: 5, at: ['workbench'], level: 20, teaches: 60 },
   { makes: 'sewing-bench', name: 'a sewing bench', icon: '✂️', does: 'Fabric is cut there and sewn into clothes.', needs: of(3, 1, 0, 1), hours: 3, at: ['workbench'], level: 0, teaches: 40 },
+  { makes: 'fabric-cutter', name: 'a fabric cutter', icon: '⚙️', does: 'Cuts the pieces of a garment out by itself, along their lines.', needs: of(3, 2, 0, 5), hours: 6, at: ['workbench'], level: 30, teaches: 80 },
   { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'], level: 0, teaches: 50 },
   { makes: 'ore-cutter', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
   { makes: 'workshop', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'], level: 50, teaches: 100 },

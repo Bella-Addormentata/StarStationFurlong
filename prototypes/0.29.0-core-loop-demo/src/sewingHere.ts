@@ -24,8 +24,8 @@ import { getIdentityPub } from './keypair';
 import { noMaterials } from './moduleBuild';
 import { buildRoomId } from './moduleBuildDoc';
 import { bayWith } from './racksHere';
-import { garmentOf, nextOf, seamsOf, steadied, type Sewing, type Stage } from './sewing';
-import { noteSewing, noteStage, sewingAt, sewings, type OnBench } from './sewingDoc';
+import { cutBy, garmentOf, nextOf, seamsOf, steadied, stopped, type Sewing, type Stage } from './sewing';
+import { cuttingAt, noteSewing, noteStage, sewingAt, sewings, type OnBench } from './sewingDoc';
 import { learn, skillLevel } from './skillsHere';
 import { noteAtRack } from './warehouseHere';
 
@@ -74,7 +74,7 @@ const asItWas = (edges: Edges, id: PieceId): Edges => (edges[id] && edges[id].le
 /** A piece is cut out: `edge` is how far off the line that was (sewing.ts Cutting). */
 export function cutOut(bench: string, id: PieceId, edge: readonly number[]): void {
   const on = ownAt(bench);
-  const next = on && nextOf(on.sewing, on.stage);
+  const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
   if (!on || !next || !('cut' in next) || next.cut !== id) return;
   const had = hand.get(bench);
   hand.set(bench, { at: on.sewing.at, edges: { ...(had?.at === on.sewing.at && had.edges), [id]: edge } });
@@ -89,11 +89,28 @@ export function sewSeam(bench: string, find: FindSpot): void {
   finishTo(bench, on, { ...on.stage, sewn: on.stage.sewn + 1 }, find);
 }
 
+/** ⚙️ The FABRIC CUTTERS in this room that are at nothing. */
+export const freeCutters = (): string[] => [...readAllFurniture()].filter(([id, { kind }]) => kind === 'fabric-cutter' && !cuttingAt(id)).map(([id]) => id);
+
+/** Have one of them cut out all the pieces that are left of what is on this bench. False if none can. */
+export function letCut(bench: string, cutter = freeCutters()[0], now = Date.now()): boolean {
+  const on = ownAt(bench);
+  const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
+  if (!on || !next || !('cut' in next) || !cutter || !freeCutters().includes(cutter)) return false;
+  noteStage(bench, { ...on.stage, cutter: { id: cutter, at: now } });
+  return true;
+}
+/** Have it stop: what it has cut out by then is. */
+export function stopCutter(bench: string, now = Date.now()): void {
+  const on = sewingAt(bench);
+  if (on?.stage.cutter) noteStage(bench, stopped(on.sewing, on.stage, now));
+}
+
 /** All that is left to do, just as they did it the last time. False if they never have. */
 export function asLastTime(bench: string, find: FindSpot): boolean {
   const on = ownAt(bench);
   const edges = on && lastTime(on.sewing.cut);
-  if (!on || !edges) return false;
+  if (!on || !edges || on.stage.cutter) return false;
   const { shape } = on.sewing.cut;
   const left = piecesOf(shape).filter((id) => !on.stage.cut.includes(id));
   finishTo(bench, on, { ...on.stage, cut: piecesOf(shape), edges: Object.assign({}, on.stage.edges, ...left.map((id) => asItWas(edges, id))), sewn: seamsOf(shape).length }, find);
@@ -110,7 +127,8 @@ function finishTo(bench: string, { sewing }: OnBench, stage: Stage, find: FindSp
     const had = hand.get(bench);
     if (had?.at === sewing.at && piecesOf(sewing.cut.shape).every((id) => had.edges[id])) rememberHand(sewing.cut, had.edges);
     hand.delete(bench);
-    learn('tailoring', piecesOf(sewing.cut.shape).length + seamsOf(sewing.cut.shape).length, TEACHES);
+    // (What a machine has cut teaches nobody.)
+    learn('tailoring', Object.keys(stage.edges).length + seamsOf(sewing.cut.shape).length, TEACHES);
     boxOut(bench, { sewing, stage }, find);
   });
 }
@@ -135,9 +153,10 @@ function boxOut(bench: string, { sewing, stage }: OnBench, find: FindSpot): stri
 
 /** Call it off. (Where there is no floor for its box, that is one that was put away: whose it is gets it from the PACK page of
  *  their phone.) */
-export function callOffSewing(bench: string, find: FindSpot): void {
-  const on = roomStateHere() ? sewingAt(bench) : null;
-  if (!on) return;
+export function callOffSewing(bench: string, find: FindSpot, now = Date.now()): void {
+  const had = roomStateHere() ? sewingAt(bench) : null;
+  if (!had) return;
+  const on = { ...had, stage: stopped(had.sewing, had.stage, now) };
   hand.delete(bench);
   if (!boxOut(bench, on, find)) return;
   // (That it is no whole roll any more is to be on it all the same.)
@@ -156,13 +175,15 @@ let blocked: ReadonlyMap<string, string> = new Map();
 export const sewingBlocked = (bench: string): string | null => blocked.get(bench) ?? null;
 
 /** Put down what is done, and what was on a bench that is gone, once a second (main.ts). `find`: free floor beside a bench. */
-export function tendSewing(find: (bench: string) => FindSpot): void {
+export function tendSewing(find: (bench: string) => FindSpot, now = Date.now()): void {
   if (!roomStateHere() || buildRoomId() === '') return;
   const why = new Map<string, string>();
   for (const [bench, on] of sewings()) {
     // (Its roll stands here after all: somebody who was out of touch had moved it, or made something else of it.)
     if (crateOf(on.sewing.roll)?.stands) noteSewing(bench, null);
-    else if (!isBench(bench)) callOffSewing(bench, find(bench));
+    else if (!isBench(bench)) callOffSewing(bench, find(bench), now);
+    // ⚙️ A machine is done with it, or is gone.
+    else if (on.stage.cutter && (!cutBy(on.sewing, on.stage, now)?.now || readAllFurniture().get(on.stage.cutter.id)?.kind !== 'fabric-cutter')) stopCutter(bench, now);
     else if (!nextOf(on.sewing, on.stage)) {
       const not = boxOut(bench, on, find(bench));
       if (not) why.set(bench, not);

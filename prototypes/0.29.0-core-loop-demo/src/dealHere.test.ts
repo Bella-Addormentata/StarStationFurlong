@@ -728,7 +728,7 @@ describe('what it went for', () => {
     await ben.buy(crate, 6);
     const sales = ben.rooms.get('store')!.getMap<object>('sales');
     const [[key, deal]] = [...sales.entries()];
-    const wrong = [{ units: 7 }, { cost: 4 }, { good: 'ice' }, { against: 'ice' }, { against: 'gold' }, { units: 0 }];
+    const wrong = [{ units: 7 }, { cost: 4 }, { good: 'ice' }, { against: 'ice' }, { against: 'silver' }, { units: 0 }];
     sales.delete(key);
     wrong.forEach((of, n) => sales.set(`${ann.key}:${id}:-------${n}`, { ...deal, ...of }));
     sales.set(`${ann.key}:${'b'.repeat(12)}:12345678`, deal);

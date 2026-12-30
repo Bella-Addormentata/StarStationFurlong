@@ -39,7 +39,7 @@ import { placedFurnitureIn } from './furnitureDoc';
 import { laborMsFor } from './labor';
 import { isMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { DUG } from './ore';
+import { MINED } from './ore';
 import type { DugKind } from './ore';
 import { movedScript } from './roomShift';
 
@@ -159,7 +159,7 @@ function asRobotConfig(value: unknown): RobotConfig | null {
   const c = value as (Omit<RobotConfig, 'routine'> & { routine?: unknown }) | null | undefined;
   const config = c?.routine === 'disassemble' ? { script: c.script, parked: c.parked, routine: 'build' } : value;
   if (!isRobotConfig(config)) return null;
-  if (config.ore === undefined || DUG.some((o) => o.kind === config.ore)) return config;
+  if (config.ore === undefined || MINED.some((o) => o.kind === config.ore)) return config;
   const { ore: _, ...rest } = config;
   return rest;
 }

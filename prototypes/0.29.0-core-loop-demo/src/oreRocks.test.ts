@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { moduleBill } from './moduleSize';
+import { RARE, isRare } from './ore';
 import {
-  CRYSTALS, ROCK_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRocksAt, rockDay,
+  CRYSTALS, RARE_DAY, ROCK_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRare, nextRocksAt, rareOn, rockDay,
   rocksOfDay, seamOn, seamsOfDay, stretchOf, surfaceAt, tumbleAt,
 } from './oreRocks';
 import type { OreRock } from './oreRocks';
@@ -18,6 +19,7 @@ const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, FIRST_IC
 const SITES: DigSite[] = ['ring', 'moon'];
 const total = (seams: ReturnType<typeof seamsOfDay>): number => seams.reduce((n, s) => n + s.units, 0);
 /** At the Ring. */
+const common = (seams: ReturnType<typeof seamsOfDay>): ReturnType<typeof seamsOfDay> => seams.filter((s) => !isRare(s.ore));
 const yieldOf = (day: number, ore: string): number => total(seamsOfDay(day, 'ring').filter((s) => s.ore === ore));
 const inThem = (day: number, site: DigSite): string[] => (
   rocksOfDay(day, site).map((r) => `${r.name}: ${r.seams.map((s) => `${s.ore} ${s.units}`).join(', ')}`)
@@ -109,7 +111,7 @@ describe("the day's rocks", () => {
     const days = 3653;
     let ice = 0;
     for (let day = FIRST_ICE; day < FIRST_ICE + days; day++) {
-      const seams = seamsOfDay(day, 'ring');
+      const seams = common(seamsOfDay(day, 'ring'));
       expect(seams.filter((s) => s.ore === 'ice').map((s) => s.id)).toEqual(seams.slice(-7).map((s) => s.id));
       expect(new Set(seams.slice(-7).map((s) => s.id.split(':')[0]))).toEqual(new Set(['6', '7']));
       // A pool takes 30.
@@ -187,7 +189,7 @@ describe("the day's rocks", () => {
     const days = 3653;
     let units = 0;
     for (let day = LAST_BEFORE_COPPER; day < LAST_BEFORE_COPPER + days; day++) {
-      const seams = seamsOfDay(day, 'moon');
+      const seams = common(seamsOfDay(day, 'moon'));
       expect(new Set(seams.map((s) => s.ore))).toEqual(new Set(['anorthite']));
       expect(total(seams)).toBeGreaterThan(1.5 * plates);
       units += total(seams);
@@ -195,10 +197,65 @@ describe("the day's rocks", () => {
     expect(units / days / plates).toBeGreaterThan(2.1);
     expect(units / days / plates).toBeLessThan(2.4);
   });
+
+  it('have a rare one among them one day a week, and each of the three kinds once in three weeks', () => {
+    expect(rockDay(Date.UTC(2027, 0, 1))).toBe(RARE_DAY);
+    for (let day = RARE_DAY - 60; day < RARE_DAY; day++) expect(rareOn(day)).toBeNull();
+    const weekdays = new Set<number>();
+    for (let first = RARE_DAY; first < RARE_DAY + 21 * 100; first += 21) {
+      const found = Array.from({ length: 21 }, (_, i) => first + i).filter((day) => rareOn(day));
+      expect(found.map((day) => Math.floor((day - first) / 7))).toEqual([0, 1, 2]);
+      expect(new Set(found.map((day) => rareOn(day)!.ore)).size).toBe(3);
+      for (const day of found) {
+        weekdays.add(day % 7);
+        const { ore, site } = rareOn(day)!;
+        expect(site).toBe(RARE.find(({ kind }) => kind === ore)!.site);
+        for (const at of SITES) {
+          const there = seamsOfDay(day, at).filter((s) => isRare(s.ore));
+          expect(there.map((s) => [s.id, s.ore])).toEqual(at !== site ? [] : [0, 1].map((seam) => [`${site === 'ring' ? 8 : 16}:${seam}`, ore]));
+          for (const s of there) expect(s.units >= 3 && s.units <= 6).toBe(true);
+          if (at === site) expect(seamOn(day, there[0].id)).toEqual({ ore, rock: rocksOfDay(day, site).at(-1)!.name });
+        }
+      }
+    }
+    // (Not always on the same day of the week: whoever plays on Saturdays only gets some, too.)
+    expect(weekdays.size).toBe(7);
+  });
+
+  it('have the others as they would be without that', () => {
+    const [ring, moon] = [nextRare(RARE_DAY, 'gold').day, nextRare(RARE_DAY, 'willemite').day];
+    expect(inThem(ring, 'ring')).toHaveLength(9);
+    expect(inThem(moon, 'moon')).toHaveLength(7);
+    // Pinned, as all of them are.
+    const calendar: string[] = [];
+    for (let day = RARE_DAY; calendar.length < 6; day++) {
+      const rare = nextRare(day);
+      day = rare.day;
+      calendar.push(`${new Date(day * ROCK_DAY_MS).toISOString().slice(0, 10)} ${rare.site}: ${inThem(day, rare.site).at(-1)}`);
+    }
+    expect(calendar).toEqual([
+      '2027-01-05 moon: Crown Jewel: willemite 5, willemite 3',
+      '2027-01-13 ring: The Heirloom: cobalt 6, cobalt 5',
+      '2027-01-19 ring: Crown Jewel: gold 3, gold 6',
+      '2027-01-22 moon: Magpie Nest: willemite 6, willemite 4',
+      '2027-02-01 ring: Fairy Ring: gold 4, gold 6',
+      '2027-02-06 ring: Dragon Egg: cobalt 4, cobalt 5',
+    ]);
+  });
+
+  it('are found by whoever looks for the next rare one: today is one of the days', () => {
+    const { day, ore } = nextRare(0);
+    expect(day).toBeGreaterThanOrEqual(RARE_DAY);
+    expect(nextRare(day)).toEqual({ day, ...rareOn(day)! });
+    expect(nextRare(day + 1).day).toBeGreaterThan(day);
+    expect(nextRare(day + 1, ore).day - day).toBeGreaterThan(7);
+    expect(nextRare(day + 1, ore).day - day).toBeLessThan(42);
+  });
 });
 
 describe('a rock', () => {
-  const fieldsAt = (site: DigSite): OreRock[][] => Array.from({ length: 60 }, (_, i) => rocksOfDay(20_800 + i, site));
+  // (Two months, so rare ones are among them.)
+  const fieldsAt = (site: DigSite): OreRock[][] => Array.from({ length: 60 }, (_, i) => rocksOfDay(20_810 + i, site));
   const [atRing, onMoon] = SITES.map(fieldsAt);
   const fields = [...atRing, ...onMoon];
   const rocks = fields.flat();

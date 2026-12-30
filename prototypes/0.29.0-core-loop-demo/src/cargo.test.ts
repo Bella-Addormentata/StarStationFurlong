@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { CARGO, asCargo, cargoList, cargoName, partsIn, unitsOf } from './cargo';
 import { MATERIALS, noMaterials } from './moduleBuild';
-import { ORES, noOre, oreOf, oreTotal } from './ore';
+import { FLUIDS } from './gasCan';
+import { ORES, asOreCount, noOre, oreOf, oreTotal } from './ore';
 
 describe('what can lie in a crate', () => {
   it('is every ore, and every building material, each under a name of its own', () => {
@@ -20,6 +21,13 @@ describe('what can lie in a crate', () => {
     expect(cargoList({ ...oreOf({ iron: 12 }), beam: 8, pipe: 1 })).toBe('12 iron ore, 8 steel beams and 1 copper pipe');
     expect([cargoList(noOre()), cargoList({ ...noOre(), beam: 0 })]).toEqual(['', '']);
     expect([unitsOf({ ...noOre(), beam: 3 }, 'beam'), unitsOf(noOre(), 'beam')]).toEqual([3, 0]);
+  });
+
+  it('is all still there as it is read from a record, whoever has some of every kind in one', () => {
+    const all = Object.fromEntries([...CARGO, ...FLUIDS].map(({ kind }, i) => [kind, i + 1]));
+    expect(asOreCount(all)).toEqual(all);
+    // And so is what only a later game knows.
+    expect(asOreCount({ ...all, tin: 9 })).toEqual({ ...all, tin: 9 });
   });
 
   it('is of a room’s building materials what it was before, and no ore', () => {

@@ -3287,7 +3287,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // knittingAt reads what a KNITTING MACHINE is at.
       './knittingDoc': ['knittingAt'],
       // sewingAt reads what is on a SEWING BENCH.
-      './sewingDoc': ['sewingAt'],
+      './sewingDoc': ['cuttingAt', 'sewingAt'],
       './moduleBuildDoc': ['doorHeldBy', 'makeBuilds'],
       // routeKeeps reads the ship's route, its tanks and the pieces in the room.
       './routeKeeps': ['routeKeeps'],

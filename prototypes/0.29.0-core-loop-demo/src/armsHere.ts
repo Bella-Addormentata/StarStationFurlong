@@ -30,7 +30,7 @@ import { loadWithFare } from './gasCan';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { knittingAt } from './knittingDoc';
-import { sewingAt } from './sewingDoc';
+import { cuttingAt, sewingAt } from './sewingDoc';
 import { buildRoomId, makeBuilds } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { lessOre, noOre, oreTotal } from './ore';
@@ -115,7 +115,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
-  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || knittingAt(id) || sewingAt(id)) return 'making';
+  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || knittingAt(id) || sewingAt(id) || cuttingAt(id)) return 'making';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

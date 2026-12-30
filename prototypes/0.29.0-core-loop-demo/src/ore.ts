@@ -5,6 +5,8 @@
  * rocks into the same pack, but it is no ore: nothing is built from it, it
  * melts into a module's water (water.ts). 🧶 And so is cotton, which grows on a plant rack
  * (plants.ts) and goes into the same pack: a knitting machine makes fabric of it (knit.ts).
+ * 🌟 Three of them are rare: a rock with one of those in it comes about once a week, and only
+ * players dig them (oreRocks.ts rareOn). Yarn is dyed with them, in colours that nothing else gives.
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -15,8 +17,10 @@
 
 import type { DigSite } from './stations';
 
+/** 🌟 What there is only now and then. */
+export type RareKind = 'cobalt' | 'gold' | 'willemite';
 /** What there is in the rocks… */
-export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice';
+export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice' | RareKind;
 /** …and all that goes into a pack. */
 export type OreKind = DugKind | 'cotton';
 
@@ -31,6 +35,7 @@ export interface OreInfo {
   css: string;
   /** Where it is dug: nowhere, for what grows. */
   site?: DigSite;
+  rare?: true;
 }
 
 export const ORES: readonly OreInfo[] = [
@@ -40,10 +45,18 @@ export const ORES: readonly OreInfo[] = [
   { kind: 'anorthite', name: 'anorthite', color: 0xb48cff, css: '#cdb4ff', site: 'moon' },
   { kind: 'ice', name: 'ice', color: 0x6fb4ff, css: '#f2faff', site: 'ring' },
   { kind: 'cotton', name: 'cotton', color: 0xf6f1e4, css: '#efe6d2' },
+  // The bloom on cobalt ore is crimson; willemite is a stone of zinc that glows green.
+  { kind: 'cobalt', name: 'cobalt ore', color: 0xe0407f, css: '#ff86b4', site: 'ring', rare: true },
+  { kind: 'gold', name: 'gold', color: 0xffcf3f, css: '#ffdf70', site: 'ring', rare: true },
+  { kind: 'willemite', name: 'willemite', color: 0x4dff6a, css: '#8dff9c', site: 'moon', rare: true },
 ];
 
 /** ⛏️ Those of them that are dug. */
 export const DUG = ORES.filter((ore): ore is OreInfo & { kind: DugKind; site: DigSite } => ore.site !== undefined);
+/** 🌟 Those that are rare, ⚙️ and those that robots dig: the others. */
+export const RARE = DUG.filter((ore): ore is (typeof DUG)[number] & { kind: RareKind } => ore.rare === true);
+export const MINED = DUG.filter((ore) => !ore.rare);
+export const isRare = (kind: OreKind): kind is RareKind => RARE.some((ore) => ore.kind === kind);
 
 export function oreInfo(kind: DugKind): (typeof DUG)[number];
 export function oreInfo(kind: OreKind): OreInfo;
@@ -52,7 +65,7 @@ export function oreInfo(kind: OreKind): OreInfo {
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0 };
+  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
 }
 
 /** A count of just these. */
@@ -136,13 +149,15 @@ export function lumpsOf(ore: OreCount, most: number, limit: number): OreKind[] {
   });
 }
 
-/** What there is to dig at a site: "iron ore, silica and copper ore". */
+/** What there is to dig at a site on any day: "iron ore, silica and copper ore". */
 export function oresAt(site: DigSite): string {
-  return listed(ORES.filter((o) => o.site === site).map((o) => o.name));
+  return listed(MINED.filter((o) => o.site === site).map((o) => o.name));
 }
 
 /** Most of one ore a count may say. */
 const MAX_COUNT = 1_000_000;
+/** Most kinds in it: far more than there are of all that goes into a crate (cargo.ts). */
+const MOST_KINDS = 64;
 
 /** A count of ore out of a record: whole numbers up to `most`, none for a kind it
  *  leaves out, and null for anything else. A kind this version doesn't know stays in
@@ -150,7 +165,7 @@ const MAX_COUNT = 1_000_000;
  *  object has anyway (`constructor`). */
 export function asOreCount(value: unknown, most = MAX_COUNT): OreCount | null {
   if (typeof value !== 'object' || value === null) return null;
-  const counts = Object.entries(value).slice(0, 16)
+  const counts = Object.entries(value).slice(0, MOST_KINDS)
     .filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= most);
   return { ...noOre(), ...Object.fromEntries(counts) };
 }

@@ -43,6 +43,7 @@ export type GoodKind = CargoKind | Fluid;
  *  others as short as they can still be read. (No company may have one of these.) */
 const CODES: Record<GoodKind, string> = {
   iron: 'FE-ORE', silica: 'SIO2', copper: 'CU-ORE', anorthite: 'ANOR', ice: 'ICE', cotton: 'COTTON',
+  cobalt: 'CO-ORE', gold: 'AU-ORE', willemite: 'WILLEM',
   beam: 'BEAM', plate: 'PLATE', insulation: 'INSUL', pipe: 'PIPE',
   hydrogen: 'H2', oxygen: 'O2', water: 'H2O', carbondioxide: 'CO2',
 };

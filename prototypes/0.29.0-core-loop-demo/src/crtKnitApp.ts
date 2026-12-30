@@ -17,9 +17,10 @@ import type { LocalPoint } from './crtMapsApp';
 import { me } from './cratesHere';
 import { DYES, KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, dyeOf, dyesOf, isPurl, takesOf, yarnOf, type Dye, type Start, type Stitches, type YarnNo } from './knit';
 import { TOOLS, createKnitEditor, type KnitEditor } from './knitEditor';
-import { colorsOf, paintFabric } from './knitPaint';
+import { looksOf, paintFabric } from './knitPaint';
 import { dropKnit, keepKnit, keptKnits } from './knitsHere';
-import { listed, oreInfo, type DugKind } from './ore';
+import { isRare, listed, oreInfo, type DugKind } from './ore';
+import { rareWhere } from './rareWords';
 import { drawPixelText } from './pixelFont';
 
 export interface CrtKnitDeps {
@@ -84,6 +85,12 @@ const oresIn = (ores: Array<[DugKind, number]>, co2: number): string[] => [...or
 /** What dyes a yarn: "1 IRON ORE". */
 export const dyeWord = ({ ores, co2 = 0 }: Dye): string => listed(oresIn(ores.map((kind) => [kind, 1]), co2)).toUpperCase() || 'NOTHING MORE';
 
+/** …with its name, and where there is some of that, if it is rare. */
+export function aboutDye(dye: Dye, now: number): string {
+  const rare = dye.ores.find(isRare);
+  return `${dye.name}: ${dyeWord(dye)}${rare ? `, ${rareWhere(rare, now).toUpperCase()}` : ''}`;
+}
+
 /** What a machine takes for it, a line each: 4 COTTON, 1 IRON ORE, 1 CO₂. */
 export function takesWords({ cotton, ores, co2 }: ReturnType<typeof takesOf>): string[] {
   return [`${cotton} cotton`, ...oresIn(Object.entries(ores) as Array<[DugKind, number]>, co2)].map((word) => word.toUpperCase());
@@ -94,7 +101,9 @@ export function takesWords({ cotton, ores, co2 }: ReturnType<typeof takesOf>): s
 const CSS = `
 .crtk-yarn { display: flex; align-items: center; gap: 8px; }
 .crtk-yarn i, .crtk-dye i { flex: none; width: 18px; height: 14px; border: 1px solid ${AMBER.black}; box-shadow: 0 0 0 1px ${AMBER.mid}; }
-.crtk-pane .row .crtk-dye { padding: 4px; }
+.crtk-yarn + .crtk-yarn { margin-top: -3px; }
+.crtk-pane .row .crtk-dye { padding: 2px; }
+.crtk-dye i { width: 13px; }
 .crtk-dye { display: flex; }
 .crtk-pane .row.repeat { flex-wrap: nowrap; }
 .crtk-pane .row.repeat .crtd-btn { flex: 1; padding: 2px 0; text-align: center; }
@@ -240,10 +249,10 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
     }
     const dye = dyeOf(edit.yarns[edit.yarn]);
     dyeTitle.textContent = `YARN ${edit.yarn + 1} IS`;
-    dyeWords.textContent = `${dye.name}: ${dyeWord(dye)}`;
+    dyeWords.textContent = aboutDye(dye, Date.now());
     for (const { dye: one, b } of dyes) b.classList.toggle('on', one === dye);
     takes.textContent = takesWords(takesOf(edit.knit(me()))).join('\n');
-    paintFabric(preview, edit.stitches, colorsOf(edit.yarns));
+    paintFabric(preview, edit.stitches, looksOf(edit.yarns));
     drawGrid();
     showStatus();
     deps.onPicture();

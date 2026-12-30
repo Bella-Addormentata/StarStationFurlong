@@ -259,6 +259,7 @@ import type { DugKind } from './ore';
 import { emptyHopper } from './oreHaul';
 import { packRoom, readPack, subscribePack } from './orePack';
 import { rockDay, seamOn } from './oreRocks';
+import { rareAtSite } from './rareWords';
 import type { ShipStay } from './robotDig';
 import { subscribeCrates } from './cratesDoc';
 import { diggerAt, digDoc, fullAt, shipLoad, subscribeRobotDig, tendRobotDig } from './robotDigDoc';
@@ -385,7 +386,7 @@ const inShort = (names: readonly string[]): string => (names.length > 2 ? `${nam
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'knittingMachine' | 'sewingBench' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -2164,7 +2165,7 @@ export function cargoLeft(): number {
  *  ore to dig; '' for any other place. */
 function siteNote(id: string | undefined): string {
   const site = digSite(id);
-  return site ? `There is ${oresAt(site)} to dig there with an ore cutter. Keep ${SITES[site].fuel} fuel for the flight back.` : '';
+  return site ? `There is ${oresAt(site)} to dig there with an ore cutter. Keep ${SITES[site].fuel} fuel for the flight back. ${rareAtSite(site, Date.now())}` : '';
 }
 
 /** A place as the helm names it. A station that dropped out of the directory

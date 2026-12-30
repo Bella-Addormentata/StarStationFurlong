@@ -63,7 +63,7 @@ describe('ASSEMBLY', () => {
     expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
     // Nobody's first steps go by luck.
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
-      ['cargo-rack', 0], ['workbench', 0], ['knitting-machine', 20], ['sewing-bench', 0], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50], ['a robot', 30],
+      ['cargo-rack', 0], ['workbench', 0], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50], ['a robot', 30],
     ]);
   });
 

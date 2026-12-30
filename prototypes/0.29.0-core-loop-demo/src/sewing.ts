@@ -31,6 +31,8 @@ export interface Stage {
   cut: PieceId[];
   edges: Partial<Record<PieceId, readonly number[]>>;
   sewn: number;
+  /** ⚙️ A FABRIC CUTTER is at the other pieces, since then, ms (cutBy). */
+  cutter?: { id: string; at: number };
 }
 export const noStage = (at: number): Stage => ({ at, cut: [], edges: {}, sewn: 0 });
 
@@ -53,8 +55,10 @@ export function asStage(value: unknown, { at, cut: { shape } }: Pick<Sewing, 'at
     return isEdge(edge) ? [[id, edge]] : [];
   }));
   const all = seamsOf(shape).length;
-  const sewn = cut.length === piecesOf(shape).length && Number.isInteger(of.sewn) ? Math.min(all, Math.max(0, of.sewn as number)) : 0;
-  return { at, cut, edges, sewn };
+  const whole = cut.length === piecesOf(shape).length;
+  const sewn = whole && Number.isInteger(of.sewn) ? Math.min(all, Math.max(0, of.sewn as number)) : 0;
+  const { id, at: since } = (of.cutter ?? {}) as Partial<Record<'id' | 'at', unknown>>;
+  return { at, cut, edges, sewn, ...(!whole && typeof id === 'string' && Number.isFinite(since) && { cutter: { id, at: since as number } }) };
 }
 
 /** What there is to do next: a piece to cut out, a seam to sew, or nothing any more. */
@@ -269,6 +273,49 @@ export const steadied = (edge: readonly number[], level: number): number[] => ed
 
 /** How far off the line that is, in stitches, all in all. */
 export const offOf = (edge: readonly number[]): number => edge.reduce((sum, off) => sum + Math.abs(off), 0) / Math.max(1, edge.length);
+
+// ── Cutting by machine ───────────────────────────────────────────────────────
+
+/** ⚙️ What a FABRIC CUTTER cuts in a second, in stitches, and how long it takes from one piece to the next, s. */
+export const CUTTER_SPEED = 4;
+const BETWEEN = 2;
+
+/** How far a machine is with the pieces that nobody has cut out by hand: which of them are done, which it is at, how far around
+ *  that, and all of it from 0 to 1. The same in every game, by when it began. */
+export interface ByMachine { done: PieceId[]; now: PieceId | null; around: number; part: number; left: number }
+export function cutBy({ cut: { shape } }: Pick<Sewing, 'cut'>, stage: Stage, now: number): ByMachine | null {
+  if (!stage.cutter) return null;
+  const secs = piecesOf(shape).filter((id) => !stage.cut.includes(id)).map((id) => [id, aroundOf(shape, id) / CUTTER_SPEED] as const);
+  const all = secs.reduce((sum, [, long]) => sum + BETWEEN + long, 0);
+  const gone = Math.max(0, (now - stage.cutter.at) / 1000);
+  const [done, rest] = [[] as PieceId[], { t: gone }];
+  for (const [id, long] of secs) {
+    if (rest.t < BETWEEN + long) return { done, now: id, around: Math.max(0, rest.t - BETWEEN) / long, part: gone / all, left: (all - gone) * 1000 };
+    rest.t -= BETWEEN + long;
+    done.push(id);
+  }
+  return { done, now: null, around: 0, part: 1, left: 0 };
+}
+/** All the way around a piece, in stitches. */
+function aroundOf(shape: Shape, id: PieceId): number {
+  const { spots } = outlineOf(shape, id);
+  return spots.reduce((sum, [x, y], i) => sum + Math.hypot(spots[(i + 1) % spots.length][0] - x, spots[(i + 1) % spots.length][1] - y), 0);
+}
+/** So much of a line that closes, from its first spot on: what a machine has cut of it. */
+export function lineTo(line: readonly Spot[], part: number): Spot[] {
+  const far = [0];
+  line.forEach(([x, y], i) => { const [a, b] = line[(i + 1) % line.length]; far.push(far[i] + Math.hypot(a - x, b - y)); });
+  const to = Math.min(1, Math.max(0, part)) * far.at(-1)!;
+  const i = Math.max(0, far.findIndex((one, k) => k > 0 && one >= to) - 1);
+  const [[ax, ay], [bx, by], on] = [line[i], line[(i + 1) % line.length], (to - far[i]) / Math.max(1e-9, far[i + 1] - far[i])];
+  return [...line.slice(0, i + 1), [ax + (bx - ax) * on, ay + (by - ay) * on]];
+}
+
+/** What is left as a machine stops, or is done: the pieces that it had cut out by then are, all along their lines. */
+export function stopped(sewing: Pick<Sewing, 'cut'>, stage: Stage, now: number): Stage {
+  const { cutter: _, ...rest } = stage;
+  return { ...rest, cut: piecesOf(sewing.cut.shape).filter((id) => stage.cut.includes(id) || cutBy(sewing, stage, now)?.done.includes(id)) };
+}
 
 // ── Sewing by hand ───────────────────────────────────────────────────────────
 
