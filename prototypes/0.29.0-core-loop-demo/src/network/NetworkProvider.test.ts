@@ -11,6 +11,8 @@
 import * as ed from '@noble/ed25519';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NetworkProvider } from './NetworkProvider';
+import type { OfferAsk } from '../chiaOffers';
+import type { SharesAsk } from '../shares';
 import type { RoomBootstrap } from './protocol';
 import { contactCardSignBytes } from './roomCap';
 
@@ -777,18 +779,22 @@ describe('NetworkProvider — the node\'s part in a payment (requestPay)', () =>
     await provider.disconnect();
   });
 
-  it('asks for a company\'s shares in the same way, and takes no answer to something else for one', async () => {
+  it.each([
+    ['shares', { op: 'code', code: 'ACME' }, 'offer'],
+    ['offer', { op: 'check', text: 'offer1q' }, 'shares'],
+  ] as const)('asks for %s in the same way, and takes no answer to something else for one', async (kind, ask, other) => {
     const { wt, provider } = await connected();
-    const asked = provider.requestShares({ op: 'code', code: 'ACME' });
+    const request = (): Promise<unknown> => (kind === 'shares' ? provider.requestShares(ask as SharesAsk) : provider.requestOffer(ask as OfferAsk));
+    const asked = request();
     await vi.waitFor(() => expect(wt.opened[0]?.closed).toBe(true));
     const [sent] = unframe(wt.opened[0].written);
-    expect(sent).toMatchObject({ v: 1, kind: 'shares', room: BOOT.roomId, author: '' });
-    expect(JSON.parse(atob(sent.payload as string))).toEqual({ op: 'code', code: 'ACME' });
-    wt.opened[0].reply(answer());
-    wt.opened[0].reply(answer({ kind: 'shares', payload: 'that is it' }));
+    expect(sent).toMatchObject({ v: 1, kind, room: BOOT.roomId, author: '' });
+    expect(JSON.parse(atob(sent.payload as string))).toEqual(ask);
+    for (const none of ['pay', other]) wt.opened[0].reply(answer({ kind: none }));
+    wt.opened[0].reply(answer({ kind, payload: 'that is it' }));
     expect(await asked).toBe('that is it');
     await provider.disconnect();
-    expect(await provider.requestShares({ op: 'code', code: 'ACME' })).toBeNull();
+    expect(await request()).toBeNull();
   });
 
   it('comes to nothing where the node ends the stream, or takes too long, or there is none', async () => {

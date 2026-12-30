@@ -109,6 +109,11 @@ describe('the shares of a company', () => {
     expect(ann.member.news()).toEqual(["🚀 The shares of Acme are on Chia's test network now, as ACME."]);
     ann.tap('COPY WHAT A WALLET KNOWS THEM BY');
     expect(ann.copied).toEqual([ann.member.company(co)!.chia!.asset]);
+    // It says where one can sell some, unless the node is on no test network any more.
+    const isToldWhere = (): boolean => part(ann, 'ON CHIA').includes('They are bought and sold on the MARKET, at a computer desk.');
+    expect(isToldWhere()).toBe(true);
+    ann.member.as(({ pay }) => pay.setPayLane(null));
+    expect(isToldWhere()).toBe(false);
   });
 
   it('go there as soon as everybody says so, and until then those who did can do nothing with theirs', async () => {

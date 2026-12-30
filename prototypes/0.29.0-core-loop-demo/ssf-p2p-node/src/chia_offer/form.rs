@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use chia_bls::SecretKey;
 use chia_consensus::owned_conditions::OwnedSpendBundleConditions;
 use chia_consensus::spendbundle_validation::{get_flags_for_height_and_constants, validate_clvm_and_signature};
-use chia_protocol::{Bytes32, Coin, CoinSpend, SpendBundle};
+use chia_protocol::{Bytes, Bytes32, Coin, CoinSpend, SpendBundle};
 use chia_puzzle_types::offer::{NotarizedPayment, Payment};
 use chia_puzzle_types::{DeriveSynthetic, LineageProof, Memos};
 use chia_sdk_driver::{
@@ -156,24 +156,77 @@ impl Purse {
 pub(super) fn made(net: ChiaNet, wallet: &SecretKey, purse: Purse, give: Side, want: Side, ends: u64) -> Result<String> {
     let mut ctx = SpendContext::new();
     let us = our_puzzle_hash(wallet);
-    // The hint lets another wallet with the same 24 words find units that
-    // came in this way; for test coins it changes nothing.
-    let hint = ctx.hint(us)?;
     // The payment is named by the coins it is for, so that no payment can
     // count for two offers.
     let nonce = Offer::nonce(purse.all().iter().map(Coin::coin_id).collect());
     let mut asked = RequestedPayments::new();
-    asked.fungible_mut(want.asset).push(NotarizedPayment::new(nonce, vec![Payment::new(us, want.amount, hint)]));
+    asked.fungible_mut(want.asset).push(payment(&mut ctx, nonce, us, want.amount)?);
     let mut info = AssetInfo::new();
     if let Some(asset) = want.asset {
         info.insert_cat(asset, CatAssetInfo::new(None))?;
     }
     let conditions = Conditions::new().extend(asked.assertions(&mut ctx, &info)?).assert_before_seconds_absolute(ends);
-    let hand_over = Action::send(give.id(), settlement(None), give.amount, Memos::None);
+    let said = if give.asset.is_some() && want.asset.is_none() { price_tag(&mut ctx, want.amount, nonce)? } else { Memos::None };
+    let hand_over = Action::send(give.id(), settlement(None), give.amount, said);
     let spends = purse.spend(&mut ctx, wallet, None, &[hand_over], conditions)?;
     let signed = sign_spends_of(net, &[wallet], spends)?;
     let bundle = Offer::from_input_spend_bundle(&mut ctx, signed, asked, info)?.to_spend_bundle(&mut ctx)?;
     text::written(&bundle)
+}
+
+/// `amount` to the address `to`, by the name `nonce`. (The hint lets another
+/// wallet with the same 24 words find units that came in this way; for test
+/// coins it changes nothing.)
+fn payment(ctx: &mut SpendContext, nonce: Bytes32, to: Bytes32, amount: u64) -> Result<NotarizedPayment> {
+    let hint = ctx.hint(to)?;
+    Ok(NotarizedPayment::new(nonce, vec![Payment::new(to, amount, hint)]))
+}
+
+/// What the coin that is handed over has written on it where units go for test
+/// coins: their price, and the name of the payment. So the seller's own spend
+/// shows the whole sale to whoever looks for past ones ([`sold`]).
+fn price_tag(ctx: &mut SpendContext, price: u64, nonce: Bytes32) -> Result<Memos> {
+    Ok(ctx.memos(&[Bytes::new(price.to_be_bytes().to_vec()), Bytes::from(nonce)])?)
+}
+
+/// Units that went for test coins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sold {
+    pub(crate) units: u64,
+    /// What was paid for all of them, in mojos.
+    pub(crate) price: u64,
+}
+
+/// Which units of `asset` the spend `spend` of `coin` sold, if it is on the
+/// chain and the offer was one that [`made`] wrote. Its owner signed that they
+/// were paid that price, so no block without the payment can hold it: what the
+/// tag says alone counts for nothing.
+pub(crate) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
+    let mut ctx = SpendContext::new();
+    let spend = CoinSpend::new(coin, spend.puzzle_reveal.clone(), spend.solution.clone());
+    let Plain { of, home, signed } = plain_spend(&mut ctx, &spend).ok()?;
+    if of != Some(CatInfo::new(asset, None, home)) {
+        return None;
+    }
+    let does = plain_conditions(&ctx, signed).ok()?;
+    let mut handed = does.iter().filter_map(|condition| match condition {
+        Condition::CreateCoin(out) if out.puzzle_hash == settlement(None) => Some(out),
+        _ => None,
+    });
+    let (Some(handed), None) = (handed.next(), handed.next()) else { return None };
+    let [price, nonce] = &memos_of(&ctx, handed.memos)?[..] else { return None };
+    let price = u64::from_be_bytes(price.as_ref().try_into().ok()?);
+    let mut paid = RequestedPayments::new();
+    paid.fungible_mut(None).push(payment(&mut ctx, nonce.as_ref().try_into().ok()?, home, price).ok()?);
+    let paid = paid.assertions(&mut ctx, &AssetInfo::new()).ok()?;
+    let is_paid = does.iter().any(|condition| matches!(condition, Condition::AssertPuzzleAnnouncement(said) if paid.contains(said)));
+    is_paid.then_some(Sold { units: handed.amount, price })
+}
+
+/// Where units of `asset` lie as they are handed over: nobody can sell some
+/// through an offer without a coin there.
+pub(crate) fn counter(asset: Bytes32) -> Bytes32 {
+    settlement(Some(asset))
 }
 
 /// The puzzle that whoever takes an offer pays into, and is paid out of: it
@@ -391,22 +444,44 @@ pub(crate) fn ensure_pays(found: &OwnedSpendBundleConditions, fee: u64, left: u6
     Ok(())
 }
 
-/// What the owner of a plain wallet signed for its coin in `spend`, of test
-/// coins or of units: the puzzle that says what becomes of it, not run. A
-/// spend of any other form is refused.
+/// What the owner of a plain wallet signed for its coin in `spend`
+/// ([`plain_spend`]).
 fn signed_for(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<NodePtr> {
+    Ok(plain_spend(ctx, spend)?.signed)
+}
+
+/// A spend of a plain wallet's coin.
+struct Plain {
+    /// Which units the coin is, None for test coins, …
+    of: Option<CatInfo>,
+    /// …the address that it belongs to…
+    home: Bytes32,
+    /// …and what its owner signed: the puzzle that says what becomes of it,
+    /// not run.
+    signed: NodePtr,
+}
+
+/// `spend`, of test coins or of units, as it is read. One of any other form is
+/// refused.
+fn plain_spend(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<Plain> {
     let odd = || anyhow!("it is not made out of a plain wallet");
     let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal).map_err(|_| odd())?, ctx.alloc(&spend.solution).map_err(|_| odd())?);
     let puzzle = Puzzle::parse(ctx, reveal);
     ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == spend.coin.puzzle_hash, "it spends a coin that is another");
-    let (inner, solution) = match Cat::parse(ctx, spend.coin, puzzle, solution).map_err(|_| odd())? {
-        Some(unit) => (unit.p2_puzzle, unit.p2_solution),
-        None => (puzzle, solution),
+    let (of, inner, solution) = match Cat::parse(ctx, spend.coin, puzzle, solution).map_err(|_| odd())? {
+        Some(unit) => (Some(unit.cat.info), unit.p2_puzzle, unit.p2_solution),
+        None => (None, puzzle, solution),
     };
     StandardLayer::parse_puzzle(ctx, inner).map_err(|_| odd())?.ok_or_else(odd)?;
     let solution = StandardLayer::parse_solution(ctx, solution).map_err(|_| odd())?;
     ensure!(solution.original_public_key.is_none(), odd());
-    Ok(solution.delegated_puzzle)
+    Ok(Plain { of, home: inner.curried_puzzle_hash().into(), signed: solution.delegated_puzzle })
+}
+
+/// What a coin has written on it.
+pub(crate) fn memos_of(ctx: &SpendContext, memos: Memos) -> Option<Vec<Bytes>> {
+    let Memos::Some(memos) = memos else { return None };
+    Vec::<Bytes>::from_clvm(&**ctx, memos).ok()
 }
 
 /// The conditions that `puzzle` gives, where they are written out in it as

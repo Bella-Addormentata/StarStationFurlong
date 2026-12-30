@@ -160,6 +160,14 @@ export function coinsOf(mojos: number, { ticker }: Pick<ChiaNetwork, 'ticker'>):
   return `${whole}${rest > 0n ? `.${rest.toString().padStart(12, '0').replace(/0+$/, '')}` : ''} ${ticker}`;
 }
 
+/** …and the other way round, for what somebody types: "0.02", or null for what is no such amount. */
+export function mojosIn(text: string): number | null {
+  const [, whole = '', rest = ''] = /^\s*(\d{0,7})(?:\.(\d{0,12}))?\s*$/.exec(text) ?? [];
+  if (!whole && !rest) return null;
+  const mojos = Number(BigInt(whole || 0) * MOJOS_PER_COIN + BigInt(rest.padEnd(12, '0')));
+  return Number.isSafeInteger(mojos) ? mojos : null;
+}
+
 /** Why it did nothing, in a sentence of its own. */
 export function whyWords({ why, error, reach = 0 }: PayReply, net: ChiaNetwork): string {
   switch (why) {

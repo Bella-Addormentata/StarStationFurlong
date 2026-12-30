@@ -21,7 +21,7 @@ use super::*;
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
 use crate::chia_faucet::{records_from, records_named, MAX_FAUCET_PAGES};
 use crate::chia_offer::desk::{chain_silent, told, whole, Desk, Refused, MAX_UNIT_COINS};
-use crate::chia_offer::form::{ensure_pays, handed_over, worked_through, Purse, Side, COIN_FEE, UNIT_FEE};
+use crate::chia_offer::form::{counter, ensure_pays, handed_over, sold, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::{our_puzzle_hash, ParkedInput};
@@ -45,6 +45,9 @@ pub(super) const MOST_MARKS: usize = 64;
 /// How many spends are read for one question that say whether coins are units.
 /// Anybody can send coins there that only look like it.
 pub(super) const MOST_SPENDS: usize = 128;
+
+/// How many sales `sales` tells of at most, the last ones.
+pub(super) const MOST_SALES: usize = 200;
 
 /// How many questions of one kind go to the chain at the same time.
 const AT_ONCE: usize = 8;
@@ -87,6 +90,17 @@ pub(super) struct Seen {
     units: Known<Bytes32, bool>,
     /// How many units of a kind lay at an address after a block.
     held: Known<(Bytes32, Bytes32, u32), u64>,
+    /// What the units went for in a coin that was handed over, and when, if
+    /// they were sold.
+    sales: Known<Bytes32, Option<Sale>>,
+}
+
+#[cfg(test)]
+impl Seen {
+    /// This coin was sold: nobody has to ask for it.
+    pub(super) fn sold(&self, coin: Bytes32, sale: Sale) {
+        self.sales.keep(coin, Some(sale));
+    }
 }
 
 /// What one spend left under a company's name, and where on the chain.
@@ -144,6 +158,7 @@ impl Shares<'_> {
             "have" => self.have(client, req).await.map(|(home, address, have)| SharesReply { home: Some(home), address: Some(address), have: Some(have), ..done }),
             "held" => self.held(client, req).await.map(|(height, held)| SharesReply { height: Some(height), held: Some(held), ..done }),
             "was" => self.was(client, req).await.map(|(height, was)| SharesReply { height: Some(height), was: Some(was), ..done }),
+            "sales" => self.sales(client, req).await.map(|(height, sales, more)| SharesReply { height: Some(height), sales: Some(sales), more, ..done }),
             "weigh" => self.weigh(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
             "send" => self.send(client, req).await.map(|(sent, unanswered)| SharesReply { sent: Some(sent), unanswered, ..done }),
             "ready" => self.ready(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
@@ -559,6 +574,66 @@ impl Shares<'_> {
             }
         }
         Ok(units)
+    }
+
+    /// What units of `req.asset` were sold for, the last sales first, as far as
+    /// it could be read now, and why that may not be all. (Whoever sells some
+    /// through an offer hands them over in a coin of its own, and what they
+    /// signed for that names the price.)
+    async fn sales(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Sale>, Option<String>), Refused> {
+        let asset = id(&req.asset)?;
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        let (mut handed, partial) = listed(peak, |cursor| client.coin_records_by_puzzle_hash(counter(asset), UNITS, true, cursor)).await?;
+        handed.sort_by_key(|r| (std::cmp::Reverse(r.confirmed_block_index), r.coin.coin_id()));
+        let mut more = whole(partial).err().map(|no| no.words);
+        let (mut sales, mut left) = (Vec::new(), MOST_SPENDS);
+        for some in handed.chunks(AT_ONCE) {
+            if sales.len() >= MOST_SALES {
+                break;
+            }
+            let unread: Vec<&CoinRecord> = some.iter().filter(|r| self.seen.sales.get(&r.coin.coin_id()).is_none()).take(left).collect();
+            left -= unread.len();
+            let mut read: HashMap<Bytes32, Option<Sale>> = unread.iter().map(|r| r.coin.coin_id()).zip(self.sold(client, asset, &unread).await?).collect();
+            for record in some {
+                let id = record.coin.coin_id();
+                match self.seen.sales.get(&id).or_else(|| read.remove(&id)) {
+                    Some(sale) => {
+                        if is_deep(record.confirmed_block_index, peak) {
+                            self.seen.sales.keep(id, sale);
+                        }
+                        sales.extend(sale);
+                    }
+                    None => more = Some("the chain has more sales than can be read at once: try again".to_string()),
+                }
+            }
+        }
+        sales.truncate(MOST_SALES);
+        Ok((peak, sales, more))
+    }
+
+    /// What was paid for each of `handed`, coins that somebody put on the
+    /// counter: None for one that nobody sold.
+    async fn sold(&self, client: &impl ChainAccess, asset: Bytes32, handed: &[&CoinRecord]) -> Result<Vec<Option<Sale>>, Refused> {
+        if handed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (makers, judged) = records_named(client, handed.iter().map(|r| r.coin.parent_coin_info).collect()).await.map_err(chain_silent)?;
+        let read = |r: &CoinRecord| {
+            let (maker, height, units) = (makers.get(&r.coin.parent_coin_info).map(|r| r.coin), r.confirmed_block_index, r.coin.amount);
+            async move {
+                let Some(maker) = maker else {
+                    // (What a block pays its farmer comes out of no coin.)
+                    return if judged.is_some_and(|judged| judged < height) { Err(chain_silent("a coin is missing")) } else { Ok(None) };
+                };
+                let spend = fetch_coin_spend(client, maker.coin_id(), height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
+                let Some(Sold { price, .. }) = sold(maker, &spend, asset).filter(|sold| sold.units == units) else {
+                    return Ok(None);
+                };
+                let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;
+                Ok(Some(Sale { height, at, units, price }))
+            }
+        };
+        join_all(handed.iter().map(|r| read(r))).await.into_iter().collect()
     }
 
     async fn weigh(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Cost, Refused> {

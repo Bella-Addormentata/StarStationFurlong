@@ -1,7 +1,8 @@
 /**
  * 📈 PRICES, behind the little chart icon of the MARKET app (crtMarketApp.ts): what a good went for so
  * far in another one, a dot for each sale, and the last of them in a list. The sales are lines on the
- * market's board (marketSales.ts), told by the sellers' games.
+ * market's board (marketSales.ts), told by the sellers' games. (📜 What shares of a company went for is on Chia:
+ * crtMarketShares.ts has the page for that.)
  *
  * Pinned by crtMarketPrices.test.ts.
  */
@@ -26,13 +27,16 @@ export interface Chart {
   middle: number;
 }
 
+/** A price can be for so many units of a good. */
+const PERS: readonly number[] = [1, 10, 100, 1000];
+
 /** The chart of these sales, the newest first; null without any. */
-export function chartOf(dots: readonly Dot[], now: number): Chart | null {
+export function chartOf(dots: readonly Dot[], now: number, pers = PERS): Chart | null {
   if (dots.length === 0) return null;
   const sorted = dots.map(({ each }) => each).sort((one, other) => one - other);
   const half = sorted.length >> 1;
   const middle = sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
-  const per = [1, 10, 100, 1000].find((n) => middle * n >= 1) ?? 1000;
+  const per = pers.find((n) => middle * n >= 1) ?? pers[pers.length - 1];
   const ticks = ticksOf(sorted[0] * per, sorted[sorted.length - 1] * per);
   const [low, high, first] = [ticks[0], ticks[ticks.length - 1], dots[dots.length - 1].at];
   return {
@@ -93,24 +97,25 @@ export function chartIcon(): SVGSVGElement {
 /** So many of the last sales are in the list, and with each MORE. */
 const SHOWN = 10;
 
-export function pricesPage({ good, against }: { good: GoodKind; against: GoodKind | null }, back: () => void, refresh: () => void): Page {
-  const box = el('div', 'crtk');
-  /** What they picked, or what the good went for the most often. */
-  let picked = against;
+/** What is said of some sales: what went for what, and what the prices are that the chart shows. */
+export interface SaleWords {
+  deal: (dot: Dot) => string;
+  unit: (per: number) => string;
+}
+/** The chart of some sales, and the last of them in a list. */
+export interface SalesPart {
+  boxes: HTMLElement[];
+  /** (The newest first.) Says whether there is anything on it. */
+  show(all: readonly Dot[], words: SaleWords, now: number): boolean;
+  /** Other sales come next. */
+  clear(): void;
+}
+export function salesPart(refresh: () => void, pers = PERS): SalesPart {
   let shown = SHOWN;
   /** The sale that the pointer is on, or was last. */
   let on = '';
-  const others = listOf((kind: GoodKind) => kind, (kind) => {
-    const b = button(codeOf(kind), () => {
-      [picked, shown, on] = [kind, SHOWN, ''];
-      refresh();
-    });
-    return { box: b, show: () => b.classList.toggle('on', kind === inWhat()) };
-  });
-  others.box.className = 'crtk-row';
-  const inWhat = (): GoodKind | null => picked ?? wentFor(good)[0] ?? null;
-
-  const [unit, chart, times, first, say, last, none] = [el('div', 'crtk-line'), el('div', 'crtk-chart'), el('div', 'crtk-times'), el('span'), el('div', 'crtk-say'), el('div', 'crtk-line'), el('div', 'crtk-line')];
+  let dealOf: SaleWords['deal'] = () => '';
+  const [unit, chart, times, first, say, last] = [el('div', 'crtk-line'), el('div', 'crtk-chart'), el('div', 'crtk-times'), el('span'), el('div', 'crtk-say'), el('div', 'crtk-line')];
   times.append(first, el('span', '', 'NOW'));
   const ticks = listOf((n: number) => String(n), () => {
     const [tick, words] = [el('div', 'crtk-tick'), el('span')];
@@ -150,34 +155,61 @@ export function pricesPage({ good, against }: { good: GoodKind; against: GoodKin
     shown += SHOWN;
     refresh();
   });
-  const dealOf = ({ units, cost }: Dot): string => `${amount(units, good)} FOR ${amount(cost, inWhat()!)}`;
-
-  box.append(line(button('◂ BACK', back), el('div', 'crtk-head', `${codeOf(good)}: PAST PRICES`)), others.box, unit, chart, times, say, last, list.box, more, none);
   return {
-    box,
-    show() {
-      const [now, other] = [Date.now(), inWhat()];
-      const all = other ? dotsOf(salesOf(good, other), good, other, now) : [];
-      const drawn = chartOf(all, now);
-      const choice = [...new Set([...(picked ? [picked] : []), ...wentFor(good)])].sort();
-      others.show(choice);
-      others.box.hidden = choice.length < 2; // (Else the line above the chart says it all.)
+    boxes: [unit, chart, times, say, last, list.box, more],
+    clear: () => void ([shown, on] = [SHOWN, '']),
+    show(all, words, now) {
+      dealOf = words.deal;
+      const drawn = chartOf(all, now, pers);
       for (const one of [unit, chart, times, say, last]) one.hidden = !drawn;
       more.hidden = all.length <= shown;
       list.show(all.slice(0, shown));
-      if (boardState() !== 'live') write(none, '');
-      else if (drawn) write(none, 'THAT IS WHAT THE SELLERS SAY. ANYBODY CAN MAKE UP A SALE, SO LOOK AT MORE THAN ONE.');
-      else write(none, boardUnread() > 0 ? '' : other ? `NOBODY HAS TOLD OF A SALE OF ${codeOf(good)} FOR ${codeOf(other)} YET.` : `NOBODY HAS TOLD OF A SALE OF ${codeOf(good)} YET.`);
-      if (!drawn || !other) return;
+      if (!drawn) return false;
       const at = all.find(({ key }) => key === on) ?? all[0];
       on = at.key;
-      write(unit, `${codeOf(other)} FOR EACH ${drawn.per === 1 ? codeOf(good) : amount(drawn.per, good)}`);
+      write(unit, words.unit(drawn.per));
       ticks.show(drawn.ticks);
       drawn.ticks.forEach((_, i) => { (ticks.box.children[i] as HTMLElement).style.bottom = `${(100 * i) / (drawn.ticks.length - 1)}%`; });
       dots.show(drawn.points);
       write(first, agoWords(all[all.length - 1].at, now));
       write(say, `${dealOf(at)}, WHICH IS ${figure(at.each * drawn.per)} · ${agoWords(at.at, now)}`);
       write(last, all.length === 1 ? 'THE ONLY SALE SO FAR.' : `${all.length} SALES. HALF OF THEM WENT FOR ${figure(drawn.middle)} OR LESS.`);
+      return true;
+    },
+  };
+}
+
+export function pricesPage({ good, against }: { good: GoodKind; against: GoodKind | null }, back: () => void, refresh: () => void): Page {
+  const box = el('div', 'crtk');
+  /** What they picked, or what the good went for the most often. */
+  let picked = against;
+  const inWhat = (): GoodKind | null => picked ?? wentFor(good)[0] ?? null;
+  const sales = salesPart(refresh);
+  const others = listOf((kind: GoodKind) => kind, (kind) => {
+    const b = button(codeOf(kind), () => {
+      picked = kind;
+      sales.clear();
+      refresh();
+    });
+    return { box: b, show: () => b.classList.toggle('on', kind === inWhat()) };
+  });
+  others.box.className = 'crtk-row';
+  const none = el('div', 'crtk-line');
+  box.append(line(button('◂ BACK', back), el('div', 'crtk-head', `${codeOf(good)}: PAST PRICES`)), others.box, ...sales.boxes, none);
+  return {
+    box,
+    show() {
+      const [now, other] = [Date.now(), inWhat()];
+      const choice = [...new Set([...(picked ? [picked] : []), ...wentFor(good)])].sort();
+      others.show(choice);
+      others.box.hidden = choice.length < 2; // (Else the line above the chart says it all.)
+      const isDrawn = sales.show(other ? dotsOf(salesOf(good, other), good, other, now) : [], {
+        deal: ({ units, cost }) => `${amount(units, good)} FOR ${amount(cost, other!)}`,
+        unit: (per) => `${codeOf(other!)} FOR EACH ${per === 1 ? codeOf(good) : amount(per, good)}`,
+      }, now);
+      if (boardState() !== 'live') write(none, '');
+      else if (isDrawn) write(none, 'THAT IS WHAT THE SELLERS SAY. ANYBODY CAN MAKE UP A SALE, SO LOOK AT MORE THAN ONE.');
+      else write(none, boardUnread() > 0 ? '' : other ? `NOBODY HAS TOLD OF A SALE OF ${codeOf(good)} FOR ${codeOf(other)} YET.` : `NOBODY HAS TOLD OF A SALE OF ${codeOf(good)} YET.`);
     },
   };
 }

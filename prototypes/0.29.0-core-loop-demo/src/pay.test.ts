@@ -1,7 +1,7 @@
 /** ⛓️💳 What the game asks its node for a payment between players, and how it reads the answers (pay.ts). */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAINNET, TESTNET11, type ChiaNetwork } from './chiaNetwork';
-import { LEAST_PRICE, NETWORK_FEE, SILENT, askToPay, coinsOf, paysOn, readPayReply, setPayLane, whyWords, type PayAsk } from './pay';
+import { LEAST_PRICE, NETWORK_FEE, SILENT, askToPay, coinsOf, mojosIn, paysOn, readPayReply, setPayLane, whyWords, type PayAsk } from './pay';
 import { payloadOf } from './payTestKit';
 
 afterEach(() => setPayLane(null));
@@ -72,6 +72,12 @@ it('says an amount to the last mojo', () => {
   const says = [1, 20 * LEAST_PRICE, 1_000_000_000_000, 10_500_000_000_000, 0].map((mojos) => coinsOf(mojos, TESTNET11));
   expect(says).toEqual(['0.000000000001 TXCH', '0.02 TXCH', '1 TXCH', '10.5 TXCH', '0 TXCH']);
   expect(coinsOf(NETWORK_FEE, MAINNET)).toBe('0.0001 XCH');
+});
+
+it('reads an amount that somebody typed, to the last mojo, and nothing else for one', () => {
+  expect(['0.02', ' .02 ', '1', '1.', '10.5', '0.000000000001', '007', '9007.199254740991', '0'].map(mojosIn)).toEqual([2e10, 2e10, 1e12, 1e12, 10.5e12, 1, 7e12, Number.MAX_SAFE_INTEGER, 0]);
+  expect(['', ' ', '.', '-1', '1,5', '1e3', '0.0000000000001', '1 2', 'x', '0x1', '9007.199254740992', '10000', '12345678'].map(mojosIn)).toEqual(Array(13).fill(null));
+  for (const mojos of [1, 20 * LEAST_PRICE, 10_500_000_000_000, 123_456_789_012_345]) expect(mojosIn(coinsOf(mojos, TESTNET11).replace(' TXCH', ''))).toBe(mojos);
 });
 
 it('says why nothing was paid', () => {

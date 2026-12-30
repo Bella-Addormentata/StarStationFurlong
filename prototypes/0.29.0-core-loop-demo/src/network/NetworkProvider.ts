@@ -28,6 +28,7 @@ import { sessionOnOwnNode } from '../roomHolders.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 import type { PayAsk } from '../pay.ts';
 import type { SharesAsk } from '../shares.ts';
+import type { OfferAsk } from '../chiaOffers.ts';
 
 /** So long the node may take for its part in a payment, or for a company's shares: it asks full nodes for some of it. */
 const ANSWER_MS = 60_000;
@@ -489,7 +490,12 @@ export class NetworkProvider implements NetworkProviderPort {
     return this.#answerTo('shares', this.#boot?.roomId, ask);
   }
 
-  #answerTo(kind: 'pay' | 'shares', room: string | undefined, ask: object): Promise<unknown> {
+  /** ⛓️🤝 …and for what it does for a trade on Chia (chiaOffers.ts). */
+  requestOffer(ask: OfferAsk): Promise<unknown> {
+    return this.#answerTo('offer', this.#boot?.roomId, ask);
+  }
+
+  #answerTo(kind: 'pay' | 'shares' | 'offer', room: string | undefined, ask: object): Promise<unknown> {
     return new Promise((done) => {
       const limit = setTimeout(done, ANSWER_MS, null);
       const end = (answer: unknown): void => {
@@ -504,7 +510,7 @@ export class NetworkProvider implements NetworkProviderPort {
    *  envelope of the same kind that the node answers with there. Resolves once
    *  the request is on the wire, with `over` for the end of that stream, and
    *  rejects when it never left. */
-  async #askNode(kind: 'faucet' | 'pay' | 'shares', room: string | undefined, body: object, seq: number, reply: (env: any) => void): Promise<{ over: Promise<void> }> {
+  async #askNode(kind: 'faucet' | 'pay' | 'shares' | 'offer', room: string | undefined, body: object, seq: number, reply: (env: any) => void): Promise<{ over: Promise<void> }> {
     const wt = this.#wt;
     if (!wt || this.#mode === 'offline' || !this.#boot) {
       throw new Error('no connection to your node');

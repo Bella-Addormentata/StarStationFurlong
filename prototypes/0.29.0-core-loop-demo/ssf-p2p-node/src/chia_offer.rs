@@ -115,14 +115,19 @@ pub struct Terms {
     pub ends: u64,
 }
 
-/// `{ "op": "make" | "check" | "take" | "back" | "look", … }`
-/// - `make`: an offer of `give` for `want`, up to `ends`.
-/// - `check`: what the offer `text` says, and what taking it costs.
+/// `{ "op": "weigh" | "make" | "check" | "take" | "back" | "look", … }`
+/// - `weigh`: how much would lie still for an offer of `give` for `want`, up to
+///   `ends`. It fails with the reason for which `make` would.
+/// - `make`: that offer, out of coins that hold no more than `holds`, which is
+///   what `weigh` said.
+/// - `check`: what the offer `text` says, and what taking it costs, or, of this
+///   wallet's own, taking it back.
 /// - `take`: the offer `text`, which gives `give` for `want`, for a `fee` to
 ///   the network of what `check` said at most.
-/// - `back`: this wallet's own offer `text`, no longer on offer.
+/// - `back`: this wallet's own offer `text`, no longer on offer, for a `fee` of
+///   what `check` said at most.
 /// - `look`: what became of `offers`, or of this node's own when none is
-///   named.
+///   named. Nothing for a text that is no offer.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build reads the op alone
 #[derive(Deserialize, Debug)]
 struct OfferRequest {
@@ -133,6 +138,8 @@ struct OfferRequest {
     want: Option<Goods>,
     #[serde(default)]
     ends: u64,
+    #[serde(default)]
+    holds: u64,
     #[serde(default)]
     fee: u64,
     #[serde(default)]
@@ -154,13 +161,9 @@ pub struct OfferRead {
     /// `make`: the text itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// `make`: what the coins hold that lie still for it, which can be more
-    /// than it gives. A coin is spent whole.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub holds: Option<u64>,
     /// `check`: what the network takes from whoever takes it, in mojos: this
     /// wallet as it is now, or one that pays with a single coin when this one
-    /// cannot take it.
+    /// cannot take it. Of this wallet's own: for taking it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fee: Option<u64>,
 }
@@ -260,10 +263,14 @@ pub struct OfferReply {
     /// With [`OfferWhy::Short`]: what the wallet can pay of it right now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reach: Option<u64>,
+    /// `weigh` and `make`: what the coins hold that lie still for it, which can
+    /// be more than it gives. A coin is spent whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holds: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<OfferRead>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub seen: Option<Vec<OfferSeen>>,
+    pub seen: Option<Vec<Option<OfferSeen>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent: Option<OfferSent>,
     /// The spend went out and the chain did not answer: it may be on its way

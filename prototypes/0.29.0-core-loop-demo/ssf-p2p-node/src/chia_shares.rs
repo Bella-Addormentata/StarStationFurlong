@@ -87,7 +87,7 @@ pub struct Claim {
     pub sig: String,
 }
 
-/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "was" | "weigh" | "send" | "ready" | "decide" | "decided" | "marks" | "prove" | "proven", … }`
+/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "was" | "sales" | "weigh" | "send" | "ready" | "decide" | "decided" | "marks" | "prove" | "proven", … }`
 /// - `check`: what it costs to make the shares of `company` by the `line` of
 ///   its book, which the player `by` signs for the chain with `sig`
 ///   (`marks.rs`), under the short name `code`, and to hand them to `hands`.
@@ -102,6 +102,8 @@ pub struct Claim {
 ///   the block `at`, or now. Coins of less than a share do not count.
 /// - `was`: the same after a block of its own for each of them, `ats`, and
 ///   nothing for one that this cannot be told of now.
+/// - `sales`: what units of `asset` went for in test coins, as somebody took
+///   an offer of theirs (../chia_offer.rs), the last sales first.
 /// - `weigh`: what it costs to send `amount` units of `asset` to the address
 ///   `to`.
 /// - `send`: does that, for a `fee` of what `weigh` said at most.
@@ -181,6 +183,17 @@ pub struct Marked {
     /// The kind of units that it made, if it is a founding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+}
+
+/// Units that somebody paid for with test coins.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sale {
+    /// The block it is in, and the time in that block, unix seconds.
+    pub height: u32,
+    pub at: u64,
+    pub units: u64,
+    /// What was paid for all of them, in mojos.
+    pub price: u64,
 }
 
 /// What a founding, a parcel or a decision costs, in mojos.
@@ -266,7 +279,10 @@ pub struct SharesReply {
     pub mark: Option<Marked>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<Marked>>,
-    /// `marks`: there may be more of them, and why they are not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sales: Option<Vec<Sale>>,
+    /// `marks` and `sales`: there may be more of them, and why they are not
+    /// here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -350,7 +366,7 @@ mod request_tests {
     async fn no_shares_are_made_or_read_on_mainnet() {
         let rooms = Default::default();
         let built = crate::chia_chain::CLIENTS_BUILT.with(std::cell::Cell::get);
-        for op in ["check", "found", "founded", "code", "have", "held", "was", "weigh", "send", "ready", "decide", "decided", "marks", "prove", "proven", "nonsense"] {
+        for op in ["check", "found", "founded", "code", "have", "held", "was", "sales", "weigh", "send", "ready", "decide", "decided", "marks", "prove", "proven", "nonsense"] {
             let reply = handle_request(&context(ChiaNet::Mainnet, &rooms), format!(r#"{{"op":"{op}"}}"#).as_bytes()).await;
             assert_eq!((reply.ok, reply.why, reply.error.as_deref()), (false, Some(OfferWhy::Mainnet), Some(MAINNET_NO_SHARES)), "{op}");
             assert_eq!((reply.op.as_str(), reply.net.as_str()), (op, ChiaNet::Mainnet.id()));
