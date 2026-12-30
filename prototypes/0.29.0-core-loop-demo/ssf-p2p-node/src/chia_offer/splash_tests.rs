@@ -208,9 +208,10 @@ async fn only_an_offer_of_ones_own_that_stands_is_shown() {
         let no = ben.show(&chain, text, splash.port).await;
         assert_eq!((why(&no), splash.asked().len()), (OfferWhy::Refused, 0));
         // It is ann's on another computer as well, where only the wallet is
-        // the same.
-        assert!(ann.again().show(&chain, text, splash.port).await.ok);
-        assert_eq!((splash.handed(), beside.asked().len()), (vec![serde_json::json!({ "offer": text })], 1));
+        // the same, and in capitals, as the page writes it every other time.
+        let capitals = text.to_uppercase();
+        assert!(ann.again().show(&chain, &capitals, splash.port).await.ok);
+        assert_eq!((splash.handed(), beside.asked().len()), (vec![serde_json::json!({ "offer": capitals })], 1));
     }
     // A node without a wallet has none of its own.
     let (lease, book) = (WalletLease::new(), Book::default());
@@ -249,7 +250,7 @@ async fn the_page_hears_of_the_units_that_it_knows() {
     let lot = ann.lot(&chain, asset, 20).await;
     let endless = without_an_end(&ann, &shares[2..], 3_000, HALF);
     let others = ann.make(&chain, units(other, 5_000), coins(HALF)).await.text.unwrap();
-    for text in [&text, &lot, &endless, &others] {
+    for text in [&text, &lot.to_uppercase(), &endless, &others] {
         ben.hears(&chain, text);
         chain.farm(0);
     }
@@ -270,9 +271,10 @@ async fn the_page_hears_of_the_units_that_it_knows() {
     assert!(ben.heard(&chain, &[]).await.is_empty());
     assert!(ann.heard(&chain, &[asset]).await.is_empty(), "each hears with their own ears");
 
-    // One that is heard again moves to the front, and is there once.
+    // One that is heard again moves to the front, and is there once, also where
+    // it comes in capitals the second time.
     chain.farm(0);
-    ben.hears(&chain, &format!("{text} "));
+    ben.hears(&chain, &format!("{} ", text.to_uppercase()));
     let again = ben.heard(&chain, &[asset]).await;
     assert_eq!((again.len(), &again[0].text, again[0].at), (3, &text, chain.time()));
     // Their own come back to nobody: another computer of theirs may show them.

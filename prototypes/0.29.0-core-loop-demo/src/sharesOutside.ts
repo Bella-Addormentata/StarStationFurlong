@@ -98,8 +98,7 @@ const telling = new Map<string, Telling>();
 let trouble: { why: 'nosplash' | 'alone'; at: number } | null = null;
 
 const MINUTE = 60_000;
-/** Again after so many minutes, and then every so often: who wasn't there the last time can be there by now. (Splash hands
- *  the same one on only once a minute.) */
+/** Again after so many minutes, and then every so often: who wasn't there the last time can be there by now. */
 const AGAIN_MIN = [2, 4, 8, 16, 30];
 /** …or where it came to nothing. */
 const RETRY_MS = MINUTE;
@@ -110,9 +109,14 @@ export function shownOutside(text: string): Told {
   return { times, ...(at !== undefined && { at }), ...(why && { why }), ...(why === 'refused' && { words }) };
 }
 
+/** Splash passes no text on that it still has in mind, and where nothing else goes by it has the last ones in mind for good.
+ *  In capitals an offer is another text, and the same to every wallet (Bech32 has it so): each of the two makes it forget
+ *  the other, a minute after that one. */
+const otherwise = (text: string, times: number): string => (times % 2 ? text.toUpperCase() : text);
+
 async function show(text: string, now: number): Promise<boolean> {
   const to = splashPort();
-  const { ok, why, error = '', splash } = await askOffers({ op: 'show', text, port: to });
+  const { ok, why, error = '', splash } = await askOffers({ op: 'show', text: otherwise(text, shownOutside(text).times), port: to });
   if (!ok && why !== 'nosplash' && why !== 'refused') return false;
   if (to !== splashPort()) return true; // (that was another program)
   if (splash) found(splash, now);

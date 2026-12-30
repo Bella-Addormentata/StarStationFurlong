@@ -49,14 +49,14 @@ async function over(from: number, seconds: number, texts: readonly string[], eac
 }
 
 describe('what the player shows outside', () => {
-  it('goes to their Splash program at once, and again and again, more and more seldom', async () => {
+  it('goes to their Splash program at once, and again and again, more and more seldom, every other time in capitals', async () => {
     expect(shownOutside('one')).toEqual({ times: 0 });
     expect(await over(NOW, 3, ['one', 'two'])).toEqual([[0, 'one'], [1, 'two']]);
     expect(asked[0]).toEqual({ op: 'show', text: 'one', port: 4000 });
     expect([shownOutside('one'), shownOutside('two')]).toEqual([{ times: 1, at: NOW }, { times: 1, at: NOW + SECOND }]);
     const later = await over(NOW + 3 * SECOND, 100 * 60, ['one']);
     const minutes = later.map(([s, what]) => [(s + 3) / 60, what]);
-    expect(minutes).toEqual([2, 6, 14, 30, 60, 90].map((at) => [at, 'one']));
+    expect(minutes).toEqual([[2, 'ONE'], [6, 'one'], [14, 'ONE'], [30, 'one'], [60, 'ONE'], [90, 'one']]);
     expect(shownOutside('one')).toEqual({ times: 7, at: NOW + 90 * MINUTE });
     // What isn't shown any more isn't handed over, and begins anew when it is.
     expect(await over(NOW + 3 * 60 * MINUTE, 60, [])).toEqual([]);
@@ -110,7 +110,7 @@ describe('what the player shows outside', () => {
     await over(NOW + 3 * MINUTE, 1, ['one', 'two']);
     expect(shownOutside('two').why).toBe('nosplash');
     says.show = { ok: false, why: 'refused', error: 'x' };
-    expect(await over(NOW + 4 * MINUTE, 3, ['one', 'two'])).toEqual([[0, 'one'], [1, 'two']]);
+    expect(await over(NOW + 4 * MINUTE, 3, ['one', 'two'])).toEqual([[0, 'ONE'], [1, 'TWO']]);
     expect(shownOutside('two')).toEqual({ times: 1, at: NOW + SECOND, why: 'refused', words: 'x' });
     // (Its reason is no reason why nobody hears of anything.)
     says.splash = { ok: true, splash: { runs: false, heard: 0 } };

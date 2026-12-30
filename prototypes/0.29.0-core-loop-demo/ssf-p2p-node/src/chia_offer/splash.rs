@@ -10,7 +10,8 @@
 //! **Out:** `show` hands over an offer of this wallet's own that still stands.
 //! Never somebody else's: where an offer is shown is for whoever made it to
 //! say. Splash keeps nothing. It tells those who are linked with it right then,
-//! so an offer has to be shown again and again for as long as it stands.
+//! so an offer has to be shown again and again for as long as it stands, and
+//! every other time in capitals (`otherwise` in sharesOutside.ts says why).
 //!
 //! **In:** Splash hands each offer that it hears to an address of the player's
 //! choice (`--offer-hook`), here `POST /api/splash`. Anybody can send anything
@@ -146,12 +147,13 @@ struct Heard {
 impl Ear {
     /// Splash handed `text` over at `now`.
     pub(super) fn hear(&self, text: &str, now: u64) {
-        let text = text.trim();
+        // (In capitals it is the same one.)
+        let text = &text.trim().to_ascii_lowercase();
         {
             let mut heard = self.0.lock().unwrap();
             heard.count += 1;
             heard.last = Some(now);
-            if let Some(known) = heard.offers.iter().position(|offer| offer.text == text) {
+            if let Some(known) = heard.offers.iter().position(|offer| &offer.text == text) {
                 let known = heard.offers.remove(known);
                 heard.offers.push(Outside { at: now, ..known });
                 return;
@@ -230,7 +232,7 @@ impl Desk<'_> {
     pub(super) async fn show(&self, req: &OfferRequest) -> Result<SplashSeen, Refused> {
         let (now, text) = ((self.now)(), req.text.trim());
         // (Also one that the wallet made on a computer that is gone.)
-        let is_ours = |us| Outside::read(text, now).is_some_and(|offer| offer.stands_at(now) && offer.is_ours(our_puzzle_hash(us)));
+        let is_ours = |us| Outside::read(&text.to_ascii_lowercase(), now).is_some_and(|offer| offer.stands_at(now) && offer.is_ours(our_puzzle_hash(us)));
         if !self.wallet.is_some_and(is_ours) {
             return Err(Refused::new(OfferWhy::Refused, "only an offer of your own that still stands is shown outside of the game"));
         }

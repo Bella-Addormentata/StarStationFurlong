@@ -395,11 +395,12 @@ export class SharesChain {
     const read = ({ give, want, ends, least }: Offered, text: string): object => ({ id: hashOf('id', text), give, want, ...(ends !== Infinity && { ends }), ...(least !== undefined && { least }) });
     if (ask.op === 'splash') return { ok: true, splash: this.splashAt(wallet, ask.port) };
     if (ask.op === 'show') {
-      const [mine, is] = [this.offerOf(ask.text), this.splashes.get(wallet)];
+      const text = ask.text.toLowerCase(); // (in capitals it is the same one)
+      const [mine, is] = [this.offerOf(text), this.splashes.get(wallet)];
       if (mine?.wallet !== wallet || now >= mine.ends) return no('refused', 'only an offer of your own that still stands is shown outside of the game');
       if (is?.port !== ask.port) return no('nosplash', `no Splash program answers at port ${ask.port} of this computer`);
       if (is.no) return no('refused', `your Splash program did not take it: ${is.no}`);
-      if (is.peers !== 0) this.tell(ask.text, wallet);
+      if (is.peers !== 0) this.tell(text, wallet);
       return { ok: true, splash: this.splashAt(wallet, ask.port) };
     }
     if (ask.op === 'heard') {
