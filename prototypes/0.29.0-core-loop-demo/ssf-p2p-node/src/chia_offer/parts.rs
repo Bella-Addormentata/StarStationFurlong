@@ -216,7 +216,7 @@ pub(super) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Opt
 
 impl Lot {
     pub(super) fn terms(&self) -> Terms {
-        Terms { give: self.give.goods(), want: self.want.goods(), ends: self.ends, least: Some(self.least) }
+        Terms { give: self.give.goods(), want: self.want.goods(), ends: Some(self.ends), least: Some(self.least) }
     }
 
     /// Read the lot `text`. `Err` says what is wrong with it.

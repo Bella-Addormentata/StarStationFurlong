@@ -788,11 +788,13 @@ pub fn local_page(origin: Option<&str>, host: Option<&str>, port: u16) -> bool {
             None => false,
         }
     };
-    let host_ok = match loopback_host_port(host.trim()) {
-        Some((name, Some(p))) => is_loopback_name(name) && p == port,
-        _ => false,
-    };
-    page_ok && host_ok
+    page_ok && is_local_host(host, port)
+}
+
+/// Whether `host`, as a request names where it goes, is this computer's own
+/// `port`. (A name that a website had pointed here is not.)
+pub fn is_local_host(host: &str, port: u16) -> bool {
+    matches!(loopback_host_port(host.trim()), Some((name, Some(p))) if is_loopback_name(name) && p == port)
 }
 
 /// 🏦 BACK UP: the Bank's two words routes, both `POST` with no body and no

@@ -138,9 +138,9 @@ mod tests {
         let ours = written(&theirs, WHOLE).unwrap();
         assert_eq!(read(&ours, WHOLE).unwrap(), theirs);
         assert!(ours.len() < THEIRS.len() + 50, "as short as theirs: {} and {}", ours.len(), THEIRS.len());
-        // The game takes none without an end.
-        let no = super::super::form::Offered::read(THEIRS).unwrap_err();
-        assert_eq!(no.to_string(), "it has no end");
+        // It is one without an end.
+        let offered = super::super::form::Offered::read(THEIRS).unwrap();
+        assert_eq!((offered.ends, offered.coins.len()), (None, 1));
     }
 
     #[test]

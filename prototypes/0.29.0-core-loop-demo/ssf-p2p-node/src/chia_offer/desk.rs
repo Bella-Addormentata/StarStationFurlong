@@ -115,6 +115,9 @@ impl Desk<'_> {
             "take" => self.take(client, req).await.map(|(sent, unanswered)| OfferReply { sent: Some(sent), unanswered, ..done }),
             "back" => self.back(client, req).await.map(|(sent, unanswered)| OfferReply { sent: Some(sent), unanswered, ..done }),
             "look" => self.look(client, req).await.map(|seen| OfferReply { seen: Some(seen), ..done }),
+            "splash" => Ok(OfferReply { splash: Some(self.splash(req).await), ..done }),
+            "show" => self.show(req).await.map(|splash| OfferReply { splash: Some(splash), ..done }),
+            "heard" => self.heard(req).map(|outside| OfferReply { outside: Some(outside), ..done }),
             other => Err(Refused::new(OfferWhy::Refused, format!("unknown offer op {other:?}"))),
         };
         result.unwrap_or_else(|no| OfferReply { reach: no.reach, ..OfferReply::fail(self.net, &req.op, no.why, no.words) })
@@ -261,7 +264,7 @@ impl Desk<'_> {
     async fn ensure_stands(&self, client: &impl ChainAccess, offered: &Offered) -> Result<(), Refused> {
         let seen = self.seen(client, std::slice::from_ref(offered)).await?.remove(0)?;
         let words = match seen.word {
-            OfferWord::Open if offered.ends >= (self.now)().saturating_add(TAKE_SECS) => return Ok(()),
+            OfferWord::Open if offered.ends.is_none_or(|end| end >= (self.now)().saturating_add(TAKE_SECS)) => return Ok(()),
             OfferWord::Open | OfferWord::Ended => "this offer has ended",
             OfferWord::Landing | OfferWord::Paid => "somebody has taken this offer",
             OfferWord::Back => "whoever made this offer has taken it back",
@@ -521,7 +524,7 @@ impl Desk<'_> {
             }
         }
         // Not sold: ended is ended, wherever its coins went since.
-        if (self.now)() >= offered.ends.saturating_add(ENDED_SECS) {
+        if offered.ends.is_some_and(|end| (self.now)() >= end.saturating_add(ENDED_SECS)) {
             return Ok(of(OfferWord::Ended));
         }
         let gone = offered.coins.iter().filter_map(|coin| records.get(&coin.coin_id())).filter(|r| r.spent).map(|r| r.spent_block_index).min();

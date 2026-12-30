@@ -201,7 +201,7 @@ async fn units_change_hands_for_coins() {
 
     let checked = ben.check(&chain, &text).await.offer.unwrap();
     assert_eq!((checked.id, checked.own), (made.id.clone(), false));
-    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: chain.time() + HOUR, least: None });
+    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: Some(chain.time() + HOUR), least: None });
     assert!(ann.check(&chain, &text).await.offer.unwrap().own);
     assert_eq!((ann.word(&chain, &text).await, ben.word(&chain, &text).await), (OfferWord::Open, OfferWord::Open));
     assert_eq!(chain.waiting(), 0, "nothing has gone to the chain");
@@ -500,6 +500,12 @@ impl<'a> Draft<'a> {
     }
 }
 
+/// `amount` out of `units`, `who`'s, for `price` and without an end, as other
+/// wallets make them.
+pub(super) fn without_an_end(who: &Player, units: &[Cat], amount: u64, price: u64) -> String {
+    Draft { ends: Vec::new(), ..Draft::new(who, units, amount, price, 0) }.text()
+}
+
 /// `text` with its spends changed, as anybody can who passes it on.
 fn tampered(text: &str, change: impl FnOnce(&mut SpendBundle)) -> String {
     let mut bundle = text::read(text, text::WHOLE).unwrap();
@@ -563,7 +569,6 @@ async fn a_false_offer_is_refused_before_anything_is_sent() {
         ("its units come from nowhere", tampered(&honest, |b| b.coin_spends[1] = ghost), "it cannot be read"),
         ("whoever made its units can take them back", Draft::new(&ann, &on_a_string, 5, HALF, ends).text(), "its units can be taken back"),
         ("it asks for units that can be taken back", Draft { want: vec![(Some(other[0].info.asset_id), 5)], hidden: Some(hidden), ..draft() }.text(), "its units can be taken back"),
-        ("it has no end", Draft { ends: Vec::new(), ..draft() }.text(), "it has no end"),
         ("it asks for two things", Draft { want: vec![(None, HALF), (Some(other[0].info.asset_id), 1)], ..draft() }.text(), "it does not ask for one thing"),
         ("it asks for two payments", Draft { want: vec![(None, HALF), (None, HALF + 1)], ..draft() }.text(), "it does not ask for one thing"),
         ("it pays two addresses", tampered(&honest, |b| b.coin_spends[0].solution = both), "it asks for more than one payment"),
@@ -595,7 +600,34 @@ async fn a_false_offer_is_refused_before_anything_is_sent() {
     }
     // Of two ends, the first is the one that counts.
     let twice = Draft { ends: vec![ends, ends - 60, ends + 60], ..draft() }.text();
-    assert_eq!(ben.check(&chain, &twice).await.offer.unwrap().terms.ends, ends - 60);
+    assert_eq!(ben.check(&chain, &twice).await.offer.unwrap().terms.ends, Some(ends - 60));
+}
+
+/// This game makes none without an end, but other wallets do. Such an offer
+/// stands until somebody takes it, or its seller spends its coins.
+#[tokio::test]
+async fn an_offer_without_an_end_stands_until_it_is_taken_or_taken_back() {
+    let (chain, ann, ben, _) = a_seller_and_a_buyer();
+    let shares = mint_as(&chain, &ann, &[100, 60], None);
+    let asset = shares[0].info.asset_id;
+    let offers = [&shares[..1], &shares[1..]].map(|lying| without_an_end(&ann, lying, 5, HALF));
+    chain.wait(400 * 24 * HOUR);
+    for text in &offers {
+        let read = ben.check(&chain, text).await.offer.unwrap();
+        assert_eq!((read.terms.ends, serde_json::to_value(&read).unwrap().get("ends")), (None, None));
+        assert_eq!((read.terms.give, read.terms.want), (units(asset, 5), coins(HALF)));
+        assert_eq!(ben.word(&chain, text).await, OfferWord::Open);
+    }
+    let before = chain.held(ann.home());
+    assert!(ben.take_it(&chain, &offers[0]).await.ok);
+    chain.farm(PAID_BLOCKS);
+    assert_eq!((ben.word(&chain, &offers[0]).await, chain.held(ben.home_of(asset))), (OfferWord::Paid, 5));
+    assert_eq!(chain.held(ann.home()), before + HALF);
+    // (It costs test coins, and ann has some by now.)
+    assert!(ann.back(&chain, &offers[1]).await.ok);
+    chain.farm(PAID_BLOCKS);
+    assert_eq!(ben.word(&chain, &offers[1]).await, OfferWord::Back);
+    assert_eq!(why(&ben.take_it(&chain, &offers[1]).await), OfferWhy::Gone);
 }
 
 /// Coins that are not a plain wallet's are refused by their form, before
@@ -1283,7 +1315,7 @@ async fn a_take_that_got_lost_is_over_and_its_coin_goes_first() {
     let last = chain.judge(&lost).unwrap().before_height_absolute;
     assert_eq!(last, Some(height + crate::chia_pay::PAY_WINDOW_BLOCKS), "no block takes it later than that");
     chain.farm(crate::chia_pay::PAY_WINDOW_BLOCKS + 10);
-    assert!(chain.time() < Offered::read(&text).unwrap().ends);
+    assert!(Offered::read(&text).unwrap().ends.is_some_and(|end| chain.time() < end));
     ben.settle(&chain).await;
     assert!(!ben.lease.outgoing_pending() && !ben.look(&chain, &text).await.moving);
     // Coins that would be picked before it otherwise.
@@ -1301,7 +1333,7 @@ async fn a_wallet_has_so_many_offers_and_no_more() {
     let made = ann.make(&chain, units(asset, 3), coins(HALF)).await;
     let text = made.text.unwrap();
     chain.give(ann.home(), TXCH);
-    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends, lot: false };
+    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends.unwrap(), lot: false };
     for _ in 1..MAX_STANDING {
         ann.book.keep(&ann.lease, own(), chain.time()).unwrap();
     }
