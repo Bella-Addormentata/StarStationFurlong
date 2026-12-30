@@ -26,7 +26,7 @@ import { addMaterials, bindModuleBuildDoc, boxesInWork, makeBuilds, readRoomBuil
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal } from './ore';
 import { inArms } from './orePack';
-import { bindRobotDoc, writeRobotConfig } from './robotDoc';
+import { bindRobotDoc, robotsAt, writeRobotConfig } from './robotDoc';
 import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
@@ -314,6 +314,19 @@ describe('the box', () => {
     settleMoves();
     settleCrates();
     expect(kinds()).toEqual(['ore-cutter', 'workbench', 'workshop']);
+  });
+
+  it('of a charging dock has no robot in it, and one that came to the dock since stays there', async () => {
+    addMaterials(recipeFor('charging-dock')!.needs);
+    const id = await made('charging-dock');
+    const { id: dock } = await unpack(id, beside, around) as { id: string };
+    expect([kinds(), robotsAt([dock]).get(dock)]).toEqual([['charging-dock', 'workbench', 'workshop'], []]);
+    // A robot moves in, and the room loses the dock: it is put back as it was, with whoever is at it.
+    room.getMap('robot').set(`bot:${dock}`, { dock, since: clock });
+    room.getMap('furniture').delete(dock);
+    room.getMap('moves').delete(dock);
+    settleMoves();
+    expect([kinds(), robotsAt([dock]).get(dock)]).toEqual([['charging-dock', 'workbench', 'workshop'], [dock]]);
   });
 
   it('stays shut to others, in a room of others, where the route bars it, and without floor', async () => {

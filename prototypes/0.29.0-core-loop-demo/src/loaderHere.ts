@@ -9,7 +9,7 @@
  */
 
 import type * as Y from 'yjs';
-import { HAUL_MS, LOADER_IN, haulsIn, loadNoted, loadersIn } from './loaderDoc';
+import { HAUL_MS, LOADER_IN, haulsIn, loadNoted } from './loaderDoc';
 import type { Load } from './loaderDoc';
 import { asBay } from './racks';
 
@@ -25,9 +25,6 @@ export function bindLoaderHere(doc: Y.Doc, room: string): void {
 }
 
 const here = (): typeof at => (at && (at.doc as { isDestroyed?: boolean }).isDestroyed !== true ? at : null);
-
-/** How many of the robots here load ferries. */
-export const loadersHere = (): number => (here() ? loadersIn(at!.doc) : 0);
 
 /** What the robots here have noted of this ferry… */
 export const loadOfFerry = (ship: string): Load | null => (here() ? loadNoted(at!.doc, ship) : null);

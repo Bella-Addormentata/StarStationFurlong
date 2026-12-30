@@ -24,7 +24,7 @@ describe('what can be made at a bench', () => {
   it('is on it with what it takes, how long that is, and a button where there is enough', () => {
     expect(words()).toMatch(/^🛠️ WORKBENCH It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
-    expect(words()).toContain('CHARGING DOCK · 4 min A robot lives and charges there. 🔩 2/2 steel beams');
+    expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
     expect(words()).toMatch(/ORE CUTTER · 8 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
     expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench']);
     expect(buttons({ at: { room: mats({ beam: 3 }), crates: noMaterials() } })).toEqual([]);

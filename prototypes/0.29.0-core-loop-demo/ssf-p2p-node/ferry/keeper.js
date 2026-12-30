@@ -195,7 +195,7 @@ var SSFFerry = (() => {
     return { warn: say, error: say, log: () => void 0, info: () => void 0, debug: () => void 0 };
   });
 
-  // node_modules/lib0/map.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/map.js
   var create = () => /* @__PURE__ */ new Map();
   var copy = (m) => {
     const r = create();
@@ -227,10 +227,10 @@ var SSFFerry = (() => {
     return false;
   };
 
-  // node_modules/lib0/set.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/set.js
   var create2 = () => /* @__PURE__ */ new Set();
 
-  // node_modules/lib0/array.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/array.js
   var last = (arr) => arr[arr.length - 1];
   var from = Array.from;
   var every = (arr, f) => {
@@ -258,7 +258,7 @@ var SSFFerry = (() => {
   };
   var isArray = Array.isArray;
 
-  // node_modules/lib0/observable.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/observable.js
   var ObservableV2 = class {
     constructor() {
       this._observers = create();
@@ -329,7 +329,7 @@ var SSFFerry = (() => {
     }
   };
 
-  // node_modules/lib0/math.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/math.js
   var floor = Math.floor;
   var abs = Math.abs;
   var min = (a, b) => a < b ? a : b;
@@ -337,7 +337,7 @@ var SSFFerry = (() => {
   var isNaN = Number.isNaN;
   var isNegativeZero = (n) => n !== 0 ? n < 0 : 1 / n < 0;
 
-  // node_modules/lib0/binary.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/binary.js
   var BIT1 = 1;
   var BIT2 = 2;
   var BIT3 = 4;
@@ -379,7 +379,7 @@ var SSFFerry = (() => {
   var BITS30 = BIT31 - 1;
   var BITS31 = 2147483647;
 
-  // node_modules/lib0/number.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/number.js
   var MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
   var MIN_SAFE_INTEGER = Number.MIN_SAFE_INTEGER;
   var LOWEST_INT32 = 1 << 31;
@@ -387,7 +387,7 @@ var SSFFerry = (() => {
   var isNaN2 = Number.isNaN;
   var parseInt2 = Number.parseInt;
 
-  // node_modules/lib0/string.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/string.js
   var fromCharCode = String.fromCharCode;
   var fromCodePoint = String.fromCodePoint;
   var MAX_UTF16_CHARACTER = fromCharCode(65535);
@@ -418,7 +418,7 @@ var SSFFerry = (() => {
   }
   var repeat = (source, n) => unfold(n, () => source).join("");
 
-  // node_modules/lib0/encoding.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/encoding.js
   var Encoder = class {
     constructor() {
       this.cpos = 0;
@@ -725,7 +725,7 @@ var SSFFerry = (() => {
     }
   };
 
-  // node_modules/lib0/error.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/error.js
   var create3 = (s) => new Error(s);
   var methodUnimplemented = () => {
     throw create3("Method unimplemented");
@@ -734,11 +734,11 @@ var SSFFerry = (() => {
     throw create3("Unexpected case");
   };
 
-  // node_modules/lib0/webcrypto.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/webcrypto.js
   var subtle = crypto.subtle;
   var getRandomValues = crypto.getRandomValues.bind(crypto);
 
-  // node_modules/lib0/random.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/random.js
   var uint32 = () => getRandomValues(new Uint32Array(1))[0];
   var uuidv4Template = "10000000-1000-4000-8000" + -1e11;
   var uuidv4 = () => uuidv4Template.replace(
@@ -747,20 +747,20 @@ var SSFFerry = (() => {
     (c) => (c ^ uint32() & 15 >> c / 4).toString(16)
   );
 
-  // node_modules/lib0/time.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/time.js
   var getUnixTime = Date.now;
 
-  // node_modules/lib0/promise.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/promise.js
   var create4 = (f) => (
     /** @type {Promise<T>} */
     new Promise(f)
   );
   var all = Promise.all.bind(Promise);
 
-  // node_modules/lib0/conditions.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/conditions.js
   var undefinedToNull = (v) => v === void 0 ? null : v;
 
-  // node_modules/lib0/storage.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/storage.js
   var VarStoragePolyfill = class {
     constructor() {
       this.map = /* @__PURE__ */ new Map();
@@ -790,11 +790,11 @@ var SSFFerry = (() => {
   }
   var varStorage = _localStorage;
 
-  // node_modules/lib0/trait/equality.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/trait/equality.js
   var EqualityTraitSymbol = Symbol("Equality");
   var equals = (a, b) => a === b || !!a?.[EqualityTraitSymbol]?.(b) || false;
 
-  // node_modules/lib0/object.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/object.js
   var isObject = (o) => typeof o === "object";
   var assign = Object.assign;
   var keys = Object.keys;
@@ -831,7 +831,7 @@ var SSFFerry = (() => {
     return freeze(o);
   };
 
-  // node_modules/lib0/function.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/function.js
   var callAll = (fs, args2, i = 0) => {
     try {
       for (; i < fs.length; i++) {
@@ -919,7 +919,7 @@ var SSFFerry = (() => {
   };
   var isOneOf = (value, options) => options.includes(value);
 
-  // node_modules/lib0/environment.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/environment.js
   var isNode = typeof process !== "undefined" && process.release && /node|io\.js/.test(process.release.name) && Object.prototype.toString.call(typeof process !== "undefined" ? process : 0) === "[object process]";
   var isMac = typeof navigator !== "undefined" ? /Mac/.test(navigator.platform) : false;
   var params;
@@ -972,7 +972,7 @@ var SSFFerry = (() => {
   var supportsColor = forceColor || !hasParam("--no-colors") && // @todo deprecate --no-colors
   !hasConf("no-color") && (!isNode || process.stdout.isTTY) && (!isNode || hasParam("--color") || getVariable("COLORTERM") !== null || (getVariable("TERM") || "").includes("color"));
 
-  // node_modules/lib0/pair.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/pair.js
   var Pair = class {
     /**
      * @param {L} left
@@ -985,7 +985,7 @@ var SSFFerry = (() => {
   };
   var create5 = (left, right) => new Pair(left, right);
 
-  // node_modules/lib0/prng.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/prng.js
   var bool = (gen) => gen.next() >= 0.5;
   var int53 = (gen, min2, max2) => floor(gen.next() * (max2 + 1 - min2) + min2);
   var int32 = (gen, min2, max2) => floor(gen.next() * (max2 + 1 - min2) + min2);
@@ -1001,7 +1001,7 @@ var SSFFerry = (() => {
   };
   var oneOf = (gen, array) => array[int31(gen, 0, array.length - 1)];
 
-  // node_modules/lib0/schema.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/schema.js
   var schemaSymbol = Symbol("0schema");
   var ValidationError = class {
     constructor() {
@@ -1737,7 +1737,7 @@ ${err.toString()}`);
     _random($(schema), gen)
   );
 
-  // node_modules/lib0/dom.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/dom.js
   var doc = (
     /** @type {Document} */
     typeof document !== "undefined" ? document : {}
@@ -1759,10 +1759,10 @@ ${err.toString()}`);
   var DOCUMENT_FRAGMENT_NODE = doc.DOCUMENT_FRAGMENT_NODE;
   var $node = $custom((el) => el.nodeType === DOCUMENT_NODE);
 
-  // node_modules/lib0/symbol.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/symbol.js
   var create6 = Symbol;
 
-  // node_modules/lib0/logging.common.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/logging.common.js
   var BOLD = create6();
   var UNBOLD = create6();
   var BLUE = create6();
@@ -1804,7 +1804,7 @@ ${err.toString()}`);
   };
   var lastLoggingTime = getUnixTime();
 
-  // node_modules/lib0/logging.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/logging.js
   var _browserStyleMap = {
     [BOLD]: create5("font-weight", "bold"),
     [UNBOLD]: create5("font-weight", "normal"),
@@ -1874,7 +1874,7 @@ ${err.toString()}`);
   };
   var vconsoles = create2();
 
-  // node_modules/lib0/iterator.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/iterator.js
   var createIterator = (next) => ({
     /**
      * @return {IterableIterator<T>}
@@ -1897,7 +1897,7 @@ ${err.toString()}`);
     return { done, value: done ? void 0 : fmap(value) };
   });
 
-  // node_modules/yjs/dist/yjs.mjs
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/yjs/dist/yjs.mjs
   var DeleteItem = class {
     /**
      * @param {number} clock
@@ -7746,7 +7746,7 @@ ${err.toString()}`);
   // src/network/roomCap.ts
   var ed = __toESM(require_ed25519());
 
-  // node_modules/@noble/hashes/esm/utils.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/utils.js
   function isBytes(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
   }
@@ -7799,7 +7799,7 @@ ${err.toString()}`);
     return hashC;
   }
 
-  // node_modules/@noble/hashes/esm/_md.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/_md.js
   function setBigUint64(view, byteOffset, value, isLE) {
     if (typeof view.setBigUint64 === "function")
       return view.setBigUint64(byteOffset, value, isLE);
@@ -7921,7 +7921,7 @@ ${err.toString()}`);
     327033209
   ]);
 
-  // node_modules/@noble/hashes/esm/_u64.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/_u64.js
   var U32_MASK64 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
   var _32n = /* @__PURE__ */ BigInt(32);
   function fromBig(n, le = false) {
@@ -7956,7 +7956,7 @@ ${err.toString()}`);
   var add5L = (Al, Bl, Cl, Dl, El) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0) + (El >>> 0);
   var add5H = (low, Ah, Bh, Ch, Dh, Eh) => Ah + Bh + Ch + Dh + Eh + (low / 2 ** 32 | 0) | 0;
 
-  // node_modules/@noble/hashes/esm/sha2.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/sha2.js
   var K512 = /* @__PURE__ */ (() => split([
     "0x428a2f98d728ae22",
     "0x7137449123ef65cd",
@@ -8156,7 +8156,7 @@ ${err.toString()}`);
   };
   var sha512 = /* @__PURE__ */ createHasher(() => new SHA512());
 
-  // node_modules/@noble/hashes/esm/sha512.js
+  // ../../../../home/user/StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/sha512.js
   var sha5122 = sha512;
 
   // src/network/roomCap.ts
@@ -8561,8 +8561,8 @@ ${err.toString()}`);
   var isPlayers = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_PLAYERS;
   function cleanAir(v) {
     if (typeof v !== "object" || v === null) return void 0;
-    const { builtIn, oxygen, scrubs, plants = 0, players } = v;
-    return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players) && plants <= Math.min(oxygen, scrubs) ? { builtIn, oxygen, scrubs, plants, players } : void 0;
+    const { builtIn: builtIn2, oxygen, scrubs, plants = 0, players } = v;
+    return isPlayers(builtIn2) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players) && plants <= Math.min(oxygen, scrubs) ? { builtIn: builtIn2, oxygen, scrubs, plants, players } : void 0;
   }
   var PLAYERS_TOLD_EVERY_MS = 4 * 6e4;
   var PLAYERS_COUNT_MS = 10 * 6e4;
@@ -10990,10 +10990,10 @@ ${err.toString()}`);
       spots[i] = { planetId, orbitSlot: slot, ...wantOf[i].move ? { move: wantOf[i].move } : {} };
     };
     const stayers = candidates.map((_, i) => i).filter((i) => settledAt(candidates[i]) === -Infinity);
-    const [builtIn, ...rest] = stayers[0] === 0 ? stayers : [-1, ...stayers];
+    const [builtIn2, ...rest] = stayers[0] === 0 ? stayers : [-1, ...stayers];
     const inTransit = (i) => stationLeftPlanet({ move: candidates[i].move ?? void 0 }, nowMs2);
-    if (builtIn === 0 && inTransit(0)) settle(0, wantOf[0].planetId, wantOf[0].orbitSlot);
-    else if (builtIn === 0) {
+    if (builtIn2 === 0 && inTransit(0)) settle(0, wantOf[0].planetId, wantOf[0].orbitSlot);
+    else if (builtIn2 === 0) {
       const slot = takeOwn(wantOf[0].planetId, wantOf[0].orbitSlot) ? wantOf[0].orbitSlot : claim(wantOf[0].planetId, wantOf[0].orbitSlot);
       if (slot !== null) settle(0, wantOf[0].planetId, slot);
     }
@@ -11365,6 +11365,9 @@ ${err.toString()}`);
 
   // src/labor.ts
   var MAX_ID = 128;
+  function laborMsFor(hours) {
+    return realMsFor(hours * 3600);
+  }
   var isId = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var isTime = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   function isLabor(v) {
@@ -11391,6 +11394,9 @@ ${err.toString()}`);
   }
   function addMaterialsTo(a, b) {
     return eachKind((k) => a[k] + b[k]);
+  }
+  function anyMaterials(m) {
+    return KINDS3.some((k) => m[k] > 0);
   }
   var MAX_MATERIAL = 1e6;
   function isMaterials(v) {
@@ -13497,6 +13503,42 @@ ${err.toString()}`);
     return dock !== "" && robotDockPlaced(doc3, dock);
   }
   var MAX_ROBOT_MAP_SCAN = 1024;
+  var madeKey = (robotId) => `made:${robotId}`;
+  var MAX_HOURS2 = 1e3;
+  function asMade(value) {
+    const { by, at, hours, took, done } = value ?? {};
+    if (!isMaterials(took) || !Number.isFinite(at) || !Number.isFinite(hours) || hours <= 0 || hours > MAX_HOURS2) return null;
+    return { by: asNamed(by) ?? { key: "", name: "Somebody" }, at, hours, took, ...done === true && { done } };
+  }
+  function isReady(map2, robotId) {
+    const made = asMade(map2.get(madeKey(robotId)));
+    return !made || made.done === true;
+  }
+  var readyAt = ({ at, hours }) => at + laborMsFor(hours);
+  var madeOf = (robotId) => asMade(ensureMap().get(madeKey(robotId)));
+  function builtIn(doc3) {
+    const map2 = doc3.getMap("robot");
+    const robots = [];
+    let scanned = 0;
+    for (const [key, value] of map2.entries()) {
+      if (++scanned > MAX_ROBOT_MAP_SCAN) return { robots, partial: true };
+      if (!key.startsWith("made:")) continue;
+      const id2 = key.slice(5);
+      const [made, dock] = [asMade(value), asBerth(map2.get(`bot:${id2}`))?.dock];
+      if (made && dock) robots.push({ id: id2, dock, made });
+    }
+    return { robots, partial: false };
+  }
+  var noteMade = (map2, robotId, is) => {
+    map2.set(madeKey(robotId), { ...map2.get(madeKey(robotId)), ...is });
+  };
+  function finishRobotsIn(doc3, now = Date.now()) {
+    const ready = builtIn(doc3).robots.filter(({ made }) => !made.done && readyAt(made) <= now);
+    if (ready.length > 0) doc3.transact(() => {
+      for (const { id: id2 } of ready) noteMade(doc3.getMap("robot"), id2, { done: true });
+    });
+    return ready.length > 0;
+  }
   function robotsAt(dockIds) {
     const map2 = ensureMap();
     const others = new Map(dockIds.map((dock) => [dock, []]));
@@ -13516,7 +13558,7 @@ ${err.toString()}`);
     const map2 = ensureMap();
     const { value, berth } = recordOf(map2, robotId);
     if ((berth?.dock ?? robotId) === dockId) return true;
-    if (robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
+    if (!isReady(map2, robotId) || robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
     const { dock: _, since: __, ...kept } = value ?? {};
     map2.doc.transact(() => {
       if (dockId === robotId) {
@@ -13529,17 +13571,8 @@ ${err.toString()}`);
     });
     return true;
   }
-  function addRobotAt(dockId, config = null, now = Date.now()) {
-    const there = robotsAtDock(dockId);
-    if (there.length >= MAX_AT_DOCK) return null;
-    const map2 = ensureMap();
-    const id2 = dockOf(map2, dockId) === "" ? dockId : `robot-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    map2.doc.transact(() => {
-      if (id2 === dockId) map2.delete(`bot:${id2}`);
-      else map2.set(`bot:${id2}`, { dock: dockId, since: now });
-      if (config) writeRobotConfig(id2, config);
-    });
-    return id2;
+  function forget(map2, robotId) {
+    for (const key of [`bot:${robotId}`, madeKey(robotId)]) map2.delete(key);
   }
   function robotsWorkingOn(doc3, routine) {
     const out = /* @__PURE__ */ new Set();
@@ -13549,7 +13582,7 @@ ${err.toString()}`);
       if (++scanned > MAX_ROBOT_MAP_SCAN) break;
       if (!/^(cfg|bot):/.test(key) || !configWorksOn(value, routine)) continue;
       const robotId = key.slice(4);
-      if (recordOf(map2, robotId).key === key && robotIsIn(doc3, robotId)) out.add(robotId);
+      if (recordOf(map2, robotId).key === key && robotIsIn(doc3, robotId) && isReady(map2, robotId)) out.add(robotId);
     }
     return out;
   }
@@ -13602,7 +13635,7 @@ ${err.toString()}`);
       for (const id2 of robots) clearIn(map2, id2);
     });
     if (!mayReturn) map2.doc.transact(() => {
-      for (const id2 of robots) map2.delete(`bot:${id2}`);
+      for (const id2 of robots) forget(map2, id2);
     });
   }
   function releaseRemovedDocks(map2, event) {
@@ -13623,8 +13656,8 @@ ${err.toString()}`);
       writeRobotConfig,
       clearRobotConfig,
       robotsAtDock,
-      addRobotAt,
-      moveRobot
+      moveRobot,
+      madeOf
     };
   }
 
@@ -13635,6 +13668,7 @@ ${err.toString()}`);
   var MAX_BUILD_SCAN = 1024;
   var buildKey = (job) => `build:${job}`;
   var waivedKey = (job) => `waived:${job}`;
+  var ROBOT_KEYS = "done:robot:";
   var laborKeys = (site, dockId) => `${site.includes("#") ? "tank-labor" : "labor"}:${JSON.stringify([site, dockId]).slice(0, -1)},`;
   var isStr = (v, max2) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var layoutOf = (doc3) => doc3.getMap("furniture");
@@ -13718,6 +13752,7 @@ ${err.toString()}`);
     const worked = [];
     const finished = /* @__PURE__ */ new Set();
     const off = [];
+    const told = /* @__PURE__ */ new Map();
     let put3 = noMaterials();
     let used = noMaterials();
     let scanned = 0;
@@ -13734,6 +13769,8 @@ ${err.toString()}`);
         if (typeof value === "number" && value > 0) waived.set(key.slice(7), value);
       } else if (key.startsWith("off:")) {
         off.push(key.slice(4));
+      } else if (key.startsWith(ROBOT_KEYS)) {
+        told.set(key, value);
       } else if (key.startsWith("done:")) {
         if (!isDoneJob(value)) continue;
         finished.add(value.job);
@@ -13749,6 +13786,17 @@ ${err.toString()}`);
     for (const { job, took } of outside) {
       finished.add(job);
       used = addMaterialsTo(used, took);
+    }
+    const untold = [];
+    const built = builtIn(map2.doc);
+    for (const { id: id2, made: { took } } of built.robots) {
+      used = addMaterialsTo(used, took);
+      const key = ROBOT_KEYS + id2;
+      const known = told.get(key);
+      if (!isDoneJob(known) || anyMaterials(eachKind((k) => Math.abs(known.used[k] - took[k])))) {
+        untold.push([key, { job: `robot:${id2}`, used: took, back: noMaterials() }]);
+      }
+      told.delete(key);
     }
     const builds = [];
     const dead = [];
@@ -13769,7 +13817,7 @@ ${err.toString()}`);
     }
     const labor = /* @__PURE__ */ new Map();
     const open = (...jobs) => jobs.some((job) => map2.has(buildKey(job)));
-    const stale = [...waived.keys()].filter((job) => !open(job)).map(waivedKey);
+    const stale = [...told.keys(), ...[...waived.keys()].filter((job) => !open(job)).map(waivedKey)];
     for (const [key, w] of worked) {
       if (!builds.some((b) => onIt(b, w))) {
         if (!open(w.roomId, `${w.roomId}@${w.startedAt}`)) stale.push(key);
@@ -13787,10 +13835,11 @@ ${err.toString()}`);
       finished,
       outside,
       stock,
-      partial,
       stale,
+      untold,
       labor: [...labor.values()],
       empty: [...sites],
+      partial: partial || built.partial,
       off: off.filter((id2) => !finished.has(id2) && !builds.some((b) => b.kind === "new" && b.roomId === id2))
     };
   }
@@ -18599,8 +18648,8 @@ ${err.toString()}`);
     if (!stay || loadOf(stay.stop) === "none") return [];
     const brought = new Set(haulsIn(ship.doc).filter((haul) => haul.stay === stay.name).map(({ as }) => as));
     const goes = (lot, to) => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn);
-    const isReady = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
-    const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
+    const isReady2 = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
+    const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady2(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
     if (!goesDigging({ next }) || digsIn(here.doc)) return all2;
     const has = aboard.lots.filter(isEmpty2).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
     const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has);
@@ -18642,7 +18691,7 @@ ${err.toString()}`);
       if (told.length > 0) return step(side.in, `told ${told.map(({ id: id2 }) => id2).join()}`, () => tell(side.from.doc, told));
       const old = haulsIn(side.from.doc).filter(({ over, at }) => over && now - at >= KEEP_MS).slice(0, 32);
       if (old.length > 0) return step(side.in, `old ${old[0].id}`, () => side.from.doc.transact(() => {
-        for (const { id: id2 } of old) forget(side.from.doc, id2);
+        for (const { id: id2 } of old) forget2(side.from.doc, id2);
       }));
     }
     if (!stay) return { step: null, busy: onWay.length > 0 };
@@ -18767,7 +18816,7 @@ ${err.toString()}`);
   var tell = (doc3, all2) => doc3.transact(() => {
     for (const { id: id2, who, at } of all2) cratesOf(doc3).set(`there:${id2}`, { who, at });
   });
-  function forget(doc3, id2) {
+  function forget2(doc3, id2) {
     haulsOf(doc3).delete(id2);
     const crates2 = cratesOf(doc3);
     if (!crates2.has(`pack:${id2}:${IN}`) || doc3.getMap("furniture").has(id2)) return;
@@ -19614,7 +19663,7 @@ ${err.toString()}`);
       const { doc: doc3 } = session;
       const stay = digStayOf(route, f);
       const since = encodeStateVector(doc3);
-      const wrote = [tendRobotDigIn(doc3, stay, now), emptyHoppers(doc3, now) && (tendRobotDigIn(doc3, stay, now), true)].some(Boolean);
+      const wrote = [finishRobotsIn(doc3, now), tendRobotDigIn(doc3, stay, now), emptyHoppers(doc3, now) && (tendRobotDigIn(doc3, stay, now), true)].some(Boolean);
       if (!wrote) return false;
       w.busy = true;
       const gen = generation;
@@ -20096,8 +20145,8 @@ ${err.toString()}`);
   };
   var IDLE = ["departureBoards", "doorGrants", "doorRequests"];
   var WRITES = {
-    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots"],
-    ferry: ["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "ship"],
+    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots", "robot"],
+    ferry: ["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "robot", "ship"],
     stop: ["departures"]
   };
   var missing = /* @__PURE__ */ new Set();
@@ -20268,6 +20317,7 @@ ${err.toString()}`);
   function tendMiners(now) {
     if (!copy2 || now < minersAt) return;
     minersAt = now + MINERS_EVERY_MS;
+    finishRobotsIn(copy2, now);
     const stay = outpostStay(copy2, [...readPhysicalDoors().values()].some((door) => door.paired), now);
     tendRobotDigIn(copy2, stay, now);
     if (emptyHoppers(copy2, now)) tendRobotDigIn(copy2, stay, now);

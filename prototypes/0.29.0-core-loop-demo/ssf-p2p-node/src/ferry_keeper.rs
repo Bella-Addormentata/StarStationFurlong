@@ -116,8 +116,8 @@ impl Kind {
     /// The ones that take a write of the keeper's: `WRITES` in the bundle.
     fn writes(self) -> &'static [&'static str] {
         match self {
-            Kind::Gate => &["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots"],
-            Kind::Ferry => &["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "ship"],
+            Kind::Gate => &["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots", "robot"],
+            Kind::Ferry => &["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "robot", "ship"],
             Kind::Stop => &["departures"],
         }
     }

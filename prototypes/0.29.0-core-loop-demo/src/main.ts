@@ -391,7 +391,7 @@ import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
-import { bindRobotDoc, releaseOrphanedDocks } from "./robotDoc";
+import { bindRobotDoc, releaseOrphanedDocks, tendRobots } from "./robotDoc";
 import { isMakeBuild, jobIdOf } from "./moduleBuild";
 import {
   bindModuleBuildDoc, doorHeldBy, doorsHeld, hullBuilds, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
@@ -3397,6 +3397,7 @@ function tendBuilds(): void {
     tendHomes();
     const undone = tendRoomChanges();
     if (undone && canEditRoom().ok) tellNews([{ says: putBackWords(undone), about: "changes" }]);
+    tendRobots();
     tendMiners();
     tendModuleBuilds();
     world?.dockingSystem?.endBuilds();

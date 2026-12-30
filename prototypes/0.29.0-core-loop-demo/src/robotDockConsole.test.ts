@@ -3,7 +3,7 @@
  * again for the right to program the robot, which may have gone since the
  * screen was drawn. ⛏️ And a mining robot's: the ore out of its hopper.
  */
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as Y from 'yjs';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
@@ -12,12 +12,13 @@ import { bindDoorsDoc, writeDoorPairing } from './doorsDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import { bindFurnitureDoc } from './furnitureDoc';
-import { addMaterials, bindModuleBuildDoc } from './moduleBuildDoc';
+import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
 import { oreOf, oreTotal } from './ore';
 import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, shipLoad, tendRobotDig } from './robotDigDoc';
-import { bindRobotDoc, readRobotConfig, robotHome, robotsAtDock, writeRobotConfig } from './robotDoc';
+import { ROBOT } from './recipes';
+import { bindRobotDoc, isBeingBuilt, leaveDockEmpty, madeOf, readRobotConfig, robotHome, robotsAtDock, tendRobots, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, writeFlightRecord } from './shipDoc';
 import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
 import { siteAt } from './stations';
@@ -28,8 +29,9 @@ const NOON = 20_810 * 86_400_000 + 43_200_000;
 /** As much of an element as the console asks for, and what it hears. */
 let press: Record<string, () => void>;
 let panel: { innerHTML: string };
-/** The part of it that is redrawn on its own, and a press in there. */
+/** The parts of it that are redrawn on their own, and a press in there. */
 let work: { innerHTML: string };
+let making: { innerHTML: string };
 let pressIn: (dataset: Record<string, string>) => void;
 
 beforeEach(() => {
@@ -39,13 +41,17 @@ beforeEach(() => {
     dataset: { [name]: value },
     addEventListener: (_: string, heard: () => void) => { press[name] = heard; },
   });
-  work = { innerHTML: '', style: {} } as typeof work;
+  [work, making] = [0, 1].map(() => ({ innerHTML: '', style: {} }));
+  let all = '';
   const drawn = {
-    innerHTML: '', style: {}, remove: () => {},
+    // Drawn as a whole, those parts are new and empty.
+    get innerHTML() { return all; },
+    set innerHTML(html: string) { [all, work.innerHTML, making.innerHTML] = [html, '', '']; },
+    style: {}, remove: () => {},
     addEventListener: (_: string, heard: (e: unknown) => void) => {
       pressIn = (dataset) => heard({ stopPropagation: () => {}, target: { closest: () => ({ dataset }) } });
     },
-    querySelector: (what: string) => (what === '[data-park]' ? button('park') : what === '[data-work]' ? work : null),
+    querySelector: (what: string) => (what === '[data-park]' ? button('park') : what === '[data-work]' ? work : what === '[data-making]' ? making : null),
     querySelectorAll: (what: string) =>
       what === '[data-routine]' ? [button('routine', 'idle')] : what === '[data-add]' ? [button('add', 'say')] : [],
   };
@@ -135,6 +141,89 @@ it('🔌 is about one of the robots that share the dock, moves it and brings the
   pressIn({ sendAway: '' });
   expect([robotsAtDock('d1'), robotHome('d1')]).toEqual([['d2'], null]);
   ui.unmount();
+});
+
+describe('🔧 a dock that builds robots', () => {
+  const doc = () => {
+    const room = new Y.Doc();
+    for (const bind of [bindFloorPlan, bindFurnitureDoc, bindRobotDoc]) bind(room);
+    bindModuleBuildDoc(room, 'home');
+    leaveDockEmpty('d1');
+    room.getMap('furniture').set('d1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+    return room;
+  };
+  const open = (canEdit: () => boolean = () => true) => {
+    const ui = createRobotDockUI({ itemId: 'd1', canEdit });
+    ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
+    return ui;
+  };
+  const spare = () => readRoomBuilds().spare;
+
+  it('has one built of the room\'s materials, which has a job by the time that it is ready', () => {
+    vi.useFakeTimers({ now: NOON });
+    doc();
+    const ui = open();
+    expect(panel.innerHTML).toContain('No robot charges here yet');
+    expect(panel.innerHTML, 'there is no robot to program').not.toContain('ROUTINE');
+    expect(making.innerHTML).toContain('The room is short of');
+    pressIn({ buildRobot: '' }); // (as if somebody had used the materials since that was drawn)
+    expect(panel.innerHTML).toContain("A robot can't be built: the room is short of 3 steel beams");
+    addMaterials({ ...ROBOT.takes, beam: 5 });
+    expect(making.innerHTML).toContain('BUILD A ROBOT</button>');
+    pressIn({ buildRobot: '' });
+    const [robot] = robotsAtDock('d1');
+    expect([isBeingBuilt(robot), spare(), panel.innerHTML.includes("can't be built")]).toEqual([true, { beam: 2, plate: 0, insulation: 0, copper: 0 }, false]);
+    expect(making.innerHTML).toContain('ROBOT 1: 0%, ready in 8 min');
+    expect(panel.innerHTML).toContain('isn&apos;t ready yet. Pick now what it does then.');
+    expect(panel.innerHTML, 'nothing to stop yet').not.toContain('data-park');
+    press.routine();
+    expect([readRobotConfig(robot), isBeingBuilt(robot)]).toEqual([{ routine: 'idle' }, true]);
+    // It says how far it is without a word from the room.
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(making.innerHTML).toContain('ROBOT 1: 50%, ready in 4 min');
+    vi.advanceTimersByTime(4 * 60_000);
+    tendRobots();
+    expect([isBeingBuilt(robot), readRobotConfig(robot)]).toEqual([false, { routine: 'idle' }]);
+    expect(panel.innerHTML).toContain('data-park');
+    expect(making.innerHTML).not.toContain('ready in');
+    ui.unmount();
+  });
+
+  it('gives the materials back for one that is called off, or taken apart, each with a second press', () => {
+    doc();
+    addMaterials(ROBOT.takes);
+    const ui = open();
+    for (const [press, asks] of [['cancelRobot', () => making.innerHTML], ['sendAway', () => panel.innerHTML]] as const) {
+      pressIn({ buildRobot: '' });
+      const [robot] = robotsAtDock('d1');
+      if (press === 'sendAway') tendRobots(Date.now() + 8 * 60_000 + 1);
+      expect(spare().beam).toBe(0);
+      pressIn({ [press]: robot });
+      expect([asks().includes('PRESS AGAIN'), robotsAtDock('d1')], press).toEqual([true, [robot]]);
+      pressIn({ [press]: robot });
+      expect([robotsAtDock('d1'), madeOf(robot), spare()], press).toEqual([[], null, ROBOT.takes]);
+    }
+    expect(panel.innerHTML).toContain('No robot charges here yet');
+    ui.unmount();
+  });
+
+  it('is only for whoever may program its robots, and asks that with each press', () => {
+    doc();
+    addMaterials(ROBOT.takes);
+    let may = true;
+    const ui = open(() => may);
+    may = false;
+    pressIn({ buildRobot: '' });
+    expect([robotsAtDock('d1'), making.innerHTML]).toEqual([[], '']);
+    may = true;
+    pressIn({ buildRobot: '' });
+    const [robot] = robotsAtDock('d1');
+    may = false;
+    for (let i = 0; i < 2; i++) pressIn({ cancelRobot: robot });
+    expect(robotsAtDock('d1')).toEqual([robot]);
+    expect([making.innerHTML.includes('ROBOTS BEING BUILT'), making.innerHTML.includes('data-')]).toEqual([true, false]);
+    ui.unmount();
+  });
 });
 
 it('📦 offers to load ferries where one can dock, and says what a loader robot has there', () => {

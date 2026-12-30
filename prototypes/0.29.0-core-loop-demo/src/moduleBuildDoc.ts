@@ -26,6 +26,10 @@
  *    Their pack has that count, too. It is written like a job that is over,
  *    with what that took and gave back, so every game reckons with it, also
  *    one that knows no crates (v0.60.0);
+ *  - `done:robot:<id>` what a robot took that was built here. The robot's own
+ *    record says it (robotDoc.ts Made), and this only repeats that for a game
+ *    that knows of no such robots (v0.63.0): so the materials are gone for as
+ *    long as the robot is there, and back however it went;
  *  - `labor:[site, dockId, startedAt, game]`  one robot's labor on one job
  *    (its site: moduleBuild.ts siteOf), as that game last settled it (putLabor;
  *    labor.ts has the record). `tank-labor:` for that on what is on the hull,
@@ -65,12 +69,13 @@ import {
 } from './labor';
 import {
   MAX_MATERIAL, addMaterialsTo, anyMaterials, atBench, atDoor, atEnd, billOf, byAge, eachKind, fittingsOn, goesUp, handsOf, inHandOf, inRoom, isBuildSteps, isDoorBuild,
-  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, vatOf,
+  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, vatOf,
   type DoorBuild, type HoldingBuild, type HullBuild, type LengthBuild, type MakeBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
   type PanelBuild, type PanelsOff, type PanelsUp, type TankBuild, type TanksOff, type TanksUp, type VatBuild,
 } from './moduleBuild';
 import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
-import { robotIsIn, robotsPutTo, robotsWorkingOn } from './robotDoc';
+import type { Recipe } from './recipes';
+import { MAX_AT_DOCK, buildRobotAt, builtIn, robotIsIn, robotsPutTo, robotsWorkingOn, type Made } from './robotDoc';
 import { movedWindow } from './roomShift';
 import { notePools } from './waterDoc';
 
@@ -96,6 +101,7 @@ const doneKey = (roomId: string, nth: number) => `done:${roomId}#${nth}`;
  *  has been paid is what the module there is took. */
 const lengthKey = (roomId: string) => `done:${roomId}`;
 const cratedKey = (pack: string) => `done:crates:${pack}`;
+const ROBOT_KEYS = 'done:robot:';
 /** By the piece that kept its place, which there is only once. */
 const vatKey = (site: string) => `done:vat:${site}`;
 /** What every key of a robot's labor at one site begins with. On the outside of
@@ -305,6 +311,8 @@ interface BuildIndex {
   stale: string[];
   /** …and in the layout the pieces that kept the place of a vat. */
   empty: string[];
+  /** The robots that were built here and that a game from before that has yet to hear of, by key. */
+  untold: Array<[key: string, DoneJob]>;
   /** The walk stopped short of the map's end (MAX_BUILD_SCAN). */
   partial: boolean;
 }
@@ -315,6 +323,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const worked: Array<[string, Labor]> = [];
   const finished = new Set<string>();
   const off: string[] = [];
+  const told = new Map<string, unknown>();
   let put = noMaterials();
   let used = noMaterials();
   let scanned = 0;
@@ -331,6 +340,8 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
       if (typeof value === 'number' && value > 0) waived.set(key.slice(7), value);
     } else if (key.startsWith('off:')) {
       off.push(key.slice(4));
+    } else if (key.startsWith(ROBOT_KEYS)) {
+      told.set(key, value);
     } else if (key.startsWith('done:')) {
       if (!isDoneJob(value)) continue;
       finished.add(value.job);
@@ -346,6 +357,17 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   for (const { job, took } of outside) {
     finished.add(job);
     used = addMaterialsTo(used, took);
+  }
+  const untold: BuildIndex['untold'] = [];
+  const built = builtIn(map.doc!);
+  for (const { id, made: { took } } of built.robots) {
+    used = addMaterialsTo(used, took);
+    const key = ROBOT_KEYS + id;
+    const known = told.get(key);
+    if (!isDoneJob(known) || anyMaterials(eachKind((k) => Math.abs(known.used[k] - took[k])))) {
+      untold.push([key, { job: `robot:${id}`, used: took, back: noMaterials() }]);
+    }
+    told.delete(key);
   }
   const builds: ModuleBuildRecord[] = [];
   const dead: ModuleBuildRecord[] = [];
@@ -368,7 +390,7 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const labor = new Map<string, Labor>();
   // A job there is that this game can't read keeps what is its own.
   const open = (...jobs: string[]) => jobs.some((job) => map.has(buildKey(job)));
-  const stale = [...waived.keys()].filter((job) => !open(job)).map(waivedKey);
+  const stale = [...told.keys(), ...[...waived.keys()].filter((job) => !open(job)).map(waivedKey)];
   for (const [key, w] of worked) {
     if (!builds.some((b) => onIt(b, w))) {
       if (!open(w.roomId, `${w.roomId}@${w.startedAt}`)) stale.push(key);
@@ -381,8 +403,9 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const stock = noMaterials();
   for (const k of Object.keys(stock) as Array<keyof Materials>) stock[k] = Math.max(0, put[k] - used[k]);
   return {
-    builds, dead, finished, outside, stock, partial, stale, labor: [...labor.values()],
+    builds, dead, finished, outside, stock, stale, untold, labor: [...labor.values()],
     empty: [...sites],
+    partial: partial || built.partial,
     off: off.filter((id) => !finished.has(id) && !builds.some((b) => b.kind === 'new' && b.roomId === id)),
   };
 }
@@ -573,6 +596,7 @@ function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): 
     if (b.kind === 'new' && !index.finished.has(b.roomId)) map.set(offKey(b.roomId), now);
   }
   for (const key of index.stale) map.delete(key);
+  for (const [key, took] of index.untold) map.set(key, took);
   for (const id of index.empty) layoutOf(map.doc!).delete(id);
   const twice = workedTwice(index, robots);
   for (const w of twice) putLabor(map, w);
@@ -621,7 +645,7 @@ function needsTending(map: Y.Map<unknown>, now: number): boolean {
   if (!doc) return false;
   const index = indexBuilds(map);
   if (index.partial) return false;
-  if (index.dead.length > 0 || index.stale.length > 0 || index.empty.length > 0) return true;
+  if ([index.dead, index.stale, index.empty, index.untold].some(({ length }) => length > 0)) return true;
   if (index.builds.length === 0) return false;
   const robots = robotsWorkingOn(doc, 'build');
   const shares = shareOut(index.stock, index.builds);
@@ -742,6 +766,22 @@ export function noteCratedParts(pack: string, all: CratedParts, now = Date.now()
   if (anyMaterials(more)) change(now, (map) => map.set(cratedKey(pack), { job: `crates:${pack}`, used, back } satisfies DoneJob));
 }
 
+const TOO_MANY = "this room's building records can't all be read; it has too many";
+
+/** 🔧 Have the charging dock build a robot of the room's materials. They are taken at once, and only what no
+ *  open build here will use. Why it can't be, or null once it is under way. */
+export function startRobot(dockId: string, by: Made['by'], { takes, hours }: Recipe, now = Date.now()): string | null {
+  let refusal: string | null = null;
+  change(now, (_, index) => {
+    const spare = beside(index.stock, shareOut(index.stock, index.builds));
+    const short = eachKind((k) => Math.max(0, takes[k] - spare[k]));
+    refusal = index.partial ? TOO_MANY
+      : anyMaterials(short) ? `the room is short of ${materialList(short)}`
+        : buildRobotAt(dockId, { by, hours, took: takes }, now) ? null : `a dock takes ${MAX_AT_DOCK} robots at most`;
+  });
+  return refusal;
+}
+
 /** A job to be started: its record, but for when. */
 export type NewBuild = Omit<DoorBuild, 'startedAt' | 'waived'> | Omit<LengthBuild, 'startedAt' | 'waived'>
   | Omit<TanksUp, 'startedAt' | 'waived'> | Omit<TanksOff, 'startedAt' | 'waived'>
@@ -801,7 +841,7 @@ function start(build: NewBuild | Omit<VatBuild, 'startedAt' | 'waived'> | Omit<M
     const record: ModuleBuildRecord = { ...build, name: build.name.slice(0, MAX_NAME), startedAt: now };
     const places = placesOf(record, index.outside);
     const other = index.builds.find((b) => placesOf(b, index.outside).some((p) => places.includes(p)));
-    if (index.partial) refusal = "this room's building records can't all be read; it has too many";
+    if (index.partial) refusal = TOO_MANY;
     else if (other) refusal = heldText(other);
     else {
       also(map.doc!);

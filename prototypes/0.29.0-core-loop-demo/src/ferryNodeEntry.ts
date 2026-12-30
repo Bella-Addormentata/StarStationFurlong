@@ -45,6 +45,7 @@ import {
   bindPlanetSummaryDoc, installKnownPlacesResolver, installTrimResolver, portableStationId, resolveStationAlias,
 } from './planetSummary';
 import { tendRobotDigIn } from './robotDigDoc';
+import { finishRobotsIn } from './robotDoc';
 import { bindShipDoc } from './shipDoc';
 import { bindStationAtlasDoc, readAtlas } from './stationAtlas';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
@@ -80,8 +81,8 @@ const IDLE: readonly string[] = ['departureBoards', 'doorGrants', 'doorRequests'
  *  view of the atlas, of the stations and their moves) is for a player's game
  *  to say: such a map of a copy takes no write. */
 export const WRITES: Readonly<Record<RoomKind, readonly string[]>> = {
-  gate: ['crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves', 'oreRobots'],
-  ferry: ['crates', 'doors', 'furniture', 'hauls', 'moves', 'oreRobots', 'ship'],
+  gate: ['crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot'],
+  ferry: ['crates', 'doors', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot', 'ship'],
   stop: ['departures'],
 };
 
@@ -298,10 +299,12 @@ function addressIn(ferry: Y.Doc): string {
 const MINERS_EVERY_MS = 10_000;
 let minersAt = 0;
 /** ⛏️ The gate may be an outpost's, among the rocks (outpost.ts), with robots of its own that dig: a
- *  player who is there keeps their book, and this keeper does with nobody there. */
+ *  player who is there keeps their book, and this keeper does with nobody there. 🔧 So it does with
+ *  those that are being built at the gate: they are ready in time. */
 function tendMiners(now: number): void {
   if (!copy || now < minersAt) return;
   minersAt = now + MINERS_EVERY_MS;
+  finishRobotsIn(copy, now);
   const stay = outpostStay(copy, [...readPhysicalDoors().values()].some((door) => door.paired), now);
   tendRobotDigIn(copy, stay, now);
   if (emptyHoppers(copy, now)) tendRobotDigIn(copy, stay, now);

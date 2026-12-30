@@ -15,8 +15,16 @@
  * another dock than that has `bot:<robotId>` → { dock, since, ...what cfg:
  * would hold } in place of `cfg:<robotId>`: one that moved over, or one that
  * never had a dock of its own. A dock of '' is a robot that was sent away while
- * the dock it came with still stands. (A key of its own, as a game from before
- * this throws out the `cfg:` of a construction robot with no dock by its name.)
+ * the dock it came with still stands, 🔧 or a dock that came without one. (A key
+ * of its own, as a game from before this throws out the `cfg:` of a construction
+ * robot with no dock by its name.)
+ *
+ * 🔧 A robot that was built here, at a dock's console, has `made:<robotId>` too:
+ * who had it built, when its dock began on it, how long that takes, what it took of
+ * the room's materials, and once it is, that it is ready (Made). It is one only as
+ * long as it has both. What it took is out of the room's materials for just as long
+ * (moduleBuildDoc.ts), so they are back however it went. The docks work by
+ * themselves, one robot at a time each.
  *
  * Mirrors the casinoDoc / gamesDoc binding: REBIND PER JOIN from main.ts
  * (bindRobotDoc beside bindCasinoDoc), with an OFFLINE FALLBACK to a page-local
@@ -24,8 +32,13 @@
  */
 
 import * as Y from 'yjs';
+import { asNamed } from './crates';
+import type { Named } from './crates';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { placedFurnitureIn } from './furnitureDoc';
+import { laborMsFor } from './labor';
+import { isMaterials } from './moduleBuild';
+import type { Materials } from './moduleBuild';
 import { ORES } from './ore';
 import type { OreKind } from './ore';
 import { movedScript } from './roomShift';
@@ -223,6 +236,124 @@ export function robotIsIn(doc: Y.Doc, robotId: string): boolean {
  *  room's docks, so only a peer's junk reaches it. */
 const MAX_ROBOT_MAP_SCAN = 1024;
 
+// ── 🔧 Robots that were built here ───────────────────────────────────────────
+
+/** What is kept of how a robot was built. A later version may keep more with it, and may
+ *  have asked less for it than the recipe says (recipes.ts), of somebody who is good at it. */
+export interface Made {
+  /** Who had it built. */
+  by: Named;
+  /** When its dock began on it, or will: once it is done with the one before. */
+  at: number;
+  /** Labor hours that this takes (labor.ts). */
+  hours: number;
+  /** What it took of the room's materials, which is what it gives back. */
+  took: Materials;
+  /** It is ready: said by the first game that saw it so, as two computers may not agree on the time. */
+  done?: boolean;
+}
+
+/** What the names of robots that were built begin with. */
+const BUILT = 'built-';
+const madeKey = (robotId: string): string => `made:${robotId}`;
+/** Most hours that a peer's record may say. */
+const MAX_HOURS = 1000;
+
+function asMade(value: unknown): Made | null {
+  const { by, at, hours, took, done } = (value ?? {}) as Partial<Record<keyof Made, unknown>>;
+  if (!isMaterials(took) || !Number.isFinite(at) || !Number.isFinite(hours) || (hours as number) <= 0 || (hours as number) > MAX_HOURS) return null;
+  return { by: asNamed(by) ?? { key: '', name: 'Somebody' }, at: at as number, hours: hours as number, took, ...(done === true && { done }) };
+}
+
+/** Is it there to work? One that came with a dock always was. */
+function isReady(map: Pick<Y.Map<unknown>, 'get'>, robotId: string): boolean {
+  const made = asMade(map.get(madeKey(robotId)));
+  return !made || made.done === true;
+}
+
+/** When a robot is ready, by the clock. */
+export const readyAt = ({ at, hours }: Pick<Made, 'at' | 'hours'>): number => at + laborMsFor(hours);
+
+/** How a robot of this room was built, or is being built (`done` is not there yet). Null for one
+ *  that came with a dock. */
+export const madeOf = (robotId: string): Made | null => asMade(ensureMap().get(madeKey(robotId)));
+export const isBeingBuilt = (robotId: string): boolean => !isReady(ensureMap(), robotId);
+
+/** The robots that were built in this room, and those that still are, by any room's doc. `partial`:
+ *  there is more in it than one walk takes, so there may be others. */
+export function builtIn(doc: Y.Doc): { robots: Array<{ id: string; dock: string; made: Made }>; partial: boolean } {
+  const map = doc.getMap('robot');
+  const robots: Array<{ id: string; dock: string; made: Made }> = [];
+  let scanned = 0;
+  for (const [key, value] of map.entries()) {
+    if (++scanned > MAX_ROBOT_MAP_SCAN) return { robots, partial: true };
+    if (!key.startsWith('made:')) continue;
+    const id = key.slice(5);
+    const [made, dock] = [asMade(value), asBerth(map.get(`bot:${id}`))?.dock];
+    if (made && dock) robots.push({ id, dock, made });
+  }
+  return { robots, partial: false };
+}
+
+/** Write something else about how a robot is built, and leave the rest of it as it is. */
+const noteMade = (map: Y.Map<unknown>, robotId: string, is: Partial<Made>): void => {
+  map.set(madeKey(robotId), { ...(map.get(madeKey(robotId)) as Made), ...is });
+};
+
+/** A dock begins on a robot, or will once it is done with those before it. False where it has as many
+ *  as it takes. (What it takes of the room's materials: moduleBuildDoc.ts startRobot.) */
+export function buildRobotAt(dockId: string, made: Omit<Made, 'at' | 'done'>, now = Date.now()): boolean {
+  const map = ensureMap();
+  const there = robotsAtDock(dockId);
+  if (there.length >= MAX_AT_DOCK) return false;
+  const before = there.flatMap((id) => madeOf(id) ?? []).filter(({ done }) => !done);
+  const id = `${BUILT}${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  map.doc!.transact(() => {
+    map.set(`bot:${id}`, { dock: dockId, since: now } satisfies Berth);
+    map.set(madeKey(id), { ...made, at: Math.max(now, ...before.map(readyAt)) } satisfies Made);
+  });
+  return true;
+}
+
+/** Say of the robots that are ready by now that they are: in any room's doc, by whoever keeps that
+ *  (also with nobody there: gateKeeper.ts). Was there one? */
+export function finishRobotsIn(doc: Y.Doc, now = Date.now()): boolean {
+  const ready = builtIn(doc).robots.filter(({ made }) => !made.done && readyAt(made) <= now);
+  if (ready.length > 0) doc.transact(() => { for (const { id } of ready) noteMade(doc.getMap('robot'), id, { done: true }); });
+  return ready.length > 0;
+}
+
+/** Keep the records of the robots that are built here, once a second (main.ts), and never on a copy of
+ *  the room from before: those that are ready; those that waited for one which is no longer to be
+ *  built; and what is left of a robot that one game took apart while another wrote something of it. */
+export function tendRobots(now = Date.now()): void {
+  const map = ensureMap();
+  finishRobotsIn(map.doc!, now);
+  const { robots, partial } = builtIn(map.doc!);
+  const sooner: Array<[id: string, at: number]> = [];
+  const free = new Map<string, number>();
+  for (const { id, dock, made } of robots.filter((r) => !r.made.done).sort((a, b) => a.made.at - b.made.at || (a.id < b.id ? -1 : 1))) {
+    const at = Math.min(made.at, free.get(dock) ?? now);
+    if (at < made.at) sooner.push([id, at]);
+    free.set(dock, Math.max(free.get(dock) ?? now, readyAt({ ...made, at })));
+  }
+  const left = partial ? [] : [...map.keys()].filter((key) => (
+    key.startsWith('made:') ? !asBerth(map.get(`bot:${key.slice(5)}`))?.dock : key.startsWith(`bot:${BUILT}`) && !map.has(madeKey(key.slice(4)))));
+  if (sooner.length + left.length === 0) return;
+  map.doc!.transact(() => {
+    for (const [id, at] of sooner) noteMade(map, id, { at });
+    for (const key of left) map.delete(key);
+  });
+}
+
+/** DEV menu: the robots that are being built here are ready. False when none is. */
+export function skipRobotBuild(): boolean {
+  const map = ensureMap();
+  const { robots } = builtIn(map.doc!);
+  map.doc!.transact(() => { for (const { id, made } of robots) if (!made.done) noteMade(map, id, { done: true }); });
+  return robots.some(({ made }) => !made.done);
+}
+
 /** The robots of each of these docks: first the one that came with it, then
  *  the others in the order that they came. */
 export function robotsAt(dockIds: readonly string[]): Map<string, string[]> {
@@ -243,12 +374,13 @@ export function robotsAt(dockIds: readonly string[]): Map<string, string[]> {
 export const robotsAtDock = (dockId: string): string[] => robotsAt([dockId]).get(dockId)!;
 
 /** Have a robot charge at another dock from now on. It keeps its name, and with
- *  that its job and all that is counted of it. False where that dock is full. */
+ *  that its job and all that is counted of it. False where that dock is full, or
+ *  🔧 the robot isn't ready. */
 export function moveRobot(robotId: string, dockId: string, now = Date.now()): boolean {
   const map = ensureMap();
   const { value, berth } = recordOf(map, robotId);
   if ((berth?.dock ?? robotId) === dockId) return true;
-  if (robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
+  if (!isReady(map, robotId) || robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
   const { dock: _, since: __, ...kept } = (value ?? {}) as Record<string, unknown>;
   map.doc!.transact(() => {
     if (dockId === robotId) {
@@ -262,32 +394,35 @@ export function moveRobot(robotId: string, dockId: string, now = Date.now()): bo
   return true;
 }
 
-/** One more robot at a dock that others charge at already. Its name, or null
- *  where that dock is full. */
-export function addRobotAt(dockId: string, config: RobotConfig | null = null, now = Date.now()): string | null {
-  const there = robotsAtDock(dockId);
-  if (there.length >= MAX_AT_DOCK) return null;
-  const map = ensureMap();
-  // The one that came with it, if that was sent away.
-  const id = dockOf(map, dockId) === '' ? dockId : `robot-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  map.doc!.transact(() => {
-    if (id === dockId) map.delete(`bot:${id}`);
-    else map.set(`bot:${id}`, { dock: dockId, since: now } satisfies Berth);
-    if (config) writeRobotConfig(id, config);
-  });
-  return id;
+/** This dock comes without a robot of its own. Said before it is put down. */
+export function leaveDockEmpty(dockId: string, now = Date.now()): void {
+  ensureMap().set(`bot:${dockId}`, { dock: '', since: now } satisfies Berth);
 }
 
-/** Send a robot away for good, with what it is set to. Its dock stays. */
+/** 🛠️ And so does one that a player unpacks out of its box (movesDoc.ts), in any room's doc: once, however often
+ *  that is written down again. */
+export function unpackedEmpty(doc: Y.Doc, dockId: string, now = Date.now()): void {
+  const map = doc.getMap('robot');
+  if (!map.has(`bot:${dockId}`)) map.set(`bot:${dockId}`, { dock: '', since: now } satisfies Berth);
+}
+
+/** Send a robot away for good, with what it is set to. Its dock stays. (🔧 One that was
+ *  built is taken apart: what it took is back among the room's materials, moduleBuildDoc.ts.) */
 export function sendRobotAway(robotId: string): void {
   const map = ensureMap();
   clearIn(map, robotId); // on its own: its crew counts its work while it still belongs here
-  if (robotDockPlaced(map.doc!, robotId)) map.set(`bot:${robotId}`, { dock: '', since: Date.now() } satisfies Berth);
-  else map.delete(`bot:${robotId}`);
+  if (robotDockPlaced(map.doc!, robotId)) leaveDockEmpty(robotId);
+  else map.doc!.transact(() => forget(map, robotId));
+}
+
+/** Nothing is left of a robot that shared a dock. */
+function forget(map: Y.Map<unknown>, robotId: string): void {
+  for (const key of [`bot:${robotId}`, madeKey(robotId)]) map.delete(key);
 }
 
 /** 🏗️ The robots at work on `routine` whose docks are placed, in any room's
- *  doc: one bounded walk of the map. */
+ *  doc: one bounded walk of the map. (🔧 One that is still being built can be
+ *  set to something, and is at work on that as soon as it is ready.) */
 export function robotsWorkingOn(doc: Y.Doc, routine: RobotRoutine): Set<string> {
   const out = new Set<string>();
   const map = doc.getMap('robot');
@@ -296,21 +431,21 @@ export function robotsWorkingOn(doc: Y.Doc, routine: RobotRoutine): Set<string> 
     if (++scanned > MAX_ROBOT_MAP_SCAN) break;
     if (!/^(cfg|bot):/.test(key) || !configWorksOn(value, routine)) continue;
     const robotId = key.slice(4);
-    if (recordOf(map, robotId).key === key && robotIsIn(doc, robotId)) out.add(robotId);
+    if (recordOf(map, robotId).key === key && robotIsIn(doc, robotId) && isReady(map, robotId)) out.add(robotId);
   }
   return out;
 }
 
-/** 🏗️ The robots that a change of the room's `robot` map set to `routine`, and
- *  those that it took off that. */
+/** 🏗️ The robots that a change of the room's `robot` map put to `routine`, 🔧 as
+ *  they were ready or were set to it, and those that it took off that. */
 export function robotsPutTo(routine: RobotRoutine, event: Y.YMapEvent<unknown>): { joined: string[]; left: string[] } {
   const { keys } = event.changes;
   const before = { get: (key: string): unknown => (keys.has(key) ? keys.get(key)!.oldValue : event.target.get(key)) };
-  const robots = new Set([...keys.keys()].filter((key) => /^(cfg|bot):/.test(key)).map((key) => key.slice(4)));
+  const robots = new Set([...keys.keys()].filter((key) => /^(cfg|bot|made):/.test(key)).map((key) => key.slice(key.indexOf(':') + 1)));
   const [joined, left]: string[][] = [[], []];
   for (const id of robots) {
-    const was = configWorksOn(recordOf(before, id).value, routine);
-    const is = configWorksOn(recordOf(event.target, id).value, routine);
+    const works = (map: Pick<Y.Map<unknown>, 'get'>): boolean => configWorksOn(recordOf(map, id).value, routine) && isReady(map, id);
+    const [was, is] = [works(before), works(event.target)];
     if (was !== is) (is ? joined : left).push(id);
   }
   return { joined, left };
@@ -389,7 +524,7 @@ function letGo(map: Y.Map<unknown>, isOne: (dockId: string) => boolean, mayRetur
   // First what they are set to: a crew counts the work of one that leaves it
   // while it still belongs here (moduleBuildDoc.ts robotsChangedIn).
   map.doc!.transact(() => { for (const id of robots) clearIn(map, id); });
-  if (!mayReturn) map.doc!.transact(() => { for (const id of robots) map.delete(`bot:${id}`); });
+  if (!mayReturn) map.doc!.transact(() => { for (const id of robots) forget(map, id); });
 }
 
 /** A dock is about to be taken out of the room here: its robots leave their
@@ -451,7 +586,7 @@ if (typeof window !== 'undefined') {
     writeRobotConfig,
     clearRobotConfig,
     robotsAtDock,
-    addRobotAt,
     moveRobot,
+    madeOf,
   };
 }

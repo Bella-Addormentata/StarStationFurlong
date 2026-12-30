@@ -2,7 +2,8 @@
  * ⛏️🚏 The mines with nobody in the game: the background program's own bundle (ferryNodeEntry.ts)
  * sends a ferry with mining robots to the rocks until they can bring in no more, and keeps an
  * outpost there, whose robots fill the crates that a ferry calls for
- * (ferryNodeTestKit.ts plays the background program).
+ * (ferryNodeTestKit.ts plays the background program). 🔧 And robots that are
+ * being built are ready in time.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -144,6 +145,32 @@ describe('the mines with nobody in the game', () => {
     expect(units(rooms, PORT)).toHaveLength(1);
     for (const { bundle } of all) expect(bundle.missed()).toEqual([]);
   }, 60_000);
+
+  it('🔧 a robot that is being built is ready in time, at a gate and aboard a ferry before that leaves', async () => {
+    const { rooms, leaves } = mines({ waitSecs: 600 }, { load: 'waiting' }, true);
+    // (A later version may keep more of it.)
+    const made = (hours: number) => ({ by: { key: 'robin', name: 'Robin' }, at: T0, hours, took: { beam: 3, plate: 2, insulation: 1, copper: 4 }, tool: 'welder' });
+    const build = (room: string, dock: string, hours: number): (() => unknown) => {
+      const robots = rooms.get(room)!.getMap('robot');
+      robots.set('bot:built-a', { dock, since: T0, routine: 'load' });
+      robots.set('made:built-a', made(hours));
+      return () => robots.get('made:built-a');
+    };
+    rooms.get(FERRY)!.getMap('furniture').set('dock-1', { kind: 'charging-dock', x: 0, z: 0, rot: 0, movable: true });
+    const [atDen, atPost, aboard] = [build(DEN, 'dock-1', 4), build(PORT, 'dock-1', 5), build(FERRY, 'dock-1', 6)];
+    const { all, fly } = programs(rooms);
+    expect(await fly(T0, T0 + 4 * MIN - SEC)).toBeNull();
+    expect([atDen(), atPost(), aboard()]).toEqual([made(4), made(5), made(6)]);
+    for (const [minutes, is, latest] of [[4, atDen, T0 + 4.25 * MIN], [5, atPost, T0 + 5.25 * MIN], [6, aboard, leaves - 10 * SEC]] as const) {
+      expect(await fly(T0 + minutes * MIN, latest, 1, () => (is() as { done?: boolean }).done === true), `${minutes}`).not.toBeNull();
+      expect(is()).toEqual({ ...made(minutes), done: true });
+    }
+    expect(docks(rooms).ferry).toBe(DEN);
+    for (const { bundle, writes } of all) {
+      expect(bundle.missed()).toEqual([]);
+      expect(writes.filter(({ landed }) => !landed)).toEqual([]);
+    }
+  });
 
   it('nothing docks at an outpost that has flown home', async () => {
     const { rooms, leaves } = mines({}, { load: 'waiting' }, true);

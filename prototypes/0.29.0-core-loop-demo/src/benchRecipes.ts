@@ -37,7 +37,7 @@ const of = (beam: number, plate: number, insulation: number, copper: number): Ma
 export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'cargo-rack', name: 'a cargo rack', icon: '🏬', does: 'Holds crates and gas cans, one above the other.', needs: of(4, 0, 0, 0), hours: 2, at: ['workbench'] },
   { makes: 'workbench', name: 'a workbench', icon: '🛠️', does: 'Makes machines out of building materials.', needs: of(4, 2, 0, 0), hours: 4, at: ['workbench', 'workshop'] },
-  { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'A robot lives and charges there.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'] },
+  { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'] },
   { makes: 'ore-cutter', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'] },
   { makes: 'workshop', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'] },
 ];

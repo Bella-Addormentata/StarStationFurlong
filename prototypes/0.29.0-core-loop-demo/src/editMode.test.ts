@@ -3269,7 +3269,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'insideRoomWalk', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
-      './robotDoc': ['releaseDock', 'robotHome', 'robotsAtDock'],
+      // madeOf reads how a robot was built.
+      './robotDoc': ['madeOf', 'releaseDock', 'robotHome', 'robotsAtDock'],
       // diggerAt works out what is in a mining robot's hopper by now.
       './robotDigDoc': ['diggerAt'],
       // crateOf adds up what is in a crate, and fullDrawersOf what is in the drawers under a
