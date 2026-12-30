@@ -1,8 +1,8 @@
 /** 📈 skills.ts: how a skill grows, and what it is good for. */
 import { describe, expect, it } from 'vitest';
-import { BENCH_RECIPES, recipeFor } from './benchRecipes';
+import { BENCH_RECIPES, recipeFor, skillFor } from './benchRecipes';
 import { ROBOT } from './recipes';
-import { METAL_TEACHES, SKILLS, TOP, brokenIn100, learnt, levelOf, lostOf, mostOf, paidOf, piecesFor, piecesIn, quickly, repairOf, wayToNext } from './skills';
+import { METAL_TEACHES, SKILLS, TOP, brokenIn100, goodFor, learnt, levelOf, lostOf, mostOf, oneMoreIn100, paidOf, piecesFor, piecesIn, quickly, repairOf, wayToNext } from './skills';
 
 describe('how a skill grows', () => {
   it('takes one piece for each of the first ten levels, and one more for each ten after that', () => {
@@ -20,9 +20,9 @@ describe('how a skill grows', () => {
   });
 
   it('gets to the top by the hardest things alone', () => {
-    const teach = [...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches);
-    expect([Math.max(...teach), teach.filter((level) => level === TOP).length]).toEqual([TOP, 1]);
-    expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY', 'TAILORING']);
+    const best = (skill: string): string[] => BENCH_RECIPES.filter(({ makes, teaches }) => skillFor(makes) === skill && teaches === TOP).map(({ makes }) => makes);
+    expect([best('assembly'), best('electronics'), Math.max(...[...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches))]).toEqual([['workshop', 'electrolysis-full', 'scrubber-full', 'fuel-cell-full'], ['board'], TOP]);
+    expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY', 'TAILORING', 'ELECTRONICS']);
   });
 });
 
@@ -53,6 +53,13 @@ describe('METALWORK', () => {
   });
 });
 
+describe('ELECTRONICS', () => {
+  it('has one more come out now and then: at the top as many as one for each five', () => {
+    expect([oneMoreIn100(2, 0), oneMoreIn100(2, 50), oneMoreIn100(2, TOP), oneMoreIn100(9, TOP)]).toEqual([0, 20, 40, 100]);
+    expect([goodFor('electronics', 0), goodFor('electronics', 50)]).toEqual(['It grows with motors and control boards that you make at an ELECTRONICS BENCH.', 'Your work is done 17% sooner, and in 20 of 100 tries one more comes out.']);
+  });
+});
+
 describe('ASSEMBLY', () => {
   it('takes a third less time at the top', () => {
     expect([quickly(9, 0), quickly(9, 50), quickly(9, TOP)].map((h) => Math.round(h * 100) / 100)).toEqual([9, 7.5, 6]);
@@ -63,8 +70,10 @@ describe('ASSEMBLY', () => {
     expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
     // Nobody's first steps go by luck.
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
-      ['cargo-rack', 0], ['storage-trunk', 0], ['workbench', 0], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
-      ['driver', 30], ['gauge', 20], ['shears', 10], ['a robot', 30],
+      ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['workbench', 0], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
+      ['driver', 30], ['gauge', 20], ['shears', 10],
+      ...['electrolysis-small', 'electrolysis-machine', 'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'fuel-cell-small', 'fuel-cell', 'fuel-cell-full'].map((makes, i) => [makes, [30, 40, 50][i % 3]]),
+      ['motor', 0], ['board', 0], ['a robot', 30],
     ]);
   });
 

@@ -221,7 +221,7 @@ describe('what is on its forks', () => {
     fox.view.show(jack(crate(50)));
     // (And the sofa is gone for good.)
     const kept = geometries(fox);
-    expect([before.size > kept.size, [...before].filter((one) => !kept.has(one)).every((one) => disposed.has(one))]).toEqual([true, true]);
+    expect([[...before].some((one) => !kept.has(one)), [...before].filter((one) => !kept.has(one)).every((one) => disposed.has(one))]).toEqual([true, true]);
     const full = parts();
     fox.view.show(jack({ ...crate(50), turn: 1 }));
     expect(parts()).toBe(full);

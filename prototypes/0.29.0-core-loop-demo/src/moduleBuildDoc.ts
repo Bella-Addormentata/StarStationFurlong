@@ -55,7 +55,8 @@
  */
 
 import * as Y from 'yjs';
-import { asNamed, isCrate } from './crates';
+import { isGadget, isGadgets } from './cargo';
+import { CRATE_LIMIT, asNamed, isCrate } from './crates';
 import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
 import { fittingsIn, putOnHull, takeOffHull, type Mounted } from './exteriorDoc';
@@ -177,7 +178,7 @@ const layoutOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('furniture');
 const SITE: FurnitureKind = 'vat-site';
 
 /** The benches where a player can make something (benchRecipes.ts). */
-const BENCHES: readonly FurnitureKind[] = ['workbench', 'workshop'];
+const BENCHES: readonly FurnitureKind[] = ['workbench', 'workshop', 'electronics-bench'];
 const isBenchIn = (doc: Y.Doc, id: string): boolean => (BENCHES as readonly unknown[]).includes((layoutOf(doc).get(id) as { kind?: unknown } | null | undefined)?.kind);
 
 /** The places kept for vats, by the pieces that keep them. */
@@ -270,10 +271,11 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
     if (!isStr(b.site, MAX_SITE)) return null;
     record = { ...job, kind: b.kind, site: b.site };
   } else if (b.kind === 'make') {
-    const { bench, box, makes, parts, broken, by } = b;
+    const { bench, box, makes, parts, also, gives, broken, by } = b;
     const maker = asNamed(by);
     if (!isStr(bench, MAX_ID) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-    record = { ...job, kind: b.kind, bench, box, makes, parts, ...(broken === true && { broken }), by: maker };
+    if ((also !== undefined && !isGadgets(also)) || (gives !== undefined && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT))) return null;
+    record = { ...job, kind: b.kind, bench, box, makes, parts, ...(also && { also: { motor: also.motor, board: also.board } }), ...(gives && { gives }), ...(broken === true && { broken }), by: maker };
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }

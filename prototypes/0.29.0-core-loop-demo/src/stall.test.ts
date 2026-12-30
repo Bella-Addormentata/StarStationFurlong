@@ -13,7 +13,7 @@ const purse = (has: number, room = Infinity) => ({ has, fits: (units: number, pa
 describe('what can be bought at a crate', () => {
   it('is ore, ice, cotton and what is rare out of a pack, building materials out of a crate, and what goes into tanks out of a gas can', () => {
     const by = (kept: string) => GOODS.filter(({ kind }) => keptIn(kind) === kept).map(({ code }) => code);
-    expect([by('pack'), by('crate'), by('can')]).toEqual([['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM'], ['BEAM', 'PLATE', 'INSUL', 'PIPE'], ['H2', 'O2', 'H2O', 'CO2']]);
+    expect([by('pack'), by('crate'), by('can')]).toEqual([['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM'], ['BEAM', 'PLATE', 'INSUL', 'PIPE', 'E-MOTOR', 'C-BOARD'], ['H2', 'O2', 'H2O', 'CO2']]);
     expect(GOODS.filter(({ kind }) => isFor('can-1', kind)).map(({ code }) => code)).toEqual(by('can'));
     expect(GOODS.filter(({ kind }) => isFor('crate-1', kind)).map(({ code }) => code)).toEqual([...by('pack'), ...by('crate')]);
     expect(GOODS.some(({ kind }) => isFor('sack-1', kind))).toBe(false);
@@ -21,7 +21,7 @@ describe('what can be bought at a crate', () => {
 
   it('is no more than a pack or a can holds, either way', () => {
     expect([asked(90, 1, 1, 50), asked(90, 1, 1, 51), asked(90, 1, 1), asked(9, 50, 1), asked(9, 51, 1), asked(9, 26, 1, 2), asked(90, 1, 2, 60)].map(tooMuch)).toEqual([null, 'iron', null, null, 'copper', 'copper', 'iron']);
-    expect((['ice', 'beam', 'hydrogen', 'oxygen', 'water', 'carbondioxide'] as const).map(mostAtOnce)).toEqual([50, 50, 1000, 1000, 50, 50]);
+    expect((['ice', 'beam', 'motor', 'hydrogen', 'oxygen', 'water', 'carbondioxide'] as const).map(mostAtOnce)).toEqual([50, 50, 50, 1000, 1000, 50, 50]);
     const gas = (over: object) => tooMuch({ ...asked(4000, 1, 20), good: 'oxygen', ...over });
     expect([gas({}), gas({ least: 1000 }), gas({ least: 1020 }), gas({ price: priceOf('hydrogen', 50, 1), least: 20 }), gas({ price: priceOf('hydrogen', 50, 1), least: 21 }), gas({ price: priceOf('water', 3, 1), least: 20 })]).toEqual([null, null, 'oxygen', null, 'hydrogen', 'water']);
   });

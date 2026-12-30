@@ -20,7 +20,7 @@
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
-import { CARGO, asCargo, partsIn, unitsOf } from './cargo';
+import { CARGO, asCargo, isGadget, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
@@ -97,9 +97,10 @@ export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, get
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
  *  building materials already. Those go into nothing but a crate. 🏬 And into one in a rack
  *  nothing goes of whoever may not use that, 🛢️ nothing of a pack into a gas can, 🛠️ and nothing
- *  into the box of a machine, or out of it.) */
+ *  into the box of a machine, or out of it. 🔌 Motors and control boards stay where they are, until something is made of them,
+ *  or they are sold.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
-  if (isCan(crate.id) || boxOf(crate)) return 0;
+  if (isCan(crate.id) || boxOf(crate) || isGadget(kind)) return 0;
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;

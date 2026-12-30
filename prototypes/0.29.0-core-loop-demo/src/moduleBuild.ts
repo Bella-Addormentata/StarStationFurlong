@@ -32,6 +32,7 @@
 import { laborMsFor, readLabor, workedMs, type Labor, type LaborJob, type LaborRead } from './labor';
 import type { DoorWall } from './doorLayoutDoc';
 import type { DoorPairing } from './doorsDoc';
+import type { Gadgets } from './cargo';
 import type { RoomDims } from './floorPlanDoc';
 import { SURFACES, type HullSurface } from './hullSection';
 import type { HullFitting } from './hullFitting';
@@ -352,8 +353,12 @@ export interface MakeBuild extends JobRecord {
   box: string;
   /** …what will be in that: a kind of furniture, maybe one that only a later game knows… */
   makes: string;
-  /** …and all that it is made of. */
+  /** …and all that it is made of… */
   parts: Materials;
+  /** …🔌 with so many motors and control boards. */
+  also?: Gadgets;
+  /** 🔌 How many of those come out, if it is them that are made (cargo.ts GADGETS). */
+  gives?: number;
   /** 📈 It comes out broken (skills.ts). Nobody is told before it is done. */
   broken?: true;
   /** Who makes it, by their identity key, with the name they had. */

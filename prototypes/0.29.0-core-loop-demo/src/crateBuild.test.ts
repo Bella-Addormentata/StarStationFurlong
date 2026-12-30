@@ -61,7 +61,7 @@ it('stands on the floor within its tile, however full, with what is in it betwee
   const all = new THREE.Box3().setFromObject(group, true);
   expect(all.min.y).toBeCloseTo(0);
   expect(Math.max(-all.min.x, all.max.x, -all.min.z, all.max.z)).toBeLessThanOrEqual(0.5);
-  for (const kind of ['iron', 'beam', 'plate', 'insulation', 'pipe']) {
+  for (const kind of ['iron', 'beam', 'plate', 'insulation', 'pipe', 'motor', 'board']) {
     showCrate(group, crate({ [kind]: 50 }));
     expect(things(group)).toHaveLength(CRATE_LIMIT);
     const heap = things(group).reduce((sum, { box }) => sum.union(box), new THREE.Box3());
@@ -113,7 +113,7 @@ it('is drawn anew when something else is in it, and seen and clicked wherever it
   group.updateMatrixWorld(true);
   const versions = (): number[] => piles(group).flatMap(({ instanceMatrix, instanceColor }) => [instanceMatrix.version, ...(instanceColor ? [instanceColor.version] : [])]);
   const before = versions();
-  expect(before).toHaveLength(6);
+  expect(before).toHaveLength(8);
   expect(down.intersectObjects(piles(group))).toEqual([]);
   for (const many of piles(group)) view.intersectsObject(many);
   showCrate(group, crate({ iron: 25, beam: 25 }));
@@ -129,7 +129,7 @@ it('leaves nothing behind once it is gone', () => {
   const gone = vi.fn();
   for (const many of piles(group)) many.addEventListener('dispose', gone);
   disposeItemGroup(group);
-  expect(gone).toHaveBeenCalledTimes(5);
+  expect(gone).toHaveBeenCalledTimes(7);
 });
 
 it('says whose it is and for whom, long names smaller, and is painted again only for something new', () => {

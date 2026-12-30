@@ -328,7 +328,7 @@ function page(): PackPage {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 

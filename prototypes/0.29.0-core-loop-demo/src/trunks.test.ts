@@ -29,7 +29,7 @@ describe('🧰 the panel of a trunk', () => {
   });
 
   it('shows a tool closer, and an outfit to put on, or that it is on', () => {
-    expect(words({ at: 1 })).toContain('🥽 HULL SCANNER · Reads micro-fractures through 40cm of plating. Battery at 62%. 🔧 Nothing that you can make asks for it yet. IT IS EMPTY');
+    expect(words({ at: 1 })).toContain('🥽 HULL SCANNER · Reads micro-fractures through 40cm of plating. Battery at 62%. 🔧 What is made at an ELECTRONICS BENCH takes one. IT IS EMPTY');
     expect(words({ at: 10 })).toContain('🥽 EMBER FLIGHTCREW · Deep-red flight-deck fur and a knitted scarf. Smells of ozone. PUT IT ON IT IS EMPTY');
     expect([buttons({ at: 1 }), buttons({ at: 10 }), buttons({ at: 10, wears: 'ember' })]).toEqual([things, [...things, 'wear'], things]);
     expect(words({ at: 10, wears: 'ember' })).toContain('Smells of ozone. You are wearing it. IT IS EMPTY');

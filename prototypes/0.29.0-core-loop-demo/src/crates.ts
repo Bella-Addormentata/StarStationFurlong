@@ -34,7 +34,7 @@
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
-import { asCargo, type Cargo } from './cargo';
+import { asCargo, isGadget, type Cargo } from './cargo';
 import { hash53 } from './hash53';
 import { asGarment, type Garment } from './garment';
 import { asKnit, type Knit } from './knit';
@@ -100,7 +100,8 @@ export interface CrateLabel {
   /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
    *  and what it is made of. 📈 It may have come out `broken` (skills.ts), and once it was seen by who made
    *  it, it `counted` for their skill. 🧶 A roll of fabric is one, too: that is made of `goods` out of a pack, and has
-   *  a knit on it (knitting.ts), 🧵 or is a garment by now (garment.ts). */
+   *  a knit on it (knitting.ts), 🧵 or is a garment by now (garment.ts). 🔌 A machine has its motors and control boards
+   *  among its `goods`. And a crate with such in it says that they were made here, until who made them has seen it. */
   holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit; garment?: Garment };
 }
 
@@ -189,9 +190,9 @@ export const madeOf = ({ parts, goods }: NonNullable<CrateLabel['holds']>): Carg
 
 /** 🛠️ The machine that is in this crate, if it is the box of one: for as long as all that it is made of is in
  *  there, and nothing else. (A player who was out of touch may have called it off as somebody else finished it, and
- *  used the crate for something. Then it is a crate with that in it.) */
+ *  used the crate for something. Then it is a crate with that in it. 🔌 And motors are in no box: they lie in it as anything else does.) */
 export function boxOf({ label: { holds }, ore }: Pick<Crate, 'label' | 'ore'>): CrateLabel['holds'] | null {
-  const parts = holds && madeOf(holds);
+  const parts = holds && !isGadget(holds.kind) && madeOf(holds);
   return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
 }
 

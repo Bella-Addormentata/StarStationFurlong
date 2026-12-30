@@ -29,9 +29,9 @@ import { noOre, oreTotal } from './ore';
 import { PACK_LIMIT } from './orePack';
 
 /** What a player has a good in: their pack, or, as nobody ever has that in there, crates of their own
- *  in the room for building materials, 🛢️ and gas cans for what goes into tanks. */
+ *  in the room for building materials, 🔌 motors and control boards, 🛢️ and gas cans for what goes into tanks. */
 export type KeptIn = 'pack' | 'crate' | 'can';
-export const keptIn = (kind: GoodKind): KeptIn => (isFluid(kind) ? 'can' : CARGO.some((one) => one.kind === kind && one.part !== undefined) ? 'crate' : 'pack');
+export const keptIn = (kind: GoodKind): KeptIn => (isFluid(kind) ? 'can' : CARGO.some((one) => one.kind === kind && (one.part !== undefined || one.gadget)) ? 'crate' : 'pack');
 export const isFluid = (kind: GoodKind): kind is Fluid => FLUIDS.some((one) => one.kind === kind);
 
 /** Is a good sold out of something that is called this, or bought into it? */

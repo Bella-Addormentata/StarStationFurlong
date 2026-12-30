@@ -374,6 +374,15 @@ describe('building materials', () => {
     expect([ann.pack(), ann.inCrate(beams), paid(ann)]).toEqual([{ copper: 14 }, { beam: 13, plate: 2 }, {}]);
   });
 
+  it('🔌 as motors and control boards do, which are nowhere else', async () => {
+    const [motors, own] = [ann.crate({ motor: 6 }), ben.crate({ board: 2 })];
+    ann.list({ good: 'motor', units: 6, against: 'iron', pay: 3, each: 1 });
+    ben.carry({ iron: 10 });
+    await round();
+    expect(await ben.buy(motors, 2)).toMatchObject({ got: { motor: 2 }, paid: { iron: 6 } });
+    expect([ben.pack(), ben.inCrate(own), ben.inCrate(motors)]).toEqual([{ iron: 4 }, { board: 2, motor: 2 }, { motor: 4 }]);
+  });
+
   it('go where others came out of', async () => {
     const [beams, own] = [ann.crate({ beam: 30 }), ben.crate({ plate: 10, ice: 40 })];
     ann.list({ good: 'beam', units: 30, against: 'plate', pay: 1, each: 1 });

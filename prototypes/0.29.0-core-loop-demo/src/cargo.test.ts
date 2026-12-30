@@ -2,14 +2,14 @@
 // out of one as they went in.
 
 import { describe, expect, it } from 'vitest';
-import { CARGO, asCargo, cargoList, cargoName, partsIn, unitsOf } from './cargo';
+import { CARGO, GADGETS, asCargo, cargoList, cargoName, gadgetsIn, isGadget, isGadgets, partsIn, unitsOf } from './cargo';
 import { MATERIALS, noMaterials } from './moduleBuild';
 import { FLUIDS } from './gasCan';
 import { ORES, asOreCount, noOre, oreOf, oreTotal } from './ore';
 
 describe('what can lie in a crate', () => {
   it('is every ore, and every building material, each under a name of its own', () => {
-    expect(CARGO.map(({ kind }) => kind)).toEqual([...ORES.map(({ kind }) => kind), 'beam', 'plate', 'insulation', 'pipe']);
+    expect(CARGO.map(({ kind }) => kind)).toEqual([...ORES.map(({ kind }) => kind), 'beam', 'plate', 'insulation', 'pipe', 'motor', 'board']);
     expect(CARGO.flatMap(({ part }) => part ?? [])).toEqual(MATERIALS.map(({ kind }) => kind));
     // (Copper is the ore, as it is everywhere else.)
     expect(CARGO.filter(({ one }) => /copper/.test(one)).map(({ kind, part }) => [kind, part])).toEqual([['copper', undefined], ['pipe', 'copper']]);
@@ -36,5 +36,13 @@ describe('what can lie in a crate', () => {
     expect(cargo).toEqual({ ...noOre(), beam: 3, plate: 1, insulation: 4, pipe: 2 });
     expect([oreTotal(cargo), partsIn(cargo)]).toEqual([10, parts]);
     expect(partsIn(oreOf({ iron: 9, copper: 9 }))).toEqual(noMaterials());
+  });
+
+  it('🔌 has motors and control boards among it, which are neither ore nor a room’s building materials', () => {
+    const cargo = { ...noOre(), beam: 1, motor: 2, board: 1 };
+    expect([cargoList(cargo), gadgetsIn(cargo), partsIn(cargo)]).toEqual(['1 steel beam, 2 motors and 1 control board', { motor: 2, board: 1 }, { ...noMaterials(), beam: 1 }]);
+    expect([gadgetsIn(noOre()), GADGETS.map(({ kind, gadget, part }) => [kind, gadget, part])]).toEqual([{ motor: 0, board: 0 }, [['motor', true, undefined], ['board', true, undefined]]]);
+    expect([isGadget('motor'), isGadget('beam'), isGadget(undefined)]).toEqual([true, false, false]);
+    expect([{ motor: 1, board: 0 }, { motor: 1 }, { motor: -1, board: 0 }, { motor: 0.5, board: 0 }, { motor: 1e9, board: 0 }, null, 'motor'].map(isGadgets)).toEqual([true, false, false, false, false, false, false]);
   });
 });

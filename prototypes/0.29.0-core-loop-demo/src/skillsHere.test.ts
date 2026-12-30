@@ -44,7 +44,7 @@ describe('what a player gets better at', () => {
     expect(learn('assembly', 6, 30)).toBe(6);
     // (Ten pieces lead to 10, and from there on each level takes two.)
     expect([learn('assembly', 5, 30), learn('assembly', 1, 30), learn('assembly', 0, 30)]).toEqual([10, 11, null]);
-    expect([piecesOf('assembly'), skillLevel('metalwork'), kept()]).toEqual([12, 0, { metalwork: 0, assembly: 12, tailoring: 0, saved: 0 }]);
+    expect([piecesOf('assembly'), skillLevel('metalwork'), kept()]).toEqual([12, 0, { metalwork: 0, assembly: 12, tailoring: 0, electronics: 0, saved: 0 }]);
     // What is easy to make teaches only so far, and takes nothing away.
     expect([learn('assembly', 1000, 30), learn('assembly', 1000, 20), skillLevel('assembly'), learn('assembly', 1000, TOP), piecesOf('assembly')]).toEqual([30, null, 30, 100, piecesFor(TOP)]);
     expect(skillLine('assembly', 11)).toBe('📈 ASSEMBLY 11');
@@ -104,6 +104,11 @@ describe('🔩 something that is begun', () => {
     expect([begun(ROBOT, NO_TOOLS, null, half).broken, begun(ROBOT, NO_TOOLS, null, 0.1).broken]).toEqual([undefined, true]);
     learn('assembly', 1000, TOP);
     expect([begun(ROBOT, NO_TOOLS, null, 0).broken, begun(ROBOT, NO_TOOLS, null, 0).hours.toFixed(3)]).toEqual([undefined, '5.333']);
+    // 🔌 Of motors one more comes out instead, now and then, and none is broken.
+    const motors = { hours: 6, level: 0, gives: 2 };
+    expect(begun(motors, NO_TOOLS, null, 0)).toEqual({ hours: 6, gives: 2 });
+    learn('electronics', 1000, TOP);
+    expect([begun(motors, NO_TOOLS, null, 0.39), begun(motors, NO_TOOLS, null, 0.41)]).toEqual([{ hours: 4, gives: 3 }, { hours: 4, gives: 2 }]);
     // What never comes out broken doesn't by a beginner either.
     computers.clear();
     importRecoveryKey(seed(3));
