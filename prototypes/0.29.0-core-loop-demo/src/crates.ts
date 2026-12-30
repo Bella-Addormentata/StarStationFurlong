@@ -96,8 +96,9 @@ export interface CrateLabel {
   /** 🚀 It belongs to a company: `by` is that, by the id of its book (companyBook.ts). */
   co?: true;
   /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
-   *  and what it is made of. */
-  holds?: { kind: string; parts: Materials };
+   *  and what it is made of. 📈 It may have come out `broken` (skills.ts), and once it was seen by who made
+   *  it, it `counted` for their skill. */
+  holds?: { kind: string; parts: Materials; broken?: true; counted?: true };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -246,10 +247,10 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 🛠️ What is in a box. */
 function asHolds(value: unknown): CrateLabel['holds'] | null {
-  const { kind, parts } = (value ?? {}) as Partial<Record<'kind' | 'parts', unknown>>;
+  const { kind, parts, broken, counted } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['holds']>, unknown>>;
   if (typeof kind !== 'string' || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
   const units = oreTotal(asCargo(parts));
-  return units > 0 && units <= CRATE_LIMIT ? { kind, parts } : null;
+  return units > 0 && units <= CRATE_LIMIT ? { kind, parts, ...(broken === true && { broken }), ...(counted === true && { counted }) } : null;
 }
 
 /** 📮 Where one is sent, or null for anything else. */

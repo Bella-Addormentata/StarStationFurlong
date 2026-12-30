@@ -35,15 +35,17 @@ import { createMachinePanel } from './machinePanel';
 import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
 import { materialList, noMaterials, stillShort } from './moduleBuild';
-import type { MaterialKind } from './moduleBuild';
+import type { MaterialKind, Materials } from './moduleBuild';
 import { addMaterials, buildRoomId, makeBuilds, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList, oreTotal } from './ore';
 import { makeInto, readPack, spendOre, subscribePack, withPack } from './orePack';
+import { paidOf } from './skills';
+import { countFromBefore, learnMetal, oreSaved, skillLevel } from './skillsHere';
 import { noteGiven } from './warehouseHere';
-import { RECIPES, batch, canMake } from './workshop';
+import { RECIPES, batch } from './workshop';
 import type { WorkshopHandle } from './workshopBuild';
-import { footButtons, paintWorkshop, paintWorkshopIdle, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
-import type { WorkshopAct, WorkshopTo } from './workshopScreen';
+import { canMakeWith, footButtons, paintWorkshop, paintWorkshopIdle, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
+import type { Metalwork, WorkshopAct, WorkshopTo } from './workshopScreen';
 
 export interface WorkshopUIDeps {
   itemId: string;
@@ -62,6 +64,9 @@ const FLASH_S = 3;
 const BENCH_PANEL = 'device-workshop-bench';
 const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
+/** 📈 The player's own, at this moment. */
+const metalwork = (): Metalwork => ({ level: skillLevel('metalwork'), saved: oreSaved() });
+
 /** Press a button: ore out of the pack, materials into the room, or into a crate of
  *  the player's own (`to`), as many as the ship around it can carry (`left`). What it
  *  says for it, or null when there was nothing to make. `made` is null when nothing
@@ -69,12 +74,23 @@ const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left
 export async function pressWorkshop(act: WorkshopAct, left: WorkshopUIDeps['left'], to: WorkshopTo = 'room'): Promise<{ made: MaterialKind | null; line: string } | null> {
   const [kind, much] = act.split(':');
   const recipe = RECIPES.find((r) => r.makes === kind);
-  if (!recipe || canMake(recipe, readPack()) < 1) return null;
+  if (!recipe || canMakeWith(recipe, readPack(), metalwork()) < 1) return null;
   if (!roomStateHere()) return { made: null, line: 'THIS ROOM IS STILL COMING IN' };
   const roomId = buildRoomId();
   return withPack(() => {
+    countFromBefore();
     // Another tab may have spent the ore first, or the player have left.
-    const most = canMake(recipe, readPack());
+    const metal = metalwork();
+    const most = canMakeWith(recipe, readPack(), metal);
+    /** 📈 So many of them, but for the ore of some of them (skills.ts), and what they learned by it. */
+    const make = (n: number) => {
+      const { paid, saved } = paidOf(n, metal.level, metal.saved);
+      return { takes: batch(recipe, paid).takes, makes: batch(recipe, n).makes, saved };
+    };
+    const learned = (makes: Materials, saved: number, line: string): string => {
+      const level = learnMetal(makes, saved);
+      return level === null ? line : `${line}. METALWORK ${level}`;
+    };
     if (most < 1 || buildRoomId() !== roomId) return null;
     // (Or filled the ship up, which this one may not have heard yet.)
     settleCrates();
@@ -83,22 +99,22 @@ export async function pressWorkshop(act: WorkshopAct, left: WorkshopUIDeps['left
       if (typeof crate === 'string') return { made: null, line: crate === 'none' ? 'PUT A CRATE OF YOUR OWN DOWN HERE FIRST' : 'YOUR CRATE HERE IS FULL' };
       const units = Math.min(much === 'all' ? most : 1, left(), CRATE_LIMIT - oreTotal(crate.ore));
       if (units < 1) return { made: null, line: 'THE SHIP CAN CARRY NO MORE' };
-      const { takes, makes } = batch(recipe, units);
+      const { takes, makes, saved } = make(units);
       const done = makeInto(crate, roomId, takes, asCargo(makes), (pack) => crateCountOf(crate.id, pack));
       if (!done) return { made: null, line: 'YOUR PACK CANNOT BE SAVED HERE' };
       atOnce(() => {
         noteCrateCount(crate.id, done.pack, done.all);
         noteGiven(done.pack, done.gave);
       });
-      return { made: recipe.makes, line: `+${materialList(makes)}, IN YOUR CRATE`.toUpperCase() };
+      return { made: recipe.makes, line: learned(makes, saved, `+${materialList(makes)}, IN YOUR CRATE`.toUpperCase()) };
     }
     const n = Math.min(much === 'all' ? most : 1, left() + stillShort(readRoomBuilds())[recipe.makes]);
     if (n < 1) return { made: null, line: 'THE SHIP CAN CARRY NO MORE' };
-    const { takes, makes } = batch(recipe, n);
+    const { takes, makes, saved } = make(n);
     if (!spendOre(takes, makes, roomId)) return { made: null, line: 'YOUR PACK CANNOT BE SAVED HERE' };
     if (roomId) settleMade();
     else addMaterials(makes);
-    return { made: recipe.makes, line: `+${materialList(makes)}`.toUpperCase() };
+    return { made: recipe.makes, line: learned(makes, saved, `+${materialList(makes)}`.toUpperCase()) };
   });
 }
 
@@ -135,13 +151,13 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     const crate = crateToFill();
     return typeof crate === 'string' ? noMaterials() : partsIn(crate.ore);
   };
-  const buttonsNow = () => [...workshopButtons(readPack()), ...footButtons(to)];
+  const buttonsNow = () => [...workshopButtons(readPack(), metalwork()), ...footButtons(to)];
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
   const paint = (): void => {
     const pack = readPack();
-    deps.screen?.paint((c2d) => paintWorkshop(c2d, { pack, to, stock: stockThere(), hover, focus, flash }));
+    deps.screen?.paint((c2d) => paintWorkshop(c2d, { pack, metal: metalwork(), to, stock: stockThere(), hover, focus, flash }));
     // The screen is a texture: say the same thing to assistive technology.
     if (!live) return;
     const button = buttonsNow().find((b) => b.act === focus);

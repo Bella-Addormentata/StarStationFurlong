@@ -28,14 +28,15 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], pieces: { metalwork: 0, assembly: 0 }, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
 describe('the PACK page', () => {
   it('says what is in the pack, or where to get some, and puts a crate down', () => {
-    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE 🛢️ PUT A GAS CAN DOWN HERE A crate holds 50 units of ore, ice and building materials\. A gas can holds 1,000 hydrogen or oxygen, or 50 water or CO₂, out of a module’s tanks\. Fill either for yourself or for a friend: you say who can open it\.$/);
+    expect(words()).toMatch(/^YOUR PACK 0 \/ 50 It is empty\. Ore is dug .+\. ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT A CRATE DOWN HERE 🛢️ PUT A GAS CAN DOWN HERE A crate holds 50 units of ore, ice and building materials\. A gas can holds 1,000 hydrogen or oxygen, or 50 water or CO₂, out of a module’s tanks\. Fill either for yourself or for a friend: you say who can open it\. 📈 YOUR SKILLS ⚒️ METALWORK 0 It grows with what you make of ore at a workshop\. 🔩 ASSEMBLY 0 It grows with machines and robots that you make, and with repairs\.$/);
+    expect(words({ pieces: { metalwork: 100, assembly: 100 } })).toMatch(/METALWORK 40 About one piece in 13 costs you no ore\. 🔩 ASSEMBLY 40 Your work is done 13% sooner, and less of it comes out broken\.$/);
     expect(words({ pack: oreOf({ iron: 20, ice: 5 }) })).toMatch(/^YOUR PACK 25 \/ 50 ◆ 20 iron ore ◆ 5 ice ✋ PICK SOMETHING UP 🛒 GET A PALLET JACK A pallet jack moves full crates and big furniture, through doors and aboard ships too\. 📦 PUT/);
     expect(packPageHtml(page({ pack: oreOf({ iron: 20, ice: 5 }) }))).toContain('width:50.0%');
     expect(buttons()).toEqual(['pick', 'jack', 'new', 'can']);
@@ -56,7 +57,7 @@ describe('the PACK page', () => {
 
   it('says why no crate came of it, in place of what one is for', () => {
     const said = words({ refused: outRefusal('no floor', 'crate') });
-    expect(said).toMatch(/🛢️ PUT A GAS CAN DOWN HERE There is no free floor for a crate here\.$/);
+    expect(said).toMatch(/🛢️ PUT A GAS CAN DOWN HERE There is no free floor for a crate here\. 📈 YOUR SKILLS/);
     expect((['coming', 'bare', 'many'] as const).map((why) => outRefusal(why, 'crate'))).toEqual([
       'This room is still coming in: try again in a moment.',
       'Nobody has furnished this module yet. Its owner has to come here first.',
@@ -106,7 +107,7 @@ describe('the PACK page', () => {
     // One that is put away with something in it is nowhere to be picked up.
     const away = { crates: [crate('crate-a', { ore: oreOf({ ice: 1 }), stands: false, label: { by: ann, at: 1, opens: [], to } })], mayPutOut: () => true };
     expect(buttons(away)).toEqual(['pick', 'jack', 'new', 'can', 'out:crate-a']);
-    expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. CRATES IN THIS ROOM · 1');
+    expect(words({ along: ['📮 Bo <b> took your crate for Moon base along.'], crates: crates.slice(0, 1) })).toContain('you say who can open it. 📮 Bo &lt;b&gt; took your crate for Moon base along. 📈 YOUR SKILLS');
   });
 
   it('🚀 shows a company’s in a rack to who may take something out of it', () => {

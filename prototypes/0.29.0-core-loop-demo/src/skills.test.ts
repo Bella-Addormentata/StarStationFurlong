@@ -1,0 +1,78 @@
+/** 📈 skills.ts: how a skill grows, and what it is good for. */
+import { describe, expect, it } from 'vitest';
+import { BENCH_RECIPES, recipeFor } from './benchRecipes';
+import { ROBOT } from './recipes';
+import { METAL_TEACHES, SKILLS, TOP, brokenIn100, learnt, levelOf, lostOf, mostOf, paidOf, piecesFor, piecesIn, quickly, repairOf, wayToNext } from './skills';
+
+describe('how a skill grows', () => {
+  it('takes one piece for each of the first ten levels, and one more for each ten after that', () => {
+    expect([0, 1, 10, 11, 20, 40, 99, 100].map(piecesFor)).toEqual([0, 1, 10, 12, 30, 100, 540, 550]);
+    for (let level = 0; level <= TOP; level++) expect([levelOf(piecesFor(level)), levelOf(piecesFor(level) - 1)]).toEqual([level, Math.max(0, level - 1)]);
+    expect([levelOf(9999), wayToNext(9999), wayToNext(11), wayToNext(10)]).toEqual([TOP, 1, 0.5, 0]);
+  });
+
+  it('comes from anything only as far as that teaches, and never goes down', () => {
+    expect(learnt(0, 5, 40)).toBe(5);
+    expect(learnt(98, 5, METAL_TEACHES.beam)).toBe(100);
+    expect(learnt(100, 5, METAL_TEACHES.beam)).toBe(100);
+    expect(learnt(200, 5, METAL_TEACHES.beam)).toBe(200);
+    expect(learnt(548, 50, TOP)).toBe(550);
+  });
+
+  it('gets to the top by the hardest things alone', () => {
+    const teach = [...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches);
+    expect([Math.max(...teach), teach.filter((level) => level === TOP).length]).toEqual([TOP, 1]);
+    expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY']);
+  });
+});
+
+describe('METALWORK', () => {
+  it('saves the ore of every tenth piece at 50, and of every fifth at 100, one at a time or all at once', () => {
+    const oneByOne = (n: number, level: number): number => {
+      let [paid, saved] = [0, 0];
+      for (let i = 0; i < n; i++) {
+        const one = paidOf(1, level, saved);
+        [paid, saved] = [paid + one.paid, one.saved];
+      }
+      return paid;
+    };
+    for (const [level, paid] of [[0, 100], [25, 95], [50, 90], [100, 80]]) expect([paidOf(100, level, 0).paid, oneByOne(100, level)]).toEqual([paid, paid]);
+  });
+
+  it('makes as many of the ore as that pays for, and nothing of none', () => {
+    expect([mostOf(8, 0, 0), mostOf(8, 100, 0), mostOf(4, 100, 0.8), mostOf(0, 100, 0.99)]).toEqual([8, 10, 6, 0]);
+    for (let paid = 1; paid < 30; paid++) {
+      for (const level of [0, 7, 50, 93, 100]) {
+        for (const saved of [0, 0.5, 0.95]) {
+          const n = mostOf(paid, level, saved);
+          expect(paidOf(n, level, saved).paid).toBeLessThanOrEqual(paid);
+          expect(paidOf(n + 1, level, saved).paid).toBeGreaterThan(paid);
+        }
+      }
+    }
+  });
+});
+
+describe('ASSEMBLY', () => {
+  it('takes a third less time at the top', () => {
+    expect([quickly(9, 0), quickly(9, 50), quickly(9, TOP)].map((h) => Math.round(h * 100) / 100)).toEqual([9, 7.5, 6]);
+  });
+
+  it('has a piece come out broken less often, and never where it is good enough or the thing is easy', () => {
+    const cutter = recipeFor('ore-cutter')!;
+    expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
+    // Nobody's first steps go by luck.
+    expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
+      ['cargo-rack', 0], ['workbench', 0], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50], ['a robot', 30],
+    ]);
+  });
+
+  it('repairs with a pipe what it is good enough for, and with a third of the materials what it isn’t', () => {
+    expect(repairOf(ROBOT.takes, 30, 0)).toEqual({ beam: 1, plate: 1, insulation: 0, copper: 1 });
+    expect(repairOf(recipeFor('ore-cutter')!.needs, 40, 39)).toEqual({ beam: 1, plate: 1, insulation: 0, copper: 2 });
+    expect(repairOf(recipeFor('workshop')!.needs, 50, 0)).toEqual({ beam: 2, plate: 1, insulation: 1, copper: 1 });
+    expect(repairOf(recipeFor('workshop')!.needs, 50, 50)).toEqual({ beam: 0, plate: 0, insulation: 0, copper: 1 });
+    // What is lost on taking it apart is what the repair would have cost: neither is a way to save.
+    for (const { level, needs } of BENCH_RECIPES.filter((one) => one.level > 0)) expect([lostOf(needs), piecesIn(lostOf(needs)) > 1]).toEqual([repairOf(needs, level, 0), true]);
+  });
+});

@@ -11,7 +11,7 @@ import { MANY_CRATES } from './armsBar';
 import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
-import { boxPart } from './benchPanel';
+import { boxPart, type ToRepair } from './benchPanel';
 import { boxedName } from './benchRecipes';
 import type { NotUnpacked } from './benchHere';
 import { CRATE_LIMIT, MAX_NAMED, boxOf, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
@@ -100,8 +100,8 @@ export interface CrateState extends MovingState {
   deals: readonly Deal[];
   stores: StoresState;
   /** 🛠️ Why the player can't unpack the machine in it here, if there is one, and whether they pressed once to
-   *  take that apart. */
-  unpacks: { why: NotUnpacked | null; sure: boolean };
+   *  take that apart. 📈 And what it takes them to repair it, if it came out broken; `whole`: they just did. */
+  unpacks: { why: NotUnpacked | null; sure: boolean; repair?: ToRepair | null; whole?: boolean };
 }
 
 /** What the plate on it says: whose it is, and who else it is for; 📮 and where it goes, and what
@@ -116,7 +116,8 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
   const boxed = boxOf({ label, ore });
   if (boxed) {
     const what = boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
-    return to ? [to.name.toUpperCase(), `${what}, FROM ${whose}`] : [what, `BY ${whose}${whom ? `, ${whom}` : ''}`];
+    const is = boxed.broken ? 'BROKEN, ' : '';
+    return to ? [to.name.toUpperCase(), `${is}${what}, FROM ${whose}`] : [what, `${is}BY ${whose}${whom ? `, ${whom}` : ''}`];
   }
   return to ? [to.name.toUpperCase(), [`FROM ${whose}`, ...(whom ? [whom] : []), ...(pay ? [`PAYS ${pay}`] : [])].join(', ')] : [whose, plateSale(offers) || whom];
 }
@@ -307,9 +308,10 @@ export function cratePanelHtml(state: CrateState): string {
       panelTitle(`🛠️ ${esc(crateTitle(crate, me).replace(/CRATE$/, 'BOX'))}`),
       panelLine(esc(opensLine(label, me).replace(' You can put something in.', '')), mayOpen(label, me) ? PANEL_GOOD : undefined),
       goesLine(crate),
+      unpacks.whole ? panelLine('✅ It is whole again.', PANEL_GOOD) : '',
       boxPart(boxed, { ...unpacks, open: unpacks.why !== 'shut' }),
       refused ? panelLine(refused, PANEL_BAD) : '',
-      label.by.key === me ? letting('WHO CAN UNPACK IT, beside you?', label, people) + sending(crate, sends, []) : '',
+      label.by.key === me ? letting(`WHO CAN ${boxed.broken ? 'REPAIR' : 'UNPACK'} IT, beside you?`, label, people) + sending(crate, sends, []) : '',
       lifting(lift),
     ].join('');
   }

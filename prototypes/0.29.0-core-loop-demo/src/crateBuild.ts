@@ -2,7 +2,8 @@
  * 📦 A crate: an open bin with orange corners, like the storage trunk's, with all that is in
  * it for all to see, a lump of ore or 🧱 a beam, plate, blanket or pipe for each unit, and a
  * plate on its front and back that says whose it is and who else it is for. 🛠️ The box of a
- * machine has a lid on it, and its plate says what is in there.
+ * machine has a lid on it, and its plate says what is in there. 📈 If that came out broken, the lid
+ * lies askew, and sparks fly out.
  *
  * World shows what is in it with showCrate, and what is on the plate. Local frame (rot 0):
  * the front is at −z, as at every machine. Pinned by crateBuild.test.ts.
@@ -65,14 +66,16 @@ const PLATE_THICK = 2.3;
 
 interface CrateLook {
   fill(cargo: Cargo): void;
-  /** 🛠️ Whether there is a lid on it. */
-  shut(isBox: boolean): void;
-  /** What the plate says, in two lines, 📮 and whether that is where it goes. */
-  say(words: readonly [string, string], sent: boolean): void;
+  /** 🛠️ Whether there is a lid on it, 📈 and that askew. */
+  shut(isBox: boolean, broken: boolean): void;
+  /** What the plate says, in two lines, and in which colors, if not as on any other. */
+  say(words: readonly [string, string], colors?: typeof SENT | typeof BROKEN): void;
 }
 
 /** 📮 The plate of one that is sent somewhere is seen from afar. */
 const SENT = { ground: '#f5c518', edge: '#14181e', ink: '#14181e', small: '#4a3a00' } as const;
+/** 📈 And of one with something broken in it, too. */
+const BROKEN = { ground: '#14181e', edge: '#ff5a3c', ink: '#f3e6c8', small: '#ff7a5c' } as const;
 
 export function buildCrate({ m, place, attach }: BuildCtx): void {
   const [half, sideY] = [WIDE / 2, (TALL + FLOOR_Y) / 2];
@@ -120,6 +123,19 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       [WIDE - 0.06, 0.02, 0.1, 0, TALL + 0.062, 0],
     ]), m(0xe8760a, 0.5, 0.4), 0, 0, 0),
   ];
+  // 📈 What flies out of it then: a few sparks, each of them there for a moment now and then.
+  const sparks = Array.from({ length: 5 }, (_, i) => {
+    const [turn, far] = [i * 2.4, half - 0.06 - (i % 2) * 0.1];
+    const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.035 - (i % 2) * 0.01), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xfff3c4 : 0xffc23c, toneMapped: false, transparent: true, opacity: 0 }));
+    spark.position.set(Math.cos(turn) * far, TALL + 0.11 + (i % 3) * 0.06, Math.sin(turn) * far);
+    // (Set as it is drawn: World sees to how solid the room's pieces are before that.)
+    spark.onBeforeRender = () => {
+      const t = performance.now() / 1000 + i * 1.7;
+      (spark.material as THREE.MeshBasicMaterial).opacity = Math.sin(t * 23) + Math.sin(t * 5.3 + i) > 1.1 ? 1 : 0;
+    };
+    attach(spark);
+    return spark;
+  });
 
   const canvas = document.createElement('canvas');
   canvas.width = PLATE.w;
@@ -150,18 +166,23 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
       ore.instanceColor!.needsUpdate = true;
     },
-    shut(isBox) {
-      for (const part of lid) part.scale.setScalar(isBox ? 1 : 1e-4);
+    shut(isBox, broken) {
+      for (const part of lid) {
+        part.scale.setScalar(isBox ? 1 : 1e-4);
+        part.rotation.set(broken ? 0.05 : 0, broken ? 0.1 : 0, broken ? 0.09 : 0);
+        part.position.set(broken ? 0.02 : 0, broken ? 0.05 : 0, 0);
+      }
+      for (const spark of sparks) spark.scale.setScalar(isBox && broken ? 1 : 1e-4);
     },
-    say(words, sent) {
+    say(words, colors) {
       if (words.join('\n') === shown) return;
       shown = words.join('\n');
-      paintPlate(canvas.getContext('2d')!, PLATE, words, sent ? SENT : undefined);
+      paintPlate(canvas.getContext('2d')!, PLATE, words, colors);
       map.needsUpdate = true;
     },
   };
   look.fill(noOre());
-  look.shut(false);
+  look.shut(false, false);
   plates.userData.crateLook = look;
 }
 
@@ -192,11 +213,12 @@ export function paintPlate(
 /** Show what is in a crate, whose it is, 🏷️ and what of it is for sale; nothing in it and a blank plate for one that
  *  says nothing of itself. */
 export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined, offers: readonly Offer[] = []): void {
-  const isBox = !!crate && boxOf(crate) !== null;
+  const box = crate ? boxOf(crate) : null;
+  const colors = crate && goesTo(crate.label) !== null ? SENT : box?.broken ? BROKEN : undefined;
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
-    look?.fill(isBox ? noOre() : crate?.ore ?? noOre());
-    look?.shut(isBox);
-    look?.say(crate ? plateWords(crate, offers) : ['', ''], !!crate && goesTo(crate.label) !== null);
+    look?.fill(box ? noOre() : crate?.ore ?? noOre());
+    look?.shut(box !== null, box?.broken === true);
+    look?.say(crate ? plateWords(crate, offers) : ['', ''], colors);
   });
 }

@@ -46,6 +46,7 @@
 * What Is Built, and What the Owner Decided
   * Two benches so far. The WORKSHOP makes building materials out of ore, at once. The WORKBENCH ([#604](https://github.com/Bella-Addormentata/StarStationFurlong/pull/604)) makes machines out of building materials, which takes minutes of work by players and robots, and they come out in a box that can be carried, sent and given away.
   * Nothing ever fails (the owner, 2026-12-29). This replaces "the chance of failed combines" above.
-  * Instead, what a beginner makes may come out broken: it does nothing until it is repaired, with more materials or by a master (the owner, 2026-12-29: "the output is still somewhat salvageable"). Planned with the skills, not built yet.
+  * Instead, what a beginner makes may come out broken: it does nothing until it is repaired, with a third of its materials again, or with a single pipe by a master (the owner, 2026-12-29: "the output is still somewhat salvageable"). Robots, ORE CUTTERS and WORKSHOPS can, and simple things never do ([#606](https://github.com/Bella-Addormentata/StarStationFurlong/pull/606)).
+  * Skills grow with every piece that a player makes, from 0 to 100, with no luck in it. METALWORK (at the WORKSHOP) saves ore, up to every fifth piece. ASSEMBLY (at the WORKBENCH and at charging docks) takes up to a third less time, and nothing comes out broken once it is as high as the thing asks for. A skill never opens or pays for anything.
   * No recipe is locked or has to be discovered yet: a bench shows all that can be made at it.
-  * Planned next: skills that grow with what a player makes; cotton as a greenhouse crop that takes CO₂ out of the station's tanks, a KNITTING MACHINE for fabric and a SEWING BENCH; tools; an ELECTRONICS BENCH.
+  * Planned next: cotton as a greenhouse crop that takes CO₂ out of the station's tanks, a KNITTING MACHINE for fabric and a SEWING BENCH; tools; an ELECTRONICS BENCH.

@@ -239,15 +239,17 @@ import {
 import {
   readRobotConfig, writeRobotConfig, subscribeRobot,
   MAX_AT_DOCK, ROBOT_ROUTINES, ROUTINE_LABELS, MAX_SCRIPT_STEPS, isBeingBuilt, madeOf, moveRobot, readyAt, robotHome, robotsAt, robotsAtDock,
-  sendRobotAway,
+  isBroken,
 } from './robotDoc';
 // 🏗️ What the construction robots are at, 🔧 and what they could take apart.
 import type { DisassemblyCandidate } from './disassembly';
-import { readRoomBuilds, startRobot, subscribeModuleBuilds } from './moduleBuildDoc';
+import { readRoomBuilds, repairRobot, startRobot, subscribeModuleBuilds, takeRobotApart } from './moduleBuildDoc';
 import { isVatBuild } from './moduleBuild';
 import { robotBuildHtml, takeApartHtml, vatOfferHtml } from './moduleBuildPanel';
 import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 import { dockBuildHtml } from './dockBuildPanel';
+import { piecesIn, repairOf } from './skills';
+import { begun, learn, skillLevel, skillLine } from './skillsHere';
 import { dockCrewHtml, type DockCrew } from './dockCrewPanel';
 import { laborMsFor } from './labor';
 import { ROBOT } from './recipes';
@@ -5283,6 +5285,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   let unsubscribe: (() => void) | null = null;
   /** 🚀 A refused routine switch says why here, until the next change. */
   let flash: string | null = null;
+  /** 📈 What came of a repair, until the next press. */
+  let praise = '';
   /** 🚀 Whether the last render drew this dock as a running route's captain
    *  (the ship map re-renders the console only when that flips, so a script
    *  edit in progress is not redrawn under the owner's cursor). */
@@ -5328,8 +5332,12 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       const ms = Math.max(0, readyAt(made) - now);
       return [{ id, number: i + 1, ms, part: Math.min(1, Math.max(0, 1 - ms / laborMsFor(made.hours))) }];
     }).sort((a, b) => a.ms - b.ms);
+    const broken = here.flatMap((id, i) => {
+      const made = madeOf(id);
+      return made && isBroken(made) ? [{ id, number: i + 1, took: made.took }] : [];
+    });
     return dockBuildHtml({
-      building, spare: readRoomBuilds(now).spare, owner, pressedOnce: awayOnce,
+      building, broken, level: skillLevel('assembly'), spare: readRoomBuilds(now).spare, owner, pressedOnce: awayOnce,
       full: here.length >= MAX_AT_DOCK, fits: deps.lineTakes?.(building.length + 1) ?? true,
     }, escAttr);
   };
@@ -5371,8 +5379,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     const about = (id: string): DockCrew['robots'][number] => {
       const [cfg, made] = [readRobotConfig(id), madeOf(id)];
       return {
-        id, does: `${isBeingBuilt(id) ? '🔧 ' : cfg?.parked ? '⏸ ' : ''}${ROUTINE_LABELS[cfg?.routine ?? 'serve']}`,
-        ...(made && { made: { by: made.by.name, took: made.took, ready: made.done === true } }),
+        id, does: `${made && isBroken(made) ? '⚠️ ' : isBeingBuilt(id) ? '🔧 ' : cfg?.parked ? '⏸ ' : ''}${ROUTINE_LABELS[cfg?.routine ?? 'serve']}`,
+        ...(made && { made: { by: made.by.name, took: made.took, ready: made.done === true && !made.broken } }),
       };
     };
     return dockCrewHtml({
@@ -5401,14 +5409,28 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     flash = !again ? null
       : routeCaptainDockId(readShipRoute()) === id ? CAPTAIN_LOCK_REFUSAL
         : oreTotal(diggerAt(id)?.ore ?? noOre()) > 0 ? 'There is ore in its hopper: take that out first' : null;
-    if (again && !flash && deps.canEdit()) sendRobotAway(id);
+    if (again && !flash && deps.canEdit()) takeRobotApart(id);
     render();
   };
   /** 🔧 The one that was begun last is the one to pick a job for. */
   const buildRobot = (): void => {
-    const refusal = deps.canEdit() ? startRobot(deps.itemId, { key: getIdentityPub(), name: getPlayerName() }, ROBOT) : null;
+    const refusal = deps.canEdit() ? startRobot(deps.itemId, { key: getIdentityPub(), name: getPlayerName() }, { ...ROBOT, ...begun(ROBOT) }) : null;
     if (refusal) flash = `A robot can't be built: ${refusal}`;
     else [robot, flash, awayOnce] = [robotsAtDock(deps.itemId).at(-1) ?? robot, null, null];
+    render();
+  };
+
+  /** 📈 Repair one that came out broken: the player learns from it as from one that they made of so much. */
+  const repair = (id: string): void => {
+    const [made, level] = [madeOf(id), skillLevel('assembly')];
+    if (!made || !isBroken(made) || !(deps.canEdit() || level >= ROBOT.level)) return render();
+    const needs = repairOf(made.took, ROBOT.level, level);
+    const refusal = roomStateHere() ? repairRobot(id, needs) : 'this room is still coming in';
+    if (refusal) flash = `It can't be repaired: ${refusal}`;
+    else {
+      const better = learn('assembly', piecesIn(needs), ROBOT.teaches);
+      [flash, praise] = [null, `✅ It is whole again.${better === null ? '' : ` ${skillLine('assembly', better)}`}`];
+    }
     render();
   };
 
@@ -5536,8 +5558,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       </div>
       <div style="display:flex; flex-direction:column; gap:7px;">${crewHtml(here, owner)}</div>
       <div data-making style="display:none; flex-direction:column; gap:7px; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;"></div>
-      ${note(flash ? `⚠ ${escAttr(flash)}.` : '', CH_PINK)}
-      ${here.length === 0 ? '' : `${isBeingBuilt(robot) ? note(`🔧 This robot isn&apos;t ready yet.${owner ? ' Pick now what it does then.' : ''}`, '#2fe6a0') : parkBtn}
+      ${note(flash ? `⚠ ${escAttr(flash)}.` : '', CH_PINK)}${note(praise, '#2fe6a0')}
+      ${here.length === 0 ? '' : `${isBeingBuilt(robot) ? note(`🔧 This robot ${madeOf(robot)?.done ? 'has to be repaired first' : 'isn&apos;t ready yet'}.${owner ? ' Pick now what it does then.' : ''}`, '#2fe6a0') : parkBtn}
       ${note(pilotNote, '#2fe6a0')}
       <div data-work style="display:none; flex-direction:column; gap:6px;"></div>
       <div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px;">ROUTINE</div>
@@ -5638,7 +5660,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       // What is redrawn on its own (redrawWork) is heard here.
       panel.addEventListener('click', (e) => {
         e.stopPropagation();
-        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore], [data-pick-robot], [data-move-to], [data-bring-all], [data-send-away], [data-build-robot], [data-cancel-robot]')?.dataset;
+        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore], [data-pick-robot], [data-move-to], [data-bring-all], [data-send-away], [data-repair-robot], [data-build-robot], [data-cancel-robot]')?.dataset;
+        if (pressed) praise = '';
         if (pressed?.takeApart) pressTakeApart(pressed.takeApart);
         else if (pressed?.buildVat !== undefined) pressBuildVat();
         else if (pressed?.takeOre) void takeOre(pressed.takeOre as OreKind);
@@ -5648,6 +5671,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
         else if (pressed?.bringAll !== undefined) bringAll();
         else if (pressed?.sendAway !== undefined) sendAway(robot);
         else if (pressed?.cancelRobot) sendAway(pressed.cancelRobot);
+        else if (pressed?.repairRobot) repair(pressed.repairRobot);
         else if (pressed?.buildRobot !== undefined) buildRobot();
       });
       host.appendChild(panel);

@@ -19,18 +19,19 @@ import { readAllFurniture } from './furnitureDoc';
 import { cellArea } from './hullPanel';
 import { co2Room } from './hullTank';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
-import { isBeingBuilt, robotsAt } from './robotDoc';
+import { isBeingBuilt, madeOf, robotsAt } from './robotDoc';
 import { isVat } from './water';
 import { ownWater } from './waterDoc';
 import { isWatered } from './waterHere';
 
 /** What stands here: 🔌 a charging dock as often as robots share it, as each of
  *  them takes its power, and not at all while it has none. 🔧 The one that it
- *  builds takes as much, and those that wait for that nothing yet. */
+ *  builds takes as much, and those that wait for that nothing yet, 📈 nor what is broken. */
 function kindsHere(): FurnitureKind[] {
   const all = [...readAllFurniture()];
   const robots = robotsAt(all.filter(([, { kind }]) => kind === 'charging-dock').map(([id]) => id));
-  const powered = (id: string, i: number, at: string[]): boolean => !isBeingBuilt(id) || at.findIndex(isBeingBuilt) === i;
+  const isAtWork = (id: string): boolean => isBeingBuilt(id) && !madeOf(id)?.done;
+  const powered = (id: string, i: number, at: string[]): boolean => !isBeingBuilt(id) || at.findIndex(isAtWork) === i;
   return all.flatMap(([id, { kind }]) => (kind === 'charging-dock' ? robots.get(id)!.filter(powered).map(() => kind) : [kind]));
 }
 /** 🌱 How many racks here have plants with water. */

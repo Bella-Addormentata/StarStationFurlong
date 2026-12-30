@@ -232,6 +232,9 @@ export function packRoom(ore: OreCount = readPack()): number {
   return PACK_LIMIT - oreTotal(ore);
 }
 
+/** 📈 Everything ever made of its ore, for all rooms together. */
+export const madeEver = (): Materials => [...read().made.values()].reduce(addMaterialsTo, noMaterials());
+
 /** Everything ever made of its ore for a room, with the pack's own name; null
  *  for nothing. */
 export function madeFor(roomId: string): { pack: string; all: Materials } | null {
@@ -368,17 +371,17 @@ export interface Leg extends Pick<Crate, 'id' | 'label'> {
 }
 
 /** 🏷️ Do all of these at once, or none of it, inside withPack: what comes out of crates and does not go
- *  into others is in the pack then, and what goes in and does not come out of one has come out of
+ *  into others is in the pack then, but for what is `used` up, and what goes in and does not come out of one has come out of
  *  the pack. Only ore is ever in there: of building materials, 🛢️ gases and water as much goes in as
  *  comes out. All that ever went either way at each crate by now, with the pack's own name; or null when
  *  the pack does not hold that much, or has no room for it, or the change cannot be kept. */
-export function exchange(legs: readonly Leg[], room: string): { pack: string; all: Gave[] } | null {
+export function exchange(legs: readonly Leg[], room: string, used: Cargo = noOre()): { pack: string; all: Gave[] } | null {
   const pack = read();
   const sum = (of: 'in' | 'out'): Cargo => legs.filter(({ way }) => way === of).reduce<Cargo>((all, { what }) => moreOre(all, what), noOre());
   const [out, into] = [sum('out'), sum('in')];
-  const has = moreOre(pack.ore, out);
+  const has = lessOre(moreOre(pack.ore, out), used);
   const ore = lessOre(has, into);
-  if (oreTotal(lessOre(into, has)) > 0 || packRoom(ore) < 0 || others(lessOre(ore, pack.ore)) > 0) return null;
+  if (oreTotal(lessOre(used, out)) > 0 || oreTotal(lessOre(into, has)) > 0 || packRoom(ore) < 0 || others(lessOre(ore, pack.ore)) > 0) return null;
   let so = pack;
   const all = legs.map(({ id, label, way, what, known, along }): Gave => {
     const { so: next, all: count } = crated(so, { id, label }, room, way, what, known(pack.id), so.moves, along);

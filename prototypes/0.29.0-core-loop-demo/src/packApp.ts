@@ -14,6 +14,7 @@
  * this room comes back from here, and it says where else something of theirs waits (leftBehind.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
+ * 📈 The player's skills are on it, too (skills.ts).
  * What it says is pinned by packApp.test.ts.
  */
 
@@ -53,6 +54,8 @@ import { BAYS } from './racks';
 import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
+import { SKILLS, goodFor, levelOf, wayToNext } from './skills';
+import { piecesOf, type Pieces } from './skillsHere';
 import { swapLines } from './swapPanel';
 import { layOut, swaps } from './swapsHere';
 import type { Swap } from './swapsHere';
@@ -96,6 +99,8 @@ export interface PackPage {
    *  rooms, in words. */
   waits: readonly Waiting[];
   elsewhere: readonly string[];
+  /** 📈 How many pieces they made, of each skill. */
+  pieces: Pieces;
   /** The player's key. */
   me: string;
   /** 🚀 Is it a company's, and may the player take something out of it? */
@@ -204,6 +209,12 @@ function armsPart(arms: Held | null): string {
   return panelLine(withThem(arms), 'color:#e0e2ee;') + (arms.kind === JACK && !arms.load ? lift : '');
 }
 
+/** 📈 What they are good at, and how far on the way to the next level. */
+const skillsPart = ({ pieces }: PackPage): string => panelTitle('📈 YOUR SKILLS') + SKILLS.map(({ skill, name, icon }) => {
+  const level = levelOf(pieces[skill]);
+  return panelBar(`${icon} ${name}`, `${level}`, wayToNext(pieces[skill]), '#d4a84b') + panelLine(goodFor(skill, level));
+}).join('');
+
 export function packPageHtml(page: PackPage): string {
   const { pack, arms, me, refused } = page;
   const held = oreTotal(pack);
@@ -238,6 +249,7 @@ export function packPageHtml(page: PackPage): string {
     panelButton('🛢️ PUT A GAS CAN DOWN HERE', 'can'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. A gas can holds ${CAN_HOLDS}, out of a module’s tanks. Fill either for yourself or for a friend: you say who can open it.`),
     ...page.along.map((words) => panelLine(esc(words), 'color:#f5c518;')),
+    skillsPart(page),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
     ...here.filter((crate) => !shut.includes(crate)).map((crate) => crateCard(crate, page)),
     shut.length > 0 ? panelLine(`${shut.length} of them ${shut.length === 1 ? 'stands' : 'stand'} in a rack and ${shut.length === 1 ? 'is' : 'are'} not yours to open.`) : '',
@@ -308,7 +320,7 @@ function page(): PackPage {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    waits: waitingHere(), elsewhere: waitElsewhere(), me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 

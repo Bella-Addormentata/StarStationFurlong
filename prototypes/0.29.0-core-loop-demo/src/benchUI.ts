@@ -7,7 +7,7 @@
  */
 
 import { benchKindOf, callOffMake, materialsAt, mayCallOff, ownMake, startMaking, workOn } from './benchHere';
-import { benchPanelHtml, makeRefusal, withHands } from './benchPanel';
+import { benchPanelHtml, makeRefusal, withHands, type BenchState } from './benchPanel';
 import { boxedName, type BenchKind } from './benchRecipes';
 import { boxOf } from './crates';
 import { crateOf } from './cratesDoc';
@@ -17,6 +17,8 @@ import { createMachinePanel, type LivePanel } from './machinePanel';
 import { jobIdOf, totalHours } from './moduleBuild';
 import { makeBuilds, readRoomBuilds } from './moduleBuildDoc';
 import { laborMsFor } from './labor';
+import { levelOf, wayToNext } from './skills';
+import { piecesOf } from './skillsHere';
 
 export interface BenchUIDeps {
   itemId: string;
@@ -36,7 +38,7 @@ export const HANDS_EVERY_MS = 5_000;
 export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDeps, clock: () => number = Date.now) {
   let helps: string | null = null;
   let refused = '';
-  let made = '';
+  let made: BenchState['made'] = null;
   let sure = false;
   /** What they have in hand, and since when they are at it without a word of that to the room. */
   let hand: { job: string; since: number } | null = null;
@@ -69,7 +71,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
     else if (box) {
       const crate = crateOf(box);
       const holds = crate?.stands ? boxOf(crate) : null;
-      if (holds) made = boxedName(holds.kind);
+      if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true };
       box = null;
     }
   };
@@ -77,13 +79,14 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
   const panel: LivePanel = {
     html() {
       const now = clock();
+      const pieces = piecesOf('assembly', now);
       const mine = (job: string): number => (hand?.job === job ? now - hand.since : 0);
       const all = makeBuilds(itemId, now).map((one) => withHands(one, mine(jobIdOf(one.record))));
       const own = ownMake(itemId);
       const isOwn = (record: object): boolean => !!own && jobIdOf(own.record) === jobIdOf(record as typeof own.record);
       return benchPanelHtml({
         bench: benchKindOf(itemId) ?? kind, own: all.find(({ record }) => isOwn(record)) ?? null, others: all.filter(({ record }) => !isOwn(record)), helps,
-        at: materialsAt(editsRoom), robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
+        at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
       });
     },
     async press(what) {
@@ -93,7 +96,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       const wasSure = sure;
       sure = false;
       if (verb === 'make') {
-        made = '';
+        made = null;
         const why = await startMaking(itemId, of, editsRoom);
         if (why) refused = makeRefusal(why);
         else helps = null;
