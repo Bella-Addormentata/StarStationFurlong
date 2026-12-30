@@ -317,7 +317,9 @@ describe('a seller who lost their computer', () => {
     expect([stand(anew), rows(anew)]).toEqual([[], [[5, 5, 'Ann', true, true]]]);
     for (let i = 0; i < 2; i += 1) expect([await buys(anew), stand(anew)]).toEqual([OWN, ['sells 5: open']]);
     expect(deals(anew)).toMatchObject([{ co, company: 'Acme', code: 'ACME', shares: 5, price: 5 * EACH, until: deals(ann)[0].until }]);
+    const [sale] = here(anew);
     expect((await back(anew))[2]).toBe(true);
+    expect([await buys(anew, sale), stand(anew)]).toEqual([OWN, ['sells 5: way']]);
     await blocks([anew, dee], 7);
     expect([stand(anew), rows(dee), await stock(anew)]).toEqual([['sells 5: back'], [], [['Acme', 60, 60]]]);
   });
