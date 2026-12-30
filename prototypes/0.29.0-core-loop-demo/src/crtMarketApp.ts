@@ -33,7 +33,7 @@ import {
 } from './marketList';
 import { homePage, homeRows, homesInOrder, homesPage } from './crtMarketHomes';
 import { jobPage, jobsPage } from './crtMarketJobs';
-import { button, el, factsOf, line, listOf, stepper, write, type Page } from './crtMarketParts';
+import { button, choiceOf, el, factsOf, line, listOf, numberField, stepper, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
 import { dealsPart, newSharesDraft, salePage, sellSharesPart, sellerPage, sellersPage, sharesLine, sharesPastPage, type Shares } from './crtMarketShares';
 import { blockButton, placeButton, whoWords } from './crtMarketWho';
@@ -530,30 +530,8 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     const box = el('div', 'crtk');
     const say = el('div', 'crtk-say');
     /** One of some words, by buttons side by side. */
-    const choice = <T,>(all: readonly T[], words: (one: T) => string, now: () => T | null, pick: (one: T) => void) => {
-      const all_ = all.map((one) => ({ one, b: button(words(one), () => { pick(one); refresh(); }) }));
-      return { box: line(...all_.map(({ b }) => b)), show: () => all_.forEach(({ one, b }) => { b.classList.toggle('on', now() === one); write(b, words(one)); }) };
-    };
-    type Field = 'units' | 'pay' | 'each' | 'least';
-    /** A number, and a button before it that the arrow keys find: it puts the cursor in there. */
-    const number = (name: string, field: Field) => {
-      const [input, label] = [el('input'), button(name, () => { input.focus(); input.select(); })];
-      input.inputMode = 'numeric';
-      input.maxLength = 9;
-      input.autocomplete = 'off';
-      input.setAttribute('aria-label', name);
-      input.addEventListener('input', () => {
-        draft[field] = input.value;
-        refresh();
-      });
-      input.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== 'Escape') return;
-        e.preventDefault();
-        e.stopPropagation();
-        label.focus({ preventScroll: true });
-      });
-      return { label, input, show: () => { if (input.value !== draft[field]) input.value = draft[field]; } };
-    };
+    const choice = <T,>(all: readonly T[], words: (one: T) => string, now: () => T | null, pick: (one: T) => void) => choiceOf(all, words, now, (one) => { pick(one); refresh(); });
+    const number = (name: string, field: 'units' | 'pay' | 'each' | 'least') => numberField(name, () => draft[field], (text) => { draft[field] = text; refresh(); });
     const side = choice(['sell', 'want', 'shares'] as const, (one) => ({ sell: 'I SELL', want: 'I LOOK FOR', shares: 'I SELL SHARES' })[one], () => (ofShares ? 'shares' : draft.side), (one) => {
       ofShares = one === 'shares';
       if (one !== 'shares' && one !== draft.side) draft = { ...newDraft(), side: one };

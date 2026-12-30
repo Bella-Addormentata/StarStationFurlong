@@ -63,6 +63,29 @@ export function stepper<T extends string>(all: readonly T[], words: Record<T, st
   return { box, show: () => write(box, `${words[now()]} ▸`) };
 }
 
+/** Some buttons, of which one is on. */
+export function choiceOf<T>(all: readonly T[], words: (one: T) => string, now: () => T | null, pick: (one: T) => void): { box: HTMLDivElement; show(): void } {
+  const buttons = all.map((one) => ({ one, b: button(words(one), () => pick(one)) }));
+  return { box: line(...buttons.map(({ b }) => b)), show: () => buttons.forEach(({ one, b }) => { b.classList.toggle('on', now() === one); write(b, words(one)); }) };
+}
+
+/** A number to fill in, and a button before it that the arrow keys find: it puts the cursor in there. */
+export function numberField(name: string, now: () => string, type: (text: string) => void, { mode = 'numeric', most = 9 } = {}): { label: HTMLButtonElement; input: HTMLInputElement; show(): void } {
+  const [input, label] = [el('input'), button(name, () => { input.focus(); input.select(); })];
+  input.inputMode = mode;
+  input.maxLength = most;
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', name);
+  input.addEventListener('input', () => type(input.value));
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    label.focus({ preventScroll: true });
+  });
+  return { label, input, show: () => { if (input.value !== now()) input.value = now(); } };
+}
+
 /** Some facts, each with what it is about before it. */
 export function factsOf(): { box: HTMLDivElement; show(rows: ReadonlyArray<readonly [string, string]>): void } {
   const box = el('div', 'crtk-facts');

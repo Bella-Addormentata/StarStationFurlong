@@ -1,6 +1,7 @@
 //! Offers between several wallets on a chain that checks them
 //! (`ledger.rs`), and every way to cheat with one that came to mind.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -60,13 +61,13 @@ impl Player {
         desk.answer(chain, &req).await
     }
 
-    async fn make(&self, chain: &Ledger, give: Goods, want: Goods) -> OfferRead {
+    pub(super) async fn make(&self, chain: &Ledger, give: Goods, want: Goods) -> OfferRead {
         self.make_of(chain, give, want).await.0
     }
 
     /// An offer, and how much lies still for it: as much as the player was
     /// told before it was made.
-    async fn make_of(&self, chain: &Ledger, give: Goods, want: Goods) -> (OfferRead, u64) {
+    pub(super) async fn make_of(&self, chain: &Ledger, give: Goods, want: Goods) -> (OfferRead, u64) {
         let ends = chain.time() + HOUR;
         let told = self.ask(chain, serde_json::json!({"op": "weigh", "give": give, "want": want, "ends": ends})).await;
         assert!(told.ok && told.offer.is_none(), "{told:?}");
@@ -80,15 +81,15 @@ impl Player {
         self.make(chain, give, want).await.text.unwrap()
     }
 
-    async fn check(&self, chain: &Ledger, text: &str) -> OfferReply {
+    pub(super) async fn check(&self, chain: &Ledger, text: &str) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "check", "text": text})).await
     }
 
-    async fn take(&self, chain: &Ledger, text: &str, give: Goods, want: Goods) -> OfferReply {
+    pub(super) async fn take(&self, chain: &Ledger, text: &str, give: Goods, want: Goods) -> OfferReply {
         self.take_for(chain, text, give, want, MOST_AMOUNT).await
     }
 
-    async fn take_for(&self, chain: &Ledger, text: &str, give: Goods, want: Goods, fee: u64) -> OfferReply {
+    pub(super) async fn take_for(&self, chain: &Ledger, text: &str, give: Goods, want: Goods, fee: u64) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "take", "text": text, "give": give, "want": want, "fee": fee})).await
     }
 
@@ -98,44 +99,44 @@ impl Player {
         self.take(chain, text, terms.give, terms.want).await
     }
 
-    async fn back(&self, chain: &Ledger, text: &str) -> OfferReply {
+    pub(super) async fn back(&self, chain: &Ledger, text: &str) -> OfferReply {
         self.back_for(chain, text, MOST_AMOUNT).await
     }
 
-    async fn back_for(&self, chain: &Ledger, text: &str, fee: u64) -> OfferReply {
+    pub(super) async fn back_for(&self, chain: &Ledger, text: &str, fee: u64) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "back", "text": text, "fee": fee})).await
     }
 
-    async fn look(&self, chain: &Ledger, text: &str) -> OfferSeen {
+    pub(super) async fn look(&self, chain: &Ledger, text: &str) -> OfferSeen {
         let reply = self.ask(chain, serde_json::json!({"op": "look", "offers": [text]})).await;
         assert!(reply.ok, "{reply:?}");
         all_seen(reply).remove(0)
     }
 
-    async fn word(&self, chain: &Ledger, text: &str) -> OfferWord {
+    pub(super) async fn word(&self, chain: &Ledger, text: &str) -> OfferWord {
         self.look(chain, text).await.word
     }
 
     /// A minute later the lease asks the chain what became of its spends.
     pub(crate) async fn settle(&self, chain: &Ledger) {
-        self.lease.reconcile_at(T11, chain, Instant::now() + Duration::from_secs(60)).await;
+        self.lease.reconcile_at(T11, chain, Instant::now() + chain.went_by() + Duration::from_secs(60)).await;
     }
 }
 
-fn coins(amount: u64) -> Goods {
+pub(super) fn coins(amount: u64) -> Goods {
     Goods { asset: None, amount }
 }
 
-fn units(asset: Bytes32, amount: u64) -> Goods {
+pub(super) fn units(asset: Bytes32, amount: u64) -> Goods {
     Goods { asset: Some(hex::encode(asset)), amount }
 }
 
 /// The word on each of the offers that it was asked for.
-fn all_seen(reply: OfferReply) -> Vec<OfferSeen> {
+pub(super) fn all_seen(reply: OfferReply) -> Vec<OfferSeen> {
     reply.seen.unwrap().into_iter().map(Option::unwrap).collect()
 }
 
-fn why(reply: &OfferReply) -> OfferWhy {
+pub(super) fn why(reply: &OfferReply) -> OfferWhy {
     assert!(!reply.ok, "{reply:?}");
     assert!(reply.error.as_ref().is_some_and(|words| !words.is_empty()));
     reply.why.unwrap()
@@ -154,7 +155,7 @@ impl Ledger {
 
 /// Units that nobody else has, made by `by` in a coin for each of `shares`.
 /// Whoever knows what `hidden` stands for can take them back.
-fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Option<Bytes32>) -> Vec<Cat> {
+pub(super) fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Option<Bytes32>) -> Vec<Cat> {
     let mut ctx = SpendContext::new();
     let total: u64 = shares.iter().map(|(_, amount)| amount).sum();
     let coin = chain.give(by.home(), total + 10 * COIN_FEE);
@@ -169,11 +170,11 @@ fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Opti
     made
 }
 
-fn mint_as(chain: &Ledger, to: &Player, amounts: &[u64], hidden: Option<Bytes32>) -> Vec<Cat> {
+pub(super) fn mint_as(chain: &Ledger, to: &Player, amounts: &[u64], hidden: Option<Bytes32>) -> Vec<Cat> {
     mint_for(chain, to, &amounts.iter().map(|amount| (to, *amount)).collect::<Vec<_>>(), hidden)
 }
 
-fn mint(chain: &Ledger, to: &Player, amounts: &[u64]) -> Bytes32 {
+pub(super) fn mint(chain: &Ledger, to: &Player, amounts: &[u64]) -> Bytes32 {
     mint_as(chain, to, amounts, None)[0].info.asset_id
 }
 
@@ -200,7 +201,7 @@ async fn units_change_hands_for_coins() {
 
     let checked = ben.check(&chain, &text).await.offer.unwrap();
     assert_eq!((checked.id, checked.own), (made.id.clone(), false));
-    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: chain.time() + HOUR });
+    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: chain.time() + HOUR, least: None });
     assert!(ann.check(&chain, &text).await.offer.unwrap().own);
     assert_eq!((ann.word(&chain, &text).await, ben.word(&chain, &text).await), (OfferWord::Open, OfferWord::Open));
     assert_eq!(chain.waiting(), 0, "nothing has gone to the chain");
@@ -392,15 +393,15 @@ async fn coins_on_offer_are_spent_by_nothing_else() {
 }
 
 /// A folder of a test's own.
-struct Folder(std::path::PathBuf);
+pub(super) struct Folder(std::path::PathBuf);
 impl Folder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!("ssf-offers-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn file(&self) -> std::path::PathBuf {
+    pub(super) fn file(&self) -> std::path::PathBuf {
         self.0.join(OFFERS_FILE)
     }
 }
@@ -495,15 +496,15 @@ impl<'a> Draft<'a> {
         spends.finish_with_keys(&mut ctx, &deltas, Relation::AssertConcurrent, &keys).unwrap();
         let signed = sign_spends_of(T11, &[&self.who.key], ctx.take()).unwrap();
         let offer = Offer::from_input_spend_bundle(&mut ctx, signed, asked, info).unwrap();
-        text::written(&offer.to_spend_bundle(&mut ctx).unwrap()).unwrap()
+        text::written(&offer.to_spend_bundle(&mut ctx).unwrap(), text::WHOLE).unwrap()
     }
 }
 
 /// `text` with its spends changed, as anybody can who passes it on.
 fn tampered(text: &str, change: impl FnOnce(&mut SpendBundle)) -> String {
-    let mut bundle = text::read(text).unwrap();
+    let mut bundle = text::read(text, text::WHOLE).unwrap();
     change(&mut bundle);
-    text::written(&bundle).unwrap()
+    text::written(&bundle, text::WHOLE).unwrap()
 }
 
 /// The solution of a settlement coin that makes these payments.
@@ -558,7 +559,7 @@ async fn a_false_offer_is_refused_before_anything_is_sent() {
         ("the price is another", tampered(&honest, |b| b.coin_spends[0].solution = to(&ann, HALF / 5)), "the seller did not sign for that payment"),
         ("the seller never asked for the payment", Draft { signs_for_the_payment: false, ..draft() }.text(), "the seller did not sign for that payment"),
         ("nobody signed it", tampered(&honest, |b| b.aggregated_signature = Default::default()), "it cannot be taken"),
-        ("somebody else signed it", tampered(&honest, |b| b.aggregated_signature = text::read(&Draft::new(&ann, &other, 5, HALF, ends).text()).unwrap().aggregated_signature), "it cannot be taken"),
+        ("somebody else signed it", tampered(&honest, |b| b.aggregated_signature = text::read(&Draft::new(&ann, &other, 5, HALF, ends).text(), text::WHOLE).unwrap().aggregated_signature), "it cannot be taken"),
         ("its units come from nowhere", tampered(&honest, |b| b.coin_spends[1] = ghost), "it cannot be read"),
         ("whoever made its units can take them back", Draft::new(&ann, &on_a_string, 5, HALF, ends).text(), "its units can be taken back"),
         ("it asks for units that can be taken back", Draft { want: vec![(Some(other[0].info.asset_id), 5)], hidden: Some(hidden), ..draft() }.text(), "its units can be taken back"),
@@ -607,7 +608,7 @@ async fn an_offer_out_of_anything_but_a_plain_wallet_is_not_run() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
     chain.give(ann.home(), TXCH);
     let honest = ann.make(&chain, coins(HALF), units(asset, 5)).await.text.unwrap();
-    let seller = text::read(&honest).unwrap().coin_spends[1].clone();
+    let seller = text::read(&honest, text::WHOLE).unwrap().coin_spends[1].clone();
     let layer = StandardLayer::new(ann.key.public_key().derive_synthetic());
     let with = |build: &dyn Fn(&mut SpendContext) -> StandardSolution<clvmr::NodePtr, clvmr::NodePtr>| {
         let mut ctx = SpendContext::new();
@@ -729,6 +730,64 @@ async fn an_offer_taken_back_is_gone() {
     ann.settle(&chain).await;
     assert_eq!(ann.word(&chain, &text).await, OfferWord::Back);
     assert_eq!(ann.make_of(&chain, coins(HALF), units(asset, 3)).await.1, holds - sent.fee);
+}
+
+/// ⛓️ Chia can undo its latest blocks, and what was in them never was, then.
+/// The buyer's node sends it again. Until that is in a block, everybody hears
+/// that the offer stands.
+#[tokio::test]
+async fn a_sale_that_is_undone_goes_out_again() {
+    let (chain, ann, ben, asset) = a_seller_and_a_buyer();
+    let text = ann.make(&chain, units(asset, 3), coins(HALF)).await.text.unwrap();
+    let sent = ben.take_it(&chain, &text).await.sent.unwrap();
+    chain.farm(PAID_BLOCKS - 1);
+    ben.settle(&chain).await;
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Landing, true));
+    chain.undo(PAID_BLOCKS, true);
+    for who in [&ann, &ben] {
+        let seen = who.look(&chain, &text).await;
+        assert_eq!((seen.word, seen.moving, seen.got, seen.height), (OfferWord::Open, false, false, None));
+    }
+    ben.settle(&chain).await;
+    let seen = ben.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.moving), (OfferWord::Open, true), "his node has noticed");
+    assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Busy);
+    chain.farm(0);
+    ben.settle(&chain).await;
+    assert_eq!(chain.waiting(), 1, "and sent it again");
+    chain.farm(0);
+    let landed = chain.height();
+    let seen = ann.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.height), (OfferWord::Landing, Some(landed)));
+    chain.farm(PAID_BLOCKS - 1);
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Paid, true));
+    assert_eq!((chain.held(ann.home_of(asset)), chain.held(ann.home())), (97, HALF));
+    assert_eq!((chain.held(ben.home_of(asset)), chain.held(ben.home())), (3, 2 * TXCH - HALF - sent.fee));
+}
+
+/// …and so an offer that was taken back can be sold after all.
+#[tokio::test]
+async fn taken_back_is_not_for_good_before_it_is_deep_enough() {
+    let (chain, ann, ben, asset) = a_seller_and_a_buyer();
+    chain.give(ann.home(), TXCH);
+    let text = ann.make(&chain, units(asset, 3), coins(HALF)).await.text.unwrap();
+    assert!(ann.back(&chain, &text).await.ok);
+    chain.farm(PAID_BLOCKS - 1);
+    ann.settle(&chain).await;
+    let seen = ann.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.moving), (OfferWord::Back, true));
+    assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Gone);
+    chain.undo(PAID_BLOCKS, true);
+    // Her computer is off, and nobody else has her spend.
+    assert!(ben.take_it(&chain, &text).await.ok);
+    chain.farm(PAID_BLOCKS);
+    for _ in 0..3 {
+        ann.settle(&chain).await;
+        chain.farm(0);
+    }
+    assert!(!ann.lease.outgoing_pending(), "it is over, and the coin for the fee free again");
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Paid, true));
+    assert_eq!((chain.held(ann.home_of(asset)), chain.held(ann.home())), (97, TXCH + HALF));
 }
 
 /// What it costs to take one back is said before, and it never costs more than
@@ -909,7 +968,7 @@ async fn nobody_in_between_can_help_themselves() {
         }
         assert_eq!(stolen, 2, "what it gives, and what is paid for it");
         // The seller's half by itself, with nobody paying.
-        let mut alone = text::read(&text).unwrap();
+        let mut alone = text::read(&text, text::WHOLE).unwrap();
         alone.coin_spends.retain(|s| s.coin.parent_coin_info != Bytes32::default());
         assert!(chain.judge(&alone).is_err());
         assert_eq!(offered.coins.len(), alone.coin_spends.len());
@@ -917,10 +976,17 @@ async fn nobody_in_between_can_help_themselves() {
     }
 }
 
-/// `list` with `change` made to its item `at`…
-fn with_item(ctx: &mut SpendContext, list: NodePtr, at: usize, change: fn(&mut SpendContext, NodePtr) -> NodePtr) -> NodePtr {
+/// `list` with `change` made to one of its items, or to one in that: `way` says
+/// which, from the outside in…
+pub(crate) fn with_item(ctx: &mut SpendContext, list: NodePtr, way: &[usize], change: fn(&mut SpendContext, NodePtr) -> NodePtr) -> NodePtr {
+    let Some((&at, inside)) = way.split_first() else {
+        return change(ctx, list);
+    };
     let (first, rest) = <(NodePtr, NodePtr)>::from_clvm(&**ctx, list).unwrap();
-    let changed = if at == 0 { (change(ctx, first), rest) } else { (first, with_item(ctx, rest, at - 1, change)) };
+    let changed = match at.checked_sub(1) {
+        None => (with_item(ctx, first, inside, change), rest),
+        Some(at) => (first, with_item(ctx, rest, &[&[at], inside].concat(), change)),
+    };
     ctx.alloc(&changed).unwrap()
 }
 
@@ -934,9 +1000,14 @@ pub(crate) fn with_more(ctx: &mut SpendContext, list: NodePtr) -> NodePtr {
     ctx.alloc(&(first, rest)).unwrap()
 }
 
-/// More than any number that computers count with.
-fn huge(ctx: &mut SpendContext, _: NodePtr) -> NodePtr {
-    ctx.alloc(&Bytes::new([&[16][..], &[0; 12]].concat())).unwrap()
+/// More than any number that computers count with. It ends as the number does
+/// that was there: of some, a puzzle looks at the last bits only.
+pub(crate) fn huge(ctx: &mut SpendContext, was: NodePtr) -> NodePtr {
+    let last = match ctx.sexp(was) {
+        SExp::Atom => ctx.atom(was).as_ref().last().copied().unwrap_or(0),
+        SExp::Pair(..) => 0,
+    };
+    ctx.alloc(&Bytes::new([&[16][..], &[0; 11], &[last]].concat())).unwrap()
 }
 
 /// `bundle`, where its coin `of` is told something else.
@@ -950,9 +1021,12 @@ pub(crate) fn told(bundle: &SpendBundle, of: Coin, change: impl Fn(&mut SpendCon
     bundle
 }
 
-/// What a coin is `told`, written otherwise in one place: for every place, in
-/// some ways each.
-fn otherwise(ctx: &mut SpendContext, told: NodePtr) -> Vec<NodePtr> {
+/// What a coin is `told`, written otherwise in one place: for every place but
+/// `kept`, in some ways each.
+fn otherwise(ctx: &mut SpendContext, told: NodePtr, kept: NodePtr) -> Vec<NodePtr> {
+    if told == kept {
+        return Vec::new();
+    }
     let mut others = vec![NodePtr::NIL, ctx.alloc(&1).unwrap(), huge(ctx, told), with_more(ctx, NodePtr::NIL)];
     match ctx.sexp(told) {
         SExp::Atom => {
@@ -960,21 +1034,27 @@ fn otherwise(ctx: &mut SpendContext, told: NodePtr) -> Vec<NodePtr> {
             others.push(ctx.alloc(&Bytes::new(longer)).unwrap());
         }
         SExp::Pair(first, rest) => {
-            others.extend(otherwise(ctx, first).into_iter().map(|first| ctx.new_pair(first, rest).unwrap()));
-            others.extend(otherwise(ctx, rest).into_iter().map(|rest| ctx.new_pair(first, rest).unwrap()));
+            others.extend(otherwise(ctx, first, kept).into_iter().map(|first| ctx.new_pair(first, rest).unwrap()));
+            others.extend(otherwise(ctx, rest, kept).into_iter().map(|rest| ctx.new_pair(first, rest).unwrap()));
         }
     }
     others
 }
 
-/// The ways to write what `bundle` tells its coin `of` that the chain takes,
-/// too, and that spend. (Nobody signs for more of it than one thing, and in
-/// many places no puzzle looks at it.)
+/// The ways to write what `bundle` tells its coin `of`, some units, that the
+/// chain takes, too, and that spend. (Nobody signs for more of it than one
+/// thing, and in many places no puzzle looks at it.)
 pub(crate) fn as_the_chain_takes_it(chain: &Ledger, bundle: &SpendBundle, of: Coin) -> Vec<PuzzleAndSolution> {
     let mut ctx = SpendContext::new();
     let spend = |bundle: &SpendBundle| bundle.coin_spends.iter().find(|spend| spend.coin == of).unwrap().clone();
     let honest = ctx.alloc(&spend(bundle).solution).unwrap();
-    let ways = otherwise(&mut ctx, honest).into_iter().map(|way| ctx.serialize(&way).unwrap()).collect::<Vec<_>>();
+    // The puzzle in there is long, and its hash is in what the owner signed or
+    // in the coin's own puzzle: there can be no other.
+    let ((_, (named, _)), _) = <((NodePtr, (NodePtr, NodePtr)), NodePtr)>::from_clvm(&*ctx, honest).unwrap();
+    let ways = otherwise(&mut ctx, honest, named).into_iter().map(|way| ctx.serialize(&way).unwrap().into_inner()).collect::<BTreeSet<_>>();
+    // (In some places that is what was there before.)
+    let honest = spend(bundle).solution.into_inner();
+    let ways = ways.into_iter().filter(|way| *way != honest).map(chia_protocol::Program::from).collect::<Vec<_>>();
     let bundles = ways.into_iter().map(|way| told(bundle, of, |ctx, _| ctx.alloc(&way).unwrap()));
     bundles.filter(|bundle| chain.judge(bundle).is_ok()).map(|bundle| spend(&bundle)).map(|s| PuzzleAndSolution { puzzle_reveal: s.puzzle_reveal, solution: s.solution }).collect()
 }
@@ -991,7 +1071,7 @@ async fn however_the_buyer_writes_it_a_sale_is_a_sale() {
     let (honest, offered) = (chain.drop_waiting().remove(0), Offered::read(&text).unwrap());
     let lead = offered.lead;
     let ways = as_the_chain_takes_it(&chain, &honest, lead);
-    assert!(ways.len() > 40, "{}", ways.len());
+    assert!(ways.len() > 20, "{}", ways.len());
     for spend in ways {
         let said = (offered.is_sold_by(&spend), sold(lead, &spend, asset), units_of(lead, &spend, asset).unwrap().is_some());
         assert_eq!(said, (true, Some(Sold { units: 3, price: HALF }), true), "{}", hex::encode(spend.solution));
@@ -999,8 +1079,8 @@ async fn however_the_buyer_writes_it_a_sale_is_a_sale() {
 
     // All of it at once: the sum, what the coin is, and more in every list.
     let odd = told(&honest, lead, |ctx, told| {
-        let told = [0, 1, 3, 4].into_iter().fold(told, |told, at| with_item(ctx, told, at, with_more));
-        let told = with_item(ctx, told, 5, huge);
+        let told = [0, 1, 3, 4].into_iter().fold(told, |told, at| with_item(ctx, told, &[at], with_more));
+        let told = with_item(ctx, told, &[5], huge);
         with_more(ctx, told)
     });
     chain.push(odd).unwrap();
@@ -1056,7 +1136,7 @@ async fn one_payment_does_not_buy_two_offers() {
     let asset = shares[0].info.asset_id;
     let two = [ann.make(&chain, units(asset, 10), coins(HALF)).await.text.unwrap(), ann.make(&chain, units(asset, 20), coins(HALF)).await.text.unwrap()];
     let mut ctx = SpendContext::new();
-    let bundles = two.each_ref().map(|t| text::read(t).unwrap());
+    let bundles = two.each_ref().map(|t| text::read(t, text::WHOLE).unwrap());
     let offers = bundles.each_ref().map(|b| Offer::from_spend_bundle(&mut ctx, b).unwrap());
     for pay_both in [false, true] {
         let mut spends = Spends::new(ben.home());
@@ -1221,7 +1301,7 @@ async fn a_wallet_has_so_many_offers_and_no_more() {
     let made = ann.make(&chain, units(asset, 3), coins(HALF)).await;
     let text = made.text.unwrap();
     chain.give(ann.home(), TXCH);
-    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends };
+    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends, lot: false };
     for _ in 1..MAX_STANDING {
         ann.book.keep(&ann.lease, own(), chain.time()).unwrap();
     }
@@ -1539,14 +1619,15 @@ async fn whatever_happens_everybody_gets_what_was_agreed() {
     for seed in 0..STORIES {
         sold += story(seed).await;
     }
-    assert!(sold >= 3 * STORIES, "{sold} offers were sold");
+    assert!(sold >= 2 * STORIES, "{sold} offers were sold");
 }
 
 /// Four players make, take and take back offers of two kinds of units and
 /// test coins at random, some of them at the same time, some spends get lost,
-/// computers are started again. In the end everybody has exactly what the
-/// offers that were paid say, less the fees that they were told, and all
-/// nodes say the same of every offer. How many were sold.
+/// computers are started again, the latest blocks are undone. In the end
+/// everybody has exactly what the offers that were paid say, less the fees
+/// that they were told, and all nodes say the same of every offer. How many
+/// were sold.
 async fn story(seed: u64) -> u64 {
     use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
     let mut sold = 0;
@@ -1566,6 +1647,8 @@ async fn story(seed: u64) -> u64 {
             chain.give(player.home(), part * TXCH);
         }
     }
+    // (What everybody begins with is not undone.)
+    chain.farm(PAID_BLOCKS);
     // What a player has: test coins, and units of both kinds.
     let purse = |who: &Player| [chain.held(who.home()), chain.held(who.home_of(kinds[0])), chain.held(who.home_of(kinds[1]))].map(i128::from);
     let mut due: Vec<[i128; 3]> = players.iter().map(purse).collect();
@@ -1580,7 +1663,7 @@ async fn story(seed: u64) -> u64 {
             1 => units(kinds[1], dice.gen_range(1..40)),
             _ => coins(dice.gen_range(1..20) * TXCH / 10),
         };
-        match dice.gen_range(0..12) {
+        match dice.gen_range(0..13) {
             0..=2 => {
                 let (give, want) = (goods(&mut dice), goods(&mut dice));
                 let ends = chain.time() + dice.gen_range(2 * LEAST_OFFER_SECS..HOUR);
@@ -1623,6 +1706,7 @@ async fn story(seed: u64) -> u64 {
                 again.book.restore(&path, &again.lease);
                 players[who] = again;
             }
+            10 => chain.undo(dice.gen_range(1..=PAID_BLOCKS), dice.gen_bool(0.5)),
             _ => {
                 for bundle in unsent.drain(..) {
                     chain.jump_the_queue(bundle);
@@ -1637,12 +1721,15 @@ async fn story(seed: u64) -> u64 {
     for bundle in unsent.drain(..) {
         chain.jump_the_queue(bundle);
     }
-    chain.farm(90);
-    for player in &players {
-        player.settle(&chain).await;
-        player.settle(&chain).await;
-        assert!(!player.lease.outgoing_pending(), "seed {seed}: nothing is waited for any more");
+    // (What was in an undone block, whoever sent it sends again.)
+    for _ in 0..3 {
+        chain.farm(30);
+        for player in &players {
+            player.settle(&chain).await;
+        }
     }
+    assert!(players.iter().all(|player| !player.lease.outgoing_pending()), "seed {seed}: nothing is waited for any more");
+    let is_there = |sent: &OfferSent| chain.knows(crate::chia_resolve::parse_hex32(&sent.coin).unwrap());
     let column = |goods: &Goods| goods.asset.as_ref().map_or(0, |id| 1 + kinds.iter().position(|k| hex::encode(k) == *id).unwrap());
     for (at, (maker, text, takers)) in offers.iter().enumerate() {
         let mut words = Vec::new();
@@ -1657,7 +1744,7 @@ async fn story(seed: u64) -> u64 {
         if words[0] == OfferWord::Paid {
             sold += 1;
             let [buyer] = got[..] else { panic!("seed {seed}: one buyer, not {got:?}") };
-            let (_, sent) = takers.iter().rev().find(|(who, _)| *who == buyer).unwrap();
+            let (_, sent) = takers.iter().find(|(who, sent)| *who == buyer && is_there(sent)).unwrap();
             due[*maker][column(&terms.give)] -= i128::from(terms.give.amount);
             due[*maker][column(&terms.want)] += i128::from(terms.want.amount);
             due[buyer][column(&terms.give)] += i128::from(terms.give.amount);
@@ -1665,13 +1752,12 @@ async fn story(seed: u64) -> u64 {
             due[buyer][0] -= i128::from(sent.fee);
         } else {
             assert!(got.is_empty());
-            assert!(matches!(words[0], OfferWord::Back | OfferWord::Ended), "seed {seed}: {words:?}");
+            // (Its coins came out of a block that was undone, for good.)
+            let is_lost = !Offered::read(text).unwrap().coins.iter().all(|coin| chain.knows(coin.coin_id()));
+            assert!(matches!((words[0], is_lost), (OfferWord::Back | OfferWord::Ended, false) | (OfferWord::Unknown, true)), "seed {seed}: {words:?}");
             // Taken back on the chain, that costs its fee.
-            if let Some((_, who, sent)) = backs.iter().rev().find(|(of, _, _)| *of == at) {
-                let coin: Bytes32 = crate::chia_resolve::parse_hex32(&sent.coin).unwrap();
-                if chain.knows(coin) {
-                    due[*who][0] -= i128::from(sent.fee);
-                }
+            if let Some((_, who, sent)) = backs.iter().find(|(of, _, sent)| *of == at && is_there(sent)) {
+                due[*who][0] -= i128::from(sent.fee);
             }
         }
     }

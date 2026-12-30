@@ -2,7 +2,8 @@
 //! transaction, deflated against a dictionary of Chia's own puzzles, since
 //! those make up most of it, and then in letters with a check of their own
 //! (bech32m). An offer is as short as that everywhere, so one made here can
-//! be taken in another wallet, and the other way round.
+//! be taken in another wallet, and the other way round. One that can be taken
+//! in parts is written the same way, as `partial1…`.
 
 use std::sync::LazyLock;
 
@@ -16,7 +17,10 @@ use chia_sdk_utils::Bech32;
 use chia_traits::Streamable;
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 
-const PREFIX: &str = "offer";
+/// What an offer begins with that is taken whole…
+pub(super) const WHOLE: &str = "offer";
+/// …and one that can be taken in parts (Chia's CHIP-0052).
+pub(super) const PARTS: &str = "partial";
 
 /// The version of the dictionary, which goes before the deflated bytes. The
 /// ones before it belong to puzzles that Chia has given up, and no offer of
@@ -76,8 +80,13 @@ static DICTIONARY: LazyLock<Vec<u8>> = LazyLock::new(|| {
     .concat()
 });
 
-/// The text of an offer.
-pub(super) fn written(offer: &SpendBundle) -> Result<String> {
+/// Whether a text says of itself that it is an offer in parts.
+pub(super) fn is_in_parts(text: &str) -> bool {
+    text.trim_start().starts_with(PARTS)
+}
+
+/// The text of an offer of the kind `kind`.
+pub(super) fn written(offer: &SpendBundle, kind: &str) -> Result<String> {
     let bytes = offer.to_bytes()?;
     let mut deflate = Compress::new(Compression::new(6), true);
     deflate.set_dictionary(&DICTIONARY)?;
@@ -85,14 +94,14 @@ pub(super) fn written(offer: &SpendBundle) -> Result<String> {
     // (Deflate never adds more than a few bytes to what it is given.)
     out.reserve(bytes.len() + bytes.len() / 100 + 1_000);
     ensure!(deflate.compress_vec(&bytes, &mut out, FlushCompress::Finish)? == Status::StreamEnd, "the offer could not be written");
-    Ok(Bech32::new(out.into(), PREFIX.to_string()).encode()?)
+    Ok(Bech32::new(out.into(), kind.to_string()).encode()?)
 }
 
-/// The offer of a text, which may come from anybody.
-pub(super) fn read(text: &str) -> Result<SpendBundle> {
+/// The offer of a text of the kind `kind`, which may come from anybody.
+pub(super) fn read(text: &str, kind: &str) -> Result<SpendBundle> {
     ensure!(text.len() <= MAX_TEXT, "it is too long");
     let no_offer = || anyhow!("that is no offer");
-    let packed = Bech32::decode(text).and_then(|text| text.expect_prefix(PREFIX)).map_err(|_| no_offer())?;
+    let packed = Bech32::decode(text).and_then(|text| text.expect_prefix(kind)).map_err(|_| no_offer())?;
     let (version, packed) = packed.split_first_chunk::<2>().ok_or_else(no_offer)?;
     ensure!(u16::from_be_bytes(*version) == VERSION, "it is an offer of a version that this game does not read");
     let mut inflate = Decompress::new(true);
@@ -124,10 +133,10 @@ mod tests {
 
     #[test]
     fn an_offer_of_another_wallet_reads_and_ours_reads_back() {
-        let theirs = read(THEIRS).unwrap();
+        let theirs = read(THEIRS, WHOLE).unwrap();
         assert_eq!(theirs.coin_spends.len(), 2);
-        let ours = written(&theirs).unwrap();
-        assert_eq!(read(&ours).unwrap(), theirs);
+        let ours = written(&theirs, WHOLE).unwrap();
+        assert_eq!(read(&ours, WHOLE).unwrap(), theirs);
         assert!(ours.len() < THEIRS.len() + 50, "as short as theirs: {} and {}", ours.len(), THEIRS.len());
         // The game takes none without an end.
         let no = super::super::form::Offered::read(THEIRS).unwrap_err();
@@ -137,7 +146,7 @@ mod tests {
     #[test]
     fn what_is_no_offer_is_refused() {
         let packed = |bytes: Vec<u8>, prefix: &str| Bech32::new(bytes.into(), prefix.to_string()).encode().unwrap();
-        let whole = Bech32::decode(THEIRS).unwrap().expect_prefix(PREFIX).unwrap().to_vec();
+        let whole = Bech32::decode(THEIRS).unwrap().expect_prefix(WHOLE).unwrap().to_vec();
         let deflated = |bytes: &[u8], with_the_dictionary: bool| {
             let mut deflate = Compress::new(Compression::new(6), true);
             if with_the_dictionary {
@@ -148,28 +157,28 @@ mod tests {
             assert_eq!(deflate.compress_vec(bytes, &mut out, FlushCompress::Finish).unwrap(), Status::StreamEnd);
             out
         };
-        assert!(read(&packed(whole.clone(), PREFIX)).is_ok());
+        assert!(read(&packed(whole.clone(), WHOLE), WHOLE).is_ok());
         for (what, text) in [
             ("nothing", String::new()),
             ("words", "an offer you can't refuse".into()),
             ("a letter changed", THEIRS.replacen('q', "p", 1)),
             ("an address", "txch1v6eqmn39yfszsxv6v34cuhmqaw4cu4nnskkr4lhgec846nw5t20q0h2wya".into()),
-            ("another kind of thing", packed(whole.clone(), "partial")),
-            ("an empty one", packed(Vec::new(), PREFIX)),
-            ("only a version", packed(whole[..2].to_vec(), PREFIX)),
-            ("half of one", packed(whole[..whole.len() / 2].to_vec(), PREFIX)),
-            ("all but its check sum", packed(whole[..whole.len() - 2].to_vec(), PREFIX)),
-            ("one and more", packed([whole.clone(), vec![0]].concat(), PREFIX)),
-            ("an old version", packed([&[0, 5], &whole[2..]].concat(), PREFIX)),
-            ("a later version", packed([&[0, 7], &whole[2..]].concat(), PREFIX)),
-            ("without the dictionary", packed(deflated(&[0; 500], false), PREFIX)),
-            ("no transaction", packed(deflated(&[0xff; 500], true), PREFIX)),
+            ("another kind of thing", packed(whole.clone(), PARTS)),
+            ("an empty one", packed(Vec::new(), WHOLE)),
+            ("only a version", packed(whole[..2].to_vec(), WHOLE)),
+            ("half of one", packed(whole[..whole.len() / 2].to_vec(), WHOLE)),
+            ("all but its check sum", packed(whole[..whole.len() - 2].to_vec(), WHOLE)),
+            ("one and more", packed([whole.clone(), vec![0]].concat(), WHOLE)),
+            ("an old version", packed([&[0, 5], &whole[2..]].concat(), WHOLE)),
+            ("a later version", packed([&[0, 7], &whole[2..]].concat(), WHOLE)),
+            ("without the dictionary", packed(deflated(&[0; 500], false), WHOLE)),
+            ("no transaction", packed(deflated(&[0xff; 500], true), WHOLE)),
             // A thousand times what it seems.
-            ("one that unfolds without end", packed(deflated(&vec![0; 4_000_000], true), PREFIX)),
+            ("one that unfolds without end", packed(deflated(&vec![0; 4_000_000], true), WHOLE)),
             ("a book", "offer1".repeat(MAX_TEXT)),
         ] {
-            assert!(read(&text).is_err(), "{what}");
+            assert!(read(&text, WHOLE).is_err(), "{what}");
         }
-        assert_eq!(read(&"offer1".repeat(MAX_TEXT)).unwrap_err().to_string(), "it is too long", "not even unpacked");
+        assert_eq!(read(&"offer1".repeat(MAX_TEXT), WHOLE).unwrap_err().to_string(), "it is too long", "not even unpacked");
     }
 }

@@ -1,7 +1,7 @@
 /**
  * 🧪⛓️ For the tests of companies whose shares are on Chia: a chain, and a node on it for each wallet, which answers as
- * the real one does (ssf-p2p-node/src/chia_shares/desk.rs, and chia_offer/desk.rs where shares are for sale). No app code
- * imports it.
+ * the real one does (ssf-p2p-node/src/chia_shares/desk.rs, and chia_offer/desk.rs and parts_desk.rs where shares are for
+ * sale). No app code imports it.
  */
 
 import { sha256 } from '@noble/hashes/sha256';
@@ -55,7 +55,8 @@ export interface Offered extends Trade {
   wallet: string;
   /** So much of what it gives lies still for it. */
   holds: number;
-  taken?: { by: string; height: number; at: number };
+  /** What was bought of it: all at once, unless it is a lot. */
+  parts: { amount: number; cost: number; fee: number; by: string; coin: string; height: number; at: number }[];
   /** Its seller took it back, in this block. */
   back?: number;
 }
@@ -66,14 +67,21 @@ interface Block {
   landing: Waits[];
   moves: number;
   left: number;
-  offers: Pick<Offered, 'taken' | 'back'>[];
+  offers: { one: Offered; parts: number; back?: number }[];
 }
-/** What the network takes for taking one, and for taking one's own back. */
-const [TAKE_FEE, BACK_FEE] = [600_000_000, 300_000_000];
+/** What the network takes for taking one, for a part of a lot that somebody has bought from, and for taking one's own
+ *  back. */
+const [TAKE_FEE, PART_FEE, BACK_FEE] = [600_000_000, 700_000_000, 300_000_000];
 /** Paid so many blocks after it was taken, and ended for good so many seconds after its end. */
 const [PAID, ENDED] = [6, 600];
 /** (No letter that a text of the real ones lacks.) */
-const textOf = (id: string): string => `offer1${(id + hashOf('text', id)).replace(/1/g, 'q').replace(/b/g, 'p')}`;
+const textOf = (id: string, kind = 'offer1'): string => `${kind}${(id + hashOf('text', id)).replace(/1/g, 'q').replace(/b/g, 'p')}`;
+/** What is left of it. */
+export const leftOf = ({ give, parts }: Offered): number => give.amount - parts.reduce((sum, { amount }) => sum + amount, 0);
+/** Does that lie on the chain by itself? There, then. */
+export const isApart = (one: Offered): boolean => one.least !== undefined && one.parts.length > 0 && one.back === undefined && leftOf(one) > 0;
+const restOf = ({ id, parts }: Offered): string => hashOf('rest', id, ...parts.map(({ coin }) => coin));
+const homeOfLot = ({ id }: Offered): string => hashOf('lot', id);
 type Reply = Record<string, unknown> & { ok: boolean };
 const no = (why: string, error: string, more: object = {}): Reply => ({ ok: false, why, error, ...more });
 const handsText = (hands: readonly { to: string; shares: number }[]): string => hands.map(({ to, shares }) => `${to}:${shares}`).sort().join();
@@ -97,12 +105,14 @@ export class SharesChain {
   readonly left: Left[] = [];
   /** What was signed for somebody to take, by its text. */
   readonly offers = new Map<string, Offered>();
+  /** The texts that their sellers' nodes have lost, and others that they wrote for what is left of those. */
+  private readonly lost = new Set<string>();
+  private readonly again = new Map<string, Offered>();
   /** What the nodes were asked about those, in order, and what one says to the next of a kind in place of its answer. */
   readonly askedOf: { wallet: string; ask: OfferAsk }[] = [];
   readonly insteadOf = new Map<OfferAsk['op'], (object | null | 'unheard')[]>();
-  /** The texts that their sellers' nodes have lost, and those of whose coins the chain knows nothing just now. */
-  private readonly lost = new Set<string>();
-  readonly unknown = new Set<string>();
+  /** The texts about which the chain gives no answer just now (null), or says that it doesn't know the seller's coins. */
+  readonly unknown = new Map<string, null | 'unknown'>();
   /** The wallets in which all units of a kind are in one piece. */
   readonly inOne = new Set<string>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
@@ -115,7 +125,7 @@ export class SharesChain {
   block(blocks = 1): void {
     for (let nth = 0; nth < blocks; nth += 1) {
       const landing = this.waits.filter(({ until }) => this.height < until);
-      const offers = [...this.offers.values()].map(({ taken, back }) => ({ taken, back }));
+      const offers = [...this.offers.values()].map((one) => ({ one, parts: one.parts.length, back: one.back }));
       this.blocks.push({ height: this.height, at: this.at, landing, moves: this.moves.length, left: this.left.length, offers });
       this.height += 1;
       this.at = this.now();
@@ -129,12 +139,12 @@ export class SharesChain {
   undo(blocks = 1, sort = (all: Waits[]): Waits[] => all): void {
     for (const { height, at, landing, moves, left, offers } of this.blocks.splice(-blocks).reverse()) {
       [this.height, this.at, this.moves.length, this.left.length] = [height, at, moves, left];
-      for (const [i, one] of [...this.offers.values()].slice(0, offers.length).entries()) {
-        const { by } = one.taken ?? {};
-        Object.assign(one, offers[i]);
-        if (by === undefined || one.taken) continue;
-        this.has.set(by, this.has.get(by)! + one.want.amount + TAKE_FEE);
-        this.has.set(one.wallet, this.has.get(one.wallet)! - one.want.amount);
+      for (const { one, parts, back } of offers) {
+        one.back = back;
+        for (const { by, cost, fee } of one.parts.splice(parts)) {
+          this.has.set(by, this.has.get(by)! + cost + fee);
+          this.has.set(one.wallet, this.has.get(one.wallet)! - cost);
+        }
       }
       this.waits.unshift(...landing);
     }
@@ -159,7 +169,7 @@ export class SharesChain {
   }
   /** …of which so many lie in nothing that this wallet has for sale. */
   private free(asset: string, wallet: string): number {
-    const lie = [...this.offers.values()].filter((one) => one.wallet === wallet && one.give.asset === asset && this.wordOn(one) === 'open');
+    const lie = [...this.offers.values()].filter((one) => one.wallet === wallet && one.give.asset === asset && this.wordOn(one) === 'open' && !isApart(one));
     return Math.max(0, this.held(asset, homeOf(wallet)) - lie.reduce((sum, { holds }) => sum + holds, 0));
   }
   /** Units go from one wallet to another one, in the next block. (An offer that somebody took does that too.) */
@@ -242,7 +252,7 @@ export class SharesChain {
       case 'was':
         return { ok: true, height: this.height, was: ask.homes.map((one, i) => (ask.ats[i] > this.height || this.flooded.has(one) ? null : this.held(ask.asset, one, ask.ats[i]))) };
       case 'sales': {
-        const sold = [...this.offers.values()].flatMap(({ give, want, taken }) => (taken && give.asset === ask.asset && !want.asset ? [{ height: taken.height, at: Math.floor(taken.at / 1000), units: give.amount, price: want.amount }] : []));
+        const sold = [...this.offers.values()].flatMap(({ give, want, parts }) => (give.asset === ask.asset && !want.asset ? parts.map(({ height, at, amount, cost }) => ({ height, at: Math.floor(at / 1000), units: amount, price: cost })) : []));
         return { ok: true, height: this.height, sales: sold.sort((one, other) => other.height - one.height) };
       }
       case 'weigh':
@@ -297,99 +307,143 @@ export class SharesChain {
 
   // ── What is for sale ──
 
-  /** The computer with this wallet is gone, and the texts of its offers with it. */
+  /** The computer with this wallet is gone, and the texts of its offers with it. By the wallet alone its next node finds
+   *  only what is left of lots, and writes another text for that. */
   loseTexts(wallet: string): void {
-    for (const one of this.offers.values()) if (one.wallet === wallet) this.lost.add(one.text);
+    for (const one of this.offers.values()) {
+      if (one.wallet !== wallet) continue;
+      this.lost.add(one.text);
+      if (isApart(one)) this.again.set(textOf(hashOf('again', one.id), 'partial1'), one);
+    }
   }
+
+  /** What this text leads to. */
+  offerOf = (text: string): Offered | undefined => this.offers.get(text) ?? this.again.get(text);
   /** What became of it. */
-  private wordOn({ taken, back, ends }: Offered): OfferWord {
-    if (taken) return this.isDeep(taken.height) ? 'paid' : 'landing';
+  private wordOn(one: Offered): OfferWord {
+    const { parts, back, ends, least } = one;
+    if (parts.length && !leftOf(one)) return this.isPaid(parts.at(-1)!) ? 'paid' : 'landing';
+    if (back !== undefined && least !== undefined && parts.length) return 'back';
     return this.now() / 1000 >= ends + ENDED ? 'ended' : back !== undefined ? 'back' : 'open';
   }
-  private isDeep = (height: number): boolean => this.height >= height + PAID;
-  private isMoving = (text: string, wallet: string): boolean => this.waits.some((one) => one.wallet === wallet && [`take ${text}`, `back ${text}`].includes(one.what));
-  /** Why nobody can take it any more. */
-  private gone(one: Offered): Reply | null {
+  private isPaid = ({ height }: { height: number }): boolean => this.height >= height + PAID;
+  private isMoving = ({ text }: Offered, wallet: string): boolean => this.waits.some((one) => one.wallet === wallet && [`take ${text}`, `back ${text}`].includes(one.what));
+  /** Why nobody can take it any more, or its seller can't take it back. */
+  private gone(one: Offered, isOwn = false): Reply | null {
     const word = this.wordOn(one);
     if (word === 'open' && one.ends >= this.now() / 1000 + 120) return null;
-    return no('gone', word === 'back' ? 'whoever made this offer has taken it back' : word === 'open' || word === 'ended' ? 'this offer has ended' : 'somebody has taken this offer');
+    if (isOwn && isApart(one)) return null;
+    return no('gone', word === 'back' ? 'whoever made this offer has taken it back' : word === 'open' || word === 'ended' ? 'this offer has ended' : one.least === undefined ? 'somebody has taken this offer' : 'all of it has been bought');
+  }
+  /** Why nobody can have just so much of it. */
+  private noPart(one: Offered, units: number): Reply | null {
+    const [left, least] = [leftOf(one), one.least ?? one.give.amount];
+    if (units < least) return no('refused', `a buyer takes ${least} at least`);
+    return units === left || left - units >= least ? null : no('fewer', `only ${left} are left`, { reach: left });
   }
 
   trade(wallet: string, ask: OfferAsk): Reply {
     this.askedOf.push({ wallet, ask });
     if (!wallet && ask.op !== 'check' && !(ask.op === 'look' && ask.offers.length)) return no('off', 'this node has no wallet');
     const now = this.now() / 1000;
-    const read = ({ id, give, want, ends }: Offered): object => ({ id, give, want, ends });
-    const one = 'text' in ask ? this.offers.get(ask.text) : undefined;
+    const read = ({ give, want, ends, least }: Offered, text: string): object => ({ id: hashOf('id', text), give, want, ends, ...(least !== undefined && { least }) });
+    const costOf = ({ give, want }: Offered, units: number): number => (units * want.amount) / give.amount;
+    const one = 'text' in ask ? this.offerOf(ask.text) : undefined;
     if ('text' in ask && !one) return no('refused', 'this is no offer');
-    if ('text' in ask && this.unknown.has(ask.text)) return no('gone', 'the chain does not know the coins of this offer');
+    const nothing = 'text' in ask ? this.unknown.get(ask.text) : undefined;
+    if (nothing !== undefined) return nothing ? no('gone', 'the chain does not know the coins of this offer') : no('silent', 'the chain gives no answer');
     switch (ask.op) {
       case 'weigh':
       case 'make': {
-        const { give, want, ends } = ask;
+        const { give, want, ends, least } = ask;
         const asset = give.asset!;
         if (ends < now + 300 || ends > now + 7 * 24 * 60 * 60) return no('refused', 'an offer stands for 5 minutes at least and 7 days at most');
         if (!this.held(asset, homeOf(wallet))) return no('empty', 'your wallet holds none of these units');
         const free = this.free(asset, wallet);
         if (!free) return no('busy', 'all of them lie in an offer');
         if (free < give.amount) return no('short', `your wallet can hand over ${free} of these units right now`, { reach: free });
+        if (least !== undefined && (least < 1 || least > give.amount || (least * want.amount) / give.amount < 1e9)) return no('refused', 'its smallest part costs 1000000000 mojos at least');
         const holds = this.inOne.has(wallet) ? free : give.amount;
         if (ask.op === 'weigh') return { ok: true, holds };
         if (holds > ask.holds) return no('other', `${holds} of it would lie still for it by now, more than you were shown`);
         const id = hashOf('offer', wallet, this.coins += 1);
-        const made: Offered = { id, text: textOf(id), wallet, give, want, ends, holds };
+        const made: Offered = { id, text: textOf(id, least === undefined ? 'offer1' : 'partial1'), wallet, give, want, ends, holds, parts: [], ...(least !== undefined && { least }) };
         this.offers.set(made.text, made);
-        return { ok: true, holds, offer: { ...read(made), own: true, text: made.text } };
+        return { ok: true, holds, offer: { ...read(made, made.text), own: true, text: made.text } };
       }
       case 'check': {
         const isOwn = one!.wallet === wallet;
-        return this.gone(one!) ?? { ok: true, offer: { ...read(one!), ...(isOwn && { own: true }), fee: isOwn ? BACK_FEE : TAKE_FEE } };
+        const no_ = this.gone(one!, isOwn) ?? (!isOwn && ask.part ? this.noPart(one!, ask.part) : null);
+        const lot = one!.least !== undefined && { left: leftOf(one!), ...(!isOwn && ask.part && { cost: costOf(one!, ask.part) }) };
+        return no_ ?? { ok: true, offer: { ...read(one!, ask.text), ...(isOwn && { own: true }), fee: isOwn ? BACK_FEE : one!.parts.length ? PART_FEE : TAKE_FEE, ...lot } };
       }
       case 'take': {
-        const { give, want, text } = one!;
-        if ([[ask.give, give], [ask.want, want]].some(([shown, is]) => shown.asset !== is.asset || shown.amount !== is.amount)) return no('other', 'this offer is not the one that you were shown');
-        if (one!.wallet === wallet) return no('refused', 'this offer is your own: take it back instead');
-        if (this.isMoving(text, wallet)) return no('busy', 'you are taking this offer already');
-        const has = this.has.get(wallet) ?? 1e12;
-        const no_ = this.gone(one!) ?? (!has ? no('empty', 'your wallet is empty') : has < want.amount + TAKE_FEE ? no('short', `your wallet can pay ${Math.max(0, has - TAKE_FEE)} mojos right now`, { reach: Math.max(0, has - TAKE_FEE) }) : null);
+        const { give, want, text, least, parts, wallet: seller } = one!;
+        const [amount, cost] = [ask.give.amount, ask.want.amount];
+        const isShown = ask.give.asset === give.asset && ask.want.asset === want.asset && cost === costOf(one!, amount) && (least !== undefined || amount === give.amount);
+        if (!isShown) return no('other', 'this offer is not the one that you were shown');
+        if (seller === wallet) return no('refused', 'this offer is your own: take it back instead');
+        const [fee, has, after, rest] = [parts.length ? PART_FEE : TAKE_FEE, this.has.get(wallet) ?? 1e12, parts.length, restOf(one!)];
+        const gone = this.gone(one!);
+        if (!gone && this.isMoving(one!, wallet)) return no('busy', 'you are taking this offer already');
+        const no_ = gone ?? this.noPart(one!, amount) ?? (!has ? no('empty', 'your wallet is empty') : has < cost + fee ? no('short', `your wallet can pay ${Math.max(0, has - fee)} mojos right now`, { reach: Math.max(0, has - fee) }) : null);
         if (no_) return no_;
-        if (TAKE_FEE > ask.fee) return no('other', `the network takes ${TAKE_FEE} mojos for it by now, more than you were shown`);
+        if (fee > ask.fee) return no('other', `the network takes ${fee} mojos for it by now, more than you were shown`);
+        const coin = hashOf('part', text, this.coins += 1);
         this.waits.push({
           wallet, what: `take ${text}`, until: this.height + GOOD_FOR,
           lands: () => {
+            // (Whoever bought a part before them has spent what they wanted to buy from.)
+            if (restOf(one!) !== rest || one!.back !== undefined || this.at / 1000 >= one!.ends) return;
+            const asset = give.asset!;
             // (Its seller may have bought them in a block that is undone.)
-            if (one!.taken || one!.back !== undefined || this.at / 1000 >= one!.ends || this.held(give.asset!, homeOf(one!.wallet)) < give.amount) return;
-            one!.taken = { by: wallet, height: this.height, at: this.at };
-            this.has.set(wallet, (this.has.get(wallet) ?? 1e12) - want.amount - TAKE_FEE);
-            this.has.set(one!.wallet, (this.has.get(one!.wallet) ?? 1e12) + want.amount);
-            this.moves.push({ height: this.height, asset: give.asset!, from: homeOf(one!.wallet), to: homeOf(wallet), units: give.amount });
+            if (!after && this.held(asset, homeOf(seller)) < give.amount) return;
+            if (least !== undefined && !after) this.moves.push({ height: this.height, asset, from: homeOf(seller), to: homeOfLot(one!), units: give.amount });
+            parts.push({ amount, cost, fee, by: wallet, coin, height: this.height, at: this.at });
+            this.has.set(wallet, (this.has.get(wallet) ?? 1e12) - cost - fee);
+            this.has.set(seller, (this.has.get(seller) ?? 1e12) + cost);
+            this.moves.push({ height: this.height, asset, from: least === undefined ? homeOf(seller) : homeOfLot(one!), to: homeOf(wallet), units: amount });
           },
         });
-        return { ok: true, sent: { ...give, fee: TAKE_FEE } };
+        return { ok: true, sent: { ...give, amount, fee, coin, ...(least !== undefined && { after }) } };
       }
       case 'back': {
         const { give, text, holds } = one!;
         if (one!.wallet !== wallet) return no('refused', 'this offer is not yours');
-        if (this.isMoving(text, wallet)) return no('busy', 'you are taking this offer back already');
-        const no_ = this.gone(one!) ?? this.pay(wallet, BACK_FEE, ask.fee, BACK_FEE);
+        const gone = this.gone(one!, true);
+        if (!gone && this.isMoving(one!, wallet)) return no('busy', 'you are taking this offer back already');
+        const no_ = gone ?? this.pay(wallet, BACK_FEE, ask.fee, BACK_FEE);
         if (no_) return no_;
-        this.waits.push({ wallet, what: `back ${text}`, until: this.height + GOOD_FOR, lands: () => { if (!one!.taken) one!.back ??= this.height; } });
-        return { ok: true, sent: { ...give, amount: holds, fee: BACK_FEE } };
+        const [rest, left] = [restOf(one!), leftOf(one!)];
+        this.waits.push({
+          wallet, what: `back ${text}`, until: this.height + GOOD_FOR,
+          lands: () => {
+            if (restOf(one!) !== rest) return;
+            if (isApart(one!)) this.moves.push({ height: this.height, asset: give.asset!, from: homeOfLot(one!), to: homeOf(wallet), units: left });
+            one!.back = this.height;
+          },
+        });
+        return { ok: true, sent: { ...give, amount: isApart(one!) ? left : holds, fee: BACK_FEE } };
       }
       case 'look': {
         if (ask.offers.length > 32) return no('refused', 'no more than 32 at a time');
-        const own = [...this.offers].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text));
-        const all = ask.offers.length ? ask.offers.map((text) => [text, this.offers.get(text)] as const) : own;
+        const own = [...this.offers, ...this.again].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text) && this.unknown.get(text) !== null);
+        const all = ask.offers.length ? ask.offers.map((text) => [text, this.offerOf(text)] as const) : own;
         return {
           ok: true,
           seen: all.map(([text, other]) => {
-            if (!other) return null;
-            if (this.unknown.has(text)) return { ...read(other), word: 'unknown', ...(!ask.offers.length && { text }) };
-            const { taken, back } = other;
+            if (!other || this.unknown.get(text) === null) return null;
+            if (this.unknown.has(text)) return { ...read(other, text), word: 'unknown', ...(other.least !== undefined && { left: other.give.amount, parts: [] }), ...(!ask.offers.length && { text }) };
+            const { parts, least, back } = other;
             const word = this.wordOn(other);
             return {
-              ...read(other), word, ...((word === 'back' ? !this.isDeep(back!) : word === 'open' && this.isMoving(text, wallet)) && { moving: true }),
-              ...(taken && { height: taken.height, ...(taken.by === wallet && { got: true }) }), ...(!ask.offers.length && { text }),
+              ...read(other, text), word, ...((word === 'back' ? !this.isPaid({ height: back! }) : (word === 'open' || isApart(other)) && this.isMoving(other, wallet)) && { moving: true }),
+              ...(parts.length && !leftOf(other) && { height: parts.at(-1)!.height }), ...(parts.some(({ by }) => by === wallet) && { got: true }),
+              ...(least !== undefined && {
+                left: leftOf(other), ...(isApart(other) && { apart: restOf(other) }),
+                parts: parts.map((one) => ({ amount: one.amount, cost: one.cost, height: one.height, ...(!this.isPaid(one) && { landing: true }), ...(one.by === wallet && { coin: one.coin }) })),
+              }),
+              ...(!ask.offers.length && { text }),
             };
           }),
         };

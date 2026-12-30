@@ -15,7 +15,7 @@ use chia_protocol::{Bytes, Bytes32, Coin, CoinSpend, SpendBundle};
 use chia_puzzle_types::offer::{NotarizedPayment, Payment};
 use chia_puzzle_types::{DeriveSynthetic, LineageProof, Memos};
 use chia_sdk_driver::{
-    Action, AssetInfo, Cat, CatAssetInfo, CatInfo, CatLayer, Id, Layer, Offer, Puzzle, Relation, RequestedPayments, SpendContext,
+    Action, AssetInfo, Cat, CatAssetInfo, CatInfo, CatLayer, Id, Layer, Offer, Outputs, Puzzle, Relation, RequestedPayments, SpendContext,
     Spends, StandardLayer, MIN_FEE_PER_COST,
 };
 use chia_sdk_types::{Condition, Conditions};
@@ -88,7 +88,7 @@ impl Side {
         }
     }
 
-    fn id(&self) -> Id {
+    pub(super) fn id(&self) -> Id {
         self.asset.map_or(Id::Xch, Id::Existing)
     }
 
@@ -130,7 +130,19 @@ impl Purse {
     /// The spends of `wallet`'s coins that do `actions` under `conditions`,
     /// tied to each other: the chain takes all of them or none. What is left
     /// over goes back to the wallet.
-    fn spend(self, ctx: &mut SpendContext, wallet: &SecretKey, beside: Option<&Offer>, actions: &[Action], conditions: Conditions) -> Result<Vec<CoinSpend>> {
+    pub(super) fn spend(self, ctx: &mut SpendContext, wallet: &SecretKey, beside: Option<&Offer>, actions: &[Action], conditions: Conditions) -> Result<Vec<CoinSpend>> {
+        self.spend_under(ctx, wallet, beside, actions, |_| Ok(conditions))
+    }
+
+    /// …where the conditions depend on the coins that come of it.
+    pub(super) fn spend_under(
+        self,
+        ctx: &mut SpendContext,
+        wallet: &SecretKey,
+        beside: Option<&Offer>,
+        actions: &[Action],
+        conditions: impl FnOnce(&Outputs) -> Result<Conditions>,
+    ) -> Result<Vec<CoinSpend>> {
         let us = our_puzzle_hash(wallet);
         let mut spends = Spends::new(us);
         if let Some(offer) = beside {
@@ -142,8 +154,8 @@ impl Purse {
         for unit in self.units {
             spends.add(unit);
         }
-        spends.conditions.required = conditions;
         let deltas = spends.apply(ctx, actions)?;
+        spends.conditions.required = conditions(&spends.outputs)?;
         let keys = [(us, wallet.public_key().derive_synthetic())].into_iter().collect();
         spends.finish_with_keys(ctx, &deltas, Relation::AssertConcurrent, &keys)?;
         Ok(ctx.take())
@@ -171,7 +183,7 @@ pub(super) fn made(net: ChiaNet, wallet: &SecretKey, purse: Purse, give: Side, w
     let spends = purse.spend(&mut ctx, wallet, None, &[hand_over], conditions)?;
     let signed = sign_spends_of(net, &[wallet], spends)?;
     let bundle = Offer::from_input_spend_bundle(&mut ctx, signed, asked, info)?.to_spend_bundle(&mut ctx)?;
-    text::written(&bundle)
+    text::written(&bundle, text::WHOLE)
 }
 
 /// `amount` to the address `to`, by the name `nonce`. (The hint lets another
@@ -201,7 +213,7 @@ pub(crate) struct Sold {
 /// chain and the offer was one that [`made`] wrote. Its owner signed that they
 /// were paid that price, so no block without the payment can hold it: what the
 /// tag says alone counts for nothing.
-pub(crate) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
+pub(super) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
     let mut ctx = SpendContext::new();
     let spend = CoinSpend::new(coin, spend.puzzle_reveal.clone(), spend.solution.clone());
     let Plain { of, home, signed } = plain_spend(&mut ctx, &spend).ok()?;
@@ -265,15 +277,14 @@ pub(super) struct Offered {
 
 impl Offered {
     pub(super) fn terms(&self) -> Terms {
-        Terms { give: self.give.goods(), want: self.want.goods(), ends: self.ends }
+        Terms { give: self.give.goods(), want: self.want.goods(), ends: self.ends, least: None }
     }
 
     /// Read the offer `text`. `Err` says what is wrong with it.
     pub(super) fn read(text: &str) -> Result<Self> {
-        let bundle = text::read(text.trim())?;
+        let bundle = text::read(text.trim(), text::WHOLE)?;
         ensure!(bundle.coin_spends.len() <= MAX_SELLER_COINS + 1, "it spends too many coins");
-        let long = |spend: &CoinSpend| spend.puzzle_reveal.len() > MAX_PROGRAM || spend.solution.len() > MAX_PROGRAM;
-        ensure!(!bundle.coin_spends.iter().any(long), "it says too much");
+        ensure!(!bundle.coin_spends.iter().any(is_long), "it says too much");
         let mut ctx = SpendContext::new();
         // The seller's coins first, by hand: the library runs the puzzles it
         // reads, and only the plain ones are sure to be done quickly.
@@ -398,6 +409,11 @@ impl Offered {
     }
 }
 
+/// Whether a spend in an offer is longer than any that it needs.
+pub(super) fn is_long(spend: &CoinSpend) -> bool {
+    spend.puzzle_reveal.len() > MAX_PROGRAM || spend.solution.len() > MAX_PROGRAM
+}
+
 /// An offer and its other half: what goes to the chain.
 #[derive(Debug, Clone)]
 pub(super) struct Taken {
@@ -455,7 +471,7 @@ pub(crate) struct Plain {
     /// Which units the coin is, None for test coins, …
     pub(crate) of: Option<CatInfo>,
     /// …the address that it belongs to…
-    home: Bytes32,
+    pub(super) home: Bytes32,
     /// …and what its owner signed: the puzzle that says what becomes of it,
     /// not run.
     pub(crate) signed: NodePtr,
@@ -526,7 +542,7 @@ pub(crate) fn written_out(allocator: &Allocator, puzzle: NodePtr) -> Result<Vec<
 /// stand. Refused if they are to be worked out, or if they say more than an
 /// offer has to: such as that it holds only from some block on, or that
 /// somebody else signs too.
-fn plain_conditions(allocator: &Allocator, signed: NodePtr) -> Result<Vec<Condition>> {
+pub(super) fn plain_conditions(allocator: &Allocator, signed: NodePtr) -> Result<Vec<Condition>> {
     let conditions = written_out(allocator, signed).map_err(|_| anyhow!("it is not made out of a plain wallet"))?;
     let known = |condition: &Condition| {
         matches!(

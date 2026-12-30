@@ -11,8 +11,9 @@ use chia_puzzle_types::cat::GenesisByCoinIdTailArgs;
 use chia_puzzle_types::offer::{NotarizedPayment, Payment, SettlementPaymentsSolution};
 use chia_puzzle_types::standard::StandardSolution;
 use chia_puzzle_types::{DeriveSynthetic, Memos};
-use chia_sdk_driver::{AssetInfo, Cat, CatInfo, CatSpend, Layer, RequestedPayments, SettlementLayer, Spend, SpendContext, SpendWithConditions, StandardLayer};
+use chia_sdk_driver::{AssetInfo, Cat, CatInfo, CatSpend, Layer, Puzzle, RequestedPayments, SettlementLayer, Spend, SpendContext, SpendWithConditions, StandardLayer};
 use chia_sdk_types::conditions::RunCatTail;
+use chia_sdk_types::puzzles::{P2OneOfManySolution, PartialOfferSolution};
 use chia_sdk_types::{Condition, Conditions};
 use clvm_traits::clvm_quote;
 use clvm_utils::ToTreeHash;
@@ -27,8 +28,9 @@ use crate::chia_chain::ChainAccess;
 use crate::chia_offer::desk::Desk;
 use crate::chia_offer::form::{counter, units_of, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::ledger::{By, Ledger};
+use crate::chia_offer::parts_tests::own_coin;
 use crate::chia_offer::tests::{told, with_more, Player};
-use crate::chia_offer::MOST_AMOUNT;
+use crate::chia_offer::{MOST_AMOUNT, PAID_BLOCKS};
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::sign_spends_of;
 
@@ -1298,6 +1300,23 @@ impl Node {
         assert!(reply.ok, "{reply:?}");
     }
 
+    /// …or puts so many up as a lot, to be bought in parts of `least` or more…
+    async fn lot(&self, chain: &Ledger, asset: &str, units: u64, price: u64, least: u64) -> String {
+        let make = json!({"op": "make", "give": {"asset": asset, "amount": units}, "want": {"amount": price}, "least": least, "ends": chain.time() + 3_600, "holds": MOST_AMOUNT});
+        let reply = self.of.ask(chain, make).await;
+        reply.offer.unwrap_or_else(|| panic!("{:?}", reply.error)).text.unwrap()
+    }
+
+    /// …and somebody buys some of them, if they can. How many, and for how
+    /// much.
+    async fn buy_part(&self, chain: &Ledger, text: &str, units: u64) -> Option<(u64, u64)> {
+        let told = self.of.ask(chain, json!({"op": "check", "text": text, "part": units})).await.offer?;
+        let cost = told.cost?;
+        let (give, want) = (json!({"asset": told.terms.give.asset, "amount": units}), json!({"amount": cost}));
+        let reply = self.of.ask(chain, json!({"op": "take", "text": text, "give": give, "want": want, "fee": TXCH})).await;
+        reply.ok.then_some((units, cost))
+    }
+
     /// All sales, as this node tells of them.
     async fn sales(&self, chain: &Ledger, asset: &str) -> Vec<Sale> {
         let reply = self.ask(chain, json!({"op": "sales", "asset": asset})).await;
@@ -1356,6 +1375,90 @@ async fn everybody_sees_what_shares_went_for() {
     chain.farm(4);
     let second = Sale { height: chain.height() - 4, at: chain.time() - 4 * crate::chia_offer::ledger::BLOCK_SECS, units: 5_000, price: 100_000_000_001 };
     assert_eq!(eve.sales(&chain, &asset).await, [second, first]);
+}
+
+/// Every part that somebody buys out of a lot is a sale, for what that part
+/// cost. Making the lot is none, and neither is taking the rest of it back.
+/// What lies in it meanwhile is nobody's: who holds how many leaves it out.
+#[tokio::test]
+async fn every_part_of_a_lot_is_a_sale_of_its_own() {
+    let chain = Ledger::new();
+    let (ann, ben, asset) = acme(&chain, 100).await;
+    let (cid, eve) = (Node::with(&chain, 3, TXCH), Node::new(4));
+    for who in [&ann, &ben] {
+        chain.give(who.of.home(), TXCH);
+    }
+    let homes = [ann.home(), ben.home(), cid.home()];
+    let held = async || eve.ask(&chain, json!({"op": "held", "asset": &asset, "homes": &homes})).await.held.unwrap();
+    let text = ann.lot(&chain, &asset, 20_000, TXCH, 2_000).await;
+    let mut sales = Vec::new();
+    for (buyer, units, holds) in [(&ben, 5_000, [80_000, 5_000, 0]), (&cid, 7_000, [80_000, 5_000, 7_000])] {
+        let paid = buyer.buy_part(&chain, &text, units).await.unwrap();
+        assert_eq!(paid, (units, units * TXCH / 20_000));
+        chain.farm(0);
+        sales.insert(0, Sale { height: chain.height(), at: chain.time(), units, price: paid.1 });
+        for who in [&ann, &ben, &eve] {
+            assert_eq!(who.sales(&chain, &asset).await, sales);
+        }
+        assert_eq!(held().await, holds);
+    }
+    ann.of.settle(&chain).await;
+    let back = ann.of.ask(&chain, json!({"op": "back", "text": &text, "fee": TXCH})).await;
+    assert!(back.ok, "{back:?}");
+    chain.farm(0);
+    assert_eq!((eve.sales(&chain, &asset).await, held().await), (sales, vec![88_000, 5_000, 7_000]));
+}
+
+/// A buyer with a tool of their own can have a lot hand over fewer shares than
+/// they paid for, and the others in another way. What such a sale was for,
+/// nobody can tell by what was handed over, and so it is none.
+#[tokio::test]
+async fn a_part_that_is_not_handed_over_whole_is_no_sale() {
+    let (units, price) = (5_000, TXCH / 4);
+    for handed in [5_000, 4_000, 6_000] {
+        let chain = Ledger::new();
+        let (ann, ben, asset) = acme(&chain, 50).await;
+        let id = crate::chia_resolve::parse_hex32(&asset).unwrap();
+        let text = ann.lot(&chain, &asset, 20_000, TXCH, 1_000).await;
+        chain.give(ann.of.home(), TXCH);
+        let eve = Node::with(&chain, 4, 2 * TXCH);
+        // (Somebody has bought one before, so that the lot has a coin.)
+        eve.buy_part(&chain, &text, 1_000).await.unwrap();
+        chain.farm(0);
+        let mut sales = eve.sales(&chain, &asset).await;
+        assert_eq!(sales.len(), 1);
+
+        let at = own_coin(&chain, &text);
+        let key = StandardLayer::new(ben.of.key.public_key().derive_synthetic());
+        let mut ctx = SpendContext::new();
+        let settlement: Bytes32 = SettlementLayer.construct_puzzle(&mut ctx).map(|puzzle| ctx.tree_hash(puzzle).into()).unwrap();
+        // The lot's coin lets five shares go, says the puzzle; `handed` are
+        // handed over, and what is more or less comes out of ben's.
+        let whole = at.fill_spend(&mut ctx, price).unwrap();
+        let puzzle = Puzzle::parse(&ctx, whole.puzzle);
+        let inner = Cat::parse(&ctx, at.coin, puzzle, whole.solution).unwrap().unwrap();
+        type Told = PartialOfferSolution<(Bytes32, (u64, NodePtr)), NodePtr, NodePtr>;
+        let mut told: P2OneOfManySolution<NodePtr, Told> = ctx.extract(inner.p2_solution).unwrap();
+        assert_eq!(told.solution.create_coin_rest.unwrap().1 .0, units);
+        told.solution.create_coin_rest.as_mut().unwrap().1 .0 = handed;
+        let lots = CatSpend::new(at.cat().unwrap(), Spend::new(inner.p2_puzzle.ptr(), ctx.alloc(&told).unwrap()));
+        let coin = chain.unspent(ben.of.home_of(id)).pop().unwrap();
+        let does = Conditions::new().create_coin(ben.of.home(), coin.amount + units - handed, Memos::None);
+        let bens = CatSpend::new(chain.unit(coin), key.spend_with_conditions(&mut ctx, does).unwrap());
+        Cat::spend_all(&mut ctx, &[lots, bens]).unwrap();
+        let (funds, before) = (chain.give(ben.of.home(), TXCH), chain.held(ann.of.home()));
+        let payment = at.notarized_payment(&mut ctx, price).unwrap();
+        let pays = SettlementLayer.construct_coin_spend(&mut ctx, Coin::new(funds.coin_id(), settlement, price), SettlementPaymentsSolution::new(vec![payment])).unwrap();
+        ctx.insert(pays);
+        key.spend(&mut ctx, funds, Conditions::new().create_coin(settlement, price, Memos::None).reserve_fee(TXCH - price)).unwrap();
+        chain.push(sign_spends_of(T11, &[&ben.of.key], ctx.take()).unwrap()).expect("the chain takes it");
+        chain.farm(0);
+        assert_eq!(chain.held(ann.of.home()) - before, price, "ann is paid");
+        if handed == units {
+            sales.insert(0, Sale { height: chain.height(), at: chain.time(), units, price });
+        }
+        assert_eq!(eve.sales(&chain, &asset).await, sales, "{handed}");
+    }
 }
 
 /// However many coins the shares lie in, the sale is one, and the price is all
@@ -1879,10 +1982,11 @@ async fn whatever_happens_everybody_names_the_same_shares() {
 
 /// Four players found companies under three short names, some of them twice
 /// and some falsely, decide things, and send, offer, take and take back shares
-/// at random. All the while every node names the same foundings, the ones that
-/// were first on the chain, and says of each decision since when it stands and
-/// who had the shares then. In the end all shares of each company are
-/// somewhere, in whole, and every node sees who holds how many.
+/// at random, whole offers and parts of lots, and the latest blocks are undone
+/// now and then. All the while every node names the same foundings, the ones
+/// that were first on the chain, and says of each decision since when it
+/// stands and who had the shares then. In the end all shares of each company
+/// are somewhere, in whole, and every node sees who holds how many.
 async fn story(seed: u64) -> [u64; 4] {
     use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
     let mut dice = StdRng::seed_from_u64(seed);
@@ -1924,9 +2028,12 @@ async fn story(seed: u64) -> [u64; 4] {
     for _ in 0..75 {
         let who = &players[dice.gen_range(0..4)];
         let n = dice.gen_range(0..ways.len());
-        match dice.gen_range(0..20) {
+        // (What a wallet sends stands against what somebody sent by hand out
+        // of the same coin just before, and comes to nothing.)
+        let waiting = chain.waiting();
+        match dice.gen_range(0..21) {
             0..=1 => {
-                if who.found(&chain, &ways[n]).await.ok {
+                if who.found(&chain, &ways[n]).await.ok && chain.waiting() > waiting {
                     let spends = chain.mempool().pop().unwrap().coin_spends;
                     made.push((n, spends.iter().find(|s| s.coin.puzzle_hash == who.of.home()).unwrap().coin.coin_id()));
                 }
@@ -1957,12 +2064,19 @@ async fn story(seed: u64) -> [u64; 4] {
             }
             6..=8 => {
                 let Some((who, asset)) = holder(&mut dice, &made) else { continue };
-                let give = json!({"asset": asset, "amount": dice.gen_range(1..=30) * UNITS});
-                let make = json!({"op": "make", "give": give, "want": {"amount": TXCH / 10 + offers.len() as u64}, "ends": chain.time() + 1800, "holds": MOST_AMOUNT});
+                let give = dice.gen_range(1..=30);
+                let mut make = json!({"op": "make", "give": {"asset": asset, "amount": give * UNITS}, "want": {"amount": TXCH / 10 + offers.len() as u64}, "ends": chain.time() + 1800, "holds": MOST_AMOUNT});
+                if dice.gen_bool(0.5) {
+                    make["least"] = json!(dice.gen_range(1..=give.min(4)) * UNITS);
+                }
                 offers.extend(who.of.ask(&chain, make).await.offer.and_then(|offer| offer.text));
             }
             9..=11 => {
                 let Some(text) = offers.choose(&mut dice) else { continue };
+                if text.starts_with("partial1") {
+                    who.buy_part(&chain, text, dice.gen_range(1..=12) * UNITS).await;
+                    continue;
+                }
                 let read = who.of.ask(&chain, json!({"op": "check", "text": text})).await;
                 let Some(offer) = read.offer else { continue };
                 who.of.ask(&chain, json!({"op": "take", "text": text, "give": offer.terms.give, "want": offer.terms.want, "fee": TXCH})).await;
@@ -1973,7 +2087,7 @@ async fn story(seed: u64) -> [u64; 4] {
             }
             13..=14 => {
                 let Some((_, asset)) = holder(&mut dice, &made) else { continue };
-                if who.ask(&chain, decisions[n].ask("decide", &asset)).await.ok {
+                if who.ask(&chain, decisions[n].ask("decide", &asset)).await.ok && chain.waiting() > waiting {
                     left.push((n, chain.mempool().pop().unwrap().coin_spends[0].coin.coin_id(), who.of.home()));
                 }
             }
@@ -1990,6 +2104,7 @@ async fn story(seed: u64) -> [u64; 4] {
                     left.push((n, coin.coin_id(), by.home()));
                 }
             }
+            16 => chain.undo(dice.gen_range(1..=PAID_BLOCKS), dice.gen_bool(0.5)),
             _ => {
                 chain.farm(dice.gen_range(0..20));
                 for player in &players {
@@ -2014,6 +2129,22 @@ async fn story(seed: u64) -> [u64; 4] {
         assert_eq!((reply.error, reply.mark.map(|mark| mark.height), reply.held), (None, since, had), "seed {seed}: decision {n}");
     }
     chain.farm(100);
+    // What was sold, as the offers say it, and what still lies apart in one.
+    let mut sales: HashMap<String, Vec<(u32, u64, u64)>> = HashMap::new();
+    let mut apart: HashMap<String, u64> = HashMap::new();
+    for text in &offers {
+        let seen = players[0].of.ask(&chain, json!({"op": "look", "offers": [text]})).await.seen.unwrap().remove(0).unwrap();
+        let (asset, whole) = (seen.terms.give.asset.unwrap(), (seen.height, seen.terms.give.amount, seen.terms.want.amount));
+        let sold = sales.entry(asset.clone()).or_default();
+        match seen.parts {
+            Some(parts) => sold.extend(parts.iter().map(|part| (part.height, part.amount, part.cost))),
+            None if seen.word == crate::chia_offer::OfferWord::Paid => sold.push((whole.0.unwrap(), whole.1, whole.2)),
+            None => {}
+        }
+        if seen.apart.is_some() {
+            *apart.entry(asset).or_default() += seen.left.unwrap();
+        }
+    }
     let homes: Vec<String> = players.iter().map(Node::home).collect();
     let mut founded = 0;
     for (_, coin) in &made {
@@ -2023,7 +2154,7 @@ async fn story(seed: u64) -> [u64; 4] {
         founded += 1;
         let asset = made_by(*coin);
         let truth: Vec<u64> = players.iter().map(|p| chain.held(p.of.home_of(asset))).collect();
-        assert_eq!(truth.iter().sum::<u64>(), ALL_UNITS, "seed {seed}");
+        assert_eq!(truth.iter().sum::<u64>() + apart.get(&hex::encode(asset)).unwrap_or(&0), ALL_UNITS, "seed {seed}");
         for (player, units) in players.iter().zip(&truth) {
             let held = player.ask(&chain, json!({"op": "held", "asset": hex::encode(asset), "homes": &homes})).await;
             assert_eq!((held.error, held.held), (None, Some(truth.clone())), "seed {seed}");
@@ -2033,14 +2164,6 @@ async fn story(seed: u64) -> [u64; 4] {
     }
     // What was sold, and for how much, is the same whoever looks for it, and
     // is just what became of all the offers.
-    let mut sales: HashMap<String, Vec<(u32, u64, u64)>> = HashMap::new();
-    for text in &offers {
-        let seen = players[0].of.ask(&chain, json!({"op": "look", "offers": [text]})).await.seen.unwrap().remove(0).unwrap();
-        if seen.word == crate::chia_offer::OfferWord::Paid {
-            let terms = seen.terms;
-            sales.entry(terms.give.asset.unwrap()).or_default().push((seen.height.unwrap(), terms.give.amount, terms.want.amount));
-        }
-    }
     let sold = sales.values().map(Vec::len).sum::<usize>() as u64;
     for (_, coin) in made.iter().filter(|(_, coin)| chain.spent_at(*coin).is_some()) {
         let asset = hex::encode(made_by(*coin));

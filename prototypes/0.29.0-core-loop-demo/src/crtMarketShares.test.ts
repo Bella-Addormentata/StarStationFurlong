@@ -7,9 +7,9 @@ import { markBytes } from './companyOnChia';
 import { Member, allMeet, readCode, toChia } from './companyTestKit';
 import type { CrtMarketApp } from './crtMarketApp';
 import {
-  companyFacts, dealSays, draftWords, eachWords, howToBuy, newSharesDraft, officeWords, saleWords, sharesDots, stateWords, stockWords, titleWords,
+  companyFacts, dealSays, draftWords, eachWords, howToBuy, newSharesDraft, officeWords, partsWords, saleWords, sharesDots, stateWords, stockWords, titleWords,
 } from './crtMarketShares';
-import { sharesIn, type ShareTerms } from './marketShares';
+import { sharesIn, type ForSale, type ShareTerms } from './marketShares';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { FakeElement, Reader, beginPages } from './pageTestKit';
 import type { Deal, Stock } from './sharesHere';
@@ -26,7 +26,13 @@ describe('what is said of shares', () => {
     expect([[5, COIN / 10], [1, COIN / 50], [3, COIN / 10], [7, 1e9]].map(([shares, price]) => [saleWords({ shares, price }), eachWords({ shares, price })])).toEqual([
       ['5 SHARES FOR 0.1 TXCH', '0.02 TXCH EACH'], ['1 SHARE FOR 0.02 TXCH', '0.02 TXCH EACH'], ['3 SHARES FOR 0.1 TXCH', '0.033333 TXCH EACH'], ['7 SHARES FOR 0.001 TXCH', '0.000143 TXCH EACH'],
     ]);
-    expect(titleWords({ company: 'Fox Freight', code: 'FOXF' })).toBe('FOX FREIGHT · FOXF');
+    expect([titleWords({ company: 'Fox Freight', code: 'FOXF' }), titleWords({ company: 'no idea', code: '' })]).toEqual(['FOX FREIGHT · FOXF', 'NO IDEA']);
+  });
+
+  it('is whether somebody can take a part of them, for as long as that is so', () => {
+    expect([partsWords({ left: 20 }), partsWords({ left: 20, least: 4 }), partsWords({ left: 8, least: 4 }), partsWords({ left: 7, least: 4 }), partsWords({ left: 2, least: 1 })]).toEqual([
+      'ONLY ALL AT ONCE', 'ALSO IN PARTS, FROM 4 SHARES ON', 'ALSO IN PARTS, FROM 4 SHARES ON', 'ONLY ALL AT ONCE', 'ALSO IN PARTS, FROM 1 SHARE ON',
+    ]);
   });
 
   it('is where the company is: its own modules first, each once, and none that are gone', () => {
@@ -71,6 +77,43 @@ describe('what is said of shares', () => {
     ].map((why) => ['NOT YOURS', `${why} YOU PAID NOTHING.`]));
   });
 
+  it('is how many of them are sold, where they go in parts, and what became of the rest', () => {
+    const sold = (over: Partial<Deal>, now = NOW): [string, string] => {
+      const one = deal({ k: 'sells', shares: 20, least: 4, left: 8, apart: 'ab', ...over });
+      return [stateWords(one, now), dealSays(one, now)];
+    };
+    expect(sold({ left: 20, apart: undefined })).toEqual(['OPEN', '3 DAYS LEFT']);
+    expect(sold({})).toEqual(['PARTLY SOLD', 'SOLD: 12 OF 20. THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. 3 DAYS LEFT']);
+    expect(sold({ left: 15.7 })[1]).toMatch(/^SOLD: 4\.3 OF 20\. /); // (another program can buy parts of a share)
+    expect(sold({ moving: true, back: true })).toEqual(['ON ITS WAY', 'YOU TAKE THE REST BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY SOME OF THEM.']);
+    expect(sold({ moving: true, back: true, unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE TAKEN THE REST BACK /);
+    expect(sold({ back: true })).toEqual(['PARTLY SOLD', 'SOLD: 12 OF 20. TAKING THE REST BACK CAME TO NOTHING. TRY IT AGAIN.']);
+    expect(sold({ word: 'back', back: true })).toEqual(['TAKEN BACK', 'SOLD: 12 OF 20. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE.']);
+    expect(sold({ left: 0, apart: undefined, word: 'landing' })).toEqual(['ON ITS WAY', 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.']);
+    expect(sold({ left: 0, apart: undefined, word: 'paid' })).toEqual(['SOLD', 'THE TEST COINS ARE IN YOUR WALLET.']);
+    // Their time is up: first nobody knows whether somebody was faster, and then what is left waits for its seller.
+    expect(sold({}, NOW + 3 * DAY)).toEqual(['ENDED', 'THEIR TIME IS UP. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT.']);
+    expect(sold({ word: 'ended' }, NOW + 9 * DAY)).toEqual(['TIME IS UP', 'SOLD: 12 OF 20. TAKE THE REST BACK: UNTIL THEN IT HAS NO VOTE.']);
+    expect(sold({ word: 'ended', back: true })).toEqual(['TIME IS UP', 'SOLD: 12 OF 20. TAKING THE REST BACK CAME TO NOTHING. TRY IT AGAIN.']);
+    expect(sold({ word: 'ended', back: true, moving: true })).toEqual(['ON ITS WAY', 'YOU TAKE THE REST BACK. THAT TAKES SOME MINUTES.']);
+    expect(sold({ word: 'ended', left: 20, apart: undefined })).toEqual(['ENDED', 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.']);
+  });
+
+  it('is that there are more to buy, after somebody bought some of a lot', () => {
+    const lot = { co: 'C', asset: 'ac', who: 'ann', shares: 20, left: 8, least: 4 } as ForSale;
+    const some = (over: Partial<Deal>): string => howToBuy(lot, true, deal({ least: 4, ...over }), NOW, over.got ? 5 : 0);
+    const NEXT = 'WHOSE SHARES THESE ARE IS IN THE BOOK OF THE COMPANY. LOOK THAT UP FIRST.'; // (which this game lacks)
+    // As long as nobody knows whether they have these, they can have no others.
+    expect([some({}), some({ moving: true })]).toEqual(Array(2).fill('YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.'));
+    expect([some({ word: 'landing', got: true }), some({ word: 'landing' }), some({ word: 'paid', got: true }), some({ word: 'paid' })]).toEqual([NEXT, NEXT, NEXT, NEXT]);
+    // …and where nothing is left, it is about theirs.
+    expect(howToBuy(lot, false, deal({ least: 4, word: 'paid', got: true }), NOW, 5)).toMatch(/^THEY ARE IN YOUR WALLET\./);
+    expect(howToBuy(lot, false, deal({ least: 4, word: 'landing' }), NOW)).toMatch(/^SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST\./);
+    expect(howToBuy(lot, false, deal({ least: 4, word: 'paid' }), NOW)).toBe('YOU DID NOT GET THEM. SOMEBODY ELSE WAS FIRST. YOU PAID NOTHING.');
+    // Those that go only at once, nobody buys twice.
+    expect(howToBuy({ ...lot, least: undefined }, true, deal({ word: 'landing', got: true }), NOW)).toMatch(/^YOU PAID, AND THEY ARE ON THEIR WAY/);
+  });
+
   it('is what stands in the way, or that one can have them', () => {
     expect(howToBuy(undefined, false, undefined)).toBe('SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP.');
     expect(howToBuy(undefined, false, deal({ word: 'paid' }))).toBe('YOU DID NOT GET THEM. SOMEBODY ELSE WAS FIRST. YOU PAID NOTHING.');
@@ -85,11 +128,23 @@ describe('what a player fills in to sell some', () => {
   const said = (over: object, of = stock()): string => draftWords({ ...newSharesDraft(), co: 'C', shares: '5', each: '0.02', ...over }, [of]).say;
 
   it('is said in words, or what is still wrong with it', () => {
-    expect(draftWords({ co: 'C', shares: ' 5 ', each: ' .02 ', days: 3 }, [stock()])).toEqual({ say: '5 SHARES FOR 0.1 TXCH, WHICH IS 0.02 TXCH EACH.', isFine: true });
+    expect(draftWords({ ...newSharesDraft(), co: 'C', shares: ' 5 ', each: ' .02 ' }, [stock()])).toEqual({ say: '5 SHARES FOR 0.1 TXCH, WHICH IS 0.02 TXCH EACH.', isFine: true });
     expect([said({ co: '' }), said({ co: 'D' })]).toEqual(Array(2).fill('PICK THE COMPANY.'));
     for (const shares of ['', '0', '-1', '1.5', 'x', '1000', '1e2']) expect([shares, said({ shares })]).toEqual([shares, 'SAY HOW MANY, IN WHOLE SHARES.']);
     expect([said({ shares: '60' }), said({ shares: '61' }), said({ shares: '6' }, stock(60_000, 5_500))]).toEqual(['60 SHARES FOR 1.2 TXCH, WHICH IS 0.02 TXCH EACH.', 'YOU CAN SELL 60 SHARES AT MOST NOW.', 'YOU CAN SELL 5 SHARES AT MOST NOW.']);
     for (const each of ['', '0', '0.0', '-1', 'x', '1,5', '1e3', '0.0000000000001', '.']) expect([each, said({ each })]).toEqual([each, 'SAY WHAT YOU ASK FOR EACH, LIKE 0.02.']);
+  });
+
+  it('is also how many a buyer takes at least, if they can take a part', () => {
+    const parts = (over: object): string => said({ shares: '20', inParts: true, ...over });
+    expect([parts({}), parts({ least: ' 4 ' }), parts({ least: '10' }), parts({ shares: '2' })]).toEqual([
+      '20 SHARES FOR 0.4 TXCH, WHICH IS 0.02 TXCH EACH. ALSO IN PARTS, FROM 1 SHARE ON.', '20 SHARES FOR 0.4 TXCH, WHICH IS 0.02 TXCH EACH. ALSO IN PARTS, FROM 4 SHARES ON.',
+      '20 SHARES FOR 0.4 TXCH, WHICH IS 0.02 TXCH EACH. ALSO IN PARTS, FROM 10 SHARES ON.', '2 SHARES FOR 0.04 TXCH, WHICH IS 0.02 TXCH EACH. ALSO IN PARTS, FROM 1 SHARE ON.',
+    ]);
+    for (const least of ['0', '-1', '1.5', 'x']) expect([least, parts({ least })]).toEqual([least, 'SAY HOW MANY A BUYER HAS TO TAKE AT LEAST, IN WHOLE SHARES.']);
+    expect([parts({ least: '11' }), parts({ shares: '5', least: '3' }), parts({ shares: '1' })]).toEqual(['THEY GO IN PARTS ONLY IF A BUYER CAN TAKE 10 OR FEWER.', 'THEY GO IN PARTS ONLY IF A BUYER CAN TAKE 2 OR FEWER.', 'A SINGLE SHARE GOES ONLY AT ONCE.']);
+    // (It counts only where they go in parts.)
+    expect(said({ least: 'x' })).toBe('5 SHARES FOR 0.1 TXCH, WHICH IS 0.02 TXCH EACH.');
   });
 
   it('is out of what is in their wallet, less what is for sale already', () => {
@@ -168,6 +223,8 @@ async function blocks(n = 1): Promise<void> {
 }
 /** What is on this page of theirs now. */
 const sees = (who: Trader): string => who.text();
+/** …and in one of its fields. */
+const filledIn = (who: Trader, name: string): string => [...who.page.shown()].find((one) => one.getAttribute('aria-label') === name)!.value;
 
 describe('at their desks', () => {
   /** Ann has all shares of Acme, which are on Chia. Ben is nobody to it. */
@@ -213,7 +270,7 @@ describe('at their desks', () => {
     await ann.does('SELL', 'I SELL SHARES');
     expect(sees(ann)).toBe('I SELL / I LOOK FOR / I SELL SHARES / LOOKING INTO YOUR WALLET...');
     await live(3);
-    expect(sees(ann)).toContain('THE SHARES IN YOUR WALLET: / 100 ACME / OF ACME: / HOW MANY / TEST COINS FOR EACH / PAST PRICES / 1 DAY / 3 DAYS / 7 DAYS / SAY HOW MANY, IN WHOLE SHARES. / LIST THEM');
+    expect(sees(ann)).toContain('THE SHARES IN YOUR WALLET: / 100 ACME / OF ACME: / HOW MANY / TEST COINS FOR EACH / PAST PRICES / ALSO IN PARTS / ONLY ALL AT ONCE / 1 DAY / 3 DAYS / 7 DAYS / SAY HOW MANY, IN WHOLE SHARES. / LIST THEM');
     expect(ann.buttons()).not.toContain('LIST THEM');
     ann.type('HOW MANY', '5');
     ann.type('TEST COINS FOR EACH', '0.02');
@@ -262,6 +319,100 @@ describe('at their desks', () => {
     expect(await ben.does('GOODS')).toBe('NOTHING IS LISTED. BE THE FIRST: PRESS SELL.');
   });
 
+  it('one sells some in parts, others take as many as they like, and the seller takes the rest back', async () => {
+    const isOn = (who: Trader, words: string): boolean => [...who.page.shown()].some((one) => one.tagName === 'button' && one.textContent === words && one.classList.contains('on'));
+    await ann.does('SELL', 'I SELL SHARES');
+    await live(3);
+    ann.type('HOW MANY', '20');
+    ann.type('TEST COINS FOR EACH', '0.02');
+    expect([isOn(ann, 'ALSO IN PARTS'), isOn(ann, 'ONLY ALL AT ONCE'), sees(ann).includes('AT LEAST')]).toEqual([false, true, false]);
+    // The question is about what is filled in by then.
+    await ann.does('LIST THEM');
+    expect(await ann.does('ALSO IN PARTS')).toMatch(/ \/ ALSO IN PARTS \/ ONLY ALL AT ONCE \/ AT LEAST \/ .* \/ 20 SHARES FOR 0\.4 TXCH, WHICH IS 0\.02 TXCH EACH\. ALSO IN PARTS, FROM 1 SHARE ON\. \/ LIST THEM$/);
+    expect(isOn(ann, 'ALSO IN PARTS')).toBe(true);
+    ann.type('AT LEAST', '4');
+    expect(await ann.does('LIST THEM')).toMatch(/ SELL 20 SHARES OF ACME FOR 0\.4 TXCH\? BUYERS CAN TAKE 4 OF THEM OR MORE, UNTIL .* HAVE NO VOTE UNTIL THEY ARE SOLD OR YOU TAKE THEM BACK\. WHEN THE TIME IS UP, YOU HAVE TO TAKE BACK WHAT IS LEFT\.( .*)? \/ YES, SELL THEM$/);
+    expect(await ann.does('YES, SELL THEM')).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT / TAKE BACK');
+
+    await finds();
+    expect(sees(ben)).toMatch(/ \/ 20 SHARES FOR 0\.4 TXCH0\.02 TXCH EACHANN · 3 DAYS LEFT · ALSO IN PARTS, FROM 4 SHARES ON$/);
+    expect(await ben.does('20 SHARES')).toMatch(/^◂ BACK \/ 20 SHARES FOR 0\.4 TXCH \/ EACH \/ 0\.02 TXCH \/ PARTS \/ ALSO IN PARTS, FROM 4 SHARES ON \/ .* \/ HOW MANY \/ ALL \/ 4 SHARES FOR 0\.08 TXCH\. \/ BUY \/ BLOCK THEM$/);
+    expect(filledIn(ben, 'HOW MANY')).toBe('4');
+    // What somebody can't have, they can't press for.
+    for (const odd of ['3', '17', 'x', '', '4.5']) {
+      ben.type('HOW MANY', odd);
+      expect([odd, sees(ben).includes(' / YOU CAN BUY 4 TO 16 OF THEM, OR ALL 20. / BUY'), ben.buttons().includes('BUY')]).toEqual([odd, true, false]);
+    }
+    expect(await ben.does('ALL')).toMatch(/ \/ 20 SHARES FOR 0\.4 TXCH\. \/ BUY \/ BLOCK THEM$/);
+    expect(filledIn(ben, 'HOW MANY')).toBe('20');
+    expect(await ben.does('BUY')).toMatch(/ \/ HOW MANY \/ ALL \/ BUY 20 SHARES OF ACME FOR 0\.4 TXCH\? THE NETWORK TAKES 0\.0006 TXCH ON TOP\. \/ YES, BUY THEM \/ BLOCK THEM$/);
+    ben.type('HOW MANY', '5'); // (that is another question)
+    expect(sees(ben)).toMatch(/ \/ 5 SHARES FOR 0\.1 TXCH\. \/ BUY \/ BLOCK THEM$/);
+    await ben.does('BUY');
+    expect(await ben.does('YES, BUY THEM')).toMatch(/ \/ YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET\. THAT TAKES SOME MINUTES\. \/ SEE MINE$/);
+
+    // As soon as Chia has it, there are fifteen, and they can have some of those, too.
+    await blocks(1);
+    await live(65);
+    // (The number is the least again: it was about those that are theirs now.)
+    expect(sees(ben)).toMatch(/^◂ BACK \/ 15 SHARES FOR 0\.3 TXCH \/ .* \/ YOU BOUGHT 5 OF THESE\. YOU PAY AND HAVE THEM IN THE SAME MOMENT, .* \/ HOW MANY \/ ALL \/ 4 SHARES FOR 0\.08 TXCH\. \/ BUY \/ SEE MINE$/);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / PARTLY SOLD / ACME · ACME · SOLD: 5 OF 20. THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. 3 DAYS LEFT / TAKE BACK');
+    expect(await ben.does('ALL')).toMatch(/ \/ 15 SHARES FOR 0\.3 TXCH\. \/ BUY \/ SEE MINE$/);
+    // Somebody else is faster while they think about it: fifteen less eleven is all that there is.
+    ben.type('HOW MANY', '5');
+    await ben.does('BUY');
+    expect(ben.buttons()).toContain('YES, BUY THEM');
+    const [{ text, give }] = [...chain.offers.values()];
+    expect(chain.trade('Cid', { op: 'take', text, give: { ...give, amount: 11_000 }, want: { amount: 11 * COIN / 50 }, fee: COIN })).toMatchObject({ ok: true });
+    chain.block();
+    await live(65);
+    expect(sees(ben)).toMatch(/^◂ BACK \/ 4 SHARES FOR 0\.08 TXCH \/ .* \/ PARTS \/ ONLY ALL AT ONCE \/ .* NONE OF THEM OPENS A DOOR, OR PAYS ANYTHING OUT\. \/ BUY \/ SEE MINE$/);
+    expect(await ben.does('BUY')).toMatch(/ \/ BUY 4 SHARES OF ACME FOR 0\.08 TXCH\? THE NETWORK TAKES 0\.0007 TXCH ON TOP\. \/ YES, BUY THEM \/ SEE MINE$/);
+
+    // Ann wants them back just then.
+    expect(await ann.does('TAKE BACK')).toMatch(/ \/ TAKE BACK THE REST, 4 SHARES OF ACME\? THAT TAKES 0\.0003 TXCH FOR THE NETWORK\. UNTIL CHIA HAS IT, IN SOME MINUTES, SOMEBODY CAN STILL BUY THEM\. \/ YES, TAKE THEM BACK$/);
+    expect(await ann.does('YES, TAKE THEM BACK')).toMatch(/ \/ ON ITS WAY \/ ACME · ACME · YOU TAKE THE REST BACK\. /);
+    await blocks(1);
+    await live(20);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / ON ITS WAY / ACME · ACME · YOU TAKE THE REST BACK. THAT TAKES SOME MINUTES.');
+    await blocks(6);
+    await live(20);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / TAKEN BACK / ACME · ACME · SOLD: 16 OF 20. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE. / OFF THIS LIST');
+    expect(ann.one.as(({ market }) => market.tradeNews())).toEqual([5, 11].map((n) => `📜 Somebody bought ${n} of your 20 shares of Acme for ${n / 50} TXCH. The test coins are in your wallet.`));
+    expect(sees(ben)).toMatch(/ \/ (THEY ARE IN YOUR WALLET\.|YOU PAID, AND THEY ARE ON THEIR WAY) .* \/ SEE MINE$/);
+    expect(await ben.does('SEE MINE')).toMatch(/^SHARES OF COMPANIES: \/ BOUGHT: 5 SHARES FOR 0\.1 TXCH \/ /);
+  });
+
+  it('what is left of theirs waits for the seller after its time, until they take it back', async () => {
+    await ann.does('SELL', 'I SELL SHARES');
+    await live(3);
+    ann.type('HOW MANY', '20');
+    ann.type('TEST COINS FOR EACH', '0.02');
+    await ann.does('ALSO IN PARTS', '1 DAY', 'LIST THEM', 'YES, SELL THEM');
+    await finds();
+    await ben.does('20 SHARES', 'BUY', 'YES, BUY THEM'); // (one, as nothing else is filled in)
+    await blocks(8);
+    await ben.does('◂ BACK', '19 SHARES');
+    ben.type('HOW MANY', '2');
+    // (These are on their way still, though the one is theirs for good.)
+    expect(await ben.does('BUY', 'YES, BUY THEM')).toMatch(/ \/ YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET\. THAT TAKES SOME MINUTES\. \/ SEE MINE$/);
+    await ben.does('SEE MINE');
+    await blocks(8);
+    await live(20);
+    expect(sees(ben).match(/BOUGHT: \d+ SHARES? FOR [\d.]+ TXCH \/ YOURS/g)).toEqual(['BOUGHT: 2 SHARES FOR 0.04 TXCH / YOURS', 'BOUGHT: 1 SHARE FOR 0.02 TXCH / YOURS']);
+    // One of the two goes off the list, and the other one stays.
+    expect(await ben.does('OFF THIS LIST')).toMatch(/^SHARES OF COMPANIES: \/ BOUGHT: 1 SHARE FOR 0\.02 TXCH \/ YOURS \//);
+    await skip(DAY + 11 * MINUTE);
+    await live(25);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / TIME IS UP / ACME · ACME · SOLD: 3 OF 20. TAKE THE REST BACK: UNTIL THEN IT HAS NO VOTE. / TAKE BACK');
+    expect(await ben.does('GOODS')).toBe('NOTHING IS LISTED. BE THE FIRST: PRESS SELL.');
+    expect(await ann.does('TAKE BACK')).toMatch(/ \/ TAKE BACK THE REST, 17 SHARES OF ACME\? THAT TAKES 0\.0003 TXCH FOR THE NETWORK\. \/ YES, TAKE THEM BACK$/);
+    expect(await ann.does('YES, TAKE THEM BACK')).toMatch(/ \/ ON ITS WAY \/ ACME · ACME · YOU TAKE THE REST BACK\. THAT TAKES SOME MINUTES\.$/);
+    await blocks(7);
+    await live(20);
+    expect(sees(ann)).toMatch(/ \/ TAKEN BACK \/ ACME · ACME · SOLD: 3 OF 20\. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
+  });
+
   it('one is told that somebody was faster, and can buy what never got through again', async () => {
     await sells(5, '0.02');
     await finds();
@@ -286,8 +437,7 @@ describe('at their desks', () => {
     await skip(40 * MINUTE);
     chain.block();
     await live(25);
-    expect(ben.buttons()).toContain('BUY');
-    expect(sees(ben)).toContain(' / YOU PAY AND HAVE THEM IN THE SAME MOMENT, ');
+    expect(sees(ben)).toMatch(/ \/ YOU PAY AND HAVE THEM IN THE SAME MOMENT, .* \/ BUY \/ BLOCK THEM$/);
     expect(await ben.does('BUY', 'YES, BUY THEM')).toContain('YOU PAID, AND THEY ARE ON THEIR WAY');
     await blocks(8);
     await live(20);
@@ -362,6 +512,21 @@ describe('at their desks', () => {
     await live(3);
     expect(sees(there)).toBe('SHARES OF COMPANIES: / 5 SHARES FOR 0.1 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT / TAKE BACK');
     expect(await there.does('TAKE BACK', 'YES, TAKE THEM BACK')).toMatch(/ON ITS WAY/);
+  });
+
+  it('what the wallet of their node sells is theirs, whoever they were as they put it up', async () => {
+    await sells(5, '0.02');
+    // (Ann plays in another browser, and is a new player there.)
+    const anna = await Trader.make('Anna');
+    anna.one.on(chain, 'Ann');
+    anna.open();
+    anna.one.as(({ books }) => books.lookFor(co));
+    await allMeet([ann.one, anna.one], co);
+    await live(5);
+    await anna.does('MINE');
+    await live(3);
+    expect(sees(anna)).toMatch(/^SHARES OF COMPANIES: \/ 5 SHARES FOR 0\.1 TXCH \/ OPEN \/ .* \/ TAKE BACK$/);
+    expect(await anna.does('GOODS', 'SHARES', 'ACME · ACME', '5 SHARES')).toMatch(/ \/ SELLER \/ ANN · KEY \w+ \/ .* \/ THESE ARE YOURS\. YOU CAN TAKE THEM BACK UNDER MINE\. \/ SEE MINE$/);
   });
 
   it('the seller hears on the page of their own what becomes of them', async () => {
@@ -487,6 +652,17 @@ describe('at their desks', () => {
     ]);
   });
 
+  it('SELL says at once what goods come to, whatever is pressed or filled in', async () => {
+    await ann.does('SELL', 'I LOOK FOR');
+    const says = (): string => sees(ann).split(' / ').slice(-2)[0];
+    const pays = (words: string): void => ann.one.as(() => [...ann.page.shown()].filter((one) => one.tagName === 'button' && one.textContent === words).at(-1)!.happens('click'));
+    const said = [() => {}, () => ann.press('O2'), () => pays('H2O'), () => ann.type('HOW MUCH', '5'), () => ann.type('PAY', '1.5')].map((step) => {
+      step();
+      return says();
+    });
+    expect(said).toEqual(['PICK WHAT YOU LOOK FOR.', 'PICK WHAT YOU GIVE FOR IT.', 'WHOLE NUMBERS ONLY, FROM 1 ON.', 'IT NEEDS A PLACE.', 'WHOLE NUMBERS ONLY, FROM 1 ON.']);
+  });
+
   it('SELL is about a listing that somebody changes, though it was about shares before', async () => {
     const place = { room: 'station-dvrykoic', roomName: "Ann's Vault", station: 'v4_ann', stationName: "Ann's Spa" };
     const { listOnBoard } = ann.one.game.market;
@@ -525,6 +701,7 @@ describe('at their desks', () => {
     expect(sees(ann)).toMatch(/: PAST PRICES \/ TEST COINS FOR ALL 100 SHARES \/ .* 5 SHARES FOR 0\.005 TXCH, WHICH IS 0\.1 · /);
     // What they had filled in is still there.
     expect(ann.one.as(() => ann.app.escape())).toBe(true);
+    expect(filledIn(ann, 'HOW MANY')).toBe('7');
     ann.type('TEST COINS FOR EACH', '0.01');
     expect(sees(ann)).toContain('7 SHARES FOR 0.07 TXCH');
     // …and nothing leads back to the prices from elsewhere, or to where they were opened.

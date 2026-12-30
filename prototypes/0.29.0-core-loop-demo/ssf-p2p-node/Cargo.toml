@@ -97,7 +97,10 @@ bip39 = { version = "2.2.2", optional = true, features = ["zeroize"] }
 # brings it), so nothing new is built.
 zeroize = "1.5"
 # Slice 4 (publish) + Slice 5 (resolve): spend construction and signing.
-chia-sdk-driver = { version = "0.39", optional = true }
+# `chip-0052` is Chia's standard for offers that several can take, each a part
+# of it (chia_offer/parts.rs). It is final, but the crate has it off by
+# default. It brings no other crate along.
+chia-sdk-driver = { version = "0.39", optional = true, features = ["chip-0052"] }
 chia-sdk-types = { version = "0.39", optional = true }
 # ⛓️ Only to name `ConsensusConstants` (chia_network.rs), which chia-sdk-types
 # hands out but does not re-export. Already in the graph through it.

@@ -1,7 +1,7 @@
-// Random stories of four players who sell each other shares of a company on the market's board, buy some, and take some back.
-// Meanwhile a node gives no answer now and then, something that was sent never arrives, blocks of Chia are undone, a page is
-// loaded again, days go by, and somebody loses their computer. In the end each player's list, their news, their wallet and
-// what they see for sale have to say what is so on the chain.
+// Random stories of four players who sell each other shares of a company on the market's board, all at once or in parts, buy
+// some, and take some back. Meanwhile a node gives no answer now and then, something that was sent never arrives, blocks of
+// Chia are undone, a page is loaded again, days go by, and somebody loses their computer. In the end each player's list,
+// their news, their wallet and what they see for sale have to say what is so on the chain.
 //
 // SHARES_RUNS=500 for more of them, SHARES_FROM=500 for others, SHARES_SEED=17 for one alone. One that comes out wrong is told.
 
@@ -9,10 +9,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OfferAsk } from './chiaOffers';
 import { Member, allMeet, readCode, toChia } from './companyTestKit';
 import type { Signed } from './market';
-import type { ForSale } from './marketShares';
+import { canBuy, type ForSale } from './marketShares';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import type { Deal, Standing } from './sharesHere';
-import { SharesChain, homeOf, type Offered } from './sharesTestKit';
+import { SharesChain, homeOf, isApart, leftOf } from './sharesTestKit';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.SHARES_RUNS ?? 24);
@@ -63,8 +63,6 @@ afterAll(() => {
   endGames();
 });
 
-const isThere = ({ taken, back }: Offered): boolean => !taken && back === undefined;
-
 /** What happened in all the stories: a kind of thing that never did isn't tested. */
 const did = new Map<string, number>();
 const note = (what: string): void => void did.set(what, (did.get(what) ?? 0) + 1);
@@ -84,6 +82,8 @@ class Story {
   readonly anew = new Set<string>();
   readonly lists = new Map<Member, Map<string, Told>>();
   readonly news = new Map<Member, string[]>();
+  /** What a new computer can find again of what was sold at the old one, by the ids of the offers. */
+  readonly rests = new Map<Member, Set<string>>();
   /** What the player at each computer is looking at. */
   private readonly looks = new Map<Member, { market: boolean; mine: boolean; wallet: boolean }>();
   private readonly told: string[] = [];
@@ -150,9 +150,9 @@ class Story {
         this.log(`${wallet} hears: ${text}`);
       }
       for (const deal of market.deals()) {
-        const [key, how] = [`${deal.text} ${deal.at}`, market.standing(deal)];
+        const [key, how] = [`${market.dealKey(deal)} ${deal.at}`, market.standing(deal)];
         const had = list.get(key);
-        if (had?.how !== how) this.log(`${wallet}: ${deal.k} ${deal.shares}, ${how}`);
+        if (had?.how !== how) this.log(`${wallet}: ${deal.k} ${deal.shares}${deal.left === undefined ? '' : ` (${deal.left} left)`}, ${how}`);
         // (What is over stays as it was.)
         if (had?.deal.over !== undefined) expect([deal, how], `${this}`).toEqual([had.deal, had.how]);
         list.set(key, { deal, how });
@@ -185,17 +185,19 @@ class Story {
     const free = this.freeOf(wallet);
     if (free < 1) return;
     const shares = 1 + this.under(Math.min(free, 25));
+    const least = shares > 1 && this.often(0.7) ? 1 + this.under(Math.floor(shares / 2)) : undefined;
     const [each, days] = [this.one([EACH, 1_300_000_000, 7 * EACH]), this.one([1, 1, 3])];
-    await this.does(wallet, `sells ${shares}`, 'make', (market) => market.sell(co, shares, each, days));
+    await this.does(wallet, `sells ${shares}${least ? `, ${least} at least` : ''}`, 'make', (market) => market.sell(co, shares, each, days, least));
   }
   private async buy(wallet: string): Promise<void> {
     const one = this.at.get(wallet)!;
     const sales = this.sales(one);
     if (!sales.length) return;
     const sale = this.one(sales);
-    const said = await this.does(wallet, `buys ${sale.shares}`, 'take', (market) => market.buy(sale));
+    const some = this.one(Array.from({ length: Math.ceil(sale.left) }, (_, i) => Math.min(i + 1, sale.left)).filter((n) => canBuy(n, sale)));
+    const said = await this.does(wallet, `buys ${some} of ${sale.left}`, 'take', (market) => market.buy(sale, some));
     // What it says of MINE is there.
-    if (said.includes('under MINE')) expect(one.as(({ market }) => market.standingNow().map(({ text }) => text)), `${this}`).toContain(sale.text);
+    if (said.includes('under MINE')) expect(one.as(({ market }) => market.standingNow().map(({ text }) => this.chain.offerOf(text)!.id)), `${this}`).toContain(this.chain.offerOf(sale.text)!.id);
   }
   private async takeBack(wallet: string): Promise<void> {
     const standing = this.at.get(wallet)!.as(({ market }) => market.standingNow());
@@ -203,25 +205,28 @@ class Story {
     const deal = this.one(standing);
     await this.does(wallet, `takes back ${deal.shares}`, 'back', (market) => market.takeBack(deal));
   }
-  /** Somebody buys with another program, from whoever it is. */
+  /** Somebody buys with another program, parts of a share as well, and from whoever it is. */
   private strange(): void {
     const [text, offer] = this.one([...this.chain.offers]) ?? [];
     if (!text) return;
-    const { give, want } = offer;
-    const done = this.chain.trade('Zed', { op: 'take', text, give, want, fee: 1e9 });
-    this.log(`somebody else buys ${give.amount / 1000}: ${done.ok ? 'on its way' : done.error}`);
+    const { give, want, least } = offer;
+    const amount = least === undefined ? give.amount : Math.min(give.amount, least + this.under(6_000));
+    const done = this.chain.trade('Zed', { op: 'take', text, give: { ...give, amount }, want: { amount: (amount * want.amount) / give.amount }, fee: 1e9 });
+    this.log(`somebody else buys ${amount / 1000} of ${give.amount / 1000}: ${done.ok ? 'on its way' : done.error}`);
     if (done.ok) note('strange');
   }
   private async lose(wallet: string): Promise<void> {
     const [old, fresh] = [this.at.get(wallet)!, this.spare.pop()];
     if (!fresh) return;
     old.as(() => old.game.market.closeBoard());
+    const apart = new Set([...this.chain.offers.values()].filter((one) => one.wallet === wallet && isApart(one)).map(({ id }) => id));
     this.chain.loseTexts(wallet);
     this.anew.add(wallet);
     this.sits(fresh, wallet);
+    this.rests.set(fresh, apart);
     this.looks.set(fresh, { market: false, mine: true, wallet: false });
-    this.log(`${wallet} loses the computer`);
-    note('lost');
+    this.log(`${wallet} loses the computer, and ${apart.size} lots with it`);
+    note(apart.size ? 'lost with lots' : 'lost');
     await this.live(5);
   }
 
@@ -252,11 +257,12 @@ class Story {
     } else if (dice < 87) {
       const text = this.one([...this.chain.offers.keys()]);
       if (text && this.chain.unknown.size < 2) {
-        this.log("the chain doesn't know the coins of one of them");
-        this.chain.unknown.add(text);
-        note('unknown');
+        const nothing = this.one([null, 'unknown' as const]);
+        this.log(nothing ? "the chain doesn't know the coins of one of them" : 'the chain gives no answer about one of them');
+        this.chain.unknown.set(text, nothing);
+        note(nothing ?? 'unanswered');
       } else {
-        this.log('it does');
+        this.log('the chain answers again');
         this.chain.unknown.clear();
       }
     } else if (dice < 89) await this.lose(wallet);
@@ -293,7 +299,7 @@ class Story {
   // ── What is so ──
 
   private freeOf(wallet: string): number {
-    const lie = [...this.chain.offers.values()].filter((one) => one.wallet === wallet && isThere(one) && one.ends * 1000 > Date.now() - 10 * MINUTE);
+    const lie = [...this.chain.offers.values()].filter((one) => one.wallet === wallet && !isApart(one) && one.back === undefined && leftOf(one) && one.ends * 1000 > Date.now() - 10 * MINUTE);
     return Math.floor((this.chain.held(asset, homeOf(wallet)) - lie.reduce((sum, { holds }) => sum + holds, 0)) / 1000);
   }
 
@@ -302,47 +308,58 @@ class Story {
     const [now, all] = [Date.now(), [...chain.offers.values()]];
     expect(chain.waits, `${this}`).toEqual([]);
     const because = (what: string): string => `${what}\n${this}`;
+    const left = ({ text }: Deal): number => leftOf(chain.offerOf(text)!) / 1000;
+    /** (A text that somebody's new computer wrote for what is left leads there, too.) */
+    const idOf = (text: string): string => chain.offerOf(text)!.id;
     for (const [wallet, one] of at) {
       const isFirst = !this.anew.has(wallet);
       const [sells, buys] = [[...lists.get(one)!.values()].filter(({ deal }) => deal.k === 'sells'), [...lists.get(one)!.values()].filter(({ deal }) => deal.k === 'buys')];
       // What they bought is theirs, and what they didn't get isn't.
-      const got = buys.filter(({ how }) => how === 'done').map(({ deal }) => deal.text).sort();
-      const has = all.filter(({ taken }) => taken?.by === wallet).map(({ text }) => text).sort();
+      const parts = all.flatMap(({ id, parts: some }) => some.filter(({ by }) => by === wallet).map(({ amount, coin }) => ({ id, amount, coin })));
+      const got = buys.filter(({ how }) => how === 'done').map(({ deal }) => `${idOf(deal.text)} ${Math.round(deal.shares * 1000)}`).sort();
+      const has = parts.map(({ id, amount }) => `${id} ${amount}`).sort();
       if (isFirst) expect(got, because(`${wallet} has bought`)).toEqual(has);
-      else expect(got.filter((text, i) => !has.includes(text) || got[i + 1] === text), because(`${wallet} has bought`)).toEqual([]);
+      else for (const [i, what] of got.entries()) expect(has.filter((each) => each === what).length, because(`${wallet} has bought`)).toBeGreaterThanOrEqual(got.slice(0, i + 1).filter((each) => each === what).length);
       const last = one.as(({ market }) => market.deals().filter((deal) => deal.k === 'buys').map((deal) => market.standing(deal)));
       expect(last.filter((how) => how !== 'done' && how !== 'lost'), because(`${wallet} still waits`)).toEqual([]);
       // What they sell is there, as it is.
-      if (isFirst) for (const { text, give } of all.filter((offer) => offer.wallet === wallet && isThere(offer) && offer.ends * 1000 > now)) {
-        expect(sells.filter(({ deal }) => deal.text === text).length, because(`${wallet} sells ${give.amount / 1000}`)).toBe(1);
+      const own = all.filter((offer) => offer.wallet === wallet && (isFirst || this.rests.get(one)!.has(offer.id)));
+      for (const offer of own) {
+        const [mine, isOpen] = [sells.filter(({ deal }) => idOf(deal.text) === offer.id), leftOf(offer) > 0 && offer.back === undefined];
+        if (isOpen && (offer.ends * 1000 > now || isApart(offer))) expect(mine.length, because(`${wallet} sells ${offer.give.amount / 1000}`)).toBe(1);
       }
       let sold = 0;
       for (const { deal, how } of sells) {
-        const { taken, back, ends } = chain.offers.get(deal.text)!;
-        const time = ends * 1000 + 10 * MINUTE - now;
-        if (taken) sold += deal.shares;
+        const offer = all.find(({ id }) => id === idOf(deal.text))!;
+        const [rest, time] = [leftOf(offer), offer.ends * 1000 + 10 * MINUTE - now];
+        sold += (offer.give.amount - rest) / 1000;
         if (Math.abs(time) < MINUTE) continue;
-        expect(taken ? ['done'] : back !== undefined ? ['back', 'ended'] : time > 0 ? ['open'] : ['ended'], because(`${wallet} sells ${deal.shares}: ${how}`)).toContain(how);
+        const so = !rest ? ['done'] : offer.back !== undefined ? (offer.parts.length ? ['back'] : ['back', 'ended']) : time > 0 ? ['open'] : isApart(offer) ? ['rest'] : ['ended'];
+        expect(so, because(`${wallet} sells ${deal.shares}: ${how}`)).toContain(how);
+        if (deal.least !== undefined && so[0] !== 'back') expect(deal.left, because(`${wallet} sells ${deal.shares}`)).toBe(rest / 1000);
       }
       // They were told of each thing once.
       const told = (words: RegExp): RegExpMatchArray[] => news.get(one)!.flatMap((text) => [...text.matchAll(words)]);
       expect(told(/ that you bought (is|are) in your wallet/g).length, because(`${wallet} is told what came`)).toBe(got.length);
       expect(told(/^📜 You did not get the /g).length, because(`${wallet} is told what didn't come`)).toBe(buys.filter(({ how, deal }) => how === 'lost' && deal.over !== undefined).length);
-      expect(told(/^📜 Somebody bought your (\d+) shares? of Acme for /g).reduce((sum, [, shares]) => sum + Number(shares), 0), because(`${wallet} is told what was sold`)).toBe(sold);
+      const shares = told(/^📜 (?:Somebody bought )?(?:(\d+(?:\.\d+)?) of )?your (\d+) shares? of Acme (?:for|were)/gi).reduce((sum, [, some, most]) => sum + Number(some ?? most), 0);
+      expect(shares, because(`${wallet} is told what was sold`)).toBeCloseTo(sold, 6);
       // What is in their wallet.
-      expect(one.as(({ market }) => market.sharesStock())?.[0]?.units ?? 0, because(`${wallet} has`)).toBe(chain.held(asset, homeOf(wallet)));
+      const stock = one.as(({ market }) => market.sharesStock());
+      expect((stock?.[0]?.units ?? 0) >= 1000 ? stock![0].units : 0, because(`${wallet} has`)).toBe(chain.held(asset, homeOf(wallet)) >= 1000 ? chain.held(asset, homeOf(wallet)) : 0);
       // What they see for sale is what can be bought, each once.
-      const listed = new Set(([...one.game.entries.values()] as (Signed & { shares?: { text: string } })[]).flatMap(({ shares: is }) => (is ? [is.text] : [])));
-      const open = all.filter((offer) => isThere(offer) && offer.ends * 1000 > now + 3 * MINUTE && listed.has(offer.text));
+      const listed = new Set(([...one.game.entries.values()] as (Signed & { shares?: { text: string } })[]).flatMap(({ shares: is }) => (is ? [idOf(is.text)] : [])));
+      const open = all.filter((offer) => leftOf(offer) >= (offer.least ?? 1) && offer.back === undefined && offer.ends * 1000 > now + 3 * MINUTE && listed.has(offer.id));
       const seen = this.sales(one).filter(({ until }) => until > now + 3 * MINUTE);
-      expect(seen.map(({ text }) => text).sort(), because(`${wallet} sees`)).toEqual(open.map(({ text }) => text).sort());
+      expect(seen.map(({ text, left }) => `${idOf(text)} ${left}`).sort(), because(`${wallet} sees`)).toEqual(open.map((offer) => `${offer.id} ${leftOf(offer) / 1000}`).sort());
       // …and what they have for sale is there, unless they wanted it back.
-      for (const { deal, how } of sells) if (how === 'open' && !deal.back && deal.until > now + 3 * MINUTE) expect([...listed], because(`${wallet} has ${deal.shares} for sale`)).toContain(deal.text);
+      for (const { deal, how } of sells) if (how === 'open' && !deal.back && deal.until > now + 3 * MINUTE && left(deal) >= (deal.least ?? 1)) expect([...listed], because(`${wallet} has ${deal.shares} for sale`)).toContain(idOf(deal.text));
     }
     // No share is lost, and none came from nowhere.
     const homes = [...WALLETS, 'Zed'].map((wallet) => chain.held(asset, homeOf(wallet)));
+    const lots = all.filter(isApart).map(leftOf);
     expect(homes.filter((units) => units < 0), `${this}`).toEqual([]);
-    expect(homes.reduce((sum, units) => sum + units, 0), `${this}`).toBe(100_000);
+    expect([...homes, ...lots].reduce((sum, units) => sum + units, 0), `${this}`).toBe(100_000);
   }
   /** Much later their games still know whose shares those are that are in their wallets, also where its book doesn't say that
    *  they are theirs. */
@@ -352,7 +369,7 @@ class Story {
     for (const [wallet, one] of this.at) {
       const units = this.chain.held(asset, homeOf(wallet));
       if (!units) continue;
-      expect(one.as(({ market }) => market.sharesStock()?.map(({ company }) => company.name)), `${wallet} has ${units / 1000} shares\n${this}`).toEqual(['Acme']);
+      expect(one.as(({ market }) => market.sharesStock()?.map(({ company }) => company.name)), `${wallet} has ${units / 1000} shares\n${this}`).toEqual(units < 1000 ? [] : ['Acme']);
       if (!one.as(({ books }) => books.myCompanies().length)) note('knows them still');
     }
   }
@@ -373,6 +390,6 @@ describe('players who sell each other shares', () => {
     });
   }
   it.runIf(seeds.length >= 24)('went through all that there is to go through', () => {
-    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unknown', 'lost', 'knows them still'].filter((what) => !did.get(what))).toEqual([]);
+    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unanswered', 'unknown', 'lost', 'lost with lots', 'knows them still'].filter((what) => !did.get(what))).toEqual([]);
   });
 });

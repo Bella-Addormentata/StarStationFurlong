@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use chia_consensus::owned_conditions::OwnedSpendBundleConditions;
 use chia_consensus::spendbundle_validation::{get_flags_for_height_and_constants, validate_clvm_and_signature};
@@ -18,6 +19,10 @@ const T11: ChiaNet = ChiaNet::Testnet11;
 
 /// How long a block takes here, seconds.
 pub(crate) const BLOCK_SECS: u64 = 50;
+
+/// The block that everything begins with. The test network is past its forks
+/// there.
+const FIRST: u32 = 6_000_000;
 
 /// What coins are asked for by.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,13 +42,19 @@ struct State {
     hints: HashMap<Bytes32, Bytes32>,
     spends: HashMap<Bytes32, PuzzleAndSolution>,
     mempool: Vec<SpendBundle>,
+    /// What was in the blocks since the first one, and in which.
+    settled: Vec<(u32, SpendBundle)>,
     /// Bundles that lost to one in the mempool. A full node keeps such a one
     /// and tries it again after the next block (its "conflict cache").
     queued: Vec<SpendBundle>,
     given: u32,
-    /// How many questions about one spend were asked.
+    /// How many questions about one spend were asked…
     asked: usize,
+    /// …and how many for a list of coins.
+    lists: usize,
     silent: bool,
+    /// Nobody says whether a spend that was sent is still good.
+    vague: bool,
     lost: bool,
     turned_away: Option<&'static str>,
     cut_short: Vec<By>,
@@ -60,10 +71,9 @@ struct State {
 pub(crate) struct Ledger(Mutex<State>);
 
 impl Ledger {
-    /// An empty chain at a height where the test network is past its forks,
-    /// whose time is now.
+    /// An empty chain whose time is now.
     pub(crate) fn new() -> Self {
-        Self(Mutex::new(State { height: 6_000_000, time: crate::chia_resolve::unix_now(), ..State::default() }))
+        Self(Mutex::new(State { height: FIRST, time: crate::chia_resolve::unix_now(), ..State::default() }))
     }
 
     pub(crate) fn height(&self) -> u32 {
@@ -72,6 +82,11 @@ impl Ledger {
 
     pub(crate) fn time(&self) -> u64 {
         self.0.lock().unwrap().time
+    }
+
+    /// How much of it went by since the first block.
+    pub(crate) fn went_by(&self) -> Duration {
+        Duration::from_secs(u64::from(self.height() - FIRST) * BLOCK_SECS)
     }
 
     /// A coin out of nowhere, as farming makes one.
@@ -94,6 +109,8 @@ impl Ledger {
             // (By the block before, as the chain does.)
             if let Ok(found) = state.judge(&bundle) {
                 state.settle(&bundle, &found);
+                let at = state.height + 1;
+                state.settled.push((at, bundle));
             }
         }
         state.height += 1;
@@ -105,6 +122,27 @@ impl Ledger {
         }
         state.height += more;
         state.time += u64::from(more) * BLOCK_SECS;
+    }
+
+    /// The latest `blocks` are undone, and a longer chain goes on from the one
+    /// before them, by a block that nothing is in. What was in them waits
+    /// again; `forgotten`, only whoever sent it still has it.
+    pub(crate) fn undo(&self, blocks: u32, forgotten: bool) {
+        let mut state = self.0.lock().unwrap();
+        let State { height, time, coins, hints, spends, mempool, settled, .. } = &mut *state;
+        let last = height.saturating_sub(blocks).max(FIRST);
+        coins.retain(|_, r| r.confirmed_block_index <= last);
+        for record in coins.values_mut().filter(|r| r.spent_block_index > last) {
+            (record.spent, record.spent_block_index) = (false, 0);
+        }
+        spends.retain(|id, _| coins.get(id).is_some_and(|r| r.spent));
+        hints.retain(|id, _| coins.contains_key(id));
+        let undone = settled.split_off(settled.partition_point(|(at, _)| *at <= last));
+        if !forgotten {
+            mempool.splice(..0, undone.into_iter().map(|(_, bundle)| bundle));
+        }
+        *height += 1;
+        *time += BLOCK_SECS;
     }
 
     /// Let `secs` go by.
@@ -142,8 +180,18 @@ impl Ledger {
         self.0.lock().unwrap().asked
     }
 
+    pub(crate) fn lists(&self) -> usize {
+        self.0.lock().unwrap().lists
+    }
+
     pub(crate) fn go_silent(&self, silent: bool) {
         self.0.lock().unwrap().silent = silent;
+    }
+
+    /// Say nothing to whoever asks if a spend can still land. What the chain
+    /// has can be asked as ever.
+    pub(crate) fn be_vague(&self, vague: bool) {
+        self.0.lock().unwrap().vague = vague;
     }
 
     /// Take the next spend that is sent, and say nothing.
@@ -247,7 +295,8 @@ impl Ledger {
     }
 
     fn listing(&self, by: By, include_spent: bool, wanted: impl Fn(&CoinRecord) -> bool) -> Result<CoinListing, ChainError> {
-        let state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap();
+        state.lists += 1;
         if state.silent {
             return Err(silence());
         }
@@ -274,7 +323,7 @@ impl State {
     fn judge(&self, bundle: &SpendBundle) -> Result<OwnedSpendBundleConditions, String> {
         let constants = T11.constants();
         let flags = get_flags_for_height_and_constants(self.height, constants);
-        let (found, _) = validate_clvm_and_signature(bundle, constants.max_block_cost_clvm, constants, flags, std::time::Duration::from_secs(20)).map_err(|e| format!("{e:?}"))?;
+        let (found, _) = validate_clvm_and_signature(bundle, constants.max_block_cost_clvm, constants, flags, Duration::from_secs(20)).map_err(|e| format!("{e:?}"))?;
         let made: Vec<Bytes32> = found.spends.iter().flat_map(|s| s.create_coin.iter().map(|(to, amount, _)| Coin::new(s.coin_id, *to, *amount).coin_id())).collect();
         for spend in &found.spends {
             match self.coins.get(&spend.coin_id) {
@@ -387,7 +436,11 @@ impl ChainAccess for Ledger {
     }
 
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
-        let live = if self.0.lock().unwrap().silent { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
+        let says_nothing = {
+            let state = self.0.lock().unwrap();
+            state.silent || state.vague
+        };
+        let live = if says_nothing { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
         async move { live }
     }
 

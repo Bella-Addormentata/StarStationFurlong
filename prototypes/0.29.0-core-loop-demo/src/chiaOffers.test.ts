@@ -29,6 +29,26 @@ describe('an answer of the node\'s about a trade', () => {
     expect(read({ op: 'make', ok: false, why: 'a new one', error: 'odd' })).toEqual({ ok: false, why: 'refused', error: 'odd' });
   });
 
+  it('says of a lot how much is left of it, and who bought some', () => {
+    const [lot, read_] = [{ ...terms, least: 1_000 }, { ...trade, least: 1_000 }];
+    expect(read({ op: 'make', ok: true, holds: 3_000, offer: { id: ID, ...lot, own: true, text: 'partial1q' } })?.offer).toEqual({ id: ID, ...read_, own: true, text: 'partial1q' });
+    expect(read({ op: 'check', ok: true, offer: { id: ID, ...lot, fee: 700, left: 2_000, cost: 20_000_000_000 } })?.offer).toEqual({ id: ID, ...read_, own: false, fee: 700, left: 2_000, cost: 20_000_000_000 });
+    expect(read({ op: 'take', ok: true, sent: { coin: ID, asset: ID, amount: 1_000, fee: 700, after: 0 } })?.sent).toEqual({ asset: ID, amount: 1_000, fee: 700, coin: ID, after: 0 });
+    const parts = [{ amount: 1_000, cost: 5, height: 7 }, { amount: 1_500, cost: 6, height: 9, landing: true, coin: ID }];
+    const seen = (over: object): unknown => read({ op: 'look', ok: true, seen: [{ id: ID, word: 'open', ...lot, left: 500, parts, ...over }] })?.seen?.[0];
+    const said = { id: ID, word: 'open', moving: false, got: false, ...read_, left: 500, parts: [{ amount: 1_000, cost: 5, landing: false }, { amount: 1_500, cost: 6, landing: true, coin: ID }] };
+    expect(seen({})).toEqual(said);
+    expect(seen({ apart: ID, got: true, moving: true })).toEqual({ ...said, apart: ID, got: true, moving: true });
+    expect(seen({ left: 0, parts: [], word: 'back' })).toMatchObject({ left: 0, parts: [], word: 'back' });
+    // (What an older node says of it is not enough, and nothing is made up.)
+    for (const over of [{ left: undefined }, { left: -1 }, { parts: undefined }, { parts: 'x' }, { parts: [{ amount: 1 }] }, { parts: [{ cost: 1 }] }, { parts: [...parts, { amount: 1, cost: 'x' }] }, { least: 'x' }]) expect([over, seen(over)]).toEqual([over, undefined]);
+    expect(seen({ apart: true, parts: [{ ...parts[0], landing: 'yes', coin: 7 }] })).toEqual({ ...said, parts: [{ amount: 1_000, cost: 5, landing: false }] });
+    expect(read({ ok: true, offer: { id: ID, ...terms, least: 1.5 } })).toEqual({ ok: true });
+    expect(read({ op: 'check', ok: true, offer: { id: ID, ...lot, fee: 700, left: -1, cost: 'x' } })?.offer).toEqual({ id: ID, ...read_, own: false, fee: 700 });
+    // (Which part it is and how many there were before say something only together.)
+    for (const over of [{ coin: ID }, { after: 0 }, { coin: 7, after: 0 }, { coin: ID, after: -1 }]) expect([over, read({ op: 'take', ok: true, sent: { ...give, fee: 700, ...over } })?.sent]).toEqual([over, { ...give, fee: 700 }]);
+  });
+
   it('is left out where a part of it is something else, and never half read', () => {
     const odd = [{ id: 7 }, { give: undefined }, { want: { amount: -1 } }, { want: { amount: 1, asset: 7 } }, { give: { asset: ID, amount: 1.5 } }, { ends: 'now' }, { ends: null }];
     const bad: object[] = [
@@ -84,7 +104,8 @@ describe('a question to it', () => {
     });
     await askOffers({ op: 'weigh', give, want, ends: 1_700_000_000_999 });
     await askOffers({ op: 'make', give, want, ends: 1_700_000_000_000, holds: 3_000 });
-    expect(asked).toEqual([{ op: 'weigh', ...terms }, { op: 'make', ...terms, holds: 3_000 }]);
+    await askOffers({ op: 'weigh', give, want, ends: 1_700_000_000_000, least: 1_000 });
+    expect(asked).toEqual([{ op: 'weigh', ...terms }, { op: 'make', ...terms, holds: 3_000 }, { op: 'weigh', ...terms, least: 1_000 }]);
   });
 });
 
@@ -105,6 +126,7 @@ describe('the words', () => {
     expect(words('gone', 'back')).toBe('That is over.');
     expect(words('refused', 'offer', { error: '32 offers of yours stand already' })).toBe('32 offers of yours stand already.');
     expect(words('taken', 'offer')).toBe('It was refused.');
+    expect([words('fewer', 'buy', { reach: 8_000 }), words('fewer', 'buy', { reach: 1_000 })]).toEqual(['8 shares are left by now. Look at it again.', '1 share is left by now. Look at it again.']);
     for (const why of ['mainnet', 'chain', 'silent'] as const) expect(new Set(each(why, { error: 'x' })).size).toBe(1);
   });
 });

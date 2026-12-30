@@ -284,7 +284,7 @@ describe('shares on Chia', () => {
     await skip(20_000);
     await meet();
     expect(ann.says()).toBe('');
-    expect(part(ann, 'SHARES')).toMatch(/ 64 👤 Ben \S+ 35 👛 in wallets that nobody has shown here 1 /);
+    expect(part(ann, 'SHARES')).toMatch(/ 64 👤 Ben \S+ 35 👛 in wallets that nobody has shown here, or for sale in parts 1 /);
     dee.member.as(({ books }) => books.lookFor(co));
     await allMeet([ann.member, dee.member], co);
     dee.tap('Acme');
