@@ -11,17 +11,23 @@ use chia_protocol::{Bytes32, Coin};
 use chia_sdk_driver::PartialOffer;
 use futures_util::future::join_all;
 
-use super::desk::{chain_silent, costs_more, sides, told, Desk, Refused, TAKE_SECS};
+use super::desk::{chain_silent, costs_more, is_deep, listed, sides, told, Desk, Refused, TAKE_SECS};
 use super::form::{Purse, Side};
-use super::parts::{Lot, Step, LOT_FEE};
+use super::kept::Own;
+use super::parts::{own_coin, written_again, Lot, Step, LOT_FEE};
 use super::*;
-use crate::chia_chain::ChainAccess;
+use crate::chia_chain::{ChainAccess, CoinRecord};
 use crate::chia_faucet::records_named;
 use crate::chia_publish::{our_puzzle_hash, ParkedInput};
 use crate::chia_resolve::{created_coins, fetch_coin_spend};
 
 /// How many lots are followed at the same time.
 const AT_ONCE: usize = 8;
+
+/// How many coins are looked into at one go that a forgotten lot may have
+/// begun in. Anybody can have such coins listed under any address. Those that
+/// were looked into are remembered, so the next look gets further.
+pub(super) const MOST_SOUGHT: usize = 64;
 
 /// Where the units of a lot lie that were not sold yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +168,59 @@ impl Desk<'_> {
         })
     }
 
+    /// Find what is left of lots of `wallet`'s that the book does not know:
+    /// they were made with the same 24 words on another computer, or the file
+    /// with their texts is gone. The chain leads there: the coin that a lot
+    /// began in is listed under its seller's address, and what is left lies
+    /// where that one did. Looked for in every run, until all of that was seen
+    /// once.
+    pub(super) async fn find_lots(&self, client: &impl ChainAccess, wallet: &SecretKey) -> Result<(), Refused> {
+        let us = our_puzzle_hash(wallet);
+        if self.book.is_searched(us) {
+            return Ok(());
+        }
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        let (records, _) = listed(peak, |cursor| client.coin_records_by_hint(us, None, true, cursor)).await?;
+        let known: Vec<Coin> = self.book.own().iter().filter(|own| own.lot).filter_map(|own| Lot::read(&own.text).ok()).map(|lot| lot.first.coin).collect();
+        // (The first sale was in the same block. What else comes to a wallet
+        // lies there for a while.)
+        let is_it = |r: &CoinRecord| r.spent && r.spent_block_index == r.confirmed_block_index && r.coin.puzzle_hash != us;
+        let mut firsts: Vec<CoinRecord> = records.into_iter().filter(|r| is_it(r) && !known.contains(&r.coin) && !self.book.is_sought(&r.coin.coin_id())).collect();
+        firsts.sort_by_key(|r| (std::cmp::Reverse(r.confirmed_block_index), r.coin.coin_id()));
+        for some in firsts[..firsts.len().min(MOST_SOUGHT)].chunks(AT_ONCE) {
+            for (first, lot) in some.iter().zip(join_all(some.iter().map(|first| self.lot_again(client, wallet, first))).await) {
+                self.book.found(lot?, first.coin.coin_id());
+            }
+        }
+        if firsts.len() <= MOST_SOUGHT {
+            self.book.searched(us);
+        }
+        Ok(())
+    }
+
+    /// The lot of `wallet`'s that began in the coin `first`, if it is one and
+    /// something is left of it.
+    async fn lot_again(&self, client: &impl ChainAccess, wallet: &SecretKey, first: &CoinRecord) -> Result<Option<Own>, Refused> {
+        let (coin, height) = (first.coin, first.spent_block_index);
+        let (there, partial) = listed(height, |cursor| client.coin_records_by_puzzle_hash(coin.puzzle_hash, 0, true, cursor)).await?;
+        if !partial && there.iter().all(|r| r.spent) {
+            return Ok(None);
+        }
+        let Some(first) = own_coin(coin, &self.spend(client, coin.coin_id(), height).await?, our_puzzle_hash(wallet)) else {
+            return Ok(None);
+        };
+        let (records, _) = records_named(client, vec![coin.parent_coin_info]).await.map_err(chain_silent)?;
+        let lead = records.get(&coin.parent_coin_info).ok_or_else(|| chain_silent("a coin is missing"))?.coin;
+        let spend = self.spend(client, lead.coin_id(), height).await?;
+        // (One that somebody else made out of their coins is not this
+        // wallet's, whomever it pays.)
+        let Some((text, lot)) = written_again(&first, lead, &spend).and_then(|text| Lot::read(&text).map(|lot| (text, lot))).ok().filter(|(_, lot)| lot.is_of(wallet)) else {
+            return Ok(None);
+        };
+        let (trail, _) = self.follow(client, &lot).await?;
+        Ok(matches!(trail.at, At::Apart(..)).then(|| Own { text, coins: Vec::new(), ends: lot.ends, lot: true }))
+    }
+
     /// The lot's own coin if it is there, and how many units are left. `Err`
     /// unless some can still be bought.
     async fn standing_lot(&self, client: &impl ChainAccess, lot: &Lot) -> Result<(Option<PartialOffer>, u64), Refused> {
@@ -184,9 +243,12 @@ impl Desk<'_> {
     /// what is left home.
     pub(super) async fn check_lot(&self, client: &impl ChainAccess, req: &OfferRequest) -> Result<OfferRead, Refused> {
         let lot = Lot::read(&req.text)?;
-        let peak = client.peak_height().await.map_err(chain_silent)?;
-        lot.tried(self.net, peak)?;
         let own = self.wallet.is_some_and(|wallet| lot.is_of(wallet));
+        // (Nobody buys from their own, and the text of one that was found
+        // again is not signed.)
+        if !own {
+            lot.tried(self.net, client.peak_height().await.map_err(chain_silent)?)?;
+        }
         let read = OfferRead { id: lot.id.clone(), terms: lot.terms(), own, text: None, fee: None, left: None, cost: None };
         if let (Some(wallet), true) = (self.wallet, own) {
             let (trail, _) = self.follow(client, &lot).await?;
@@ -350,12 +412,4 @@ fn ensure_part(lot: &Lot, units: u64, left: u64) -> Result<(), Refused> {
     }
     let words = if units > left { format!("only {left} are left") } else { format!("of the {left} that are left, that would leave fewer than the {} that a buyer has to take", lot.least) };
     Err(Refused { why: OfferWhy::Fewer, reach: Some(left), words })
-}
-
-/// How deep something lies in the chain before it is remembered: no block that
-/// deep is ever taken back.
-const KEPT_BLOCKS: u32 = 32;
-
-fn is_deep(height: u32, judged: u32) -> bool {
-    judged >= height.saturating_add(KEPT_BLOCKS)
 }

@@ -3,6 +3,7 @@
 //! what became of them.
 
 use std::collections::HashMap;
+use std::future::Future;
 
 use anyhow::Result;
 use chia_bls::SecretKey;
@@ -15,10 +16,18 @@ use super::form::{called_back, ensure_trade, made, Offered, Purse, Side, COIN_FE
 use super::kept::{Book, Own, MAX_STANDING};
 use super::parts::Lot;
 use super::*;
-use crate::chia_chain::{ChainAccess, CoinRecord};
-use crate::chia_faucet::{give_reach, pick_give_coins, records_named, unspent_at, wallet_view_on, FaucetCoin, WalletView};
+use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords};
+use crate::chia_faucet::{give_reach, pick_give_coins, records_named, unspent_at, wallet_view_on, FaucetCoin, WalletView, MAX_FAUCET_PAGES};
 use crate::chia_publish::{our_puzzle_hash, push_parked_with, refusal_names, refusal_waits, ParkedInput, Payer, PushError, WalletLease};
 use crate::chia_resolve::{created_coins, fetch_coin_spend, LeaseWord};
+
+/// How deep in the chain something lies before it is remembered: no block that
+/// deep is ever taken back.
+const KEPT_BLOCKS: u32 = 32;
+
+pub(crate) fn is_deep(height: u32, peak: u32) -> bool {
+    peak >= height.saturating_add(KEPT_BLOCKS)
+}
 
 /// How long an offer still has to stand to be taken: a spend that goes out
 /// now is in a block a minute or so later.
@@ -431,7 +440,9 @@ impl Desk<'_> {
             return Ok(read.iter().map(|offered| offered.as_ref().and_then(|_| seen.next())).collect());
         }
         // (The book is read with the wallet, and would be empty without.)
-        self.wallet()?;
+        let wallet = self.wallet()?;
+        // (What this does not find now, it looks for again the next time.)
+        let _ = self.find_lots(client, wallet).await;
         let (mut texts, mut offers) = (Vec::new(), Vec::new());
         for own in self.book.own() {
             if let Some(offered) = Said::read(&own.text) {
@@ -646,6 +657,34 @@ pub(crate) fn whole(partial: bool) -> Result<(), Refused> {
         return Err(chain_silent("the chain gave only a part of its answer"));
     }
     Ok(())
+}
+
+pub(crate) const NOT_YET: &str = "the chain's nodes have not come to that block yet";
+
+/// A list of coins as of the block at `at` or a later one, all its pages
+/// together, and whether some may be missing in it.
+pub(crate) async fn listed<F>(at: u32, page: impl Fn(Option<String>) -> F) -> Result<(Vec<CoinRecord>, bool), Refused>
+where
+    F: Future<Output = Result<CoinListing, ChainError>>,
+{
+    let mut gathered = PagedRecords::default();
+    let mut cursor = None;
+    let mut partial = true;
+    for _ in 0..MAX_FAUCET_PAGES {
+        let page = page(cursor.take()).await.map_err(chain_silent)?;
+        if page.judged_at.is_some_and(|judged| judged < at) {
+            return Err(chain_silent(NOT_YET));
+        }
+        gathered.fold(page.records);
+        match page.next_cursor {
+            Some(next) if page.truncated => cursor = Some(next),
+            _ => {
+                partial = page.truncated;
+                break;
+            }
+        }
+    }
+    Ok((gathered.into_records(), partial))
 }
 
 /// An offer's terms for an answer.

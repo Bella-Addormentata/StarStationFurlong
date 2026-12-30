@@ -3,7 +3,6 @@
 //! and sending some of them on.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::future::Future;
 use std::hash::Hash;
 use std::sync::{LazyLock, Mutex};
 
@@ -18,9 +17,9 @@ use super::founding::{code_of, made_by, Founded, Making, Plan, ALL_UNITS};
 use super::marks::{self, named, under_code, under_company, under_line, Mark, Word, MARKS_LIE_AT};
 use super::proof;
 use super::*;
-use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
-use crate::chia_faucet::{records_from, records_named, MAX_FAUCET_PAGES};
-use crate::chia_offer::desk::{chain_silent, told, whole, Desk, Refused, MAX_UNIT_COINS};
+use crate::chia_chain::{ChainAccess, CoinRecord, PuzzleAndSolution};
+use crate::chia_faucet::{records_from, records_named};
+use crate::chia_offer::desk::{chain_silent, is_deep, listed, told, whole, Desk, Refused, MAX_UNIT_COINS, NOT_YET};
 use crate::chia_offer::form::{counter, ensure_pays, handed_over, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
@@ -28,14 +27,6 @@ use crate::chia_publish::{our_puzzle_hash, ParkedInput};
 use crate::chia_resolve::{fetch_coin_spend, parse_hex32};
 use crate::chia_wallet::{address_to_puzzle_hash, receive_address};
 use crate::house_bytes::b64url;
-
-/// How deep in the chain something lies before it is remembered: no block that
-/// deep is ever taken back.
-const KEPT_BLOCKS: u32 = 32;
-
-fn is_deep(height: u32, peak: u32) -> bool {
-    peak >= height.saturating_add(KEPT_BLOCKS)
-}
 
 /// How many marks are read for one question. Anybody can leave some under any
 /// name, and each takes a few questions of its own. Those that were read are
@@ -723,8 +714,6 @@ struct Parcel {
     inputs: Vec<ParkedInput>,
 }
 
-const NOT_YET: &str = "the chain's nodes have not come to that block yet";
-
 /// Those of `coins` that are units, by what [`Shares::real`] found, or why that
 /// cannot be told of all of them yet.
 fn units_in<'a>(coins: &'a [CoinRecord], real: &HashMap<Bytes32, bool>) -> Result<Vec<&'a CoinRecord>, String> {
@@ -737,32 +726,6 @@ fn units_in<'a>(coins: &'a [CoinRecord], real: &HashMap<Bytes32, bool>) -> Resul
         }
     }
     Ok(units)
-}
-
-/// A list of coins as of the block at `at` or a later one, all its pages
-/// together, and whether some may be missing in it.
-async fn listed<F>(at: u32, page: impl Fn(Option<String>) -> F) -> Result<(Vec<CoinRecord>, bool), Refused>
-where
-    F: Future<Output = Result<CoinListing, ChainError>>,
-{
-    let mut gathered = PagedRecords::default();
-    let mut cursor = None;
-    let mut partial = true;
-    for _ in 0..MAX_FAUCET_PAGES {
-        let page = page(cursor.take()).await.map_err(chain_silent)?;
-        if page.judged_at.is_some_and(|judged| judged < at) {
-            return Err(chain_silent(NOT_YET));
-        }
-        gathered.fold(page.records);
-        match page.next_cursor {
-            Some(next) if page.truncated => cursor = Some(next),
-            _ => {
-                partial = page.truncated;
-                break;
-            }
-        }
-    }
-    Ok((gathered.into_records(), partial))
 }
 
 /// Where on the chain units of `asset` lie that belong to the address `home`.

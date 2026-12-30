@@ -20,8 +20,8 @@
 //! Reading is as strict as for other offers (form.rs).
 
 use anyhow::{anyhow, bail, ensure, Result};
-use chia_bls::SecretKey;
-use chia_protocol::{Bytes32, Coin, SpendBundle};
+use chia_bls::{SecretKey, Signature};
+use chia_protocol::{Bytes32, Coin, CoinSpend, SpendBundle};
 use chia_puzzle_types::DeriveSynthetic;
 use chia_sdk_driver::{
     Action, PartialOffer, PartialOfferAsset, PartialOfferBundle, PartialOfferInfo, Puzzle, SpendContext, SpendWithConditions,
@@ -136,6 +136,26 @@ fn purchase(coin: Coin, spend: &PuzzleAndSolution) -> Result<Option<(PartialOffe
     let puzzle = Puzzle::parse(&ctx, reveal);
     ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == coin.puzzle_hash, "that is the spend of another coin");
     Ok(PartialOffer::parse(&ctx, coin, puzzle, solution, Some(PartialOfferAsset::Xch))?)
+}
+
+/// The coin of a lot of units that the spend `spend` of `coin` bought from, if
+/// it was one, and the rest goes to `seller`.
+pub(super) fn own_coin(coin: Coin, spend: &PuzzleAndSolution, seller: Bytes32) -> Option<PartialOffer> {
+    let (at, _) = purchase(coin, spend).ok()??;
+    (at.info.maker_puzzle_hash == seller).then_some(at)
+}
+
+/// The text of the lot that began in the coin `first`, out of what the chain
+/// has of it: `spend` is that of `lead`, the seller's coin which it came out
+/// of. It is for the seller alone, to have the rest back by. Nobody's
+/// signature is in it, so nobody can take it for an offer. (And the wallet
+/// signs nothing for it: whoever answers for the chain may have made it up.)
+pub(super) fn written_again(first: &PartialOffer, lead: Coin, spend: &PuzzleAndSolution) -> Result<String> {
+    let mut ctx = SpendContext::new();
+    let sellers = CoinSpend::new(lead, spend.puzzle_reveal.clone(), spend.solution.clone());
+    let unsigned = SpendBundle::new(vec![sellers], Signature::default());
+    let bundle = PartialOfferBundle::from_maker_spend_bundle(&mut ctx, unsigned, first.info)?.to_spend_bundle(&mut ctx)?;
+    text::written(&bundle, text::PARTS)
 }
 
 /// How much of `at` a payment of `price` releases, and the coin of the rest.

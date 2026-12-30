@@ -43,7 +43,7 @@ pub(super) struct Own {
     /// The end, unix seconds.
     pub(super) ends: u64,
     /// It can be taken in parts, and what is left of it may still lie in a
-    /// coin that only this text leads to: it is kept whatever comes.
+    /// coin that this text leads to: it is kept whatever comes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) lot: bool,
 }
@@ -78,6 +78,11 @@ pub struct Book {
     /// They never will be any. Anybody can send a wallet such coins, so each
     /// is asked about once. This run's memory only.
     no_units: Mutex<HashSet<Bytes32>>,
+    /// Coins that were looked into for a lot that the book does not know, by
+    /// the search that every run begins with…
+    sought: Mutex<HashSet<Bytes32>>,
+    /// …and the wallet's address, once that is done.
+    searched: Mutex<Option<Bytes32>>,
 }
 
 impl Book {
@@ -87,7 +92,8 @@ impl Book {
     /// A file that makes no sense is set aside under another name, and the
     /// node goes on without it. What is lost then is a promise, no money: a
     /// payment may take a coin that is on offer, and nobody can take that
-    /// offer any more. One that is there and cannot be read, or not be set
+    /// offer any more. (What is left of lots is found again on the chain, see
+    /// parts_desk.rs.) One that is there and cannot be read, or not be set
     /// aside, stays as it is, and no offer is made in this run
     /// ([`Book::keep`]).
     pub fn restore(&self, path: &Path, lease: &WalletLease) {
@@ -192,6 +198,32 @@ impl Book {
             trails.clear();
         }
         trails.insert(id.to_string(), trail.clone());
+    }
+
+    /// Whether the chain was searched in this run for lots of the wallet `us`
+    /// that the book does not know…
+    pub(super) fn is_searched(&self, us: Bytes32) -> bool {
+        *self.searched.lock().unwrap() == Some(us)
+    }
+
+    pub(super) fn searched(&self, us: Bytes32) {
+        *self.searched.lock().unwrap() = Some(us);
+    }
+
+    /// …or this coin was already…
+    pub(super) fn is_sought(&self, coin: &Bytes32) -> bool {
+        self.sought.lock().unwrap().contains(coin)
+    }
+
+    /// …and what that led to. (Not saved is no harm: it is found again in the
+    /// next run.)
+    pub(super) fn found(&self, lot: Option<Own>, by: Bytes32) {
+        // (Two that look at the same time find the same.)
+        if let (true, Some(lot)) = (self.sought.lock().unwrap().insert(by), lot) {
+            let mut offers = self.own.lock().unwrap();
+            offers.push(lot);
+            let _ = self.save(&offers);
+        }
     }
 
     /// Nothing is left of the lot `id` where only its text leads to. If it is
