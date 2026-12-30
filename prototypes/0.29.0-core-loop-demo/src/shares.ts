@@ -50,6 +50,8 @@ export type SharesAsk =
   | ({ op: 'decide'; asset: string; fee: number } & Signed)
   /** Is it there, since when, and what lay at these addresses then? */
   | ({ op: 'decided'; asset: string; homes: readonly string[] } & Named)
+  /** What these went for, where somebody sold some for test coins (chiaOffers.ts). */
+  | { op: 'sales'; asset: string }
   /** Every line of the company's that Chia names; without `asset` only those that shares were made by. */
   | { op: 'marks'; company: string; by: string; asset?: string }
   /** The wallet's word that the shares in it are this player's, and the addresses that such words hold for. */
@@ -74,9 +76,17 @@ export interface MarkSeen {
   asset?: string;
 }
 
+/** So many units went for so many mojos. */
+export interface SaleSeen {
+  height: number;
+  at: number;
+  units: number;
+  price: number;
+}
+
 /** Why nothing was done. `silent`: no word from the node itself. */
 export type SharesWhy = 'mainnet' | 'off' | 'empty' | 'busy' | 'short' | 'chain' | 'gone' | 'other' | 'taken' | 'refused' | 'silent';
-const WHYS: readonly SharesWhy[] = ['mainnet', 'off', 'empty', 'busy', 'short', 'chain', 'gone', 'other', 'taken', 'refused'];
+export const WHYS: readonly SharesWhy[] = ['mainnet', 'off', 'empty', 'busy', 'short', 'chain', 'gone', 'other', 'taken', 'refused'];
 
 export interface SharesReply {
   ok: boolean;
@@ -103,6 +113,8 @@ export interface SharesReply {
   was?: (number | null)[];
   mark?: MarkSeen;
   marks?: MarkSeen[];
+  /** The latest first. */
+  sales?: SaleSeen[];
   /** There may be more of them than those. */
   more?: true;
   proof?: { key: string; sig: string; to: string };
@@ -112,10 +124,10 @@ export interface SharesReply {
 }
 const SILENT: SharesReply = Object.freeze({ ok: false, why: 'silent' });
 
-const isText = (value: unknown): value is string => typeof value === 'string';
-const part = (value: unknown): Record<string, unknown> => Object(value);
+export const isText = (value: unknown): value is string => typeof value === 'string';
+export const part = (value: unknown): Record<string, unknown> => Object(value);
 /** All of them read by `one`; undefined if there is no list, or something else in it. */
-function listOf<T>(value: unknown, one: (raw: unknown) => T | undefined): T[] | undefined {
+export function listOf<T>(value: unknown, one: (raw: unknown) => T | undefined): T[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const all = value.map(one);
   return all.includes(undefined) ? undefined : (all as T[]);
@@ -153,6 +165,10 @@ export function readSharesReply(payload: unknown, net: ChiaNetwork): SharesReply
     was: listOf(raw.was, (units) => (isAmount(units) || units === null ? units : undefined)),
     mark: markOf(raw.mark),
     marks: listOf(raw.marks, markOf),
+    sales: listOf(raw.sales, (one) => {
+      const { height, at, units, price } = part(one);
+      return isAmount(height) && isAmount(at) && isAmount(units) && units > 0 && isAmount(price) ? { height, at: at * 1000, units, price } : undefined;
+    }),
     more: isText(raw.more) ? true : undefined,
     proof: isText(proof.key) && isText(proof.sig) && isText(proof.to) ? { key: proof.key, sig: proof.sig, to: proof.to } : undefined,
     proven: listOf(raw.proven, (home) => (isText(home) || home === null ? home : undefined)),

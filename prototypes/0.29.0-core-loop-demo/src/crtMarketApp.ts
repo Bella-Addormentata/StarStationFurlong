@@ -6,7 +6,7 @@
  *
  * Four pages. GOODS has a line for each good, and behind it what is listed of that, each with its
  * place and how one gets there; two filters say from where, and whether for sale or wanted. 🏠 One more line is for
- * the modules that companies sell (crtMarketHomes.ts). 📋 JOBS has
+ * the modules that companies sell (crtMarketHomes.ts), 📜 and one for shares of companies (crtMarketShares.ts). 📋 JOBS has
  * what is to be brought from one station to another (crtMarketJobs.ts). SELL lists what the player has in
  * their crates and cans in this room, or what they look for. MINE has what they listed, to change it or
  * take it back. The little chart icon opens what a good went for so far (crtMarketPrices.ts; Dorkmo: "maybe
@@ -35,6 +35,7 @@ import { homePage, homeRows, homesInOrder, homesPage } from './crtMarketHomes';
 import { jobPage, jobsPage } from './crtMarketJobs';
 import { button, el, factsOf, line, listOf, stepper, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
+import { dealsPart, newSharesDraft, salePage, sellSharesPart, sellerPage, sellersPage, sharesLine, sharesPastPage, type Shares } from './crtMarketShares';
 import { blockButton, placeButton, whoWords } from './crtMarketWho';
 import { markOf, noteLooked, stockHere, tendMarks } from './marketMarks';
 import { newSaleNo } from './marketSales';
@@ -148,6 +149,7 @@ button.crtk-item:hover, button.crtk-item:focus-visible { background: ${AMBER.dim
 .crtk-item b { color: ${AMBER.white}; font-weight: normal; }
 .crtk-item .sub { flex: 1 0 100%; color: ${AMBER.mid}; line-height: 1.3; }
 .crtk-item.gone b { color: ${AMBER.mid}; }
+.crtk-item .crtk-say { flex: 1 0 100%; }
 .crtk-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; line-height: 1.3; }
 .crtk-facts span:nth-child(odd) { color: ${AMBER.mid}; }
 .crtk input { font: inherit; width: 6em; padding: 4px 7px; color: ${AMBER.white}; background: rgba(0,0,0,0.35); border: 2px solid ${AMBER.mid}; text-shadow: inherit; }
@@ -235,9 +237,16 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   let job: string | null = null;
   /** 🏠 On GOODS: the modules that are for sale, or the one that is up, by its key. */
   let homes: { open: string | null } | null = null;
+  /** 📜 On GOODS: the companies whose shares are for sale, or one of them, by its key, or some shares of that, by what
+   *  their seller signed. */
+  let shares: { of: string | null; open: string | null } | null = null;
+  /** 📜 The shares whose past prices are up, and the page that they were opened from. */
+  let sharesPast: { from: () => Page } | null = null;
   /** The good whose past prices are up, in what, and the page that they were opened from. */
   let prices: { good: GoodKind; against: GoodKind | null; from: () => Page } | null = null;
   let draft = newDraft();
+  /** 📜 On SELL: is it about shares, and what is filled in for that? */
+  let [ofShares, sharesDraft] = [false, newSharesDraft()];
   /** What to say on MINE after something was done. */
   let said = '';
   let page: Page;
@@ -252,7 +261,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
   };
   const go = (id: PageId): void => {
-    [at, good, open, prices, job, homes] = [id, null, null, null, null, null];
+    [at, good, open, prices, job, homes, shares, sharesPast] = [id, null, null, null, null, null, null, null];
     if (id !== 'mine') said = '';
     turn({ goods: goodsPage, jobs: allJobs, sell: sellPage, mine: minePage }[id]);
   };
@@ -271,6 +280,25 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       turn(() => homePage(key, { back, refresh }));
     },
   });
+
+  /** 📜 The companies whose shares are for sale, then what is for sale of one, then some of that. */
+  const allSellers = (): Page => sellersPage({
+    back, open: (key) => {
+      shares = { of: key, open: null };
+      turn(oneSeller);
+    },
+  });
+  const oneSeller = (): Page => sellerPage(shares!.of!, {
+    back, refresh, past: (of) => pastOf(of, oneSeller), open: (text) => {
+      shares = { of: shares!.of, open: text };
+      turn(() => salePage(text, { back, refresh, mine: () => go('mine') }));
+    },
+  });
+  /** 📈 What shares of a company went for so far. */
+  const pastOf = (of: Shares, from: () => Page): void => {
+    sharesPast = { from };
+    turn(() => sharesPastPage(of, { back, refresh }));
+  };
 
   /** The little chart icon: what this good went for so far, in that one, or in whichever it went for the most
    *  often. */
@@ -294,7 +322,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   };
   /** Why a list is empty. */
   const emptyWords = (): string => {
-    const listed = marketRows().length + homeRows().length;
+    const listed = marketRows().length + homeRows().length + (sharesLine() ? 1 : 0);
     if (listed === 0) return boardWords() ? '' : 'NOTHING IS LISTED. BE THE FIRST: PRESS SELL.';
     return readFilter().reach === 'mine' && readFilter().places.length === 0
       ? 'YOU HAVE NO PLACES YET. OPEN A LISTING AND ADD ITS STATION.'
@@ -330,9 +358,15 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       turn(allHomes);
     }, 'crtk-item');
     modules.append(el('b', '', 'MODULES'), much, sub);
+    const [some, of] = [el('span'), el('span', 'sub')];
+    const companies = button('', () => {
+      shares = { of: null, open: null };
+      turn(allSellers);
+    }, 'crtk-item');
+    companies.append(el('b', '', 'SHARES'), some, of);
     const none = el('div', 'crtk-line');
     const box = el('div', 'crtk');
-    box.append(by.box, list.box, modules, none);
+    box.append(by.box, list.box, modules, companies, none);
     return {
       box,
       show() {
@@ -345,7 +379,13 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
           write(much, `${sold.length} FOR SALE`);
           write(sub, `${sold.length > 1 ? 'NEAREST: ' : ''}${WAY_WORDS[sold[0].at.way]} · BY COMPANIES, TO WHOEVER BIDS MOST`);
         }
-        write(none, all.length + sold.length === 0 ? emptyWords() : '');
+        const ofCompanies = readFilter().sides === 'want' ? null : sharesLine();
+        companies.hidden = !ofCompanies;
+        if (ofCompanies) {
+          write(some, ofCompanies.much);
+          write(of, ofCompanies.sub);
+        }
+        write(none, all.length + sold.length === 0 && !ofCompanies ? emptyWords() : '');
       },
     };
   }
@@ -514,10 +554,23 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       });
       return { label, input, show: () => { if (input.value !== draft[field]) input.value = draft[field]; } };
     };
-    const side = choice(['sell', 'want'] as const, (one) => (one === 'sell' ? 'I SELL' : 'I LOOK FOR'), () => draft.side, (one) => {
-      if (one !== draft.side) draft = { ...newDraft(), side: one };
+    const side = choice(['sell', 'want', 'shares'] as const, (one) => ({ sell: 'I SELL', want: 'I LOOK FOR', shares: 'I SELL SHARES' })[one], () => (ofShares ? 'shares' : draft.side), (one) => {
+      ofShares = one === 'shares';
+      if (one !== 'shares' && one !== draft.side) draft = { ...newDraft(), side: one };
       turn(sellPage);
     });
+    if (ofShares && !draft.changes) {
+      const part = sellSharesPart(sharesDraft, {
+        refresh, past: (of) => pastOf(of, sellPage), done: () => {
+          [ofShares, sharesDraft] = [false, newSharesDraft()];
+          if (at !== 'sell') return; // (They look at something else by now.)
+          said = boardState() === 'live' ? '' : 'THEY GO UP AS SOON AS THE BOARD IS THERE.';
+          go('mine'); // (which says that they are for sale, for as long as that is so)
+        },
+      });
+      box.append(side.box, part.box);
+      return { box, show: () => (side.show(), part.show()) };
+    }
     const kindsNow = (): GoodKind[] => {
       const stock = stockHere();
       return GOODS.map(({ kind }) => kind).filter((kind) => (draft.changes ? kind === draft.changes.good : draft.side === 'want' || kind === draft.good || stock.some((one) => one.kind === kind)));
@@ -626,14 +679,15 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
         },
       };
     });
-    box.append(say, none, list.box);
+    const ofCompanies = dealsPart({ refresh });
+    box.append(say, none, list.box, ofCompanies.box);
     return {
       box,
       show() {
         const all = myEntries().filter(isOpen).flatMap((entry) => asListing(entry) ?? []).sort((one, other) => other.until - one.until);
         const openNow = all.filter(({ until }) => until > Date.now()).length;
         write(say, said || (all.length ? `${openNow} OF ${MOST_OPEN} LISTINGS UP.` : ''));
-        none.hidden = all.length > 0;
+        none.hidden = ofCompanies.show() + all.length > 0;
         asks = asksFor(all.filter(({ side, sent, until }) => side === 'sell' && !sent && until > Date.now()));
         list.show(all);
       },
@@ -647,6 +701,16 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const { from } = prices;
       prices = null;
       turn(from);
+    } else if (sharesPast) {
+      const { from } = sharesPast;
+      sharesPast = null;
+      turn(from);
+    } else if (shares?.open) {
+      shares = { of: shares.of, open: null };
+      turn(oneSeller);
+    } else if (shares?.of) {
+      shares = { of: null, open: null };
+      turn(allSellers);
     } else if (homes?.open) {
       homes = { open: null };
       turn(allHomes);
@@ -688,9 +752,10 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   return {
     escape() {
-      if (at === 'goods' && good === null && !prices && !homes) return false;
-      if (at !== 'goods' && !prices && !job) {
+      if (at === 'goods' && good === null && !prices && !homes && !shares) return false;
+      if (at !== 'goods' && !prices && !job && !sharesPast) {
         draft = newDraft();
+        [ofShares, sharesDraft] = [false, newSharesDraft()];
         go('goods');
       } else back();
       return true;

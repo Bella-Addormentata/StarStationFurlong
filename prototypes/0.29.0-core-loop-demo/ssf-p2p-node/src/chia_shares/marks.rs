@@ -20,14 +20,13 @@ use chia_protocol::{Bytes, Bytes32, Coin, SpendBundle};
 use chia_puzzle_types::{DeriveSynthetic, Memos};
 use chia_sdk_driver::{Layer, Puzzle, SpendContext, StandardLayer, BURN_PUZZLE_HASH};
 use chia_sdk_types::{Condition, Conditions};
-use clvm_traits::FromClvm;
 use sha2::{Digest, Sha256};
 
 use super::{Cost, SharesRequest};
 use crate::chia_chain::PuzzleAndSolution;
 use crate::chia_faucet::GIVE_FEE_PER_COIN;
 use crate::chia_network::ChiaNet;
-use crate::chia_offer::form::{ensure_pays, worked_through, written_out};
+use crate::chia_offer::form::{ensure_pays, memos_of, worked_through, written_out};
 use crate::chia_publish::{our_puzzle_hash, sign_spends_of};
 use crate::house_bytes;
 
@@ -149,11 +148,6 @@ impl Mark {
         let does = plainly(&mut ctx, coin, spend)?;
         Self::among(&ctx, &does)
     }
-}
-
-pub(super) fn memos_of(ctx: &SpendContext, memos: Memos) -> Option<Vec<Bytes>> {
-    let Memos::Some(memos) = memos else { return None };
-    Vec::<Bytes>::from_clvm(&**ctx, memos).ok()
 }
 
 /// What `spend` of `coin` does, if that is a plain wallet's coin and all of it

@@ -24,12 +24,12 @@ use chia_puzzle_types::{DeriveSynthetic, Memos};
 use chia_sdk_driver::{Cat, CatLayer, Layer, Puzzle, SpendContext, StandardLayer};
 use chia_sdk_types::{Condition, Conditions};
 
-use super::marks::{memos_of, named, plainly, under_code, under_company, Mark, Word, COMPANYS, MARKS_LIE_AT, OTHERS};
+use super::marks::{named, plainly, under_code, under_company, Mark, Word, COMPANYS, MARKS_LIE_AT, OTHERS};
 use super::{Cost, Hand, SharesRequest, SHARES, UNITS};
 use crate::chia_chain::PuzzleAndSolution;
 use crate::chia_faucet::GIVE_FEE_PER_COIN;
 use crate::chia_network::ChiaNet;
-use crate::chia_offer::form::{ensure_pays, worked_through, written_out};
+use crate::chia_offer::form::{ensure_pays, memos_of, worked_through, written_out};
 use crate::chia_publish::{our_puzzle_hash, sign_spends_of};
 
 /// All units of a company.

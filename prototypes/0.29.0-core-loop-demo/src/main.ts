@@ -393,6 +393,7 @@ import { tendMarket } from "./crtMarketApp";
 import { isSoldHere, tendPaid, tendStall } from "./dealHere";
 import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
+import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
@@ -547,7 +548,6 @@ import {
   letHere,
   lookFor,
   myCompanies,
-  newsToTell,
   onBooksChange,
   tendCompanies,
 } from "./companyBooks";
@@ -609,6 +609,7 @@ import {
 } from "./cloneTrip";
 import { SILENT, coinsOf, setPayLane } from "./pay";
 import { setSharesLane } from "./shares";
+import { setOffersLane } from "./chiaOffers";
 import { callOff, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from "./purchases";
 import { bindSales } from "./salesDoc";
 import { tendTill } from "./salesHere";
@@ -3382,6 +3383,7 @@ function tendVentures(): void {
     lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
     tendCompanies();
     tendHomes();
+    tendShares().catch((err) => console.warn("[market] looking after shares failed:", err));
   } catch (err) {
     console.warn("[companies] looking after them failed:", err);
   }
@@ -15959,6 +15961,8 @@ async function init() {
   setPayLane({ net: () => localFingerprint?.chia_net, ask: (roomId, ask) => networkProvider.requestPay(roomId, ask) });
   // ⛓️📜 …and what it does for a company's shares on Chia (shares.ts).
   setSharesLane((ask) => networkProvider.requestShares(ask));
+  // ⛓️🤝 …and for a trade there (chiaOffers.ts).
+  setOffersLane((ask) => networkProvider.requestOffer(ask));
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;

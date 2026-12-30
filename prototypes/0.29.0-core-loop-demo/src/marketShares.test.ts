@@ -1,0 +1,131 @@
+// marketShares.ts: what an entry on the market's board says of shares of a company, and what is made of all of them by a
+// game that has the company's book, or not, and whose node has read what the seller signed, or not.
+
+import { describe, expect, it } from 'vitest';
+import type { OfferSeen } from './chiaOffers';
+import type { Company } from './companyBook';
+import { readBoard, signed, type Signed } from './market';
+import { ALONE, STOPS_A_SALE, asShares, eachOf, givesUp, isSame, sellerKey, sellersOf, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
+
+const DAY = 24 * 60 * 60_000;
+const NOW = 1_800_000_000_000;
+const [CO, BEST, ANN, EVE] = ['C', 'D', 'A', 'E'].map((letter) => letter.repeat(43));
+const [ACME, OTHER] = ['ac', '0e'].map((some) => some.repeat(32));
+const COIN = 1e12;
+const textOf = (n: number): string => `offer1${String(n).replace(/1/g, 'q').padStart(4, '0').repeat(40)}`;
+const terms: ShareTerms = { co: CO, company: 'Acme', code: 'ACME', asset: ACME, net: 'testnet11', shares: 5, price: COIN / 10, text: textOf(0), until: NOW + 3 * DAY };
+let n = 0;
+const entry = (over: Partial<ShareTerms> = {}, head: Record<string, unknown> = {}): Signed =>
+  signed({ v: 1, seller: ANN, id: `entry${String((n += 1)).padStart(7, '0')}`, rev: 1, from: NOW, until: NOW + 3 * DAY, state: 'open', name: 'Ann', ...sharesIn({ ...terms, ...over }), ...head }, () => 'signed');
+const having = (over: Record<string, unknown>): Signed => ({ ...entry(), shares: { ...(entry().shares as object), ...over } });
+
+const company = (over: Partial<Company> = {}, asset = ACME, code = 'ACME'): Company => ({ id: CO, name: 'Acme', chia: { asset, code, isFirst: true, at: NOW }, ...over }) as unknown as Company;
+const saw = (over: Partial<OfferSeen> = {}): OfferSeen => ({ id: 'x', word: 'open', moving: false, got: false, give: { asset: ACME, amount: 5_000 }, want: { amount: COIN / 10 }, ends: NOW + 3 * DAY, ...over });
+const seen = (entries: Signed[], { book = null, node = () => undefined, now = NOW, net = 'testnet11' }: {
+  book?: Company | null; node?: (text: string) => OfferSeen | null | undefined; now?: number; net?: string;
+} = {}): ForSale[] => sharesOn({ shares: entries }, { net, bookOf: (co) => (co === CO ? book : null), sawOf: node }, now);
+
+describe('an entry about shares that are for sale', () => {
+  it('says whose they are, how many, and what for, and has what the seller signed', () => {
+    const { entry: head, ...said } = asShares(entry())!;
+    expect(said).toEqual({ ...terms, who: ANN, name: 'Ann', from: NOW });
+    expect(head).toEqual({ id: expect.any(String), rev: 1, from: NOW, until: NOW + 3 * DAY });
+    expect(eachOf(terms)).toBe(COIN / 50);
+  });
+
+  it('is nothing with anything else in it, or once it is over', () => {
+    const bad: Record<string, unknown>[] = [
+      { co: 'C' }, { co: 7 }, { company: 3 }, { company: 'x'.repeat(65) }, { code: 'AC' }, { code: 'ACMEXX' }, { code: 'acme' }, { asset: 'ac' }, { asset: ACME.toUpperCase() }, { asset: 7 },
+      { net: 'mainnet' }, { net: 'another' }, { net: 7 }, { shares: 0 }, { shares: 1.5 }, { shares: 101 }, { shares: '5' }, { price: 0 }, { price: 0.5 }, { price: 1e6 }, { price: Number.MAX_SAFE_INTEGER + 1 }, { price: '7' },
+      { text: 'offer1' }, { text: 7 }, { text: textOf(0).slice(0, 80) }, { text: `${textOf(0)}b` }, { text: `${textOf(0)} ` }, { text: textOf(0).toUpperCase() }, { text: `offer1${'q'.repeat(2_901)}` }, { x: 1 }, { text: undefined },
+    ];
+    for (const over of bad) expect([over, asShares(having(over))]).toEqual([over, null]);
+    for (const over of [{ shares: 100 }, { shares: 1, price: Number.MAX_SAFE_INTEGER }, { text: `offer1${'q'.repeat(2_900)}` }]) expect([over, asShares(having(over)) !== null]).toEqual([over, true]);
+    for (const head of [{ state: 'back' }, { state: 'sold' }, { v: 2 }, { name: 1 }, { x: 1 }, { shares: undefined }, { shares: null }, { shares: [] }]) expect([head, asShares(entry({}, head))]).toEqual([head, null]);
+  });
+
+  it('has names no longer than a player\'s, and on one line', () => {
+    const company = `Acme\n${'x'.repeat(50)}`;
+    // (Also where somebody else's game wrote it, …)
+    const { company: read } = asShares(having({ company }))!;
+    // …and this one writes them so.
+    const { company: written } = sharesIn({ ...terms, company }).shares as ShareTerms;
+    for (const name of [read, written]) expect([name.length, name.includes('\n')]).toEqual([32, false]);
+  });
+});
+
+it('has its own place on the board, twenty of each player\'s', () => {
+  const [mine, listing] = [Array.from({ length: 25 }, (_, i) => entry({ shares: i + 1 })), { ...entry({}, { state: 'back' }), id: 'listing-1234' }];
+  const board = readBoard([...mine, listing], ANN, NOW);
+  expect([board.shares.length, board.jobs, board.listings, board.homes, board.mine.length]).toEqual([20, [], [], [], 20]);
+  expect(readBoard(mine.slice(0, 3), EVE, NOW + 3 * DAY).shares).toEqual([]);
+});
+
+describe('what is for sale', () => {
+  it('is what anybody says, each once, as long as this game knows nothing better', () => {
+    const [one, same, other] = [entry({}, { from: NOW - 5 }), entry({}, { seller: EVE, name: 'Eve' }), entry({ price: COIN }, { seller: EVE, name: 'Eve' })];
+    // (Whoever put it up first has their name there: a copy leads to the same shares.)
+    expect(seen([same, one, other]).map(({ price, name, known, isRead }) => [price, name, known, isRead])).toEqual([[COIN / 10, 'Ann', null, false], [COIN, 'Eve', null, false]]);
+    expect(seen([one], { now: NOW + 3 * DAY - 1 })).toHaveLength(1);
+    expect(seen([one], { now: NOW + 3 * DAY })).toEqual([]);
+    expect(seen([one], { net: 'testnet12' })).toEqual([]);
+    expect(sharesOn(null, { net: 'testnet11', bookOf: () => null, sawOf: () => undefined }, NOW)).toEqual([]);
+    for (const over of [{ co: BEST }, { company: 'Best' }, { code: 'BEST' }, { asset: OTHER }, { shares: 6 }, { price: COIN }, { text: textOf(2) }]) {
+      expect([over, seen([one, entry(over)]).length]).toEqual([over, 2]);
+    }
+  });
+
+  it('is as the company\'s own book has it once this game does, and nothing that isn\'t its shares', () => {
+    const known = company({ name: 'Acme Two' }, ACME, 'ACMET');
+    expect(seen([entry(), entry({ company: 'Best', code: 'BEST' })], { book: known })).toMatchObject([{ company: 'Acme Two', code: 'ACMET', known, shares: 5 }]);
+    expect(seen([entry({ asset: OTHER })], { book: known })).toEqual([]);
+    // It has none on Chia by its book, …
+    const { chia: _, ...without } = company();
+    expect(seen([entry()], { book: without as Company })).toEqual([]);
+    // …or the game can't tell just now: then it is as if it had no book.
+    expect(seen([entry()], { book: { ...without, unread: true } as unknown as Company })).toMatchObject([{ company: 'Acme', known: null }]);
+    expect(seen([entry({ asset: OTHER })], { book: { ...known, unread: true } as unknown as Company })).toEqual([]);
+    expect(seen([entry()], { book: { ...known, unread: true } as unknown as Company })).toMatchObject([{ known: { id: CO } }]);
+  });
+
+  it('is only what the seller signed, once the player\'s node has read that', () => {
+    const one = entry();
+    expect(seen([one], { node: () => saw() })).toMatchObject([{ isRead: true }]);
+    for (const word of ['landing', 'paid', 'back', 'ended', 'unknown'] as const) expect([word, seen([one], { node: () => saw({ word }) })]).toEqual([word, []]);
+    const lies: Partial<OfferSeen>[] = [
+      { give: { asset: ACME, amount: 4_999 } }, { give: { asset: ACME, amount: 5 } }, { give: { asset: OTHER, amount: 5_000 } }, { give: { amount: 5_000 } }, { want: { amount: COIN } }, { want: { asset: OTHER, amount: COIN / 10 } },
+    ];
+    for (const lie of lies) expect([lie, seen([one], { node: () => saw(lie) }), isSame(terms, saw(lie))]).toEqual([lie, [], false]);
+    expect(isSame(terms, saw())).toBe(true);
+    // It is no such text at all.
+    expect(seen([one], { node: () => null })).toEqual([]);
+    // Each by its own text.
+    expect(seen([one, entry({ text: textOf(5) })], { node: (text) => (text === textOf(5) ? saw() : undefined) }).map(({ text, isRead }) => [text === textOf(5), isRead])).toEqual([[false, false], [true, true]]);
+  });
+
+  it('has the cheapest first: by what each share comes to', () => {
+    const all = [entry({ shares: 10, price: COIN, text: textOf(3) }), entry({ shares: 1, price: COIN / 5, text: textOf(4) }), entry({ shares: 2, price: COIN / 5, text: textOf(5) }, { from: NOW - 1 }), entry({ shares: 2, price: COIN / 5, text: textOf(6) }, { from: NOW - 2 })];
+    expect(seen(all).map(({ text }) => all.findIndex((one) => (one.shares as ShareTerms).text === text))).toEqual([3, 2, 0, 1]);
+  });
+});
+
+describe('the companies', () => {
+  it('go by the id of their shares, and never by a name that anybody can have', () => {
+    const all = seen([
+      entry({ text: textOf(1) }), entry({ text: textOf(2), shares: 3 }), entry({ text: textOf(3), asset: OTHER }), entry({ text: textOf(4), co: BEST }), entry({ text: textOf(5), company: 'Best' }), entry({ text: textOf(6), code: 'ABC' }),
+    ]);
+    const sellers = sellersOf(all);
+    expect(sellers.map(({ code, company: name, all: { length }, shares }) => [code, name, length, shares])).toEqual([
+      ['ABC', 'Acme', 1, 5], ['ACME', 'Acme', 1, 5], ['ACME', 'Acme', 2, 8], ['ACME', 'Best', 1, 5], ['ACME', 'Acme', 1, 5],
+    ]);
+    expect(new Set(sellers.map(sellerKey)).size).toBe(5);
+    expect(sellersOf([])).toEqual([]);
+  });
+});
+
+it('says what a seller gives up with some of theirs', () => {
+  expect([ALONE, STOPS_A_SALE]).toEqual([51, 34]);
+  expect(([[100, 49], [100, 50], [100, 66], [100, 67], [100, 100], [51, 1], [50, 1], [50, 17], [34, 1], [33, 33]] as const).map(([has, sells]) => givesUp(has, sells))).toEqual([
+    [], [51], [51], [51, 34], [51, 34], [51], [], [34], [34], [],
+  ]);
+});

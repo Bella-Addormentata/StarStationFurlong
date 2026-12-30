@@ -58,9 +58,19 @@ impl Player {
     }
 
     async fn make(&self, chain: &Ledger, give: Goods, want: Goods) -> OfferRead {
-        let reply = self.ask(chain, serde_json::json!({"op": "make", "give": give, "want": want, "ends": chain.time() + HOUR})).await;
+        self.make_of(chain, give, want).await.0
+    }
+
+    /// An offer, and how much lies still for it: as much as the player was
+    /// told before it was made.
+    async fn make_of(&self, chain: &Ledger, give: Goods, want: Goods) -> (OfferRead, u64) {
+        let ends = chain.time() + HOUR;
+        let told = self.ask(chain, serde_json::json!({"op": "weigh", "give": give, "want": want, "ends": ends})).await;
+        assert!(told.ok && told.offer.is_none(), "{told:?}");
+        let reply = self.ask(chain, serde_json::json!({"op": "make", "give": give, "want": want, "ends": ends, "holds": told.holds})).await;
         assert!(reply.ok, "{reply:?}");
-        reply.offer.unwrap()
+        assert_eq!(reply.holds, told.holds);
+        (reply.offer.unwrap(), reply.holds.unwrap())
     }
 
     async fn make_now(self, chain: &Ledger, give: Goods, want: Goods) -> String {
@@ -86,13 +96,17 @@ impl Player {
     }
 
     async fn back(&self, chain: &Ledger, text: &str) -> OfferReply {
-        self.ask(chain, serde_json::json!({"op": "back", "text": text})).await
+        self.back_for(chain, text, MOST_AMOUNT).await
+    }
+
+    async fn back_for(&self, chain: &Ledger, text: &str, fee: u64) -> OfferReply {
+        self.ask(chain, serde_json::json!({"op": "back", "text": text, "fee": fee})).await
     }
 
     async fn look(&self, chain: &Ledger, text: &str) -> OfferSeen {
         let reply = self.ask(chain, serde_json::json!({"op": "look", "offers": [text]})).await;
         assert!(reply.ok, "{reply:?}");
-        reply.seen.unwrap().remove(0)
+        all_seen(reply).remove(0)
     }
 
     async fn word(&self, chain: &Ledger, text: &str) -> OfferWord {
@@ -113,6 +127,11 @@ fn units(asset: Bytes32, amount: u64) -> Goods {
     Goods { asset: Some(hex::encode(asset)), amount }
 }
 
+/// The word on each of the offers that it was asked for.
+fn all_seen(reply: OfferReply) -> Vec<OfferSeen> {
+    reply.seen.unwrap().into_iter().map(Option::unwrap).collect()
+}
+
 fn why(reply: &OfferReply) -> OfferWhy {
     assert!(!reply.ok, "{reply:?}");
     assert!(reply.error.as_ref().is_some_and(|words| !words.is_empty()));
@@ -121,7 +140,7 @@ fn why(reply: &OfferReply) -> OfferWhy {
 
 impl Ledger {
     /// A coin of units with the proof that a spend of it has to bring.
-    fn unit(&self, coin: Coin) -> Cat {
+    pub(crate) fn unit(&self, coin: Coin) -> Cat {
         let (parent, spend) = self.spent(coin.parent_coin_info);
         let mut ctx = SpendContext::new();
         let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal).unwrap(), ctx.alloc(&spend.solution).unwrap());
@@ -171,10 +190,10 @@ fn a_seller_and_a_buyer() -> (Ledger, Player, Player, Bytes32) {
 #[tokio::test]
 async fn units_change_hands_for_coins() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
-    let made = ann.make(&chain, units(asset, 3), coins(HALF)).await;
+    let (made, holds) = ann.make_of(&chain, units(asset, 3), coins(HALF)).await;
     let text = made.text.clone().unwrap();
     assert!(text.starts_with("offer1"));
-    assert_eq!((made.holds, made.own), (Some(100), true), "one coin holds all hundred, and lies still whole");
+    assert_eq!((holds, made.own), (100, true), "one coin holds all hundred, and lies still whole");
 
     let checked = ben.check(&chain, &text).await.offer.unwrap();
     assert_eq!((checked.id, checked.own), (made.id.clone(), false));
@@ -208,7 +227,7 @@ async fn units_change_hands_for_coins() {
     // The last word is kept: nobody asks the chain for that spend again.
     let asked = chain.asked();
     assert_eq!((ann.word(&chain, &text).await, chain.asked()), (OfferWord::Paid, asked));
-    let own = ann.ask(&chain, serde_json::json!({"op": "look"})).await.seen.unwrap();
+    let own = all_seen(ann.ask(&chain, serde_json::json!({"op": "look"})).await);
     assert_eq!((own.len(), own[0].word, own[0].text.as_ref()), (1, OfferWord::Paid, Some(&text)));
 }
 
@@ -217,8 +236,8 @@ async fn units_change_hands_for_coins() {
 #[tokio::test]
 async fn coins_change_hands_for_units() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
-    let made = ben.make(&chain, coins(HALF), units(asset, 40)).await;
-    assert_eq!(made.holds, Some(TXCH));
+    let (made, holds) = ben.make_of(&chain, coins(HALF), units(asset, 40)).await;
+    assert_eq!(holds, TXCH);
     let text = made.text.unwrap();
     let fee = ann.check(&chain, &text).await.offer.unwrap().fee.unwrap();
     assert_eq!(chain.held(ann.home()), 0);
@@ -251,6 +270,47 @@ async fn units_change_hands_for_other_units() {
     let no = cid.take_it(&chain, &text).await;
     assert_eq!(why(&no), OfferWhy::Empty);
     assert!(no.error.unwrap().contains("the network's fee is paid in test coins"));
+}
+
+/// A coin goes into an offer whole, and lies still in it. The player is told
+/// how much that is before there is an offer, and no more lies still than they
+/// were told, whatever has become of their coins meanwhile.
+#[tokio::test]
+async fn no_more_lies_still_than_the_player_was_told() {
+    let (chain, ann, ben) = (Ledger::new(), Player::new(1), Player::new(2));
+    let shares = mint_as(&chain, &ann, &[7, 100], None);
+    let asset = shares[0].info.asset_id;
+    chain.give(ann.home(), 2 * TXCH);
+    let ask = |op: &str, give: Goods, holds: Option<u64>| {
+        let want = if give.asset.is_some() { coins(HALF) } else { units(asset, 1) };
+        let mut asked = serde_json::json!({"op": op, "give": give, "want": want, "ends": chain.time() + HOUR});
+        if let Some(holds) = holds {
+            asked["holds"] = holds.into();
+        }
+        ann.ask(&chain, asked)
+    };
+    for (amount, holds) in [(1, 7), (7, 7), (8, 100), (100, 100), (101, 107)] {
+        let told = ask("weigh", units(asset, amount), None).await;
+        assert_eq!((told.ok, told.holds, told.offer), (true, Some(holds), None), "{amount}");
+    }
+    assert_eq!(ask("weigh", coins(HALF), None).await.holds, Some(2 * TXCH));
+    let nothing_lies_still = || ann.book.own().is_empty() && shares.iter().all(|unit| !ann.lease.is_taken(&unit.coin.coin_id()));
+    assert!(nothing_lies_still() && chain.waiting() == 0, "nothing was made by asking");
+    let no = ask("weigh", units(asset, 108), None).await;
+    assert_eq!((why(&no), no.reach, no.holds), (OfferWhy::Short, Some(107), None));
+
+    // The smaller coin has gone meanwhile.
+    ann.lease.put_on_offer([(shares[0].coin.coin_id(), u64::MAX)].into());
+    for holds in [Some(7), Some(99), None] {
+        let no = ask("make", units(asset, 5), holds).await;
+        assert_eq!((why(&no), no.holds, no.offer.is_some()), (OfferWhy::Other, None, false));
+        assert_eq!(no.error.as_deref(), Some("100 of it would lie still for it by now, more than you were shown"));
+    }
+    ann.lease.put_on_offer(Default::default());
+    assert!(nothing_lies_still(), "nor by trying");
+    let made = ask("make", units(asset, 5), Some(100)).await;
+    assert_eq!((made.ok, made.holds), (true, Some(7)), "less than that is as good");
+    assert!(ben.check(&chain, &made.offer.unwrap().text.unwrap()).await.ok);
 }
 
 /// 🏁 Two buyers race for one offer: one gets it, the other pays nothing,
@@ -297,11 +357,11 @@ async fn coins_on_offer_are_spent_by_nothing_else() {
     let dir = Folder::new();
     ann.book.restore(&dir.file(), &ann.lease);
     // The smallest coin that does goes into it.
-    let first = ann.make(&chain, coins(HALF), units(asset, 1)).await;
-    assert_eq!(first.holds, Some(HALF));
+    let (first, holds) = ann.make_of(&chain, coins(HALF), units(asset, 1)).await;
+    assert_eq!(holds, HALF);
     assert!(ann.lease.is_taken(&small.coin_id()) && !ann.lease.is_taken(&large.coin_id()));
-    let second = ann.make(&chain, coins(HALF), units(asset, 2)).await;
-    assert_eq!(second.holds, Some(2 * TXCH));
+    let (second, holds) = ann.make_of(&chain, coins(HALF), units(asset, 2)).await;
+    assert_eq!(holds, 2 * TXCH);
     assert!(ann.lease.is_taken(&large.coin_id()));
     let no = ann.ask(&chain, serde_json::json!({"op": "make", "give": coins(HALF), "want": units(asset, 3), "ends": chain.time() + HOUR})).await;
     assert_eq!(why(&no), OfferWhy::Busy);
@@ -311,7 +371,7 @@ async fn coins_on_offer_are_spent_by_nothing_else() {
     assert!(!ann.lease.is_taken(&small.coin_id()));
     ann.book.restore(&dir.file(), &ann.lease);
     assert!(ann.lease.is_taken(&small.coin_id()) && ann.lease.is_taken(&large.coin_id()));
-    let own = ann.ask(&chain, serde_json::json!({"op": "look"})).await.seen.unwrap();
+    let own = all_seen(ann.ask(&chain, serde_json::json!({"op": "look"})).await);
     assert_eq!(own.iter().map(|o| o.text.clone()).collect::<Vec<_>>(), [second.text, first.text], "the latest first");
     // A payment between players finds nothing to pay with either.
     let view = crate::chia_faucet::wallet_view_on(&ann.lease, &chain, &ann.key).await.unwrap();
@@ -652,16 +712,44 @@ async fn an_offer_taken_back_is_gone() {
     assert_eq!(hex::encode(chain.unspent(ann.home_of(asset))[0].coin_id()), sent.coin);
 
     // Test coins: out of themselves. And they are free again right away.
-    let made = ann.make(&chain, coins(HALF), units(asset, 3)).await;
+    let (made, holds) = ann.make_of(&chain, coins(HALF), units(asset, 3)).await;
     let text = made.text.unwrap();
     let sent = ann.back(&chain, &text).await.sent.unwrap();
-    assert_eq!(sent.goods, coins(made.holds.unwrap() - sent.fee));
+    assert_eq!(sent.goods, coins(holds - sent.fee));
     let no = ann.back(&chain, &text).await;
     assert_eq!((why(&no), no.error.as_deref()), (OfferWhy::Busy, Some("you are taking this offer back already")));
     chain.farm(0);
     ann.settle(&chain).await;
     assert_eq!(ann.word(&chain, &text).await, OfferWord::Back);
-    assert!(ann.ask(&chain, serde_json::json!({"op": "make", "give": coins(HALF), "want": units(asset, 3), "ends": chain.time() + HOUR})).await.ok);
+    assert_eq!(ann.make_of(&chain, coins(HALF), units(asset, 3)).await.1, holds - sent.fee);
+}
+
+/// What it costs to take one back is said before, and it never costs more than
+/// the player was told: one spend for each coin that lies in it.
+#[tokio::test]
+async fn taking_one_back_costs_what_was_said() {
+    let (chain, ann) = (Ledger::new(), Player::new(1));
+    let asset = mint(&chain, &ann, &[40, 30, 20]);
+    let of_units = ann.make(&chain, units(asset, 80), coins(HALF)).await.text.unwrap();
+    let said = |reply: OfferReply| reply.offer.map(|offer| (offer.own, offer.fee.unwrap())).unwrap();
+    assert_eq!(said(ann.check(&chain, &of_units).await), (true, 3 * UNIT_FEE + COIN_FEE), "with nothing to pay it from yet");
+    for _ in 0..3 {
+        chain.give(ann.home(), 2 * UNIT_FEE + 2 * COIN_FEE);
+    }
+    let fee = 3 * UNIT_FEE + 2 * COIN_FEE;
+    assert_eq!(said(ann.check(&chain, &of_units).await), (true, fee), "out of two small coins");
+    chain.give(ann.home(), TXCH);
+    chain.give(ann.home(), TXCH);
+    let of_coins = ann.make(&chain, coins(TXCH + HALF), units(asset, 3)).await.text.unwrap();
+    for (text, fee) in [(of_units, fee), (of_coins, 2 * COIN_FEE)] {
+        assert_eq!(said(ann.check(&chain, &text).await), (true, fee));
+        let no = ann.back_for(&chain, &text, fee - 1).await;
+        assert_eq!((why(&no), chain.waiting()), (OfferWhy::Other, 0));
+        assert_eq!(ann.back_for(&chain, &text, fee).await.sent.unwrap().fee, fee);
+        chain.farm(0);
+        ann.settle(&chain).await;
+        assert_eq!(ann.word(&chain, &text).await, OfferWord::Back);
+    }
 }
 
 /// Somebody takes the offer as the seller takes it back: the chain has one of
@@ -703,7 +791,7 @@ async fn an_offer_taken_as_it_is_taken_back_goes_one_way() {
 async fn an_ended_offer_is_worth_nothing() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
     let ends = chain.time() + 12 * BLOCK_SECS;
-    let made = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 3), "want": coins(HALF), "ends": ends})).await;
+    let made = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 3), "want": coins(HALF), "ends": ends, "holds": 100})).await;
     let text = made.offer.unwrap().text.unwrap();
     // Signed in time, and sent too late.
     assert!(ben.again().take_it(&chain, &text).await.ok);
@@ -747,15 +835,20 @@ fn gone(whose: &Player, chain: &Ledger, asset: Bytes32) -> SpendBundle {
 #[tokio::test]
 async fn an_offer_stands_for_minutes_to_days() {
     let (chain, ann, _, asset) = a_seller_and_a_buyer();
-    let make = |ends: u64| ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 1), "want": coins(HALF), "ends": ends}));
+    let ask = |op: &str, ends: u64| ann.ask(&chain, serde_json::json!({"op": op, "give": units(asset, 1), "want": coins(HALF), "ends": ends, "holds": 100}));
     let now = chain.time();
     for ends in [0, now, now + LEAST_OFFER_SECS - 1, now + MOST_OFFER_SECS + 1, u64::MAX] {
-        assert_eq!(why(&make(ends).await), OfferWhy::Refused, "{ends}");
+        let (told, made) = (ask("weigh", ends).await, ask("make", ends).await);
+        assert_eq!((why(&told), why(&made), &told.error), (OfferWhy::Refused, OfferWhy::Refused, &made.error), "{ends}");
+    }
+    for ends in [now + LEAST_OFFER_SECS, now + MOST_OFFER_SECS] {
+        assert_eq!(ask("weigh", ends).await.holds, Some(100));
     }
     assert!(!ann.lease.is_taken(&chain.unspent(ann.home_of(asset))[0].coin_id()), "nothing is locked for an offer that was not made");
-    assert!(make(now + LEAST_OFFER_SECS).await.ok);
+    assert!(ann.book.own().is_empty());
+    assert!(ask("make", now + LEAST_OFFER_SECS).await.ok);
     let (chain, ann, _, asset) = a_seller_and_a_buyer();
-    assert!(ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 1), "want": coins(HALF), "ends": chain.time() + MOST_OFFER_SECS})).await.ok);
+    assert!(ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 1), "want": coins(HALF), "ends": chain.time() + MOST_OFFER_SECS, "holds": 100})).await.ok);
 }
 
 /// 🚜 Whoever farms the block, or listens to the mempool, sees both halves of
@@ -937,6 +1030,27 @@ async fn of_two_offers_with_the_same_coins_one_is_sold() {
     }
 }
 
+/// Anybody can write anything on the market's board. What is no offer, or one
+/// that nobody could take, keeps nobody from what became of the others.
+#[tokio::test]
+async fn what_is_no_offer_holds_up_none_of_the_others() {
+    let (chain, ann, ben, asset) = a_seller_and_a_buyer();
+    let text = ann.make(&chain, units(asset, 3), coins(HALF)).await.text.unwrap();
+    let mut cut = text.clone();
+    cut.truncate(text.len() / 2);
+    let endless = "offer1".to_string() + &"q".repeat(text::MAX_TEXT);
+    let asked = [cut.as_str(), &text, "", "3 shares, cheap!", &text, &endless];
+    let words = |reply: OfferReply| reply.seen.unwrap().into_iter().map(|seen| seen.map(|seen| seen.word)).collect::<Vec<_>>();
+    let look = || ben.ask(&chain, serde_json::json!({"op": "look", "offers": asked}));
+    assert_eq!(words(look().await), [None, Some(OfferWord::Open), None, None, Some(OfferWord::Open), None]);
+    assert!(ben.take_it(&chain, &text).await.ok);
+    chain.farm(0);
+    assert_eq!(words(look().await), [None, Some(OfferWord::Landing), None, None, Some(OfferWord::Landing), None]);
+    // Where all of it is nonsense, the chain is not even asked.
+    chain.go_silent(true);
+    assert_eq!(words(ben.ask(&chain, serde_json::json!({"op": "look", "offers": ["a", "b"]})).await), [None, None]);
+}
+
 /// What is asked about a chain that never had such coins.
 #[tokio::test]
 async fn an_offer_out_of_coins_that_the_chain_never_had() {
@@ -977,7 +1091,7 @@ async fn a_take_that_is_turned_away_costs_nothing() {
 #[tokio::test]
 async fn a_take_that_got_lost_is_over_and_its_coin_goes_first() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
-    let made = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 3), "want": coins(HALF), "ends": chain.time() + 24 * HOUR})).await;
+    let made = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 3), "want": coins(HALF), "ends": chain.time() + 24 * HOUR, "holds": 100})).await;
     let text = made.offer.unwrap().text.unwrap();
     assert!(ben.take_it(&chain, &text).await.ok);
     let lost = chain.drop_waiting().remove(0);
@@ -1008,20 +1122,22 @@ async fn a_wallet_has_so_many_offers_and_no_more() {
     for _ in 1..MAX_STANDING {
         ann.book.keep(&ann.lease, own(), chain.time()).unwrap();
     }
-    let next = || ann.ask(&chain, serde_json::json!({"op": "make", "give": coins(HALF), "want": units(asset, 1), "ends": chain.time() + HOUR}));
-    let no = next().await;
-    assert_eq!((why(&no), no.error.as_deref()), (OfferWhy::Refused, Some("32 offers of yours stand already")));
+    let next = |op: &str| ann.ask(&chain, serde_json::json!({"op": op, "give": coins(HALF), "want": units(asset, 1), "ends": chain.time() + HOUR, "holds": TXCH}));
+    for op in ["weigh", "make"] {
+        let no = next(op).await;
+        assert_eq!((why(&no), no.error.as_deref()), (OfferWhy::Refused, Some("32 offers of yours stand already")), "{op}");
+    }
     // (Here they are all the same one.)
     assert!(ben.take_it(&chain, &text).await.ok);
     chain.farm(0);
-    assert!(next().await.ok);
+    assert!(next("make").await.ok);
     // The player is told of all of them, whatever came after.
-    let own = ann.ask(&chain, serde_json::json!({"op": "look"})).await.seen.unwrap();
+    let own = all_seen(ann.ask(&chain, serde_json::json!({"op": "look"})).await);
     assert_eq!((own.len(), own[0].word, own[32].word), (33, OfferWord::Open, OfferWord::Landing));
     // And the page asks about so many at a time.
     let look = |many: usize| ben.ask(&chain, serde_json::json!({"op": "look", "offers": vec![&text; many]}));
     assert_eq!(why(&look(MAX_OFFERS_ASKED + 1).await), OfferWhy::Refused);
-    assert_eq!(look(MAX_OFFERS_ASKED).await.seen.unwrap().len(), MAX_OFFERS_ASKED);
+    assert_eq!(all_seen(look(MAX_OFFERS_ASKED).await).len(), MAX_OFFERS_ASKED);
 }
 
 /// An offer that could not be saved is none: a restart would forget which
@@ -1031,7 +1147,7 @@ async fn an_offer_that_cannot_be_saved_is_not_made() {
     let (chain, ann, _, asset) = a_seller_and_a_buyer();
     let dir = Folder::new();
     ann.book.restore(&dir.file().join("nowhere").join(OFFERS_FILE), &ann.lease);
-    let no = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 1), "want": coins(HALF), "ends": chain.time() + HOUR})).await;
+    let no = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 1), "want": coins(HALF), "ends": chain.time() + HOUR, "holds": 100})).await;
     assert!(why(&no) == OfferWhy::Refused && no.error.unwrap().contains("could not be saved on this computer"));
     assert!(ann.book.own().is_empty() && !ann.lease.is_taken(&chain.unspent(ann.home_of(asset))[0].coin_id()));
 }
@@ -1062,8 +1178,8 @@ async fn false_units_in_the_wallet_are_passed_over() {
     StandardLayer::new(ben.key.public_key().derive_synthetic()).spend(&mut ctx, coin, dust).unwrap();
     chain.push(sign_spends_of(T11, &[&ben.key], ctx.take()).unwrap()).unwrap();
     chain.farm(0);
-    let made = ann.make(&chain, units(asset, 40), coins(HALF)).await;
-    assert_eq!(made.holds, Some(100), "the real one");
+    let (made, holds) = ann.make_of(&chain, units(asset, 40), coins(HALF)).await;
+    assert_eq!(holds, 100, "the real one");
     assert!(ben.take_it(&chain, &made.text.unwrap()).await.ok);
     let no = ann.ask(&chain, serde_json::json!({"op": "make", "give": units(asset, 40), "want": coins(HALF), "ends": chain.time() + HOUR})).await;
     assert_eq!((why(&no), no.reach), (OfferWhy::Short, Some(0)));
@@ -1116,7 +1232,7 @@ async fn a_part_of_a_wallet_is_not_taken_for_all_of_it() {
     chain.farm(0);
     chain.cut_short(&[By::Address]);
     let make = |who: &Player, give: Goods| {
-        let asked = serde_json::json!({"op": "make", "give": give, "want": if give.asset.is_some() { coins(HALF) } else { units(asset, 1) }, "ends": chain.time() + HOUR});
+        let asked = serde_json::json!({"op": "make", "give": give, "want": if give.asset.is_some() { coins(HALF) } else { units(asset, 1) }, "ends": chain.time() + HOUR, "holds": MOST_AMOUNT});
         serde_json::from_value::<OfferRequest>(asked).map(|asked| (who.again(), asked)).unwrap()
     };
     for (who, give, why_not) in [
@@ -1131,6 +1247,11 @@ async fn a_part_of_a_wallet_is_not_taken_for_all_of_it() {
         let desk = Desk { net: T11, wallet: Some(&who.key), no_wallet: &String::new, lease: &who.lease, book: &who.book, now: &move || now };
         assert_eq!(desk.answer(&chain, &asked).await.why, why_not, "{give:?}");
     }
+    // Nor does anybody hear a fee that was not worked out.
+    chain.cut_short(&[]);
+    let text = ann.make(&chain, units(asset, 10), coins(HALF)).await.text.unwrap();
+    chain.cut_short(&[By::Address]);
+    assert_eq!(why(&ben.check(&chain, &text).await), OfferWhy::Chain);
 }
 
 /// What is known of an offer stands, whatever the node learns, and forgets,
@@ -1150,7 +1271,7 @@ async fn a_known_word_is_not_lost_while_others_are_looked_at() {
     for n in 1..MAX_SETTLED {
         ben.book.settle(&OfferSeen { id: n.to_string(), ..known.clone() });
     }
-    let seen = ben.ask(&chain, serde_json::json!({"op": "look", "offers": texts})).await.seen.unwrap();
+    let seen = all_seen(ben.ask(&chain, serde_json::json!({"op": "look", "offers": texts})).await);
     assert_eq!(seen.iter().map(|s| s.word).collect::<Vec<_>>(), [OfferWord::Paid, OfferWord::Paid]);
 }
 
@@ -1210,8 +1331,10 @@ async fn a_silent_chain_is_not_taken_for_an_answer() {
     assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Chain);
     assert_eq!(why(&ann.back(&chain, &text).await), OfferWhy::Chain);
     assert_eq!(why(&ben.ask(&chain, serde_json::json!({"op": "look", "offers": [text]})).await), OfferWhy::Chain);
-    let make = serde_json::json!({"op": "make", "give": coins(HALF), "want": units(asset, 3), "ends": chain.time() + HOUR});
-    assert_eq!(why(&ben.ask(&chain, make).await), OfferWhy::Chain);
+    for op in ["weigh", "make"] {
+        let asked = serde_json::json!({"op": op, "give": coins(HALF), "want": units(asset, 3), "ends": chain.time() + HOUR, "holds": TXCH});
+        assert_eq!(why(&ben.ask(&chain, asked).await), OfferWhy::Chain, "{op}");
+    }
 }
 
 /// A take that went out unanswered may be on its way: the node says so, waits
@@ -1234,14 +1357,16 @@ async fn a_take_that_nobody_answers_may_have_gone_out() {
 async fn the_page_reads_every_answer() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
     let hex_id = hex::encode(asset);
-    let reply = ann.ask(&chain, serde_json::json!({"op": "make", "give": {"asset": hex_id, "amount": 3}, "want": {"amount": HALF}, "ends": chain.time() + HOUR})).await;
+    let told = ann.ask(&chain, serde_json::json!({"op": "weigh", "give": {"asset": hex_id, "amount": 3}, "want": {"amount": HALF}, "ends": chain.time() + HOUR})).await;
+    assert_eq!(serde_json::to_string(&told).unwrap(), r#"{"op":"weigh","ok":true,"net":"testnet11","holds":100}"#);
+    let reply = ann.ask(&chain, serde_json::json!({"op": "make", "give": {"asset": hex_id, "amount": 3}, "want": {"amount": HALF}, "ends": chain.time() + HOUR, "holds": 100})).await;
     let offer = reply.offer.clone().unwrap();
     let ends = chain.time() + HOUR;
     let (id, text) = (offer.id, offer.text.unwrap());
     let terms = format!(r#""give":{{"asset":"{hex_id}","amount":3}},"want":{{"amount":{HALF}}},"ends":{ends}"#);
     assert_eq!(
         serde_json::to_string(&reply).unwrap(),
-        format!(r#"{{"op":"make","ok":true,"net":"testnet11","offer":{{"id":"{id}",{terms},"own":true,"text":"{text}","holds":100}}}}"#)
+        format!(r#"{{"op":"make","ok":true,"net":"testnet11","holds":100,"offer":{{"id":"{id}",{terms},"own":true,"text":"{text}"}}}}"#)
     );
     let fee = UNIT_FEE * 2 + COIN_FEE * 2;
     assert_eq!(
@@ -1254,16 +1379,16 @@ async fn the_page_reads_every_answer() {
         serde_json::to_string(&reply).unwrap(),
         format!(r#"{{"op":"take","ok":true,"net":"testnet11","sent":{{"coin":"{coin}","asset":"{hex_id}","amount":3,"fee":{fee}}}}}"#)
     );
-    let asked = serde_json::json!({"op": "look", "offers": [text]});
+    let asked = serde_json::json!({"op": "look", "offers": [text, "offer1nonsense"]});
     assert_eq!(
         serde_json::to_string(&ben.ask(&chain, asked.clone()).await).unwrap(),
-        format!(r#"{{"op":"look","ok":true,"net":"testnet11","seen":[{{"id":"{id}","word":"open","moving":true,{terms}}}]}}"#)
+        format!(r#"{{"op":"look","ok":true,"net":"testnet11","seen":[{{"id":"{id}","word":"open","moving":true,{terms}}},null]}}"#)
     );
     chain.farm(0);
     let height = chain.height();
     assert_eq!(
         serde_json::to_string(&ben.ask(&chain, asked).await).unwrap(),
-        format!(r#"{{"op":"look","ok":true,"net":"testnet11","seen":[{{"id":"{id}","word":"landing","got":true,"height":{height},{terms}}}]}}"#)
+        format!(r#"{{"op":"look","ok":true,"net":"testnet11","seen":[{{"id":"{id}","word":"landing","got":true,"height":{height},{terms}}},null]}}"#)
     );
     let no = ben.ask(&chain, serde_json::json!({"op": "sell"})).await;
     assert_eq!(serde_json::to_string(&no).unwrap(), r#"{"op":"sell","ok":false,"net":"testnet11","error":"unknown offer op \"sell\"","why":"refused"}"#);
@@ -1280,7 +1405,7 @@ async fn a_node_without_a_wallet_only_looks() {
     let none = desk.answer(&chain, &ask(serde_json::json!({"op": "look"}))).await;
     assert_eq!((none.ok, none.error.as_deref()), (false, Some("turn the wallet on")), "not that there are none");
     let sides = serde_json::json!({"text": text, "give": units(asset, 3), "want": coins(HALF), "ends": 9});
-    for (op, ok) in [("check", true), ("look", true), ("make", false), ("take", false), ("back", false)] {
+    for (op, ok) in [("check", true), ("look", true), ("weigh", false), ("make", false), ("take", false), ("back", false)] {
         let mut asked = sides.clone();
         asked["op"] = op.into();
         if op == "look" {
@@ -1294,7 +1419,7 @@ async fn a_node_without_a_wallet_only_looks() {
     assert!(ben.take_it(&chain, &text).await.ok);
     chain.farm(PAID_BLOCKS);
     for (wallet, got) in [(None, false), (Some(&ben.key), true)] {
-        let seen = Desk { wallet, ..desk }.answer(&chain, &ask(serde_json::json!({"op": "look", "offers": [text]}))).await.seen.unwrap();
+        let seen = all_seen(Desk { wallet, ..desk }.answer(&chain, &ask(serde_json::json!({"op": "look", "offers": [text]}))).await);
         assert_eq!((seen[0].word, seen[0].got), (OfferWord::Paid, got));
     }
 }
@@ -1356,7 +1481,10 @@ async fn story(seed: u64) -> u64 {
             0..=2 => {
                 let (give, want) = (goods(&mut dice), goods(&mut dice));
                 let ends = chain.time() + dice.gen_range(2 * LEAST_OFFER_SECS..HOUR);
-                let reply = players[who].ask(&chain, serde_json::json!({"op": "make", "give": give, "want": want, "ends": ends})).await;
+                let ask = |op: &str, holds: u64| players[who].ask(&chain, serde_json::json!({"op": op, "give": give, "want": want, "ends": ends, "holds": holds}));
+                let told = ask("weigh", 0).await;
+                let reply = ask("make", told.holds.unwrap_or(0)).await;
+                assert_eq!((told.ok, told.why, told.holds, told.error), (reply.ok, reply.why, reply.holds, reply.error), "seed {seed}");
                 if let Some(offer) = reply.offer {
                     offers.push((who, offer.text.unwrap(), Vec::new()));
                 }

@@ -2,13 +2,16 @@
 //! (chia_offer/ledger.rs), and every way to cheat with them that came to
 //! mind.
 
+use std::collections::HashMap;
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chia_protocol::{Bytes, Bytes32, Coin, SpendBundle};
 use chia_puzzle_types::cat::GenesisByCoinIdTailArgs;
+use chia_puzzle_types::offer::{NotarizedPayment, Payment, SettlementPaymentsSolution};
 use chia_puzzle_types::standard::StandardSolution;
 use chia_puzzle_types::{DeriveSynthetic, Memos};
-use chia_sdk_driver::{Cat, CatInfo, CatSpend, Spend, SpendContext, SpendWithConditions, StandardLayer};
+use chia_sdk_driver::{AssetInfo, Cat, CatInfo, CatSpend, Layer, RequestedPayments, SettlementLayer, Spend, SpendContext, SpendWithConditions, StandardLayer};
 use chia_sdk_types::conditions::RunCatTail;
 use chia_sdk_types::{Condition, Conditions};
 use clvm_traits::clvm_quote;
@@ -16,13 +19,13 @@ use clvm_utils::ToTreeHash;
 use clvmr::NodePtr;
 use serde_json::{json, Value};
 
-use super::desk::{is_unit, Seen, Shares, MOST_MARKS, MOST_SPENDS};
+use super::desk::{is_unit, Seen, Shares, MOST_MARKS, MOST_SALES, MOST_SPENDS};
 use super::founding::{made_by, Making, ALL_UNITS};
 use super::marks::{under_code, under_company, under_line, COMPANYS, MARKS_FEE, MARKS_LIE_AT, OTHERS};
 use super::*;
 use crate::chia_chain::ChainAccess;
 use crate::chia_offer::desk::Desk;
-use crate::chia_offer::form::{COIN_FEE, UNIT_FEE};
+use crate::chia_offer::form::{counter, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::ledger::{By, Ledger};
 use crate::chia_offer::tests::Player;
 use crate::chia_offer::MOST_AMOUNT;
@@ -1246,12 +1249,309 @@ async fn an_offer_of_some_shares_leaves_the_others_free() {
         chain.farm(0);
         for some in (1..=shares).step_by(if shares > 6 { 7 } else { 1 }) {
             let fresh = ann.of.again();
-            let make = json!({"op": "make", "give": {"asset": &asset, "amount": some * UNITS}, "want": {"amount": TXCH}, "ends": chain.time() + 3600});
-            let reply = fresh.ask(&chain, make).await;
-            let holds = reply.offer.unwrap_or_else(|| panic!("{some} of {shares}")).holds.unwrap() / UNITS;
-            assert_eq!(holds, some, "of {shares}");
+            let weigh = json!({"op": "weigh", "give": {"asset": &asset, "amount": some * UNITS}, "want": {"amount": TXCH}, "ends": chain.time() + 3600});
+            assert_eq!(fresh.ask(&chain, weigh).await.holds, Some(some * UNITS), "of {shares}");
         }
     }
+}
+
+// ── What shares went for ─────────────────────────────────────────────────────
+
+impl Node {
+    /// They offer `units` of theirs for `price` mojos, …
+    async fn offers(&self, chain: &Ledger, asset: &str, units: u64, price: u64) -> String {
+        let make = json!({"op": "make", "give": {"asset": asset, "amount": units}, "want": {"amount": price}, "ends": chain.time() + 3_600, "holds": MOST_AMOUNT});
+        let reply = self.of.ask(chain, make).await;
+        reply.offer.unwrap_or_else(|| panic!("{:?}", reply.error)).text.unwrap()
+    }
+
+    /// …and somebody takes that.
+    async fn buy(&self, chain: &Ledger, text: &str) {
+        let terms = self.of.ask(chain, json!({"op": "check", "text": text})).await.offer.unwrap().terms;
+        let reply = self.of.ask(chain, json!({"op": "take", "text": text, "give": terms.give, "want": terms.want, "fee": TXCH})).await;
+        assert!(reply.ok, "{reply:?}");
+    }
+
+    /// All sales, as this node tells of them.
+    async fn sales(&self, chain: &Ledger, asset: &str) -> Vec<Sale> {
+        let reply = self.ask(chain, json!({"op": "sales", "asset": asset})).await;
+        assert_eq!((&reply.error, reply.height, &reply.more), (&None, Some(chain.height()), &None));
+        reply.sales.unwrap()
+    }
+}
+
+/// Everybody sees what shares went for once that is in a block, and nothing
+/// else that becomes of them is taken for a sale.
+#[tokio::test]
+async fn everybody_sees_what_shares_went_for() {
+    let chain = Ledger::new();
+    let (ann, ben, asset) = acme(&chain, 100).await;
+    let (cid, eve) = (Node::with(&chain, 3, TXCH), Node::new(4));
+    for who in [&ann, &ben] {
+        chain.give(who.of.home(), TXCH);
+    }
+    let other = ann.found(&chain, &Way::of(2, "OTHER", &[(&ann, 100)])).await.sent.unwrap().asset;
+    chain.farm(0);
+    ann.of.settle(&chain).await;
+
+    let text = ann.offers(&chain, &asset, 3_000, 300_000_000_000).await;
+    ben.buy(&chain, &text).await;
+    assert_eq!(eve.sales(&chain, &asset).await, [], "on its way is not there");
+    chain.farm(0);
+    let first = Sale { height: chain.height(), at: chain.time(), units: 3_000, price: 300_000_000_000 };
+    for who in [&ann, &ben, &cid, &eve] {
+        assert_eq!(who.sales(&chain, &asset).await, [first]);
+        assert_eq!(who.sales(&chain, &other).await, [], "each company's for itself");
+    }
+
+    // Sent for nothing, …
+    ann.of.settle(&chain).await;
+    ben.of.settle(&chain).await;
+    let sent = ann.ask(&chain, json!({"op": "send", "asset": &asset, "to": cid.home(), "amount": 5_000, "fee": TXCH})).await;
+    assert!(sent.ok, "{sent:?}");
+    chain.farm(0);
+    ann.of.settle(&chain).await;
+    // …taken back, …
+    let text = ann.offers(&chain, &asset, 7_000, TXCH / 2).await;
+    let back = ann.of.ask(&chain, json!({"op": "back", "text": &text, "fee": TXCH})).await;
+    assert!(back.ok, "{back:?}");
+    chain.farm(0);
+    ann.of.settle(&chain).await;
+    // …and given for other shares: that has no price in coins.
+    let swap = json!({"op": "make", "give": {"asset": &asset, "amount": 1_000}, "want": {"asset": &other, "amount": 1_000}, "ends": chain.time() + 3_600, "holds": MOST_AMOUNT});
+    let text = ben.of.ask(&chain, swap).await.offer.unwrap().text.unwrap();
+    ann.buy(&chain, &text).await;
+    chain.farm(0);
+    assert_eq!((eve.sales(&chain, &asset).await, eve.sales(&chain, &other).await), (vec![first], vec![]));
+
+    // The next one is told first. (cid had five of them.)
+    ben.of.settle(&chain).await;
+    ben.buy(&chain, &cid.offers(&chain, &asset, 5_000, 100_000_000_001).await).await;
+    chain.farm(4);
+    let second = Sale { height: chain.height() - 4, at: chain.time() - 4 * crate::chia_offer::ledger::BLOCK_SECS, units: 5_000, price: 100_000_000_001 };
+    assert_eq!(eve.sales(&chain, &asset).await, [second, first]);
+}
+
+/// However many coins the shares lie in, the sale is one, and the price is all
+/// that was paid.
+#[tokio::test]
+async fn a_sale_of_any_number_of_shares_is_one_sale() {
+    for (had, coins) in [(1, 1), (3, 2), (7, 3), (15, 4), (31, 5), (63, 6), (100, 7), (63, 8)] {
+        let chain = Ledger::new();
+        let (ann, ben, asset) = acme(&chain, had).await;
+        let cid = Node::with(&chain, 3, 2 * TXCH);
+        let mut shares = had;
+        if (had, coins) == (63, 8) {
+            for more in [1, 2] {
+                let sent = ben.ask(&chain, json!({"op": "send", "asset": &asset, "to": ann.home(), "amount": more * UNITS, "fee": TXCH})).await;
+                assert!(sent.ok, "{sent:?}");
+                chain.farm(0);
+                ben.of.settle(&chain).await;
+                shares += more;
+            }
+        }
+        let text = ann.offers(&chain, &asset, shares * UNITS, TXCH + shares).await;
+        cid.buy(&chain, &text).await;
+        let from = ann.of.home_of(crate::chia_resolve::parse_hex32(&asset).unwrap());
+        assert_eq!(chain.mempool()[0].coin_spends.iter().filter(|spend| spend.coin.puzzle_hash == from).count(), coins);
+        chain.farm(0);
+        assert_eq!(cid.sales(&chain, &asset).await, [Sale { height: chain.height(), at: chain.time(), units: shares * UNITS, price: TXCH + shares }]);
+    }
+}
+
+/// Shares that somebody puts on the counter by hand, as a sale does it. Each
+/// cheat below changes one thing about it.
+struct Handed {
+    units: u64,
+    /// What is written on the coin: the price and the name of the payment.
+    says: Vec<Vec<u8>>,
+    /// Who is paid how much, by which name, …
+    paid: (Bytes32, u64, Bytes32),
+    /// …and that whoever hands them over has it signed that this is paid.
+    is_signed_for: bool,
+    /// One more share lies there beside them.
+    beside: bool,
+}
+
+impl Handed {
+    fn by(who: &Node, units: u64, price: u64) -> Self {
+        let name = Bytes32::new([7; 32]);
+        Self { units, says: vec![price.to_be_bytes().to_vec(), name.to_vec()], paid: (who.of.home(), price, name), is_signed_for: true, beside: false }
+    }
+
+    /// It is in the next block.
+    fn over(self, chain: &Ledger, who: &Player, asset: Bytes32) {
+        let key = StandardLayer::new(who.key.public_key().derive_synthetic());
+        let mut ctx = SpendContext::new();
+        let coin = chain.unspent(who.home_of(asset)).pop().unwrap();
+        let settlement: Bytes32 = SettlementLayer.construct_puzzle(&mut ctx).map(|puzzle| ctx.tree_hash(puzzle).into()).unwrap();
+        let says: Vec<Bytes> = self.says.into_iter().map(Bytes::new).collect();
+        let mut does = Conditions::new().create_coin(settlement, self.units, ctx.memos(&says).unwrap());
+        let mut rest = coin.amount - self.units;
+        if self.beside {
+            does = does.create_coin(settlement, UNITS, Memos::None);
+            rest -= UNITS;
+        }
+        does = does.create_coin(who.home(), rest, Memos::None);
+        // The payment comes out of a coin of its own.
+        let (to, price, name) = self.paid;
+        let funds = chain.give(who.home(), TXCH);
+        let payment = NotarizedPayment::new(name, vec![Payment::new(to, price, ctx.hint(to).unwrap())]);
+        if self.is_signed_for {
+            let mut asked = RequestedPayments::new();
+            asked.fungible_mut(None).push(payment.clone());
+            does = does.extend(asked.assertions(&mut ctx, &AssetInfo::new()).unwrap());
+        }
+        let pays = SettlementLayer.construct_coin_spend(&mut ctx, Coin::new(funds.coin_id(), settlement, price), SettlementPaymentsSolution::new(vec![payment])).unwrap();
+        ctx.insert(pays);
+        key.spend(&mut ctx, funds, Conditions::new().create_coin(settlement, price, Memos::None).reserve_fee(TXCH - price)).unwrap();
+        let does = key.spend_with_conditions(&mut ctx, does).unwrap();
+        Cat::spend_all(&mut ctx, &[CatSpend::new(chain.unit(coin), does)]).unwrap();
+        chain.push(sign_spends_of(T11, &[&who.key], ctx.take()).unwrap()).expect("the chain takes it");
+        chain.farm(0);
+    }
+}
+
+/// Each of these is on the chain, and nobody takes it for a sale: what is
+/// written on a coin alone says nothing about what was paid.
+#[tokio::test]
+async fn nobody_makes_up_a_price() {
+    let price = TXCH / 4;
+    let stranger = Bytes32::new([0x55; 32]);
+    let cheats: Vec<(&str, Box<dyn Fn(&mut Handed)>)> = vec![
+        ("nobody was to pay anything", Box::new(|h| h.is_signed_for = false)),
+        ("a tenth of that was paid", Box::new(|h| h.paid.1 /= 10)),
+        ("ten times as much was paid", Box::new(|h| h.says[0] = (price / 10).to_be_bytes().to_vec())),
+        ("somebody else was paid", Box::new(move |h| h.paid.0 = stranger)),
+        ("the payment goes by another name", Box::new(|h| h.says[1] = vec![8; 32])),
+        ("it says nothing", Box::new(|h| h.says = Vec::new())),
+        ("it says the price alone", Box::new(|h| h.says.truncate(1))),
+        ("it says one thing more", Box::new(|h| h.says.push(vec![1]))),
+        ("its price has a letter less", Box::new(|h| _ = h.says[0].remove(0))),
+        ("its price has a letter more", Box::new(|h| h.says[0].insert(0, 0))),
+        ("its name is too short", Box::new(|h| h.says[1].truncate(31))),
+        ("one more lies beside them", Box::new(|h| h.beside = true)),
+    ];
+    for (what, cheat) in &cheats {
+        let chain = Ledger::new();
+        let (ann, _, asset) = acme(&chain, 100).await;
+        let id = crate::chia_resolve::parse_hex32(&asset).unwrap();
+        let mut handed = Handed::by(&ann, 2_000, price);
+        cheat(&mut handed);
+        let beside = u64::from(handed.beside) * UNITS;
+        handed.over(&chain, &ann.of, id);
+        assert_eq!(chain.held(counter(id)), 2_000 + beside, "{what}");
+        assert_eq!(ann.sales(&chain, &asset).await, [], "{what}");
+    }
+    // As it stands, it is one. So is a sale to oneself: that is paid, too.
+    let chain = Ledger::new();
+    let (ann, _, asset) = acme(&chain, 100).await;
+    let id = crate::chia_resolve::parse_hex32(&asset).unwrap();
+    Handed::by(&ann, 2_000, price).over(&chain, &ann.of, id);
+    let sale = Sale { height: chain.height(), at: chain.time(), units: 2_000, price };
+    assert_eq!(ann.sales(&chain, &asset).await, [sale]);
+    // Less than a share is none.
+    Handed::by(&ann, UNITS - 1, price).over(&chain, &ann.of, id);
+    assert_eq!(ann.sales(&chain, &asset).await, [sale]);
+    // Somebody sells 90,000 mojos for that price, and has a coin of as many
+    // lie there that only looks like shares.
+    let mut ctx = SpendContext::new();
+    let (name, funds, from) = (Bytes32::new([7; 32]), chain.give(ann.of.home(), 2 * TXCH), chain.give(ann.of.home(), TXCH));
+    let says = ctx.memos(&[Bytes::new(price.to_be_bytes().to_vec()), Bytes::from(name)]).unwrap();
+    let payment = NotarizedPayment::new(name, vec![Payment::new(ann.of.home(), price, ctx.hint(ann.of.home()).unwrap())]);
+    let mut asked = RequestedPayments::new();
+    asked.fungible_mut(None).push(payment.clone());
+    let settlement: Bytes32 = SettlementLayer.construct_puzzle(&mut ctx).map(|puzzle| ctx.tree_hash(puzzle).into()).unwrap();
+    let does = asked.assertions(&mut ctx, &AssetInfo::new()).unwrap();
+    let does = Conditions::new().extend(does).create_coin(settlement, 90_000, says).create_coin(counter(id), 90_000, says).reserve_fee(TXCH - 180_000);
+    let key = StandardLayer::new(ann.of.key.public_key().derive_synthetic());
+    key.spend(&mut ctx, from, does).unwrap();
+    key.spend(&mut ctx, funds, Conditions::new().create_coin(settlement, price, Memos::None).reserve_fee(2 * TXCH - price)).unwrap();
+    let pays = SettlementLayer.construct_coin_spend(&mut ctx, Coin::new(funds.coin_id(), settlement, price), SettlementPaymentsSolution::new(vec![payment])).unwrap();
+    ctx.insert(pays);
+    chain.push(sign_spends_of(T11, &[&ann.of.key], ctx.take()).unwrap()).unwrap();
+    chain.farm(0);
+    assert!(chain.unspent(counter(id)).iter().any(|coin| coin.amount == 90_000));
+    assert_eq!(ann.sales(&chain, &asset).await, [sale]);
+}
+
+/// Heaps of coins that only look like shares take the reader a while. They
+/// hide no sale: whoever asks is told that there may be more, and gets further
+/// with the next try.
+#[tokio::test]
+async fn heaps_of_false_shares_do_not_hide_a_sale() {
+    let chain = Ledger::new();
+    let (ann, _, asset) = acme(&chain, 100).await;
+    let id = crate::chia_resolve::parse_hex32(&asset).unwrap();
+    let cid = Node::with(&chain, 3, TXCH);
+    cid.buy(&chain, &ann.offers(&chain, &asset, 3_000, TXCH / 2).await).await;
+    chain.farm(0);
+    let sale = Sale { height: chain.height(), at: chain.time(), units: 3_000, price: TXCH / 2 };
+    chain.farm(0);
+    for nth in 0..MOST_SPENDS as u64 {
+        chain.give(counter(id), UNITS + nth);
+    }
+    let told = async |who: &Node| {
+        let reply = who.ask(&chain, json!({"op": "sales", "asset": &asset})).await;
+        assert!(reply.ok, "{reply:?}");
+        (reply.sales.unwrap(), reply.more)
+    };
+    let eve = Node::new(5);
+    let too_many = Some("the chain has more sales than can be read at once: try again".to_string());
+    for _ in 0..2 {
+        assert_eq!(told(&eve).await, (vec![], too_many.clone()), "not deep yet, so read again");
+    }
+    chain.farm(40);
+    assert_eq!(told(&eve).await, (vec![], too_many));
+    assert_eq!(told(&eve).await, (vec![sale], None));
+    // What lies deep in the chain is not asked for again.
+    let asked = chain.asked();
+    assert_eq!(told(&eve).await, (vec![sale], None));
+    assert_eq!(chain.asked(), asked);
+
+    // Part of a list is part of an answer, …
+    chain.cut_short(&[By::Address]);
+    let (_, more) = told(&eve).await;
+    assert!(more.unwrap().contains("part"), "it says so");
+    chain.cut_short(&[]);
+    // …and nodes that have not heard of the latest blocks give none.
+    cid.of.settle(&chain).await;
+    chain.give(cid.of.home(), TXCH);
+    cid.buy(&chain, &ann.offers(&chain, &asset, 1_000, TXCH / 2).await).await;
+    chain.farm(0);
+    let unsure = async || assert_eq!(why(&eve.ask(&chain, json!({"op": "sales", "asset": &asset})).await), OfferWhy::Chain);
+    for (by, blocks) in [(By::Address, 1), (By::Id, 100)] {
+        chain.fall_behind(by, blocks);
+        unsure().await;
+        chain.fall_behind(by, 0);
+    }
+    let sold_last = chain.coin_records_by_puzzle_hash(counter(id), UNITS, true, None).await.unwrap().records.pop().unwrap();
+    chain.hide_the_spend(Some(sold_last.coin.parent_coin_info));
+    unsure().await;
+    chain.hide_the_spend(None);
+    let sold = eve.sales(&chain, &asset).await;
+    assert_eq!((sold.len(), sold[0].units), (2, 1_000));
+    let maker = chain.mempool().is_empty().then(|| chain.unspent(counter(id))).map(|coins| coins.len());
+    assert_eq!(maker, Some(MOST_SPENDS), "the false ones lie there for good");
+}
+
+/// Only so many sales are told of: the last ones.
+#[tokio::test]
+async fn the_last_sales_are_told_of() {
+    let chain = Ledger::new();
+    let ann = Node::new(1);
+    let id = Bytes32::new([0x11; 32]);
+    let mut all = Vec::new();
+    for nth in 0..MOST_SALES as u64 + 9 {
+        let coin = chain.give(counter(id), UNITS + nth);
+        let sale = Sale { height: chain.height(), at: nth, units: UNITS + nth, price: nth };
+        ann.seen.sold(coin.coin_id(), sale);
+        all.insert(0, sale);
+        chain.farm(0);
+    }
+    // (The last that came there was sold by nobody.)
+    chain.give(counter(id), UNITS);
+    assert_eq!(ann.sales(&chain, &hex::encode(id)).await, all[..MOST_SALES]);
 }
 
 /// Whoever sees a founding on its way can put one of their own with the same
@@ -1346,7 +1646,7 @@ async fn without_a_wallet_or_an_answer() {
         asked
     };
     let bare = Node::new(9);
-    let looks = ["founded", "code", "held", "decided", "marks", "proven"].map(|op| (op, true));
+    let looks = ["founded", "code", "held", "sales", "decided", "marks", "proven"].map(|op| (op, true));
     let does = ["check", "found", "have", "weigh", "send", "ready", "decide", "prove"].map(|op| (op, false));
     for (op, ok) in looks.into_iter().chain(does) {
         let reply = bare.ask_with(&chain, None, ask(op)).await;
@@ -1356,7 +1656,7 @@ async fn without_a_wallet_or_an_answer() {
     assert_eq!(reply.proven, Some(vec![Some(ann.home()), None]));
     ann.of.settle(&chain).await;
     chain.go_silent(true);
-    for op in ["founded", "code", "held", "decided", "marks", "check", "found", "have", "weigh", "send", "ready", "decide"] {
+    for op in ["founded", "code", "held", "sales", "decided", "marks", "check", "found", "have", "weigh", "send", "ready", "decide"] {
         let ben = Node { of: ann.of.again(), seen: Seen::default() };
         assert_eq!(why(&ben.ask(&chain, ask(op)).await), OfferWhy::Chain, "{op}");
     }
@@ -1453,6 +1753,14 @@ async fn the_page_reads_every_answer() {
             marked(7, later, then, "")
         )
     );
+    let sales = || ann.ask(&chain, json!({"op": "sales", "asset": &asset}));
+    assert_eq!(said(&sales().await), format!(r#"{{"op":"sales","ok":true,"net":"testnet11","height":{later},"sales":[]}}"#));
+    let ben = Node::with(&chain, 2, TXCH);
+    ben.buy(&chain, &ann.offers(&chain, &asset, 3_000, TXCH / 2).await).await;
+    chain.farm(0);
+    let (height, at) = (chain.height(), chain.time());
+    let sale = format!(r#"{{"height":{height},"at":{at},"units":3000,"price":{}}}"#, TXCH / 2);
+    assert_eq!(said(&sales().await), format!(r#"{{"op":"sales","ok":true,"net":"testnet11","height":{height},"sales":[{sale}]}}"#));
     let no = ann.ask(&chain, Way { code: "AC", ..way }.ask("check")).await;
     assert_eq!(said(&no), r#"{"op":"check","ok":false,"net":"testnet11","error":"a short name is three to five letters, A to Z, and none that goods or coins have","why":"refused"}"#);
     assert_eq!(why(&ann.ask(&chain, json!({"op": "melt"})).await), OfferWhy::Refused);
@@ -1477,6 +1785,8 @@ async fn a_question_has_its_limits() {
         (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(101), "ats": vec![1; 101]}), false),
         (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(2), "ats": [1]}), false),
         (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(1), "ats": [1, 1]}), false),
+        (json!({"op": "sales", "asset": "11".repeat(32)}), true),
+        (json!({"op": "sales", "asset": "ACME"}), false),
         (json!({"op": "decided", "company": &company, "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(100)}), true),
         (json!({"op": "decided", "company": &company, "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(101)}), false),
         (json!({"op": "decided", "company": "ACME", "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(1)}), false),
@@ -1621,7 +1931,7 @@ async fn story(seed: u64) -> [u64; 4] {
             6..=8 => {
                 let Some((who, asset)) = holder(&mut dice, &made) else { continue };
                 let give = json!({"asset": asset, "amount": dice.gen_range(1..=30) * UNITS});
-                let make = json!({"op": "make", "give": give, "want": {"amount": TXCH / 10}, "ends": chain.time() + 1800});
+                let make = json!({"op": "make", "give": give, "want": {"amount": TXCH / 10 + offers.len() as u64}, "ends": chain.time() + 1800, "holds": MOST_AMOUNT});
                 offers.extend(who.of.ask(&chain, make).await.offer.and_then(|offer| offer.text));
             }
             9..=11 => {
@@ -1632,7 +1942,7 @@ async fn story(seed: u64) -> [u64; 4] {
             }
             12 => {
                 let Some(text) = offers.choose(&mut dice) else { continue };
-                who.of.ask(&chain, json!({"op": "back", "text": text})).await;
+                who.of.ask(&chain, json!({"op": "back", "text": text, "fee": TXCH})).await;
             }
             13..=14 => {
                 let Some((_, asset)) = holder(&mut dice, &made) else { continue };
@@ -1694,10 +2004,28 @@ async fn story(seed: u64) -> [u64; 4] {
             assert_eq!((have.error, have.have.map(|have| have[0].units)), (None, Some(*units)), "seed {seed}");
         }
     }
-    let mut sold = 0;
+    // What was sold, and for how much, is the same whoever looks for it, and
+    // is just what became of all the offers.
+    let mut sales: HashMap<String, Vec<(u32, u64, u64)>> = HashMap::new();
     for text in &offers {
-        let seen = players[0].of.ask(&chain, json!({"op": "look", "offers": [text]})).await.seen.unwrap();
-        sold += u64::from(seen[0].word == crate::chia_offer::OfferWord::Paid);
+        let seen = players[0].of.ask(&chain, json!({"op": "look", "offers": [text]})).await.seen.unwrap().remove(0).unwrap();
+        if seen.word == crate::chia_offer::OfferWord::Paid {
+            let terms = seen.terms;
+            sales.entry(terms.give.asset.unwrap()).or_default().push((seen.height.unwrap(), terms.give.amount, terms.want.amount));
+        }
+    }
+    let sold = sales.values().map(Vec::len).sum::<usize>() as u64;
+    for (_, coin) in made.iter().filter(|(_, coin)| chain.spent_at(*coin).is_some()) {
+        let asset = hex::encode(made_by(*coin));
+        let mut truth = sales.remove(&asset).unwrap_or_default();
+        truth.sort();
+        for player in &players {
+            let told = player.sales(&chain, &asset).await;
+            assert!(told.is_sorted_by_key(|sale| std::cmp::Reverse(sale.height)), "seed {seed}: the last first");
+            let mut told: Vec<_> = told.into_iter().map(|sale| (sale.height, sale.units, sale.price)).collect();
+            told.sort();
+            assert_eq!(told, truth, "seed {seed}");
+        }
     }
     let decided = decisions.iter().enumerate().filter(|(n, _)| left.iter().any(|(m, coin, _)| m == n && chain.spent_at(*coin).is_some())).count() as u64;
     [founded, sent, sold, decided]
