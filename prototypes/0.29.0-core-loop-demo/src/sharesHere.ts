@@ -8,7 +8,7 @@
  * shares.
  *
  * What becomes of each is asked of Chia by their node: of the player's own every other minute, and more often while
- * something is on its way; of what is on the screen once a minute.
+ * something is on its way or they look at it; of what is on the screen once a minute.
  *
  * Pinned by sharesHere.test.ts, with several games.
  */
@@ -20,13 +20,13 @@ import { sentOff } from './companyChain';
 import type { Done, Move } from './companyMoves';
 import { ON_ITS_WAY, UNITS } from './companyOnChia';
 import { doubtWords } from './companyView';
-import type { ChiaNetwork } from './chiaNetwork';
+import { MAINNET, type ChiaNetwork } from './chiaNetwork';
 import { LONGEST, MOST_OPEN } from './market';
 import { boardView, endListing, myEntries, tellBoard, wantBoard } from './marketBoard';
 import { ALONE, STOPS_A_SALE, asShares, givesUp, isSame, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
 import { LEAST_PRICE, coinsOf, paysOn } from './pay';
 import { storageOf } from './playersHere';
-import { askShares, sharesWords } from './shares';
+import { askShares, noWords, sharesWords, type SaleSeen, type SharesReply } from './shares';
 
 const CANT_TELL = "This game can't tell just now how its shares stand on Chia.";
 const NOT_READ = 'Your node answers in a way that this game doesn\'t know. One of the two is out of date.';
@@ -46,6 +46,8 @@ export interface Deal extends ShareTerms {
   got?: boolean;
   /** They want these back. */
   back?: true;
+  /** Their node was asked to buy these, or to take them back, and gave no answer. */
+  unheard?: true;
   /** It is over, and since when. */
   over?: number;
 }
@@ -170,7 +172,7 @@ export async function buy(sale: ForSale): Promise<Move> {
         return { say: noOfferWords(sent, net, 'buy') };
       }
       const { until, code } = sale;
-      put({ k: 'buys', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, text, until });
+      put({ k: 'buys', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, text, until, ...(!sent.ok && { unheard: true as const }) });
       sentOff(co);
       return sent.ok ? { say: 'They are on their way to your wallet. That takes some minutes.', isDone: true }
         : { say: 'Your node gave no answer. It may have bought them all the same: this page says so in some minutes.', isDone: true };
@@ -199,6 +201,21 @@ export function sharesStock(now = Date.now()): Stock[] | null {
     const has = stock!.of.get(company.chia!.asset);
     return has && has.units >= UNITS ? [{ company, ...has }] : [];
   });
+}
+
+/** What some of a company's shares went for, as Chia has it. */
+export interface Past {
+  /** The latest first. */
+  sales: readonly SaleSeen[];
+  /** There may be more than those. */
+  isMore: boolean;
+}
+let past: (Past & { asset: string; at: number }) | null = null;
+let pastWanted = { asset: '', at: -Infinity };
+/** For as long as somebody asks: null until the node has looked. */
+export function pastSales(asset: string, now = Date.now()): Past | null {
+  pastWanted = { asset, at: now };
+  return past?.asset === asset ? past : null;
 }
 
 export const standingNow = (): Deal[] => deals().filter(({ k, over }) => k === 'sells' && over === undefined);
@@ -265,7 +282,7 @@ export async function takeBack({ text, co, shares, company }: Deal): Promise<Mov
         askedAt = -Infinity;
         return { say: noOfferWords(sent, net, 'back') };
       }
-      change(text, { back: true, moving: true });
+      change(text, { back: true, moving: true, ...(!sent.ok && { unheard: true as const }) });
       sentOff(co);
       tidyBoard();
       return sent.ok ? { say: 'They are on their way back.', isDone: true } : { say: 'Your node gave no answer. It may have taken them back all the same: this page says so in some minutes.', isDone: true };
@@ -284,7 +301,9 @@ const MOST_CODES = 500;
 
 /** When the player's own were asked for last, … */
 let askedAt = -Infinity;
-/** …and when all that the node has of theirs is to be: some may not be on this list. */
+/** …when they looked at these, … */
+let ownShownAt = -Infinity;
+/** …and is all to be asked for that the node has of theirs? Some may not be on this list. */
 let ownWanted = false;
 let shown: { texts: readonly string[]; codes: readonly string[]; at: number } = { texts: [], codes: [], at: -Infinity };
 let isAsking = false;
@@ -295,9 +314,10 @@ const news: string[] = [];
 export function lookInto(sales: readonly Pick<ForSale, 'text' | 'code' | 'known'>[], now = Date.now()): void {
   shown = { texts: sales.map(({ text }) => text), codes: [...new Set(sales.flatMap(({ code, known }) => (known ? [] : [code])))], at: now };
 }
-/** The player looks at what is theirs. */
-export function lookForOwn(): void {
-  ownWanted = true;
+/** The player looks at what is theirs, for as long as this is called. */
+export function lookForOwn(now = Date.now()): void {
+  ownWanted ||= Math.abs(now - ownShownAt) >= SHOWN_MS;
+  ownShownAt = now;
 }
 
 const isDue = (at: number | undefined, every: number, now: number): boolean => at === undefined || Math.abs(now - at) >= every;
@@ -305,13 +325,15 @@ const isDue = (at: number | undefined, every: number, now: number): boolean => a
 /** The next thing to ask the node for, if any. Says whether it had an answer. */
 function next(now: number): (() => Promise<boolean>) | null {
   const going = deals().filter(({ over }) => over === undefined);
-  const isMoving = going.some((one) => standing(one, now) === 'way' || one.back);
-  if (going.length && isDue(askedAt, isMoving ? SOON_MS : OWN_MS, now)) return () => look(going.map(({ text }) => text), now);
+  const isSoon = Math.abs(now - ownShownAt) < SHOWN_MS || going.some((one) => standing(one, now) === 'way' || one.back);
+  if (going.length && isDue(askedAt, isSoon ? SOON_MS : OWN_MS, now)) return () => look(going.map(({ text }) => text), now);
   if (ownWanted) return findOwn;
-  const isShown = now - shown.at < SHOWN_MS;
+  const isShown = Math.abs(now - shown.at) < SHOWN_MS;
   const late = isShown ? shown.texts.filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
   if (late.length) return () => look(late, now);
   if (Math.abs(now - stockWanted) < SHOWN_MS && isDue(stock?.at, STOCK_MS, now)) return () => count(now);
+  const { asset } = pastWanted;
+  if (Math.abs(now - pastWanted.at) < SHOWN_MS && (past?.asset !== asset || isDue(past.at, SCREEN_MS, now))) return () => readPast(asset, now);
   const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, FIRST_MS, now)) : undefined;
   return code === undefined ? null : () => whoIsFirst(code, now);
 }
@@ -350,7 +372,9 @@ function heard(texts: readonly string[], now: number): void {
     const is = texts.includes(deal.text) && deal.over === undefined ? saw.get(deal.text)?.is : undefined;
     if (!is) return deal;
     const { word, moving, got } = is;
-    const after: Deal = { ...deal, word, moving, got };
+    const { unheard, ...known } = deal;
+    // (Now the node knows of it, one way or the other.)
+    const after: Deal = { ...known, word, moving, got, ...(unheard && word === 'open' && !moving && { unheard }) };
     const how = standing(after, now);
     if (how === 'way' && standing(deal, now) === 'open') sentOff(deal.co); // (what is in the wallet changes)
     if (!isOver(how)) return after;
@@ -372,13 +396,14 @@ function tellOf({ k, company, shares, price, word, back }: Deal, how: Standing):
   else news.push(`📜 You did not get the ${what}${word === 'paid' ? ', as somebody else was first' : word === 'back' ? ', as the seller took them back' : ''}. You paid nothing.`);
 }
 /** What is new for the player, each thing once. */
-export const shareNews = (): string[] => news.splice(0);
+export const tradeNews = (): string[] => news.splice(0);
 
 /** All that the node has of the player's own: some may have been made by a game that is not here any more, or that had no
  *  answer to it. */
 async function findOwn(): Promise<boolean> {
-  const { ok, seen } = await askOffers({ op: 'look', offers: [] });
-  if (!ok || !seen) return false;
+  const { ok, why, seen } = await askOffers({ op: 'look', offers: [] });
+  if (why === 'off') ownWanted = false; // (without a wallet there are none)
+  if (!ok || !seen) return why === 'off';
   ownWanted = false;
   const [net, now, known] = [paysOn(), Date.now(), new Set(deals().map(({ text }) => text))];
   for (const one of seen) {
@@ -394,15 +419,27 @@ async function findOwn(): Promise<boolean> {
 
 async function count(now: number): Promise<boolean> {
   const assets = [...new Set(companies().map(({ chia }) => chia!.asset))].slice(0, MOST_LOOKED);
-  if (!assets.length) {
-    stock = { at: now, of: new Map() };
-    return true;
-  }
-  const { ok, have } = await askShares({ op: 'have', assets });
-  if (!ok || have?.length !== assets.length) return false;
-  stock = { at: now, of: new Map(assets.map((asset, i) => [asset, have[i]])) };
+  const reply: SharesReply = assets.length ? await askShares({ op: 'have', assets }) : { ok: true, have: [] };
+  const { have } = reply;
+  trouble.stock = wordsOf(reply, have?.length === assets.length);
+  if (trouble.stock) return false;
+  stock = { at: now, of: new Map(assets.map((asset, i) => [asset, have![i]])) };
   return true;
 }
+
+async function readPast(asset: string, now: number): Promise<boolean> {
+  const reply = await askShares({ op: 'sales', asset });
+  trouble.past = wordsOf(reply, reply.sales !== undefined);
+  if (trouble.past) return false;
+  past = { asset, at: now, sales: reply.sales!, isMore: reply.more === true };
+  return true;
+}
+
+/** Why the node couldn't say it when it was asked last; '' if it could. */
+const trouble = { stock: '', past: '' };
+const wordsOf = (reply: SharesReply, isThere: boolean): string => (!reply.ok ? noWords(reply, paysOn() ?? MAINNET) : isThere ? '' : NOT_READ);
+/** Why there is no word yet of what is in the wallet, or of what shares went for. */
+export const whyNone = (of: keyof typeof trouble): string => trouble[of];
 
 async function whoIsFirst(code: string, now: number): Promise<boolean> {
   const { ok, first, why } = await askShares({ op: 'code', code });
@@ -440,8 +477,10 @@ export function forgetSharesForTest(): void {
   saw.clear();
   firsts.clear();
   putAt.clear();
-  stock = null;
-  [askedAt, stockWanted, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity];
+  [stock, past] = [null, null];
+  pastWanted = { asset: '', at: -Infinity };
+  [trouble.stock, trouble.past] = ['', ''];
+  [askedAt, ownShownAt, stockWanted, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
   [ownWanted, isAsking] = [false, false];
   shown = { texts: [], codes: [], at: -Infinity };
   news.length = 0;

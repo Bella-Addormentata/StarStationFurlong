@@ -1,7 +1,8 @@
 /**
  * 📜 SHARES on the MARKET app (crtMarketApp.ts): the companies that shares are for sale of, then what is for sale of one,
  * the cheapest first, and one of these with a button to buy it. They are one line among the GOODS. The player puts up
- * theirs under SELL, and sees under MINE what became of all that they sold and bought (sharesHere.ts).
+ * theirs under SELL, and sees under MINE what became of all that they sold and bought (sharesHere.ts). The little chart
+ * icon opens what the shares of a company went for so far.
  *
  * Shares are paid with test coins, and one can buy them from anywhere: both change hands on Chia in the same moment.
  * Which company they are of is in the company's own book. Until the player's game has that, they can have it looked up
@@ -16,14 +17,17 @@ import { dayWords, lookedFor } from './companyBooks';
 import type { Done, Move } from './companyMoves';
 import { UNITS } from './companyOnChia';
 import { button, el, factsOf, line, listOf, write, type Page } from './crtMarketParts';
+import { chartIcon, salesPart } from './crtMarketPrices';
 import { blockButton, whoWords, type Shown } from './crtMarketWho';
 import { getIdentityPub } from './keypair';
 import { leftWords, placeName } from './marketList';
-import { eachOf, sellerKey, sellersOf, type ForSale, type Seller } from './marketShares';
+import type { Dot } from './marketSales';
+import { eachOf, sellerKey, sellersOf, type ForSale, type Seller, type ShareTerms } from './marketShares';
 import { spotIn } from './marketWay';
 import { coinsOf, mojosIn, paysOn } from './pay';
+import type { SaleSeen } from './shares';
 import {
-  SELL_DAYS, buy, deals, forgetDeal, isElsewhere, isFirst, lookForOwn, lookInto, lookUpBook, sell, sharesNow, sharesStock, standing, takeBack, whyNotBuy,
+  SELL_DAYS, buy, deals, forgetDeal, isElsewhere, isFirst, lookForOwn, lookInto, lookUpBook, pastSales, sell, sharesNow, sharesStock, standing, takeBack, whyNone, whyNotBuy,
   type Deal, type Standing, type Stock,
 } from './sharesHere';
 
@@ -35,7 +39,9 @@ const coins = (mojos: number): string => coinsOf(mojos, paysOn() ?? TXCH);
 export const eachWords = (sale: Pick<ForSale, 'price' | 'shares'>): string => `${coins(Math.round(eachOf(sale) / 1e6) * 1e6)} EACH`;
 const count = (shares: number): string => `${shares.toLocaleString('en-US')} SHARE${shares === 1 ? '' : 'S'}`;
 export const saleWords = ({ shares, price }: Pick<ForSale, 'price' | 'shares'>): string => `${count(shares)} FOR ${coins(price)}`;
-export const titleWords = ({ company, code }: Pick<Seller, 'company' | 'code'>): string => `${company.toUpperCase()} · ${code}`;
+/** Shares that a page is about: what they are called, and what Chia knows them by. */
+export type Shares = Pick<ShareTerms, 'company' | 'code' | 'asset'>;
+export const titleWords = ({ company, code }: Pick<Shares, 'company' | 'code'>): string => `${company.toUpperCase()} · ${code}`;
 const NOT_FIRST = (code: string): string => `NOT THE FIRST ${code}`;
 
 /** Where a company is: the modules that it has, its own ones first, and the stations they are at as far as this game
@@ -60,6 +66,15 @@ export function sellerWords(seller: Seller): string {
   ].filter(Boolean).join(' · ');
 }
 
+/** The line for all of them among the goods, or null where there are none. */
+export function sharesLine(): { much: string; sub: string } | null {
+  const all = sharesNow();
+  if (!all.length) return isElsewhere() ? { much: 'SOME FOR SALE', sub: "ON CHIA'S TEST NETWORK" } : null;
+  lookInto(all);
+  const companies = sellersOf(all).length;
+  return { much: `${all.reduce((sum, { shares }) => sum + shares, 0).toLocaleString('en-US')} FOR SALE`, sub: `OF ${companies === 1 ? 'ONE COMPANY' : `${companies} COMPANIES`} · YOU CAN BUY THEM FROM ANYWHERE` };
+}
+
 const STATES: Record<Deal['k'], Record<Standing, string>> = {
   sells: { open: 'OPEN', way: 'ON ITS WAY', done: 'SOLD', back: 'TAKEN BACK', ended: 'ENDED', lost: '' },
   buys: { open: '', way: 'ON ITS WAY', done: 'YOURS', back: '', ended: '', lost: 'NOT YOURS' },
@@ -68,13 +83,14 @@ const STATES: Record<Deal['k'], Record<Standing, string>> = {
 export const stateWords = (deal: Deal, now = Date.now()): string => STATES[deal.k][standing(deal, now)];
 export function dealSays(deal: Deal, now = Date.now()): string {
   const how = standing(deal, now);
-  const { word, back, shares } = deal;
+  const { word, back, shares, unheard } = deal;
+  const noAnswer = (it: string): string => `YOUR NODE GAVE NO ANSWER. IT MAY HAVE ${it} ALL THE SAME: THIS PAGE SAYS SO IN SOME MINUTES.`;
   if (deal.k === 'sells') {
-    if (how === 'way') return word === 'landing' ? 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.' : 'YOU TAKE THEM BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM.';
+    if (how === 'way') return word === 'landing' ? 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.' : unheard ? noAnswer('TAKEN THEM BACK') : 'YOU TAKE THEM BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM.';
     if (how === 'open') return back ? 'TAKING THEM BACK CAME TO NOTHING. TRY IT AGAIN.' : leftWords(deal.until, now);
     return how === 'done' ? 'THE TEST COINS ARE IN YOUR WALLET.' : 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.';
   }
-  if (how === 'way') return 'THAT TAKES SOME MINUTES.';
+  if (how === 'way') return unheard ? noAnswer('BOUGHT THEM') : 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.';
   if (how === 'done') return `${shares === 1 ? 'IT IS' : 'THEY ARE'} IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT ${shares === 1 ? 'IT IS' : 'THEY ARE'} YOURS.`;
   return `${word === 'paid' ? 'SOMEBODY ELSE WAS FIRST.' : word === 'back' ? 'THE SELLER TOOK THEM BACK.' : word === 'ended' ? 'THEIR TIME WAS UP.' : 'IT DID NOT GET THROUGH.'} YOU PAID NOTHING.`;
 }
@@ -152,21 +168,36 @@ export function sellersPage({ open, back }: { open: (key: string) => void; back:
 }
 
 /** Whose they are, as its book has it. */
-function companyFacts(company: Company): [string, string][] {
-  const { founder, names, chia, managers } = company;
-  const now = Date.now();
-  const whose = managers.filter(({ who }) => managerOf(company, who, now)).map(({ who }) => (names.get(who) ?? '').toUpperCase());
+export function companyFacts(company: Company, now = Date.now()): [string, string][] {
+  const { founder, names, chia, managers, shares } = company;
+  const called = (who: string): string => (names.get(who) ?? 'Clone').toUpperCase();
+  const whose = managers.filter(({ who }) => managerOf(company, who, now)).map(({ who }) => called(who));
+  // (The first of them has the most: that is what decides whether a few shares have a say.)
+  const [most] = shares;
   return [
     ['FOUNDER', whoWords(founder, names.get(founder) ?? 'Clone')],
     ['SHORT NAME', chia!.isFirst ? chia!.code : `${chia!.code}, BUT ${NOT_FIRST(chia!.code)}`],
     ['ON CHIA', `SINCE ${dayWords(chia!.at).toUpperCase()}`],
     ['MODULES', officeWords(company)],
+    ['MOST SHARES', most ? `${called(most[0])}, ${most[1]} OF ${SHARES}` : 'NOBODY SAYS WHO HAS THEM'],
     ['MANAGERS', whose.length ? whose.slice(0, 5).join(', ') : 'NONE'],
   ];
 }
 
-/** What is for sale of one of them. `past`: the button to what its shares went for. */
-export function sellerPage(key: string, { open, back, refresh, past }: { open: (text: string) => void; back: () => void; refresh: () => void; past: (asset: () => string) => HTMLElement }): Page {
+/** The little chart icon: what these went for so far. */
+function pastButton(of: () => Shares | undefined, open: (of: Shares) => void, words = ''): HTMLButtonElement {
+  const b = button(words, () => {
+    const shares = of();
+    if (shares) open(shares);
+  }, words ? 'crtd-btn crtk-past' : 'crtk-past');
+  b.prepend(chartIcon());
+  b.title = 'PAST PRICES';
+  if (!words) b.setAttribute('aria-label', 'PAST PRICES OF THESE SHARES');
+  return b;
+}
+
+/** What is for sale of one of them. `past`: see what its shares went for. */
+export function sellerPage(key: string, { open, back, refresh, past }: { open: (text: string) => void; back: () => void; refresh: () => void; past: (of: Shares) => void }): Page {
   let of = sellersOf(sharesNow()).find((seller) => sellerKey(seller) === key);
   /** (Its name may become better known while it is open: so it goes by its shares.) */
   const look = (): Seller | undefined => {
@@ -193,7 +224,7 @@ export function sellerPage(key: string, { open, back, refresh, past }: { open: (
       },
     };
   });
-  const prices = past(() => of?.asset ?? '');
+  const prices = pastButton(() => of, past);
   const box = el('div', 'crtk');
   box.append(line(button('◂ BACK', back), head, prices), facts.box, against, said, line(find), list.box, none);
   return {
@@ -234,7 +265,9 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
       const sale = sharesNow().find((one) => one.text === text);
       of = sale ?? of;
       const deal = deals().find((one) => one.text === text);
-      const isMine = deal !== undefined || of?.who === getIdentityPub();
+      const stands = deal && standing(deal);
+      const isMine = (deal && stands !== 'lost') || of?.who === getIdentityPub();
+      if (deal && stands === 'way') buying.forget(); // (the line above says it)
       write(head, of ? saleWords(of) : 'NOT FOR SALE ANY MORE');
       facts.box.hidden = !of;
       if (of) {
@@ -252,11 +285,48 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
   };
 }
 export function howToBuy(sale: ForSale | undefined, isUp: boolean, deal: Deal | undefined): string {
-  if (deal?.k === 'buys') return `YOU BOUGHT THEM: ${stateWords(deal)}. ${dealSays(deal)}`;
-  if (deal || sale?.who === getIdentityPub()) return 'THESE ARE YOURS. YOU CAN TAKE THEM BACK UNDER MINE.';
+  const how = deal && standing(deal);
+  if (deal?.k === 'buys' && (how !== 'lost' || !isUp)) return `${how === 'lost' ? 'YOU DID NOT GET THEM. ' : ''}${dealSays(deal)}`;
+  if (deal?.k === 'sells' || sale?.who === getIdentityPub()) return 'THESE ARE YOURS. YOU CAN TAKE THEM BACK UNDER MINE.';
   if (!sale || !isUp) return 'SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP.';
   return whyNotBuy(sale.co, sale.asset)?.toUpperCase()
     ?? `YOU PAY AND HAVE THEM IN THE SAME MOMENT, FROM WHEREVER YOU ARE. EACH OF THE ${SHARES} SHARES IS A VOTE IN THE COMPANY. NONE OF THEM OPENS A DOOR, OR PAYS ANYTHING OUT.`;
+}
+
+// ── What they went for ───────────────────────────────────────────────────────
+
+const MOJOS = 1e12;
+/** The sales as the chart shows them: in test coins, for each share. (Two in the same block can be alike.) */
+export function sharesDots(sales: readonly SaleSeen[]): Dot[] {
+  const alike = new Map<string, number>();
+  return sales.map(({ height, at, units, price }) => {
+    const what = `${height}:${units}:${price}`;
+    const nth = alike.get(what) ?? 0;
+    alike.set(what, nth + 1);
+    const [shares, cost] = [units / UNITS, price / MOJOS];
+    return { key: `${what}:${nth}`, at, units: shares, cost, each: cost / shares };
+  });
+}
+
+/** What some shares went for so far, as Chia has it. */
+export function sharesPastPage(of: Shares, { back, refresh }: { back: () => void; refresh: () => void }): Page {
+  const sales = salesPart(refresh, [1, 10, SHARES]);
+  const none = el('div', 'crtk-line');
+  const box = el('div', 'crtk');
+  box.append(line(button('◂ BACK', back), el('div', 'crtk-head', `${titleWords(of)}: PAST PRICES`)), ...sales.boxes, none);
+  return {
+    box,
+    show() {
+      const past = pastSales(of.asset);
+      const isDrawn = sales.show(sharesDots(past?.sales ?? []), {
+        deal: ({ units, cost }) => `${count(units)} FOR ${coins(cost * MOJOS)}`,
+        unit: (per) => `TEST COINS FOR ${per === 1 ? 'A SHARE' : per === SHARES ? `ALL ${SHARES} SHARES` : `EACH ${count(per)}`}`,
+      }, Date.now());
+      if (!past) write(none, whyNone('past').toUpperCase() || 'LOOKING ON CHIA...');
+      else if (isDrawn) write(none, `${past.isMore ? 'THERE MAY BE MORE THAN THESE. ' : ''}THAT IS WHAT WAS PAID ON CHIA. ANYBODY CAN BUY THEIR OWN SHARES, SO LOOK AT MORE THAN ONE SALE.`);
+      else write(none, 'NONE OF THESE SHARES WERE SOLD FOR TEST COINS YET.');
+    },
+  };
 }
 
 // ── SELL ─────────────────────────────────────────────────────────────────────
@@ -289,9 +359,9 @@ export function draftWords({ co, shares, each }: SharesDraft, stock: readonly St
 }
 
 /** The part of SELL that is about shares. `draft`: what is filled in; `done`: they are up. */
-export function sellSharesPart(draft: SharesDraft, { refresh, done }: { refresh: () => void; done: (say: string) => void }): Page {
+export function sellSharesPart(draft: SharesDraft, { refresh, done, past }: { refresh: () => void; done: () => void; past: (of: Shares) => void }): Page {
   const [looks, fields] = [el('div', 'crtk-line'), el('div', 'crtk')];
-  const selling = asker('LIST THEM', 'YES, SELL THEM', () => sell(draft.co, Number(draft.shares), mojosIn(draft.each) ?? 0, draft.days), { refresh, done: ({ say }) => done(say.toUpperCase()) });
+  const selling = asker('LIST THEM', 'YES, SELL THEM', () => sell(draft.co, Number(draft.shares), mojosIn(draft.each) ?? 0, draft.days), { refresh, done });
   const pick = listOf(({ company }: Stock) => company.id, (made: Stock) => {
     const b = button('', () => {
       draft.co = made.company.id;
@@ -308,6 +378,8 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done }: { refresh:
     };
   });
   pick.box.className = 'crtk-row';
+  let of: Stock | undefined;
+  const prices = pastButton(() => of && { company: of.company.name, code: of.company.chia!.code, asset: of.company.chia!.asset }, past, 'PAST PRICES');
   const field = (name: string, key: 'shares' | 'each', mode: 'numeric' | 'decimal') => {
     const [input, label] = [el('input'), button(name, () => { input.focus(); input.select(); })];
     input.inputMode = mode;
@@ -326,7 +398,7 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done }: { refresh:
       e.stopPropagation();
       label.focus({ preventScroll: true });
     });
-    return line(label, input);
+    return line(label, input, key === 'each' ? prices : null);
   };
   const days = SELL_DAYS.map((n) => ({ n, b: button(`${n} DAY${n === 1 ? '' : 'S'}`, () => { draft.days = n; selling.forget(); refresh(); }) }));
   const [name, say] = [el('div', 'crtk-line'), el('div', 'crtk-say')];
@@ -337,10 +409,10 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done }: { refresh:
     box,
     show() {
       const stock = paysOn() ? sharesStock() : [];
-      write(looks, !paysOn() ? noneWords() : !stock ? 'LOOKING INTO YOUR WALLET...' : stock.length ? 'THE SHARES IN YOUR WALLET:' : 'THERE ARE NO SHARES IN YOUR WALLET. FOUND A COMPANY UNDER VENTURES ON YOUR PHONE, AND PUT ITS SHARES ON CHIA.');
+      write(looks, !paysOn() ? noneWords() : !stock ? whyNone('stock').toUpperCase() || 'LOOKING INTO YOUR WALLET...' : stock.length ? 'THE SHARES IN YOUR WALLET:' : 'THERE ARE NO SHARES IN YOUR WALLET. FOUND A COMPANY UNDER VENTURES ON YOUR PHONE, AND PUT ITS SHARES ON CHIA.');
       pick.show(stock ?? []);
       if (stock?.length === 1 && !draft.co) draft.co = stock[0].company.id;
-      const of = stock?.find(({ company }) => company.id === draft.co);
+      of = stock?.find(({ company }) => company.id === draft.co);
       fields.hidden = !of;
       write(name, of ? `OF ${of.company.name.toUpperCase()}:` : '');
       for (const { n, b } of days) b.classList.toggle('on', n === draft.days);
@@ -357,7 +429,6 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done }: { refresh:
 
 /** What they sold and bought: a line for each. `show` says how many there are. */
 export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElement; show(): number } {
-  lookForOwn();
   const list = listOf(({ text }: Deal) => text, (made) => {
     let deal = made;
     const [what, how, sub] = [el('b'), el('span'), el('span', 'sub')];
@@ -376,8 +447,10 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
         write(what, `${one.k === 'buys' ? 'BOUGHT: ' : ''}${saleWords(one)}`);
         write(how, stateWords(one, now));
         write(sub, `${titleWords(one)} · ${dealSays(one, now)}`);
+        const isOpen = one.k === 'sells' && standing(one, now) === 'open';
+        if (!isOpen) taking.forget(); // (the line above says what comes of it)
         taking.show();
-        taking.box.hidden = one.k !== 'sells' || standing(one, now) !== 'open';
+        taking.box.hidden = !isOpen;
         off.hidden = one.over === undefined;
       },
     };
@@ -388,6 +461,7 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
   return {
     box,
     show() {
+      lookForOwn();
       const all = deals();
       list.show(all);
       box.hidden = all.length === 0;

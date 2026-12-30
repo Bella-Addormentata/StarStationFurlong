@@ -86,7 +86,7 @@ const here = (one: Member): ForSale[] => one.as(({ market }) => {
 const rows = (one: Member) => here(one).map(({ shares, price, name, known, isRead }) => [shares, price / EACH, name, !!known, isRead]);
 const deals = (one: Member): readonly Deal[] => one.as(({ market }) => market.deals());
 const stand = (one: Member): string[] => one.as(({ market }) => market.deals().map((deal) => `${deal.k} ${deal.shares}: ${market.standing(deal)}`));
-const news = (one: Member): string[] => one.as(({ market }) => market.shareNews());
+const news = (one: Member): string[] => one.as(({ market }) => market.tradeNews());
 const entries = (one: Member): Signed[] => [...one.game.entries.values()] as Signed[];
 const stock = async (one: Member): Promise<[string, number, number][]> => {
   const now = () => one.as(({ market }) => market.sharesStock()?.map(({ company, units, free }): [string, number, number] => [company.name, units / 1000, free / 1000]));

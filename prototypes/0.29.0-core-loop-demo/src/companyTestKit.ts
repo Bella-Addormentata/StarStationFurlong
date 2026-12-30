@@ -56,9 +56,13 @@ export class Member {
   private constructor(readonly name: string, readonly game: Game, public code: Code) {
     this.plug();
   }
-  static async make(name: string, same?: Member): Promise<Member> {
+  /** `also`: what else there is to have of their copy of the code. */
+  static async make(name: string, same?: Member, also?: () => Promise<void>): Promise<Member> {
     let code: Code | null = null;
-    const game = await Game.make(name, [], same?.game, async () => { code = await codeOf(); });
+    const game = await Game.make(name, [], same?.game, async () => {
+      code = await codeOf();
+      await also?.();
+    });
     game.kept.delete('ssf-company-books');
     return new Member(name, game, code!);
   }

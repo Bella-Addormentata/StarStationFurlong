@@ -387,6 +387,7 @@ import { tendMarket } from "./crtMarketApp";
 import { isSoldHere, tendPaid, tendStall } from "./dealHere";
 import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
+import { tendShares, tradeNews } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
@@ -603,6 +604,7 @@ import {
 } from "./cloneTrip";
 import { SILENT, coinsOf, setPayLane } from "./pay";
 import { setSharesLane } from "./shares";
+import { setOffersLane } from "./chiaOffers";
 import { callOff, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from "./purchases";
 import { bindSales } from "./salesDoc";
 import { tendTill } from "./salesHere";
@@ -3376,6 +3378,7 @@ function tendVentures(): void {
     lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
     tendCompanies();
     tendHomes();
+    tendShares().catch((err) => console.warn("[market] looking after shares failed:", err));
   } catch (err) {
     console.warn("[companies] looking after them failed:", err);
   }
@@ -3434,7 +3437,7 @@ function tellWhatIsNew(): void {
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
-    ...newsToTell().map(({ text }) => text),
+    ...newsToTell().map(({ text }) => text), ...tradeNews(),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
 }
@@ -15933,6 +15936,8 @@ async function init() {
   setPayLane({ net: () => localFingerprint?.chia_net, ask: (roomId, ask) => networkProvider.requestPay(roomId, ask) });
   // ⛓️📜 …and what it does for a company's shares on Chia (shares.ts).
   setSharesLane((ask) => networkProvider.requestShares(ask));
+  // ⛓️🤝 …and for a trade there (chiaOffers.ts).
+  setOffersLane((ask) => networkProvider.requestOffer(ask));
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;
