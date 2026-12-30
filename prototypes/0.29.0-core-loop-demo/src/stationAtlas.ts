@@ -114,6 +114,9 @@ export interface AtlasEntry {
    *  Absent: none yet. */
   hydrogen?: GasWord;
   co2?: GasWord;
+  /** ⛏️ The last word on whether the module is parked among the rocks
+   *  (stations.ts stationAmongRocks). Absent: nobody ever said it was. */
+  rocks?: RocksWord;
   /** Keyed by DOOR ID — cardinal or free `d:`. */
   doors: Record<string, AtlasDoor>;
   /** ⚓🚦 The room's DOCK PORTS with their gate numbers, by door id — free
@@ -177,6 +180,14 @@ export interface AtlasEntry {
    *  what pushAtlasToDoc refuses to publish. Dropped the moment a harvest or a
    *  gossip pull rebuilds the entry — both construct it afresh. */
   bundled?: true;
+}
+
+/** ⛏️ Where a module is parked among the rocks (outpost.ts), as somebody aboard last found it. */
+export interface RocksWord {
+  /** The location id of that place (stations.ts siteAt), or null: it is there no longer. */
+  site: string | null;
+  /** In ms, like PowerNews.at. */
+  at: number;
 }
 
 /** 🗺️ A module's owner as the atlas carries it (AtlasEntry.owner). */
@@ -604,6 +615,8 @@ export function harvestIntoAtlas(entry: {
   builds?: readonly BuildNews[];
   /** ⚡ What it uses and makes of power; absent when unread, likewise. */
   power?: PowerNews;
+  /** ⛏️ Where it is parked among the rocks, or null: nowhere there; absent when unread, likewise. */
+  rocks?: string | null;
   doors: Array<{
     doorId: string; targetSeed: string; segments?: ConnectorSegment[];
     farDoor?: string; farWall?: DoorWall; farLateral?: number; farDims?: RoomDims; farYawDeg?: 0 | 45;
@@ -683,7 +696,10 @@ export function harvestIntoAtlas(entry: {
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...outsideSpread({ tanks: entry.tanks ?? prior?.tanks, panels: entry.panels ?? prior?.panels }),
     ...buildsSpread(entry.builds ?? prior?.builds),
-    ...laterWords({ power: entry.power ? powerFound(entry.power, prior?.power) : prior?.power, hydrogen: prior?.hydrogen, co2: prior?.co2 }),
+    ...laterWords({
+      power: entry.power ? powerFound(entry.power, prior?.power) : prior?.power, hydrogen: prior?.hydrogen, co2: prior?.co2,
+      rocks: entry.rocks !== undefined ? rocksFound(entry.rocks, prior?.rocks) : prior?.rocks,
+    }),
     doors,
     ...(entryGates ? { gates: entryGates } : !gatesUnknown && prior?.gates ? { gates: prior.gates } : {}),
     ...(entryGates
@@ -1929,6 +1945,8 @@ interface SharedAtlasEntry {
   /** 🔋🌫️ The last word on its hydrogen and its CO₂ (AtlasEntry.hydrogen, co2). */
   hydrogen?: GasWord;
   co2?: GasWord;
+  /** ⛏️ …and on whether it is parked among the rocks (AtlasEntry.rocks). */
+  rocks?: RocksWord;
   /** ⚓🚦 Dock ports → gate numbers (AtlasEntry.gates). Public layout. */
   gates?: Record<string, number>;
   /** ⚓🚦 Non-open gate access (AtlasEntry.gateAccess). Public: a captain
@@ -2096,19 +2114,32 @@ export function heardGas(news: unknown): GasWord | undefined {
   return word && isGossipTime(word.at) ? word : undefined;
 }
 
+/** Longest location id the atlas keeps from gossip (the longest there is, `adrift:belt-ring/…:0`, has
+ *  half as many characters). */
+const MAX_PLACE_ID = 96;
+
+/** ⛏️ …and on whether it is parked among the rocks. */
+function heardRocks(news: unknown): RocksWord | undefined {
+  if (typeof news !== 'object' || news === null) return undefined;
+  const { site, at } = news as { site?: unknown; at?: unknown };
+  if (site !== null && (typeof site !== 'string' || site === '' || site.length > MAX_PLACE_ID)) return undefined;
+  return isGossipTime(at) ? { site, at } : undefined;
+}
+
 /** What a copy of a module says of itself that keeps a date of its own. */
 interface DatedWords {
   power?: unknown;
   hydrogen?: unknown;
   co2?: unknown;
+  rocks?: unknown;
 }
 
 /** …as much of it as makes sense. */
-type DatedNews = Pick<AtlasEntry, 'power' | 'hydrogen' | 'co2'>;
+type DatedNews = Pick<AtlasEntry, 'power' | 'hydrogen' | 'co2' | 'rocks'>;
 const GASES = ['hydrogen', 'co2'] as const;
 
-/** ⚡🔋 Of what one or two copies of a module say of its power, and of each of its
- *  gases, the later that makes sense, `ours` where neither is; nothing where
+/** ⚡🔋⛏️ Of what one or two copies of a module say of its power, of each of its gases,
+ *  and of whether it is parked among the rocks, the later that makes sense, `ours` where neither is; nothing where
  *  neither copy knows. */
 function laterWords(ours: DatedWords | undefined, theirs?: DatedWords): DatedNews {
   const words: DatedNews = {};
@@ -2118,6 +2149,8 @@ function laterWords(ours: DatedWords | undefined, theirs?: DatedWords): DatedNew
     const word = laterWord(heardGas(ours?.[gas]), heardGas(theirs?.[gas]));
     if (word) words[gas] = word;
   }
+  const rocks = laterWord(heardRocks(ours?.rocks), heardRocks(theirs?.rocks));
+  if (rocks) words.rocks = rocks;
   return words;
 }
 
@@ -2133,7 +2166,20 @@ function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): bool
     entry[gas] = word;
     took = true;
   }
+  const rocks = heardRocks(theirs?.rocks);
+  if (laterWord(entry.rocks, rocks) !== entry.rocks) {
+    entry.rocks = rocks;
+    took = true;
+  }
   return took;
+}
+
+/** ⛏️ Where among the rocks a module is, as just found inside it: the word we have where that says the
+ *  same, else later than it. (Of one that nobody ever said was there, there is nothing to take back.) */
+function rocksFound(site: string | null, known: RocksWord | undefined): RocksWord | undefined {
+  if ((known?.site ?? null) === site) return known;
+  const now = Date.now();
+  return { site, at: Math.min(Math.max(now, (known?.at ?? 0) + 1), now + MAX_GOSSIP_SKEW_MS) };
 }
 
 /** ⚡ A module's power as just found inside it: as old as the word we have

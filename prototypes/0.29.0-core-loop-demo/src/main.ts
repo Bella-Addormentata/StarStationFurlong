@@ -284,6 +284,7 @@ import { ASK_FIRST_MS, roomAsk } from "./roomAsk";
 import { createGateKeeper } from "./gateKeeper";
 import { isBusyAt, isFullAt } from "./gateLoader";
 import { digEntry } from "./digStop";
+import { parkedAmongRocks } from "./outpost";
 import { gateRoom } from "./gateRoom";
 import { ROOM_SESSION_OPEN_MS, openRoomSession, type RoomSession, type RoomSessionDeps } from "./roomSession";
 import { createNeighbourWarmer, type WarmNeighbour } from "./neighbourWarm";
@@ -3482,7 +3483,9 @@ function tendPower(atOnce = false): void {
   try {
     if (!atOnce) countPlayers(selfHere() + othersHere());
     const said = playersSaidHere(roomId);
-    const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS)]);
+    // (⛏️ And whether it is parked among the rocks, so that no helm takes a ship to the orbit that it left.)
+    const rocks = yjsSync && parkedAmongRocks(yjsSync.doc);
+    const news = JSON.stringify([roomId, powerNewsHere(said), Math.floor(Date.now() / PLAYERS_TOLD_EVERY_MS), rocks]);
     if (news !== powerTold) {
       powerTold = news;
       harvestStationAtlas();
@@ -8370,7 +8373,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), doors,
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors,
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

@@ -12,7 +12,9 @@
  *   (quoteTow, from the tug's tanks). A station the atlas can't count the
  *   modules of, or a planet's own low orbit, is priced as one module.
  * - A planet stands for its lowest orbit (slot 0, 400 km up).
- * - The sun, the Lagrange pockets and the belt have no routes yet.
+ * - The sun and the Lagrange pockets have no routes yet. ⛏️ To the belt a ship
+ *   flies from its helm, by no window (digSites.ts): the caller says so, and
+ *   of an outpost there, which the map shows in the orbit that it left.
  *
  * Pure: the caller passes the stations, the time and how to count a
  * station's modules.
@@ -27,12 +29,12 @@ import { spanText } from './flightPlan';
 
 export { spanText };
 
-/** One end of a trip: a station, a planet (its low orbit), or a place no
- *  route reaches yet. */
+/** One end of a trip: a station, a planet (its low orbit), or a place that
+ *  has no trip to price: no route reaches it yet, or else `why`. */
 export type TripEnd =
   | { kind: 'station'; id: string; name: string; record: StationRecord }
   | { kind: 'planet'; id: string; name: string }
-  | { kind: 'other'; id: string; name: string };
+  | { kind: 'other'; id: string; name: string; why?: string };
 
 /** A burn plan's timing, in real ms. */
 export interface TripTiming {
@@ -75,7 +77,7 @@ function lowOrbit(planetId: string): StationRecord {
 export function tripQuote(from: TripEnd, to: TripEnd, ctx: TripContext): TripQuote {
   if (from.id === to.id) return { kind: 'same' };
   const other = from.kind === 'other' ? from : to.kind === 'other' ? to : null;
-  if (other) return { kind: 'none', why: `NO ROUTES TO ${other.name} YET.` };
+  if (other) return { kind: 'none', why: other.why ?? `NO ROUTES TO ${other.name} YET.` };
   const a = from.kind === 'station' ? from.record : lowOrbit(from.id);
   const b = to.kind === 'station' ? to.record : lowOrbit(to.id);
   const moving = [from, to].find((e) => e.kind === 'station' && stationInTransit(e.record, ctx.now));

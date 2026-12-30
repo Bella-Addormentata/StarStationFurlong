@@ -30,8 +30,10 @@ import {
   setShipStandInCheck,
   setStationMoveResolver,
   setStationRoomSource,
+  siteAt,
   stationForRoom,
   stationRoomCause,
+  stationAmongRocks,
   stationsAroundPlanet,
   isSummaryHead,
   summaryGates,
@@ -221,6 +223,25 @@ describe('listStations', () => {
     const around = stationsAroundPlanet(DEFAULT_PLANET_ID, stations);
     expect(around.map((s) => [s.id, s.orbitSlot])).toEqual([[DEFAULT_STATION_ID, 0], ['station:yard-a', 1]]);
     expect(around[1]).toMatchObject({ name: 'YARD-A', welcomeRoomId: 'yard-a', derived: true });
+  });
+
+  it('⛏️ knows a module that is parked among the rocks, and what is joined to it: neither is around the planet', () => {
+    const RING = siteAt('ring', DEFAULT_PLANET_ID);
+    const parked = (site: string | null, at = 'yard-b') => {
+      const atlas = twoStations();
+      atlas[at] = { ...atlas[at], rocks: { site, at: 1000 } };
+      return atlas;
+    };
+    const yard = listStations(twoStations(), []).find((s) => s.id === 'station:yard-a')!;
+    for (const at of ['yard-a', 'yard-b']) expect(stationAmongRocks(yard, parked(RING, at))).toBe(RING);
+    // It has flown home; that is no place among the rocks; it is another station's module.
+    for (const atlas of [twoStations(), parked(null), parked('adrift:planet-sovereign:3'), parked('constructor'), parked(RING, 'lounge')]) {
+      expect(stationAmongRocks(yard, atlas)).toBeNull();
+    }
+    store.set('ssf-station-atlas', JSON.stringify(parked(RING)));
+    expect(listStations().map((s) => s.id)).toContain('station:yard-a');
+    expect(stationsAroundPlanet(DEFAULT_PLANET_ID).map((s) => s.id)).toEqual([DEFAULT_STATION_ID]);
+    expect(stationBodies(listStations()).find((b) => b.id === 'station:yard-a')?.description).toBe('An outpost: its module is parked at the Silent Ring, and no longer in this orbit.');
   });
 
   it('is deterministic whatever order the atlas holds its entries in', () => {

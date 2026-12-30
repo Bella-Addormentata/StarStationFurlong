@@ -9449,6 +9449,13 @@ ${err.toString()}`);
     const word2 = cleanWord(news);
     return word2 && isGossipTime(word2.at) ? word2 : void 0;
   }
+  var MAX_PLACE_ID = 96;
+  function heardRocks(news) {
+    if (typeof news !== "object" || news === null) return void 0;
+    const { site, at } = news;
+    if (site !== null && (typeof site !== "string" || site === "" || site.length > MAX_PLACE_ID)) return void 0;
+    return isGossipTime(at) ? { site, at } : void 0;
+  }
   var GASES = ["hydrogen", "co2"];
   function laterWords(ours, theirs) {
     const words = {};
@@ -9458,6 +9465,8 @@ ${err.toString()}`);
       const word2 = laterWord(heardGas(ours?.[gas]), heardGas(theirs?.[gas]));
       if (word2) words[gas] = word2;
     }
+    const rocks = laterWord(heardRocks(ours?.rocks), heardRocks(theirs?.rocks));
+    if (rocks) words.rocks = rocks;
     return words;
   }
   function takeLaterWords(entry, theirs) {
@@ -9468,6 +9477,11 @@ ${err.toString()}`);
       const word2 = heardGas(theirs?.[gas]);
       if (laterWord(entry[gas], word2) === entry[gas]) continue;
       entry[gas] = word2;
+      took = true;
+    }
+    const rocks = heardRocks(theirs?.rocks);
+    if (laterWord(entry.rocks, rocks) !== entry.rocks) {
+      entry.rocks = rocks;
       took = true;
     }
     return took;

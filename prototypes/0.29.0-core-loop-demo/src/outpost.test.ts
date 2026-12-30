@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { dockChain } from './adapter';
 import { buildDoorPairing } from './doorsDoc';
 import { applyFarDockRequest } from './farDoorWrite';
-import { outpostStay, siteOfModule } from './outpost';
+import { outpostStay, parkedAmongRocks, siteOfModule } from './outpost';
 import { startCheckpoint } from './pilotRoute';
 import { SITE_SLOT, checkpointKey, checkpointToWire, routeToWire } from './shipRoute';
 import type { ShipRoute } from './shipRoute';
@@ -54,6 +54,14 @@ describe('a module among the rocks', () => {
     expect(siteOfModule(doc, T0 + 1000)).toBeNull();
     expect(siteOfModule(doc, start.arriveAt + 1000)).toBe(RING);
     expect(outpostStay(doc, true, start.arriveAt + 1000)).toEqual({ site: 'ring', from: start.arriveAt });
+    // It goes on from there: the station's atlas says nothing of it, however long ago somebody was aboard.
+    expect(parkedAmongRocks(doc, start.arriveAt + 1000)).toBeNull();
+  });
+
+  it('is parked there if no route takes it on', () => {
+    expect(parkedAmongRocks(moduleWith({ status: 'docked', locationId: RING }), T0)).toBe(RING);
+    expect(parkedAmongRocks(moduleWith({ status: 'docked', locationId: 'st-0' }), T0)).toBeNull();
+    expect(parkedAmongRocks(moduleWith(), T0)).toBeNull();
   });
 
   it('has robots that dig for as long as it stays; docked to something it may have left with that', () => {
