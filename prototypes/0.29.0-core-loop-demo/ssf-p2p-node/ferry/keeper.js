@@ -17852,8 +17852,9 @@ ${err.toString()}`);
   var leftKey = (id2, label) => `left:${claimOf(id2, label)}:${label.at}`;
   var boundDoc10 = null;
   var seen = null;
+  var changing = /* @__PURE__ */ new Set();
   var docAlive10 = () => boundDoc10 !== null && boundDoc10.isDestroyed !== true;
-  var recordsHere = () => docAlive10() ? seen ??= recordsIn(boundDoc10) : null;
+  var recordsHere = () => !docAlive10() ? null : changing.size > 0 ? recordsIn(boundDoc10) : seen ??= recordsIn(boundDoc10);
   var crates = () => recordsHere()?.crates ?? [];
   var byAge2 = ([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1);
   function recordsIn(doc3) {
@@ -18290,9 +18291,13 @@ ${err.toString()}`);
     return Object.entries(run.book.robots).filter(([, { works }]) => works).sort(([a], [b]) => a < b ? -1 : 1).map(([dock, robot]) => ({ dock, doing: doingOf(run, dock, now), ore: inHopper(robot), hopper: hopperOf(run.book, dock) }));
   }
   var tookIn = (doc3, hopper, pack) => takings(doc3.getMap("oreRobots")).get(`${pack}:${hopper}`)?.all ?? noOre();
-  function noteTook(doc3, hopper, pack, all2) {
+  function noteTook(doc3, hopper, pack, all2, now) {
     const map2 = doc3.getMap("oreRobots");
-    write2(map2, `took:${doc3.clientID}:${pack}:${hopper}`, all2, takings(map2).get(`${pack}:${hopper}`)?.keys ?? []);
+    const { book, read, world } = readRecords(map2, now);
+    doc3.transact(() => {
+      if (book) putBook(map2, digOn(book, now, world).book, read);
+      write2(map2, `took:${doc3.clientID}:${pack}:${hopper}`, all2, takings(map2).get(`${pack}:${hopper}`)?.keys ?? []);
+    });
   }
   function write2(map2, mine, value, instead) {
     map2.doc.transact(() => {
@@ -18361,7 +18366,7 @@ ${err.toString()}`);
         const took = tookIn(doc3, hopper, pack);
         const settled = mostOre(took, putIn(doc3, pack));
         if (isAny(lessOre(settled, took))) {
-          noteTook(doc3, hopper, pack, settled);
+          noteTook(doc3, hopper, pack, settled, now);
           any2 = true;
           continue;
         }
@@ -18376,7 +18381,7 @@ ${err.toString()}`);
         }
         const out = lessOre(ore, left);
         if (!isAny(out)) continue;
-        noteTook(doc3, hopper, pack, moreOre(took, out));
+        noteTook(doc3, hopper, pack, moreOre(took, out), now);
         any2 = true;
       }
     });

@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
-import { cratesIn } from './cratesDoc';
+import { bindCratesDoc, cratesIn, subscribeCrates, writeCrate } from './cratesDoc';
+import { bindFurnitureDoc } from './furnitureDoc';
 import { cratesToFill, emptyHoppers, packOfRobot } from './hoppers';
 import { loaderLook } from './loaderDoc';
 import type { LoaderView } from './loaderDoc';
@@ -133,13 +134,39 @@ describe('a mining robot and the crates of its module', () => {
     expect(inHoppers(doc, now + 1000)).toEqual([0]);
   });
 
+  it('has one hopper to give, however long it waited for a crate', () => {
+    const doc = digger();
+    look(doc, RING, DAY);
+    const now = DAY + 5 * 60 * MIN;
+    look(doc, RING, now);
+    for (const [i, id] of ['crate-a', 'crate-b'].entries()) addCrate(side(doc), id, label(undefined, { opens: 'all' }), iron(0), `rack-s:${i}`);
+    for (const secs of [0, 1, 2]) look(doc, RING, now + secs * 1000);
+    expect([units(doc), inHoppers(doc, now + 2000)]).toEqual([[50, 0], [0]]);
+    look(doc, RING, now + 50 * MIN);
+    expect(units(doc)).toEqual([50, 50]);
+  });
+
+  it('puts no more in a crate than fits, in the very moment that a player sets it down', () => {
+    const doc = digger(['dock-1', 'dock-2']);
+    look(doc, RING, DAY);
+    const now = DAY + 5 * 60 * MIN;
+    bindFurnitureDoc(doc);
+    bindCratesDoc(doc);
+    // (devices.ts watchMiners: as this game changes something.)
+    const off = subscribeCrates((mine) => { if (mine) look(doc, RING, now); });
+    const { by, at, opens } = label(undefined, { opens: 'all' });
+    writeCrate('crate-a', { by, at, opens }, { id: 'crate-a', kind: 'cargo-crate', pos: { x: 0, z: 0 }, rot: 0, movable: true, bay: 'rack-s:0' });
+    expect(units(doc)).toEqual([50]);
+    off();
+  });
+
   it('goes by what a player took out of the hopper', () => {
     const doc = digger();
     addCrate(side(doc), 'crate-a', label(undefined, { opens: 'all' }), iron(0), 'rack-s:0');
     look(doc, RING, DAY);
     look(doc, RING, DAY + 10 * MIN);
     const [{ hopper, ore }] = hoppersIn(doc, DAY + 10 * MIN);
-    noteTook(doc, hopper, 'annpack', ore);
+    noteTook(doc, hopper, 'annpack', ore, DAY + 10 * MIN);
     tendRobotDigIn(doc, { site: 'ring', until: DAY + 10 * MIN }, DAY + 10 * MIN);
     look(doc, { site: 'ring', until: DAY + 10 * MIN }, DAY + 11 * MIN);
     expect(units(doc)).toEqual([0]);
