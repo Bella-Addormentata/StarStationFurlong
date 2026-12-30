@@ -79,7 +79,7 @@ export function emptyHoppers(doc: Y.Doc, now = Date.now()): boolean {
       const took = tookIn(doc, hopper, pack);
       const settled = mostOre(took, putIn(doc, pack));
       if (isAny(lessOre(settled, took))) {
-        noteTook(doc, hopper, pack, settled);
+        noteTook(doc, hopper, pack, settled, now);
         any = true;
         continue; // (what is in the hopper is less than that by now)
       }
@@ -94,7 +94,7 @@ export function emptyHoppers(doc: Y.Doc, now = Date.now()): boolean {
       }
       const out = lessOre(ore, left);
       if (!isAny(out)) continue;
-      noteTook(doc, hopper, pack, moreOre(took, out));
+      noteTook(doc, hopper, pack, moreOre(took, out), now);
       any = true;
     }
   });
