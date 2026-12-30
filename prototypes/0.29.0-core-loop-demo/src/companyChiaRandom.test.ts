@@ -57,6 +57,8 @@ class Story {
   /** Did somebody have a share, by a line that the founder's leave out? */
   isLeftOut = false;
   asset = '';
+  /** Whose wallets have said that they are Eve's. (Nobody but who has such a wallet can have it say so. That is no cheat, and what is in it counts for her.) */
+  private readonly eves = new Set<string>();
   private n: number;
   constructor(readonly seed: number) {
     this.n = seed * 7919 + 13;
@@ -195,7 +197,10 @@ class Story {
       const old = new Map([...eve.heard].filter(([, { k }]) => k === 'made' || k === 'gave'));
       const then = eve.read(undefined, old);
       eve.sign(giveShares({ ...then, unread: false, chia: undefined }, me, keyOf(this.pick(NAMES)), 'x', 1 + Math.floor(this.chance() * 5), this.chance()));
-    } else eve.sign(speakFor(book, me, 'eve', proofOf(this.pick(NAMES), this.co, me.key.replace('eve', this.pick(NAMES))), this.chain.height - Math.floor(this.chance() * 5)));
+    } else {
+      const [whose, speaksFor] = [this.pick(NAMES), this.pick(NAMES)];
+      if (eve.sign(speakFor(book, me, 'eve', proofOf(whose, this.co, me.key.replace('eve', speaksFor)), this.chain.height - Math.floor(this.chance() * 5))) && speaksFor === 'eve') this.eves.add(whose);
+    }
   }
 
   tell(): void {
@@ -253,7 +258,10 @@ class Story {
     const [book] = go as (Company | undefined)[];
     const said = (to: string): Set<string> => new Set([...this.all].filter(([id, line]) => id === to || (line.k === 'yes' && line.to === to && !line.of.length)).map(([, { by }]) => nameOf(by)));
     /** By the true story: how much had those who ever said yes to it, right after that block? */
-    const most = (ask: string, height: number): number => sumOf([...said(ask)].map((who) => this.chain.held(this.asset, homeOf(who), height)));
+    const most = (ask: string, height: number): number => {
+      const by = said(ask);
+      return sumOf([...by, ...(by.has('eve') ? [...this.eves].filter((who) => !by.has(who)) : [])].map((who) => this.chain.held(this.asset, homeOf(who), height)));
+    };
     let decided = 0;
     for (const { height, at, line } of book ? this.chain.left.filter(({ made }) => !made) : []) {
       const done = this.all.get(line)!;
@@ -267,7 +275,7 @@ class Story {
         decided += 1;
       }
       // Whatever an honest player had decided with enough of the shares is decided, if they still had one then.
-      const hasOne = this.chain.held(this.asset, homeOf(nameOf(done.by)), height) >= UNITS;
+      const hasOne = !this.eves.has(nameOf(done.by)) && this.chain.held(this.asset, homeOf(nameOf(done.by)), height) >= UNITS;
       if (nameOf(done.by) !== 'eve' && ask && enough && hasOne && this.isFair(done.to, done, height)) expect(ask.state, `${line.slice(0, 5)} was enough`).toBe('passed');
     }
     return { decided, sold: book ? [...book.shares.values()].filter((n) => n % 1).length : 0, leftOut: stay.length && this.asset ? 1 : 0 };
@@ -276,7 +284,7 @@ class Story {
   private isFair(to: string, { yes }: { yes: string[] }, height: number): boolean {
     const by = new Set([this.all.get(to)!.by, ...yes.map((id) => this.all.get(id)!.by)].map(nameOf));
     const question = this.all.get(to)!;
-    return isQuestion(question) && sumOf([...by].map((who) => this.chain.held(this.asset, homeOf(who), height))) >= NEEDS[question.k] * UNITS;
+    return isQuestion(question) && sumOf([...by].filter((who) => !this.eves.has(who)).map((who) => this.chain.held(this.asset, homeOf(who), height))) >= NEEDS[question.k] * UNITS;
   }
 }
 const seriousOf = ({ doubts }: Company): object[] => doubts.filter(({ k }) => k !== 'twice');

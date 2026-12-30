@@ -443,9 +443,16 @@ describe('a node that gives no answer', () => {
     ann.met = [ben.member];
     ann.type('company-hire', ben.member.key);
     ann.sure('APPOINT');
+    const line = (of: string): string => (chain.asked.filter(({ ask }) => ask.op === of).at(-1)!.ask as { line: string }).line;
+    // (What she said of it half an hour ago, by something else, is not that word.)
+    const [{ asks: [{ id }], chia }] = [ann.member.company(co)!];
+    const before = ann.member.sign(() => ({ line: { v: 1, k: 'done', co, by: ann.member.key, at: ann.member.me().now, to: id, yes: [], as: [chia!.wallets[0].line, id] } }));
+    await skip(31 * MINUTE);
+    await tend(ann);
     chain.instead.set('decide', [null, 'unheard']);
     for (let time = 0; time < 2; time += 1) {
       expect(await ann.do('HAVE IT DECIDED')).toMatch(silent);
+      expect(line('decide')).not.toBe(before);
       await skip(5_000);
     }
     expect(await ann.ask('HAVE IT DECIDED')).toMatch(waits); // (now it is on its way)
@@ -453,7 +460,7 @@ describe('a node that gives no answer', () => {
     await skip(MINUTE);
     await tend(ann);
     expect(ann.member.company(co)!.asks).toMatchObject([{ state: 'passed' }]);
-    expect([said('done'), chain.left.length]).toEqual([1, 2]);
+    expect([said('done'), chain.left.length]).toEqual([1, 2]); // (her last word is kept, and no other)
   });
 });
 

@@ -1,6 +1,6 @@
 // companyBooks.ts: how the books of companies get from one game to the next, and which company a room is lent to.
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { Line } from './companyBook';
 import { Member, allMeet, decided, readCode, toChia } from './companyTestKit';
@@ -658,12 +658,16 @@ describe('a company whose shares are on Chia', () => {
     expect([all.filter(isMoved).length > 0, all.some(([id]) => id === gift)]).toEqual([true, true]);
     for (const [id, line] of [...all.filter((one) => !isMoved(one)), ...all.filter(isMoved)]) map.set(id, line);
     cid.rooms.set('den', room);
+    // (On a slow computer: a signature takes all the time that there is for them at once.)
+    let time = 0;
+    const slow = vi.spyOn(performance, 'now').mockImplementation(() => (time += 100));
     cid.enter('den');
     cid.as(({ books }) => books.lookFor(co));
     for (let nth = 0; nth < 60; nth += 1) {
       cid.as(() => map.set(`x${nth}`, nth));
-      await pass(0);
+      await pass(1);
     }
+    slow.mockRestore();
     await settle();
     cid.tend();
     await settle();

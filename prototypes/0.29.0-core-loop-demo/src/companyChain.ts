@@ -218,9 +218,8 @@ function* stepsFor(co: string, books: Books, net: string, now: number): Generato
     const isGood = (read: Answers['held']): boolean => read?.asset === chia.asset && !isOld(read.at);
     const lacks = (read: Answers['held']): string[] => homes.filter((home) => !read?.units.has(home));
     if (!isGood(kept.held) || lacks(kept.held).length) {
-      // (All of them as of one block: what goes from one to another meanwhile is counted once. Where one question can name
-      // them all, that is the last one there is.)
-      const part = isGood(its.part) ? its.part : homes.length > MOST_HOMES && isGood(kept.held) ? kept.held : undefined;
+      // (All of them as of one block: what goes from one to another meanwhile is counted once.)
+      const part = isGood(its.part) ? its.part : undefined;
       const some = lacks(part).slice(0, MOST_HOMES);
       yield {
         name: 'wallets', ask: { op: 'held', asset: chia.asset, homes: some, ...(part && { at: part.height }) },

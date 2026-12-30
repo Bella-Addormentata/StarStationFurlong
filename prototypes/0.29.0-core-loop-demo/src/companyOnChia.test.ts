@@ -446,6 +446,7 @@ describe('what is decided on Chia', () => {
     expect(game.ask(id)).toMatchObject({ state: 'open', waits: [{ line: done, by: ANN, at: now, yes: same.yes, as: same.as }] });
     expect(game.ask(other).waits).toEqual([]);
     expect([canBeDecided(game.book, game.ask(id)), canBeDecided(game.book, game.ask(other))]).toEqual([true, false]);
+    expect(canBeDecided({ ...game.book, unread: true }, game.ask(id))).toBe(false); // (nobody can tell then who has how many)
     // Each of those who have one says it for themselves: the last word of each, the latest first.
     const bens = game.write<Done>({ line: { ...same, by: BEN, at: now + 2 } });
     game.write<Done>({ line: { ...same, at: now - 1 } });
