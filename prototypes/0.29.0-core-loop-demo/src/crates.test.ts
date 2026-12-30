@@ -141,6 +141,14 @@ describe('what others wrote', () => {
       .toEqual([label(), ...Array(8).fill(going)]);
   });
 
+  it('🛠️ is read as the box of a machine, also of one that only a later version knows, if that fits into a crate', () => {
+    const parts = { beam: 4, plate: 2, insulation: 0, copper: 0 };
+    const box = { ...label(), holds: { kind: 'time-machine', parts } };
+    expect(asCrateLabel({ ...box, holds: { ...box.holds, more: 1 } })).toEqual(box);
+    const others = [{ parts }, { kind: '', parts }, { kind: '<b>', parts }, { kind: 'x'.repeat(65), parts }, { kind: 7, parts }, { kind: 'workbench' }, { kind: 'workbench', parts: { ...parts, beam: 49 } }, { kind: 'workbench', parts: { ...parts, beam: -4 } }, { kind: 'workbench', parts: { beam: 0, plate: 0, insulation: 0, copper: 0 } }];
+    for (const holds of [...others, null, 7, 'workbench']) expect(asCrateLabel({ ...label(), holds })).toEqual(label());
+  });
+
   it('is read as a count, however high, with a later version’s ore in it', () => {
     expect(asCrateCount(count({ iron: 3_000_000 }, { iron: 2_999_950 }))).toEqual(count({ iron: 3_000_000 }, { iron: 2_999_950 }));
     expect(asCrateCount({ in: { iron: 2, helium: 4 }, out: {} })).toEqual({ in: { ...oreOf({ iron: 2 }), helium: 4 }, out: noOre() });

@@ -29,7 +29,7 @@ const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room })
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, unpacks: { why: 'gone', sure: false }, ...over,
 });
 /** So much of each kind fits, one way and the other. */
 const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
@@ -92,6 +92,38 @@ describe('whose it is and who opens it', () => {
     const sent = crate({ iron: 1 }, [], { label: { ...going([bo]), came: cy } });
     expect([leftForYou([sent], 'bo-key'), leftForYou([sent], 'ann-key'), leftForYou([sent, sent], 'bo-key')]).toEqual([
       '📮 Cy <3 brought you a crate from Ann: 1 iron ore.', '📮 Cy <3 brought your crate here: 1 iron ore.', '📦 2 crates here have your name on them.']);
+  });
+});
+
+describe('🛠️ the box of a machine', () => {
+  const parts = mats({ beam: 4, plate: 2 });
+  const inBox = { beam: 4, plate: 2 } as const;
+  const boxed = (opens?: CrateLabel['opens'], more: Partial<CrateLabel> = {}): Crate => {
+    const one = crate(inBox, opens);
+    return { ...one, label: { ...one.label, holds: { kind: 'workbench', parts }, ...more } };
+  };
+
+  it('has what is in it on its plate, whose it is, and where it goes', () => {
+    expect([plateWords(boxed()), plateWords(boxed([bo])), plateWords(boxed('all'))]).toEqual([['WORKBENCH', 'BY ANN'], ['WORKBENCH', 'BY ANN, FOR BO'], ['WORKBENCH', 'BY ANN, FOR EVERYBODY']]);
+    expect(plateWords(boxed([], { to: { ...moon, at: 9 } }))).toEqual(['MOON BASE', 'WORKBENCH, FROM ANN']);
+    // With something else in it, or not all of it, it is a crate.
+    expect(plateWords({ ...boxed(), ore: { ...noOre(), beam: 4 } })).toEqual(['ANN', '']);
+  });
+
+  it('is unpacked or taken apart, let to others, sent and picked up, but nothing goes in or out of it', () => {
+    const state: Partial<CrateState> = { crate: boxed(), pack: oreOf({ iron: 9 }), fits: () => 9, lift: true, sends: to(moon), unpacks: { why: null, sure: false } };
+    expect(words(state)).toMatch(/^🛠️ YOUR BOX Only you can open it\. 🛠️ A workbench , in its box\. It is made of 4 steel beams and 2 hull plates, and weighs as much\. UNPACK IT HERE TAKE IT APART WHO CAN UNPACK IT, beside you\?/);
+    expect(buttons(state)).toEqual(expect.arrayContaining(['unpack', 'apart', 'for:nobody', 'for:all', 'send:moon-dock', 'lift']));
+    expect(buttons(state).filter((what) => /^(in|out|amount|pays|sell)/.test(what))).toEqual([]);
+    expect(words({ ...state, unpacks: { why: null, sure: true } })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
+    expect(words({ ...state, refused: 'No.' })).toContain('No.');
+  });
+
+  it('stays shut to whoever it is not for, and where the room is not theirs', () => {
+    const others = { crate: boxed(), me: cy.key, unpacks: { why: 'shut' as const, sure: false } };
+    expect([buttons(others), words(others).includes('4 steel beams')]).toEqual([[], true]);
+    const friend = { crate: boxed([bo]), me: bo.key, unpacks: { why: 'not yours' as const, sure: false } };
+    expect([buttons(friend), words(friend).includes('It can only be unpacked where you may change the room.')]).toEqual([['apart'], true]);
   });
 });
 

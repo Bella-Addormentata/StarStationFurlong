@@ -43,6 +43,7 @@ import { swapWords } from "./swapPanel";
 import { forgetNews, tellNews } from "./tellNews";
 import { bindSwapsDoc, subscribeSwaps } from "./swapsDoc";
 import { tendSwaps } from "./swapsHere";
+import { tendMakes } from "./benchHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
@@ -391,7 +392,7 @@ import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
 import { bindRobotDoc, releaseOrphanedDocks, tendRobots } from "./robotDoc";
-import { jobIdOf } from "./moduleBuild";
+import { isMakeBuild, jobIdOf } from "./moduleBuild";
 import {
   bindModuleBuildDoc, doorHeldBy, doorsHeld, hullBuilds, readRoomBuilds, subscribeModuleBuilds, tendModuleBuilds,
 } from "./moduleBuildDoc";
@@ -3416,7 +3417,7 @@ function tellWhatIsNew(): void {
   const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const news = [
     own && `🧬 ${waitsHere(own)}`,
-    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())),
+    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
     ...newsToTell().map(({ text }) => text),
@@ -3510,7 +3511,8 @@ setAirLook(() => tendPower(true));
  *  records can't all be read. */
 function buildNewsHere(): BuildNews[] | undefined {
   const { builds, partial } = readRoomBuilds();
-  return partial ? undefined : builds.map(newsOf);
+  // (🛠️ What somebody makes at a bench is news in its own room alone.)
+  return partial ? undefined : builds.filter((b) => !isMakeBuild(b)).map(newsOf);
 }
 
 /** The one-module station whose welcome room IS this room, straight from

@@ -14,6 +14,14 @@ import { oreOf } from './ore';
 import type { OreCount } from './ore';
 import { readPack } from './orePack';
 import { pressWorkshop } from './workshopSession';
+import { asCargo } from './cargo';
+import { CRATE_LIMIT } from './crates';
+import { newCrate } from './cratesHere';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { crateOf, noteCrateCount } from './cratesDoc';
+import { bindWarehouseDoc } from './warehouseDoc';
+import { noOre } from './ore';
+import { noMaterials } from './moduleBuild';
 
 vi.mock('./deviceFocus', () => ({ deviceFocus: {} }));
 
@@ -250,5 +258,45 @@ describe('what was made', () => {
     bindModuleBuildDoc(new Y.Doc(), 'home');
     settleMade();
     expect(stock()).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe('🛠️ into a crate of the player’s own', () => {
+  const into = (act: Parameters<typeof pressWorkshop>[0], left = Infinity) => pressWorkshop(act, () => left, 'crate');
+  beforeEach(() => {
+    const doc = new Y.Doc();
+    bindFurnitureDoc(doc);
+    bindModuleBuildDoc(doc, 'home');
+    bindCratesDoc(doc);
+    bindWarehouseDoc(doc);
+    writeFurnitureItem({ id: 'shop', kind: 'workshop', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  });
+  const crate = (): string => (newCrate(() => ({ x: 3, z: 3 })) as { id: string }).id;
+
+  it('goes what they make, which stays theirs, and nothing without one', async () => {
+    expect(await into('beam:all')).toEqual({ made: null, line: 'PUT A CRATE OF YOUR OWN DOWN HERE FIRST' });
+    const id = crate();
+    expect(await into('beam:one')).toEqual({ made: 'beam', line: '+1 STEEL BEAM, IN YOUR CRATE' });
+    expect(await into('beam:all')).toEqual({ made: 'beam', line: '+2 STEEL BEAMS, IN YOUR CRATE' });
+    expect(await into('insulation:all')).toEqual({ made: 'insulation', line: '+1 INSULATION BLANKET, IN YOUR CRATE' });
+    expect(await into('insulation:all')).toBeNull();
+    expect([crateOf(id)!.ore, readPack(), stock()]).toEqual([asCargo({ ...noMaterials(), beam: 3, insulation: 1 }), oreOf({ iron: 1, silica: 1 }), [0, 0, 0, 0]]);
+  });
+
+  it('goes no more than fits, or than the ship around it can carry', async () => {
+    const id = crate();
+    noteCrateCount(id, 'before', { in: oreOf({ ice: CRATE_LIMIT - 2 }), out: noOre() });
+    carry({ iron: 20 });
+    expect(await into('beam:all', 0)).toEqual({ made: null, line: 'THE SHIP CAN CARRY NO MORE' });
+    expect(await into('beam:all', 1)).toEqual({ made: 'beam', line: '+1 STEEL BEAM, IN YOUR CRATE' });
+    expect(await into('beam:all')).toEqual({ made: 'beam', line: '+1 STEEL BEAM, IN YOUR CRATE' });
+    expect(await into('beam:all')).toEqual({ made: null, line: 'YOUR CRATE HERE IS FULL' });
+    expect([readPack().iron, crateOf(id)!.ore.beam]).toEqual([16, 2]);
+  });
+
+  it('goes nothing while the pack can’t be kept', async () => {
+    const id = crate();
+    full = true;
+    expect([await into('beam:all'), crateOf(id)!.ore]).toEqual([{ made: null, line: 'YOUR PACK CANNOT BE SAVED HERE' }, noOre()]);
   });
 });

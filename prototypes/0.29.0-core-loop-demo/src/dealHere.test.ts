@@ -265,6 +265,7 @@ async function atPanel(who: Trader, id: string, spot: { x: number; z: number } |
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
   const ui = who.as(() => (id.startsWith('can-') ? createGasCanUI : createCrateUI)({
     itemId: id, left: () => Infinity, people: () => [], stops: () => [], find: () => spot, editsRoom: () => false, stays: () => 'shut', pickUp: () => undefined,
+    around: { editsRoom: () => false, barred: () => false }, unpacked: () => undefined,
   }));
   who.as(() => ui.mount({ appendChild: () => undefined } as unknown as HTMLElement));
   const press = (what: string) => who.as(() => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }));

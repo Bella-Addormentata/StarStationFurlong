@@ -206,6 +206,10 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
   return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
 }
 
+/** 🛠️ And for one that belongs near a place in the room, wherever the player is. */
+export const spotNear = (world: World, item: FurnitureItem, near: { x: number; z: number } | undefined): SpawnSpot | null =>
+  findSpawnSpot(world, item, CLOSE_BY, near && { near });
+
 /** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
 export type Sight = Readonly<Record<'eye' | 'anchor', { x: number; z: number }>>;
 /** What stands this near to the line between the two is in their way, m. */

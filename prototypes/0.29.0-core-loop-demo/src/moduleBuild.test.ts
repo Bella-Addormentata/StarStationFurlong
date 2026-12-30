@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { benchSteps } from './benchRecipes';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
 import {
   MAX_MATERIAL, STEP_WORDS, addMaterialsTo, billOf, buildAnnouncement, buildStatusText, eachKind, isBuildSteps, isMaterials, jobIdOf, materialList,
@@ -58,7 +59,7 @@ describe('what a job takes', () => {
       new: buildSteps().length, apart: apartSteps(SIZE).length, longer: lengthSteps(SIZE, LONG).length, shorter: lengthSteps(LONG, SIZE).length,
       tanks: hullSteps([TANK]).length, tanksOff: hullOffSteps([TANK]).length,
       panels: hullSteps([PANEL]).length, panelsOff: hullOffSteps([PANEL]).length,
-      vat: VAT_STEPS.length,
+      vat: VAT_STEPS.length, make: benchSteps({ hours: 4 }).length,
     };
     for (const kind of Object.keys(steps) as BuildKind[]) expect(STEP_WORDS[kind], kind).toHaveLength(steps[kind]);
   });

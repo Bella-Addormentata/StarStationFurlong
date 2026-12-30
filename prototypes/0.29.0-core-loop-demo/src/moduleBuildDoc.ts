@@ -33,10 +33,13 @@
  *  - `labor:[site, dockId, startedAt, game]`  one robot's labor on one job
  *    (its site: moduleBuild.ts siteOf), as that game last settled it (putLabor;
  *    labor.ts has the record). `tank-labor:` for that on what is on the hull,
- *    or in the room (laborKeys).
+ *    or in the room (laborKeys), and also for what a player does at a bench with
+ *    their own hands (handsOf).
  * What the tanks and panels on the hull took is kept with each of them
  * (exteriorDoc.ts). A vat has a piece in the room's layout that keeps its place
  * (VatBuild): it is there from the moment on that the job is, and goes with it.
+ * What is made at a bench takes nothing of the room's while it is made, as that is
+ * in its box from the start (MakeBuild): so nothing of it is left here at its end.
  *
  * Nothing is written while the robots simply work: where a build stands is
  * read from the clock. Writes happen as something changes, and each one first
@@ -50,6 +53,7 @@
  */
 
 import * as Y from 'yjs';
+import { asNamed, isCrate } from './crates';
 import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
 import { fittingsIn, putOnHull, takeOffHull, type Mounted } from './exteriorDoc';
@@ -64,10 +68,9 @@ import {
   MAX_CREW, isLabor, jobDueAt, jobLaborMs, laborRanOut, readLabor, startWork, stopWork, workedMs, workingCrew, type Labor, type LaborJob,
 } from './labor';
 import {
-  MAX_MATERIAL, addMaterialsTo, anyMaterials, atDoor, atEnd, billOf, byAge, eachKind, fittingsOn, goesUp, inHandOf, inRoom, isBuildSteps, isDoorBuild,
-  isHullBuild, isLengthBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours,
-  vatOf,
-  type DoorBuild, type HoldingBuild, type HullBuild, type LengthBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
+  MAX_MATERIAL, addMaterialsTo, anyMaterials, atBench, atDoor, atEnd, billOf, byAge, eachKind, fittingsOn, goesUp, handsOf, inHandOf, inRoom, isBuildSteps, isDoorBuild,
+  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, vatOf,
+  type DoorBuild, type HoldingBuild, type HullBuild, type LengthBuild, type MakeBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
   type PanelBuild, type PanelsOff, type PanelsUp, type TankBuild, type TanksOff, type TanksUp, type VatBuild,
 } from './moduleBuild';
 import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
@@ -170,6 +173,10 @@ const isStr = (v: unknown, max: number): v is string => typeof v === 'string' &&
 const layoutOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('furniture');
 const SITE: FurnitureKind = 'vat-site';
 
+/** The benches where a player can make something (benchRecipes.ts). */
+const BENCHES: readonly FurnitureKind[] = ['workbench', 'workshop'];
+const isBenchIn = (doc: Y.Doc, id: string): boolean => (BENCHES as readonly unknown[]).includes((layoutOf(doc).get(id) as { kind?: unknown } | null | undefined)?.kind);
+
 /** The places kept for vats, by the pieces that keep them. */
 function sitesIn(doc: Y.Doc): Set<string> {
   const sites = new Set<string>();
@@ -218,7 +225,7 @@ function oneToASide<F extends HullFitting & { job: string }>(v: F[] | undefined,
  *  bounded like any door's. Null for anything else. */
 function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null {
   if (typeof v !== 'object' || v === null) return null;
-  const b = v as Partial<Omit<DoorBuild, 'kind'> & Omit<LengthBuild, 'kind'> & Omit<TanksOff, 'kind'> & Omit<PanelsOff, 'kind'> & Omit<VatBuild, 'kind'>>
+  const b = v as Partial<Omit<DoorBuild, 'kind'> & Omit<LengthBuild, 'kind'> & Omit<TanksOff, 'kind'> & Omit<PanelsOff, 'kind'> & Omit<VatBuild, 'kind'> & Omit<MakeBuild, 'kind'>>
     & { kind?: unknown; measure?: unknown };
   const { roomId, name, dims, steps, back, startedAt, waived } = b;
   if (!isStr(roomId, MAX_ID) || typeof name !== 'string' || name.length > MAX_NAME) return null;
@@ -259,6 +266,11 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
   } else if (b.kind === 'vat') {
     if (!isStr(b.site, MAX_SITE)) return null;
     record = { ...job, kind: b.kind, site: b.site };
+  } else if (b.kind === 'make') {
+    const { bench, box, makes, parts, by } = b;
+    const maker = asNamed(by);
+    if (!isStr(bench, MAX_ID) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
+    record = { ...job, kind: b.kind, bench, box, makes, parts, by: maker };
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }
@@ -268,10 +280,11 @@ const keptJob = (b: HullBuild): object => ('tanks' in b ? { ...b, tanks: b.tanks
 
 /** What only one job at a time can have: a door, a module at one, the room's
  *  own ends, and each side of its hull, which its length has to itself, and in
- *  the room one vat. None for one on tanks or panels that has nothing left in
- *  hand. */
+ *  the room one vat, and at a bench there each player their own one. None for
+ *  one on tanks or panels that has nothing left in hand. */
 function placesOf(b: ModuleBuildRecord, there: readonly Mounted[]): string[] {
   if (inRoom(b)) return ['vat'];
+  if (atBench(b)) return [`bench:${b.bench}:${b.by.key}`];
   if (atDoor(b)) return [`door:${b.doorId}`, `module:${b.roomId}`];
   return onHull(b) ? inHandOf(b, there).map(({ side }) => `side:${side}`) : ['own', ...SURFACES.map((side) => `side:${side}`)];
 }
@@ -281,8 +294,8 @@ interface BuildIndex {
   builds: ModuleBuildRecord[];
   /** Stored jobs that are none: one that is finished already, a second one
    *  two players started in the same place at once, one on tanks or panels
-   *  that another player's game has all put up, or taken off, first, or one on
-   *  a vat whose place isn't kept any more. */
+   *  that another player's game has all put up, or taken off, first, one on a
+   *  vat whose place isn't kept any more, or one at a bench that is gone. */
   dead: ModuleBuildRecord[];
   /** The jobs that came to their end, by id. */
   finished: ReadonlySet<string>;
@@ -363,7 +376,8 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   for (const b of found.sort(byAge)) {
     const job = jobIdOf(b);
     const places = placesOf(b, outside);
-    if (finished.has(job) || places.length === 0 || places.some((p) => taken.has(p)) || (inRoom(b) && !sites.has(b.site))) {
+    const gone = (inRoom(b) && !sites.has(b.site)) || (atBench(b) && !isBenchIn(map.doc!, b.bench));
+    if (finished.has(job) || places.length === 0 || places.some((p) => taken.has(p)) || gone) {
       dead.push(b);
       continue;
     }
@@ -493,6 +507,14 @@ export function hullBuilds(now = Date.now()): Array<ModuleBuild<HullBuild>> {
 export function vatBuild(now = Date.now()): ModuleBuild<VatBuild> | null {
   return readRoomBuilds(now).builds.find(isVatBuild) ?? null;
 }
+
+/** What is made at the benches here, or at this one, the oldest first. */
+export function makeBuilds(bench?: string, now = Date.now()): Array<ModuleBuild<MakeBuild>> {
+  return readRoomBuilds(now).builds.filter(isMakeBuild).filter(({ record }) => bench === undefined || record.bench === bench);
+}
+
+/** The boxes that something is made in just now. */
+export const boxesInWork = (): ReadonlySet<string> => new Set((docAlive() ? openJobsIn(boundDoc!) : []).filter(atBench).map(({ box }) => box));
 
 /** The tanks or panels that one of them has in hand as of now. */
 export function inHand(b: HullBuild): readonly HullFitting[] {
@@ -777,6 +799,7 @@ function heldText(by: ModuleBuildRecord): string {
   if (atEnd(by)) return 'an end cap is off already';
   if (onHull(by)) return `the robots have work to do on the ${'tanks' in by ? 'tanks' : 'solar panels'} outside first`;
   if (inRoom(by)) return 'the robots have a clone vat to build here already';
+  if (atBench(by)) return `you are making ${by.name} at this bench already`;
   return `a module is already being ${by.kind === 'new' ? 'built' : 'taken apart'} at this door`;
 }
 
@@ -788,7 +811,31 @@ export const startVatBuild = (build: Omit<VatBuild, 'startedAt' | 'waived'>, at:
   layoutOf(doc).set(build.site, withMeasure(doc, { kind: SITE, x: at.x, z: at.z, rot: at.rot, movable: true }));
 });
 
-function start(build: NewBuild | Omit<VatBuild, 'startedAt' | 'waived'>, now: number, also: (doc: Y.Doc) => void = () => {}): string | null {
+/** 🛠️ The same for something that a player makes at a bench. (What it takes is in its box by then:
+ *  benchHere.ts.) */
+export const startMakeBuild = (build: Omit<MakeBuild, 'startedAt' | 'waived'>, now = Date.now()): string | null => start(build, now);
+
+/** 🛠️ The player with this key was at work on it with their own hands for so many ms more, by now:
+ *  no more of that counts than there is left to do, or than there was time since the work began.
+ *  Whether it is all done. */
+export function workByHand(job: string, key: string, ms: number, now = Date.now()): boolean {
+  let done = false;
+  change(now, (map, index) => {
+    const b = index.builds.find((x) => jobIdOf(x) === job);
+    if (index.partial || !b || !atBench(b)) return;
+    const [dockId, all] = [handsOf(key), laborJob(b, totalHours(b.steps))];
+    const work = laborOn(index, b);
+    const was = work.get(dockId);
+    const asOf = Math.max(now, b.startedAt, was?.asOf ?? 0);
+    const left = jobLaborMs(all) - workedMs(readLabor(all, work.values(), robotsWorkingOn(map.doc!, 'build')), now);
+    const more = Math.floor(Math.max(0, Math.min(ms, Math.ceil(left), asOf - b.startedAt - (was?.ms ?? 0))));
+    done = left - more <= 0;
+    putLabor(map, { roomId: siteOf(b), dockId, startedAt: b.startedAt, ms: (was?.ms ?? 0) + more, asOf, working: false });
+  });
+  return done;
+}
+
+function start(build: NewBuild | Omit<VatBuild, 'startedAt' | 'waived'> | Omit<MakeBuild, 'startedAt' | 'waived'>, now: number, also: (doc: Y.Doc) => void = () => {}): string | null {
   let refusal: string | null = null;
   change(now, (map, index) => {
     const record: ModuleBuildRecord = { ...build, name: build.name.slice(0, MAX_NAME), startedAt: now };
@@ -827,7 +874,9 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
     const b = index.builds.find((x) => jobIdOf(x) === job);
     if (!b) return;
     const done: DoneJob = { job, used: billOf(b.steps), back: back ?? b.back ?? noMaterials() };
-    if (onHull(b)) {
+    if (atBench(b)) {
+      // (It is all in its box: benchHere.ts.)
+    } else if (onHull(b)) {
       if (goesUp(b)) {
         const all = fittingsOn(b);
         const took = dealtOut(done.used, all.length);

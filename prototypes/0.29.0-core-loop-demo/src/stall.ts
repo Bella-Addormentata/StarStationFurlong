@@ -21,7 +21,7 @@
  */
 
 import { CARGO, type Cargo } from './cargo';
-import { CRATE_LIMIT, isCan, isCrate, type Crate } from './crates';
+import { CRATE_LIMIT, boxOf, isCan, isCrate, type Crate } from './crates';
 import { goesTo } from './freight';
 import { FLUIDS, fluidInfo, roomFor, type Fluid } from './gasCan';
 import { costOf, type GoodKind, type Listing, type Terms } from './market';
@@ -51,9 +51,9 @@ export function tooMuch(terms: Asked): GoodKind | null {
 
 /** Is what its owner sells here taken out of this crate, 🛢️ or gas can? Not if it is to be brought
  *  somewhere, nor if it is there for somebody: for the friends who can open it, or with what its owner left
- *  as they beamed out. */
-export const isStock = ({ id, label, stands }: Pick<Crate, 'id' | 'label' | 'stands'>): boolean =>
-  (isCrate(id) || isCan(id)) && stands && !goesTo(label) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
+ *  as they beamed out. 🛠️ Nor is what a machine in its box is made of. */
+export const isStock = ({ id, label, stands, ore }: Pick<Crate, 'id' | 'label' | 'stands' | 'ore'>): boolean =>
+  (isCrate(id) || isCan(id)) && stands && !goesTo(label) && !boxOf({ label, ore }) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
 
 /** How many units were sold that this revision doesn't know of, of so many that ever were. */
 export const soldSince = ({ sold }: Pick<Listing, 'sold'>, ever: number): number => Math.max(0, ever - sold);
