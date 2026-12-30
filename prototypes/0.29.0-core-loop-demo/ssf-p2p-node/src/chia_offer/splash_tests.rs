@@ -7,10 +7,13 @@ use chia_protocol::Bytes32;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use super::desk::Desk;
+use super::kept::Book;
 use super::ledger::{Ledger, BLOCK_SECS};
 use super::splash::{api_listens_at, handle_http, is_route, Outside, MAX_ASSETS_ASKED};
 use super::tests::{coins, mint, mint_as, units, why, without_an_end, Player};
 use super::*;
+use crate::chia_publish::WalletLease;
 
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
@@ -201,7 +204,16 @@ async fn only_an_offer_of_ones_own_that_stands_is_shown() {
         // Ben has it from the market's board. It is not ben's to show.
         let no = ben.show(&chain, text, splash.port).await;
         assert_eq!((why(&no), splash.asked().len()), (OfferWhy::Refused, 0));
+        // It is ann's on another computer as well, where only the wallet is
+        // the same.
+        assert!(ann.again().show(&chain, text, splash.port).await.ok);
+        assert_eq!((splash.handed(), beside.asked().len()), (vec![serde_json::json!({ "offer": text })], 1));
     }
+    // A node without a wallet has none of its own.
+    let (lease, book) = (WalletLease::new(), Book::default());
+    let none = Desk { net: ChiaNet::Testnet11, wallet: None, no_wallet: &String::new, lease: &lease, book: &book, now: &|| chain.time() };
+    let req = serde_json::from_value(serde_json::json!({"op": "show", "text": whole, "port": splash.port})).unwrap();
+    assert_eq!((why(&none.answer(&chain, &req).await), splash.asked().len()), (OfferWhy::Refused, 0));
     assert_eq!(why(&ann.show(&chain, "", splash.port).await), OfferWhy::Refused);
 
     // What the program says to it, the player is told.
@@ -214,7 +226,9 @@ async fn only_an_offer_of_ones_own_that_stands_is_shown() {
 
     chain.wait(2 * HOUR);
     for text in [&whole, &lot] {
-        assert_eq!((why(&ann.show(&chain, text, splash.port).await), splash.asked().len()), (OfferWhy::Refused, 0), "its end is past");
+        for who in [&ann, &ann.again()] {
+            assert_eq!((why(&who.show(&chain, text, splash.port).await), splash.asked().len()), (OfferWhy::Refused, 0), "its end is past");
+        }
     }
 }
 

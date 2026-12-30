@@ -100,6 +100,16 @@ pub struct Outside {
 }
 
 impl Outside {
+    /// What `text` says at `now`, if it is an offer.
+    fn read(text: &str, now: u64) -> Option<Self> {
+        let (id, terms, coins) = match Said::read(text)? {
+            Said::Whole(offered) => (offered.id.clone(), offered.terms(), offered.coins),
+            Said::Lot(lot) => (lot.id.clone(), lot.terms(), lot.coins),
+        };
+        let homes = coins.iter().map(|coin| coin.puzzle_hash).collect();
+        Some(Self { id, text: text.to_string(), terms, at: now, homes })
+    }
+
     /// Whether it may still stand at `now`. One without an end is given up a
     /// week after it was heard last, which is as long as an offer of the
     /// game's stands at most.
@@ -155,14 +165,8 @@ impl Ear {
                 return;
             }
         }
-        let (id, terms, coins) = match Said::read(text) {
-            Some(Said::Whole(offered)) => (offered.id.clone(), offered.terms(), offered.coins),
-            Some(Said::Lot(lot)) => (lot.id.clone(), lot.terms(), lot.coins),
-            None => return,
-        };
-        if terms.want.asset.is_none() {
-            let homes = coins.iter().map(|coin| coin.puzzle_hash).collect();
-            self.keep(Outside { id, text: text.to_string(), terms, at: now, homes }, now);
+        if let Some(offer) = Outside::read(text, now).filter(|offer| offer.terms.want.asset.is_none()) {
+            self.keep(offer, now);
         }
     }
 
@@ -220,11 +224,15 @@ impl Desk<'_> {
     /// port `req.port`. That it took it does not say that anybody heard: with
     /// no `peers` nobody did.
     pub(super) async fn show(&self, req: &OfferRequest) -> Result<SplashSeen, Refused> {
-        let now = (self.now)();
-        if !self.book.own().iter().any(|own| own.text == req.text.trim() && now < own.ends) {
+        let (now, text) = ((self.now)(), req.text.trim());
+        // (One that the wallet made on a computer that is gone is in no book of
+        // this node's.)
+        let is_kept = self.book.own().iter().any(|own| own.text == text && now < own.ends);
+        let is_ours = |us| Outside::read(text, now).is_some_and(|offer| offer.stands_at(now) && offer.is_ours(our_puzzle_hash(us)));
+        if !is_kept && !self.wallet.is_some_and(is_ours) {
             return Err(Refused::new(OfferWhy::Refused, "only an offer of your own that still stands is shown outside of the game"));
         }
-        let answer = asked(req.port, &posting(req.port, &serde_json::json!({ "offer": req.text.trim() }).to_string())).await.unwrap_or_default();
+        let answer = asked(req.port, &posting(req.port, &serde_json::json!({ "offer": text }).to_string())).await.unwrap_or_default();
         match answer["success"].as_bool() {
             Some(true) => Ok(self.program(req.port, true).await),
             Some(false) => Err(Refused::new(OfferWhy::Refused, format!("your Splash program did not take it: {}", answer["error"].as_str().unwrap_or("it does not say why")))),
