@@ -266,8 +266,8 @@ describe('at their desks', () => {
     chain.block();
     expect(await ben.does('YES, BUY THEM')).toContain('SOMEBODY HAS TAKEN THIS OFFER. / BUY');
     await live(3);
-    expect(sees(ben)).toContain('SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP.');
-    expect(ben.buttons()).not.toContain('BUY');
+    const OVER = / \/ UP FOR \/ [^/]* \/ SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP\. \/ BLOCK THEM$/;
+    expect(sees(ben)).toMatch(OVER);
 
     await blocks(7);
     await sells(4, '0.03');
@@ -286,6 +286,42 @@ describe('at their desks', () => {
     await blocks(8);
     await live(20);
     expect(sees(ben)).toContain('THEY ARE IN YOUR WALLET.');
+  });
+
+  it('one isn\'t asked any more about what somebody else has by now', async () => {
+    await sells(5, '0.02');
+    await finds();
+    expect(await ben.does('5 SHARES', 'BUY')).toMatch(/ \/ YES, BUY THEM \/ BLOCK THEM$/);
+    const [offer] = chain.offers.values();
+    chain.trade('Cid', { op: 'take', text: offer.text, give: offer.give, want: offer.want, fee: COIN });
+    chain.block();
+    await live(65);
+    expect(sees(ben)).toMatch(/ \/ 3 DAYS LEFT \/ SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP\. \/ BLOCK THEM$/);
+  });
+
+  it('nothing is said to be over where only the link to the board is lost', async () => {
+    await sells(5, '0.02');
+    await finds();
+    const lose = (): void => ben.one.as(() => (ben.one.game.market.closeBoard(), ben.one.game.market.setBoardTransport(null)));
+    await ben.does('5 SHARES', 'BUY');
+    lose();
+    await pass(2_000);
+    expect(sees(ben)).toMatch(/^NO LINK TO THE BOARD: .* \/ BUY 5 SHARES OF ACME FOR 0\.1 TXCH\? .* \/ YES, BUY THEM \/ BLOCK THEM$/);
+    // (Further back there is just nothing to see.)
+    expect(await ben.does('◂ BACK')).toMatch(/EVERY MINUTE\. \/ ◂ BACK \/ SHARES$/);
+    expect(await ben.does('◂ BACK')).toMatch(/EVERY MINUTE\. \/ ◂ BACK \/ SHARES OF COMPANIES$/);
+  });
+
+  it('one who looks at something else while the node is at it stays there', async () => {
+    await ann.does('SELL', 'I SELL SHARES');
+    await live(3);
+    ann.type('HOW MANY', '5');
+    ann.type('TEST COINS FOR EACH', '0.02');
+    await ann.does('LIST THEM');
+    ann.press('YES, SELL THEM');
+    expect(await ann.does('GOODS')).toMatch(/^SHARES5 FOR SALE/);
+    // …and begins with nothing filled in all the same.
+    expect(await ann.does('SELL', 'I SELL SHARES')).toMatch(/ \/ SAY HOW MANY, IN WHOLE SHARES\. \/ LIST THEM$/);
   });
 
   it('one is told why nothing came of it, and stays where they are', async () => {

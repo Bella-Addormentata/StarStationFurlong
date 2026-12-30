@@ -20,6 +20,7 @@ import { button, el, factsOf, line, listOf, write, type Page } from './crtMarket
 import { chartIcon, salesPart } from './crtMarketPrices';
 import { blockButton, whoWords, type Shown } from './crtMarketWho';
 import { getIdentityPub } from './keypair';
+import { boardState } from './marketBoard';
 import { leftWords, placeName } from './marketList';
 import type { Dot } from './marketSales';
 import { eachOf, sellerKey, sellersOf, type ForSale, type Seller, type ShareTerms } from './marketShares';
@@ -135,8 +136,11 @@ function asker(words: string, yes: string, begin: () => Promise<Move>, { refresh
 
 // ── The pages ────────────────────────────────────────────────────────────────
 
-/** Why there is nothing here. */
-const noneWords = (): string => (!paysOn() ? `SHARES ARE ON CHIA'S TEST NETWORK, AND YOUR NODE IS NOT.${isElsewhere() ? ' SOMEBODY SELLS SOME THERE.' : ''}` : 'NOBODY SELLS SHARES NOW.');
+/** (Without a link to the board nobody can tell. The app says that above.) */
+const isLinked = (): boolean => boardState() === 'live';
+/** Why there is nothing here. `sold`: what that says of shares that were here. */
+const noneWords = (sold = 'NOBODY SELLS SHARES NOW.'): string =>
+  (!paysOn() ? `SHARES ARE ON CHIA'S TEST NETWORK, AND YOUR NODE IS NOT.${isElsewhere() ? ' SOMEBODY SELLS SOME THERE.' : ''}` : isLinked() ? sold : '');
 
 /** The companies. */
 export function sellersPage({ open, back }: { open: (key: string) => void; back: () => void }): Page {
@@ -245,7 +249,7 @@ export function sellerPage(key: string, { open, back, refresh, past }: { open: (
       find.disabled = isLooking;
       prices.hidden = !of || !paysOn();
       list.show(seller?.all ?? []);
-      write(none, seller ? '' : paysOn() ? 'NONE OF ITS SHARES ARE FOR SALE ANY MORE.' : noneWords());
+      write(none, seller ? '' : noneWords('NONE OF ITS SHARES ARE FOR SALE ANY MORE.'));
       lookInto(seller?.all ?? []);
     },
   };
@@ -263,12 +267,12 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
   return {
     box,
     show() {
-      const sale = sharesNow().find((one) => one.text === text);
+      const sale = sharesNow().find((one) => one.text === text) ?? (isLinked() ? undefined : of);
       of = sale ?? of;
       const deal = deals().find((one) => one.text === text);
       const stands = deal && standing(deal);
       const isMine = (deal && stands !== 'lost') || of?.who === getIdentityPub();
-      if (deal && stands === 'way') buying.forget(); // (the line above says it)
+      if (!sale || (deal && stands === 'way')) buying.forget(); // (the line above says it)
       write(head, of ? saleWords(of) : 'NOT FOR SALE ANY MORE');
       facts.box.hidden = !of;
       if (of) {
