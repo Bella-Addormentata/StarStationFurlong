@@ -10,6 +10,9 @@
  * They can let buyers take a part of what they sell: a lot (chiaOffers.ts). Then what is left after the first of them has
  * bought some is out of their wallet, without a vote, until it is sold or they take it back, also after its time.
  *
+ * They can have any of it shown outside of the game as well, and what others sell there is for sale here, too, where this
+ * game knows whose shares it is (sharesOutside.ts).
+ *
  * What becomes of each is asked of Chia by their node: of the player's own every other minute, and more often while
  * something is on its way or they look at it; of what is on the screen once a minute.
  *
@@ -25,12 +28,13 @@ import { ON_ITS_WAY, UNITS } from './companyOnChia';
 import { doubtWords } from './companyView';
 import { MAINNET, type ChiaNetwork } from './chiaNetwork';
 import { MOST_OPEN } from './market';
-import { boardView, endListing, myEntries, tellBoard, wantBoard } from './marketBoard';
+import { boardView, endListing, myEntries, sharesOfBlocked, tellBoard, wantBoard } from './marketBoard';
 import { ALONE, STOPS_A_SALE, asShares, canBuy, givesUp, isSame, sharesIn, sharesOn, type ForSale, type ShareSale, type ShareTerms } from './marketShares';
 import { upper } from './ore';
 import { LEAST_PRICE, coinsOf, paysOn } from './pay';
 import { storageOf } from './playersHere';
 import { askShares, noWords, sharesWords, type SaleSeen, type SharesReply } from './shares';
+import { forgetOutsideForTest, nextOutside, outsideNow } from './sharesOutside';
 
 const CANT_TELL = "This game can't tell just now how its shares stand on Chia.";
 const NOT_READ = 'Your node answers in a way that this game doesn\'t know. One of the two is out of date.';
@@ -61,6 +65,8 @@ export interface Deal extends ShareTerms {
   after?: number;
   /** They want these back. */
   back?: true;
+  /** They are shown outside of the game as well. */
+  outside?: true;
   /** Their node was asked to buy these, or to take them back, and gave no answer. */
   unheard?: true;
   /** It is over, and since when. */
@@ -125,6 +131,9 @@ export function standing({ k, word, asOf, moving, got, at, until, apart }: Deal,
   return word === 'landing' || moving || Math.abs((asOf ?? at) - at) < ON_ITS_WAY ? 'way' : 'lost';
 }
 const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way' && how !== 'rest';
+/** Can somebody buy these of the player's just now? (Their node says for some minutes after the end that they are still
+ *  open: somebody may have paid at the last moment.) */
+export const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
 
 // ── What there is to buy ─────────────────────────────────────────────────────
 
@@ -136,19 +145,24 @@ function sawThat(text: string, is: OfferSeen | null, at = Date.now()): void {
   saw.set(text, { at, is });
 }
 
-/** What is on the board and not on the screen, by what the node said of it last, but may be there again: it could tell
- *  nothing of it, or somebody is about to have it, which Chia can still undo. */
-let hidden: string[] = [];
+/** What isn't on the screen, by what the node said of it last, but may be there again: it could tell nothing of it, or
+ *  somebody is about to have it, which Chia can still undo. And what came from outside of the game, until the node has
+ *  looked at that. */
+let hidden: { texts: string[]; at: number } = { texts: [], at: -Infinity };
 /** All that is for sale now, but for what is by players who are BLOCKed. */
 export function sharesNow(now = Date.now()): ForSale[] {
   const net = paysOn();
-  hidden = [];
-  const sawOf = (text: string): OfferSeen | null | undefined => {
+  const texts: string[] = [];
+  hidden = { texts, at: now };
+  const sawOf = (text: string, isOutside: boolean): OfferSeen | null | undefined => {
     const is = saw.get(text)?.is;
-    if (is === null || is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) hidden.push(text);
+    if (is === null || (is === undefined && isOutside) || is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) texts.push(text);
     return is;
   };
-  return net ? sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf }, now) : [];
+  if (!net) return [];
+  const [heard, blocked] = [outsideNow(now), new Set<string>()];
+  if (heard.length) for (const entry of sharesOfBlocked(now)) blocked.add(asShares(entry)?.text ?? '');
+  return sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf, outside: heard.filter(({ text }) => !blocked.has(text)), companies: heard.length ? companies() : [] }, now);
 }
 /** Is there anything on the board that this game can't show, as its node is not on that network? */
 export const isElsewhere = (): boolean => !paysOn() && (boardView()?.shares.length ?? 0) > 0;
@@ -181,7 +195,9 @@ export function choiceWords({ left, least = left }: Pick<ForSale, 'left' | 'leas
   if (most < least) return `You can buy ${left === 1 ? 'the one that is left' : `all ${left} of them, and no fewer`}.`;
   return most + 1 === left ? `You can buy 1 to ${left} of them.` : `You can buy ${least === most ? least : `${least} to ${most}`} of them, or all ${left}.`;
 }
-const termsOf = ({ co, company, code, asset, net, shares, price, least, text, until }: ShareTerms): ShareTerms => ({ co, company, code, asset, net, shares, price, ...(least !== undefined && { least }), text, until });
+/** (What is kept of a trade needs an end: a thing that had none is waited for as long as one of the game's stands at most.) */
+const termsOf = ({ co, company, code, asset, net, shares, price, least, text, until }: ShareTerms): ShareTerms =>
+  ({ co, company, code, asset, net, shares, price, ...(least !== undefined && { least }), text, until: until === Infinity ? Date.now() + 7 * DAY : until });
 /** Buy these, for what is asked: so many of a lot. */
 export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
   const net = paysOn();
@@ -287,9 +303,9 @@ export const SELL_DAYS = [1, 3, 7] as const;
 const DAY = 24 * 60 * 60_000;
 
 /** Put so many shares of theirs up for sale, each for so many mojos, as a lot of which a buyer takes `least` at least, or
- *  only together. (What the wallet signs names its coins, and who sells them stands beside that on the board: so they are
- *  told who can see it.) */
-export async function sell(co: string, shares: number, each: number, days: number, least?: number): Promise<Move> {
+ *  only together, and `outside` of the game as well. (What the wallet signs names its coins, and who sells them stands
+ *  beside that on the board: so they are told who can see it.) */
+export async function sell(co: string, shares: number, each: number, days: number, least?: number, outside = false): Promise<Move> {
   const [company, net] = [companyBook(co), paysOn()];
   if (!net) return { say: NO_NET };
   if (!company?.chia) return { say: CANT_TELL };
@@ -318,7 +334,7 @@ export async function sell(co: string, shares: number, each: number, days: numbe
     : `Buyers can take ${least === 1 ? 'any number of them' : `${least} of them or more`}`;
   const rest = inParts ? ' Once somebody has bought some, the others lie on Chia by themselves, and have no vote until they are sold or you take them back. When the time is up, you have to take back what is left.' : '';
   return {
-    ask: `Sell ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? ${whose}, until ${dayWords(ends)}, also while you are away. Everybody can see which wallet is yours then, and all that it does on Chia.${rest}${lies}${loses}`,
+    ask: `Sell ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? ${whose}, until ${dayWords(ends)}, also while you are away. Everybody can see which wallet is yours then, and all that it does on Chia.${outside ? ` ${outsideWords(inParts)}` : ''}${rest}${lies}${loses}`,
     async go(): Promise<Done> {
       const made = await askOffers({ op: 'make', ...trade, holds });
       changes += 1;
@@ -329,12 +345,29 @@ export async function sell(co: string, shares: number, each: number, days: numbe
       if (!made.ok) return { say: noOfferWords(made, net, 'offer') };
       const text = made.offer?.text;
       if (!text) return { say: NOT_READ };
-      put({ k: 'sells', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, ...(inParts && { least, left: shares, told: 0 }), text, until: ends });
+      put({ k: 'sells', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, ...(inParts && { least, left: shares, told: 0 }), ...(outside && { outside: true as const }), text, until: ends });
       tidyBoard();
       return { say: 'They are for sale.', isDone: true };
     },
   };
 }
+
+/** (Not every wallet knows the kind of offer that goes in parts.) */
+const outsideWords = (inParts: boolean): string =>
+  `Your Splash program tells others outside of the game, too: whoever hears of it there can buy with ${inParts ? 'a wallet that takes offers in parts' : 'any wallet'}.`;
+/** Show these outside of the game as well, for as long as they are for sale. */
+export async function showOutside(deal: Deal): Promise<Move> {
+  const { shares, left = shares, company, least } = deal;
+  return {
+    ask: `Show ${sharesWords(left)} of ${company} outside of the game as well? ${outsideWords(least !== undefined)} Once told, only taking the shares back ends it.`,
+    async go(): Promise<Done> {
+      change(dealKey(deal), { outside: true });
+      return { say: '', isDone: true };
+    },
+  };
+}
+/** …or no longer. (Whoever heard of them can still buy them.) */
+export const hideOutside = (deal: Deal): void => change(dealKey(deal), { outside: undefined });
 
 /** No longer sell these. */
 export async function takeBack(deal: Deal): Promise<Move> {
@@ -410,8 +443,11 @@ function next(now: number): (() => Promise<boolean>) | null {
   if (going.length && isDue(askedAt, isSoon ? SOON_MS : OWN_MS, now)) return () => look([...new Set(going.map(({ text }) => text))], now);
   if (ownWanted) return findOwn;
   const isShown = Math.abs(now - shown.at) < SHOWN_MS;
-  const late = isShown ? [...shown.texts, ...hidden].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
+  const [texts, maybe] = [isShown ? shown.texts : [], Math.abs(now - hidden.at) < SHOWN_MS ? hidden.texts : []];
+  const late = [...new Set([...texts, ...maybe])].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now));
   if (late.length) return () => look(late, now);
+  const outside = nextOutside(now, going.filter((one) => one.outside && !one.back && canGo(one, now)).map(({ text }) => text), () => companies().map(({ chia }) => chia!.asset));
+  if (outside) return outside;
   if (Math.abs(now - stockWanted) < SHOWN_MS && (stock?.after !== changes || isDue(stock.at, STOCK_MS, now))) return () => count(now);
   const { asset } = pastWanted;
   if (Math.abs(now - pastWanted.at) < SHOWN_MS && (past?.asset !== asset || isDue(past.at, SCREEN_MS, now))) return () => readPast(asset, now);
@@ -627,6 +663,7 @@ export function forgetSharesForTest(): void {
   [askedAt, ownShownAt, stockWanted, countedAt, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
   [ownWanted, isAsking] = [false, false];
   shown = { texts: [], codes: [], at: -Infinity };
-  hidden = [];
+  hidden = { texts: [], at: -Infinity };
   news.length = 0;
+  forgetOutsideForTest();
 }

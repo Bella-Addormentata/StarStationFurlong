@@ -1,7 +1,8 @@
 /**
  * 🧪⛓️ For the tests of companies whose shares are on Chia: a chain, and a node on it for each wallet, which answers as
- * the real one does (ssf-p2p-node/src/chia_shares/desk.rs, and chia_offer/desk.rs and parts_desk.rs where shares are for
- * sale). No app code imports it.
+ * the real one does (ssf-p2p-node/src/chia_shares/desk.rs, and chia_offer/desk.rs, parts_desk.rs and splash.rs where
+ * shares are for sale). And Splash programs beside the nodes that have one, all linked with each other. No app code imports
+ * it.
  */
 
 import { sha256 } from '@noble/hashes/sha256';
@@ -48,7 +49,8 @@ interface Waits {
   until: number;
   lands: () => void;
 }
-/** What a wallet has signed for whoever comes first. (Its end is in seconds here, as the nodes tell it.) */
+/** What a wallet has signed for whoever comes first. (Its end is in seconds here, as the nodes tell it. Of one that somebody
+ *  signed with another program it can be Infinity.) */
 export interface Offered extends Trade {
   id: string;
   text: string;
@@ -59,6 +61,13 @@ export interface Offered extends Trade {
   parts: { amount: number; cost: number; fee: number; by: string; coin: string; height: number; at: number }[];
   /** Its seller took it back, in this block. */
   back?: number;
+}
+/** A Splash program on somebody's computer: at this port, and linked with so many others. (Without that it doesn't tell.) */
+export interface Splash {
+  port: number;
+  peers?: number;
+  /** Why it takes nothing. */
+  no?: string;
 }
 /** One block, and what was there before it. */
 interface Block {
@@ -115,6 +124,12 @@ export class SharesChain {
   readonly unknown = new Map<string, null | 'unknown'>();
   /** The wallets in which all units of a kind are in one piece. */
   readonly inOne = new Set<string>();
+  /** The Splash programs that run, by the wallet of the node beside them, … */
+  readonly splashes = new Map<string, Splash>();
+  /** …all that was told to everybody outside of the game, in order, … */
+  readonly outside: string[] = [];
+  /** …and what each node heard of that: the last one first, and how many in all. */
+  private readonly ears = new Map<string, { offers: { text: string; at: number }[]; count: number; last?: number }>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
   private coins = 0;
 
@@ -307,14 +322,43 @@ export class SharesChain {
 
   // ── What is for sale ──
 
-  /** The computer with this wallet is gone, and the texts of its offers with it. By the wallet alone its next node finds
-   *  only what is left of lots, and writes another text for that. */
+  /** The computer with this wallet is gone, and the texts of its offers with it, and the Splash program. By the wallet alone
+   *  its next node finds only what is left of lots, and writes another text for that. */
   loseTexts(wallet: string): void {
+    this.splashes.delete(wallet);
+    this.ears.delete(wallet);
     for (const one of this.offers.values()) {
       if (one.wallet !== wallet) continue;
       this.lost.add(one.text);
       if (isApart(one)) this.again.set(textOf(hashOf('again', one.id), 'partial1'), one);
     }
+  }
+
+  /** Everybody outside of the game hears of this offer: all whose Splash program is linked with others. */
+  tell(text: string, from = ''): void {
+    this.outside.push(text);
+    for (const [wallet, { peers }] of this.splashes) {
+      if (wallet === from || peers === 0) continue;
+      const { offers = [], count = 0 } = this.ears.get(wallet) ?? {};
+      const at = Math.floor(this.now() / 1000);
+      this.ears.set(wallet, { offers: [{ text, at }, ...offers.filter((one) => one.text !== text)], count: count + 1, last: at });
+    }
+  }
+  /** Somebody who doesn't play has some for sale, with a program of their own. */
+  sellOutside(wallet: string, asset: string, units: number, price: number, { ends = Infinity, least }: { ends?: number; least?: number } = {}): string {
+    const id = hashOf('offer', wallet, this.coins += 1);
+    const text = textOf(id, least === undefined ? 'offer1' : 'partial1');
+    this.offers.set(text, { id, text, wallet, give: { asset, amount: units }, want: { amount: price }, ends, holds: units, parts: [], ...(least !== undefined && { least }) });
+    this.tell(text);
+    return text;
+  }
+  /** All that this node has heard. */
+  heardBy = (wallet: string): string[] => (this.ears.get(wallet)?.offers ?? []).map(({ text }) => text);
+  /** What the node finds at this port. */
+  private splashAt(wallet: string, port: number): object {
+    const [is, { count = 0, last } = {}] = [this.splashes.get(wallet), this.ears.get(wallet)];
+    const runs = is?.port === port;
+    return { runs, ...(runs && is.peers !== undefined && { peers: is.peers }), hook: 'http://127.0.0.1:8080/api/splash', heard: count, ...(last !== undefined && { last }) };
   }
 
   /** What this text leads to. */
@@ -344,9 +388,23 @@ export class SharesChain {
 
   trade(wallet: string, ask: OfferAsk): Reply {
     this.askedOf.push({ wallet, ask });
-    if (!wallet && ask.op !== 'check' && !(ask.op === 'look' && ask.offers.length)) return no('off', 'this node has no wallet');
+    if (!wallet && !['check', 'splash', 'show', 'heard'].includes(ask.op) && !(ask.op === 'look' && ask.offers.length)) return no('off', 'this node has no wallet');
     const now = this.now() / 1000;
-    const read = ({ give, want, ends, least }: Offered, text: string): object => ({ id: hashOf('id', text), give, want, ends, ...(least !== undefined && { least }) });
+    const read = ({ give, want, ends, least }: Offered, text: string): object => ({ id: hashOf('id', text), give, want, ...(ends !== Infinity && { ends }), ...(least !== undefined && { least }) });
+    if (ask.op === 'splash') return { ok: true, splash: this.splashAt(wallet, ask.port) };
+    if (ask.op === 'show') {
+      const [mine, is] = [this.offerOf(ask.text), this.splashes.get(wallet)];
+      if (mine?.wallet !== wallet || now >= mine.ends) return no('refused', 'only an offer of your own that still stands is shown outside of the game');
+      if (is?.port !== ask.port) return no('nosplash', `no Splash program answers at port ${ask.port} of this computer`);
+      if (is.no) return no('refused', `your Splash program did not take it: ${is.no}`);
+      if (is.peers !== 0) this.tell(ask.text, wallet);
+      return { ok: true, splash: this.splashAt(wallet, ask.port) };
+    }
+    if (ask.op === 'heard') {
+      if (ask.assets.length > 64) return no('refused', 'name 64 kinds of units at most');
+      const all = (this.ears.get(wallet)?.offers ?? []).map(({ text, at }) => ({ is: this.offerOf(text), text, at }));
+      return { ok: true, outside: all.flatMap(({ is, text, at }) => (is && is.wallet !== wallet && ask.assets.includes(is.give.asset!) && now < is.ends ? [{ ...read(is, text), text, at }] : [])) };
+    }
     const costOf = ({ give, want }: Offered, units: number): number => (units * want.amount) / give.amount;
     const one = 'text' in ask ? this.offerOf(ask.text) : undefined;
     if ('text' in ask && !one) return no('refused', 'this is no offer');

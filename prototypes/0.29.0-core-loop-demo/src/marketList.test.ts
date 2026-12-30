@@ -80,7 +80,7 @@ describe('in words', () => {
 
   it('says how long', () => {
     expect([10, 59.4 * MINUTE, 59.6 * MINUTE, 47.4 * HOUR, 47.6 * HOUR, 3 * DAY - 1].map(span)).toEqual(['1 MIN', '59 MIN', '1 H', '47 H', '2 DAYS', '3 DAYS']);
-    expect([leftWords(NOW + HOUR, NOW), leftWords(NOW, NOW)]).toEqual(['1 H LEFT', 'OVER']);
+    expect([leftWords(NOW + HOUR, NOW), leftWords(NOW, NOW), leftWords(Infinity, NOW)]).toEqual(['1 H LEFT', 'OVER', 'NO END']);
   });
 
   it('says what the player saw there', () => {

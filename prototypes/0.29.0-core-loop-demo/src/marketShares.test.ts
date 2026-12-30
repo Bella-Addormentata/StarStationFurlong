@@ -2,7 +2,7 @@
 // game that has the company's book, or not, and whose node has read what the seller signed, or not.
 
 import { describe, expect, it } from 'vitest';
-import type { OfferSeen } from './chiaOffers';
+import type { OfferSeen, Outside } from './chiaOffers';
 import type { Company } from './companyBook';
 import { readBoard, signed, type Signed } from './market';
 import { ALONE, STOPS_A_SALE, asShares, canBuy, costOf, eachOf, givesUp, isSame, sellerKey, sellersOf, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
@@ -170,6 +170,66 @@ describe('some that go in parts', () => {
     expect(can(20)).toEqual([20]);
     expect(canBuy(NaN, { left: 20, least: 4 })).toBe(false);
     expect([costOf(5, lot), costOf(20, lot), costOf(1, { shares: 3, price: COIN })]).toEqual([COIN / 4, COIN, 333_333_333_333]);
+  });
+});
+
+describe('what somebody sells outside of the game', () => {
+  const heard = (over: Partial<Outside> = {}): Outside => ({ id: 'x', give: { asset: ACME, amount: 5_000 }, want: { amount: COIN / 10 }, ends: Infinity, text: textOf(0), at: NOW - 7, ...over });
+  const open = (one: Outside): OfferSeen => ({ ...saw(), ...one });
+  /** (The node has looked at each of them, unless something else is said.) */
+  const sold = (outside: Outside[], { shares = [], node, companies = [company()], now = NOW }: { shares?: Signed[]; node?: (text: string) => OfferSeen | null | undefined; companies?: Company[]; now?: number } = {}): ForSale[] =>
+    sharesOn({ shares }, {
+      net: 'testnet11', bookOf: (co) => companies.find(({ id }) => id === co) ?? null, outside, companies,
+      sawOf: node ?? ((text) => outside.filter((one) => one.text === text).map(open)[0]),
+    }, now);
+
+  it('is there where this game has the book of the company, and says no name', () => {
+    expect(sold([heard()])).toEqual([{
+      co: CO, company: 'Acme', code: 'ACME', asset: ACME, net: 'testnet11', shares: 5, left: 5, price: COIN / 10, text: textOf(0), until: Infinity, who: '', name: '', from: NOW - 7, known: company(), isRead: true, isOutside: true,
+    }]);
+    expect(sold([heard({ ends: NOW + DAY })])).toMatchObject([{ until: NOW + DAY }]);
+    expect(sold([heard({ ends: NOW })])).toEqual([]);
+    expect(sold([heard()], { companies: [] })).toEqual([]);
+    expect(sold([heard()], { companies: [company({}, OTHER)] })).toEqual([]);
+    const { chia: _, ...without } = company();
+    expect(sold([heard()], { companies: [without as Company] })).toEqual([]);
+    // Among several each is of the company whose shares it gives.
+    const best = company({ id: BEST, name: 'Best' }, OTHER, 'BEST');
+    expect(sold([heard({ give: { asset: OTHER, amount: 2_000 } })], { companies: [company(), best] })).toMatchObject([{ co: BEST, company: 'Best', code: 'BEST', shares: 2 }]);
+  });
+
+  it('is there only once the player\'s node has looked at it, and as long as it can be bought', () => {
+    const asked: [string, boolean][] = [];
+    expect(sold([heard()], { shares: [entry({ text: textOf(5) })], node: (text) => void asked.push([text, true]) })).toMatchObject([{ name: 'Ann' }]);
+    expect(asked.map(([text]) => text)).toEqual([textOf(5), textOf(0)]);
+    for (const word of ['landing', 'paid', 'back', 'ended', 'unknown'] as const) expect([word, sold([heard()], { node: () => ({ ...open(heard()), word }) })]).toEqual([word, []]);
+    expect(sold([heard()], { node: () => null })).toEqual([]);
+    expect(sold([heard()], { node: () => ({ ...open(heard()), want: { amount: COIN } }) })).toEqual([]);
+  });
+
+  it('is whole shares for test coins, or it is nothing that the market has', () => {
+    const none: Partial<Outside>[] = [
+      { give: { asset: ACME, amount: 5_500 } }, { give: { asset: ACME, amount: 0 } }, { give: { asset: ACME, amount: 101_000 } }, { give: { amount: 5_000 } }, { want: { asset: OTHER, amount: COIN } }, { want: { amount: 999_999_999 } },
+      { least: 500 }, { least: 1_500 }, { least: 0 }, { least: 6_000 },
+    ];
+    for (const over of none) expect([over, sold([heard(over)])]).toEqual([over, []]);
+    expect(sold([heard({ give: { asset: ACME, amount: 100_000 }, want: { amount: 1e9 } })])).toMatchObject([{ shares: 100, price: 1e9 }]);
+    expect(sold([heard({ least: 2_000 })], { node: () => ({ ...open(heard({ least: 2_000 })), left: 4_000, parts: [] }) })).toMatchObject([{ shares: 5, least: 2, left: 4 }]);
+  });
+
+  it('is by its seller where that one has it on the board as well', () => {
+    const [one, node] = [entry({}, { from: NOW + 5 }), (text: string): OfferSeen => ({ ...open(heard()), text })];
+    expect(sold([heard()], { shares: [one], node })).toMatchObject([{ name: 'Ann', who: ANN, from: NOW + 5 }]);
+    expect(sold([heard()], { shares: [one], node })[0].isOutside).toBeUndefined();
+    // …also where another text leads to what is left of them.
+    const lot = { shares: 5, least: 1, text: textOf(0).replace('offer1', 'partial1') };
+    const there = heard({ least: 1_000, text: textOf(3).replace('offer1', 'partial1') });
+    const rest = (apart: (text: string) => string) => (text: string): OfferSeen => ({ ...open(there), left: 3_000, parts: [], apart: apart(text) });
+    expect(sold([there], { shares: [entry(lot, { from: NOW + 5 })], node: rest(() => 'ab') })).toMatchObject([{ name: 'Ann', left: 3 }]);
+    expect(sold([there], { shares: [entry(lot)], node: rest((text) => text) })).toHaveLength(2);
+    // The cheapest first, whoever sells them.
+    expect(sold([heard({ text: textOf(3), want: { amount: COIN / 20 } }), heard({ text: textOf(4), want: { amount: COIN } })], { shares: [entry()], node: (text) => (text === textOf(0) ? undefined : { ...open(heard()), want: { amount: text === textOf(3) ? COIN / 20 : COIN } }) }).map(({ name, price }) => [name, price]))
+      .toEqual([['', COIN / 20], ['Ann', COIN / 10], ['', COIN]]);
   });
 });
 

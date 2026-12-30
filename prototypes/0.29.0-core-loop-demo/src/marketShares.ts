@@ -13,11 +13,13 @@
  *
  * A company goes by the id of its shares on Chia everywhere, never by its name, as anybody can have any name.
  *
+ * Shares can be for sale outside of the game as well (sharesOutside.ts). Of those there is the text alone, without a name.
+ *
  * Pure: no DOM, no docs. Pinned by marketShares.test.ts. (sharesHere.ts signs these for the player.)
  */
 
 import { CHIA_NETWORKS } from './chiaNetwork';
-import type { OfferSeen } from './chiaOffers';
+import type { OfferSeen, Outside } from './chiaOffers';
 import { NEEDS, SHARES, isCode, isId, type Company } from './companyBook';
 import { UNITS } from './companyOnChia';
 import { hasJust, headOf, isName, isOpen, playerName, type Board, type Head, type Signed } from './market';
@@ -95,6 +97,9 @@ export interface ForSale extends ShareTerms {
   known: Company | null;
   /** The player's node has read what the seller signed, and it is just that. */
   isRead: boolean;
+  /** It isn't on the board: somebody outside of the game sells them. Nobody knows who (`who` and `name` are ''), and they
+   *  can be for sale until somebody buys them (`until` is Infinity). */
+  isOutside?: true;
 }
 
 /** Does what the node read say the same as whoever put it up? */
@@ -109,27 +114,41 @@ export const costOf = (some: number, sale: Pick<ShareTerms, 'price' | 'shares'>)
 
 const byPrice = (one: ForSale, other: ForSale): number => eachOf(one) - eachOf(other) || one.left - other.left || one.from - other.from || (one.text < other.text ? -1 : 1);
 
+type Said = Omit<ShareSale, 'entry'> & Pick<ForSale, 'isOutside'>;
+/** What somebody sells outside of the game, where those are whole shares of a company that this game has the book of. (On
+ *  Chia a share is a thousand units, and other wallets sell any number of those.) */
+function fromOutside({ give, want, least, ends, text, at }: Outside, net: string, companies: readonly Company[]): Said[] {
+  const known = companies.find(({ chia }) => chia?.asset === give.asset);
+  const [shares, some] = [give.amount / UNITS, least === undefined ? undefined : least / UNITS];
+  if (!known?.chia || want.asset !== undefined || !isCount(shares, 1, SHARES) || !isCount(want.amount, LEAST_PRICE) || !(some === undefined || isCount(some, 1, shares))) return [];
+  const { id: co, name, chia: { asset, code } } = known;
+  return [{ co, company: playerName(name), code, asset, net, shares, price: want.amount, ...(some !== undefined && { least: some }), text, until: ends, who: '', name: '', from: at, isOutside: true }];
+}
+
 /** All that is for sale on this network, each once.
  *
  *  `bookOf`: the company's book, null where this game has none. `sawOf`: what the player's node says of a text; undefined
- *  as long as it wasn't asked. */
-export function sharesOn(board: Pick<Board, 'shares'> | null, { net, bookOf, sawOf }: {
-  net: string; bookOf: (co: string) => Company | null; sawOf: (text: string) => OfferSeen | null | undefined;
+ *  as long as it wasn't asked. `outside`: what the node heard from outside of the game, and the companies of which it can
+ *  be. */
+export function sharesOn(board: Pick<Board, 'shares'> | null, { net, bookOf, sawOf, outside = [], companies = [] }: {
+  net: string; bookOf: (co: string) => Company | null; sawOf: (text: string, isOutside: boolean) => OfferSeen | null | undefined; outside?: readonly Outside[]; companies?: readonly Company[];
 }, now: number): ForSale[] {
   const all = new Map<string, ForSale>();
-  for (const { entry: _, ...one } of (board?.shares ?? []).flatMap((entry) => asShares(entry) ?? [])) {
+  const said = (board?.shares ?? []).flatMap((entry) => asShares(entry) ?? []).map(({ entry: _, ...one }): Said => one);
+  for (const one of [...said, ...outside.flatMap((offer) => fromOutside(offer, net, companies))]) {
     if (one.net !== net || one.until <= now) continue;
-    const [known, saw] = [bookOf(one.co), sawOf(one.text)];
+    const [known, saw] = [bookOf(one.co), sawOf(one.text, one.isOutside === true)];
     // (Where the game can't tell how its shares stand on Chia, its book may lack them still.)
     if (known && known.chia?.asset !== one.asset && (known.chia || !known.unread)) continue;
-    if (saw === null || (saw && (saw.word !== 'open' || !isSame(one, saw)))) continue;
+    // (What comes from outside may be over for long, and nobody stands for it: that has to be read first.)
+    if (saw === null || (saw ? saw.word !== 'open' || !isSame(one, saw) : one.isOutside)) continue;
     const left = saw?.left === undefined ? one.shares : saw.left / UNITS;
     if (left < (one.least ?? 0)) continue; // (another program can leave fewer than anybody may buy)
     const sale = { ...one, left, ...(known?.chia && { company: playerName(known.name), code: known.chia.code }), known: known?.chia ? known : null, isRead: saw !== undefined };
     // (What is left of a lot can be on the board twice: whoever lost their computer has another text for it.)
     const key = JSON.stringify([...TERMS.map((field) => (field === 'text' ? saw?.apart ?? sale.text : sale[field])), sale.least]);
     const other = all.get(key);
-    if (!other || sale.from < other.from) all.set(key, sale);
+    if (!other || (!sale.isOutside && sale.from < other.from)) all.set(key, sale);
   }
   return [...all.values()].sort(byPrice);
 }
