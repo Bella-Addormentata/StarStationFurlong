@@ -8,7 +8,9 @@ use std::sync::{LazyLock, Mutex};
 
 use chia_protocol::Bytes32;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use super::parts_desk::Trail;
 use super::{OfferSeen, ENDED_SECS};
 use crate::chia_publish::WalletLease;
 
@@ -40,6 +42,16 @@ pub(super) struct Own {
     pub(super) coins: Vec<String>,
     /// The end, unix seconds.
     pub(super) ends: u64,
+    /// It can be taken in parts, and what is left of it may still lie in a
+    /// coin that only this text leads to: it is kept whatever comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) lot: bool,
+}
+
+impl Own {
+    fn id(&self) -> String {
+        hex::encode(Sha256::digest(self.text.trim().as_bytes()))
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -59,6 +71,9 @@ pub struct Book {
     /// What became of offers, anybody's, once nothing more can: by their id.
     /// The chain is not asked about these again. This run's memory only.
     settled: Mutex<HashMap<String, OfferSeen>>,
+    /// How far lots were followed, anybody's, down to where no block is ever
+    /// taken back: by their id. This run's memory only.
+    trails: Mutex<HashMap<String, Trail>>,
     /// Coins that lie where units would and are none, as the chain has shown.
     /// They never will be any. Anybody can send a wallet such coins, so each
     /// is asked about once. This run's memory only.
@@ -114,7 +129,7 @@ impl Book {
         let spare = next.len().saturating_sub(MAX_KEPT);
         let mut gone = 0;
         next.retain(|kept| {
-            let goes = gone < spare && kept.ends.saturating_add(ENDED_SECS) <= now;
+            let goes = gone < spare && !kept.lot && kept.ends.saturating_add(ENDED_SECS) <= now;
             gone += usize::from(goes);
             !goes
         });
@@ -166,6 +181,34 @@ impl Book {
         self.settled.lock().unwrap().get(id).cloned()
     }
 
+    /// How far the lot `id` was followed before.
+    pub(super) fn trail(&self, id: &str) -> Option<Trail> {
+        self.trails.lock().unwrap().get(id).cloned()
+    }
+
+    pub(super) fn remember(&self, id: &str, trail: &Trail) {
+        let mut trails = self.trails.lock().unwrap();
+        if trails.len() >= MAX_SETTLED && !trails.contains_key(id) {
+            trails.clear();
+        }
+        trails.insert(id.to_string(), trail.clone());
+    }
+
+    /// Nothing is left of the lot `id` where only its text leads to. If it is
+    /// this node's own, it makes room for others like any that has ended.
+    pub(super) fn is_over(&self, id: &str) {
+        let mut offers = self.own.lock().unwrap();
+        let mut next = offers.clone();
+        let Some(own) = next.iter_mut().find(|own| own.lot && own.id() == id) else {
+            return;
+        };
+        own.lot = false;
+        // (Not saved is no harm: it is found again after the next start.)
+        if self.save(&next).is_ok() {
+            *offers = next;
+        }
+    }
+
     /// Remember the last word on an offer.
     pub(super) fn settle(&self, seen: &OfferSeen) {
         let mut settled = self.settled.lock().unwrap();
@@ -181,7 +224,7 @@ mod tests {
     use super::*;
 
     fn own(n: u8, ends: u64) -> Own {
-        Own { text: n.to_string(), coins: vec![hex::encode([n; 32])], ends }
+        Own { text: n.to_string(), coins: vec![hex::encode([n; 32])], ends, lot: false }
     }
 
     /// Kept for the player to look at, as many as there is room for. Those
@@ -232,8 +275,8 @@ mod tests {
         let book = Book::default();
         let none = || super::super::Goods { asset: None, amount: 1 };
         for n in 0..2 * MAX_SETTLED {
-            let terms = super::super::Terms { give: none(), want: none(), ends: 1 };
-            book.settle(&OfferSeen { id: n.to_string(), word: super::super::OfferWord::Paid, moving: false, got: false, height: Some(1), terms, text: None });
+            let terms = super::super::Terms { give: none(), want: none(), ends: 1, least: None };
+            book.settle(&OfferSeen { id: n.to_string(), word: super::super::OfferWord::Paid, moving: false, got: false, height: Some(1), terms, left: None, apart: false, parts: None, text: None });
             assert!(book.settled(&n.to_string()).is_some());
             assert!(book.settled.lock().unwrap().len() <= MAX_SETTLED);
         }

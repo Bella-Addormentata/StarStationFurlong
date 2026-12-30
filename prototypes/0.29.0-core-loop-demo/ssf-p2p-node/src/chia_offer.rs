@@ -28,6 +28,12 @@
 //!
 //! Two who take one offer at the same time: the chain has room for one of
 //! them. The other's spend is refused whole, and costs nothing.
+//!
+//! **A lot** (`parts.rs`) is an offer that several can take, each a part of
+//! it, `partial1…`. It is made with a `least`, and the same ops serve it.
+//! Once somebody has bought from it, what is left lies in a coin of its own
+//! on the chain: `look` follows it from sale to sale, and `back` brings the
+//! rest home, which nothing else does, not even the end.
 #![cfg(feature = "chia-read")]
 
 use serde::{Deserialize, Serialize};
@@ -42,6 +48,12 @@ pub(crate) mod desk;
 // What an offer says, written and read.
 #[cfg(feature = "chia-publish")]
 pub(crate) mod form;
+// An offer that can be taken in parts: what it says, …
+#[cfg(feature = "chia-publish")]
+mod parts;
+// …and the ops with it.
+#[cfg(feature = "chia-publish")]
+mod parts_desk;
 // The offers that this node made, and their coins.
 #[cfg(feature = "chia-publish")]
 mod kept;
@@ -50,6 +62,8 @@ mod kept;
 mod text;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod ledger;
+#[cfg(all(test, feature = "chia-publish"))]
+mod parts_tests;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod tests;
 
@@ -113,17 +127,22 @@ pub struct Terms {
     pub want: Goods,
     /// The end, unix seconds.
     pub ends: u64,
+    /// It can be taken in parts, of this much of `give` at least. None: only
+    /// whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least: Option<u64>,
 }
 
 /// `{ "op": "weigh" | "make" | "check" | "take" | "back" | "look", … }`
 /// - `weigh`: how much would lie still for an offer of `give` for `want`, up to
 ///   `ends`. It fails with the reason for which `make` would.
 /// - `make`: that offer, out of coins that hold no more than `holds`, which is
-///   what `weigh` said.
+///   what `weigh` said. With `least`: a lot, of which a buyer takes that much
+///   of `give` or more.
 /// - `check`: what the offer `text` says, and what taking it costs, or, of this
-///   wallet's own, taking it back.
+///   wallet's own, taking it back. Of a lot: taking `part` of it.
 /// - `take`: the offer `text`, which gives `give` for `want`, for a `fee` to
-///   the network of what `check` said at most.
+///   the network of what `check` said at most. Of a lot: that part of it.
 /// - `back`: this wallet's own offer `text`, no longer on offer, for a `fee` of
 ///   what `check` said at most.
 /// - `look`: what became of `offers`, or of this node's own when none is
@@ -138,6 +157,10 @@ struct OfferRequest {
     want: Option<Goods>,
     #[serde(default)]
     ends: u64,
+    #[serde(default)]
+    least: u64,
+    #[serde(default)]
+    part: u64,
     #[serde(default)]
     holds: u64,
     #[serde(default)]
@@ -166,6 +189,12 @@ pub struct OfferRead {
     /// cannot take it. Of this wallet's own: for taking it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fee: Option<u64>,
+    /// `check`, of a lot: how much of it is left…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<u64>,
+    /// …and what the part that was asked about costs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u64>,
 }
 
 /// What the chain says of an offer.
@@ -175,16 +204,33 @@ pub struct OfferRead {
 pub enum OfferWord {
     /// Its coins are there, and it has not ended.
     Open,
-    /// Taken and paid, and not [`PAID_BLOCKS`] deep in the chain yet.
+    /// Taken and paid, and not [`PAID_BLOCKS`] deep in the chain yet. Of a
+    /// lot: all of it.
     Landing,
-    /// Taken and paid.
+    /// Taken and paid. Of a lot: all of it.
     Paid,
-    /// A coin of it went elsewhere: the seller took it back.
+    /// A coin of it went elsewhere: the seller took it back. Of a lot: what
+    /// was left of it.
     Back,
-    /// Its end is past ([`ENDED_SECS`]), and nobody took it.
+    /// Its end is past ([`ENDED_SECS`]), and nobody took it. Of a lot: not all
+    /// of it.
     Ended,
     /// The chain knows no such coin.
     Unknown,
+}
+
+/// A sale out of a lot.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    /// How much of what it gives…
+    pub amount: u64,
+    /// …for how much of what it asks for.
+    pub cost: u64,
+    /// The block it was in.
+    pub height: u32,
+    /// The coin that came to this wallet, hex, if it was this one that bought.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coin: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -203,6 +249,16 @@ pub struct OfferSeen {
     pub height: Option<u32>,
     #[serde(flatten)]
     pub terms: Terms,
+    /// Of a lot: what is left of it…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<u64>,
+    /// …that this lies in a coin of the lot's own, and comes home only by the
+    /// seller's taking it back, …
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
+    /// …and what was bought out of it, the first sale first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Vec<Part>>,
     /// This node's own, when none was named.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -240,6 +296,9 @@ pub enum OfferWhy {
     Chain,
     /// It cannot be taken any more: taken, taken back or ended.
     Gone,
+    /// Fewer are left of a lot than were asked for, or so few would be that
+    /// nobody could buy them (`reach` says how many are left).
+    Fewer,
     /// It is not what the player was shown, or costs more than that.
     Other,
     /// Somebody else has it already: a short name (chia_shares.rs).

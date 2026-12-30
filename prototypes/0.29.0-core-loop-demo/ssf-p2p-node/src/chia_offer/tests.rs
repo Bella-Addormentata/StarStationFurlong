@@ -57,13 +57,13 @@ impl Player {
         desk.answer(chain, &req).await
     }
 
-    async fn make(&self, chain: &Ledger, give: Goods, want: Goods) -> OfferRead {
+    pub(super) async fn make(&self, chain: &Ledger, give: Goods, want: Goods) -> OfferRead {
         self.make_of(chain, give, want).await.0
     }
 
     /// An offer, and how much lies still for it: as much as the player was
     /// told before it was made.
-    async fn make_of(&self, chain: &Ledger, give: Goods, want: Goods) -> (OfferRead, u64) {
+    pub(super) async fn make_of(&self, chain: &Ledger, give: Goods, want: Goods) -> (OfferRead, u64) {
         let ends = chain.time() + HOUR;
         let told = self.ask(chain, serde_json::json!({"op": "weigh", "give": give, "want": want, "ends": ends})).await;
         assert!(told.ok && told.offer.is_none(), "{told:?}");
@@ -77,15 +77,15 @@ impl Player {
         self.make(chain, give, want).await.text.unwrap()
     }
 
-    async fn check(&self, chain: &Ledger, text: &str) -> OfferReply {
+    pub(super) async fn check(&self, chain: &Ledger, text: &str) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "check", "text": text})).await
     }
 
-    async fn take(&self, chain: &Ledger, text: &str, give: Goods, want: Goods) -> OfferReply {
+    pub(super) async fn take(&self, chain: &Ledger, text: &str, give: Goods, want: Goods) -> OfferReply {
         self.take_for(chain, text, give, want, MOST_AMOUNT).await
     }
 
-    async fn take_for(&self, chain: &Ledger, text: &str, give: Goods, want: Goods, fee: u64) -> OfferReply {
+    pub(super) async fn take_for(&self, chain: &Ledger, text: &str, give: Goods, want: Goods, fee: u64) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "take", "text": text, "give": give, "want": want, "fee": fee})).await
     }
 
@@ -95,21 +95,21 @@ impl Player {
         self.take(chain, text, terms.give, terms.want).await
     }
 
-    async fn back(&self, chain: &Ledger, text: &str) -> OfferReply {
+    pub(super) async fn back(&self, chain: &Ledger, text: &str) -> OfferReply {
         self.back_for(chain, text, MOST_AMOUNT).await
     }
 
-    async fn back_for(&self, chain: &Ledger, text: &str, fee: u64) -> OfferReply {
+    pub(super) async fn back_for(&self, chain: &Ledger, text: &str, fee: u64) -> OfferReply {
         self.ask(chain, serde_json::json!({"op": "back", "text": text, "fee": fee})).await
     }
 
-    async fn look(&self, chain: &Ledger, text: &str) -> OfferSeen {
+    pub(super) async fn look(&self, chain: &Ledger, text: &str) -> OfferSeen {
         let reply = self.ask(chain, serde_json::json!({"op": "look", "offers": [text]})).await;
         assert!(reply.ok, "{reply:?}");
         all_seen(reply).remove(0)
     }
 
-    async fn word(&self, chain: &Ledger, text: &str) -> OfferWord {
+    pub(super) async fn word(&self, chain: &Ledger, text: &str) -> OfferWord {
         self.look(chain, text).await.word
     }
 
@@ -119,20 +119,20 @@ impl Player {
     }
 }
 
-fn coins(amount: u64) -> Goods {
+pub(super) fn coins(amount: u64) -> Goods {
     Goods { asset: None, amount }
 }
 
-fn units(asset: Bytes32, amount: u64) -> Goods {
+pub(super) fn units(asset: Bytes32, amount: u64) -> Goods {
     Goods { asset: Some(hex::encode(asset)), amount }
 }
 
 /// The word on each of the offers that it was asked for.
-fn all_seen(reply: OfferReply) -> Vec<OfferSeen> {
+pub(super) fn all_seen(reply: OfferReply) -> Vec<OfferSeen> {
     reply.seen.unwrap().into_iter().map(Option::unwrap).collect()
 }
 
-fn why(reply: &OfferReply) -> OfferWhy {
+pub(super) fn why(reply: &OfferReply) -> OfferWhy {
     assert!(!reply.ok, "{reply:?}");
     assert!(reply.error.as_ref().is_some_and(|words| !words.is_empty()));
     reply.why.unwrap()
@@ -151,7 +151,7 @@ impl Ledger {
 
 /// Units that nobody else has, made by `by` in a coin for each of `shares`.
 /// Whoever knows what `hidden` stands for can take them back.
-fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Option<Bytes32>) -> Vec<Cat> {
+pub(super) fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Option<Bytes32>) -> Vec<Cat> {
     let mut ctx = SpendContext::new();
     let total: u64 = shares.iter().map(|(_, amount)| amount).sum();
     let coin = chain.give(by.home(), total + 10 * COIN_FEE);
@@ -166,11 +166,11 @@ fn mint_for(chain: &Ledger, by: &Player, shares: &[(&Player, u64)], hidden: Opti
     made
 }
 
-fn mint_as(chain: &Ledger, to: &Player, amounts: &[u64], hidden: Option<Bytes32>) -> Vec<Cat> {
+pub(super) fn mint_as(chain: &Ledger, to: &Player, amounts: &[u64], hidden: Option<Bytes32>) -> Vec<Cat> {
     mint_for(chain, to, &amounts.iter().map(|amount| (to, *amount)).collect::<Vec<_>>(), hidden)
 }
 
-fn mint(chain: &Ledger, to: &Player, amounts: &[u64]) -> Bytes32 {
+pub(super) fn mint(chain: &Ledger, to: &Player, amounts: &[u64]) -> Bytes32 {
     mint_as(chain, to, amounts, None)[0].info.asset_id
 }
 
@@ -197,7 +197,7 @@ async fn units_change_hands_for_coins() {
 
     let checked = ben.check(&chain, &text).await.offer.unwrap();
     assert_eq!((checked.id, checked.own), (made.id.clone(), false));
-    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: chain.time() + HOUR });
+    assert_eq!(checked.terms, Terms { give: units(asset, 3), want: coins(HALF), ends: chain.time() + HOUR, least: None });
     assert!(ann.check(&chain, &text).await.offer.unwrap().own);
     assert_eq!((ann.word(&chain, &text).await, ben.word(&chain, &text).await), (OfferWord::Open, OfferWord::Open));
     assert_eq!(chain.waiting(), 0, "nothing has gone to the chain");
@@ -389,15 +389,15 @@ async fn coins_on_offer_are_spent_by_nothing_else() {
 }
 
 /// A folder of a test's own.
-struct Folder(std::path::PathBuf);
+pub(super) struct Folder(std::path::PathBuf);
 impl Folder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!("ssf-offers-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn file(&self) -> std::path::PathBuf {
+    pub(super) fn file(&self) -> std::path::PathBuf {
         self.0.join(OFFERS_FILE)
     }
 }
@@ -492,15 +492,15 @@ impl<'a> Draft<'a> {
         spends.finish_with_keys(&mut ctx, &deltas, Relation::AssertConcurrent, &keys).unwrap();
         let signed = sign_spends_of(T11, &[&self.who.key], ctx.take()).unwrap();
         let offer = Offer::from_input_spend_bundle(&mut ctx, signed, asked, info).unwrap();
-        text::written(&offer.to_spend_bundle(&mut ctx).unwrap()).unwrap()
+        text::written(&offer.to_spend_bundle(&mut ctx).unwrap(), text::WHOLE).unwrap()
     }
 }
 
 /// `text` with its spends changed, as anybody can who passes it on.
 fn tampered(text: &str, change: impl FnOnce(&mut SpendBundle)) -> String {
-    let mut bundle = text::read(text).unwrap();
+    let mut bundle = text::read(text, text::WHOLE).unwrap();
     change(&mut bundle);
-    text::written(&bundle).unwrap()
+    text::written(&bundle, text::WHOLE).unwrap()
 }
 
 /// The solution of a settlement coin that makes these payments.
@@ -555,7 +555,7 @@ async fn a_false_offer_is_refused_before_anything_is_sent() {
         ("the price is another", tampered(&honest, |b| b.coin_spends[0].solution = to(&ann, HALF / 5)), "the seller did not sign for that payment"),
         ("the seller never asked for the payment", Draft { signs_for_the_payment: false, ..draft() }.text(), "the seller did not sign for that payment"),
         ("nobody signed it", tampered(&honest, |b| b.aggregated_signature = Default::default()), "it cannot be taken"),
-        ("somebody else signed it", tampered(&honest, |b| b.aggregated_signature = text::read(&Draft::new(&ann, &other, 5, HALF, ends).text()).unwrap().aggregated_signature), "it cannot be taken"),
+        ("somebody else signed it", tampered(&honest, |b| b.aggregated_signature = text::read(&Draft::new(&ann, &other, 5, HALF, ends).text(), text::WHOLE).unwrap().aggregated_signature), "it cannot be taken"),
         ("its units come from nowhere", tampered(&honest, |b| b.coin_spends[1] = ghost), "it cannot be read"),
         ("whoever made its units can take them back", Draft::new(&ann, &on_a_string, 5, HALF, ends).text(), "its units can be taken back"),
         ("it asks for units that can be taken back", Draft { want: vec![(Some(other[0].info.asset_id), 5)], hidden: Some(hidden), ..draft() }.text(), "its units can be taken back"),
@@ -604,7 +604,7 @@ async fn an_offer_out_of_anything_but_a_plain_wallet_is_not_run() {
     let (chain, ann, ben, asset) = a_seller_and_a_buyer();
     chain.give(ann.home(), TXCH);
     let honest = ann.make(&chain, coins(HALF), units(asset, 5)).await.text.unwrap();
-    let seller = text::read(&honest).unwrap().coin_spends[1].clone();
+    let seller = text::read(&honest, text::WHOLE).unwrap().coin_spends[1].clone();
     let layer = StandardLayer::new(ann.key.public_key().derive_synthetic());
     let with = |build: &dyn Fn(&mut SpendContext) -> StandardSolution<clvmr::NodePtr, clvmr::NodePtr>| {
         let mut ctx = SpendContext::new();
@@ -902,7 +902,7 @@ async fn nobody_in_between_can_help_themselves() {
         }
         assert_eq!(stolen, 2, "what it gives, and what is paid for it");
         // The seller's half by itself, with nobody paying.
-        let mut alone = text::read(&text).unwrap();
+        let mut alone = text::read(&text, text::WHOLE).unwrap();
         alone.coin_spends.retain(|s| s.coin.parent_coin_info != Bytes32::default());
         assert!(chain.judge(&alone).is_err());
         assert_eq!(offered.coins.len(), alone.coin_spends.len());
@@ -953,7 +953,7 @@ async fn one_payment_does_not_buy_two_offers() {
     let asset = shares[0].info.asset_id;
     let two = [ann.make(&chain, units(asset, 10), coins(HALF)).await.text.unwrap(), ann.make(&chain, units(asset, 20), coins(HALF)).await.text.unwrap()];
     let mut ctx = SpendContext::new();
-    let bundles = two.each_ref().map(|t| text::read(t).unwrap());
+    let bundles = two.each_ref().map(|t| text::read(t, text::WHOLE).unwrap());
     let offers = bundles.each_ref().map(|b| Offer::from_spend_bundle(&mut ctx, b).unwrap());
     for pay_both in [false, true] {
         let mut spends = Spends::new(ben.home());
@@ -1118,7 +1118,7 @@ async fn a_wallet_has_so_many_offers_and_no_more() {
     let made = ann.make(&chain, units(asset, 3), coins(HALF)).await;
     let text = made.text.unwrap();
     chain.give(ann.home(), TXCH);
-    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends };
+    let own = || Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends, lot: false };
     for _ in 1..MAX_STANDING {
         ann.book.keep(&ann.lease, own(), chain.time()).unwrap();
     }
