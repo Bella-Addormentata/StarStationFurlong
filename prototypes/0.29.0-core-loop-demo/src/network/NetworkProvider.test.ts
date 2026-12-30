@@ -777,6 +777,20 @@ describe('NetworkProvider — the node\'s part in a payment (requestPay)', () =>
     await provider.disconnect();
   });
 
+  it('asks for a company\'s shares in the same way, and takes no answer to something else for one', async () => {
+    const { wt, provider } = await connected();
+    const asked = provider.requestShares({ op: 'code', code: 'ACME' });
+    await vi.waitFor(() => expect(wt.opened[0]?.closed).toBe(true));
+    const [sent] = unframe(wt.opened[0].written);
+    expect(sent).toMatchObject({ v: 1, kind: 'shares', room: BOOT.roomId, author: '' });
+    expect(JSON.parse(atob(sent.payload as string))).toEqual({ op: 'code', code: 'ACME' });
+    wt.opened[0].reply(answer());
+    wt.opened[0].reply(answer({ kind: 'shares', payload: 'that is it' }));
+    expect(await asked).toBe('that is it');
+    await provider.disconnect();
+    expect(await provider.requestShares({ op: 'code', code: 'ACME' })).toBeNull();
+  });
+
   it('comes to nothing where the node ends the stream, or takes too long, or there is none', async () => {
     const { wt, provider } = await connected();
     const ended = provider.requestPay('spa', { op: 'key' });

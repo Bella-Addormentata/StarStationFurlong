@@ -38,16 +38,19 @@
  * out of touch by companyRandom.test.ts.
  */
 
-import { sha256 } from '@noble/hashes/sha256';
-import { canonicalJson } from './chatSign';
+import { handsOf, numbersIn, type Hand } from './companyHands';
+import {
+  ASKED_FOR, MOST_A_DAY, MOST_BID, NAME_MAX, NEEDS, RIGHTS, SHARES, byTime, isId, isPerDay, isQuestion, isSplit, isUnits,
+  isCode, type Bid, type Brings, type Close, type Done, type Draft, type Fire, type Gave, type Goes, type Held, type Hire, type Lent, type Lets, type Line, type Made, type Moved, type Question, type Right, type Sell,
+  type Speaks, type Took, type Vote, type Yes,
+} from './companyLines';
+import { ChainReader, GOES_FOR, UNITS, type Answers, type Doubt, type Moving, type OnChia, type Question as ToAsk, type Wait } from './companyOnChia';
 import { listed } from './ore';
 import { peerName } from './peerName';
-import { isDeedKey } from './roomDeed';
+
+export * from './companyLines';
 
 const DAY = 24 * 60 * 60_000;
-export const SHARES = 100;
-/** How many shares have to say yes, of all there are. */
-export const NEEDS = { hire: 51, fire: 51, sell: 67, close: 75 } as const;
 /** So long after it is decided, a manager is one: the others can still hear of it. (At once where
  *  every share said yes: there is nobody left to hear of it.) */
 export const HIRED_AFTER = DAY;
@@ -58,215 +61,16 @@ export const BIDS_LATE = DAY;
 /** …and so long each of them has for that, the highest bid first, for so many of them. */
 export const TURN = 2 * DAY;
 export const MOST_TURNS = 5;
-/** Units at most, in a bid or asked for: as much as twenty crates hold. */
-export const MOST_BID = 1_000;
 /** So long after that is decided a company is closed. */
 export const CLOSED_AFTER = 7 * DAY;
-/** So long a question stands. */
-export const ASKED_FOR = 30 * DAY;
-/** …and so much longer it is kept, for whoever hears of a yes late. */
+/** So much longer than it stands a question is kept, for whoever hears of a yes late. */
 const KEPT_FOR = 7 * DAY;
 /** Questions of one player's that count, within the time one stands. */
 export const MOST_ASKS = 20;
 /** A line from further ahead than this counts once it is due. */
 const AHEAD = 60 * 60_000;
-/** As long as a name may be, and all of a line. */
-export const NAME_MAX = 48;
-const LINE_MAX = 16_000;
-
-/** What a manager can let somebody do in the company's modules, and with its crates (companyStores.ts). */
-export const RIGHTS = [
-  { right: 'build', name: 'BUILD', says: 'move and place things, run its shop, tables and racks, name the module, open its doors to ships and lock them' },
-  { right: 'fly', name: 'FLY', says: 'take the helm' },
-  { right: 'stores', name: 'STORES', says: 'take things out of its crates, wherever those are, up to so many units a day' },
-] as const;
-export type Right = (typeof RIGHTS)[number]['right'];
-/** As much as a manager can let somebody take out in a day, units. */
-export const MOST_A_DAY = 1_000;
-
-// ── Lines ────────────────────────────────────────────────────────────────────
-
-/** Shares, the first and the last number, and the line their signer had them by. */
-export type Held = [had: string, first: number, last: number];
-
-interface Word {
-  v: 1;
-  /** Whose word it is: their identity key. */
-  by: string;
-  /** When, by their clock. */
-  at: number;
-  sig: string;
-}
-interface InBook extends Word {
-  /** The company: the id of its first line. */
-  co: string;
-}
-/** …with these shares. */
-interface Vote extends InBook {
-  of: Held[];
-}
-/** Somebody founds a company. All shares are theirs, or `split` says whose they are, in order. */
-export interface Made extends Word {
-  k: 'made';
-  name: string;
-  /** What they are called. */
-  as: string;
-  /** So that no two have the same id. */
-  salt: string;
-  /** The company that was in the room's plain record before there were books (ventures.ts). */
-  was?: string;
-  split?: [to: string, shares: number, as: string][];
-}
-/** Shares go to somebody else. `said`: every line in which these said yes. */
-export interface Gave extends Vote {
-  k: 'gave';
-  to: string;
-  as: string;
-  said: string[];
-}
-/** Shall `who` be a manager? Its signer's own shares say yes with it. */
-export interface Hire extends Vote {
-  k: 'hire';
-  who: string;
-  as: string;
-}
-/** Shall `who` be none any more? `ends`: what they are one by. `keeps`: what they let others do that stays. */
-export interface Fire extends Vote {
-  k: 'fire';
-  who: string;
-  as: string;
-  ends: string[];
-  keeps: string[];
-}
-/** Shall a module of the company's be sold, to whoever bids most units of this good, and no fewer than `least`?
- *  `deed`: the line of its deed by which it is the company's. */
-export interface Sell extends Vote {
-  k: 'sell';
-  room: string;
-  name: string;
-  deed: string;
-  good: string;
-  least: number;
-}
-/** Shall the company be closed, and `who` have what is left of it? */
-export interface Close extends Vote {
-  k: 'close';
-  who: string;
-  as: string;
-}
-/** Yes, to that question. */
-export interface Yes extends Vote {
-  k: 'yes';
-  to: string;
-}
-/** A manager says what `who` may do from now on. `from`: what they are a manager by. */
-export interface Lets extends InBook {
-  k: 'lets';
-  who: string;
-  as: string;
-  may: Right[];
-  /** Out of its stores, units a day, for who may do that. */
-  day?: number;
-  from: string;
-}
-/** The owner of a module lends it to the company, or takes it back. It stays theirs. `deed`: the line of its
- *  deed they have it by (roomDeed.ts), so that it ends when the module goes to somebody else. */
-export interface Lent extends InBook {
-  k: 'lent';
-  room: string;
-  name: string;
-  deed: string;
-  on: boolean;
-}
-/** The owner of a module gives it to the company, for good. `deed`: the line of its deed that does. */
-export interface Brings extends InBook {
-  k: 'brings';
-  room: string;
-  name: string;
-  deed: string;
-}
-/** Anybody bids so many units for what is sold by the question `to`. */
-export interface Bid extends InBook {
-  k: 'bid';
-  to: string;
-  as: string;
-  units: number;
-}
-/** A module that was the company's by that line of its deed is its signer's now, by that question. */
-export interface Took extends InBook {
-  k: 'took';
-  to: string;
-  deed: string;
-}
-export type Line = Made | Gave | Hire | Fire | Sell | Close | Yes | Lets | Lent | Brings | Bid | Took;
-export type Draft<L extends Line = Line> = L extends Line ? Omit<L, 'sig'> : never;
-type Question = Hire | Fire | Sell | Close;
-const QUESTIONS: ReadonlySet<string> = new Set(Object.keys(NEEDS));
-
-const utf8 = new TextEncoder();
-const base64Url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unsigned = ({ sig: _, ...draft }: Draft & { sig?: string }): object => draft;
-
-export const lineBytes = (line: Draft): Uint8Array => utf8.encode(`ssf-company-line:v1\n${canonicalJson(unsigned(line))}`);
-/** What others name it by, and where it lies in a room's data. */
-export const lineId = (line: Draft): string => base64Url(sha256(utf8.encode(canonicalJson(unsigned(line)))));
-export const signLine = <L extends Line>(draft: Draft<L>, sign: (bytes: Uint8Array) => string): L => ({ ...draft, sig: sign(lineBytes(draft)) }) as unknown as L;
-export const companyOf = (line: Line): string => (line.k === 'made' ? lineId(line) : line.co);
-
-const isText = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most;
-const isId = (value: unknown): value is string => typeof value === 'string' && isDeedKey(value);
-const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
-const isNumber = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SHARES;
-const isUnits = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MOST_BID;
-const isPerDay = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MOST_A_DAY;
-const isHeld = (value: unknown): value is Held[] =>
-  Array.isArray(value) && value.length > 0 && value.length <= SHARES && value.every((one) => Array.isArray(one) && one.length === 3 && isId(one[0]) && isNumber(one[1]) && isNumber(one[2]) && one[1] <= one[2]);
-const isSplit = (value: unknown): boolean =>
-  Array.isArray(value) && value.every((one) => Array.isArray(one) && one.length === 3 && isId(one[0]) && isNumber(one[1]) && isText(one[2], NAME_MAX))
-  && value.reduce((sum, [, shares]) => sum + shares, 0) === SHARES && new Set(value.map(([to]) => to)).size === value.length;
-
-/** What each kind has to have beside what all have. */
-const FITS: { [K in Line['k']]: (line: Record<string, unknown>) => boolean } = {
-  made: ({ name, as, salt, was, split }) => isText(name, NAME_MAX) && name.trim() !== '' && isText(as, NAME_MAX) && isText(salt, 64) && (was === undefined || isText(was, 64)) && (split === undefined || isSplit(split)),
-  gave: ({ to, as, of, said, by }) => isId(to) && to !== by && isText(as, NAME_MAX) && isHeld(of) && isIds(said),
-  hire: ({ who, as, of }) => isId(who) && isText(as, NAME_MAX) && isHeld(of),
-  fire: ({ who, as, of, ends, keeps }) => isId(who) && isText(as, NAME_MAX) && isHeld(of) && isIds(ends) && ends.length > 0 && isIds(keeps),
-  yes: ({ to, of }) => isId(to) && isHeld(of),
-  lets: ({ who, as, may, day, from }) => isId(who) && isText(as, NAME_MAX) && isId(from) && Array.isArray(may) && may.length <= 16 && may.every((right) => isText(right, 16)) && (day === undefined || isPerDay(day)),
-  sell: ({ room, name, deed, good, least, of }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && isText(good, 16) && isUnits(least) && isHeld(of),
-  close: ({ who, as, of }) => isId(who) && isText(as, NAME_MAX) && isHeld(of),
-  brings: ({ room, name, deed }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed),
-  bid: ({ to, as, units }) => isId(to) && isText(as, NAME_MAX) && isUnits(units),
-  took: ({ to, deed }) => isId(to) && isId(deed),
-  lent: ({ room, name, deed, on }) => isText(room, 200) && isText(name, NAME_MAX) && isId(deed) && typeof on === 'boolean',
-};
-const KINDS = new Map(Object.entries(FITS));
-/** (One of a kind that a later game knows is left as it is, and says nothing here.) */
-export const isKnownKind = ({ k }: Line): boolean => KINDS.has(k);
-
-/** A line as something written down has it; null for what is none. Whether its signature holds is not
- *  looked at. */
-export function asLine(raw: unknown): Line | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const line = raw as Record<string, unknown>;
-  if (line.v !== 1 || !isId(line.by) || !isText(line.sig, 100) || !Number.isSafeInteger(line.at) || (line.at as number) < 0) return null;
-  if (!isText(line.k, 16) || (line.k !== 'made' && !isId(line.co))) return null;
-  const fits = KINDS.get(line.k) ?? (() => true);
-  try {
-    return fits(line) && canonicalJson(line).length <= LINE_MAX ? (raw as Line) : null;
-  } catch {
-    return null;
-  }
-}
 
 // ── What they come to ────────────────────────────────────────────────────────
-
-/** Somebody who had a share, by which line, and the one that gave it away. */
-interface Hand {
-  had: string;
-  who: string;
-  gone?: [id: string, line: Gave];
-}
 
 export interface Manager {
   who: string;
@@ -285,11 +89,17 @@ export interface Ask {
   who: string;
   /** `sell`: what is to be sold. */
   sale?: Sale;
-  /** The numbers of the shares that said yes. */
+  /** Who said yes, by which lines. */
+  spoke: readonly (readonly [who: string, line: string])[];
+  /** The numbers of the shares that did. On Chia they have none… */
   yes: ReadonlySet<number>;
+  /** …and what counts is how many are in the wallets of those who did: now, or right after it was decided. */
+  count: number;
   needs: number;
-  /** When it was decided, by the dates of who said yes. */
+  /** When it was decided, by the dates of who said yes, or by the block that Chia has it in. */
   passed?: number;
+  /** On Chia: those who have a share say that it is decided, and Chia doesn't have it yet. */
+  waits?: readonly Wait[];
   /** `open`: more can say yes. `over`: the time was up. */
   state: 'open' | 'passed' | 'over';
 }
@@ -380,39 +190,24 @@ export interface Company {
   closes?: { id: string; who: string; at: number };
   /** The lines that all of this comes from: a game keeps these and passes them on. */
   counts: ReadonlySet<string>;
-  /** Where each share is now, by its number less one. */
+  /** Where each share is now, by its number less one. There are none once they are on Chia. */
   hands: readonly Hand[];
   /** Which shares said yes in which line. */
   said: ReadonlyMap<string, { by: string; of: ReadonlySet<number> }>;
-}
-
-function* numbersIn(of: readonly Held[]): Generator<[had: string, n: number]> {
-  for (const [had, first, last] of of) for (let n = first; n <= last; n += 1) yield [had, n];
-}
-
-/** The hands that each share went through. */
-function handsOf(co: string, { by, split = [[by, SHARES, '']] }: Made, lines: ReadonlyMap<string, Line>): Hand[][] {
-  const gifts = new Map<string, [id: string, line: Gave][]>();
-  for (const [id, line] of lines) {
-    if (line.k !== 'gave') continue;
-    for (const [had, n] of numbersIn(line.of)) {
-      const key = `${had}:${n}`;
-      const more = gifts.get(key);
-      if (more) more.push([id, line]);
-      else gifts.set(key, [[id, line]]);
-    }
-  }
-  const first = split.flatMap(([to, shares]) => Array.from({ length: shares }, () => to));
-  return first.map((to, i) => {
-    const hands: Hand[] = [{ had: co, who: to }];
-    // (No line can name one that names it, so there is an end to this.)
-    for (let hand = hands[0]; ; hand = hands[hands.length - 1]) {
-      const gone = gifts.get(`${hand.had}:${i + 1}`)?.find(([, line]) => line.by === hand.who);
-      if (!gone) return hands;
-      hand.gone = gone;
-      hands.push({ had: gone[0], who: gone[1].to });
-    }
-  });
+  /** Its shares are on Chia (companyOnChia.ts)… */
+  chia?: OnChia;
+  /** …or are to go there… */
+  moving?: Moving;
+  /** …and those with these numbers wait for it until then: they can't be given away or say yes meanwhile. */
+  going: ReadonlyMap<number, number>;
+  /** They are on Chia, or may still come there… */
+  mayBeThere: boolean;
+  /** …and this game can't tell how things stand there: what it says here is the last that it knows. */
+  unread: boolean;
+  /** What speaks against it, for whoever thinks of buying shares in it. */
+  doubts: readonly Doubt[];
+  /** What it takes to know more, from Chia. */
+  asked: readonly ToAsk[];
 }
 
 /** What the book of company `co` says at the time `now`; null without its first line.
@@ -422,22 +217,31 @@ function handsOf(co: string, { by, split = [[by, SHARES, '']] }: Made, lines: Re
  *
  *  `then`: who managed it at that time, who might do what, and what was lent to it, by the dates of the lines. Which
  *  of those are good is told by all that was heard since: or somebody who was sent off could write a line with a
- *  date from before. */
-export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: number, then?: number): Company | null {
+ *  date from before.
+ *
+ *  `fromChia`: what this game has read there of it. */
+export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: number, then?: number, fromChia?: Answers): Company | null {
   const isBy = (at: number): boolean => then === undefined || at <= then;
   const made = heard.get(co);
   if (made?.k !== 'made') return null;
   const lines = new Map([...heard].filter(([id, line]) => line.at <= now + AHEAD && (id === co || (line.k !== 'made' && line.co === co))));
   const counts = new Set([co]);
+  const chain = new ChainReader(co, made, lines, now, fromChia);
+  const { founding } = chain;
 
-  const ways = handsOf(co, made, lines);
-  const hands = ways.map((way) => way[way.length - 1]);
+  const ways = founding?.ways ?? handsOf(co, made, lines);
+  const hands = founding ? [] : ways.map((way) => way[way.length - 1]);
   for (const way of ways) for (const { gone } of way) if (gone) counts.add(gone[0]);
+  for (const id of founding?.stands ?? []) if (lines.has(id)) counts.add(id);
+  // (Whoever can't tell whether they count keeps them for those who can.)
+  if (chain.unread) for (const id of [...lines].filter(([, line]) => isOfChia(line)).sort(byTime).slice(-MOST_KEPT)) counts.add(id[0]);
 
-  // Which shares say yes in this line: its signer had them, and gave none away without a word of it.
+  // Which shares say yes in this line: its signer had them, and gave none away without a word of it. (Once they are on
+  // Chia only what was decided before.)
   const said = new Map<string, { by: string; of: ReadonlySet<number> }>();
   const speaks = (id: string, { by, of }: Vote): ReadonlySet<number> => {
     const good = new Set<number>();
+    if (founding && !founding.stands.has(id)) return good;
     for (const [had, n] of numbersIn(of)) {
       const hand = ways[n - 1].find((one) => one.had === had && one.who === by);
       if (hand && (!hand.gone || hand.gone[1].said.includes(id))) good.add(n);
@@ -469,38 +273,57 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   // What was asked, and who said yes in time.
   const yeses = new Map<string, [id: string, line: Yes][]>();
   for (const [id, line] of lines) if (line.k === 'yes') yeses.set(line.to, [...(yeses.get(line.to) ?? []), [id, line]]);
-  const asked = [...lines].filter((one): one is [string, Question] => QUESTIONS.has(one[1].k)).sort(byTime);
+  const inTime = (id: string, { at }: Question): [id: string, line: Yes][] => (yeses.get(id) ?? []).filter(([, word]) => word.at <= at + ASKED_FOR).sort(byTime);
+  /** `all`: when every share had said yes. */
+  type Votes = Pick<Ask, 'spoke' | 'yes' | 'count' | 'passed' | 'waits'> & { all?: number };
+  const byNumbers = (id: string, line: Question): Votes | null => {
+    const own = speaks(id, line);
+    if (!own.size) return null;
+    const when = new Map([...own].map((n) => [n, line.at]));
+    const spoke: [string, string][] = [[line.by, id]];
+    for (const [yes, word] of inTime(id, line)) {
+      const fresh = [...speaks(yes, word)].filter((n) => !when.has(n));
+      if (fresh.length) spoke.push([word.by, yes]); // (one that adds nothing isn't kept, or there would be no end to them)
+      for (const n of fresh) when.set(n, word.at);
+    }
+    const sorted = [...when.values()].sort((a, b) => a - b);
+    return { spoke, yes: new Set(when.keys()), count: when.size, passed: sorted[NEEDS[line.k] - 1], all: sorted[SHARES - 1] };
+  };
+  /** …with shares that are on Chia already. */
+  const byWallets = (id: string, line: Question): Votes | null => {
+    const decided = chain.decisions.get(id);
+    const spoke = new Map([[line.by, id]]);
+    for (const [yes, word] of inTime(id, line)) if (!word.of.length && chain.isIn(word.by) && !spoke.has(word.by)) spoke.set(word.by, yes);
+    const units = decided?.units ?? chain.wallets.reduce((sum, wallet) => sum + (spoke.has(wallet.who) ? wallet.units : 0), 0);
+    if (!units) return null; // (whoever asked has no shares, or none any more, and nobody else said yes)
+    return {
+      spoke: [...spoke], yes: new Set(), count: units / UNITS,
+      ...(decided ? { passed: decided.at, all: units === SHARES * UNITS ? decided.at : undefined } : { waits: chain.waiting(id) }),
+    };
+  };
+  const asked = [...lines].filter((one): one is [string, Question] => isQuestion(one[1])).sort(byTime);
   const asks: Ask[] = [];
   const passed: { id: string; line: Question; from: number }[] = [];
   const times = new Map<string, number[]>();
   for (const [id, line] of asked) {
-    const own = speaks(id, line);
-    if (!own.size) continue;
+    const votes = founding && !line.of.length ? byWallets(id, line) : byNumbers(id, line);
+    if (!votes) continue;
+    const { all: allAt, ...how } = votes;
+    const at = how.passed;
     const before = times.get(line.by) ?? [];
     times.set(line.by, [...before, line.at]);
-    if (before.filter((at) => at > line.at - ASKED_FOR).length >= MOST_ASKS) continue;
-    const when = new Map([...own].map((n) => [n, line.at]));
-    const spoke = [id];
-    for (const [yes, word] of (yeses.get(id) ?? []).sort(byTime)) {
-      if (word.at > line.at + ASKED_FOR) continue;
-      const fresh = [...speaks(yes, word)].filter((n) => !when.has(n));
-      if (fresh.length) spoke.push(yes); // (one that adds nothing isn't kept, or there would be no end to them)
-      for (const n of fresh) when.set(n, word.at);
-    }
-    const needs = NEEDS[line.k];
-    const sorted = [...when.values()].sort((a, b) => a - b);
-    const at = sorted[needs - 1] as number | undefined;
+    if (before.filter((time) => time > line.at - ASKED_FOR).length >= MOST_ASKS && !chain.decisions.has(id)) continue;
     const isOver = at === undefined && now > line.at + ASKED_FOR;
     if (isOver && now > line.at + ASKED_FOR + KEPT_FOR) continue;
     const sale = line.k === 'sell' ? saleBy(id, line, at) : undefined;
     if (sale && !sale.taken && now > saleEnds(sale) + KEPT_FOR) continue; // (nobody took it)
-    for (const one of spoke) counts.add(one);
+    for (const [, one] of how.spoke) counts.add(one);
     for (const bid of sale?.bids ?? []) counts.add(bid.id);
     asks.push({
       id, k: line.k, by: line.by, at: line.at, who: line.k === 'sell' ? '' : line.who, ...(sale && { sale }),
-      yes: new Set(when.keys()), needs, passed: at, state: at !== undefined ? 'passed' : isOver ? 'over' : 'open',
+      ...how, needs: NEEDS[line.k], state: at !== undefined ? 'passed' : isOver ? 'over' : 'open',
     });
-    if (at !== undefined) passed.push({ id, line, from: line.k === 'hire' ? Math.min(at + HIRED_AFTER, sorted[SHARES - 1] ?? Infinity) : line.k === 'close' ? at + CLOSED_AFTER : at });
+    if (at !== undefined) passed.push({ id, line, from: line.k === 'hire' ? Math.min(at + HIRED_AFTER, allAt ?? Infinity) : line.k === 'close' ? at + CLOSED_AFTER : at });
   }
 
   // Who manages it: the founder, and whom the shares appointed, until they send them off.
@@ -548,7 +371,7 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   }
 
   // The modules that somebody who has to do with the company lent to it.
-  const known = new Set([...ways.flatMap((way) => way.map(({ who }) => who)), ...[...all.values()].map(({ who }) => who)]);
+  const known = new Set([...ways.flatMap((way) => way.map(({ who }) => who)), ...[...all.values()].map(({ who }) => who), ...chain.wallets.map(({ who }) => who)]);
   const lent = new Map<string, [id: string, lending: Lending]>();
   for (const [id, { k, ...line }] of [...lines].filter((one): one is [string, Lent] => one[1].k === 'lent' && known.has(one[1].by) && isBy(one[1].at)).sort(byTime)) {
     const key = `${line.by}:${line.room}`;
@@ -574,26 +397,31 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     if (module) module.gone ??= { to: by, at };
   }
 
+  const moving = founding ? undefined : chain.moving(hands);
+  for (const id of chain.keeps) counts.add(id);
+
   const names = new Map<string, string>();
   const called = (key: string, as: string): void => void names.set(key, peerName(as, NAME_MAX, names.get(key) ?? 'Unknown-Clone'));
   for (const [to, , as] of made.split ?? []) called(to, as);
   for (const [id, line] of [...lines].sort(byTime)) {
     if (!counts.has(id)) continue;
     if (line.k === 'gave') called(line.to, line.as);
-    else if (line.k === 'bid') called(line.by, line.as);
+    else if (line.k === 'bid' || line.k === 'speaks') called(line.by, line.as);
     else if ('who' in line) called(line.who, line.as);
   }
   called(made.by, made.as); // by their own word
 
-  const shares = new Map<string, number>();
-  for (const { who } of hands) shares.set(who, (shares.get(who) ?? 0) + 1);
+  const units = new Map<string, number>();
+  for (const { who } of hands) units.set(who, (units.get(who) ?? 0) + UNITS);
+  if (founding) for (const wallet of chain.wallets) if (wallet.units) units.set(wallet.who, (units.get(wallet.who) ?? 0) + wallet.units);
+  const shares = [...units].map(([who, has]): [string, number] => [who, has / UNITS]);
   return {
     id: co,
     name: peerName(made.name, NAME_MAX, 'Company'),
     founder: made.by,
     foundedAt: made.at,
     was: made.was,
-    shares: new Map([...shares].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))),
+    shares: new Map(shares.sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))),
     names,
     managers: [...all.values()].filter(({ id }) => !gone.has(id)).sort((a, b) => a.from - b.from),
     may,
@@ -604,11 +432,20 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     counts,
     hands,
     said,
+    chia: chain.onChia,
+    ...(moving && { moving }),
+    going: chain.going,
+    mayBeThere: chain.mayBeThere,
+    unread: chain.unread,
+    doubts: chain.doubts.sort((a, b) => a.at - b.at || (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
+    asked: [...chain.asked.values()],
   };
 }
 
-/** Lines that a game hears of at once are to count in this order. */
-export const byTime = ([a, x]: readonly [string, Line], [b, y]: readonly [string, Line]): number => x.at - y.at || (a < b ? -1 : a > b ? 1 : 0);
+/** Does it say something only once the shares are on Chia, or on their way there? */
+const isOfChia = (line: Line): boolean => ['goes', 'moved', 'speaks', 'done'].includes(line.k) || ((line.k === 'yes' || isQuestion(line)) && !line.of.length);
+/** So many of those are kept by a game that can't tell. */
+const MOST_KEPT = 500;
 
 /** What they are a manager by, if they are one now. */
 export const managerOf = ({ managers }: Company, key: string, now: number): Manager | undefined => managers.find(({ who, from }) => who === key && from <= now);
@@ -686,13 +523,24 @@ const heldOf = ({ hands }: Company, numbers: Iterable<number>): Held[] => {
   return held;
 };
 const sharesOf = ({ hands }: Company, key: string): number[] => hands.flatMap(({ who }, i) => (who === key ? [i + 1] : []));
+const CANT_TELL = "This game can't tell just now how its shares stand on Chia.";
+/** The numbers of those that they can do something with now, or why there are none. */
+function freeShares(company: Company, key: string): number[] | { error: string } {
+  if (company.unread) return { error: CANT_TELL };
+  if (company.chia) return { error: 'Its shares are on Chia.' };
+  const all = sharesOf(company, key);
+  const free = all.filter((n) => !company.going.has(n));
+  if (free.length || !all.length) return free;
+  return { error: 'Your shares wait to go to Chia. Until they are there, or it is too late for that, they stay as they are.' };
+}
 /** Never before what it names, whatever this computer's clock says. */
 const after = (now: number, ...times: (number | undefined)[]): number => Math.max(now, ...times.map((at) => (at ?? -1) + 1));
 
 /** `chance`: a number in [0, 1). The shares are taken from there on in the player's row: so two computers of theirs
  *  that are out of touch hardly give the same ones away. */
 export function giveShares(company: Company, { key, now }: Me, to: string, as: string, shares: number, chance: number): Written<Gave> {
-  const mine = sharesOf(company, key);
+  const mine = freeShares(company, key);
+  if ('error' in mine) return mine;
   if (!isId(to) || to === key) return { error: 'Pick who gets them.' };
   if (!Number.isInteger(shares) || shares < 1) return { error: 'Say how many, in whole shares.' };
   if (shares > mine.length) return { error: mine.length ? `You have ${mine.length} share${mine.length === 1 ? '' : 's'}.` : 'You have no shares in it.' };
@@ -702,19 +550,37 @@ export function giveShares(company: Company, { key, now }: Me, to: string, as: s
   return { line: { v: 1, k: 'gave', co: company.id, by: key, at: now, to, as: cut(as), of: heldOf(company, given), said } };
 }
 
-export function sayYes(company: Company, { key, now }: Me, { id, yes, state, at, sale }: Ask): Written<Yes> {
+/** How many of their shares can still say yes to it. */
+export function canStillSay(company: Company, { state, yes, spoke }: Pick<Ask, 'state' | 'yes' | 'spoke'>, key: string): number {
+  if (state !== 'open' || company.unread) return 0;
+  if (company.chia) return spoke.some(([who]) => who === key) ? 0 : company.shares.get(key) ?? 0;
+  return company.hands.filter(({ who }, i) => who === key && !yes.has(i + 1) && !company.going.has(i + 1)).length;
+}
+
+/** Enough have said yes to it, and it is decided once Chia has that. */
+export const canBeDecided = ({ chia, unread }: Company, { state, count, needs }: Ask): boolean => chia !== undefined && !unread && state === 'open' && count >= needs;
+/** Do all shares go to Chia, by what is signed? */
+export const isEverybodys = ({ who }: Moving): boolean => [...who.values()].reduce((sum, shares) => sum + shares, 0) === SHARES;
+
+export function sayYes(company: Company, { key, now }: Me, { id, yes, spoke, state, at, sale }: Ask): Written<Yes> {
   if (state !== 'open') return { error: state === 'over' ? 'The time for this is up.' : 'This is decided.' };
   if (sale && company.asks.some((one) => one.sale?.deed === sale.deed && isSelling(one.sale, now))) return { error: 'It is being sold already.' };
-  const more = sharesOf(company, key).filter((n) => !yes.has(n));
-  if (!more.length) return { error: company.shares.has(key) ? 'All of your shares have said yes to this.' : 'Only shares have a vote, and you have none in it.' };
-  return { line: { v: 1, k: 'yes', co: company.id, by: key, at: after(now, at), to: id, of: heldOf(company, more) } };
+  const said = { error: company.shares.has(key) ? 'All of your shares have said yes to this.' : NO_VOTE };
+  const line = (of: Held[]): Written<Yes> => ({ line: { v: 1, k: 'yes', co: company.id, by: key, at: after(now, at), to: id, of } });
+  if (company.chia && !company.unread) return !company.shares.has(key) || spoke.some(([who]) => who === key) ? said : line([]);
+  const mine = freeShares(company, key);
+  if ('error' in mine) return mine;
+  const more = mine.filter((n) => !yes.has(n));
+  return more.length ? line(heldOf(company, more)) : said;
 }
+const NO_VOTE = 'Only shares have a vote, and you have none in it.';
 
 /** …or the question, where nobody has asked it yet. */
 function ask<Q extends Question>(company: Company, me: Me, open: Ask | undefined, line: (of: Held[]) => Draft<Q>): Written<Q | Yes> {
   if (open) return sayYes(company, me, open);
-  const mine = sharesOf(company, me.key);
-  if (!mine.length) return { error: 'Only shares have a vote, and you have none in it.' };
+  const mine = company.chia && !company.unread ? [] : freeShares(company, me.key);
+  if ('error' in mine) return mine;
+  if (!company.shares.has(me.key)) return { error: NO_VOTE };
   const lately = company.asks.filter(({ by, at }) => by === me.key && at > me.now - ASKED_FOR);
   if (lately.length >= MOST_ASKS) return { error: `You have asked ${MOST_ASKS} things in ${ASKED_FOR / DAY} days. That is the most.` };
   return { line: line(heldOf(company, mine)) as Draft<Q | Yes> };
@@ -784,4 +650,57 @@ export function bidFor(company: Company, { key, now }: Me, as: string, { id, sal
 /** The module that was the company's by the line `deed` is theirs by its deed already. */
 export function took({ id }: Company, { key, now }: Me, to: string, deed: string): Written<Took> {
   return { line: { v: 1, k: 'took', co: id, by: key, at: now, to, deed } };
+}
+
+// ── …of its shares on Chia ───────────────────────────────────────────────────
+
+/** A wallet's word that the shares in it are the signer's, and the network that it is on. */
+export type OfWallet = Pick<Goes, 'net' | 'key' | 'word'>;
+
+/** All that they have go to their wallet, as soon as everybody's do. */
+export function goToChia(company: Company, { key, now }: Me, code: string, wallet: OfWallet): Written<Goes> {
+  if (company.chia || company.unread) return { error: company.chia ? 'Its shares are on Chia already.' : CANT_TELL };
+  if (!isCode(code)) return { error: 'It takes a short name of three to five letters.' };
+  const mine = sharesOf(company, key);
+  if (!mine.length) return { error: 'You have no shares in it.' };
+  const decided = company.asks.filter(({ state }) => state === 'passed');
+  const stands = decided.flatMap(({ spoke }) => spoke.map(([, line]) => line));
+  const before = mine.map((n) => (company.going.get(n) ?? 0) - GOES_FOR); // (of two such words the later one counts)
+  return { line: { v: 1, k: 'goes', co: company.id, by: key, at: after(now, ...decided.map(({ passed }) => passed), ...before), of: heldOf(company, mine), ...wallet, code, stands } };
+}
+
+/** As late as that, the founder still makes them by what the holders signed. */
+const TIME_TO_MAKE = 60 * 60_000;
+/** The founder makes all of them: `goes`, the lines by which each holder's go there. */
+export function makeShares(company: Company, { key, now }: Me): Written<Moved> {
+  const { moving, founder, chia, unread } = company;
+  if (chia || unread) return { error: chia ? 'Its shares are on Chia already.' : CANT_TELL };
+  if (key !== founder) return { error: 'Only whoever founded it can make them.' };
+  if (!moving || !isEverybodys(moving)) return { error: 'Not everybody who has shares in it has said yes to that.' };
+  if (!moving.homes) return { error: 'This game is still looking at the wallets that they go to. Try again in a moment.' };
+  if (now > moving.until - TIME_TO_MAKE) return { error: 'What was signed for that is no longer good for long enough. Everybody has to say yes to it again.' };
+  return { line: { v: 1, k: 'moved', co: company.id, by: key, at: now, of: [...moving.goes] } };
+}
+
+/** The shares in this wallet are theirs. It has held one at least since the block at `height`. */
+export function speakFor({ id, chia, unread }: Company, { key, now }: Me, as: string, wallet: OfWallet, height: number): Written<Speaks> {
+  if (!chia || unread) return { error: CANT_TELL };
+  return { line: { v: 1, k: 'speaks', co: id, by: key, at: now, as: cut(as), ...wallet, height } };
+}
+
+/** That is decided: a line for Chia to name. */
+export function sayDecided({ id, chia, unread }: Company, { key, now }: Me, ask: Ask): Written<Done> {
+  if (!chia || unread) return { error: CANT_TELL };
+  if (ask.state !== 'open') return { error: ask.state === 'over' ? 'The time for this is up.' : 'This is decided.' };
+  if (ask.count < ask.needs) return { error: 'Not enough shares have said yes to it.' };
+  if (!chia.wallets.some(({ who, units }) => who === key && units >= UNITS)) return { error: 'It takes a share to say so.' };
+  const yes = new Map(ask.spoke);
+  const wallets = chia.wallets.filter(({ who, units }) => units > 0 && yes.has(who)).sort((a, b) => b.units - a.units).slice(0, SHARES);
+  const theirs = new Set(wallets.map(({ who }) => who));
+  return {
+    line: {
+      v: 1, k: 'done', co: id, by: key, at: after(now, ask.at), to: ask.id,
+      yes: [...yes].flatMap(([who, line]) => (line !== ask.id && theirs.has(who) ? [line] : [])), as: wallets.map(({ line }) => line),
+    },
+  };
 }

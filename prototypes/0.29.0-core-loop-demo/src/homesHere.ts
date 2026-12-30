@@ -43,7 +43,7 @@ const OTHERS_AFTER = 30_000;
 /** Since when each has been missing on the board, and how long it may be until somebody else has put it up. */
 const missing = new Map<string, { since: number; wait: number }>();
 
-/** Looked at once a second (main.ts tendBuilds). */
+/** Looked at once a second (main.ts tendVentures). */
 export function tendHomes(now = Date.now()): void {
   const me = getIdentityPub();
   const selling = myCompanies().filter((company) => isIn(company, me)).flatMap((company) => salesOpen(company, now).map(([ask, sale]) => ({ company, ask, sale })));

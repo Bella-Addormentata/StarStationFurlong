@@ -204,7 +204,7 @@ class Story {
     const goneBy = (key: string, had: string, n: number, nth: number): boolean =>
       this.all.some(({ line, nth: when }) => line.k === 'gave' && line.by === key && when < nth && line.of.some(([by, a, b]) => by === had && a <= n && n <= b));
     for (const { id, line, nth, computer } of this.all) {
-      if (!('of' in line) || line.k === 'gave') continue;
+      if (!('of' in line) || line.k === 'gave' || line.k === 'goes' || line.k === 'moved') continue;
       // (What one of two computers signs, the other one may not know of.)
       const alone = !this.computers.some((one) => one !== computer && one.who === computer.who);
       const ask = lineOf.get(line.k === 'yes' ? line.to : id)!;
