@@ -94,20 +94,19 @@ pub struct Outside {
     pub terms: Terms,
     /// When it was heard last, unix seconds.
     pub at: u64,
-    /// Where the coins lie that it is made out of.
+    /// Where the coin lies whose owner signed for the payment.
     #[serde(skip)]
-    pub(super) homes: Vec<Bytes32>,
+    pub(super) home: Bytes32,
 }
 
 impl Outside {
     /// What `text` says at `now`, if it is an offer.
     fn read(text: &str, now: u64) -> Option<Self> {
-        let (id, terms, coins) = match Said::read(text)? {
-            Said::Whole(offered) => (offered.id.clone(), offered.terms(), offered.coins),
-            Said::Lot(lot) => (lot.id.clone(), lot.terms(), lot.coins),
+        let (id, terms, lead) = match Said::read(text)? {
+            Said::Whole(offered) => (offered.id.clone(), offered.terms(), offered.lead),
+            Said::Lot(lot) => (lot.id.clone(), lot.terms(), lot.lead),
         };
-        let homes = coins.iter().map(|coin| coin.puzzle_hash).collect();
-        Some(Self { id, text: text.to_string(), terms, at: now, homes })
+        Some(Self { id, text: text.to_string(), terms, at: now, home: lead.puzzle_hash })
     }
 
     /// Whether it may still stand at `now`. One without an end is given up a
@@ -121,9 +120,9 @@ impl Outside {
         self.terms.give.asset.as_deref() == Some(units)
     }
 
-    /// Whether it is made out of coins of the wallet `us`.
+    /// Whether it is the wallet's `us`.
     fn is_ours(&self, us: Bytes32) -> bool {
-        Side::of(&self.terms.give).is_ok_and(|give| self.homes.iter().all(|home| *home == give.puzzle_hash_at(us)))
+        Side::of(&self.terms.give).is_ok_and(|give| self.home == give.puzzle_hash_at(us))
     }
 }
 
@@ -190,6 +189,11 @@ impl Ear {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.0.lock().unwrap().offers.len()
+    }
+
     /// Those that give units of `assets` and may still stand at `now`, the
     /// latest first, but for the ones of the wallet `us`.
     fn of(&self, assets: &[String], us: Option<Bytes32>, now: u64) -> Vec<Outside> {
@@ -225,11 +229,9 @@ impl Desk<'_> {
     /// no `peers` nobody did.
     pub(super) async fn show(&self, req: &OfferRequest) -> Result<SplashSeen, Refused> {
         let (now, text) = ((self.now)(), req.text.trim());
-        // (One that the wallet made on a computer that is gone is in no book of
-        // this node's.)
-        let is_kept = self.book.own().iter().any(|own| own.text == text && now < own.ends);
+        // (Also one that the wallet made on a computer that is gone.)
         let is_ours = |us| Outside::read(text, now).is_some_and(|offer| offer.stands_at(now) && offer.is_ours(our_puzzle_hash(us)));
-        if !is_kept && !self.wallet.is_some_and(is_ours) {
+        if !self.wallet.is_some_and(is_ours) {
             return Err(Refused::new(OfferWhy::Refused, "only an offer of your own that still stands is shown outside of the game"));
         }
         let answer = asked(req.port, &posting(req.port, &serde_json::json!({ "offer": text }).to_string())).await.unwrap_or_default();
@@ -314,8 +316,8 @@ async fn offer_in<'a>(no: Option<&'a str>, port: u16, socket: &mut TcpStream, he
     }
     let mut body = body_start[..body_start.len().min(len)].to_vec();
     let rest = (len - body.len()) as u64;
-    let read = tokio::time::timeout(Duration::from_secs(10), socket.take(rest).read_to_end(&mut body)).await;
-    let whole = matches!(read, Ok(Ok(_))) && body.len() == len;
-    let offer = whole.then(|| serde_json::from_slice::<serde_json::Value>(&body).ok()).flatten();
+    // (Half an offer is none.)
+    let _ = tokio::time::timeout(Duration::from_secs(10), socket.take(rest).read_to_end(&mut body)).await;
+    let offer = serde_json::from_slice::<serde_json::Value>(&body).ok();
     offer.as_ref().and_then(|offer| offer["offer"].as_str()).map(str::to_string).ok_or(("400 Bad Request", "no offer"))
 }

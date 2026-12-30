@@ -167,9 +167,12 @@ async fn a_splash_program_is_told_from_any_other() {
         ("another program", http("200 OK", r#"{"peers":7}"#)),
         ("one that says success in words", http("200 OK", r#"{"success":"true"}"#)),
         ("no web server", "SSH-2.0-OpenSSH_9.6\r\n".into()),
+        ("one with no end of words", http("200 OK", &format!("{}{TAKEN}", " ".repeat(20_000)))),
     ] {
-        let program = Program::says(answer).await;
-        assert_eq!(ann.splash(&chain, program.port).await["runs"], false, "{what}");
+        let [one, two] = two_ports().await;
+        let (program, beside) = (Program::on(one, answer), Program::on(two, http("200 OK", told)));
+        let seen = ann.splash(&chain, program.port).await;
+        assert_eq!((&seen["runs"], seen.get("peers"), beside.asked().len()), (&false.into(), None, 0), "{what}");
     }
 }
 
@@ -308,7 +311,10 @@ async fn a_flood_leaves_the_others_where_they_are() {
     let made_up = |of: Bytes32, n: usize| Outside { text: format!("{of}, {n}"), terms: Terms { give: units(of, 1), ..honest.terms.clone() }, ..honest.clone() };
     let now = chain.time();
     let (many, watched) = (Bytes32::new([7; 32]), Bytes32::new([8; 32]));
-    ben.book.ear.keep(made_up(watched, 0), now);
+    // (The same one can come in twice at the same moment.)
+    for _ in 0..2 {
+        ben.book.ear.keep(made_up(watched, 0), now);
+    }
     for n in 0..150 {
         ben.book.ear.keep(made_up(many, n), now);
     }
@@ -326,6 +332,18 @@ async fn a_flood_leaves_the_others_where_they_are() {
     assert_eq!((left.len(), &left[0].text), (64, &format!("{}, 0", kinds[599])));
     assert!(ben.heard(&chain, &kinds[..64]).await.is_empty() && ben.heard(&chain, &[many]).await.is_empty());
 
+    // What is over by now takes nobody's place.
+    let ear = &Player::new(4).book.ear;
+    let until = |ends: Option<u64>, n: usize| Outside { terms: Terms { ends, ..honest.terms.clone() }, ..made_up(asset, n) };
+    ear.keep(until(None, 0), now);
+    for n in 1..MAX_OFFERS_ASKED {
+        ear.keep(until(Some(now + HOUR), n), now);
+    }
+    ear.keep(until(Some(now), 100), now);
+    assert_eq!(ear.len(), MAX_OFFERS_ASKED);
+    ear.keep(until(None, 101), now + HOUR);
+    assert_eq!(ear.len(), 2);
+
     // Not more than so many are even read in a second, and that is over soon.
     let cid = Player::new(3);
     for _ in 0..500 {
@@ -337,6 +355,14 @@ async fn a_flood_leaves_the_others_where_they_are() {
     chain.wait(BLOCK_SECS);
     cid.hears(&chain, &text);
     assert_eq!(cid.heard(&chain, &[asset]).await.len(), 1);
+    // (One that is known already takes nobody's place.)
+    chain.wait(BLOCK_SECS);
+    let lot = ann.lot(&chain, mint(&chain, &ann, &[2_000]), 2).await;
+    for _ in 0..50 {
+        cid.hears(&chain, &text);
+    }
+    cid.hears(&chain, &lot);
+    assert_eq!(cid.book.ear.len(), 2);
 }
 
 /// What the node's web server answers to `request` at its port 8080.
@@ -406,8 +432,10 @@ async fn a_splash_program_hands_offers_over_and_no_website_does() {
     }
     assert_eq!(ben.splash(&chain, 0).await["heard"], 0, "nothing of all that counts");
 
-    for (host, body) in [(here, &body), ("localhost:8080", &body), ("[::1]:8080", &padded)] {
-        assert_eq!(knock(&ben, None, now, &hook("POST", host, JSON, body)).await, (200, serde_json::json!({"ok": true})), "{host}");
+    // (What follows the first one is another request.)
+    for (host, body, more) in [(here, &body, "GET / HTTP/1.1\r\n"), ("localhost:8080", &body, ""), ("[::1]:8080", &padded, "")] {
+        let request = hook("POST", host, JSON, body) + more;
+        assert_eq!(knock(&ben, None, now, &request).await, (200, serde_json::json!({"ok": true})), "{host}");
     }
     assert_eq!(ben.splash(&chain, 0).await["heard"], 3);
     assert_eq!(ben.heard(&chain, &[asset]).await[0].text, text);
@@ -415,7 +443,34 @@ async fn a_splash_program_hands_offers_over_and_no_website_does() {
     chain.give(ben.home(), 2 * HALF);
     assert!(ben.take(&chain, &text, units(asset, 10_000), coins(HALF)).await.ok);
 
-    // The page tells the player where to have it sent.
+    // The page tells the player where to have it sent, once that is known.
+    assert_eq!(ben.splash(&chain, 0).await.get("hook"), None);
     api_listens_at(8081);
     assert_eq!(ben.splash(&chain, 0).await["hook"], "http://127.0.0.1:8081/api/splash");
+}
+
+/// A program that hands half an offer over and then says nothing more is not
+/// waited for.
+#[tokio::test(start_paused = true)]
+async fn nobody_waits_long_for_the_rest_of_an_offer() {
+    let ben = Player::new(2);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let request = hook("POST", "127.0.0.1:8080", JSON, r#"{"offer":"offer1"}"#);
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    // The whole of one is taken at once, though nobody hangs up. (Splash
+    // doesn't.)
+    for (rest, secs, answers) in [(&body[9..], 0, "HTTP/1.1 200 "), ("", 11, "HTTP/1.1 400 ")] {
+        client.write_all(rest.as_bytes()).await.unwrap();
+        if !rest.is_empty() {
+            socket.readable().await.unwrap(); // (the clock runs only while nobody has anything to do)
+        }
+        let before = tokio::time::Instant::now();
+        handle_http(&ben.book, None, 8080, 0, &mut socket, crate::blob_lane::parse_head(head).unwrap(), &body.as_bytes()[..9]).await;
+        assert!(before.elapsed().as_secs() <= secs);
+        let mut answer = [0; 512];
+        let n = client.read(&mut answer).await.unwrap();
+        assert!(answer.starts_with(answers.as_bytes()), "{}", String::from_utf8_lossy(&answer[..n]));
+    }
 }
