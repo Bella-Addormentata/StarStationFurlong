@@ -7,7 +7,9 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
-import { bindCratesDoc, crates } from './cratesDoc';
+import { asCargo } from './cargo';
+import { berthOf } from './crates';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
@@ -15,7 +17,7 @@ import { addMaterials, bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { saveOutfitId } from './outfits';
-import { trunkAt } from './trunksHere';
+import { toolsHere, trunkAt } from './trunksHere';
 import { createTrunkUI } from './trunkUI';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
@@ -33,7 +35,7 @@ function at({ edits = false, left = Infinity, people = [bo] } = {}) {
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
   const wear = vi.fn((outfit: string) => saveOutfitId(outfit));
-  const ui = createTrunkUI({ itemId: trunk.id, left: () => left, people: () => people, editsRoom: () => edits, wear });
+  const ui = createTrunkUI({ itemId: trunk.id, left: () => left, people: () => people, editsRoom: () => edits, wear, find: () => ({ x: 4, z: 4 }) });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, wear, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }
@@ -107,6 +109,22 @@ describe('🧰 the panel at a trunk', () => {
     expect(panel.innerHTML).toContain('PUT IT ON');
     await press('wear');
     expect([wear.mock.calls, panel.innerHTML.includes('You are wearing it.'), crates()]).toEqual([[['midnight']], true, []]);
+  });
+
+  it('🔧 has a tool that a player made to look at, and gives it out in its box to whoever may have it', async () => {
+    const parts = { ...noMaterials(), beam: 2, plate: 2 };
+    writeCrate('crate-a', { by: bo, at: 1, opens: [], berth: berthOf(trunk.id, 0), holds: { kind: 'shears', parts } });
+    noteCrateCount('crate-a', 'thinair', { in: asCargo(parts), out: noOre() });
+    const guest = at();
+    await guest.press('made:crate-a');
+    expect([guest.panel.innerHTML.includes('Made by Bo.'), guest.panel.innerHTML.includes('TAKE IT OUT')]).toEqual([true, false]);
+    await guest.press('out-of');
+    expect(toolsHere().has('shears')).toBe(true);
+    player.me = bo;
+    const maker = at();
+    await maker.press('made:crate-a');
+    await maker.press('out-of');
+    expect([toolsHere().has('shears'), crateOf('crate-a')!.stands, maker.panel.innerHTML.includes('TAILOR')]).toEqual([false, true, false]);
   });
 
   it('has who may edit the room say who can take out anything', async () => {

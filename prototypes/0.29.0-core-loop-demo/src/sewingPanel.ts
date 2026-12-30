@@ -37,6 +37,8 @@ export interface SewingState {
   sewn: Garment | null;
   notOn: NotOn | null;
   level: number;
+  /** 🔧 There are good shears in the trunk of the room (tools.ts). */
+  shears: boolean;
   refused: string;
   /** A picture of a knit, or of a fox in a garment, as an address: '' while there is none. */
   picture(of: { knit: Knit; cut?: Cut } | Garment): string;
@@ -114,12 +116,13 @@ const sewnPart = ({ sewn, notOn, picture }: SewingState): string[] => [
 
 /** All of it. */
 export function sewingPanelHtml(state: SewingState): string {
-  const { on, refused, sewn, level } = state;
+  const { on, refused, sewn, level, shears } = state;
   return [
     panelTitle('✂️ SEWING BENCH'),
     refused ? panelLine(refused, PANEL_BAD) : '',
     ...(on ? onPart(state) : sewn ? sewnPart(state) : choosePart(state)),
     on ? '' : panelLine(`${icon} ${TAILORING} ${level}: ${goodFor('tailoring', level)}`),
+    !on && shears ? panelLine('✂️ With the TAILOR’S SHEARS in the trunk your scissors go only half as far astray.', PANEL_GOOD) : '',
   ].join('');
 }
 

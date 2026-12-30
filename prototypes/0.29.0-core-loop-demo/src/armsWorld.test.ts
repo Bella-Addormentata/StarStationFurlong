@@ -570,7 +570,7 @@ describe('🧰 the room’s trunk', () => {
 
   it('has its panel, which asks who may edit the room, and goes only without anything of whoever takes it away', () => {
     const [world, edit, dev] = ['./world.ts', './editMode.ts', './devMenu.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
-    expect(world).toMatch(/if \(device\.kind === "storageTrunk"\) \{\s+const ui = createTrunkUI\(\{\s+itemId: deviceId, left: cargoLeft, people: \(\) => this\.peopleToName\(\), editsRoom: \(\) => canEditRoom\(\)\.ok,\s+wear: \(outfit\) => \{ this\.applyLocalOutfit\(outfit\); \},\s+\}\);/);
+    expect(world).toMatch(/if \(device\.kind === "storageTrunk"\) \{\s+const ui = createTrunkUI\(\{\s+itemId: deviceId, left: cargoLeft, people: \(\) => this\.peopleToName\(\), editsRoom: \(\) => canEditRoom\(\)\.ok,\s+wear: \(outfit\) => \{ this\.applyLocalOutfit\(outfit\); \},\s+find: \(item\) => spotFacingPlayer\(this, item, device\),\s+\}\);/);
     expect(edit).toMatch(/const trunk = item\.kind === 'storage-trunk' \? trunkAt\(itemId\) : null;\s+if \(trunk && oreTotal\(ownInTrunk\(trunk\)\) > 0\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;\s+\}\s+const left = trunk && oreTotal\(trunk\.ore\) > 0 \? trunkAwayWords\(trunk\.ore\) : '';/);
     // What the DEV menu puts in there is for everybody.
     expect(dev).toContain('const slot = addThing(trunk.id, def);');

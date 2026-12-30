@@ -1,7 +1,7 @@
 /** 🛠️ One room with a workbench and a workshop, and three players, one of them at two computers, who lose touch
  *  with the room now and then, and whose games close in the middle of what they do. In a random order they make
  *  building materials of ore, for the room or into crates of their own, make machines of them, work on those, call
- *  them off, unpack them or take them apart, 📈 repair those that came out broken, and move what is in the crates.
+ *  them off, unpack them or take them apart, 🔧 put tools into the trunk and take them out again, 📈 repair those that came out broken, and move what is in the crates.
  *  Once they have all heard from each other, all that they had is there still, as ore, building materials or
  *  machines, but for what repairs took and pieces of ore that skill saved, and nothing is there twice. */
 
@@ -15,7 +15,7 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 vi.mock('./deviceFocus', () => ({ deviceFocus: {} }));
 
 import { settleMoves } from './armsHere';
-import { callOffMake, endMake, ownMake, repairBox, startMaking, takeApartBox, tendSkills, toRepair, unpack, workOn } from './benchHere';
+import { callOffMake, endMake, ownMake, repairBox, startMaking, takeApartBox, takeToolOut, tendSkills, toRepair, unpack, workOn } from './benchHere';
 import { BENCH_RECIPES, recipeFor } from './benchRecipes';
 import { CARGO, unitsOf } from './cargo';
 import { CRATE_LIMIT, boxOf } from './crates';
@@ -30,6 +30,8 @@ import { ORES, noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { bindRobotDoc } from './robotDoc';
 import { lostOf, piecesFor } from './skills';
+import { isMadeTool } from './tools';
+import { madeToolsIn } from './trunksHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { RECIPES } from './workshop';
 import { pressWorkshop } from './workshopSession';
@@ -92,6 +94,7 @@ class Room {
     this.play(0);
     writeFurnitureItem({ id: 'bench', kind: 'workbench', pos: { x: 0, z: 0 }, rot: 0, movable: true });
     writeFurnitureItem({ id: 'shop', kind: 'workshop', pos: { x: 5, z: 0 }, rot: 0, movable: true });
+    writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 8, z: 0 }, rot: 0, movable: true });
     addMaterials({ beam: 10 + this.pick(20), plate: 5 + this.pick(15), insulation: 1 + this.pick(8), copper: 10 + this.pick(20) });
     this.tell(0);
     for (const { game } of GAMES) this.tell(game);
@@ -223,6 +226,8 @@ async function step(room: Room): Promise<string> {
       for (const { record, state } of makeBuilds(undefined, clock)) if (state === 'built') say(`ends ${record.makes}: ${endMake(record, find) ?? 'yes'}`);
     });
   } else if (what === 14) {
+    const tool = madeToolsIn('trunk')[0]?.crate;
+    if (tool && pick(2) === 0) await orCut(async () => { say(`takes ${tool.id} out of the trunk: ${takeToolOut(tool.id, find, edits) ?? 'yes'}`); });
     const own = ownMake(benches[pick(2)]);
     if (own) await orCut(async () => {
       callOffMake(own.record, find);
@@ -231,8 +236,9 @@ async function step(room: Room): Promise<string> {
   } else if (what !== 30 && (what < 17 || what > 21) && box) {
     await orCut(async () => {
       const done = await unpack(box.id, find, around);
-      if (typeof done !== 'string') room.unpacked.set(done.id, (room.unpacked.get(done.id) ?? 0) + 1);
-      say(`unpacks ${box.id}: ${typeof done === 'string' ? done : done.id}`);
+      // (🔧 A tool in the trunk is still in its box, as far as the records go.)
+      if (typeof done !== 'string' && !isMadeTool(done.kind)) room.unpacked.set(done.id, (room.unpacked.get(done.id) ?? 0) + 1);
+      say(typeof done !== 'string' && isMadeTool(done.kind) ? `puts ${box.id} in the trunk` : `unpacks ${box.id}: ${typeof done === 'string' ? done : done.id}`);
     });
   } else if (what === 17 && box) {
     await orCut(async () => {
@@ -296,7 +302,7 @@ const games = (): number => now.game;
 
 describe('what players make at the benches of a room', () => {
   it('is all there in the end, as ore, building materials or machines, whoever lost touch or was cut off', async () => {
-    const seen = { broken: 0, repaired: 0, gone: 0, made: 0, unpacked: 0, twice: 0, apart: 0, off: 0, crated: 0, cut: 0 };
+    const seen = { broken: 0, repaired: 0, gone: 0, made: 0, unpacked: 0, twice: 0, apart: 0, off: 0, crated: 0, cut: 0, stowed: 0, out: 0 };
     for (let seed = 1; seed <= RUNS; seed++) {
       now = new Room(seed);
       const start = allThereIs(now);
@@ -323,6 +329,8 @@ describe('what players make at the benches of a room', () => {
       seen.off += count(/ calls off /);
       seen.crated += count(/, IN YOUR CRATE/);
       seen.cut += count(/cut off/);
+      seen.stowed += count(/ puts .* in the trunk/);
+      seen.out += count(/ out of the trunk: yes/);
     }
     for (const often of [seen.made, seen.unpacked, seen.crated, seen.cut]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 2);
     expect(Object.values(seen).every((n) => n > 0), JSON.stringify(seen)).toBe(true);

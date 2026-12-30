@@ -13,12 +13,12 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 const luck = vi.hoisted(() => ({ is: 0.999 }));
 vi.mock('./skillsHere', async (original) => {
   const all = await original<typeof import('./skillsHere')>();
-  return { ...all, begun: (recipe: Parameters<typeof all.begun>[0]) => all.begun(recipe, luck.is) };
+  return { ...all, begun: (...[recipe, tools, asks]: Parameters<typeof all.begun>) => all.begun(recipe, tools, asks, luck.is) };
 });
 
 import { getJack, pickUp, setDown, settleMoves, whyStays, type Around } from './armsHere';
 import { armsWords } from './arms';
-import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, repairBox, startMaking, takeApartBox, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
+import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, repairBox, startMaking, takeApartBox, takeToolOut, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
 import { workingAt } from './benchUI';
 import { benchSteps, recipeFor } from './benchRecipes';
 import { asCargo, partsIn, type Cargo } from './cargo';
@@ -36,6 +36,7 @@ import { ROBOT } from './recipes';
 import { bindRobotDoc, leaveDockEmpty, robotsAt, tendRobots, writeRobotConfig } from './robotDoc';
 import { piecesFor } from './skills';
 import { learn, piecesOf, skillLevel } from './skillsHere';
+import { madeToolsIn, toolsHere } from './trunksHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
@@ -89,9 +90,10 @@ function crateWith(parts: Partial<Materials>): string {
 const inside = (id: string): Materials => partsIn(crateOf(id)!.ore);
 const stock = (): Materials => readRoomBuilds().stock;
 /** All building materials there are, in the room, in its crates and in what was unpacked. */
-const allThereIs = (): Materials => [...readAllFurniture().values()].reduce((sum, { kind }) => (recipeFor(kind) && kind !== 'workbench' ? addMaterialsTo(sum, recipeFor(kind)!.needs) : sum),
+const allThereIs = (): Materials => [...readAllFurniture().values()].reduce((sum, { kind }) => (recipeFor(kind) && kind !== 'workbench' && kind !== 'storage-trunk' ? addMaterialsTo(sum, recipeFor(kind)!.needs) : sum),
   [...crates()].reduce((sum, { ore }) => addMaterialsTo(sum, partsIn(ore)), stock()));
-const kinds = (): string[] => [...readAllFurniture().values()].map(({ kind }) => kind).sort();
+/** What stands there, beside the trunk. */
+const kinds = (): string[] => [...readAllFurniture()].filter(([id]) => id !== 'trunk').map(([, { kind }]) => kind).sort();
 /** Work until it is done. */
 function workDone(job: string): void {
   for (let i = 0; i < 40 && !workOn(job, MIN, clock); i++) clock += MIN;
@@ -122,6 +124,7 @@ beforeEach(() => {
   enter(new Y.Doc());
   writeFurnitureItem({ id: 'bench', kind: 'workbench', pos: { x: 0, z: 0 }, rot: 0, movable: true });
   writeFurnitureItem({ id: 'shop', kind: 'workshop', pos: { x: 6, z: 0 }, rot: 0, movable: true });
+  writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 9, z: 0 }, rot: 0, movable: true });
   play(ann, {});
   tendMakes();
 });
@@ -713,5 +716,119 @@ describe('what others wrote of a job at a bench', () => {
     writeFurnitureItem({ id: 'dock', kind: 'charging-dock', pos: { x: -6, z: 0 }, rot: 0, movable: true });
     writeRobotConfig('dock', { routine: 'build' });
     expect(text()).toBe('1 player and 1 robot at work, about 2 min to go.');
+  });
+});
+
+describe('🔧 tools', () => {
+  const all = { beam: 40, plate: 40, insulation: 9, copper: 40 };
+  const hoursOf = (): number => totalHours(ownMake('bench')!.record.steps);
+
+  it('are asked for at a workbench: without a trunk only that can be made, and with it all the rest', async () => {
+    addMaterials(all);
+    deleteFurnitureItem('trunk');
+    expect([await startMaking('bench', 'cargo-rack', edits, clock), toolsHere().size, stock()]).toEqual(['no tool', 0, all]);
+    const box = await made('storage-trunk');
+    // (At the workshop it takes none.)
+    expect(await startMaking('shop', 'workbench', edits, clock)).toBeNull();
+    const { id, kind } = await unpack(box, beside, around) as { id: string; kind: string };
+    expect([kind, readAllFurniture().get(id)?.kind, [...toolsHere()]]).toEqual(['storage-trunk', 'storage-trunk', ['wrench', 'scanner', 'multitool']]);
+    expect(await startMaking('bench', 'cargo-rack', edits, clock)).toBeNull();
+  });
+
+  it('that players made go into the trunk, whoever’s room it is, and help everybody there from then on', async () => {
+    addMaterials(all);
+    const before = allThereIs();
+    learn('assembly', 1000, 100);
+    for (const tool of ['driver', 'gauge']) {
+      const box = await made(tool);
+      letOpen(box, { ...bo });
+      play(bo, {});
+      expect([edits(), whyShut(crateOf(box), around)]).toEqual([false, null]);
+      expect(await unpack(box, nowhere, around)).toEqual({ id: box, kind: tool });
+      play(ann);
+    }
+    expect([[...toolsHere()], madeToolsIn('trunk').map(({ kind, crate }) => [kind, crate.label.by.name]), allThereIs()]).toEqual([['wrench', 'scanner', 'multitool', 'driver', 'gauge'], [['driver', 'Ann'], ['gauge', 'Ann']], before]);
+    // It stands nowhere, and was not put away either.
+    const [{ crate }] = madeToolsIn('trunk');
+    expect([crate.stands, mayPutOut(crate, true), readAllFurniture().has(crate.id)]).toEqual([false, false, false]);
+    // A beginner now is done a third sooner, and has half as many come out broken: 20 in 100 ore cutters.
+    play(cy, {});
+    crateWith(all);
+    luck.is = 0.21;
+    expect(await startMaking('bench', 'ore-cutter', edits, clock)).toBeNull();
+    expect([hoursOf().toFixed(2), ownMake('bench')!.record.broken]).toEqual(['5.33', undefined]);
+    callOffMake(ownMake('bench')!.record, beside);
+    luck.is = 0.19;
+    expect(await startMaking('bench', 'ore-cutter', edits, clock)).toBeNull();
+    expect(ownMake('bench')!.record.broken).toBe(true);
+  });
+
+  it('stay in their box where there is no trunk, or one like it, and while they are broken', async () => {
+    addMaterials(all);
+    const [one, two] = [await made('shears'), await made('shears')];
+    luck.is = 0;
+    const broken = await made('driver');
+    deleteFurnitureItem('trunk');
+    expect([await unpack(one, beside, around), await unpack(broken, beside, around)]).toEqual(['no trunk', 'broken']);
+    writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+    expect([await unpack(one, beside, around), await unpack(two, beside, around)]).toEqual([{ id: one, kind: 'shears' }, 'have']);
+    expect(await repairBox(broken, edits)).toBeNull();
+    expect(await unpack(broken, beside, around)).toEqual({ id: broken, kind: 'driver' });
+    expect(crateOf(two)!.stands).toBe(true);
+  });
+
+  it('are taken out again, in their box, by whose they are or who may edit the room, and carried off', async () => {
+    addMaterials(all);
+    const before = allThereIs();
+    const box = await made('shears');
+    await unpack(box, beside, around);
+    play(bo, {});
+    expect([takeToolOut(box, beside, edits()), toolsHere().has('shears')]).toEqual(['somebody was quicker', true]);
+    play(ann);
+    expect([takeToolOut(box, nowhere, edits()), toolsHere().has('shears')]).toEqual(['there is no free floor near the trunk', true]);
+    expect([takeToolOut(box, beside, edits()), toolsHere().has('shears'), crateOf(box)!.stands, crateOf(box)!.label.berth]).toEqual([null, false, true, undefined]);
+    expect([takeToolOut(box, beside, edits()), boxOf(crateOf(box)!)?.kind, allThereIs()]).toEqual(['somebody was quicker', 'shears', before]);
+  });
+
+  it('are put away with their trunk, and come out of it for good as whose they are puts them out again', async () => {
+    addMaterials(all);
+    const box = await made('gauge');
+    await unpack(box, beside, around);
+    deleteFurnitureItem('trunk');
+    expect([toolsHere().size, mayPutOut(crateOf(box)!, false)]).toEqual([0, true]);
+    // Back in its place, the trunk has it again.
+    const trunk = { id: 'trunk', kind: 'storage-trunk' as const, pos: { x: 9, z: 0 }, rot: 0 as const, movable: true };
+    writeFurnitureItem(trunk);
+    expect(toolsHere().has('gauge')).toBe(true);
+    deleteFurnitureItem('trunk');
+    expect(putOutAgain(box, beside)).toEqual({ id: box });
+    writeFurnitureItem(trunk);
+    deleteFurnitureItem(box);
+    expect([toolsHere().has('gauge'), mayPutOut(crateOf(box)!, false)]).toEqual([false, true]);
+  });
+
+  it('teach whoever made them, also where somebody else was quicker to put them in the trunk', async () => {
+    addMaterials(all);
+    const box = await made('shears');
+    await unpack(box, beside, around);
+    expect([piecesOf('assembly'), tendSkills().length > 0, piecesOf('assembly')]).toEqual([0, true, 4]);
+    expect([tendSkills(), piecesOf('assembly')]).toEqual([[], 4]);
+  });
+
+  it('is there once, whoever puts the same one in at the same time, out of touch with each other', async () => {
+    addMaterials(all);
+    const box = await made('driver');
+    letOpen(box, 'all');
+    const [here, there] = [room, copyOf(room)];
+    await unpack(box, beside, around);
+    enter(there);
+    play(bo, {});
+    // Bo takes it apart meanwhile, and has what it was made of.
+    await takeApartBox(box);
+    meet(here, there);
+    for (const doc of [here, there]) {
+      enter(doc);
+      expect([madeToolsIn('trunk').length + (crateOf(box)!.label.holds ? 0 : 1), inside(box)]).toEqual([1, recipeFor('driver')!.needs]);
+    }
   });
 });

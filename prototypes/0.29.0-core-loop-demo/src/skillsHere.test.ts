@@ -22,6 +22,7 @@ import { myThings, sayThing, thingId } from './myThings';
 import { listThingsHere } from './myThingsHere';
 import { nameOwner } from './playersHere';
 import { ROBOT } from './recipes';
+import { NO_TOOLS } from './tools';
 import { TOP, piecesFor } from './skills';
 import { begun, countFromBefore, learn, learnMetal, onSkillUp, oreSaved, piecesHere, piecesOf, skillLevel, skillLine } from './skillsHere';
 
@@ -98,15 +99,20 @@ describe('what a player gets better at', () => {
 describe('🔩 something that is begun', () => {
   it('takes less time by who is good at it, and comes out broken less often', () => {
     const [none, half] = [0.999, 0.2];
-    expect([begun(ROBOT, none), begun(ROBOT, half), begun(ROBOT, 0.3)]).toEqual([{ hours: 8 }, { hours: 8, broken: true }, { hours: 8 }]);
+    expect([begun(ROBOT, NO_TOOLS, null, none), begun(ROBOT, NO_TOOLS, null, half), begun(ROBOT, NO_TOOLS, null, 0.3)]).toEqual([{ hours: 8 }, { hours: 8, broken: true }, { hours: 8 }]);
     learn('assembly', piecesFor(15), TOP);
-    expect([begun(ROBOT, half).broken, begun(ROBOT, 0.1).broken]).toEqual([undefined, true]);
+    expect([begun(ROBOT, NO_TOOLS, null, half).broken, begun(ROBOT, NO_TOOLS, null, 0.1).broken]).toEqual([undefined, true]);
     learn('assembly', 1000, TOP);
-    expect([begun(ROBOT, 0).broken, begun(ROBOT, 0).hours.toFixed(3)]).toEqual([undefined, '5.333']);
+    expect([begun(ROBOT, NO_TOOLS, null, 0).broken, begun(ROBOT, NO_TOOLS, null, 0).hours.toFixed(3)]).toEqual([undefined, '5.333']);
     // What never comes out broken doesn't by a beginner either.
     computers.clear();
     importRecoveryKey(seed(3));
-    expect(begun({ hours: 2, level: 0 }, 0)).toEqual({ hours: 2 });
+    expect(begun({ hours: 2, level: 0 }, NO_TOOLS, null, 0)).toEqual({ hours: 2 });
+  });
+
+  it('🔧 is done sooner with a driver, later with a multitool, and comes out broken half as often with a gauge', () => {
+    expect([begun(ROBOT, new Set(['driver']), null, 0.999), begun(ROBOT, new Set(['multitool']), 'wrench', 0.999), begun(ROBOT, new Set(['wrench', 'multitool']), 'wrench', 0.999)].map(({ hours }) => hours.toFixed(2))).toEqual(['5.33', '12.00', '8.00']);
+    expect([0.2, 0.16, 0.14].map((luck) => begun(ROBOT, new Set(['gauge']), null, luck).broken)).toEqual([undefined, undefined, true]);
   });
 });
 

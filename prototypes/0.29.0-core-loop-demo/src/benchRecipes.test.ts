@@ -5,6 +5,7 @@ import { ARMS_UNITS, isLiftable } from './arms';
 import { BENCH_RECIPES, benchSteps, boxedName, isBench, lackingFor, recipeFor, recipesAt, sourceFor, sumOf, unitsOfParts } from './benchRecipes';
 import { CRATE_LIMIT } from './crates';
 import { FURNITURE_DEFS } from './furniture';
+import { isMadeTool } from './tools';
 import { STEP_WORDS, billOf, isBuildSteps, noMaterials, totalHours, type Materials } from './moduleBuild';
 
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
@@ -13,7 +14,7 @@ describe('what is made at a bench', () => {
   it('is machines that there are, each once, whose boxes a fox can carry', () => {
     expect(new Set(BENCH_RECIPES.map(({ makes }) => makes)).size).toBe(BENCH_RECIPES.length);
     for (const recipe of BENCH_RECIPES) {
-      expect([recipe.makes, !!FURNITURE_DEFS[recipe.makes], /^an? [a-z ]+$/.test(recipe.name), recipe.at.length > 0]).toEqual([recipe.makes, true, true, true]);
+      expect([recipe.makes, isMadeTool(recipe.makes) || !!FURNITURE_DEFS[recipe.makes], /^an? [a-z ]+$/.test(recipe.name), recipe.at.length > 0]).toEqual([recipe.makes, true, true, true]);
       expect(unitsOfParts(recipe.needs)).toBeGreaterThan(0);
       expect(unitsOfParts(recipe.needs)).toBeLessThanOrEqual(ARMS_UNITS);
       expect([recipeFor(recipe.makes), boxedName(recipe.makes)]).toEqual([recipe, recipe.name]);

@@ -148,7 +148,7 @@ import { buildSack } from "./sackBuild";
 import { buildSwapMat } from "./swapMatBuild";
 import { MAT } from "./swaps";
 import { buildDrawers } from "./drawerBuild";
-import { buildTray } from "./trunkBuild";
+import { buildMadeTools, buildTray } from "./trunkBuild";
 import { FILLS_IN_S, dries, inWater } from "./poolWater";
 import { photoPicture } from "./boardPhotos";
 // …and its own menu while stopped or paused (#258): the cells and the
@@ -2628,6 +2628,7 @@ const buildStorageTrunk = (ctx: BuildCtx) => {
   toolBlocks.forEach(([color, x, w, h]) => {
     place(box(w, h, 0.14), m(color, 0.6, 0.3), x, 0.315 + h / 2, 0.14);
   });
+  buildMadeTools(ctx); // 🔧 …and on them those that players made
 
   // ── Ribs (vertical, front + back faces) and side panel lines
   for (const rx of [-0.32, -0.11, 0.11, 0.32]) {

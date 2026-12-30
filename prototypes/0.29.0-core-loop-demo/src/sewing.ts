@@ -268,8 +268,9 @@ export function createCutting(outline: readonly Spot[]): Cutting {
 }
 const held2 = (off: number): number => Math.round(Math.min(OFF_MOST, Math.max(-OFF_MOST, off)) * 100) / 100;
 
-/** 🧵 What a hand that has TAILORING so far makes of that: nearly all of it goes at 100. */
-export const steadied = (edge: readonly number[], level: number): number[] => edge.map((off) => held2(off * (1 - (0.9 * level) / 100)));
+/** 🧵 What a hand that has TAILORING so far makes of that: nearly all of it goes at 100. 🔧 `times`: what its shears make of
+ *  it (tools.ts strayWith). */
+export const steadied = (edge: readonly number[], level: number, times = 1): number[] => edge.map((off) => held2(off * times * (1 - (0.9 * level) / 100)));
 
 /** How far off the line that is, in stitches, all in all. */
 export const offOf = (edge: readonly number[]): number => edge.reduce((sum, off) => sum + Math.abs(off), 0) / Math.max(1, edge.length);

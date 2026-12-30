@@ -13,7 +13,7 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 import { pickUp, type Around } from './armsHere';
 import { takeApartBox, unpack } from './benchHere';
 import { boxOf, type Named } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, noteThings, writeCrate } from './cratesDoc';
 import { letOpen, mayPutOut, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { readyCuts } from './cuts';
@@ -291,4 +291,13 @@ it('⚙️ takes up by hand what a machine has not done, also if that is gone', 
   letCut('other', 'cutter', T);
   callOffSewing('other', beside, T + 500);
   expect([cuttingAt('cutter'), rollsHere().map(({ id }) => id)]).toEqual([null, ['crate-b']]);
+});
+
+it('🔧 is cut half as far off its line where the trunk has good shears in it', async () => {
+  writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+  await startSewing('bench', 'crate-a', sweater, 5);
+  work('bench', 1);
+  noteThings('trunk', ['shears']);
+  work('bench', 1);
+  expect(sewingAt('bench')!.stage.edges).toEqual({ front: edge(1), back: edge(0.5) });
 });

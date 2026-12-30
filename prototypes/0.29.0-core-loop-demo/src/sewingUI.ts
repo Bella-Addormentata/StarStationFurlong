@@ -27,6 +27,7 @@ import { sewingAt, type OnBench } from './sewingDoc';
 import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
 import { sewRefusal, sewingPanelHtml, workBarHtml } from './sewingPanel';
 import { skillLevel } from './skillsHere';
+import { toolsHere } from './trunksHere';
 
 export interface SewingUIDeps {
   itemId: string;
@@ -269,7 +270,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
           if (!rolls.some(({ id }) => id === roll)) roll = rolls[0]?.id ?? null;
           return sewingPanelHtml({
             on, own: !!on && ownAt(itemId) !== null, now: Date.now(), blocked: sewingBlocked(itemId), mayStop: !!on && mayCallOffSewing(on.sewing, editsRoom()), sure,
-            rolls, roll, cuts, sewn: sewn?.garment ?? null, notOn, level: skillLevel('tailoring'), refused, picture,
+            rolls, roll, cuts, sewn: sewn?.garment ?? null, notOn, level: skillLevel('tailoring'), shears: toolsHere().has('shears'), refused, picture,
           });
         },
         press,

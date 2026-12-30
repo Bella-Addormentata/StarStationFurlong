@@ -20,7 +20,7 @@
  * Pure: no DOM, no docs. Pinned by arms.test.ts.
  */
 
-import { boxedName, recipeFor } from './benchRecipes';
+import { boxedName, pieceMade } from './benchRecipes';
 import { CRATE_LIMIT, MOST_CRATED, asCrateLabel, boxOf } from './crates';
 import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
@@ -120,7 +120,7 @@ export function armsWords({ kind, crate }: Held): string {
 const isName = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isKind = (v: unknown): v is FurnitureKind => typeof v === 'string' && isLiftable(v as FurnitureKind);
 /** …or that somebody sets down: a jack, too, 🛠️ and what comes out of a box, which a jack may not lift. */
-const isPut = (v: unknown): v is FurnitureKind => isKind(v) || v === JACK || (typeof v === 'string' && recipeFor(v) !== undefined);
+const isPut = (v: unknown): v is FurnitureKind => isKind(v) || v === JACK || (typeof v === 'string' && pieceMade(v) !== undefined);
 const isPlace = (v: unknown): v is number => Number.isFinite(v) && Math.abs(v as number) < 1000;
 
 /** A piece, as others write it down, but for a jack. */
