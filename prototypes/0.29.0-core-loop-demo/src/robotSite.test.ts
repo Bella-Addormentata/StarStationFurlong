@@ -44,7 +44,7 @@ const begin = () => {
   return { bot, whole, site: new RobotSite(scene, bot, AT, Math.PI / 2, { x: 0, z: -3 }, { begins: T0, ready: T0 + 8 * MIN }) };
 };
 
-it('has nothing of it there at first, and more and more from the soles up', () => {
+it('has nothing of it there at first, and more and more from the soles up: the machine first, and what goes over it last', () => {
   const { bot, site } = begin();
   expect(seen(bot)).toHaveLength(0);
   const all = meshesOf(bot.group).length;
@@ -55,12 +55,17 @@ it('has nothing of it there at first, and more and more from the soles up', () =
     site.update(1 / 60);
     const now = seen(bot);
     expect(now.length, `minute ${minute}`).toBeGreaterThan(before);
+    expect(now.every((mesh) => bot.isMachine(mesh)), `minute ${minute}`).toBe(true);
     bot.group.updateMatrixWorld(true);
     const top = Math.max(...now.map((mesh) => new THREE.Box3().setFromObject(mesh).max.y));
     expect(top).toBeGreaterThanOrEqual(high - 0.5); // (a part comes down from a little above its place)
     [before, high] = [now.length, top];
   }
   expect([before < all, high > 1.5]).toEqual([true, true]);
+  // All of the machine is there when the time is over, and no more than that: it is not ready before the room says so.
+  vi.setSystemTime(T0 + 9 * MIN);
+  site.update(1 / 60);
+  expect(seen(bot)).toEqual(meshesOf(bot.group).filter((mesh) => bot.isMachine(mesh)));
   // It stands where it was put, turned as it was, and nowhere else.
   expect([bot.getPosition().x, bot.getPosition().z, bot.group.rotation.y]).toEqual([AT.x, AT.z, Math.PI / 2]);
 });

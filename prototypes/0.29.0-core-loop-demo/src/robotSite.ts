@@ -1,8 +1,10 @@
 /**
  * 🔧 A robot that a charging dock puts together (robotDoc.ts Made), beside the line of those that charge
- * there. A frame stands round the spot, fed by a cable from the dock, and its bar goes up as the robot
- * under it gets one part after the other: from the soles up, then the arms, and the head last. Once it is
- * ready the frame is gone, and the same robot walks over to its place in line (world.ts).
+ * there. A frame stands round the spot, fed by a cable from the dock, and its bar goes up as the machine
+ * under it gets one part after the other: the legs from the soles up, a frame of steel and copper pipes, then
+ * the arms, and the head last. All that goes over the machine, a face, hair and clothes, it has at once in
+ * the moment that it is ready. Then the frame is gone, and the same robot walks over to its place in line
+ * (world.ts).
  *
  * How far it is comes from the clock (dockBuildPanel.ts says the same), so every game shows it alike.
  */
@@ -14,12 +16,15 @@ import type { PoolWaiter } from './poolWaiter';
 /** Half as wide as the frame is, m: its posts stand on the floor there. */
 export const SITE_HALF = 0.68;
 const HIGH = 3.1;
-/** Up to its hips, m, a robot is put together by height, and from there on in the order that it is
- *  made of (poolWaiter.ts build). */
-const HIPS = 1.38;
-/** How long a part takes to come down to where it stays, as a share of all the time; and from how high, m. */
+/** So high up its shoulders are, in its own measure, and so far out its arms, which reach down from there: they
+ *  come once the shoulders are there. */
+const SHOULDERS = 1.6;
+const HIPS = 1.1;
+const ARMS_OUT = 0.2;
+/** How long a part takes to come down to where it stays, as a share of all the time; and from how high, m:
+ *  that is out of the bar. */
 const PART = 0.035;
-const FROM = 0.45;
+const FROM = 0.16;
 /** As good as not there: a size of nothing at all has no inverse. */
 const NONE = 1e-4;
 
@@ -37,13 +42,30 @@ interface Part {
   top: number;
 }
 
+/** What holds the legs, the arms and the ear cups of it together: how large that is and where, in its own measure. */
+const INSIDE: ReadonlyArray<{ of: 'steel' | 'copper' | 'glow'; size: [w: number, h: number, d: number]; at: [x: number, y: number, z: number] }> = [
+  { of: 'steel', size: [0.3, 0.12, 0.15], at: [0, 1.06, 0] },
+  { of: 'copper', size: [0.06, 0.52, 0.06], at: [0, 1.36, -0.03] },
+  { of: 'copper', size: [0.03, 0.42, 0.03], at: [-0.08, 1.32, 0.03] },
+  { of: 'copper', size: [0.03, 0.42, 0.03], at: [0.08, 1.32, 0.03] },
+  { of: 'steel', size: [0.24, 0.035, 0.17], at: [0, 1.24, 0] },
+  { of: 'steel', size: [0.26, 0.035, 0.18], at: [0, 1.35, 0] },
+  { of: 'steel', size: [0.29, 0.035, 0.19], at: [0, 1.46, 0] },
+  { of: 'steel', size: [0.42, 0.07, 0.12], at: [0, 1.6, 0] },
+  { of: 'copper', size: [0.05, 0.2, 0.05], at: [0, 1.72, 0] },
+  { of: 'steel', size: [0.24, 0.24, 0.22], at: [0, 1.93, 0] },
+  { of: 'glow', size: [0.18, 0.035, 0.02], at: [0, 1.95, 0.12] },
+];
+
 export class RobotSite {
-  /** All but the robot: the frame with its bar, the cable and the spark. */
+  /** All but the robot: the frame with its bar, what is inside the robot, the cable and the spark. */
   private readonly outside = new THREE.Group();
   private readonly frame = new THREE.Group();
   private readonly bar = new THREE.Group();
   private readonly spark: THREE.Mesh;
   private readonly parts: Part[];
+  /** What goes over it in the end, and how large that is. */
+  private readonly covers: Array<{ mesh: THREE.Mesh; size: THREE.Vector3 }>;
   private shown = -1;
   private time = 0;
 
@@ -57,12 +79,12 @@ export class RobotSite {
     public when: { begins: number; ready: number },
   ) {
     bot.standStill(faceAngle);
-    this.parts = partsOf(bot.group);
-
     const metal = new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.4, metalness: 0.7 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x14181e, roughness: 0.5, metalness: 0.5 });
     const amber = new THREE.MeshStandardMaterial({ color: 0xd99a2b, roughness: 0.7, metalness: 0.1 });
     const glow = new THREE.MeshStandardMaterial({ color: 0x2fe6a0, roughness: 0.2, metalness: 0.1, emissive: 0x2fe6a0, emissiveIntensity: 1.2 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4ae, roughness: 0.4, metalness: 0.25 });
+    const copper = new THREE.MeshStandardMaterial({ color: 0xc9783f, roughness: 0.4, metalness: 0.25 });
     const add = (to: THREE.Object3D, size: [number, number, number], mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
       mesh.position.set(x, y, z);
@@ -87,15 +109,27 @@ export class RobotSite {
     this.frame.add(this.bar);
     this.frame.position.set(at.x, 0, at.z);
     this.frame.rotation.y = faceAngle;
+    const { position, rotation, scale } = bot.group;
+    const inner = new THREE.Group();
+    inner.position.copy(position);
+    inner.rotation.copy(rotation);
+    inner.scale.copy(scale);
+    const inside = INSIDE.map(({ of, size, at: [x, y, z] }) => add(inner, size, { steel, copper, glow }[of], x, y, z));
 
     // The cable along the floor, from the foot of the dock.
     const far = Math.hypot(dock.x - at.x, dock.z - at.z);
     const cable = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, Math.max(0.1, far - 0.5)), dark);
     cable.position.set((at.x + dock.x) / 2, 0.01, (at.z + dock.z) / 2);
     cable.rotation.y = Math.atan2(dock.x - at.x, dock.z - at.z);
-    this.outside.add(this.frame, cable, this.spark);
+    this.outside.add(this.frame, inner, cable, this.spark);
     scene.add(this.outside);
+
+    const meshes: THREE.Mesh[] = [];
+    bot.group.traverseVisible((thing) => { if (thing instanceof THREE.Mesh) meshes.push(thing); });
+    this.parts = partsOf([...meshes.filter((mesh) => bot.isMachine(mesh)), ...inside], bot.group);
+    this.covers = meshes.filter((mesh) => !bot.isMachine(mesh)).map((mesh) => ({ mesh, size: mesh.scale.clone() }));
     this.show(this.partDone());
+    for (const { mesh } of this.covers) mesh.scale.setScalar(NONE);
   }
 
   private partDone(now = Date.now()): number {
@@ -124,7 +158,7 @@ export class RobotSite {
       top = Math.max(top, part.top);
       last = part;
     }
-    this.bar.position.y = Math.min(HIGH - 0.1, top + 0.1);
+    this.bar.position.y = Math.min(HIGH - 0.1, top + FROM);
     this.spark.position.copy(last.middle).setY(Math.min(last.top + 0.02, HIGH));
   }
 
@@ -135,6 +169,7 @@ export class RobotSite {
   /** It is ready: here is the robot, whole. */
   finish(): PoolWaiter {
     this.show(1);
+    for (const { mesh, size } of this.covers) mesh.scale.copy(size);
     this.clearAway();
     return this.bot;
   }
@@ -155,19 +190,22 @@ export class RobotSite {
   }
 }
 
-/** What there is to see of a robot, in the order that it is put together. */
-function partsOf(robot: THREE.Object3D): Part[] {
+/** These, in the order that they are put together. */
+function partsOf(meshes: readonly THREE.Mesh[], robot: THREE.Object3D): Part[] {
   robot.updateMatrixWorld(true);
-  const parts: Part[] = [];
-  robot.traverseVisible((mesh) => {
-    if (!(mesh instanceof THREE.Mesh)) return;
-    const box = new THREE.Box3().setFromObject(mesh);
+  return meshes.map((mesh) => {
     const parent = mesh.parent!;
+    parent.updateWorldMatrix(true, false);
+    const box = new THREE.Box3().setFromObject(mesh);
+    const middle = box.getCenter(new THREE.Vector3());
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert());
-    parts.push({
-      mesh, at: mesh.position.clone(), size: mesh.scale.clone(), middle: box.getCenter(new THREE.Vector3()), top: box.max.y,
-      up: up.divideScalar(parent.getWorldScale(new THREE.Vector3()).y),
-    });
-  });
-  return parts.sort((a, b) => Math.min(a.top, HIPS) - Math.min(b.top, HIPS));
+    const [low, own, high] = [middle.clone().setY(box.min.y), middle.clone(), middle.clone().setY(box.max.y)].map((at) => robot.worldToLocal(at));
+    return {
+      turn: high.y > HIPS && Math.abs(own.x) > ARMS_OUT ? SHOULDERS : low.y,
+      part: {
+        mesh, at: mesh.position.clone(), size: mesh.scale.clone(), middle, top: box.max.y,
+        up: up.divideScalar(parent.getWorldScale(new THREE.Vector3()).y),
+      },
+    };
+  }).sort((a, b) => a.turn - b.turn).map(({ part }) => part);
 }

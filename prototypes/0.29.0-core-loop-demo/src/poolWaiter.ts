@@ -568,6 +568,7 @@ export class PoolWaiter implements LineRobot {
     const LIPS = this.mat(0xd9535e, 0.5, 0.05);
     const SOLE = this.mat(0x191c20, 0.6, 0.3); // boot soles
     const WOODY = this.mat(0x8a5a2e, 0.8, 0.05); // tray timber
+    this.machine = new Set([PLATE, MECH, GLOW, SOLE]);
 
     // Legs — hip-pivoted groups so they can swing while walking. Mechanical:
     // white plated thigh + shin, dark hip / knee / ankle joints, white
@@ -1368,6 +1369,13 @@ export class PoolWaiter implements LineRobot {
   public standStill(faceAngle: number): void {
     this.group.rotation.y = this.heading = faceAngle;
     this.tray.visible = false;
+  }
+
+  /** 🔧 The plates, joints and lights of it: what is there before it has a face,
+   *  hair and all else that goes over the machine. */
+  private machine = new Set<THREE.Material>();
+  public isMachine(part: THREE.Mesh): boolean {
+    return this.machine.has(part.material as THREE.Material);
   }
 
   /** 🔌 Which dock it belongs to, and its number among the robots there. Those
