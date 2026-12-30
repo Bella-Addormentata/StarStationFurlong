@@ -31,9 +31,11 @@ import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit,
 import { roomStateHere } from './croupier';
 import { endOf, goesTo, priced, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
-import { deleteFurnitureItem, furnitureDocSize } from './furnitureDoc';
+import { deleteFurnitureItem, furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
+import { RUG } from './knit';
+import { boxesInMachines } from './knittingDoc';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { boxesInWork, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
@@ -411,13 +413,16 @@ export function takeAway(id: string, editsRoom: boolean): void {
   deleteFurnitureItem(id);
 }
 
+/** 🧶 Is it a roll of fabric that lies here as a rug? Then it is a part of the room, and is rolled up by who may edit that. */
+export const isRug = (id: string): boolean => readAllFurniture().get(id)?.kind === RUG;
+
 /** May the player put out a crate that was put away with something in it, or owing it? Who
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
  *  itself, as more is given in it. 🗄️ A drawer is claimed anew: drawersHere.ts. 🛠️ And a box that
  *  something is being made in is at the bench.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
   !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || managesIt(crate) || editsRoom)
-  && !boxesInWork().has(crate.id);
+  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && (editsRoom || !isRug(crate.id));
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

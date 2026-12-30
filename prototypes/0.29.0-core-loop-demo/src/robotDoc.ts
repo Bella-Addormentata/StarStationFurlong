@@ -39,8 +39,8 @@ import { placedFurnitureIn } from './furnitureDoc';
 import { laborMsFor } from './labor';
 import { isMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES } from './ore';
-import type { OreKind } from './ore';
+import { DUG } from './ore';
+import type { DugKind } from './ore';
 import { movedScript } from './roomShift';
 
 /** 🚀 'pilot' (robot pilot routes, design §2a): the Ship pilot routine. It holds
@@ -79,7 +79,7 @@ export interface RobotConfig {
   parked?: boolean;
   /** ⛏️ The one ore a mining robot is after; any, without. Also independent of
    *  `routine`. */
-  ore?: OreKind;
+  ore?: DugKind;
 }
 
 export const ROBOT_ROUTINES: readonly RobotRoutine[] = ['serve', 'croupier', 'idle', 'custom', 'coach', 'dance', 'pilot', 'build', 'dig', 'load'];
@@ -159,7 +159,7 @@ function asRobotConfig(value: unknown): RobotConfig | null {
   const c = value as (Omit<RobotConfig, 'routine'> & { routine?: unknown }) | null | undefined;
   const config = c?.routine === 'disassemble' ? { script: c.script, parked: c.parked, routine: 'build' } : value;
   if (!isRobotConfig(config)) return null;
-  if (config.ore === undefined || ORES.some((o) => o.kind === config.ore)) return config;
+  if (config.ore === undefined || DUG.some((o) => o.kind === config.ore)) return config;
   const { ore: _, ...rest } = config;
   return rest;
 }

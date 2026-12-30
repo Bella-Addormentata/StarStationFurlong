@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { buildBeam, spotMap } from './cutterDrone';
 import { renderSky } from './farOrbitView';
 import { oreInfo } from './ore';
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 import { HEATED } from './oreDig';
 import { ownHull } from './platedHull';
 import type { DigField } from './digField';
@@ -124,7 +124,7 @@ export class CutterView {
   private readonly fx = new THREE.Group();
   private readonly beam = buildBeam();
   private readonly sparks = new Sparks();
-  private readonly chunkShapes: Record<OreKind, THREE.BufferGeometry> = {
+  private readonly chunkShapes: Record<DugKind, THREE.BufferGeometry> = {
     iron: new THREE.DodecahedronGeometry(0.16, 0), silica: new THREE.OctahedronGeometry(0.15, 0), copper: new THREE.BoxGeometry(0.22, 0.22, 0.22),
     anorthite: new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6), ice: new THREE.IcosahedronGeometry(0.17, 0),
   };
@@ -306,7 +306,7 @@ export class CutterView {
   // ── Showing ────────────────────────────────────────────────────────────────
 
   /** The beam on the ground at `spot`, or off. */
-  strike(spot: THREE.Vector3 | null, ore: OreKind, biting: boolean): void {
+  strike(spot: THREE.Vector3 | null, ore: DugKind, biting: boolean): void {
     this.beam.group.visible = spot !== null;
     this.glare.intensity = spot ? 26 : 0;
     if (!spot) return;

@@ -3284,6 +3284,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './swapsHere': ['matAwayWords'],
       // doorHeldBy walks the room's open jobs, makeBuilds reads those at a bench; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
+      // knittingAt reads what a KNITTING MACHINE is at.
+      './knittingDoc': ['knittingAt'],
       './moduleBuildDoc': ['doorHeldBy', 'makeBuilds'],
       // routeKeeps reads the ship's route, its tanks and the pieces in the room.
       './routeKeeps': ['routeKeeps'],

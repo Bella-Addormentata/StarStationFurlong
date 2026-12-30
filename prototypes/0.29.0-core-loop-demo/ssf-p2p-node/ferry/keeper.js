@@ -11461,10 +11461,12 @@ ${err.toString()}`);
     { kind: "silica", name: "silica", color: 10479871, css: "#aeeaff", site: "ring" },
     { kind: "copper", name: "copper ore", color: 3133580, css: "#5fdca6", site: "ring" },
     { kind: "anorthite", name: "anorthite", color: 11832575, css: "#cdb4ff", site: "moon" },
-    { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" }
+    { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" },
+    { kind: "cotton", name: "cotton", color: 16183780, css: "#efe6d2" }
   ];
+  var DUG = ORES.filter((ore) => ore.site !== void 0);
   function noOre() {
-    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0 };
+    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0 };
   }
   function eachOre(of) {
     const out = noOre();
@@ -11536,6 +11538,40 @@ ${err.toString()}`);
     return [...line].slice(0, most).join("").trim() || fallback;
   }
 
+  // src/knit.ts
+  var KNIT_W = 64;
+  var KNIT_H = 48;
+  var YARNS = 4;
+  var STITCHES = KNIT_W * KNIT_H;
+  var DYES = [
+    { id: "white", name: "COTTON WHITE", color: 15985884, ores: [] },
+    { id: "rust", name: "RUST RED", color: 11880746, ores: ["iron"] },
+    { id: "ochre", name: "OCHRE", color: 14260794, ores: ["iron", "anorthite"] },
+    { id: "green", name: "VERDIGRIS", color: 5217150, ores: ["copper"] },
+    { id: "blue", name: "EGYPTIAN BLUE", color: 3105461, ores: ["silica", "copper", "anorthite"] },
+    { id: "black", name: "SOOT BLACK", color: 2828848, ores: [], co2: 1 }
+  ];
+  var isDye = (id2) => DYES.some((dye) => dye.id === id2);
+  var blank = () => new Uint8Array(STITCHES);
+  var CODE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  function unpackStitches(packed) {
+    if (typeof packed !== "string" || packed.length !== STITCHES / 2) return null;
+    const all2 = blank();
+    for (let i = 0; i < packed.length; i++) {
+      const two = CODE.indexOf(packed[i]);
+      if (two < 0) return null;
+      [all2[i * 2], all2[i * 2 + 1]] = [two & 7, two >> 3];
+    }
+    return all2;
+  }
+  var MAX_KNIT_NAME = 24;
+  function asKnit(value) {
+    const { name, by, yarns, stitches } = value ?? {};
+    const who = asNamed(by);
+    if (!who || !Array.isArray(yarns) || yarns.length !== YARNS || !yarns.every(isDye) || !unpackStitches(stitches)) return null;
+    return { name: peerName(name, MAX_KNIT_NAME, "A KNIT"), by: who, yarns, stitches };
+  }
+
   // src/crates.ts
   var CRATE_LIMIT = 50;
   var MAX_NAMED = 8;
@@ -11564,8 +11600,9 @@ ${err.toString()}`);
     const [into, out] = [all2("in"), all2("out")];
     return { ore: lessOre(into, out), owes: lessOre(out, into) };
   }
+  var madeOf = ({ parts, goods }) => goods ? moreOre(asCargo(parts), goods) : asCargo(parts);
   function boxOf({ label: { holds }, ore }) {
-    const parts = holds && asCargo(holds.parts);
+    const parts = holds && madeOf(holds);
     return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
   }
   function mayOpen({ by, opens }, key) {
@@ -11582,10 +11619,12 @@ ${err.toString()}`);
   var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
   var isTime2 = (value) => Number.isFinite(value);
   function asHolds(value) {
-    const { kind, parts, broken, counted: counted2 } = value ?? {};
+    const { kind, parts, broken, counted: counted2, goods, knit } = value ?? {};
     if (typeof kind !== "string" || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
-    const units = oreTotal(asCargo(parts));
-    return units > 0 && units <= CRATE_LIMIT ? { kind, parts, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 } } : null;
+    const [some2, drawn] = [goods === void 0 ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit)];
+    const holds = { kind, parts, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 }, ...some2 && { goods: some2 }, ...drawn && { knit: drawn } };
+    const units = oreTotal(madeOf(holds));
+    return units > 0 && units <= CRATE_LIMIT ? holds : null;
   }
   function asSent(value) {
     const { station, room: room2, name, at, again, list } = value ?? {};
@@ -13461,7 +13500,7 @@ ${err.toString()}`);
     const c = value;
     const config = c?.routine === "disassemble" ? { script: c.script, parked: c.parked, routine: "build" } : value;
     if (!isRobotConfig(config)) return null;
-    if (config.ore === void 0 || ORES.some((o) => o.kind === config.ore)) return config;
+    if (config.ore === void 0 || DUG.some((o) => o.kind === config.ore)) return config;
     const { ore: _, ...rest } = config;
     return rest;
   }
@@ -13515,7 +13554,7 @@ ${err.toString()}`);
     return !made || made.done === true && !made.broken;
   }
   var readyAt = ({ at, hours }) => at + laborMsFor(hours);
-  var madeOf = (robotId) => asMade(ensureMap().get(madeKey(robotId)));
+  var madeOf2 = (robotId) => asMade(ensureMap().get(madeKey(robotId)));
   function builtIn(doc3) {
     const map2 = doc3.getMap("robot");
     const robots = [];
@@ -13657,7 +13696,7 @@ ${err.toString()}`);
       clearRobotConfig,
       robotsAtDock,
       moveRobot,
-      madeOf
+      madeOf: madeOf2
     };
   }
 
@@ -18136,7 +18175,7 @@ ${err.toString()}`);
     const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits2(units));
     const robot = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
     if (r.gone === true) robot.gone = true;
-    if (ORES.some((o) => o.kind === r.ore)) robot.ore = r.ore;
+    if (DUG.some((o) => o.kind === r.ore)) robot.ore = r.ore;
     if (typeof r.at === "string" && SEAM.test(r.at)) robot.at = r.at;
     return robot;
   }

@@ -129,6 +129,8 @@ import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from
 import { DOCK_BAR } from "./dockLine";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkbench } from "./workbenchBuild";
+import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
+import { RUG_SIZE } from "./knitting";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
@@ -232,6 +234,8 @@ export type FurnitureKind =
   | "workshop"
   // 🛠️ And of these it makes machines (benchHere.ts).
   | "workbench"
+  | "knitting-machine"
+  | "knit-rug"
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
   | "air-scrubber"
@@ -5556,6 +5560,23 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       anchor: { x: 0.42, y: 1.0, z: 0.05 },
     },
   },
+  // 🧶 The knitting machine: cotton into fabric (knittingHere.ts)…
+  "knitting-machine": {
+    kind: "knitting-machine",
+    build: buildKnittingMachine,
+    footprint: { w: 2, d: 1 },
+    functions: ["knittingMachine"],
+    device: {
+      kind: "knittingMachine",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.42, y: 1.55, z: -2.2 },
+      anchor: { x: 0.38, y: 1.0, z: 0 },
+    },
+  },
+  // …and a roll of that, laid out. Not in the DEV menu: it comes out of its box.
+  "knit-rug": { kind: "knit-rug", build: buildKnitRug, footprint: null, covers: RUG_SIZE },
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).
   // ⛽ One of them makes fuel of ice, too, for the tanks of its module.
   // 🗄️ In a rack they look like the small and the full ones, further down.

@@ -13,6 +13,7 @@ import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
 import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
+import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
 import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
 import { PLAYER_R } from './player';
@@ -209,6 +210,15 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
 /** 🛠️ And for one that belongs near a place in the room, wherever the player is. */
 export const spotNear = (world: World, item: FurnitureItem, near: { x: number; z: number } | undefined): SpawnSpot | null =>
   findSpawnSpot(world, item, CLOSE_BY, near && { near });
+
+/** 🧶 And for a rug: on free floor near the player, where all of it is to be seen, or if there is none so big, under
+ *  whatever stands there. */
+export function spotForRug(world: World, item: FurnitureItem): SpawnSpot | null {
+  const { halfX, halfZ } = roomHalfExtents();
+  const half = RUG_SIZE.w / 2;
+  const ok = ({ x, z }: { x: number; z: number }): boolean => Math.abs(x) <= halfX - half && Math.abs(z) <= halfZ - half;
+  return findSpawnSpot(world, item, CLOSE_BY, { pad: half, ok }) ?? findSpawnSpot(world, item, CLOSE_BY, { ok }) ?? findSpawnSpot(world, item);
+}
 
 /** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
 export type Sight = Readonly<Record<'eye' | 'anchor', { x: number; z: number }>>;

@@ -1,0 +1,51 @@
+/**
+ * 🧶 The knits that this browser keeps (knitsHere.ts).
+ */
+import { beforeEach, expect, it, vi } from 'vitest';
+import { blank, packStitches, type Knit } from './knit';
+import { MOST_KNITS, dropKnit, keepKnit, keptKnits, subscribeKnits } from './knitsHere';
+
+const store = new Map<string, string>();
+let full = false;
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    if (full) throw new Error('full');
+    store.set(key, value);
+  },
+});
+const knit = (name: string): Knit => ({ name, by: { key: 'robin', name: 'Robin' }, yarns: ['white', 'rust', 'green', 'black'], stitches: packStitches(blank()) });
+const names = (): string[] => keptKnits().map((one) => one.knit.name);
+
+beforeEach(() => {
+  store.clear();
+  full = false;
+});
+
+it('keeps them with the last first, and one again in its own place', () => {
+  const told = vi.fn();
+  const over = subscribeKnits(told);
+  const a = keepKnit(knit('A'), null, 1) as { id: string };
+  keepKnit(knit('B'), null, 2);
+  expect(names()).toEqual(['B', 'A']);
+  expect(keepKnit(knit('A2'), a.id, 3)).toEqual(a);
+  expect(names()).toEqual(['A2', 'B']);
+  dropKnit(a.id);
+  expect([names(), told.mock.calls.length]).toEqual([['B'], 4]);
+  over();
+});
+
+it('has room for so many, but one of those can always be kept again', () => {
+  const ids = Array.from({ length: MOST_KNITS }, (_, i) => (keepKnit(knit(`${i}`), null, i) as { id: string }).id);
+  expect(new Set(ids).size).toBe(MOST_KNITS);
+  expect([keepKnit(knit('MORE'), null, 99), typeof keepKnit(knit('AGAIN'), ids[3], 99)]).toEqual(['many', 'object']);
+});
+
+it('says so where a browser keeps nothing, and leaves out what is none', () => {
+  full = true;
+  expect(keepKnit(knit('A'), null)).toBe('unsaved');
+  for (const [text, all] of [['{', 0], ['7', 0], [JSON.stringify([null, { id: 'x' }, { id: 'ok', at: 1, knit: knit('A') }, { id: 'a b', at: 1, knit: knit('B') }]), 1]] as const) {
+    store.set('ssf-knits', text);
+    expect(keptKnits()).toHaveLength(all);
+  }
+});

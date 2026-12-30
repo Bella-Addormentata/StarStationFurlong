@@ -12,8 +12,8 @@
 
 import * as THREE from 'three';
 import { sunlit, sunlitMaterial, withOwnGlow } from './moonLight';
-import { ORES, noOre, oreInfo } from './ore';
-import type { OreKind } from './ore';
+import { DUG, noOre, oreInfo } from './ore';
+import type { DugKind } from './ore';
 import { CRYSTALS, STRETCH_POINTS, courseAt, crystalsOf, dot, surfaceAt, tumbleAt } from './oreRocks';
 import type { OreSeam, OreRock, V3 } from './oreRocks';
 
@@ -39,7 +39,7 @@ interface OreLook {
   roughness: number;
   metalness: number;
 }
-const LOOKS: Record<OreKind, OreLook> = {
+const LOOKS: Record<DugKind, OreLook> = {
   // Brown rock with rusty chunks in it.
   iron: { rock: new THREE.Color(0x7d6455), cold: new THREE.Color(0xa8481c), glow: 0.3, roughness: 0.45, metalness: 0.35 },
   // Blue-grey, with clear spikes.
@@ -65,9 +65,9 @@ const vec = (v: V3): THREE.Vector3 => new THREE.Vector3(v.x, v.y, v.z);
 
 /** The nearest a direction comes to any seam, as the cosine of the angle, and
  *  the ore there. */
-function nearestSeam(rock: OreRock, dir: V3): { cos: number; ore: OreKind } {
+function nearestSeam(rock: OreRock, dir: V3): { cos: number; ore: DugKind } {
   let cos = -1;
-  let ore: OreKind = rock.seams[0].ore;
+  let ore: DugKind = rock.seams[0].ore;
   for (const seam of rock.seams) {
     for (const p of seam.course) {
       const c = dot(p, dir);
@@ -81,10 +81,10 @@ function nearestSeam(rock: OreRock, dir: V3): { cos: number; ore: OreKind } {
 }
 
 /** What a rock is mostly made of. */
-export function mainOre(rock: Pick<OreRock, 'seams'>): OreKind {
+export function mainOre(rock: Pick<OreRock, 'seams'>): DugKind {
   const units = noOre();
   for (const s of rock.seams) units[s.ore] += s.units;
-  return ORES.map(({ kind }) => kind).reduce((most, kind) => (units[kind] > units[most] ? kind : most));
+  return DUG.map(({ kind }) => kind).reduce((most, kind) => (units[kind] > units[most] ? kind : most));
 }
 
 function buildBody(rock: OreRock): THREE.Mesh {
@@ -198,7 +198,7 @@ const STONES = 3;
 
 /** How a crystal's stones are shaped: chunks of iron ore, cubes of copper ore,
  *  tablets of anorthite on their edges, blocks of ice, spikes of silica. */
-function stoneGeometry(ore: OreKind): THREE.BufferGeometry {
+function stoneGeometry(ore: DugKind): THREE.BufferGeometry {
   if (ore === 'iron') return new THREE.DodecahedronGeometry(0.5, 0);
   if (ore === 'copper') return new THREE.BoxGeometry(0.78, 0.78, 0.78);
   if (ore === 'ice') return new THREE.IcosahedronGeometry(0.56, 0);
@@ -237,7 +237,7 @@ function stoneMatrix(rock: OreRock, seam: OreSeam, at: V3, crystal: number, ston
 const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** A lit stone whose own glow takes its colour too, so it can run white hot. */
-function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
+function stoneMaterial(ore: DugKind): THREE.MeshStandardMaterial {
   const { glow, roughness, metalness } = LOOKS[ore];
   return withOwnGlow(new THREE.MeshStandardMaterial({
     color: 0xffffff, emissive: 0xffffff, emissiveIntensity: glow, roughness, metalness, flatShading: true, fog: false,
@@ -245,7 +245,7 @@ function stoneMaterial(ore: OreKind): THREE.MeshStandardMaterial {
 }
 
 /** `heat` from 0 (cold) to 1 (cut through). */
-export function heatColor(ore: OreKind, heat: number, out = new THREE.Color()): THREE.Color {
+export function heatColor(ore: DugKind, heat: number, out = new THREE.Color()): THREE.Color {
   out.copy(LOOKS[ore].cold);
   if (heat <= 0) return out;
   const t = Math.min(1, heat) * HOT.length;
@@ -283,9 +283,9 @@ export function buildRock(rock: OreRock): RockModel {
   const axis = vec(rock.axis);
 
   // One set of stones for each ore, with where each seam's begin in it.
-  const stones = new Map<OreKind, THREE.InstancedMesh>();
+  const stones = new Map<DugKind, THREE.InstancedMesh>();
   const first: number[] = [];
-  for (const { kind: ore } of ORES) {
+  for (const { kind: ore } of DUG) {
     const seams = rock.seams.filter((s) => s.ore === ore);
     const count = seams.reduce((n, s) => n + s.units, 0) * CRYSTALS * STONES;
     if (count === 0) continue;

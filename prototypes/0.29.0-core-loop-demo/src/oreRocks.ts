@@ -22,7 +22,7 @@
  * Pure: no DOM, no Three, no docs. Pinned by oreRocks.test.ts.
  */
 
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 import type { DigSite } from './stations';
 
 /** A point or a direction. The Y axis is up, as in a room. */
@@ -35,7 +35,7 @@ export interface V3 {
 export interface OreSeam {
   /** What the dug record names it by (oreDoc.ts): `<rock>:<seam>`. */
   id: string;
-  ore: OreKind;
+  ore: DugKind;
   /** Units of ore in it as the day begins. */
   units: number;
   /** Its course: unit directions from the rock's centre, STRETCH_POINTS to a
@@ -91,7 +91,7 @@ export const STRETCH_POINTS = 4;
 export const CRYSTALS = 5;
 
 /** The rocks of a day by what is in them. */
-type Makes = ReadonlyArray<readonly OreKind[]>;
+type Makes = ReadonlyArray<readonly DugKind[]>;
 
 /** At the Ring. A module takes twice as much iron ore as silica
  *  (moduleSize.ts: 24 beams of 2 to 8 blankets of 3), and so does the day's
@@ -256,7 +256,7 @@ export function seamsOfDay(day: number, site: DigSite): SeamOre[] {
 
 /** One of the day's seams by its id: what ore it is, and what its rock is
  *  called. */
-export function seamOn(day: number, id: string): { ore: OreKind; rock: string } | undefined {
+export function seamOn(day: number, id: string): { ore: DugKind; rock: string } | undefined {
   const site = Number(id.split(':')[0]) < FIRST.moon ? 'ring' : 'moon';
   for (const { name, seams } of contentsOf(day, site)) {
     const seam = seams.find((s) => s.id === id);
