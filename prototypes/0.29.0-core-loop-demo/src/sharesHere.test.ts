@@ -361,14 +361,18 @@ describe('the company of which somebody has shares', () => {
   }
 
   it('is known to the game of whoever bought them, as long as they have them', async () => {
+    const cid = await player('Cid');
     await sells(ann, 5);
     await finds();
+    await finds(cid);
     chain.instead.set('have', Array(1_000).fill(null));
     await buys(dee);
-    await blocks([ann, dee], 8);
-    expect(stand(dee)).toEqual(['buys 5: done']);
+    await buys(cid);
+    await blocks([ann, dee, cid], 8);
+    expect([stand(dee), stand(cid)]).toEqual([['buys 5: done'], ['buys 5: lost']]);
     await months(4);
-    expect(knows(dee)).toEqual(['Acme']);
+    // (Who was too late has none, and who sold some has looked up nothing.)
+    expect([knows(dee), knows(cid), ann.game.kept.get('ssf-company-links')]).toEqual([['Acme'], [], undefined]);
     chain.instead.clear();
     await dee.reload();
     expect(await stock(dee)).toEqual([['Acme', 5, 5]]);
@@ -395,10 +399,13 @@ describe('the company of which somebody has shares', () => {
     chain.block();
     await months(3);
     expect([knows(dee), await stock(dee)]).toEqual([['Acme'], [['Acme', 3, 3]]]);
-    chain.move(asset, 'Dee', 'Ben', 3_000);
-    chain.block();
-    await months(3);
-    expect(knows(dee)).toEqual([]);
+    // (With another program one can send a part of a share, too.)
+    for (const [units, known] of [[2_500, ['Acme']], [500, []]] as const) {
+      chain.move(asset, 'Dee', 'Ben', units);
+      chain.block();
+      await months(3);
+      expect([units, knows(dee)]).toEqual([units, known]);
+    }
   });
 
   it('has their wallet counted once an hour, where it isn\'t in their own companies, and nothing else waits for that', async () => {
@@ -465,14 +472,21 @@ describe('what is on Chia for some minutes only', () => {
 
   it('is for sale as soon as the chain says something of it', async () => {
     await sells(ann, 4);
-    const [text] = texts();
-    chain.unknown.add(text);
     here(dee);
-    await live([ann, dee], 10);
-    expect(rows(dee)).toEqual([]);
-    chain.unknown.clear();
-    await live([ann, dee], 70);
+    await live([ann, dee]);
     expect(rows(dee)).toHaveLength(1);
+    // (It gives no answer about this one, or doesn't know the seller's coins yet.)
+    const [text] = texts();
+    for (const nothing of [null, 'unknown'] as const) {
+      await dee.reload();
+      here(dee);
+      chain.unknown.set(text, nothing);
+      await live([ann, dee], 10);
+      expect(rows(dee)).toEqual([]);
+      chain.unknown.clear();
+      await live([ann, dee], 70);
+      expect(rows(dee)).toHaveLength(1);
+    }
   });
 
   it('is asked for once a minute until then, and no more once it is over', async () => {
@@ -507,13 +521,15 @@ describe('what is on Chia for some minutes only', () => {
     await finds();
     const [text] = texts();
     expect((await buys(dee))[2]).toBe(true);
-    chain.unknown.add(text);
     chain.block(8);
-    for (let i = 0; i < 5; i += 1) {
-      await skip(20 * MINUTE);
-      await live([dee], 5);
+    for (const nothing of [null, 'unknown'] as const) {
+      chain.unknown.set(text, nothing);
+      for (let i = 0; i < 5; i += 1) {
+        await skip(20 * MINUTE);
+        await live([dee], 5);
+      }
+      expect([stand(dee), news(dee), deals(dee)[0].asOf === undefined]).toEqual([['buys 4: way'], [], nothing === null]);
     }
-    expect([stand(dee), news(dee), deals(dee)[0].asOf]).toEqual([['buys 4: way'], [], undefined]);
     chain.unknown.clear();
     await live([dee], 25);
     expect([stand(dee), news(dee)]).toEqual([['buys 4: done'], [expect.stringMatching(/^📜 The 4 shares of Acme that you bought are in your wallet\./)]]);
@@ -649,9 +665,9 @@ describe('shares that go in parts', () => {
     await live([ann, dee, cid], 5);
     expect(left(dee)).toEqual([[8, 8, 2], [15, 20, 4]]);
     const [fewer, more] = here(cid);
-    chain.unknown.add(more.text);
     for (const sale of [more, fewer]) {
       expect((await buys(cid, sale, 4))[2]).toBe(true);
+      chain.unknown.set(more.text, null);
       await blocks([ann, dee, cid], 4);
     }
     const all = () => [left(dee), deals(ann).map((deal) => deal.left), stand(cid)];
@@ -994,7 +1010,7 @@ it('says how many somebody can buy of those that are left', () => {
 
 describe('how it stands with some of them', () => {
   const at = 1_800_000_000_000;
-  const how = (over: Partial<Deal>, later = 0): Standing => standing({ k: 'sells', at, word: 'open', ...over } as Deal, at + later);
+  const how = (over: Partial<Deal>, later = 0): Standing => standing({ k: 'sells', at, until: at + DAY, word: 'open', ...over } as Deal, at + later);
 
   it('goes by what the node says of those that the player sells', () => {
     expect([how({}), how({ moving: true }), how({ word: 'landing' }), how({ word: 'paid' }), how({ word: 'back' }), how({ word: 'ended' })]).toEqual(['open', 'way', 'way', 'done', 'back', 'ended']);
@@ -1002,14 +1018,14 @@ describe('how it stands with some of them', () => {
     // (It may take a while, and nothing is over before the node says so.)
     expect([how({}, DAY), how({ word: 'landing' }, DAY), how({ word: 'unknown' }, DAY)]).toEqual(['open', 'way', 'open']);
     // (But for what Chia knows nothing of: that is over a day after its time is up.)
-    const ends = { until: at + DAY };
-    expect([how({ word: 'unknown', ...ends }, 2 * DAY - 1), how({ word: 'unknown', ...ends }, 2 * DAY), how({ ...ends }, 2 * DAY)]).toEqual(['open', 'ended', 'open']);
+    expect([how({ word: 'unknown' }, 2 * DAY - 1), how({ word: 'unknown' }, 2 * DAY), how({}, 2 * DAY)]).toEqual(['open', 'ended', 'open']);
   });
 
   it('…and of those that they bought, until it hasn\'t heard of that for half an hour', () => {
     const buys = (over: Partial<Deal>, later = 0): Standing => how({ k: 'buys', ...over }, later);
     expect([buys({}), buys({ word: 'paid', got: true }), buys({ word: 'paid' }), buys({ word: 'back' }), buys({ word: 'ended' })]).toEqual(['way', 'done', 'lost', 'lost', 'lost']);
     expect(buys({ word: 'back', moving: true })).toBe('way');
+    expect([buys({ word: 'unknown' }, 2 * DAY - 1), buys({ word: 'unknown' }, 2 * DAY)]).toEqual(['way', 'lost']);
     const after = (minutes: number): Standing[] => [{}, { moving: true }, { word: 'landing' } as const].map((over) => buys({ ...over, asOf: at + minutes * MINUTE }, DAY));
     expect([after(25), after(35)]).toEqual([['way', 'way', 'way'], ['lost', 'way', 'way']]);
     // (However late it is, nobody knows before the node says something.)

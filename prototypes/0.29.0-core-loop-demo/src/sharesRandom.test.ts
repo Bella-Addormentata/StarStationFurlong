@@ -257,9 +257,10 @@ class Story {
     } else if (dice < 87) {
       const text = this.one([...this.chain.offers.keys()]);
       if (text && this.chain.unknown.size < 2) {
-        this.log('the chain gives no answer about one of them');
-        this.chain.unknown.add(text);
-        note('unknown');
+        const nothing = this.one([null, 'unknown' as const]);
+        this.log(nothing ? "the chain doesn't know the coins of one of them" : 'the chain gives no answer about one of them');
+        this.chain.unknown.set(text, nothing);
+        note(nothing ?? 'unanswered');
       } else {
         this.log('the chain answers again');
         this.chain.unknown.clear();
@@ -389,6 +390,6 @@ describe('players who sell each other shares', () => {
     });
   }
   it.runIf(seeds.length >= 24)('went through all that there is to go through', () => {
-    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unknown', 'lost', 'lost with lots', 'knows them still'].filter((what) => !did.get(what))).toEqual([]);
+    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unanswered', 'unknown', 'lost', 'lost with lots', 'knows them still'].filter((what) => !did.get(what))).toEqual([]);
   });
 });

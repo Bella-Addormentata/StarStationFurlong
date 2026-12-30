@@ -307,6 +307,9 @@ describe('the book of a company', () => {
     // Ten others are looked for at most, and it isn't one of those.
     for (let i = 10; i < 23; i += 1) dee.as(({ books }) => books.lookFor(`${'A'.repeat(41)}${i}`));
     expect(list()).toEqual(['Acme', '22', '21', '20', '19', '18', '17', '16', '15', '14', '13']);
+    has(false);
+    expect(list()).toEqual(['Acme', '22', '21', '20', '19', '18', '17', '16', '15', '14']);
+    has(true);
     dee.as(({ books }) => books.lookFor(co));
     await skip(40 * DAY);
     await dee.reload();

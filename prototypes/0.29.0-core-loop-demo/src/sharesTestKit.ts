@@ -111,8 +111,8 @@ export class SharesChain {
   /** What the nodes were asked about those, in order, and what one says to the next of a kind in place of its answer. */
   readonly askedOf: { wallet: string; ask: OfferAsk }[] = [];
   readonly insteadOf = new Map<OfferAsk['op'], (object | null | 'unheard')[]>();
-  /** Texts that the chain gives no answer about just now. */
-  readonly unknown = new Set<string>();
+  /** The texts about which the chain gives no answer just now (null), or says that it doesn't know the seller's coins. */
+  readonly unknown = new Map<string, null | 'unknown'>();
   /** The wallets in which all units of a kind are in one piece. */
   readonly inOne = new Set<string>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
@@ -350,6 +350,8 @@ export class SharesChain {
     const costOf = ({ give, want }: Offered, units: number): number => (units * want.amount) / give.amount;
     const one = 'text' in ask ? this.offerOf(ask.text) : undefined;
     if ('text' in ask && !one) return no('refused', 'this is no offer');
+    const nothing = 'text' in ask ? this.unknown.get(ask.text) : undefined;
+    if (nothing !== undefined) return nothing ? no('gone', 'the chain does not know the coins of this offer') : no('silent', 'the chain gives no answer');
     switch (ask.op) {
       case 'weigh':
       case 'make': {
@@ -425,12 +427,13 @@ export class SharesChain {
       }
       case 'look': {
         if (ask.offers.length > 32) return no('refused', 'no more than 32 at a time');
-        const own = [...this.offers, ...this.again].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text) && !this.unknown.has(text));
+        const own = [...this.offers, ...this.again].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text) && this.unknown.get(text) !== null);
         const all = ask.offers.length ? ask.offers.map((text) => [text, this.offerOf(text)] as const) : own;
         return {
           ok: true,
           seen: all.map(([text, other]) => {
-            if (!other || this.unknown.has(text)) return null;
+            if (!other || this.unknown.get(text) === null) return null;
+            if (this.unknown.has(text)) return { ...read(other, text), word: 'unknown', ...(other.least !== undefined && { left: other.give.amount, parts: [] }), ...(!ask.offers.length && { text }) };
             const { parts, least, back } = other;
             const word = this.wordOn(other);
             return {

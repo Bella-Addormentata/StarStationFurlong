@@ -116,10 +116,12 @@ export type Standing = 'open' | 'way' | 'done' | 'back' | 'ended' | 'rest' | 'lo
 export function standing({ k, word, asOf, moving, got, at, until, apart }: Deal, now = Date.now()): Standing {
   if (word === 'ended' && apart) return moving ? 'way' : 'rest';
   if (word === 'back' && moving) return 'way';
-  // (Chia may know nothing that is in it, for good where a test network began anew. That is over a day after its end.)
-  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : word === 'unknown' && now >= until + DAY ? 'ended' : 'open';
+  // (Chia may know nothing that is in it: for a while, where the node hears of it from one that is behind, and for good where
+  // a test network began anew. So that is over a day after its end.)
+  if (word === 'unknown' && now < until + DAY) return k === 'sells' ? 'open' : 'way';
+  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' ? 'back' : word === 'ended' || word === 'unknown' ? 'ended' : word === 'landing' || moving ? 'way' : 'open';
   if (word === 'paid') return got ? 'done' : 'lost';
-  if (word === 'back' || word === 'ended') return 'lost';
+  if (word === 'back' || word === 'ended' || word === 'unknown') return 'lost';
   return word === 'landing' || moving || Math.abs((asOf ?? at) - at) < ON_ITS_WAY ? 'way' : 'lost';
 }
 const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way' && how !== 'rest';
@@ -202,7 +204,6 @@ export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
   if (offer.own) {
     // (They sold it at another computer. If that is lost, this is where they find it again.)
     if (!dealOf({ ...offer, text }, least !== undefined)) put({ ...termsOf(sale), k: 'sells', at: Date.now(), word: 'open', ...(least !== undefined && { left: sale.left, told: 0 }) });
-    askedAt = -Infinity;
     return { say: 'These are your own. You can take them back under MINE.' };
   }
   const { give, want, fee, cost: price = want.amount } = offer;
