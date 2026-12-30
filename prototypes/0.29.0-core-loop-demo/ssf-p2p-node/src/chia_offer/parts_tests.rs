@@ -9,19 +9,19 @@ use chia_puzzle_types::cat::CatSolution;
 use chia_puzzle_types::offer::{NotarizedPayment, Payment, SettlementPaymentsSolution};
 use chia_puzzle_types::{DeriveSynthetic, LineageProof};
 use chia_sdk_driver::{
-    Action, AssetInfo, Cat, CatInfo, Id, PartialOffer, PartialOfferAsset, PartialOfferInfo, Puzzle, Relation, SpendContext, Spends,
-    StandardLayer, PARTIAL_OFFER_HINT_PUZZLE_HASH,
+    Action, AssetInfo, Cat, CatInfo, Id, PartialOffer, PartialOfferAsset, PartialOfferInfo, Puzzle, Relation, RequestedPayments, SpendContext,
+    Spends, StandardLayer, PARTIAL_OFFER_HINT_PUZZLE_HASH,
 };
 use chia_sdk_types::puzzles::{P2OneOfManySolution, PartialOfferPrice, PartialOfferSolution};
 use chia_sdk_types::Conditions;
 use clvmr::NodePtr;
 
 use super::desk::TAKE_SECS;
-use super::form::{COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
+use super::form::{counter, Sold, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::kept::{Book, Own, MAX_STANDING};
 use super::ledger::{By, Ledger, BLOCK_SECS};
-use super::parts::{Lot, LOT_FEE};
-use super::tests::{all_seen, coins, mint, mint_as, mint_for, units, why, Folder, Player};
+use super::parts::{written_again, Lot, Step, LOT_FEE};
+use super::tests::{all_seen, as_the_chain_takes_it, coins, huge, mint, mint_as, mint_for, told, units, why, with_item, with_more, Folder, Player};
 use super::*;
 use crate::chia_chain::ChainAccess;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
@@ -740,7 +740,7 @@ pub(crate) fn own_coin(chain: &Ledger, text: &str) -> PartialOffer {
     let lot = Lot::read(text).unwrap();
     let mut at = lot.first;
     while chain.spent_at(at.coin.coin_id()).is_some() {
-        let super::parts::Step::Sold { rest: Some(rest), .. } = lot.step(&at, &chain.spent(at.coin.coin_id()).1).unwrap() else { panic!("something is left") };
+        let Step::Sold { rest: Some(rest), .. } = lot.step(&at, &chain.spent(at.coin.coin_id()).1).unwrap() else { panic!("something is left") };
         at = rest;
     }
     at
@@ -829,6 +829,115 @@ async fn nobody_in_between_can_help_themselves_to_a_part() {
     let thief = Player::new(66);
     let purse = super::form::Purse { coins: vec![chain.give(thief.home(), TXCH)], units: Vec::new() };
     assert!(lot.rest_back(T11, &thief.key, at, purse, LOT_FEE + COIN_FEE).is_err());
+}
+
+/// 🖊 Whoever buys a part writes what the lot's own coin is told, and at the
+/// first sale what the seller's coin is told as well. Whoever passes the
+/// seller's own transaction on could write it anew, too: nobody signs for more
+/// of it than one thing. However that was done, everybody sees what was sold,
+/// and where the rest is.
+#[tokio::test]
+async fn however_it_is_written_everybody_sees_where_the_rest_is() {
+    let (chain, ann, [ben, ..], asset) = a_seller_and_three_buyers();
+    chain.give(ann.home(), TXCH);
+    let text = ann.make_lot(&chain, asset, 20, 1).await.text.unwrap();
+    let lot = Lot::read(&text).unwrap();
+    assert!(ben.buy(&chain, &text, 5).await.ok);
+    let bought = chain.mempool().remove(0);
+    let ways = as_the_chain_takes_it(&chain, &bought, lot.lead);
+    assert!(ways.len() > 20, "{}", ways.len());
+    for spend in ways {
+        assert!(lot.is_opened_by(&spend), "{}", hex::encode(spend.solution));
+        let again = written_again(&lot.first, lot.lead, &spend).and_then(|text| Lot::read(&text));
+        let again = again.unwrap_or_else(|e| panic!("{e}: {}", hex::encode(spend.solution)));
+        assert_eq!((again.lead, again.first, again.terms()), (lot.lead, lot.first, lot.terms()));
+    }
+    let (own, rest) = (lot.first, lot.first.child(5 * PRICE).unwrap());
+    let handed = Coin::new(own.coin.coin_id(), counter(asset), 5 * SHARE);
+    let ways = as_the_chain_takes_it(&chain, &bought, own.coin);
+    assert!(ways.len() > 20, "{}", ways.len());
+    for spend in ways {
+        let said = (lot.step(&own, &spend).ok(), super::sold(own.coin, &spend, asset), super::parts::own_coin(own.coin, &spend).map(|at| at.info));
+        let sold = Step::Sold { units: 5 * SHARE, price: 5 * PRICE, handed, rest: Some(rest) };
+        assert_eq!(said, (Some(sold), Some(Sold { units: 5 * SHARE, price: 5 * PRICE }), Some(own.info)), "{}", hex::encode(spend.solution));
+    }
+    chain.farm(0);
+    assert!(ann.back(&chain, &text).await.ok);
+    let ways = as_the_chain_takes_it(&chain, &chain.mempool()[0], rest.coin);
+    assert!(ways.len() > 20, "{}", ways.len());
+    for spend in ways {
+        assert_eq!((lot.step(&rest, &spend).ok(), super::sold(rest.coin, &spend, asset)), (Some(Step::Back), None), "{}", hex::encode(spend.solution));
+    }
+}
+
+/// `bundle` with something odd said to its coin `of`, in every place where the
+/// chain takes that.
+fn oddly_told(bundle: &SpendBundle, of: Coin) -> SpendBundle {
+    told(bundle, of, |ctx, told| {
+        let told = [0, 1, 3, 4].into_iter().fold(told, |told, at| with_item(ctx, told, &[at], with_more));
+        let told = with_item(ctx, told, &[5], huge);
+        with_more(ctx, told)
+    })
+}
+
+/// …and if that is a lot's own coin, in those of its puzzle as well: what the
+/// price stands in, and which of the two puzzles it is, which only the last bit
+/// says.
+fn oddly_bought(bundle: &SpendBundle, own: Coin) -> SpendBundle {
+    let bundle = told(bundle, own, |ctx, told| with_item(ctx, told, &[0, 2], with_more));
+    oddly_told(&told(&bundle, own, |ctx, told| with_item(ctx, told, &[0, 0, 0], huge)), own)
+}
+
+/// Whatever program somebody buys with, and whoever writes a transaction anew
+/// on its way: everybody knows what is left, and the seller has it.
+#[tokio::test]
+async fn whatever_program_buys_the_rest_is_the_sellers() {
+    let (chain, ann, [ben, cid, dan], asset) = a_seller_and_three_buyers();
+    chain.give(ann.home(), TXCH);
+    let text = ann.make_lot(&chain, asset, 20, 1).await.text.unwrap();
+    let lot = Lot::read(&text).unwrap();
+    assert!(ben.buy(&chain, &text, 5).await.ok);
+    let bought = oddly_told(&chain.drop_waiting().remove(0), lot.lead);
+    chain.push(oddly_bought(&bought, lot.first.coin)).unwrap();
+    chain.farm(0);
+    // cid's program has the shares go home at once.
+    let at = own_coin(&chain, &text);
+    chain.push(oddly_bought(&by_hand(&chain, &cid, at, 4 * PRICE, cid.home(), 4), at.coin)).unwrap();
+    chain.farm(0);
+    assert_eq!((chain.held(ben.home_of(asset)), chain.held(cid.home_of(asset)), chain.held(at.coin.puzzle_hash)), (5 * SHARE, 4 * SHARE, 11 * SHARE));
+    for who in [&ann, &ben, &cid, &dan] {
+        let seen = who.look(&chain, &text).await;
+        let parts = seen.parts.unwrap().iter().map(|part| (part.amount / SHARE, part.cost / PRICE, part.coin.is_some())).collect::<Vec<_>>();
+        assert_eq!((seen.word, seen.left, parts), (OfferWord::Open, Some(11 * SHARE), vec![(5, 5, std::ptr::eq(who, &ben)), (4, 4, false)]));
+    }
+    // Others buy from it, and the seller finds it with the 24 words alone.
+    assert_eq!(dan.buy(&chain, &text, 2).await.sent.unwrap().after, Some(2));
+    chain.farm(0);
+    let again = ann.again();
+    let found = own_lots(&chain, &again).await.remove(0);
+    assert_eq!((found.word, found.left, found.terms), (OfferWord::Open, Some(9 * SHARE), lot.terms()));
+    let rest = own_coin(&chain, &text).coin;
+    assert!(again.back(&chain, &found.text.unwrap()).await.ok);
+    chain.push(oddly_bought(&chain.drop_waiting().remove(0), rest)).unwrap();
+    chain.farm(0);
+    assert_eq!((ann.word(&chain, &text).await, ben.word(&chain, &text).await), (OfferWord::Back, OfferWord::Back));
+
+    // All that came home is for sale like any other. And who pays for five of
+    // the last three has those three, and the seller has the money.
+    ann.settle(&chain).await;
+    let next = ann.make_lot(&chain, asset, 89, 1).await.text.unwrap();
+    assert_eq!(Lot::read(&next).unwrap().coins.len(), 2, "what lay beside, and the rest");
+    ben.settle(&chain).await;
+    chain.give(ben.home(), 2 * TXCH);
+    assert!(ben.buy(&chain, &next, 86).await.ok);
+    chain.farm(0);
+    let (last, before) = (own_coin(&chain, &next), chain.held(ann.home()));
+    chain.push(by_hand(&chain, &cid, last, 5 * PRICE, cid.home(), 3)).unwrap();
+    chain.farm(0);
+    let seen = ann.look(&chain, &next).await;
+    let part = seen.parts.unwrap().pop().unwrap();
+    assert_eq!((seen.word, seen.left, part.amount, part.cost), (OfferWord::Landing, Some(0), 3 * SHARE, 5 * PRICE));
+    assert_eq!((chain.held(ann.home()) - before, chain.held(cid.home_of(asset)), chain.held(ann.home_of(asset))), (5 * PRICE, 7 * SHARE, 0));
 }
 
 /// ⚛️ A purchase is one: no part of it could be in a block without the rest,
@@ -920,6 +1029,29 @@ async fn one_payment_does_not_buy_two_parts() {
     }
 }
 
+/// `who` pays `price` for what comes out of `at`, with a program that has these
+/// `shares` handed over to the puzzle `to` right away. (Nobody signs for that,
+/// so ours does not.)
+fn by_hand(chain: &Ledger, who: &Player, at: PartialOffer, price: u64, to: Bytes32, shares: u64) -> SpendBundle {
+    let mut ctx = SpendContext::new();
+    // (The library lets nobody pay for more than what is left.)
+    let offer = at.fill(&mut ctx, shares * PRICE).unwrap().offer;
+    let mut spends = Spends::new(who.home());
+    spends.add(chain.give(who.home(), TXCH));
+    let mut pays = RequestedPayments::new();
+    pays.xch.push(at.notarized_payment(&mut ctx, price).unwrap());
+    let mut actions = pays.actions();
+    actions.push(Action::fee(20 * COIN_FEE));
+    let deltas = spends.apply(&mut ctx, &actions).unwrap();
+    let keys = [(who.home(), who.key.public_key().derive_synthetic())].into_iter().collect();
+    spends.finish_with_keys(&mut ctx, &deltas, Relation::AssertConcurrent, &keys).unwrap();
+    let whole = offer.take(sign_spends_of(T11, &[&who.key], ctx.take()).unwrap());
+    told_otherwise(&whole, at.coin, |told| {
+        told.other_asset_amount = price;
+        told.create_coin_rest.as_mut().unwrap().0 = to;
+    })
+}
+
 /// Somebody buys a part and gives it to the lot: it lies where the rest does,
 /// under the same terms. The rest is still what it was, and nobody has
 /// anything of the seller's for it.
@@ -929,20 +1061,9 @@ async fn what_somebody_puts_into_a_lot_is_not_taken_for_the_rest() {
     let text = ann.make_lot(&chain, asset, 20, 1).await.text.unwrap();
     assert!(cid.buy(&chain, &text, 4).await.ok);
     chain.farm(0);
-    let at = own_coin(&chain, &text);
     // ben pays for five, and has them handed over to the lot.
-    let mut ctx = SpendContext::new();
-    let offer = at.fill(&mut ctx, 5 * PRICE).unwrap().offer;
-    let mut spends = Spends::new(ben.home());
-    spends.add(chain.give(ben.home(), TXCH));
-    let mut actions = offer.requested_payments().actions();
-    actions.push(Action::fee(20 * COIN_FEE));
-    let deltas = spends.apply(&mut ctx, &actions).unwrap();
-    let keys = [(ben.home(), ben.key.public_key().derive_synthetic())].into_iter().collect();
-    spends.finish_with_keys(&mut ctx, &deltas, Relation::AssertConcurrent, &keys).unwrap();
-    let whole = offer.take(sign_spends_of(T11, &[&ben.key], ctx.take()).unwrap());
-    let there = at.info.p2_puzzle_hash();
-    chain.push(told_otherwise(&whole, at.coin, |told| told.create_coin_rest.as_mut().unwrap().0 = there)).unwrap();
+    let at = own_coin(&chain, &text);
+    chain.push(by_hand(&chain, &ben, at, 5 * PRICE, at.info.p2_puzzle_hash(), 5)).unwrap();
     chain.farm(0);
     assert_eq!(chain.held(at.coin.puzzle_hash), 16 * SHARE, "the rest, and what ben put there");
     for who in [&ann, &ben, &cid] {

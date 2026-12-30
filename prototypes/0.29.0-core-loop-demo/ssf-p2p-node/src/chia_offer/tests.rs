@@ -1,6 +1,7 @@
 //! Offers between several wallets on a chain that checks them
 //! (`ledger.rs`), and every way to cheat with one that came to mind.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -913,10 +914,17 @@ async fn nobody_in_between_can_help_themselves() {
     }
 }
 
-/// `list` with `change` made to its item `at`…
-fn with_item(ctx: &mut SpendContext, list: NodePtr, at: usize, change: fn(&mut SpendContext, NodePtr) -> NodePtr) -> NodePtr {
+/// `list` with `change` made to one of its items, or to one in that: `way` says
+/// which, from the outside in…
+pub(crate) fn with_item(ctx: &mut SpendContext, list: NodePtr, way: &[usize], change: fn(&mut SpendContext, NodePtr) -> NodePtr) -> NodePtr {
+    let Some((&at, inside)) = way.split_first() else {
+        return change(ctx, list);
+    };
     let (first, rest) = <(NodePtr, NodePtr)>::from_clvm(&**ctx, list).unwrap();
-    let changed = if at == 0 { (change(ctx, first), rest) } else { (first, with_item(ctx, rest, at - 1, change)) };
+    let changed = match at.checked_sub(1) {
+        None => (with_item(ctx, first, inside, change), rest),
+        Some(at) => (first, with_item(ctx, rest, &[&[at], inside].concat(), change)),
+    };
     ctx.alloc(&changed).unwrap()
 }
 
@@ -930,9 +938,14 @@ pub(crate) fn with_more(ctx: &mut SpendContext, list: NodePtr) -> NodePtr {
     ctx.alloc(&(first, rest)).unwrap()
 }
 
-/// More than any number that computers count with.
-fn huge(ctx: &mut SpendContext, _: NodePtr) -> NodePtr {
-    ctx.alloc(&Bytes::new([&[16][..], &[0; 12]].concat())).unwrap()
+/// More than any number that computers count with. It ends as the number does
+/// that was there: of some, a puzzle looks at the last bits only.
+pub(crate) fn huge(ctx: &mut SpendContext, was: NodePtr) -> NodePtr {
+    let last = match ctx.sexp(was) {
+        SExp::Atom => ctx.atom(was).as_ref().last().copied().unwrap_or(0),
+        SExp::Pair(..) => 0,
+    };
+    ctx.alloc(&Bytes::new([&[16][..], &[0; 11], &[last]].concat())).unwrap()
 }
 
 /// `bundle`, where its coin `of` is told something else.
@@ -946,9 +959,12 @@ pub(crate) fn told(bundle: &SpendBundle, of: Coin, change: impl Fn(&mut SpendCon
     bundle
 }
 
-/// What a coin is `told`, written otherwise in one place: for every place, in
-/// some ways each.
-fn otherwise(ctx: &mut SpendContext, told: NodePtr) -> Vec<NodePtr> {
+/// What a coin is `told`, written otherwise in one place: for every place but
+/// `kept`, in some ways each.
+fn otherwise(ctx: &mut SpendContext, told: NodePtr, kept: NodePtr) -> Vec<NodePtr> {
+    if told == kept {
+        return Vec::new();
+    }
     let mut others = vec![NodePtr::NIL, ctx.alloc(&1).unwrap(), huge(ctx, told), with_more(ctx, NodePtr::NIL)];
     match ctx.sexp(told) {
         SExp::Atom => {
@@ -956,21 +972,27 @@ fn otherwise(ctx: &mut SpendContext, told: NodePtr) -> Vec<NodePtr> {
             others.push(ctx.alloc(&Bytes::new(longer)).unwrap());
         }
         SExp::Pair(first, rest) => {
-            others.extend(otherwise(ctx, first).into_iter().map(|first| ctx.new_pair(first, rest).unwrap()));
-            others.extend(otherwise(ctx, rest).into_iter().map(|rest| ctx.new_pair(first, rest).unwrap()));
+            others.extend(otherwise(ctx, first, kept).into_iter().map(|first| ctx.new_pair(first, rest).unwrap()));
+            others.extend(otherwise(ctx, rest, kept).into_iter().map(|rest| ctx.new_pair(first, rest).unwrap()));
         }
     }
     others
 }
 
-/// The ways to write what `bundle` tells its coin `of` that the chain takes,
-/// too, and that spend. (Nobody signs for more of it than one thing, and in
-/// many places no puzzle looks at it.)
+/// The ways to write what `bundle` tells its coin `of`, some units, that the
+/// chain takes, too, and that spend. (Nobody signs for more of it than one
+/// thing, and in many places no puzzle looks at it.)
 pub(crate) fn as_the_chain_takes_it(chain: &Ledger, bundle: &SpendBundle, of: Coin) -> Vec<PuzzleAndSolution> {
     let mut ctx = SpendContext::new();
     let spend = |bundle: &SpendBundle| bundle.coin_spends.iter().find(|spend| spend.coin == of).unwrap().clone();
     let honest = ctx.alloc(&spend(bundle).solution).unwrap();
-    let ways = otherwise(&mut ctx, honest).into_iter().map(|way| ctx.serialize(&way).unwrap()).collect::<Vec<_>>();
+    // The puzzle in there is long, and its hash is in what the owner signed or
+    // in the coin's own puzzle: there can be no other.
+    let ((_, (named, _)), _) = <((NodePtr, (NodePtr, NodePtr)), NodePtr)>::from_clvm(&*ctx, honest).unwrap();
+    let ways = otherwise(&mut ctx, honest, named).into_iter().map(|way| ctx.serialize(&way).unwrap().into_inner()).collect::<BTreeSet<_>>();
+    // (In some places that is what was there before.)
+    let honest = spend(bundle).solution.into_inner();
+    let ways = ways.into_iter().filter(|way| *way != honest).map(chia_protocol::Program::from).collect::<Vec<_>>();
     let bundles = ways.into_iter().map(|way| told(bundle, of, |ctx, _| ctx.alloc(&way).unwrap()));
     bundles.filter(|bundle| chain.judge(bundle).is_ok()).map(|bundle| spend(&bundle)).map(|s| PuzzleAndSolution { puzzle_reveal: s.puzzle_reveal, solution: s.solution }).collect()
 }
@@ -987,7 +1009,7 @@ async fn however_the_buyer_writes_it_a_sale_is_a_sale() {
     let (honest, offered) = (chain.drop_waiting().remove(0), Offered::read(&text).unwrap());
     let lead = offered.lead;
     let ways = as_the_chain_takes_it(&chain, &honest, lead);
-    assert!(ways.len() > 40, "{}", ways.len());
+    assert!(ways.len() > 20, "{}", ways.len());
     for spend in ways {
         let said = (offered.is_sold_by(&spend), sold(lead, &spend, asset), units_of(lead, &spend, asset).unwrap().is_some());
         assert_eq!(said, (true, Some(Sold { units: 3, price: HALF }), true), "{}", hex::encode(spend.solution));
@@ -995,8 +1017,8 @@ async fn however_the_buyer_writes_it_a_sale_is_a_sale() {
 
     // All of it at once: the sum, what the coin is, and more in every list.
     let odd = told(&honest, lead, |ctx, told| {
-        let told = [0, 1, 3, 4].into_iter().fold(told, |told, at| with_item(ctx, told, at, with_more));
-        let told = with_item(ctx, told, 5, huge);
+        let told = [0, 1, 3, 4].into_iter().fold(told, |told, at| with_item(ctx, told, &[at], with_more));
+        let told = with_item(ctx, told, &[5], huge);
         with_more(ctx, told)
     });
     chain.push(odd).unwrap();

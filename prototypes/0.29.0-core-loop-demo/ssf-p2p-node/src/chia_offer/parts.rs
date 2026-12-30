@@ -22,12 +22,17 @@
 use anyhow::{anyhow, bail, ensure, Result};
 use chia_bls::{SecretKey, Signature};
 use chia_protocol::{Bytes32, Coin, CoinSpend, SpendBundle};
-use chia_puzzle_types::DeriveSynthetic;
+use chia_puzzle_types::cat::CatSolution;
+use chia_puzzle_types::standard::StandardSolution;
+use chia_puzzle_types::{CoinProof, DeriveSynthetic, LineageProof};
 use chia_sdk_driver::{
     Action, PartialOffer, PartialOfferAsset, PartialOfferBundle, PartialOfferInfo, Puzzle, SpendContext, SpendWithConditions,
     StandardLayer, PARTIAL_OFFER_HINT_PUZZLE_HASH,
 };
-use chia_sdk_types::{Condition, Conditions};
+use chia_sdk_types::puzzles::P2OneOfManySolution;
+use chia_sdk_types::{Condition, Conditions, MerkleProof};
+use clvm_traits::{clvm_list, FromClvm};
+use clvmr::NodePtr;
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
@@ -133,14 +138,38 @@ fn ensure_parts(info: &PartialOfferInfo, give: Side, want: Side, least: u64) -> 
 }
 
 /// What the spend `spend` of `coin` bought, if that was a lot's own coin,
-/// anybody's: the coin as the puzzle has it, and what was paid. (The seller's
-/// taking it back buys nothing.)
+/// anybody's: the coin as the puzzle has it, and what was paid. None: its
+/// seller took it back. `Err` for any other coin.
+///
+/// Nobody signs for what such a coin is told: whoever buys writes it. So only
+/// that is read which the puzzles look at (as in `plain_spend`), and handed on
+/// to the library as it would have written it.
 fn purchase(coin: Coin, spend: &PuzzleAndSolution) -> Result<Option<(PartialOffer, u64)>> {
     let mut ctx = SpendContext::new();
-    let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal)?, ctx.alloc(&spend.solution)?);
+    let (reveal, told) = (ctx.alloc(&spend.puzzle_reveal)?, ctx.alloc(&spend.solution)?);
     let puzzle = Puzzle::parse(&ctx, reveal);
     ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == coin.puzzle_hash, "that is the spend of another coin");
-    Ok(PartialOffer::parse(&ctx, coin, puzzle, solution, Some(PartialOfferAsset::Xch))?)
+    // What the units' own puzzle passes on: a proof, which of the lot's two
+    // puzzles it is, and what that one is told. For a sale that is which coin
+    // it is, and then the price.
+    let ((_, (of_two, (told, _))), _) = <((NodePtr, (NodePtr, (NodePtr, NodePtr))), NodePtr)>::from_clvm(&*ctx, told)?;
+    let (_, (price, _)) = <(NodePtr, (NodePtr, NodePtr))>::from_clvm(&*ctx, told)?;
+    let told = clvm_list!(proof_of(coin), price, (), ());
+    let told = P2OneOfManySolution::new(MerkleProof::new(0, Vec::new()), of_two, told);
+    let told = ctx.alloc(&by_itself(coin, None, told))?;
+    Ok(PartialOffer::parse(&ctx, coin, puzzle, told, Some(PartialOfferAsset::Xch))?)
+}
+
+/// What a coin of units is told that is spent with no others beside it: `proof`,
+/// where it came from, and `told` for its inner puzzle.
+fn by_itself<T>(coin: Coin, proof: Option<LineageProof>, told: T) -> CatSolution<T> {
+    let (prev_coin_id, next_coin_proof) = (coin.coin_id(), proof_of(coin));
+    CatSolution { inner_puzzle_solution: told, lineage_proof: proof, prev_coin_id, this_coin_info: coin, next_coin_proof, prev_subtotal: 0, extra_delta: 0 }
+}
+
+/// `coin`, as something is told of it that nobody checks here.
+fn proof_of(coin: Coin) -> CoinProof {
+    CoinProof { parent_coin_info: coin.parent_coin_info, inner_puzzle_hash: coin.puzzle_hash, amount: coin.amount }
 }
 
 /// The coin of a lot that the spend `spend` of `coin` bought from, if it was
@@ -157,6 +186,12 @@ pub(super) fn own_coin(coin: Coin, spend: &PuzzleAndSolution) -> Option<PartialO
 pub(super) fn written_again(first: &PartialOffer, lead: Coin, spend: &PuzzleAndSolution) -> Result<String> {
     let mut ctx = SpendContext::new();
     let sellers = CoinSpend::new(lead, spend.puzzle_reveal.clone(), spend.solution.clone());
+    // (Whoever bought first wrote that as well, see `purchase`.)
+    let signed = plain_spend(&mut ctx, &sellers)?.signed;
+    let told = ctx.alloc(&spend.solution)?;
+    let (_, (proof, _)) = <(NodePtr, (Option<LineageProof>, NodePtr))>::from_clvm(&*ctx, told)?;
+    let told = by_itself(lead, proof, StandardSolution { original_public_key: None, delegated_puzzle: signed, solution: () });
+    let sellers = CoinSpend::new(lead, spend.puzzle_reveal.clone(), ctx.serialize(&told)?);
     let unsigned = SpendBundle::new(vec![sellers], Signature::default());
     let bundle = PartialOfferBundle::from_maker_spend_bundle(&mut ctx, unsigned, first.info)?.to_spend_bundle(&mut ctx)?;
     text::written(&bundle, text::PARTS)
