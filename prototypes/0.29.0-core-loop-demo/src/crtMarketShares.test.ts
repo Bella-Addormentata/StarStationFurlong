@@ -580,8 +580,11 @@ describe('at their desks', () => {
     expect(ann.buttons()).toContain('LIST THEM');
     expect(sees(ann)).not.toContain('SPLASH PROGRAM');
     await ann.does('SHOW OUTSIDE THE GAME');
+    const brought = vi.spyOn(FakeElement.prototype, 'scrollIntoView');
     expect(await ann.does('LIST THEM')).toMatch(/YOUR SPLASH PROGRAM TELLS OTHERS OUTSIDE OF THE GAME, TOO: WHOEVER HEARS OF IT THERE CAN BUY WITH ANY WALLET\. \/ YES, SELL THEM$/);
-    const open = 'SHARES OF COMPANIES: / 5 SHARES FOR 0.1 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT ';
+    // (That can be long. Its button is where they see it, all the same.)
+    expect(brought.mock.contexts.map((one) => (one as FakeElement).textContent)).toEqual(['YES, SELL THEM']);
+    const open = 'SHARES OF COMPANIES: / 5 SHARES FOR 0.1 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT · ';
     expect(await ann.does('YES, SELL THEM')).toMatch(/NOBODY OUTSIDE HEARS OF IT NOW: NO SPLASH PROGRAM ANSWERS ON THIS COMPUTER\. \/ TAKE BACK \/ NO LONGER SHOW OUTSIDE$/);
     // They start one, and it finds others.
     const splash: Splash = { port: 4000, peers: 0 };

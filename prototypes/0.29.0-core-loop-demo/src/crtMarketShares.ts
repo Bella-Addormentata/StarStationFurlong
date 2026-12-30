@@ -148,6 +148,7 @@ function asker(words: string, yes: string, begin: () => Promise<Move>, { refresh
       if (move.isDone) done?.(move);
     }
     refresh();
+    if (sure) box.scrollIntoView({ block: 'nearest' }); // (on a small screen the question pushes it off the end)
   };
   const box = button(words, () => void (sure ? run(sure, 'ONE MOMENT...') : run(begin, 'ASKING YOUR NODE...')));
   const say = el('div', 'crtk-say');
@@ -545,7 +546,7 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
         const canShow = canGo(one, now) && !one.back;
         const isShown = canShow && one.outside === true;
         if (isShown) splashNow(now); // (so that it is no old word)
-        write(sub, `${titleWords(one)} · ${dealSays(one, now)}${isShown ? ` ${toldWords(shownOutside(one.text), now)}` : ''}`);
+        write(sub, `${titleWords(one)} · ${dealSays(one, now)}${isShown ? ` · ${toldWords(shownOutside(one.text), now)}` : ''}`);
         if (!canTakeBack(one, now)) taking.forget(); // (the line above says what comes of it)
         if (!canShow || isShown) showing.forget();
         for (const button of [taking, showing]) button.show();
