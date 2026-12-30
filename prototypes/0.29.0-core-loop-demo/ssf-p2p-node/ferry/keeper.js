@@ -7078,153 +7078,6 @@ ${err.toString()}`);
   }
   glo[importIdentifier] = true;
 
-  // src/hash53.ts
-  function hash53(str) {
-    let h1 = 3735928559;
-    let h2 = 1103547991;
-    for (let i = 0; i < str.length; i++) {
-      const ch = str.charCodeAt(i);
-      h1 = Math.imul(h1 ^ ch, 2654435761);
-      h2 = Math.imul(h2 ^ ch, 1597334677);
-    }
-    h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
-    h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
-    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
-  }
-
-  // src/ore.ts
-  var ORES = [
-    { kind: "iron", name: "iron ore", color: 16742958, css: "#ff9a52", site: "ring" },
-    { kind: "silica", name: "silica", color: 10479871, css: "#aeeaff", site: "ring" },
-    { kind: "copper", name: "copper ore", color: 3133580, css: "#5fdca6", site: "ring" },
-    { kind: "anorthite", name: "anorthite", color: 11832575, css: "#cdb4ff", site: "moon" },
-    { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" }
-  ];
-  function noOre() {
-    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0 };
-  }
-  function eachOre(of) {
-    const out = noOre();
-    for (const { kind } of ORES) out[kind] = of(kind);
-    return out;
-  }
-  function joined(a, b, join) {
-    const out = { ...a };
-    for (const [kind, n] of Object.entries(b)) out[kind] = join(out[kind] ?? 0, n);
-    return out;
-  }
-  function mostOre(a, b) {
-    return joined(a, b, Math.max);
-  }
-  function moreOre(a, b) {
-    return joined(a, b, (n, more) => n + more);
-  }
-  function lessOre(a, b) {
-    return joined(a, b, (n, less) => Math.max(0, n - less));
-  }
-  function leastOre(a, b) {
-    return lessOre(a, lessOre(a, b));
-  }
-  function oreTotal(ore) {
-    return Object.values(ore).reduce((sum, n) => sum + n, 0);
-  }
-  var MAX_COUNT = 1e6;
-  function asOreCount(value, most = MAX_COUNT) {
-    if (typeof value !== "object" || value === null) return null;
-    const counts = Object.entries(value).slice(0, 16).filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= most);
-    return { ...noOre(), ...Object.fromEntries(counts) };
-  }
-
-  // src/peerName.ts
-  function peerName(value, most, fallback) {
-    if (typeof value !== "string") return fallback;
-    const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
-    return [...line].slice(0, most).join("").trim() || fallback;
-  }
-
-  // src/crates.ts
-  var CRATE_LIMIT = 50;
-  var MAX_NAMED = 8;
-  var MOST_CRATED = 1e6;
-  var MAX_NAME = 24;
-  var MAX_COMPANY = 48;
-  var MAX_PLACE = 64;
-  var isCrate = (id2) => id2.startsWith("crate-");
-  var isCan = (id2) => id2.startsWith("can-");
-  var isSack = (id2) => id2.startsWith("sack-");
-  var isDrawer = (id2) => id2.startsWith("drawer-");
-  var isTrunk = (id2) => id2.startsWith("trunk-");
-  var isShare = (id2) => id2.startsWith("share-");
-  var isPay = (id2) => id2.startsWith("pay-");
-  var isSwap = (id2) => id2.startsWith("swap-");
-  var isTill = (id2) => id2.startsWith("sale-");
-  var isMat = (id2) => id2.startsWith("mat-");
-  var isPiece = (id2) => isCrate(id2) || isCan(id2) || isSack(id2);
-  var payIdOf = (room2, key) => `pay-${hash53(JSON.stringify([room2, key]))}`;
-  var bunkOf = (berth) => berth.slice(0, -2);
-  var counted = (into, out, tally) => ({ in: into, out, ...tally > 0 && { tally } });
-  var noCount = () => counted(noOre(), noOre(), 0);
-  var moreCount = (a, b) => counted(moreOre(a.in, b.in), moreOre(a.out, b.out), (a.tally ?? 0) + (b.tally ?? 0));
-  function inCrate(counts) {
-    const all2 = (way) => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
-    const [into, out] = [all2("in"), all2("out")];
-    return { ore: lessOre(into, out), owes: lessOre(out, into) };
-  }
-  function boxOf({ label: { holds }, ore }) {
-    return holds && oreTotal(ore) >= holds.units ? holds : null;
-  }
-  function mayOpen({ by, opens }, key) {
-    return by.key === key || opens === "all" || opens.some((one) => one.key === key);
-  }
-  var asNamed = (value) => calledUpTo(MAX_NAME, value);
-  function calledUpTo(most, value) {
-    const { key, name } = value ?? {};
-    return typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, "Somebody") } : null;
-  }
-  var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[01]$/.test(value);
-  var isTurn = (value) => Number.isSafeInteger(value) && value > 0;
-  var asOpens = (value) => value === "all" ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  var isId = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
-  var isTime = (value) => Number.isFinite(value);
-  function asHolds(value) {
-    const { kind, units } = value ?? {};
-    return typeof kind === "string" && /^[\w-]{1,64}$/.test(kind) && Number.isInteger(units) && units > 0 && units <= CRATE_LIMIT ? { kind, units } : null;
-  }
-  function asSent(value) {
-    const { station, room: room2, name, at, again, list } = value ?? {};
-    return isId(station) && isId(room2) && isTime(at) ? { station, room: room2, name: peerName(name, MAX_PLACE, "a station"), at, ...isTurn(again) && { again }, ...isChoice(list) && { list: { on: list.on, at: list.at } } } : null;
-  }
-  var isChoice = (value) => typeof value?.on === "boolean" && isTime(value.at);
-  function asPaid(value) {
-    const { who, ore } = value ?? {};
-    const [named, got] = [asNamed(who), asOreCount(ore, CRATE_LIMIT)];
-    return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
-  }
-  function asCrateLabel(value) {
-    const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds } = value ?? {};
-    const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
-    if (!owner || !isTime(at)) return null;
-    const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
-    return {
-      by: owner,
-      at,
-      opens: co === true ? [] : asOpens(opens),
-      ...isBerth(berth) && { berth },
-      ...isTurn(turn) && { turn },
-      ...sent && { to: sent },
-      ...brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay },
-      ...got && { paid: got },
-      ...left === true && { left },
-      ...co === true && { co },
-      ...boxed && { holds: boxed }
-    };
-  }
-  function asCrateCount(value) {
-    const count = value;
-    const [into, out] = [asOreCount(count?.in, Number.MAX_SAFE_INTEGER), asOreCount(count?.out, Number.MAX_SAFE_INTEGER)];
-    return into && out ? counted(into, out, Number.isSafeInteger(count?.tally) ? count.tally : 0) : null;
-  }
-
   // src/hullSection.ts
   var EQUAL_LENGTH_RUN_FRACTION = 1 / (2 + Math.SQRT2);
   var DEFAULT_WALL_HEIGHT = 4;
@@ -11512,12 +11365,12 @@ ${err.toString()}`);
 
   // src/labor.ts
   var MAX_ID = 128;
-  var isId2 = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
-  var isTime2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  var isId = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
+  var isTime = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   function isLabor(v) {
     if (typeof v !== "object" || v === null) return false;
     const w = v;
-    return isId2(w.roomId, 2 * MAX_ID) && isId2(w.dockId) && isTime2(w.startedAt) && isTime2(w.ms) && isTime2(w.asOf) && w.ms <= w.asOf - w.startedAt && typeof w.working === "boolean";
+    return isId(w.roomId, 2 * MAX_ID) && isId(w.dockId) && isTime(w.startedAt) && isTime(w.ms) && isTime(w.asOf) && w.ms <= w.asOf - w.startedAt && typeof w.working === "boolean";
   }
 
   // src/moduleBuild.ts
@@ -11596,6 +11449,49 @@ ${err.toString()}`);
     return a.startedAt - b.startedAt || (x < y ? -1 : x > y ? 1 : 0);
   }
 
+  // src/ore.ts
+  var ORES = [
+    { kind: "iron", name: "iron ore", color: 16742958, css: "#ff9a52", site: "ring" },
+    { kind: "silica", name: "silica", color: 10479871, css: "#aeeaff", site: "ring" },
+    { kind: "copper", name: "copper ore", color: 3133580, css: "#5fdca6", site: "ring" },
+    { kind: "anorthite", name: "anorthite", color: 11832575, css: "#cdb4ff", site: "moon" },
+    { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" }
+  ];
+  function noOre() {
+    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0 };
+  }
+  function eachOre(of) {
+    const out = noOre();
+    for (const { kind } of ORES) out[kind] = of(kind);
+    return out;
+  }
+  function joined(a, b, join) {
+    const out = { ...a };
+    for (const [kind, n] of Object.entries(b)) out[kind] = join(out[kind] ?? 0, n);
+    return out;
+  }
+  function mostOre(a, b) {
+    return joined(a, b, Math.max);
+  }
+  function moreOre(a, b) {
+    return joined(a, b, (n, more) => n + more);
+  }
+  function lessOre(a, b) {
+    return joined(a, b, (n, less) => Math.max(0, n - less));
+  }
+  function leastOre(a, b) {
+    return lessOre(a, lessOre(a, b));
+  }
+  function oreTotal(ore) {
+    return Object.values(ore).reduce((sum, n) => sum + n, 0);
+  }
+  var MAX_COUNT = 1e6;
+  function asOreCount(value, most = MAX_COUNT) {
+    if (typeof value !== "object" || value === null) return null;
+    const counts = Object.entries(value).slice(0, 16).filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= most);
+    return { ...noOre(), ...Object.fromEntries(counts) };
+  }
+
   // src/cargo.ts
   var PARTS = {
     beam: { kind: "beam", css: "#a9b8c8" },
@@ -11611,6 +11507,113 @@ ${err.toString()}`);
   var partsIn = (cargo) => eachKind((part) => unitsOf(cargo, PARTS[part].kind));
   function asCargo(parts) {
     return { ...noOre(), ...Object.fromEntries(MATERIALS.map(({ kind }) => [PARTS[kind].kind, parts[kind]])) };
+  }
+
+  // src/hash53.ts
+  function hash53(str) {
+    let h1 = 3735928559;
+    let h2 = 1103547991;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
+    h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
+  }
+
+  // src/peerName.ts
+  function peerName(value, most, fallback) {
+    if (typeof value !== "string") return fallback;
+    const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
+    return [...line].slice(0, most).join("").trim() || fallback;
+  }
+
+  // src/crates.ts
+  var CRATE_LIMIT = 50;
+  var MAX_NAMED = 8;
+  var MOST_CRATED = 1e6;
+  var MAX_NAME = 24;
+  var MAX_COMPANY = 48;
+  var MAX_PLACE = 64;
+  var isCrate = (id2) => id2.startsWith("crate-");
+  var isCan = (id2) => id2.startsWith("can-");
+  var isSack = (id2) => id2.startsWith("sack-");
+  var isDrawer = (id2) => id2.startsWith("drawer-");
+  var isTrunk = (id2) => id2.startsWith("trunk-");
+  var isShare = (id2) => id2.startsWith("share-");
+  var isPay = (id2) => id2.startsWith("pay-");
+  var isSwap = (id2) => id2.startsWith("swap-");
+  var isTill = (id2) => id2.startsWith("sale-");
+  var isMat = (id2) => id2.startsWith("mat-");
+  var isPiece = (id2) => isCrate(id2) || isCan(id2) || isSack(id2);
+  var payIdOf = (room2, key) => `pay-${hash53(JSON.stringify([room2, key]))}`;
+  var bunkOf = (berth) => berth.slice(0, -2);
+  var counted = (into, out, tally) => ({ in: into, out, ...tally > 0 && { tally } });
+  var noCount = () => counted(noOre(), noOre(), 0);
+  var moreCount = (a, b) => counted(moreOre(a.in, b.in), moreOre(a.out, b.out), (a.tally ?? 0) + (b.tally ?? 0));
+  function inCrate(counts) {
+    const all2 = (way) => counts.reduce((sum, count) => moreOre(sum, count[way]), noOre());
+    const [into, out] = [all2("in"), all2("out")];
+    return { ore: lessOre(into, out), owes: lessOre(out, into) };
+  }
+  function boxOf({ label: { holds }, ore }) {
+    const parts = holds && asCargo(holds.parts);
+    return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
+  }
+  function mayOpen({ by, opens }, key) {
+    return by.key === key || opens === "all" || opens.some((one) => one.key === key);
+  }
+  var asNamed = (value) => calledUpTo(MAX_NAME, value);
+  function calledUpTo(most, value) {
+    const { key, name } = value ?? {};
+    return typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, "Somebody") } : null;
+  }
+  var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[01]$/.test(value);
+  var isTurn = (value) => Number.isSafeInteger(value) && value > 0;
+  var asOpens = (value) => value === "all" ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
+  var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
+  var isTime2 = (value) => Number.isFinite(value);
+  function asHolds(value) {
+    const { kind, parts } = value ?? {};
+    if (typeof kind !== "string" || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
+    const units = oreTotal(asCargo(parts));
+    return units > 0 && units <= CRATE_LIMIT ? { kind, parts } : null;
+  }
+  function asSent(value) {
+    const { station, room: room2, name, at, again, list } = value ?? {};
+    return isId2(station) && isId2(room2) && isTime2(at) ? { station, room: room2, name: peerName(name, MAX_PLACE, "a station"), at, ...isTurn(again) && { again }, ...isChoice(list) && { list: { on: list.on, at: list.at } } } : null;
+  }
+  var isChoice = (value) => typeof value?.on === "boolean" && isTime2(value.at);
+  function asPaid(value) {
+    const { who, ore } = value ?? {};
+    const [named, got] = [asNamed(who), asOreCount(ore, CRATE_LIMIT)];
+    return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
+  }
+  function asCrateLabel(value) {
+    const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds } = value ?? {};
+    const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
+    if (!owner || !isTime2(at)) return null;
+    const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
+    return {
+      by: owner,
+      at,
+      opens: co === true ? [] : asOpens(opens),
+      ...isBerth(berth) && { berth },
+      ...isTurn(turn) && { turn },
+      ...sent && { to: sent },
+      ...brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay },
+      ...got && { paid: got },
+      ...left === true && { left },
+      ...co === true && { co },
+      ...boxed && { holds: boxed }
+    };
+  }
+  function asCrateCount(value) {
+    const count = value;
+    const [into, out] = [asOreCount(count?.in, Number.MAX_SAFE_INTEGER), asOreCount(count?.out, Number.MAX_SAFE_INTEGER)];
+    return into && out ? counted(into, out, Number.isSafeInteger(count?.tally) ? count.tally : 0) : null;
   }
 
   // src/oreRocks.ts

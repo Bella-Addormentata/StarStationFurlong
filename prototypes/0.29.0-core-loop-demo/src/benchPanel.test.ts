@@ -25,7 +25,7 @@ describe('what can be made at a bench', () => {
     expect(words()).toMatch(/^🛠️ WORKBENCH It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min A robot lives and charges there. 🔩 2/2 steel beams');
-    expect(words()).toMatch(/ORE CUTTER · 8 min .* 0\/1 insulation blanket · .* 0\/6 copper pipes/);
+    expect(words()).toMatch(/ORE CUTTER · 8 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
     expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench']);
     expect(buttons({ at: { room: mats({ beam: 3 }), crates: noMaterials() } })).toEqual([]);
     // The workshop makes the first workbench.
@@ -51,6 +51,7 @@ describe('what is being made', () => {
     const own = job('workbench', 2);
     expect(words({ own })).toMatch(/^🛠️ WORKBENCH YOU ARE MAKING A WORKBENCH · 50% ✓ CUT TO SIZE done ▸ PUT TOGETHER 50% · INTO ITS BOX 🔨 You are at work on it: 2 min to go, for as long as you stay here\. A robot in this room that is set to Construction helps you/);
     expect(words({ own: { ...own, crew: ['dock'] }, robots: 1 })).toContain('at work on it with a robot: 1 min to go, for as long as you stay here. You can leave it to them, too.');
+    expect([words({ own: { ...own, hands: 1 } }).includes('at work on it: 2 min'), words({ own: { ...own, hands: 2 } }).includes('at work on it with another player: 1 min to go'), words({ own: { ...job('ore-cutter', 0), hands: 3, crew: ['dock'] }, robots: 1 }).includes('at work on it with 2 other players and a robot: 2 min to go')]).toEqual([true, true, true]);
     expect(words({ own, robots: 2 })).toContain('The robots here are busy with something older.');
     expect([buttons({ own }), words({ own, sure: true }).includes('PRESS AGAIN: THE WORK IS LOST, THE MATERIALS COME BACK IN A CRATE')]).toEqual([['off'], true]);
     const done = job('workbench', 4, { state: 'built' });

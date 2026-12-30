@@ -22,7 +22,7 @@
  */
 
 import * as THREE from 'three';
-import { crateToFill, ownMake } from './benchHere';
+import { crateToFill } from './benchHere';
 import { workingAt, type BenchUIDeps } from './benchUI';
 import { asCargo, partsIn } from './cargo';
 import { CRATE_LIMIT } from './crates';
@@ -36,7 +36,7 @@ import { INK } from './machineScreen';
 import type { MachineScreen } from './machineScreen';
 import { materialList, noMaterials, stillShort } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { addMaterials, buildRoomId, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { addMaterials, buildRoomId, makeBuilds, readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
 import { oreList, oreTotal } from './ore';
 import { makeInto, readPack, spendOre, subscribePack, withPack } from './orePack';
 import { noteGiven } from './warehouseHere';
@@ -59,6 +59,7 @@ export interface WorkshopUIDeps {
 }
 
 const FLASH_S = 3;
+const BENCH_PANEL = 'device-workshop-bench';
 const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 /** Press a button: ore out of the pack, materials into the room, or into a crate of
@@ -119,7 +120,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
   const showBench = (open: boolean): void => {
     if (open === (panel !== null) || !layer) return;
     if (open) {
-      panel = createMachinePanel({ id: 'device-workshop-bench', ...bench.panel });
+      panel = createMachinePanel({ id: BENCH_PANEL, ...bench.panel });
       panel.mount(layer);
     } else {
       bench.leave();
@@ -127,6 +128,7 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
       panel = null;
     }
   };
+  const inPanel = (): HTMLElement | null => document.getElementById(BENCH_PANEL);
   /** The building materials that are where that goes. */
   const stockThere = () => {
     if (to === 'room') return readRoomBuilds().stock;
@@ -161,8 +163,13 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     return at ? workshopButtonAt(buttonsNow(), at.x, at.y) : undefined;
   };
 
-  const press = async (act: WorkshopAct): Promise<void> => {
-    if (act === 'bench') return showBench(panel === null);
+  const press = async (act: WorkshopAct, byKey = false): Promise<void> => {
+    if (act === 'bench') {
+      showBench(panel === null);
+      // (The arrow keys lead back to the screen.)
+      if (byKey) inPanel()?.querySelector('button')?.focus({ preventScroll: true });
+      return;
+    }
     if (act === 'to') {
       to = to === 'room' ? 'crate' : 'room';
       return paint();
@@ -198,10 +205,11 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.getElementById('spacephone-container')?.classList.contains('active')) return;
     const target = e.target as HTMLElement | null;
-    if (target !== capture && target !== document.body && target !== null) return;
+    if (NAV[e.key] && inPanel()?.contains(target)) capture?.focus({ preventScroll: true });
+    else if (target !== capture && target !== document.body && target !== null) return;
     if (NAV[e.key]) focus = workshopNav(buttonsNow(), focus, NAV[e.key]);
     else if ((e.key === 'Enter' || e.key === ' ') && focus) {
-      if (!e.repeat) void press(focus);
+      if (!e.repeat) void press(focus, true);
     } else return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -232,8 +240,8 @@ export function createWorkshopUI(deps: WorkshopUIDeps): DeviceUI {
       window.addEventListener('keydown', onKey, true);
       stops = [subscribePack(paint), subscribeModuleBuilds(paint), subscribeCrates(paint)];
       layer = host;
-      // (Whoever has begun something is back at work on it.)
-      showBench(ownMake(deps.itemId) !== null);
+      // (Whoever has begun something is back at work on it, and others see that there is something to help with.)
+      showBench(makeBuilds(deps.itemId).length > 0);
       paint();
     },
 

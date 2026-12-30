@@ -61,8 +61,8 @@ const minutes = (hours: number): string => `${Math.max(1, Math.ceil(laborMsFor(h
 function needsLine(needs: Materials, have: Materials): string {
   return panelLine(MATERIALS.filter(({ kind }) => needs[kind] > 0).map(({ kind, icon, one, many }) => {
     const enough = have[kind] >= needs[kind];
-    return `<span title="${esc(many)}" style="white-space:nowrap; color:${enough ? '#2fe6a0' : '#ff8a50'};">${icon} ${Math.min(have[kind], needs[kind])}/${needs[kind]} ${esc(needs[kind] === 1 ? one : many)}</span>`;
-  }).join(' · '));
+    return `<span title="${esc(many)}" style="display:inline-block; margin-right:14px; white-space:nowrap; color:${enough ? '#2fe6a0' : '#ff8a50'};">${icon} ${Math.min(have[kind], needs[kind])}/${needs[kind]} ${esc(needs[kind] === 1 ? one : many)}</span>`;
+  }).join(' '));
 }
 
 function recipeCard(recipe: BenchRecipe, at: AtBench): string {
@@ -93,10 +93,12 @@ function stepsPart({ record, progress: { step, part } }: ModuleBuild<MakeBuild>)
   }).join('');
 }
 
-/** How long it is until it is done, with the player at it and these robots. */
-const leftLine = ({ record, hours, crew }: ModuleBuild<MakeBuild>, robots: number): string => {
-  const at = `${crew.length > 0 ? ` with ${crew.length === 1 ? 'a robot' : `${crew.length} robots`}` : ''}`;
-  return panelLine(`🔨 You are at work on it${at}: ${minutes(Math.max(0, totalHours(record.steps) - hours) / (1 + crew.length))} to go, for as long as you stay here.`, PANEL_GOOD)
+/** How long it is until it is done, with the player at it, these robots, and whoever else lends a hand. */
+const leftLine = ({ record, hours, crew, hands = 0 }: ModuleBuild<MakeBuild>, robots: number): string => {
+  const helpers = Math.max(0, hands - 1);
+  const all = [helpers > 0 && (helpers === 1 ? 'another player' : `${helpers} other players`), crew.length > 0 && (crew.length === 1 ? 'a robot' : `${crew.length} robots`)].filter(Boolean);
+  const at = all.length > 0 ? ` with ${all.join(' and ')}` : '';
+  return panelLine(`🔨 You are at work on it${at}: ${minutes(Math.max(0, totalHours(record.steps) - hours) / (1 + helpers + crew.length))} to go, for as long as you stay here.`, PANEL_GOOD)
     + panelLine(robots === 0 ? 'A robot in this room that is set to Construction helps you, and goes on when you leave.' : crew.length === 0 ? 'The robots here are busy with something older.' : 'You can leave it to them, too.');
 };
 

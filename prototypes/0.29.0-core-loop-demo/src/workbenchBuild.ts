@@ -81,7 +81,7 @@ export function buildWorkbench({ itemId, m, flat, place, attach }: BuildCtx): vo
       ...[-1, 1].map((s) => new THREE.TorusGeometry(0.032 * size, 0.012, 6, 14, s > 0 ? Math.PI * 1.5 : Math.PI * 2).rotateZ(s > 0 ? Math.PI * 0.75 : 0).translate(x, TOP + 0.42 + s * 0.17 * size, wall)),
     ];
   })), bright(), 0, 0, 0);
-  place(boxes([[0.028, 0.3, 0.024, 0.34, TOP + 0.38, wall], [0.028, 0.12, 0.024, -0.29, TOP + 0.29, wall]]), m(0xb5793c, 0.8, 0), 0, 0, 0);
+  place(boxes([[0.028, 0.3, 0.024, 0.34, TOP + 0.38, wall], [0.03, 0.13, 0.026, -0.252, TOP + 0.29, wall]]), m(0xb5793c, 0.8, 0), 0, 0, 0);
   place(boxes([[0.13, 0.06, 0.05, 0.34, TOP + 0.54, wall - 0.01], [0.36, 0.09, 0.008, -0.06, TOP + 0.3, wall]]), bright(), 0, 0, 0);
   place(mergeGeometries([0, 1, 2, 3].flatMap((i) => [new THREE.CylinderGeometry(0.008, 0.008, 0.16, 6).translate(-0.46 - i * 0.1, TOP + 0.5, wall)])), bright(), 0, 0, 0);
   place(mergeGeometries([0, 1, 2, 3].map((i) => new THREE.CylinderGeometry(0.02, 0.017, 0.11, 8).translate(-0.46 - i * 0.1, TOP + 0.62, wall))), m(0xe8760a, 0.5, 0.2), 0, 0, 0);

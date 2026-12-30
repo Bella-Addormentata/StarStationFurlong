@@ -42,3 +42,10 @@
   * Players can expand their known recipes through station libraries (limited public selection), paid classes, or purchased Recipe Books.
   * Reading Recipe Books can be done as an AFK activity.
   * Practicing crafting should raise crafting skill level over time and reduce the chance of failed combines.
+
+* What Is Built, and What the Owner Decided
+  * Two benches so far. The WORKSHOP makes building materials out of ore, at once. The WORKBENCH ([#603](https://github.com/Bella-Addormentata/StarStationFurlong/pull/603)) makes machines out of building materials, which takes minutes of work by players and robots, and they come out in a box that can be carried, sent and given away.
+  * Nothing ever fails (the owner, 2026-12-29). This replaces "the chance of failed combines" above.
+  * Instead, what a beginner makes may come out broken: it does nothing until it is repaired, with more materials or by a master (the owner, 2026-12-29: "the output is still somewhat salvageable"). Planned with the skills, not built yet.
+  * No recipe is locked or has to be discovered yet: a bench shows all that can be made at it.
+  * Planned next: skills that grow with what a player makes; cotton as a greenhouse crop that takes CO₂ out of the station's tanks, a KNITTING MACHINE for fabric and a SEWING BENCH; tools; an ELECTRONICS BENCH.
