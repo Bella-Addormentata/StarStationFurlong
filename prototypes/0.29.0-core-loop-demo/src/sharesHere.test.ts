@@ -363,6 +363,20 @@ describe('shares that go in parts', () => {
     expect([news(ben), stand(ben)]).toEqual([['📜 Somebody bought your 8 shares of Acme for 0.16 TXCH. The test coins are in your wallet.'], ['sells 8: done']]);
   });
 
+  it('are counted right where another program bought parts of a share', async () => {
+    await lot();
+    const [{ text, give }] = [...chain.offers.values()];
+    for (let i = 0; i < 3; i += 1) {
+      expect(chain.trade('Cid', { op: 'take', text, give: { ...give, amount: 4_100 }, want: { amount: 82_000_000_000 }, fee: 1e9 }).ok).toBe(true);
+      chain.block();
+    }
+    chain.block(8);
+    await skip(2 * MINUTE);
+    await live([ann, dee], 5);
+    expect(news(ann)).toEqual(['📜 12.3 of your 20 shares of Acme were bought in 3 parts for 0.246 TXCH. The test coins are in your wallet.']);
+    expect([left(dee), await some(dee, 4)]).toEqual([[[7.7, 20, 4]], ['', 'You can buy all 7.7 of them, and no fewer.', false]]);
+  });
+
   it('go to whoever is first, and the other one pays nothing, and can have others at once', async () => {
     await lot();
     const had = coinsOf(cid);
@@ -1079,6 +1093,42 @@ describe('what else a page asks for', () => {
     chain.instead.set('sales', [{ ok: true, height: 7, sales: [], more: 'there are more' }]);
     await look(() => ann.as(({ market }) => market.pastSales('ee')), 2);
     expect(ann.as(({ market }) => market.pastSales('ee'))).toMatchObject({ sales: [], isMore: true });
+  });
+
+  it('is no old count of what is in the wallet, once anything of theirs was for sale or bought since', async () => {
+    const free = (): number | undefined => ann.as(({ market }) => market.sharesStock()?.map((one) => one.free)[0]);
+    await look(free);
+    expect(free()).toBe(60_000);
+    // They look at something else for some minutes, and come back.
+    await live([], 5 * 60);
+    expect(free()).toBe(60_000);
+    await live([], 5);
+    await sells(ann, 20);
+    expect(free()).toBeUndefined();
+    await look(free);
+    expect(free()).toBe(40_000);
+    // As long as they look at it, it stays until there is another count, and that comes at once.
+    await sells(ann, 5);
+    expect(free()).toBe(40_000);
+    await look(free);
+    expect(free()).toBe(35_000);
+    // Somebody buys them, and Ann hears of it on another page.
+    await finds();
+    expect((await buys(dee))[2]).toBe(true);
+    await blocks([ann, dee], 8);
+    expect(news(ann)).toHaveLength(1);
+    expect(free()).toBeUndefined();
+    // What is sold while the node is still counting makes that an old count, too.
+    const node = chain.lane('Ann');
+    ann.as(({ shares }) => shares.setSharesLane(async (asked) => {
+      const says = await node(asked);
+      await new Promise<void>((done) => setTimeout(done, 5_000));
+      return says;
+    }));
+    await look(free, 3);
+    await sells(ann, 1);
+    await look(free, 12);
+    expect(free()).toBe(34_000);
   });
 
   it('comes with the reason why there is none, for as long as that is so', async () => {

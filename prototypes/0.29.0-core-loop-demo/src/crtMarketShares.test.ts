@@ -80,6 +80,7 @@ describe('what is said of shares', () => {
     };
     expect(sold({ left: 20, apart: undefined })).toEqual(['OPEN', '3 DAYS LEFT']);
     expect(sold({})).toEqual(['PARTLY SOLD', 'SOLD: 12 OF 20. THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. 3 DAYS LEFT']);
+    expect(sold({ left: 15.7 })[1]).toMatch(/^SOLD: 4\.3 OF 20\. /); // (another program can buy parts of a share)
     expect(sold({ moving: true, back: true })).toEqual(['ON ITS WAY', 'YOU TAKE THE REST BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY SOME OF THEM.']);
     expect(sold({ moving: true, back: true, unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE TAKEN THE REST BACK /);
     expect(sold({ back: true })).toEqual(['PARTLY SOLD', 'SOLD: 12 OF 20. TAKING THE REST BACK CAME TO NOTHING. TRY IT AGAIN.']);
@@ -347,9 +348,11 @@ describe('at their desks', () => {
     // As soon as Chia has it, there are fifteen, and they can have some of those, too.
     await blocks(1);
     await live(65);
-    expect(sees(ben)).toMatch(/^◂ BACK \/ 15 SHARES FOR 0\.3 TXCH \/ .* \/ YOU BOUGHT 5 OF THESE\. YOU PAY AND HAVE THEM IN THE SAME MOMENT, .* \/ HOW MANY \/ ALL \/ 5 SHARES FOR 0\.1 TXCH\. \/ BUY \/ SEE MINE$/);
+    // (The number is the least again: it was about those that are theirs now.)
+    expect(sees(ben)).toMatch(/^◂ BACK \/ 15 SHARES FOR 0\.3 TXCH \/ .* \/ YOU BOUGHT 5 OF THESE\. YOU PAY AND HAVE THEM IN THE SAME MOMENT, .* \/ HOW MANY \/ ALL \/ 4 SHARES FOR 0\.08 TXCH\. \/ BUY \/ SEE MINE$/);
     expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / PARTLY SOLD / ACME · ACME · SOLD: 5 OF 20. THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. 3 DAYS LEFT / TAKE BACK');
     // Somebody else is faster while they think about it: fifteen less eleven is all that there is.
+    ben.type('HOW MANY', '5');
     await ben.does('BUY');
     expect(ben.buttons()).toContain('YES, BUY THEM');
     const [{ text, give }] = [...chain.offers.values()];

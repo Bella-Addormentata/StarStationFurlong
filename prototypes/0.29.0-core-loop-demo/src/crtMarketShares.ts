@@ -106,7 +106,7 @@ export function dealSays(deal: Deal, now = Date.now()): string {
   const noAnswer = (it: string): string => `YOUR NODE GAVE NO ANSWER. IT MAY HAVE ${it} ALL THE SAME: THIS PAGE SAYS SO IN SOME MINUTES.`;
   if (deal.k === 'sells') {
     const them = isPartly(deal) ? 'THE REST' : 'THEM';
-    const sold = isPartly(deal) ? `SOLD: ${shares - left} OF ${shares}. ` : '';
+    const sold = isPartly(deal) ? `SOLD: ${(shares - left).toLocaleString('en-US')} OF ${shares}. ` : '';
     const again = back ? `TAKING ${them} BACK CAME TO NOTHING. TRY IT AGAIN.` : '';
     if (how === 'way') {
       return word === 'landing' ? 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.' : unheard ? noAnswer(`TAKEN ${them} BACK`)
@@ -292,7 +292,9 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
   /** …when it was shown last: the player was asked about so many. */
   let shown = '';
   const [head, facts, how] = [el('div', 'crtk-head'), factsOf(), el('div', 'crtk-say')];
-  const buying = asker('BUY', 'YES, BUY THEM', async () => (of ? buy(of, Number(wanted(of))) : { say: 'They are not for sale any more.' }), { refresh });
+  const buying = asker('BUY', 'YES, BUY THEM', async () => (of ? buy(of, Number(wanted(of))) : { say: 'They are not for sale any more.' }), {
+    refresh, done: () => { some = null; }, // (that many are theirs now)
+  });
   const pick = (many: string): void => {
     some = many;
     refresh();

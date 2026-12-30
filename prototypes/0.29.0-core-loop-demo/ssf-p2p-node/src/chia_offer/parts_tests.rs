@@ -205,9 +205,12 @@ async fn a_lot_that_nobody_bought_from_never_was_on_the_chain() {
     chain.give(ann.home(), TXCH);
     let sent = ann.back(&chain, &text).await.sent.unwrap();
     assert_eq!((sent.goods, sent.fee), (units(asset, 100 * SHARE), UNIT_FEE + COIN_FEE));
+    assert!(ann.look(&chain, &text).await.moving);
     chain.farm(0);
-    let seen = ben.look(&chain, &text).await;
-    assert_eq!((seen.word, seen.left, seen.apart.is_some()), (OfferWord::Back, Some(20 * SHARE), false));
+    for who in [&ann, &ben] {
+        let seen = who.look(&chain, &text).await;
+        assert_eq!((seen.word, seen.left, seen.apart.is_some(), seen.moving), (OfferWord::Back, Some(20 * SHARE), false, false));
+    }
 
     let text = ann.make_lot(&chain, asset, 20, 1).await.text.unwrap();
     chain.wait(HOUR + ENDED_SECS);

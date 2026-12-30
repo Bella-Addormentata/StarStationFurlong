@@ -203,7 +203,7 @@ export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
         ...(coin !== undefined && { coin }), ...(!sent.ok && { unheard: true as const }),
       });
       if (!sent.ok) askedAt = -Infinity; // (the node may know better by now)
-      sentOff(co);
+      moves(co);
       return sent.ok ? { say: 'They are on their way to your wallet. That takes some minutes.', isDone: true }
         : { say: 'Your node gave no answer. It may have bought them all the same: this page says so in some minutes.', isDone: true };
     },
@@ -219,12 +219,22 @@ export interface Stock {
   /** …of which so many lie in nothing that is for sale already, or on its way. */
   free: number;
 }
-let stock: { at: number; of: Map<string, { units: number; free: number }> } | null = null;
+let stock: { at: number; after: number; of: Map<string, { units: number; free: number }> } | null = null;
 let stockWanted = -Infinity;
+/** So many times what is in there has changed, or what of it lies still, by what this game did or heard. (What was counted
+ *  `after` fewer of them is old.) */
+let changes = 0;
+/** Something of this company's goes out of the wallet, or comes in. */
+function moves(co: string): void {
+  changes += 1;
+  sentOff(co);
+}
 /** The companies whose shares they could have. */
 const companies = (): (Company & { chia: object })[] => [...myCompanies(), ...watched()].filter((one): one is Company & { chia: object } => one.chia !== undefined);
-/** Of which companies they have shares, for as long as somebody asks: null until the node has looked. */
+/** Of which companies they have shares, for as long as somebody asks: null until the node has looked. (An old count stays
+ *  until there is another one, where somebody is looking at it, but nobody begins with it.) */
 export function sharesStock(now = Date.now()): Stock[] | null {
+  if (stock?.after !== changes && Math.abs(now - stockWanted) >= SHOWN_MS) stock = null;
   stockWanted = now;
   if (!stock) return null;
   return companies().flatMap((company) => {
@@ -289,6 +299,7 @@ export async function sell(co: string, shares: number, each: number, days: numbe
     ask: `Sell ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? ${whose}, until ${dayWords(ends)}, also while you are away. Everybody can see which wallet is yours then, and all that it does on Chia.${rest}${lies}${loses}`,
     async go(): Promise<Done> {
       const made = await askOffers({ op: 'make', ...trade, holds });
+      changes += 1;
       if (made.why === 'silent') {
         ownWanted = true;
         return { say: 'Your node gave no answer. Look under MINE if they are for sale before you try it again.' };
@@ -328,7 +339,7 @@ export async function takeBack(deal: Deal): Promise<Move> {
       }
       change(dealKey(deal), { back: true, moving: true, ...(!sent.ok && { unheard: true as const }) });
       if (!sent.ok) askedAt = -Infinity;
-      sentOff(co);
+      moves(co);
       tidyBoard();
       return sent.ok ? { say: 'They are on their way back.', isDone: true } : { say: 'Your node gave no answer. It may have taken them back all the same: this page says so in some minutes.', isDone: true };
     },
@@ -376,7 +387,7 @@ function next(now: number): (() => Promise<boolean>) | null {
   const isShown = Math.abs(now - shown.at) < SHOWN_MS;
   const late = isShown ? shown.texts.filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
   if (late.length) return () => look(late, now);
-  if (Math.abs(now - stockWanted) < SHOWN_MS && isDue(stock?.at, STOCK_MS, now)) return () => count(now);
+  if (Math.abs(now - stockWanted) < SHOWN_MS && (stock?.after !== changes || isDue(stock.at, STOCK_MS, now))) return () => count(now);
   const { asset } = pastWanted;
   if (Math.abs(now - pastWanted.at) < SHOWN_MS && (past?.asset !== asset || isDue(past.at, SCREEN_MS, now))) return () => readPast(asset, now);
   const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, FIRST_MS, now)) : undefined;
@@ -423,13 +434,13 @@ function heard(texts: readonly string[], now: number): void {
     // (Now the node knows of it, one way or the other.)
     const after: Deal = { ...known, ...says, ...(unheard && says.word === 'open' && !says.moving && { unheard }) };
     const how = standing(after, now);
-    if ((how === 'way' && standing(deal, now) === 'open') || after.left !== deal.left) sentOff(deal.co); // (what is in the wallet changes)
+    if ((how === 'way' && standing(deal, now) === 'open') || after.left !== deal.left) moves(deal.co);
     if (after.apart && after.word === 'ended' && deal.word !== 'ended') {
       news.push(`📜 The time is up, and nobody bought ${after.left} of your ${sharesWords(deal.shares)} of ${deal.company}. Take the rest back under MINE on the MARKET: until then it has no vote.`);
     }
     // (Each buyer is still to be told of.)
     if (!isOver(how) || (deal.k === 'sells' && parts?.some(({ landing }) => landing))) return after;
-    sentOff(deal.co);
+    moves(deal.co);
     tellOf(after, how);
     return { ...after, over: now };
   }));
@@ -449,7 +460,8 @@ function boughtOf({ coin: ours, shares, after = 0 }: Deal, { word, moving, parts
 /** Tells of whoever bought from a lot of theirs, once that is for good. Says how many they know of then. */
 function tellOfBuyers({ company, shares, told = 0 }: Deal, parts: readonly Part[]): number {
   const [net, paid] = [paysOn(), parts.filter(({ landing }) => !landing)];
-  const all = (of: readonly Part[]): [shares: number, cost: number] => of.reduce(([some, much], { amount, cost }) => [some + amount / UNITS, much + cost], [0, 0]);
+  // (Another program can buy parts of a share, and as shares 4.1 + 4.1 + 4.1 would not come to 12.3.)
+  const all = (of: readonly Part[]): [shares: number, cost: number] => [of.reduce((sum, { amount }) => sum + amount, 0) / UNITS, of.reduce((sum, { cost }) => sum + cost, 0)];
   const fresh = paid.slice(told);
   if (fresh.length) {
     const [some, cost] = all(fresh);
@@ -507,12 +519,13 @@ async function findOwn(): Promise<boolean> {
 }
 
 async function count(now: number): Promise<boolean> {
+  const after = changes;
   const assets = [...new Set(companies().map(({ chia }) => chia!.asset))].slice(0, MOST_LOOKED);
   const reply: SharesReply = assets.length ? await askShares({ op: 'have', assets }) : { ok: true, have: [] };
   const { have } = reply;
   trouble.stock = wordsOf(reply, have?.length === assets.length);
   if (trouble.stock) return false;
-  stock = { at: now, of: new Map(assets.map((asset, i) => [asset, have![i]])) };
+  stock = { at: now, after, of: new Map(assets.map((asset, i) => [asset, have![i]])) };
   return true;
 }
 
