@@ -235,7 +235,7 @@ export async function sell(co: string, shares: number, each: number, days: numbe
   if (!(price >= LEAST_PRICE)) return { say: `Ask for ${coinsOf(LEAST_PRICE, net)} in all at least.` };
   if (price > Number.MAX_SAFE_INTEGER) return { say: 'Nobody has that much.' };
   if (standingNow().length >= MOST_OPEN) return { say: `You have shares up for sale ${MOST_OPEN} times. Take some back first.` };
-  const ends = Math.floor((Date.now() + days * DAY) / 1000) * 1000;
+  const ends = Date.now() + days * DAY;
   const trade = { give: { asset, amount: shares * UNITS }, want: { amount: price }, ends };
   const can = await askOffers({ op: 'weigh', ...trade });
   if (!can.ok) return { say: noOfferWords(can, net, 'offer') };
