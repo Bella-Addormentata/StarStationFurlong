@@ -6,8 +6,9 @@
 import * as Y from 'yjs';
 import { TESTNET11 } from './chiaNetwork';
 import type { Company, Line, Right, Written } from './companyBook';
+import type { Move } from './companyMoves';
 import type { Here } from './companyView';
-import { Game, newDoc, pass } from './marketTestKit';
+import { Game, newDoc, pass, skip } from './marketTestKit';
 import type { SharesChain } from './sharesTestKit';
 
 async function codeOf() {
@@ -35,7 +36,8 @@ async function codeOf() {
   const pay = await import('./pay');
   const shares = await import('./shares');
   const chain = await import('./companyChain');
-  return { pay, shares, chain, property, homes, stations, keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
+  const moves = await import('./companyMoves');
+  return { pay, shares, chain, moves, property, homes, stations, keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 /** For a beforeAll: the first of all copies takes seconds, which would be more than a test has. */
@@ -191,6 +193,32 @@ export async function allMeet(members: readonly Member[], co: string): Promise<v
     for (const one of members) for (const other of members) if (one !== other) one.link(other, co);
     await pass(50);
   }
+}
+
+/** They do something with a company's shares on Chia, and are sure of it. */
+async function sure(member: Member, step: (code: Code) => Promise<Move>): Promise<void> {
+  const move = await member.as(step);
+  const done = 'go' in move ? await member.as(move.go) : move;
+  if (!done.isDone) throw new Error(done.say);
+}
+/** …and it is in a block, which all of them hear of. */
+async function landed(chain: SharesChain, members: readonly Member[], co: string): Promise<void> {
+  chain.block();
+  await skip(60_000);
+  await allMeet(members, co);
+}
+/** The shares of a company go to Chia. These have some, and the first of them founded it. */
+export async function toChia(chain: SharesChain, members: readonly Member[], co: string): Promise<void> {
+  for (const one of members) await sure(one, ({ moves }) => moves.goThere(co, 'ACME', String));
+  await allMeet(members, co);
+  if (members.length > 1) await sure(members[0], ({ moves }) => moves.makeThem(co, String));
+  await landed(chain, members, co);
+}
+/** Enough of them said yes to this question: that is decided there. */
+export async function decided(chain: SharesChain, members: readonly Member[], co: string, question: string): Promise<void> {
+  await allMeet(members, co);
+  await sure(members[0], ({ moves }) => moves.haveDecided(co, question));
+  await landed(chain, members, co);
 }
 
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();

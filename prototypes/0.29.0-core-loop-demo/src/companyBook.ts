@@ -292,11 +292,10 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
   /** …with shares that are on Chia already. */
   const byWallets = (id: string, line: Question): Votes | null => {
     const decided = chain.decisions.get(id);
-    if (!decided && !chain.isIn(line.by)) return null;
     const spoke = new Map([[line.by, id]]);
     for (const [yes, word] of inTime(id, line)) if (!word.of.length && chain.isIn(word.by) && !spoke.has(word.by)) spoke.set(word.by, yes);
     const units = decided?.units ?? chain.wallets.reduce((sum, wallet) => sum + (spoke.has(wallet.who) ? wallet.units : 0), 0);
-    if (!units) return null; // (whoever asked has no shares any more, and nobody else said yes)
+    if (!units) return null; // (whoever asked has no shares, or none any more, and nobody else said yes)
     return {
       spoke: [...spoke], yes: new Set(), count: units / UNITS,
       ...(decided ? { passed: decided.at, all: units === SHARES * UNITS ? decided.at : undefined } : { waits: chain.waiting(id) }),

@@ -351,8 +351,9 @@ const isGone = (doc: Y.Doc | null): boolean => (doc as { isDestroyed?: boolean }
 /** The room the player is in. */
 export const roomHere = (): { doc: Y.Doc; id: string } | null => (room && !isGone(room.doc) ? { doc: room.doc, id: room.id } : null);
 export const companyHere = (): Company | null => (room && !isGone(room.doc) ? companyOfRoom(room.doc, room.id) : null);
+const deedHere = (): Deed | null => (room && !isGone(room.doc) ? deedIn(room.doc, room.id) : null);
 /** Is that one its own, or only lent to it? */
-export const isOwnHere = (): boolean => room !== null && !isGone(room.doc) && deedIn(room.doc, room.id)?.co !== undefined;
+export const isOwnHere = (): boolean => deedHere()?.co !== undefined;
 
 /** May the player do this in the room of this doc, since a manager of the company it is lent to lets them? */
 export function letIn(doc: Y.Doc, id: string, right: Right): boolean {
@@ -538,7 +539,7 @@ export function tendCompanies(now = Date.now()): void {
   const was = stages;
   stages = JSON.stringify([...myCompanies(), ...watched(now)].map((company) => stageOf(company, now)));
   if (was && stages !== was) tell();
-  const lacks = room && !isGone(room.doc) ? deedIn(room.doc, room.id)?.lacks : undefined;
+  const lacks = deedHere()?.lacks;
   const wanted = new Set([...(lacks ? [lacks] : []), ...myCompanies().filter(isShared).slice(0, MOST_OPEN).map(({ id }) => id), ...[lookedFor(now), watched(now).map(({ id }) => id)].flatMap((all) => all.slice(0, LOOKED_FOR_AT_ONCE))]);
   for (const [co, one] of open) {
     if (wanted.has(co)) continue;
@@ -563,7 +564,7 @@ export function tendCompanies(now = Date.now()): void {
     }).catch(() => { /* no link: it is tried again */ });
   }
   for (const place of places) spread(place);
-  const here = room && !isGone(room.doc) ? deedIn(room.doc, room.id)?.co?.id ?? companyHere()?.id : undefined;
+  const here = deedHere()?.co?.id ?? lacks ?? companyHere()?.id; // (whose the room is, or who could say that)
   void tendChain([...new Set([...(here ? [here] : []), ...myCompanies().map(({ id }) => id), ...watched(now).map(({ id }) => id)])], asksChia);
 }
 /** What is read on Chia of the companies changes what their books say. */

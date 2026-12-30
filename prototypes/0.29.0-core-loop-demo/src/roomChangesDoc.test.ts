@@ -3,10 +3,11 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { Member, readCode } from './companyTestKit';
+import { Member, decided, readCode, toChia } from './companyTestKit';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { noMaterials } from './moduleBuild';
 import { changeId, signChange, type Change, type Draft } from './roomChanges';
+import { SharesChain } from './sharesTestKit';
 
 const DAY = 24 * 60 * 60_000;
 let n = 0;
@@ -714,6 +715,48 @@ describe('whoever may no longer build there', () => {
     put(ben, 'chair', 2);
     await live([ann, ben, cid], 15);
     for (const one of [ann, ben, cid]) expect([stands(one).chair, puts.get(one)], one.name).toEqual([2, 0]);
+  });
+});
+
+describe('in a room of a company whose shares are on Chia', () => {
+  /** The hall is lent to Ann's company. There Ben became a manager while its shares had numbers, and Cid by a vote on
+   *  Chia. Ben's node is on no test network, so his game can't tell who may build there now. Nor can Dee's, who only came
+   *  by; nor Eve. */
+  async function there(): Promise<{ ann: Member; ben: Member; cid: Member; dee: Member; eve: Member }> {
+    const chain = new SharesChain(() => Date.now());
+    const [ann, ben, cid, dee, eve] = await hall('Ben', 'Cid', 'Dee', 'Eve');
+    for (const one of [ann, cid]) one.on(chain);
+    const all = [ann, ben, cid, dee, eve];
+    const co = ann.found('Acme');
+    ann.lend(co, 'hall');
+    ann.hire(co, ben);
+    await live(all, 2);
+    await toChia(chain, [ann], co);
+    await decided(chain, [ann], co, ann.hire(co, cid));
+    await live(all, 5);
+    expect(all.map((one) => one.company(co)?.unread)).toEqual([false, true, false, true, true]);
+    expect([ann, ben, cid].map((one) => one.may())).toEqual(Array(3).fill('build,fly'));
+    return { ann, ben, cid, dee, eve };
+  }
+
+  it('is put back by whoever can look there, and by nobody else', async () => {
+    const { ann, ben, cid, dee, eve } = await there();
+    put(cid, 'chair', 4);
+    put(eve, 'throne', 3);
+    await live([ben, dee], 20, [ann, cid, eve]);
+    expect(stands(dee)).toEqual({ sofa: 1, lamp: 2, chair: 4, throne: 3 });
+    await live([cid], 15, [ann, ben, dee, eve]);
+    for (const one of [ann, ben, cid, dee, eve]) expect(stands(one), one.name).toEqual({ sofa: 1, lamp: 2, chair: 4 });
+    expect([puts.get(ben), puts.get(dee)]).toEqual([0, 0]);
+  });
+
+  it('has all that somebody changes who can\'t look there, also where it is as it was by all that they know', async () => {
+    const { ann, ben, cid, dee, eve } = await there();
+    put(cid, 'lamp', 5);
+    await live([ann, ben, cid], 5, [dee, eve]);
+    put(ben, 'lamp', 2); // (Cid isn't a manager, for all that Ben's game knows. So it was there all the time.)
+    await live([ann, ben, cid], 20, [dee, eve]);
+    for (const one of [ann, ben, cid]) expect([stands(one).lamp, puts.get(one)], one.name).toEqual([2, 0]);
   });
 });
 

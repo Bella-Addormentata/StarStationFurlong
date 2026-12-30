@@ -1,7 +1,8 @@
 // companyChain.ts: when a game asks its node for what is on Chia of the companies that it knows, for what, and what it keeps.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { Member, allMeet, readCode } from './companyTestKit';
+import { TESTNET11 } from './chiaNetwork';
+import { Member, allMeet, decided, readCode } from './companyTestKit';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { SharesChain, homeOf, proofOf } from './sharesTestKit';
 
@@ -67,10 +68,13 @@ it('nothing is asked for before the shares of a company are to go there', async 
 
 it('what it takes is asked for in turn, and kept', async () => {
   const { ann, co } = await founded();
+  ann.found('Another'); // (nothing of that one is there)
   asked('Ann');
+  ann.tend();
   ann.tend();
   await pass(10);
   expect(ann.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME', height: chain.height }, shares: new Map([[ann.key, 100]]) });
+  expect(JSON.parse(ann.game.kept.get('ssf-company-chia')!).map(([one]: [string]) => one)).toEqual([co]);
   // (What was made comes first, then whose wallet that is, what was made for it, what was decided by those who have some.)
   expect(asked('Ann')).toEqual(['marks', 'proven', 'founded', 'marks', 'held']);
   await play(ann, 15);
@@ -163,6 +167,63 @@ it('a node that gives no answer is asked less and less often, and the rest goes 
   expect(ann.company(co)).toMatchObject({ unread: false, shares: new Map([[ann.key, 100]]) });
 });
 
+it('an answer that says too little is none', async () => {
+  const { ann, co } = await founded();
+  const ben = await Member.make('Ben');
+  const has = (): number | undefined => ann.company(co)!.shares.get(ann.key);
+  // Whose the wallets are, …
+  chain.instead.set('proven', [{ ok: true, proven: [] }]);
+  await play(ann, 5);
+  expect(ann.company(co)!.unread).toBe(true);
+  await play(ann, 40);
+  expect(ann.company(co)!.unread).toBe(false);
+  // …what is in them, …
+  chain.move(ann.company(co)!.chia!.asset, 'Ann', 'Ben', 30_000);
+  chain.block();
+  await skip(11 * MINUTE);
+  await play(ann, 5);
+  expect(has()).toBe(70);
+  await skip(11 * MINUTE);
+  chain.instead.set('held', [{ ok: true, height: 7, held: [] }]);
+  await play(ann, 5);
+  expect(has()).toBe(70);
+  // …and what those had who decided something.
+  chain.instead.set('decided', [{ ok: true, height: 9, mark: { line: 'x', height: 5, at: 1, from: homeOf('Ann'), units: 1_000 }, held: [] }]);
+  await decided(chain, [ann], co, ann.hire(co, ben));
+  expect(ann.company(co)).toMatchObject({ unread: true, asks: [{ state: 'open' }] });
+  await play(ann, 40);
+  expect(ann.company(co)).toMatchObject({ unread: false, asks: [{ state: 'passed', count: 70 }] });
+});
+
+it('a node that is silent is left alone for half a minute, however much there is to ask', async () => {
+  const ann = (await Member.make('Ann')).on(chain);
+  for (let nth = 0; nth < 10; nth += 1) signed(ann, ann.found(`Acme ${nth}`));
+  for (const op of ['marks', 'proven'] as const) chain.instead.set(op, Array(100).fill(null));
+  asked('Ann');
+  ann.tend();
+  await pass(10);
+  expect(asked('Ann')).toHaveLength(3);
+  await play(ann, 28);
+  expect(asked('Ann')).toEqual([]);
+  await play(ann, 4);
+  expect(asked('Ann')).toHaveLength(3);
+});
+
+it('what was read on one test network says nothing of another one', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 5);
+  const other = { ...TESTNET11, id: 'testnet12' as 'testnet11' };
+  ann.as(({ pay }) => pay.setPayLane({ net: () => other, ask: () => Promise.reject(new Error('not here')) }));
+  chain.instead.set('marks', Array(100).fill({ ok: true, net: 'testnet12', height: 9, marks: [] }));
+  await skip(11 * MINUTE);
+  await play(ann, 5);
+  expect(ann.company(co)).toMatchObject({ unread: true });
+  chain.instead.clear();
+  ann.on(chain);
+  await play(ann, 60);
+  expect(ann.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME' } });
+});
+
 it('a game whose node is on no test network asks for nothing, and goes by nothing that it had read long ago', async () => {
   const { ann, co } = await founded();
   await play(ann, 5);
@@ -202,6 +263,24 @@ it('it counts what is in many wallets as of one block', async () => {
   expect(held).toEqual([[100, undefined], [51, chain.height]]);
   expect(ann.company(co)!.chia!.wallets.filter(({ units }) => units).map(({ home, units }) => [home, units])).toEqual([[homeOf('w149'), 1_000], [homeOf('Ann'), 99_000]]);
 }, 60_000);
+
+it('a wallet that somebody shows is counted as of the same block as the others', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 2);
+  chain.move(ann.company(co)!.chia!.asset, 'Ann', 'w1', 5_000);
+  chain.block();
+  await skip(11 * MINUTE);
+  await play(ann, 2);
+  const at = chain.height;
+  chain.block();
+  ann.sign(({ book }) => book.speakFor(ann.company(co)!, ann.me(), 'Ann', proofOf('w1', co, ann.key), at));
+  asked('Ann');
+  const from = chain.asked.length;
+  await play(ann, 2);
+  // (What it held then, and now.)
+  expect(chain.asked.slice(from).flatMap(({ ask }) => (ask.op === 'held' ? [ask] : []))).toMatchObject([{ homes: [homeOf('w1')], at }, { homes: [homeOf('w1')], at }]);
+  expect(ann.company(co)!.chia!.wallets.map(({ units }) => units)).toEqual([5_000, 95_000]);
+});
 
 it('the player\'s own wallet is looked into for the page that is open alone', async () => {
   const { ann, co } = await founded();

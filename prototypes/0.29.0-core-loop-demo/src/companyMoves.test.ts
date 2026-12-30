@@ -96,6 +96,7 @@ describe('the shares of a company', () => {
     expect(await ann.do('PUT THEM ON CHIA')).toMatch(/^The shares are on their way to Chia\./);
     expect(chain.waits.map(({ what }) => what)).toEqual([`found ${co}`]);
     await tend(ann);
+    expect(ann.says()).toMatch(/^The shares are on their way to Chia\./);
     expect(part(ann, 'ON CHIA')).toMatch(/^⏳ Its shares are on their way to Chia's test network, as ACME\.$/);
     expect([ann.has('GIVE'), ann.has('TRY IT AGAIN')]).toEqual([false, false]);
     chain.block();
@@ -103,6 +104,7 @@ describe('the shares of a company', () => {
     await tend(ann);
     expect(part(ann, 'ON CHIA')).toMatch(/^They are on Chia's test network as ACME since /);
     expect(part(ann, 'SHARES')).toMatch(/^⭐ Ann \(you\) \S+ 100 /);
+    expect(ann.says()).toBe(''); // (it no longer says that they are on their way)
     expect(ann.text()).not.toMatch(/⚠️/);
     expect(ann.member.news()).toEqual(["🚀 The shares of Acme are on Chia's test network now, as ACME."]);
     ann.tap('COPY WHAT A WALLET KNOWS THEM BY');
@@ -113,6 +115,15 @@ describe('the shares of a company', () => {
     const { co, ann, rest: [ben, cid], all, meet } = await company(['Ben', 30], ['Cid', 10]);
     expect(part(ben, 'ON CHIA')).toMatch(/Ann founded it, and can begin with that\.$/);
     expect(ben.html()).not.toContain('company-code');
+    // (Nobody is asked to say yes to a name that is taken.)
+    const eve = await Phone.of('Eve');
+    eve.member.on(chain);
+    eve.found('Evil');
+    eve.type('company-code', 'EVIL');
+    await eve.do('PUT THEM ON CHIA');
+    chain.block();
+    ann.type('company-code', 'EVIL');
+    expect(await ann.ask('PUT THEM ON CHIA')).toBe('Another company has this short name already. Pick another one.');
     ann.type('company-code', 'ACME');
     expect(await ann.ask('PUT THEM ON CHIA')).toMatch(/^Shall your 60 shares of Acme go to your wallet on Chia's test network, as ACME, as soon as everybody's do\? Until then, for 3 days at most/);
     expect(await ann.ask('⚠ CONFIRM')).toBe("Yours go there as soon as everybody's do.");
@@ -242,7 +253,12 @@ describe('shares on Chia', () => {
     expect(await ann.ask('SEND')).toMatch(/^Pick who gets them, or paste the address of their wallet\. It begins with txch1/);
     ann.type('company-send-to', ben.member.key).type('company-send-address', 'txch1x');
     expect(await ann.ask('SEND')).toMatch(/not both/);
-    ann.type('company-send-address', '').type('company-shares', '71');
+    ann.type('company-send-address', '');
+    for (const none of ['', '0', '1.5', '-5']) {
+      ann.type('company-shares', none);
+      expect(await ann.ask('SEND'), none).toBe('Say how many, in whole shares.');
+    }
+    ann.type('company-shares', '71');
     expect(await ann.ask('SEND')).toBe('Your wallet can send 70 shares at once just now, and no more.');
     ann.type('company-shares', '5');
     expect(await ann.ask('SEND')).toMatch(/^Send 5 shares of Acme to Ben \(key \S+\)\? You can't take them back\. It takes 0\.0003 TXCH out of your wallet\.$/);
@@ -257,9 +273,12 @@ describe('shares on Chia', () => {
     ann.type('company-shares', '1').type('company-send-address', `txch1${homeOf('Dee')}`);
     expect(await ann.ask('SEND')).toMatch(/^Send 1 share of Acme to the wallet txch1\S+…\S+\?/);
     expect(await ann.ask('⚠ CONFIRM')).toMatch(/^1 share is on its way to Chia\./);
+    await tend(ann);
+    expect(ann.says()).toMatch(/^1 share is on its way/);
     chain.block();
     await skip(20_000);
     await meet();
+    expect(ann.says()).toBe('');
     expect(part(ann, 'SHARES')).toMatch(/ 64 👤 Ben \S+ 35 👛 in wallets that nobody has shown here 1 /);
     dee.member.as(({ books }) => books.lookFor(co));
     await allMeet([ann.member, dee.member], co);
@@ -296,9 +315,47 @@ describe('shares on Chia', () => {
     await skip(20_000);
     await meet();
     for (const one of [ann, ben, cid]) expect(part(one, 'ASKED'), one.member.name).toMatch(/✓ YES/);
+    expect(cid.says()).toBe('');
     await skip(DAY);
     await tend(ann, ben, cid);
     expect(ben.member.company(co)!.managers.map(({ who }) => who)).toEqual([ann.member.key, ben.member.key]);
+  });
+
+  it('have none in a wallet that holds no whole one any more', async () => {
+    const { co, ann } = await onChia();
+    const { asset } = ann.member.company(co)!.chia!;
+    const dee = await Phone.of('Dee');
+    dee.member.on(chain).as(({ books }) => books.lookFor(co));
+    chain.move(asset, 'Ann', 'Dee', 1_000);
+    chain.block();
+    await allMeet([ann.member, dee.member], co);
+    dee.tap('Acme');
+    await tend(dee);
+    expect(dee.has('IT IS MINE')).toBe(true);
+    chain.move(asset, 'Dee', 'Ann', 1);
+    chain.block();
+    expect(await dee.ask('IT IS MINE')).toBe('It takes a whole share in your wallet, and there is none yet.');
+  });
+
+  it('are left alone where something has changed since the page was painted', async () => {
+    const { co, ann, rest: [ben], meet } = await onChia(['Ben', 30]);
+    const id = ann.member.hire(co, ben.member);
+    const step = <T>(one: Phone, what: Parameters<typeof one.member.as<T>>[0]): T => one.member.as(what);
+    const move = await step(ann, ({ moves }) => moves.haveDecided(co, id));
+    await meet();
+    await ben.do('HAVE IT DECIDED');
+    chain.block();
+    await skip(20_000);
+    await meet();
+    expect(ann.member.company(co)!.asks[0].state).toBe('passed');
+    expect('go' in move && await ann.member.as(move.go)).toEqual({ say: 'Something has changed in its book meanwhile. Look at it again.' });
+    expect(chain.waits).toEqual([]);
+    // Nobody has looked at the chain for hours: more may have happened there.
+    await skip(3 * 60 * MINUTE);
+    const none = { say: "This game can't tell just now how its shares stand on Chia." };
+    expect(await step(ann, ({ moves }) => moves.sendOn(co, ben.member.key, 1, String))).toEqual(none);
+    expect(await step(ann, ({ moves }) => moves.showMine(co, 'Ann'))).toEqual(none);
+    expect(await step(ann, ({ moves }) => moves.goThere(co, 'ACME', String))).toEqual({ say: 'Its shares are on Chia already.' });
   });
 
   it('decide it at another try, where the first one failed', async () => {

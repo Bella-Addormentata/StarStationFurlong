@@ -11,7 +11,7 @@
 
 import { SHARES, goToChia, lineId, makeShares, sayDecided, speakFor, type Company, type Line, type Me, type OfWallet, type Written } from './companyBook';
 import { companyBook, sign } from './companyBooks';
-import { sentOff } from './companyChain';
+import { mineOf, sentOff } from './companyChain';
 import { GOES_FOR, ON_ITS_WAY, UNITS, markBytes } from './companyOnChia';
 import type { ChiaNetwork } from './chiaNetwork';
 import { getIdentityPub, signIdentity } from './keypair';
@@ -24,6 +24,8 @@ export interface Done {
   say: string;
   /** …as they wanted it. */
   isDone?: true;
+  /** Is there no more need to say so? */
+  isOver?: () => boolean;
 }
 /** …or what to ask them before, and what is done once they are sure. */
 export type Move = Done | { ask: string; go: () => Promise<Done> };
@@ -51,12 +53,12 @@ export function isOnItsWay({ line, at }: { line: string; at: number }, now = Dat
   return last?.why === undefined && now - Math.max(at, last?.at ?? 0) < ON_ITS_WAY;
 }
 /** Something goes out to Chia that names this line. */
-async function sendOut(co: string, line: string, ask: SharesAsk, net: ChiaNetwork, done: string): Promise<Done> {
+async function sendOut(co: string, line: string, ask: SharesAsk, net: ChiaNetwork, done: Done): Promise<Done> {
   sentOff(co);
   const reply = await node(ask, net);
   const why = typeof reply === 'string' ? reply : undefined;
   tries.set(line, { at: Date.now(), ...(why && { why }) });
-  return why ? { say: why } : { say: done, isDone: true };
+  return why ? { say: why } : done;
 }
 
 /** The player's wallet, with its word that the shares of this company in it are theirs. */
@@ -143,7 +145,7 @@ async function make({ id: company, name, shares }: Company, net: ChiaNetwork, { 
         const done = sign<Line>(one);
         if ('error' in done) return { say: done.error };
       }
-      return sendOut(company, line, { op: 'found', ...what, fee }, net, `The shares ${onWay(false)}`);
+      return sendOut(company, line, { op: 'found', ...what, fee }, net, { say: `The shares ${onWay(false)}`, isDone: true, isOver: () => companyBook(company)?.chia !== undefined });
     },
   };
 }
@@ -165,9 +167,11 @@ export async function sendOn(co: string, to: string, shares: number, called: (ke
   return {
     ask: `Send ${sharesWords(shares)} of ${company.name} to ${theirs ? called(to) : `the wallet ${short(to)}`}? You can't take them back. It takes ${coins(fee, net)} out of your wallet.`,
     async go() {
+      const had = mineOf(co)?.units;
       sentOff(co);
       const sent = await node({ op: 'send', ...what, fee }, net, true);
-      return typeof sent === 'string' ? { say: sent } : { say: `${sharesWords(shares)} ${onWay(shares === 1)}`, isDone: true };
+      if (typeof sent === 'string') return { say: sent };
+      return { say: `${sharesWords(shares)} ${onWay(shares === 1)}`, isDone: true, isOver: () => had !== undefined && (mineOf(co)?.units ?? had) !== had };
     },
   };
 }
@@ -214,7 +218,7 @@ export async function haveDecided(co: string, question: string): Promise<Move> {
       if (companyBook(co)?.asks.find(({ id }) => id === question)?.state !== 'open') return { say: CHANGED };
       const done = sign<Line>(written);
       if ('error' in done) return { say: done.error };
-      return sendOut(co, line, { op: 'decide', ...what, fee }, net, `That ${onWay(true)}`);
+      return sendOut(co, line, { op: 'decide', ...what, fee }, net, { say: `That ${onWay(true)}`, isDone: true, isOver: () => companyBook(co)?.asks.find(({ id }) => id === question)?.state !== 'open' });
     },
   };
 }

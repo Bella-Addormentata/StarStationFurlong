@@ -3367,6 +3367,19 @@ function tellNextDoor(leaves = false): void {
   tellTanks(door || (!flightCapable(isShipReady()) && !!yjsSync && dockPortsIn(yjsSync.doc).length > 0), leaves);
 }
 
+/** 🚀 The player's companies have records of their own, and shares on Chia: they are looked after
+ *  wherever the player is, also while the room's own state is still on its way. */
+function tendVentures(): void {
+  try {
+    const ventures = document.getElementById("phone-app-ventures");
+    lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
+    tendCompanies();
+    tendHomes();
+  } catch (err) {
+    console.warn("[companies] looking after them failed:", err);
+  }
+}
+
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
@@ -3378,6 +3391,7 @@ function tellNextDoor(leaves = false): void {
  *  they hear what is new for them, ⛏️ and the ship's robots dig for as long as it is
  *  among the rocks. Never from a stale replica. */
 function tendBuilds(): void {
+  tendVentures();
   if (!roomStateArrivedNow()) return;
   try {
     settleWater();
@@ -3394,10 +3408,6 @@ function tendBuilds(): void {
     keepPackAppUp();
     tendMarket();
     tendStall();
-    const ventures = document.getElementById("phone-app-ventures");
-    lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
-    tendCompanies();
-    tendHomes();
     const undone = tendRoomChanges();
     if (undone && canEditRoom().ok) tellNews([{ says: putBackWords(undone), about: "changes" }]);
     tendMiners();

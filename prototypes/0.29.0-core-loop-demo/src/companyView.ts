@@ -82,6 +82,8 @@ let open = '';
 /** What asks once more before it is signed, as nobody can take it back. `go`: what the player's node does then. */
 let sure: { tap: string; ask: string; go?: () => Promise<Done> } | null = null;
 let note = '';
+/** …and when there is no more need to say that. */
+let over: { note: string; is: () => boolean } | null = null;
 /** Whom the player is about to say an amount for, that they may take out of its stores in a day: their key, or ''. */
 let amountFor = '';
 /** The module of the company's that they are about to ask the others to sell, by the line of its deed, or ''. */
@@ -125,7 +127,7 @@ const button = (words: string, tap: Tap, look = ''): string => {
 };
 /** What it asks, or what came of a tap. It stays in sight however far down the page the button is. */
 const says = (): string => {
-  const words = doing ? `⏳ ${doing}` : sure?.ask ?? note;
+  const words = doing ? `⏳ ${doing}` : sure?.ask ?? (over?.note === note && over.is() ? '' : note);
   const card = 'position:sticky; top:-14px; z-index:2; padding:5px 7px; background:#1a1405; border:1px solid rgba(255,179,0,0.4); border-radius:6px; ';
   return `<div role="status" style="${words ? card : ''}font-size:9px; color:#ffb300; margin-top:4px; min-height:11px;">${esc(words)}</div>`;
 };
@@ -709,6 +711,7 @@ function takeStep(tap: string, step: () => Promise<Move>, later: () => void): vo
     if ('ask' in move) sure = { tap, ...move };
     else {
       note = move.say;
+      over = move.isOver ? { note, is: move.isOver } : null;
       if (move.isDone) typed.clear();
     }
     later();
