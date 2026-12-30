@@ -96,9 +96,14 @@ pub(super) fn made(net: ChiaNet, wallet: &SecretKey, purse: Purse, give: Side, w
     text::written(&bundle, text::PARTS)
 }
 
+/// `Err` unless `give` for `want` can be a lot whose buyers take `least` units
+/// at least.
+pub(super) fn ensure_lot(give: Side, want: Side, least: u64) -> Result<()> {
+    terms_on_chain(Bytes32::default(), give, want, least, 0).map(drop)
+}
+
 /// A lot as the chain's puzzle has it.
 fn terms_on_chain(seller: Bytes32, give: Side, want: Side, least: u64, ends: u64) -> Result<PartialOfferInfo> {
-    ensure_trade(&give, &want)?;
     let (Some(asset), None) = (give.asset, want.asset) else { bail!("only units can be sold in parts, and for test coins") };
     let some = |amount: u64| NonZeroU64::new(amount).ok_or_else(|| anyhow!("nobody can take nothing"));
     let info = PartialOfferInfo::from_amounts(
@@ -147,9 +152,9 @@ pub(super) fn own_coin(coin: Coin, spend: &PuzzleAndSolution, seller: Bytes32) -
 
 /// The text of the lot that began in the coin `first`, out of what the chain
 /// has of it: `spend` is that of `lead`, the seller's coin which it came out
-/// of. It is for the seller alone, to have the rest back by. Nobody's
-/// signature is in it, so nobody can take it for an offer. (And the wallet
-/// signs nothing for it: whoever answers for the chain may have made it up.)
+/// of. Nobody's signature is in it, as none is needed for what is left. (And
+/// the wallet signs nothing for it: whoever answers for the chain may have
+/// made it up.)
 pub(super) fn written_again(first: &PartialOffer, lead: Coin, spend: &PuzzleAndSolution) -> Result<String> {
     let mut ctx = SpendContext::new();
     let sellers = CoinSpend::new(lead, spend.puzzle_reveal.clone(), spend.solution.clone());
@@ -299,16 +304,19 @@ impl Lot {
         Ok(Taken { bundle, got: Coin::new(handed, home, units), fee })
     }
 
-    /// Work a sale of all of it through with a wallet that does not exist, as
-    /// for any other offer (form.rs), and one of its smallest part.
-    pub(super) fn tried(&self, net: ChiaNet, peak: u32) -> Result<()> {
+    /// Work a sale of all that is left through with a wallet that does not
+    /// exist, as for any other offer (form.rs), and one of its smallest part.
+    /// `at`: the lot's own coin, once it is there. What the seller signed is
+    /// not needed any more then, and not looked at.
+    pub(super) fn tried(&self, net: ChiaNet, peak: u32, at: Option<PartialOffer>) -> Result<()> {
         let nobody = SecretKey::from_seed(&Sha256::digest(b"ssf: a wallet that takes offers only to try them"));
-        for units in [self.give.amount, self.least] {
+        let left = at.map_or(self.give.amount, |at| at.coin.amount);
+        for units in [left, self.least] {
             let price = self.price_of(units).ok_or_else(|| anyhow!("that costs too much"))?;
-            let fee = self.fee(false, 1);
+            let fee = self.fee(at.is_some(), 1);
             let coin = Coin::new(Bytes32::new([1; 32]), our_puzzle_hash(&nobody), price + fee);
             let purse = Purse { coins: vec![coin], units: Vec::new() };
-            self.bought(net, &nobody, purse, None, units, fee, peak, peak.saturating_add(crate::chia_pay::PAY_WINDOW_BLOCKS))?;
+            self.bought(net, &nobody, purse, at, units, fee, peak, peak.saturating_add(crate::chia_pay::PAY_WINDOW_BLOCKS))?;
         }
         Ok(())
     }

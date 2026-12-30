@@ -156,6 +156,9 @@ impl Desk<'_> {
         let wallet = self.wallet()?;
         let (give, want) = sides(req)?;
         ensure_trade(&give, &want)?;
+        if req.least > 0 {
+            super::parts::ensure_lot(give, want, req.least)?;
+        }
         let now = (self.now)();
         if req.ends < now + LEAST_OFFER_SECS || req.ends > now + MOST_OFFER_SECS {
             let words = format!("an offer stands for {} minutes at least and {} days at most", LEAST_OFFER_SECS / 60, MOST_OFFER_SECS / 86_400);
@@ -195,7 +198,7 @@ impl Desk<'_> {
         let (text, read) = if req.least > 0 {
             let text = super::parts::made(self.net, wallet, purse, give, want, req.least, req.ends)?;
             let lot = Lot::read(&text)?;
-            lot.tried(self.net, peak)?;
+            lot.tried(self.net, peak, None)?;
             (text, OfferRead { id: lot.id.clone(), terms: lot.terms(), own: true, text: None, fee: None, left: None, cost: None })
         } else {
             let text = made(self.net, wallet, purse, give, want, req.ends)?;
@@ -297,7 +300,7 @@ impl Desk<'_> {
         let unanswered = self.send(client, wallet, taken.bundle, inputs).await?;
         println!("⛓️🤝 offer: taking {}, fee {fee}{}", offered.id, told(&unanswered));
         let goods = Side { asset: offered.give.asset, amount: taken.got.amount }.goods();
-        Ok((OfferSent { coin: hex::encode(taken.got.coin_id()), goods, fee: taken.fee }, unanswered))
+        Ok((OfferSent { coin: hex::encode(taken.got.coin_id()), goods, fee: taken.fee, after: None }, unanswered))
     }
 
     /// What `wallet` puts into taking `offered`: its coins, the network's fee
@@ -381,7 +384,7 @@ impl Desk<'_> {
         let unanswered = self.send(client, wallet, bundle, inputs).await?;
         println!("⛓️🤝 offer: taking {id} back, fee {fee}{}", told(&unanswered));
         let goods = Side { asset: give.asset, amount: returns.amount }.goods();
-        Ok((OfferSent { coin: hex::encode(returns.coin_id()), goods, fee }, unanswered))
+        Ok((OfferSent { coin: hex::encode(returns.coin_id()), goods, fee, after: None }, unanswered))
     }
 
     /// What goes into a spend that brings `lying`, `wallet`'s own coins of

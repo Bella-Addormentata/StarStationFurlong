@@ -85,7 +85,7 @@ impl Desk<'_> {
                 Step::Back => At::Back(height),
                 Step::Sold { units, price, handed, rest } => {
                     let coin = self.arrived(client, lot, handed, height).await?.map(hex::encode);
-                    trail.parts.push(Part { amount: units, cost: price, height, coin });
+                    trail.parts.push(Part { amount: units, cost: price, height, landing: false, coin });
                     rest.map_or(At::Sold(height), |rest| At::Apart(rest, height))
                 }
             };
@@ -128,12 +128,16 @@ impl Desk<'_> {
     }
 
     async fn lot_seen(&self, client: &impl ChainAccess, lot: &Lot) -> Result<OfferSeen, Refused> {
-        let (trail, judged) = self.follow(client, lot).await?;
+        let (mut trail, judged) = self.follow(client, lot).await?;
+        let is_landing = |height: u32| judged < height.saturating_add(PAID_BLOCKS);
+        for part in &mut trail.parts {
+            part.landing = is_landing(part.height);
+        }
         // (No block can open it any more: the first sale has the same end.)
         let ended = (self.now)() >= lot.ends.saturating_add(ENDED_SECS);
         let (word, height) = match trail.at {
-            At::Sold(height) if judged >= height.saturating_add(PAID_BLOCKS) => (OfferWord::Paid, Some(height)),
-            At::Sold(height) => (OfferWord::Landing, Some(height)),
+            At::Sold(height) if is_landing(height) => (OfferWord::Landing, Some(height)),
+            At::Sold(height) => (OfferWord::Paid, Some(height)),
             At::Home | At::Apart(..) if ended => (OfferWord::Ended, None),
             At::Home | At::Apart(..) => (OfferWord::Open, None),
             // Not sold: ended is ended, wherever its coins went since.
@@ -221,9 +225,9 @@ impl Desk<'_> {
         Ok(matches!(trail.at, At::Apart(..)).then(|| Own { text, coins: Vec::new(), ends: lot.ends, lot: true }))
     }
 
-    /// The lot's own coin if it is there, and how many units are left. `Err`
-    /// unless some can still be bought.
-    async fn standing_lot(&self, client: &impl ChainAccess, lot: &Lot) -> Result<(Option<PartialOffer>, u64), Refused> {
+    /// The lot's own coin if it is there, how many units are left, and how
+    /// many parts were sold before. `Err` unless some can still be bought.
+    async fn standing_lot(&self, client: &impl ChainAccess, lot: &Lot) -> Result<(Option<PartialOffer>, u64, usize), Refused> {
         let (trail, _) = self.follow(client, lot).await?;
         let gone = |words: &str| Err(Refused::new(OfferWhy::Gone, words));
         let ended = lot.ends < (self.now)().saturating_add(TAKE_SECS);
@@ -232,8 +236,10 @@ impl Desk<'_> {
             At::Back(_) => gone("whoever made this offer has taken it back"),
             At::Unknown => gone("the chain does not know the coins of this offer"),
             _ if ended => gone("this offer has ended"),
-            At::Home => Ok((None, lot.give.amount)),
-            At::Apart(at, _) => Ok((Some(at), at.coin.amount)),
+            // (Another program lets somebody leave as few as that.)
+            At::Apart(at, _) if at.coin.amount < lot.least => gone("fewer of it are left than a buyer has to take"),
+            At::Home => Ok((None, lot.give.amount, 0)),
+            At::Apart(at, _) => Ok((Some(at), at.coin.amount, trail.parts.len())),
         }
     }
 
@@ -244,11 +250,6 @@ impl Desk<'_> {
     pub(super) async fn check_lot(&self, client: &impl ChainAccess, req: &OfferRequest) -> Result<OfferRead, Refused> {
         let lot = Lot::read(&req.text)?;
         let own = self.wallet.is_some_and(|wallet| lot.is_of(wallet));
-        // (Nobody buys from their own, and the text of one that was found
-        // again is not signed.)
-        if !own {
-            lot.tried(self.net, client.peak_height().await.map_err(chain_silent)?)?;
-        }
         let read = OfferRead { id: lot.id.clone(), terms: lot.terms(), own, text: None, fee: None, left: None, cost: None };
         if let (Some(wallet), true) = (self.wallet, own) {
             let (trail, _) = self.follow(client, &lot).await?;
@@ -260,7 +261,8 @@ impl Desk<'_> {
             };
             return Ok(OfferRead { fee: Some(fee), left: Some(left_of(&lot, &trail)), ..read });
         }
-        let (at, left) = self.standing_lot(client, &lot).await?;
+        let (at, left, _) = self.standing_lot(client, &lot).await?;
+        lot.tried(self.net, client.peak_height().await.map_err(chain_silent)?, at)?;
         if req.part == 0 {
             return Ok(OfferRead { left: Some(left), ..read });
         }
@@ -298,7 +300,7 @@ impl Desk<'_> {
             return Err(Refused::new(OfferWhy::Refused, "this offer is your own: take it back instead"));
         }
         let _gate = self.turn(client).await?;
-        let (at, left) = self.standing_lot(client, &lot).await?;
+        let (at, left, after) = self.standing_lot(client, &lot).await?;
         if self.lease.is_sending(&at.map_or(lot.lead, |at| at.coin).coin_id()) {
             return Err(Refused::new(OfferWhy::Busy, "you are buying from this offer already"));
         }
@@ -312,7 +314,7 @@ impl Desk<'_> {
         let taken = lot.bought(self.net, wallet, purse, at, part.amount, fee, peak, last)?;
         let unanswered = self.send(client, wallet, taken.bundle, inputs).await?;
         println!("⛓️🤝 offer: buying {} out of {}, fee {fee}{}", part.amount, lot.id, told(&unanswered));
-        Ok((OfferSent { coin: hex::encode(taken.got.coin_id()), goods: part.goods(), fee: taken.fee }, unanswered))
+        Ok((OfferSent { coin: hex::encode(taken.got.coin_id()), goods: part.goods(), fee: taken.fee, after: Some(after) }, unanswered))
     }
 
     /// The coin that has to be spent to bring what is left of this wallet's
@@ -373,7 +375,7 @@ impl Desk<'_> {
         let unanswered = self.send(client, wallet, bundle, inputs).await?;
         println!("⛓️🤝 offer: taking the rest of {} back, fee {}{}", lot.id, way.fee, told(&unanswered));
         let goods = Side { asset: lot.give.asset, amount: comes.amount }.goods();
-        Ok((OfferSent { coin: hex::encode(comes.coin_id()), goods, fee: way.fee }, unanswered))
+        Ok((OfferSent { coin: hex::encode(comes.coin_id()), goods, fee: way.fee, after: None }, unanswered))
     }
 }
 

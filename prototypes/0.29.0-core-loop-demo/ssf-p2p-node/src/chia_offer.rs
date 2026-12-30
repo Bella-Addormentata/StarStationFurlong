@@ -235,6 +235,9 @@ pub struct Part {
     pub cost: u64,
     /// The block it was in.
     pub height: u32,
+    /// That is not [`PAID_BLOCKS`] deep in the chain yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub landing: bool,
     /// The coin that came to this wallet, hex, if it was this one that bought.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coin: Option<String>,
@@ -281,6 +284,10 @@ pub struct OfferSent {
     pub goods: Goods,
     /// What the network takes, in mojos. Of test coins it is off already.
     pub fee: u64,
+    /// `take`, of a lot: how many parts were sold before this one. Once there
+    /// are more, and it is none of them, somebody else was first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<usize>,
 }
 
 /// Why nothing was done, for the page to find its own words by.
