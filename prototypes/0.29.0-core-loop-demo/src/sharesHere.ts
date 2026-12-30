@@ -91,8 +91,9 @@ export const forgetDeal = (text: string): void => keep(deals().filter((one) => o
  *  - `back`, `ended`: they have them still;
  *  - `lost`: they didn't get what they wanted to buy, and paid nothing. */
 export type Standing = 'open' | 'way' | 'done' | 'back' | 'ended' | 'lost';
-export function standing({ k, word, moving, got, at }: Deal, now = Date.now()): Standing {
-  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : 'open';
+export function standing({ k, word, moving, got, at, until }: Deal, now = Date.now()): Standing {
+  // (Chia may know nothing that is in it, for good where a test network began anew. That is over a day after its end.)
+  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : word === 'unknown' && now >= until + DAY ? 'ended' : 'open';
   if (word === 'paid') return got ? 'done' : 'lost';
   if (word === 'back' || word === 'ended') return 'lost';
   return word === 'landing' || moving || Math.abs(now - at) < ON_ITS_WAY ? 'way' : 'lost';

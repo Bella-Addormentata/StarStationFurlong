@@ -277,6 +277,9 @@ describe('how it stands with some of them', () => {
     expect([how({}), how({ moving: true }), how({ word: 'landing' }), how({ word: 'paid' }), how({ word: 'back' }), how({ word: 'ended' })]).toEqual(['open', 'way', 'way', 'done', 'back', 'ended']);
     // (It may take a while, and nothing is over before the node says so.)
     expect([how({}, DAY), how({ word: 'landing' }, DAY), how({ word: 'unknown' }, DAY)]).toEqual(['open', 'way', 'open']);
+    // (But for what Chia knows nothing of: that is over a day after its time is up.)
+    const ends = { until: at + DAY };
+    expect([how({ word: 'unknown', ...ends }, 2 * DAY - 1), how({ word: 'unknown', ...ends }, 2 * DAY), how({ ...ends }, 2 * DAY)]).toEqual(['open', 'ended', 'open']);
   });
 
   it('…and of those that they bought, for half an hour until it has heard of it', () => {
