@@ -1347,9 +1347,24 @@ function withBerths(st: StationRecord, atlas: Record<string, AtlasEntry>): Stati
   return out;
 }
 
-/** The stations orbiting one planet, in slot order. */
+/** The stations orbiting one planet, in slot order; ⛏️ none that is parked among the rocks. */
 export function stationsAroundPlanet(planetId: string, stations: StationRecord[] = listStations()): StationRecord[] {
-  return stations.filter((s) => s.planetId === planetId).sort((a, b) => a.orbitSlot - b.orbitSlot);
+  const atlas = readAtlas();
+  return stations.filter((s) => s.planetId === planetId && !stationAmongRocks(s, atlas)).sort((a, b) => a.orbitSlot - b.orbitSlot);
+}
+
+/**
+ * ⛏️ Where among the rocks a listed station really is, by the location id of that place, or null: in its
+ * orbit. A module by itself is listed as a station of one module (placeStations), and so is a ship that
+ * is parked there as an outpost (outpost.ts), in an orbit that has nothing in it. Whoever was last aboard
+ * tells (stationAtlas.ts RocksWord), of it and of every module that is joined to it.
+ */
+export function stationAmongRocks(st: Pick<StationRecord, 'welcomeRoomId'>, atlas: Record<string, AtlasEntry> = readAtlas()): string | null {
+  for (const { roomId, rocks } of Object.values(atlas)) {
+    const site = rocks?.site;
+    if (site && adriftPlace(site)?.site && (roomId === st.welcomeRoomId || atlasComponent(atlas, roomId).has(st.welcomeRoomId))) return site;
+  }
+  return null;
 }
 
 // ── Rooms the atlas cannot place ─────────────────────────────────────────────

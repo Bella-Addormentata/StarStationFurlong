@@ -29,6 +29,14 @@ export function siteOfModule(doc: Y.Doc, now = Date.now()): string | null {
   return at !== undefined && digSite(at) ? at : null;
 }
 
+/** ⛏️ …if it is to stay there: null for a ferry, which goes on by its timetable whatever anybody last
+ *  saw. What the station's atlas says of the module (stationAtlas.ts RocksWord), so that no helm takes
+ *  a ship to the orbit that it left. Undefined where its route can't be read. */
+export function parkedAmongRocks(doc: Y.Doc, now = Date.now()): string | null | undefined {
+  const ferry = ferryTimetableIn({ doc, now, sameStation: (stop, room) => stop.berth?.roomId === room });
+  return ferry === 'unread' ? undefined : ferry ? null : siteOfModule(doc, now);
+}
+
 /** ⛏️ And since when, for the robots that dig there with nobody aboard (robotDigDoc.ts). With
  *  something docked to it, it may have gone along with that, as only a player's game can tell. */
 export function outpostStay(doc: Y.Doc, hasDock: boolean, now = Date.now()): ShipStay {

@@ -31,7 +31,8 @@ import {
   DEFAULT_STATIONS, TRAVEL_MS_MIN, adriftAt, directoryFromStationRecords, setStationDirectory, setStationRoomCheck,
 } from './stationDirectory';
 import { BURN_MS, MAX_LOG, TRIM_FUEL, bindStationKeepingDoc, isBurnLogFull, readFuelDrawn } from './stationKeeping';
-import { DEFAULT_PLANET_ID, listStations, registerStation, setStationRoomSource } from './stations';
+import { harvestIntoAtlas } from './stationAtlas';
+import { DEFAULT_PLANET_ID, listStations, registerStation, setStationRoomSource, siteAt } from './stations';
 import type { HelmDockingDeps } from './devices';
 
 // devices.ts hangs debug handles on window as it loads.
@@ -570,5 +571,44 @@ describe("the route's own DEPART", () => {
     expect(readRouteCheckpoints().some((e) => e.kind === 'go')).toBe(true);
     // Its hold is let go once it has flown.
     expect(readCastOffHold()).toBeNull();
+  });
+});
+
+describe('⛏️ an outpost among the rocks', () => {
+  const RING = siteAt('ring', DEFAULT_PLANET_ID);
+  /** What this game knows of the module, as the game of somebody aboard told it. */
+  const module = (roomId: string, name: string, rocks?: string | null) => harvestIntoAtlas({ roomId, name, doors: [], ...(rocks !== undefined && { rocks }) });
+  const plan = () => [...renderHelm().matchAll(/<option value="([^"]*)"[^>]*>\s*([^<]*?)\s*<\/option>/g)].map(([, id, text]) => ({ id, text }));
+  beforeEach(() => {
+    setStationDirectory(directoryFromStationRecords(() => listStations(), () => undefined, () => null));
+    writeFlightRecord({ status: 'docked', locationId: 'furlong-station' });
+  });
+
+  it('is listed in the flight plan where it is, and not in the orbit that it left', () => {
+    module('module-mine', 'MINE ONE');
+    expect(plan().map(({ text }) => text)).toEqual([expect.stringMatching(/^MINE ONE — \d+ fuel/), 'Half Crown — 20 fuel · 60s flight', 'The Silent Ring — 35 fuel · 90s flight']);
+    module('module-mine', 'MINE ONE', RING);
+    expect(plan().map(({ text }) => text)).toEqual(['Half Crown — 20 fuel · 60s flight', 'The Silent Ring (MINE ONE) — 35 fuel · 90s flight']);
+    module('module-ore', 'ORE HOUSE', RING);
+    expect(plan().at(-1)).toEqual({ id: RING, text: 'The Silent Ring (MINE ONE and ORE HOUSE) — 35 fuel · 90s flight' });
+    module('module-pit', 'THE PIT', RING);
+    expect(plan().at(-1)?.text).toBe('The Silent Ring (MINE ONE and 2 more) — 35 fuel · 90s flight');
+    // They have flown home.
+    for (const [roomId, name] of [['module-mine', 'MINE ONE'], ['module-ore', 'ORE HOUSE'], ['module-pit', 'THE PIT']]) module(roomId, name, null);
+    expect(plan().map(({ text }) => text)).toEqual(expect.arrayContaining([expect.stringMatching(/^MINE ONE — /), 'The Silent Ring — 35 fuel · 90s flight']));
+  });
+
+  it('is named on arrival, with how to dock there; the ship itself is not', () => {
+    writeFlightRecord({ status: 'docked', locationId: RING });
+    noteShipArrival({ kind: 'rocks', at: RING });
+    expect(renderHelm()).toContain('Arrived at The Silent Ring. The rocks are in reach of the ore cutter.<');
+    module('module-mine', 'MINE ONE', RING);
+    module('module-here', 'THE SHIP', RING);
+    setStationRoomSource(() => 'module-here');
+    noteShipArrival({ kind: 'rocks', at: RING });
+    expect(renderHelm()).toContain('MINE ONE is parked here: to dock, pick it under KNOWN MODULE at one of the ship');
+    module('module-ore', 'ORE HOUSE', RING);
+    noteShipArrival({ kind: 'rocks', at: RING });
+    expect(renderHelm()).toContain('MINE ONE and ORE HOUSE are parked here: to dock, pick one under KNOWN MODULE');
   });
 });

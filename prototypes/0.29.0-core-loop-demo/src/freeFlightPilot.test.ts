@@ -2,7 +2,7 @@
  * 🕹️ freeFlightPilot — the pose record, the pilot's writes and fuel, and
  * the coast watch (issue 203).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { NO_INPUT, speedOf } from './freeFlight';
 import type { FreePose } from './freeFlight';
@@ -27,7 +27,8 @@ import {
 } from './freeFlightPilot';
 import { bindShipDoc, readFlightRecord, readFuelLevel, writeFlightRecord, writeFuelLevel } from './shipDoc';
 import { DEFAULT_STATIONS, adriftAt } from './stationDirectory';
-import { DEFAULT_PLANET_ID, DEFAULT_STATION_RECORD, listStations, planetById, setAltitudeHistory, setStationMoveResolver, setStationRoomSource } from './stations';
+import { harvestIntoAtlas } from './stationAtlas';
+import { DEFAULT_PLANET_ID, DEFAULT_STATION_RECORD, listStations, planetById, setAltitudeHistory, setStationMoveResolver, setStationRoomSource, siteAt } from './stations';
 import { planStationPark } from './freeStation';
 import { freeStationsAround, ownStationOf, stationFlyingFree, stationUndockPose } from './freeFlightPilot';
 import { ORBIT_EPOCH_MS, orbitForSlot, planOrbitChange, stationPointAt } from './orbits';
@@ -229,6 +230,26 @@ describe('🅿️ a station flying by itself', () => {
       expect(stationFlyingFree(DEFAULT_STATION_RECORD, now + 26 * 3600_000)).toBe(false);
     } finally {
       g.localStorage = before;
+    }
+  });
+});
+
+describe('⛏️ an outpost, parked among the rocks', () => {
+  it('is not met in the orbit that it left', () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k),
+    });
+    try {
+      const now = Date.now();
+      const isMet = (rocks: string | null): boolean => {
+        harvestIntoAtlas({ roomId: 'module-mine', name: 'MINE ONE', doors: [], rocks });
+        resetFreeFlightPilot();
+        return freeStationsAround(DEFAULT_PLANET_ID, now).some((s) => s.room === 'module-mine');
+      };
+      expect([isMet(null), isMet(siteAt('ring', DEFAULT_PLANET_ID)), isMet(null)]).toEqual([true, false, true]);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

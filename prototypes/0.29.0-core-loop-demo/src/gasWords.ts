@@ -55,8 +55,9 @@ export function heldAt({ held, hold, rate, at }: GasWord, now: number, manned: M
   return Math.min(hold, Math.max(0, held + (rate * ms) / HOUR_MS));
 }
 
-/** The later of two words on one module's tanks, `a` where neither is. */
-export const laterWord = (a: GasWord | undefined, b: GasWord | undefined): GasWord | undefined => (a && (!b || b.at <= a.at) ? a : b);
+/** The later of two words on one module's tanks (or on anything else that is dated), `a` where
+ *  neither is. */
+export const laterWord = <Word extends { at: number }>(a: Word | undefined, b: Word | undefined): Word | undefined => (a && (!b || b.at <= a.at) ? a : b);
 
 /** More than any module has. */
 const MAX = 1_000_000_000;

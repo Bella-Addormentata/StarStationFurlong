@@ -1206,6 +1206,56 @@ describe.each(['hydrogen', 'co2'] as const)('🔋🌫️ the last word on a modu
   });
 });
 
+describe('⛏️ whether a module is parked among the rocks travels with the atlas', () => {
+  const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
+  const RING = 'adrift:belt-ring/planet-sovereign:0';
+  const harvest = (rocks?: string | null) => harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [door], ...(rocks !== undefined && { rocks }) });
+  const published = () => doc.getMap('atlas').get('module-a') as { rocks?: { site: string | null; at: number } };
+
+  it('as found by whoever is aboard, and nothing is said of a module that never was there', () => {
+    bind('module-a');
+    harvest(null);
+    pushAtlasToDoc();
+    expect(readAtlas()['module-a']).not.toHaveProperty('rocks');
+    expect(published()).not.toHaveProperty('rocks');
+    harvest(RING);
+    pushAtlasToDoc();
+    const said = readAtlas()['module-a'].rocks!;
+    expect(said.site).toBe(RING);
+    expect(published().rocks).toEqual(said);
+    // The same again is no news, and neither is a look that could not tell.
+    harvest(RING);
+    harvest();
+    expect(readAtlas()['module-a'].rocks).toEqual(said);
+    // It has flown home.
+    harvest(null);
+    pushAtlasToDoc();
+    expect(published().rocks).toEqual({ site: null, at: expect.any(Number) });
+    expect(published().rocks!.at).toBeGreaterThan(said.at);
+  });
+
+  it('to games that were never aboard, and of two words the later counts', () => {
+    bind('module-self');
+    const copy = (rocks: unknown, ahead: number) => doc.getMap('atlas').set('module-a', {
+      roomId: 'module-a', name: 'A', doors: { n: { targetRoomId: 'module-nbr' } }, updatedAt: Date.now() + ahead, rocks,
+    });
+    const [there, gone] = [{ site: RING, at: Date.now() - 5000 }, { site: null, at: Date.now() - 1000 }];
+    copy(there, 0);
+    expect(readAtlas()['module-a'].rocks).toEqual(there);
+    copy(gone, 1000);
+    expect(readAtlas()['module-a'].rocks).toEqual(gone);
+    copy(there, 2000);
+    expect(readAtlas()['module-a'].rocks).toEqual(gone);
+    // A copy of a game that knows nothing of it takes nothing back.
+    copy(undefined, 3000);
+    expect(readAtlas()['module-a'].rocks).toEqual(gone);
+    for (const nonsense of ['there', { site: 7, at: Date.now() }, { site: '', at: Date.now() }, { site: 'x'.repeat(200), at: Date.now() }, { site: RING, at: Date.now() + 1e12 }]) {
+      copy(nonsense, 4000);
+      expect(readAtlas()['module-a'].rocks).toEqual(gone);
+    }
+  });
+});
+
 describe('🔋 what a module can do with hydrogen, in the atlas', () => {
   const door = { doorId: 'n', targetSeed: 'ssf://room#room=module-nbr' };
   const power = { use: 9000, make: 16000, split: 4000, tank: 10_000 };

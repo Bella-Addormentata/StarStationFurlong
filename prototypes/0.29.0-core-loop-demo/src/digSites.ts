@@ -25,7 +25,7 @@ import type { OreKind } from './ore';
 import type { HopPlan, StationDestination } from './stationDirectory';
 import type { FlightRecord } from './shipDoc';
 import type { OrbitPoint } from './orbits';
-import { DEFAULT_PLANET_ID, adriftPlace, planetById, siteAt } from './stations';
+import { DEFAULT_PLANET_ID, adriftPlace, planetById, siteAt, stationAmongRocks } from './stations';
 import type { DigSite } from './stations';
 
 interface SiteInfo {
@@ -59,6 +59,13 @@ export function siteName(site: DigSite, planetId: string = DEFAULT_PLANET_ID): s
 /** And in a sentence: "at the Silent Ring", "on Half Crown". */
 export function siteWords(site: DigSite, planetId?: string): string {
   return `${site === 'ring' ? 'at' : 'on'} ${siteName(site, planetId).replace(/^The /, 'the ')}`;
+}
+
+/** ⛏️ …of a listed station, if it is an outpost: "at the Silent Ring". Null for one that is in its
+ *  orbit (stations.ts stationAmongRocks). */
+export function outpostWords(...station: Parameters<typeof stationAmongRocks>): string | null {
+  const place = adriftPlace(stationAmongRocks(...station) ?? '');
+  return place?.site ? siteWords(place.site, place.planetId) : null;
 }
 
 /** Where there is ore to dig: "at the Silent Ring and on Half Crown", or where

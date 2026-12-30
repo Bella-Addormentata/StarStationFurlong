@@ -106,7 +106,9 @@ import {
   writeStationMove,
 } from './stationMove';
 import type { TowContext } from './stationMove';
-import { currentRoomId, dockedStationFor, listStations as listStationRecordsNow, planetById, stationInTransit, stationsAroundPlanet } from './stations';
+import {
+  currentRoomId, dockedStationFor, listStations as listStationRecordsNow, planetById, stationAmongRocks, stationInTransit, stationsAroundPlanet,
+} from './stations';
 import { currentStation, listStations as listStationRecords, type StationRecord } from './stations';
 // 🛬 #30 SH3: DEPART casts off (remembering the berth); arrival re-docks.
 import {
@@ -355,6 +357,24 @@ function writeFuelGauges(panel: HTMLElement, fuel: number, capacity: number, pro
 function stationFliesFree(stationId: string, now: number): boolean {
   return stationFlyingFree(listStationRecordsNow().find((r) => r.id === stationId), now);
 }
+
+/** Every station with nothing to fly to in its orbit now: 🕹️ those, and ⛏️ the ones whose module is
+ *  parked among the rocks. The helm lists it there instead (outpostsAt). */
+function stationsAway(now: number): ReadonlySet<string> {
+  const atlas = readStationAtlas();
+  return new Set(listStationRecordsNow().filter((st) => stationFlyingFree(st, now) || stationAmongRocks(st, atlas) !== null).map(({ id }) => id));
+}
+
+/** ⛏️ The outposts that this game knows of at a place among the rocks, without the ship itself, by name. */
+function outpostsAt(placeId: string): string[] {
+  if (!digSite(placeId)) return [];
+  const atlas = readStationAtlas();
+  return listStationRecordsNow()
+    .filter((st) => st.welcomeRoomId !== currentRoomId() && stationAmongRocks(st, atlas) === placeId).map(({ name }) => name).sort();
+}
+
+/** "MINE ONE", "MINE ONE and MINE TWO", "MINE ONE and 2 more". */
+const inShort = (names: readonly string[]): string => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(' and '));
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
@@ -2322,7 +2342,12 @@ export function noteShipArrival(outcome: ArrivalOutcome | null): void {
   const gate = (g: number | undefined) => (g !== undefined ? `gate ${g}` : 'the berth');
   if (outcome.kind === 'rocks') {
     const landed = digSite(outcome.at) === 'moon' ? 'Landed on' : 'Arrived at';
-    setArrivalNote({ text: `${landed} ${placeNamed(outcome.at).name}. The rocks are in reach of the ore cutter.`, tone: 'ok' });
+    const there = outpostsAt(outcome.at);
+    setArrivalNote({
+      text: `${landed} ${placeNamed(outcome.at).name}. The rocks are in reach of the ore cutter.`
+        + (there.length === 0 ? '' : ` ${inShort(there)} ${there.length > 1 ? 'are' : 'is'} parked here: to dock, pick ${there.length > 1 ? 'one' : 'it'} under KNOWN MODULE at one of the ship's ports.`),
+      tone: 'ok',
+    });
     return;
   }
   if (outcome.kind === 'docking') {
@@ -2411,7 +2436,7 @@ function departureNow(fromId: string, destId: string): { hop: HopPlan; fuel: num
     routeRunning: isRouteRunning(readShipRoute()) && readRouteFlight(now) === null,
   });
   // 🕹️ A station flying by hand takes no ships until it parks.
-  return refusal.ok && hop && fuel >= hop.fuelCost && !stationFliesFree(destId, now) ? { hop, fuel, capacity } : null;
+  return refusal.ok && hop && fuel >= hop.fuelCost && !stationsAway(now).has(destId) ? { hop, fuel, capacity } : null;
 }
 
 /** DEPART's flight record — the FAST path docked → in-flight. departedAt is
@@ -2512,7 +2537,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     } else {
       // Where the ship is, as the panel names it.
       const here = placeNamed(helmPlaceId(resolved));
-      const offered = destinationsFrom(here.id).filter((d) => !stationFliesFree(d.id, at)).map((d) => d.id);
+      const away = stationsAway(at);
+      const offered = destinationsFrom(here.id).filter((d) => !away.has(d.id)).map((d) => d.id);
       load = planForHelm(plan, { id: here.id, name: here.name }, offered, localStationId);
     }
     planPickId = plan.id;
@@ -2598,7 +2624,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const capable = flightCapable(isShipReady());
     const location = placeNamed(helmPlaceId({ flight, route: routeFlight }));
     const destination = flight.destinationId ? placeNamed(flight.destinationId) : null;
-    const choices = destinationsFrom(location.id).filter((d) => !stationFliesFree(d.id, now));
+    const away = stationsAway(now);
+    const choices = destinationsFrom(location.id).filter((d) => !away.has(d.id));
     // 🚏 The ship's route: saved, running (a paused one included: routeRun),
     // and — while its timetable rules the flight — the next stop, which the
     // picker starts on at each stay (§2b). The route DEPART flies there from
@@ -2727,9 +2754,11 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
         const label = h
           ? `${h.fuelCost} fuel · ${secs(h.arriveAt - h.departAt)} flight`
           : 'no transfer from here';
+        // ⛏️ "The Silent Ring (MINE ONE)".
+        const there = outpostsAt(d.id);
         return `
         <option value="${esc(d.id)}"${d.id === pickerDestId ? ' selected' : ''}>
-          ${esc(d.name)} — ${d.id === routeNextId ? 'next stop on the route' : label}
+          ${esc(there.length > 0 ? `${d.name} (${inShort(there)})` : d.name)} — ${d.id === routeNextId ? 'next stop on the route' : label}
         </option>`;
       }).join('');
       // A tug towing a station holds on: it is the station's engine.
@@ -3051,6 +3080,8 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       if (!first) {
         if (destId && stationFliesFree(destId, nowMs)) {
           setArrivalNote({ tone: 'warn', text: `Cannot depart: ${findDestination(destId).name} is flying by hand and takes no ships until it parks.` });
+        } else if (destId && stationsAway(nowMs).has(destId)) {
+          setArrivalNote({ tone: 'warn', text: `Cannot depart: ${findDestination(destId).name} has left that orbit, and is parked among the rocks. Pick that place instead.` });
         }
         render();
         return;

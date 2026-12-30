@@ -34,6 +34,7 @@ import { solarPlotBodies, type MapBody } from './map';
 import { holotableStation, shipFuelCapacity } from './devices';
 import { refreshCrtCursor } from './crtCursor';
 import { tripLines, tripQuote, type TripEnd, type TripQuote } from './crtMapsFuel';
+import { SITES, outpostWords } from './digSites';
 import { newPlanId, savePlan, sharePlan, type FlightPlan, type FlightPlanEnd } from './flightPlan';
 import { getPlayerName } from './identity';
 import { portableStationId } from './stationDirectory';
@@ -236,12 +237,16 @@ function tripStart(spots: readonly MapSpot[]): MapSpot | null {
 }
 
 function tripEnd(sp: MapSpot): TripEnd {
+  const { id, name } = sp;
   if (sp.kind === 'station') {
-    const record = bodiesCache?.stations.find((st) => st.id === sp.id);
-    if (record) return { kind: 'station', id: sp.id, name: sp.name, record };
+    const record = bodiesCache?.stations.find((st) => st.id === id);
+    const parked = record && outpostWords(record);
+    if (parked) return { kind: 'other', id, name, why: `${name} IS PARKED ${parked.toUpperCase()}. PICK THAT AT A SHIP'S HELM.` };
+    if (record) return { kind: 'station', id, name, record };
   }
-  if (sp.kind === 'planet') return { kind: 'planet', id: sp.id, name: sp.name };
-  return { kind: 'other', id: sp.id, name: sp.name };
+  if (sp.kind === 'planet') return { kind: 'planet', id, name };
+  if (id === 'belt-ring') return { kind: 'other', id, name, why: `SHIPS FLY THERE TO DIG FOR ORE, FOR ${SITES.ring.fuel} FUEL EACH WAY. PICK IT AT A SHIP'S HELM.` };
+  return { kind: 'other', id, name };
 }
 
 /** The trip to the picked spot, priced at most once a second (the quote
