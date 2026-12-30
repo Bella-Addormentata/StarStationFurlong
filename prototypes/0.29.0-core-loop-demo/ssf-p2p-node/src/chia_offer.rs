@@ -262,10 +262,10 @@ pub struct OfferSeen {
     /// Of a lot: what is left of it…
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left: Option<u64>,
-    /// …that this lies in a coin of the lot's own, and comes home only by the
-    /// seller's taking it back, …
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub apart: bool,
+    /// …the coin of the lot's own that this lies in, from which it comes home
+    /// only by the seller's taking it back, …
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apart: Option<String>,
     /// …and what was bought out of it, the first sale first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parts: Option<Vec<Part>>,

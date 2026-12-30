@@ -2113,7 +2113,7 @@ async fn story(seed: u64) -> [u64; 4] {
             None if seen.word == crate::chia_offer::OfferWord::Paid => sold.push((whole.0.unwrap(), whole.1, whole.2)),
             None => {}
         }
-        if seen.apart {
+        if seen.apart.is_some() {
             *apart.entry(asset).or_default() += seen.left.unwrap();
         }
     }

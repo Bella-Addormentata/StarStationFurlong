@@ -143,11 +143,10 @@ fn purchase(coin: Coin, spend: &PuzzleAndSolution) -> Result<Option<(PartialOffe
     Ok(PartialOffer::parse(&ctx, coin, puzzle, solution, Some(PartialOfferAsset::Xch))?)
 }
 
-/// The coin of a lot of units that the spend `spend` of `coin` bought from, if
-/// it was one, and the rest goes to `seller`.
-pub(super) fn own_coin(coin: Coin, spend: &PuzzleAndSolution, seller: Bytes32) -> Option<PartialOffer> {
-    let (at, _) = purchase(coin, spend).ok()??;
-    (at.info.maker_puzzle_hash == seller).then_some(at)
+/// The coin of a lot that the spend `spend` of `coin` bought from, if it was
+/// one.
+pub(super) fn own_coin(coin: Coin, spend: &PuzzleAndSolution) -> Option<PartialOffer> {
+    purchase(coin, spend).ok()?.map(|(at, _)| at)
 }
 
 /// The text of the lot that began in the coin `first`, out of what the chain

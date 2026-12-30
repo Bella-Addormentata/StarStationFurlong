@@ -153,11 +153,11 @@ impl Desk<'_> {
         if over {
             self.book.is_over(&lot.id);
         }
-        let there = match trail.at {
-            At::Home => Some(lot.lead.coin_id()),
+        let apart = match trail.at {
             At::Apart(at, _) => Some(at.coin.coin_id()),
             _ => None,
         };
+        let there = apart.or((trail.at == At::Home).then(|| lot.lead.coin_id()));
         Ok(OfferSeen {
             id: lot.id.clone(),
             word,
@@ -166,7 +166,7 @@ impl Desk<'_> {
             height,
             terms: lot.terms(),
             left: Some(left_of(lot, &trail)),
-            apart: matches!(trail.at, At::Apart(..)),
+            apart: apart.map(hex::encode),
             parts: Some(trail.parts),
             text: None,
         })
@@ -210,7 +210,7 @@ impl Desk<'_> {
         if !partial && there.iter().all(|r| r.spent) {
             return Ok(None);
         }
-        let Some(first) = own_coin(coin, &self.spend(client, coin.coin_id(), height).await?, our_puzzle_hash(wallet)) else {
+        let Some(first) = own_coin(coin, &self.spend(client, coin.coin_id(), height).await?) else {
             return Ok(None);
         };
         let (records, _) = records_named(client, vec![coin.parent_coin_info]).await.map_err(chain_silent)?;

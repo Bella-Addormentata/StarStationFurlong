@@ -308,7 +308,7 @@ mod tests {
         let none = || super::super::Goods { asset: None, amount: 1 };
         for n in 0..2 * MAX_SETTLED {
             let terms = super::super::Terms { give: none(), want: none(), ends: 1, least: None };
-            book.settle(&OfferSeen { id: n.to_string(), word: super::super::OfferWord::Paid, moving: false, got: false, height: Some(1), terms, left: None, apart: false, parts: None, text: None });
+            book.settle(&OfferSeen { id: n.to_string(), word: super::super::OfferWord::Paid, moving: false, got: false, height: Some(1), terms, left: None, apart: None, parts: None, text: None });
             assert!(book.settled(&n.to_string()).is_some());
             assert!(book.settled.lock().unwrap().len() <= MAX_SETTLED);
         }

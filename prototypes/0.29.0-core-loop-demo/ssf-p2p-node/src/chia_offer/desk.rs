@@ -499,7 +499,7 @@ impl Desk<'_> {
     /// height `judged`.
     async fn word(&self, client: &impl ChainAccess, offered: &Offered, records: &HashMap<Bytes32, CoinRecord>, judged: u32) -> Result<OfferSeen, Refused> {
         let lead = offered.lead.coin_id();
-        let of = |word| OfferSeen { id: offered.id.clone(), word, moving: false, got: false, height: None, terms: offered.terms(), left: None, apart: false, parts: None, text: None };
+        let of = |word| OfferSeen { id: offered.id.clone(), word, moving: false, got: false, height: None, terms: offered.terms(), left: None, apart: None, parts: None, text: None };
         if offered.coins.iter().any(|coin| !records.contains_key(&coin.coin_id())) {
             return Ok(of(OfferWord::Unknown));
         }
