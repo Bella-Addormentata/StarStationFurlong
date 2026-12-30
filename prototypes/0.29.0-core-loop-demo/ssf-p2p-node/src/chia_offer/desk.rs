@@ -23,9 +23,10 @@ use crate::chia_resolve::{created_coins, fetch_coin_spend, LeaseWord};
 /// now is in a block a minute or so later.
 const TAKE_SECS: u64 = 2 * 60;
 
-/// The most coins of units that go into taking one offer. Each is asked where
-/// it comes from first ([`Desk::unit`]), one after the other.
-pub(super) const MAX_UNIT_COINS: usize = 16;
+/// The most coins of units that go into taking one offer, or to one address.
+/// Each is asked where it comes from first ([`Desk::unit`]), one after the
+/// other.
+pub(crate) const MAX_UNIT_COINS: usize = 16;
 
 /// How many coins that only look like units are passed over for one spend.
 /// Anybody can send a wallet such coins, and only the chain can tell.
@@ -33,18 +34,18 @@ const MAX_FALSE_UNITS: usize = 32;
 
 /// Why an op did nothing: the kind for the page, and the words.
 #[derive(Debug)]
-struct Refused {
-    why: OfferWhy,
-    reach: Option<u64>,
-    words: String,
+pub(crate) struct Refused {
+    pub(crate) why: OfferWhy,
+    pub(crate) reach: Option<u64>,
+    pub(crate) words: String,
 }
 
 impl Refused {
-    fn new(why: OfferWhy, words: impl Into<String>) -> Self {
+    pub(crate) fn new(why: OfferWhy, words: impl Into<String>) -> Self {
         Self { why, reach: None, words: words.into() }
     }
 
-    fn short(reach: u128, words: String) -> Self {
+    pub(crate) fn short(reach: u128, words: String) -> Self {
         Self { why: OfferWhy::Short, reach: Some(u64::try_from(reach).unwrap_or(u64::MAX).min(MOST_AMOUNT)), words }
     }
 }
@@ -56,21 +57,21 @@ impl From<anyhow::Error> for Refused {
 }
 
 /// The chain did not answer a question that nothing can be done without.
-fn chain_silent(e: impl std::fmt::Display) -> Refused {
+pub(crate) fn chain_silent(e: impl std::fmt::Display) -> Refused {
     let words = e.to_string();
     Refused::new(OfferWhy::Chain, if words.starts_with("the chain") { words } else { format!("the chain could not be asked: {words}") })
 }
 
 /// Where this node makes, takes and looks at offers.
-pub(super) struct Desk<'a> {
-    pub(super) net: ChiaNet,
+pub(crate) struct Desk<'a> {
+    pub(crate) net: ChiaNet,
     /// None: no wallet is on, and offers can only be looked at.
-    pub(super) wallet: Option<&'a SecretKey>,
-    pub(super) no_wallet: &'a (dyn Fn() -> String + Sync),
-    pub(super) lease: &'a WalletLease,
-    pub(super) book: &'a Book,
+    pub(crate) wallet: Option<&'a SecretKey>,
+    pub(crate) no_wallet: &'a (dyn Fn() -> String + Sync),
+    pub(crate) lease: &'a WalletLease,
+    pub(crate) book: &'a Book,
     /// The time, unix seconds.
-    pub(super) now: &'a (dyn Fn() -> u64 + Sync),
+    pub(crate) now: &'a (dyn Fn() -> u64 + Sync),
 }
 
 impl Desk<'_> {
@@ -87,8 +88,18 @@ impl Desk<'_> {
         result.unwrap_or_else(|no| OfferReply { reach: no.reach, ..OfferReply::fail(self.net, &req.op, no.why, no.words) })
     }
 
-    fn wallet(&self) -> Result<&SecretKey, Refused> {
+    pub(crate) fn wallet(&self) -> Result<&SecretKey, Refused> {
         self.wallet.ok_or_else(|| Refused::new(OfferWhy::Off, (self.no_wallet)()))
+    }
+
+    /// Wait until no other spend of the wallet is being put together, and
+    /// keep it so until the answer is let go. What became of the earlier ones
+    /// is asked first.
+    pub(crate) async fn turn(&self, client: &impl ChainAccess) -> Result<tokio::sync::MutexGuard<'_, ()>, Refused> {
+        let gate = self.lease.lock().await;
+        self.lease.ensure_open().map_err(anyhow::Error::from)?;
+        self.lease.reconcile(client).await;
+        Ok(gate)
     }
 
     /// Whether the offer is this wallet's own: it is made out of its coins.
@@ -111,9 +122,7 @@ impl Desk<'_> {
             let words = format!("an offer stands for {} minutes at least and {} days at most", LEAST_OFFER_SECS / 60, MOST_OFFER_SECS / 86_400);
             return Err(Refused::new(OfferWhy::Refused, words));
         }
-        let _gate = self.lease.lock().await;
-        self.lease.ensure_open().map_err(anyhow::Error::from)?;
-        self.lease.reconcile(client).await;
+        let _gate = self.turn(client).await?;
         if self.standing(client, now).await? >= MAX_STANDING {
             return Err(Refused::new(OfferWhy::Refused, format!("{MAX_STANDING} offers of yours stand already")));
         }
@@ -203,9 +212,7 @@ impl Desk<'_> {
         if self.is_ours(&offered) {
             return Err(Refused::new(OfferWhy::Refused, "this offer is your own: take it back instead"));
         }
-        let _gate = self.lease.lock().await;
-        self.lease.ensure_open().map_err(anyhow::Error::from)?;
-        self.lease.reconcile(client).await;
+        let _gate = self.turn(client).await?;
         if self.lease.is_sending(&offered.lead.coin_id()) {
             return Err(Refused::new(OfferWhy::Busy, "you are taking this offer already"));
         }
@@ -251,9 +258,7 @@ impl Desk<'_> {
         if !self.is_ours(&offered) {
             return Err(Refused::new(OfferWhy::Refused, "this offer is not yours"));
         }
-        let _gate = self.lease.lock().await;
-        self.lease.ensure_open().map_err(anyhow::Error::from)?;
-        self.lease.reconcile(client).await;
+        let _gate = self.turn(client).await?;
         if self.lease.is_sending(&offered.lead.coin_id()) {
             return Err(Refused::new(OfferWhy::Busy, "you are taking this offer back already"));
         }
@@ -302,7 +307,7 @@ impl Desk<'_> {
 
     /// Park our coins and send the spend: `Some(why)` when the chain did not
     /// say whether it took it. The caller holds the lease's gate.
-    async fn send(&self, client: &impl ChainAccess, wallet: &SecretKey, bundle: SpendBundle, inputs: Vec<ParkedInput>) -> Result<Option<String>, Refused> {
+    pub(crate) async fn send(&self, client: &impl ChainAccess, wallet: &SecretKey, bundle: SpendBundle, inputs: Vec<ParkedInput>) -> Result<Option<String>, Refused> {
         match push_parked_with(self.lease, client, Payer::of(wallet), bundle, inputs).await {
             Ok(()) => Ok(None),
             Err(PushError::Unanswered(e)) => Ok(Some(format!("{e:#}"))),
@@ -415,7 +420,7 @@ impl Desk<'_> {
     }
 
     /// The wallet's test coins, `Err` when none is free.
-    async fn view(&self, client: &impl ChainAccess, wallet: &SecretKey) -> Result<WalletView, Refused> {
+    pub(crate) async fn view(&self, client: &impl ChainAccess, wallet: &SecretKey) -> Result<WalletView, Refused> {
         let view = wallet_view_on(self.lease, client, wallet).await.map_err(chain_silent)?;
         if view.owned.is_empty() {
             whole(view.partial)?;
@@ -443,7 +448,7 @@ impl Desk<'_> {
     }
 
     /// [`Desk::coins`] for the network's fee alone, beside units.
-    async fn fee_coins(&self, client: &impl ChainAccess, wallet: &SecretKey, fee: u64) -> Result<(Vec<Coin>, Vec<ParkedInput>), Refused> {
+    pub(crate) async fn fee_coins(&self, client: &impl ChainAccess, wallet: &SecretKey, fee: u64) -> Result<(Vec<Coin>, Vec<ParkedInput>), Refused> {
         self.coins(client, wallet, fee).await.map_err(|no| match no.why {
             OfferWhy::Empty | OfferWhy::Busy | OfferWhy::Short => Refused { reach: None, words: format!("the network's fee is paid in test coins: {}", no.words), ..no },
             _ => no,
@@ -452,7 +457,7 @@ impl Desk<'_> {
 
     /// Coins of `wallet` that hold `amount` units of `asset` together, `most`
     /// of them at most, and each as the lease parks it.
-    async fn units(&self, client: &impl ChainAccess, wallet: &SecretKey, asset: Bytes32, amount: u64, most: usize) -> Result<(Vec<Cat>, Vec<ParkedInput>), Refused> {
+    pub(crate) async fn units(&self, client: &impl ChainAccess, wallet: &SecretKey, asset: Bytes32, amount: u64, most: usize) -> Result<(Vec<Cat>, Vec<ParkedInput>), Refused> {
         let home: Bytes32 = CatInfo::new(asset, None, our_puzzle_hash(wallet)).puzzle_hash().into();
         let listing = unspent_at(client, home).await.map_err(chain_silent)?;
         let owned: Vec<FaucetCoin> = listing.coins.into_iter().filter(|c| !self.book.is_no_units(&c.coin.coin_id())).collect();
@@ -520,7 +525,7 @@ impl Desk<'_> {
 
 /// `Err` when a listing of the wallet's coins was cut short: what is missing
 /// in it may be there all the same.
-fn whole(partial: bool) -> Result<(), Refused> {
+pub(crate) fn whole(partial: bool) -> Result<(), Refused> {
     if partial {
         return Err(chain_silent("the chain gave only a part of its answer"));
     }
@@ -540,12 +545,15 @@ fn sides(req: &OfferRequest) -> Result<(Side, Side), Refused> {
     Ok((Side::of(give)?, Side::of(want)?))
 }
 
-/// The coins to put `amount` together from: the smallest one that holds it
-/// by itself, so that as little as can be lies still or changes hands, or
-/// else the largest ones, `most` of them at most.
+/// The coins to put `amount` together from, `most` of them at most: some that
+/// hold just that, so that nothing else lies still or changes hands with it,
+/// or the smallest one that holds it by itself, or else the largest ones.
 fn pick(free: &[Coin], amount: u64, most: usize) -> Option<Vec<Coin>> {
     let mut coins = free.to_vec();
     coins.sort_by_key(|c| (c.amount, c.coin_id()));
+    if let Some(just) = just(&coins, amount, most) {
+        return Some(just);
+    }
     if let Some(one) = coins.iter().find(|c| c.amount >= amount) {
         return Some(vec![*one]);
     }
@@ -559,6 +567,25 @@ fn pick(free: &[Coin], amount: u64, most: usize) -> Option<Vec<Coin>> {
         }
     }
     None
+}
+
+/// Those of `coins`, the smallest first, that hold just `amount` together, if
+/// it comes out so with the largest that still fits, again and again. For the
+/// shares of a company, as their holders first have them, it always does
+/// (`chia_shares/founding.rs`, `pieces`).
+fn just(coins: &[Coin], amount: u64, most: usize) -> Option<Vec<Coin>> {
+    let mut left = amount;
+    let mut picked = Vec::new();
+    for coin in coins.iter().rev() {
+        if left == 0 || picked.len() == most {
+            break;
+        }
+        if (1..=left).contains(&coin.amount) {
+            left -= coin.amount;
+            picked.push(*coin);
+        }
+    }
+    (left == 0).then_some(picked)
 }
 
 /// The most that [`pick`] can put together.
@@ -575,6 +602,29 @@ fn too_late(why: &str) -> bool {
     ["DOUBLE_SPEND", "MEMPOOL_CONFLICT"].iter().any(|taken| why.contains(taken))
 }
 
-fn told(unanswered: &Option<String>) -> String {
+pub(crate) fn told(unanswered: &Option<String>) -> String {
     unanswered.as_ref().map_or_else(String::new, |why| format!(" (went out, not answered: {why})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_little_as_can_be_goes_with_it() {
+        let coins = |amounts: &[u64]| -> Vec<Coin> { (0u8..).zip(amounts).map(|(n, amount)| Coin::new(Bytes32::new([n; 32]), Bytes32::default(), *amount)).collect() };
+        for (amounts, amount, most, want) in [
+            (&[5, 3, 9][..], 8, 8, Some(&[5, 3][..])), // just that
+            (&[5, 2, 20, 9], 8, 8, Some(&[9])),        // the smallest that holds it by itself
+            (&[5, 2, 4, 1], 8, 8, Some(&[5, 2, 1])),
+            (&[5, 2, 4], 8, 8, Some(&[5, 4])), // the largest
+            (&[1, 1, 1, 9], 3, 3, Some(&[1, 1, 1])),
+            (&[1, 1, 1, 9], 3, 2, Some(&[9])), // no more than so many
+            (&[1, 1, 1], 3, 2, None),
+            (&[5, 2], 8, 8, None),
+        ] {
+            let picked = pick(&coins(amounts), amount, most).map(|coins| coins.iter().map(|c| c.amount).collect::<Vec<_>>());
+            assert_eq!(picked.as_deref(), want, "{amount} out of {amounts:?}");
+        }
+    }
 }

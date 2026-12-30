@@ -16,7 +16,7 @@ use chia_sdk_types::Conditions;
 use super::desk::{Desk, MAX_UNIT_COINS};
 use super::form::{Offered, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::kept::{Book, Own, MAX_SETTLED, MAX_STANDING};
-use super::ledger::{Ledger, BLOCK_SECS};
+use super::ledger::{By, Ledger, BLOCK_SECS};
 use super::*;
 use crate::chia_publish::{our_puzzle_hash, sign_spends_of, WalletLease};
 
@@ -26,31 +26,31 @@ const HALF: u64 = TXCH / 2;
 const HOUR: u64 = 3600;
 
 /// One wallet on a computer of its own.
-struct Player {
-    key: SecretKey,
-    lease: WalletLease,
-    book: Book,
+pub(crate) struct Player {
+    pub(crate) key: SecretKey,
+    pub(crate) lease: WalletLease,
+    pub(crate) book: Book,
 }
 
 impl Player {
-    fn new(seed: u8) -> Self {
+    pub(crate) fn new(seed: u8) -> Self {
         Self { key: SecretKey::from_seed(&[seed; 32]), lease: WalletLease::new(), book: Book::default() }
     }
 
     /// The same wallet, started again with nothing in memory.
-    fn again(&self) -> Self {
+    pub(crate) fn again(&self) -> Self {
         Self { key: self.key.clone(), lease: WalletLease::new(), book: Book::default() }
     }
 
-    fn home(&self) -> Bytes32 {
+    pub(crate) fn home(&self) -> Bytes32 {
         our_puzzle_hash(&self.key)
     }
 
-    fn home_of(&self, asset: Bytes32) -> Bytes32 {
+    pub(crate) fn home_of(&self, asset: Bytes32) -> Bytes32 {
         CatInfo::new(asset, None, self.home()).puzzle_hash().into()
     }
 
-    async fn ask(&self, chain: &Ledger, json: serde_json::Value) -> OfferReply {
+    pub(crate) async fn ask(&self, chain: &Ledger, json: serde_json::Value) -> OfferReply {
         let req: OfferRequest = serde_json::from_value(json).unwrap();
         let now = chain.time();
         let desk = Desk { net: T11, wallet: Some(&self.key), no_wallet: &|| "no wallet".into(), lease: &self.lease, book: &self.book, now: &move || now };
@@ -100,7 +100,7 @@ impl Player {
     }
 
     /// A minute later the lease asks the chain what became of its spends.
-    async fn settle(&self, chain: &Ledger) {
+    pub(crate) async fn settle(&self, chain: &Ledger) {
         self.lease.reconcile_at(T11, chain, Instant::now() + Duration::from_secs(60)).await;
     }
 }
@@ -1114,7 +1114,7 @@ async fn a_part_of_a_wallet_is_not_taken_for_all_of_it() {
     let none = mint(&chain, &ben, &[1]);
     chain.push(gone(&ben, &chain, none)).unwrap();
     chain.farm(0);
-    chain.cut_short(true);
+    chain.cut_short(&[By::Address]);
     let make = |who: &Player, give: Goods| {
         let asked = serde_json::json!({"op": "make", "give": give, "want": if give.asset.is_some() { coins(HALF) } else { units(asset, 1) }, "ends": chain.time() + HOUR});
         serde_json::from_value::<OfferRequest>(asked).map(|asked| (who.again(), asked)).unwrap()

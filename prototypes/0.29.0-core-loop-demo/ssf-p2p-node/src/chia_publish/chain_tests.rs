@@ -1071,6 +1071,10 @@ impl ChainAccess for Unacked<'_> {
         self.0.transaction_block(from, to)
     }
 
+    fn block_time(&self, height: u32) -> impl std::future::Future<Output = Result<Option<u64>, ChainError>> + Send {
+        self.0.block_time(height)
+    }
+
     fn spend_live(&self, bundle: SpendBundle) -> impl std::future::Future<Output = Result<bool, ChainError>> + Send {
         self.0.spend_live(bundle)
     }

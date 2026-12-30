@@ -650,7 +650,7 @@ pub(crate) async fn records_at(client: &impl ChainAccess, puzzle_hash: Bytes32) 
 /// [`records_at`] of the coins that hold `min_amount` mojos or more: 0 for
 /// every coin, as a wallet's or a burner's listing asks (a burner's coins
 /// are 1 mojo each), and the dish's price for a dish ([`dish_unspent`]).
-async fn records_from(client: &impl ChainAccess, puzzle_hash: Bytes32, min_amount: u64) -> Result<(Vec<CoinRecord>, bool)> {
+pub(crate) async fn records_from(client: &impl ChainAccess, puzzle_hash: Bytes32, min_amount: u64) -> Result<(Vec<CoinRecord>, bool)> {
     let mut gathered = PagedRecords::default();
     let mut cursor: Option<String> = None;
     let mut pages = 0usize;
