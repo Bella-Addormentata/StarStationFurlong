@@ -4,14 +4,14 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { SUN } from './moonLight';
-import { ORES } from './ore';
-import type { OreKind } from './ore';
+import { DUG } from './ore';
+import type { DugKind } from './ore';
 import { CRYSTALS, rocksOfDay } from './oreRocks';
 import { buildRock, heatColor, mainOre } from './oreRocks3d';
 
 describe('a rock, drawn', () => {
   it('looks like the ore it has the most of', () => {
-    const of = (...seams: Array<[OreKind, number]>) => mainOre({ seams: seams.map(([ore, units], i) => ({ id: `0:${i}`, ore, units, course: [] })) });
+    const of = (...seams: Array<[DugKind, number]>) => mainOre({ seams: seams.map(([ore, units], i) => ({ id: `0:${i}`, ore, units, course: [] })) });
     expect(of(['iron', 9], ['silica', 12], ['copper', 8])).toBe('silica');
     expect(of(['copper', 7], ['iron', 12], ['copper', 6])).toBe('copper');
     expect(of(['silica', 8], ['iron', 8])).toBe('iron');
@@ -23,16 +23,16 @@ describe('a rock, drawn', () => {
       [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0]], [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35]],
     ] as const;
     const shapes = kinds.flatMap(([rock, units]) => {
-      expect(ORES.map(({ kind }) => rock.seams.filter((s) => s.ore === kind).reduce((n, s) => n + s.units, 0))).toEqual(units);
+      expect(DUG.map(({ kind }) => rock.seams.filter((s) => s.ore === kind).reduce((n, s) => n + s.units, 0))).toEqual(units);
       const model = buildRock(rock);
       const stones = model.group.children.filter((o) => o.name === 'oreStones') as THREE.InstancedMesh[];
       expect(stones.map((mesh) => mesh.count)).toEqual(units.filter((n) => n > 0).map((n) => n * CRYSTALS * 3));
       model.dispose();
       return stones.map((mesh) => mesh.geometry.type);
     });
-    expect(new Set(shapes).size).toBe(ORES.length);
+    expect(new Set(shapes).size).toBe(DUG.length);
     // Cold, each is of a colour of its own too.
-    expect(new Set(ORES.map(({ kind }) => heatColor(kind, 0).getHex())).size).toBe(ORES.length);
+    expect(new Set(DUG.map(({ kind }) => heatColor(kind, 0).getHex())).size).toBe(DUG.length);
   });
 
   it('turns where it drifts at the Ring, and lies as it is on the moon, with the sun on one side of it', () => {

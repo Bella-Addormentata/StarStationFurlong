@@ -35,7 +35,7 @@ describe('the goods', () => {
     expect(new Set(GOODS.map(({ code }) => code)).size).toBe(GOODS.length);
     expect(new Set(GOODS.map(({ kind }) => kind)).size).toBe(GOODS.length);
     for (const { kind, many } of CARGO) expect(goodOf(kind)?.name).toBe(many);
-    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'H2', 'O2', 'H2O', 'CO2']);
+    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'H2', 'O2', 'H2O', 'CO2']);
     expect(goodOf('gold')).toBeUndefined();
   });
 

@@ -255,7 +255,7 @@ import { laborMsFor } from './labor';
 import { ROBOT } from './recipes';
 // ⛏️ What a mining robot digs, and the ore out of its hopper.
 import { noOre, oreTotal, oresAt } from './ore';
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 import { emptyHopper } from './oreHaul';
 import { packRoom, readPack, subscribePack } from './orePack';
 import { rockDay, seamOn } from './oreRocks';
@@ -385,7 +385,7 @@ const inShort = (names: readonly string[]): string => (names.length > 2 ? `${nam
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'knittingMachine' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -5440,11 +5440,11 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     if (deps.canEdit()) writeRobotConfig(robot, config);
     else render();
   };
-  const digFor = (ore: OreKind | ''): void => {
+  const digFor = (ore: DugKind | ''): void => {
     const { ore: _, ...config } = readRobotConfig(robot) ?? { routine: 'dig' as const };
     write({ ...config, ...(ore && { ore }) });
   };
-  const takeOre = async (kind: OreKind): Promise<void> => {
+  const takeOre = async (kind: DugKind): Promise<void> => {
     const here = roomStateHere();
     const units = here ? await emptyHopper(robot, kind, deps.canEdit, digStayHere) : 0;
     flash = !here ? 'This room is still coming in: try again in a moment'
@@ -5664,8 +5664,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
         if (pressed) praise = '';
         if (pressed?.takeApart) pressTakeApart(pressed.takeApart);
         else if (pressed?.buildVat !== undefined) pressBuildVat();
-        else if (pressed?.takeOre) void takeOre(pressed.takeOre as OreKind);
-        else if (pressed?.digOre !== undefined) digFor(pressed.digOre as OreKind | '');
+        else if (pressed?.takeOre) void takeOre(pressed.takeOre as DugKind);
+        else if (pressed?.digOre !== undefined) digFor(pressed.digOre as DugKind | '');
         else if (pressed?.pickRobot) pickRobot(pressed.pickRobot);
         else if (pressed?.moveTo) moveTo(pressed.moveTo);
         else if (pressed?.bringAll !== undefined) bringAll();

@@ -21,10 +21,11 @@ import { setRoomStateArrivedCheck } from './croupier';
 import type { GasWord } from './gasWords';
 import { SHELVES, hoursLeft } from './plants';
 import { createPlantRackUI } from './plantRackUI';
-import { feedPlants, pickCrop } from './plantsHere';
+import { readPack, stowOre } from './orePack';
+import { feedPlants, pickCotton, pickCrop, sowCotton, sowFood } from './plantsHere';
 import { dismantleInAtlas, harvestIntoAtlas, notePowerInAtlas, readAtlas } from './stationAtlas';
 import { airAndPowerAt } from './stationAir';
-import { bindWaterDoc, noteShelves, noteSown, sownOn } from './waterDoc';
+import { bindWaterDoc, growsCotton, noteShelves, noteSown, sownOn } from './waterDoc';
 
 const HOUR = 3_600_000;
 const NOW = 1_800_000_000_000;
@@ -260,5 +261,59 @@ describe('the panel of the rack', () => {
     }
     await press('co2');
     expect([picked, left(), co2Here()]).toEqual([[], [14, 0, 0], 7]);
+  });
+});
+
+describe('🧶 cotton', () => {
+  let said = 0;
+  const co2 = (units: number): void => {
+    hold(48);
+    notePowerInAtlas({ 'module-a': { co2: word(units, { at: Date.now() + ++said }) } });
+    lookAgain();
+  };
+  const cotton = (): number => readPack().cotton;
+  beforeEach(() => localStorage.removeItem('ssf-ore-pack'));
+
+  it('takes 4 CO₂ out of the tanks as it is sown, and none grows with less', () => {
+    co2(3);
+    expect([sowCotton('r'), growsCotton('r'), co2Here()]).toEqual([false, false, 3]);
+    co2(9);
+    expect([sowCotton('r'), growsCotton('r'), co2Here(), sownOn('r')]).toEqual([true, true, 5, { cotton: NOW }]);
+    // It grows already.
+    expect([sowCotton('r'), co2Here()]).toEqual([false, 5]);
+  });
+
+  it('picked, it is in the pack, and the next crop takes its CO₂ or waits for that', async () => {
+    co2(9);
+    sowCotton('r');
+    expect(await pickCotton('r')).toBe(false);
+    vi.setSystemTime(NOW + 24 * HOUR);
+    co2(5);
+    expect([await pickCotton('r'), cotton(), sownOn('r'), co2Here()]).toEqual([true, 8, { cotton: NOW + 24 * HOUR }, 1]);
+    expect([await pickCotton('r'), cotton()]).toEqual([false, 8]);
+    vi.setSystemTime(NOW + 48 * HOUR);
+    co2(1);
+    expect([await pickCotton('r'), cotton(), sownOn('r'), growsCotton('r'), co2Here()]).toEqual([true, 16, {}, true, 1]);
+    co2(4);
+    expect([sowCotton('r'), sownOn('r')]).toEqual([true, { cotton: NOW + 48 * HOUR }]);
+  });
+
+  it('stays on the rack where the pack is full, and CO₂ makes it ripe sooner', async () => {
+    co2(40);
+    sowCotton('r');
+    expect([feedPlants('r'), co2Here()]).toEqual([true, 12]);
+    for (let i = 0; i < 43; i++) stowOre('iron');
+    expect([await pickCotton('r'), cotton()]).toEqual(['full', 0]);
+  });
+
+  it('food can grow there again, from seed, and a rack that was moved starts with food', () => {
+    co2(9);
+    sowCotton('r');
+    expect([sowFood('r'), sowFood('r'), growsCotton('r')]).toEqual([true, false, false]);
+    expect(left()).toEqual([24, 10, 4]);
+    sowCotton('r');
+    doc.getMap('water').set('pool:r', NOW + 1);
+    noteSown(['r'], NOW + 1);
+    expect([growsCotton('r'), Object.keys(sownOn('r'))]).toEqual([false, ['tomatoes', 'basil', 'lettuce']]);
   });
 });

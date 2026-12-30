@@ -32,7 +32,7 @@ import { asCrateCount, asCrateLabel, isSwap, moreCount, mostCount, noCount, type
 import { asEnded, endOf, whoEnded, type Ended } from './freight';
 import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
+import { ORES, asOreCount, lessOre, moreOre, mostOre, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { asRound, type Round } from './swaps';
 
@@ -274,6 +274,14 @@ export function stowOre(kind: OreKind): boolean {
   const pack = read();
   if (packRoom(pack.ore) < 1) return false;
   return write({ ...pack, ore: { ...pack.ore, [kind]: pack.ore[kind] + 1 } });
+}
+
+/** 🧶 Put in so much that did not come out of a rock, all of it or none (inside withPack). False when it doesn't
+ *  fit, or cannot be kept. */
+export function stowAll(some: Partial<OreCount>): boolean {
+  const pack = read();
+  const what = oreOf(some);
+  return packRoom(pack.ore) >= oreTotal(what) && write({ ...pack, ore: moreOre(pack.ore, what) });
 }
 
 /** Put in the ore out of a robot's hopper, all of it or none, inside withPack.

@@ -115,7 +115,7 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
   const [to, pay] = [goesTo(label), oreAndMore(paysNow({ label, ore })).toUpperCase()];
   const boxed = boxOf({ label, ore });
   if (boxed) {
-    const what = boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
+    const what = boxed.knit?.name ?? boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
     const is = boxed.broken ? 'BROKEN, ' : '';
     return to ? [to.name.toUpperCase(), `${is}${what}, FROM ${whose}`] : [what, `${is}BY ${whose}${whom ? `, ${whom}` : ''}`];
   }

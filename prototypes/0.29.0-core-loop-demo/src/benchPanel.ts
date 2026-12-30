@@ -8,10 +8,13 @@
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
 import { boxedName, recipesAt, sourceFor, type AtBench, type BenchKind, type BenchRecipe } from './benchRecipes';
 import { escapeHtml as esc } from './htmlEscape';
+import type { Knit } from './knit';
+import { knitPicture } from './knitPaint';
+import { rollWords } from './knittingPanel';
 import { laborMsFor } from './labor';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, materialList, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
-import { upper } from './ore';
+import { noOre, upper, type OreCount } from './ore';
 import { brokenIn100, lostOf, quickly } from './skills';
 
 export interface BenchState {
@@ -192,10 +195,17 @@ function repairPart({ needs, at, asks, level }: ToRepair, open: boolean): string
  *  them, wherever there may be floor for it, `open` whether it is theirs to open at all, `sure` that they
  *  pressed once to take it apart, and 📈 `repair` what it takes to repair it, if it is broken. */
 export function boxPart(
-  { kind, parts, broken }: { kind: string; parts: Materials; broken?: true },
+  { kind, parts, broken, goods, knit }: { kind: string; parts: Materials; broken?: true; goods?: OreCount; knit?: Knit },
   { why, open, sure, repair = null }: { why: NotUnpacked | null; open: boolean; sure: boolean; repair?: ToRepair | null },
 ): string {
   const apart = broken ? `PRESS AGAIN: ALL COMES BACK BUT ${materialList(lostOf(parts)).toUpperCase()}` : 'PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN';
+  if (knit) {
+    return [
+      rollWords(knit, goods ?? noOre(), knitPicture(knit)),
+      why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton('LAY IT OUT AS A RUG', 'unpack'),
+      open ? panelChips([panelChip(sure ? 'PRESS AGAIN: ONLY COTTON AND DYES ARE LEFT THEN' : 'UNRAVEL IT', 'apart')]) : '',
+    ].join('');
+  }
   return [
     panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It is made of ${materialList(parts)}, and weighs as much.`, 'color:#e0e2ee;'),
     repair ? repairPart(repair, open)

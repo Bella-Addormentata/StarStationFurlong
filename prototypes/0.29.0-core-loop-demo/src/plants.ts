@@ -36,8 +36,22 @@ export const SHELVES = [
 
 export type CropName = (typeof SHELVES)[number]['name'];
 
+/** 🧶 What a rack can grow instead, on all three of its shelves: cotton. It is picked for a knitting machine
+ *  (knit.ts), and all there is to it but the cotton stays on the rack. */
+export const COTTON = { name: 'cotton', hours: 24, stays: 0 } as const satisfies Crop;
+/** It is made of CO₂, so each crop takes this much out of the station's tanks before it grows, beside what puts any plants
+ *  ahead (Dorkmo, 2026-12-29: "Perhaps the cotton plant would consume a certain amount of carbon, beyond what is used to
+ *  speed up growth?"). That is half of what a clone takes (cloneCost.ts)… */
+export const COTTON_TAKES = 4;
+/** …and this is how much cotton it gives. */
+export const COTTON_GIVES = 8;
+
+export type PlantName = CropName | typeof COTTON.name;
+/** All that can grow on a rack. */
+export const PLANTS = [...SHELVES, COTTON] as const;
+
 /** When each crop of a rack counts as sown, in ms; none until it has its water. */
-export type Sown = Partial<Record<CropName, number>>;
+export type Sown = Partial<Record<PlantName, number>>;
 
 const HOUR_MS = 3_600_000;
 
@@ -55,7 +69,7 @@ export function growthWords(crop: Crop, sown: number, now: number): string {
 }
 
 /** Those that are ripe, to be picked. */
-export const ripeOf = (sown: Sown, now: number): Array<(typeof SHELVES)[number]> => SHELVES.filter((crop) => sown[crop.name] !== undefined && hoursLeft(crop, sown[crop.name]!, now) === 0);
+export const ripeOf = (sown: Sown, now: number): Array<(typeof PLANTS)[number]> => PLANTS.filter((crop) => sown[crop.name] !== undefined && hoursLeft(crop, sown[crop.name]!, now) === 0);
 
 /** From when one counts as sown that is picked now. */
 export const pickedAt = ({ hours, stays }: Crop, now: number): number => now - stays * hours * HOUR_MS;
@@ -64,7 +78,7 @@ export const pickedAt = ({ hours, stays }: Crop, now: number): number => now - s
  *  are not ripe an hour ahead. `units`: as many as it takes until the next are ripe, or
  *  as there are; `sown`: from when those count as sown then. Null for nothing. */
 export function withCo2(sown: Sown, co2: number, now: number): { units: number; sown: Sown } | null {
-  const growing = SHELVES.flatMap((crop) => {
+  const growing = PLANTS.flatMap((crop) => {
     const [from, left] = [sown[crop.name], hoursLeft(crop, sown[crop.name] ?? 0, now)];
     // (From now, for one that was sown by a clock that is ahead of this one.)
     return from === undefined || left === 0 ? [] : [{ name: crop.name, from: Math.min(from, now), left }];

@@ -21,7 +21,7 @@
  */
 
 import { oreInfo } from './ore';
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 import type { HopPlan, StationDestination } from './stationDirectory';
 import type { FlightRecord } from './shipDoc';
 import type { OrbitPoint } from './orbits';
@@ -70,7 +70,7 @@ export function outpostWords(...station: Parameters<typeof stationAmongRocks>): 
 
 /** Where there is ore to dig: "at the Silent Ring and on Half Crown", or where
  *  one of the ores is. */
-export function whereToDig(ore?: OreKind): string {
+export function whereToDig(ore?: DugKind): string {
   const sites: DigSite[] = ore ? [oreInfo(ore).site] : ['ring', 'moon'];
   return sites.map((site) => siteWords(site)).join(' and ');
 }

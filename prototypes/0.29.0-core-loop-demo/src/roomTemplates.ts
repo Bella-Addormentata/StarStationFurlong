@@ -1160,7 +1160,7 @@ export function seedRoomTemplate(id: string): boolean {
 export function exportCurrentRoomAsTemplate(name = "custom"): number {
   const items: FurnitureItem[] = [];
   for (const [id, rec] of readAllFurniture()) {
-    if (["cargo-crate", "gas-can", "gift-sack", "swap-mat"].includes(rec.kind)) continue; // 📦 somebody's, with what is in it
+    if (["cargo-crate", "gas-can", "gift-sack", "swap-mat", "knit-rug"].includes(rec.kind)) continue; // 📦 somebody's, with what is in it
     if (rec.kind === "vat-site") continue; // 🧬 the robots' work here
     const item: FurnitureItem = {
       id,

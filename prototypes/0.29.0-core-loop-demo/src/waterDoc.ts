@@ -15,6 +15,8 @@
  *                   is when it was put in, as its `pool:` says
  *   `sown:<item>:<at>:<crop>` → from when one of its shelves counts as sown since then:
  *                   it was picked, or had CO₂
+ *   `grows:<item>:<at>` → 🧶 `cotton`, for a rack that grows that since then, or `food` again. Its
+ *                   `sown:…:cotton` is there from when that had its CO₂, and gone once it was picked
  *
  * How full a pool is, is never written. One without a `pool:` entry is full: it
  * stood there before there was ice, or a game from before put it in. Taken out,
@@ -48,7 +50,7 @@ import { clonesCost } from './cloneCost';
 import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
-import { SHELVES, type Sown } from './plants';
+import { COTTON, SHELVES, type Sown } from './plants';
 import { comesFirst, iceToFill, isTally, isVat, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
@@ -226,6 +228,10 @@ export function noteSown(racks: readonly string[], now = Date.now()): void {
 export function sownOn(rack: string): Sown {
   const plants = plantsOf(rack);
   const first = whenOf(plants);
+  if (growsCotton(rack)) {
+    const at = whenOf(`${plants}:${COTTON.name}`);
+    return at === undefined ? {} : { [COTTON.name]: at };
+  }
   return first === undefined ? {} : Object.fromEntries(SHELVES.map(({ name }) => [name, whenOf(`${plants}:${name}`) ?? first]));
 }
 
@@ -234,6 +240,30 @@ export function noteShelves(rack: string, sown: Sown): void {
   const [map, plants] = [ensureMap(), plantsOf(rack)];
   map.doc!.transact(() => {
     for (const [name, at] of Object.entries(sown)) map.set(`${plants}:${name}`, at);
+  });
+}
+
+/** 🧶 Does cotton grow on this rack, or wait there for its CO₂? */
+export const growsCotton = (rack: string): boolean => docAlive() && boundDoc!.getMap('water').get(growsKey(rack)) === COTTON.name;
+const growsKey = (rack: string): string => plantsOf(rack).replace('sown:', 'grows:');
+
+/** It does from now on, sown at that time, or still waiting for that where there is none. */
+export function noteCotton(rack: string, at: number | undefined): void {
+  const [map, key] = [ensureMap(), `${plantsOf(rack)}:${COTTON.name}`];
+  map.doc!.transact(() => {
+    if (map.get(growsKey(rack)) !== COTTON.name) map.set(growsKey(rack), COTTON.name);
+    if (at === undefined) map.delete(key);
+    else map.set(key, at);
+  });
+}
+
+/** Or food does again, sown at that time. */
+export function noteFood(rack: string, at: number): void {
+  const [map, plants] = [ensureMap(), plantsOf(rack)];
+  map.doc!.transact(() => {
+    map.set(growsKey(rack), 'food');
+    map.delete(`${plants}:${COTTON.name}`);
+    noteShelves(rack, Object.fromEntries(SHELVES.map(({ name }) => [name, at])));
   });
 }
 

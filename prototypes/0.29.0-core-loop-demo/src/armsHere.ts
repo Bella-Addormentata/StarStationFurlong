@@ -28,6 +28,8 @@ import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
 import { loadWithFare } from './gasCan';
 import { getIdentityPub } from './keypair';
+import { RUG } from './knit';
+import { knittingAt } from './knittingDoc';
 import { buildRoomId, makeBuilds } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { lessOre, noOre, oreTotal } from './ore';
@@ -87,11 +89,11 @@ export function whyNothing(): Stays | null {
 
 /** Something has to stay in every room, as each game takes one with nothing in it for one that
  *  nobody has furnished yet: the computer on the wall, that nobody can take away, or else the
- *  same piece for everybody, and no crate, can, sack, mat or jack, as those are put away, too. (Whoever
+ *  same piece for everybody, and no crate, can, sack, mat, rug of fabric or jack, as those are put away, too. (Whoever
  *  takes one of the last two may not have heard yet that somebody took the other.) */
 function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boolean {
   if ([...all.values()].some(({ kind }) => kind === 'wall-computer')) return false;
-  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', JACK].includes(kind)).map(([other]) => other).sort();
+  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, JACK].includes(kind)).map(([other]) => other).sort();
   return furniture.length === 0 || furniture[0] === id;
 }
 
@@ -112,7 +114,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
-  else if (isBench(piece.kind) && makeBuilds(id).length > 0) return 'making';
+  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || knittingAt(id)) return 'making';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

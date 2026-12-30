@@ -18,7 +18,7 @@
  * Pinned by benchHere.test.ts.
  */
 
-import type { FurnitureKind } from './furniture';
+import type { FurnitureItem, FurnitureKind } from './furniture';
 import type { Around } from './armsHere';
 import { settleMoves } from './armsHere';
 import type { ToRepair } from './benchPanel';
@@ -31,8 +31,9 @@ import { atHand, inTurn, isMine, me, newName, whereToStand, writeMove, type Find
 import { roomStateHere } from './croupier';
 import { goesTo } from './freight';
 import { readRoomDims } from './floorPlanDoc';
-import { readAllFurniture } from './furnitureDoc';
+import { readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
+import { FABRIC, RUG } from './knit';
 import { anyMaterials, eachKind, jobIdOf, type MakeBuild, type Materials } from './moduleBuild';
 import { buildRoomId, cancelModuleBuild, finishModuleBuild, makeBuilds, readRoomBuilds, repairHere, startMakeBuild, workByHand } from './moduleBuildDoc';
 import { doMoves, lastMove, moveOfOthers } from './movesDoc';
@@ -143,7 +144,7 @@ const NO_PLACE: Readonly<Record<NotOut, string>> = {
 };
 
 /** Put the box down with this on it, and whatever `also` belongs to that. Why it can't be, or null. */
-function boxDown(crate: Crate, label: CrateLabel, find: FindSpot, also: () => void): string | null {
+export function boxDown(crate: Crate, label: CrateLabel, find: FindSpot, also: () => void): string | null {
   const at = whereToStand(crate.id, find);
   if (typeof at === 'string') return NO_PLACE[at];
   atOnce(() => {
@@ -189,12 +190,15 @@ export function whyShut(crate: Crate | undefined, { editsRoom, barred }: Pick<Ar
   const holds = crate?.stands ? boxOf(crate) : null;
   if (!crate || !holds) return 'gone';
   if (!isTheirs(crate)) return 'shut';
-  const recipe = recipeFor(holds.kind);
-  if (!recipe) return 'unknown';
+  const makes = comesOut(holds);
+  if (!makes) return 'unknown';
   if (holds.broken) return 'broken';
   if (!editsRoom()) return 'not yours';
-  return barred(recipe.makes) ? 'route' : null;
+  return barred(makes) ? 'route' : null;
 }
+
+/** What stands there once a box is unpacked, 🧶 or lies there: a roll of fabric is a rug then. */
+const comesOut = ({ kind, knit }: NonNullable<CrateLabel['holds']>): FurnitureKind | undefined => (kind === FABRIC ? knit && RUG : recipeFor(kind)?.makes);
 
 /** What the piece is called that comes out of a box: the same in every game, so that two who unpack it at the
  *  same time have one machine and not two. (A crate may be used again, but not with the same `at`.) */
@@ -210,7 +214,8 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
     const crate = crateOf(id);
     const why = still() ? whyShut(crate, around) : 'gone';
     if (why || !crate) return why ?? 'gone';
-    const kind = recipeFor(boxOf(crate)!.kind)!.makes;
+    const kind = comesOut(boxOf(crate)!)!;
+    if (kind === RUG) return layOut(crate, find);
     const piece = pieceOf(crate, kind);
     if (readAllFurniture().has(piece)) return 'gone';
     const spot = find({ id: piece, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -225,6 +230,20 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
     });
     return { id: piece, kind };
   });
+}
+
+/** 🧶 A roll of fabric is laid out as a rug. That goes by the same name, and is still made of all that is in the roll: so
+ *  put out again (cratesHere.ts putOutAgain) it is the roll in its box once more. */
+function layOut({ id, ore }: Crate, find: FindSpot): { id: string; kind: FurnitureKind } | NotUnpacked {
+  const rug: FurnitureItem = { id, kind: RUG, pos: { x: 0, z: 0 }, rot: 0, movable: true };
+  const spot = find(rug);
+  if (!spot) return 'no floor';
+  const bay = bayWith(id);
+  atOnce(() => {
+    writeFurnitureItem({ ...rug, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0 });
+    if (bay) noteAtRack(bay, { did: 'took', crate: id, what: ore });
+  });
+  return { id, kind: RUG };
 }
 
 // ── 📈 Repairing it ──────────────────────────────────────────────────────────
@@ -328,7 +347,7 @@ export function tendSkills(): string[] {
   let better: number | null = null;
   for (const crate of crates()) {
     const holds = crate.stands && crate.label.by.key === mine ? boxOf(crate) : null;
-    if (!holds || holds.counted) continue;
+    if (!holds || holds.counted || holds.knit) continue;
     writeCrate(crate.id, { ...crate.label, holds: { ...holds, counted: true } });
     better = learn('assembly', piecesIn(holds.parts), recipeFor(holds.kind)?.teaches ?? 0) ?? better;
   }

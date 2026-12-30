@@ -28,8 +28,8 @@ beforeEach(() => {
   } as unknown as BuildCtx);
 });
 
-const plants = (): THREE.Mesh[] => rack.children.filter((part) => part.userData.grows) as THREE.Mesh[];
-/** How tall what grows is by now, all kinds together from the top shelf down. */
+const plants = (cotton = false): THREE.Mesh[] => rack.children.filter((part) => part.userData.grows && (part.userData.grows.crop === 'cotton') === cotton) as THREE.Mesh[];
+/** How tall the food is by now, all kinds together from the top shelf down. */
 const heights = (): number[] => plants().map((mesh) => new THREE.Box3().setFromObject(mesh, true)).map(({ min, max }) => max.y - min.y);
 
 it('stands on its two tiles, grown full too, and nothing grows through the lights above', () => {
@@ -103,4 +103,23 @@ it('has its tank fill up', () => {
   expect(water.layers.mask).toBe(0);
   showWater(rack, 1);
   expect([water.layers.mask, water.scale.y]).toEqual([1, 1]);
+});
+
+it('🧶 grows cotton on all three shelves instead, white once it is nearly ripe', () => {
+  /** How high over the troughs of their shelf the tips of all that is there are. */
+  const over = ([mesh]: THREE.Mesh[]): number[] => {
+    const at = mesh.geometry.attributes.position;
+    const all = Array.from({ length: at.count }, (_, i) => at.getY(i));
+    return [1.5, 1, 0.5].map((y) => Math.max(...all.filter((one) => one > y - 0.05 && one < y + 0.45)) - y);
+  };
+  const [leaves, bolls] = plants(true).map((mesh) => [mesh]);
+  showPlants(rack, { cotton: T }, T + 10 * HOUR);
+  for (const height of heights()) expect(height).toBeCloseTo(0);
+  for (const height of over(bolls)) expect(height).toBeCloseTo(0);
+  for (const height of over(leaves)) expect(height).toBeGreaterThan(0.15);
+  showPlants(rack, { cotton: T }, T + 24 * HOUR);
+  for (const height of [...over(leaves), ...over(bolls)]) expect(height).toBeGreaterThan(0.28);
+  for (const height of over(bolls)) expect(height).toBeLessThan(0.39);
+  showPlants(rack, {}, T + 25 * HOUR);
+  for (const height of [...over(leaves), ...over(bolls)]) expect(height).toBeCloseTo(0);
 });

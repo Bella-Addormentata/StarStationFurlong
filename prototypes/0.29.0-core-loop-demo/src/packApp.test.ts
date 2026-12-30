@@ -15,7 +15,9 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { goodsOf, PATTERNS } from './knitting';
 import { noOre, oreOf } from './ore';
 import { inArms, readPack, waiting } from './orePack';
 import { outRefusal } from './cratePanel';
@@ -401,6 +403,24 @@ describe('the page as it is on the phone', () => {
     deps.find.mockReturnValue(null as never);
     await press('can');
     expect([crates().length, deps.done.mock.calls.length, reads().includes('There is no free floor for a gas can here.')]).toEqual([1, 2, true]);
+  });
+
+  it('🧶 rolls up a rug that lies here, for who may edit the room', async () => {
+    const { deps, show } = phone();
+    const knit = PATTERNS[0];
+    writeCrate('crate-r', { by: ann, at: 1, opens: [], holds: { kind: 'fabric', parts: noMaterials(), goods: goodsOf(knit), knit } });
+    noteCrateCount('crate-r', 'p', { in: goodsOf(knit), out: noOre() });
+    writeFurnitureItem({ id: 'crate-r', kind: 'knit-rug', pos: { x: 5, z: 5 }, rot: 0, movable: true });
+    edits = false;
+    show();
+    expect(host.innerHTML).not.toContain('out:crate-r');
+    edits = true;
+    show();
+    expect(reads()).toContain('It lies here as a rug. ROLL IT UP');
+    expect(reads()).not.toContain('It was put away');
+    await press('out:crate-r');
+    expect([crateOf('crate-r')?.stands, readAllFurniture().get('crate-r')?.kind, deps.done.mock.calls.length]).toEqual([true, 'cargo-crate', 1]);
+    expect(crateOf('crate-r')).toMatchObject({ ore: goodsOf(knit), label: { holds: { kind: 'fabric', knit } } });
   });
 
   it('🧬 gives back what they left here as they beamed out, and says where else something is', async () => {

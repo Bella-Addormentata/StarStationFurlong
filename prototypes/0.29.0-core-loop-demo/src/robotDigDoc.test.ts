@@ -15,8 +15,8 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { billOf, noMaterials } from './moduleBuild';
 import { MAX_BUILD_SCAN, addMaterials, bindModuleBuildDoc, startModuleBuild } from './moduleBuildDoc';
 import { lengthSteps } from './moduleSize';
-import { ORES, noOre, oreOf, oreTotal } from './ore';
-import type { OreCount, OreKind } from './ore';
+import { DUG, noOre, oreOf, oreTotal } from './ore';
+import type { OreCount, DugKind } from './ore';
 import { newCut } from './oreDig';
 import { bindOreDoc, cuttingAt, digUnit, readDug } from './oreDoc';
 import { bringIn, emptyHopper } from './oreHaul';
@@ -84,7 +84,7 @@ const map = (doc = ship) => doc.getMap('oreRobots');
 const keys = (what: string, doc = ship) => [...map(doc).keys()].filter((k) => k.startsWith(`${what}:`));
 const at = (ms: number) => vi.setSystemTime(ms);
 /** TAKE at a robot's console. */
-const take = (id: string, ore: OreKind, may = () => true) => emptyHopper(id, ore, may, () => HERE);
+const take = (id: string, ore: DugKind, may = () => true) => emptyHopper(id, ore, may, () => HERE);
 /** The player makes something of all the ore they have. */
 function useUp(): void {
   const pack = JSON.parse(stores.get(me.id)?.get('ssf-ore-pack') ?? '{}');
@@ -578,7 +578,7 @@ describe('days on end', () => {
     const pick = <T>(list: readonly T[]): T => list[Math.floor(draw() * list.length)];
     const docks = Array.from({ length: MAX_DIGGERS }, (_, i) => `d${i}`);
     // After one ore alone, it takes them days to fill their hoppers, or the ship.
-    const { kind: ore, site: home } = pick(ORES);
+    const { kind: ore, site: home } = pick(DUG);
     for (const id of docks) if (draw() < 0.8) dock(ship, id, { ore });
     const size = (): [number, number] => pick([[1, 1], [1, 3], [2, 4], [5, 5]]);
     if (draw() < 0.6) resize(ship, ...size());
@@ -634,7 +634,7 @@ describe('days on end', () => {
       for (const { id: seam, units } of seams) expect((robotsDug(day)[seam] ?? 0) + (cut.get(`${day} ${seam}`) ?? 0)).toBeLessThanOrEqual(units);
     }
     // Neither did they dig what the players cut.
-    for (const { kind, site } of ORES) {
+    for (const { kind, site } of DUG) {
       let there = 0;
       for (let day = DAY; day <= rockDay(now); day++) {
         for (const s of seamsOfDay(day, site)) if (s.ore === kind) there += s.units - (cut.get(`${day} ${s.id}`) ?? 0);
@@ -787,7 +787,7 @@ describe('games aboard that lost touch', () => {
         const game = games[Math.floor(draw() * 3)];
         sit(game.who, game.doc);
         const id = docks[Math.floor(draw() * docks.length)];
-        const ore = ORES[Math.floor(draw() * ORES.length)].kind;
+        const ore = DUG[Math.floor(draw() * DUG.length)].kind;
         const what = draw();
         if (draw() < 0.08) resize(game.doc, 1 + Math.floor(draw() * 3), 1);
         if (draw() < 0.08) stock(game.doc, Math.floor(draw() * 60));
@@ -825,7 +825,7 @@ describe('games aboard that lost touch', () => {
         // A book is ahead by as much as a flight there takes.
         expect(oreTotal(got) * MIN + part).toBeLessThanOrEqual((most.get(id) ?? 0) + FLIGHT_MS);
         // What went into the hopper came off the rocks.
-        for (const { kind: ore } of forDays ? [] : ORES) {
+        for (const { kind: ore } of forDays ? [] : DUG) {
           expect(seams.filter((s) => s.ore === ore).reduce((sum, s) => sum + (n[s.id] ?? 0), 0)).toBe(got[ore]);
         }
       }
