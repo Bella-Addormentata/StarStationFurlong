@@ -27,9 +27,10 @@ import { buildRoomCapPayload, memberCardsOf, nextCapSeq, readShareCard, withPass
 import { sessionOnOwnNode } from '../roomHolders.ts';
 import type { FaucetOp, FaucetRequestTicket } from '../faucetDish.ts';
 import type { PayAsk } from '../pay.ts';
+import type { SharesAsk } from '../shares.ts';
 
-/** So long the node may take for its part in a payment: it asks full nodes for some of it. */
-const PAY_ANSWER_MS = 60_000;
+/** So long the node may take for its part in a payment, or for a company's shares: it asks full nodes for some of it. */
+const ANSWER_MS = 60_000;
 
 export interface NetworkDebugInfo {
   mode: TransportMode;
@@ -476,16 +477,26 @@ export class NetworkProvider implements NetworkProviderPort {
    *  alone, while the transport it went out on is the live one.
    *
    *  Resolves to what the node's envelope carries, and to null where nothing
-   *  came: no connection, a stream that ended without a word, or PAY_ANSWER_MS
+   *  came: no connection, a stream that ended without a word, or ANSWER_MS
    *  gone by. The node may have done it all the same then. */
   requestPay(roomId: string, ask: PayAsk): Promise<unknown> {
+    return this.#answerTo('pay', roomId, ask);
+  }
+
+  /** ⛓️📜 …and for what it does for a company's shares on Chia (shares.ts),
+   *  in the same way. It goes by no room. */
+  requestShares(ask: SharesAsk): Promise<unknown> {
+    return this.#answerTo('shares', this.#boot?.roomId, ask);
+  }
+
+  #answerTo(kind: 'pay' | 'shares', room: string | undefined, ask: object): Promise<unknown> {
     return new Promise((done) => {
-      const limit = setTimeout(done, PAY_ANSWER_MS, null);
+      const limit = setTimeout(done, ANSWER_MS, null);
       const end = (answer: unknown): void => {
         clearTimeout(limit);
         done(answer);
       };
-      this.#askNode('pay', roomId, ask, ++this.#askSeq, (env) => end(env.payload)).then(({ over }) => over.then(() => end(null)), () => end(null));
+      this.#askNode(kind, room, ask, ++this.#askSeq, (env) => end(env.payload)).then(({ over }) => over.then(() => end(null)), () => end(null));
     });
   }
 
@@ -493,7 +504,7 @@ export class NetworkProvider implements NetworkProviderPort {
    *  envelope of the same kind that the node answers with there. Resolves once
    *  the request is on the wire, with `over` for the end of that stream, and
    *  rejects when it never left. */
-  async #askNode(kind: 'faucet' | 'pay', room: string | undefined, body: object, seq: number, reply: (env: any) => void): Promise<{ over: Promise<void> }> {
+  async #askNode(kind: 'faucet' | 'pay' | 'shares', room: string | undefined, body: object, seq: number, reply: (env: any) => void): Promise<{ over: Promise<void> }> {
     const wt = this.#wt;
     if (!wt || this.#mode === 'offline' || !this.#boot) {
       throw new Error('no connection to your node');

@@ -14,14 +14,15 @@
  * back, whatever happened meanwhile.
  *
  * What this can't do: a room whose list no game knows that is there says nothing. And the plans for ships, docks,
- * tanks, tables and jobs aren't on it, as any visitor's game goes on with those by itself.
+ * tanks, tables and jobs aren't on it, as any visitor's game goes on with those by itself. A game that can't tell who may
+ * build there puts nothing back.
  *
  * Pinned by roomChangesDoc.test.ts, and with several games by changesRandom.test.ts.
  */
 
 import type * as Y from 'yjs';
 import { canonicalJson } from './chatSign';
-import { couldSince, everCould, onBooksChange } from './companyBooks';
+import { cantTellWho, couldSince, everCould, onBooksChange } from './companyBooks';
 import { META_KEY, doorOf, isDoorLayoutRecord } from './doorLayoutDoc';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { changePieces, isFurnitureRecord, pieceOf } from './furnitureDoc';
@@ -254,6 +255,7 @@ function signTouched(here: Guard): void {
   const me = getIdentityPub();
   const list = listOf(here);
   if (!list.begun.size) return;
+  const isSure = !cantTellWho(doc, id); // (or there may be a later word on it that this game doesn't go by)
   const is: Record<string, unknown> = {};
   let at = Date.now();
   for (const place of touched) {
@@ -262,7 +264,7 @@ function signTouched(here: Guard): void {
     if (since !== null && !list.begun.has(area)) continue; // (it is signed as that begins)
     touched.delete(place);
     const [value, thing] = [valueAt(here, place), list.things.get(place)];
-    if (since === null || spelled(value) === '' || isSame(here, place, value, thing?.value ?? null)) continue;
+    if (since === null || spelled(value) === '' || (isSure && isSame(here, place, value, thing?.value ?? null))) continue;
     // (A crate is on the list only where something stood that is.)
     const free = isFree(here, place, value);
     if (free && !thing?.value) continue;
@@ -333,6 +335,8 @@ export function tendRoomChanges(now = Date.now()): number {
   // (Nor by half of it. But nobody keeps a game from it for long, by writing more and more there.)
   if (here.once.isBusy() && now - here.readyAt < BEGINS_AFTER) return 0;
   if (here.touched.size) signTouched(here);
+  // A company could build there that has its shares on Chia, where this game can't look. Others can, and tend the room.
+  if (cantTellWho(here.doc, here.id)) return 0;
   keepList(here, listOf(here, now), now);
   const list = listOf(here, now);
   tendLines(here, list, now);

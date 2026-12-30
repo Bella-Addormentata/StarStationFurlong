@@ -83,18 +83,23 @@ export interface PayReply {
 
 export const SILENT: PayReply = Object.freeze({ ok: false, why: 'silent' });
 
-/** The node's answer out of its envelope, or null for anything else. (`net`: which network it is
- *  on by then.) */
-export function readPayReply(payload: unknown, net: ChiaNetwork): PayReply | null {
-  let raw: Record<string, unknown>;
+/** What an envelope of the node's carries as its answer, or null for anything else. */
+export function readAnswer(payload: unknown): (Record<string, unknown> & { ok: boolean }) | null {
   try {
-    raw = Object(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(payload)), (c) => c.charCodeAt(0)))));
+    const raw = Object(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(payload)), (c) => c.charCodeAt(0)))));
+    return typeof raw.ok === 'boolean' ? raw : null;
   } catch {
     return null;
   }
-  if (typeof raw.ok !== 'boolean') return null;
+}
+export const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** The node's answer out of its envelope, or null for anything else. (`net`: which network it is
+ *  on by then.) */
+export function readPayReply(payload: unknown, net: ChiaNetwork): PayReply | null {
+  const raw = readAnswer(payload);
+  if (!raw) return null;
   if (raw.net !== net.id) return { ok: false, why: 'mainnet' };
-  const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
   const [signed, moved] = [Object(raw.signed) as Record<string, unknown>, Object(raw.moved) as Record<string, unknown>];
   return {
     ok: raw.ok,

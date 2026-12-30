@@ -25,7 +25,7 @@ pub(super) fn is_name(who: &str) -> bool {
     (1..=64).contains(&who.len()) && who.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
-/// `company` as its book writes it ([`super::founding::id_of`]), `who` as [`is_name`] lets it.
+/// `company` as its book writes it ([`super::marks::id_of`]), `who` as [`is_name`] lets it.
 fn sentence(net: ChiaNet, company: &str, who: &str) -> Bytes32 {
     let text = format!("StarStation Furlong on {}: the shares of company {company} at this address are those of player {who}.", net.id());
     (PREFIX, text.as_str()).tree_hash().into()

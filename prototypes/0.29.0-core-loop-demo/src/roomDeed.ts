@@ -119,6 +119,8 @@ export interface CompanyWord {
   /** Is the room theirs that is the company's by the line `by`, since its shareholders sold it to them? 0 for
    *  no; where two of them say so, the one with more has it. Null where this game doesn't have its book. */
   sold(co: string, by: string, line: DeedLine): number | null;
+  /** Has it moved on where this game can't look (companyOnChia.ts)? Then it is only the last that this game knows. */
+  isUnread?(co: string): boolean;
 }
 const NO_BOOKS: CompanyWord = { keeper: () => null, sold: () => null };
 

@@ -545,6 +545,7 @@ import {
   onBooksChange,
   tendCompanies,
 } from "./companyBooks";
+import { lookAt } from "./companyChain";
 import type { Right } from "./companyBook";
 import { bindRoomChanges, putBackWords, tendRoomChanges } from "./roomChangesDoc";
 import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, openCompany, paint, row, type Here } from "./companyView";
@@ -601,6 +602,7 @@ import {
   type VatAnswer, type VatToOffer,
 } from "./cloneTrip";
 import { SILENT, coinsOf, setPayLane } from "./pay";
+import { setSharesLane } from "./shares";
 import { callOff, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from "./purchases";
 import { bindSales } from "./salesDoc";
 import { tendTill } from "./salesHere";
@@ -3366,6 +3368,19 @@ function tellNextDoor(leaves = false): void {
   tellTanks(door || (!flightCapable(isShipReady()) && !!yjsSync && dockPortsIn(yjsSync.doc).length > 0), leaves);
 }
 
+/** 🚀 The player's companies have records of their own, and shares on Chia: they are looked after
+ *  wherever the player is, also while the room's own state is still on its way. */
+function tendVentures(): void {
+  try {
+    const ventures = document.getElementById("phone-app-ventures");
+    lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
+    tendCompanies();
+    tendHomes();
+  } catch (err) {
+    console.warn("[companies] looking after them failed:", err);
+  }
+}
+
 /** 🏗️ Keep the room's builds going, once a second in every game here: the
  *  robots go where there is work, what they are done with is joined to the
  *  station or comes off it by a player who may, and whoever started a build
@@ -3377,6 +3392,7 @@ function tellNextDoor(leaves = false): void {
  *  they hear what is new for them, ⛏️ and the ship's robots dig for as long as it is
  *  among the rocks. Never from a stale replica. */
 function tendBuilds(): void {
+  tendVentures();
   if (!roomStateArrivedNow()) return;
   try {
     settleWater();
@@ -3393,8 +3409,6 @@ function tendBuilds(): void {
     keepPackAppUp();
     tendMarket();
     tendStall();
-    tendCompanies();
-    tendHomes();
     const undone = tendRoomChanges();
     if (undone && canEditRoom().ok) tellNews([{ says: putBackWords(undone), about: "changes" }]);
     tendRobots();
@@ -15917,6 +15931,8 @@ async function init() {
   };
   // 🏷️ The node's part in a payment between players (pay.ts).
   setPayLane({ net: () => localFingerprint?.chia_net, ask: (roomId, ask) => networkProvider.requestPay(roomId, ask) });
+  // ⛓️📜 …and what it does for a company's shares on Chia (shares.ts).
+  setSharesLane((ask) => networkProvider.requestShares(ask));
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;

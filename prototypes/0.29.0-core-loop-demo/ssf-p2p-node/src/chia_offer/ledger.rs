@@ -47,6 +47,8 @@ struct State {
     lost: bool,
     turned_away: Option<&'static str>,
     cut_short: Vec<By>,
+    /// An address with more coins than nodes list.
+    crowded: Option<Bytes32>,
     /// By how many blocks the nodes are behind that are asked for coins so.
     behind: HashMap<By, u32>,
     /// The coin whose spend no node wants to know.
@@ -160,6 +162,11 @@ impl Ledger {
         self.0.lock().unwrap().cut_short = by.to_vec();
     }
 
+    /// …and of what lies at this address.
+    pub(crate) fn crowd(&self, address: Option<Bytes32>) {
+        self.0.lock().unwrap().crowded = address;
+    }
+
     /// Answer those who ask for coins `by` this as nodes do that have not
     /// heard of the latest `blocks`.
     pub(crate) fn fall_behind(&self, by: By, blocks: u32) {
@@ -184,6 +191,12 @@ impl Ledger {
     /// All unspent coins at `puzzle_hash` together.
     pub(crate) fn held(&self, puzzle_hash: Bytes32) -> u64 {
         self.0.lock().unwrap().coins.values().filter(|r| !r.spent && r.coin.puzzle_hash == puzzle_hash).map(|r| r.coin.amount).sum()
+    }
+
+    /// …and all that were unspent after the block at `height`.
+    pub(crate) fn held_at(&self, puzzle_hash: Bytes32, height: u32) -> u64 {
+        let there = |r: &&CoinRecord| r.coin.puzzle_hash == puzzle_hash && r.confirmed_block_index <= height && !(r.spent && r.spent_block_index <= height);
+        self.0.lock().unwrap().coins.values().filter(there).map(|r| r.coin.amount).sum()
     }
 
     pub(crate) fn unspent(&self, puzzle_hash: Bytes32) -> Vec<Coin> {
@@ -245,7 +258,7 @@ impl Ledger {
         };
         let mut records: Vec<CoinRecord> = state.coins.values().filter(|r| r.confirmed_block_index <= known && wanted(r)).map(as_known).filter(|r| include_spent || !r.spent).collect();
         records.sort_by_key(|r| (r.confirmed_block_index, r.coin.coin_id()));
-        let truncated = state.cut_short.contains(&by);
+        let truncated = state.cut_short.contains(&by) || records.iter().any(|r| state.crowded == Some(r.coin.puzzle_hash));
         if truncated {
             records.truncate(1);
         }
