@@ -80,15 +80,21 @@ const STATES: Record<Deal['k'], Record<Standing, string>> = {
   sells: { open: 'OPEN', way: 'ON ITS WAY', done: 'SOLD', back: 'TAKEN BACK', ended: 'ENDED', lost: '' },
   buys: { open: '', way: 'ON ITS WAY', done: 'YOURS', back: '', ended: '', lost: 'NOT YOURS' },
 };
+/** Can somebody buy these of the player's just now? (Their node says for some minutes after the end that they are still
+ *  open: somebody may have paid at the last moment.) */
+const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
 /** How it stands with something that the player sells, or bought. */
-export const stateWords = (deal: Deal, now = Date.now()): string => STATES[deal.k][standing(deal, now)];
+export function stateWords(deal: Deal, now = Date.now()): string {
+  const how = standing(deal, now);
+  return STATES[deal.k][how === 'open' && !canGo(deal, now) ? 'ended' : how];
+}
 export function dealSays(deal: Deal, now = Date.now()): string {
   const how = standing(deal, now);
   const { word, back, shares, unheard } = deal;
   const noAnswer = (it: string): string => `YOUR NODE GAVE NO ANSWER. IT MAY HAVE ${it} ALL THE SAME: THIS PAGE SAYS SO IN SOME MINUTES.`;
   if (deal.k === 'sells') {
     if (how === 'way') return word === 'landing' ? 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.' : unheard ? noAnswer('TAKEN THEM BACK') : 'YOU TAKE THEM BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM.';
-    if (how === 'open') return back ? 'TAKING THEM BACK CAME TO NOTHING. TRY IT AGAIN.' : leftWords(deal.until, now);
+    if (how === 'open') return !canGo(deal, now) ? 'THEIR TIME IS UP. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT.' : back ? 'TAKING THEM BACK CAME TO NOTHING. TRY IT AGAIN.' : leftWords(deal.until, now);
     return how === 'done' ? 'THE TEST COINS ARE IN YOUR WALLET.' : 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.';
   }
   if (how === 'way') return unheard ? noAnswer('BOUGHT THEM') : 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.';
@@ -289,9 +295,10 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
     },
   };
 }
-export function howToBuy(sale: ForSale | undefined, isUp: boolean, deal: Deal | undefined): string {
-  const how = deal && standing(deal);
-  if (deal?.k === 'buys' && (how !== 'lost' || !isUp)) return `${how === 'lost' ? 'YOU DID NOT GET THEM. ' : ''}${dealSays(deal)}`;
+export function howToBuy(sale: ForSale | undefined, isUp: boolean, deal: Deal | undefined, now = Date.now()): string {
+  const how = deal && standing(deal, now);
+  if (deal?.k === 'buys' && (how !== 'lost' || !isUp)) return `${how === 'lost' ? 'YOU DID NOT GET THEM. ' : ''}${dealSays(deal, now)}`;
+  if (deal?.k === 'sells' && !canGo(deal, now)) return `${stateWords(deal, now)}. ${dealSays(deal, now)}`;
   if (deal?.k === 'sells' || sale?.who === getIdentityPub()) return 'THESE ARE YOURS. YOU CAN TAKE THEM BACK UNDER MINE.';
   if (!sale || !isUp) return 'SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP.';
   return whyNotBuy(sale.co, sale.asset)?.toUpperCase()
@@ -452,10 +459,9 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
         write(what, `${one.k === 'buys' ? 'BOUGHT: ' : ''}${saleWords(one)}`);
         write(how, stateWords(one, now));
         write(sub, `${titleWords(one)} · ${dealSays(one, now)}`);
-        const isOpen = one.k === 'sells' && standing(one, now) === 'open';
-        if (!isOpen) taking.forget(); // (the line above says what comes of it)
+        if (!canGo(one, now)) taking.forget(); // (the line above says what comes of it)
         taking.show();
-        taking.box.hidden = !isOpen;
+        taking.box.hidden = !canGo(one, now);
         off.hidden = one.over === undefined;
       },
     };

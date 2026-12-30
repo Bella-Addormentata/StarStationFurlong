@@ -55,6 +55,7 @@ describe('what is said of shares', () => {
     expect(sold({ moving: true, back: true })).toEqual(['ON ITS WAY', 'YOU TAKE THEM BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM.']);
     expect(sold({ moving: true, back: true, unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE TAKEN THEM BACK /);
     expect(sold({ back: true })).toEqual(['OPEN', 'TAKING THEM BACK CAME TO NOTHING. TRY IT AGAIN.']);
+    for (const over of [{}, { back: true as const }]) expect(sold(over, NOW + 3 * DAY)).toEqual(['ENDED', 'THEIR TIME IS UP. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT.']);
     expect(sold({ word: 'paid' })).toEqual(['SOLD', 'THE TEST COINS ARE IN YOUR WALLET.']);
     expect([sold({ word: 'back' }), sold({ word: 'ended' })].map(([state]) => state)).toEqual(['TAKEN BACK', 'ENDED']);
     expect(said({})).toEqual(['ON ITS WAY', 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.']);
@@ -70,7 +71,8 @@ describe('what is said of shares', () => {
     expect(howToBuy(undefined, false, undefined)).toBe('SOMEBODY BOUGHT THEM, THE SELLER TOOK THEM BACK, OR THEIR TIME IS UP.');
     expect(howToBuy(undefined, false, deal({ word: 'paid' }))).toBe('YOU DID NOT GET THEM. SOMEBODY ELSE WAS FIRST. YOU PAID NOTHING.');
     expect(howToBuy(undefined, false, deal({ word: 'paid', got: true }))).toMatch(/^THEY ARE IN YOUR WALLET\./);
-    expect(howToBuy(undefined, true, deal({ k: 'sells' }))).toBe('THESE ARE YOURS. YOU CAN TAKE THEM BACK UNDER MINE.');
+    expect(howToBuy(undefined, true, deal({ k: 'sells' }), NOW)).toBe('THESE ARE YOURS. YOU CAN TAKE THEM BACK UNDER MINE.');
+    expect([deal({ k: 'sells', word: 'paid' }), deal({ k: 'sells', word: 'back' })].map((one) => howToBuy(undefined, false, one, NOW))).toEqual(['SOLD. THE TEST COINS ARE IN YOUR WALLET.', 'TAKEN BACK. THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.']);
   });
 });
 
@@ -358,6 +360,17 @@ describe('at their desks', () => {
     expect(await there.does('TAKE BACK', 'YES, TAKE THEM BACK')).toMatch(/ON ITS WAY/);
   });
 
+  it('the seller hears on the page of their own what becomes of them', async () => {
+    await sells(5, '0.02');
+    await live(3);
+    expect(await ann.does('GOODS', 'SHARES', 'ACME · ACME', '5 SHARES')).toMatch(/ \/ SELLER \/ YOU \/ .* \/ THESE ARE YOURS\. YOU CAN TAKE THEM BACK UNDER MINE\. \/ SEE MINE$/);
+    const [offer] = chain.offers.values();
+    chain.trade('Cid', { op: 'take', text: offer.text, give: offer.give, want: offer.want, fee: COIN });
+    chain.block();
+    await live(65);
+    expect(sees(ann)).toMatch(/ \/ 3 DAYS LEFT \/ ON ITS WAY\. SOMEBODY HAS PAID\. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD\. \/ SEE MINE$/);
+  });
+
   it('nobody is taken in by the name of a company', async () => {
     const eve = await Trader.make('Eve');
     eve.open();
@@ -416,6 +429,17 @@ describe('at their desks', () => {
     await blocks(1);
     await live(20);
     expect(sees(ann)).toMatch(/TAKEN BACK \/ ACME · ACME · THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
+  });
+
+  it('one can\'t take back what nobody could buy any more, and hears a little later that nobody did', async () => {
+    await sells(5, '0.02');
+    await ann.does('TAKE BACK');
+    await skip(3 * DAY);
+    await live(3);
+    expect(sees(ann)).toMatch(/ \/ ENDED \/ ACME · ACME · THEIR TIME IS UP\. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT\.$/);
+    await skip(11 * MINUTE);
+    await live(25);
+    expect(sees(ann)).toMatch(/ \/ ENDED \/ ACME · ACME · THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
   });
 
   it('one is asked anew whenever something changes, and begins with nothing filled in after that', async () => {
