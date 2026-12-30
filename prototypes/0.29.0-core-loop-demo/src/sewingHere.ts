@@ -27,6 +27,8 @@ import { bayWith } from './racksHere';
 import { cutBy, garmentOf, nextOf, seamsOf, steadied, stopped, type Sewing, type Stage } from './sewing';
 import { cuttingAt, noteSewing, noteStage, sewingAt, sewings, type OnBench } from './sewingDoc';
 import { learn, skillLevel } from './skillsHere';
+import { strayWith } from './tools';
+import { toolsHere } from './trunksHere';
 import { noteAtRack } from './warehouseHere';
 
 /** Why nothing was begun: the room is still on its way, or is none, the bench is gone, something is on it already, the roll is
@@ -69,7 +71,7 @@ export function ownAt(bench: string): OnBench | null {
 /** What their hand made on this bench, before their skill: it is remembered once all of it is done. */
 const hand = new Map<string, { at: number; edges: Partial<Record<PieceId, readonly number[]>> }>();
 
-const asItWas = (edges: Edges, id: PieceId): Edges => (edges[id] && edges[id].length > 0 ? { [id]: steadied(edges[id], skillLevel('tailoring')) } : {});
+const asItWas = (edges: Edges, id: PieceId): Edges => (edges[id] && edges[id].length > 0 ? { [id]: steadied(edges[id], skillLevel('tailoring'), strayWith(toolsHere())) } : {});
 
 /** A piece is cut out: `edge` is how far off the line that was (sewing.ts Cutting). */
 export function cutOut(bench: string, id: PieceId, edge: readonly number[]): void {

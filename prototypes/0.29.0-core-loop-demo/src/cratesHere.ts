@@ -27,7 +27,7 @@ import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
 import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
-import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, writeCrate } from './cratesDoc';
+import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
 import { endOf, goesTo, priced, sent } from './freight';
 import type { FurnitureItem, Rot } from './furniture';
@@ -302,7 +302,10 @@ export async function takeBack(id: string, only?: OreCount): Promise<OutOf | 'co
 /** Put a crate out again that was put away with something in it. */
 export function putOutAgain(id: string, find: FindSpot): { id: string } | NotOut {
   const crate = crateOf(id);
-  return crate ? putOut(id, crate.label, find) : 'coming';
+  if (!crate) return 'coming';
+  // (🔧 A tool that was in a trunk is out of that for good.)
+  const { berth: _, ...label } = crate.label;
+  return putOut(id, isCrate(id) ? label : crate.label, find);
 }
 
 function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } | NotOut {
@@ -420,10 +423,10 @@ export const isRug = (id: string): boolean => readAllFurniture().get(id)?.kind =
 /** May the player put out a crate that was put away with something in it, or owing it? Who
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
  *  itself, as more is given in it. 🗄️ A drawer is claimed anew: drawersHere.ts. 🛠️ And a box that
- *  something is being made in is at the bench.) */
+ *  something is being made in is at the bench, 🔧 and a tool in the trunk.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
   !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || managesIt(crate) || editsRoom)
-  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && !rollsOnBenches().has(crate.id) && (editsRoom || !isRug(crate.id));
+  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && !rollsOnBenches().has(crate.id) && trunkWith(crate) === null && (editsRoom || !isRug(crate.id));
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

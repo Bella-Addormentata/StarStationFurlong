@@ -41,7 +41,7 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isMat,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isMat,
   isPay, isPiece, isSack, isShare, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
@@ -55,6 +55,7 @@ import { asOreCount, moreOre, noOre, oreTotal } from './ore';
 import { RACK, asBay } from './racks';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
+import { isMadeTool } from './tools';
 
 /** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
  *  somebody earned, 🤝 a side of a swap or 🏷️ what others paid somebody has an id like theirs: whoever puts one out again writes
@@ -293,6 +294,15 @@ export const thingsNoted = (piece: string): unknown => (docAlive() ? boundDoc!.g
 /** …and write that down. */
 export function noteThings(piece: string, things: ReadonlyArray<string | null>): void {
   if (docAlive()) boundDoc!.getMap('crates').set(`things:${piece}`, things);
+}
+
+/** 🔧 In which trunk here a crate lies, with a tool in it that a player made, or null. Its label says that, and it has no place of
+ *  its own on the floor. If that trunk was put away, so was what lies in it. */
+export function trunkWith({ id, label, ore, stands }: Crate): string | null {
+  const box = !stands && isCrate(id) && label.berth && docAlive() ? boxOf({ label, ore }) : null;
+  if (!label.berth || !isMadeTool(box?.kind) || box?.broken) return null;
+  const trunk = bunkOf(label.berth);
+  return placedFurnitureIn(boundDoc!, trunk)?.kind === 'storage-trunk' ? trunk : null;
 }
 
 /** 📮 What somebody did with a crate that was sent somewhere (freight.ts): they took it along from

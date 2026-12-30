@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { benchPanelHtml, boxPart, makeRefusal, unpackRefusal, withHands, type BenchState } from './benchPanel';
-import { benchSteps, recipeFor } from './benchRecipes';
+import { benchSteps, recipeFor, recipesAt } from './benchRecipes';
 import { jobIdOf, noMaterials, progressAt, reachOf, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
 
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
@@ -15,24 +15,38 @@ function job(makes: string, hours: number, over: Partial<ModuleBuild<MakeBuild>>
   return { record, state: 'working', crew: [], progress: progressAt(steps, hours), have: noMaterials(), reach: reachOf(steps, noMaterials()), hours, since: { at: T0, hours }, ...over };
 }
 const at = (over: Partial<BenchState> = {}): BenchState => ({
-  bench: 'workbench', own: null, others: [], helps: null, at: { room: mats({ beam: 4, plate: 2 }), crates: noMaterials() }, robots: 0, blocked: () => null, sure: false, skill: { level: 60, way: 0.5 }, made: null, refused: '', ...over,
+  bench: 'workbench', own: null, others: [], helps: null, at: { room: mats({ beam: 4, plate: 2 }), crates: noMaterials() }, robots: 0, blocked: () => null, sure: false, skill: { level: 60, way: 0.5 }, tools: new Set(['wrench', 'scanner', 'multitool']), made: null, refused: '', ...over,
 });
 const words = (over?: Partial<BenchState>): string => benchPanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<BenchState>): string[] => [...benchPanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
 describe('what can be made at a bench', () => {
   it('is on it with what it takes, how long that is, and a button where there is enough', () => {
-    expect(words()).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
+    expect(words()).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min .* 🧰 TRUNK · 3 min With a hex wrench, /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
     expect(words()).toMatch(/ORE CUTTER · 7 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
-    expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench']);
+    expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench', 'make:shears']);
     expect(buttons({ at: { room: mats({ beam: 3 }), crates: noMaterials() } })).toEqual([]);
     // 📈 Who is good at it is done sooner, and nothing of theirs comes out broken. A beginner's may.
     expect(words({ skill: { level: 0, way: 0.4 } })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 0 It grows with what you make\. .* ORE CUTTER · 8 min Digs .* 40 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on\./);
-    expect([words().includes('come out broken'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '11 in 100']]);
+    expect([words().includes('come out broken as'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '11 in 100']]);
     // The workshop makes the first workbench.
     expect([words({ bench: 'workshop' }).slice(0, 23), buttons({ bench: 'workshop' })]).toEqual(['🏭 MADE AT THE WORKSHOP', ['make:workbench']]);
+  });
+
+  it('🔧 takes a tool, and says what those in the trunk are good for', () => {
+    const plenty = { room: mats({ beam: 50, plate: 50, insulation: 9, copper: 50 }), crates: noMaterials() };
+    const has = (...tools: string[]) => ({ at: plenty, skill: { level: 0, way: 0 }, tools: new Set(tools) });
+    // Without any there is a trunk to make, and at the workshop all of it.
+    expect(words(has())).toContain('There is no tool in this room, and all but a trunk takes a hex wrench.');
+    expect([buttons(has()), words(has()).match(/It takes a hex wrench\./g)!.length, buttons({ ...has(), bench: 'workshop' })]).toEqual([['make:storage-trunk'], recipesAt('workbench').length - 1, ['make:workbench']]);
+    expect([words({ ...has(), bench: 'workshop' }).includes('🔧'), words(has('wrench')).includes('POWERED DRIVER in')]).toEqual([false, false]);
+    expect(words(has('multitool'))).toMatch(/There is no hex wrench here\. The multitool does it as well, but takes half as long again\. .* ORE CUTTER · 12 min /);
+    const best = words(has('driver', 'gauge'));
+    expect([best.includes('With the POWERED DRIVER in the trunk it is done a third sooner.'), best.includes('only half as many come out broken.'), /ORE CUTTER · 6 min .* 20 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on/.test(best)]).toEqual([true, true, true]);
+    expect(buttons(has('driver')).length).toBe(recipesAt('workbench').length);
+    expect(words({ made: { name: 'a powered driver', broken: false, tool: true } })).toContain('✅ A powered driver is in its box beside the bench. Step up to that to put it in the trunk, for everybody here.');
   });
 
   it('comes out of one’s own crates where the room has too little, or is not theirs', () => {

@@ -6,7 +6,7 @@
  */
 
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
-import { boxedName, recipesAt, sourceFor, type AtBench, type BenchKind, type BenchRecipe } from './benchRecipes';
+import { asksFor, boxedName, recipeFor, recipesAt, sourceFor, type AtBench, type BenchKind, type BenchRecipe } from './benchRecipes';
 import { garmentPart } from './closetPanel';
 import type { Garment } from './garment';
 import { garmentPicture } from './garmentPicture';
@@ -19,6 +19,7 @@ import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, pa
 import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, materialList, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
 import { noOre, upper, type OreCount } from './ore';
 import { brokenIn100, lostOf, quickly } from './skills';
+import { brokenWith, helpWords, isMadeTool, timesWith, type Tools } from './tools';
 
 export interface BenchState {
   bench: BenchKind;
@@ -31,14 +32,16 @@ export interface BenchState {
   at: AtBench;
   /** 📈 How good the player is at it, and how far on the way to the next level. */
   skill: { level: number; way: number };
+  /** 🔧 The tools that there are in the room. */
+  tools: Tools;
   /** How many robots here are set to Construction. */
   robots: number;
   /** Why the box of something that is done can't be put down yet. */
   blocked(job: string): string | null;
   /** The button that calls it off was pressed once. */
   sure: boolean;
-  /** What the player made here last, 📈 and whether it came out broken. */
-  made: { name: string; broken: boolean } | null;
+  /** What the player made here last, 📈 whether it came out broken, 🔧 and whether it is a tool. */
+  made: { name: string; broken: boolean; tool?: boolean } | null;
   refused: string;
 }
 
@@ -48,6 +51,7 @@ export const makeRefusal = (why: NotMade): string => ({
   gone: 'That can’t be made here any more.',
   busy: 'You are making something at this bench already.',
   lacks: 'There is not enough to make it of any more.',
+  'no tool': 'There is no hex wrench in this room any more.',
   records: 'This room has too many building records to add another one.',
   unsaved: 'Your pack cannot be saved in this browser, so nothing was begun.',
 }[why]);
@@ -62,6 +66,8 @@ export const unpackRefusal = (why: NotUnpacked, ship = false): string => ({
   unknown: 'Only a newer version of the game knows what is in it.',
   route: `The route of this ${ship ? 'ship' : 'module'} lets no such thing come aboard now.`,
   'no floor': 'There is not enough free floor for it near you.',
+  'no trunk': 'It goes into a trunk, and there is none in this room. One can be made at a WORKBENCH.',
+  have: 'There is one like it in the trunk here already.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays in its box.',
 }[why]);
 
@@ -84,19 +90,32 @@ function needsLine(needs: Materials, have: Materials): string {
   }).join(' '));
 }
 
-function recipeCard(recipe: BenchRecipe, { at, skill }: BenchState): string {
+function recipeCard(recipe: BenchRecipe, { bench, at, skill, tools }: BenchState): string {
   const { makes, name, icon, does, needs, hours, level } = recipe;
   const source = sourceFor(recipe, at);
   // (Short of both, it is the fuller of the two that they read of.)
   const have = source === 'crates' || !at.room ? at.crates : at.room;
-  const broken = brokenIn100(level, skill.level);
+  const broken = brokenWith(tools, brokenIn100(level, skill.level));
+  // 🔧 (Without any tool for it, it says how long it would take with that.)
+  const times = timesWith(tools, asksFor(bench, recipe));
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
-    panelLine(`<b>${icon} ${esc(name.replace(/^an? /, '').toUpperCase())}</b> · ${minutes(quickly(hours, skill.level))}`, 'color:#f0c060;'),
+    panelLine(`<b>${icon} ${esc(name.replace(/^an? /, '').toUpperCase())}</b> · ${minutes(quickly(hours, skill.level) * (times ?? 1))}`, 'color:#f0c060;'),
     panelLine(esc(does)),
     broken > 0 ? panelLine(`${broken} in 100 come out broken as you make them now, and none from ASSEMBLY ${level} on. What is broken can be repaired.`) : '',
     needsLine(needs, have),
-    source ? panelChips([panelChip(`MAKE IT${at.room && source === 'crates' ? ', OUT OF YOUR CRATES' : ''}`, `make:${makes}`)]) : '',
+    times === null ? panelLine('🔧 It takes a hex wrench.', PANEL_BAD)
+      : source ? panelChips([panelChip(`MAKE IT${at.room && source === 'crates' ? ', OUT OF YOUR CRATES' : ''}`, `make:${makes}`)]) : '',
   ].join('')}</div>`;
+}
+
+/** 🔧 What the tools in the trunk do for whoever makes something here. */
+function toolsLine({ bench, tools }: BenchState): string {
+  if (timesWith(tools, asksFor(bench, {})) === null) return panelLine('🔧 There is no tool in this room, and all but a trunk takes a hex wrench. One comes with each trunk, so make that first, or bring one in.', PANEL_BAD);
+  const standsIn = bench === 'workbench' && !tools.has('wrench') && !tools.has('driver');
+  return [
+    standsIn ? panelLine('🔧 There is no hex wrench here. The multitool does it as well, but takes half as long again.') : '',
+    ...helpWords(tools).map((words) => panelLine(words, PANEL_GOOD)),
+  ].join('');
 }
 
 /** What it is made of comes from there. */
@@ -155,12 +174,12 @@ export function benchPanelHtml(state: BenchState): string {
   return [
     panelTitle(bench === 'workbench' ? '🛠️ WORKBENCH' : '🏭 MADE AT THE WORKSHOP'),
     !made ? '' : made.broken ? panelLine(`⚠️ ${esc(upper(made.name))} came out broken. Step up to its box beside the bench to repair it.`, PANEL_BAD)
-      : panelLine(`✅ ${esc(upper(made.name))} is in its box beside the bench. Step up to that to unpack it, or to carry it to where it is to stand.`, PANEL_GOOD),
+      : panelLine(`✅ ${esc(upper(made.name))} is in its box beside the bench. Step up to that to ${made.tool ? 'put it in the trunk, for everybody here' : 'unpack it, or to carry it to where it is to stand'}.`, PANEL_GOOD),
     refused ? panelLine(refused, PANEL_BAD) : '',
     own ? ownPart(state) : '',
     othersPart(state),
     skillPart(state),
-    own ? '' : sourceLine(at) + recipesAt(bench).map((recipe) => recipeCard(recipe, state)).join(''),
+    own ? '' : toolsLine(state) + sourceLine(at) + recipesAt(bench).map((recipe) => recipeCard(recipe, state)).join(''),
   ].join('');
 }
 
@@ -212,8 +231,9 @@ export function boxPart(
   }
   return [
     panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It is made of ${materialList(parts)}, and weighs as much.`, 'color:#e0e2ee;'),
+    isMadeTool(kind) ? panelLine(esc(recipeFor(kind)!.does)) : '',
     repair ? repairPart(repair, open)
-      : why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton('UNPACK IT HERE', 'unpack'),
+      : why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton(isMadeTool(kind) ? '🔧 PUT IT IN THE TRUNK' : 'UNPACK IT HERE', 'unpack'),
     open ? panelChips([panelChip(sure ? apart : 'TAKE IT APART', 'apart')]) : '',
   ].join('');
 }

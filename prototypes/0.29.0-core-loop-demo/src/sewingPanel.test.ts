@@ -20,7 +20,7 @@ const cuts = readyCuts().map((cut, i) => ({ id: `own${i}`, cut }));
 const [sweater] = readyCuts();
 const sewing: Sewing = { by: bo, at: 1, roll: 'crate-a', knit: PATTERNS[1], cut: sweater };
 const all = piecesOf(sweater.shape);
-const state = (over: Partial<SewingState> = {}): SewingState => ({ on: null, own: false, now: 0, blocked: null, mayStop: false, sure: false, rolls: [], roll: null, cuts, sewn: null, notOn: null, level: 0, refused: '', picture: () => 'pic', ...over });
+const state = (over: Partial<SewingState> = {}): SewingState => ({ on: null, own: false, now: 0, blocked: null, mayStop: false, sure: false, rolls: [], roll: null, cuts, sewn: null, notOn: null, level: 0, shears: false, refused: '', picture: () => 'pic', ...over });
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const presses = (html: string): string[] => [...html.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
@@ -58,6 +58,11 @@ it('⚙️ says how far a FABRIC CUTTER is with it, and lets its maker take over
   expect(presses(html)).toEqual(['hand', 'off']);
   expect(words(sewingPanelHtml(state({ on, now: 1000 + left - 4000 })))).toMatch(/3 \/ 8 .* 4 s to go/);
   expect(presses(sewingPanelHtml(state({ on, now: 1000 })))).toEqual([]);
+});
+
+it('🔧 says what the shears in the trunk do, for whoever begins something', () => {
+  const says = (over: Partial<SewingState>): boolean => words(sewingPanelHtml(state(over))).includes('TAILOR’S SHEARS in the trunk your scissors go only half as far astray.');
+  expect([says({}), says({ shears: true }), says({ shears: true, on: { sewing, stage: noStage(1) } })]).toEqual([false, true, false]);
 });
 
 it('offers to put on what was just sewn, and says why that isn’t so', () => {

@@ -333,7 +333,7 @@ import { showSack } from "./sackBuild";
 import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { showTrunk } from "./trunkBuild";
-import { trunkAt } from "./trunksHere";
+import { madeToolsIn, trunkAt } from "./trunksHere";
 import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
@@ -381,6 +381,7 @@ import { showVatSite } from "./vatSiteBuild";
 import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
 import { boxedName, type BenchKind } from "./benchRecipes";
+import { isMadeTool } from "./tools";
 import { showBenches } from "./workbenchBuild";
 import { showRug } from "./knitBuild";
 import { RUG } from "./knit";
@@ -583,7 +584,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "knit-rug": (piece, id) => showRug(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
-  "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
+  "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
 };
@@ -8478,6 +8479,7 @@ export class World {
       const ui = createTrunkUI({
         itemId: deviceId, left: cargoLeft, people: () => this.peopleToName(), editsRoom: () => canEditRoom().ok,
         wear: (outfit) => { this.applyLocalOutfit(outfit); },
+        find: (item) => spotFacingPlayer(this, item, device),
       });
       // Wire the lid choreography (plan §TR2: onArrived → openLid → ease →
       // UI; release: unmount → closeLid ∥ ease). Derived DeviceTargets are
@@ -8725,6 +8727,7 @@ export class World {
         around: this.around,
         unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
           ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
+          : isMadeTool(kind) ? `🔧 The ${boxedName(kind).replace(/^an? /, "")} is in the trunk now, for everybody who works in this room.`
           : `🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
         putOn: async (still) => {
           const why = await putOn(deviceId, this.around, still);

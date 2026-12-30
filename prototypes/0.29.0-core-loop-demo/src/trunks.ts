@@ -12,8 +12,9 @@ import { fullBar, insideLines, letting, movingPart } from './cratePanel';
 import type { MovingState } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { getItemDef, thingsOf } from './items';
-import type { ItemKind, Things } from './items';
-import { PANEL_GOOD, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import type { MadeTool } from './tools';
+import type { ItemDef, ItemKind, Things } from './items';
+import { PANEL_BAD, PANEL_GOOD, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { listed } from './ore';
 
 /** The tray for ore and ice, to the player at it. */
@@ -25,12 +26,17 @@ export interface TrayState extends MovingState {
 
 export interface TrunkState {
   things: Things;
-  /** The slot with what the player looks at, or −1. */
-  at: number;
+  /** 🔧 The tools in it that players made: in which crate each still is, whose that is, and whether the player may take
+   *  it out. */
+  made: ReadonlyArray<{ id: string; kind: MadeTool; by: string; takes: boolean }>;
+  /** The slot with what the player looks at, or the crate, or −1. */
+  at: number | string;
   /** The outfit that they wear (outfits.ts). */
   wears: string;
   /** Null where there is no room to keep it for: offline. */
   tray: TrayState | null;
+  /** Why the tool that they wanted out is still in it. */
+  stays: string;
 }
 
 /** Who can take what out of it, to the player at it. */
@@ -42,17 +48,22 @@ export function takesLine({ opens }: Pick<CrateLabel, 'opens'>, me: string): str
 
 /** The tools or the outfits, side by side: one that is pressed says what it is. (There is more
  *  to do further down, and a phone's screen is small.) */
-const row = (title: string, kind: ItemKind, { things, at }: TrunkState): string => panelChips([
+const row = (title: string, kind: ItemKind, { things, made, at }: TrunkState): string => panelChips([
   `<span style="align-self:center; width:56px; font-size:11px; color:#b8a57a;">${title}</span>`,
-  ...thingsOf(things, kind).map(({ slot, def: { icon, name } }) =>
-    panelChip(`<span role="img" aria-label="${name}" title="${name}" style="font-size:16px;">${icon}</span>`, `thing:${slot}`, slot === at)),
+  ...thingsOf(things, kind).map(({ slot, def }) => chip(def, `thing:${slot}`, slot === at)),
+  ...(kind === 'tool' ? made.map((one) => chip(getItemDef(one.kind)!, `made:${one.id}`, one.id === at)) : []),
 ]);
+const chip = ({ icon, name }: ItemDef, press: string, on: boolean): string =>
+  panelChip(`<span role="img" aria-label="${name}" title="${name}" style="font-size:16px;">${icon}</span>`, press, on);
 
 /** What the player looks at. */
-function lookedAt({ things, at, wears }: TrunkState): string {
-  const def = getItemDef(things[at]);
+function lookedAt({ things, made, at, wears, stays }: TrunkState): string {
+  const tool = made.find(({ id }) => id === at);
+  const def = getItemDef(tool?.kind ?? (typeof at === 'number' ? things[at] : null));
   if (!def) return '';
   return panelLine(`<b>${def.name.toUpperCase()}</b> · ${def.flavor}`, 'color:#e0e2ee;')
+    + (def.does ? panelLine(`🔧 ${def.does}`, PANEL_GOOD) : '')
+    + (tool ? panelLine(`Made by ${esc(tool.by)}.`) + (stays ? panelLine(`It can’t be taken out now: ${esc(stays)}.`, PANEL_BAD) : '') + (tool.takes ? panelChips([panelChip('TAKE IT OUT, IN ITS BOX', 'out-of')]) : '') : '')
     + (!def.outfit ? '' : def.outfit === wears ? panelLine('You are wearing it.', PANEL_GOOD) : panelButton('PUT IT ON', 'wear'));
 }
 

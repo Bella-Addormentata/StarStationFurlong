@@ -6,7 +6,7 @@ import { ROBOT } from './recipes';
 
 const MIN = 60_000;
 const html = (over: Partial<DockBuild> = {}): string => dockBuildHtml({
-  building: [], broken: [], level: 30, spare: ROBOT.takes, full: false, fits: true, owner: true, pressedOnce: null, ...over,
+  building: [], broken: [], level: 30, tools: new Set(), spare: ROBOT.takes, full: false, fits: true, owner: true, pressedOnce: null, ...over,
 }, (s) => s.replace(/"/g, '&quot;'));
 const buttons = (text: string): string[] => [...text.matchAll(/data-[a-z-]+/g)].map(([name]) => name);
 const words = (text: string): string => text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();

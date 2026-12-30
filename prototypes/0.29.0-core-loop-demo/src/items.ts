@@ -9,7 +9,8 @@
  *              the same; a trunk that it has nothing down of holds what every trunk does at
  *              first.
  *
- * They can be looked at and worn, and not taken out: a tool does nothing yet.
+ * They can be looked at and worn, and not taken out. 🔧 What each tool is good for is in tools.ts. Those that players make
+ * lie in a trunk as well, but each is in its own box as far as the records go (trunksHere.ts madeToolsIn).
  *
  * Pure. Pinned by items.test.ts.
  */
@@ -26,6 +27,8 @@ export interface ItemDef {
   outfit?: string;
   /** One-line inspect-card flavor text. */
   flavor: string;
+  /** For kind 'tool': what it does. */
+  does?: string;
 }
 
 /** All of them. */
@@ -37,6 +40,7 @@ export const ITEM_DEFS: ItemDef[] = [
     icon: '🔧',
     kind: 'tool',
     flavor: 'Station-issue spanner. Fits every bolt except the one you need.',
+    does: 'Whatever is made at a WORKBENCH takes one.',
   },
   {
     id: 'scanner',
@@ -44,6 +48,7 @@ export const ITEM_DEFS: ItemDef[] = [
     icon: '📡',
     kind: 'tool',
     flavor: 'Reads micro-fractures through 40cm of plating. Battery at 62%.',
+    does: 'Nothing that you can make asks for it yet.',
   },
   {
     id: 'multitool',
@@ -51,6 +56,32 @@ export const ITEM_DEFS: ItemDef[] = [
     icon: '🛠️',
     kind: 'tool',
     flavor: 'Eleven functions. Nine of them are "pry".',
+    does: 'It stands in for any tool that is missing, but the work takes half as long again.',
+  },
+  // ── 🔧 …that players make (tools.ts) ─────────────────────────────────────
+  {
+    id: 'driver',
+    name: 'Powered Driver',
+    icon: '⚡',
+    kind: 'tool',
+    flavor: 'Two speeds: loud, and through the wall.',
+    does: 'Machines and robots are done a third sooner with it. It does what the hex wrench does, too.',
+  },
+  {
+    id: 'gauge',
+    name: 'Caliper Gauge',
+    icon: '📐',
+    kind: 'tool',
+    flavor: 'Reads to a hundredth of a millimeter. Your cut was off by six.',
+    does: 'Only half as many machines and robots come out broken.',
+  },
+  {
+    id: 'shears',
+    name: 'Tailor’s Shears',
+    icon: '✂️',
+    kind: 'tool',
+    flavor: 'For fabric only. Whoever opens a crate with them will be found.',
+    does: 'At a SEWING BENCH your scissors go only half as far astray.',
   },
   // ── Outfits (each maps to an outfits.ts OUTFITS id, incl. its accessory) ──
   {

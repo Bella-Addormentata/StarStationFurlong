@@ -19,6 +19,8 @@ import { makeBuilds, readRoomBuilds } from './moduleBuildDoc';
 import { laborMsFor } from './labor';
 import { levelOf, wayToNext } from './skills';
 import { piecesOf } from './skillsHere';
+import { isMadeTool } from './tools';
+import { toolsHere } from './trunksHere';
 
 export interface BenchUIDeps {
   itemId: string;
@@ -71,7 +73,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
     else if (box) {
       const crate = crateOf(box);
       const holds = crate?.stands ? boxOf(crate) : null;
-      if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true };
+      if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true, tool: isMadeTool(holds.kind) };
       box = null;
     }
   };
@@ -86,7 +88,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       const isOwn = (record: object): boolean => !!own && jobIdOf(own.record) === jobIdOf(record as typeof own.record);
       return benchPanelHtml({
         bench: benchKindOf(itemId) ?? kind, own: all.find(({ record }) => isOwn(record)) ?? null, others: all.filter(({ record }) => !isOwn(record)), helps,
-        at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
+        at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, tools: toolsHere(), robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
       });
     },
     async press(what) {
