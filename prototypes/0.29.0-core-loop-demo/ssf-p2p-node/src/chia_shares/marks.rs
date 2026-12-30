@@ -16,9 +16,9 @@ use anyhow::{anyhow, ensure, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chia_bls::SecretKey;
-use chia_protocol::{Bytes, Bytes32, Coin, SpendBundle};
+use chia_protocol::{Bytes, Bytes32, Coin, CoinSpend, SpendBundle};
 use chia_puzzle_types::{DeriveSynthetic, Memos};
-use chia_sdk_driver::{Layer, Puzzle, SpendContext, StandardLayer, BURN_PUZZLE_HASH};
+use chia_sdk_driver::{SpendContext, StandardLayer, BURN_PUZZLE_HASH};
 use chia_sdk_types::{Condition, Conditions};
 use sha2::{Digest, Sha256};
 
@@ -26,7 +26,7 @@ use super::{Cost, SharesRequest};
 use crate::chia_chain::PuzzleAndSolution;
 use crate::chia_faucet::GIVE_FEE_PER_COIN;
 use crate::chia_network::ChiaNet;
-use crate::chia_offer::form::{ensure_pays, memos_of, worked_through, written_out};
+use crate::chia_offer::form::{ensure_pays, memos_of, plain_spend, worked_through, written_out, Plain};
 use crate::chia_publish::{our_puzzle_hash, sign_spends_of};
 use crate::house_bytes;
 
@@ -154,14 +154,9 @@ impl Mark {
 /// is written out in what the wallet signed. So the coins that it makes at its
 /// own address are plain ones, too, and no units.
 pub(super) fn plainly(ctx: &mut SpendContext, coin: Coin, spend: &PuzzleAndSolution) -> Option<Vec<Condition>> {
-    let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal).ok()?, ctx.alloc(&spend.solution).ok()?);
-    let puzzle = Puzzle::parse(ctx, reveal);
-    if Bytes32::from(puzzle.curried_puzzle_hash()) != coin.puzzle_hash {
-        return None;
-    }
-    StandardLayer::parse_puzzle(ctx, puzzle).ok().flatten()?;
-    let solution = StandardLayer::parse_solution(ctx, solution).ok()?;
-    written_out(ctx, solution.delegated_puzzle).ok()
+    let spend = CoinSpend::new(coin, spend.puzzle_reveal.clone(), spend.solution.clone());
+    let Plain { of: None, signed, .. } = plain_spend(ctx, &spend).ok()? else { return None };
+    written_out(ctx, signed).ok()
 }
 
 /// What the network takes for marks alone (`marks_pay_enough`).

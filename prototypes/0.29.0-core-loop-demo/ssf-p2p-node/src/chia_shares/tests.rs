@@ -19,15 +19,15 @@ use clvm_utils::ToTreeHash;
 use clvmr::NodePtr;
 use serde_json::{json, Value};
 
-use super::desk::{is_unit, Seen, Shares, MOST_MARKS, MOST_SALES, MOST_SPENDS};
+use super::desk::{Seen, Shares, MOST_MARKS, MOST_SALES, MOST_SPENDS};
 use super::founding::{made_by, Making, ALL_UNITS};
 use super::marks::{under_code, under_company, under_line, COMPANYS, MARKS_FEE, MARKS_LIE_AT, OTHERS};
 use super::*;
 use crate::chia_chain::ChainAccess;
 use crate::chia_offer::desk::Desk;
-use crate::chia_offer::form::{counter, COIN_FEE, UNIT_FEE};
+use crate::chia_offer::form::{counter, units_of, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::ledger::{By, Ledger};
-use crate::chia_offer::tests::Player;
+use crate::chia_offer::tests::{told, with_more, Player};
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::sign_spends_of;
@@ -999,6 +999,32 @@ async fn a_mark_that_somebody_copies_says_the_same() {
     }
 }
 
+/// Whoever passes a spend on can write more into it, where no puzzle looks. A
+/// company is founded by it all the same, and what it decided is decided.
+#[tokio::test]
+async fn marks_are_read_however_they_were_passed_on() {
+    let chain = Ledger::new();
+    let (ann, ben) = (Node::with(&chain, 1, TXCH), Node::new(2));
+    let way = Way::of(1, "ACME", &[(&ann, 60), (&ben, 40)]);
+    // What `ann` has sent goes on, with more in the spend of every coin.
+    let pass_on = |spends: usize| {
+        let sent = chain.drop_waiting().remove(0);
+        assert_eq!(sent.coin_spends.len(), spends);
+        chain.push(sent.coin_spends.iter().fold(sent.clone(), |more, spend| told(&more, spend.coin, with_more))).unwrap();
+        chain.farm(0);
+    };
+    let asset = ann.found(&chain, &way).await.sent.unwrap().asset;
+    pass_on(2);
+    let reply = ben.founded(&chain, &way).await;
+    assert_eq!([reply.founding, reply.first].map(|founding| founding.unwrap().asset), [asset.clone(), asset.clone()]);
+    ann.of.settle(&chain).await;
+    let decision = Decision::of(1, 7);
+    assert!(ann.ask(&chain, decision.ask("decide", &asset)).await.ok);
+    pass_on(1);
+    let reply = ben.ask(&chain, decision.ask_of(&asset, &[&ann, &ben])).await;
+    assert_eq!((reply.mark, reply.held), (Some(decision.marked(&chain, &ann, 60_000)), Some(vec![60_000, 40_000])));
+}
+
 /// Marks that somebody heaps up under a decision, or under the company, only
 /// take longer. What could not be read yet is said to be missing.
 #[tokio::test]
@@ -1829,8 +1855,9 @@ fn a_spend_of_another_coin_proves_nothing() {
     assert!(Making::read(T11, elsewhere, &first_there).is_none());
 
     let (asset, all) = (made_by(coin.coin_id()), Making::read(T11, coin, &first).unwrap().made);
-    assert!(is_unit(all, &second, asset));
-    assert!(!is_unit(all, &other, asset) && !is_unit(all, &first, asset) && !is_unit(all, &second, Bytes32::new([1; 32])));
+    assert_eq!(units_of(all, &second, asset).unwrap().unwrap().coin, all);
+    assert!(units_of(all, &second, Bytes32::new([1; 32])).unwrap().is_none(), "units of something else");
+    assert!([first, other].iter().all(|spend| units_of(all, spend, asset).is_err()), "that says nothing of this coin");
 }
 
 // ── Stories ──────────────────────────────────────────────────────────────────

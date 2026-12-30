@@ -9,19 +9,17 @@ use std::sync::{LazyLock, Mutex};
 
 use chia_bls::SecretKey;
 use chia_protocol::{Bytes32, Coin};
-use chia_sdk_driver::{CatInfo, CatLayer, Layer, Puzzle};
-use clvm_traits::ToClvm;
-use clvmr::Allocator;
+use chia_sdk_driver::CatInfo;
 use futures_util::future::join_all;
 
 use super::founding::{code_of, made_by, Founded, Making, Plan, ALL_UNITS};
 use super::marks::{self, named, under_code, under_company, under_line, Mark, Word, MARKS_LIE_AT};
 use super::proof;
 use super::*;
-use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
+use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords};
 use crate::chia_faucet::{records_from, records_named, MAX_FAUCET_PAGES};
 use crate::chia_offer::desk::{chain_silent, told, whole, Desk, Refused, MAX_UNIT_COINS};
-use crate::chia_offer::form::{counter, ensure_pays, handed_over, sold, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
+use crate::chia_offer::form::{counter, ensure_pays, handed_over, sold, units_of, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::{our_puzzle_hash, ParkedInput};
@@ -562,7 +560,10 @@ impl Shares<'_> {
             let spends = join_all(some.iter().map(|(id, height)| fetch_coin_spend(client, *id, *height))).await;
             for ((maker, height), spend) in some.iter().zip(spends) {
                 let real = match records.get(maker) {
-                    Some(record) => is_unit(record.coin, &spend.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?, asset),
+                    Some(record) => {
+                        let spend = spend.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
+                        units_of(record.coin, &spend, asset).map_err(chain_silent)?.is_some()
+                    }
                     None if judged.is_some_and(|judged| judged < *height) => return Err(chain_silent("a coin is missing")),
                     // What a block pays its farmer comes out of no coin.
                     None => false,
@@ -768,19 +769,6 @@ where
 /// Where on the chain units of `asset` lie that belong to the address `home`.
 fn lie_at(asset: Bytes32, home: Bytes32) -> Bytes32 {
     CatInfo::new(asset, None, home).puzzle_hash().into()
-}
-
-/// Whether `coin`, whose spend this is, was units of `asset`. Then all that
-/// came out of it are as well. (The puzzle is not run: its hash is in the
-/// coin's id, and the coin's id in those of the coins that it made.)
-pub(super) fn is_unit(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> bool {
-    let mut allocator = Allocator::new();
-    let Ok(reveal) = spend.puzzle_reveal.to_clvm(&mut allocator) else {
-        return false;
-    };
-    let puzzle = Puzzle::parse(&allocator, reveal);
-    let layer = CatLayer::<Puzzle>::parse_puzzle(&allocator, puzzle);
-    Bytes32::from(puzzle.curried_puzzle_hash()) == coin.puzzle_hash && layer.is_ok_and(|layer| layer.is_some_and(|units| units.asset_id == asset))
 }
 
 fn id(hex_id: &str) -> Result<Bytes32, Refused> {
