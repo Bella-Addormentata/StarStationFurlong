@@ -243,6 +243,35 @@ describe('what goes wrong on the way', () => {
     expect(cratesIn(of.here.doc)[0]).toMatchObject({ ore: iron(0), owes: iron(0) });
   });
 
+  it.each([['nobody else has what was in it', 0, 30], ['a player has some of it', 12, 18], ['a player has it all', 30, 0]])(
+    'goes on with one that a robot took up after all, as another computer has it by now, if %s', (_, theirs, brings) => {
+      const of = rooms();
+      addCrate(of.here, 'crate-a', label('mine'), iron(30));
+      work(of, {}, 4);
+      const [moves, last] = [of.here.doc.getMap('moves'), of.here.doc.getMap('moves').get('crate-a')];
+      // (Two set it down there, one had a robot take it up, and the word of the other came in late…)
+      moves.set('crate-a', 'bopack:7:1');
+      work(of, {}, 1, T0 + 4000);
+      expect(haulsIn(of.here.doc)[0].over).toBe('off');
+      // …and the word of a third one later still.
+      moves.set('crate-a', last);
+      if (theirs > 0) of.here.doc.getMap('crates').set('pack:crate-a:bopack', { in: iron(0), out: iron(theirs), by: BO.key });
+      expect(work(of, {}, 60, T0 + 5000).filter((did) => did === 'here on')).toHaveLength(brings > 0 ? 1 : 0);
+      expect(standing(of.ship).map(([units]) => units)).toEqual(brings > 0 ? [brings] : []);
+      expect([haulsIn(of.here.doc)[0].over, cratesIn(of.here.doc)[0]]).toMatchObject([brings > 0 ? 'there' : 'off', { stands: false, ore: iron(0) }]);
+    });
+
+  it('goes by the same name wherever it goes, whichever computer set it down', () => {
+    const names = [1, 2].map((client) => {
+      const of = rooms();
+      addCrate(of.here, 'crate-a', label('mine'), iron(30));
+      of.here.doc.getMap('moves').set('crate-a', `loaderin:${T0 - 9000}:${client}`);
+      work(of, {}, 4);
+      return haulsIn(of.here.doc)[0].as;
+    });
+    expect(names[0]).toBe(names[1]);
+  });
+
   it('brings only what a player did not take out of it in the same moment', () => {
     const of = rooms();
     addCrate(of.here, 'crate-a', label('mine'), iron(30));

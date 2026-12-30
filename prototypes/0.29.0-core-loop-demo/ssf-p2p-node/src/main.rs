@@ -136,6 +136,10 @@ mod chia_pay;
 // anybody may take. On a test network only.
 #[cfg(feature = "chia-read")]
 mod chia_offer;
+// The 100 shares of a company as units on Chia: made, looked up and sent on.
+// On a test network only.
+#[cfg(feature = "chia-read")]
+mod chia_shares;
 // 📌 #315: sealed room-board bundles any connected node carries and only the
 // room's pass holders read (the ChiaHub seal and hint, reused).
 #[cfg(feature = "chia-read")]
@@ -4012,11 +4016,34 @@ async fn handle_wt_connection_inner(
                             continue;
                         }
 
+                        // ⛓️📜 A `shares` request from the LOCAL browser
+                        // (chia_shares.rs): make a company's shares, look up whose
+                        // they are, send some on, or show whose a wallet is. As
+                        // `offer`: one per stream, loopback-only.
+                        if envelope.kind == "shares" {
+                            #[cfg(feature = "chia-read")]
+                            {
+                                let reply = if chia_rooms::cap_source_is_local(&remote_addr_inner) {
+                                    let ctx = faucet_context(&hub_clone);
+                                    chia_shares::handle_request(&ctx, &envelope.payload).await
+                                } else {
+                                    eprintln!(
+                                        "⛓️📜 shares: refusing a request from a non-loopback browser session ({remote_addr_inner})"
+                                    );
+                                    chia_shares::SharesReply::refused(chia_network::net(), "shares requests are the LOCAL browser's alone")
+                                };
+                                let mut s = send.lock().await;
+                                let _ = write_local_reply(&mut *s, "shares", &envelope.room, envelope.seq, &reply).await;
+                                let _ = s.finish().await;
+                            }
+                            continue;
+                        }
+
                         // 🦊 The page is told, once, the lane id its own ticks carry to
                         // the room's other pages, so it can say in the room doc which
                         // fox on the wire is its player's. On the sync stream only:
-                        // a `cap`, `faucet`, `pay` or `offer` stream reads its one reply
-                        // and closes.
+                        // a `cap`, `faucet`, `pay`, `offer` or `shares` stream reads
+                        // its one reply and closes.
                         if envelope.kind == "ysync" && !lane_told {
                             lane_told = true;
                             let mut s = send.lock().await;
@@ -5118,7 +5145,7 @@ mod dial_status_tests {
     #[test]
     fn a_lane_is_node_local() {
         assert!(is_local_lane_kind("lane"));
-        for kind in ["cap", "faucet", "pay", "offer", "bridge", "card", "board"] {
+        for kind in ["cap", "faucet", "pay", "offer", "shares", "bridge", "card", "board"] {
             assert!(is_local_lane_kind(kind), "{kind}");
         }
         assert!(!is_local_lane_kind("ysync"));
@@ -8769,7 +8796,7 @@ fn faucet_context(hub: &HubState) -> chia_faucet::FaucetContext<'_> {
     }
 }
 
-/// ⛓️🥣 Answer a `faucet`, a `pay` or an `offer` request on the stream it
+/// ⛓️🥣 Answer a `faucet`, `pay`, `offer` or `shares` request on the stream it
 /// came in on, as `kind` (same framing as every browser lane message:
 /// `[u32-LE len][JSON SsfEnvelope]`, JSON payload). The request's `seq` is
 /// echoed so the browser can drop a status answered out of order (its polls
@@ -8931,13 +8958,13 @@ fn is_control_kind(kind: &str) -> bool {
 }
 
 /// Kinds this node speaks only with its own browser tabs (`cap`, `faucet`,
-/// `pay` and `offer` in from the loopback browser, `faucet`, `pay`, `offer`,
-/// `bridge` and `lane` out to the tabs). They are consumed or authored
-/// locally and never relayed, so one arriving from a remote peer is dropped
-/// at the iroh ingress before it can be forwarded to the tabs as if the node
-/// had said it.
+/// `pay`, `offer` and `shares` in from the loopback browser, `faucet`, `pay`,
+/// `offer`, `shares`, `bridge` and `lane` out to the tabs). They are consumed
+/// or authored locally and never relayed, so one arriving from a remote peer
+/// is dropped at the iroh ingress before it can be forwarded to the tabs as
+/// if the node had said it.
 fn is_local_lane_kind(kind: &str) -> bool {
-    matches!(kind, "cap" | "faucet" | "pay" | "offer" | "bridge" | "card" | "board" | "lane")
+    matches!(kind, "cap" | "faucet" | "pay" | "offer" | "shares" | "bridge" | "card" | "board" | "lane")
 }
 
 /// M5.0 STRICT admission: a control envelope must be sig-Valid. Unlike
