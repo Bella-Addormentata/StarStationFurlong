@@ -147,5 +147,5 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
   c2d.textAlign = 'center';
   c2d.fillStyle = view.flash ? INK.good : INK.dim;
   c2d.font = view.flash ? 'bold 18px monospace' : '16px monospace';
-  c2d.fillText(view.flash ?? 'CONSTRUCTION ROBOTS BUILD WITH THESE', SCREEN_W / 2, 352);
+  c2d.fillText(view.flash ?? 'MODULES AND ROBOTS ARE BUILT OF THESE', SCREEN_W / 2, 352);
 }

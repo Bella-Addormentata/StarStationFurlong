@@ -183,7 +183,8 @@ import type { BoardMarks } from './games/checkersTable';
 import { initialChessState } from './games/chess';
 import type { ChessColor } from './games/chess';
 import { writeGame, readTable, clearTable, subscribeGames, readRoomOwner, readRoomOwnerKey } from './games/gamesDoc';
-import { getPlayerId } from './identity';
+import { getPlayerId, getPlayerName } from './identity';
+import { getIdentityPub } from './keypair';
 // 🎰 #69 G1/G2: chips + the cage ledger + roulette table state (casino map).
 import {
   readChips, subscribeCasino,
@@ -237,15 +238,19 @@ import {
 // 🤖 #77C s3: per-dock robot routine config (the programming console).
 import {
   readRobotConfig, writeRobotConfig, subscribeRobot,
-  ROBOT_ROUTINES, ROUTINE_LABELS, MAX_SCRIPT_STEPS, moveRobot, robotHome, robotsAt, robotsAtDock, sendRobotAway,
+  MAX_AT_DOCK, ROBOT_ROUTINES, ROUTINE_LABELS, MAX_SCRIPT_STEPS, isBeingBuilt, madeOf, moveRobot, readyAt, robotHome, robotsAt, robotsAtDock,
+  sendRobotAway,
 } from './robotDoc';
 // 🏗️ What the construction robots are at, 🔧 and what they could take apart.
 import type { DisassemblyCandidate } from './disassembly';
-import { readRoomBuilds, subscribeModuleBuilds } from './moduleBuildDoc';
+import { readRoomBuilds, startRobot, subscribeModuleBuilds } from './moduleBuildDoc';
 import { isVatBuild } from './moduleBuild';
 import { robotBuildHtml, takeApartHtml, vatOfferHtml } from './moduleBuildPanel';
 import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
-import { dockCrewHtml } from './dockCrewPanel';
+import { dockBuildHtml } from './dockBuildPanel';
+import { dockCrewHtml, type DockCrew } from './dockCrewPanel';
+import { laborMsFor } from './labor';
+import { ROBOT } from './recipes';
 // ⛏️ What a mining robot digs, and the ore out of its hopper.
 import { noOre, oreTotal, oresAt } from './ore';
 import type { OreKind } from './ore';
@@ -2059,7 +2064,7 @@ export function setRobotCaptainCheck(fn: ((dockItemId: string) => boolean) | nul
  *  the id of the dock that it came with, or 🔌 has one of its own (robotDoc.ts). */
 export function robotCaptainEligible(dockItemId: string): boolean {
   const home = robotHome(dockItemId);
-  if (!FURNITURE.some((i) => i.id === home && i.kind === 'charging-dock')) return false;
+  if (!FURNITURE.some((i) => i.id === home && i.kind === 'charging-dock') || isBeingBuilt(dockItemId)) return false;
   try {
     return robotCaptainCheck
       ? robotCaptainCheck(dockItemId) === true
@@ -3916,7 +3921,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       + (d.robotDockId && !robots.some((r) => r.dockId === d.robotDockId) ? `<option value="${esc(d.robotDockId)}" selected disabled>🤖 Robot captain (its dock is gone)</option>` : '');
     const pilotHint = robots.some((r) => r.eligible)
       ? ''
-      : line('No robot captain aboard yet: place a charging dock and pick 🚀 Ship pilot at its console. People fly the route until then.', 'rgba(212,168,75,0.5)');
+      : line('No robot captain aboard yet: have a charging dock build a robot, and pick 🚀 Ship pilot for it at the dock’s console. People fly the route until then.', 'rgba(212,168,75,0.5)');
     const portRow = c.ports.length > 1
       ? `<div style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:10px;">DOCK PORT ${select('helm-route-port', 'port', c.ports.map((p) => `<option value="${esc(p.doorId)}"${p.doorId === d.shipPort ? ' selected' : ''}>${esc(p.label)}</option>`).join(''), undefined, ' flex:1;')}</div>`
       : c.ports.length === 1 ? line(`Docks with ${esc(c.ports[0].label)} at every stop.`, 'rgba(212,168,75,0.55)') : '';
@@ -3941,7 +3946,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       + shapeRow
       + `<div style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:10px;">PILOT ${select('helm-route-pilot', 'pilot', pilotOptions, undefined, ' flex:1;')}</div>`
       + pilotHint + portRow + fuelLine
-      + (d.stops.length ? line('📦 UNLOAD and LOAD are for the loader robots at a stop: a robot dock set to 📦 Loader and a cargo rack in the gate’s module, AUTO-DOCK FERRIES on at the gate, and a cargo rack aboard. With none there, the ferry only carries what people bring.', 'rgba(212,168,75,0.5)') : '')
+      + (d.stops.length ? line('📦 UNLOAD and LOAD are for the loader robots at a stop: a robot set to 📦 Loader and a cargo rack in the gate’s module, AUTO-DOCK FERRIES on at the gate, and a cargo rack aboard. With none there, the ferry only carries what people bring.', 'rgba(212,168,75,0.5)') : '')
       + problems + changedUnder
       + buttons([
         btn('save', 'SAVE ROUTE', { enabled: c.commander && check.ok && draftDirty }),
@@ -5237,8 +5242,9 @@ function escapeHtml(s: string): string {
 export interface RobotDockUIDeps {
   /** Charging-dock item id, which is that of the robot that came with it too. */
   itemId: string;
-  /** 🔌 How many robots the line has the floor for here. */
+  /** 🔌 How many robots the line has the floor for here, 🔧 and has it that for so many more? */
   roomInLine?: () => number;
+  lineTakes?: (more: number) => boolean;
   /** Owner gate — only the room owner may program the robot. */
   canEdit: () => boolean;
   /** 🔧 The modules this room's robots could take apart: none for anyone but
@@ -5263,7 +5269,8 @@ function escAttr(s: string): string {
 
 /**
  * The charging dock's focused UI (#77C s3/s4): 🔌 pick one of the robots that
- * share the dock (dockCrewPanel.ts), and choose its ROUTINE from a
+ * share the dock (dockCrewPanel.ts), 🔧 have the dock build one of the room's
+ * materials (dockBuildPanel.ts), and choose its ROUTINE from a
  * short menu — Serve drinks / Table croupier / Idle at dock / Construction /
  * Mining / Loader / Custom script — and, for a custom routine, edit a bounded step list
  * (go-to / say / wait) the robot loops. Written to the synced `robot` map
@@ -5284,7 +5291,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   let redraw: ReturnType<typeof setInterval> | null = null;
   /** 🔧 The module whose TAKE APART was pressed once: the next press does it. */
   let pressedOnce: string | null = null;
-  /** 🔌 …and the robot whose SEND AWAY was. */
+  /** 🔌 …and the robot whose SEND AWAY, 🔧 TAKE APART or CANCEL was. */
   let awayOnce: string | null = null;
   const workTitle = (text: string): string =>
     `<div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">${text}</div>`;
@@ -5312,20 +5319,38 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       at: digger?.seam === undefined ? undefined : seamOn(rockDay(now), digger.seam), fullIn: till(full.hopper), ship: shipLoad(now), ladenIn: till(full.ship),
     });
   };
+  /** 🔧 What the dock builds, and could. */
+  const makingHtml = (): string => {
+    const [now, here, owner] = [Date.now(), robotsAtDock(deps.itemId), deps.canEdit()];
+    const building = here.flatMap((id, i) => {
+      const made = madeOf(id);
+      if (!made || made.done) return [];
+      const ms = Math.max(0, readyAt(made) - now);
+      return [{ id, number: i + 1, ms, part: Math.min(1, Math.max(0, 1 - ms / laborMsFor(made.hours))) }];
+    }).sort((a, b) => a.ms - b.ms);
+    return dockBuildHtml({
+      building, spare: readRoomBuilds(now).spare, owner, pressedOnce: awayOnce,
+      full: here.length >= MAX_AT_DOCK, fits: deps.lineTakes?.(building.length + 1) ?? true,
+    }, escAttr);
+  };
   const workHtml = (): string => {
+    if (isBeingBuilt(robot)) return '';
     const cfg = readRobotConfig(robot);
     const loads = cfg?.routine === 'load' ? deps.loads?.() : undefined;
     return (cfg?.routine === 'build' ? buildHtml(cfg.parked === true) : '') + (loads ? workTitle('LOADING FERRIES') + loaderConsoleHtml({ ...loads, parked: cfg?.parked === true }) : '') + digHtml(cfg);
   };
-  /** Drawn over only when it says something new, so that no button is swapped
-   *  out under the pointer for the same one. */
-  let drawnWork = '';
+  /** The parts that go on with no doc write. Drawn over only when they say
+   *  something new, so that no button is swapped out under the pointer for the
+   *  same one. */
+  const live = [{ at: '[data-making]', html: makingHtml, drawn: '' }, { at: '[data-work]', html: workHtml, drawn: '' }];
   const redrawWork = (): void => {
-    const el = panel?.querySelector<HTMLElement>('[data-work]');
-    const html = el ? workHtml() : '';
-    if (!el || html === drawnWork) return;
-    el.innerHTML = drawnWork = html;
-    el.style.display = html ? 'flex' : 'none';
+    for (const part of live) {
+      const el = panel?.querySelector<HTMLElement>(part.at);
+      const html = el ? part.html() : '';
+      if (!el || html === part.drawn) continue;
+      el.innerHTML = part.drawn = html;
+      el.style.display = html ? 'flex' : 'none';
+    }
   };
   const pressTakeApart = (roomId: string): void => {
     const again = pressedOnce === roomId;
@@ -5343,13 +5368,17 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
 
   /** 🔌 The robots that charge here. */
   const crewHtml = (here: readonly string[], owner: boolean): string => {
-    const does = (id: string): string => {
-      const cfg = readRobotConfig(id);
-      return `${cfg?.parked ? '⏸ ' : ''}${ROUTINE_LABELS[cfg?.routine ?? 'serve']}`;
+    const about = (id: string): DockCrew['robots'][number] => {
+      const [cfg, made] = [readRobotConfig(id), madeOf(id)];
+      return {
+        id, does: `${isBeingBuilt(id) ? '🔧 ' : cfg?.parked ? '⏸ ' : ''}${ROUTINE_LABELS[cfg?.routine ?? 'serve']}`,
+        ...(made && { made: { by: made.by.name, took: made.took, ready: made.done === true } }),
+      };
     };
     return dockCrewHtml({
-      robots: here.map((id) => ({ id, does: does(id) })), picked: robot,
-      others: docksHere().filter(({ id }) => id !== deps.itemId).map((dock) => ({ ...dock, robots: dock.robots.length })),
+      robots: here.map(about), picked: robot,
+      others: docksHere().filter(({ id }) => id !== deps.itemId)
+        .map((dock) => ({ ...dock, robots: dock.robots.length, ready: dock.robots.filter((id) => !isBeingBuilt(id)).length })),
       room: deps.roomInLine?.() ?? here.length, owner, pressedOnce: awayOnce,
     }, escAttr);
   };
@@ -5366,13 +5395,20 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     if (deps.canEdit()) for (const id of docksHere().flatMap((dock) => (dock.id === deps.itemId ? [] : dock.robots))) moveRobot(id, deps.itemId);
     render();
   };
-  const sendAway = (): void => {
-    const again = awayOnce === robot;
-    awayOnce = again ? null : robot;
+  const sendAway = (id: string): void => {
+    const again = awayOnce === id;
+    awayOnce = again ? null : id;
     flash = !again ? null
-      : routeCaptainDockId(readShipRoute()) === robot ? CAPTAIN_LOCK_REFUSAL
-        : oreTotal(diggerAt(robot)?.ore ?? noOre()) > 0 ? 'There is ore in its hopper: take that out first' : null;
-    if (again && !flash && deps.canEdit()) sendRobotAway(robot);
+      : routeCaptainDockId(readShipRoute()) === id ? CAPTAIN_LOCK_REFUSAL
+        : oreTotal(diggerAt(id)?.ore ?? noOre()) > 0 ? 'There is ore in its hopper: take that out first' : null;
+    if (again && !flash && deps.canEdit()) sendRobotAway(id);
+    render();
+  };
+  /** 🔧 The one that was begun last is the one to pick a job for. */
+  const buildRobot = (): void => {
+    const refusal = deps.canEdit() ? startRobot(deps.itemId, { key: getIdentityPub(), name: getPlayerName() }, ROBOT) : null;
+    if (refusal) flash = `A robot can't be built: ${refusal}`;
+    else [robot, flash, awayOnce] = [robotsAtDock(deps.itemId).at(-1) ?? robot, null, null];
     render();
   };
 
@@ -5433,11 +5469,8 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
           ? '🚀 Ready to fly: name this robot the robot captain in the helm&apos;s ROUTE panel.'
           : '🚀 This module can&apos;t fly yet: mount a FUEL TANK, ENGINE BLOCK and HELM CONSOLE, then name this robot captain at the helm.'
         : '';
-    const pilotBlock = pilotNote || flash
-      ? `<div style="font-size:9.5px; line-height:1.45; color:${flash ? CH_PINK : '#2fe6a0'}; letter-spacing:0.3px;">
-          ${flash ? `⚠ ${escAttr(flash)}.` : ''}${flash && pilotNote ? '<br>' : ''}${pilotNote}
-        </div>`
-      : '';
+    const note = (text: string, color: string): string =>
+      (text ? `<div style="font-size:9.5px; line-height:1.45; color:${color}; letter-spacing:0.3px;">${text}</div>` : '');
     const inp = (idx: number, field: string, val: string, w: string, type = 'text'): string =>
       `<input data-idx="${idx}" data-f="${field}" type="${type}" value="${val}" ${owner ? '' : 'disabled'} style="
         width:${w}; background:rgba(0,0,0,0.35); border:1px solid rgba(212,168,75,0.3);
@@ -5502,8 +5535,10 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
         <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
       </div>
       <div style="display:flex; flex-direction:column; gap:7px;">${crewHtml(here, owner)}</div>
-      ${here.length === 0 ? '' : `${parkBtn}
-      ${pilotBlock}
+      <div data-making style="display:none; flex-direction:column; gap:7px; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;"></div>
+      ${note(flash ? `⚠ ${escAttr(flash)}.` : '', CH_PINK)}
+      ${here.length === 0 ? '' : `${isBeingBuilt(robot) ? note(`🔧 This robot isn&apos;t ready yet.${owner ? ' Pick now what it does then.' : ''}`, '#2fe6a0') : parkBtn}
+      ${note(pilotNote, '#2fe6a0')}
       <div data-work style="display:none; flex-direction:column; gap:6px;"></div>
       <div style="font-size:10px; color:${CH_DIM}; letter-spacing:1.5px;">ROUTINE</div>
       <div style="display:flex; flex-direction:column; gap:8px;">
@@ -5513,15 +5548,14 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       ${voiceBtn}
       ${editor}`}
       <div style="font-size:9.5px; color:${owner ? CH_PINK : CH_DIM}; letter-spacing:0.5px;">
-        ${owner
-          ? `Program this dock&apos;s robot${here.length > 1 ? 's, one at a time' : ''}. Custom = a step loop it walks and speaks.`
-          : 'Only the room owner can program this robot.'}
+        ${!owner ? 'Only the room owner can program this robot.' : here.length === 0 ? ''
+          : `Program this dock&apos;s robot${here.length > 1 ? 's, one at a time' : ''}. Custom = a step loop it walks and speaks.`}
       </div>
       <div style="font-size:9px; color:#33404E; border-top:1px solid rgba(212,168,75,0.12); padding-top:8px;">
         SSF ROBOT CONSOLE v2 · robots can share a dock · syncs to everyone in the room
       </div>
     `;
-    drawnWork = '';
+    for (const part of live) part.drawn = '';
     redrawWork();
     // 🔊 VOICE toggles for EVERYONE (local speakers, not the synced config) —
     // wired before the owner gate below. Local change → re-render by hand
@@ -5604,7 +5638,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       // What is redrawn on its own (redrawWork) is heard here.
       panel.addEventListener('click', (e) => {
         e.stopPropagation();
-        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore], [data-pick-robot], [data-move-to], [data-bring-all], [data-send-away]')?.dataset;
+        const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore], [data-pick-robot], [data-move-to], [data-bring-all], [data-send-away], [data-build-robot], [data-cancel-robot]')?.dataset;
         if (pressed?.takeApart) pressTakeApart(pressed.takeApart);
         else if (pressed?.buildVat !== undefined) pressBuildVat();
         else if (pressed?.takeOre) void takeOre(pressed.takeOre as OreKind);
@@ -5612,7 +5646,9 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
         else if (pressed?.pickRobot) pickRobot(pressed.pickRobot);
         else if (pressed?.moveTo) moveTo(pressed.moveTo);
         else if (pressed?.bringAll !== undefined) bringAll();
-        else if (pressed?.sendAway !== undefined) sendAway();
+        else if (pressed?.sendAway !== undefined) sendAway(robot);
+        else if (pressed?.cancelRobot) sendAway(pressed.cancelRobot);
+        else if (pressed?.buildRobot !== undefined) buildRobot();
       });
       host.appendChild(panel);
       // 🚀 The ship map too: a route starting or finishing locks or frees

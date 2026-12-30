@@ -35,6 +35,8 @@ const STEP_ASIDE = 0.95;
 const TURNS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
 /** Most places tried for one line. */
 const MAX_TRIES = 300;
+/** As many as one dock takes (robotDoc.ts MAX_AT_DOCK). */
+const MOST = 8;
 
 export interface DockPose extends XZ {
   id: string;
@@ -94,13 +96,13 @@ function walkLine(dock: DockPose, count: number, gaps: readonly number[], floor:
   return best;
 }
 
-/** Floor near the dock for the robots that the line has no room for. */
-function waitingSpots(dock: DockPose, count: number, taken: readonly XZ[], floor: LineFloor): XZ[] {
+/** Floor near the dock for the robots that the line has no room for: this far from it, and from each other. */
+function waitingSpots(dock: DockPose, count: number, taken: readonly XZ[], floor: LineFloor, clear = LINE_SPACING * 0.95): XZ[] {
   const spots: XZ[] = [];
   for (let far = 1; far <= 4 && spots.length < count; far += 0.75) {
     for (let i = 0; i < 12 && spots.length < count; i++) {
       const spot = along(dock, turned(lineWay(dock.rot), (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (Math.PI / 6)), far);
-      if (floor.stand(spot.x, spot.z) && [...taken, ...spots].every((other) => apart(other, spot) >= LINE_SPACING * 0.95)) spots.push(spot);
+      if (floor.stand(spot.x, spot.z) && [...taken, ...spots].every((other) => apart(other, spot) >= clear)) spots.push(spot);
     }
   }
   return spots;
@@ -127,6 +129,27 @@ export function dockBerths(dock: DockPose, count: number, gaps: readonly number[
     berths.push({ x, z, linked: false, faceAngle: Math.atan2(dock.x - x, dock.z - z), via: null, aside: [] });
   }
   return berths;
+}
+
+/** So far from the line stands what a dock builds, for those who step out of the line, m. */
+const SITE_CLEAR = 1.25;
+
+/** 🔧 Where this dock puts a robot together (robotSite.ts): out of the way of all who charge here, however many
+ *  they get to be, or at least of the `robots` there are, the one that it builds among them; with floor for the
+ *  posts, `half` to either side. Null where there is none. */
+export function siteSpot(dock: DockPose, robots: number, half: number, floor: LineFloor): XZ | null {
+  const side = turned(lineWay(dock.rot), Math.PI / 2);
+  const open: LineFloor = {
+    ...floor,
+    stand: (x, z) => floor.stand(x, z) && [half, -half].every((far) => floor.walk(x + side.x * far, z + side.z * far)),
+  };
+  for (const most of [MOST, robots]) {
+    // (A few may line up another way than many do, where the floor is narrow.)
+    const all = Array.from({ length: most }, (_, i) => dockBerths(dock, i + 1, [], floor)).flat();
+    const [spot] = waitingSpots(dock, 1, all, open, SITE_CLEAR);
+    if (spot) return spot;
+  }
+  return null;
 }
 
 /** What to have a hand on: a point for one arm, and one for the other. */
@@ -195,10 +218,10 @@ export class DockLines {
     if (this.floor) line.berths = dockBerths(line.dock, Math.max(1, line.robots.length), gapsOf(line, robots), this.floor);
   }
 
-  /** Has the line at this dock the floor for one more? */
-  takesMore(dockId: string, floor: LineFloor, robots: ReadonlyMap<string, LineRobot>): boolean {
+  /** Has the line at this dock the floor for so many more? */
+  takes(dockId: string, more: number, floor: LineFloor, robots: ReadonlyMap<string, LineRobot>): boolean {
     const line = this.lines.get(dockId);
-    return !!line && dockBerths(line.dock, line.robots.length + 1, gapsOf(line, robots), floor).every(({ linked }) => linked);
+    return !!line && dockBerths(line.dock, line.robots.length + more, gapsOf(line, robots), floor).every(({ linked }) => linked);
   }
 
   /** Where this robot charges now, or would. */
