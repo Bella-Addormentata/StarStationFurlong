@@ -41,9 +41,13 @@ struct State {
     /// and tries it again after the next block (its "conflict cache").
     queued: Vec<SpendBundle>,
     given: u32,
-    /// How many questions about one spend were asked.
+    /// How many questions about one spend were asked…
     asked: usize,
+    /// …and how many for a list of coins.
+    lists: usize,
     silent: bool,
+    /// Nobody says whether a spend that was sent is still good.
+    vague: bool,
     lost: bool,
     turned_away: Option<&'static str>,
     cut_short: Vec<By>,
@@ -142,8 +146,18 @@ impl Ledger {
         self.0.lock().unwrap().asked
     }
 
+    pub(crate) fn lists(&self) -> usize {
+        self.0.lock().unwrap().lists
+    }
+
     pub(crate) fn go_silent(&self, silent: bool) {
         self.0.lock().unwrap().silent = silent;
+    }
+
+    /// Say nothing to whoever asks if a spend can still land. What the chain
+    /// has can be asked as ever.
+    pub(crate) fn be_vague(&self, vague: bool) {
+        self.0.lock().unwrap().vague = vague;
     }
 
     /// Take the next spend that is sent, and say nothing.
@@ -247,7 +261,8 @@ impl Ledger {
     }
 
     fn listing(&self, by: By, include_spent: bool, wanted: impl Fn(&CoinRecord) -> bool) -> Result<CoinListing, ChainError> {
-        let state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap();
+        state.lists += 1;
         if state.silent {
             return Err(silence());
         }
@@ -387,7 +402,11 @@ impl ChainAccess for Ledger {
     }
 
     fn spend_live(&self, bundle: SpendBundle) -> impl Future<Output = Result<bool, ChainError>> + Send {
-        let live = if self.0.lock().unwrap().silent { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
+        let says_nothing = {
+            let state = self.0.lock().unwrap();
+            state.silent || state.vague
+        };
+        let live = if says_nothing { Err(silence()) } else { Ok(self.pass(bundle).is_ok()) };
         async move { live }
     }
 

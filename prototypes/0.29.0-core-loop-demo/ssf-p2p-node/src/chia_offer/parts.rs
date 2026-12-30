@@ -233,12 +233,11 @@ impl Lot {
         self.bundle.spend_bundle().clone()
     }
 
-    /// Whether the lot is `wallet`'s own: made out of its coins, and paying
-    /// into it.
+    /// Whether the lot is `wallet`'s own: made out of units of its. (Then it
+    /// pays into it as well, which [`Lot::read`] has seen to.)
     pub(super) fn is_of(&self, wallet: &SecretKey) -> bool {
-        let us = our_puzzle_hash(wallet);
-        let home = self.give.puzzle_hash_at(us);
-        self.first.info.maker_puzzle_hash == us && self.coins.iter().all(|coin| coin.puzzle_hash == home)
+        let home = self.give.puzzle_hash_at(our_puzzle_hash(wallet));
+        self.coins.iter().all(|coin| coin.puzzle_hash == home)
     }
 
     /// What `units` of it cost, in mojos. None: more than there are coins.
@@ -298,26 +297,25 @@ impl Lot {
         let at = at.unwrap_or(self.first).coin.coin_id();
         let handed = Coin::new(at, counter(self.asset), units).coin_id();
         let home = self.give.puzzle_hash_at(our_puzzle_hash(wallet));
+        // (That can only be a mistake of ours or of the library's: what a lot
+        // hands over was read before. But it is the player's money.)
         let paid = |to: Bytes32, amount: u64| found.spends.iter().filter(|s| s.create_coin.iter().any(|(there, held, _)| (*there, *held) == (to, amount))).map(|s| s.coin_id).collect::<Vec<_>>();
         ensure!(paid(home, units) == [handed], "what it gives does not arrive");
         Ok(Taken { bundle, got: Coin::new(handed, home, units), fee })
     }
 
-    /// Work a sale of all that is left through with a wallet that does not
-    /// exist, as for any other offer (form.rs), and one of its smallest part.
-    /// `at`: the lot's own coin, once it is there. What the seller signed is
-    /// not needed any more then, and not looked at.
+    /// Work a sale of its smallest part through with a wallet that does not
+    /// exist, as for any other offer (form.rs). (To sell all that is left asks
+    /// for less: there is no rest to go on.) `at`: the lot's own coin, once it
+    /// is there. What the seller signed is not needed any more then, and not
+    /// looked at.
     pub(super) fn tried(&self, net: ChiaNet, peak: u32, at: Option<PartialOffer>) -> Result<()> {
         let nobody = SecretKey::from_seed(&Sha256::digest(b"ssf: a wallet that takes offers only to try them"));
-        let left = at.map_or(self.give.amount, |at| at.coin.amount);
-        for units in [left, self.least] {
-            let price = self.price_of(units).ok_or_else(|| anyhow!("that costs too much"))?;
-            let fee = self.fee(at.is_some(), 1);
-            let coin = Coin::new(Bytes32::new([1; 32]), our_puzzle_hash(&nobody), price + fee);
-            let purse = Purse { coins: vec![coin], units: Vec::new() };
-            self.bought(net, &nobody, purse, at, units, fee, peak, peak.saturating_add(crate::chia_pay::PAY_WINDOW_BLOCKS))?;
-        }
-        Ok(())
+        let price = self.price_of(self.least).ok_or_else(|| anyhow!("that costs too much"))?;
+        let fee = self.fee(at.is_some(), 1);
+        let coin = Coin::new(Bytes32::new([1; 32]), our_puzzle_hash(&nobody), price + fee);
+        let purse = Purse { coins: vec![coin], units: Vec::new() };
+        self.bought(net, &nobody, purse, at, self.least, fee, peak, peak.saturating_add(crate::chia_pay::PAY_WINDOW_BLOCKS)).map(drop)
     }
 
     /// `wallet`, the seller, takes the rest `at` back, whole, and pays `fee`

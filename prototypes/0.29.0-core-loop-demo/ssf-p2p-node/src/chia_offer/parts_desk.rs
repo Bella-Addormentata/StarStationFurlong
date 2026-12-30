@@ -186,13 +186,13 @@ impl Desk<'_> {
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let (records, _) = listed(peak, |cursor| client.coin_records_by_hint(us, None, true, cursor)).await?;
         let known: Vec<Coin> = self.book.own().iter().filter(|own| own.lot).filter_map(|own| Lot::read(&own.text).ok()).map(|lot| lot.first.coin).collect();
-        // (The first sale was in the same block. What else comes to a wallet
-        // lies there for a while.)
-        let is_it = |r: &CoinRecord| r.spent && r.spent_block_index == r.confirmed_block_index && r.coin.puzzle_hash != us;
+        // (The first sale was in the block that made the coin. What else comes
+        // to a wallet lies there for a while.)
+        let is_it = |r: &CoinRecord| r.spent_block_index == r.confirmed_block_index;
         let mut firsts: Vec<CoinRecord> = records.into_iter().filter(|r| is_it(r) && !known.contains(&r.coin) && !self.book.is_sought(&r.coin.coin_id())).collect();
         firsts.sort_by_key(|r| (std::cmp::Reverse(r.confirmed_block_index), r.coin.coin_id()));
         for some in firsts[..firsts.len().min(MOST_SOUGHT)].chunks(AT_ONCE) {
-            for (first, lot) in some.iter().zip(join_all(some.iter().map(|first| self.lot_again(client, wallet, first))).await) {
+            for (first, lot) in some.iter().zip(join_all(some.iter().map(|first| self.lot_again(client, first))).await) {
                 self.book.found(lot?, first.coin.coin_id());
             }
         }
@@ -202,9 +202,9 @@ impl Desk<'_> {
         Ok(())
     }
 
-    /// The lot of `wallet`'s that began in the coin `first`, if it is one and
-    /// something is left of it.
-    async fn lot_again(&self, client: &impl ChainAccess, wallet: &SecretKey, first: &CoinRecord) -> Result<Option<Own>, Refused> {
+    /// The lot that began in the coin `first`, which is listed under this
+    /// wallet's address, if it is one and something is left of it.
+    async fn lot_again(&self, client: &impl ChainAccess, first: &CoinRecord) -> Result<Option<Own>, Refused> {
         let (coin, height) = (first.coin, first.spent_block_index);
         let (there, partial) = listed(height, |cursor| client.coin_records_by_puzzle_hash(coin.puzzle_hash, 0, true, cursor)).await?;
         if !partial && there.iter().all(|r| r.spent) {
@@ -216,9 +216,10 @@ impl Desk<'_> {
         let (records, _) = records_named(client, vec![coin.parent_coin_info]).await.map_err(chain_silent)?;
         let lead = records.get(&coin.parent_coin_info).ok_or_else(|| chain_silent("a coin is missing"))?.coin;
         let spend = self.spend(client, lead.coin_id(), height).await?;
-        // (One that somebody else made out of their coins is not this
-        // wallet's, whomever it pays.)
-        let Some((text, lot)) = written_again(&first, lead, &spend).and_then(|text| Lot::read(&text).map(|lot| (text, lot))).ok().filter(|(_, lot)| lot.is_of(wallet)) else {
+        // (One that somebody else made is none that can be read: a lot is
+        // listed under the address that it pays, and that is the one whose
+        // coins it was made out of.)
+        let Ok((text, lot)) = written_again(&first, lead, &spend).and_then(|text| Lot::read(&text).map(|lot| (text, lot))) else {
             return Ok(None);
         };
         let (trail, _) = self.follow(client, &lot).await?;

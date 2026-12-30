@@ -215,14 +215,12 @@ impl Book {
         self.sought.lock().unwrap().contains(coin)
     }
 
-    /// …and what that led to. (Not saved is no harm: it is found again in the
-    /// next run.)
+    /// …and what that led to. (It is saved with the next offer that is made
+    /// here. Until then a new run finds it again.)
     pub(super) fn found(&self, lot: Option<Own>, by: Bytes32) {
         // (Two that look at the same time find the same.)
         if let (true, Some(lot)) = (self.sought.lock().unwrap().insert(by), lot) {
-            let mut offers = self.own.lock().unwrap();
-            offers.push(lot);
-            let _ = self.save(&offers);
+            self.own.lock().unwrap().push(lot);
         }
     }
 
@@ -300,6 +298,16 @@ mod tests {
         book.keep(&lease, own(1, now + 60), now).unwrap();
         assert_eq!(book.own(), [own(1, now + 60), own(2, now + 60)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two looks at the same time find the same lot. It is in the book once.
+    #[test]
+    fn what_is_found_twice_is_kept_once() {
+        let book = Book::default();
+        for coin in [3, 3, 4] {
+            book.found(Some(Own { lot: true, ..own(coin, 60) }), Bytes32::new([coin; 32]));
+        }
+        assert_eq!(book.own().into_iter().map(|own| own.text).collect::<Vec<_>>(), ["4", "3"]);
     }
 
     #[test]

@@ -82,7 +82,7 @@ static DICTIONARY: LazyLock<Vec<u8>> = LazyLock::new(|| {
 
 /// Whether a text says of itself that it is an offer in parts.
 pub(super) fn is_in_parts(text: &str) -> bool {
-    text.trim_start().strip_prefix(PARTS).is_some_and(|rest| rest.starts_with('1'))
+    text.trim_start().starts_with(PARTS)
 }
 
 /// The text of an offer of the kind `kind`.
