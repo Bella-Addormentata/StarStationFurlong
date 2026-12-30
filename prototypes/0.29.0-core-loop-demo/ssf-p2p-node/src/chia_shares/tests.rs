@@ -1549,6 +1549,8 @@ async fn the_last_sales_are_told_of() {
         all.insert(0, sale);
         chain.farm(0);
     }
+    // (The last that came there was sold by nobody.)
+    chain.give(counter(id), UNITS);
     assert_eq!(ann.sales(&chain, &hex::encode(id)).await, all[..MOST_SALES]);
 }
 

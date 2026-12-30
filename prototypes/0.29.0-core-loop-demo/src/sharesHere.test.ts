@@ -220,6 +220,23 @@ describe('shares that somebody sells', () => {
     expect(entries(ann).map(({ shares }) => (shares as ShareTerms).text).sort()).toEqual([deal.text, text].sort());
   });
 
+  it('are there once, also after the seller\'s page was loaded anew, and not again once their time is up', async () => {
+    await sells(ann, 5, EACH, 1);
+    await live([ann], 3);
+    const before = entries(ann).map(({ id, rev }) => [id, rev]);
+    expect(before).toHaveLength(1);
+    await ann.reload();
+    await live([ann], 20);
+    expect(entries(ann).map(({ id, rev }) => [id, rev])).toEqual(before);
+    // Her node says nothing of it, the next time she plays.
+    await skip(DAY + MINUTE);
+    chain.insteadOf.set('look', Array(20).fill(null));
+    await ann.reload();
+    ann.as(() => ann.game.entries.clear());
+    await live([ann], 40);
+    expect([stand(ann), entries(ann)]).toEqual([['sells 5: open'], []]);
+  });
+
   it('can be sold again once nobody bought them in time', async () => {
     await sells(ann, 5, EACH, 1);
     await finds();
@@ -473,7 +490,15 @@ describe('a node that gives no answer', () => {
     expect(isUnheard(dee)).toEqual([true]);
     await live([dee], 3);
     expect([isUnheard(dee), stand(dee)]).toEqual([[false], ['buys 5: way']]);
-    // The seller wants them back at the same time, and was not heard: that stays so until somebody has them.
+    // The same for a seller who wants them back.
+    await sells(ben, 3);
+    await live([ben], 3);
+    chain.insteadOf.set('back', ['unheard']);
+    await back(ben);
+    expect(isUnheard(ben)).toEqual([true]);
+    await live([ben], 3);
+    expect([isUnheard(ben), stand(ben)]).toEqual([[false], ['sells 3: way']]);
+    // Ann wants hers back while Dee buys them, and was not heard: that stays so until somebody has them.
     chain.insteadOf.set('back', [null]);
     await back(ann);
     await live([ann], 25);
@@ -805,9 +830,9 @@ describe('the node is asked', () => {
   it('of others without a word on what the player just did', async () => {
     await sells(ann);
     await sells(ben, 3);
-    await live([], 25);
+    await live([], 3);
     expect((await back(ann))[2]).toBe(true);
-    // (What it said of it last is older than that.)
+    // (What it said of it last is older than that, and it isn't asked again so soon.)
     for (let i = 0; i < 5; i += 1) {
       await live([ann, ben], 1);
       expect(stand(ann)).toEqual(['sells 5: way']);

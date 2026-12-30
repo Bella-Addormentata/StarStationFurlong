@@ -308,6 +308,15 @@ describe('at their desks', () => {
     await there.does('SHARES', 'ACME · ACME');
     expect(sees(there)).toMatch(/ \/ 5 SHARES FOR 0\.1 TXCH0\.02 TXCH EACHYOURS · 3 DAYS LEFT$/);
     expect(await there.does('5 SHARES')).toMatch(/ \/ SELLER \/ YOU \/ .* \/ THESE ARE YOURS\. YOU CAN TAKE THEM BACK UNDER MINE\. \/ SEE MINE$/);
+    // That computer knows of them by its node, and by what she says on the board: it doesn't have the company's book.
+    // (What Ben says of them counts for nothing.)
+    const [{ k: _, at: __, word: ___, ...deal }] = ann.one.as(({ market }) => market.deals());
+    ben.one.as(() => ben.one.game.market.tellBoard(sharesIn({ ...deal, company: 'Bens' }), { until: deal.until }));
+    await live(3);
+    await there.does('SEE MINE');
+    await live(3);
+    expect(sees(there)).toBe('SHARES OF COMPANIES: / 5 SHARES FOR 0.1 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT / TAKE BACK');
+    expect(await there.does('TAKE BACK', 'YES, TAKE THEM BACK')).toMatch(/ON ITS WAY/);
   });
 
   it('nobody is taken in by the name of a company', async () => {
@@ -442,8 +451,10 @@ describe('at their desks', () => {
     expect(ann.one.as(() => ann.app.escape())).toBe(true);
     ann.type('TEST COINS FOR EACH', '0.01');
     expect(sees(ann)).toContain('7 SHARES FOR 0.07 TXCH');
-    // …and nothing leads back to the prices from elsewhere.
-    await ann.does('PAST PRICES', 'GOODS');
+    // …and nothing leads back to the prices from elsewhere, or to where they were opened.
+    await ann.does('PAST PRICES', 'MINE');
+    expect(ann.one.as(() => ann.app.escape())).toBe(true);
+    expect(sees(ann)).toMatch(/^NOTHING|^SHARES/);
     expect(ann.one.as(() => ann.app.escape())).toBe(false);
   });
 

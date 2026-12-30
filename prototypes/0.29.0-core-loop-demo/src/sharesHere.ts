@@ -23,7 +23,7 @@ import { doubtWords } from './companyView';
 import { MAINNET, type ChiaNetwork } from './chiaNetwork';
 import { MOST_OPEN } from './market';
 import { boardView, endListing, myEntries, tellBoard, wantBoard } from './marketBoard';
-import { ALONE, STOPS_A_SALE, asShares, givesUp, isSame, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
+import { ALONE, STOPS_A_SALE, asShares, givesUp, isSame, sharesIn, sharesOn, type ForSale, type ShareSale, type ShareTerms } from './marketShares';
 import { LEAST_PRICE, coinsOf, paysOn } from './pay';
 import { storageOf } from './playersHere';
 import { askShares, noWords, sharesWords, type SaleSeen, type SharesReply } from './shares';
@@ -403,13 +403,16 @@ async function findOwn(): Promise<boolean> {
   if (why === 'off') ownWanted = false; // (without a wallet there are none)
   if (!ok || !seen) return why === 'off';
   ownWanted = false;
-  const [net, now, known] = [paysOn(), Date.now(), new Set(deals().map(({ text }) => text))];
+  const [net, now, has] = [paysOn(), Date.now(), new Set(deals().map(({ text }) => text))];
   for (const one of seen) {
-    if (!net || !one?.text || known.has(one.text) || !['open', 'landing'].includes(one.word) || one.want.asset !== undefined) continue;
+    if (!net || !one?.text || has.has(one.text) || !['open', 'landing'].includes(one.word) || one.want.asset !== undefined) continue;
     const { text, give, want, ends, word, moving } = one;
-    const company = companies().find(({ chia }) => chia!.asset === give.asset);
-    if (!company || give.amount % UNITS) continue;
-    put({ k: 'sells', at: now, word, moving, co: company.id, company: company.name, code: company.chia!.code, asset: give.asset!, net: net.id, shares: give.amount / UNITS, price: want.amount, text, until: ends, ...(moving && { back: true as const }) });
+    const known = companies().find(({ chia }) => chia!.asset === give.asset);
+    // (Of whose shares they are this computer may lack the book. The player has said so on the board, then.)
+    const of = known ? { co: known.id, company: known.name, code: known.chia!.code } : listed().find((sale) => sale.text === text);
+    if (!of || give.amount % UNITS) continue;
+    const { co, company, code } = of;
+    put({ k: 'sells', at: now, word, moving, co, company, code, asset: give.asset!, net: net.id, shares: give.amount / UNITS, price: want.amount, text, until: ends, ...(moving && { back: true as const }) });
   }
   tidyBoard(now);
   return true;
@@ -454,14 +457,16 @@ let tidiedAt = -Infinity;
  *  put there over and over.) */
 const told = new Set<string>();
 
+/** What the player says on the board of shares that they sell. */
+const listed = (): ShareSale[] => myEntries().flatMap((entry) => asShares(entry) ?? []);
 /** What the player sells is on the board, and nothing else of theirs. */
 function tidyBoard(now = Date.now()): void {
   tidiedAt = now;
   const mine = deals().filter(({ k }) => k === 'sells');
   if (!mine.length) return;
-  const listed = myEntries().flatMap((entry) => asShares(entry) ?? []).filter(({ until }) => until > now);
+  const up = listed().filter(({ until }) => until > now);
   for (const deal of mine) {
-    const there = listed.filter(({ text }) => text === deal.text);
+    const there = up.filter(({ text }) => text === deal.text);
     const how = standing(deal, now);
     if (deal.back || isOver(how)) for (const { entry } of there) endListing(entry.id, how === 'done' ? 'sold' : 'back');
     else if (how === 'open' && !there.length && deal.until > now && !told.has(deal.text)) {

@@ -1247,6 +1247,11 @@ async fn a_part_of_a_wallet_is_not_taken_for_all_of_it() {
         let desk = Desk { net: T11, wallet: Some(&who.key), no_wallet: &String::new, lease: &who.lease, book: &who.book, now: &move || now };
         assert_eq!(desk.answer(&chain, &asked).await.why, why_not, "{give:?}");
     }
+    // Nor does anybody hear a fee that was not worked out.
+    chain.cut_short(&[]);
+    let text = ann.make(&chain, units(asset, 10), coins(HALF)).await.text.unwrap();
+    chain.cut_short(&[By::Address]);
+    assert_eq!(why(&ben.check(&chain, &text).await), OfferWhy::Chain);
 }
 
 /// What is known of an offer stands, whatever the node learns, and forgets,
