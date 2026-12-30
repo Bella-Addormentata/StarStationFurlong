@@ -26,7 +26,7 @@ import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
 import { crates, subscribeCrates } from './cratesDoc';
-import { mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
+import { isRug, mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, outRefusal, owesLine } from './cratePanel';
 import type { Amount } from './cratePanel';
@@ -123,14 +123,14 @@ const card = (title: string, crate: Crate, parts: readonly string[]): string =>
 
 function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
-  const [held, sack, bay] = [oreTotal(ore), isSack(id), bays.get(id)];
+  const [held, sack, bay, rug] = [oreTotal(ore), isSack(id), bays.get(id), isRug(id)];
   return card(sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
-    stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
+    rug ? panelLine('🧶 It lies here as a rug.') : stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     goesLine(crate),
     bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
     bay !== undefined || (stands && goesTo(label)) ? panelButton('GO TO IT', `go:${id}`) : '',
     sack && stands ? panelButton(label.by.key === me ? 'TAKE IT BACK' : 'TAKE IT', `fetch:${id}`) : '',
-    may(crate) ? panelButton('PUT IT OUT', `out:${id}`) : '',
+    may(crate) ? panelButton(rug ? 'ROLL IT UP' : 'PUT IT OUT', `out:${id}`) : '',
   ]);
 }
 

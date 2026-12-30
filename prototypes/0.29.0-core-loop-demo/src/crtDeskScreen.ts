@@ -135,8 +135,11 @@ export function paintCrtScreen(
 
   // In use: the rail and the app.
   const railX = 3;
-  state.apps.filter((a) => a.rail !== false).forEach((a, i) => {
-    const y = 16 + i * 24;
+  const rail = state.apps.filter((a) => a.rail !== false);
+  // Closer together where there are many, so that the last one is still on the glass.
+  const step = Math.min(24, Math.floor((CRT_SCREEN_H - 34) / Math.max(1, rail.length - 1)));
+  rail.forEach((a, i) => {
+    const y = 16 + i * step;
     const on = a.id === state.app;
     if (on) {
       ctx.fillStyle = AMBER.hot;

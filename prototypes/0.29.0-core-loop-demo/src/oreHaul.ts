@@ -7,7 +7,7 @@
 
 import { roomStateHere } from './croupier';
 import { oreOf } from './ore';
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 import { takeLoose } from './oreDig';
 import type { Cut } from './oreDig';
 import { clearDug, digUnit, digVisit } from './oreDoc';
@@ -40,7 +40,7 @@ export function bringIn(cut: Cut, seam: Pick<OreSeam, 'id' | 'ore'>, day: number
  *  how many units that was, or null when the pack cannot be saved. Asked when it
  *  is this tab's turn at the pack: `may` the player empty it (still), and where
  *  is the ship (devices.ts digStayHere)? */
-export function emptyHopper(dock: string, kind: OreKind, may: () => boolean, where: () => ShipStay): Promise<number | null> {
+export function emptyHopper(dock: string, kind: DugKind, may: () => boolean, where: () => ShipStay): Promise<number | null> {
   const visit = digVisit();
   return withPack((): number | null => {
     if (digVisit() !== visit || !roomStateHere() || !may()) return 0;

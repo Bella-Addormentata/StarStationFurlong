@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { oreInfo } from './ore';
-import type { OreKind } from './ore';
+import type { DugKind } from './ore';
 
 /** Where the beam leaves the drone, in its own frame (it looks along −Z). */
 export const NOZZLE = new THREE.Vector3(0, -0.16, -0.62);
@@ -63,7 +63,7 @@ export interface CutterBeam {
   readonly group: THREE.Group;
   /** From `a` to `b` in the group's parent, flickering with `t` (s). */
   aim(a: THREE.Vector3, b: THREE.Vector3, t: number): void;
-  setOre(ore: OreKind): void;
+  setOre(ore: DugKind): void;
   dispose(): void;
 }
 

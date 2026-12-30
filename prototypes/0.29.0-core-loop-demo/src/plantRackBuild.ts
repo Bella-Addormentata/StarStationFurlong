@@ -10,9 +10,9 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BASIL, GREEN_LETTUCE, TOMATO, basilLeaves, lettuceLeaves, stem, whorl } from './cropShapes';
+import { BASIL, COTTON_GREEN, COTTON_WHITE, GREEN_LETTUCE, TOMATO, basilLeaves, cottonBolls, cottonLeaves, lettuceLeaves, stem, whorl } from './cropShapes';
 import type { BuildCtx } from './furniture';
-import { FRUIT_FROM, SHELVES, grownBy, type Sown } from './plants';
+import { COTTON, FRUIT_FROM, PLANTS, SHELVES, grownBy, type PlantName, type Sown } from './plants';
 import { rises } from './poolWater';
 
 /** The rack, m. */
@@ -39,7 +39,7 @@ const fruits = (): THREE.BufferGeometry => mergeGeometries(FRUITS.map(([x, y, z]
 
 /** Plants on a shelf in one mesh that grows, each out of its own place. */
 interface Grows {
-  shelf: number;
+  crop: PlantName;
   /** How big they are when so far grown, 0 to 1. */
   size(grown: number): number;
   at: readonly THREE.Vector3[];
@@ -100,6 +100,16 @@ export function buildPlantRack(ctx: BuildCtx): void {
   place(new THREE.BoxGeometry(tank.wide + 0.02, 0.03, tank.deep + 0.02), steel(), 0, tank.from + tank.tall + 0.015, 0);
   place(new THREE.CylinderGeometry(0.018, 0.018, SHELF_Y[0] - 0.3, 10), amber(), WIDE / 2 - 0.08, (SHELF_Y[0] + 0.3) / 2, DEEP / 2 - 0.05);
 
+  const grow = (crop: PlantName, one: () => THREE.BufferGeometry, at: readonly THREE.Vector3[], material: THREE.Material, size: (grown: number) => number): void => {
+    const geometry = mergeGeometries(at.map((spot, i) => one().rotateY(i * 2.4).translate(spot.x, spot.y, spot.z)));
+    material.side = THREE.DoubleSide;
+    const mesh = place(geometry, material, 0, 0, 0);
+    geometry.computeBoundingSphere();
+    const grows: Grows = { crop, size, at, whole: Float32Array.from(geometry.attributes.position.array) };
+    mesh.userData.grows = grows;
+    resize(mesh, grows, 0);
+  };
+  const everywhere: THREE.Vector3[] = [];
   for (const [shelf, y] of SHELF_Y.entries()) {
     // The troughs.
     place(mergeGeometries(ROWS.map((z) => new THREE.BoxGeometry(WIDE - 0.12, 0.07, 0.15).translate(0, 0, z))), white(), 0, y - 0.035, 0);
@@ -114,27 +124,23 @@ export function buildPlantRack(ctx: BuildCtx): void {
     const many = shelf === 0 ? 5 : shelf === 1 ? 7 : 6;
     const spots = ROWS.flatMap((z, row) => Array.from({ length: many }, (_, i) => new THREE.Vector3(((i + 0.5) / many - 0.5) * (WIDE - 0.24), y, z)
       .add(new THREE.Vector3((row - 0.5) * 0.05, 0, 0))));
-    const grow = (one: () => THREE.BufferGeometry, at: THREE.Vector3[], material: THREE.Material, size: (grown: number) => number): void => {
-      const geometry = mergeGeometries(at.map((spot, i) => one().rotateY(i * 2.4).translate(spot.x, spot.y, spot.z)));
-      material.side = THREE.DoubleSide;
-      const mesh = place(geometry, material, 0, 0, 0);
-      geometry.computeBoundingSphere();
-      const grows: Grows = { shelf, size, at, whole: Float32Array.from(geometry.attributes.position.array) };
-      mesh.userData.grows = grows;
-      resize(mesh, grows, 0);
-    };
+    everywhere.push(...spots);
+    const crop = SHELVES[shelf].name;
     // (Lit from right above: they shine a little by themselves.)
     if (shelf === 0) {
-      grow(tomatoes, spots, m(0x4f9a3d, 0.75, 0, 0x2f6a24, 0.3), leafy);
-      grow(fruits, spots, m(TOMATO[0], 0.35, 0, TOMATO[1], 0.35), fruity);
+      grow(crop, tomatoes, spots, m(0x4f9a3d, 0.75, 0, 0x2f6a24, 0.3), leafy);
+      grow(crop, fruits, spots, m(TOMATO[0], 0.35, 0, TOMATO[1], 0.35), fruity);
     } else if (shelf === 1) {
-      grow(basil, spots, m(BASIL[0], 0.6, 0, BASIL[1], 0.3), leafy);
+      grow(crop, basil, spots, m(BASIL[0], 0.6, 0, BASIL[1], 0.3), leafy);
     } else {
       // Green heads and red ones by turns.
-      grow(lettuce, spots.filter((_, i) => i % 2 === 0), m(GREEN_LETTUCE[0], 0.75, 0, GREEN_LETTUCE[1], 0.3), leafy);
-      grow(lettuce, spots.filter((_, i) => i % 2 === 1), m(0x9a3f58, 0.7, 0, 0x5f1f34, 0.3), leafy);
+      grow(crop, lettuce, spots.filter((_, i) => i % 2 === 0), m(GREEN_LETTUCE[0], 0.75, 0, GREEN_LETTUCE[1], 0.3), leafy);
+      grow(crop, lettuce, spots.filter((_, i) => i % 2 === 1), m(0x9a3f58, 0.7, 0, 0x5f1f34, 0.3), leafy);
     }
   }
+  // 🧶 Or cotton, on all of them.
+  grow(COTTON.name, () => mergeGeometries(cottonLeaves()), everywhere, m(COTTON_GREEN[0], 0.75, 0, COTTON_GREEN[1], 0.3), leafy);
+  grow(COTTON.name, () => mergeGeometries(cottonBolls()), everywhere, m(COTTON_WHITE[0], 0.95, 0, COTTON_WHITE[1], 0.35), fruity);
 }
 
 /** Show the plants of a rack as they are by now: nothing until they were sown. Those
@@ -145,7 +151,7 @@ export function showPlants(rack: THREE.Object3D, sown: Sown, now: number, dt = I
   rack.traverse((part) => {
     const grows = part.userData.grows as Grows | undefined;
     if (!grows) return;
-    const crop = SHELVES[grows.shelf];
+    const crop = PLANTS.find(({ name }) => name === grows.crop)!;
     const from = sown[crop.name];
     const to = from === undefined ? 0 : grows.size(Math.round(grownBy(crop, from, now) * STEPS) / STEPS);
     const [was, step] = [grows.shown ?? to, dt / GOES_IN_S];

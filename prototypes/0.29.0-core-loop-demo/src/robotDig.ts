@@ -24,8 +24,8 @@
  */
 
 import { MOST_CRATED } from './crates';
-import { ORES, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
-import type { OreCount, OreKind } from './ore';
+import { DUG, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
+import type { OreCount, DugKind } from './ore';
 import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
 import type { DigStay } from './digSites';
 import type { DigSite } from './stations';
@@ -60,7 +60,7 @@ export interface Digger {
    *  dock is back. */
   gone?: boolean;
   /** The one ore it digs; any, without. Ice only when told to: it is no ore. */
-  ore?: OreKind;
+  ore?: DugKind;
   /** The seam its last unit was from, by id, unless it has stopped since: the
    *  next one is from there too, while there is any left. */
   at?: string;
@@ -287,7 +287,7 @@ export function movedTo(book: DigBook, at: number): DigBook {
 
 /** Who digs: the charging docks of the robots set to it, each with the one ore
  *  it is after, if any. */
-export type DigCrew = ReadonlyMap<string, OreKind | undefined>;
+export type DigCrew = ReadonlyMap<string, DugKind | undefined>;
 
 /** The ship as this game sees it: among the rocks or on its way (digSites.ts
  *  digStay), or null for anywhere else. `unsure` when it came to rest among the
@@ -397,7 +397,7 @@ function asDigger(value: unknown): Digger | null {
   const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits(units));
   const robot: Digger = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
   if (r.gone === true) robot.gone = true;
-  if (ORES.some((o) => o.kind === r.ore)) robot.ore = r.ore;
+  if (DUG.some((o) => o.kind === r.ore)) robot.ore = r.ore;
   if (typeof r.at === 'string' && SEAM.test(r.at)) robot.at = r.at;
   return robot;
 }

@@ -347,7 +347,7 @@ import { isMarkedOut, racksChanged } from "./warehouseDoc";
 import { createMachineRackUI } from "./machineRackUI";
 import { asBay, highOf, isRack } from "./racks";
 import { bayWith, emptySlots, freeBays } from "./racksHere";
-import { spotFacingPlayer, spotNear } from "./spawnSpot";
+import { spotFacingPlayer, spotForRug, spotNear } from "./spawnSpot";
 import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -380,6 +380,9 @@ import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
 import { boxedName, type BenchKind } from "./benchRecipes";
 import { showBenches } from "./workbenchBuild";
+import { showRug } from "./knitBuild";
+import { RUG } from "./knit";
+import { createKnittingUI } from "./knittingUI";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
@@ -569,6 +572,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   },
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
+  "knit-rug": (piece, id) => showRug(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
@@ -8674,7 +8678,7 @@ export class World {
     }
 
     if (device.kind === "plantRack") {
-      deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId, (crop) => this.eat(crop)));
+      deviceFocus.beginFocus(this.player, device, createPlantRackUI(deviceId, (crop) => this.eat(crop), () => canEditRoom().ok));
       return;
     }
 
@@ -8699,12 +8703,14 @@ export class World {
         left: cargoLeft,
         people: () => this.peopleToName(),
         stops: stopsHere,
-        find: (item) => spotFacingPlayer(this, item, at),
+        find: (item) => (item.kind === RUG ? spotForRug(this, item) : spotFacingPlayer(this, item, at)),
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
         around: this.around,
-        unpacked: (kind) => deviceFocus.releaseThen(() => showHint(`🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
+        unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
+          ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
+          : `🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
       }));
       return;
     }
@@ -8735,6 +8741,13 @@ export class World {
 
     if (device.kind === "workbench") {
       deviceFocus.beginFocus(this.player, device, createBenchUI(this.atBench(deviceId, "workbench")));
+      return;
+    }
+
+    if (device.kind === "knittingMachine") {
+      deviceFocus.beginFocus(this.player, device, createKnittingUI({
+        itemId: deviceId, editsRoom: () => canEditRoom().ok, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
+      }));
       return;
     }
 

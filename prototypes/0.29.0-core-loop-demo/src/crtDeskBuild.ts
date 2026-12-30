@@ -64,6 +64,7 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'video', icon: 'video', title: 'VIDEO CHAT', label: 'VIDEO', installed: true, blurb: 'Call other clones as your fox. With the webcam on the desk, your fox copies your face.' },
   { id: 'build', icon: 'build', title: 'BUILD', label: 'BUILD', installed: true, blurb: 'The modules being built on this station.' },
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
+  { id: 'knit', icon: 'knit', title: 'KNIT-CAD', label: 'KNIT', installed: true, blurb: 'Draw the pattern that a knitting machine makes.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: true, blurb: 'What players sell and look for, and where it is.' },
 ];
 

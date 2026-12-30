@@ -3,7 +3,8 @@
  * (oreRocks.ts), carry in their pack (orePack.ts) and make building materials
  * from (workshop.ts). 🧊 Ice is counted with them, as it comes out of the same
  * rocks into the same pack, but it is no ore: nothing is built from it, it
- * melts into a module's water (water.ts).
+ * melts into a module's water (water.ts). 🧶 And so is cotton, which grows on a plant rack
+ * (plants.ts) and goes into the same pack: a knitting machine makes fabric of it (knit.ts).
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -14,7 +15,10 @@
 
 import type { DigSite } from './stations';
 
-export type OreKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice';
+/** What there is in the rocks… */
+export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice';
+/** …and all that goes into a pack. */
+export type OreKind = DugKind | 'cotton';
 
 /** A count of each ore. */
 export type OreCount = Record<OreKind, number>;
@@ -25,8 +29,8 @@ export interface OreInfo {
   /** Its seams and crystals, and its name on a screen. */
   color: number;
   css: string;
-  /** Where it is dug. */
-  site: DigSite;
+  /** Where it is dug: nowhere, for what grows. */
+  site?: DigSite;
 }
 
 export const ORES: readonly OreInfo[] = [
@@ -35,14 +39,20 @@ export const ORES: readonly OreInfo[] = [
   { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6', site: 'ring' },
   { kind: 'anorthite', name: 'anorthite', color: 0xb48cff, css: '#cdb4ff', site: 'moon' },
   { kind: 'ice', name: 'ice', color: 0x6fb4ff, css: '#f2faff', site: 'ring' },
+  { kind: 'cotton', name: 'cotton', color: 0xf6f1e4, css: '#efe6d2' },
 ];
 
+/** ⛏️ Those of them that are dug. */
+export const DUG = ORES.filter((ore): ore is OreInfo & { kind: DugKind; site: DigSite } => ore.site !== undefined);
+
+export function oreInfo(kind: DugKind): (typeof DUG)[number];
+export function oreInfo(kind: OreKind): OreInfo;
 export function oreInfo(kind: OreKind): OreInfo {
   return ORES.find((o) => o.kind === kind)!;
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0 };
+  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0 };
 }
 
 /** A count of just these. */

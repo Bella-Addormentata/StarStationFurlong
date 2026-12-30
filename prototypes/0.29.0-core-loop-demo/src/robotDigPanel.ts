@@ -10,8 +10,8 @@
 
 import { siteWords, whereToDig } from './digSites';
 import { line, row } from './moduleBuildPanel';
-import { ORES, listed, oreInfo, oreTotal } from './ore';
-import type { OreCount, OreKind } from './ore';
+import { DUG, ORES, listed, oreInfo, oreTotal } from './ore';
+import type { OreCount, DugKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
 import type { Doing, ShipLoad } from './robotDig';
@@ -22,10 +22,10 @@ export interface DigConsole {
   mines: boolean;
   parked: boolean;
   /** The one ore it goes after; any, without. */
-  ore?: OreKind;
+  ore?: DugKind;
   doing: Doing;
   /** What it digs just now, and off which rock. */
-  at?: { ore: OreKind; rock: string };
+  at?: { ore: DugKind; rock: string };
   /** Among whose rocks the ship is, or on its way there. */
   site?: DigSite;
   hopper: OreCount;
@@ -63,7 +63,7 @@ export function helmLoadHtml(load: ShipLoad): string {
 }
 
 /** The one ore a robot goes after, if there is none of it where the ship is. */
-const elsewhere = (ore: OreKind | undefined, site: DigSite | undefined): OreKind | undefined => (
+const elsewhere = (ore: DugKind | undefined, site: DigSite | undefined): DugKind | undefined => (
   ore && site && oreInfo(ore).site !== site ? ore : undefined
 );
 
@@ -104,7 +104,7 @@ export function digConsoleHtml(c: DigConsole): string {
   const goesAfter = c.mines
     ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${
-      ORES.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
+      DUG.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
     : '';
   return [
     c.mines ? doingLine(c) : line('⛏️ It has ore in its hopper from when it was mining.', WAITS),
@@ -118,7 +118,7 @@ export function digConsoleHtml(c: DigConsole): string {
 
 /** What a robot says as it goes from one thing to another, or null for nothing.
  *  `was` is undefined on coming aboard: then it is how things stand. */
-export function minerLine(was: Doing | undefined, doing: Doing, ore?: OreKind, site?: DigSite): string | null {
+export function minerLine(was: Doing | undefined, doing: Doing, ore?: DugKind, site?: DigSite): string | null {
   switch (doing) {
     case 'digging': return was === 'full' || was === 'laden' ? 'Thanks! Back to the rocks.' : 'My drone is out. A unit of ore a minute.';
     case 'full': return 'My hopper is full. Come and take the ore!';

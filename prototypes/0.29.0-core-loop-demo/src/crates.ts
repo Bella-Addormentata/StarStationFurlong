@@ -36,6 +36,7 @@
 
 import { asCargo, type Cargo } from './cargo';
 import { hash53 } from './hash53';
+import { asKnit, type Knit } from './knit';
 import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { isMaterials, type Materials } from './moduleBuild';
@@ -97,8 +98,9 @@ export interface CrateLabel {
   co?: true;
   /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
    *  and what it is made of. 📈 It may have come out `broken` (skills.ts), and once it was seen by who made
-   *  it, it `counted` for their skill. */
-  holds?: { kind: string; parts: Materials; broken?: true; counted?: true };
+   *  it, it `counted` for their skill. 🧶 A roll of fabric is one, too: that is made of `goods` out of a pack, and has
+   *  a knit on it (knitting.ts). */
+  holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -181,11 +183,14 @@ export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owe
   return { ore: lessOre(into, out), owes: lessOre(out, into) };
 }
 
+/** 🛠️ All that something in a box is made of. */
+export const madeOf = ({ parts, goods }: NonNullable<CrateLabel['holds']>): Cargo => (goods ? moreOre(asCargo(parts), goods) : asCargo(parts));
+
 /** 🛠️ The machine that is in this crate, if it is the box of one: for as long as all that it is made of is in
  *  there, and nothing else. (A player who was out of touch may have called it off as somebody else finished it, and
  *  used the crate for something. Then it is a crate with that in it.) */
 export function boxOf({ label: { holds }, ore }: Pick<Crate, 'label' | 'ore'>): CrateLabel['holds'] | null {
-  const parts = holds && asCargo(holds.parts);
+  const parts = holds && madeOf(holds);
   return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
 }
 
@@ -247,10 +252,12 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 🛠️ What is in a box. */
 function asHolds(value: unknown): CrateLabel['holds'] | null {
-  const { kind, parts, broken, counted } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['holds']>, unknown>>;
+  const { kind, parts, broken, counted, goods, knit } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['holds']>, unknown>>;
   if (typeof kind !== 'string' || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
-  const units = oreTotal(asCargo(parts));
-  return units > 0 && units <= CRATE_LIMIT ? { kind, parts, ...(broken === true && { broken }), ...(counted === true && { counted }) } : null;
+  const [some, drawn] = [goods === undefined ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit)];
+  const holds: NonNullable<CrateLabel['holds']> = { kind, parts, ...(broken === true && { broken }), ...(counted === true && { counted }), ...(some && { goods: some }), ...(drawn && { knit: drawn }) };
+  const units = oreTotal(madeOf(holds));
+  return units > 0 && units <= CRATE_LIMIT ? holds : null;
 }
 
 /** 📮 Where one is sent, or null for anything else. */
