@@ -503,22 +503,24 @@ const LINK = 'ssf://company?c=';
 export const companyLink = (co: string): string => LINK + co;
 export const companyInLink = (text: string): string | null => /^\s*ssf:\/\/company\?c=([A-Za-z0-9_-]{43})\s*$/.exec(text)?.[1] ?? null;
 
-const LOOKED_FOR_KEY = 'ssf-company-links'; // [[company, since], …]
+const LOOKED_FOR_KEY = 'ssf-company-links'; // [[company, since, are there shares of it in the player's wallet?], …]
 const LOOKED_FOR_MAX = 10;
 /** …of those, so many are looked for at a time. */
 const LOOKED_FOR_AT_ONCE = 2;
-/** The companies whose links the player pasted, or that they looked up on the market's board (homesHere.ts), and since when. */
-function lookedUp(now: number): [co: string, since: number][] {
+type LookedUp = [co: string, since: number, has: boolean];
+/** The companies whose links the player pasted, or that they looked up on the market's board (homesHere.ts), and since when.
+ *  One of which there are shares in their wallet stays for as long as that is so: its book may not say whose those are. */
+function lookedUp(now: number): LookedUp[] {
   try {
     const all: unknown = JSON.parse(storage.getItem(LOOKED_FOR_KEY) ?? '[]');
-    return (Array.isArray(all) ? all : []).flatMap((one: unknown) => (Array.isArray(one) && typeof one[0] === 'string' && one[1] > now - LEFT_FOR ? [[one[0], one[1]]] : []));
+    return (Array.isArray(all) ? all : []).flatMap((one: unknown): LookedUp[] => (Array.isArray(one) && typeof one[0] === 'string' && (one[2] === true || one[1] > now - LEFT_FOR) ? [[one[0], one[1], one[2] === true]] : []));
   } catch {
     return [];
   }
 }
-function setLookedUp(all: readonly [co: string, since: number][]): void {
+function setLookedUp(all: readonly LookedUp[]): void {
   try {
-    storage.setItem(LOOKED_FOR_KEY, JSON.stringify(all.slice(0, LOOKED_FOR_MAX)));
+    storage.setItem(LOOKED_FOR_KEY, JSON.stringify(all.filter(([, , has], i) => has || i < LOOKED_FOR_MAX)));
   } catch {
     /* full: it can be done again */
   }
@@ -531,9 +533,18 @@ export function watched(now = Date.now()): Company[] {
   return lookedUp(now).flatMap(([co]) => (mine.has(co) ? [] : companyBook(co, now) ?? []));
 }
 export function lookFor(co: string, now = Date.now()): void {
-  setLookedUp([[co, now], ...lookedUp(now).filter(([one]) => one !== co)]);
+  const all = lookedUp(now);
+  setLookedUp([[co, now, all.some(([one, , has]) => has && one === co)], ...all.filter(([one]) => one !== co)]);
   keep();
   tendCompanies(now);
+}
+/** There are shares of one in their wallet, or none any more: then it stays for as long as if they had just looked it up. */
+export function walletHas(co: string, has: boolean, now = Date.now()): void {
+  const all = lookedUp(now);
+  const before = all.find(([one]) => one === co);
+  if ((before?.[2] ?? false) === has) return;
+  setLookedUp([[co, now, has], ...all.filter((one) => one !== before)]);
+  keep();
 }
 /** They no longer want to hear of it. */
 export function forgetCompany(co: string, now = Date.now()): void {

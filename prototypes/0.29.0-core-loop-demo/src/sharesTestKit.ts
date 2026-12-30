@@ -49,14 +49,24 @@ interface Waits {
   lands: () => void;
 }
 /** What a wallet has signed for whoever comes first. (Its end is in seconds here, as the nodes tell it.) */
-interface Offered extends Trade {
+export interface Offered extends Trade {
   id: string;
   text: string;
   wallet: string;
   /** So much of what it gives lies still for it. */
   holds: number;
   taken?: { by: string; height: number; at: number };
-  isBack?: true;
+  /** Its seller took it back, in this block. */
+  back?: number;
+}
+/** One block, and what was there before it. */
+interface Block {
+  height: number;
+  at: number;
+  landing: Waits[];
+  moves: number;
+  left: number;
+  offers: Pick<Offered, 'taken' | 'back'>[];
 }
 /** What the network takes for taking one, and for taking one's own back. */
 const [TAKE_FEE, BACK_FEE] = [600_000_000, 300_000_000];
@@ -90,6 +100,9 @@ export class SharesChain {
   /** What the nodes were asked about those, in order, and what one says to the next of a kind in place of its answer. */
   readonly askedOf: { wallet: string; ask: OfferAsk }[] = [];
   readonly insteadOf = new Map<OfferAsk['op'], (object | null | 'unheard')[]>();
+  /** The texts that their sellers' nodes have lost, and those of whose coins the chain knows nothing just now. */
+  private readonly lost = new Set<string>();
+  readonly unknown = new Set<string>();
   /** The wallets in which all units of a kind are in one piece. */
   readonly inOne = new Set<string>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
@@ -101,12 +114,39 @@ export class SharesChain {
   /** So many more blocks. What was sent is in the first of them. */
   block(blocks = 1): void {
     for (let nth = 0; nth < blocks; nth += 1) {
+      const landing = this.waits.filter(({ until }) => this.height < until);
+      const offers = [...this.offers.values()].map(({ taken, back }) => ({ taken, back }));
+      this.blocks.push({ height: this.height, at: this.at, landing, moves: this.moves.length, left: this.left.length, offers });
       this.height += 1;
       this.at = this.now();
-      const landing = this.waits.filter(({ until }) => this.height <= until);
       this.waits = [];
       for (const { lands } of landing) lands();
     }
+  }
+  private readonly blocks: Block[] = [];
+  /** The last blocks are undone. What was sent for them waits for the next one, in the order that `sort` puts it in: of two
+   *  who want the same the other one can be first then. */
+  undo(blocks = 1, sort = (all: Waits[]): Waits[] => all): void {
+    for (const { height, at, landing, moves, left, offers } of this.blocks.splice(-blocks).reverse()) {
+      [this.height, this.at, this.moves.length, this.left.length] = [height, at, moves, left];
+      for (const [i, one] of [...this.offers.values()].slice(0, offers.length).entries()) {
+        const { by } = one.taken ?? {};
+        Object.assign(one, offers[i]);
+        if (by === undefined || one.taken) continue;
+        this.has.set(by, this.has.get(by)! + one.want.amount + TAKE_FEE);
+        this.has.set(one.wallet, this.has.get(one.wallet)! - one.want.amount);
+      }
+      this.waits.unshift(...landing);
+    }
+    this.waits = sort(this.waits);
+  }
+  /** Another chain, just like this one, but nothing is for sale there. */
+  copy(): SharesChain {
+    const other = new SharesChain(this.now, this.isSigned);
+    [other.height, other.at] = [this.height, this.at];
+    other.left.push(...this.left);
+    other.moves.push(...this.moves);
+    return other;
   }
   /** Nothing of this kind ever arrives. */
   lose(what = ''): void {
@@ -257,11 +297,16 @@ export class SharesChain {
 
   // ── What is for sale ──
 
-  /** What became of it. */
-  private wordOn({ taken, isBack, ends }: Offered): OfferWord {
-    if (taken) return this.height >= taken.height + PAID ? 'paid' : 'landing';
-    return this.now() / 1000 >= ends + ENDED ? 'ended' : isBack ? 'back' : 'open';
+  /** The computer with this wallet is gone, and the texts of its offers with it. */
+  loseTexts(wallet: string): void {
+    for (const one of this.offers.values()) if (one.wallet === wallet) this.lost.add(one.text);
   }
+  /** What became of it. */
+  private wordOn({ taken, back, ends }: Offered): OfferWord {
+    if (taken) return this.isDeep(taken.height) ? 'paid' : 'landing';
+    return this.now() / 1000 >= ends + ENDED ? 'ended' : back !== undefined ? 'back' : 'open';
+  }
+  private isDeep = (height: number): boolean => this.height >= height + PAID;
   private isMoving = (text: string, wallet: string): boolean => this.waits.some((one) => one.wallet === wallet && [`take ${text}`, `back ${text}`].includes(one.what));
   /** Why nobody can take it any more. */
   private gone(one: Offered): Reply | null {
@@ -277,6 +322,7 @@ export class SharesChain {
     const read = ({ id, give, want, ends }: Offered): object => ({ id, give, want, ends });
     const one = 'text' in ask ? this.offers.get(ask.text) : undefined;
     if ('text' in ask && !one) return no('refused', 'this is no offer');
+    if ('text' in ask && this.unknown.has(ask.text)) return no('gone', 'the chain does not know the coins of this offer');
     switch (ask.op) {
       case 'weigh':
       case 'make': {
@@ -311,7 +357,8 @@ export class SharesChain {
         this.waits.push({
           wallet, what: `take ${text}`, until: this.height + GOOD_FOR,
           lands: () => {
-            if (one!.taken || one!.isBack || this.at / 1000 >= one!.ends) return;
+            // (Its seller may have bought them in a block that is undone.)
+            if (one!.taken || one!.back !== undefined || this.at / 1000 >= one!.ends || this.held(give.asset!, homeOf(one!.wallet)) < give.amount) return;
             one!.taken = { by: wallet, height: this.height, at: this.at };
             this.has.set(wallet, (this.has.get(wallet) ?? 1e12) - want.amount - TAKE_FEE);
             this.has.set(one!.wallet, (this.has.get(one!.wallet) ?? 1e12) + want.amount);
@@ -326,20 +373,23 @@ export class SharesChain {
         if (this.isMoving(text, wallet)) return no('busy', 'you are taking this offer back already');
         const no_ = this.gone(one!) ?? this.pay(wallet, BACK_FEE, ask.fee, BACK_FEE);
         if (no_) return no_;
-        this.waits.push({ wallet, what: `back ${text}`, until: this.height + GOOD_FOR, lands: () => { if (!one!.taken) one!.isBack = true; } });
+        this.waits.push({ wallet, what: `back ${text}`, until: this.height + GOOD_FOR, lands: () => { if (!one!.taken) one!.back ??= this.height; } });
         return { ok: true, sent: { ...give, amount: holds, fee: BACK_FEE } };
       }
       case 'look': {
         if (ask.offers.length > 32) return no('refused', 'no more than 32 at a time');
-        const all = ask.offers.length ? ask.offers.map((text) => this.offers.get(text)) : [...this.offers.values()].filter((other) => other.wallet === wallet);
+        const own = [...this.offers].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text));
+        const all = ask.offers.length ? ask.offers.map((text) => [text, this.offers.get(text)] as const) : own;
         return {
           ok: true,
-          seen: all.map((other) => {
+          seen: all.map(([text, other]) => {
             if (!other) return null;
+            if (this.unknown.has(text)) return { ...read(other), word: 'unknown', ...(!ask.offers.length && { text }) };
+            const { taken, back } = other;
             const word = this.wordOn(other);
             return {
-              ...read(other), word, ...(word === 'open' && this.isMoving(other.text, wallet) && { moving: true }),
-              ...(other.taken && { height: other.taken.height, ...(other.taken.by === wallet && { got: true }) }), ...(!ask.offers.length && { text: other.text }),
+              ...read(other), word, ...((word === 'back' ? !this.isDeep(back!) : word === 'open' && this.isMoving(text, wallet)) && { moving: true }),
+              ...(taken && { height: taken.height, ...(taken.by === wallet && { got: true }) }), ...(!ask.offers.length && { text }),
             };
           }),
         };

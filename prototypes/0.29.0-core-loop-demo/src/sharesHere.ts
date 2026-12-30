@@ -15,7 +15,7 @@
 
 import { MOST_LOOKED, askOffers, noOfferWords, type OfferSeen, type OfferWord } from './chiaOffers';
 import { isClosed, type Company } from './companyBook';
-import { companyBook, dayWords, lookFor, myCompanies, newsToTell as newsOfBooks, watched } from './companyBooks';
+import { companyBook, dayWords, lookFor, myCompanies, newsToTell as newsOfBooks, walletHas, watched } from './companyBooks';
 import { sentOff } from './companyChain';
 import type { Done, Move } from './companyMoves';
 import { ON_ITS_WAY, UNITS } from './companyOnChia';
@@ -40,8 +40,9 @@ export interface Deal extends ShareTerms {
   k: 'sells' | 'buys';
   /** When they put these up, or bought them. */
   at: number;
-  /** The last that the node had to say of it. */
+  /** The last that the node had to say of it, and when. */
   word: OfferWord;
+  asOf?: number;
   moving?: boolean;
   got?: boolean;
   /** They want these back. */
@@ -86,17 +87,21 @@ export const forgetDeal = (text: string): void => keep(deals().filter((one) => o
 
 /** How it stands with one of them, for the player:
  *  - `open`: it can be bought;
- *  - `way`: something is on its way to Chia, or not there for long enough yet;
+ *  - `way`: something is on its way to Chia, or not there for long enough yet: until then Chia can still undo it, and what
+ *    comes in its place may be somebody else's;
  *  - `done`: they are sold, or theirs;
  *  - `back`, `ended`: they have them still;
- *  - `lost`: they didn't get what they wanted to buy, and paid nothing. */
+ *  - `lost`: they didn't get what they wanted to buy, and paid nothing. (Nobody can say that before the node does.) */
 export type Standing = 'open' | 'way' | 'done' | 'back' | 'ended' | 'lost';
-export function standing({ k, word, moving, got, at, until }: Deal, now = Date.now()): Standing {
-  // (Chia may know nothing that is in it, for good where a test network began anew. That is over a day after its end.)
-  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : word === 'unknown' && now >= until + DAY ? 'ended' : 'open';
+export function standing({ k, word, asOf, moving, got, at, until }: Deal, now = Date.now()): Standing {
+  if (word === 'back' && moving) return 'way';
+  // (Chia may know nothing that is in it: for a while, where the node hears of it from one that is behind, and for good where
+  // a test network began anew. So that is over a day after its end.)
+  if (word === 'unknown' && now < until + DAY) return k === 'sells' ? 'open' : 'way';
+  if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' ? 'back' : word === 'ended' || word === 'unknown' ? 'ended' : word === 'landing' || moving ? 'way' : 'open';
   if (word === 'paid') return got ? 'done' : 'lost';
-  if (word === 'back' || word === 'ended') return 'lost';
-  return word === 'landing' || moving || Math.abs(now - at) < ON_ITS_WAY ? 'way' : 'lost';
+  if (word === 'back' || word === 'ended' || word === 'unknown') return 'lost';
+  return word === 'landing' || moving || Math.abs((asOf ?? at) - at) < ON_ITS_WAY ? 'way' : 'lost';
 }
 const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way';
 
@@ -110,10 +115,19 @@ function sawThat(text: string, is: OfferSeen | null, at = Date.now()): void {
   saw.set(text, { at, is });
 }
 
+/** What is on the board and not on the screen, by what the node said of it last, but may be there again: Chia knew nothing
+ *  of it, or somebody is about to have it, which can still be undone. */
+let hidden: string[] = [];
 /** All that is for sale now, but for what is by players who are BLOCKed. */
 export function sharesNow(now = Date.now()): ForSale[] {
   const net = paysOn();
-  return net ? sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf: (text) => saw.get(text)?.is }, now) : [];
+  hidden = [];
+  const sawOf = (text: string): OfferSeen | null | undefined => {
+    const is = saw.get(text)?.is;
+    if (is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) hidden.push(text);
+    return is;
+  };
+  return net ? sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf }, now) : [];
 }
 /** Is there anything on the board that this game can't show, as its node is not on that network? */
 export const isElsewhere = (): boolean => !paysOn() && (boardView()?.shares.length ?? 0) > 0;
@@ -140,6 +154,7 @@ export function whyNotBuy(co: string, asset: string, now = Date.now()): string |
   if (before) return doubtWords(company, before);
   return isClosed(company, now) ? 'This company is closed. Its shares are good for nothing any more.' : null;
 }
+const termsOf = ({ co, company, code, asset, net, shares, price, text, until }: ShareTerms): ShareTerms => ({ co, company, code, asset, net, shares, price, text, until });
 /** Buy these, for what is asked. */
 export async function buy(sale: ForSale): Promise<Move> {
   const net = paysOn();
@@ -156,7 +171,11 @@ export async function buy(sale: ForSale): Promise<Move> {
   if (offer?.fee === undefined) return { say: NOT_READ };
   sawThat(text, { ...offer, word: 'open', moving: false, got: false });
   if (!isSame(sale, offer)) return { say: 'What the seller has signed is not what it says here.' };
-  if (offer.own) return { say: 'These are your own. You can take them back under MINE.' };
+  if (offer.own) {
+    // (They sold it at another computer. If that is lost, this is where they find it again.)
+    if (!deals().some((deal) => deal.text === text)) put({ ...termsOf(sale), k: 'sells', at: Date.now(), word: 'open' });
+    return { say: 'These are your own. You can take them back under MINE.' };
+  }
   const { give, want, fee } = offer;
   const company = companyBook(co)!;
   const against = company.doubts.map((doubt) => ` But: ${doubtWords(company, doubt)}`).join('');
@@ -170,8 +189,7 @@ export async function buy(sale: ForSale): Promise<Move> {
         saw.delete(text);
         return { say: noOfferWords(sent, net, 'buy') };
       }
-      const { until, code } = sale;
-      put({ k: 'buys', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, text, until, ...(!sent.ok && { unheard: true as const }) });
+      put({ ...termsOf(sale), k: 'buys', at: Date.now(), word: 'open', ...(!sent.ok && { unheard: true as const }) });
       if (!sent.ok) askedAt = -Infinity; // (the node may know better by now)
       sentOff(co);
       return sent.ok ? { say: 'They are on their way to your wallet. That takes some minutes.', isDone: true }
@@ -297,8 +315,9 @@ export async function takeBack({ text, co, shares, company }: Deal): Promise<Mov
 // ── Once a second ────────────────────────────────────────────────────────────
 
 const [SOON_MS, OWN_MS, SCREEN_MS, STOCK_MS] = [20_000, 2 * 60_000, 60_000, 20_000];
-/** Who had a short name first hardly ever changes. */
-const FIRST_MS = 60 * 60_000;
+/** Who had a short name first hardly ever changes. And what is in the wallet matters little while nobody looks at it: only the
+ *  companies of which there are shares in there are to stay on the player's list (companyBooks.ts). */
+const SELDOM_MS = 60 * 60_000;
 /** What the page shows counts for so long. */
 const SHOWN_MS = 3_000;
 const MOST_CODES = 500;
@@ -309,6 +328,8 @@ let askedAt = -Infinity;
 let ownShownAt = -Infinity;
 /** …and is all to be asked for that the node has of theirs? Some may not be on this list. */
 let ownWanted = false;
+/** When the wallet was counted last while nobody looked. */
+let countedAt = -Infinity;
 let shown: { texts: readonly string[]; codes: readonly string[]; at: number } = { texts: [], codes: [], at: -Infinity };
 let isAsking = false;
 let restsUntil = -Infinity;
@@ -333,13 +354,17 @@ function next(now: number): (() => Promise<boolean>) | null {
   if (going.length && isDue(askedAt, isSoon ? SOON_MS : OWN_MS, now)) return () => look(going.map(({ text }) => text), now);
   if (ownWanted) return findOwn;
   const isShown = Math.abs(now - shown.at) < SHOWN_MS;
-  const late = isShown ? shown.texts.filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
+  const late = isShown ? [...shown.texts, ...hidden].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
   if (late.length) return () => look(late, now);
   if (Math.abs(now - stockWanted) < SHOWN_MS && isDue(stock?.at, STOCK_MS, now)) return () => count(now);
   const { asset } = pastWanted;
   if (Math.abs(now - pastWanted.at) < SHOWN_MS && (past?.asset !== asset || isDue(past.at, SCREEN_MS, now))) return () => readPast(asset, now);
-  const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, FIRST_MS, now)) : undefined;
-  return code === undefined ? null : () => whoIsFirst(code, now);
+  const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, SELDOM_MS, now)) : undefined;
+  if (code !== undefined) return () => whoIsFirst(code, now);
+  if (!isDue(countedAt, SELDOM_MS, now)) return null;
+  countedAt = now;
+  // (Nothing else has to wait where the node can't tell.)
+  return watched().some(({ chia }) => chia) ? async () => (await count(now), true) : null;
 }
 
 /** Looked at once a second (main.ts tendVentures). */
@@ -377,11 +402,12 @@ function heard(texts: readonly string[], now: number): void {
     const { word, moving, got } = is;
     const { unheard, ...known } = deal;
     // (Now the node knows of it, one way or the other.)
-    const after: Deal = { ...known, word, moving, got, ...(unheard && word === 'open' && !moving && { unheard }) };
+    const after: Deal = { ...known, word, moving, got, asOf: now, ...(unheard && word === 'open' && !moving && { unheard }) };
     const how = standing(after, now);
     if (how === 'way' && standing(deal, now) === 'open') sentOff(deal.co); // (what is in the wallet changes)
     if (!isOver(how)) return after;
     sentOff(deal.co);
+    if (deal.k === 'buys' && how === 'done') walletHas(deal.co, true);
     tellOf(after, how);
     return { ...after, over: now };
   }));
@@ -429,7 +455,12 @@ async function count(now: number): Promise<boolean> {
   const { have } = reply;
   trouble.stock = wordsOf(reply, have?.length === assets.length);
   if (trouble.stock) return false;
-  stock = { at: now, of: new Map(assets.map((asset, i) => [asset, have![i]])) };
+  const of = new Map(assets.map((asset, i) => [asset, have![i]]));
+  stock = { at: now, of };
+  for (const { id, chia } of watched()) {
+    const has = of.get(chia?.asset ?? '');
+    if (has) walletHas(id, has.units > 0);
+  }
   return true;
 }
 
@@ -490,8 +521,9 @@ export function forgetSharesForTest(): void {
   [stock, past] = [null, null];
   pastWanted = { asset: '', at: -Infinity };
   [trouble.stock, trouble.past] = ['', ''];
-  [askedAt, ownShownAt, stockWanted, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
+  [askedAt, ownShownAt, stockWanted, countedAt, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
   [ownWanted, isAsking] = [false, false];
   shown = { texts: [], codes: [], at: -Infinity };
+  hidden = [];
   news.length = 0;
 }
