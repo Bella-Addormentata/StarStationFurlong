@@ -92,12 +92,15 @@ const STATES: Record<Deal['k'], Record<Standing, string>> = {
  *  open: somebody may have paid at the last moment.) */
 const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
 const canTakeBack = (deal: Deal, now: number): boolean => canGo(deal, now) || standing(deal, now) === 'rest';
+/** Does it look as if somebody else had been faster than the player? */
+const isLate = ({ k, word, got }: Deal): boolean => k === 'buys' && word === 'landing' && !got;
 /** Did somebody buy some of these, but not all? */
 const isPartly = ({ shares, left = shares }: Deal): boolean => left > 0 && left < shares;
 /** How it stands with something that the player sells, or bought. */
 export function stateWords(deal: Deal, now = Date.now()): string {
   const how = standing(deal, now);
   if (how === 'open' && canGo(deal, now) && isPartly(deal)) return 'PARTLY SOLD';
+  if (isLate(deal)) return 'TOO LATE?';
   return STATES[deal.k][how === 'open' && !canGo(deal, now) ? 'ended' : how];
 }
 export function dealSays(deal: Deal, now = Date.now()): string {
@@ -117,6 +120,7 @@ export function dealSays(deal: Deal, now = Date.now()): string {
     if (how === 'open') return `${sold}${again || `${sold ? 'THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. ' : ''}${leftWords(deal.until, now)}`}`;
     return how === 'done' ? 'THE TEST COINS ARE IN YOUR WALLET.' : sold ? `${sold}THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE.` : 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.';
   }
+  if (isLate(deal)) return 'SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.';
   if (how === 'way') return unheard ? noAnswer('BOUGHT THEM') : 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.';
   if (how === 'done') return `${shares === 1 ? 'IT IS' : 'THEY ARE'} IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT ${shares === 1 ? 'IT IS' : 'THEY ARE'} YOURS.`;
   return `${word === 'paid' ? 'SOMEBODY ELSE WAS FIRST.' : word === 'back' ? 'THE SELLER TOOK THEM BACK.' : word === 'ended' ? 'THEIR TIME WAS UP.' : 'IT DID NOT GET THROUGH.'} YOU PAID NOTHING.`;

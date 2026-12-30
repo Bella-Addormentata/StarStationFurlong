@@ -461,14 +461,14 @@ impl Desk<'_> {
 
     /// The word on each of `offers`, of both kinds, in their order. None: the
     /// chain gives no answer about that one, which keeps nobody from hearing
-    /// of the others. `Err`: about none of them.
+    /// of the others. `Err`: it gives none at all.
     async fn all_seen(&self, client: &impl ChainAccess, offers: &[Said]) -> Result<Vec<Option<OfferSeen>>, Refused> {
         let whole: Vec<Offered> = offers.iter().filter_map(|said| if let Said::Whole(offered) = said { Some((**offered).clone()) } else { None }).collect();
         let lots: Vec<&Lot> = offers.iter().filter_map(|said| if let Said::Lot(lot) = said { Some(&**lot) } else { None }).collect();
         let (mut whole, mut lots) = (self.seen(client, &whole).await?.into_iter(), self.lots_seen(client, &lots).await.into_iter());
-        let mut words: Vec<_> = offers.iter().filter_map(|said| if let Said::Whole(_) = said { whole.next() } else { lots.next() }).collect();
-        if words.iter().all(Result::is_err) {
-            words.pop().transpose()?;
+        let words: Vec<_> = offers.iter().filter_map(|said| if let Said::Whole(_) = said { whole.next() } else { lots.next() }).collect();
+        if !words.is_empty() && words.iter().all(Result::is_err) {
+            client.peak_height().await.map_err(chain_silent)?;
         }
         Ok(words.into_iter().map(Result::ok).collect())
     }

@@ -1414,7 +1414,7 @@ async fn sales_long_past_are_not_read_again() {
     // (A node that has not come that far knows nothing of the coin that is
     // left by then. That says nothing of it.)
     chain.fall_behind(By::Id, 40);
-    assert_eq!(why(&ann.ask(&chain, serde_json::json!({"op": "look", "offers": [text]})).await), OfferWhy::Chain);
+    assert_eq!(ann.ask(&chain, serde_json::json!({"op": "look", "offers": [text]})).await.seen, Some(vec![None]));
     chain.fall_behind(By::Id, 0);
     // Whether it was us who bought is known only with the wallet on.
     let (lease, book) = (crate::chia_publish::WalletLease::new(), Book::default());
@@ -1452,8 +1452,12 @@ async fn one_that_nothing_is_known_of_hides_no_other() {
             let seen = who.ask(&chain, serde_json::json!({"op": "look", "offers": texts})).await.seen.unwrap();
             let said: Vec<_> = seen.iter().map(|seen| seen.as_ref().map(|seen| seen.word)).collect();
             assert_eq!(said, offers.iter().enumerate().map(|(n, (.., word))| (n != hidden).then_some(*word)).collect::<Vec<_>>());
-            // Of nothing but that one there is no word at all.
-            assert_eq!(why(&who.ask(&chain, serde_json::json!({"op": "look", "offers": [text]})).await), OfferWhy::Chain);
+            // (Also by itself. That is no chain that gives no answer.)
+            let look = serde_json::json!({"op": "look", "offers": [text]});
+            assert_eq!(who.ask(&chain, look.clone()).await.seen, Some(vec![None]));
+            chain.go_silent(true);
+            assert_eq!(why(&who.ask(&chain, look).await), OfferWhy::Chain);
+            chain.go_silent(false);
         }
         // Of the seller's own the others are named, too.
         let own = all_seen(ann.ask(&chain, serde_json::json!({"op": "look"})).await);
@@ -1472,9 +1476,10 @@ async fn a_chain_that_knows_less_is_not_taken_for_an_answer() {
     assert!(ben.buy(&chain, &text, 5).await.ok);
     chain.farm(0);
     let look = serde_json::json!({"op": "look", "offers": [text]});
-    let all_silent = async || {
+    let all_silent = async |is_all: bool| {
         for who in [&ann, &ben, &cid] {
-            assert_eq!(why(&who.ask(&chain, look.clone()).await), OfferWhy::Chain);
+            let reply = who.ask(&chain, look.clone()).await;
+            assert_eq!((reply.why, reply.seen), if is_all { (Some(OfferWhy::Chain), None) } else { (None, Some(vec![None])) });
         }
         assert_eq!(why(&cid.check_part(&chain, &text, 5).await), OfferWhy::Chain);
         assert_eq!(why(&cid.take(&chain, &text, units(asset, 5 * SHARE), coins(5 * PRICE)).await), OfferWhy::Chain);
@@ -1483,11 +1488,11 @@ async fn a_chain_that_knows_less_is_not_taken_for_an_answer() {
         assert_eq!(chain.waiting(), 0);
     };
     chain.go_silent(true);
-    all_silent().await;
+    all_silent(true).await;
     chain.go_silent(false);
     for hidden in [lead, Lot::read(&text).unwrap().first.coin.coin_id()] {
         chain.hide_the_spend(Some(hidden));
-        all_silent().await;
+        all_silent(false).await;
         chain.hide_the_spend(None);
     }
     // A node that is one block behind still sees the lot as it was, and what

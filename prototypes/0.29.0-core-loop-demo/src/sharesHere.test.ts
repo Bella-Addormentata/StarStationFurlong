@@ -382,12 +382,35 @@ describe('shares that go in parts', () => {
     const had = coinsOf(cid);
     expect([(await some(dee, 5))[2], (await some(cid, 5))[2]]).toEqual([true, true]);
     await blocks([ann, dee, cid]);
-    expect([stand(dee), stand(cid), coinsOf(cid) - had]).toEqual([['buys 5: way'], ['buys 5: lost'], 0]);
-    expect(news(cid)).toEqual(['📜 You did not get the 5 shares of Acme, as somebody else was first. You paid nothing.']);
+    // (A block can still be undone. So nobody is told that it is over before Dee has hers for good.)
+    expect([stand(dee), stand(cid), coinsOf(cid) - had, news(cid)]).toEqual([['buys 5: way'], ['buys 5: way'], 0, []]);
+    expect([deals(dee)[0], deals(cid)[0]]).toMatchObject([{ word: 'landing', got: true }, { word: 'landing', got: false }]);
     expect(left(cid)).toEqual([[15, 20, 4]]);
     expect((await some(cid, 5))[2]).toBe(true);
-    await blocks([ann, dee, cid], 8);
+    await blocks([ann, dee, cid], 6);
+    expect([stand(cid), news(cid)]).toEqual([['buys 5: way', 'buys 5: lost'], ['📜 You did not get the 5 shares of Acme, as somebody else was first. You paid nothing.']]);
+    await blocks([ann, dee, cid], 2);
     expect([stand(dee), stand(cid), await stock(cid)]).toEqual([['buys 5: done'], ['buys 5: done', 'buys 5: lost'], [['Acme', 5, 5]]]);
+  });
+
+  it('stay what they were while the chain gives no answer about them, and hide no others', async () => {
+    await lot();
+    await some(dee, 5);
+    await blocks([ann, dee, cid], 2);
+    expect((await sells(ann, 8, EACH, 3, 2))[2]).toBe(true);
+    await live([ann, dee, cid], 5);
+    expect(left(dee)).toEqual([[8, 8, 2], [15, 20, 4]]);
+    const [fewer, more] = here(cid);
+    chain.unknown.add(more.text);
+    for (const sale of [more, fewer]) {
+      expect((await buys(cid, sale, 4))[2]).toBe(true);
+      await blocks([ann, dee, cid], 4);
+    }
+    const all = () => [left(dee), deals(ann).map((deal) => deal.left), stand(cid)];
+    expect(all()).toEqual([[[4, 8, 2], [15, 20, 4]], [4, 15], ['buys 4: way', 'buys 4: way']]);
+    chain.unknown.clear();
+    await blocks([ann, dee, cid], 4);
+    expect(all()).toEqual([[[4, 8, 2], [11, 20, 4]], [4, 11], ['buys 4: done', 'buys 4: done']]);
   });
 
   it('are as many as somebody can take, and leave as many as the next one has to take', async () => {

@@ -108,7 +108,7 @@ export interface OffersReply {
   reach?: number;
   holds?: number;
   offer?: Offer;
-  /** Of each that was asked for; null where that is no such text. */
+  /** Of each that was asked for; null where that is no such text, or the chain gives no answer about it just now. */
   seen?: (OfferSeen | null)[];
   /** What comes to the wallet, and what the network takes. Of a lot also how Chia knows it, and how many parts were sold
    *  before: once there are more, and this is none of them, somebody else was first. */

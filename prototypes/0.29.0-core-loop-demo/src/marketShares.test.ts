@@ -152,6 +152,9 @@ describe('some that go in parts', () => {
     expect(two(['ab', 'ab'])).toEqual(['Ann']);
     expect(two(['ab', 'cd'])).toEqual(['Ann', 'Eve']);
     expect(two([undefined, undefined])).toEqual(['Ann', 'Eve']);
+    // Whoever puts the same text up for another company, and says that this was before, hides nothing with it.
+    const copy = lotOf({ co: BEST, company: 'Best', code: 'BEST' }, { seller: EVE, name: 'Eve', from: NOW - 5 });
+    expect(seen([one, copy], { node: () => node({ left: 8_000, apart: 'ab' }) }).map(({ name, co }) => [name, co])).toEqual([['Eve', BEST], ['Ann', CO]]);
   });
 
   it('can be bought by the piece, but leave no fewer than the next one has to take', () => {

@@ -120,7 +120,7 @@ const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way' && ho
 
 // ── What there is to buy ─────────────────────────────────────────────────────
 
-/** What the node said of these texts, and when; null for what is no such text. */
+/** What the node said of these texts, and when; null for what is no such text, or what it never told of. */
 const saw = new Map<string, { at: number; is: OfferSeen | null }>();
 const MOST_SEEN = 2_000;
 function sawThat(text: string, is: OfferSeen | null, at = Date.now()): void {
@@ -415,7 +415,8 @@ async function look(texts: readonly string[], now: number): Promise<boolean> {
   const some = [...texts].sort((one, other) => (saw.get(one)?.at ?? 0) - (saw.get(other)?.at ?? 0)).slice(0, MOST_LOOKED);
   const { ok, seen } = await askOffers({ op: 'look', offers: some });
   if (!ok || seen?.length !== some.length) return false;
-  some.forEach((text, i) => sawThat(text, seen[i], now));
+  // (Where the node can't tell now, it is what it was.)
+  some.forEach((text, i) => sawThat(text, seen[i] ?? saw.get(text)?.is ?? null, now));
   if (deals().every(({ text, over }) => over !== undefined || !isDue(saw.get(text)?.at, SOON_MS, now))) askedAt = now;
   heard(some, now);
   return true;
@@ -452,9 +453,9 @@ function boughtOf({ coin: ours, shares, after = 0 }: Deal, { word, moving, parts
   // (Where the node gave no answer nobody knows which it is: then it is one of just as many, and of no other deal.)
   const it = parts.find(({ coin, amount }, i) => coin !== undefined && (ours === undefined ? i >= after && amount === Math.round(shares * UNITS) && !others.has(coin) : coin === ours));
   if (it) return { word: it.landing ? 'landing' : 'paid', moving: false, got: true, coin: it.coin };
-  // Somebody else has what was the next part then, or there is nothing left.
-  const isLate = ours !== undefined && parts.length > after;
-  return isLate || word === 'landing' ? { word: 'paid', moving: false, got: false } : { word, moving, got: false };
+  // Somebody else has what was the next part then. (For some minutes that can still be undone, and theirs be there after all.)
+  const other = ours !== undefined && parts[after];
+  return other ? { word: other.landing ? 'landing' : 'paid', moving: false, got: false } : { word, moving, got: false };
 }
 
 /** Tells of whoever bought from a lot of theirs, once that is for good. Says how many they know of then. */

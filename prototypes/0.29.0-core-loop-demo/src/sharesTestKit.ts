@@ -101,6 +101,8 @@ export class SharesChain {
   /** What the nodes were asked about those, in order, and what one says to the next of a kind in place of its answer. */
   readonly askedOf: { wallet: string; ask: OfferAsk }[] = [];
   readonly insteadOf = new Map<OfferAsk['op'], (object | null | 'unheard')[]>();
+  /** Texts that the chain gives no answer about just now. */
+  readonly unknown = new Set<string>();
   /** The wallets in which all units of a kind are in one piece. */
   readonly inOne = new Set<string>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
@@ -383,12 +385,12 @@ export class SharesChain {
       }
       case 'look': {
         if (ask.offers.length > 32) return no('refused', 'no more than 32 at a time');
-        const own = [...this.offers, ...this.again].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text));
+        const own = [...this.offers, ...this.again].filter(([text, other]) => other.wallet === wallet && !this.lost.has(text) && !this.unknown.has(text));
         const all = ask.offers.length ? ask.offers.map((text) => [text, signed(text)] as const) : own;
         return {
           ok: true,
           seen: all.map(([text, other]) => {
-            if (!other) return null;
+            if (!other || this.unknown.has(text)) return null;
             const { parts, least } = other;
             const word = this.wordOn(other);
             return {

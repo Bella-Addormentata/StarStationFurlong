@@ -65,6 +65,8 @@ describe('what is said of shares', () => {
     expect(sold({ word: 'paid' })).toEqual(['SOLD', 'THE TEST COINS ARE IN YOUR WALLET.']);
     expect([sold({ word: 'back' }), sold({ word: 'ended' })].map(([state]) => state)).toEqual(['TAKEN BACK', 'ENDED']);
     expect(said({})).toEqual(['ON ITS WAY', 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.']);
+    expect(said({ word: 'landing', got: true })).toEqual(said({}));
+    expect(said({ word: 'landing' })).toEqual(['TOO LATE?', 'SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.']);
     expect(said({ unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE BOUGHT THEM /);
     expect(said({ word: 'paid', got: true })).toEqual(['YOURS', 'THEY ARE IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT THEY ARE YOURS.']);
     expect(said({ word: 'paid', got: true, shares: 1 })[1]).toBe('IT IS IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT IT IS YOURS.');
@@ -101,9 +103,10 @@ describe('what is said of shares', () => {
     const NEXT = 'WHOSE SHARES THESE ARE IS IN THE BOOK OF THE COMPANY. LOOK THAT UP FIRST.'; // (which this game lacks)
     // As long as nobody knows whether they have these, they can have no others.
     expect([some({}), some({ moving: true })]).toEqual(Array(2).fill('YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.'));
-    expect([some({ word: 'landing', got: true }), some({ word: 'paid', got: true }), some({ word: 'paid' })]).toEqual([NEXT, NEXT, NEXT]);
+    expect([some({ word: 'landing', got: true }), some({ word: 'landing' }), some({ word: 'paid', got: true }), some({ word: 'paid' })]).toEqual([NEXT, NEXT, NEXT, NEXT]);
     // …and where nothing is left, it is about theirs.
     expect(howToBuy(lot, false, deal({ least: 4, word: 'paid', got: true }), NOW, 5)).toMatch(/^THEY ARE IN YOUR WALLET\./);
+    expect(howToBuy(lot, false, deal({ least: 4, word: 'landing' }), NOW)).toMatch(/^SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST\./);
     expect(howToBuy(lot, false, deal({ least: 4, word: 'paid' }), NOW)).toBe('YOU DID NOT GET THEM. SOMEBODY ELSE WAS FIRST. YOU PAID NOTHING.');
     // Those that go only at once, nobody buys twice.
     expect(howToBuy({ ...lot, least: undefined }, true, deal({ word: 'landing', got: true }), NOW)).toMatch(/^YOU PAID, AND THEY ARE ON THEIR WAY/);

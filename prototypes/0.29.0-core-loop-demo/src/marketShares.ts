@@ -127,7 +127,7 @@ export function sharesOn(board: Pick<Board, 'shares'> | null, { net, bookOf, saw
     if (left < (one.least ?? 0)) continue; // (another program can leave fewer than anybody may buy)
     const sale = { ...one, left, ...(known?.chia && { company: playerName(known.name), code: known.chia.code }), known: known?.chia ? known : null, isRead: saw !== undefined };
     // (What is left of a lot can be on the board twice: whoever lost their computer has another text for it.)
-    const key = saw?.apart ?? JSON.stringify([...TERMS.map((field) => sale[field]), sale.least]);
+    const key = JSON.stringify([...TERMS.map((field) => (field === 'text' ? saw?.apart ?? sale.text : sale[field])), sale.least]);
     const other = all.get(key);
     if (!other || sale.from < other.from) all.set(key, sale);
   }
