@@ -283,6 +283,10 @@ class Story {
     await this.live(5);
   }
 
+  /** The chain knows its coins from then on. (What it knows nothing of a day after its end is gone for good for the page: a
+   *  test network began anew. No node asks one that is so far behind.) */
+  private isLate = (text: string, ms = 0): boolean => this.chain.offerOf(text)!.ends * 1000 + DAY <= Date.now() + ms + 3 * HOUR;
+
   async step(): Promise<void> {
     const [wallet, dice] = [this.one(WALLETS), this.under(112)];
     if (dice < 14) await this.sell(wallet);
@@ -310,7 +314,7 @@ class Story {
     } else if (dice < 87) {
       const text = this.one([...this.chain.offers.keys()]);
       if (text && this.chain.unknown.size < 2) {
-        const nothing = this.one([null, 'unknown' as const]);
+        const nothing = this.one([null, this.isLate(text) ? null : ('unknown' as const)]);
         this.log(nothing ? "the chain doesn't know the coins of one of them" : 'the chain gives no answer about one of them');
         this.chain.unknown.set(text, nothing);
         note(nothing ?? 'unanswered');
@@ -333,6 +337,7 @@ class Story {
     else {
       const ms = this.often(0.7) ? this.under(HOUR) : this.under(DAY);
       this.log(`${(ms / HOUR).toFixed(1)} h go by`);
+      for (const [text, nothing] of this.chain.unknown) if (nothing && this.isLate(text, ms)) this.chain.unknown.delete(text);
       if (this.often(0.5)) this.chain.block();
       await skip(ms);
       if (this.often(0.5)) this.chain.block(7);

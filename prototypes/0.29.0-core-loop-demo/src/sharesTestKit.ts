@@ -47,6 +47,8 @@ interface Waits {
   wallet: string;
   what: string;
   until: number;
+  /** So many of the wallet's units go out by it. */
+  units?: number;
   lands: () => void;
 }
 /** What a wallet has signed for whoever comes first. (Its end is in seconds here, as the nodes tell it. Of one that somebody
@@ -184,10 +186,11 @@ export class SharesChain {
   held(asset: string, home: string, at = this.height): number {
     return this.moves.reduce((sum, move) => (move.asset !== asset || move.height > at ? sum : sum + (move.to === home ? move.units : 0) - (move.from === home ? move.units : 0)), 0);
   }
-  /** …of which so many lie in nothing that this wallet has for sale. */
+  /** …of which so many lie in nothing that this wallet has for sale, and are not on their way out of it. */
   private free(asset: string, wallet: string): number {
     const lie = [...this.offers.values()].filter((one) => one.wallet === wallet && one.give.asset === asset && this.wordOn(one) === 'open' && !isApart(one));
-    return Math.max(0, this.held(asset, homeOf(wallet)) - lie.reduce((sum, { holds }) => sum + holds, 0));
+    const go = this.waits.filter((one) => one.wallet === wallet && one.what === `send ${asset}`);
+    return Math.max(0, this.held(asset, homeOf(wallet)) - lie.reduce((sum, { holds }) => sum + holds, 0) - go.reduce((sum, { units = 0 }) => sum + units, 0));
   }
   /** Units go from one wallet to another one, in the next block. (An offer that somebody took does that too.) */
   move(asset: string, from: string, to: string, units: number): void {
@@ -286,7 +289,7 @@ export class SharesChain {
         if (pays) return pays;
         if (ask.op === 'weigh') return { ok: true, cost: { fee: SEND_FEE, total: SEND_FEE } };
         this.waits.push({
-          wallet, what: `send ${asset}`, until: this.height + GOOD_FOR,
+          wallet, what: `send ${asset}`, until: this.height + GOOD_FOR, units: amount,
           lands: () => {
             if (this.held(asset, home) >= amount) this.moves.push({ height: this.height, asset, from: home, to, units: amount });
           },
