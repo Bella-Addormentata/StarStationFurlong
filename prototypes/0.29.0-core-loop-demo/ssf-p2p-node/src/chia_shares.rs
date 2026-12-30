@@ -110,7 +110,8 @@ pub struct Claim {
 /// - `decided`: the block since which Chia has that, and how much of `asset`
 ///   lay at each of `homes` after it.
 /// - `marks`: every line of the book of `company` that Chia names: those that
-///   shares were made by, and those that a wallet left with a share in it.
+///   shares were made by with the word of `by`, who founded it, and those that
+///   a wallet left with a share in it.
 /// - `prove`: this wallet's word that `who` speaks for the shares of `company`
 ///   in it.
 /// - `proven`: the address that each of `claims` holds for, in `company`.
@@ -164,8 +165,6 @@ pub struct Founding {
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Marked {
     pub line: String,
-    /// The player who signed it for that.
-    pub by: String,
     /// The block it is in, and the time in that block, unix seconds.
     pub height: u32,
     pub at: u64,

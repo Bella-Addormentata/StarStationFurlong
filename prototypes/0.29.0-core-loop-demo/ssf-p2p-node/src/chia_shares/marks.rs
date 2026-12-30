@@ -2,11 +2,15 @@
 //! that name a line of its book. One says by which line its shares are made
 //! (`founding.rs`), others that its shareholders have decided something.
 //!
-//! A mark carries the word of the player who wants it there, signed with the
-//! key that they write in the book with. So nobody can leave one in somebody
-//! else's name, and whoever keeps the line to themselves shows that there is
-//! one: a founder who makes a second set of shares in secret, or decides
-//! something before they sell theirs.
+//! A mark carries the signature of the player who wants it there, made with
+//! the key that they write in the book with. So nobody can leave one in
+//! somebody else's name, and whoever keeps the line to themselves shows that
+//! there is one: a founder who makes a second set of shares in secret, or
+//! decides something before they sell theirs.
+//!
+//! Which player that is it does not say, or the chain would show for good
+//! whose the wallet is that left it. Whoever has the company's book knows
+//! whom to ask for.
 
 use anyhow::{anyhow, ensure, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -89,36 +93,42 @@ impl Word {
     }
 
     /// Did they sign it for this company?
-    pub(super) fn holds(&self, net: ChiaNet, company: &str) -> bool {
+    fn holds(&self, net: ChiaNet, company: &str) -> bool {
         let text = format!("ssf-company-mark:v1\n{}\n{company}\n{}", net.id(), URL_SAFE_NO_PAD.encode(self.line));
         house_bytes::verify(&URL_SAFE_NO_PAD.encode(self.by), text.as_bytes(), &URL_SAFE_NO_PAD.encode(self.sig))
     }
 
-    /// What the company's mark says.
-    pub(super) fn memos(&self, ctx: &mut SpendContext, filed: Bytes32) -> Result<Memos> {
-        Ok(ctx.memos(&[Bytes::from(filed), Bytes::from(self.line), Bytes::from(self.by), Bytes::new(self.sig.to_vec())])?)
+    /// What the company's mark says, filed there.
+    pub(super) fn mark(&self, filed: Bytes32) -> Mark {
+        Mark { filed, line: self.line, sig: self.sig }
     }
 }
 
-/// A company's mark as it was read. (Whether its word holds, only somebody can
-/// tell who knows the company.)
+/// A company's mark as it was read. (Whether somebody signed it, only those
+/// can tell who know the company.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Mark {
     /// What it is filed under ([`under_company`]).
     pub(super) filed: Bytes32,
-    pub(super) word: Word,
+    pub(super) line: Bytes32,
+    sig: [u8; 64],
 }
 
 impl Mark {
     fn of(memos: &[Bytes]) -> Option<Self> {
-        let [filed, line, by, sig] = memos else { return None };
+        let [filed, line, sig] = memos else { return None };
         let id = |bytes: &Bytes| Bytes32::try_from(bytes.as_ref()).ok();
-        Some(Self { filed: id(filed)?, word: Word { line: id(line)?, by: id(by)?, sig: sig.as_ref().try_into().ok()? } })
+        Some(Self { filed: id(filed)?, line: id(line)?, sig: sig.as_ref().try_into().ok()? })
     }
 
-    /// Is it one of `company`'s, and signed as it says?
-    pub(super) fn is_of(&self, net: ChiaNet, company: &str) -> bool {
-        id_of(company).is_some_and(|id| self.filed == under_company(net, id)) && self.word.holds(net, company)
+    pub(super) fn memos(&self, ctx: &mut SpendContext) -> Result<Memos> {
+        Ok(ctx.memos(&[Bytes::from(self.filed), Bytes::from(self.line), Bytes::new(self.sig.to_vec())])?)
+    }
+
+    /// Did the player `by` sign it, for `company`?
+    pub(super) fn is_by(&self, net: ChiaNet, company: &str, by: Bytes32) -> bool {
+        let filed = id_of(company).is_some_and(|id| self.filed == under_company(net, id));
+        filed && Word { line: self.line, by, sig: self.sig }.holds(net, company)
     }
 
     /// The mark in what a spend of `coin` does ([`plainly`]).
@@ -171,7 +181,8 @@ pub(super) fn left(net: ChiaNet, wallet: &SecretKey, company: Bytes32, word: &Wo
     let Cost { fee, total } = cost();
     let rest = from.amount.checked_sub(total).ok_or_else(|| anyhow!("the coin does not reach"))?;
     let mut ctx = SpendContext::new();
-    let companys = word.memos(&mut ctx, under_company(net, company))?;
+    let mark = word.mark(under_company(net, company));
+    let companys = mark.memos(&mut ctx)?;
     let lines = ctx.memos(&[Bytes::from(under_line(net, word.line)), Bytes::from(word.line)])?;
     let mut does = Conditions::new()
         .create_coin(MARKS_LIE_AT, COMPANYS, companys)
@@ -189,7 +200,7 @@ pub(super) fn left(net: ChiaNet, wallet: &SecretKey, company: Bytes32, word: &Wo
         let spent = PuzzleAndSolution { puzzle_reveal: spend.puzzle_reveal.clone(), solution: spend.solution.clone() };
         Mark::read(spend.coin, &spent)
     });
-    ensure!(read == Some(Mark { filed: under_company(net, company), word: *word }), "nobody would know this mark");
+    ensure!(read == Some(mark), "nobody would know this mark");
     Ok(bundle)
 }
 

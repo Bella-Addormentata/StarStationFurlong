@@ -108,9 +108,8 @@ impl There {
     }
 
     fn marked(&self, units: u64) -> Marked {
-        let text = |id: Bytes32| b64url(id.as_ref());
         let asset = self.founded.as_ref().map(|founded| hex::encode(founded.asset));
-        Marked { line: text(self.mark.word.line), by: text(self.mark.word.by), height: self.height, at: self.at, from: hex::encode(self.from), units, asset }
+        Marked { line: b64url(self.mark.line.as_ref()), height: self.height, at: self.at, from: hex::encode(self.from), units, asset }
     }
 }
 
@@ -321,7 +320,7 @@ impl Shares<'_> {
 
     /// The word in `req`, and the company it is for.
     fn word(&self, req: &SharesRequest) -> Result<(Bytes32, Word), Refused> {
-        let company = company_of(&req.company)?;
+        let company = named(&req.company, "company")?;
         Ok((company, Word::of(self.desk.net, req)?))
     }
 
@@ -373,7 +372,7 @@ impl Shares<'_> {
         let mut left = MOST_MARKS;
         let mut heap = self.under(client, under_line(self.desk.net, *line), peak, left).await?;
         while let Some(there) = self.next(client, &mut heap, peak, &mut left).await? {
-            if (&there.mark.word.line, &there.mark.word.by) != (line, by) || !there.mark.is_of(self.desk.net, &req.company) {
+            if there.mark.line != *line || !there.mark.is_by(self.desk.net, &req.company, *by) {
                 continue;
             }
             let units = self.counted(client, asset, &[there.from], there.height, peak).await?[0];
@@ -387,8 +386,7 @@ impl Shares<'_> {
     /// Where the chain has it that `req.line` is decided, and what lay at each
     /// of `req.homes` right after that.
     async fn decided(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Option<Marked>, Option<Vec<u64>>), Refused> {
-        company_of(&req.company)?;
-        let named = |text: &str, what: &str| id_of(text).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{text:?} is no {what}")));
+        named(&req.company, "company")?;
         let (line, by) = (named(&req.line, "line of a book")?, named(&req.by, "player")?);
         let (asset, homes) = (id(&req.asset)?, all_ids(&req.homes, SHARES as usize, "addresses")?);
         let peak = client.peak_height().await.map_err(chain_silent)?;
@@ -402,10 +400,11 @@ impl Shares<'_> {
     /// All that the chain has for the company, each line once, as far as it
     /// could be read now, and why that may not be all.
     async fn marks(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Marked>, Option<String>), Refused> {
-        let (company, asset) = (company_of(&req.company)?, id(&req.asset)?);
+        let (company, asset, by) = (named(&req.company, "company")?, id(&req.asset)?, named(&req.by, "player")?);
+        let filed = under_company(self.desk.net, company);
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let mut left = MOST_MARKS;
-        let mut heap = self.under(client, under_company(self.desk.net, company), peak, left).await?;
+        let mut heap = self.under(client, filed, peak, left).await?;
         let mut marks: Vec<Marked> = Vec::new();
         let more = loop {
             let there = match self.next(client, &mut heap, peak, &mut left).await {
@@ -413,7 +412,10 @@ impl Shares<'_> {
                 Ok(None) => break None,
                 Err(no) => break Some(no.words),
             };
-            if !there.mark.is_of(self.desk.net, &req.company) {
+            // A founding counts only by the word of whoever founded the company,
+            // and what somebody decided only if they had a share. (Whoever has
+            // none left it for nothing, and so did somebody who copied it.)
+            if there.mark.filed != filed || (there.founded.is_some() && !there.mark.is_by(self.desk.net, &req.company, by)) {
                 continue;
             }
             let units = match self.counted(client, asset, &[there.from], there.height, peak).await {
@@ -421,10 +423,8 @@ impl Shares<'_> {
                 Err(no) => break Some(no.words),
             };
             let marked = there.marked(units);
-            // Whoever has no share left it for nothing, and so did somebody
-            // who copied it later. A founding stands for itself.
             let counts = marked.asset.is_some() || marked.units >= UNITS;
-            if counts && !marks.iter().any(|known| (&known.line, &known.by, known.asset.is_some()) == (&marked.line, &marked.by, marked.asset.is_some())) {
+            if counts && !marks.iter().any(|known| (&known.line, known.asset.is_some()) == (&marked.line, marked.asset.is_some())) {
                 marks.push(marked);
             }
         };
@@ -571,7 +571,7 @@ impl Shares<'_> {
 
     fn prove(&self, req: &SharesRequest) -> Result<Proof, Refused> {
         let wallet = self.desk.wallet()?;
-        company_of(&req.company)?;
+        named(&req.company, "company")?;
         if !proof::is_name(&req.who) {
             return Err(Refused::new(OfferWhy::Refused, format!("{:?} is no player", req.who)));
         }
@@ -579,7 +579,7 @@ impl Shares<'_> {
     }
 
     fn proven(&self, req: &SharesRequest) -> Result<Vec<Option<String>>, Refused> {
-        company_of(&req.company)?;
+        named(&req.company, "company")?;
         if req.claims.len() > SHARES as usize {
             return Err(Refused::new(OfferWhy::Refused, format!("name {SHARES} claims at most")));
         }
@@ -665,8 +665,9 @@ fn all_ids(ids: &[String], most: usize, of: &str) -> Result<Vec<Bytes32>, Refuse
     ids.iter().map(|hex_id| id(hex_id)).collect()
 }
 
-fn company_of(company: &str) -> Result<Bytes32, Refused> {
-    id_of(company).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{company:?} is no company")))
+/// What the book writes as `text`, if that can be a `what`.
+fn named(text: &str, what: &str) -> Result<Bytes32, Refused> {
+    id_of(text).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{text:?} is no {what}")))
 }
 
 /// Where `to` is: a wallet's address as people pass it on (`txch1…`), or what

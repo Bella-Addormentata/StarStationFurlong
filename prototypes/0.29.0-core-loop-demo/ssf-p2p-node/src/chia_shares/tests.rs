@@ -110,8 +110,8 @@ impl Way {
 
     /// What the company's mark says.
     fn says(&self) -> Vec<Vec<u8>> {
-        let (by, sig) = word(self.by, self.company, self.line);
-        vec![under_company(T11, Bytes32::new(self.company)).to_vec(), self.line.to_vec(), by.to_vec(), sig.to_vec()]
+        let (_, sig) = word(self.by, self.company, self.line);
+        vec![under_company(T11, Bytes32::new(self.company)).to_vec(), self.line.to_vec(), sig.to_vec()]
     }
 }
 
@@ -743,9 +743,7 @@ impl Decision {
 
     /// …and what is read of them, once `from` has left them in the last block.
     fn marked(&self, chain: &Ledger, from: &Node, units: u64) -> Marked {
-        let text = |id: &[u8]| URL_SAFE_NO_PAD.encode(id);
-        let by = text(&word(self.by, self.company, self.line).0);
-        Marked { line: text(&self.line), by, height: chain.height(), at: chain.time(), from: from.home(), units, asset: None }
+        Marked { line: URL_SAFE_NO_PAD.encode(self.line), height: chain.height(), at: chain.time(), from: from.home(), units, asset: None }
     }
 }
 
@@ -851,23 +849,24 @@ async fn a_false_mark_decides_nothing() {
     let stranger = Bytes32::new([0x55; 32]);
     let decision = Decision::of(1, 7);
     let companys = |of: &Decision| of.by_hand().company;
-    let cheats: Vec<(&str, Box<dyn Fn(&mut ByHand)>)> = vec![
-        ("no mark for the company", Box::new(|f| f.company = None)),
-        ("nobody signed it", Box::new(|f| f.company.as_mut().unwrap().2.truncate(2))),
-        ("another player signed it", Box::new(|f| f.company = companys(&Decision { by: 9, ..decision }))),
-        ("it names a player who did not", Box::new(|f| f.company.as_mut().unwrap().2[2] = word(9, [1; 32], [7; 32]).0.to_vec())),
-        ("it was signed for another company", Box::new(|f| f.company.as_mut().unwrap().2[3] = word(1, [2; 32], [7; 32]).1.to_vec())),
-        ("it was signed for another line", Box::new(|f| f.company.as_mut().unwrap().2[3] = word(1, [1; 32], [8; 32]).1.to_vec())),
-        ("it names another line", Box::new(|f| f.company = companys(&Decision { line: [8; 32], ..decision }))),
-        ("it is another company's", Box::new(|f| f.company = companys(&Decision { company: [2; 32], ..decision }))),
-        ("it is filed under another company", Box::new(|f| f.company.as_mut().unwrap().2[0] = under_company(T11, Bytes32::new([2; 32])).to_vec())),
-        ("it holds more", Box::new(|f| f.company.as_mut().unwrap().1 = 3)),
-        ("the marks lie where somebody can move them", Box::new(move |f| (f.company.as_mut().unwrap().0, f.code.as_mut().unwrap().0) = (stranger, stranger))),
-        ("no plain wallet left it", Box::new(|f| f.masked = true)),
-        ("what was signed has to be worked out", Box::new(|f| f.worked_out = true)),
+    // …and the line that ben left a mark for all the same: whose word that
+    // needs only somebody can tell who has the line.
+    let cheats: Vec<(&str, Option<u8>, Box<dyn Fn(&mut ByHand)>)> = vec![
+        ("no mark for the company", None, Box::new(|f| f.company = None)),
+        ("nobody signed it", None, Box::new(|f| f.company.as_mut().unwrap().2.truncate(2))),
+        ("another player signed it", Some(7), Box::new(|f| f.company = companys(&Decision { by: 9, ..decision }))),
+        ("it was signed for another company", Some(7), Box::new(|f| f.company.as_mut().unwrap().2[2] = word(1, [2; 32], [7; 32]).1.to_vec())),
+        ("it was signed for another line", Some(7), Box::new(|f| f.company.as_mut().unwrap().2[2] = word(1, [1; 32], [8; 32]).1.to_vec())),
+        ("it names another line", Some(8), Box::new(|f| f.company = companys(&Decision { line: [8; 32], ..decision }))),
+        ("it is another company's", None, Box::new(|f| f.company = companys(&Decision { company: [2; 32], ..decision }))),
+        ("it is filed under another company", None, Box::new(|f| f.company.as_mut().unwrap().2[0] = under_company(T11, Bytes32::new([2; 32])).to_vec())),
+        ("it holds more", None, Box::new(|f| f.company.as_mut().unwrap().1 = 3)),
+        ("the marks lie where somebody can move them", None, Box::new(move |f| (f.company.as_mut().unwrap().0, f.code.as_mut().unwrap().0) = (stranger, stranger))),
+        ("no plain wallet left it", None, Box::new(|f| f.masked = true)),
+        ("what was signed has to be worked out", None, Box::new(|f| f.worked_out = true)),
     ];
     let line = |line: u8| URL_SAFE_NO_PAD.encode([line; 32]);
-    for (what, cheat) in cheats {
+    for (what, left, cheat) in cheats {
         let chain = Ledger::new();
         let (ann, ben, asset) = acme(&chain, 60).await;
         let mut false_one = decision.by_hand();
@@ -876,13 +875,7 @@ async fn a_false_mark_decides_nothing() {
         let asked = || ben.ask(&chain, decision.ask_of(&asset, &[&ann]));
         assert_eq!(asked().await.mark, None, "{what}");
         let named: Vec<String> = ben.ask(&chain, decision.ask("marks", &asset)).await.marks.unwrap().into_iter().map(|mark| mark.line).collect();
-        // (One of these is a true mark for something else.)
-        let others = match what {
-            "it names another line" => vec![line(101), line(8)],
-            "another player signed it" => vec![line(101), line(7)],
-            _ => vec![line(101)],
-        };
-        assert_eq!(named, others, "{what}");
+        assert_eq!(named, [Some(101), left].into_iter().flatten().map(line).collect::<Vec<_>>(), "{what}");
         assert!(ann.ask(&chain, decision.ask("decide", &asset)).await.ok, "{what}");
         chain.farm(0);
         assert_eq!(asked().await.mark, Some(decision.marked(&chain, &ann, 60_000)), "{what}");
@@ -943,7 +936,7 @@ async fn heaps_of_marks_do_not_hide_a_decision() {
     let decision = Decision::of(1, 7);
     for _ in 0..MOST_MARKS + 5 {
         let mut heap = decision.by_hand();
-        heap.company.as_mut().unwrap().2[3] = vec![0; 64];
+        heap.company.as_mut().unwrap().2[2] = vec![0; 64];
         let (bundle, _, _) = heap.signed(&chain, &ben.of);
         chain.push(bundle).unwrap();
     }
@@ -952,10 +945,11 @@ async fn heaps_of_marks_do_not_hide_a_decision() {
     assert_eq!(why(&asked().await), OfferWhy::Chain);
     let reply = asked().await;
     assert_eq!((reply.ok, reply.mark), (true, None), "all of them read, and none says it");
-    // (These are under the company as well. Whoever read them there is done.)
+    // (These are under the company as well, and ben has a share: something may
+    // be decided there. Whoever read them there is done.)
     let fresh = Node::new(4);
     let reply = fresh.ask(&chain, decision.ask("marks", &asset)).await;
-    assert_eq!((reply.ok, reply.marks.map(|marks| marks.len())), (true, Some(1)));
+    assert_eq!((reply.ok, reply.marks.map(|marks| marks.len())), (true, Some(2)));
     assert!(reply.more.is_some_and(|more| more.contains("try again")));
     assert_eq!(fresh.ask(&chain, decision.ask("marks", &asset)).await.more, None);
     assert!(fresh.ask(&chain, decision.ask_of(&asset, &[&ann])).await.ok);
@@ -1007,7 +1001,7 @@ async fn nothing_that_counts_can_be_kept_secret() {
     // One without the founder's word is not said to be theirs, and is none.
     let unsigned = Way { line: [51; 32], ..secret };
     let mut by_hand = ByHand::of(&unsigned);
-    by_hand.company.as_mut().unwrap().2[3] = vec![0; 64];
+    by_hand.company.as_mut().unwrap().2[2] = vec![0; 64];
     by_hand.founded(&chain, &ben.of);
     assert_eq!(marks().await.marks, Some(vec![first.clone(), second.clone()]));
     assert_eq!(cid.founded(&chain, &unsigned).await.founding, None);
@@ -1359,8 +1353,7 @@ async fn the_page_reads_every_answer() {
     assert_eq!(said(&ann.ask(&chain, decision.ask_of(&asset, &[&ann])).await), format!(r#"{{"op":"decided","ok":true,"net":"testnet11","height":{height}}}"#));
     chain.farm(0);
     let marked = |line: u8, height: u32, at: u64, more: &str| {
-        let text = |id: [u8; 32]| URL_SAFE_NO_PAD.encode(id);
-        format!(r#"{{"line":"{}","by":"{}","height":{height},"at":{at},"from":"{home}","units":100000{more}}}"#, text([line; 32]), text(word(1, [1; 32], [7; 32]).0))
+        format!(r#"{{"line":"{}","height":{height},"at":{at},"from":"{home}","units":100000{more}}}"#, URL_SAFE_NO_PAD.encode([line; 32]))
     };
     let (later, then) = (chain.height(), chain.time());
     assert_eq!(
@@ -1563,7 +1556,7 @@ async fn story(seed: u64) -> [u64; 4] {
                 let mut by_hand = decisions[n].by_hand();
                 let is_false = dice.gen_bool(0.3);
                 if is_false {
-                    by_hand.company.as_mut().unwrap().2[3] = vec![0; 64];
+                    by_hand.company.as_mut().unwrap().2[2] = vec![0; 64];
                 }
                 let by = if dice.gen_bool(0.3) { &rogue } else { &who.of };
                 let (bundle, _, coin) = by_hand.signed(&chain, by);

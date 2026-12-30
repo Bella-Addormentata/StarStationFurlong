@@ -117,8 +117,8 @@ impl Plan {
 
     /// Whether `founded` is just this.
     pub(super) fn is(&self, founded: &Founded) -> bool {
-        let Founded { mark: Mark { word, .. }, code, hands, .. } = founded;
-        (self.word.line, self.word.by, &self.code, &self.hands) == (word.line, word.by, code, hands) && founded.mark.is_of(self.net, &self.company)
+        let Founded { mark, code, hands, .. } = founded;
+        (self.word.line, &self.code, &self.hands) == (mark.line, code, hands) && mark.is_by(self.net, &self.company, self.word.by)
     }
 
     fn coins(&self) -> impl Iterator<Item = (Bytes32, u64)> + '_ {
@@ -166,7 +166,7 @@ impl Plan {
         }
         let (made, units) = Cat::single_issuance(&mut ctx, from.coin_id(), None, ALL_UNITS, hand_out)?;
         let first = units.first().ok_or_else(|| anyhow!("nobody gets a share"))?;
-        let company = self.word.memos(&mut ctx, self.filed)?;
+        let company = self.word.mark(self.filed).memos(&mut ctx)?;
         let code = ctx.memos(&[Bytes::from(under_code(net, &self.code)), Bytes::new(self.code.as_bytes().to_vec())])?;
         let mut conditions = made
             .create_coin(MARKS_LIE_AT, COMPANYS, company)
