@@ -21,7 +21,7 @@ use super::*;
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
 use crate::chia_faucet::{records_from, records_named, MAX_FAUCET_PAGES};
 use crate::chia_offer::desk::{chain_silent, told, whole, Desk, Refused, MAX_UNIT_COINS};
-use crate::chia_offer::form::{counter, ensure_pays, handed_over, sold, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
+use crate::chia_offer::form::{counter, ensure_pays, handed_over, worked_through, Purse, Side, Sold, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::{our_puzzle_hash, ParkedInput};
@@ -577,9 +577,9 @@ impl Shares<'_> {
     }
 
     /// What units of `req.asset` were sold for, the last sales first, as far as
-    /// it could be read now, and why that may not be all. (Whoever sells some
-    /// through an offer hands them over in a coin of its own, and what they
-    /// signed for that names the price.)
+    /// it could be read now, and why that may not be all. (What goes through an
+    /// offer is handed over in a coin of its own, and the spend that made it
+    /// names the price: what the seller signed, or the puzzle of a lot.)
     async fn sales(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Sale>, Option<String>), Refused> {
         let asset = id(&req.asset)?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
@@ -626,7 +626,7 @@ impl Shares<'_> {
                     return if judged.is_some_and(|judged| judged < height) { Err(chain_silent("a coin is missing")) } else { Ok(None) };
                 };
                 let spend = fetch_coin_spend(client, maker.coin_id(), height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
-                let Some(Sold { price, .. }) = sold(maker, &spend, asset).filter(|sold| sold.units == units) else {
+                let Some(Sold { price, .. }) = crate::chia_offer::sold(maker, &spend, asset).filter(|sold| sold.units == units) else {
                     return Ok(None);
                 };
                 let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;

@@ -63,12 +63,19 @@ mod text;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod ledger;
 #[cfg(all(test, feature = "chia-publish"))]
-mod parts_tests;
+pub(crate) mod parts_tests;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod tests;
 
 #[cfg(feature = "chia-publish")]
 pub use kept::{BOOK, OFFERS_FILE};
+
+/// Which units of `asset` the spend `spend` of `coin` sold, if it is on the
+/// chain: through an offer that this program wrote, or out of a lot.
+#[cfg(feature = "chia-publish")]
+pub(crate) fn sold(coin: chia_protocol::Coin, spend: &crate::chia_chain::PuzzleAndSolution, asset: chia_protocol::Bytes32) -> Option<form::Sold> {
+    form::sold(coin, spend, asset).or_else(|| parts::sold(coin, spend, asset))
+}
 
 /// 🛑 The answer to everything here off a test network.
 pub const MAINNET_NO_OFFERS: &str =

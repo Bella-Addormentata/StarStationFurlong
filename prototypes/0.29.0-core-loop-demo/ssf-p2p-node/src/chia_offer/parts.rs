@@ -31,7 +31,7 @@ use chia_sdk_types::{Condition, Conditions};
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
-use super::form::{counter, ensure_pays, ensure_trade, is_long, plain_conditions, plain_spend, worked_through, Purse, Side, Taken, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
+use super::form::{counter, ensure_pays, ensure_trade, is_long, plain_conditions, plain_spend, worked_through, Purse, Side, Sold, Taken, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::{text, Terms, LEAST_COINS_MOJOS};
 use crate::chia_chain::PuzzleAndSolution;
 use crate::chia_faucet::GIVE_FEE_PER_COIN;
@@ -127,6 +127,34 @@ fn ensure_parts(info: &PartialOfferInfo, give: Side, want: Side, least: u64) -> 
     Ok(())
 }
 
+/// What the spend `spend` of `coin` bought, if that was a lot's own coin,
+/// anybody's: the coin as the puzzle has it, and what was paid. (The seller's
+/// taking it back buys nothing.)
+fn purchase(coin: Coin, spend: &PuzzleAndSolution) -> Result<Option<(PartialOffer, u64)>> {
+    let mut ctx = SpendContext::new();
+    let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal)?, ctx.alloc(&spend.solution)?);
+    let puzzle = Puzzle::parse(&ctx, reveal);
+    ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == coin.puzzle_hash, "that is the spend of another coin");
+    Ok(PartialOffer::parse(&ctx, coin, puzzle, solution, Some(PartialOfferAsset::Xch))?)
+}
+
+/// How much of `at` a payment of `price` releases, and the coin of the rest.
+fn released(at: &PartialOffer, price: u64) -> (u64, Option<PartialOffer>) {
+    let rest = at.child(price);
+    (at.coin.amount - rest.map_or(0, |rest| rest.coin.amount), rest)
+}
+
+/// Which units of `asset` the spend `spend` of `coin` sold, if it is on the
+/// chain and the coin was that of a lot, whatever program wrote it. The
+/// puzzle itself lets none of them go unless its seller is paid, so no block
+/// without the payment can hold it.
+pub(super) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
+    let (at, price) = purchase(coin, spend).ok()??;
+    let trade = (at.info.offered_asset, at.info.requested_asset);
+    let is_it = trade == (PartialOfferAsset::Cat { asset_id: asset, hidden_puzzle_hash: None }, PartialOfferAsset::Xch);
+    is_it.then(|| Sold { units: released(&at, price).0, price })
+}
+
 impl Lot {
     pub(super) fn terms(&self) -> Terms {
         Terms { give: self.give.goods(), want: self.want.goods(), ends: self.ends, least: Some(self.least) }
@@ -209,15 +237,10 @@ impl Lot {
 
     /// What became of the lot's own coin `at`, by its spend on the chain.
     pub(super) fn step(&self, at: &PartialOffer, spend: &PuzzleAndSolution) -> Result<Step> {
-        let mut ctx = SpendContext::new();
-        let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal)?, ctx.alloc(&spend.solution)?);
-        let puzzle = Puzzle::parse(&ctx, reveal);
-        ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == at.coin.puzzle_hash, "that is the spend of another coin");
-        let Some((_, price)) = PartialOffer::parse(&ctx, at.coin, puzzle, solution, Some(PartialOfferAsset::Xch))? else {
+        let Some((_, price)) = purchase(at.coin, spend)? else {
             return Ok(Step::Back);
         };
-        let rest = at.child(price);
-        let units = at.coin.amount - rest.map_or(0, |rest| rest.coin.amount);
+        let (units, rest) = released(at, price);
         Ok(Step::Sold { units, price, handed: Coin::new(at.coin.coin_id(), counter(self.asset), units), rest })
     }
 

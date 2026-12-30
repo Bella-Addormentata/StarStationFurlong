@@ -213,7 +213,7 @@ pub(crate) struct Sold {
 /// chain and the offer was one that [`made`] wrote. Its owner signed that they
 /// were paid that price, so no block without the payment can hold it: what the
 /// tag says alone counts for nothing.
-pub(crate) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
+pub(super) fn sold(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Option<Sold> {
     let mut ctx = SpendContext::new();
     let spend = CoinSpend::new(coin, spend.puzzle_reveal.clone(), spend.solution.clone());
     let Plain { of, home, signed } = plain_spend(&mut ctx, &spend).ok()?;
