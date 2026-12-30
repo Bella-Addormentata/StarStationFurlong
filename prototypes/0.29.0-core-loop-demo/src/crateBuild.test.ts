@@ -172,3 +172,22 @@ it('📮 has another plate as long as it is on its way, with where it goes on it
   };
   expect([pays(9), pays(2), pays(0)]).toEqual(['FROM ANN, PAYS 5 IRON ORE', 'FROM ANN, PAYS 2 IRON ORE', 'FROM ANN']);
 });
+
+it('🛠️ has a lid on it as the box of a machine, and nothing loose in it to be seen', () => {
+  const group = build();
+  const top = (): number => {
+    group.updateMatrixWorld(true);
+    return Math.max(...group.children.filter((part) => part.scale.x > 0.5 && !(part instanceof THREE.InstancedMesh)).map((part) => new THREE.Box3().setFromObject(part, true).max.y));
+  };
+  const open = top();
+  const parts = { beam: 4, plate: 2, insulation: 0, copper: 0 };
+  const box = crate({ beam: 4, plate: 2 });
+  showCrate(group, { ...box, label: { ...box.label, holds: { kind: 'workbench', parts } } });
+  expect([things(group), top() > open + 0.03]).toEqual([[], true]);
+  expect(written.map((line) => line.replace(/ \d+px$/, ''))).toEqual(expect.arrayContaining(['WORKBENCH', 'BY ANN']));
+  const all = new THREE.Box3().setFromObject(group, true);
+  expect(Math.max(-all.min.x, all.max.x, -all.min.z, all.max.z)).toBeLessThanOrEqual(0.5);
+  // Taken apart it is open again.
+  showCrate(group, box);
+  expect([things(group).length, top()]).toEqual([6, open]);
+});

@@ -33,14 +33,12 @@
  *  - MODULES   : provision a module seed IF a transit build exposes
  *                window.__ssfProvisionModule (T1 of #30 — not on every
  *                branch); resilient either way.
- *  - BUILDING  : building materials for this room, robots, those that build
- *                modules among them (at a charging dock here that has room in
- *                its line, or at one of their own), and a way to
- *                finish the building step under way (moduleBuildDoc.ts).
- *  - MINING    : mining robots for the ship, and an hour going by for them; ice
- *                for the player's pack, and full tanks
- *                (robotDigDoc.ts); and loader robots for the ferries at
- *                this module's gates (loaderDoc.ts).
+ *  - BUILDING  : building materials for this room, those for one robot among
+ *                them, and a way to finish the building step under way, and the
+ *                robots that a charging dock here builds (moduleBuildDoc.ts,
+ *                robotDoc.ts). Robots themselves are built, at a dock.
+ *  - MINING    : an hour going by for the ship's mining robots; ice
+ *                for the player's pack, and full tanks (robotDigDoc.ts).
  *  - VESTIBULE : toggle the PR-A adapter vestibule preview outside the east
  *                door (cosmetic — same as the ?vestibule=east flag).
  *
@@ -78,7 +76,7 @@ import { rebuildSeats } from './seats';
 import { collectRequiredReachable, findSpawnSpot, floodOrigin } from './spawnSpot';
 import { rebuildStands } from './stands';
 import { addThing } from './trunksHere';
-import { isShipReady, rebuildDevices } from './devices';
+import { rebuildDevices } from './devices';
 import { registerFurnitureHandles } from './furnitureHandles';
 import type { FurnitureHandleSinks } from './furnitureHandles';
 // 🏒 #115: a DEV-spawned air-hockey table must register with the session layer
@@ -100,16 +98,16 @@ import {
   subscribeStationParts, type PresetId,
 } from './stationParts';
 import {
-  MATERIALS, anyMaterials, materialList, noMaterials, stepName, stillShort, type MaterialKind,
+  MATERIALS, anyMaterials, materialList, noMaterials, stepName, stillShort, type MaterialKind, type Materials,
 } from './moduleBuild';
 import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } from './moduleBuildDoc';
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
-import { loadersHere } from './loaderHere';
-import { digNow, robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
+import { robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
-import { MAX_AT_DOCK, addRobotAt, robotsAt, writeRobotConfig, type RobotConfig } from './robotDoc';
+import { ROBOT } from './recipes';
+import { isBeingBuilt, leaveDockEmpty, robotsAt, skipRobotBuild } from './robotDoc';
 import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
 import { isVat } from './water';
@@ -138,7 +136,7 @@ const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost()
  *  charging dock IS how you place a robot — a placed dock spawns one robot at it
  *  (world.reconcileRobots), so label it so it's findable. */
 const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
-  'charging-dock': '🤖 ROBOT DOCK',
+  'charging-dock': '🔌 CHARGING DOCK, BUILDS ROBOTS',
   'departures-board': '🚏 DEPARTURES BOARD',
   'corkboard': '📌 CORKBOARD (WALL)',
   'notice-case': '🔒 NOTICE CASE (WALL, OWNER POSTS)',
@@ -146,6 +144,7 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'computer-desk': '🖥 RETRO COMPUTER DESK',
   'ore-cutter': '🔦 ORE CUTTER (SHIP, FOR ROCKS WITH ORE)',
   'workshop': '🏭 WORKSHOP (ORE INTO BUILDING MATERIALS)',
+  'workbench': '🛠️ WORKBENCH (BUILDING MATERIALS INTO MACHINES)',
   'electrolysis-machine': '🫧 ELECTROLYSIS MACHINE (OXYGEN, HYDROGEN TO STORE, FUEL OF ICE)',
   'air-scrubber': '🌀 AIR SCRUBBER (TAKES CARBON OUT)',
   'plant-rack': '🌱 PLANT RACK (AIR FOR 1 MORE)',
@@ -415,17 +414,16 @@ function commitSpawn(world: World, item: FurnitureItem): void {
   }
 }
 
-/** The new piece's id, or null when it could not be placed. */
-function spawnFurniture(kind: FurnitureKind): string | null {
+function spawnFurniture(kind: FurnitureKind): void {
   const world = getWorld();
   if (!world || !world.getClickPlane() || !world.isPlayerActive()) {
     showHint('DEV: enter the room first.');
-    return null;
+    return;
   }
   // (The day may have come since the menu was drawn.)
   if (vatIsBuilt(kind)) {
     showHint('DEV: robots build a clone vat now: at the dock of one set to Construction.');
-    return null;
+    return;
   }
   const item: FurnitureItem = {
     id: uniqueSpawnId(kind),
@@ -434,16 +432,16 @@ function spawnFurniture(kind: FurnitureKind): string | null {
     rot: 0,
     movable: true,
   };
-  if (tanksLocked([...FURNITURE, item], `SPAWN ${kind}`)) return null;
+  if (tanksLocked([...FURNITURE, item], `SPAWN ${kind}`)) return;
   // 📌 A room holds at most MAX_BOARDS_PER_ROOM corkboards and notice cases.
   if (boardKindOf(kind) && countBoards(FURNITURE) >= MAX_BOARDS_PER_ROOM) {
     showHint(`DEV: a room holds at most ${MAX_BOARDS_PER_ROOM} boards (corkboards and notice cases).`);
-    return null;
+    return;
   }
   // 🖍 …and at most MAX_CHALKBOARDS_PER_ROOM chalkboards.
   if (isChalkboardKind(kind) && countChalkboards(FURNITURE) >= MAX_CHALKBOARDS_PER_ROOM) {
     showHint(`DEV: a room holds at most ${MAX_CHALKBOARDS_PER_ROOM} chalkboards.`);
-    return null;
+    return;
   }
   // 🚀 Exterior-wall fittings mount on the hull, not the floor: hull.ts
   // searches the walls' outer lattices AND stackable faces (🛰️ a DEV-spawned
@@ -454,17 +452,18 @@ function spawnFurniture(kind: FurnitureKind): string | null {
       : findSpawnSpot(world, item); // 📺 interior wall kinds (the TV) hang on the wall it finds
   if (!spot) {
     showHint(`DEV: CAN'T SPAWN ${kind} — no valid spot (room is full).`);
-    return null;
+    return;
   }
   item.pos = { x: spot.x, z: spot.z };
   if (spot.rot !== undefined) item.rot = spot.rot;
   if (spot.mountParent !== undefined) item.mountParent = spot.mountParent;
+  if (kind === 'charging-dock') leaveDockEmpty(item.id);
   commitSpawn(world, item);
-  showHint(`DEV: spawned ${item.id} at (${item.pos.x}, ${item.pos.z}) — synced to the room (E4).`);
-  return item.id;
+  showHint(kind === 'charging-dock' ? 'DEV: 🔌 a charging dock is in the room. Click it to have it build a robot.'
+    : `DEV: spawned ${item.id} at (${item.pos.x}, ${item.pos.z}) — synced to the room (E4).`);
 }
 
-// ── BUILDING: materials and robots for new modules ───────────────────────────
+// ── BUILDING: materials for new modules and robots ───────────────────────────
 
 /** How many of one material a press puts in the room. */
 const MATERIAL_BUNDLE = 8;
@@ -477,55 +476,18 @@ function addBuildingMaterials(kind?: MaterialKind): void {
     return;
   }
   const short = stillShort(readRoomBuilds());
-  const more = kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : anyMaterials(short) ? short : moduleBill();
+  putInRoom(kind ? { ...noMaterials(), [kind]: MATERIAL_BUNDLE } : anyMaterials(short) ? short : moduleBill());
+}
+
+function putInRoom(more: Materials): void {
   addMaterials(more);
   showHint(`DEV: 🏗️ ${materialList(more)} put in this room.`);
-}
-
-/** 🔌 One more robot, at the charging dock here that has the fewest of those with
- *  room in their line, or at a new one of its own. False where there is no place. */
-function addRobot(config: RobotConfig): boolean {
-  const world = getWorld();
-  const docks = [...robotsAt(FURNITURE.filter((i) => i.kind === 'charging-dock').map((i) => i.id))]
-    .filter(([id, robots]) => robots.length < MAX_AT_DOCK && world?.lineTakesMore(id))
-    .sort(([, a], [, b]) => a.length - b.length);
-  if (world?.isPlayerActive() && docks.length > 0) return addRobotAt(docks[0][0], config) !== null;
-  const dockId = spawnFurniture('charging-dock');
-  if (dockId) writeRobotConfig(dockId, config);
-  return !!dockId;
-}
-
-/** 🤖 A robot that serves drinks, until it is set to something else. */
-function addServingRobot(): void {
-  if (addRobot({ routine: 'serve' })) showHint('DEV: 🤖 a robot joined this room. Pick what it does at its charging dock.');
-}
-
-/** 🤖 A robot that builds modules. */
-function addConstructionRobot(): void {
-  if (!addRobot({ routine: 'build' })) return;
-  showHint('DEV: 🤖 a construction robot joined this room. It works on any module being built or taken apart from here.');
 }
 
 function finishBuildStep(): void {
   showHint(skipBuildStep()
     ? 'DEV: ⏩ step finished. What it was short of is in the room too.'
     : 'DEV: the construction robots have nothing to do in this room.');
-}
-
-/** ⛏️ A robot that digs ore, aboard a ship. */
-function addMiningRobot(): void {
-  if (!isShipReady()) {
-    showHint('DEV: mining robots work from a ship: board one first.');
-    return;
-  }
-  if (!addRobot({ routine: 'dig' })) return;
-  showHint('DEV: ⛏️ a mining robot came aboard. It digs while the ship is where there is ore.');
-}
-
-/** 📦 A robot that loads ferries. */
-function addLoaderRobot(): void {
-  if (!addRobot({ routine: 'load' })) return;
-  showHint('DEV: 📦 a loader robot joined this room. It loads ferries at a gate with AUTO-DOCK FERRIES.');
 }
 
 function skipHourOfDigging(): void {
@@ -729,6 +691,7 @@ function placeFromInventory(index: number, kind: FurnitureKind): void {
   item.pos = { x: spot.x, z: spot.z };
   if (spot.rot !== undefined) item.rot = spot.rot;
   if (spot.mountParent !== undefined) item.mountParent = spot.mountParent;
+  if (taken.empty) leaveDockEmpty(item.id);
   commitSpawn(world, item);
   showHint(`DEV: placed ${item.id} from room inventory at (${item.pos.x}, ${item.pos.z}).`);
 }
@@ -1141,11 +1104,15 @@ function buildPanel(): HTMLDivElement {
       case 'provision-station': void provisionStation(); break;
       case 'toggle-vestibule': void toggleVestibule(); break;
       case 'add-material': addBuildingMaterials(btn.dataset.kind as MaterialKind | undefined); break;
-      case 'add-build-robot': addConstructionRobot(); break;
-      case 'add-robot': addServingRobot(); break;
+      case 'add-robot-parts':
+        if (getWorld()?.isPlayerActive()) putInRoom(ROBOT.takes);
+        else showHint('DEV: enter the room first.');
+        break;
       case 'skip-build-step': finishBuildStep(); break;
-      case 'add-mining-robot': addMiningRobot(); break;
-      case 'add-loader-robot': addLoaderRobot(); break;
+      case 'skip-robot-build':
+        showHint(skipRobotBuild() ? 'DEV: ⏩ the robot is built.' : 'DEV: no robot is being built in this room.');
+        refreshBuildRows();
+        break;
       case 'skip-dig-hour': skipHourOfDigging(); break;
       case 'add-ice': void addIce(); break;
       case 'fill-tanks': fillTanks(); break;
@@ -1209,7 +1176,7 @@ function refreshInventoryRows(): void {
   }
   holder.innerHTML = entries.map((entry, i) => `
     <div style="${ROW_STYLE}">
-      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${entry.kind.toUpperCase()}${
+      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${entry.kind.toUpperCase()}${entry.kind === 'charging-dock' && !entry.empty ? ', WITH ITS ROBOT' : ''}${
         entry.storedAt > 0
           ? ` <span style="color:rgba(255,179,0,0.4);">· ${new Date(entry.storedAt).toLocaleTimeString()}</span>`
           : ''
@@ -1272,7 +1239,8 @@ const countOf = (n: number): string => `<span style="color:rgba(255,179,0,0.5);"
 const rowOf = (label: string, button: string): string => `<div style="${ROW_STYLE}"><span>${label}</span>${button}</div>`;
 
 /** 🏗️ Rebuild the BUILDING rows: the room's materials (what a build has set
- *  aside too), its construction robots, and the step under way. */
+ *  aside too), its construction robots, the step under way, 🔧 and the robots
+ *  that are being built. */
 function refreshBuildRows(): void {
   const host = panel?.querySelector<HTMLElement>('#dev-build-rows');
   if (!host) return;
@@ -1280,6 +1248,7 @@ function refreshBuildRows(): void {
   const open = builds.find((b) => b.state !== 'built');
   const short = stillShort({ builds, stock });
   const all = anyMaterials(short) ? short : moduleBill();
+  const inBuild = [...robotsAt(FURNITURE.filter((i) => i.kind === 'charging-dock').map((i) => i.id)).values()].flat().filter(isBeingBuilt).length;
   host.innerHTML = [
     ...MATERIALS.map((m) => rowOf(
       `${m.icon} ${m.many.toUpperCase()} ${countOf(stock[m.kind])}`,
@@ -1290,38 +1259,26 @@ function refreshBuildRows(): void {
       `<button type="button" data-dev-action="add-material" title="${materialList(all)}" style="${BTN_STYLE}">+1 SET</button>`,
     ),
     rowOf(
-      '🤖 ROBOT, FOR ANY JOB',
-      `<button type="button" data-dev-action="add-robot" title="It charges at a dock here if there is one with room in line, or else comes with one of its own. Pick what it does at the dock." style="${BTN_STYLE}">+1</button>`,
+      '🤖 ALL FOR ONE ROBOT',
+      `<button type="button" data-dev-action="add-robot-parts" title="${materialList(ROBOT.takes)}. A charging dock builds it: click one" style="${BTN_STYLE}">+1 SET</button>`,
     ),
-    rowOf(
-      `🤖 CONSTRUCTION ROBOT ${countOf(robots.length)}`,
-      `<button type="button" data-dev-action="add-build-robot" title="A robot set to Construction, at a charging dock here if there is one with room" style="${BTN_STYLE}">+1</button>`,
-    ),
+    ...(inBuild > 0 ? [rowOf(`⏩ FINISH ${inBuild === 1 ? 'THE ROBOT' : `${inBuild} ROBOTS`}`, `<button type="button" data-dev-action="skip-robot-build" style="${BTN_STYLE}">FINISH</button>`)] : []),
+    rowOf(`🏗️ CONSTRUCTION ROBOTS ${countOf(robots.length)}`, ''),
     open
       ? rowOf(`⏩ FINISH ${stepName(open.record.kind, open.progress.step)}`, `<button type="button" data-dev-action="skip-build-step" style="${BTN_STYLE}">FINISH</button>`)
       : rowOf('<span style="color:rgba(255,179,0,0.4);">nothing being built: a free door\'s computer › START BUILDING</span>', ''),
   ].join('');
 }
 
-/** ⛏️ Rebuild the MINING rows: the robots that dig from this ship and an hour
- *  going by for them, 🧊 the ice in the player's pack, ⛽ and what is in the
- *  tanks. Only when they say something new: a ship flown by hand burns fuel all
- *  the time. */
+/** ⛏️ Rebuild the MINING rows: an hour going by for the robots that dig from
+ *  this ship, 🧊 the ice in the player's pack, ⛽ and what is in the tanks. Only
+ *  when they say something new: a ship flown by hand burns fuel all the time. */
 let digRows = '';
 function refreshDigRows(): void {
   const host = panel?.querySelector<HTMLElement>('#dev-dig-rows');
   if (!host) return;
-  const robots = Object.values(digNow()?.book.robots ?? {}).filter((r) => r.works);
   const { fuel, capacity } = tanksHere();
   const rows = [
-    rowOf(
-      `⛏️ MINING ROBOT ${countOf(robots.length)}`,
-      `<button type="button" data-dev-action="add-mining-robot" title="A robot set to Mining, at a charging dock here if there is one with room" style="${BTN_STYLE}">+1</button>`,
-    ),
-    rowOf(
-      `📦 LOADER ROBOT ${countOf(loadersHere())}`,
-      `<button type="button" data-dev-action="add-loader-robot" title="A robot set to Loader, in the module with a gate for ferries, at a charging dock there if there is one with room" style="${BTN_STYLE}">+1</button>`,
-    ),
     rowOf(
       robotsDigging().size > 0 ? '⏩ AN HOUR OF DIGGING' : `<span style="color:rgba(255,179,0,0.4);">none is digging: they do ${whereToDig()}</span>`,
       robotsDigging().size > 0 ? `<button type="button" data-dev-action="skip-dig-hour" style="${BTN_STYLE}">SKIP</button>` : '',

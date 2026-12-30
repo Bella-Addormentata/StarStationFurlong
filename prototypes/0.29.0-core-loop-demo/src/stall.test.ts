@@ -40,7 +40,7 @@ describe('what can be bought at a crate', () => {
 
   it('is in crates and gas cans that stand here for anybody, and are not for a friend, on their way, or what somebody left', () => {
     const label: CrateLabel = { by: { key: 'ann', name: 'Ann' }, at: 1, opens: [] };
-    const crate = (over: Partial<CrateLabel> = {}, id = 'crate-1', stands = true) => isStock({ id, stands, label: { ...label, ...over } });
+    const crate = (over: Partial<CrateLabel> = {}, id = 'crate-1', stands = true) => isStock({ id, stands, label: { ...label, ...over }, ore: noOre() });
     expect([crate(), crate({ opens: 'all' }), crate({}, 'can-1')]).toEqual([true, true, true]);
     expect([crate({ opens: [{ key: 'bo', name: 'Bo' }] }), crate({ to: { station: 'moon', room: 'moon', name: 'Moon', at: 2 } }), crate({ left: true }), crate({}, 'crate-1', false), crate({}, 'can-1', false), crate({}, 'sack-1')]).toEqual([false, false, false, false, false, false]);
   });

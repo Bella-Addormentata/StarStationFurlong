@@ -32,7 +32,8 @@
  * racks marked OUT, as many as it can fill.
  *
  * All of it works on any two docs, not on those that are bound: the background program does it too.
- * Pinned by loaderDoc.test.ts, and with several computers that lose touch by loaderRandom.test.ts.
+ * Pinned by loaderDoc.test.ts, and with several computers that lose touch by loaderRandom.test.ts and
+ * loaderHubRandom.test.ts.
  */
 
 import type * as Y from 'yjs';
@@ -268,7 +269,9 @@ export function loaderLook(view: LoaderView): LoaderLook {
   // 1. What is on its way is set down, or goes back.
   for (const side of sides) {
     for (const haul of haulsIn(side.from.doc)) {
-      if (haul.to !== side.to.room || haul.over) continue;
+      if (haul.to !== side.to.room) continue;
+      if (haul.over === 'off' && isOnAgain(side.from.doc, haul)) return step(side.in, `on ${haul.id} ${haul.at}`, () => goOn(side.from.doc, haul));
+      if (haul.over) continue;
       const { id, at, as } = haul;
       if (movesOf(side.to.doc).has(as)) return step(side.in, `over ${id} ${at}`, () => end(side.from, haul, 'there'));
       // (Somebody else picked it up in that moment, and has the last word on it.)
@@ -372,10 +375,14 @@ function takeAway(doc: Y.Doc, id: string, at: number): void {
   });
 }
 
+/** What a crate will be called in the room that a robot brings it to: the same whoever asks. (And by
+ *  the move alone: several computers may have set it down here, each of them that one time.) */
+const nextName = ({ room, doc }: Side, id: string): string => `crate-${hash53(JSON.stringify([room, id, lastMoveOf(doc, id)]))}`;
+
 function takeUp(from: Side, to: Side, { id, label: was, ore }: Lot, haul: Omit<Haul, 'to' | 'as' | 'ore' | 'was'>, who: Named): void {
   const { doc } = from;
   doc.transact(() => {
-    const as = `crate-${hash53(JSON.stringify([from.room, id, movesOf(doc).get(id) ?? null]))}`;
+    const as = nextName(from, id);
     haulsOf(doc).set(id, { ...haul, to: to.room, as, ore, was: doc.getMap('furniture').get(id) } satisfies Haul);
     takeAway(doc, id, haul.at);
     const { out } = countOf(doc, id, OUT);
@@ -406,11 +413,31 @@ function put({ room, doc }: Side, yard: Yard, { at, as, racks, label, pays }: Ha
   });
 }
 
+/** What a robot took out of a crate for this haul goes down as that, if it doesn't yet. (Nothing else
+ *  that robots took out of it is still out.) */
+function takeOut(doc: Y.Doc, id: string, { ore }: Pick<Haul, 'ore'>): void {
+  const { out } = countOf(doc, id, OUT);
+  if (oreTotal(lessOre(ore, out)) > 0) cratesOf(doc).set(`pack:${id}:${OUT}`, { in: noOre(), out: moreOre(out, lessOre(ore, out)), by: '' });
+}
+
+/** One that somebody else had picked up, as this room had it for a moment, while another computer had a
+ *  robot take it up again: that one has the last word on it by now, so the haul isn't over. (Unless
+ *  whoever it was has what was in it.) */
+function isOnAgain(doc: Y.Doc, { id, ore: had }: Haul & { id: string }): boolean {
+  if (lastMoveOf(doc, id)?.pack !== OUT || doc.getMap('furniture').has(id)) return false;
+  const { ore, owes } = cratesIn(doc).find((crate) => crate.id === id) ?? { ore: noOre(), owes: noOre() };
+  return oreTotal(had) === 0 || oreTotal(leastOre(had, lessOre(moreOre(ore, countOf(doc, id, OUT).out), owes))) > 0;
+}
+const goOn = (doc: Y.Doc, { id, over: _over, ...haul }: Haul & { id: string }): void => doc.transact(() => {
+  haulsOf(doc).set(id, haul satisfies Haul);
+  takeOut(doc, id, haul);
+});
+
 /** The haul is over, one way or the other. */
 function end({ doc }: Side, { id, ...haul }: Haul & { id: string }, over: NonNullable<Haul['over']>): void {
   doc.transact(() => {
     haulsOf(doc).set(id, { ...haul, over });
-    if (over === 'there') return;
+    if (over === 'there') return takeOut(doc, id, haul);
     // Nobody took it out of the crate after all.
     const { out } = countOf(doc, id, OUT);
     cratesOf(doc).set(`pack:${id}:${OUT}`, { in: noOre(), out: lessOre(out, haul.ore), by: '' });

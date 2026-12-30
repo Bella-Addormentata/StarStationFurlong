@@ -10,7 +10,7 @@ import { ARMS_UNITS, JACK, armsWords, cargo } from './arms';
 import type { Held } from './arms';
 import type { NotDown, Stays } from './armsHere';
 import { cargoList } from './cargo';
-import { MAX_CRATES } from './crates';
+import { MAX_CRATES, boxOf } from './crates';
 import { goesTo } from './freight';
 import type { FurnitureKind } from './furniture';
 import { fluidList } from './gasCan';
@@ -42,6 +42,7 @@ export const staysWords = (why: Stays): string => ({
   'not yours': 'Only who may edit this room can pick up its furniture.',
   drawers: 'There is something in a drawer under that bed, so it stays here.',
   crates: 'There is something in that rack. Take that out first.',
+  making: 'Somebody is making something at that bench, so it stays here.',
   last: 'Something has to stay in every room, and here it is this one.',
   'in use': 'Somebody is sitting there.',
   route: 'The route of this ship needs that aboard. Stop the route at the helm first.',
@@ -75,7 +76,7 @@ export function noSeatWords(held: Held, what: string): string {
 function carriedWords(held: Held): string {
   const { ore, label } = held.crate ?? {};
   const to = label && goesTo(label);
-  return armsWords(held) + (ore && oreTotal(ore) > 0 ? ` with ${(held.kind === 'gas-can' ? fluidList : cargoList)(ore)}` : '') + (to ? ` for ${esc(to.name)}` : '');
+  return armsWords(held) + (ore && oreTotal(ore) > 0 && !boxOf(held.crate!) ? ` with ${(held.kind === 'gas-can' ? fluidList : cargoList)(ore)}` : '') + (to ? ` for ${esc(to.name)}` : '');
 }
 
 /** What a player has with them, and how. (HTML.) */

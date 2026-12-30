@@ -49,7 +49,8 @@
  *
  * ⛏️ In that session it also keeps the book of the ferry's mining robots, and has
  * them empty their hoppers (robotDigDoc.ts, hoppers.ts), which the game of anybody
- * aboard does otherwise.
+ * aboard does otherwise. 🔧 So it does with the robots that are being built aboard:
+ * they are ready in time (robotDoc.ts finishRobotsIn).
  *
  * ─── Docking from the station side ───────────────────────────────────────────
  *
@@ -233,6 +234,7 @@ import {
   type ShipRoute,
 } from './shipRoute';
 import { tendRobotDigIn } from './robotDigDoc';
+import { finishRobotsIn } from './robotDoc';
 import { ROOM_SESSION_OPEN_MS } from './roomSession';
 import { castOffHoldIn } from './shipDoc';
 import { rememberMovesIn, roomDocLockedByMove } from './stationMove';
@@ -1313,7 +1315,7 @@ export interface GateKeeperDeps {
   /** ⛏️ At which of the places with ore this room's module is, by the location id, if it is an
    *  outpost (outpost.ts). Default: wherever a route says. */
   site?: (now: number) => string | null;
-  /** ⛏️ Keep the book of this room's own mining robots, where no game does that. Default: one does. */
+  /** ⛏️🔧 Keep the records of this room's own robots, where no game does that. Default: one does. */
   tendMiners?: (now: number) => void;
   /** Default: no longer than a game's keeper. */
   later?: () => GateKeeperLater;
@@ -1785,8 +1787,8 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     });
   };
 
-  /** ⛏️ The book of the ferry's mining robots, and what they put in its crates: is there something to
-   *  write of that? Whoever is aboard does it first. */
+  /** ⛏️ The book of the ferry's mining robots, and what they put in its crates, 🔧 and the robots there
+   *  that are ready now: is there something to write of that? Whoever is aboard does it first. */
   const mine = (w: Watch, session: FerrySession, { view: { route, flight: f, old, towing } }: FerryLook, now: number): boolean => {
     if (old || towing) return false;
     const what = JSON.stringify([route.startedAt, f.legSeq, f.status]);
@@ -1795,7 +1797,7 @@ export function createGateKeeper(deps: GateKeeperDeps): GateKeeper {
     const { doc } = session;
     const stay = digStayOf(route, f);
     const since = Y.encodeStateVector(doc);
-    const wrote = [tendRobotDigIn(doc, stay, now), emptyHoppers(doc, now) && (tendRobotDigIn(doc, stay, now), true)].some(Boolean);
+    const wrote = [finishRobotsIn(doc, now), tendRobotDigIn(doc, stay, now), emptyHoppers(doc, now) && (tendRobotDigIn(doc, stay, now), true)].some(Boolean);
     if (!wrote) return false;
     w.busy = true;
     const gen = generation;

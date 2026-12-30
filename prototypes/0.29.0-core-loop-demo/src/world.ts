@@ -76,14 +76,15 @@ import { noOre } from "./ore";
 import type { Doing } from "./robotDig";
 import { diggerAt } from "./robotDigDoc";
 import { minerLine } from "./robotDigPanel";
-import { readRobotConfig, robotsAt, subscribeRobot } from "./robotDoc";
-import { DockLines } from "./dockLine";
+import { isBeingBuilt, madeOf, readRobotConfig, readyAt, robotsAt, subscribeRobot } from "./robotDoc";
+import { RobotSite, SITE_HALF } from "./robotSite";
+import { DockLines, lineWay, siteSpot, type LineFloor } from "./dockLine";
 import { dockFloor } from "./dockFloor";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import {
-  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, isVatBuild, jobIdOf, onHull, percentDone, stepsDone, vatOf,
-  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type ModuleBuild, type VatBuild,
+  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, isMakeBuild, isVatBuild, jobIdOf, onHull, percentDone, stepsDone, vatOf,
+  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type MakeBuild, type ModuleBuild, type VatBuild,
 } from "./moduleBuild";
 import { doorsHeld, inHand, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView, hullSite, moduleSite } from "./moduleBuildView";
@@ -346,7 +347,7 @@ import { isMarkedOut, racksChanged } from "./warehouseDoc";
 import { createMachineRackUI } from "./machineRackUI";
 import { asBay, highOf, isRack } from "./racks";
 import { bayWith, emptySlots, freeBays } from "./racksHere";
-import { spotFacingPlayer } from "./spawnSpot";
+import { spotFacingPlayer, spotNear } from "./spawnSpot";
 import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -376,6 +377,9 @@ import { isOfficialRoom } from "./defaultStation";
 import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
 import { createVatSiteUI } from "./vatSiteUI";
+import { createBenchUI, type BenchUIDeps } from "./benchUI";
+import { boxedName, type BenchKind } from "./benchRecipes";
+import { showBenches } from "./workbenchBuild";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
@@ -4838,7 +4842,8 @@ export class World {
       const dock = item.kind === "charging-dock" ? this.furnitureGroups.get(item.id) : undefined;
       if (dock) showDockMount(dock);
     }
-    const inLine = this.dockLines.standing(this.robots);
+    for (const site of this.robotSites.values()) site.update(deltaTime);
+    const inLine = [...this.dockLines.standing(this.robots), ...[...this.robotSites.values()].map(({ at }) => at)];
     for (const bot of this.robots.values()) {
       bot.setAvatars(avatars);
       bot.setInLine(inLine);
@@ -6978,11 +6983,6 @@ export class World {
     this.reconcileRobots(this.computeRobotPatrol());
   }
 
-  /** 🔌 Has the line at this charging dock the floor for one more robot? */
-  public lineTakesMore(dockId: string): boolean {
-    return this.dockLines.takesMore(dockId, dockFloor(), this.robots);
-  }
-
   /** 🤖 The robot patrol route from the room's CURRENT CONTENTS alone — never
    *  the theme (no room types: a mechanic may not key off the visual setting).
    *  A pool in the room runs the pool route (pool PRESENCE, like
@@ -7019,6 +7019,7 @@ export class World {
     if (this.robotsPatrol !== waiterPatrol) {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
+      this.clearSites();
       this.pilotSpeech.clear(); // 🚀 fresh robots, fresh announcements
       this.minersSaid.clear();
       this.robotsPatrol = waiterPatrol;
@@ -7030,13 +7031,16 @@ export class World {
     if (!waiterPatrol) {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
+      this.clearSites();
       return;
     }
     const docks = FURNITURE.filter((i) => i.kind === "charging-dock");
     // 🤖 Robots come ONLY from placed charging-docks (owner request): the one
     // that came with each, and 🔌 those that share it (robotDoc.ts). NONE when
     // the room has no dock.
-    const at = robotsAt(docks.map((d) => d.id));
+    // 🔧 One that is being built still is a site beside the line (reconcileSites).
+    const all = robotsAt(docks.map((d) => d.id));
+    const at = new Map([...all].map(([dock, robots]) => [dock, robots.filter((id) => !isBeingBuilt(id))]));
     const wanted = new Set([...at.values()].flat());
     // Dispose robots that are gone, or whose dock is.
     for (const [key, bot] of [...this.robots]) {
@@ -7050,8 +7054,17 @@ export class World {
     this.dockLines.layOut(floor, this.robots);
     // Spawn missing robots, each at its place in line at its dock: a moved or
     // turned dock has them walk over. A robot that changed docks walks too.
+    const ready: string[] = [];
     for (const key of wanted) {
       if (this.robots.has(key)) continue;
+      const site = this.robotSites.get(key);
+      if (site) {
+        // 🔧 One that was built before our eyes walks over from there.
+        this.robots.set(key, site.finish());
+        this.robotSites.delete(key);
+        ready.push(key);
+        continue;
+      }
       this.dockLines.begin(key);
       const berth = this.dockLines.berthOf(key)!;
       this.robots.set(key, new PoolWaiter(this.scene, waiterPatrol, berth));
@@ -7061,6 +7074,47 @@ export class World {
     }
     this.dockLines.step(this.robots);
     this.applyRobotRoutines();
+    this.reconcileSites(docks, all, waiterPatrol, floor);
+    for (const key of ready) {
+      const { x, z } = this.robots.get(key)!.getPosition();
+      this.robotSay(`robotsay:${key}`, readRobotConfig(key) ? "Ready. Off to work." : "Ready. What can I do for you?", x, z);
+    }
+  }
+
+  /** 🔧 The robot that each dock is putting together, by its name: the one that it began on first. */
+  private robotSites = new Map<string, RobotSite>();
+
+  private reconcileSites(docks: readonly FurnitureItem[], at: ReadonlyMap<string, readonly string[]>, patrol: Array<[number, number]>, floor: LineFloor): void {
+    const on = new Set<string>();
+    for (const { id, pos: { x, z }, rot } of docks) {
+      const robots = at.get(id)!;
+      const [first] = robots.flatMap((key) => {
+        const made = madeOf(key);
+        return made && !made.done ? [{ key, when: { begins: made.at, ready: readyAt(made) } }] : [];
+      }).sort((a, b) => a.when.begins - b.when.begins);
+      if (!first) continue;
+      const spot = siteSpot({ id, x, z, rot }, robots.length, SITE_HALF, floor);
+      if (!spot) continue;
+      on.add(first.key);
+      const old = this.robotSites.get(first.key);
+      if (old && Math.hypot(old.at.x - spot.x, old.at.z - spot.z) < 0.01) {
+        old.when = first.when;
+        continue;
+      }
+      old?.dispose();
+      const way = lineWay(rot);
+      this.robotSites.set(first.key, new RobotSite(this.scene, new PoolWaiter(this.scene, patrol, spot), spot, Math.atan2(way.x, way.z), { x, z }, first.when));
+    }
+    for (const [key, site] of [...this.robotSites]) {
+      if (on.has(key)) continue;
+      site.dispose();
+      this.robotSites.delete(key);
+    }
+  }
+
+  private clearSites(): void {
+    for (const site of this.robotSites.values()) site.dispose();
+    this.robotSites.clear();
   }
 
   /** 🤖💬 THE robot-speech seam: overhead bubble + speaker voice, together.
@@ -7338,6 +7392,7 @@ export class World {
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
     this.vatJob = room.builds.find(isVatBuild) ?? null;
     showVatSite(this.vatJob);
+    showBenches(room.builds.filter(isMakeBuild));
     this.refreshLengthSite();
     this.refreshOutside(room.builds.filter(isHullBuild));
     this.refreshUnderside();
@@ -7436,6 +7491,7 @@ export class World {
   private showInsides(doors: ReadonlySet<string>, shown: boolean): void {
     for (const m of [this.platformGrid?.material as THREE.Material | undefined, this.particleMat]) if (m) m.visible = shown;
     for (const bot of this.robots.values()) bot.group.visible = shown;
+    for (const site of this.robotSites.values()) site.visible = shown;
     if (!shown) for (const { rig } of this.remotePlayers.values()) rig.masterGroup.visible = false; // shown again each frame
     for (const [id, group] of this.dockingSystem?.getDoorGroups() ?? []) if (doors.has(id)) group.visible = shown;
   }
@@ -7576,10 +7632,37 @@ export class World {
     return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
   }
 
+  /** 🛠️ And at a bench that something is made at: at its ends, or behind it, as its front is for
+   *  whoever makes it. */
+  private benchPost({ bench }: MakeBuild, slot: number): RobotPost | null {
+    const item = FURNITURE.find(({ id }) => id === bench);
+    const size = item && FURNITURE_DEFS[item.kind].footprint;
+    if (!item || !size) return null;
+    const { pos, rot } = item;
+    const [wide, deep] = [size.w / 2 + World.PILOT_HELM_SIDESTEP, size.d / 2 + World.PILOT_HELM_SIDESTEP];
+    const sides = ([[wide, 0], [-wide, 0], [0, deep], [0, -deep]] as const).flatMap(([x, z]) => {
+      const by = rotXZ(x, z, rot);
+      const cell = nearestWalkableCell(pos.x + by.x, pos.z + by.z, 1);
+      return cell ? [{ x: cell.x, z: cell.z, faceAngle: Math.atan2(pos.x - cell.x, pos.z - cell.z) }] : [];
+    });
+    return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
+  }
+
+  /** 🛠️ What a player needs at a bench (benchUI.ts). */
+  private atBench(itemId: string, kind: BenchKind): BenchUIDeps {
+    return {
+      itemId, kind,
+      editsRoom: () => canEditRoom().ok,
+      find: (item) => spotNear(this, item, findDevice(itemId)?.front),
+      blocked: (job) => this.dockingSystem?.buildBlocker(job) ?? null,
+    };
+  }
+
   /** 🏗️ Where the `slot`th robot at work on this stands. */
   private postOn(build: ModuleBuild, slot: number): RobotPost | null {
     if (isHullBuild(build)) return this.outsidePost(inHand(build.record), slot);
     if (isVatBuild(build)) return this.vatPost(build.record, slot);
+    if (isMakeBuild(build)) return this.benchPost(build.record, slot);
     const base = isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
     return base && this.workPost(base, slot);
   }
@@ -8614,6 +8697,8 @@ export class World {
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
+        around: this.around,
+        unpacked: (kind) => deviceFocus.releaseThen(() => showHint(`🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
       }));
       return;
     }
@@ -8642,6 +8727,11 @@ export class World {
       return;
     }
 
+    if (device.kind === "workbench") {
+      deviceFocus.beginFocus(this.player, device, createBenchUI(this.atBench(deviceId, "workbench")));
+      return;
+    }
+
     if (device.kind === "workshop") {
       // 🏭 Worked on its own screen, like the cashier.
       const group = this.furnitureGroups.get(deviceId);
@@ -8650,6 +8740,8 @@ export class World {
         screen: machineScreenOf(group),
         machine: workshopHandleOf(group),
         left: cargoLeft,
+        editsRoom: () => canEditRoom().ok,
+        bench: this.atBench(deviceId, "workshop"),
       }));
       return;
     }
@@ -8769,6 +8861,7 @@ export class World {
         buildVat: clonesCost() ? () => this.buildVat() : undefined,
         loads: () => this.loadsHere(),
         roomInLine: () => this.dockLines.room(deviceId),
+        lineTakes: (more) => this.dockLines.takes(deviceId, more, dockFloor(), this.robots),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
@@ -9160,6 +9253,8 @@ export class World {
   private initializeDockingPorts() {
     this.dockingSystem = new DoorDockingPortSystem(this.platformGroup);
     this.dockingSystem.buildPorts();
+    // 🛠️ What is made at a bench is put down beside it.
+    this.dockingSystem.boxSpot = (bench) => (item) => spotNear(this, item, findDevice(bench)?.front);
     // 🚪 #159: the hull opens behind a door as its leaves part, follows its
     // frame when that moves, and heals once the leaves have shut or the door
     // is gone — see collectHullDoorOpenings.

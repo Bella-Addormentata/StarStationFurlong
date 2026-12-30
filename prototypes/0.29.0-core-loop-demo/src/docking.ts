@@ -157,7 +157,7 @@ import {
 // 🏗️ A new module is built at a door step by step, by the room's robots, and
 // 🔧 taken apart there again; ↔️ this one they make longer or shorter, and
 // 🛢️ ☀️ put fuel tanks and solar panels on its outside.
-import { CANCEL_WORDS, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, isVatBuild, jobIdOf, onHull, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
+import { CANCEL_WORDS, atBench, atDoor, atEnd, busyWith, holdText, isDoorBuild, isLengthBuild, isMakeBuild, isVatBuild, jobIdOf, onHull, type DoorBuild, type ModuleBuildRecord } from "./moduleBuild";
 import type { DisassemblyCandidate } from "./disassembly";
 import { endTakingApart, modulesToTakeApart, startTakingApart, stillJoined, takenApartFrom } from "./disassemblyDoc";
 import { atItsLongest, changedModule, endLengthJob, endName, stillThatSize } from "./moduleLengthDoc";
@@ -168,6 +168,8 @@ import type { HullPicks } from "./hullFittingSection";
 import { hullGhosts } from "./hullGhosts";
 import { endHullJob, fittingInWay, fittingsToBe, wallTaken } from "./hullJob";
 import { endVatJob } from "./vatJob";
+import { callOffMake, endMake, mayCallOff } from "./benchHere";
+import type { FindSpot } from "./cratesHere";
 import { panelReach } from "./hullPanel";
 import { PANEL_SECTION_HTML, PanelSection } from "./hullPanelSection";
 import { tanksReach } from "./hullTank";
@@ -186,6 +188,7 @@ import {
   doorsHeld,
   finishModuleBuild,
   lengthBuild,
+  makeBuilds,
   readRoomBuilds,
   startModuleBuild,
   hullBuilds,
@@ -3186,19 +3189,24 @@ export class DoorDockingPortSystem {
   }
 
   /** 🏗️ May this player call a job off? Whoever may build at its door, or
-   *  for one on the room's own module, change the room. */
+   *  for one on the room's own module, change the room, or whoever makes
+   *  something at a bench. */
   public mayCancelBuild(job: string): boolean {
     const record = readRoomBuilds().builds.find((b) => jobIdOf(b.record) === job)?.record;
+    if (record && atBench(record)) return mayCallOff(record, canEditRoom().ok);
     return !!record && (atDoor(record) ? this.canConstruct(record.doorId) : canEditRoom().ok);
   }
 
   /** 🏗️ Call a job off (its door's panel, or the BUILD app): the materials
    *  stay in the room, and the connection's parts go back to whoever started
-   *  a new module (settleCalledOff). */
+   *  a new module (settleCalledOff). What something at a bench is made of
+   *  comes out in a crate of whose it is. */
   public cancelBuild(job: string): void {
     if (!this.mayCancelBuild(job)) return;
     this.pressedOnce = null;
-    cancelModuleBuild(job);
+    const make = makeBuilds().find(({ record }) => jobIdOf(record) === job)?.record;
+    if (make) callOffMake(make, this.boxSpot?.(make.bench) ?? (() => null));
+    else cancelModuleBuild(job);
     this.settleCalledOff();
   }
 
@@ -3242,6 +3250,9 @@ export class DoorDockingPortSystem {
     this.settleCalledOff();
   }
 
+  /** 🛠️ Where the box of something that was made at a bench goes (world.ts). */
+  public boxSpot: ((bench: string) => FindSpot) | null = null;
+
   /** Why what a finished job was for can't happen yet, or null once it has. */
   private endBuild(job: ModuleBuildRecord): string | null {
     switch (job.kind) {
@@ -3254,6 +3265,7 @@ export class DoorDockingPortSystem {
       case "panels":
       case "panelsOff": return this.moduleRefusal() ?? endHullJob(this.roomNow(), job);
       case "vat": return canEditRoom().ok ? endVatJob(job) : "that takes someone who may change this room";
+      case "make": return this.boxSpot ? endMake(job, this.boxSpot(job.bench)) : "this room is still coming in";
     }
   }
 
@@ -3418,7 +3430,7 @@ export class DoorDockingPortSystem {
     show("docking-build-needs", placing, "flex");
     show("docking-build-box", !!build, "flex");
     show("docking-apart-box", !!module, "flex");
-    this.ownLength.render(room, canEditRoom().ok && room.builds.every((b) => isDoorBuild(b) || isVatBuild(b)), paint);
+    this.ownLength.render(room, canEditRoom().ok && room.builds.every((b) => isDoorBuild(b) || isVatBuild(b) || isMakeBuild(b)), paint);
     for (const own of [this.ownTanks, this.ownPanels]) own.render(room, canEditRoom().ok && !room.builds.some(isLengthBuild), paint);
     // 🔭 The view stays pulled back on the module they work on, as it was on
     // the placement ghost.

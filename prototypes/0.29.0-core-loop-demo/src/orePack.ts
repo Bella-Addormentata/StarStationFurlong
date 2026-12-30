@@ -469,6 +469,33 @@ export interface KnownOfPiece {
   count: CrateCount;
 }
 
+/** The next move of a pack, with its number, and all that it knows of by then. */
+function nextMove({ moved, moves }: Pick<Pack, 'moved' | 'moves'>, where: Pick<Move, 'room' | 'id' | 'put'>, known: KnownOfPiece): { move: Move; moves: Move[] } {
+  // (No player ever gets that far: whoever wrote it down there was somebody else.)
+  const last = known.last < 2 ** 40 ? known.last : 0;
+  // (Where a piece got to in the end is all that its room has to hear of.)
+  const before = moves.find((one) => one.room === where.room && one.id === where.id);
+  const after = known.after ?? before?.after;
+  const move = { ...where, n: Math.max(moved, last) + 1, ...(after && { after }) };
+  return { move, moves: [...moves.filter((one) => one !== before), move] };
+}
+
+/** 🛠️ Note that the player unpacks a machine out of its box, inside withPack: the box is gone, as if they had
+ *  picked it up, all that was in it is counted out of it, for good, and the machine stands there, as if they
+ *  had set it down. Both moves with the pack's own name, and the count of the box; or null when it can't be
+ *  kept. `known`: the room's own word, for either piece. */
+export function unpackBox(
+  box: Pick<Crate, 'id' | 'label' | 'ore'>, room: string, piece: Pick<Move, 'id' | 'put'>, known: (id: string) => (pack: string) => KnownOfPiece, along?: Along,
+): { pack: string; moves: Move[]; all: CrateCount; gave: Gave[] } | null {
+  const pack = read();
+  const [ofBox, ofPiece] = [known(box.id)(pack.id), known(piece.id)(pack.id)];
+  const gone = nextMove(pack, { room, id: box.id }, ofBox);
+  const there = nextMove({ moved: gone.move.n, moves: gone.moves }, { room, ...piece }, ofPiece);
+  if (there.moves.length > MAX_MOVES) return null;
+  const { so, all, gave } = crated(pack, box, room, 'out', box.ore, ofBox.count, there.moves, along);
+  return write({ ...so, moves: there.moves }) ? { pack: pack.id, moves: [gone.move, there.move], all, gave } : null;
+}
+
 /** ✋ Note that the player picks up `takes`, or, with null, that they set down what they have
  *  in their arms, inside withPack. 🛒 With a pallet jack by the handle it goes onto its forks,
  *  or comes off them, and the jack itself is let go once there is nothing on it. What is in
@@ -485,13 +512,7 @@ export function movePiece(
   const what = takes ?? jack?.load ?? held;
   if (!what || (takes && held && (!jack || jack.load || takes.kind === JACK))) return null;
   const room = known(pack.id);
-  // (No player ever gets that far: whoever wrote it down there was somebody else.)
-  const last = room.last < 2 ** 40 ? room.last : 0;
-  // (Where a piece got to in the end is all that its room has to hear of.)
-  const before = pack.moves.find((one) => one.room === where.room && one.id === where.id);
-  const after = room.after ?? before?.after;
-  const move = { ...where, n: Math.max(pack.moved, last) + 1, ...(after && { after }) };
-  const moves = [...pack.moves.filter((one) => one !== before), move];
+  const { move, moves } = nextMove(pack, where, room);
   if (moves.length > MAX_MOVES) return null;
   const { so, all, gave } = what.crate
     ? crated(pack, { id: move.id, label: where.put?.label ?? what.crate.label }, move.room, takes ? 'out' : 'in', what.crate.ore, room.count, moves, along)
@@ -550,6 +571,17 @@ export function spendOre(takes: OreCount, makes: Materials, roomId: string): boo
   const made = new Map(pack.made);
   if (roomId) made.set(roomId, addMaterialsTo(made.get(roomId) ?? noMaterials(), makes));
   return write({ ...pack, ore: lessOre(pack.ore, takes), made });
+}
+
+/** 🏭 The same for what goes into a crate in this room as it is made, building materials that are the
+ *  player's and not the room's. What moveCrated gives back; or null. */
+export function makeInto(
+  crate: Pick<Crate, 'id' | 'label'>, room: string, takes: OreCount, makes: Cargo, known: (pack: string) => CrateCount, along?: Along,
+): { pack: string; all: CrateCount; gave: Gave[] } | null {
+  const pack = read();
+  if (oreTotal(lessOre(takes, pack.ore)) > 0) return null;
+  const { so, ...counts } = crated(pack, crate, room, 'in', makes, known(pack.id), pack.moves, along);
+  return write({ ...so, ore: lessOre(so.ore, takes) }) ? { pack: pack.id, ...counts } : null;
 }
 
 /** 🧊 Take ice out, all of it or none, to melt in a room ('' for none that

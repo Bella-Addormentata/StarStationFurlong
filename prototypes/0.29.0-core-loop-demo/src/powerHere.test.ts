@@ -27,6 +27,8 @@ import { powerHere, powerNewsHere } from './powerHere';
 import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
 import { noMaterials } from './moduleBuild';
 import { oreOf } from './ore';
+import { ROBOT } from './recipes';
+import { bindRobotDoc, buildRobotAt, leaveDockEmpty, tendRobots } from './robotDoc';
 import { bindWaterDoc, noteMelted, noteTook } from './waterDoc';
 
 let doc: Y.Doc;
@@ -67,6 +69,21 @@ it('the station hears what its machines give of air and how many are in it, and 
   expect(powerHere().uses[0]).toEqual({ name: 'air for a crowd', count: 1, watts: 2250 });
   leaveAir();
   expect(powerHere().use).toBe(use);
+});
+
+it('🔧 a charging dock takes what one robot does for the one that it builds, and nothing for those that wait or while it has none', () => {
+  bindRobotDoc(doc);
+  leaveDockEmpty('d', 0);
+  addFurniture([{ id: 'd', kind: 'charging-dock', pos: { x: 0, z: 0 }, rot: 0, movable: true }]);
+  const robots = (): number => powerHere().uses.find(({ name }) => name === 'charging robot')?.count ?? 0;
+  const counts = [robots()];
+  for (let i = 0; i < 3; i++) buildRobotAt('d', { by: { key: 'ann', name: 'Ann' }, hours: ROBOT.hours, took: ROBOT.takes }, 0);
+  counts.push(robots());
+  for (const minute of [8, 16, 24]) {
+    tendRobots(minute * 60_000);
+    counts.push(robots());
+  }
+  expect(counts).toEqual([0, 1, 2, 3, 3]);
 });
 
 it('plants make air once their rack has water', () => {

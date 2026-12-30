@@ -11,7 +11,8 @@
  * between, with an end cap off, a module can be made longer or shorter, and
  * fuel tanks and solar panels can be put on its outside (hullTank.ts,
  * hullPanel.ts). moduleSize.ts has the sizes and what each job costs. And in
- * the room itself they build a clone vat (vatJob.ts).
+ * the room itself they build a clone vat (vatJob.ts), and help the players who
+ * make machines at a bench (benchHere.ts).
  *
  * A module goes up, or comes down, at a door of the room it hangs on, and the
  * job belongs to that room; its length and what is on its outside are changed
@@ -118,9 +119,10 @@ export interface BuildStepCost {
  *  - `longer`, `shorter`: the room's own module, at one of its ends;
  *  - `tanks`, `tanksOff`: fuel tanks on the outside of the room's own module;
  *  - `panels`, `panelsOff`: solar panels there;
- *  - `vat`: a clone vat in the room.
+ *  - `vat`: a clone vat in the room;
+ *  - `make`: what a player makes at a bench there, with their own hands, too.
  */
-export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff' | 'vat';
+export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff' | 'vat' | 'make';
 
 export interface StepWords {
   name: string;
@@ -194,6 +196,11 @@ export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
     { name: 'PIPES', does: 'running the pipes for water, carbon and hydrogen' },
     { name: 'INSULATION AND WIRING', does: 'wrapping the tank up warm and wiring its door' },
   ],
+  make: [
+    { name: 'CUT TO SIZE', does: 'cutting the beams, plates and pipes to size' },
+    { name: 'PUT TOGETHER', does: 'welding and bolting it together' },
+    { name: 'INTO ITS BOX', does: 'trying it out and packing it into its box' },
+  ],
 };
 
 export function stepName(kind: BuildKind, step: number): string {
@@ -212,6 +219,7 @@ export function jobTitle(kind: BuildKind, name: string): string {
     case 'shorter': return `MAKING ${name} SHORTER`;
     case 'tanksOff':
     case 'panelsOff': return `TAKING OFF ${name}`;
+    case 'make': return `MAKING ${name}`;
   }
 }
 
@@ -226,6 +234,7 @@ export const CANCEL_WORDS: Record<BuildKind, { press: string; sure: string }> = 
   panels: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
   panelsOff: { press: 'LEAVE THEM ON', sure: 'PRESS AGAIN: THE WORK IS LOST, THE PANELS STAY' },
   vat: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS STAY' },
+  make: { press: 'CANCEL THIS', sure: 'PRESS AGAIN: THE WORK IS LOST, THE MATERIALS COME BACK IN A CRATE' },
 };
 
 export function totalHours(steps: readonly Pick<BuildStepCost, 'hours'>[]): number {
@@ -332,16 +341,34 @@ export interface VatBuild extends JobRecord {
   site: string;
 }
 
+/** 🛠️ Something that a player makes at a bench in the room (benchRecipes.ts). What it is made of
+ *  lies in its box from the start, a crate of theirs that is put down once it is done: so the
+ *  steps need nothing of the room's. */
+export interface MakeBuild extends JobRecord {
+  kind: 'make';
+  /** The bench, by its piece in the room's layout. */
+  bench: string;
+  /** The crate that is its box (crates.ts)… */
+  box: string;
+  /** …what will be in that: a kind of furniture, maybe one that only a later game knows… */
+  makes: string;
+  /** …and all that it is made of. */
+  parts: Materials;
+  /** Who makes it, by their identity key, with the name they had. */
+  by: { key: string; name: string };
+}
+
 /** The jobs that hold doors of the room while they are on (holdText). */
 export type HoldingBuild = DoorBuild | LengthBuild;
 
 /** An open job of the construction robots, as the room doc keeps it. */
-export type ModuleBuildRecord = HoldingBuild | HullBuild | VatBuild;
+export type ModuleBuildRecord = HoldingBuild | HullBuild | VatBuild | MakeBuild;
 
 export const atDoor = (b: ModuleBuildRecord): b is DoorBuild => b.kind === 'new' || b.kind === 'apart';
 export const atEnd = (b: ModuleBuildRecord): b is LengthBuild => b.kind === 'longer' || b.kind === 'shorter';
 export const onHull = (b: ModuleBuildRecord): b is HullBuild => 'tanks' in b || 'panels' in b;
 export const inRoom = (b: ModuleBuildRecord): b is VatBuild => b.kind === 'vat';
+export const atBench = (b: ModuleBuildRecord): b is MakeBuild => b.kind === 'make';
 
 /** Does a job put them on the hull, and not take them off? */
 export const goesUp = (b: HullBuild): b is TanksUp | PanelsUp => b.kind === 'tanks' || b.kind === 'panels';
@@ -359,12 +386,13 @@ export function inHandOf(b: HullBuild, there: ReadonlyArray<{ side: HullSurface;
 }
 
 /** What a job is at, as its records name it: a module, and for what goes on
- *  its hull or off it the numbers of the sides, after a p for panels, and for
- *  a vat the piece that keeps its place. Two players who are out of touch may
- *  each begin one in the same millisecond, and what is at different sides is
- *  two. */
+ *  its hull or off it the numbers of the sides, after a p for panels, for a vat
+ *  the piece that keeps its place, and for what is made at a bench its box. Two
+ *  players who are out of touch may each begin one in the same millisecond, and
+ *  what is at different sides is two. */
 export function siteOf(b: ModuleBuildRecord): string {
   if (inRoom(b)) return `${b.roomId}#vat:${b.site}`;
+  if (atBench(b)) return `${b.roomId}#make:${b.box}`;
   if (!onHull(b)) return b.roomId;
   return `${b.roomId}#${'panels' in b ? 'p' : ''}${fittingsOn(b).map(({ side }) => SURFACES.indexOf(side)).sort().join('')}`;
 }
@@ -437,6 +465,15 @@ export function byAge(a: ModuleBuildRecord, b: ModuleBuildRecord): number {
   return a.startedAt - b.startedAt || (x < y ? -1 : x > y ? 1 : 0);
 }
 
+/** Under what name a player's own work counts, beside the robots' (Labor.dockId): what they do at a
+ *  bench with their hands. It is written down every so often while they are at it, and is never
+ *  `working` in between (moduleBuildDoc.ts workByHand). */
+export const handsOf = (key: string): string => `hands:${key}`;
+const isHands = ({ dockId }: Pick<Labor, 'dockId'>): boolean => dockId.startsWith('hands:');
+/** Whose work was written down that long ago at most is still at it, ms: for longer than they take
+ *  from one time to the next. */
+export const HANDS_ON_MS = 12_000;
+
 /** The robots' part of a build's first `hours`, as labor.ts counts it. */
 export function laborJob(b: ModuleBuildRecord, hours: number): LaborJob {
   return { roomId: siteOf(b), startedAt: b.startedAt, laborHours: Math.max(0, hours - (b.waived ?? 0)) };
@@ -483,6 +520,8 @@ export interface ModuleBuild<R extends ModuleBuildRecord = ModuleBuildRecord> {
   state: BuildState;
   /** The robots at work on it (their charging docks), sorted. */
   crew: string[];
+  /** How many players are at it with their own hands; not there for none. */
+  hands?: number;
   progress: BuildProgress;
   /** The materials set aside for it, and how far they reach. */
   have: Materials;
@@ -506,6 +545,9 @@ export const isHullBuild = (b: ModuleBuild): b is ModuleBuild<HullBuild> => onHu
 /** A clone vat going up in the room. */
 export const isVatBuild = (b: ModuleBuild): b is ModuleBuild<VatBuild> => inRoom(b.record);
 
+/** Something that is made at a bench in the room. */
+export const isMakeBuild = (b: ModuleBuild): b is ModuleBuild<MakeBuild> => atBench(b.record);
+
 /** What a room's open jobs are still short of, all together: nothing where its records can't
  *  all be read, and so none of them goes on. */
 export function stillShort({ stock, builds, partial }: { stock: Materials; builds: readonly ModuleBuild[]; partial?: boolean }): Materials {
@@ -526,17 +568,20 @@ export interface BuildFacts {
  *  there is still something it can do: at the end of the materials it waits. */
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
   const reach = reachOf(b.steps, f.have);
-  const job: LaborRead = readLabor(laborJob(b, reach.hours), f.work, f.robots);
+  // (Read twice, and it may be one that goes by only once.)
+  const work = [...f.work];
+  const job: LaborRead = readLabor(laborJob(b, reach.hours), work, f.robots);
   const hoursBy = (at: number) => (b.waived ?? 0) + workedMs(job, at) / laborMsFor(1);
   const hours = hoursBy(f.now);
   const progress = progressAt(b.steps, hours);
   const canGoOn = hours < reach.hours - NEAR_HOURS;
   const crew = canGoOn ? job.crew : [];
+  const hands = canGoOn && atBench(b) ? work.filter((w) => isHands(w) && w.startedAt === b.startedAt && Math.abs(f.now - w.asOf) < HANDS_ON_MS).length : 0;
   const state: BuildState = progress.step >= b.steps.length ? 'built'
     : !canGoOn ? 'materials'
-      : crew.length > 0 ? 'working'
+      : crew.length + hands > 0 ? 'working'
         : f.robots.size === 0 ? 'robots' : 'queued';
-  return { record: b, state, crew, progress, have: f.have, reach, hours, since: { at: job.asOf, hours: hoursBy(job.asOf) } };
+  return { record: b, state, crew, ...(hands > 0 && { hands }), progress, have: f.have, reach, hours, since: { at: job.asOf, hours: hoursBy(job.asOf) } };
 }
 
 // ── Words ────────────────────────────────────────────────────────────────────
@@ -564,6 +609,7 @@ const ENDS: Record<BuildKind, { done: string; next: string; not: string }> = {
   panels: { done: 'Built.', next: 'Turning them to the light.', not: "They can't be finished yet" },
   panelsOff: { done: 'Off the hull.', next: 'Clearing up.', not: "They can't be cleared away yet" },
   vat: { done: 'Built.', next: 'Opening its door.', not: "It can't be used yet" },
+  make: { done: 'Made.', next: 'Putting its box down.', not: "Its box can't be put down yet" },
 };
 
 /** The build a room's robots are on, for the ones waiting their turn. */
@@ -583,20 +629,21 @@ export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null;
     case 'materials':
       return `Out of materials. This step needs ${shortList(b)} more.`;
     case 'robots':
-      return 'No construction robot in this room to work on it.';
+      return atBench(b.record) ? 'Nobody is at work on it. Step up to the bench, or set a robot here to Construction.' : 'No construction robot in this room to work on it.';
     case 'queued':
       return opts.busyWith ? `Waiting its turn: the robots are on ${opts.busyWith}.` : 'Waiting its turn.';
     case 'working':
-      return workText(b.crew.length, b.reach.hours - b.hours, b.reach.step >= b.record.steps.length);
+      return workText(b.crew.length, b.reach.hours - b.hours, b.reach.step >= b.record.steps.length, b.hands);
   }
 }
 
-/** A crew of `n` with `hours` of labor before them: to the end, or to where
- *  the materials give out. */
-export function workText(n: number, hours: number, toEnd: boolean): string {
-  const robots = `${n} robot${n === 1 ? '' : 's'} at work`;
-  const min = minutes(hours, n);
-  return toEnd ? `${robots}, about ${min} min to go.` : `${robots}. The materials last about ${min} min more.`;
+/** A crew of `n`, and so many players with their own `hands`, with `hours` of labor
+ *  before them: to the end, or to where the materials give out. */
+export function workText(n: number, hours: number, toEnd: boolean, hands = 0): string {
+  const all = [...(hands > 0 ? [`${hands} player${hands === 1 ? '' : 's'}`] : []), ...(n > 0 || hands === 0 ? [`${n} robot${n === 1 ? '' : 's'}`] : [])];
+  const crew = `${all.join(' and ')} at work`;
+  const min = minutes(hours, n + hands);
+  return toEnd ? `${crew}, about ${min} min to go.` : `${crew}. The materials last about ${min} min more.`;
 }
 
 /** All the labor hours of a build in the news. */

@@ -21,6 +21,7 @@ import type { Move } from './arms';
 import { noteBack, takeAlong, writeCrate } from './cratesDoc';
 import type { FurnitureItem } from './furniture';
 import { deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
+import { unpackedEmpty } from './robotDoc';
 
 let boundDoc: Y.Doc | null = null;
 
@@ -78,7 +79,11 @@ export function doMoves(pack: string, moves: readonly Move[], andAlso: () => voi
         if (put.label) {
           noteBack(put.label);
           writeCrate(id, put.label, item);
-        } else writeFurnitureItem(item);
+        } else {
+          // (A dock is made without a robot, and builds one itself. That is said before it stands there.)
+          if (kind === 'charging-dock') unpackedEmpty(boundDoc!, id);
+          writeFurnitureItem(item);
+        }
       } else {
         // (Nothing is written where something is only deleted: that has no last word.)
         boundDoc!.getMap('furniture').set(id, null);

@@ -3269,7 +3269,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './floorPlanDoc': ['clearDoorSlide', 'doorLateralLimitForWall', 'insideRoomWalk', 'readCupolaWalls',
         'roomCupolas', 'roomHalfExtents', 'roomPlaceBounds', 'writeCupolaWalls'],
       // keepsHours looks at the config it is handed.
-      './robotDoc': ['releaseDock', 'robotHome', 'robotsAtDock'],
+      // madeOf reads how a robot was built.
+      './robotDoc': ['madeOf', 'releaseDock', 'robotHome', 'robotsAtDock'],
       // diggerAt works out what is in a mining robot's hopper by now.
       './robotDigDoc': ['diggerAt'],
       // crateOf adds up what is in a crate, and fullDrawersOf what is in the drawers under a
@@ -3281,9 +3282,9 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './warehouseDoc': ['forgetLogs'],
       // matAwayWords adds up what lies on a mat.
       './swapsHere': ['matAwayWords'],
-      // doorHeldBy walks the room's open jobs; moduleBuildDoc's writers
+      // doorHeldBy walks the room's open jobs, makeBuilds reads those at a bench; moduleBuildDoc's writers
       // (startModuleBuild and the rest) are the door panel's and the World's.
-      './moduleBuildDoc': ['doorHeldBy'],
+      './moduleBuildDoc': ['doorHeldBy', 'makeBuilds'],
       // routeKeeps reads the ship's route, its tanks and the pieces in the room.
       './routeKeeps': ['routeKeeps'],
       // boardKindOf is a pure lookup over a constant table; forgetBoard writes.

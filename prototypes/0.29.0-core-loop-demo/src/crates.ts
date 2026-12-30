@@ -27,13 +27,18 @@
  * 🚀 A player can make one of theirs a company's. Then nobody is named on it any more: who may
  * open it is in the company's book (companyStores.ts).
  *
+ * 🛠️ And what a player makes at a bench is in a crate as well, its box (benchHere.ts): what it is
+ * made of is what is in there, so it weighs what that does, and goes wherever a crate goes. But
+ * nobody takes anything out of it, or puts more in, until it is unpacked, or taken apart.
+ *
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
-import type { Cargo } from './cargo';
+import { asCargo, type Cargo } from './cargo';
 import { hash53 } from './hash53';
 import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
+import { isMaterials, type Materials } from './moduleBuild';
 import { peerName } from './peerName';
 
 /** Units a crate holds: a whole pack. */
@@ -90,6 +95,9 @@ export interface CrateLabel {
   left?: true;
   /** 🚀 It belongs to a company: `by` is that, by the id of its book (companyBook.ts). */
   co?: true;
+  /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
+   *  and what it is made of. */
+  holds?: { kind: string; parts: Materials };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -172,6 +180,14 @@ export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owe
   return { ore: lessOre(into, out), owes: lessOre(out, into) };
 }
 
+/** 🛠️ The machine that is in this crate, if it is the box of one: for as long as all that it is made of is in
+ *  there, and nothing else. (A player who was out of touch may have called it off as somebody else finished it, and
+ *  used the crate for something. Then it is a crate with that in it.) */
+export function boxOf({ label: { holds }, ore }: Pick<Crate, 'label' | 'ore'>): CrateLabel['holds'] | null {
+  const parts = holds && asCargo(holds.parts);
+  return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
+}
+
 /** May the player with this key take out whatever is in it? */
 export function mayOpen({ by, opens }: CrateLabel, key: string): boolean {
   return by.key === key || opens === 'all' || opens.some((one) => one.key === key);
@@ -228,6 +244,14 @@ export const asOpens = (value: unknown): CrateLabel['opens'] =>
 const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 128;
 const isTime = (value: unknown): value is number => Number.isFinite(value);
 
+/** 🛠️ What is in a box. */
+function asHolds(value: unknown): CrateLabel['holds'] | null {
+  const { kind, parts } = (value ?? {}) as Partial<Record<'kind' | 'parts', unknown>>;
+  if (typeof kind !== 'string' || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
+  const units = oreTotal(asCargo(parts));
+  return units > 0 && units <= CRATE_LIMIT ? { kind, parts } : null;
+}
+
 /** 📮 Where one is sent, or null for anything else. */
 function asSent(value: unknown): CrateLabel['to'] | null {
   const { station, room, name, at, again, list } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['to']>, unknown>>;
@@ -244,13 +268,14 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left, co } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
+  const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
+    ...(boxed && { holds: boxed }),
   };
 }
 
