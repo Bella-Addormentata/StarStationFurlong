@@ -131,9 +131,9 @@ export function standing({ k, word, asOf, moving, got, at, until, apart }: Deal,
   return word === 'landing' || moving || Math.abs((asOf ?? at) - at) < ON_ITS_WAY ? 'way' : 'lost';
 }
 const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way' && how !== 'rest';
-/** Can somebody buy these of the player's just now? (Their node says for some minutes after the end that they are still
- *  open: somebody may have paid at the last moment.) */
-export const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
+/** Can somebody buy these of the player's just now? (What they bought is never open. And their node says for some minutes
+ *  after the end that a sale still is: somebody may have paid at the last moment.) */
+export const canGo = (deal: Deal, now: number): boolean => standing(deal, now) === 'open' && deal.until > now;
 
 // ── What there is to buy ─────────────────────────────────────────────────────
 
@@ -148,15 +148,14 @@ function sawThat(text: string, is: OfferSeen | null, at = Date.now()): void {
 /** What isn't on the screen, by what the node said of it last, but may be there again: it could tell nothing of it, or
  *  somebody is about to have it, which Chia can still undo. And what came from outside of the game, until the node has
  *  looked at that. */
-let hidden: { texts: string[]; at: number } = { texts: [], at: -Infinity };
+let hidden: string[] = [];
 /** All that is for sale now, but for what is by players who are BLOCKed. */
 export function sharesNow(now = Date.now()): ForSale[] {
   const net = paysOn();
-  const texts: string[] = [];
-  hidden = { texts, at: now };
+  hidden = [];
   const sawOf = (text: string, isOutside: boolean): OfferSeen | null | undefined => {
     const is = saw.get(text)?.is;
-    if (is === null || (is === undefined && isOutside) || is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) texts.push(text);
+    if (is === null || (is === undefined && isOutside) || is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) hidden.push(text);
     return is;
   };
   if (!net) return [];
@@ -443,8 +442,7 @@ function next(now: number): (() => Promise<boolean>) | null {
   if (going.length && isDue(askedAt, isSoon ? SOON_MS : OWN_MS, now)) return () => look([...new Set(going.map(({ text }) => text))], now);
   if (ownWanted) return findOwn;
   const isShown = Math.abs(now - shown.at) < SHOWN_MS;
-  const [texts, maybe] = [isShown ? shown.texts : [], Math.abs(now - hidden.at) < SHOWN_MS ? hidden.texts : []];
-  const late = [...new Set([...texts, ...maybe])].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now));
+  const late = isShown ? [...shown.texts, ...hidden].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
   if (late.length) return () => look(late, now);
   const outside = nextOutside(now, going.filter((one) => one.outside && !one.back && canGo(one, now)).map(({ text }) => text), () => companies().map(({ chia }) => chia!.asset));
   if (outside) return outside;
@@ -663,7 +661,7 @@ export function forgetSharesForTest(): void {
   [askedAt, ownShownAt, stockWanted, countedAt, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
   [ownWanted, isAsking] = [false, false];
   shown = { texts: [], codes: [], at: -Infinity };
-  hidden = { texts: [], at: -Infinity };
+  hidden = [];
   news.length = 0;
   forgetOutsideForTest();
 }

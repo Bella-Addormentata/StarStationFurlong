@@ -1885,6 +1885,40 @@ describe('outside of the game', () => {
     expect(rows(ben)).toHaveLength(1);
   });
 
+  it('is there, whatever somebody else says of it on the board', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    const eve = await player('Eve');
+    here(eve);
+    await live([ben, eve], 25);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+    // Eve says that these cost next to nothing. (That Ben has BLOCKed somebody makes no difference, as it isn't Eve.)
+    ben.game.kept.set('ssf-chat-blocked', JSON.stringify([ann.key]));
+    const { until } = here(ben)[0];
+    eve.as(() => eve.game.market.tellBoard(sharesIn({ co, company: 'Acme', code: 'ACME', asset, net: 'testnet11', shares: 5, price: 1e9, text, until: Date.now() + DAY }), { until: Math.min(until, Date.now() + DAY) }));
+    await live([ben, eve], 5);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+  });
+
+  it('is looked at by the node before it is on the screen, and nothing else is that nobody looks at', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    await sells(ann);
+    await sells(ann, 3);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    const looked = (): string[] => [...new Set(chain.askedOf.flatMap(({ wallet, ask: is }) => (wallet === 'Ben' && is.op === 'look' ? is.offers : [])))];
+    const five = deals(ann).find(({ shares }) => shares === 5)!;
+    here(ann);
+    for (let i = 0; i < 25; i += 1) {
+      // Ben looks at one of the three.
+      ben.as(({ market }) => (ben.game.market.wantBoard(), market.lookInto(market.sharesNow().filter((sale) => sale.text === five.text))));
+      await live([ann], 1);
+      ben.game.meet(ann.game);
+    }
+    expect(looked().sort()).toEqual([five.text, text].sort());
+  });
+
   it('the game hears of it all while the MARKET is open, and only then', async () => {
     splash(ben);
     const asset = await zoeHas(10);

@@ -112,6 +112,11 @@ describe('what the player shows outside', () => {
     says.show = { ok: false, why: 'refused', error: 'x' };
     expect(await over(NOW + 4 * MINUTE, 3, ['one', 'two'])).toEqual([[0, 'one'], [1, 'two']]);
     expect(shownOutside('two')).toEqual({ times: 1, at: NOW + SECOND, why: 'refused', words: 'x' });
+    // (Its reason is no reason why nobody hears of anything.)
+    says.splash = { ok: true, splash: { runs: false, heard: 0 } };
+    splashNow(NOW + 4 * MINUTE + 3 * SECOND);
+    await tick(NOW + 4 * MINUTE + 3 * SECOND, ['one', 'two']);
+    expect(shownOutside('two')).toEqual({ times: 1, at: NOW + SECOND, why: 'nosplash' });
   });
 
   it('is not said to be anything where the node itself gives no answer', async () => {
@@ -142,6 +147,7 @@ describe('the program', () => {
     says.splash = { ok: true, splash: LINKED };
     await tick(NOW + MINUTE);
     expect(splashNow(NOW + MINUTE)).toEqual(LINKED);
+    expect(splashNow(NOW + 2 * MINUTE)).toBeUndefined();
   });
 
   it('is at the port that the player says, and what was said of another one is forgotten', async () => {
@@ -166,6 +172,23 @@ describe('the program', () => {
       kept.set('ssf-splash-port', odd);
       expect([odd, splashPort()]).toEqual([odd, 4000]);
     }
+  });
+
+  it('is another one at another port, whatever the one before is like', async () => {
+    const none = { runs: false, heard: 0 };
+    says = { ...says, show: { ok: false, why: 'nosplash' }, splash: { ok: true, splash: none } };
+    splashNow(NOW);
+    for (let i = 0; i < 2; i += 1) await tick(NOW, ['one']);
+    // (The same number again is no other port.)
+    setSplashPort(4000);
+    expect([shownOutside('one'), splashNow(NOW + SECOND)]).toEqual([{ times: 0, why: 'nosplash' }, none]);
+    splashNow(NOW + 3 * SECOND);
+    splashNow(NOW + 5 * SECOND);
+    const late = nextOutside(NOW + 5 * SECOND, ['one'], () => [])!();
+    setSplashPort(4100);
+    expect([shownOutside('one'), splashNow(NOW + 5 * SECOND)]).toEqual([{ times: 0 }, undefined]);
+    await late;
+    expect([asked.at(-1), splashNow(NOW + 5 * SECOND), shownOutside('one')]).toEqual([{ op: 'splash', port: 4000 }, undefined, { times: 0 }]);
   });
 
   it('is started with a line that has an address and nothing else in it, whoever the player got that from', () => {

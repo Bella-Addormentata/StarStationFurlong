@@ -53,6 +53,7 @@ export function splashFacts(is: SplashSeen | null | undefined, mine: number, now
 // ── The page ─────────────────────────────────────────────────────────────────
 
 const WHERE = 'https://github.com/dexie-space/splash/releases';
+const portIn = (text: string): number => (/^\d+$/.test(text) ? Number(text) : NaN);
 /** Where the node takes in what Splash hears, as long as it hasn't said so itself. */
 const USUAL_HOOK = 'http://127.0.0.1:8080/api/splash';
 
@@ -80,7 +81,7 @@ export function outsidePage({ back, refresh }: { back: () => void; refresh: () =
   theirs.input.className = 'wide';
   const at = numberField('PORT', () => port, (text) => {
     port = text.trim();
-    if (/^\d+$/.test(port)) setSplashPort(Number(port));
+    setSplashPort(portIn(port));
     refresh();
   });
   const hook = (): string => splashNow()?.hook ?? USUAL_HOOK;
@@ -112,7 +113,7 @@ export function outsidePage({ back, refresh }: { back: () => void; refresh: () =
       write(says, command());
       write(friendly, friend === '' || isSplashAddress(friend) ? '' : 'THAT IS NO ADDRESS OF A SPLASH. IT LOOKS LIKE THE ONE BELOW.');
       friendly.hidden = !friendly.textContent;
-      write(what, isPort(Number(port)) ? 'IF ANOTHER PROGRAM HAS THIS PORT ALREADY, PICK ANOTHER ONE, AND START SPLASH AGAIN:' : 'A PORT IS A NUMBER FROM 1 TO 65534:');
+      write(what, isPort(portIn(port)) ? 'IF ANOTHER PROGRAM HAS THIS PORT ALREADY, PICK ANOTHER ONE, AND START SPLASH AGAIN:' : 'A PORT IS A NUMBER FROM 1 TO 65534:');
       for (const one of [theirs, at]) one.show();
     },
   };

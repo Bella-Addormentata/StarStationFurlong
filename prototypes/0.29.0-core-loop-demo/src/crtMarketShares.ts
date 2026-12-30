@@ -83,8 +83,8 @@ export function sellerWords(seller: Seller): string {
 /** The line for all of them among the goods, or null where there are none. */
 export function sharesLine(): { much: string; sub: string } | null {
   const all = sharesNow();
+  lookInto(all); // (their node may have to look at something first, before there is anything to see)
   if (!all.length) return isElsewhere() ? { much: 'SOME FOR SALE', sub: "ON CHIA'S TEST NETWORK" } : null;
-  lookInto(all);
   const companies = sellersOf(all).length;
   return { much: `${all.reduce((sum, { left }) => sum + left, 0).toLocaleString('en-US')} FOR SALE`, sub: `OF ${companies === 1 ? 'ONE COMPANY' : `${companies} COMPANIES`} · YOU CAN BUY THEM FROM ANYWHERE` };
 }

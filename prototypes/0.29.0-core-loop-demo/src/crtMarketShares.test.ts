@@ -6,6 +6,7 @@ import type { Company } from './companyBook';
 import { markBytes } from './companyOnChia';
 import { Member, allMeet, readCode, toChia } from './companyTestKit';
 import type { CrtMarketApp } from './crtMarketApp';
+import { splashFacts, splashWords, toldWords } from './crtMarketOutside';
 import {
   companyFacts, dealSays, draftWords, eachWords, howToBuy, newSharesDraft, officeWords, partsWords, saleWords, sharesDots, stateWords, stockWords, titleWords,
 } from './crtMarketShares';
@@ -97,6 +98,31 @@ describe('what is said of shares', () => {
     expect(sold({ word: 'ended', back: true })).toEqual(['TIME IS UP', 'SOLD: 12 OF 20. TAKING THE REST BACK CAME TO NOTHING. TRY IT AGAIN.']);
     expect(sold({ word: 'ended', back: true, moving: true })).toEqual(['ON ITS WAY', 'YOU TAKE THE REST BACK. THAT TAKES SOME MINUTES.']);
     expect(sold({ word: 'ended', left: 20, apart: undefined })).toEqual(['ENDED', 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.']);
+  });
+
+  it('is whether the player\'s Splash program is there, and what comes of what they show outside', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    const [runs, node] = [{ runs: true, heard: 0 }, 'YOUR SPLASH PROGRAM RUNS'];
+    const facts = (is: Parameters<typeof splashFacts>[0], mine = 0): Record<string, string> => Object.fromEntries(splashFacts(is, mine, NOW));
+    const how = [undefined, null, { runs: false, heard: 0 }, runs, { ...runs, peers: 0 }, { ...runs, peers: 1 }, { ...runs, peers: 12 }];
+    expect(how.map((is) => [splashWords(is), facts(is).SPLASH, facts(is)['LINKED WITH']])).toEqual([
+      ['LOOKING FOR YOUR SPLASH PROGRAM...', 'LOOKING...', undefined],
+      ['YOUR NODE DOES NOT ANSWER JUST NOW.', 'YOUR NODE DOES NOT ANSWER', undefined],
+      ['NO SPLASH PROGRAM ANSWERS ON THIS COMPUTER. UNTIL ONE DOES, NOBODY OUTSIDE HEARS OF THEM.', 'NOTHING ANSWERS AT PORT 4000', undefined],
+      [`${node}.`, 'RUNS', 'IT DOES NOT SAY'],
+      [`${node}, BUT IT IS LINKED WITH NOBODY YET.`, 'RUNS', 'NOBODY YET'],
+      [`${node}, LINKED WITH ONE OTHER.`, 'RUNS', '1 OTHER'],
+      [`${node}, LINKED WITH 12 OTHERS.`, 'RUNS', '12 OTHERS'],
+    ]);
+    expect([facts(runs).HEARD, facts({ ...runs, heard: 1, last: NOW }).HEARD, facts({ ...runs, heard: 1_234, last: NOW - 5 * MINUTE }).HEARD]).toEqual([
+      'NOTHING YET', '1 OFFER OF ANY KIND, THE LAST ONE JUST NOW', '1,234 OFFERS OF ANY KIND, THE LAST ONE 5 MIN AGO',
+    ]);
+    expect([0, 1, 2].map((mine) => facts(runs, mine)['YOURS THERE'])).toEqual(['NONE. YOU SAY WHICH UNDER SELL, OR MINE', '1 SALE', '2 SALES']);
+    expect([{ times: 0 }, { times: 2, at: NOW - 5 * MINUTE }, { times: 0, why: 'nosplash' as const }, { times: 1, at: NOW, why: 'alone' as const }, { times: 1, at: NOW, why: 'refused' as const, words: 'it says no' }].map((told) => toldWords(told, NOW))).toEqual([
+      'SHOWN OUTSIDE THE GAME. IT GOES TO YOUR SPLASH PROGRAM IN A MOMENT.', 'SHOWN OUTSIDE THE GAME. YOUR SPLASH PROGRAM GOT IT 5 MIN AGO.',
+      'NOBODY OUTSIDE HEARS OF IT NOW: NO SPLASH PROGRAM ANSWERS ON THIS COMPUTER.', 'NOBODY OUTSIDE HEARS OF IT NOW: YOUR SPLASH PROGRAM IS LINKED WITH NOBODY YET.', 'NOBODY OUTSIDE HEARS OF IT: IT SAYS NO.',
+    ]);
+    vi.unstubAllGlobals();
   });
 
   it('is that there are more to buy, after somebody bought some of a lot', () => {
@@ -552,6 +578,7 @@ describe('at their desks', () => {
     // It is another question then.
     await ann.does('LIST THEM', 'ONLY IN THE GAME');
     expect(ann.buttons()).toContain('LIST THEM');
+    expect(sees(ann)).not.toContain('SPLASH PROGRAM');
     await ann.does('SHOW OUTSIDE THE GAME');
     expect(await ann.does('LIST THEM')).toMatch(/YOUR SPLASH PROGRAM TELLS OTHERS OUTSIDE OF THE GAME, TOO: WHOEVER HEARS OF IT THERE CAN BUY WITH ANY WALLET\. \/ YES, SELL THEM$/);
     const open = 'SHARES OF COMPANIES: / 5 SHARES FOR 0.1 TXCH / OPEN / ACME · ACME · 3 DAYS LEFT ';
@@ -578,9 +605,25 @@ describe('at their desks', () => {
     splash.no = "Invalid offer format: does not start with 'offer1'";
     await live(3);
     expect(sees(ann)).toBe(`${open}NOBODY OUTSIDE HEARS OF IT: YOUR SPLASH PROGRAM DID NOT TAKE IT: INVALID OFFER FORMAT: DOES NOT START WITH 'OFFER1'. / TAKE BACK / NO LONGER SHOW OUTSIDE`);
-    // Nothing of that is said of any that nobody can buy now.
+    // Nothing of that is said of any that nobody can buy now, …
     await ann.does('TAKE BACK', 'YES, TAKE THEM BACK');
     expect(sees(ann)).toMatch(/ON ITS WAY \/ ACME · ACME · YOU TAKE THEM BACK\. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM\.$/);
+    // …or that they want back, where that came to nothing.
+    chain.lose();
+    await skip(DAY);
+    await live(25);
+    expect(sees(ann)).toMatch(/ \/ OPEN \/ ACME · ACME · TAKING THEM BACK CAME TO NOTHING\. TRY IT AGAIN\. \/ TAKE BACK$/);
+  });
+
+  it('one is no longer asked whether to show what somebody buys meanwhile', async () => {
+    await sells(5, '0.02');
+    await live(3);
+    expect(await ann.does('MINE', 'SHOW OUTSIDE THE GAME')).toMatch(/ \/ YES, SHOW THEM$/);
+    const [offer] = chain.offers.values();
+    chain.trade('Cid', { op: 'take', text: offer.text, give: offer.give, want: offer.want, fee: COIN });
+    chain.block();
+    await live(125);
+    expect(sees(ann)).toMatch(/ \/ ON ITS WAY \/ ACME · ACME · SOMEBODY HAS PAID\. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD\.$/);
   });
 
   it('one buys what somebody sells there, who has no name here', async () => {
@@ -607,6 +650,17 @@ describe('at their desks', () => {
     expect(await ben.does('GOODS')).toBe('SHARES8 FOR SALEOF ONE COMPANY · YOU CAN BUY THEM FROM ANYWHERE');
   });
 
+  it('what is for sale there alone is among the goods, once the node has looked at it', async () => {
+    chain.splashes.set('Ann', { port: 4000, peers: 1 });
+    const { asset } = ann.one.company(co)!.chia!;
+    chain.move(asset, 'Ann', 'Zoe', 10_000);
+    chain.block();
+    chain.sellOutside('Zoe', asset, 2_000, 3e10);
+    expect(sees(ann)).not.toContain('SHARES');
+    await live(4);
+    expect(sees(ann)).toContain('SHARES2 FOR SALEOF ONE COMPANY · YOU CAN BUY THEM FROM ANYWHERE');
+  });
+
   it('one is told how to start the program, and what came in from it', async () => {
     await live(3);
     // (Also where nobody sells any shares yet.)
@@ -615,10 +669,14 @@ describe('at their desks', () => {
     const facts = (): string => sees(ben).slice(sees(ben).indexOf('SPLASH / '), sees(ben).indexOf(' / 1. GET'));
     expect(sees(ben)).toMatch(/^◂ BACK \/ OUTSIDE THE GAME \/ PEOPLE WHO DO NOT PLAY CAN BUY SHARES AND SELL THEM AS WELL, .*https:\/\/github\.com\/dexie-space\/splash\/releases \/ COPY \/ 2\. FILL IN /);
     expect(facts()).toBe('SPLASH / LOOKING... / HEARD / NOTHING YET / YOURS THERE / NONE. YOU SAY WHICH UNDER SELL, OR MINE');
+    const line = (): string => /splash --testnet [^ ].*?(?= \/ COPY)/.exec(sees(ben))![0];
+    const usual = /^splash --testnet --listen-offer-submission 127\.0\.0\.1:4000 --listen-metrics 127\.0\.0\.1:4001 --offer-hook http:\/\/127\.0\.0\.1:8080\/api\/splash .* --known-peer \/ip4\/127\.0\.0\.1\/tcp\/9\/p2p\/12D3/;
+    expect(line()).toMatch(usual);
+    // (The node knows best where it takes in what Splash hears.)
+    chain.hook = 'http://127.0.0.1:8090/api/splash';
     await live(3);
     expect(facts()).toMatch(/^SPLASH \/ NOTHING ANSWERS AT PORT 4000 \/ HEARD /);
-    const line = (): string => /splash --testnet [^ ].*?(?= \/ COPY)/.exec(sees(ben))![0];
-    expect(line()).toMatch(/^splash --testnet --listen-offer-submission 127\.0\.0\.1:4000 --listen-metrics 127\.0\.0\.1:4001 --offer-hook http:\/\/127\.0\.0\.1:8080\/api\/splash .* --known-peer \/ip4\/127\.0\.0\.1\/tcp\/9\/p2p\/12D3/);
+    expect(line()).toContain(' --offer-hook http://127.0.0.1:8090/api/splash --listen-address ');
     const theirs = '/ip4/203.0.113.5/tcp/11511/p2p/12D3KooWQYhTNQdmr3ArTeUHRYzFg94BKyTkoWBDWez9kSCVe2Xo';
     ben.type('ADDRESS', `${theirs}; id`);
     expect([sees(ben).includes('THAT IS NO ADDRESS OF A SPLASH.'), line().includes('203.0.113.5')]).toEqual([true, false]);
@@ -626,8 +684,28 @@ describe('at their desks', () => {
     expect([sees(ben).includes('THAT IS NO ADDRESS OF A SPLASH.'), line().endsWith(` --known-peer ${theirs}`)]).toEqual([false, true]);
     ben.type('PORT', '4100');
     expect(line()).toContain(' --listen-offer-submission 127.0.0.1:4100 --listen-metrics 127.0.0.1:4101 ');
-    ben.type('PORT', '70000');
-    expect([sees(ben).includes('A PORT IS A NUMBER FROM 1 TO 65534:'), line().includes('127.0.0.1:4100')]).toEqual([true, true]);
+    expect(sees(ben)).toContain('IF ANOTHER PROGRAM HAS THIS PORT ALREADY, PICK ANOTHER ONE, AND START SPLASH AGAIN:');
+    for (const odd of ['70000', '1e3', '', '4100.5']) {
+      ben.type('PORT', odd);
+      expect([odd, sees(ben).includes('A PORT IS A NUMBER FROM 1 TO 65534:'), line().includes('127.0.0.1:4100')]).toEqual([odd, true, true]);
+    }
+    ben.type('PORT', ' 4100 ');
+    expect(sees(ben)).not.toContain('A PORT IS A NUMBER');
+    // What they need somewhere else is copied for them, where a page may do that.
+    const [copied, start]: [string[], string] = [[], line()];
+    vi.stubGlobal('navigator', { clipboard: { writeText: (text: string) => Promise.resolve(void copied.push(text)) } });
+    const copies = (): string[] => ben.buttons().filter((words) => words.startsWith('COP'));
+    expect(copies()).toEqual(['COPY', 'COPY']);
+    await ben.does('COPY', 'COPY');
+    expect([copied, copies()]).toEqual([['https://github.com/dexie-space/splash/releases', start], ['COPIED', 'COPIED']]);
+    await live(4);
+    expect(copies()).toEqual(['COPY', 'COPY']);
+    for (const none of [{ clipboard: { writeText: () => Promise.reject(new Error('not here')) } }, {}]) {
+      vi.stubGlobal('navigator', none);
+      await ben.does('COPY');
+      expect(copies()).toEqual(['COPY IT BY HAND', 'COPY']);
+      await live(4);
+    }
 
     chain.splashes.set('Ben', { port: 4100 });
     await live(6);
@@ -644,8 +722,19 @@ describe('at their desks', () => {
     await ben.does('GOODS', 'SHARES', 'OUTSIDE THE GAME');
     expect([filledIn(ben, 'ADDRESS'), filledIn(ben, 'PORT')]).toEqual([theirs, '4100']);
     expect(await ben.does('◂ BACK')).toMatch(/^◂ BACK \/ SHARES OF COMPANIES \/ /);
-    // Whoever shows some there sees how many.
-    await ann.does('SHOW OUTSIDE THE GAME', 'YES, SHOW THEM', 'SELL', 'I SELL SHARES', 'HOW SELLING OUTSIDE THE GAME WORKS');
+    // Whoever shows some there sees how many: those that somebody can buy there now.
+    await ann.does('SHOW OUTSIDE THE GAME', 'YES, SHOW THEM');
+    await sells(3, '0.02');
+    await sells(2, '0.02');
+    await ann.does('SHOW OUTSIDE THE GAME', 'YES, SHOW THEM');
+    const page = ['SELL', 'I SELL SHARES', 'HOW SELLING OUTSIDE THE GAME WORKS'];
+    await ann.does(...page);
+    expect(sees(ann)).toContain(' / YOURS THERE / 2 SALES / ');
+    await ann.does('MINE', 'TAKE BACK', 'YES, TAKE THEM BACK', ...page);
+    expect(sees(ann)).toContain(' / YOURS THERE / 1 SALE / ');
+    chain.lose();
+    await skip(DAY);
+    await live(25);
     expect(sees(ann)).toContain(' / YOURS THERE / 1 SALE / ');
     ann.one.on(null);
     ann.press('◂ BACK');

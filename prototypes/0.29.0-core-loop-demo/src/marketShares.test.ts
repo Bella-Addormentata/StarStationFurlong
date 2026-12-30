@@ -212,7 +212,11 @@ describe('what somebody sells outside of the game', () => {
       { give: { asset: ACME, amount: 5_500 } }, { give: { asset: ACME, amount: 0 } }, { give: { asset: ACME, amount: 101_000 } }, { give: { amount: 5_000 } }, { want: { asset: OTHER, amount: COIN } }, { want: { amount: 999_999_999 } },
       { least: 500 }, { least: 1_500 }, { least: 0 }, { least: 6_000 },
     ];
-    for (const over of none) expect([over, sold([heard(over)])]).toEqual([over, []]);
+    for (const over of none) {
+      expect([over, sold([heard(over)])]).toEqual([over, []]);
+      // (…and the node isn't even asked about it.)
+      sold([heard(over)], { node: (text) => expect.fail(`${JSON.stringify(over)} of ${text}`) });
+    }
     expect(sold([heard({ give: { asset: ACME, amount: 100_000 }, want: { amount: 1e9 } })])).toMatchObject([{ shares: 100, price: 1e9 }]);
     expect(sold([heard({ least: 2_000 })], { node: () => ({ ...open(heard({ least: 2_000 })), left: 4_000, parts: [] }) })).toMatchObject([{ shares: 5, least: 2, left: 4 }]);
   });

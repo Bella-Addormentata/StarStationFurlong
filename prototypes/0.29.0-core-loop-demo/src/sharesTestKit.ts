@@ -128,6 +128,8 @@ export class SharesChain {
   readonly splashes = new Map<string, Splash>();
   /** …all that was told to everybody outside of the game, in order, … */
   readonly outside: string[] = [];
+  /** …where the nodes say that they take in what their Splash program hears, … */
+  hook = 'http://127.0.0.1:8080/api/splash';
   /** …and what each node heard of that: the last one first, and how many in all. */
   private readonly ears = new Map<string, { offers: { text: string; at: number }[]; count: number; last?: number }>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
@@ -358,7 +360,7 @@ export class SharesChain {
   private splashAt(wallet: string, port: number): object {
     const [is, { count = 0, last } = {}] = [this.splashes.get(wallet), this.ears.get(wallet)];
     const runs = is?.port === port;
-    return { runs, ...(runs && is.peers !== undefined && { peers: is.peers }), hook: 'http://127.0.0.1:8080/api/splash', heard: count, ...(last !== undefined && { last }) };
+    return { runs, ...(runs && is.peers !== undefined && { peers: is.peers }), hook: this.hook, heard: count, ...(last !== undefined && { last }) };
   }
 
   /** What this text leads to. */

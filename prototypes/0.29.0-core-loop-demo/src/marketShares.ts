@@ -122,7 +122,7 @@ function fromOutside({ give, want, least, ends, text, at }: Outside, net: string
   const [shares, some] = [give.amount / UNITS, least === undefined ? undefined : least / UNITS];
   if (!known?.chia || want.asset !== undefined || !isCount(shares, 1, SHARES) || !isCount(want.amount, LEAST_PRICE) || !(some === undefined || isCount(some, 1, shares))) return [];
   const { id: co, name, chia: { asset, code } } = known;
-  return [{ co, company: playerName(name), code, asset, net, shares, price: want.amount, ...(some !== undefined && { least: some }), text, until: ends, who: '', name: '', from: at, isOutside: true }];
+  return [{ co, company: name, code, asset, net, shares, price: want.amount, ...(some !== undefined && { least: some }), text, until: ends, who: '', name: '', from: at, isOutside: true }];
 }
 
 /** All that is for sale on this network, each once.
