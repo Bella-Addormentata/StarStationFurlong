@@ -134,7 +134,7 @@ import { addToRoomInventory, activeRoomId } from './roomInventory';
 import { readRouteCaptainDockId, CAPTAIN_LOCK_REFUSAL } from './shipPilot';
 // 🚏 …and so do a helm, engine and fuel tank, the same ones in every game.
 import { readShipRoute } from './shipRoute';
-import { releaseDock, robotHome, robotsAtDock } from './robotDoc';
+import { madeOf, releaseDock, robotHome, robotsAtDock } from './robotDoc';
 import { noOre, oreTotal } from './ore';
 import { isCan, isSack, nameOf } from './crates';
 import { crateOf, fullDrawersOf } from './cratesDoc';
@@ -1267,6 +1267,9 @@ function wallForSideSurface(surface: HullSurface): DoorWall | null {
 
 /** 🏗️ Why a door that the robots' work holds can't be moved. */
 const doorStays = ({ kind }: HoldingBuild): string => `${holdText(kind)} It stays where it is until that is done.`;
+
+/** 🔌 A charging dock whose own robot isn't at it: it brings none back out of the inventory. */
+const isEmptyDock = ({ id, kind }: FurnitureItem): boolean => kind === 'charging-dock' && robotHome(id) !== id;
 
 // ── Highlight tints ───────────────────────────────────────────────────────────
 
@@ -2811,6 +2814,11 @@ class RoomEditController {
       showHint(`CAN'T REMOVE — ${crew.length} robots charge here. Move them to another dock, or send them away, at its console first.`, 3600);
       return;
     }
+    // 🔧 Nor one with a robot that was built here: the dock could not bring that back.
+    if (crew.some(madeOf)) {
+      showHint("CAN'T REMOVE — the robot that charges here was built. Move it to another dock, or take it apart, at this dock's console first.", 3600);
+      return;
+    }
     // ⛏️ Nor can a dock whose robot has ore in its hopper: that would go with it.
     if (crew.some((robot) => oreTotal(diggerAt(robot)?.ore ?? noOre()) > 0)) {
       showHint("CAN'T REMOVE — there is ore in this robot's hopper. TAKE it at the dock's console first.", 3200);
@@ -2881,7 +2889,7 @@ class RoomEditController {
       world.removeFurnitureVisuals(child.id);
       const ci = FURNITURE.findIndex((i) => i.id === child.id);
       if (ci !== -1) FURNITURE.splice(ci, 1);
-      addToRoomInventory(activeRoomId(), child);
+      addToRoomInventory(activeRoomId(), child, isEmptyDock(child));
       deleteFurnitureItem(child.id);
     }
 
@@ -2902,7 +2910,7 @@ class RoomEditController {
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 or a mat.)
     const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat'].includes(item.kind);
-    if (own) addToRoomInventory(activeRoomId(), item);
+    if (own) addToRoomInventory(activeRoomId(), item, isEmptyDock(item));
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
     //    stands, AND devices bake world-space fronts/poses off the fresh grid).

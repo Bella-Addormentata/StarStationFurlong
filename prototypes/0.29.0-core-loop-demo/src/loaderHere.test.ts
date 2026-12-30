@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { HAUL_MS, loaderLook } from './loaderDoc';
-import { bindLoaderHere, errands, goesToGate, loadAboard, loadOfFerry, loadersHere, nextWalks } from './loaderHere';
+import { bindLoaderHere, errands, goesToGate, loadAboard, loadOfFerry, nextWalks } from './loaderHere';
 import type { Errand, Walk } from './loaderHere';
 import { T0, addCrate, iron, label, rooms, stop, view } from './loaderTestKit';
 
@@ -36,7 +36,6 @@ describe('in the room of a gate', () => {
     expect(loadAboard()).toMatchObject({ units: 10, limit: 100 });
     bindLoaderHere(of.here.doc, 'port');
     expect(errands(['ferry'], T0 + 60_000)).toEqual([]);
-    expect(loadersHere()).toBe(0);
   });
 });
 

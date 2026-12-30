@@ -32,7 +32,7 @@ const FAINT = 'rgba(212,168,75,0.45)';
 
 /** "🔩 24/24 …": each material there is against what it takes, the short ones
  *  in amber. The icon's words are its tooltip. */
-function materialsHtml(have: Materials, need: Materials): string {
+export function materialsHtml(have: Materials, need: Materials): string {
   return MATERIALS.filter((m) => need[m.kind] > 0).map((m) => {
     const short = have[m.kind] < need[m.kind];
     return `<span title="${m.many}" style="white-space:nowrap; color:${short ? SHORT : DONE};">${m.icon} ${Math.min(have[m.kind], need[m.kind])}/${need[m.kind]}</span>`;
@@ -82,7 +82,7 @@ type Joined = Pick<DisassemblyCandidate, 'name' | 'dims' | 'outside' | 'ice' | '
 export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): string {
   const n = room.robots.length;
   const crew = n === 0
-    ? `<span style="color:${SHORT};">No construction robot here yet</span>: set a robot's charging dock to <b>Construction</b>, or add one in DEV menu › BUILDING.`
+    ? `<span style="color:${SHORT};">No construction robot here yet</span>: set a robot to <b>Construction</b> at its charging dock, or have a dock build one.`
     : `<span style="color:${DONE};">${n} construction robot${n === 1 ? '' : 's'} here</span>, so about ${minutesFor(steps, n)} min.`;
   const materials = materialsHtml(room.spare, billOf(steps));
   return `

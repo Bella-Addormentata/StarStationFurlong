@@ -33,6 +33,9 @@ export interface RoomInventoryEntry {
   storedAt: number;
   /** What it was called, for one of those that KEEPS says. */
   id?: string;
+  /** 🔌 A charging dock whose own robot isn't at it, if it ever had one: it brings none along as it
+   *  comes back (robotDoc.ts leaveDockEmpty). */
+  empty?: boolean;
 }
 
 /** 🧰 What is in a trunk goes by what that is called (trunksHere.ts), and 🗄️ what is in the
@@ -75,11 +78,12 @@ export function loadRoomInventory(roomId: string): RoomInventoryEntry[] {
     for (const e of parsed) {
       const kind = (e as Partial<RoomInventoryEntry>)?.kind;
       if (typeof kind !== 'string' || !(kind in FURNITURE_DEFS)) continue;
-      const { storedAt, id } = e as Partial<RoomInventoryEntry>;
+      const { storedAt, id, empty } = e as Partial<RoomInventoryEntry>;
       entries.push({
         kind: kind as FurnitureKind,
         storedAt: typeof storedAt === 'number' ? storedAt : 0,
         ...(typeof id === 'string' && id !== '' && { id }),
+        ...(empty === true && { empty }),
       });
     }
     return entries;
@@ -98,9 +102,9 @@ function saveRoomInventory(roomId: string, entries: RoomInventoryEntry[]): void 
 }
 
 /** Append a removed piece to the room inventory (edit mode's ✕ REMOVE). */
-export function addToRoomInventory(roomId: string, { kind, id }: Pick<FurnitureItem, 'kind' | 'id'>): void {
+export function addToRoomInventory(roomId: string, { kind, id }: Pick<FurnitureItem, 'kind' | 'id'>, empty = false): void {
   const entries = loadRoomInventory(roomId);
-  entries.push({ kind, storedAt: Date.now(), ...(KEEPS.has(kind) && { id }) });
+  entries.push({ kind, storedAt: Date.now(), ...(KEEPS.has(kind) && { id }), ...(empty && { empty }) });
   saveRoomInventory(roomId, entries);
 }
 

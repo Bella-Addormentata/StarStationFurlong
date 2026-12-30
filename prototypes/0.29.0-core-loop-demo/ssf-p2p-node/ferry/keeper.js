@@ -8700,8 +8700,8 @@ ${err.toString()}`);
   var isPlayers = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_PLAYERS;
   function cleanAir(v) {
     if (typeof v !== "object" || v === null) return void 0;
-    const { builtIn, oxygen, scrubs, plants = 0, players } = v;
-    return isPlayers(builtIn) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players) && plants <= Math.min(oxygen, scrubs) ? { builtIn, oxygen, scrubs, plants, players } : void 0;
+    const { builtIn: builtIn2, oxygen, scrubs, plants = 0, players } = v;
+    return isPlayers(builtIn2) && isPlayers(oxygen) && isPlayers(scrubs) && isPlayers(plants) && isPlayers(players) && plants <= Math.min(oxygen, scrubs) ? { builtIn: builtIn2, oxygen, scrubs, plants, players } : void 0;
   }
   var PLAYERS_TOLD_EVERY_MS = 4 * 6e4;
   var PLAYERS_COUNT_MS = 10 * 6e4;
@@ -11129,10 +11129,10 @@ ${err.toString()}`);
       spots[i] = { planetId, orbitSlot: slot, ...wantOf[i].move ? { move: wantOf[i].move } : {} };
     };
     const stayers = candidates.map((_, i) => i).filter((i) => settledAt(candidates[i]) === -Infinity);
-    const [builtIn, ...rest] = stayers[0] === 0 ? stayers : [-1, ...stayers];
+    const [builtIn2, ...rest] = stayers[0] === 0 ? stayers : [-1, ...stayers];
     const inTransit = (i) => stationLeftPlanet({ move: candidates[i].move ?? void 0 }, nowMs2);
-    if (builtIn === 0 && inTransit(0)) settle(0, wantOf[0].planetId, wantOf[0].orbitSlot);
-    else if (builtIn === 0) {
+    if (builtIn2 === 0 && inTransit(0)) settle(0, wantOf[0].planetId, wantOf[0].orbitSlot);
+    else if (builtIn2 === 0) {
       const slot = takeOwn(wantOf[0].planetId, wantOf[0].orbitSlot) ? wantOf[0].orbitSlot : claim(wantOf[0].planetId, wantOf[0].orbitSlot);
       if (slot !== null) settle(0, wantOf[0].planetId, slot);
     }
@@ -11504,6 +11504,9 @@ ${err.toString()}`);
 
   // src/labor.ts
   var MAX_ID = 128;
+  function laborMsFor(hours) {
+    return realMsFor(hours * 3600);
+  }
   var isId2 = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var isTime2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   function isLabor(v) {
@@ -11530,6 +11533,9 @@ ${err.toString()}`);
   }
   function addMaterialsTo(a, b) {
     return eachKind((k) => a[k] + b[k]);
+  }
+  function anyMaterials(m) {
+    return KINDS3.some((k) => m[k] > 0);
   }
   var MAX_MATERIAL = 1e6;
   function isMaterials(v) {
@@ -13484,6 +13490,42 @@ ${err.toString()}`);
     return dock !== "" && robotDockPlaced(doc3, dock);
   }
   var MAX_ROBOT_MAP_SCAN = 1024;
+  var madeKey = (robotId) => `made:${robotId}`;
+  var MAX_HOURS2 = 1e3;
+  function asMade(value) {
+    const { by, at, hours, took, done } = value ?? {};
+    if (!isMaterials(took) || !Number.isFinite(at) || !Number.isFinite(hours) || hours <= 0 || hours > MAX_HOURS2) return null;
+    return { by: asNamed(by) ?? { key: "", name: "Somebody" }, at, hours, took, ...done === true && { done } };
+  }
+  function isReady(map2, robotId) {
+    const made = asMade(map2.get(madeKey(robotId)));
+    return !made || made.done === true;
+  }
+  var readyAt = ({ at, hours }) => at + laborMsFor(hours);
+  var madeOf = (robotId) => asMade(ensureMap().get(madeKey(robotId)));
+  function builtIn(doc3) {
+    const map2 = doc3.getMap("robot");
+    const robots = [];
+    let scanned = 0;
+    for (const [key, value] of map2.entries()) {
+      if (++scanned > MAX_ROBOT_MAP_SCAN) return { robots, partial: true };
+      if (!key.startsWith("made:")) continue;
+      const id2 = key.slice(5);
+      const [made, dock] = [asMade(value), asBerth(map2.get(`bot:${id2}`))?.dock];
+      if (made && dock) robots.push({ id: id2, dock, made });
+    }
+    return { robots, partial: false };
+  }
+  var noteMade = (map2, robotId, is) => {
+    map2.set(madeKey(robotId), { ...map2.get(madeKey(robotId)), ...is });
+  };
+  function finishRobotsIn(doc3, now = Date.now()) {
+    const ready = builtIn(doc3).robots.filter(({ made }) => !made.done && readyAt(made) <= now);
+    if (ready.length > 0) doc3.transact(() => {
+      for (const { id: id2 } of ready) noteMade(doc3.getMap("robot"), id2, { done: true });
+    });
+    return ready.length > 0;
+  }
   function robotsAt(dockIds) {
     const map2 = ensureMap();
     const others = new Map(dockIds.map((dock) => [dock, []]));
@@ -13503,7 +13545,7 @@ ${err.toString()}`);
     const map2 = ensureMap();
     const { value, berth } = recordOf(map2, robotId);
     if ((berth?.dock ?? robotId) === dockId) return true;
-    if (robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
+    if (!isReady(map2, robotId) || robotsAtDock(dockId).length >= MAX_AT_DOCK) return false;
     const { dock: _, since: __, ...kept } = value ?? {};
     map2.doc.transact(() => {
       if (dockId === robotId) {
@@ -13516,17 +13558,8 @@ ${err.toString()}`);
     });
     return true;
   }
-  function addRobotAt(dockId, config = null, now = Date.now()) {
-    const there = robotsAtDock(dockId);
-    if (there.length >= MAX_AT_DOCK) return null;
-    const map2 = ensureMap();
-    const id2 = dockOf(map2, dockId) === "" ? dockId : `robot-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    map2.doc.transact(() => {
-      if (id2 === dockId) map2.delete(`bot:${id2}`);
-      else map2.set(`bot:${id2}`, { dock: dockId, since: now });
-      if (config) writeRobotConfig(id2, config);
-    });
-    return id2;
+  function forget(map2, robotId) {
+    for (const key of [`bot:${robotId}`, madeKey(robotId)]) map2.delete(key);
   }
   function robotsWorkingOn(doc3, routine) {
     const out = /* @__PURE__ */ new Set();
@@ -13536,7 +13569,7 @@ ${err.toString()}`);
       if (++scanned > MAX_ROBOT_MAP_SCAN) break;
       if (!/^(cfg|bot):/.test(key) || !configWorksOn(value, routine)) continue;
       const robotId = key.slice(4);
-      if (recordOf(map2, robotId).key === key && robotIsIn(doc3, robotId)) out.add(robotId);
+      if (recordOf(map2, robotId).key === key && robotIsIn(doc3, robotId) && isReady(map2, robotId)) out.add(robotId);
     }
     return out;
   }
@@ -13589,7 +13622,7 @@ ${err.toString()}`);
       for (const id2 of robots) clearIn(map2, id2);
     });
     if (!mayReturn) map2.doc.transact(() => {
-      for (const id2 of robots) map2.delete(`bot:${id2}`);
+      for (const id2 of robots) forget(map2, id2);
     });
   }
   function releaseRemovedDocks(map2, event) {
@@ -13610,8 +13643,8 @@ ${err.toString()}`);
       writeRobotConfig,
       clearRobotConfig,
       robotsAtDock,
-      addRobotAt,
-      moveRobot
+      moveRobot,
+      madeOf
     };
   }
 
@@ -13622,6 +13655,7 @@ ${err.toString()}`);
   var MAX_BUILD_SCAN = 1024;
   var buildKey = (job) => `build:${job}`;
   var waivedKey = (job) => `waived:${job}`;
+  var ROBOT_KEYS = "done:robot:";
   var laborKeys = (site, dockId) => `${site.includes("#") ? "tank-labor" : "labor"}:${JSON.stringify([site, dockId]).slice(0, -1)},`;
   var isStr = (v, max2) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var layoutOf = (doc3) => doc3.getMap("furniture");
@@ -13697,6 +13731,7 @@ ${err.toString()}`);
     const worked = [];
     const finished = /* @__PURE__ */ new Set();
     const off = [];
+    const told = /* @__PURE__ */ new Map();
     let put3 = noMaterials();
     let used = noMaterials();
     let scanned = 0;
@@ -13713,6 +13748,8 @@ ${err.toString()}`);
         if (typeof value === "number" && value > 0) waived.set(key.slice(7), value);
       } else if (key.startsWith("off:")) {
         off.push(key.slice(4));
+      } else if (key.startsWith(ROBOT_KEYS)) {
+        told.set(key, value);
       } else if (key.startsWith("done:")) {
         if (!isDoneJob(value)) continue;
         finished.add(value.job);
@@ -13728,6 +13765,17 @@ ${err.toString()}`);
     for (const { job, took } of outside) {
       finished.add(job);
       used = addMaterialsTo(used, took);
+    }
+    const untold = [];
+    const built = builtIn(map2.doc);
+    for (const { id: id2, made: { took } } of built.robots) {
+      used = addMaterialsTo(used, took);
+      const key = ROBOT_KEYS + id2;
+      const known = told.get(key);
+      if (!isDoneJob(known) || anyMaterials(eachKind((k) => Math.abs(known.used[k] - took[k])))) {
+        untold.push([key, { job: `robot:${id2}`, used: took, back: noMaterials() }]);
+      }
+      told.delete(key);
     }
     const builds = [];
     const dead = [];
@@ -13747,7 +13795,7 @@ ${err.toString()}`);
     }
     const labor = /* @__PURE__ */ new Map();
     const open = (...jobs) => jobs.some((job) => map2.has(buildKey(job)));
-    const stale = [...waived.keys()].filter((job) => !open(job)).map(waivedKey);
+    const stale = [...told.keys(), ...[...waived.keys()].filter((job) => !open(job)).map(waivedKey)];
     for (const [key, w] of worked) {
       if (!builds.some((b) => onIt(b, w))) {
         if (!open(w.roomId, `${w.roomId}@${w.startedAt}`)) stale.push(key);
@@ -13765,10 +13813,11 @@ ${err.toString()}`);
       finished,
       outside,
       stock,
-      partial,
       stale,
+      untold,
       labor: [...labor.values()],
       empty: [...sites],
+      partial: partial || built.partial,
       off: off.filter((id2) => !finished.has(id2) && !builds.some((b) => b.kind === "new" && b.roomId === id2))
     };
   }
@@ -18577,8 +18626,8 @@ ${err.toString()}`);
     if (!stay || loadOf(stay.stop) === "none") return [];
     const brought = new Set(haulsIn(ship.doc).filter((haul) => haul.stay === stay.name).map(({ as }) => as));
     const goes = (lot, to) => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn);
-    const isReady = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
-    const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
+    const isReady2 = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
+    const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady2(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
     if (!goesDigging({ next }) || digsIn(here.doc)) return all2;
     const has = aboard.lots.filter(isEmpty2).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
     const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has);
@@ -18620,7 +18669,7 @@ ${err.toString()}`);
       if (told.length > 0) return step(side.in, `told ${told.map(({ id: id2 }) => id2).join()}`, () => tell(side.from.doc, told));
       const old = haulsIn(side.from.doc).filter(({ over, at }) => over && now - at >= KEEP_MS).slice(0, 32);
       if (old.length > 0) return step(side.in, `old ${old[0].id}`, () => side.from.doc.transact(() => {
-        for (const { id: id2 } of old) forget(side.from.doc, id2);
+        for (const { id: id2 } of old) forget2(side.from.doc, id2);
       }));
     }
     if (!stay) return { step: null, busy: onWay.length > 0 };
@@ -18745,7 +18794,7 @@ ${err.toString()}`);
   var tell = (doc3, all2) => doc3.transact(() => {
     for (const { id: id2, who, at } of all2) cratesOf(doc3).set(`there:${id2}`, { who, at });
   });
-  function forget(doc3, id2) {
+  function forget2(doc3, id2) {
     haulsOf(doc3).delete(id2);
     const crates2 = cratesOf(doc3);
     if (!crates2.has(`pack:${id2}:${IN}`) || doc3.getMap("furniture").has(id2)) return;
@@ -19592,7 +19641,7 @@ ${err.toString()}`);
       const { doc: doc3 } = session;
       const stay = digStayOf(route, f);
       const since = encodeStateVector(doc3);
-      const wrote = [tendRobotDigIn(doc3, stay, now), emptyHoppers(doc3, now) && (tendRobotDigIn(doc3, stay, now), true)].some(Boolean);
+      const wrote = [finishRobotsIn(doc3, now), tendRobotDigIn(doc3, stay, now), emptyHoppers(doc3, now) && (tendRobotDigIn(doc3, stay, now), true)].some(Boolean);
       if (!wrote) return false;
       w.busy = true;
       const gen = generation;
@@ -20074,8 +20123,8 @@ ${err.toString()}`);
   };
   var IDLE = ["departureBoards", "doorGrants", "doorRequests"];
   var WRITES = {
-    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots"],
-    ferry: ["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "ship"],
+    gate: ["crates", "departures", "doors", "ferryBerths", "furniture", "hauls", "moves", "oreRobots", "robot"],
+    ferry: ["crates", "doors", "furniture", "hauls", "moves", "oreRobots", "robot", "ship"],
     stop: ["departures"]
   };
   var missing = /* @__PURE__ */ new Set();
@@ -20246,6 +20295,7 @@ ${err.toString()}`);
   function tendMiners(now) {
     if (!copy2 || now < minersAt) return;
     minersAt = now + MINERS_EVERY_MS;
+    finishRobotsIn(copy2, now);
     const stay = outpostStay(copy2, [...readPhysicalDoors().values()].some((door) => door.paired), now);
     tendRobotDigIn(copy2, stay, now);
     if (emptyHoppers(copy2, now)) tendRobotDigIn(copy2, stay, now);

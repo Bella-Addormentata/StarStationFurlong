@@ -1363,6 +1363,13 @@ export class PoolWaiter implements LineRobot {
     }
   }
 
+  /** 🔧 Stand there with nothing in its hands, turned this way, while it is put
+   *  together (robotSite.ts): nothing else moves it as long as it isn't updated. */
+  public standStill(faceAngle: number): void {
+    this.group.rotation.y = this.heading = faceAngle;
+    this.tray.visible = false;
+  }
+
   /** 🔌 Which dock it belongs to, and its number among the robots there. Those
    *  who share one set out on their rounds from different ends of the room. */
   public setHome(x: number, z: number, nth: number): void {

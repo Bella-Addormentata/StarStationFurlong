@@ -76,8 +76,9 @@ import { noOre } from "./ore";
 import type { Doing } from "./robotDig";
 import { diggerAt } from "./robotDigDoc";
 import { minerLine } from "./robotDigPanel";
-import { readRobotConfig, robotsAt, subscribeRobot } from "./robotDoc";
-import { DockLines } from "./dockLine";
+import { isBeingBuilt, madeOf, readRobotConfig, readyAt, robotsAt, subscribeRobot } from "./robotDoc";
+import { RobotSite, SITE_HALF } from "./robotSite";
+import { DockLines, lineWay, siteSpot, type LineFloor } from "./dockLine";
 import { dockFloor } from "./dockFloor";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
@@ -4838,7 +4839,8 @@ export class World {
       const dock = item.kind === "charging-dock" ? this.furnitureGroups.get(item.id) : undefined;
       if (dock) showDockMount(dock);
     }
-    const inLine = this.dockLines.standing(this.robots);
+    for (const site of this.robotSites.values()) site.update(deltaTime);
+    const inLine = [...this.dockLines.standing(this.robots), ...[...this.robotSites.values()].map(({ at }) => at)];
     for (const bot of this.robots.values()) {
       bot.setAvatars(avatars);
       bot.setInLine(inLine);
@@ -6978,11 +6980,6 @@ export class World {
     this.reconcileRobots(this.computeRobotPatrol());
   }
 
-  /** 🔌 Has the line at this charging dock the floor for one more robot? */
-  public lineTakesMore(dockId: string): boolean {
-    return this.dockLines.takesMore(dockId, dockFloor(), this.robots);
-  }
-
   /** 🤖 The robot patrol route from the room's CURRENT CONTENTS alone — never
    *  the theme (no room types: a mechanic may not key off the visual setting).
    *  A pool in the room runs the pool route (pool PRESENCE, like
@@ -7019,6 +7016,7 @@ export class World {
     if (this.robotsPatrol !== waiterPatrol) {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
+      this.clearSites();
       this.pilotSpeech.clear(); // 🚀 fresh robots, fresh announcements
       this.minersSaid.clear();
       this.robotsPatrol = waiterPatrol;
@@ -7030,13 +7028,16 @@ export class World {
     if (!waiterPatrol) {
       for (const bot of this.robots.values()) bot.dispose();
       this.robots.clear();
+      this.clearSites();
       return;
     }
     const docks = FURNITURE.filter((i) => i.kind === "charging-dock");
     // 🤖 Robots come ONLY from placed charging-docks (owner request): the one
     // that came with each, and 🔌 those that share it (robotDoc.ts). NONE when
     // the room has no dock.
-    const at = robotsAt(docks.map((d) => d.id));
+    // 🔧 One that is being built still is a site beside the line (reconcileSites).
+    const all = robotsAt(docks.map((d) => d.id));
+    const at = new Map([...all].map(([dock, robots]) => [dock, robots.filter((id) => !isBeingBuilt(id))]));
     const wanted = new Set([...at.values()].flat());
     // Dispose robots that are gone, or whose dock is.
     for (const [key, bot] of [...this.robots]) {
@@ -7050,8 +7051,17 @@ export class World {
     this.dockLines.layOut(floor, this.robots);
     // Spawn missing robots, each at its place in line at its dock: a moved or
     // turned dock has them walk over. A robot that changed docks walks too.
+    const ready: string[] = [];
     for (const key of wanted) {
       if (this.robots.has(key)) continue;
+      const site = this.robotSites.get(key);
+      if (site) {
+        // 🔧 One that was built before our eyes walks over from there.
+        this.robots.set(key, site.finish());
+        this.robotSites.delete(key);
+        ready.push(key);
+        continue;
+      }
       this.dockLines.begin(key);
       const berth = this.dockLines.berthOf(key)!;
       this.robots.set(key, new PoolWaiter(this.scene, waiterPatrol, berth));
@@ -7061,6 +7071,47 @@ export class World {
     }
     this.dockLines.step(this.robots);
     this.applyRobotRoutines();
+    this.reconcileSites(docks, all, waiterPatrol, floor);
+    for (const key of ready) {
+      const { x, z } = this.robots.get(key)!.getPosition();
+      this.robotSay(`robotsay:${key}`, readRobotConfig(key) ? "Ready. Off to work." : "Ready. What can I do for you?", x, z);
+    }
+  }
+
+  /** 🔧 The robot that each dock is putting together, by its name: the one that it began on first. */
+  private robotSites = new Map<string, RobotSite>();
+
+  private reconcileSites(docks: readonly FurnitureItem[], at: ReadonlyMap<string, readonly string[]>, patrol: Array<[number, number]>, floor: LineFloor): void {
+    const on = new Set<string>();
+    for (const { id, pos: { x, z }, rot } of docks) {
+      const robots = at.get(id)!;
+      const [first] = robots.flatMap((key) => {
+        const made = madeOf(key);
+        return made && !made.done ? [{ key, when: { begins: made.at, ready: readyAt(made) } }] : [];
+      }).sort((a, b) => a.when.begins - b.when.begins);
+      if (!first) continue;
+      const spot = siteSpot({ id, x, z, rot }, robots.length, SITE_HALF, floor);
+      if (!spot) continue;
+      on.add(first.key);
+      const old = this.robotSites.get(first.key);
+      if (old && Math.hypot(old.at.x - spot.x, old.at.z - spot.z) < 0.01) {
+        old.when = first.when;
+        continue;
+      }
+      old?.dispose();
+      const way = lineWay(rot);
+      this.robotSites.set(first.key, new RobotSite(this.scene, new PoolWaiter(this.scene, patrol, spot), spot, Math.atan2(way.x, way.z), { x, z }, first.when));
+    }
+    for (const [key, site] of [...this.robotSites]) {
+      if (on.has(key)) continue;
+      site.dispose();
+      this.robotSites.delete(key);
+    }
+  }
+
+  private clearSites(): void {
+    for (const site of this.robotSites.values()) site.dispose();
+    this.robotSites.clear();
   }
 
   /** 🤖💬 THE robot-speech seam: overhead bubble + speaker voice, together.
@@ -7436,6 +7487,7 @@ export class World {
   private showInsides(doors: ReadonlySet<string>, shown: boolean): void {
     for (const m of [this.platformGrid?.material as THREE.Material | undefined, this.particleMat]) if (m) m.visible = shown;
     for (const bot of this.robots.values()) bot.group.visible = shown;
+    for (const site of this.robotSites.values()) site.visible = shown;
     if (!shown) for (const { rig } of this.remotePlayers.values()) rig.masterGroup.visible = false; // shown again each frame
     for (const [id, group] of this.dockingSystem?.getDoorGroups() ?? []) if (doors.has(id)) group.visible = shown;
   }
@@ -8769,6 +8821,7 @@ export class World {
         buildVat: clonesCost() ? () => this.buildVat() : undefined,
         loads: () => this.loadsHere(),
         roomInLine: () => this.dockLines.room(deviceId),
+        lineTakes: (more) => this.dockLines.takes(deviceId, more, dockFloor(), this.robots),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;

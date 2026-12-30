@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { DOCK_BAR, DockLines, HOPPER_SPACING, LINE_SPACING, dockBerths, type DockPose, type LineFloor } from './dockLine';
+import { DOCK_BAR, DockLines, HOPPER_SPACING, LINE_SPACING, dockBerths, siteSpot, type DockPose, type LineFloor } from './dockLine';
 import { FURNITURE } from './furniture';
 import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
@@ -49,6 +49,35 @@ describe('the places in line', () => {
     const berths = dockBerths(DOCK, 4, [], floor((x, z) => Math.abs(x) < 0.9 && z > -2 && z < -1.7 || Math.abs(Math.abs(x) - 0.6) < 0.2 && z < -1.7));
     expect(berths.map(({ linked }) => linked)).toEqual([true, true, false, false]);
     expect(new Set(berths.map(({ x, z }) => `${x},${z}`)).size).toBe(4);
+  });
+});
+
+describe('🔧 where a dock puts a robot together', () => {
+  const HALF = 0.68;
+  const nearest = (spot: { x: number; z: number }, robots: number, over: LineFloor): number =>
+    Math.min(...dockBerths(DOCK, robots, [], over).map((berth) => Math.hypot(berth.x - spot.x, berth.z - spot.z)));
+
+  it('is near it and beside the line, however long that gets, on floor for the posts too', () => {
+    for (const [rot, blocked] of [[0, () => false], [0, (_: number, z: number) => z > -0.5], [1, (x: number) => x > 2]] as Array<[0 | 1, (x: number, z: number) => boolean]>) {
+      const over = floor(blocked);
+      const dock: DockPose = { ...DOCK, rot };
+      const spot = siteSpot(dock, 0, HALF, over)!;
+      for (let robots = 1; robots <= 9; robots++) {
+        const line = dockBerths(dock, robots, [], over).filter(({ linked }) => linked);
+        expect(Math.min(...line.map((berth) => Math.hypot(berth.x - spot.x, berth.z - spot.z))), `${rot}: ${robots}`).toBeGreaterThan(1.2);
+      }
+      expect(Math.hypot(spot.x - dock.x, spot.z - dock.z)).toBeLessThan(4.1);
+      const side = rot === 0 ? { x: HALF, z: 0 } : { x: 0, z: HALF };
+      expect([over.stand(spot.x, spot.z), over.walk(spot.x + side.x, spot.z + side.z), over.walk(spot.x - side.x, spot.z - side.z)]).toEqual([true, true, true]);
+    }
+  });
+
+  it('makes do with room for the robots there are, and is nowhere if there is none', () => {
+    // The floor is a lane along the wall: a line of nine takes it all, but not one of two.
+    const lane = floor((_, z) => z > -1.9);
+    const spot = siteSpot({ ...DOCK, x: -5, rot: 1 }, 1, HALF, lane);
+    expect(spot && nearest(spot, 1, lane)).toBeGreaterThan(1.2);
+    expect(siteSpot(DOCK, 1, HALF, floor((x, z) => Math.abs(x) > 0.5 || z > -2))).toBeNull();
   });
 });
 
@@ -161,6 +190,14 @@ describe('the robots in it', () => {
       const holds = robots.get(front)!.shoulders().map(({ x, y, z }) => new THREE.Vector3(x, y, z).distanceTo(hand(id)));
       expect(Math.min(...holds)).toBeLessThan(0.05);
     }
+  });
+
+  it('has the floor for so many more, or not', () => {
+    settle(DOCK, ['a', 'b']);
+    const short = floor((x, z) => Math.abs(x) > 0.5 || z > -0.8);
+    expect([1, 2, 3].map((more) => lines.takes('d1', more, floor(), robots))).toEqual([true, true, true]);
+    expect([1, 2].map((more) => lines.takes('d1', more, short, robots))).toEqual([true, false]);
+    expect(lines.takes('d2', 1, floor(), robots)).toBe(false);
   });
 
   it('walk over to a dock that they are moved to', () => {
