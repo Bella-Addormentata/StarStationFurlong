@@ -186,6 +186,12 @@ impl Ledger {
         self.0.lock().unwrap().coins.values().filter(|r| !r.spent && r.coin.puzzle_hash == puzzle_hash).map(|r| r.coin.amount).sum()
     }
 
+    /// …and all that were unspent after the block at `height`.
+    pub(crate) fn held_at(&self, puzzle_hash: Bytes32, height: u32) -> u64 {
+        let there = |r: &&CoinRecord| r.coin.puzzle_hash == puzzle_hash && r.confirmed_block_index <= height && !(r.spent && r.spent_block_index <= height);
+        self.0.lock().unwrap().coins.values().filter(there).map(|r| r.coin.amount).sum()
+    }
+
     pub(crate) fn unspent(&self, puzzle_hash: Bytes32) -> Vec<Coin> {
         let mut coins: Vec<Coin> = self.0.lock().unwrap().coins.values().filter(|r| !r.spent && r.coin.puzzle_hash == puzzle_hash).map(|r| r.coin).collect();
         coins.sort_by_key(|c| (c.amount, c.coin_id()));

@@ -7,13 +7,15 @@ use std::future::Future;
 use std::hash::Hash;
 use std::sync::{LazyLock, Mutex};
 
+use chia_bls::SecretKey;
 use chia_protocol::{Bytes32, Coin};
 use chia_sdk_driver::{CatInfo, CatLayer, Layer, Puzzle};
 use clvm_traits::ToClvm;
 use clvmr::Allocator;
 use futures_util::future::join_all;
 
-use super::founding::{code_of, id_of, made_by, under_code, Founded, Making, Plan, ALL_UNITS, MARKS_LIE_AT};
+use super::founding::{code_of, made_by, Founded, Making, Plan, ALL_UNITS};
+use super::marks::{self, id_of, under_code, under_company, under_line, Mark, Word, MARKS_LIE_AT};
 use super::proof;
 use super::*;
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
@@ -24,6 +26,8 @@ use crate::chia_offer::MOST_AMOUNT;
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::{our_puzzle_hash, ParkedInput};
 use crate::chia_resolve::{fetch_coin_spend, parse_hex32};
+use crate::chia_wallet::{address_to_puzzle_hash, receive_address};
+use crate::house_bytes::b64url;
 
 /// How deep in the chain something lies before it is remembered: no block that
 /// deep is ever taken back.
@@ -73,24 +77,31 @@ impl<K: Eq + Hash, V: Clone> Known<K, V> {
 /// What this run has read of the chain already.
 #[derive(Default)]
 pub(super) struct Seen {
-    /// What a coin that left a mark founded, if it did.
-    foundings: Known<Bytes32, Option<There>>,
+    /// What the spend of a coin left under a company's name, if it did.
+    marks: Known<Bytes32, Option<There>>,
     /// Whether a coin that lies where units would is one.
     units: Known<Bytes32, bool>,
 }
 
-/// A founding, and where it is on the chain.
+/// What one spend left under a company's name, and where on the chain.
 #[derive(Clone)]
 struct There {
-    founded: Founded,
+    mark: Mark,
+    /// …with shares, if it made some.
+    founded: Option<Founded>,
     height: u32,
     /// The time in that block, unix seconds.
     at: u64,
 }
 
 impl There {
-    fn told(self) -> Founding {
-        Founding { asset: hex::encode(self.founded.asset), height: self.height, at: self.at }
+    fn founding(self) -> Option<Founding> {
+        self.founded.map(|founded| Founding { asset: hex::encode(founded.asset), height: self.height, at: self.at })
+    }
+
+    fn marked(&self) -> Marked {
+        let text = |id: Bytes32| b64url(id.as_ref());
+        Marked { line: text(self.mark.word.line), by: text(self.mark.word.by), height: self.height, at: self.at }
     }
 }
 
@@ -111,10 +122,14 @@ impl Shares<'_> {
             "found" => self.found(client, req).await.map(|(sent, unanswered)| SharesReply { sent: Some(sent), unanswered, ..done }),
             "founded" => self.founded(client, req).await.map(|(height, founding, first)| SharesReply { height: Some(height), founding, first, ..done }),
             "code" => self.code(client, req).await.map(|(height, first)| SharesReply { height: Some(height), first, ..done }),
-            "have" => self.have(client, req).await.map(|(home, have)| SharesReply { home: Some(home), have: Some(have), ..done }),
+            "have" => self.have(client, req).await.map(|(home, address, have)| SharesReply { home: Some(home), address: Some(address), have: Some(have), ..done }),
             "held" => self.held(client, req).await.map(|(height, held)| SharesReply { height: Some(height), held: Some(held), ..done }),
             "weigh" => self.weigh(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
             "send" => self.send(client, req).await.map(|(sent, unanswered)| SharesReply { sent: Some(sent), unanswered, ..done }),
+            "ready" => self.ready(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
+            "decide" => self.decide(client, req).await.map(|(cost, unanswered)| SharesReply { cost: Some(cost), unanswered, ..done }),
+            "decided" => self.decided(client, req).await.map(|(height, mark, held)| SharesReply { height: Some(height), mark, held, ..done }),
+            "marks" => self.marks(client, req).await.map(|(height, marks, more)| SharesReply { height: Some(height), marks: Some(marks), more, ..done }),
             "prove" => self.prove(req).map(|proof| SharesReply { proof: Some(proof), ..done }),
             "proven" => self.proven(req).map(|proven| SharesReply { proven: Some(proven), ..done }),
             other => Err(Refused::new(OfferWhy::Refused, format!("unknown shares op {other:?}"))),
@@ -124,19 +139,18 @@ impl Shares<'_> {
 
     async fn check(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Cost, Refused> {
         let _gate = self.desk.turn(client).await?;
-        let (plan, _, _) = self.ready(client, req).await?;
+        let (plan, _, _) = self.planned(client, req).await?;
         Ok(plan.cost())
     }
 
     async fn found(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Sent, Option<String>), Refused> {
         let wallet = self.desk.wallet()?;
         let _gate = self.desk.turn(client).await?;
-        let (plan, from, peak) = self.ready(client, req).await?;
+        let (plan, from, peak) = self.planned(client, req).await?;
         let fee = plan.cost().fee;
         ensure_shown(fee, req)?;
         let bundle = plan.made(self.desk.net, wallet, from.coin, peak, peak.saturating_add(PAY_WINDOW_BLOCKS))?;
-        let input = ParkedInput { coin_id: from.coin.coin_id(), seen_at: from.seen_at };
-        let unanswered = self.desk.send(client, wallet, bundle, vec![input]).await?;
+        let unanswered = self.desk.send(client, wallet, bundle, vec![from.parked()]).await?;
         let asset = hex::encode(made_by(from.coin.coin_id()));
         println!("⛓️📜 shares: making {} as {asset}, fee {fee}{}", plan.code, told(&unanswered));
         Ok((Sent { asset, amount: ALL_UNITS, fee }, unanswered))
@@ -145,7 +159,7 @@ impl Shares<'_> {
     /// What `req` would found, the coin of the wallet to make it out of, and
     /// the chain's height, once nothing was found that speaks against it. The
     /// caller holds the lease's gate.
-    async fn ready(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Plan, From, u32), Refused> {
+    async fn planned(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Plan, From, u32), Refused> {
         let wallet = self.desk.wallet()?;
         let plan = Plan::of(self.desk.net, req)?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
@@ -157,22 +171,26 @@ impl Shares<'_> {
             return Err(Refused::new(OfferWhy::Taken, format!("another company's shares go by the name {} already", plan.code)));
         }
         // None is there, but this wallet may have sent one.
-        for (under, what) in [(plan.company, "the shares of this company"), (under_code(self.desk.net, &plan.code), "shares by this short name")] {
+        for (under, what) in [(plan.filed, "the shares of this company"), (under_code(self.desk.net, &plan.code), "shares by this short name")] {
             if !self.desk.lease.held_writes_under_locked(under).is_empty() {
                 return Err(Refused::new(OfferWhy::Busy, format!("{what} are being made already")));
             }
         }
-        let view = self.desk.view(client, wallet).await?;
-        let needed = plan.cost().total;
         // (One coin, since the units are known by the coin that made them.)
+        let from = self.one_coin(client, wallet, plan.cost().total).await?;
+        Ok((plan, from, peak))
+    }
+
+    /// The smallest coin of the wallet that holds `needed` mojos.
+    async fn one_coin(&self, client: &impl ChainAccess, wallet: &SecretKey, needed: u64) -> Result<From, Refused> {
+        let view = self.desk.view(client, wallet).await?;
         let Some(coin) = view.spendable.iter().filter(|c| c.amount >= needed).min_by_key(|c| (c.amount, c.coin_id())) else {
             whole(view.partial)?;
             let reach = view.spendable.iter().map(|c| c.amount).max().unwrap_or_default();
             let words = format!("this takes one coin of {needed} mojos, and the largest that your wallet can spend right now holds {reach}");
             return Err(Refused::short(u128::from(reach), words));
         };
-        let from = From { coin: *coin, seen_at: view.seen_at.get(&coin.coin_id()).copied() };
-        Ok((plan, from, peak))
+        Ok(From { coin: *coin, seen_at: view.seen_at.get(&coin.coin_id()).copied() })
     }
 
     /// The founding that is just what `req` says, and the one that has its
@@ -183,65 +201,89 @@ impl Shares<'_> {
         let mut left = MOST_MARKS;
         let founded = self.by(client, &plan, peak, &mut left).await?;
         let first = self.named(client, &plan.code, peak, &mut left).await?;
-        Ok((peak, founded.map(There::told), first.map(There::told)))
+        Ok((peak, founded.and_then(There::founding), first.and_then(There::founding)))
     }
 
     async fn code(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Option<Founding>), Refused> {
         let code = code_of(&req.code)?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let first = self.named(client, code, peak, &mut { MOST_MARKS }).await?;
-        Ok((peak, first.map(There::told)))
+        Ok((peak, first.and_then(There::founding)))
     }
 
     /// The first founding that is just `plan`.
     async fn by(&self, client: &impl ChainAccess, plan: &Plan, peak: u32, left: &mut usize) -> Result<Option<There>, Refused> {
-        self.first(client, plan.company, peak, left, |founded| plan.is(founded)).await
+        self.first(client, plan.filed, peak, left, |there| there.founded.as_ref().is_some_and(|founded| plan.is(founded))).await
     }
 
     /// The founding that has the short name `code`.
     async fn named(&self, client: &impl ChainAccess, code: &str, peak: u32, left: &mut usize) -> Result<Option<There>, Refused> {
-        self.first(client, under_code(self.desk.net, code), peak, left, |founded| founded.code == code).await
+        self.first(client, under_code(self.desk.net, code), peak, left, |there| there.founded.as_ref().is_some_and(|founded| founded.code == code)).await
     }
 
-    /// The first founding that `is_it`, among those that left a mark under
-    /// `hint`. First is the one in the earliest block, and of two in one block
-    /// the one whose coin has the lower id: a rule that everybody comes to the
-    /// same answer by. `left`: how many marks may still be read.
-    async fn first(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, is_it: impl Fn(&Founded) -> bool) -> Result<Option<There>, Refused> {
+    /// The first thing that `is_it`, of what was left under `hint`.
+    async fn first(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, is_it: impl Fn(&There) -> bool) -> Result<Option<There>, Refused> {
+        let mut first = None;
+        let more = self.walk(client, hint, peak, left, |there| {
+            first = is_it(there).then(|| there.clone());
+            first.is_some()
+        });
+        match more.await? {
+            Some(more) if first.is_none() => Err(more),
+            _ => Ok(first),
+        }
+    }
+
+    /// Goes through what was left under `hint`, until `stop` says so. First is
+    /// what is in the earliest block, and of two in one block the one whose
+    /// coin has the lower id: a rule that everybody comes to the same answer
+    /// by. `left`: how many marks may still be read. `Some`: there may be more
+    /// of them, and why it does not go on.
+    async fn walk(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, mut stop: impl FnMut(&There) -> bool) -> Result<Option<Refused>, Refused> {
         // The block that each mark is in, and the coin that made it. (What was
         // sent to an address of that name is listed as well.)
         let (records, partial) = listed(peak, |cursor| client.coin_records_by_hint(hint, None, true, cursor)).await?;
         let marks: BTreeSet<(u32, Bytes32)> = records.iter().filter(|r| r.coin.puzzle_hash == MARKS_LIE_AT).map(|r| (r.confirmed_block_index, r.coin.parent_coin_info)).collect();
-        let unread: Vec<Bytes32> = marks.iter().map(|(_, by)| *by).filter(|by| self.seen.foundings.get(by).is_none()).take(*left).collect();
+        let unread: Vec<Bytes32> = marks.iter().map(|(_, by)| *by).filter(|by| self.seen.marks.get(by).is_none()).take(*left).collect();
         let makers = if unread.is_empty() { HashMap::new() } else { records_named(client, unread).await.map_err(chain_silent)?.0 };
         for (height, by) in marks {
-            let there = match self.seen.foundings.get(&by) {
+            let there = match self.seen.marks.get(&by) {
                 Some(known) => known,
-                None if *left == 0 => return Err(chain_silent("the chain has more marks under this name than can be read at once: try again")),
+                None if *left == 0 => return Ok(Some(chain_silent("the chain has more marks under this name than can be read at once: try again"))),
                 None => {
                     *left -= 1;
                     let maker = makers.get(&by).ok_or_else(|| chain_silent("a coin is missing"))?.coin;
                     let there = self.read(client, maker, height).await?;
                     if peak >= height.saturating_add(KEPT_BLOCKS) {
-                        self.seen.foundings.keep(by, there.clone());
+                        self.seen.marks.keep(by, there.clone());
                     }
                     there
                 }
             };
-            if let Some(there) = there.filter(|there| is_it(&there.founded)) {
-                return Ok(Some(there));
+            if there.is_some_and(|there| stop(&there)) {
+                return Ok(None);
             }
         }
-        whole(partial)?;
-        Ok(None)
+        Ok(whole(partial).err())
     }
 
-    /// What the spend of `maker` in the block at `height` founded, if it did.
+    /// What the spend of `maker` in the block at `height` left, if it did.
     async fn read(&self, client: &impl ChainAccess, maker: Coin, height: u32) -> Result<Option<There>, Refused> {
         let first = fetch_coin_spend(client, maker.coin_id(), height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
-        let Some(making) = Making::read(self.desk.net, maker, &first) else {
+        let Some(mark) = Mark::read(maker, &first) else {
             return Ok(None);
         };
+        let founded = match Making::read(self.desk.net, maker, &first) {
+            Some(making) => self.finished(client, making, height).await?,
+            None => None,
+        };
+        let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;
+        Ok(Some(There { mark, founded, height, at }))
+    }
+
+    /// The founding that `making` is the first half of, if the other one is
+    /// in the same block.
+    async fn finished(&self, client: &impl ChainAccess, making: Making, height: u32) -> Result<Option<Founded>, Refused> {
         // Was the coin with the units spent in that block? A node that does
         // not know the spend says the same as one that knows of none.
         let id = making.made.coin_id();
@@ -252,15 +294,92 @@ impl Shares<'_> {
             _ => return Ok(None),
         }
         let second = fetch_coin_spend(client, id, height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
-        let Some(founded) = making.finished(&second) else {
-            return Ok(None);
-        };
-        let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;
-        Ok(Some(There { founded, height, at }))
+        Ok(making.finished(&second))
     }
 
-    async fn have(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(String, Vec<Holding>), Refused> {
-        let home = our_puzzle_hash(self.desk.wallet()?);
+    /// The word in `req`, and the company it is for.
+    fn word(&self, req: &SharesRequest) -> Result<(Bytes32, Word), Refused> {
+        let company = company_of(&req.company)?;
+        Ok((company, Word::of(self.desk.net, req)?))
+    }
+
+    async fn ready(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Cost, Refused> {
+        let _gate = self.desk.turn(client).await?;
+        self.undecided(client, req).await?;
+        Ok(marks::cost())
+    }
+
+    async fn decide(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Cost, Option<String>), Refused> {
+        let wallet = self.desk.wallet()?;
+        let _gate = self.desk.turn(client).await?;
+        let (company, word, from, peak) = self.undecided(client, req).await?;
+        let cost = marks::cost();
+        ensure_shown(cost.fee, req)?;
+        let bundle = marks::left(self.desk.net, wallet, company, &word, from.coin, peak, peak.saturating_add(PAY_WINDOW_BLOCKS))?;
+        let unanswered = self.desk.send(client, wallet, bundle, vec![from.parked()]).await?;
+        println!("⛓️📜 shares: a decision goes to the chain, fee {}{}", cost.fee, told(&unanswered));
+        Ok((cost, unanswered))
+    }
+
+    /// The word in `req` that something is decided, its company, the coin of
+    /// the wallet to say so with, and the chain's height, once it is known
+    /// that the chain does not have it yet. The caller holds the lease's gate.
+    async fn undecided(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Bytes32, Word, From, u32), Refused> {
+        let wallet = self.desk.wallet()?;
+        let (company, word) = self.word(req)?;
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        if self.left(client, req, &word.line, &word.by, peak).await?.is_some() {
+            return Err(Refused::new(OfferWhy::Refused, "this is decided already"));
+        }
+        if !self.desk.lease.held_writes_under_locked(under_line(self.desk.net, word.line)).is_empty() {
+            return Err(Refused::new(OfferWhy::Busy, "this is being decided already"));
+        }
+        let from = self.one_coin(client, wallet, marks::cost().total).await?;
+        Ok((company, word, from, peak))
+    }
+
+    /// The first mark for `line` that `by` left for `req.company`.
+    async fn left(&self, client: &impl ChainAccess, req: &SharesRequest, line: &Bytes32, by: &Bytes32, peak: u32) -> Result<Option<There>, Refused> {
+        let is_it = |there: &There| (&there.mark.word.line, &there.mark.word.by) == (line, by) && there.mark.is_of(self.desk.net, &req.company);
+        self.first(client, under_line(self.desk.net, *line), peak, &mut { MOST_MARKS }, is_it).await
+    }
+
+    /// Where the chain has it that `req.line` is decided, and what lay at each
+    /// of `req.homes` right after that.
+    async fn decided(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Option<Marked>, Option<Vec<u64>>), Refused> {
+        company_of(&req.company)?;
+        let named = |text: &str, what: &str| id_of(text).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{text:?} is no {what}")));
+        let (line, by) = (named(&req.line, "line of a book")?, named(&req.by, "player")?);
+        let (asset, homes) = (id(&req.asset)?, all_ids(&req.homes, SHARES as usize, "addresses")?);
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        let Some(there) = self.left(client, req, &line, &by, peak).await? else {
+            return Ok((peak, None, None));
+        };
+        let held = self.counted(client, asset, &homes, there.height).await?;
+        Ok((peak, Some(there.marked()), Some(held)))
+    }
+
+    /// All that the chain has for the company, each line once, as far as it
+    /// could be read now.
+    async fn marks(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Marked>, Option<String>), Refused> {
+        let company = company_of(&req.company)?;
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        let mut marks: Vec<Marked> = Vec::new();
+        let mut left = MOST_MARKS;
+        let more = self.walk(client, under_company(self.desk.net, company), peak, &mut left, |there| {
+            let marked = there.marked();
+            if there.mark.is_of(self.desk.net, &req.company) && !marks.iter().any(|known| (&known.line, &known.by) == (&marked.line, &marked.by)) {
+                marks.push(marked);
+            }
+            false
+        });
+        let more = more.await?.map(|no| no.words);
+        Ok((peak, marks, more))
+    }
+
+    async fn have(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(String, String, Vec<Holding>), Refused> {
+        let wallet = self.desk.wallet()?;
+        let home = our_puzzle_hash(wallet);
         let assets = all_ids(&req.assets, MOST_ASSETS, "kinds of units")?;
         let mut have = Vec::with_capacity(assets.len());
         for asset in assets {
@@ -273,7 +392,7 @@ impl Shares<'_> {
             let free = |r: &&CoinRecord| !self.desk.lease.is_taken(&r.coin.coin_id());
             have.push(Holding { units: sum(&mut units.iter()), free: sum(&mut units.iter().filter(free)) });
         }
-        Ok((hex::encode(home), have))
+        Ok((hex::encode(home), receive_address(self.desk.net, wallet), have))
     }
 
     async fn held(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<u64>), Refused> {
@@ -281,6 +400,11 @@ impl Shares<'_> {
         let homes = all_ids(&req.homes, SHARES as usize, "addresses")?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let at = req.at.unwrap_or(peak);
+        Ok((at, self.counted(client, asset, &homes, at).await?))
+    }
+
+    /// How many units of `asset` lay at each of `homes` after the block `at`.
+    async fn counted(&self, client: &impl ChainAccess, asset: Bytes32, homes: &[Bytes32], at: u32) -> Result<Vec<u64>, Refused> {
         // As of that one block for all of them, whatever else comes while they
         // are asked for: what goes from one to another is counted once.
         let there = |r: &CoinRecord| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at);
@@ -296,8 +420,7 @@ impl Shares<'_> {
             }
         }
         let units = self.real(client, asset, coins).await?;
-        let held = homes.iter().map(|home| units.iter().filter(|r| r.coin.puzzle_hash == lie_at(asset, *home)).map(|r| r.coin.amount).sum()).collect();
-        Ok((at, held))
+        Ok(homes.iter().map(|home| units.iter().filter(|r| r.coin.puzzle_hash == lie_at(asset, *home)).map(|r| r.coin.amount).sum()).collect())
     }
 
     /// Those of `coins` that are units of `asset`. All of them lie where such
@@ -365,7 +488,7 @@ impl Shares<'_> {
     /// gate.
     async fn parcel(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Parcel, Refused> {
         let wallet = self.desk.wallet()?;
-        let (asset, to) = (id(&req.asset)?, id(&req.to)?);
+        let (asset, to) = (id(&req.asset)?, address(self.desk.net, &req.to)?);
         if to == MARKS_LIE_AT {
             return Err(Refused::new(OfferWhy::Refused, "nobody has the key to that address"));
         }
@@ -385,7 +508,7 @@ impl Shares<'_> {
 
     fn prove(&self, req: &SharesRequest) -> Result<Proof, Refused> {
         let wallet = self.desk.wallet()?;
-        ensure_company(&req.company)?;
+        company_of(&req.company)?;
         if !proof::is_name(&req.who) {
             return Err(Refused::new(OfferWhy::Refused, format!("{:?} is no player", req.who)));
         }
@@ -393,7 +516,7 @@ impl Shares<'_> {
     }
 
     fn proven(&self, req: &SharesRequest) -> Result<Vec<Option<String>>, Refused> {
-        ensure_company(&req.company)?;
+        company_of(&req.company)?;
         if req.claims.len() > SHARES as usize {
             return Err(Refused::new(OfferWhy::Refused, format!("name {SHARES} claims at most")));
         }
@@ -401,11 +524,18 @@ impl Shares<'_> {
     }
 }
 
-/// The coin that a founding is made out of.
+/// The coin of the wallet that something is made out of.
 struct From {
     coin: Coin,
     /// The height it was seen confirmed at.
     seen_at: Option<u32>,
+}
+
+impl From {
+    /// …as the lease parks it.
+    fn parked(&self) -> ParkedInput {
+        ParkedInput { coin_id: self.coin.coin_id(), seen_at: self.seen_at }
+    }
 }
 
 /// Units on their way to an address.
@@ -472,8 +602,14 @@ fn all_ids(ids: &[String], most: usize, of: &str) -> Result<Vec<Bytes32>, Refuse
     ids.iter().map(|hex_id| id(hex_id)).collect()
 }
 
-fn ensure_company(company: &str) -> Result<(), Refused> {
-    id_of(company).map(|_| ()).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{company:?} is no company")))
+fn company_of(company: &str) -> Result<Bytes32, Refused> {
+    id_of(company).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{company:?} is no company")))
+}
+
+/// Where `to` is: a wallet's address as people pass it on (`txch1…`), or what
+/// lies behind it (hex).
+fn address(net: ChiaNet, to: &str) -> Result<Bytes32, Refused> {
+    parse_hex32(to).or_else(|| address_to_puzzle_hash(net, to.trim()).ok()).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{to:?} is no address on {}", net.name())))
 }
 
 /// `Err` when the network takes more than the player was shown.

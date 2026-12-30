@@ -15,6 +15,12 @@
 //! ACME. Whoever knows the company, or thinks of the name, finds them by it.
 //! Nobody else does: the chain shows a number there, and no company.
 //!
+//! **What its shareholders decide** is a line of the book as well, and gets a
+//! mark of its own once enough of them said yes (`marks.rs`). The block it is
+//! in says when that was, and what the wallets of those who said yes held
+//! right after it says whether it was enough. Nobody can say later that they
+//! had more, or that it was earlier.
+//!
 //! **What every node checks** (`founding.rs`), whoever says that something is
 //! a company's shares: that the coin made these units and could make no
 //! others, that there are 100,000, and who got them. Of several foundings
@@ -42,6 +48,9 @@ mod desk;
 // The transaction that makes a company's shares, written and read.
 #[cfg(feature = "chia-publish")]
 mod founding;
+// What a company leaves on the chain for whoever knows it.
+#[cfg(feature = "chia-publish")]
+mod marks;
 // The sentence that ties a player to a wallet.
 #[cfg(feature = "chia-publish")]
 mod proof;
@@ -78,20 +87,28 @@ pub struct Claim {
     pub sig: String,
 }
 
-/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "weigh" | "send" | "prove" | "proven", … }`
+/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "weigh" | "send" | "ready" | "decide" | "decided" | "marks" | "prove" | "proven", … }`
 /// - `check`: what it costs to make the shares of `company` by the `line` of
-///   its book, under the short name `code`, and to hand them to `hands`. It
-///   fails with the reason for which `found` would.
+///   its book, which the player `by` signs for the chain with `sig`
+///   (`marks.rs`), under the short name `code`, and to hand them to `hands`.
+///   It fails with the reason for which `found` would.
 /// - `found`: does that, for a `fee` to the network of what `check` said at
 ///   most.
 /// - `founded`: the founding on Chia that is just that, and who has `code`.
 /// - `code`: who has the short name `code`.
-/// - `have`: what this wallet holds of `assets`.
+/// - `have`: what this wallet holds of `assets`, and its address.
 /// - `held`: how much of `asset` lay at each of the addresses `homes`, after
 ///   the block `at`, or now. Coins of less than a share do not count.
 /// - `weigh`: what it costs to send `amount` units of `asset` to the address
 ///   `to`.
 /// - `send`: does that, for a `fee` of what `weigh` said at most.
+/// - `ready`: what it costs to say on Chia that the `line` of the book of
+///   `company` is decided, which `by` signs with `sig`. It fails with the
+///   reason for which `decide` would.
+/// - `decide`: does that, for a `fee` of what `ready` said at most.
+/// - `decided`: the block since which Chia has that, and how much of `asset`
+///   lay at each of `homes` after it.
+/// - `marks`: every line of the book of `company` that Chia names.
 /// - `prove`: this wallet's word that `who` speaks for the shares of `company`
 ///   in it.
 /// - `proven`: the address that each of `claims` holds for, in `company`.
@@ -103,6 +120,10 @@ struct SharesRequest {
     company: String,
     #[serde(default)]
     line: String,
+    #[serde(default)]
+    by: String,
+    #[serde(default)]
+    sig: String,
     #[serde(default)]
     code: String,
     #[serde(default)]
@@ -137,7 +158,18 @@ pub struct Founding {
     pub at: u64,
 }
 
-/// What a founding or a parcel costs, in mojos.
+/// A line of a company's book that somebody left a mark for on Chia.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Marked {
+    pub line: String,
+    /// The player who signed it for that.
+    pub by: String,
+    /// The block it is in, and the time in that block, unix seconds.
+    pub height: u32,
+    pub at: u64,
+}
+
+/// What a founding, a parcel or a decision costs, in mojos.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Cost {
     /// What the network takes…
@@ -206,11 +238,21 @@ pub struct SharesReply {
     pub first: Option<Founding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub have: Option<Vec<Holding>>,
-    /// `have`: this wallet's own address.
+    /// `have`: this wallet's own address, and the same as people pass it on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<Vec<u64>>,
+    /// `decided`: None as long as the chain does not have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Marked>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<Marked>>,
+    /// `marks`: there may be more of them, and why they are not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<Proof>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -292,7 +334,7 @@ mod request_tests {
     async fn no_shares_are_made_or_read_on_mainnet() {
         let rooms = Default::default();
         let built = crate::chia_chain::CLIENTS_BUILT.with(std::cell::Cell::get);
-        for op in ["check", "found", "founded", "code", "have", "held", "weigh", "send", "prove", "proven", "nonsense"] {
+        for op in ["check", "found", "founded", "code", "have", "held", "weigh", "send", "ready", "decide", "decided", "marks", "prove", "proven", "nonsense"] {
             let reply = handle_request(&context(ChiaNet::Mainnet, &rooms), format!(r#"{{"op":"{op}"}}"#).as_bytes()).await;
             assert_eq!((reply.ok, reply.why, reply.error.as_deref()), (false, Some(OfferWhy::Mainnet), Some(MAINNET_NO_SHARES)), "{op}");
             assert_eq!((reply.op.as_str(), reply.net.as_str()), (op, ChiaNet::Mainnet.id()));
