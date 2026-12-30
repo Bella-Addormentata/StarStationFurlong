@@ -18647,7 +18647,9 @@ ${err.toString()}`);
     let units = 0;
     for (const side of sides) {
       for (const haul of haulsIn(side.from.doc)) {
-        if (haul.to !== side.to.room || haul.over) continue;
+        if (haul.to !== side.to.room) continue;
+        if (haul.over === "off" && isOnAgain(side.from.doc, haul)) return step(side.in, `on ${haul.id} ${haul.at}`, () => goOn(side.from.doc, haul));
+        if (haul.over) continue;
         const { id: id2, at, as } = haul;
         if (movesOf(side.to.doc).has(as)) return step(side.in, `over ${id2} ${at}`, () => end(side.from, haul, "there"));
         if (lastMoveOf(side.from.doc, id2)?.pack !== OUT) return step(side.in, `off ${id2} ${at}`, () => end(side.from, haul, "off"));
@@ -18734,10 +18736,11 @@ ${err.toString()}`);
       noteMove(doc3, id2, OUT, at);
     });
   }
+  var nextName = ({ room: room2, doc: doc3 }, id2) => `crate-${hash53(JSON.stringify([room2, id2, lastMoveOf(doc3, id2)]))}`;
   function takeUp(from2, to, { id: id2, label: was, ore }, haul, who) {
     const { doc: doc3 } = from2;
     doc3.transact(() => {
-      const as = `crate-${hash53(JSON.stringify([from2.room, id2, movesOf(doc3).get(id2) ?? null]))}`;
+      const as = nextName(from2, id2);
       haulsOf(doc3).set(id2, { ...haul, to: to.room, as, ore, was: doc3.getMap("furniture").get(id2) });
       takeAway(doc3, id2, haul.at);
       const { out } = countOf(doc3, id2, OUT);
@@ -18764,10 +18767,23 @@ ${err.toString()}`);
       cratesOf(doc3).set(`pack:${payId}:r${hash53(as)}`, { in: gets, out: noOre(), by: pays.to.key });
     });
   }
+  function takeOut(doc3, id2, { ore }) {
+    const { out } = countOf(doc3, id2, OUT);
+    if (oreTotal(lessOre(ore, out)) > 0) cratesOf(doc3).set(`pack:${id2}:${OUT}`, { in: noOre(), out: moreOre(out, lessOre(ore, out)), by: "" });
+  }
+  function isOnAgain(doc3, { id: id2, ore: had }) {
+    if (lastMoveOf(doc3, id2)?.pack !== OUT || doc3.getMap("furniture").has(id2)) return false;
+    const { ore, owes } = cratesIn(doc3).find((crate) => crate.id === id2) ?? { ore: noOre(), owes: noOre() };
+    return oreTotal(had) === 0 || oreTotal(leastOre(had, lessOre(moreOre(ore, countOf(doc3, id2, OUT).out), owes))) > 0;
+  }
+  var goOn = (doc3, { id: id2, over: _over, ...haul }) => doc3.transact(() => {
+    haulsOf(doc3).set(id2, haul);
+    takeOut(doc3, id2, haul);
+  });
   function end({ doc: doc3 }, { id: id2, ...haul }, over) {
     doc3.transact(() => {
       haulsOf(doc3).set(id2, { ...haul, over });
-      if (over === "there") return;
+      if (over === "there") return takeOut(doc3, id2, haul);
       const { out } = countOf(doc3, id2, OUT);
       cratesOf(doc3).set(`pack:${id2}:${OUT}`, { in: noOre(), out: lessOre(out, haul.ore), by: "" });
       if (over === "off") return;
