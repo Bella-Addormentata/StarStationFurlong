@@ -33,13 +33,14 @@ import type * as Y from 'yjs';
 import { unitsWords } from './cargo';
 import {
   ASKED_FOR, asLine, byTime, isClosed, isIn, isKnownKind, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, managerOf, mayDo, readBook, rightsWords, signLine, turnAt,
-  type Ask, type Company, type Lets, type Line, type Right, type Sale, type Written,
+  canBeDecided, canStillSay, isEverybodys, type Ask, type Company, type Lets, type Line, type Right, type Sale, type Written,
 } from './companyBook';
+import { answersOf, tendChain, type Books } from './companyChain';
 import { getIdentityPub, signIdentity } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
 import { storageOf } from './playersHere';
-import { deedLineId, deedThen } from './roomDeed';
+import { deedLineId, deedThen, type Deed, type DeedLine } from './roomDeed';
 import { companyWordChanged, deedIn, keptDeed, setCompanyWord } from './roomDeedDoc';
 import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
 
@@ -134,7 +135,9 @@ const heardOf = (id: string, line: Line): Line | undefined => known().get(line.k
 function hear(lines: readonly [id: string, line: Line][]): void {
   const fresh = lines.filter(([id, line]) => !heardOf(id, line));
   if (!fresh.length) return;
-  for (const [id, line] of fresh.sort(byTime)) put(known(), id, line);
+  // (That the shares are on Chia comes first: a game that hears of it and of other gifts at once goes by Chia.)
+  const isMoved = (line: Line): number => (line.k === 'moved' ? 1 : 0);
+  for (const [id, line] of fresh.sort((a, b) => isMoved(b[1]) - isMoved(a[1]) || byTime(a, b))) put(known(), id, line);
   companyWordChanged();
   keep();
   for (const place of places) spread(place);
@@ -145,7 +148,7 @@ function hear(lines: readonly [id: string, line: Line][]): void {
 export function companyBook(co: string, now = Date.now()): Company | null {
   const book = known().get(co);
   if (!book) return null;
-  if (!book.read || Math.abs(now - book.read.at) > READ_AGAIN_MS) book.read = { at: now, company: readBook(co, book.lines, now) };
+  if (!book.read || Math.abs(now - book.read.at) > READ_AGAIN_MS) book.read = { at: now, company: readBook(co, book.lines, now, undefined, answersOf(co)) };
   return book.read.company;
 }
 /** So many times are kept of one book at a time, and for so long: by then a line may count that was too far ahead. */
@@ -157,7 +160,7 @@ function companyThen(co: string, at: number, now = Date.now()): Company | null {
   if (!book) return null;
   if (!book.then || book.then.of.size >= THEN_MAX || Math.abs(now - book.then.at) > THEN_FOR) book.then = { at: now, of: new Map() };
   const { of } = book.then;
-  if (!of.has(at)) of.set(at, readBook(co, book.lines, now, at));
+  if (!of.has(at)) of.set(at, readBook(co, book.lines, now, at, answersOf(co)));
   return of.get(at)!;
 }
 /** A line of a deed from further ahead than this says nothing yet. */
@@ -167,9 +170,17 @@ setCompanyWord({
     const company = companyBook(co);
     return company && keeperOf(company, from, Date.now());
   },
+  isUnread: (co) => companyBook(co)?.unread === true,
   sold(co, by, { ask, to, at }) {
     const company = companyBook(co);
-    return company && (at! <= Date.now() + AHEAD_MS ? isTheirs(company, ask!, by, to, at!) : 0);
+    const how = company && (at! <= Date.now() + AHEAD_MS ? isTheirs(company, ask!, by, to, at!) : 0);
+    if (how || !company?.unread) return how;
+    // It may have been decided on Chia, where this game can't look.
+    const lines = known().get(co)!.lines;
+    const asked = lines.get(ask!);
+    if ((asked?.k !== 'close' && asked?.k !== 'sell') || asked.of.length) return 0;
+    const isFor = asked.k === 'close' ? asked.who === to : asked.deed === by && [...lines.values()].some((line) => line.k === 'bid' && line.to === ask && line.by === to);
+    return isFor ? null : 0;
   },
 });
 
@@ -260,6 +271,7 @@ function spread({ map, whose, putAt, once }: Place): void {
     const { lines } = known().get(co)!;
     const newest = lastWord(company);
     for (const id of company.counts) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, lines.get(id)!]);
+    if (company.unread) continue; // (others can tell what counts)
     for (const [id, line] of lines) if (map.has(id) && !company.counts.has(id) && isKnownKind(line) && line.at < newest - STALE_AFTER) stale.push(id);
   }
   if (!missing.length && !stale.length) return;
@@ -375,6 +387,26 @@ export function couldSince(doc: Y.Doc, id: string, who: string, need: 'build' | 
   return isKeeper || (need === 'build' && mayDo(company, who, need, time)) ? Math.max(from, since(company)) : null;
 }
 
+const handsOver = ({ lines }: Deed): DeedLine[] => lines.filter(({ k }) => k !== 'ends');
+/** The companies that a room ever belonged to, or was lent to, as far as this game knows, and when it was lent. */
+function everOf(deed: Deed, id: string): { company: Company; lent: number[] }[] {
+  const hands = handsOver(deed);
+  const heads = new Map(hands.map((line) => [deedLineId(line), line.to]));
+  const own = new Set(hands.map(({ co }) => co));
+  return [...known()].flatMap(([co, { lines }]) => {
+    // (Anybody can say that they lend it: that counts of whoever had it.)
+    const lent = [...lines.values()].flatMap((line) => (line.k === 'lent' && line.room === id && heads.get(line.deed) === line.by ? [line.at] : []));
+    const company = lent.length || own.has(co) ? companyBook(co) : null;
+    return company ? [{ company, lent }] : [];
+  });
+}
+/** Does it take the book of a company to say who could build in the room of this doc whose shares are on Chia, where
+ *  this game can't look? Then it may not know of a manager, or of one who was sent off. */
+export function cantTellWho(doc: Y.Doc, id: string): boolean {
+  const deed = deedIn(doc, id);
+  return deed !== null && everOf(deed, id).some(({ company }) => company.unread);
+}
+
 /** Everybody who could ever build in the room of this doc, as far as this game knows its deed and the books, and when
  *  that may have changed for them last: if they can't now, it was no later than that. */
 export function everCould(doc: Y.Doc, id: string): Map<string, number> {
@@ -382,16 +414,11 @@ export function everCould(doc: Y.Doc, id: string): Map<string, number> {
   const deed = deedIn(doc, id);
   if (!deed) return last;
   const add = (who: string, at: number): void => void last.set(who, Math.max(at, last.get(who) ?? 0));
-  const hands = deed.lines.filter(({ k }) => k !== 'ends');
-  const heads = new Map(hands.map((line) => [deedLineId(line), line.to]));
+  const hands = handsOver(deed);
   const given = Math.max(deed.since, ...hands.map(({ at }) => at ?? 0));
   for (const { to } of hands) add(to, given);
-  const own = new Set(hands.map(({ co }) => co));
-  for (const [co, { lines }] of known()) {
-    // (Anybody can say that they lend it: that counts of whoever had it.)
-    const lent = [...lines.values()].flatMap((line) => (line.k === 'lent' && line.room === id && heads.get(line.deed) === line.by ? [line.at] : []));
-    const company = lent.length || own.has(co) ? companyBook(co) : null;
-    if (!company) continue;
+  for (const { company, lent } of everOf(deed, id)) {
+    const { lines } = known().get(company.id)!;
     const { asks, closes, counts } = company;
     const isOver = closes !== undefined && closes.at <= Date.now();
     const bosses = new Set([company.founder, ...asks.flatMap(({ k, who, passed }) => (passed !== undefined && (k === 'hire' || k === 'close') ? [who] : []))]);
@@ -446,10 +473,11 @@ interface Open {
 const open = new Map<string, Open>();
 
 /** Is there anybody else who has to hear of it, also that they are not in it any more? */
-function isShared({ shares, managers, may, owns }: Company): boolean {
+function isShared({ shares, managers, may, owns, mayBeThere }: Company): boolean {
   const me = getIdentityPub();
-  // (Whoever comes to one of its own modules needs the book to know whose it is. And anybody can bid for it.)
-  if (owns.some(({ gone }) => !gone)) return true;
+  // (Whoever comes to one of its own modules needs the book to know whose it is. And anybody can bid for it, or for its
+  // shares on Chia.)
+  if (mayBeThere || owns.some(({ gone }) => !gone)) return true;
   return [...shares.keys(), ...managers.map(({ who }) => who), ...may.keys()].some((who) => who !== me);
 }
 
@@ -500,7 +528,7 @@ export function forgetCompany(co: string, now = Date.now()): void {
 
 /** What changes in a company as time goes by alone: who manages it, a sale, its end. */
 const stageOf = (company: Company, now: number): unknown =>
-  [isClosed(company, now), company.managers.map(({ from }) => from <= now), company.asks.map(({ state, sale }) => [state, sale && [isSelling(sale, now), now <= sale.until!, turnAt(sale, now)?.by]])];
+  [isClosed(company, now), company.unread, company.moving?.goes, company.going.size, company.managers.map(({ from }) => from <= now), company.asks.map(({ state, sale }) => [state, sale && [isSelling(sale, now), now <= sale.until!, turnAt(sale, now)?.by]])];
 let stages = '';
 
 /** Have the records of the player's companies open, as long as the game runs. Called every now and then. */
@@ -534,7 +562,24 @@ export function tendCompanies(now = Date.now()): void {
     }).catch(() => { /* no link: it is tried again */ });
   }
   for (const place of places) spread(place);
+  const here = room && !isGone(room.doc) ? deedIn(room.doc, room.id)?.co?.id ?? companyHere()?.id : undefined;
+  void tendChain([...new Set([...(here ? [here] : []), ...myCompanies().map(({ id }) => id), ...watched(now).map(({ id }) => id)])], asksChia);
 }
+/** What is read on Chia of the companies changes what their books say. */
+const asksChia: Books = {
+  read: (co) => companyBook(co),
+  line: (co, id) => known().get(co)?.lines.get(id),
+  changed(co) {
+    const book = known().get(co);
+    if (!book) return;
+    delete book.read;
+    delete book.then;
+    companyWordChanged();
+    keep();
+    for (const place of places) spread(place);
+    tell();
+  },
+};
 /** Is its record open, so that the others hear at once what is signed here? */
 export const isOpen = (co: string): boolean => open.get(co)?.close !== undefined;
 
@@ -559,11 +604,13 @@ export function companyNews(now = Date.now()): CompanyNews[] {
         news.push({ id, text: `🚀 ${called(line.by)} gave you ${shares} share${shares === 1 ? '' : 's'} of ${name}.` });
       }
     }
-    for (const { id, k, by, who, state, yes, sale } of asks) {
+    news.push(...chiaNews(company));
+    for (const ask of asks) {
+      const { id, k, by, who, state, sale } = ask;
       if (state === 'passed' && who === me && by !== me && k === 'hire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} made you a manager.` });
       if (state === 'passed' && who === me && by !== me && k === 'fire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} sent you off: you are no manager any more.` });
-      const waits = state === 'open' && company.hands.some(({ who: holder }, i) => holder === me && !yes.has(i + 1));
-      if (waits) news.push({ id, text: `🚀 ${name} asks its shareholders: ${askWords(k, called(who), sale)}? You have a vote, in VENTURES.` });
+      if (canStillSay(company, ask, me)) news.push({ id, text: `🚀 ${name} asks its shareholders: ${askWords(k, called(who), sale)}? You have a vote, in VENTURES.` });
+      else if (canBeDecided(company, ask) && company.shares.has(me)) news.push({ id: `${id}=`, text: `🚀 Enough shares of ${name} say yes: ${askWords(k, called(who), sale)}? It is decided as soon as somebody with a share has that on Chia, in VENTURES.` });
       if (sale?.until) news.push(...saleNews(company, id, sale, now));
     }
     if (company.closes) news.push({ id: `${company.closes.id}+`, text: `🚀 The shares of ${name} close it on ${dayWords(company.closes.at)}. ${company.closes.who === me ? 'You have' : `${called(company.closes.who)} has`} what is left of it then.` });
@@ -574,6 +621,16 @@ export function companyNews(now = Date.now()): CompanyNews[] {
     }
     return news;
   });
+}
+
+/** What becomes of its shares on their way to Chia: for those who have some. */
+function chiaNews({ name, founder, shares, chia, moving, going, hands }: Company): CompanyNews[] {
+  const me = getIdentityPub();
+  if (chia) return shares.has(me) ? [{ id: `${chia.id}+`, text: `🚀 The shares of ${name} are on Chia's test network now, as ${chia.code}.` }] : [];
+  if (!moving || !shares.has(me)) return [];
+  const first = moving.goes[moving.goes.length - 1];
+  if (hands.some(({ who }, i) => who === me && !going.has(i + 1))) return [{ id: `${first}>`, text: `🚀 The shares of ${name} are to go to Chia's test network, as ${moving.code}. Say in VENTURES if yours do, by ${dayWords(moving.until)}.` }];
+  return founder === me && isEverybodys(moving) && !moving.moved && shares.size > 1 ? [{ id: `${first}=`, text: `🚀 Everybody who has shares of ${name} said yes: you can make them on Chia now, in VENTURES, by ${dayWords(moving.until)}.` }] : [];
 }
 
 export const dayWords = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

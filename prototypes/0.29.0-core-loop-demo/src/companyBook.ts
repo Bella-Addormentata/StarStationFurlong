@@ -44,7 +44,7 @@ import {
   isCode, type Bid, type Brings, type Close, type Done, type Draft, type Fire, type Gave, type Goes, type Held, type Hire, type Lent, type Lets, type Line, type Made, type Moved, type Question, type Right, type Sell,
   type Speaks, type Took, type Vote, type Yes,
 } from './companyLines';
-import { ChainReader, GOES_FOR, UNITS, type Answers, type Doubt, type Moving, type OnChia, type Question as ToAsk } from './companyOnChia';
+import { ChainReader, GOES_FOR, ON_ITS_WAY, UNITS, type Answers, type Doubt, type Moving, type OnChia, type Question as ToAsk } from './companyOnChia';
 import { listed } from './ore';
 import { peerName } from './peerName';
 
@@ -551,6 +551,20 @@ export function giveShares(company: Company, { key, now }: Me, to: string, as: s
   return { line: { v: 1, k: 'gave', co: company.id, by: key, at: now, to, as: cut(as), of: heldOf(company, given), said } };
 }
 
+/** How many of their shares can still say yes to it. */
+export function canStillSay(company: Company, { state, yes, spoke }: Pick<Ask, 'state' | 'yes' | 'spoke'>, key: string): number {
+  if (state !== 'open' || company.unread) return 0;
+  if (company.chia) return spoke.some(([who]) => who === key) ? 0 : company.shares.get(key) ?? 0;
+  return company.hands.filter(({ who }, i) => who === key && !yes.has(i + 1) && !company.going.has(i + 1)).length;
+}
+
+/** Enough have said yes to it, and it is decided once Chia has that. Is that still to be done? (After so long what was
+ *  sent there never comes.) */
+export const canBeDecided = ({ chia, unread }: Company, { state, count, needs, waits }: Ask, now = Date.now()): boolean =>
+  chia !== undefined && !unread && state === 'open' && count >= needs && (!waits || now - waits.at > ON_ITS_WAY);
+/** Do all shares go to Chia, by what is signed? */
+export const isEverybodys = ({ who }: Moving): boolean => [...who.values()].reduce((sum, shares) => sum + shares, 0) === SHARES;
+
 export function sayYes(company: Company, { key, now }: Me, { id, yes, spoke, state, at, sale }: Ask): Written<Yes> {
   if (state !== 'open') return { error: state === 'over' ? 'The time for this is up.' : 'This is decided.' };
   if (sale && company.asks.some((one) => one.sale?.deed === sale.deed && isSelling(one.sale, now))) return { error: 'It is being sold already.' };
@@ -665,7 +679,7 @@ export function makeShares(company: Company, { key, now }: Me): Written<Moved> {
   const { moving, founder, chia, unread } = company;
   if (chia || unread) return { error: chia ? 'Its shares are on Chia already.' : CANT_TELL };
   if (key !== founder) return { error: 'Only whoever founded it can make them.' };
-  if (!moving || [...moving.who.values()].reduce((sum, shares) => sum + shares, 0) < SHARES) return { error: 'Not everybody who has shares in it has said yes to that.' };
+  if (!moving || !isEverybodys(moving)) return { error: 'Not everybody who has shares in it has said yes to that.' };
   if (!moving.isProven) return { error: 'This game is still looking at the wallets that they go to. Try again in a moment.' };
   if (now > moving.until - TIME_TO_MAKE) return { error: 'What was signed for that is no longer good for long enough. Everybody has to say yes to it again.' };
   return { line: { v: 1, k: 'moved', co: company.id, by: key, at: now, of: [...moving.goes] } };

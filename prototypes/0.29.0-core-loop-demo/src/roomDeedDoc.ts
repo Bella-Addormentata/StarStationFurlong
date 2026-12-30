@@ -321,9 +321,11 @@ export function deedMender(doc: Y.Doc, roomId: string, ready: () => boolean): ()
 }
 
 /** The player id that belongs on the plain line, where another one is there. */
-function wrongOwner(doc: Y.Doc, roomId: string, { owner }: Deed): string | undefined {
+function wrongOwner(doc: Y.Doc, roomId: string, { owner, co }: Deed): string | undefined {
   const plain = plainOwnerKey(doc);
   if (owner === null || plain === owner) return undefined;
+  // (Somebody else may keep it for the company by now. Others can tell.)
+  if (co && word?.isUnread?.(co.id)) return undefined;
   // Another deed of the room holds as well, and other games go by that one. This
   // is between the two who signed them.
   const other = owner !== getIdentityPub() && plain !== undefined

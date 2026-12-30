@@ -35,6 +35,9 @@ export const GOES_FOR = 3 * DAY;
 export const UNITS = 1_000;
 /** So long what was read of Chia is good enough to go by. */
 export const READ_FOR = 60 * 60_000;
+/** Something that was sent there comes no later than so long after: no block takes it any more. (Some 20 minutes. The
+ *  time in a line is its signer's.) */
+export const ON_ITS_WAY = 30 * 60_000;
 
 // ── What Chia says ───────────────────────────────────────────────────────────
 

@@ -600,6 +600,7 @@ import {
   type VatAnswer, type VatToOffer,
 } from "./cloneTrip";
 import { SILENT, coinsOf, setPayLane } from "./pay";
+import { setSharesLane } from "./shares";
 import { callOff, isOld, isPurchase, payNow, signFor, tendPurchases, type Fee, type Purchase } from "./purchases";
 import { bindSales } from "./salesDoc";
 import { tendTill } from "./salesHere";
@@ -15914,6 +15915,8 @@ async function init() {
   };
   // 🏷️ The node's part in a payment between players (pay.ts).
   setPayLane({ net: () => localFingerprint?.chia_net, ask: (roomId, ask) => networkProvider.requestPay(roomId, ask) });
+  // ⛓️📜 …and what it does for a company's shares on Chia (shares.ts).
+  setSharesLane((ask) => networkProvider.requestShares(ask));
   world.onFaucetRequest = (op, amount) => networkProvider.requestFaucet(op, amount, statusAsksForBalance());
   // ⛓️ The dish trusts a status's network only when the fingerprint names it too.
   world.faucetChiaNet = () => localFingerprint?.chia_net;

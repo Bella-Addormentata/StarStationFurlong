@@ -14,7 +14,7 @@
  */
 
 import type { Company, Line } from './companyBook';
-import { nameOf, type Answer, type Answers, type Question } from './companyOnChia';
+import { ON_ITS_WAY, nameOf, type Answer, type Answers, type Question } from './companyOnChia';
 import { paysOn } from './pay';
 import { storageOf } from './playersHere';
 import { MOST_HOMES, askShares, type SharesAsk, type SharesReply } from './shares';
@@ -22,8 +22,6 @@ import { MOST_HOMES, askShares, type SharesAsk, type SharesReply } from './share
 const SOON_MS = 20_000;
 const OPEN_MS = 60_000;
 const ELSE_MS = 10 * 60_000;
-/** Something that was sent there can't come later than so long after: no block takes it any more. */
-const ON_ITS_WAY = 30 * 60_000;
 /** What the node has no answer to is asked again after so long, and then less and less often. */
 const REST_MS = 30_000;
 /** So many things are asked for in one go, and after so many without an answer it waits. (Anybody can write into a book, and

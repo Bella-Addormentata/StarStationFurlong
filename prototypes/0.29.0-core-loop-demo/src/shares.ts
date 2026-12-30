@@ -9,6 +9,7 @@
  */
 
 import type { ChiaNetwork } from './chiaNetwork';
+import { UNITS } from './companyOnChia';
 import { upper } from './ore';
 import { coinsOf, isAmount, paysOn, readAnswer } from './pay';
 
@@ -179,8 +180,16 @@ export async function askShares(ask: SharesAsk): Promise<SharesReply> {
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
-/** Why it did nothing, in a sentence of its own. */
-export function noWords({ why, error, reach = 0 }: SharesReply, net: ChiaNetwork): string {
+/** "3 shares", or "0.5 shares", of so many units. */
+export function sharesWords(units: number): string {
+  const shares = units / UNITS;
+  return `${shares} share${shares === 1 ? '' : 's'}`;
+}
+
+/** Why it did nothing, in a sentence of its own. `isSending`: these are shares on their way to somebody. */
+export function noWords({ why, error, reach }: SharesReply, net: ChiaNetwork, isSending = false): string {
+  if (isSending && why === 'short' && reach !== undefined) return `Your wallet can send ${sharesWords(reach)} at once just now, and no more.`;
+  if (isSending && (why === 'empty' || why === 'short')) return `${upper(error || 'your wallet has too little')}.`; // (of shares, or of test coins for the fee: that says which)
   switch (why) {
     case 'mainnet':
       return "That works on Chia's test network only.";
@@ -189,7 +198,7 @@ export function noWords({ why, error, reach = 0 }: SharesReply, net: ChiaNetwork
     case 'empty':
       return 'Your wallet has no test coins for the network\'s fee. Get some in the Bank first.';
     case 'short':
-      return `That takes more test coins in one piece than your wallet has just now. The largest is ${coinsOf(reach, net)}.`;
+      return `That takes more test coins in one piece than your wallet has just now. The largest is ${coinsOf(reach ?? 0, net)}.`;
     case 'busy':
       return 'Your wallet waits for something else to reach Chia. Try again in a few minutes.';
     case 'chain':
