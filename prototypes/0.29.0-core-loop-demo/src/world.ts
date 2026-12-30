@@ -76,7 +76,7 @@ import { noOre } from "./ore";
 import type { Doing } from "./robotDig";
 import { diggerAt } from "./robotDigDoc";
 import { minerLine } from "./robotDigPanel";
-import { isBeingBuilt, madeOf, readRobotConfig, readyAt, robotsAt, subscribeRobot } from "./robotDoc";
+import { isBeingBuilt, isBroken, madeOf, readRobotConfig, readyAt, robotsAt, subscribeRobot } from "./robotDoc";
 import { RobotSite, SITE_HALF } from "./robotSite";
 import { DockLines, lineWay, siteSpot, type LineFloor } from "./dockLine";
 import { dockFloor } from "./dockFloor";
@@ -7090,8 +7090,10 @@ export class World {
       const robots = at.get(id)!;
       const [first] = robots.flatMap((key) => {
         const made = madeOf(key);
-        return made && !made.done ? [{ key, when: { begins: made.at, ready: readyAt(made) } }] : [];
-      }).sort((a, b) => a.when.begins - b.when.begins);
+        // (📈 One that came out broken stays in there, unless there is another to be built.)
+        const broken = made !== null && isBroken(made);
+        return made && (!made.done || broken) ? [{ key, broken, when: { begins: made.at, ready: readyAt(made) } }] : [];
+      }).sort((a, b) => Number(a.broken) - Number(b.broken) || a.when.begins - b.when.begins);
       if (!first) continue;
       const spot = siteSpot({ id, x, z, rot }, robots.length, SITE_HALF, floor);
       if (!spot) continue;
@@ -7099,11 +7101,15 @@ export class World {
       const old = this.robotSites.get(first.key);
       if (old && Math.hypot(old.at.x - spot.x, old.at.z - spot.z) < 0.01) {
         old.when = first.when;
+        if (first.broken && !old.isBroken) this.robotSay(`robotsay:${first.key}`, "Bzzt. Something in me came loose.", spot.x, spot.z);
+        old.isBroken = first.broken;
         continue;
       }
       old?.dispose();
       const way = lineWay(rot);
-      this.robotSites.set(first.key, new RobotSite(this.scene, new PoolWaiter(this.scene, patrol, spot), spot, Math.atan2(way.x, way.z), { x, z }, first.when));
+      const site = new RobotSite(this.scene, new PoolWaiter(this.scene, patrol, spot), spot, Math.atan2(way.x, way.z), { x, z }, first.when);
+      site.isBroken = first.broken;
+      this.robotSites.set(first.key, site);
     }
     for (const [key, site] of [...this.robotSites]) {
       if (on.has(key)) continue;

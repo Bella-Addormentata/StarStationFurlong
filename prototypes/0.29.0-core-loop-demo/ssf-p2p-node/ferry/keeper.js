@@ -11582,10 +11582,10 @@ ${err.toString()}`);
   var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
   var isTime2 = (value) => Number.isFinite(value);
   function asHolds(value) {
-    const { kind, parts } = value ?? {};
+    const { kind, parts, broken, counted: counted2 } = value ?? {};
     if (typeof kind !== "string" || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
     const units = oreTotal(asCargo(parts));
-    return units > 0 && units <= CRATE_LIMIT ? { kind, parts } : null;
+    return units > 0 && units <= CRATE_LIMIT ? { kind, parts, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 } } : null;
   }
   function asSent(value) {
     const { station, room: room2, name, at, again, list } = value ?? {};
@@ -13506,13 +13506,13 @@ ${err.toString()}`);
   var madeKey = (robotId) => `made:${robotId}`;
   var MAX_HOURS2 = 1e3;
   function asMade(value) {
-    const { by, at, hours, took, done } = value ?? {};
+    const { by, at, hours, took, done, broken, counted: counted2 } = value ?? {};
     if (!isMaterials(took) || !Number.isFinite(at) || !Number.isFinite(hours) || hours <= 0 || hours > MAX_HOURS2) return null;
-    return { by: asNamed(by) ?? { key: "", name: "Somebody" }, at, hours, took, ...done === true && { done } };
+    return { by: asNamed(by) ?? { key: "", name: "Somebody" }, at, hours, took, ...done === true && { done }, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 } };
   }
   function isReady(map2, robotId) {
     const made = asMade(map2.get(madeKey(robotId)));
-    return !made || made.done === true;
+    return !made || made.done === true && !made.broken;
   }
   var readyAt = ({ at, hours }) => at + laborMsFor(hours);
   var madeOf = (robotId) => asMade(ensureMap().get(madeKey(robotId)));
@@ -13733,10 +13733,10 @@ ${err.toString()}`);
       if (!isStr(b.site, MAX_SITE)) return null;
       record = { ...job, kind: b.kind, site: b.site };
     } else if (b.kind === "make") {
-      const { bench, box, makes, parts, by } = b;
+      const { bench, box, makes, parts, broken, by } = b;
       const maker = asNamed(by);
       if (!isStr(bench, MAX_ID4) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-      record = { ...job, kind: b.kind, bench, box, makes, parts, by: maker };
+      record = { ...job, kind: b.kind, bench, box, makes, parts, ...broken === true && { broken }, by: maker };
     } else return null;
     return buildKey(jobIdOf(record)) === key ? record : null;
   }

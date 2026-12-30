@@ -20,7 +20,7 @@ vi.stubGlobal('localStorage', {
 });
 /** What every open window hears of a change that another one made in storage. */
 const windows: ((event: { key: string; oldValue: string | null; newValue: string | null }) => void)[] = [];
-vi.stubGlobal('window', { addEventListener: (kind: string, hear: (typeof windows)[number]) => void (kind === 'storage' && windows.push(hear)) });
+vi.stubGlobal('window', { location: { search: '' }, addEventListener: (kind: string, hear: (typeof windows)[number]) => void (kind === 'storage' && windows.push(hear)) });
 // No room answers here.
 vi.mock('./network/NetworkProvider', () => ({
   NetworkProvider: class {

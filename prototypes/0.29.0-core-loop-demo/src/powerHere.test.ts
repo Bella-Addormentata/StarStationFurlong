@@ -28,7 +28,7 @@ import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
 import { noMaterials } from './moduleBuild';
 import { oreOf } from './ore';
 import { ROBOT } from './recipes';
-import { bindRobotDoc, buildRobotAt, leaveDockEmpty, tendRobots } from './robotDoc';
+import { bindRobotDoc, buildRobotAt, leaveDockEmpty, madeOf, mended, robotsAtDock, tendRobots } from './robotDoc';
 import { bindWaterDoc, noteMelted, noteTook } from './waterDoc';
 
 let doc: Y.Doc;
@@ -84,6 +84,16 @@ it('🔧 a charging dock takes what one robot does for the one that it builds, a
     counts.push(robots());
   }
   expect(counts).toEqual([0, 1, 2, 3, 3]);
+  // 📈 One that came out broken takes none until it is repaired, and the next one its own.
+  buildRobotAt('d', { by: { key: 'ann', name: 'Ann' }, hours: ROBOT.hours, took: ROBOT.takes, broken: true }, 24 * 60_000);
+  buildRobotAt('d', { by: { key: 'ann', name: 'Ann' }, hours: ROBOT.hours, took: ROBOT.takes }, 24 * 60_000);
+  const then = [robots()];
+  for (const minute of [32, 40]) {
+    tendRobots(minute * 60_000);
+    then.push(robots());
+  }
+  mended(robotsAtDock('d').find((id) => madeOf(id)!.broken)!);
+  expect([...then, robots()]).toEqual([4, 4, 4, 5]);
 });
 
 it('plants make air once their rack has water', () => {

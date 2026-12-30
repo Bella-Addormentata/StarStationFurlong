@@ -187,7 +187,19 @@ it('🛠️ has a lid on it as the box of a machine, and nothing loose in it to 
   expect(written.map((line) => line.replace(/ \d+px$/, ''))).toEqual(expect.arrayContaining(['WORKBENCH', 'BY ANN']));
   const all = new THREE.Box3().setFromObject(group, true);
   expect(Math.max(-all.min.x, all.max.x, -all.min.z, all.max.z)).toBeLessThanOrEqual(0.5);
-  // Taken apart it is open again.
+  // 📈 Of one that came out broken it lies askew, and sparks fly.
+  const sparks = (): number => group.children.filter((part) => part instanceof THREE.Mesh && part.geometry instanceof THREE.OctahedronGeometry && part.scale.x > 0.5).length;
+  const straight = top();
+  expect(sparks()).toBe(0);
+  written.length = 0;
+  showCrate(group, { ...box, label: { ...box.label, holds: { kind: 'workbench', parts, broken: true } } });
+  expect([top() > straight + 0.03, sparks(), things(group)]).toEqual([true, 5, []]);
+  expect(written.map((line) => line.replace(/ \d+px$/, ''))).toEqual(expect.arrayContaining(['WORKBENCH', 'BROKEN, BY ANN']));
+  const wide = new THREE.Box3().setFromObject(group, true);
+  expect(Math.max(-wide.min.x, wide.max.x, -wide.min.z, wide.max.z)).toBeLessThanOrEqual(0.56);
+  // Repaired, it is as any other's. Taken apart it is open again.
+  showCrate(group, { ...box, label: { ...box.label, holds: { kind: 'workbench', parts } } });
+  expect([top(), sparks()]).toEqual([straight, 0]);
   showCrate(group, box);
   expect([things(group).length, top()]).toEqual([6, open]);
 });

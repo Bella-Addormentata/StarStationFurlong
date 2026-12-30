@@ -9,8 +9,8 @@
 
 import { jackInHand } from './armsHere';
 import type { Around, Stays } from './armsHere';
-import { takeApartBox, unpack, whyShut } from './benchHere';
-import { unpackRefusal } from './benchPanel';
+import { repairBox, takeApartBox, toRepair, unpack, whyShut } from './benchHere';
+import { repairRefusal, unpackRefusal } from './benchPanel';
 import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
@@ -102,8 +102,9 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
 }
 
 export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp, around, unpacked }: CrateUIDeps): DeviceUI {
-  /** 🛠️ Why nothing came of unpacking what is in it, that they pressed once to take it apart, and that they left. */
-  let [shut, sure, gone] = ['', false, false];
+  /** 🛠️ Why nothing came of unpacking what is in it, that they pressed once to take it apart, 📈 that they
+   *  repaired it, and that they left. */
+  let [shut, sure, whole, gone] = ['', false, false, false];
   const [moving, sale, sends, stores] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left }), storesAt(itemId)];
 
   const panel = createMachinePanel({
@@ -123,16 +124,21 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
         stores: stores.state(crate),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
-        unpacks: { why: whyShut(crate, around), sure },
+        unpacks: { why: whyShut(crate, around), sure, whole, repair: toRepair(crate, editsRoom) },
       });
     },
     async press(what) {
       const wasSure = sure;
-      [shut, sure] = ['', false];
+      [shut, sure, whole] = ['', false, false];
       if (what === 'unpack') {
         const done = await unpack(itemId, find, around, () => !gone);
         if (typeof done !== 'string') unpacked(done.kind);
         else shut = unpackRefusal(done);
+        return;
+      }
+      if (what === 'repair') {
+        const why = await repairBox(itemId, editsRoom);
+        [shut, whole] = [why ? repairRefusal(why) : '', !why];
         return;
       }
       if (what === 'apart') {

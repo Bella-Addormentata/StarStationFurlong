@@ -354,6 +354,8 @@ export interface MakeBuild extends JobRecord {
   makes: string;
   /** …and all that it is made of. */
   parts: Materials;
+  /** 📈 It comes out broken (skills.ts). Nobody is told before it is done. */
+  broken?: true;
   /** Who makes it, by their identity key, with the name they had. */
   by: { key: string; name: string };
 }

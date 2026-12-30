@@ -12,6 +12,7 @@ import type { MaterialInfo, MaterialKind, Materials } from './moduleBuild';
 import { ORES, oreList, oreTotal } from './ore';
 import type { OreCount } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { mostOf } from './skills';
 import { RECIPES, canMake } from './workshop';
 import type { Recipe } from './workshop';
 
@@ -32,8 +33,16 @@ export interface WorkshopButton {
   h: number;
 }
 
+/** 📈 How good the player is at it, and what they saved up towards the next piece that costs no ore (skills.ts). */
+export interface Metalwork {
+  level: number;
+  saved: number;
+}
+export const BEGINNER: Metalwork = { level: 0, saved: 0 };
+
 export interface WorkshopView {
   pack: OreCount;
+  metal: Metalwork;
   /** Where what is made goes, and the building materials there. */
   to: WorkshopTo;
   stock: Materials;
@@ -55,9 +64,12 @@ export function materialInfo(kind: MaterialKind): MaterialInfo {
   return MATERIALS.find((m) => m.kind === kind)!;
 }
 
-export function workshopButtons(pack: OreCount): WorkshopButton[] {
+/** 📈 How many of a recipe this ore makes, with that skill. */
+export const canMakeWith = (recipe: Recipe, pack: OreCount, { level, saved }: Metalwork): number => mostOf(canMake(recipe, pack), level, saved);
+
+export function workshopButtons(pack: OreCount, metal: Metalwork): WorkshopButton[] {
   return RECIPES.flatMap((recipe, i) => {
-    const most = canMake(recipe, pack);
+    const most = canMakeWith(recipe, pack, metal);
     const y = ROW_Y + i * ROW_H + (ROW_H - BUTTON_H) / 2;
     const all = { x: SCREEN_W - PAD - ALL_W, y, w: ALL_W, h: BUTTON_H };
     return [
@@ -124,7 +136,7 @@ export function paintWorkshopIdle(c2d: CanvasRenderingContext2D): void {
 }
 
 export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView): void {
-  paintFrame(c2d, 'WORKSHOP', `YOUR PACK ${oreTotal(view.pack)} / ${PACK_LIMIT}`);
+  paintFrame(c2d, 'WORKSHOP', `METALWORK ${view.metal.level}   YOUR PACK ${oreTotal(view.pack)} / ${PACK_LIMIT}`);
   paintPack(c2d, ORES.map((o) => ({ n: view.pack[o.kind], css: o.css })), PACK_LIMIT, PAD, 58, SCREEN_W - 2 * PAD, 18);
   c2d.textAlign = 'left';
   c2d.font = view.flash ? 'bold 16px monospace' : '14px monospace';
@@ -145,7 +157,7 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
     c2d.fillStyle = INK.amber;
     c2d.fillText(`${view.to === 'room' ? 'room' : 'crate'} has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 41);
   }
-  for (const b of [...workshopButtons(view.pack), ...footButtons(view.to)]) {
+  for (const b of [...workshopButtons(view.pack, view.metal), ...footButtons(view.to)]) {
     const live = b.makes > 0;
     const lit = live && (view.hover === b.act || view.focus === b.act);
     c2d.fillStyle = live ? (lit ? 'rgba(255,180,84,0.42)' : 'rgba(255,180,84,0.16)') : 'rgba(255,255,255,0.03)';

@@ -3,9 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import { SCREEN_H, SCREEN_W } from './machineScreen';
 import { noOre, oreOf } from './ore';
-import { footButtons, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
+import { oreTotal } from './ore';
+import { BEGINNER, canMakeWith, footButtons, workshopButtonAt, workshopButtons as buttonsFor, workshopNav } from './workshopScreen';
+import { RECIPES } from './workshop';
 
 const pack = oreOf({ iron: 7, silica: 3, copper: 5 });
+const workshopButtons = (ore: typeof pack, metal = BEGINNER) => buttonsFor(ore, metal);
 
 describe("the workshop's screen", () => {
   it('offers one of each, or all the pack makes', () => {
@@ -14,6 +17,16 @@ describe("the workshop's screen", () => {
       ['copper:one', 'MAKE 1', 1], ['copper:all', 'MAKE 2', 2], ['plate:one', 'MAKE 1', 0], ['plate:all', 'MAKE ALL', 0],
     ]);
     expect(workshopButtons(oreOf({ iron: 1 })).every((b) => b.makes === 0)).toBe(true);
+  });
+
+  it('📈 has more made of the same ore by who is good at it', () => {
+    const [beam] = RECIPES;
+    const iron = oreOf({ iron: 20 });
+    expect(oreTotal(iron)).toBe(20);
+    expect([0, 50, 100].map((level) => canMakeWith(beam, iron, { level, saved: 0 }))).toEqual([10, 11, 12]);
+    // What was saved up before counts, and brings one that costs no ore at all, if there is any to begin with.
+    expect([canMakeWith(beam, oreOf({ iron: 2 }), { level: 50, saved: 0.9 }), canMakeWith(beam, oreOf({ iron: 1 }), { level: 100, saved: 0.9 })]).toEqual([2, 0]);
+    expect(workshopButtons(iron, { level: 100, saved: 0 }).slice(0, 2).map(({ label }) => label)).toEqual(['MAKE 1', 'MAKE 12']);
   });
 
   it('has its buttons on the screen, none over another, each found where it is', () => {

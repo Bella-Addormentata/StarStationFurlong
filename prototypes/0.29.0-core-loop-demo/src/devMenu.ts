@@ -107,7 +107,7 @@ import { robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
 import { ROBOT } from './recipes';
-import { isBeingBuilt, leaveDockEmpty, robotsAt, skipRobotBuild } from './robotDoc';
+import { isBeingBuilt, leaveDockEmpty, madeOf, robotsAt, skipRobotBuild } from './robotDoc';
 import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
 import { isVat } from './water';
@@ -1248,7 +1248,7 @@ function refreshBuildRows(): void {
   const open = builds.find((b) => b.state !== 'built');
   const short = stillShort({ builds, stock });
   const all = anyMaterials(short) ? short : moduleBill();
-  const inBuild = [...robotsAt(FURNITURE.filter((i) => i.kind === 'charging-dock').map((i) => i.id)).values()].flat().filter(isBeingBuilt).length;
+  const inBuild = [...robotsAt(FURNITURE.filter((i) => i.kind === 'charging-dock').map((i) => i.id)).values()].flat().filter((id) => isBeingBuilt(id) && !madeOf(id)?.done).length;
   host.innerHTML = [
     ...MATERIALS.map((m) => rowOf(
       `${m.icon} ${m.many.toUpperCase()} ${countOf(stock[m.kind])}`,

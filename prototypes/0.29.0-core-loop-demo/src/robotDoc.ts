@@ -251,6 +251,10 @@ export interface Made {
   took: Materials;
   /** It is ready: said by the first game that saw it so, as two computers may not agree on the time. */
   done?: boolean;
+  /** 📈 It comes out broken, and does nothing until it is repaired (skills.ts). Nobody is told before it is `done`. */
+  broken?: boolean;
+  /** 📈 It counted for the skill of who had it built. */
+  counted?: boolean;
 }
 
 /** What the names of robots that were built begin with. */
@@ -260,15 +264,15 @@ const madeKey = (robotId: string): string => `made:${robotId}`;
 const MAX_HOURS = 1000;
 
 function asMade(value: unknown): Made | null {
-  const { by, at, hours, took, done } = (value ?? {}) as Partial<Record<keyof Made, unknown>>;
+  const { by, at, hours, took, done, broken, counted } = (value ?? {}) as Partial<Record<keyof Made, unknown>>;
   if (!isMaterials(took) || !Number.isFinite(at) || !Number.isFinite(hours) || (hours as number) <= 0 || (hours as number) > MAX_HOURS) return null;
-  return { by: asNamed(by) ?? { key: '', name: 'Somebody' }, at: at as number, hours: hours as number, took, ...(done === true && { done }) };
+  return { by: asNamed(by) ?? { key: '', name: 'Somebody' }, at: at as number, hours: hours as number, took, ...(done === true && { done }), ...(broken === true && { broken }), ...(counted === true && { counted }) };
 }
 
 /** Is it there to work? One that came with a dock always was. */
 function isReady(map: Pick<Y.Map<unknown>, 'get'>, robotId: string): boolean {
   const made = asMade(map.get(madeKey(robotId)));
-  return !made || made.done === true;
+  return !made || (made.done === true && !made.broken);
 }
 
 /** When a robot is ready, by the clock. */
@@ -278,6 +282,24 @@ export const readyAt = ({ at, hours }: Pick<Made, 'at' | 'hours'>): number => at
  *  that came with a dock. */
 export const madeOf = (robotId: string): Made | null => asMade(ensureMap().get(madeKey(robotId)));
 export const isBeingBuilt = (robotId: string): boolean => !isReady(ensureMap(), robotId);
+/** 📈 It is done, and came out broken: it stays in the frame that it was built in. */
+export const isBroken = ({ done, broken }: Pick<Made, 'done' | 'broken'>): boolean => done === true && broken === true;
+
+/** 📈 Somebody repaired it: it is ready. */
+export function mended(robotId: string): void {
+  const map = ensureMap();
+  const { broken, ...made } = (map.get(madeKey(robotId)) ?? {}) as Made;
+  if (broken) map.set(madeKey(robotId), made);
+}
+
+/** 📈 The robots that this player had built here, and that are done, count for their skill: each once, so they are
+ *  marked. How those were built. */
+export function countBuilt(by: string): Made[] {
+  const map = ensureMap();
+  const done = builtIn(map.doc!).robots.filter(({ made }) => made.done && !made.counted && made.by.key === by);
+  if (done.length > 0) map.doc!.transact(() => { for (const { id } of done) noteMade(map, id, { counted: true }); });
+  return done.map(({ made }) => made);
+}
 
 /** The robots that were built in this room, and those that still are, by any room's doc. `partial`:
  *  there is more in it than one walk takes, so there may be others. */
@@ -302,7 +324,7 @@ const noteMade = (map: Y.Map<unknown>, robotId: string, is: Partial<Made>): void
 
 /** A dock begins on a robot, or will once it is done with those before it. False where it has as many
  *  as it takes. (What it takes of the room's materials: moduleBuildDoc.ts startRobot.) */
-export function buildRobotAt(dockId: string, made: Omit<Made, 'at' | 'done'>, now = Date.now()): boolean {
+export function buildRobotAt(dockId: string, made: Omit<Made, 'at' | 'done' | 'counted'>, now = Date.now()): boolean {
   const map = ensureMap();
   const there = robotsAtDock(dockId);
   if (there.length >= MAX_AT_DOCK) return false;

@@ -30,6 +30,8 @@
  *    record says it (robotDoc.ts Made), and this only repeats that for a game
  *    that knows of no such robots (v0.63.0): so the materials are gone for as
  *    long as the robot is there, and back however it went;
+ *  - `done:repair:<what>` 📈 what the repair of a robot, or of what is in a box, took out of the materials for
+ *    good, or what of it was of no use any more as it was taken apart;
  *  - `labor:[site, dockId, startedAt, game]`  one robot's labor on one job
  *    (its site: moduleBuild.ts siteOf), as that game last settled it (putLabor;
  *    labor.ts has the record). `tank-labor:` for that on what is on the hull,
@@ -75,7 +77,8 @@ import {
 } from './moduleBuild';
 import { dealtOut, endWallsOf, lengthOf, lengthened } from './moduleSize';
 import type { Recipe } from './recipes';
-import { MAX_AT_DOCK, buildRobotAt, builtIn, robotIsIn, robotsPutTo, robotsWorkingOn, type Made } from './robotDoc';
+import { MAX_AT_DOCK, buildRobotAt, builtIn, isBroken, madeOf, mended, robotIsIn, robotsPutTo, robotsWorkingOn, sendRobotAway, type Made } from './robotDoc';
+import { lostOf } from './skills';
 import { movedWindow } from './roomShift';
 import { notePools } from './waterDoc';
 
@@ -267,10 +270,10 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
     if (!isStr(b.site, MAX_SITE)) return null;
     record = { ...job, kind: b.kind, site: b.site };
   } else if (b.kind === 'make') {
-    const { bench, box, makes, parts, by } = b;
+    const { bench, box, makes, parts, broken, by } = b;
     const maker = asNamed(by);
     if (!isStr(bench, MAX_ID) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-    record = { ...job, kind: b.kind, bench, box, makes, parts, by: maker };
+    record = { ...job, kind: b.kind, bench, box, makes, parts, ...(broken === true && { broken }), by: maker };
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }
@@ -770,16 +773,50 @@ const TOO_MANY = "this room's building records can't all be read; it has too man
 
 /** 🔧 Have the charging dock build a robot of the room's materials. They are taken at once, and only what no
  *  open build here will use. Why it can't be, or null once it is under way. */
-export function startRobot(dockId: string, by: Made['by'], { takes, hours }: Recipe, now = Date.now()): string | null {
+export function startRobot(dockId: string, by: Made['by'], { takes, hours, broken }: Pick<Recipe, 'takes' | 'hours'> & Pick<Made, 'broken'>, now = Date.now()): string | null {
   let refusal: string | null = null;
   change(now, (_, index) => {
     const spare = beside(index.stock, shareOut(index.stock, index.builds));
     const short = eachKind((k) => Math.max(0, takes[k] - spare[k]));
     refusal = index.partial ? TOO_MANY
       : anyMaterials(short) ? `the room is short of ${materialList(short)}`
-        : buildRobotAt(dockId, { by, hours, took: takes }, now) ? null : `a dock takes ${MAX_AT_DOCK} robots at most`;
+        : buildRobotAt(dockId, { by, hours, took: takes, ...(broken && { broken }) }, now) ? null : `a dock takes ${MAX_AT_DOCK} robots at most`;
   });
   return refusal;
+}
+
+/** 📈 What a repair took of the room's materials is gone for good, and so is what of a broken thing is of no use any
+ *  more. One record for each thing: it is in here once, however many repair it at the same time. */
+const usedOn = (map: Y.Map<unknown>, what: string, used: Materials): void =>
+  void map.set(`done:repair:${what}`, { job: `repair:${what}`, used, back: noMaterials() } satisfies DoneJob);
+
+/** 📈 Take that of the room's materials to repair something in it (skills.ts), and only what no open build here will
+ *  use: `also` is what is better by it. Why it can't be, or null once it is done. */
+export function repairHere(what: string, needs: Materials, also: () => void, now = Date.now()): string | null {
+  let refusal: string | null = null;
+  change(now, (map, index) => {
+    const spare = beside(index.stock, shareOut(index.stock, index.builds));
+    const short = eachKind((k) => Math.max(0, needs[k] - spare[k]));
+    if (index.partial) refusal = TOO_MANY;
+    else if (anyMaterials(short)) refusal = `the room is short of ${materialList(short)}`;
+    else {
+      usedOn(map, what, needs);
+      also();
+    }
+  });
+  return refusal;
+}
+
+/** 🔧 Repair a robot that came out broken. */
+export const repairRobot = (robotId: string, needs: Materials, now = Date.now()): string | null =>
+  repairHere(`robot:${robotId}`, needs, () => mended(robotId), now);
+
+/** 🔧 Take a robot apart that was built here, or call off one that isn't ready: what it took is back among the room's
+ *  materials, but for what of a broken one is of no use any more. */
+export function takeRobotApart(robotId: string, now = Date.now()): void {
+  const made = madeOf(robotId);
+  if (made && isBroken(made)) change(now, (map) => usedOn(map, `robot:${robotId}`, lostOf(made.took)));
+  sendRobotAway(robotId);
 }
 
 /** A job to be started: its record, but for when. */

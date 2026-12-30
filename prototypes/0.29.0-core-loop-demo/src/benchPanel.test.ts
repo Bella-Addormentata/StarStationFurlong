@@ -15,19 +15,22 @@ function job(makes: string, hours: number, over: Partial<ModuleBuild<MakeBuild>>
   return { record, state: 'working', crew: [], progress: progressAt(steps, hours), have: noMaterials(), reach: reachOf(steps, noMaterials()), hours, since: { at: T0, hours }, ...over };
 }
 const at = (over: Partial<BenchState> = {}): BenchState => ({
-  bench: 'workbench', own: null, others: [], helps: null, at: { room: mats({ beam: 4, plate: 2 }), crates: noMaterials() }, robots: 0, blocked: () => null, sure: false, made: '', refused: '', ...over,
+  bench: 'workbench', own: null, others: [], helps: null, at: { room: mats({ beam: 4, plate: 2 }), crates: noMaterials() }, robots: 0, blocked: () => null, sure: false, skill: { level: 60, way: 0.5 }, made: null, refused: '', ...over,
 });
 const words = (over?: Partial<BenchState>): string => benchPanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<BenchState>): string[] => [...benchPanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
 describe('what can be made at a bench', () => {
   it('is on it with what it takes, how long that is, and a button where there is enough', () => {
-    expect(words()).toMatch(/^🛠️ WORKBENCH It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
+    expect(words()).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
-    expect(words()).toMatch(/ORE CUTTER · 8 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
+    expect(words()).toMatch(/ORE CUTTER · 7 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
     expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench']);
     expect(buttons({ at: { room: mats({ beam: 3 }), crates: noMaterials() } })).toEqual([]);
+    // 📈 Who is good at it is done sooner, and nothing of theirs comes out broken. A beginner's may.
+    expect(words({ skill: { level: 0, way: 0.4 } })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 0 It grows with what you make\. .* ORE CUTTER · 8 min Digs .* 40 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on\./);
+    expect([words().includes('come out broken'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '11 in 100']]);
     // The workshop makes the first workbench.
     expect([words({ bench: 'workshop' }).slice(0, 23), buttons({ bench: 'workshop' })]).toEqual(['🏭 MADE AT THE WORKSHOP', ['make:workbench']]);
   });
@@ -42,7 +45,8 @@ describe('what can be made at a bench', () => {
 
   it('says why nothing was begun, and what was made last', () => {
     expect(words({ refused: makeRefusal('lacks') })).toContain('There is not enough to make it of any more.');
-    expect(words({ made: 'an ore cutter' })).toContain('✅ An ore cutter is in its box beside the bench.');
+    expect(words({ made: { name: 'an ore cutter', broken: false } })).toContain('✅ An ore cutter is in its box beside the bench.');
+    expect(words({ made: { name: 'an ore cutter', broken: true } })).toContain('⚠️ An ore cutter came out broken. Step up to its box beside the bench to repair it.');
   });
 });
 
@@ -82,6 +86,19 @@ describe('a machine in its box', () => {
   it('is unpacked, or taken apart, pressed twice', () => {
     expect(says()).toBe('🛠️ A workbench , in its box. It is made of 4 steel beams and 2 hull plates, and weighs as much. UNPACK IT HERE TAKE IT APART');
     expect(says({ sure: true })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
+  });
+
+  it('📈 is repaired first, if it came out broken: with a pipe by who is good at it', () => {
+    const broken = { ...box, broken: true as const };
+    const at = { room: mats({ beam: 1, plate: 1 }), crates: noMaterials() };
+    const beginner = { needs: mats({ beam: 1, plate: 1 }), at, asks: 40, level: 3 };
+    expect(says({ why: 'broken', repair: beginner }, broken)).toBe('🛠️ A workbench , in its box. It is made of 4 steel beams and 2 hull plates, and weighs as much. ⚠️ It came out broken, and does nothing until it is repaired. That always works. To repair it takes: 🔩 1/1 steel beam 🛡️ 1/1 hull plate REPAIR IT Somebody with ASSEMBLY 40 or more repairs it with a single copper pipe. Yours is 3. TAKE IT APART');
+    expect(says({ why: 'broken', repair: beginner, sure: true }, broken)).toMatch(/PRESS AGAIN: ALL COMES BACK BUT 1 STEEL BEAM AND 1 HULL PLATE$/);
+    const crates = mats({ copper: 1 });
+    expect(says({ why: 'broken', repair: { ...beginner, needs: crates, at: { ...at, crates }, level: 40 } }, broken)).toContain('REPAIR IT, OUT OF YOUR CRATES With your ASSEMBLY 40 a single pipe will do.');
+    expect(says({ why: 'broken', repair: { ...beginner, at: { room: null, crates: noMaterials() } } }, broken)).toContain('Bring that in a crate of your own, and put it down here.');
+    // Who may not open it hears what it is, and what would help.
+    expect(says({ why: 'shut', open: false, repair: beginner }, broken)).toMatch(/until it is repaired\. That always works\. Somebody with ASSEMBLY 40/);
   });
 
   it('says why it stays shut', () => {

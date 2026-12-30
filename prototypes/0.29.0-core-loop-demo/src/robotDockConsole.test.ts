@@ -18,8 +18,10 @@ import { bindOreDoc } from './oreDoc';
 import { readPack } from './orePack';
 import { bindRobotDigDoc, diggerAt, shipLoad, tendRobotDig } from './robotDigDoc';
 import { ROBOT } from './recipes';
-import { bindRobotDoc, isBeingBuilt, leaveDockEmpty, madeOf, readRobotConfig, robotHome, robotsAtDock, tendRobots, writeRobotConfig } from './robotDoc';
+import { bindRobotDoc, isBeingBuilt, isBroken, leaveDockEmpty, madeOf, readRobotConfig, robotHome, robotsAtDock, tendRobots, writeRobotConfig } from './robotDoc';
 import { bindShipDoc, writeFlightRecord } from './shipDoc';
+import { piecesFor } from './skills';
+import { skillLevel } from './skillsHere';
 import { DEFAULT_STATIONS, setStationDirectory } from './stationDirectory';
 import { siteAt } from './stations';
 import { startVat } from './vatJob';
@@ -144,6 +146,16 @@ it('🔌 is about one of the robots that share the dock, moves it and brings the
 });
 
 describe('🔧 a dock that builds robots', () => {
+  /** 📈 One of a beginner comes out broken when this is under 0.3. */
+  let luck = 0.9;
+  const storage = new Map<string, string>();
+  beforeEach(() => {
+    luck = 0.9;
+    storage.clear();
+    vi.spyOn(Math, 'random').mockImplementation(() => luck);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) });
+    return () => vi.restoreAllMocks();
+  });
   const doc = () => {
     const room = new Y.Doc();
     for (const bind of [bindFloorPlan, bindFurnitureDoc, bindRobotDoc]) bind(room);
@@ -186,6 +198,63 @@ describe('🔧 a dock that builds robots', () => {
     expect([isBeingBuilt(robot), readRobotConfig(robot)]).toEqual([false, { routine: 'idle' }]);
     expect(panel.innerHTML).toContain('data-park');
     expect(making.innerHTML).not.toContain('ready in');
+    ui.unmount();
+  });
+
+  it('📈 has a beginner’s come out broken at times, which somebody repairs, or takes apart', () => {
+    vi.useFakeTimers({ now: NOON });
+    doc();
+    addMaterials({ ...ROBOT.takes, beam: 5, plate: 5, copper: 9 });
+    let may = true;
+    const ui = open(() => may);
+    expect(making.innerHTML).toContain('30 in 100 come out broken');
+    luck = 0.2;
+    pressIn({ buildRobot: '' });
+    const [robot] = robotsAtDock('d1');
+    vi.advanceTimersByTime(7 * 60_000);
+    tendRobots();
+    // (Nobody is told before it is done.)
+    expect([making.innerHTML.includes('came out broken'), panel.innerHTML.includes('⚠️')]).toEqual([false, false]);
+    vi.advanceTimersByTime(60_000);
+    tendRobots();
+    expect([isBeingBuilt(robot), isBroken(madeOf(robot)!), spare()]).toEqual([true, true, { beam: 2, plate: 3, insulation: 0, copper: 5 }]);
+    expect(making.innerHTML).toContain('ROBOT 1 came out broken');
+    expect(panel.innerHTML).toContain('has to be repaired first. Pick now what it does then.');
+    // A guest who isn't good at it can't, and one who is needs a pipe.
+    may = false;
+    pressIn({ repairRobot: robot });
+    expect([isBroken(madeOf(robot)!), making.innerHTML.includes('data-repair-robot')]).toEqual([true, false]);
+    storage.set('ssf-skills', JSON.stringify({ metalwork: 0, assembly: piecesFor(30), saved: 0 }));
+    pressIn({ pickRobot: robot });
+    expect(making.innerHTML).toContain('data-repair-robot');
+    pressIn({ repairRobot: robot });
+    expect([isBeingBuilt(robot), spare(), panel.innerHTML.includes('✅ It is whole again.')]).toEqual([false, { beam: 2, plate: 3, insulation: 0, copper: 4 }, true]);
+    // (And not a second time.)
+    pressIn({ repairRobot: robot });
+    expect([spare().copper, panel.innerHTML.includes('whole again')]).toEqual([4, false]);
+
+    // The owner, who is no good at it, pays with a third of what it takes, and learns from it.
+    may = true;
+    storage.clear();
+    addMaterials(ROBOT.takes);
+    pressIn({ buildRobot: '' });
+    const other = robotsAtDock('d1')[1];
+    vi.advanceTimersByTime(8 * 60_000);
+    tendRobots();
+    const before = spare();
+    pressIn({ repairRobot: other });
+    expect([isBeingBuilt(other), before, spare(), skillLevel('assembly')]).toEqual([false, { beam: 2, plate: 3, insulation: 0, copper: 4 }, { beam: 1, plate: 2, insulation: 0, copper: 3 }, 3]);
+
+    // One that is taken apart instead gives back all but that.
+    addMaterials(ROBOT.takes);
+    pressIn({ buildRobot: '' });
+    const third = robotsAtDock('d1')[2];
+    vi.advanceTimersByTime(8 * 60_000);
+    tendRobots();
+    pressIn({ cancelRobot: third });
+    expect([making.innerHTML.includes('ALL COMES BACK BUT 1 STEEL BEAM, 1 HULL PLATE AND 1 COPPER PIPE'), robotsAtDock('d1').length]).toEqual([true, 3]);
+    pressIn({ cancelRobot: third });
+    expect([robotsAtDock('d1').length, madeOf(third), spare()]).toEqual([2, null, { beam: 3, plate: 3, insulation: 1, copper: 6 }]);
     ui.unmount();
   });
 
