@@ -1,6 +1,6 @@
 /**
  * 🏭 What the workshop's own screen shows: the ore in the player's pack, and
- * one row to each thing it makes, with how many of them the room has. The
+ * one row to each thing it makes, with how many of them there are where they go. The
  * layout, the hit test and the painters; workshopSession.ts drives it while a
  * player is at the machine, on their own game only.
  */
@@ -15,8 +15,11 @@ import { PACK_LIMIT } from './orePack';
 import { RECIPES, canMake } from './workshop';
 import type { Recipe } from './workshop';
 
-/** One button: which recipe, and one of it or all the pack makes. */
-export type WorkshopAct = `${MaterialKind}:${'one' | 'all'}`;
+/** One button: which recipe, and one of it or all the pack makes; or along the foot, where that goes
+ *  ('to'), and what else is made here ('bench'). */
+export type WorkshopAct = `${MaterialKind}:${'one' | 'all'}` | 'to' | 'bench';
+/** Where it goes: to the room's building materials, or into a crate of the player's own that stands there. */
+export type WorkshopTo = 'room' | 'crate';
 
 export interface WorkshopButton {
   act: WorkshopAct;
@@ -31,7 +34,8 @@ export interface WorkshopButton {
 
 export interface WorkshopView {
   pack: OreCount;
-  /** The room's building materials. */
+  /** Where what is made goes, and the building materials there. */
+  to: WorkshopTo;
   stock: Materials;
   hover: WorkshopAct | null;
   /** The keyboard's button. */
@@ -61,6 +65,16 @@ export function workshopButtons(pack: OreCount): WorkshopButton[] {
       { act: `${recipe.makes}:all` as const, label: most > 0 ? `MAKE ${most}` : 'MAKE ALL', makes: most, ...all },
     ];
   });
+}
+
+/** …and those along the foot. */
+export function footButtons(to: WorkshopTo): WorkshopButton[] {
+  const [y, h] = [ROW_Y + 4 * ROW_H + 4, 28];
+  const wide = (SCREEN_W - 2 * PAD - 10) / 2;
+  return [
+    { act: 'to', label: `INTO: ${to === 'room' ? 'THIS ROOM’S STOCK' : 'YOUR OWN CRATE'}`, makes: 1, x: PAD, y, w: wide, h },
+    { act: 'bench', label: 'MAKE A WORKBENCH', makes: 1, x: PAD + wide + 10, y, w: wide, h },
+  ];
 }
 
 /** The button at a point of the screen, pressable or not, or null. */
@@ -113,9 +127,9 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
   paintFrame(c2d, 'WORKSHOP', `YOUR PACK ${oreTotal(view.pack)} / ${PACK_LIMIT}`);
   paintPack(c2d, ORES.map((o) => ({ n: view.pack[o.kind], css: o.css })), PACK_LIMIT, PAD, 58, SCREEN_W - 2 * PAD, 18);
   c2d.textAlign = 'left';
-  c2d.font = '14px monospace';
-  c2d.fillStyle = INK.dim;
-  c2d.fillText(oreList(view.pack) || `No ore. It is dug ${whereToDig()}.`, PAD, 92);
+  c2d.font = view.flash ? 'bold 16px monospace' : '14px monospace';
+  c2d.fillStyle = view.flash ? INK.good : INK.dim;
+  c2d.fillText(view.flash ?? (oreList(view.pack) || `No ore. It is dug ${whereToDig()}.`), PAD, 92);
   for (const [i, recipe] of RECIPES.entries()) {
     const y = ROW_Y + i * ROW_H;
     c2d.fillStyle = INK.panel;
@@ -129,9 +143,9 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
     c2d.fillText(takesText(recipe), PAD + 4, y + 41);
     c2d.textAlign = 'right';
     c2d.fillStyle = INK.amber;
-    c2d.fillText(`room has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 41);
+    c2d.fillText(`${view.to === 'room' ? 'room' : 'crate'} has ${view.stock[recipe.makes]}`, SCREEN_W - PAD - ALL_W - 20 - ONE_W, y + 41);
   }
-  for (const b of workshopButtons(view.pack)) {
+  for (const b of [...workshopButtons(view.pack), ...footButtons(view.to)]) {
     const live = b.makes > 0;
     const lit = live && (view.hover === b.act || view.focus === b.act);
     c2d.fillStyle = live ? (lit ? 'rgba(255,180,84,0.42)' : 'rgba(255,180,84,0.16)') : 'rgba(255,255,255,0.03)';
@@ -141,11 +155,7 @@ export function paintWorkshop(c2d: CanvasRenderingContext2D, view: WorkshopView)
     c2d.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
     c2d.textAlign = 'center';
     c2d.fillStyle = live ? INK.bright : INK.faint;
-    c2d.font = 'bold 17px monospace';
+    c2d.font = `bold ${b.h < BUTTON_H ? 14 : 17}px monospace`;
     c2d.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
   }
-  c2d.textAlign = 'center';
-  c2d.fillStyle = view.flash ? INK.good : INK.dim;
-  c2d.font = view.flash ? 'bold 18px monospace' : '16px monospace';
-  c2d.fillText(view.flash ?? 'CONSTRUCTION ROBOTS BUILD WITH THESE', SCREEN_W / 2, 352);
 }

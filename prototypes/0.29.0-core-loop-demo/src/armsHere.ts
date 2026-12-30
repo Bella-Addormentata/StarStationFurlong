@@ -11,6 +11,7 @@
  * Pinned by armsHere.test.ts, and with several games by armsRandom.test.ts.
  */
 
+import { isBench } from './benchRecipes';
 import { ARMS_UNITS, JACK, cargo, isLight, isLiftable, isOwned } from './arms';
 import type { Carried, Move } from './arms';
 import { managesIt, noteInStores } from './companyStores';
@@ -27,7 +28,7 @@ import { furnitureDocSize, readAllFurniture } from './furnitureDoc';
 import type { FurnitureRecord } from './furnitureDoc';
 import { loadWithFare } from './gasCan';
 import { getIdentityPub } from './keypair';
-import { buildRoomId } from './moduleBuildDoc';
+import { buildRoomId, makeBuilds } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
 import { lessOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -60,14 +61,14 @@ export interface Around {
 /** What of that matters for picking something up. */
 type Lifting = Omit<Around, 'left' | 'isAt'>;
 
-/** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
+/** Why a piece stays where it is: somebody is making something at it (benchHere.ts), the room is still on its way, nobody has furnished it yet,
  *  another tab has the player's arms, or those are full, or their jack is loaded, or it is a
  *  second one, somebody else has it by now, it is nothing that anybody moves, or too big for
  *  one's arms, or a crate that is too heavy for those, or not theirs to open, the room is not
  *  theirs to change, there is something in a drawer under it, or in the rack that it is,
  *  something has to stay in the room, somebody sits on it, the ship's route needs it, or the
  *  pack can't be kept. */
-export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'crates' | 'last' | 'in use' | 'route' | 'unsaved';
+export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'crates' | 'making' | 'last' | 'in use' | 'route' | 'unsaved';
 
 /** 🛒 The pallet jack that the player has by the handle, or null. */
 export function jackInHand(held = inArms()): Carried | null {
@@ -111,6 +112,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
+  else if (isBench(piece.kind) && makeBuilds(id).length > 0) return 'making';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

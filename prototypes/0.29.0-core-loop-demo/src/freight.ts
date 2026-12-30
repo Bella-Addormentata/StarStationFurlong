@@ -21,7 +21,7 @@
  * Pure: no DOM, no docs. Pinned by freight.test.ts.
  */
 
-import { asNamed, isCan, mayOpen, nameOf } from './crates';
+import { asNamed, boxOf, isCan, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import { contentsOf } from './gasCan';
 import { leastOre, noOre, oreAndMore, oreTotal } from './ore';
@@ -41,8 +41,8 @@ export function sent({ to: _to, came: _came, pays, paid: _paid, left: _left, ...
 
 /** …and with this for whoever takes it there. */
 export const priced = ({ pays: _pays, ...label }: CrateLabel, pays: OreCount): CrateLabel => (oreTotal(pays) > 0 ? { ...label, pays } : label);
-/** What that comes to: no more than there is in it by then. */
-export const paysNow = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): OreCount => (goesTo(label) && label.pays ? leastOre(label.pays, ore) : noOre());
+/** What that comes to: no more than there is in it by then. (🛠️ Nothing comes out of a machine's box.) */
+export const paysNow = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): OreCount => (goesTo(label) && label.pays && !boxOf({ label, ore }) ? leastOre(label.pays, ore) : noOre());
 /** …for the player with this key: nobody pays themselves. */
 export const paysTo = (crate: Pick<Crate, 'label' | 'ore'>, key: string): OreCount => (crate.label.by.key === key ? noOre() : paysNow(crate));
 

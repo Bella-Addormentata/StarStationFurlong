@@ -1,0 +1,155 @@
+/**
+ * 🛠️ A bench in words: what its panel says (benchUI.ts), and what there is to say of a machine in its
+ * box to whoever is at that (crateUI.ts).
+ *
+ * Pure: strings in, HTML out. Pinned by benchPanel.test.ts.
+ */
+
+import type { NotMade, NotUnpacked } from './benchHere';
+import { boxedName, recipesAt, sourceFor, type AtBench, type BenchKind, type BenchRecipe } from './benchRecipes';
+import { escapeHtml as esc } from './htmlEscape';
+import { laborMsFor } from './labor';
+import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
+import { upper } from './ore';
+
+export interface BenchState {
+  bench: BenchKind;
+  /** What the player makes at it, with what they have done up to this moment… */
+  own: ModuleBuild<MakeBuild> | null;
+  /** …and what others make at it. */
+  others: ReadonlyArray<ModuleBuild<MakeBuild>>;
+  /** Which of those the player lends a hand with. */
+  helps: string | null;
+  at: AtBench;
+  /** How many robots here are set to Construction. */
+  robots: number;
+  /** Why the box of something that is done can't be put down yet. */
+  blocked(job: string): string | null;
+  /** The button that calls it off was pressed once. */
+  sure: boolean;
+  /** What the player made here last. */
+  made: string;
+  refused: string;
+}
+
+/** Why nothing was begun, for whoever pressed that. */
+export const makeRefusal = (why: NotMade): string => ({
+  coming: 'This room is still coming in: try again in a moment.',
+  gone: 'That can’t be made here any more.',
+  busy: 'You are making something at this bench already.',
+  lacks: 'There is not enough to make it of any more.',
+  records: 'This room has too many building records to add another one.',
+  unsaved: 'Your pack cannot be saved in this browser, so nothing was begun.',
+}[why]);
+
+/** Why a box stays shut. */
+export const unpackRefusal = (why: NotUnpacked, ship = false): string => ({
+  coming: 'This room is still coming in: try again in a moment.',
+  gone: 'Somebody was quicker: it is not in there any more.',
+  shut: 'It is not yours to open.',
+  'not yours': 'It can only be unpacked where you may change the room. Carry it to a module of yours.',
+  unknown: 'Only a newer version of the game knows what is in it.',
+  route: `The route of this ${ship ? 'ship' : 'module'} lets no such thing come aboard now.`,
+  'no floor': 'There is not enough free floor for it near you.',
+  unsaved: 'Your pack cannot be saved in this browser, so it stays in its box.',
+}[why]);
+
+const minutes = (hours: number): string => `${Math.max(1, Math.ceil(laborMsFor(hours) / 60_000))} min`;
+
+/** "🔩 4/4 …": what there is against what it takes, what there is too little of in amber. */
+function needsLine(needs: Materials, have: Materials): string {
+  return panelLine(MATERIALS.filter(({ kind }) => needs[kind] > 0).map(({ kind, icon, one, many }) => {
+    const enough = have[kind] >= needs[kind];
+    return `<span title="${esc(many)}" style="white-space:nowrap; color:${enough ? '#2fe6a0' : '#ff8a50'};">${icon} ${Math.min(have[kind], needs[kind])}/${needs[kind]} ${esc(needs[kind] === 1 ? one : many)}</span>`;
+  }).join(' · '));
+}
+
+function recipeCard(recipe: BenchRecipe, at: AtBench): string {
+  const { makes, name, icon, does, needs, hours } = recipe;
+  const source = sourceFor(recipe, at);
+  // (Short of both, it is the fuller of the two that they read of.)
+  const have = source === 'crates' || !at.room ? at.crates : at.room;
+  return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
+    panelLine(`<b>${icon} ${esc(name.replace(/^an? /, '').toUpperCase())}</b> · ${minutes(hours)}`, 'color:#f0c060;'),
+    panelLine(esc(does)),
+    needsLine(needs, have),
+    source ? panelChips([panelChip(`MAKE IT${at.room && source === 'crates' ? ', OUT OF YOUR CRATES' : ''}`, `make:${makes}`)]) : '',
+  ].join('')}</div>`;
+}
+
+/** What it is made of comes from there. */
+function sourceLine({ room, crates }: AtBench): string {
+  if (room) return panelLine('It is made of this room’s building materials, or of those in crates of your own here.');
+  const any = MATERIALS.some(({ kind }) => crates[kind] > 0);
+  return any ? panelLine('It is made of the building materials in your own crates here.')
+    : panelLine('This room is not yours, so bring your own building materials: put a crate of yours down here, from the PACK page of your phone. A workshop makes them of ore, right into that crate.', PANEL_BAD);
+}
+
+function stepsPart({ record, progress: { step, part } }: ModuleBuild<MakeBuild>): string {
+  return record.steps.map((_, i) => {
+    const done = i < step ? 1 : i === step ? part : 0;
+    return panelBar(`${i < step ? '✓' : i === step ? '▸' : '·'} ${esc(stepName('make', i))}`, i < step ? 'done' : i === step ? `${Math.floor(part * 100)}%` : '', done, i < step ? '#2fe6a0' : '#d4a84b');
+  }).join('');
+}
+
+/** How long it is until it is done, with the player at it and these robots. */
+const leftLine = ({ record, hours, crew }: ModuleBuild<MakeBuild>, robots: number): string => {
+  const at = `${crew.length > 0 ? ` with ${crew.length === 1 ? 'a robot' : `${crew.length} robots`}` : ''}`;
+  return panelLine(`🔨 You are at work on it${at}: ${minutes(Math.max(0, totalHours(record.steps) - hours) / (1 + crew.length))} to go, for as long as you stay here.`, PANEL_GOOD)
+    + panelLine(robots === 0 ? 'A robot in this room that is set to Construction helps you, and goes on when you leave.' : crew.length === 0 ? 'The robots here are busy with something older.' : 'You can leave it to them, too.');
+};
+
+function ownPart(state: BenchState): string {
+  const own = state.own!;
+  const job = jobIdOf(own.record);
+  const { press, sure } = CANCEL_WORDS.make;
+  const blocked = state.blocked(job);
+  return [
+    panelLine(`<b>YOU ARE MAKING ${esc(own.record.name.toUpperCase())}</b> · ${percentDone(own)}%`, 'color:#f0c060;'),
+    stepsPart(own),
+    own.state !== 'built' ? leftLine(own, state.robots) : blocked ? panelLine(`Done. Its box can’t be put down yet: ${esc(blocked)}.`, PANEL_BAD) : panelLine('Done. Its box is on its way to the floor.', PANEL_GOOD),
+    panelButton(state.sure ? sure : `✖ ${press}`, 'off'),
+  ].join('');
+}
+
+function othersPart({ others, own, helps }: BenchState): string {
+  return others.map((one) => {
+    const [job, { by, name }] = [jobIdOf(one.record), one.record];
+    const on = helps === job;
+    return panelLine(`${esc(by.name)} makes ${esc(name)} here, ${percentDone(one)}%.${on ? ' You lend a hand.' : ''}`, on ? PANEL_GOOD : undefined)
+      + (own || one.state === 'built' ? '' : panelChips([panelChip(on ? 'STOP HELPING' : 'LEND A HAND', on ? 'help:' : `help:${job}`)]));
+  }).join('');
+}
+
+/** All of it. */
+export function benchPanelHtml(state: BenchState): string {
+  const { bench, own, at, made, refused } = state;
+  return [
+    panelTitle(bench === 'workbench' ? '🛠️ WORKBENCH' : '🏭 MADE AT THE WORKSHOP'),
+    made ? panelLine(`✅ ${esc(upper(made))} is in its box beside the bench. Step up to that to unpack it, or to carry it to where it is to stand.`, PANEL_GOOD) : '',
+    refused ? panelLine(refused, PANEL_BAD) : '',
+    own ? ownPart(state) : '',
+    othersPart(state),
+    own ? '' : sourceLine(at) + recipesAt(bench).map((recipe) => recipeCard(recipe, at)).join(''),
+  ].join('');
+}
+
+/** The same with so much more done, ms, as the room doesn't know of yet. */
+export function withHands<B extends ModuleBuild>(build: B, ms: number): B {
+  if (build.state === 'built' || ms <= 0) return build;
+  const total = totalHours(build.record.steps);
+  const hours = Math.min(total, build.hours + ms / laborMsFor(1));
+  return { ...build, hours, progress: progressAt(build.record.steps, hours) };
+}
+
+/** 📦 What there is to say of a machine in its box, with what the player can do about it: `why` it stays shut to
+ *  them, wherever there may be floor for it, `open` whether it is theirs to open at all, and `sure` that they
+ *  pressed once to take it apart. */
+export function boxPart({ kind, units }: { kind: string; units: number }, { why, open, sure }: { why: NotUnpacked | null; open: boolean; sure: boolean }): string {
+  return [
+    panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It weighs as much as the ${units} building material${units === 1 ? '' : 's'} that it is made of.`, 'color:#e0e2ee;'),
+    why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton('UNPACK IT HERE', 'unpack'),
+    open ? panelChips([panelChip(sure ? 'PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN' : 'TAKE IT APART', 'apart')]) : '',
+  ].join('');
+}

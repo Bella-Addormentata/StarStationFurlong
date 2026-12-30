@@ -20,7 +20,8 @@
  * Pure: no DOM, no docs. Pinned by arms.test.ts.
  */
 
-import { CRATE_LIMIT, MOST_CRATED, asCrateLabel } from './crates';
+import { boxedName, recipeFor } from './benchRecipes';
+import { CRATE_LIMIT, MOST_CRATED, asCrateLabel, boxOf } from './crates';
 import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
 import { asOreCount, noOre, oreTotal } from './ore';
@@ -47,7 +48,7 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'casino-booth': 'a booth', 'sun-lounger': 'a sun lounger', 'bunk-bed': 'a bunk bed', 'cake-table': 'a cake table', 'tiki-back-bar': 'a bar shelf',
   'map-table': 'a map table', 'game-table': 'a game table', 'air-hockey-table': 'an air hockey table', 'computer-desk': 'a computer desk', 'tv-stand': 'a TV',
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
-  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop',
+  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop', workbench: 'a workbench',
   'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
   'machine-rack': 'a machine rack', 'gas-can': 'a gas can', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
   'fuel-cell-full': 'a full-size fuel cell',
@@ -109,6 +110,8 @@ export interface Move {
 /** What is in somebody's arms, or on their pallet jack, in words. */
 export function armsWords({ kind, crate }: Held): string {
   const words = LIGHT[kind] ?? HEAVY[kind] ?? 'something';
+  const boxed = crate && boxOf(crate);
+  if (boxed) return `${boxedName(boxed.kind)} in its box`;
   return crate && oreTotal(crate.ore) === 0 ? words.replace('a ', 'an empty ') : words;
 }
 
@@ -116,6 +119,8 @@ export function armsWords({ kind, crate }: Held): string {
 
 const isName = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isKind = (v: unknown): v is FurnitureKind => typeof v === 'string' && isLiftable(v as FurnitureKind);
+/** …or that somebody sets down: a jack, too, 🛠️ and what comes out of a box, which a jack may not lift. */
+const isPut = (v: unknown): v is FurnitureKind => isKind(v) || v === JACK || (typeof v === 'string' && recipeFor(v) !== undefined);
 const isPlace = (v: unknown): v is number => Number.isFinite(v) && Math.abs(v as number) < 1000;
 
 /** A piece, as others write it down, but for a jack. */
@@ -163,6 +168,6 @@ export function asMove(value: unknown): Move | null {
   if (put === undefined) return move;
   const { kind, x, z, rot, label, bay } = (put ?? {}) as Partial<Record<keyof NonNullable<Move['put']>, unknown>>;
   const says = asCrateLabel(label);
-  if (!(isKind(kind) || kind === JACK) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (isOwned(kind) && !says)) return null;
+  if (!isPut(kind) || !Number.isFinite(x) || !Number.isFinite(z) || ![0, 1, 2, 3].includes(rot as number) || (isOwned(kind) && !says)) return null;
   return { ...move, put: { kind, x: x as number, z: z as number, rot: rot as Rot, ...(says && { label: says }), ...(asBay(bay) && { bay: bay as string }) } };
 }

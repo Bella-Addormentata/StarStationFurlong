@@ -29,6 +29,7 @@ let id = '';
 let why: Stays | null = 'shut';
 let stops: Place[] = [];
 const pickUp = vi.fn();
+const unpacked = vi.fn();
 
 /** This player's browser, with this in their pack. */
 function play(who: typeof bo, ore: Parameters<typeof oreOf>[0]): void {
@@ -41,7 +42,7 @@ function atCrate(edits = false, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => null, editsRoom: () => edits, stays: () => why, pickUp });
+  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => null, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }

@@ -11,7 +11,10 @@ import { MANY_CRATES } from './armsBar';
 import { CARGO, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
-import { CRATE_LIMIT, MAX_NAMED, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
+import { boxPart } from './benchPanel';
+import { boxedName } from './benchRecipes';
+import type { NotUnpacked } from './benchHere';
+import { CRATE_LIMIT, MAX_NAMED, boxOf, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import type { NotOut } from './cratesHere';
 import type { Offer } from './dealHere';
@@ -96,10 +99,13 @@ export interface CrateState extends MovingState {
   /** 🏷️ What its owner sells of what is in it (dealHere.ts). */
   deals: readonly Deal[];
   stores: StoresState;
+  /** 🛠️ Why the player can't unpack the machine in it here, if there is one, and whether they pressed once to
+   *  take that apart. */
+  unpacks: { why: NotUnpacked | null; sure: boolean };
 }
 
 /** What the plate on it says: whose it is, and who else it is for; 📮 and where it goes, and what
- *  that pays; 🏷️ or what somebody pays for what is in it. */
+ *  that pays; 🏷️ or what somebody pays for what is in it. 🛠️ Of a machine's box: what is in it. */
 export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers: readonly Offer[] = []): [string, string] {
   const { by, opens, co } = label;
   if (co) return [by.name.toUpperCase(), '🚀 COMPANY STORES'];
@@ -107,6 +113,11 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
   const more = names.length > 2 ? ` +${names.length - 2}` : '';
   const [whose, whom] = [by.name.toUpperCase(), names.length === 0 ? '' : `FOR ${more ? `${names.slice(0, 2).join(', ')}${more}` : listed(names)}`];
   const [to, pay] = [goesTo(label), oreAndMore(paysNow({ label, ore })).toUpperCase()];
+  const boxed = boxOf({ label, ore });
+  if (boxed) {
+    const what = boxedName(boxed.kind).replace(/^an? /, '').toUpperCase();
+    return to ? [to.name.toUpperCase(), `${what}, FROM ${whose}`] : [what, `BY ${whose}${whom ? `, ${whom}` : ''}`];
+  }
   return to ? [to.name.toUpperCase(), [`FROM ${whose}`, ...(whom ? [whom] : []), ...(pay ? [`PAYS ${pay}`] : [])].join(', ')] : [whose, plateSale(offers) || whom];
 }
 
@@ -258,7 +269,7 @@ export function sending(crate: Pick<Crate, 'id' | 'label' | 'ore'>, { stops, cal
     panelLine(calls.length > 0 ? 'SEND IT TO a stop of a ferry?' : 'SEND IT THERE?'),
     panelChips([panelChip('NOWHERE', 'send:', to === null), ...all.map(({ room, name }) => panelChip(esc(name.toUpperCase()), `send:${room}`, room === to?.room))]),
     to ? panelLine('Anybody can pick it up now, to take it there. It stays shut to who may not open it.') + sells.map((one) => panelLine(`🏷️ For sale there: ${unitsWords(one.units, one.good)}, ${priceWords(one)}. What others pay waits for you there.`)).join('')
-      + (isGas ? paying(label.pays, moreOre(pack, fare), 'out of your pack') : paying(label.pays, ore, 'out of it'))
+      + (boxOf({ label, ore }) ? '' : isGas ? paying(label.pays, moreOre(pack, fare), 'out of your pack') : paying(label.pays, ore, 'out of it'))
       : panelLine(`Then anybody who goes there can take it along for you.${deals.length > 0 ? ' It is no longer for sale here then, but there, for the same.' : ''}`),
     to ? onTheList(list) : '',
     kept,
@@ -288,8 +299,20 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, allowed, people, sends, lift, away, deals, stores } = state;
+  const { crate, me, allowed, people, sends, lift, away, deals, stores, unpacks, refused } = state;
   const { label, ore } = crate;
+  const boxed = boxOf(crate);
+  if (boxed) {
+    return [
+      panelTitle(`🛠️ ${esc(crateTitle(crate, me))}`),
+      panelLine(esc(opensLine(label, me).replace(' You can put something in.', '')), mayOpen(label, me) ? PANEL_GOOD : undefined),
+      goesLine(crate),
+      boxPart(boxed, { ...unpacks, open: unpacks.why !== 'shut' }),
+      refused ? panelLine(refused, PANEL_BAD) : '',
+      label.by.key === me ? letting('WHO CAN UNPACK IT, beside you?', label, people) + sending(crate, sends, []) : '',
+      lifting(lift),
+    ].join('');
+  }
   return [
     panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
     allowed ? allowedLines(label.by.name, allowed) : panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),

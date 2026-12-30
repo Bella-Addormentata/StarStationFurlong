@@ -128,6 +128,7 @@ import { CHALKBOARD_ANCHOR, CHALKBOARD_EYE, CHALKBOARD_W, buildChalkboard } from
 import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from "./crtDeskBuild";
 import { DOCK_BAR } from "./dockLine";
 import { buildOreCutter } from "./oreCutterBuild";
+import { buildWorkbench } from "./workbenchBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
@@ -229,6 +230,8 @@ export type FurnitureKind =
   | "cashier-atm"
   | "ore-cutter"
   | "workshop"
+  // 🛠️ And of these it makes machines (benchHere.ts).
+  | "workbench"
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
   | "air-scrubber"
@@ -5536,6 +5539,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0, y: 1.66, z: -1.12 },
       anchor: { x: 0, y: 1.38, z: 0 },
+    },
+  },
+  // 🛠️ The workbench: building materials into machines (benchHere.ts).
+  "workbench": {
+    kind: "workbench",
+    build: buildWorkbench,
+    footprint: { w: 2, d: 1 },
+    functions: ["workbench"],
+    device: {
+      kind: "workbench",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left, and one looks down on what lies there.)
+      eye: { x: 0.5, y: 1.95, z: -1.75 },
+      anchor: { x: 0.42, y: 1.0, z: 0.05 },
     },
   },
   // 🫧 The two machines that make air for more players (airMachinesBuild.ts).

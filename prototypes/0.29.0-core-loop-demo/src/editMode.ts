@@ -153,7 +153,7 @@ import type { Needed } from './rackFloor';
 import { RACK, highOf, isRack, waysTo } from './racks';
 import { diggerAt } from './robotDigDoc';
 import { holdText, type HoldingBuild } from './moduleBuild';
-import { doorHeldBy } from './moduleBuildDoc';
+import { doorHeldBy, makeBuilds } from './moduleBuildDoc';
 import { aFitting, inRun } from './hullFitting';
 import { doorRefusedByHull, fittingsToBe, sideTaken } from './hullJob';
 import { routePortTaken, ROUTE_PORT_REFUSAL } from './routeParts';
@@ -2841,6 +2841,11 @@ class RoomEditController {
     // 🏬 Nor a rack with crates in it, 🗄️ or machines.
     if (inRackAt(itemId, { ...item.pos, rot: item.rot }).length > 0) {
       showHint(`CAN'T REMOVE — there are ${item.kind === RACK ? 'crates' : 'machines'} in this rack. Take them out first.`, 3200);
+      return;
+    }
+    // 🛠️ Nor a bench that something is being made at.
+    if (makeBuilds(itemId).length > 0) {
+      showHint("CAN'T REMOVE — something is being made here. Have it finished, or called off, first.", 3200);
       return;
     }
     // 🚏 Nor what the ship's route needs aboard, or flies on.

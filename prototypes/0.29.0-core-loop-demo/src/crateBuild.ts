@@ -1,7 +1,8 @@
 /**
  * 📦 A crate: an open bin with orange corners, like the storage trunk's, with all that is in
  * it for all to see, a lump of ore or 🧱 a beam, plate, blanket or pipe for each unit, and a
- * plate on its front and back that says whose it is and who else it is for.
+ * plate on its front and back that says whose it is and who else it is for. 🛠️ The box of a
+ * machine has a lid on it, and its plate says what is in there.
  *
  * World shows what is in it with showCrate, and what is on the plate. Local frame (rot 0):
  * the front is at −z, as at every machine. Pinned by crateBuild.test.ts.
@@ -11,7 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CARGO, unitsOf } from './cargo';
 import type { Cargo } from './cargo';
-import type { Crate } from './crates';
+import { boxOf, type Crate } from './crates';
 import { plateWords } from './cratePanel';
 import type { Offer } from './dealHere';
 import { goesTo } from './freight';
@@ -64,6 +65,8 @@ const PLATE_THICK = 2.3;
 
 interface CrateLook {
   fill(cargo: Cargo): void;
+  /** 🛠️ Whether there is a lid on it. */
+  shut(isBox: boolean): void;
   /** What the plate says, in two lines, 📮 and whether that is where it goes. */
   say(words: readonly [string, string], sent: boolean): void;
 }
@@ -108,6 +111,16 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
     return [kind, manyOf(shape(MADE_LONG, MADE_HIGH[kind]).scale(1, kind === 'plate' ? PLATE_THICK : 1, 1), m(...skin))];
   }));
 
+  // 🛠️ The lid, with a strap across: as good as not there on any other. (World shows every part of a
+  // piece anew in each frame.)
+  const lid = [
+    place(boxes([[WIDE + 0.03, 0.045, WIDE + 0.03, 0, TALL + 0.036, 0]]), m(0xb8bec6, 0.65, 0.35), 0, 0, 0),
+    place(boxes([
+      ...[-1, 1].flatMap((s): Box[] => [[WIDE + 0.06, 0.03, 0.07, 0, TALL + 0.054, s * (half - 0.02)], [0.07, 0.03, WIDE + 0.06, s * (half - 0.02), TALL + 0.054, 0]]),
+      [WIDE - 0.06, 0.02, 0.1, 0, TALL + 0.062, 0],
+    ]), m(0xe8760a, 0.5, 0.4), 0, 0, 0),
+  ];
+
   const canvas = document.createElement('canvas');
   canvas.width = PLATE.w;
   canvas.height = PLATE.h;
@@ -137,6 +150,9 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
       ore.instanceColor!.needsUpdate = true;
     },
+    shut(isBox) {
+      for (const part of lid) part.scale.setScalar(isBox ? 1 : 1e-4);
+    },
     say(words, sent) {
       if (words.join('\n') === shown) return;
       shown = words.join('\n');
@@ -145,6 +161,7 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
     },
   };
   look.fill(noOre());
+  look.shut(false);
   plates.userData.crateLook = look;
 }
 
@@ -175,9 +192,11 @@ export function paintPlate(
 /** Show what is in a crate, whose it is, 🏷️ and what of it is for sale; nothing in it and a blank plate for one that
  *  says nothing of itself. */
 export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined, offers: readonly Offer[] = []): void {
+  const isBox = !!crate && boxOf(crate) !== null;
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
-    look?.fill(crate?.ore ?? noOre());
+    look?.fill(isBox ? noOre() : crate?.ore ?? noOre());
+    look?.shut(isBox);
     look?.say(crate ? plateWords(crate, offers) : ['', ''], !!crate && goesTo(crate.label) !== null);
   });
 }
