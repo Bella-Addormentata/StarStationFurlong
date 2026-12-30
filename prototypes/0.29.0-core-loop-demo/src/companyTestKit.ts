@@ -1,7 +1,8 @@
 /** Players who are in companies together, each with a game of their own: a copy of the code, a browser that
  *  keeps things, a wallet on a pretended chain if the test gives them one, and a copy of each room and of each
  *  company's record, which hears of the others' when the test says so. For companyBooks.test.ts, companyView.test.ts,
- *  companyChain.test.ts, companyMoves.test.ts, companyRandom.test.ts, homesHere.test.ts and roomChangesDoc.test.ts. */
+ *  companyChain.test.ts, companyMoves.test.ts, companyRandom.test.ts, homesHere.test.ts, sharesHere.test.ts and
+ *  roomChangesDoc.test.ts. */
 
 import * as Y from 'yjs';
 import { TESTNET11 } from './chiaNetwork';
@@ -37,7 +38,9 @@ async function codeOf() {
   const shares = await import('./shares');
   const chain = await import('./companyChain');
   const moves = await import('./companyMoves');
-  return { pay, shares, chain, moves, property, homes, stations, keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
+  const offers = await import('./chiaOffers');
+  const market = await import('./sharesHere');
+  return { pay, shares, chain, moves, offers, market, property, homes, stations, keypair, changes, pairs, doors, windows, plan, length, book, books, deeds, view, ventures, cratesDoc, furnitureDoc, warehouseDoc, stores, moduleBuildDoc, croupier };
 }
 type Code = Awaited<ReturnType<typeof codeOf>>;
 /** For a beforeAll: the first of all copies takes seconds, which would be more than a test has. */
@@ -75,9 +78,10 @@ export class Member {
   }
   private plug(): void {
     const { purse } = this;
-    this.as(({ pay, shares }) => {
+    this.as(({ pay, shares, offers }) => {
       pay.setPayLane(purse && { net: () => TESTNET11, ask: () => Promise.reject(new Error('It asks for shares alone.')) });
       shares.setSharesLane(purse && purse.chain.lane(purse.name));
+      offers.setOffersLane(purse && purse.chain.trades(purse.name));
     });
     this.as(({ books }) => books.setBookTransport((co) => (this.online ? Promise.resolve(this.open(co)) : Promise.reject(new Error('OFF')))));
   }

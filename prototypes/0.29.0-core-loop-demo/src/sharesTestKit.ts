@@ -1,10 +1,12 @@
 /**
  * 🧪⛓️ For the tests of companies whose shares are on Chia: a chain, and a node on it for each wallet, which answers as
- * the real one does (ssf-p2p-node/src/chia_shares/desk.rs). No app code imports it.
+ * the real one does (ssf-p2p-node/src/chia_shares/desk.rs, and chia_offer/desk.rs where shares are for sale). No app code
+ * imports it.
  */
 
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import type { OfferAsk, OffersLane, OfferWord, Trade } from './chiaOffers';
 import type { Company } from './companyBook';
 import { UNITS, markBytes, nameOf, type Answer, type Answers, type Question } from './companyOnChia';
 import type { Line } from './companyLines';
@@ -46,6 +48,22 @@ interface Waits {
   until: number;
   lands: () => void;
 }
+/** What a wallet has signed for whoever comes first. (Its end is in seconds here, as the nodes tell it.) */
+interface Offered extends Trade {
+  id: string;
+  text: string;
+  wallet: string;
+  /** So much of what it gives lies still for it. */
+  holds: number;
+  taken?: { by: string; height: number; at: number };
+  isBack?: true;
+}
+/** What the network takes for taking one, and for taking one's own back. */
+const [TAKE_FEE, BACK_FEE] = [600_000_000, 300_000_000];
+/** Paid so many blocks after it was taken, and ended for good so many seconds after its end. */
+const [PAID, ENDED] = [6, 600];
+/** (No letter that a text of the real ones lacks.) */
+const textOf = (id: string): string => `offer1${(id + hashOf('text', id)).replace(/1/g, 'q').replace(/b/g, 'p')}`;
 type Reply = Record<string, unknown> & { ok: boolean };
 const no = (why: string, error: string, more: object = {}): Reply => ({ ok: false, why, error, ...more });
 const handsText = (hands: readonly { to: string; shares: number }[]): string => hands.map(({ to, shares }) => `${to}:${shares}`).sort().join();
@@ -67,6 +85,13 @@ export class SharesChain {
   waits: Waits[] = [];
   /** All marks, in the order of their blocks. */
   readonly left: Left[] = [];
+  /** What was signed for somebody to take, by its text. */
+  readonly offers = new Map<string, Offered>();
+  /** What the nodes were asked about those, in order, and what one says to the next of a kind in place of its answer. */
+  readonly askedOf: { wallet: string; ask: OfferAsk }[] = [];
+  readonly insteadOf = new Map<OfferAsk['op'], (object | null | 'unheard')[]>();
+  /** The wallets in which all units of a kind are in one piece. */
+  readonly inOne = new Set<string>();
   private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
   private coins = 0;
 
@@ -92,6 +117,11 @@ export class SharesChain {
   held(asset: string, home: string, at = this.height): number {
     return this.moves.reduce((sum, move) => (move.asset !== asset || move.height > at ? sum : sum + (move.to === home ? move.units : 0) - (move.from === home ? move.units : 0)), 0);
   }
+  /** …of which so many lie in nothing that this wallet has for sale. */
+  private free(asset: string, wallet: string): number {
+    const lie = [...this.offers.values()].filter((one) => one.wallet === wallet && one.give.asset === asset && this.wordOn(one) === 'open');
+    return Math.max(0, this.held(asset, homeOf(wallet)) - lie.reduce((sum, { holds }) => sum + holds, 0));
+  }
   /** Units go from one wallet to another one, in the next block. (An offer that somebody took does that too.) */
   move(asset: string, from: string, to: string, units: number): void {
     this.waits.push({
@@ -113,6 +143,19 @@ export class SharesChain {
         return says && says !== 'unheard' ? payloadOf({ op: ask.op, net: NET, ...says }) : null;
       }
       return payloadOf({ op: ask.op, net: NET, ...this.answer(wallet, ask) });
+    };
+  }
+  /** …and to what it does for trades. */
+  trades(wallet: string): OffersLane {
+    return async (ask) => {
+      const [says, ...more] = this.insteadOf.get(ask.op) ?? [];
+      if (says !== undefined) {
+        if (says === 'unheard') this.trade(wallet, ask);
+        else this.askedOf.push({ wallet, ask });
+        this.insteadOf.set(ask.op, more);
+        return says && says !== 'unheard' ? payloadOf({ op: ask.op, net: NET, ...says }) : null;
+      }
+      return payloadOf({ op: ask.op, net: NET, ...this.trade(wallet, ask) });
     };
   }
 
@@ -153,19 +196,24 @@ export class SharesChain {
       case 'code':
         return /^[A-Z]{3,5}$/.test(ask.code) && ask.code !== 'BEAM' ? { ok: true, height: this.height, first: this.founded(this.first(ask.code)) } : no('refused', 'a short name is three to five letters, A to Z, and none that goods or coins have');
       case 'have':
-        return { ok: true, home, address: addressOf(home), have: ask.assets.map((asset) => ({ units: this.held(asset, home), free: this.held(asset, home) })) };
+        return { ok: true, home, address: addressOf(home), have: ask.assets.map((asset) => ({ units: this.held(asset, home), free: this.free(asset, wallet) })) };
       case 'held':
         return { ok: true, height: ask.at ?? this.height, held: ask.homes.map((one) => this.held(ask.asset, one, ask.at)) };
       case 'was':
         return { ok: true, height: this.height, was: ask.homes.map((one, i) => (ask.ats[i] > this.height || this.flooded.has(one) ? null : this.held(ask.asset, one, ask.ats[i]))) };
+      case 'sales': {
+        const sold = [...this.offers.values()].flatMap(({ give, want, taken }) => (taken && give.asset === ask.asset && !want.asset ? [{ height: taken.height, at: Math.floor(taken.at / 1000), units: give.amount, price: want.amount }] : []));
+        return { ok: true, height: this.height, sales: sold.sort((one, other) => other.height - one.height) };
+      }
       case 'weigh':
       case 'send': {
         const { asset, amount } = ask;
         const to = ask.to.replace(/^txch1/, '');
         if (!/^[0-9a-f]{64}$/.test(to)) return no('refused', `${JSON.stringify(ask.to)} is no address on testnet11`);
         if (to === home) return no('refused', "that is this wallet's own address");
-        const has = this.held(asset, home);
-        if (!has) return no('empty', 'your wallet holds none of these units');
+        if (!this.held(asset, home)) return no('empty', 'your wallet holds none of these units');
+        const has = this.free(asset, wallet);
+        if (!has) return no('busy', 'all of them lie in an offer');
         if (has < amount) return no('short', `your wallet can hand over ${has} of these units right now`, { reach: has });
         const pays = this.pay(wallet, SEND_FEE, ask.op === 'send' ? ask.fee : undefined, SEND_FEE);
         if (pays) return pays;
@@ -204,6 +252,97 @@ export class SharesChain {
         return { ok: true, proof: { key: keyOf(wallet), sig: wordOf(keyOf(wallet), ask.company, ask.who), to: home } };
       case 'proven':
         return { ok: true, proven: ask.claims.map(({ who, key, sig }) => (sig === wordOf(key, ask.company, who) ? homeOfKey(key) : null)) };
+    }
+  }
+
+  // ── What is for sale ──
+
+  /** What became of it. */
+  private wordOn({ taken, isBack, ends }: Offered): OfferWord {
+    if (taken) return this.height >= taken.height + PAID ? 'paid' : 'landing';
+    return this.now() / 1000 >= ends + ENDED ? 'ended' : isBack ? 'back' : 'open';
+  }
+  private isMoving = (text: string, wallet: string): boolean => this.waits.some((one) => one.wallet === wallet && [`take ${text}`, `back ${text}`].includes(one.what));
+  /** Why nobody can take it any more. */
+  private gone(one: Offered): Reply | null {
+    const word = this.wordOn(one);
+    if (word === 'open' && one.ends >= this.now() / 1000 + 120) return null;
+    return no('gone', word === 'back' ? 'whoever made this offer has taken it back' : word === 'open' || word === 'ended' ? 'this offer has ended' : 'somebody has taken this offer');
+  }
+
+  trade(wallet: string, ask: OfferAsk): Reply {
+    this.askedOf.push({ wallet, ask });
+    if (!wallet && ask.op !== 'check' && !(ask.op === 'look' && ask.offers.length)) return no('off', 'this node has no wallet');
+    const now = this.now() / 1000;
+    const read = ({ id, give, want, ends }: Offered): object => ({ id, give, want, ends });
+    const one = 'text' in ask ? this.offers.get(ask.text) : undefined;
+    if ('text' in ask && !one) return no('refused', 'this is no offer');
+    switch (ask.op) {
+      case 'weigh':
+      case 'make': {
+        const { give, want, ends } = ask;
+        const asset = give.asset!;
+        if (ends < now + 300 || ends > now + 7 * 24 * 60 * 60) return no('refused', 'an offer stands for 5 minutes at least and 7 days at most');
+        if (!this.held(asset, homeOf(wallet))) return no('empty', 'your wallet holds none of these units');
+        const free = this.free(asset, wallet);
+        if (!free) return no('busy', 'all of them lie in an offer');
+        if (free < give.amount) return no('short', `your wallet can hand over ${free} of these units right now`, { reach: free });
+        const holds = this.inOne.has(wallet) ? free : give.amount;
+        if (ask.op === 'weigh') return { ok: true, holds };
+        if (holds > ask.holds) return no('other', `${holds} of it would lie still for it by now, more than you were shown`);
+        const id = hashOf('offer', wallet, this.coins += 1);
+        const made: Offered = { id, text: textOf(id), wallet, give, want, ends, holds };
+        this.offers.set(made.text, made);
+        return { ok: true, holds, offer: { ...read(made), own: true, text: made.text } };
+      }
+      case 'check': {
+        const isOwn = one!.wallet === wallet;
+        return this.gone(one!) ?? { ok: true, offer: { ...read(one!), ...(isOwn && { own: true }), fee: isOwn ? BACK_FEE : TAKE_FEE } };
+      }
+      case 'take': {
+        const { give, want, text } = one!;
+        if ([[ask.give, give], [ask.want, want]].some(([shown, is]) => shown.asset !== is.asset || shown.amount !== is.amount)) return no('other', 'this offer is not the one that you were shown');
+        if (one!.wallet === wallet) return no('refused', 'this offer is your own: take it back instead');
+        if (this.isMoving(text, wallet)) return no('busy', 'you are taking this offer already');
+        const has = this.has.get(wallet) ?? 1e12;
+        const no_ = this.gone(one!) ?? (!has ? no('empty', 'your wallet is empty') : has < want.amount + TAKE_FEE ? no('short', `your wallet can pay ${Math.max(0, has - TAKE_FEE)} mojos right now`, { reach: Math.max(0, has - TAKE_FEE) }) : null);
+        if (no_) return no_;
+        if (TAKE_FEE > ask.fee) return no('other', `the network takes ${TAKE_FEE} mojos for it by now, more than you were shown`);
+        this.waits.push({
+          wallet, what: `take ${text}`, until: this.height + GOOD_FOR,
+          lands: () => {
+            if (one!.taken || one!.isBack || this.at / 1000 >= one!.ends) return;
+            one!.taken = { by: wallet, height: this.height, at: this.at };
+            this.has.set(wallet, (this.has.get(wallet) ?? 1e12) - want.amount - TAKE_FEE);
+            this.has.set(one!.wallet, (this.has.get(one!.wallet) ?? 1e12) + want.amount);
+            this.moves.push({ height: this.height, asset: give.asset!, from: homeOf(one!.wallet), to: homeOf(wallet), units: give.amount });
+          },
+        });
+        return { ok: true, sent: { ...give, fee: TAKE_FEE } };
+      }
+      case 'back': {
+        const { give, text, holds } = one!;
+        if (one!.wallet !== wallet) return no('refused', 'this offer is not yours');
+        if (this.isMoving(text, wallet)) return no('busy', 'you are taking this offer back already');
+        const no_ = this.gone(one!) ?? this.pay(wallet, BACK_FEE, ask.fee, BACK_FEE);
+        if (no_) return no_;
+        this.waits.push({ wallet, what: `back ${text}`, until: this.height + GOOD_FOR, lands: () => { if (!one!.taken) one!.isBack = true; } });
+        return { ok: true, sent: { ...give, amount: holds, fee: BACK_FEE } };
+      }
+      case 'look': {
+        const all = ask.offers.length ? ask.offers.map((text) => this.offers.get(text)) : [...this.offers.values()].filter((other) => other.wallet === wallet);
+        return {
+          ok: true,
+          seen: all.map((other) => {
+            if (!other) return null;
+            const word = this.wordOn(other);
+            return {
+              ...read(other), word, ...(word === 'open' && this.isMoving(other.text, wallet) && { moving: true }),
+              ...(other.taken && { height: other.taken.height, ...(other.taken.by === wallet && { got: true }) }), ...(!ask.offers.length && { text: other.text }),
+            };
+          }),
+        };
+      }
     }
   }
 
