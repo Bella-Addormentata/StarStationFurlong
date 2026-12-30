@@ -377,7 +377,7 @@ function chiaPart(company: Company): string {
   const warnings = doubts.map((doubt) => small(`⚠️ ${esc(doubtWords(company, doubt))}`)).join('');
   if (chia) {
     return `${heading('ON CHIA')}
-      ${small(`They are on Chia's test network as ${esc(chia.code)} since ${dayWords(chia.at)}. Everybody reads the same of them there, and each is in the wallet of whoever has it.`)}
+      ${small(`They are on Chia's test network as ${esc(chia.code)} since ${dayWords(chia.at)}. Everybody reads the same of them there, and each is in the wallet of whoever has it.${paysOn() ? ' They are bought and sold on the MARKET, at a computer desk.' : ''}`)}
       ${chia.isFirst ? '' : small(`⚠️ This is NOT THE FIRST ${esc(chia.code)}: another company had this short name before.`)}${warnings}
       <div style="margin-top:4px;">${button('📋 COPY WHAT A WALLET KNOWS THEM BY', { act: 'asset', id: chia.asset })}</div>`;
   }
