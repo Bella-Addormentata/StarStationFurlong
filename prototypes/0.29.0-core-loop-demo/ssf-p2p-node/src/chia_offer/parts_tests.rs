@@ -17,7 +17,7 @@ use chia_sdk_types::Conditions;
 use clvmr::NodePtr;
 
 use super::desk::TAKE_SECS;
-use super::form::{counter, Sold, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
+use super::form::{counter, Offered, Sold, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::kept::{Book, Own, MAX_STANDING};
 use super::ledger::{By, Ledger, BLOCK_SECS};
 use super::parts::{written_again, Lot, Step, LOT_FEE};
@@ -440,11 +440,12 @@ async fn an_empty_wallet_is_told_what_a_part_costs() {
 #[tokio::test]
 async fn a_wallet_has_so_many_lots_and_no_more() {
     let (chain, ann, [ben, ..], _) = a_seller_and_three_buyers();
-    let asset = mint(&chain, &ann, &[20 * SHARE, 30 * SHARE]);
+    let asset = mint(&chain, &ann, &[20 * SHARE, 30 * SHARE, 40 * SHARE]);
+    let other = ann.make_lot(&chain, asset, 40, 1).await.text.unwrap();
     let made = ann.make_lot(&chain, asset, 20, 1).await;
     let text = made.text.unwrap();
-    // (All the same one, here.)
-    for _ in 1..MAX_STANDING {
+    // (Here they are all the same one, but for the first and the last.)
+    for text in std::iter::repeat_n(&text, MAX_STANDING - 1).chain([&other]) {
         ann.book.keep(&ann.lease, Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends, lot: true }, chain.time()).unwrap();
     }
     let next = || ann.ask(&chain, serde_json::json!({"op": "weigh", "give": units(asset, SHARE), "want": coins(PRICE), "ends": chain.time() + HOUR, "holds": 0}));
@@ -457,6 +458,9 @@ async fn a_wallet_has_so_many_lots_and_no_more() {
             chain.farm(0);
         }
     }
+    // While the chain says nothing of one, it may stand still.
+    chain.hide_the_spend(Some(Lot::read(&text).unwrap().lead.coin_id()));
+    assert_eq!(next().await.error.as_deref(), Some("32 offers of yours stand already"));
 }
 
 /// As many as the seller said at least, and never so that some are left that
@@ -1299,6 +1303,8 @@ async fn what_is_left_is_found_again_with_the_wallet_alone() {
         chain.hide_the_spend(None);
     }
     // (A list that is cut short proves nothing: it goes on looking.)
+    chain.cut_short(&[By::Hint]);
+    assert_eq!(own_lots(&chain, &again).await, []);
     chain.cut_short(&[By::Address]);
     for _ in 0..2 {
         let found = own_lots(&chain, &again).await;
@@ -1372,6 +1378,8 @@ async fn what_others_file_under_an_address_hides_nothing() {
     spends.extend(ctx.take());
     chain.push(sign_spends_of(T11, &[&ben.key], spends).unwrap()).unwrap();
     chain.farm(0);
+    // About one of them the chain says nothing.
+    chain.hide_the_spend(Some(Coin::new(from.coin_id(), ben.home(), 1).coin_id()));
     let again = ann.again();
     assert_eq!(own_lots(&chain, &again).await, [], "not all was looked into");
     for _ in 0..2 {
@@ -1415,6 +1423,41 @@ async fn sales_long_past_are_not_read_again() {
         let req = serde_json::from_value(serde_json::json!({"op": "look", "offers": [text]})).unwrap();
         let seen = all_seen(desk.answer(&chain, &req).await).remove(0);
         assert_eq!((seen.got, seen.parts.unwrap().iter().filter(|part| part.coin.is_some()).count()), (got > 0, got));
+    }
+}
+
+/// The chain gives no answer about one of several, of either kind: nothing is
+/// said of that one, and everybody hears of the others.
+#[tokio::test]
+async fn one_that_nothing_is_known_of_hides_no_other() {
+    let (chain, ann, [ben, cid, _], _) = a_seller_and_three_buyers();
+    let asset = mint(&chain, &ann, &[20 * SHARE, 30 * SHARE, 40 * SHARE, 50 * SHARE]);
+    let mut offers = Vec::new();
+    for give in [20, 30] {
+        let text = ann.make(&chain, units(asset, give * SHARE), coins(PRICE)).await.text.unwrap();
+        assert!(ben.take(&chain, &text, units(asset, give * SHARE), coins(PRICE)).await.ok);
+        offers.push((Offered::read(&text).unwrap().lead, text, OfferWord::Landing));
+        let text = ann.make_lot(&chain, asset, give + 20, 1).await.text.unwrap();
+        chain.farm(0);
+        ben.settle(&chain).await;
+        assert!(ben.buy(&chain, &text, 5).await.ok);
+        chain.farm(0);
+        ben.settle(&chain).await;
+        offers.push((Lot::read(&text).unwrap().lead, text, OfferWord::Open));
+    }
+    for (hidden, (coin, text, _)) in offers.iter().enumerate() {
+        chain.hide_the_spend(Some(coin.coin_id()));
+        for who in [&ann, &cid] {
+            let texts: Vec<&String> = offers.iter().map(|(_, text, _)| text).collect();
+            let seen = who.ask(&chain, serde_json::json!({"op": "look", "offers": texts})).await.seen.unwrap();
+            let said: Vec<_> = seen.iter().map(|seen| seen.as_ref().map(|seen| seen.word)).collect();
+            assert_eq!(said, offers.iter().enumerate().map(|(n, (.., word))| (n != hidden).then_some(*word)).collect::<Vec<_>>());
+            // Of nothing but that one there is no word at all.
+            assert_eq!(why(&who.ask(&chain, serde_json::json!({"op": "look", "offers": [text]})).await), OfferWhy::Chain);
+        }
+        // Of the seller's own the others are named, too.
+        let own = all_seen(ann.ask(&chain, serde_json::json!({"op": "look"})).await);
+        assert_eq!((own.len(), own.iter().any(|seen| seen.text.as_ref() == Some(text))), (3, false));
     }
 }
 

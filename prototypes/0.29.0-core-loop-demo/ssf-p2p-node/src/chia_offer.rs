@@ -342,6 +342,8 @@ pub struct OfferReply {
     pub holds: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<OfferRead>,
+    /// `look`: the word on each that was named, or on each of the wallet's own.
+    /// None: it is no offer, or the chain gives no answer about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen: Option<Vec<Option<OfferSeen>>>,
     #[serde(skip_serializing_if = "Option::is_none")]

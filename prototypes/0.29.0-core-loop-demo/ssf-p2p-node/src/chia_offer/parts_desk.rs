@@ -117,14 +117,12 @@ impl Desk<'_> {
     }
 
     /// The word on each of `lots`, in their order.
-    pub(super) async fn lots_seen(&self, client: &impl ChainAccess, lots: &[&Lot]) -> Result<Vec<OfferSeen>, Refused> {
+    pub(super) async fn lots_seen(&self, client: &impl ChainAccess, lots: &[&Lot]) -> Vec<Result<OfferSeen, Refused>> {
         let mut seen = Vec::with_capacity(lots.len());
         for some in lots.chunks(AT_ONCE) {
-            for one in join_all(some.iter().map(|lot| self.lot_seen(client, lot))).await {
-                seen.push(one?);
-            }
+            seen.extend(join_all(some.iter().map(|lot| self.lot_seen(client, lot))).await);
         }
-        Ok(seen)
+        seen
     }
 
     async fn lot_seen(&self, client: &impl ChainAccess, lot: &Lot) -> Result<OfferSeen, Refused> {
@@ -184,19 +182,23 @@ impl Desk<'_> {
             return Ok(());
         }
         let peak = client.peak_height().await.map_err(chain_silent)?;
-        let (records, _) = listed(peak, |cursor| client.coin_records_by_hint(us, None, true, cursor)).await?;
+        let (records, partial) = listed(peak, |cursor| client.coin_records_by_hint(us, None, true, cursor)).await?;
         let known: Vec<Coin> = self.book.own().iter().filter(|own| own.lot).filter_map(|own| Lot::read(&own.text).ok()).map(|lot| lot.first.coin).collect();
         // (The first sale was in the block that made the coin. What else comes
         // to a wallet lies there for a while.)
         let is_it = |r: &CoinRecord| r.spent_block_index == r.confirmed_block_index;
         let mut firsts: Vec<CoinRecord> = records.into_iter().filter(|r| is_it(r) && !known.contains(&r.coin) && !self.book.is_sought(&r.coin.coin_id())).collect();
         firsts.sort_by_key(|r| (std::cmp::Reverse(r.confirmed_block_index), r.coin.coin_id()));
+        let mut is_all = !partial && firsts.len() <= MOST_SOUGHT;
         for some in firsts[..firsts.len().min(MOST_SOUGHT)].chunks(AT_ONCE) {
             for (first, lot) in some.iter().zip(join_all(some.iter().map(|first| self.lot_again(client, first))).await) {
-                self.book.found(lot?, first.coin.coin_id());
+                match lot {
+                    Ok(lot) => self.book.found(lot, first.coin.coin_id()),
+                    Err(_) => is_all = false,
+                }
             }
         }
-        if firsts.len() <= MOST_SOUGHT {
+        if is_all {
             self.book.searched(us);
         }
         Ok(())

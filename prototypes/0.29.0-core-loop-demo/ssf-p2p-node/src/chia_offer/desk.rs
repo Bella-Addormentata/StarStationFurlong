@@ -221,7 +221,8 @@ impl Desk<'_> {
         }
         let mut standing = 0;
         for some in own.chunks(MAX_OFFERS_ASKED) {
-            standing += self.all_seen(client, some).await?.iter().filter(|seen| seen.word == OfferWord::Open).count();
+            // (One that the chain gives no answer about may well be.)
+            standing += self.all_seen(client, some).await?.iter().filter(|seen| seen.as_ref().is_none_or(|seen| seen.word == OfferWord::Open)).count();
         }
         Ok(standing)
     }
@@ -258,8 +259,8 @@ impl Desk<'_> {
 
     /// `Err` unless the offer can still be taken.
     async fn ensure_stands(&self, client: &impl ChainAccess, offered: &Offered) -> Result<(), Refused> {
-        let seen = self.seen(client, std::slice::from_ref(offered)).await?;
-        let words = match seen[0].word {
+        let seen = self.seen(client, std::slice::from_ref(offered)).await?.remove(0)?;
+        let words = match seen.word {
             OfferWord::Open if offered.ends >= (self.now)().saturating_add(TAKE_SECS) => return Ok(()),
             OfferWord::Open | OfferWord::Ended => "this offer has ended",
             OfferWord::Landing | OfferWord::Paid => "somebody has taken this offer",
@@ -438,7 +439,7 @@ impl Desk<'_> {
             let read: Vec<Option<Said>> = req.offers.iter().map(|text| Said::read(text)).collect();
             let offers: Vec<Said> = read.iter().flatten().cloned().collect();
             let mut seen = self.all_seen(client, &offers).await?.into_iter();
-            return Ok(read.iter().map(|offered| offered.as_ref().and_then(|_| seen.next())).collect());
+            return Ok(read.iter().map(|offered| offered.as_ref().and_then(|_| seen.next().flatten())).collect());
         }
         // (The book is read with the wallet, and would be empty without.)
         let wallet = self.wallet()?;
@@ -455,19 +456,25 @@ impl Desk<'_> {
         for some in offers.chunks(MAX_OFFERS_ASKED) {
             seen.extend(self.all_seen(client, some).await?);
         }
-        Ok(seen.into_iter().zip(texts).map(|(seen, text)| Some(OfferSeen { text: Some(text), ..seen })).collect())
+        Ok(seen.into_iter().zip(texts).filter_map(|(seen, text)| Some(Some(OfferSeen { text: Some(text), ..seen? }))).collect())
     }
 
-    /// The word on each of `offers`, of both kinds, in their order.
-    async fn all_seen(&self, client: &impl ChainAccess, offers: &[Said]) -> Result<Vec<OfferSeen>, Refused> {
+    /// The word on each of `offers`, of both kinds, in their order. None: the
+    /// chain gives no answer about that one, which keeps nobody from hearing
+    /// of the others. `Err`: about none of them.
+    async fn all_seen(&self, client: &impl ChainAccess, offers: &[Said]) -> Result<Vec<Option<OfferSeen>>, Refused> {
         let whole: Vec<Offered> = offers.iter().filter_map(|said| if let Said::Whole(offered) = said { Some((**offered).clone()) } else { None }).collect();
         let lots: Vec<&Lot> = offers.iter().filter_map(|said| if let Said::Lot(lot) = said { Some(&**lot) } else { None }).collect();
-        let (mut whole, mut lots) = (self.seen(client, &whole).await?.into_iter(), self.lots_seen(client, &lots).await?.into_iter());
-        Ok(offers.iter().filter_map(|said| if let Said::Whole(_) = said { whole.next() } else { lots.next() }).collect())
+        let (mut whole, mut lots) = (self.seen(client, &whole).await?.into_iter(), self.lots_seen(client, &lots).await.into_iter());
+        let mut words: Vec<_> = offers.iter().filter_map(|said| if let Said::Whole(_) = said { whole.next() } else { lots.next() }).collect();
+        if words.iter().all(Result::is_err) {
+            words.pop().transpose()?;
+        }
+        Ok(words.into_iter().map(Result::ok).collect())
     }
 
     /// The word on each of `offers`, in their order.
-    async fn seen(&self, client: &impl ChainAccess, offers: &[Offered]) -> Result<Vec<OfferSeen>, Refused> {
+    async fn seen(&self, client: &impl ChainAccess, offers: &[Offered]) -> Result<Vec<Result<OfferSeen, Refused>>, Refused> {
         let known: Vec<Option<OfferSeen>> = offers.iter().map(|o| self.book.settled(&o.id)).collect();
         let open: Vec<Offered> = offers.iter().zip(&known).filter(|(_, known)| known.is_none()).map(|(o, _)| o.clone()).collect();
         let coins: Vec<Coin> = open.iter().flat_map(|o| o.coins.clone()).collect();
@@ -475,8 +482,8 @@ impl Desk<'_> {
         let mut seen = Vec::with_capacity(offers.len());
         for (offered, known) in offers.iter().zip(known) {
             seen.push(match known {
-                Some(known) => known,
-                None => self.word(client, offered, &records, judged).await?,
+                Some(known) => Ok(known),
+                None => self.word(client, offered, &records, judged).await,
             });
         }
         Ok(seen)
