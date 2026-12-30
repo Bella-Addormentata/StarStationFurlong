@@ -99,7 +99,7 @@ export const dealKey = ({ text, least, at }: Deal): string => (least !== undefin
 const put = (deal: Deal): void => keep([deal, ...deals().filter((one) => dealKey(one) !== dealKey(deal))]);
 /** What they have of this trade. (Whoever lost their computer has another text for what is left of a lot.) */
 const dealOf = ({ text, ends, ...one }: Pick<OfferSeen, 'text' | 'give' | 'want' | 'least' | 'ends'>, isLot: boolean): Deal | undefined =>
-  deals().find((deal) => deal.text === text || (isLot && deal.k === 'sells' && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
+  deals().find((deal) => deal.text === text || (isLot && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
 const change = (key: string, by: Partial<Deal>): void => keep(deals().map((one) => (dealKey(one) === key ? { ...one, ...by } : one)));
 
 export const forgetDeal = (key: string): void => keep(deals().filter((one) => dealKey(one) !== key || one.over === undefined));

@@ -119,7 +119,7 @@ impl Player {
 
     /// A minute later the lease asks the chain what became of its spends.
     pub(crate) async fn settle(&self, chain: &Ledger) {
-        self.lease.reconcile_at(T11, chain, Instant::now() + Duration::from_secs(60)).await;
+        self.lease.reconcile_at(T11, chain, Instant::now() + chain.went_by() + Duration::from_secs(60)).await;
     }
 }
 
@@ -730,6 +730,64 @@ async fn an_offer_taken_back_is_gone() {
     ann.settle(&chain).await;
     assert_eq!(ann.word(&chain, &text).await, OfferWord::Back);
     assert_eq!(ann.make_of(&chain, coins(HALF), units(asset, 3)).await.1, holds - sent.fee);
+}
+
+/// ⛓️ Chia can undo its latest blocks, and what was in them never was, then.
+/// The buyer's node sends it again. Until that is in a block, everybody hears
+/// that the offer stands.
+#[tokio::test]
+async fn a_sale_that_is_undone_goes_out_again() {
+    let (chain, ann, ben, asset) = a_seller_and_a_buyer();
+    let text = ann.make(&chain, units(asset, 3), coins(HALF)).await.text.unwrap();
+    let sent = ben.take_it(&chain, &text).await.sent.unwrap();
+    chain.farm(PAID_BLOCKS - 1);
+    ben.settle(&chain).await;
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Landing, true));
+    chain.undo(PAID_BLOCKS, true);
+    for who in [&ann, &ben] {
+        let seen = who.look(&chain, &text).await;
+        assert_eq!((seen.word, seen.moving, seen.got, seen.height), (OfferWord::Open, false, false, None));
+    }
+    ben.settle(&chain).await;
+    let seen = ben.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.moving), (OfferWord::Open, true), "his node has noticed");
+    assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Busy);
+    chain.farm(0);
+    ben.settle(&chain).await;
+    assert_eq!(chain.waiting(), 1, "and sent it again");
+    chain.farm(0);
+    let landed = chain.height();
+    let seen = ann.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.height), (OfferWord::Landing, Some(landed)));
+    chain.farm(PAID_BLOCKS - 1);
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Paid, true));
+    assert_eq!((chain.held(ann.home_of(asset)), chain.held(ann.home())), (97, HALF));
+    assert_eq!((chain.held(ben.home_of(asset)), chain.held(ben.home())), (3, 2 * TXCH - HALF - sent.fee));
+}
+
+/// …and so an offer that was taken back can be sold after all.
+#[tokio::test]
+async fn taken_back_is_not_for_good_before_it_is_deep_enough() {
+    let (chain, ann, ben, asset) = a_seller_and_a_buyer();
+    chain.give(ann.home(), TXCH);
+    let text = ann.make(&chain, units(asset, 3), coins(HALF)).await.text.unwrap();
+    assert!(ann.back(&chain, &text).await.ok);
+    chain.farm(PAID_BLOCKS - 1);
+    ann.settle(&chain).await;
+    let seen = ann.look(&chain, &text).await;
+    assert_eq!((seen.word, seen.moving), (OfferWord::Back, true));
+    assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Gone);
+    chain.undo(PAID_BLOCKS, true);
+    // Her computer is off, and nobody else has her spend.
+    assert!(ben.take_it(&chain, &text).await.ok);
+    chain.farm(PAID_BLOCKS);
+    for _ in 0..3 {
+        ann.settle(&chain).await;
+        chain.farm(0);
+    }
+    assert!(!ann.lease.outgoing_pending(), "it is over, and the coin for the fee free again");
+    assert_eq!((ann.word(&chain, &text).await, ben.look(&chain, &text).await.got), (OfferWord::Paid, true));
+    assert_eq!((chain.held(ann.home_of(asset)), chain.held(ann.home())), (97, TXCH + HALF));
 }
 
 /// What it costs to take one back is said before, and it never costs more than
@@ -1561,14 +1619,15 @@ async fn whatever_happens_everybody_gets_what_was_agreed() {
     for seed in 0..STORIES {
         sold += story(seed).await;
     }
-    assert!(sold >= 3 * STORIES, "{sold} offers were sold");
+    assert!(sold >= 2 * STORIES, "{sold} offers were sold");
 }
 
 /// Four players make, take and take back offers of two kinds of units and
 /// test coins at random, some of them at the same time, some spends get lost,
-/// computers are started again. In the end everybody has exactly what the
-/// offers that were paid say, less the fees that they were told, and all
-/// nodes say the same of every offer. How many were sold.
+/// computers are started again, the latest blocks are undone. In the end
+/// everybody has exactly what the offers that were paid say, less the fees
+/// that they were told, and all nodes say the same of every offer. How many
+/// were sold.
 async fn story(seed: u64) -> u64 {
     use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
     let mut sold = 0;
@@ -1588,6 +1647,8 @@ async fn story(seed: u64) -> u64 {
             chain.give(player.home(), part * TXCH);
         }
     }
+    // (What everybody begins with is not undone.)
+    chain.farm(PAID_BLOCKS);
     // What a player has: test coins, and units of both kinds.
     let purse = |who: &Player| [chain.held(who.home()), chain.held(who.home_of(kinds[0])), chain.held(who.home_of(kinds[1]))].map(i128::from);
     let mut due: Vec<[i128; 3]> = players.iter().map(purse).collect();
@@ -1602,7 +1663,7 @@ async fn story(seed: u64) -> u64 {
             1 => units(kinds[1], dice.gen_range(1..40)),
             _ => coins(dice.gen_range(1..20) * TXCH / 10),
         };
-        match dice.gen_range(0..12) {
+        match dice.gen_range(0..13) {
             0..=2 => {
                 let (give, want) = (goods(&mut dice), goods(&mut dice));
                 let ends = chain.time() + dice.gen_range(2 * LEAST_OFFER_SECS..HOUR);
@@ -1645,6 +1706,7 @@ async fn story(seed: u64) -> u64 {
                 again.book.restore(&path, &again.lease);
                 players[who] = again;
             }
+            10 => chain.undo(dice.gen_range(1..=PAID_BLOCKS), dice.gen_bool(0.5)),
             _ => {
                 for bundle in unsent.drain(..) {
                     chain.jump_the_queue(bundle);
@@ -1659,12 +1721,15 @@ async fn story(seed: u64) -> u64 {
     for bundle in unsent.drain(..) {
         chain.jump_the_queue(bundle);
     }
-    chain.farm(90);
-    for player in &players {
-        player.settle(&chain).await;
-        player.settle(&chain).await;
-        assert!(!player.lease.outgoing_pending(), "seed {seed}: nothing is waited for any more");
+    // (What was in an undone block, whoever sent it sends again.)
+    for _ in 0..3 {
+        chain.farm(30);
+        for player in &players {
+            player.settle(&chain).await;
+        }
     }
+    assert!(players.iter().all(|player| !player.lease.outgoing_pending()), "seed {seed}: nothing is waited for any more");
+    let is_there = |sent: &OfferSent| chain.knows(crate::chia_resolve::parse_hex32(&sent.coin).unwrap());
     let column = |goods: &Goods| goods.asset.as_ref().map_or(0, |id| 1 + kinds.iter().position(|k| hex::encode(k) == *id).unwrap());
     for (at, (maker, text, takers)) in offers.iter().enumerate() {
         let mut words = Vec::new();
@@ -1679,7 +1744,7 @@ async fn story(seed: u64) -> u64 {
         if words[0] == OfferWord::Paid {
             sold += 1;
             let [buyer] = got[..] else { panic!("seed {seed}: one buyer, not {got:?}") };
-            let (_, sent) = takers.iter().rev().find(|(who, _)| *who == buyer).unwrap();
+            let (_, sent) = takers.iter().find(|(who, sent)| *who == buyer && is_there(sent)).unwrap();
             due[*maker][column(&terms.give)] -= i128::from(terms.give.amount);
             due[*maker][column(&terms.want)] += i128::from(terms.want.amount);
             due[buyer][column(&terms.give)] += i128::from(terms.give.amount);
@@ -1687,13 +1752,12 @@ async fn story(seed: u64) -> u64 {
             due[buyer][0] -= i128::from(sent.fee);
         } else {
             assert!(got.is_empty());
-            assert!(matches!(words[0], OfferWord::Back | OfferWord::Ended), "seed {seed}: {words:?}");
+            // (Its coins came out of a block that was undone, for good.)
+            let is_lost = !Offered::read(text).unwrap().coins.iter().all(|coin| chain.knows(coin.coin_id()));
+            assert!(matches!((words[0], is_lost), (OfferWord::Back | OfferWord::Ended, false) | (OfferWord::Unknown, true)), "seed {seed}: {words:?}");
             // Taken back on the chain, that costs its fee.
-            if let Some((_, who, sent)) = backs.iter().rev().find(|(of, _, _)| *of == at) {
-                let coin: Bytes32 = crate::chia_resolve::parse_hex32(&sent.coin).unwrap();
-                if chain.knows(coin) {
-                    due[*who][0] -= i128::from(sent.fee);
-                }
+            if let Some((_, who, sent)) = backs.iter().find(|(of, _, sent)| *of == at && is_there(sent)) {
+                due[*who][0] -= i128::from(sent.fee);
             }
         }
     }

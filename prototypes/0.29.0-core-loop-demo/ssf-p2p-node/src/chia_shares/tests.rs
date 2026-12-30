@@ -30,7 +30,7 @@ use crate::chia_offer::form::{counter, units_of, COIN_FEE, UNIT_FEE};
 use crate::chia_offer::ledger::{By, Ledger};
 use crate::chia_offer::parts_tests::own_coin;
 use crate::chia_offer::tests::{told, with_more, Player};
-use crate::chia_offer::MOST_AMOUNT;
+use crate::chia_offer::{MOST_AMOUNT, PAID_BLOCKS};
 use crate::chia_pay::PAY_WINDOW_BLOCKS;
 use crate::chia_publish::sign_spends_of;
 
@@ -1982,11 +1982,11 @@ async fn whatever_happens_everybody_names_the_same_shares() {
 
 /// Four players found companies under three short names, some of them twice
 /// and some falsely, decide things, and send, offer, take and take back shares
-/// at random, whole offers and parts of lots. All the while every node names
-/// the same foundings, the ones that were first on the chain, and says of each
-/// decision since when it stands and who had the shares then. In the end all
-/// shares of each company are somewhere, in whole, and every node sees who
-/// holds how many.
+/// at random, whole offers and parts of lots, and the latest blocks are undone
+/// now and then. All the while every node names the same foundings, the ones
+/// that were first on the chain, and says of each decision since when it
+/// stands and who had the shares then. In the end all shares of each company
+/// are somewhere, in whole, and every node sees who holds how many.
 async fn story(seed: u64) -> [u64; 4] {
     use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
     let mut dice = StdRng::seed_from_u64(seed);
@@ -2031,7 +2031,7 @@ async fn story(seed: u64) -> [u64; 4] {
         // (What a wallet sends stands against what somebody sent by hand out
         // of the same coin just before, and comes to nothing.)
         let waiting = chain.waiting();
-        match dice.gen_range(0..20) {
+        match dice.gen_range(0..21) {
             0..=1 => {
                 if who.found(&chain, &ways[n]).await.ok && chain.waiting() > waiting {
                     let spends = chain.mempool().pop().unwrap().coin_spends;
@@ -2104,6 +2104,7 @@ async fn story(seed: u64) -> [u64; 4] {
                     left.push((n, coin.coin_id(), by.home()));
                 }
             }
+            16 => chain.undo(dice.gen_range(1..=PAID_BLOCKS), dice.gen_bool(0.5)),
             _ => {
                 chain.farm(dice.gen_range(0..20));
                 for player in &players {
