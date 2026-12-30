@@ -5,6 +5,9 @@
  * may be away. What the game can ask its node for, and how it reads the answers; what is for sale on the market, and what
  * the player sold and bought there, is in sharesHere.ts.
  *
+ * Some can be taken by several, each a part of it, at one price: a lot, for short. Once somebody has bought from a lot,
+ * what is left of it lies on Chia by itself, out of the seller's wallet, and comes home only when they take it back.
+ *
  * 🛑 On Chia's test network only, as payments between players are (pay.ts). A node on real coins refuses all of this.
  *
  * Pinned by chiaOffers.test.ts.
@@ -26,6 +29,8 @@ export interface Trade {
   want: Goods;
   /** Until when it can be taken. */
   ends: number;
+  /** Of a lot: a buyer takes so much of what it gives, at least. */
+  least?: number;
 }
 
 /** `fee`: no more than that for the network, in mojos: what the player was shown. */
@@ -33,8 +38,8 @@ export type OfferAsk =
   /** How much of what they give would lie still until then, and make it, with no more than that. */
   | ({ op: 'weigh' } & Trade)
   | ({ op: 'make'; holds: number } & Trade)
-  /** What it says, and what it costs to take it, or the player's own back. */
-  | { op: 'check'; text: string }
+  /** What it says, and what it costs to take it, or the player's own back. `part`: so much of a lot. */
+  | { op: 'check'; text: string; part?: number }
   | { op: 'take'; text: string; give: Goods; want: Goods; fee: number }
   | { op: 'back'; text: string; fee: number }
   /** What became of these; without any, of the player's own. */
@@ -52,6 +57,9 @@ export interface Offer extends Trade {
   text?: string;
   /** `check`: what the network takes. */
   fee?: number;
+  /** …and of a lot: how much is left of it, and what the part costs. */
+  left?: number;
+  cost?: number;
 }
 
 /** What became of one:
@@ -60,9 +68,20 @@ export interface Offer extends Trade {
  *  - `paid`: …and it is theirs;
  *  - `back`: the seller took it back;
  *  - `ended`: nobody took it in time;
- *  - `unknown`: Chia knows nothing that is in it. */
+ *  - `unknown`: Chia knows nothing that is in it.
+ *  Of a lot `landing` and `paid` are said of all of it, and the others of what is left. */
 export type OfferWord = 'open' | 'landing' | 'paid' | 'back' | 'ended' | 'unknown';
 const WORDS: readonly OfferWord[] = ['open', 'landing', 'paid', 'back', 'ended', 'unknown'];
+
+/** What somebody bought out of a lot. */
+export interface Part {
+  amount: number;
+  cost: number;
+  /** Not for long enough on Chia yet. */
+  landing: boolean;
+  /** What came of it to the player's own wallet, as Chia knows it. */
+  coin?: string;
+}
 
 export interface OfferSeen extends Trade {
   id: string;
@@ -71,6 +90,11 @@ export interface OfferSeen extends Trade {
   moving: boolean;
   /** What it gave went to the player's wallet. */
   got: boolean;
+  /** Of a lot: how much is left of it, the coin where that lies on Chia by itself, and what was bought, the first part
+   *  first. */
+  left?: number;
+  apart?: string;
+  parts?: Part[];
   /** Where none was named. */
   text?: string;
 }
@@ -86,8 +110,9 @@ export interface OffersReply {
   offer?: Offer;
   /** Of each that was asked for; null where that is no such text. */
   seen?: (OfferSeen | null)[];
-  /** What comes to the wallet, and what the network takes. */
-  sent?: Goods & { fee: number };
+  /** What comes to the wallet, and what the network takes. Of a lot also how Chia knows it, and how many parts were sold
+   *  before: once there are more, and this is none of them, somebody else was first. */
+  sent?: Goods & { fee: number; coin?: string; after?: number };
   /** It went out, and the chain gave no answer: a look at it will tell. */
   unanswered?: true;
 }
@@ -99,23 +124,32 @@ function goodsOf(value: unknown): Goods | undefined {
 }
 /** (The node tells the time in seconds.) */
 function tradeOf(value: unknown): (Trade & { id: string }) | undefined {
-  const { id, give: gives, want: wants, ends } = part(value);
+  const { id, give: gives, want: wants, ends, least } = part(value);
   const [give, want] = [goodsOf(gives), goodsOf(wants)];
-  return give && want && isText(id) && isAmount(ends) ? { id, give, want, ends: ends * 1000 } : undefined;
+  if (!give || !want || !isText(id) || !isAmount(ends) || !(least === undefined || isAmount(least))) return undefined;
+  return { id, give, want, ends: ends * 1000, ...(least !== undefined && { least }) };
 }
 function offerOf(value: unknown): Offer | undefined {
-  const [trade, { own, text, fee }] = [tradeOf(value), part(value)];
-  return trade && { ...trade, own: own === true, ...(isText(text) && { text }), ...(isAmount(fee) && { fee }) };
+  const [trade, { own, text, fee, left, cost }] = [tradeOf(value), part(value)];
+  return trade && { ...trade, own: own === true, ...(isText(text) && { text }), ...(isAmount(fee) && { fee }), ...(isAmount(left) && { left }), ...(isAmount(cost) && { cost }) };
+}
+function partOf(value: unknown): Part | undefined {
+  const { amount, cost, landing, coin } = part(value);
+  return isAmount(amount) && isAmount(cost) ? { amount, cost, landing: landing === true, ...(isText(coin) && { coin }) } : undefined;
 }
 function seenOf(value: unknown): OfferSeen | null | undefined {
   if (value === null) return null;
-  const [trade, { word: says, moving, got, text }] = [tradeOf(value), part(value)];
+  const [trade, { word: says, moving, got, text, left, apart, parts: bought }] = [tradeOf(value), part(value)];
   const word = WORDS.find((known) => known === says);
-  return trade && word && { ...trade, word, moving: moving === true, got: got === true, ...(isText(text) && { text }) };
+  if (!trade || !word) return undefined;
+  const seen = { ...trade, word, moving: moving === true, got: got === true, ...(isText(text) && { text }) };
+  if (trade.least === undefined) return seen;
+  const parts = listOf(bought, partOf);
+  return isAmount(left) && parts ? { ...seen, left, ...(isText(apart) && { apart }), parts } : undefined;
 }
 function sentOf(value: unknown): OffersReply['sent'] {
-  const [goods, { fee }] = [goodsOf(value), part(value)];
-  return goods && isAmount(fee) ? { ...goods, fee } : undefined;
+  const [goods, { fee, coin, after }] = [goodsOf(value), part(value)];
+  return goods && isAmount(fee) ? { ...goods, fee, ...(isText(coin) && isAmount(after) && { coin, after }) } : undefined;
 }
 
 /** The node's answer out of its envelope, or null for anything else. */
@@ -178,6 +212,10 @@ export function noOfferWords({ why, error, reach = 0 }: OffersReply, net: ChiaNe
       return was === 'offer' ? 'All of its shares in your wallet are for sale already, or on their way somewhere.' : 'Your wallet waits for something else to reach Chia. Try again in a few minutes.';
     case 'gone':
       return `${upper(error || 'that is over')}.`;
+    case 'fewer': {
+      const left = Math.floor(reach / UNITS);
+      return `${upper(sharesWords(left))} ${left === 1 ? 'is' : 'are'} left by now. Look at it again.`;
+    }
     case 'other':
       return was === 'offer' ? 'More of your shares would lie still for it now than you were shown. Look at it again.' : 'It is not what you were shown a moment ago. Look at it again.';
     default:

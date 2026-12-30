@@ -4,8 +4,8 @@
  *
  * It is an entry on the board (market.ts Entry) that the seller's game signed, and in it is the text that the seller's
  * wallet signed: so many shares for so many test coins, until then (chiaOffers.ts). Whoever takes that pays and gets the
- * shares in the same moment, from wherever they are, and the seller may be away. All else in the entry is only what
- * somebody says:
+ * shares in the same moment, from wherever they are, and the seller may be away. A seller can let buyers take a part of
+ * them, too. All else in the entry is only what somebody says:
  *
  *  - what the text comes to is read by the player's own node, and an entry that says something else isn't shown;
  *  - whose shares those are is in the company's own signed book. A game that has that shows nothing it doesn't bear out,
@@ -36,6 +36,8 @@ export interface ShareTerms {
   /** So many of them, for so much in all, in mojos. */
   shares: number;
   price: number;
+  /** Somebody can buy a part of them, so many at least. Without: only all of them. */
+  least?: number;
   /** What the seller's wallet has signed, and until when somebody can take it. */
   text: string;
   until: number;
@@ -55,24 +57,28 @@ export const eachOf = ({ price, shares }: Pick<ShareTerms, 'price' | 'shares'>):
 
 const isAsset = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 /** (Out of eight coins of the seller's it has some 2,100 letters.) */
-const isTradeText = (value: unknown): value is string => typeof value === 'string' && /^offer1[02-9ac-hj-np-z]{100,2900}$/.test(value);
+const isTradeText = (value: unknown, inParts: boolean): value is string => typeof value === 'string' && (inParts ? /^partial1[02-9ac-hj-np-z]{100,2900}$/ : /^offer1[02-9ac-hj-np-z]{100,2900}$/).test(value);
 const isTestNet = (value: unknown): value is string => CHIA_NETWORKS.some(({ id, test }) => test && id === value);
 const isCount = (value: unknown, least: number, most = Infinity): value is number => Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most;
 
 const TERMS = ['co', 'company', 'code', 'asset', 'net', 'shares', 'price', 'text'] as const;
 
 /** What an entry has of these terms. (It stands until then itself.) */
-export const sharesIn = ({ co, company, code, asset, net, shares, price, text }: ShareTerms): Record<string, unknown> =>
-  ({ shares: { co, company: playerName(company), code, asset, net, shares, price, text } });
+export const sharesIn = ({ co, company, code, asset, net, shares, price, least, text }: ShareTerms): Record<string, unknown> =>
+  ({ shares: { co, company: playerName(company), code, asset, net, shares, price, ...(least !== undefined && { least }), text } });
 
 /** What is for sale by an entry, or null for none that is open, or that this version of the game can read. */
 export function asShares(entry: Signed): ShareSale | null {
   if (!hasJust(entry, ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'name', 'shares']) || entry.v !== 1 || !isOpen(entry) || !isName(entry.name)) return null;
-  if (!hasJust(entry.shares, TERMS)) return null;
-  const { co, company, code, asset, net, shares, price, text } = entry.shares;
-  if (!isId(co) || !isName(company) || !isCode(code) || !isAsset(asset) || !isTestNet(net) || !isTradeText(text)) return null;
-  if (!isCount(shares, 1, SHARES) || !isCount(price, LEAST_PRICE)) return null;
-  return { co, company: playerName(company), code, asset, net, shares, price, text, until: entry.until, who: entry.seller, name: playerName(entry.name), from: entry.from, entry: headOf(entry) };
+  const { least, ...all } = Object(entry.shares) as Record<string, unknown>;
+  if (!hasJust(all, TERMS)) return null;
+  const { co, company, code, asset, net, shares, price, text } = all;
+  if (!isId(co) || !isName(company) || !isCode(code) || !isAsset(asset) || !isTestNet(net) || !isTradeText(text, least !== undefined)) return null;
+  if (!isCount(shares, 1, SHARES) || !isCount(price, LEAST_PRICE) || !(least === undefined || isCount(least, 1, shares))) return null;
+  return {
+    co, company: playerName(company), code, asset, net, shares, price, ...(least !== undefined && { least }), text, until: entry.until,
+    who: entry.seller, name: playerName(entry.name), from: entry.from, entry: headOf(entry),
+  };
 }
 
 // ── What is for sale ─────────────────────────────────────────────────────────
@@ -83,6 +89,8 @@ export interface ForSale extends ShareTerms {
   who: string;
   name: string;
   from: number;
+  /** So many of them are left, as far as the player's node has told: others may have bought some. */
+  left: number;
   /** The company's book, where this game has that. These are its shares, then. */
   known: Company | null;
   /** The player's node has read what the seller signed, and it is just that. */
@@ -90,10 +98,16 @@ export interface ForSale extends ShareTerms {
 }
 
 /** Does what the node read say the same as whoever put it up? */
-export const isSame = ({ asset, shares, price }: Pick<ShareTerms, 'asset' | 'shares' | 'price'>, { give, want }: Pick<OfferSeen, 'give' | 'want'>): boolean =>
-  give.asset === asset && give.amount === shares * UNITS && want.asset === undefined && want.amount === price;
+export const isSame = ({ asset, shares, price, least }: Pick<ShareTerms, 'asset' | 'shares' | 'price' | 'least'>, { give, want, least: atLeast }: Pick<OfferSeen, 'give' | 'want' | 'least'>): boolean =>
+  give.asset === asset && give.amount === shares * UNITS && want.asset === undefined && want.amount === price && atLeast === (least && least * UNITS);
 
-const byPrice = (one: ForSale, other: ForSale): number => eachOf(one) - eachOf(other) || one.shares - other.shares || one.from - other.from || (one.text < other.text ? -1 : 1);
+/** Can somebody buy so many of those that are left? (No fewer may be left after them than the next one has to take.) */
+export const canBuy = (some: number, { left, least = left }: Pick<ForSale, 'left' | 'least'>): boolean =>
+  some >= least && (some === left || (Number.isInteger(some) && left - some >= least));
+/** What so many of them cost. */
+export const costOf = (some: number, sale: Pick<ShareTerms, 'price' | 'shares'>): number => Math.round(some * eachOf(sale));
+
+const byPrice = (one: ForSale, other: ForSale): number => eachOf(one) - eachOf(other) || one.left - other.left || one.from - other.from || (one.text < other.text ? -1 : 1);
 
 /** All that is for sale on this network, each once.
  *
@@ -109,8 +123,11 @@ export function sharesOn(board: Pick<Board, 'shares'> | null, { net, bookOf, saw
     // (Where the game can't tell how its shares stand on Chia, its book may lack them still.)
     if (known && known.chia?.asset !== one.asset && (known.chia || !known.unread)) continue;
     if (saw === null || (saw && (saw.word !== 'open' || !isSame(one, saw)))) continue;
-    const sale = { ...one, ...(known?.chia && { company: playerName(known.name), code: known.chia.code }), known: known?.chia ? known : null, isRead: saw !== undefined };
-    const key = JSON.stringify(TERMS.map((field) => sale[field]));
+    const left = saw?.left === undefined ? one.shares : saw.left / UNITS;
+    if (left < (one.least ?? 0)) continue; // (another program can leave fewer than anybody may buy)
+    const sale = { ...one, left, ...(known?.chia && { company: playerName(known.name), code: known.chia.code }), known: known?.chia ? known : null, isRead: saw !== undefined };
+    // (What is left of a lot can be on the board twice: whoever lost their computer has another text for it.)
+    const key = saw?.apart ?? JSON.stringify([...TERMS.map((field) => sale[field]), sale.least]);
     const other = all.get(key);
     if (!other || sale.from < other.from) all.set(key, sale);
   }
@@ -131,11 +148,11 @@ export const sellerKey = ({ co, asset, company, code }: Pick<ShareTerms, 'co' | 
 export function sellersOf(sales: readonly ForSale[]): Seller[] {
   const all = new Map<string, Seller>();
   for (const sale of sales) {
-    const { co, company, code, asset, known, shares } = sale;
+    const { co, company, code, asset, known, left } = sale;
     const seller = all.get(sellerKey(sale)) ?? { co, company, code, asset, known, all: [], shares: 0 };
     all.set(sellerKey(sale), seller);
     seller.all.push(sale);
-    seller.shares += shares;
+    seller.shares += left;
   }
   return [...all.values()].sort((one, other) => (one.code === other.code ? (sellerKey(one) < sellerKey(other) ? -1 : 1) : one.code < other.code ? -1 : 1));
 }

@@ -350,7 +350,7 @@ function sharesPart(company: Company, here: Here): string {
   return `${heading('SHARES')}
     ${company.unread && !isOnWay ? small(cantRead(company)) : ''}
     ${[...all].map(([key, shares]) => line(who(company, key), String(shares))).join('')}
-    ${rest > 0 ? line(faint('👛 in wallets that nobody has shown here'), String(+rest.toFixed(3))) : ''}
+    ${rest > 0 ? line(faint('👛 in wallets that nobody has shown here, or for sale in parts'), String(+rest.toFixed(3))) : ''}
     ${chia ? sendPart(company, chia) : mine && !company.unread && hasFree(company) ? `${fields(`<input type="number" id="company-shares" min="1" max="${mine}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`, pick('company-give-to', company, here), button('GIVE', { act: 'give' }))}
     ${small('A share is a vote, and lets nobody do anything by itself. What a share has said yes to stays said, whoever has it later. You can pick whoever was in this room, and your CONTACTS.')}` : ''}`;
 }

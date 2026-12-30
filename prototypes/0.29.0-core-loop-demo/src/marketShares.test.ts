@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { OfferSeen } from './chiaOffers';
 import type { Company } from './companyBook';
 import { readBoard, signed, type Signed } from './market';
-import { ALONE, STOPS_A_SALE, asShares, eachOf, givesUp, isSame, sellerKey, sellersOf, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
+import { ALONE, STOPS_A_SALE, asShares, canBuy, costOf, eachOf, givesUp, isSame, sellerKey, sellersOf, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
 
 const DAY = 24 * 60 * 60_000;
 const NOW = 1_800_000_000_000;
@@ -42,6 +42,17 @@ describe('an entry about shares that are for sale', () => {
     for (const over of bad) expect([over, asShares(having(over))]).toEqual([over, null]);
     for (const over of [{ shares: 100 }, { shares: 1, price: Number.MAX_SAFE_INTEGER }, { text: `offer1${'q'.repeat(2_900)}` }]) expect([over, asShares(having(over)) !== null]).toEqual([over, true]);
     for (const head of [{ state: 'back' }, { state: 'sold' }, { v: 2 }, { name: 1 }, { x: 1 }, { shares: undefined }, { shares: null }, { shares: [] }]) expect([head, asShares(entry({}, head))]).toEqual([head, null]);
+  });
+
+  it('says how many a buyer takes at least, where they go in parts, and has a text of that kind', () => {
+    const lot = { least: 2, text: textOf(0).replace('offer1', 'partial1') };
+    expect(asShares(entry(lot))).toMatchObject({ ...terms, ...lot });
+    expect([sharesIn(terms), sharesIn({ ...terms, ...lot })].map(({ shares }) => 'least' in (shares as object))).toEqual([false, true]);
+    for (const least of [1, 5]) expect([least, asShares(having({ ...lot, least }))?.least]).toEqual([least, least]);
+    for (const least of [0, 6, 1.5, -1, '2', null, NaN]) expect([least, asShares(having({ ...lot, least }))]).toEqual([least, null]);
+    // (An older game leaves such an entry out: it has something that it does not know.)
+    expect([asShares(having({ text: lot.text })), asShares(having({ least: 2 })), asShares(having({ ...lot, x: 1 }))]).toEqual([null, null, null]);
+    for (const text of ['partial1', lot.text.slice(0, 90), `${lot.text}b`, `partial1${'q'.repeat(2_901)}`]) expect([text, asShares(having({ ...lot, text }))]).toEqual([text, null]);
   });
 
   it('has names no longer than a player\'s, and on one line', () => {
@@ -106,6 +117,54 @@ describe('what is for sale', () => {
   it('has the cheapest first: by what each share comes to', () => {
     const all = [entry({ shares: 10, price: COIN, text: textOf(3) }), entry({ shares: 1, price: COIN / 5, text: textOf(4) }), entry({ shares: 2, price: COIN / 5, text: textOf(5) }, { from: NOW - 1 }), entry({ shares: 2, price: COIN / 5, text: textOf(6) }, { from: NOW - 2 })];
     expect(seen(all).map(({ text }) => all.findIndex((one) => (one.shares as ShareTerms).text === text))).toEqual([3, 2, 0, 1]);
+  });
+});
+
+describe('some that go in parts', () => {
+  const lot = { shares: 20, price: COIN, least: 4, text: 'partial1x' };
+  const lotOf = (over: Partial<ShareTerms> = {}, head: object = {}): Signed => entry({ ...lot, text: textOf(0).replace('offer1', 'partial1'), ...over }, head as Record<string, unknown>);
+  const node = (over: Partial<OfferSeen> = {}): OfferSeen => saw({ give: { asset: ACME, amount: 20_000 }, want: { amount: COIN }, least: 4_000, left: 20_000, parts: [], ...over });
+
+  it('are there as many as are left of them, by what the player\'s node says', () => {
+    expect(seen([lotOf()])).toMatchObject([{ shares: 20, left: 20, least: 4, isRead: false }]);
+    expect(seen([lotOf()], { node: () => node({ left: 7_000 }) })).toMatchObject([{ shares: 20, price: COIN, left: 7, least: 4, isRead: true }]);
+    expect(seen([entry()])).toMatchObject([{ shares: 5, left: 5 }]);
+    // Of so few nobody can have any.
+    expect([4_000, 3_999, 0].map((left) => seen([lotOf()], { node: () => node({ left }) }).length)).toEqual([1, 0, 0]);
+    // The board says one thing of what a buyer has to take, and the seller signed another.
+    for (const least of [3_000, undefined]) expect([least, seen([lotOf()], { node: () => node({ least }) })]).toEqual([least, []]);
+    expect(seen([entry()], { node: () => saw({ least: 1_000 }) })).toEqual([]);
+    const [seller] = sellersOf(seen([lotOf(), entry({ text: textOf(3) })], { node: (text) => (text.startsWith('partial1') ? node({ left: 7_000 }) : undefined) }));
+    expect([seller.shares, seller.all.length]).toEqual([12, 2]);
+  });
+
+  it('have the fewest first where each comes to the same', () => {
+    const [one, other] = [lotOf({ text: 'partial1'.padEnd(168, 'q') }), lotOf({ text: 'partial1'.padEnd(168, 'z') })];
+    const lefts = (all: ForSale[]): number[] => all.map(({ left }) => left);
+    expect(lefts(seen([one, other], { node: (text) => node({ left: text.endsWith('q') ? 20_000 : 8_000 }) }))).toEqual([8, 20]);
+    expect(lefts(seen([one, other], { node: (text) => node({ left: text.endsWith('z') ? 20_000 : 8_000 }) }))).toEqual([8, 20]);
+  });
+
+  it('are there once, where two texts lead to what is left of them', () => {
+    // (The seller lost their computer, and has another text for them, and another name on the board.)
+    const [one, again] = [lotOf(), lotOf({ text: textOf(7).replace('offer1', 'partial1') }, { seller: EVE, name: 'Eve', from: NOW + 5 })];
+    const two = (rests: (string | undefined)[]): string[] => seen([again, one], { node: (text) => node({ left: 8_000, apart: rests[text === (one.shares as ShareTerms).text ? 0 : 1] }) }).map(({ name }) => name);
+    expect(two(['ab', 'ab'])).toEqual(['Ann']);
+    expect(two(['ab', 'cd'])).toEqual(['Ann', 'Eve']);
+    expect(two([undefined, undefined])).toEqual(['Ann', 'Eve']);
+  });
+
+  it('can be bought by the piece, but leave no fewer than the next one has to take', () => {
+    const can = (left: number, least?: number): number[] => Array.from({ length: 45 }, (_, i) => i / 2).filter((some) => canBuy(some, { left, least }));
+    expect(can(20, 4)).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20]);
+    expect(can(8, 4)).toEqual([4, 8]);
+    expect(can(7, 4)).toEqual([7]);
+    expect(can(3, 1)).toEqual([1, 2, 3]);
+    // (Another program can leave some of a share. Only whoever takes all of them can have that.)
+    expect(can(5.5, 1)).toEqual([1, 2, 3, 4, 5.5]);
+    expect(can(20)).toEqual([20]);
+    expect(canBuy(NaN, { left: 20, least: 4 })).toBe(false);
+    expect([costOf(5, lot), costOf(20, lot), costOf(1, { shares: 3, price: COIN })]).toEqual([COIN / 4, COIN, 333_333_333_333]);
   });
 });
 
