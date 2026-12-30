@@ -35,8 +35,8 @@ const STEP_ASIDE = 0.95;
 const TURNS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
 /** Most places tried for one line. */
 const MAX_TRIES = 300;
-/** As many as one dock takes, and the one who is on the way there. */
-const MAX_LINE = 9;
+/** As many as one dock takes (robotDoc.ts MAX_AT_DOCK). */
+const MOST = 8;
 
 export interface DockPose extends XZ {
   id: string;
@@ -134,16 +134,19 @@ export function dockBerths(dock: DockPose, count: number, gaps: readonly number[
 /** So far from the line stands what a dock builds, for those who step out of the line, m. */
 const SITE_CLEAR = 1.25;
 
-/** 🔧 Where this dock puts a robot together (robotSite.ts): beside the longest line that there may be, or at
- *  least that of the robots there are, with floor for the posts, `half` to either side. Null where there is none. */
+/** 🔧 Where this dock puts a robot together (robotSite.ts): out of the way of all who charge here, however many
+ *  they get to be, or at least of the `robots` there are, the one that it builds among them; with floor for the
+ *  posts, `half` to either side. Null where there is none. */
 export function siteSpot(dock: DockPose, robots: number, half: number, floor: LineFloor): XZ | null {
   const side = turned(lineWay(dock.rot), Math.PI / 2);
   const open: LineFloor = {
     ...floor,
     stand: (x, z) => floor.stand(x, z) && [half, -half].every((far) => floor.walk(x + side.x * far, z + side.z * far)),
   };
-  for (const most of [MAX_LINE, robots + 1]) {
-    const [spot] = waitingSpots(dock, 1, walkLine(dock, most, [], floor), open, SITE_CLEAR);
+  for (const most of [MOST, robots]) {
+    // (A few may line up another way than many do, where the floor is narrow.)
+    const all = Array.from({ length: most }, (_, i) => dockBerths(dock, i + 1, [], floor)).flat();
+    const [spot] = waitingSpots(dock, 1, all, open, SITE_CLEAR);
     if (spot) return spot;
   }
   return null;

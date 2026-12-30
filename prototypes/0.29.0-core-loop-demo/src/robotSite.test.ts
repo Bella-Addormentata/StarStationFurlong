@@ -57,6 +57,10 @@ it('has nothing of it there at first, and more and more from the soles up: the m
     expect(now.length, `minute ${minute}`).toBeGreaterThan(before);
     expect(now.every((mesh) => bot.isMachine(mesh)), `minute ${minute}`).toBe(true);
     bot.group.updateMatrixWorld(true);
+    // No hand is there before its shoulder: what is out to the side between its hips and its neck.
+    const places = now.map((mesh) => bot.group.worldToLocal(new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())));
+    const arms = places.filter(({ x, y }) => Math.abs(x) > 0.15 && y > 1.1 && y < 1.8);
+    for (const { x } of arms) expect(arms.some((other) => other.x * x > 0 && other.y > 1.55), `minute ${minute}`).toBe(true);
     const top = Math.max(...now.map((mesh) => new THREE.Box3().setFromObject(mesh).max.y));
     expect(top).toBeGreaterThanOrEqual(high - 0.5); // (a part comes down from a little above its place)
     [before, high] = [now.length, top];

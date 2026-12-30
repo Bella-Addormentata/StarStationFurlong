@@ -16,11 +16,10 @@ import type { PoolWaiter } from './poolWaiter';
 /** Half as wide as the frame is, m: its posts stand on the floor there. */
 export const SITE_HALF = 0.68;
 const HIGH = 3.1;
-/** So high up its shoulders are, in its own measure, and so far out its arms, which reach down from there: they
- *  come once the shoulders are there. */
-const SHOULDERS = 1.6;
-const HIPS = 1.1;
-const ARMS_OUT = 0.2;
+/** So high up its hips, shoulders and neck are, in its own measure. What is further out than ARMS_OUT between the
+ *  hips and the neck is an arm, and reaches down from its shoulder: it comes once that is there. */
+const [HIPS, SHOULDERS, NECK] = [1.1, 1.6, 1.7];
+const ARMS_OUT = 0.1;
 /** How long a part takes to come down to where it stays, as a share of all the time; and from how high, m:
  *  that is out of the bar. */
 const PART = 0.035;
@@ -199,9 +198,9 @@ function partsOf(meshes: readonly THREE.Mesh[], robot: THREE.Object3D): Part[] {
     const box = new THREE.Box3().setFromObject(mesh);
     const middle = box.getCenter(new THREE.Vector3());
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert());
-    const [low, own, high] = [middle.clone().setY(box.min.y), middle.clone(), middle.clone().setY(box.max.y)].map((at) => robot.worldToLocal(at));
+    const [low, own] = [middle.clone().setY(box.min.y), middle.clone()].map((at) => robot.worldToLocal(at));
     return {
-      turn: high.y > HIPS && Math.abs(own.x) > ARMS_OUT ? SHOULDERS : low.y,
+      turn: Math.abs(own.x) > ARMS_OUT && own.y > HIPS && own.y < NECK ? SHOULDERS : low.y,
       part: {
         mesh, at: mesh.position.clone(), size: mesh.scale.clone(), middle, top: box.max.y,
         up: up.divideScalar(parent.getWorldScale(new THREE.Vector3()).y),

@@ -72,6 +72,22 @@ describe('🔧 where a dock puts a robot together', () => {
     }
   });
 
+  it('is out of the way of everybody who charges or waits there, whatever else the room has', () => {
+    let seed = 7;
+    const some = (from: number, to: number): number => from + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (to - from);
+    let found = 0;
+    for (let room = 0; room < 80; room++) {
+      const things = Array.from({ length: 7 }, () => ({ x: some(-5, 5), z: some(-5, 5), w: some(0.3, 1.3), d: some(0.3, 1.3) }));
+      const over = floor((x, z) => things.some((thing) => Math.abs(x - thing.x) < thing.w && Math.abs(z - thing.z) < thing.d));
+      const robots = 1 + (room % 5);
+      const spot = siteSpot(DOCK, robots, HALF, over);
+      if (!spot) continue;
+      found++;
+      for (let there = 1; there <= robots; there++) expect(nearest(spot, there, over), `room ${room}: ${there} of ${robots}`).toBeGreaterThan(1.2);
+    }
+    expect(found).toBeGreaterThan(40);
+  });
+
   it('makes do with room for the robots there are, and is nowhere if there is none', () => {
     // The floor is a lane along the wall: a line of nine takes it all, but not one of two.
     const lane = floor((_, z) => z > -1.9);
