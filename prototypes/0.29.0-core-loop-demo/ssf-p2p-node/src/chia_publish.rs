@@ -1487,7 +1487,7 @@ impl WalletLease {
     /// (`claim_write::knock_write_with`): the read is one view of the lease
     /// only under the gate, since it reads the parking and the settling
     /// spends one after the other.
-    fn held_writes_under_locked(&self, hint: Bytes32) -> Vec<HeldWrite> {
+    pub(crate) fn held_writes_under_locked(&self, hint: Bytes32) -> Vec<HeldWrite> {
         // A spend's number, the inputs the lease parks for it, its bundle,
         // its payer, and the height the chain spent it at once it settles.
         type Held = (u64, Vec<Bytes32>, SpendBundle, Option<Payer>, Option<u32>);

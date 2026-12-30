@@ -1705,6 +1705,10 @@ mod tests {
             async { Err(unanswered()) }
         }
 
+        fn block_time(&self, _height: u32) -> impl std::future::Future<Output = Result<Option<u64>, crate::chia_chain::ChainError>> + Send {
+            async { Err(unanswered()) }
+        }
+
         fn spend_live(&self, _bundle: chia_protocol::SpendBundle) -> impl std::future::Future<Output = Result<bool, crate::chia_chain::ChainError>> + Send {
             async { Err(unanswered()) }
         }
@@ -1844,6 +1848,10 @@ mod tests {
         }
 
         fn transaction_block(&self, _from: u32, _to: u32) -> impl std::future::Future<Output = Result<Option<u32>, crate::chia_chain::ChainError>> + Send {
+            async { Err(unanswered()) }
+        }
+
+        fn block_time(&self, _height: u32) -> impl std::future::Future<Output = Result<Option<u64>, crate::chia_chain::ChainError>> + Send {
             async { Err(unanswered()) }
         }
 

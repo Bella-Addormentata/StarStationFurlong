@@ -1,6 +1,8 @@
 // market.ts: the goods' codes, what may be listed, an entry and its signature, and what every game
 // makes of the entries on the board.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CARGO } from './cargo';
 import {
@@ -35,6 +37,13 @@ describe('the goods', () => {
     for (const { kind, many } of CARGO) expect(goodOf(kind)?.name).toBe(many);
     expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'H2', 'O2', 'H2O', 'CO2']);
     expect(goodOf('gold')).toBeUndefined();
+  });
+
+  it('keep their codes to themselves: the node lets no company have one', () => {
+    const node = readFileSync(fileURLToPath(new URL('../ssf-p2p-node/src/chia_shares/founding.rs', import.meta.url)), 'utf8');
+    const kept = [.../^const NO_COMPANYS: [^=]*= \[(.*)\];$/m.exec(node)![1].matchAll(/"(\w+)"/g)].map(([, code]) => code);
+    // (A company's is three to five letters.)
+    expect(kept).toEqual(expect.arrayContaining(GOODS.map(({ code }) => code).filter((code) => /^[A-Z]{3,5}$/.test(code))));
   });
 });
 
