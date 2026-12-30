@@ -436,8 +436,8 @@ describe('the wiring', () => {
     const resolver = main.indexOf('world.setPeerLooks((peerId) => {');
     const body = main.slice(resolver, main.indexOf('\n  });\n', resolver));
     expect(body).toContain('const look = found.look ? lookParts(found.look) : null;');
-    // A fox on a phone call (calls.ts) holds its phone to its ear, one that eats does, one that carries something (arms.ts) has it in its arms, and one with something in its pack (backpack.ts) has a backpack on, even in no outfit or look.
-    expect(body).toContain('const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}) };');
+    // A fox on a phone call (calls.ts) holds its phone to its ear, one that eats does, one that carries something (arms.ts) has it in its arms, one with something in its pack (backpack.ts) has a backpack on, and one in clothes that somebody sewed (clothesBuild.ts) has those on, even in no outfit or look.
+    expect(body).toContain('const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };');
     expect(body).toContain('return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;');
     const dress = world.indexOf('private dressPeer(avatar: RemoteAvatar, id: string): void {');
     const dressed = world.slice(dress, world.indexOf('\n  }\n', dress));

@@ -11531,6 +11531,31 @@ ${err.toString()}`);
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
   }
 
+  // src/foxTorso.ts
+  var PEAR = [
+    [0, -0.445],
+    [0.13, -0.425],
+    [0.24, -0.38],
+    [0.4, -0.24],
+    [0.455, -0.06],
+    [0.43, 0.1],
+    [0.345, 0.24],
+    [0.24, 0.33],
+    [0, 0.38]
+  ];
+  function smooth(t, a, b, c, d) {
+    const [v0, v1] = [(c - a) / 2, (d - b) / 2];
+    return (2 * b - 2 * c + v0 + v1) * t ** 3 + (-3 * b + 3 * c - 2 * v0 - v1) * t ** 2 + v0 * t + b;
+  }
+  var sideAt = (part) => {
+    const p = (PEAR.length - 1) * part;
+    const i = Math.min(Math.floor(p), PEAR.length - 1);
+    const [a, b, c, d] = [PEAR[i === 0 ? i : i - 1], PEAR[i], PEAR[Math.min(i + 1, PEAR.length - 1)], PEAR[Math.min(i + 2, PEAR.length - 1)]];
+    return [smooth(p - i, a[0], b[0], c[0], d[0]), smooth(p - i, a[1], b[1], c[1], d[1])];
+  };
+  var SIDE = Array.from({ length: 181 }, (_, i) => sideAt(1 - i / 180));
+  var ARM = { thick: [0.135, 0.112], long: 0.42, bow: 0.038, shoulder: { r: 0.135, y: -0.02 } };
+
   // src/peerName.ts
   function peerName(value, most, fallback) {
     if (typeof value !== "string") return fallback;
@@ -11571,6 +11596,51 @@ ${err.toString()}`);
     if (!who || !Array.isArray(yarns) || yarns.length !== YARNS || !yarns.every(isDye) || !unpackStitches(stitches)) return null;
     return { name: peerName(name, MAX_KNIT_NAME, "A KNIT"), by: who, yarns, stitches };
   }
+
+  // src/garment.ts
+  var EASE = 0.024;
+  var MOST = { length: 10, hem: 6, sleeve: 6, cuff: 4, neck: 4, vee: 1, wide: 2, collar: 2 };
+  var TRAITS = Object.keys(MOST);
+  var piecesOf = ({ sleeve, collar }) => ["front", "back", ...sleeve > 0 ? ["left", "right"] : [], ...collar > 0 ? ["collar"] : []];
+  var TURN = 5;
+  var TURNS = 360 / TURN;
+  var MAX_CUT_NAME = 24;
+  function asShape(value) {
+    const of = value ?? {};
+    return TRAITS.every((trait) => Number.isInteger(of[trait]) && of[trait] >= 0 && of[trait] <= MOST[trait]) ? Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])) : null;
+  }
+  function asLay(value) {
+    const { x, y, turn } = value ?? {};
+    const isOn = (at, most) => Number.isFinite(at) && at >= 0 && at <= most;
+    return isOn(x, KNIT_W) && isOn(y, KNIT_H) && Number.isInteger(turn) && isOn(turn, TURNS - 1) ? { x, y, turn } : null;
+  }
+  function asCut(value) {
+    const { name, by, shape: drawn, lay: lies } = value ?? {};
+    const [who, shape] = [asNamed(by), asShape(drawn)];
+    if (!who || !shape) return null;
+    const lay = {};
+    for (const id2 of piecesOf(shape)) {
+      const at = asLay(lies?.[id2]);
+      if (!at) return null;
+      lay[id2] = at;
+    }
+    return { name: peerName(name, MAX_CUT_NAME, "A GARMENT"), by: who, shape, lay };
+  }
+  var EDGE_SPOTS = 32;
+  var OFF_MOST = 1.2;
+  var isEdge = (value) => Array.isArray(value) && value.length === EDGE_SPOTS && value.every((off) => Number.isFinite(off) && Math.abs(off) <= OFF_MOST);
+  function asGarment(value) {
+    const { cut: drawn, knit: made, by, edges } = value ?? {};
+    const [cut, knit, who] = [asCut(drawn), asKnit(made), asNamed(by)];
+    if (!cut || !knit || !who) return null;
+    const off = Object.fromEntries(piecesOf(cut.shape).flatMap((id2) => {
+      const edge = edges?.[id2];
+      return isEdge(edge) ? [[id2, edge]] : [];
+    }));
+    return { cut, knit, by: who, ...Object.keys(off).length > 0 && { edges: off } };
+  }
+  var CAP = ARM.shoulder.r + EASE;
+  var OVER = CAP * Math.PI / 2;
 
   // src/crates.ts
   var CRATE_LIMIT = 50;
@@ -11619,10 +11689,10 @@ ${err.toString()}`);
   var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
   var isTime2 = (value) => Number.isFinite(value);
   function asHolds(value) {
-    const { kind, parts, broken, counted: counted2, goods, knit } = value ?? {};
+    const { kind, parts, broken, counted: counted2, goods, knit, garment } = value ?? {};
     if (typeof kind !== "string" || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
-    const [some2, drawn] = [goods === void 0 ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit)];
-    const holds = { kind, parts, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 }, ...some2 && { goods: some2 }, ...drawn && { knit: drawn } };
+    const [some2, drawn, sewn] = [goods === void 0 ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit), garment === void 0 ? null : asGarment(garment)];
+    const holds = { kind, parts, ...broken === true && { broken }, ...counted2 === true && { counted: counted2 }, ...some2 && { goods: some2 }, ...drawn && { knit: drawn }, ...sewn && { garment: sewn } };
     const units = oreTotal(madeOf(holds));
     return units > 0 && units <= CRATE_LIMIT ? holds : null;
   }
@@ -13307,7 +13377,7 @@ ${err.toString()}`);
     cost(8, { plate: 8, insulation: 4, copper: 4 }),
     cost(3, { plate: 1, copper: 3 })
   ];
-  var CAP = [
+  var CAP2 = [
     cost(0, {}),
     cost(2, { beam: 2, plate: 1 }),
     cost(0, {}),

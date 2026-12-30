@@ -65,6 +65,7 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'build', icon: 'build', title: 'BUILD', label: 'BUILD', installed: true, blurb: 'The modules being built on this station.' },
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
   { id: 'knit', icon: 'knit', title: 'KNIT-CAD', label: 'KNIT', installed: true, blurb: 'Draw the pattern that a knitting machine makes.' },
+  { id: 'sew', icon: 'sew', title: 'SEW-CAD', label: 'SEW', installed: true, blurb: 'Draw a garment, and lay its pieces on the fabric.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: true, blurb: 'What players sell and look for, and where it is.' },
 ];
 

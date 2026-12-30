@@ -3,7 +3,8 @@
  * knitEditor.test.ts.
  */
 import { expect, it } from 'vitest';
-import { cellFor, dyeWord, nearestStitch, needleAndRow, paintKnitOnTube, stitchAt, takesWords } from './crtKnitApp';
+import { cellFor } from './crtCad';
+import { dyeWord, nearestStitch, needleAndRow, paintKnitOnTube, stitchAt, takesWords } from './crtKnitApp';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { DYES, packStitches, startWith, takesOf } from './knit';
 

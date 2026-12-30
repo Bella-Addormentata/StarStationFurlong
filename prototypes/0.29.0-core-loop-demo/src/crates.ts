@@ -36,6 +36,7 @@
 
 import { asCargo, type Cargo } from './cargo';
 import { hash53 } from './hash53';
+import { asGarment, type Garment } from './garment';
 import { asKnit, type Knit } from './knit';
 import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -99,8 +100,8 @@ export interface CrateLabel {
   /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
    *  and what it is made of. 📈 It may have come out `broken` (skills.ts), and once it was seen by who made
    *  it, it `counted` for their skill. 🧶 A roll of fabric is one, too: that is made of `goods` out of a pack, and has
-   *  a knit on it (knitting.ts). */
-  holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit };
+   *  a knit on it (knitting.ts), 🧵 or is a garment by now (garment.ts). */
+  holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit; garment?: Garment };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -252,10 +253,10 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 🛠️ What is in a box. */
 function asHolds(value: unknown): CrateLabel['holds'] | null {
-  const { kind, parts, broken, counted, goods, knit } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['holds']>, unknown>>;
+  const { kind, parts, broken, counted, goods, knit, garment } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['holds']>, unknown>>;
   if (typeof kind !== 'string' || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
-  const [some, drawn] = [goods === undefined ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit)];
-  const holds: NonNullable<CrateLabel['holds']> = { kind, parts, ...(broken === true && { broken }), ...(counted === true && { counted }), ...(some && { goods: some }), ...(drawn && { knit: drawn }) };
+  const [some, drawn, sewn] = [goods === undefined ? null : asOreCount(goods, CRATE_LIMIT), asKnit(knit), garment === undefined ? null : asGarment(garment)];
+  const holds: NonNullable<CrateLabel['holds']> = { kind, parts, ...(broken === true && { broken }), ...(counted === true && { counted }), ...(some && { goods: some }), ...(drawn && { knit: drawn }), ...(sewn && { garment: sewn }) };
   const units = oreTotal(madeOf(holds));
   return units > 0 && units <= CRATE_LIMIT ? holds : null;
 }

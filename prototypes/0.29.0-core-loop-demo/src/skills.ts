@@ -3,7 +3,8 @@
  * assisted with skills gained from carrying out the crafting task over time").
  *
  * METALWORK is what they make of ore at a workshop, and saves some of the ore. ASSEMBLY is what they make of
- * building materials, at a bench or at a charging dock, and takes less time. Each goes from 0 to 100, and
+ * building materials, at a bench or at a charging dock, and takes less time. TAILORING is what they sew, and
+ * makes for a steadier hand (sewing.ts). Each goes from 0 to 100, and
  * every piece counts, with no luck in it: a machine is as many pieces as there are building materials in it.
  * What is easy to make teaches only so far.
  *
@@ -19,11 +20,12 @@
 
 import { MATERIALS, eachKind, noMaterials, type Materials } from './moduleBuild';
 
-export type Skill = 'metalwork' | 'assembly';
+export type Skill = 'metalwork' | 'assembly' | 'tailoring';
 
 export const SKILLS: ReadonlyArray<{ skill: Skill; name: string; icon: string; grows: string }> = [
   { skill: 'metalwork', name: 'METALWORK', icon: '⚒️', grows: 'with what you make of ore at a workshop' },
   { skill: 'assembly', name: 'ASSEMBLY', icon: '🔩', grows: 'with machines and robots that you make, and with repairs' },
+  { skill: 'tailoring', name: 'TAILORING', icon: '🧵', grows: 'with clothes that you cut and sew at a SEWING BENCH' },
 ];
 
 /** The highest that a skill goes, and the ASSEMBLY that the hardest thing to make asks for (benchRecipes.ts). */
@@ -92,6 +94,7 @@ export const lostOf = (parts: Materials): Materials => repairOf(parts, 1, 0);
 /** What a skill is good for at that level, in words. */
 export function goodFor(skill: Skill, level: number): string {
   if (level === 0) return `It grows ${SKILLS.find((one) => one.skill === skill)!.grows}.`;
+  if (skill === 'tailoring') return `Your scissors go astray ${Math.round(0.9 * level)}% less.`;
   return skill === 'metalwork' ? `About one piece in ${Math.round(500 / level)} costs you no ore.`
     : `Your work is done ${Math.max(1, Math.round(level / 3))}% sooner${level < HARDEST ? ', and less of it comes out broken' : ', and none of it comes out broken'}.`;
 }

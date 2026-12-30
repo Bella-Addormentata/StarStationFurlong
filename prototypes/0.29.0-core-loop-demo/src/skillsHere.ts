@@ -29,16 +29,19 @@ const KEY = 'ssf-skills';
 const MOST = 100_000;
 const count = (v: unknown): number => (Number.isFinite(v) ? Math.min(MOST, Math.max(0, Math.floor(v as number))) : 0);
 const asPieces = (v: unknown): Pieces => {
-  const { metalwork, assembly } = (v ?? {}) as Partial<Record<Skill, unknown>>;
-  return { metalwork: count(metalwork), assembly: count(assembly) };
+  const { metalwork, assembly, tailoring } = (v ?? {}) as Partial<Record<Skill, unknown>>;
+  return { metalwork: count(metalwork), assembly: count(assembly), tailoring: count(tailoring) };
 };
+
+const both = (a: Pieces, b: Pieces, how: (a: number, b: number) => number): Pieces =>
+  ({ metalwork: how(a.metalwork, b.metalwork), assembly: how(a.assembly, b.assembly), tailoring: how(a.tailoring, b.tailoring) });
 
 /** ⚒️ What a player made at workshops before there were skills counts, too, as far as their pack knows of it: the
  *  easy ones first, which teach less far. */
 function fromBefore(): Kept {
   const made = madeEver();
   const [easy, hard] = [made.beam + made.insulation, made.copper + made.plate];
-  return { metalwork: learnt(learnt(0, easy, METAL_TEACHES.beam), hard, METAL_TEACHES.plate), assembly: 0, saved: 0 };
+  return { metalwork: learnt(learnt(0, easy, METAL_TEACHES.beam), hard, METAL_TEACHES.plate), assembly: 0, tailoring: 0, saved: 0 };
 }
 
 function own(pub: string): Kept {
@@ -74,7 +77,7 @@ function onList(pub: string, now: number): { own: Pieces; others: Pieces } {
     if (gone || !thing.startsWith(ENTRY)) continue;
     const of = asPieces(pieces);
     if (thing === here) mine = of;
-    else others = { metalwork: others.metalwork + of.metalwork, assembly: others.assembly + of.assembly };
+    else others = both(others, of, (a, b) => a + b);
   }
   return { own: mine, others };
 }
@@ -83,7 +86,7 @@ function onList(pub: string, now: number): { own: Pieces; others: Pieces } {
  *  was told.) */
 export function piecesHere(pub = getIdentityPub(), now = Date.now()): Pieces {
   const [kept, { own: told }] = [own(pub), onList(pub, now)];
-  return { metalwork: Math.max(kept.metalwork, told.metalwork), assembly: Math.max(kept.assembly, told.assembly) };
+  return both(kept, told, Math.max);
 }
 
 /** All pieces of a skill that count for the player. */

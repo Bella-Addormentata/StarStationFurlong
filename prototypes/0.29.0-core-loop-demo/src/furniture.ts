@@ -131,6 +131,7 @@ import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkbench } from "./workbenchBuild";
 import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
 import { RUG_SIZE } from "./knitting";
+import { buildSewingBench } from "./sewingBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
 import { buildPlantRack } from "./plantRackBuild";
@@ -235,6 +236,7 @@ export type FurnitureKind =
   // 🛠️ And of these it makes machines (benchHere.ts).
   | "workbench"
   | "knitting-machine"
+  | "sewing-bench"
   | "knit-rug"
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
@@ -5573,6 +5575,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left.)
       eye: { x: 0.42, y: 1.55, z: -2.2 },
       anchor: { x: 0.38, y: 1.0, z: 0 },
+    },
+  },
+  // ✂️ …the sewing bench, where that is cut up and sewn (sewingHere.ts)…
+  "sewing-bench": {
+    kind: "sewing-bench",
+    build: buildSewingBench,
+    footprint: { w: 2, d: 1 },
+    functions: ["sewingBench"],
+    device: {
+      kind: "sewingBench",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left. While the player is at work, they look down on it: sewingUI.ts.)
+      eye: { x: 0.42, y: 1.9, z: -1.5 },
+      anchor: { x: 0.32, y: 0.86, z: 0 },
     },
   },
   // …and a roll of that, laid out. Not in the DEV menu: it comes out of its box.

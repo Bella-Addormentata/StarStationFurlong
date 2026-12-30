@@ -129,6 +129,7 @@ import { isDeviceFocusActive } from './deviceFocus';
 import { writeFurnitureItem, deleteFurnitureItem, readAllFurniture } from './furnitureDoc';
 import { RUG } from './knit';
 import { knittingAt } from './knittingDoc';
+import { sewingAt } from './sewingDoc';
 import { boardKindOf, forgetBoard } from './boardDoc';
 import { forgetChalkboard, isChalkboardKind } from './chalkDoc';
 import { addToRoomInventory, activeRoomId } from './roomInventory';
@@ -2855,7 +2856,7 @@ class RoomEditController {
       return;
     }
     // 🛠️ Nor a bench that something is being made at.
-    if (makeBuilds(itemId).length > 0 || knittingAt(itemId)) {
+    if (makeBuilds(itemId).length > 0 || knittingAt(itemId) || sewingAt(itemId)) {
       showHint("CAN'T REMOVE — something is being made here. Have it finished, or called off, first.", 3200);
       return;
     }

@@ -43,7 +43,7 @@ describe('what a player gets better at', () => {
     expect(learn('assembly', 6, 30)).toBe(6);
     // (Ten pieces lead to 10, and from there on each level takes two.)
     expect([learn('assembly', 5, 30), learn('assembly', 1, 30), learn('assembly', 0, 30)]).toEqual([10, 11, null]);
-    expect([piecesOf('assembly'), skillLevel('metalwork'), kept()]).toEqual([12, 0, { metalwork: 0, assembly: 12, saved: 0 }]);
+    expect([piecesOf('assembly'), skillLevel('metalwork'), kept()]).toEqual([12, 0, { metalwork: 0, assembly: 12, tailoring: 0, saved: 0 }]);
     // What is easy to make teaches only so far, and takes nothing away.
     expect([learn('assembly', 1000, 30), learn('assembly', 1000, 20), skillLevel('assembly'), learn('assembly', 1000, TOP), piecesOf('assembly')]).toEqual([30, null, 30, 100, piecesFor(TOP)]);
     expect(skillLine('assembly', 11)).toBe('📈 ASSEMBLY 11');

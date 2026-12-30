@@ -20,7 +20,9 @@
  * with the pieces that they picked up and set down, for as long as it isn't sure that their
  * rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts). 📮 And it
  * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
- * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts).
+ * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts). 🧵 And
+ * it has their clothes, each with its box as it was in their arms, and which of them they wear
+ * (closetHere.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -46,6 +48,9 @@ export const PACK_LIMIT = 50;
 const MAX_COUNTED = 1024;
 /** ✋ And most of the pieces its player moved that their rooms may not have for good. */
 const MAX_MOVES = 256;
+
+/** 🧵 And garments. */
+export const MAX_CLOTHES = 12;
 
 const KEY = 'ssf-ore-pack';
 
@@ -103,6 +108,9 @@ interface Pack {
   over: ReadonlyMap<string, Ended>;
   /** 🧬 What waits for its player in the rooms they beamed out of, the oldest first. */
   waits: readonly Waiting[];
+  /** 🧵 Their clothes, and which of them they have on, by its box. */
+  closet: readonly Carried[];
+  wears: string | null;
 }
 
 const listeners = new Set<() => void>();
@@ -178,7 +186,7 @@ function read(): Pack {
   try {
     const text = localStorage.getItem(KEY) ?? 'null';
     if (text === seen?.text) return seen.pack;
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -196,6 +204,7 @@ function read(): Pack {
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
         arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asEnded),
         waits: (Array.isArray(waits) ? waits : []).map(asWaiting).filter((one) => one !== null),
+        closet: (Array.isArray(closet) ? closet : []).map(asCarried).filter((one) => one !== null), wears: typeof wears === 'string' ? wears : null,
       };
       seen = { text, pack };
       return pack;
@@ -205,16 +214,16 @@ function read(): Pack {
   }
   return {
     ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
-    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [],
+    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [], closet: [], wears: null,
   };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears }: Pack): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
-      over: Object.fromEntries(over), waits,
+      over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }),
     }));
   } catch {
     return false;
@@ -540,6 +549,36 @@ export function holdJack(jack: Carried | null): boolean {
   const pack = read();
   if (jack ? pack.arms : pack.arms?.kind !== JACK || pack.arms.load) return false;
   return write({ ...pack, arms: jack });
+}
+
+/** 🧵 The player's clothes, and which of them they have on, if any. */
+export function closet(): { all: readonly Carried[]; wears: string | null } {
+  const { closet: all, wears } = read();
+  return { all, wears };
+}
+
+/** 🧵 What they have in their arms, or on their pallet jack, is one of their clothes now, and they have it on, inside
+ *  withPack. False where that is nothing, or they have too many, or it can't be kept. */
+export function wearFromArms(): boolean {
+  const pack = read();
+  const { arms: held } = pack;
+  const [jack, what] = held?.kind === JACK ? [held, held.load] : [null, held];
+  if (!what || pack.closet.length >= MAX_CLOTHES) return false;
+  const { load: _, ...bare } = jack ?? {};
+  return write({ ...pack, arms: jack && (bare as Carried), closet: [...pack.closet.filter(({ id }) => id !== what.id), what], wears: what.id });
+}
+
+/** 🧵 They put another of them on, or with null none, inside withPack. */
+export function putOnFrom(id: string | null): boolean {
+  const pack = read();
+  return (id === null || pack.closet.some((one) => one.id === id)) && write({ ...pack, wears: id });
+}
+
+/** 🧵 They have one of them in their arms, in its box, inside withPack. False if those are full. */
+export function takeFromCloset(id: string): boolean {
+  const pack = read();
+  const what = pack.closet.find((one) => one.id === id);
+  return what !== undefined && !pack.arms && write({ ...pack, arms: what, closet: pack.closet.filter((one) => one !== what), wears: pack.wears === id ? null : pack.wears });
 }
 
 /** 🧬 What waits for the player in the rooms that they beamed out of, the oldest first… */
