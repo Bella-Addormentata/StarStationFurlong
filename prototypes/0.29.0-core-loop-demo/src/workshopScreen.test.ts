@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { SCREEN_H, SCREEN_W } from './machineScreen';
 import { noOre, oreOf } from './ore';
-import { workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
+import { footButtons, workshopButtonAt, workshopButtons, workshopNav } from './workshopScreen';
 
 const pack = oreOf({ iron: 7, silica: 3, copper: 5 });
 
@@ -17,7 +17,7 @@ describe("the workshop's screen", () => {
   });
 
   it('has its buttons on the screen, none over another, each found where it is', () => {
-    const buttons = workshopButtons(pack);
+    const buttons = [...workshopButtons(pack), ...footButtons('crate')];
     for (const [i, b] of buttons.entries()) {
       expect(b.x).toBeGreaterThan(0);
       expect(b.y).toBeGreaterThan(0);
@@ -29,6 +29,12 @@ describe("the workshop's screen", () => {
       }
     }
     expect(workshopButtonAt(buttons, 5, 5)).toBeNull();
+  });
+
+  it('🛠️ says along its foot where that goes, and what else is made there', () => {
+    expect([footButtons('room'), footButtons('crate')].map((all) => all.map(({ act, label }) => [act, label]))).toEqual([
+      [['to', 'INTO: THIS ROOM’S STOCK'], ['bench', 'MAKE A WORKBENCH']], [['to', 'INTO: YOUR OWN CRATE'], ['bench', 'MAKE A WORKBENCH']],
+    ]);
   });
 
   it('takes the arrow keys between the buttons that can be pressed', () => {
@@ -51,5 +57,9 @@ describe("the workshop's screen", () => {
     expect(workshopNav(noBeams, 'insulation:one', 'up')).toBe('insulation:one');
     expect(workshopNav(workshopButtons(oreOf({ iron: 2, anorthite: 3 })), 'beam:one', 'down')).toBe('plate:one');
     expect(workshopNav(workshopButtons(noOre()), null, 'right')).toBeNull();
+    // 🛠️ And on to those along the foot.
+    const all = [...buttons, ...footButtons('room')];
+    expect([workshopNav(all, 'copper:all', 'down'), workshopNav(all, 'bench', 'left'), workshopNav(all, 'to', 'right'), workshopNav(all, 'bench', 'up')]).toEqual(['bench', 'to', 'bench', 'copper:one']);
+    expect(workshopNav([...workshopButtons(noOre()), ...footButtons('room')], null, 'down')).toBe('to');
   });
 });

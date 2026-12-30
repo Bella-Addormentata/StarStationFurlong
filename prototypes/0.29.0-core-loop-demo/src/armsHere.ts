@@ -61,12 +61,12 @@ export interface Around {
 /** What of that matters for picking something up. */
 type Lifting = Omit<Around, 'left' | 'isAt'>;
 
-/** Why a piece stays where it is: somebody is making something at it (benchHere.ts), the room is still on its way, nobody has furnished it yet,
+/** Why a piece stays where it is: the room is still on its way, nobody has furnished it yet,
  *  another tab has the player's arms, or those are full, or their jack is loaded, or it is a
  *  second one, somebody else has it by now, it is nothing that anybody moves, or too big for
  *  one's arms, or a crate that is too heavy for those, or not theirs to open, the room is not
- *  theirs to change, there is something in a drawer under it, or in the rack that it is,
- *  something has to stay in the room, somebody sits on it, the ship's route needs it, or the
+ *  theirs to change, there is something in a drawer under it, or in the rack that it is, 🛠️ or
+ *  something is being made at it (benchHere.ts), something has to stay in the room, somebody sits on it, the ship's route needs it, or the
  *  pack can't be kept. */
 export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'crates' | 'making' | 'last' | 'in use' | 'route' | 'unsaved';
 

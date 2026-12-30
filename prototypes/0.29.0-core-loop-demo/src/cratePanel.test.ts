@@ -95,6 +95,38 @@ describe('whose it is and who opens it', () => {
   });
 });
 
+describe('🛠️ the box of a machine', () => {
+  const parts = mats({ beam: 4, plate: 2 });
+  const inBox = { beam: 4, plate: 2 } as const;
+  const boxed = (opens?: CrateLabel['opens'], more: Partial<CrateLabel> = {}): Crate => {
+    const one = crate(inBox, opens);
+    return { ...one, label: { ...one.label, holds: { kind: 'workbench', parts }, ...more } };
+  };
+
+  it('has what is in it on its plate, whose it is, and where it goes', () => {
+    expect([plateWords(boxed()), plateWords(boxed([bo])), plateWords(boxed('all'))]).toEqual([['WORKBENCH', 'BY ANN'], ['WORKBENCH', 'BY ANN, FOR BO'], ['WORKBENCH', 'BY ANN, FOR EVERYBODY']]);
+    expect(plateWords(boxed([], { to: { ...moon, at: 9 } }))).toEqual(['MOON BASE', 'WORKBENCH, FROM ANN']);
+    // With something else in it, or not all of it, it is a crate.
+    expect(plateWords({ ...boxed(), ore: { ...noOre(), beam: 4 } })).toEqual(['ANN', '']);
+  });
+
+  it('is unpacked or taken apart, let to others, sent and picked up, but nothing goes in or out of it', () => {
+    const state: Partial<CrateState> = { crate: boxed(), pack: oreOf({ iron: 9 }), fits: () => 9, lift: true, sends: to(moon), unpacks: { why: null, sure: false } };
+    expect(words(state)).toMatch(/^🛠️ YOUR BOX Only you can open it\. 🛠️ A workbench , in its box\. It is made of 4 steel beams and 2 hull plates, and weighs as much\. UNPACK IT HERE TAKE IT APART WHO CAN UNPACK IT, beside you\?/);
+    expect(buttons(state)).toEqual(expect.arrayContaining(['unpack', 'apart', 'for:nobody', 'for:all', 'send:moon-dock', 'lift']));
+    expect(buttons(state).filter((what) => /^(in|out|amount|pays|sell)/.test(what))).toEqual([]);
+    expect(words({ ...state, unpacks: { why: null, sure: true } })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
+    expect(words({ ...state, refused: 'No.' })).toContain('No.');
+  });
+
+  it('stays shut to whoever it is not for, and where the room is not theirs', () => {
+    const others = { crate: boxed(), me: cy.key, unpacks: { why: 'shut' as const, sure: false } };
+    expect([buttons(others), words(others).includes('4 steel beams')]).toEqual([[], true]);
+    const friend = { crate: boxed([bo]), me: bo.key, unpacks: { why: 'not yours' as const, sure: false } };
+    expect([buttons(friend), words(friend).includes('It can only be unpacked where you may change the room.')]).toEqual([['apart'], true]);
+  });
+});
+
 describe('the panel', () => {
   it('of an empty crate, to one with nothing on them, says where ore is', () => {
     expect(words({ away: true })).toMatch(/^📦 YOUR CRATE Only you can open it\. IT IS EMPTY 0 \/ 50 Your pack is empty\. Ore is dug .+\. WHO CAN OPEN IT, beside you\? NOBODY EVERYBODY TAKE THE CRATE AWAY$/);

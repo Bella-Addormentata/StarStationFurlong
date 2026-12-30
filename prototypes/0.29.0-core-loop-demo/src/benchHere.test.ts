@@ -1,0 +1,544 @@
+// benchHere.ts and benchUI.ts tests: what a player makes at a bench is made of the room's building materials
+// or of what is in their own crates, comes out in a box, once, whoever is there and whoever goes, and is
+// unpacked where they may edit the room; and none of what goes into it is ever lost or there twice.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
+vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
+vi.mock('./armsTab', () => ({ hasArms: () => true }));
+
+import { getJack, pickUp, setDown, settleMoves, whyStays, type Around } from './armsHere';
+import { armsWords } from './arms';
+import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, startMaking, takeApartBox, tendMakes, unpack, whyShut, workOn } from './benchHere';
+import { workingAt } from './benchUI';
+import { benchSteps, recipeFor } from './benchRecipes';
+import { asCargo, partsIn, type Cargo } from './cargo';
+import { boxOf, type Named } from './crates';
+import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
+import { atHand, letOpen, mayPutOut, movable, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
+import { setRoomStateArrivedCheck } from './croupier';
+import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { HANDS_ON_MS, addMaterialsTo, anyMaterials, buildStatusText, jobIdOf, noMaterials, type Materials } from './moduleBuild';
+import { addMaterials, bindModuleBuildDoc, boxesInWork, makeBuilds, readRoomBuilds } from './moduleBuildDoc';
+import { bindMovesDoc } from './movesDoc';
+import { noOre, oreOf, oreTotal } from './ore';
+import { inArms } from './orePack';
+import { bindRobotDoc, writeRobotConfig } from './robotDoc';
+import { bindWarehouseDoc } from './warehouseDoc';
+
+const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
+const MIN = 60_000;
+const stores = new Map<string, Map<string, string>>();
+let [full, arrived, clock] = [false, true, 0];
+let room: Y.Doc;
+
+const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
+const NEEDS = recipeFor('workbench')!.needs;
+
+/** This player's browser. Ann may edit the room. */
+function play(who: Named, ore?: Partial<Cargo>): void {
+  player.me = who;
+  if (!stores.has(who.key)) stores.set(who.key, new Map());
+  if (ore) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(who.key)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: who.name }));
+}
+const edits = (): boolean => player.me.key === ann.key;
+const around: Around = { editsRoom: edits, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt: () => false };
+let spots = 0;
+/** There is always floor somewhere. */
+const beside: FindSpot = () => ({ x: 20 + (spots++) * 2, z: 2 });
+const nowhere: FindSpot = () => null;
+
+function enter(doc: Y.Doc, of = 'home'): void {
+  room = doc;
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, of);
+  bindCratesDoc(doc);
+  bindMovesDoc(doc);
+  bindWarehouseDoc(doc);
+  bindRobotDoc(doc);
+}
+/** Another player's copy of the room as it is now. */
+function copyOf(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  return copy;
+}
+function meet(a: Y.Doc, b: Y.Doc): void {
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+}
+
+/** A crate of this player's with that in it, put there out of thin air. */
+function crateWith(parts: Partial<Materials>): string {
+  const { id } = newCrate(beside, clock) as { id: string };
+  noteCrateCount(id, 'thinair', { in: asCargo(mats(parts)), out: noOre() });
+  return id;
+}
+const inside = (id: string): Materials => partsIn(crateOf(id)!.ore);
+const stock = (): Materials => readRoomBuilds().stock;
+/** All building materials there are, in the room, in its crates and in what was unpacked. */
+const allThereIs = (): Materials => [...readAllFurniture().values()].reduce((sum, { kind }) => (recipeFor(kind) && kind !== 'workbench' ? addMaterialsTo(sum, recipeFor(kind)!.needs) : sum),
+  [...crates()].reduce((sum, { ore }) => addMaterialsTo(sum, partsIn(ore)), stock()));
+const kinds = (): string[] => [...readAllFurniture().values()].map(({ kind }) => kind).sort();
+/** Work until it is done. */
+function workDone(job: string): void {
+  for (let i = 0; i < 40 && !workOn(job, MIN, clock); i++) clock += MIN;
+}
+/** Start one and have it made: its box, down on the floor. */
+async function made(makes: string, bench = 'bench'): Promise<string> {
+  expect(await startMaking(bench, makes, edits, clock)).toBeNull();
+  const { record } = ownMake(bench)!;
+  workDone(jobIdOf(record));
+  expect(endMake(record, beside)).toBeNull();
+  return record.box;
+}
+
+vi.spyOn(Date, 'now').mockImplementation(() => clock);
+
+beforeEach(() => {
+  stores.clear();
+  [full, arrived, clock] = [false, true, 1_000_000_000_000];
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => stores.get(player.me.key)!.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (full) throw new Error('quota');
+      stores.get(player.me.key)!.set(k, v);
+    },
+  });
+  vi.stubGlobal('navigator', {});
+  setRoomStateArrivedCheck(() => arrived);
+  enter(new Y.Doc());
+  writeFurnitureItem({ id: 'bench', kind: 'workbench', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  writeFurnitureItem({ id: 'shop', kind: 'workshop', pos: { x: 6, z: 0 }, rot: 0, movable: true });
+  play(ann, {});
+  tendMakes();
+});
+
+describe('making something at a bench', () => {
+  it('takes what it is made of out of the room at once, needs work, and comes out in a box beside the bench', async () => {
+    addMaterials(mats({ beam: 5, plate: 5, insulation: 5, copper: 5 }));
+    const before = allThereIs();
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBeNull();
+    expect([stock(), allThereIs()]).toEqual([mats({ beam: 1, plate: 3, insulation: 5, copper: 5 }), before]);
+    const { record, state, hours } = ownMake('bench')!;
+    expect([record.makes, record.by, record.parts, state, hours]).toEqual(['workbench', ann, NEEDS, 'robots', 0]);
+    expect([crateOf(record.box)!.stands, [...boxesInWork()], mayPutOut(crateOf(record.box)!, true)]).toEqual([false, [record.box], false]);
+
+    // Four minutes of one player's work, and none of it done twice.
+    const job = jobIdOf(record);
+    clock += MIN;
+    expect(workOn(job, MIN, clock)).toBe(false);
+    expect(ownMake('bench')).toMatchObject({ hours: 1, state: 'working', hands: 1 });
+    expect(workOn(job, 5 * MIN, clock)).toBe(false);
+    expect(ownMake('bench')!.hours).toBe(1);
+    clock += HANDS_ON_MS;
+    expect(ownMake('bench')).toMatchObject({ hours: 1, state: 'robots' });
+    clock += 3 * MIN - HANDS_ON_MS;
+    expect(workOn(job, 3 * MIN, clock)).toBe(true);
+    expect(ownMake('bench')!.state).toBe('built');
+    expect(tendMakes()).toEqual([]);
+
+    expect(endMake(record, beside)).toBeNull();
+    const box = crateOf(record.box)!;
+    expect([box.stands, box.label.by, boxOf(box), ownMake('bench'), [...boxesInWork()], allThereIs()]).toEqual([true, ann, { kind: 'workbench', parts: NEEDS }, null, [], before]);
+    expect(armsWords({ kind: 'cargo-crate', crate: box })).toBe('a workbench in its box');
+    // Whoever made it hears of it, once.
+    expect(tendMakes()).toEqual(['🛠️ You made a workbench. It is in its box beside the bench: unpack it there, or carry it to where it is to stand.']);
+    expect(tendMakes()).toEqual([]);
+    // Another game that is as quick has the same one.
+    endMake(record, beside);
+    expect(crates()).toHaveLength(1);
+  });
+
+  it('is done by the robots in the room as well, which need nobody there', async () => {
+    addMaterials(NEEDS);
+    writeFurnitureItem({ id: 'dock', kind: 'charging-dock', pos: { x: -6, z: 0 }, rot: 0, movable: true });
+    writeRobotConfig('dock', { routine: 'build' });
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBeNull();
+    const { record } = ownMake('bench')!;
+    expect(ownMake('bench')).toMatchObject({ state: 'working', crew: ['dock'] });
+    // The player goes on beside it: two are twice as fast.
+    clock += 2 * MIN;
+    expect(workOn(jobIdOf(record), 2 * MIN, clock)).toBe(true);
+    expect(makeBuilds('bench', clock)[0].state).toBe('built');
+  });
+
+  it('is told why not: too little, twice at one bench, or not made there', async () => {
+    addMaterials(mats({ beam: 9, plate: 1 }));
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBe('lacks');
+    addMaterials(mats({ beam: 9, plate: 9, insulation: 9, copper: 20 }));
+    expect([await startMaking('shop', 'ore-cutter', edits), await startMaking('sofa', 'workbench', edits), await startMaking('bench', 'sofa-back', edits)]).toEqual(['gone', 'gone', 'gone']);
+    full = true;
+    const before = [stock(), crates()];
+    expect([await startMaking('bench', 'workbench', edits), stock(), crates(), ownMake('bench')]).toEqual(['unsaved', ...before, null]);
+    full = false;
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBeNull();
+    expect(await startMaking('bench', 'cargo-rack', edits, clock)).toBe('busy');
+    // At the other one there is a place for them.
+    expect(await startMaking('shop', 'workbench', edits, clock + 1)).toBeNull();
+    arrived = false;
+    expect(await startMaking('bench', 'workbench', edits)).toBe('coming');
+  });
+
+  it('goes on where the box can’t be put down, and says why', async () => {
+    addMaterials(NEEDS);
+    await startMaking('bench', 'workbench', edits, clock);
+    const { record } = ownMake('bench')!;
+    workDone(jobIdOf(record));
+    expect([endMake(record, nowhere), ownMake('bench')?.state, crateOf(record.box)!.stands]).toEqual(['there is no free floor near the bench', 'built', false]);
+    arrived = false;
+    expect(endMake(record, beside)).toBe('this room is still coming in');
+    arrived = true;
+    expect([endMake(record, beside), crateOf(record.box)!.stands]).toEqual([null, true]);
+  });
+
+  it('can be called off by whose it is, or who may edit the room: what went in is in a crate of theirs', async () => {
+    play(bo, {});
+    crateWith({ beam: 5, plate: 2 });
+    const before = allThereIs();
+    await startMaking('bench', 'workbench', edits, clock);
+    const { record } = ownMake('bench')!;
+    expect([mayCallOff(record, false), mayCallOff({ by: cy }, false), mayCallOff({ by: cy }, true)]).toEqual([true, false, true]);
+    clock += MIN;
+    workOn(jobIdOf(record), MIN, clock);
+    callOffMake(record, beside);
+    const crate = crateOf(record.box)!;
+    expect([ownMake('bench'), crate.stands, crate.label.by, boxOf(crate), inside(record.box), allThereIs()]).toEqual([null, true, bo, null, NEEDS, before]);
+    // They take it out again, like out of any other.
+    expect(materialsAt(edits).crates).toEqual(mats({ beam: 5, plate: 2 }));
+
+    // Where there is no floor, it is a crate that was put away, which its owner puts out later.
+    clock += 1;
+    await startMaking('bench', 'workbench', edits, clock);
+    const again = ownMake('bench')!.record;
+    callOffMake(again, nowhere);
+    expect([ownMake('bench'), crateOf(again.box)!.stands, mayPutOut(crateOf(again.box)!, false)]).toEqual([null, false, true]);
+    expect(putOutAgain(again.box, beside)).toEqual({ id: again.box });
+    expect(allThereIs()).toEqual(before);
+  });
+
+  it('is over with the bench, too, and its materials are not lost with it', async () => {
+    addMaterials(NEEDS);
+    await startMaking('bench', 'workbench', edits, clock);
+    const { box } = ownMake('bench')!.record;
+    expect(whyStays('bench', around)).toBe('big');
+    writeFurnitureItem({ id: 'jack', kind: 'pallet-jack', pos: { x: 9, z: 9 }, rot: 0, movable: true });
+    expect(await getJack()).toBeNull();
+    expect(whyStays('bench', around)).toBe('making');
+    deleteFurnitureItem('bench');
+    expect([makeBuilds(), crateOf(box)!.stands, inside(box), mayPutOut(crateOf(box)!, false)]).toEqual([[], false, NEEDS, true]);
+  });
+});
+
+describe('at a bench in a room that is not theirs', () => {
+  it('a player works out of their own crates, the small rests first, and leaves the room’s materials and those of others alone', async () => {
+    addMaterials(mats({ beam: 9, plate: 9 }));
+    play(cy, {});
+    crateWith({ beam: 9, plate: 9 });
+    play(bo, {});
+    expect([materialsAt(edits), await startMaking('bench', 'workbench', edits, clock)]).toEqual([{ room: null, crates: noMaterials() }, 'lacks']);
+    const [some, more] = [crateWith({ beam: 1, plate: 1 }), crateWith({ beam: 8, plate: 8 })];
+    const before = allThereIs();
+    expect(materialsAt(edits).crates).toEqual(mats({ beam: 9, plate: 9 }));
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBeNull();
+    expect([inside(some), inside(more), stock(), allThereIs()]).toEqual([noMaterials(), mats({ beam: 5, plate: 7 }), mats({ beam: 9, plate: 9 }), before]);
+
+    // They leave with it, and it is made without them: who comes next puts the box down, which is still Bo’s.
+    const { record } = ownMake('bench')!;
+    play(ann, {});
+    expect(ownMake('bench')).toBeNull();
+    workDone(jobIdOf(record));
+    expect(endMake(record, beside)).toBeNull();
+    expect([crateOf(record.box)!.label.by, tendMakes()]).toEqual([bo, []]);
+  });
+
+  it('each has their own there at the same time, and lends another a hand', async () => {
+    play(bo, {});
+    crateWith(NEEDS);
+    play(cy, {});
+    crateWith(NEEDS);
+    play(bo);
+    expect(await startMaking('bench', 'workbench', edits, clock)).toBeNull();
+    play(cy);
+    expect(await startMaking('bench', 'workbench', edits, clock + 1)).toBeNull();
+    clock += 1;
+    expect(makeBuilds('bench').map(({ record }) => record.by.name)).toEqual(['Bo', 'Cy']);
+    const [bos, cys] = makeBuilds('bench').map(({ record }) => jobIdOf(record));
+    clock += 2 * MIN;
+    expect(workOn(bos, 2 * MIN, clock)).toBe(false);
+    play(bo);
+    expect([workOn(bos, 2 * MIN, clock), makeBuilds('bench').map(({ hours }) => hours)]).toEqual([true, [4, 0]]);
+    expect(ownMake('bench')!.state).toBe('built');
+    expect(cys).not.toBe(bos);
+  });
+
+  it('a workshop fills the crate of theirs with the most in it that has room, on the floor', () => {
+    play(bo, {});
+    expect(crateToFill()).toBe('none');
+    const [first, second] = [crateWith({ beam: 3 }), crateWith({ beam: 12 })];
+    expect(crateToFill()).toMatchObject({ id: second });
+    const third = crateWith({ beam: 50 });
+    expect(crateToFill()).toMatchObject({ id: second });
+    for (const id of [first, second]) deleteFurnitureItem(id);
+    expect([crateToFill(), oreTotal(crateOf(third)!.ore)]).toEqual(['full', 50]);
+  });
+});
+
+describe('the box', () => {
+  it('is no crate to put things into or take them out of, for the room neither', async () => {
+    addMaterials(mats({ beam: 9, plate: 9 }));
+    const id = await made('workbench');
+    const at = { left: () => Infinity, editsRoom: edits, back: noOre() };
+    const box = crateOf(id)!;
+    expect([movable(box, 'out', 'beam', at, atHand(at)), movable(box, 'in', 'beam', at, atHand(at))]).toEqual([0, 0]);
+    const before = allThereIs();
+    await moveCargo(id, 'out', 'beam', 99, at);
+    expect([inside(id), allThereIs(), materialsAt(edits).crates]).toEqual([NEEDS, before, noMaterials()]);
+  });
+
+  it('is unpacked where the player may edit the room: its materials are used up, and it stands there, once', async () => {
+    addMaterials(recipeFor('ore-cutter')!.needs);
+    const id = await made('ore-cutter');
+    const box = crateOf(id)!;
+    expect(whyShut(box, around)).toBeNull();
+    const done = await unpack(id, beside, around);
+    const piece = pieceOf(box, 'ore-cutter');
+    expect(done).toEqual({ id: piece, kind: 'ore-cutter' });
+    expect(readAllFurniture().get(piece)).toMatchObject({ kind: 'ore-cutter', movable: true });
+    expect([kinds(), readAllFurniture().has(id), oreTotal(crateOf(id)?.ore ?? noOre()), crates().filter(({ stands }) => stands)]).toEqual([['ore-cutter', 'workbench', 'workshop'], false, 0, []]);
+    expect(await unpack(id, beside, around)).toBe('gone');
+    // What the pack knows of it makes nothing twice.
+    settleMoves();
+    settleCrates();
+    expect(kinds()).toEqual(['ore-cutter', 'workbench', 'workshop']);
+  });
+
+  it('stays shut to others, in a room of others, where the route bars it, and without floor', async () => {
+    addMaterials(mats({ beam: 9, plate: 9 }));
+    const id = await made('workbench');
+    expect(await unpack(id, nowhere, around)).toBe('no floor');
+    expect(await unpack(id, beside, { ...around, barred: () => true })).toBe('route');
+    expect(await unpack(id, beside, around, () => false)).toBe('gone');
+    full = true;
+    expect(await unpack(id, beside, around)).toBe('unsaved');
+    full = false;
+    play(bo, {});
+    const [box, all] = [crateOf(id)!, { editsRoom: () => true, barred: () => false }];
+    expect([whyShut(box, all), await takeApartBox(id)]).toEqual(['shut', 'shut']);
+    play(ann);
+    expect(whyShut(box, { ...all, editsRoom: () => false })).toBe('not yours');
+    letOpen(id, bo);
+    play(bo);
+    expect(whyShut(crateOf(id)!, all)).toBeNull();
+    // Only a later game knows that one.
+    writeCrate(id, { ...crateOf(id)!.label, holds: { kind: 'time-machine', parts: NEEDS } });
+    expect([whyShut(crateOf(id)!, all), boxOf(crateOf(id)!)]).toEqual(['unknown', { kind: 'time-machine', parts: NEEDS }]);
+    expect(kinds().filter((kind) => kind === 'workbench')).toHaveLength(1);
+  });
+
+  it('is a crate again once it is taken apart, with all of it in there', async () => {
+    addMaterials(NEEDS);
+    const id = await made('workbench');
+    expect(await takeApartBox(id)).toBeNull();
+    expect([boxOf(crateOf(id)!), crateOf(id)!.label.holds, inside(id), await takeApartBox(id)]).toEqual([null, undefined, NEEDS, 'gone']);
+    expect(await moveCargo(id, 'out', 'beam', 99, { left: () => Infinity, editsRoom: edits, back: noOre() })).toBe(4);
+    expect(stock().beam).toBe(4);
+  });
+
+  it('goes to another room in the arms, and is unpacked there', async () => {
+    addMaterials(NEEDS);
+    const id = await made('workbench');
+    const home = room;
+    expect(await pickUp(id, around)).toMatchObject({ kind: 'cargo-crate', crate: { label: { holds: { kind: 'workbench', parts: NEEDS } } } });
+    expect(armsWords(inArms()!)).toBe('a workbench in its box');
+    enter(new Y.Doc(), 'away');
+    writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
+    expect(await setDown(beside, around)).toMatchObject({ what: { kind: 'cargo-crate' } });
+    const [there] = crates();
+    expect(boxOf(there)).toEqual({ kind: 'workbench', parts: NEEDS });
+    expect(await unpack(there.id, beside, around)).toMatchObject({ kind: 'workbench' });
+    expect([kinds(), crates().filter(({ stands }) => stands)]).toEqual([['sofa-back', 'workbench'], []]);
+    enter(home);
+    settleMoves();
+    settleCrates();
+    expect([kinds(), crates().filter(({ stands }) => stands)]).toEqual([['workbench', 'workshop'], []]);
+  });
+});
+
+describe('two games out of touch', () => {
+  it('unpack one machine, not two, and one crate is gone', async () => {
+    addMaterials(NEEDS);
+    const id = await made('workbench');
+    letOpen(id, 'all');
+    const [a, b] = [room, copyOf(room)];
+    const all = { editsRoom: () => true, barred: () => false };
+    await unpack(id, beside, all);
+    enter(b);
+    play(bo, {});
+    await unpack(id, beside, all);
+    meet(a, b);
+    for (const doc of [a, b]) {
+      enter(doc);
+      settleMoves();
+      settleCrates();
+    }
+    meet(a, b);
+    for (const doc of [a, b]) {
+      enter(doc);
+      expect([kinds(), crates().filter(({ stands }) => stands)]).toEqual([['workbench', 'workbench', 'workshop'], []]);
+    }
+  });
+
+  it('put one box down, and call one job off that the other has done, without a unit more or less', async () => {
+    addMaterials(NEEDS);
+    await startMaking('bench', 'workbench', edits, clock);
+    const { record } = ownMake('bench')!;
+    workDone(jobIdOf(record));
+    const [a, b] = [room, copyOf(room)];
+    endMake(record, beside);
+    enter(b);
+    callOffMake(record, beside);
+    meet(a, b);
+    for (const doc of [a, b]) {
+      enter(doc);
+      expect([ownMake('bench'), crates().length, crates()[0].stands, inside(record.box), [...readAllFurniture().values()].filter(({ kind }) => kind === 'cargo-crate').length]).toEqual([null, 1, true, NEEDS, 1]);
+    }
+  });
+
+  it('start with the same materials: what both took is owed, as with any two who took the same', async () => {
+    addMaterials(NEEDS);
+    const [a, b] = [room, copyOf(room)];
+    await startMaking('bench', 'workbench', edits, clock);
+    enter(b);
+    play(bo, {});
+    await startMaking('bench', 'workbench', () => true, clock);
+    meet(a, b);
+    enter(a);
+    expect([makeBuilds('bench').length, anyMaterials(stock())]).toEqual([2, false]);
+    // What comes in next goes to that.
+    addMaterials(NEEDS);
+    expect(anyMaterials(stock())).toBe(false);
+  });
+});
+
+describe('at the bench’s panel', () => {
+  const at = (editsRoom = edits, find: FindSpot = beside) => workingAt({ itemId: 'bench', kind: 'workbench', editsRoom, find, blocked: () => null }, () => clock);
+  const words = (bench: ReturnType<typeof at>): string => bench.panel.html().replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+
+  it('whoever stands there works, and what they did counts to the end as they leave', async () => {
+    addMaterials(NEEDS);
+    const bench = at();
+    expect(words(bench)).toContain('MAKE IT');
+    await bench.panel.press('make:workbench');
+    expect(words(bench)).toContain('YOU ARE MAKING A WORKBENCH · 0%');
+    for (let i = 0; i < 61; i++) {
+      clock += 1_000;
+      bench.tend(clock);
+    }
+    // (Told every five seconds, and seen at every moment.)
+    expect([ownMake('bench')!.hours, words(bench).includes('25%')]).toEqual([1, true]);
+    clock += 3_000;
+    bench.leave();
+    expect(Math.round(ownMake('bench')!.hours * 60)).toBe(64);
+    clock += 10 * MIN;
+    bench.tend(clock);
+    expect(Math.round(ownMake('bench')!.hours * 60)).toBe(64);
+
+    // Back at it, up to the end.
+    for (let i = 0; i < 200; i++) {
+      clock += 1_000;
+      bench.tend(clock);
+    }
+    const own = ownMake('bench')!;
+    expect(own.state).toBe('built');
+    endMake(own.record, beside);
+    bench.tend(clock);
+    expect(words(bench)).toContain('A workbench is in its box beside the bench');
+  });
+
+  it('calls it off at the second press, and lends a hand to others', async () => {
+    addMaterials(NEEDS);
+    const mine = at();
+    await mine.panel.press('make:workbench');
+    await mine.panel.press('off');
+    expect([words(mine).includes('PRESS AGAIN'), ownMake('bench') !== null]).toEqual([true, true]);
+
+    play(bo, {});
+    const bos = at();
+    expect(words(bos)).toContain('Ann makes a workbench here, 0%. LEND A HAND');
+    const [{ record }] = makeBuilds('bench');
+    await bos.panel.press(`help:${jobIdOf(record)}`);
+    clock += MIN;
+    bos.tend(clock);
+    expect(makeBuilds('bench')[0].hours).toBe(1);
+    expect(words(bos)).toContain('25%. You lend a hand.');
+    await bos.panel.press('help:');
+    clock += MIN;
+    bos.tend(clock);
+    expect(makeBuilds('bench')[0].hours).toBe(1);
+    // Nor can Bo call it off.
+    await bos.panel.press('off');
+    await bos.panel.press('off');
+    expect(makeBuilds('bench')).toHaveLength(1);
+
+    play(ann);
+    await mine.panel.press('off');
+    expect([ownMake('bench'), crates()[0].stands, inside(record.box)]).toEqual([null, true, NEEDS]);
+  });
+});
+
+it('what it is made of is in a box, and nothing else, or it is a crate', () => {
+  const label = { by: ann, at: 1, opens: [], holds: { kind: 'workbench', parts: NEEDS } };
+  expect([
+    boxOf({ label, ore: asCargo(mats({ beam: 6 })) }), boxOf({ label, ore: { ...asCargo(NEEDS), iron: 1 } }), boxOf({ label, ore: noOre() }),
+  ]).toEqual([null, null, null]);
+  expect([boxOf({ label, ore: asCargo(NEEDS) }), boxOf({ label, ore: asCargo(mats({ beam: 5 })) }), boxOf({ label: { by: ann, at: 1, opens: [] }, ore: asCargo(NEEDS) })]).toEqual([label.holds, null, null]);
+});
+
+describe('what others wrote of a job at a bench', () => {
+  /** One that somebody writes into the room as they like. */
+  const write = (over: object): void => {
+    const record = { kind: 'make', roomId: 'home', name: 'a workbench', dims: { cols: 1, rows: 1 }, steps: benchSteps({ hours: 4 }), startedAt: clock, bench: 'bench', box: 'crate-x', makes: 'workbench', parts: NEEDS, by: ann, ...over };
+    room.getMap('moduleBuild').set(`build:home#make:${record.box}@${record.startedAt}`, record);
+  };
+
+  it('is read, also of what only a later game makes, and left alone where it is none', () => {
+    write({});
+    write({ box: 'crate-y', makes: 'time-machine', by: bo, bench: 'shop' });
+    expect(makeBuilds().map(({ record }) => record.makes)).toEqual(['workbench', 'time-machine']);
+    for (const [i, over] of [{ bench: 7 }, { bench: 'sofa' }, { makes: '' }, { parts: { beam: 1 } }, { parts: { ...NEEDS, beam: -1 } }, { by: { key: '' } }, { by: null }, { steps: [] }].entries()) {
+      write({ box: `crate-${i}`, by: { key: `key-${i}`, name: 'X' }, ...over });
+    }
+    write({ box: 'sofa', by: cy });
+    expect(makeBuilds()).toHaveLength(2);
+    // And another one of the same player at the same bench waits for nobody: it is not there.
+    write({ box: 'crate-z', startedAt: clock + 1 });
+    expect(makeBuilds()).toHaveLength(2);
+  });
+
+  it('was not worked on for longer than it is there', async () => {
+    addMaterials(NEEDS);
+    await startMaking('bench', 'workbench', edits, clock);
+    const { record } = ownMake('bench')!;
+    clock += MIN;
+    room.getMap('moduleBuild').set('labor:["home#make:' + record.box + '","hands:bo-key",' + record.startedAt + ',1]', { roomId: `home#make:${record.box}`, dockId: 'hands:bo-key', startedAt: record.startedAt, ms: 99 * MIN, asOf: clock, working: false });
+    expect(ownMake('bench')!.hours).toBeLessThanOrEqual(1);
+  });
+
+  it('says who is at it', async () => {
+    addMaterials(NEEDS);
+    await startMaking('bench', 'workbench', edits, clock);
+    const text = (): string => buildStatusText(ownMake('bench')!);
+    const job = jobIdOf(ownMake('bench')!.record);
+    expect(text()).toBe('Nobody is at work on it. Step up to the bench, or set a robot here to Construction.');
+    clock += MIN;
+    workOn(job, MIN, clock);
+    expect(text()).toBe('1 player at work, about 3 min to go.');
+    writeFurnitureItem({ id: 'dock', kind: 'charging-dock', pos: { x: -6, z: 0 }, rot: 0, movable: true });
+    writeRobotConfig('dock', { routine: 'build' });
+    expect(text()).toBe('1 player and 1 robot at work, about 2 min to go.');
+  });
+});

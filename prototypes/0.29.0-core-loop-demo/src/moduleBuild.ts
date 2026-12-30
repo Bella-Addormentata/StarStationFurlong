@@ -568,13 +568,15 @@ export interface BuildFacts {
  *  there is still something it can do: at the end of the materials it waits. */
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
   const reach = reachOf(b.steps, f.have);
-  const job: LaborRead = readLabor(laborJob(b, reach.hours), f.work, f.robots);
+  // (Read twice, and it may be one that goes by only once.)
+  const work = [...f.work];
+  const job: LaborRead = readLabor(laborJob(b, reach.hours), work, f.robots);
   const hoursBy = (at: number) => (b.waived ?? 0) + workedMs(job, at) / laborMsFor(1);
   const hours = hoursBy(f.now);
   const progress = progressAt(b.steps, hours);
   const canGoOn = hours < reach.hours - NEAR_HOURS;
   const crew = canGoOn ? job.crew : [];
-  const hands = canGoOn && atBench(b) ? [...f.work].filter((w) => isHands(w) && w.startedAt === b.startedAt && Math.abs(f.now - w.asOf) < HANDS_ON_MS).length : 0;
+  const hands = canGoOn && atBench(b) ? work.filter((w) => isHands(w) && w.startedAt === b.startedAt && Math.abs(f.now - w.asOf) < HANDS_ON_MS).length : 0;
   const state: BuildState = progress.step >= b.steps.length ? 'built'
     : !canGoOn ? 'materials'
       : crew.length + hands > 0 ? 'working'

@@ -7170,6 +7170,9 @@ ${err.toString()}`);
     const [into, out] = [all2("in"), all2("out")];
     return { ore: lessOre(into, out), owes: lessOre(out, into) };
   }
+  function boxOf({ label: { holds }, ore }) {
+    return holds && oreTotal(ore) >= holds.units ? holds : null;
+  }
   function mayOpen({ by, opens }, key) {
     return by.key === key || opens === "all" || opens.some((one) => one.key === key);
   }
@@ -7183,6 +7186,10 @@ ${err.toString()}`);
   var asOpens = (value) => value === "all" ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
   var isId = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
   var isTime = (value) => Number.isFinite(value);
+  function asHolds(value) {
+    const { kind, units } = value ?? {};
+    return typeof kind === "string" && /^[\w-]{1,64}$/.test(kind) && Number.isInteger(units) && units > 0 && units <= CRATE_LIMIT ? { kind, units } : null;
+  }
   function asSent(value) {
     const { station, room: room2, name, at, again, list } = value ?? {};
     return isId(station) && isId(room2) && isTime(at) ? { station, room: room2, name: peerName(name, MAX_PLACE, "a station"), at, ...isTurn(again) && { again }, ...isChoice(list) && { list: { on: list.on, at: list.at } } } : null;
@@ -7194,10 +7201,10 @@ ${err.toString()}`);
     return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
   }
   function asCrateLabel(value) {
-    const { by, at, opens, berth, turn, to, pays, came, paid, left, co } = value ?? {};
+    const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds } = value ?? {};
     const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
     if (!owner || !isTime(at)) return null;
-    const [pay, brought, got] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid)];
+    const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
     return {
       by: owner,
       at,
@@ -7208,7 +7215,8 @@ ${err.toString()}`);
       ...brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay },
       ...got && { paid: got },
       ...left === true && { left },
-      ...co === true && { co }
+      ...co === true && { co },
+      ...boxed && { holds: boxed }
     };
   }
   function asCrateCount(value) {
@@ -11556,6 +11564,7 @@ ${err.toString()}`);
   var atEnd = (b) => b.kind === "longer" || b.kind === "shorter";
   var onHull = (b) => "tanks" in b || "panels" in b;
   var inRoom = (b) => b.kind === "vat";
+  var atBench = (b) => b.kind === "make";
   var goesUp = (b) => b.kind === "tanks" || b.kind === "panels";
   var fittingsOn = (b) => "tanks" in b ? b.tanks : b.panels;
   function inHandOf(b, there) {
@@ -11564,6 +11573,7 @@ ${err.toString()}`);
   }
   function siteOf(b) {
     if (inRoom(b)) return `${b.roomId}#vat:${b.site}`;
+    if (atBench(b)) return `${b.roomId}#make:${b.box}`;
     if (!onHull(b)) return b.roomId;
     return `${b.roomId}#${"panels" in b ? "p" : ""}${fittingsOn(b).map(({ side }) => SURFACES.indexOf(side)).sort().join("")}`;
   }
@@ -11770,7 +11780,7 @@ ${err.toString()}`);
   // src/freight.ts
   var goesTo = ({ to, came }) => to && !came ? to : null;
   var priced = ({ pays: _pays, ...label }, pays) => oreTotal(pays) > 0 ? { ...label, pays } : label;
-  var paysNow = ({ label, ore }) => goesTo(label) && label.pays ? leastOre(label.pays, ore) : noOre();
+  var paysNow = ({ label, ore }) => goesTo(label) && label.pays && !boxOf({ label, ore }) ? leastOre(label.pays, ore) : noOre();
   var paysTo = (crate, key) => crate.label.by.key === key ? noOre() : paysNow(crate);
   function broughtBy(label, who, ore) {
     return { ...priced(label, noOre()), came: who, ...oreTotal(ore) > 0 && { paid: { who, ore } } };
@@ -13341,18 +13351,18 @@ ${err.toString()}`);
     return along(axis, out * metresLonger(from2, to) / 2);
   }
   var itemOf = (id2, { x, z, ...f }) => ({ ...f, id: id2, pos: { x, z } });
-  var boxOf = (f) => (0, import_furniture2.footprintAabb)(f.kind, f, f.rot);
+  var boxOf2 = (f) => (0, import_furniture2.footprintAabb)(f.kind, f, f.rot);
   var AGAINST = 0.6;
   var HUNG_NEAR = 1.05;
   function onCap(f, end2, dims) {
     if (isExteriorItem(itemOf("", f), moduleHalves(dims))) return ROT_WALL[f.rot] === end2;
     if ((0, import_furniture2.isWallMounted)(f.kind)) return (0, import_furniture2.wallOfMountRot)(f.rot) === end2;
     if ((0, import_furniture2.isFloorCutKind)(f.kind)) return false;
-    return Math.abs(lengthOf(dims) * TILE_SIZE / 2 - outermost(f, end2)) <= (boxOf(f) ? AGAINST : HUNG_NEAR);
+    return Math.abs(lengthOf(dims) * TILE_SIZE / 2 - outermost(f, end2)) <= (boxOf2(f) ? AGAINST : HUNG_NEAR);
   }
   function outermost(f, end2) {
     const { axis, out } = facing(end2);
-    const box = boxOf(f) ?? (0, import_furniture2.wallMountBox)(f.kind, f, f.rot);
+    const box = boxOf2(f) ?? (0, import_furniture2.wallMountBox)(f.kind, f, f.rot);
     if (!box) return out * f[axis];
     return out > 0 ? box[`${axis}1`] : -box[`${axis}0`];
   }
@@ -13626,6 +13636,8 @@ ${err.toString()}`);
   var isStr = (v, max2) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var layoutOf = (doc3) => doc3.getMap("furniture");
   var SITE = "vat-site";
+  var BENCHES = ["workbench", "workshop"];
+  var isBenchIn = (doc3, id2) => BENCHES.includes(layoutOf(doc3).get(id2)?.kind);
   function sitesIn(doc3) {
     const sites = /* @__PURE__ */ new Set();
     for (const [id2, piece] of layoutOf(doc3).entries()) if (piece?.kind === SITE) sites.add(id2);
@@ -13683,11 +13695,17 @@ ${err.toString()}`);
     } else if (b.kind === "vat") {
       if (!isStr(b.site, MAX_SITE)) return null;
       record = { ...job, kind: b.kind, site: b.site };
+    } else if (b.kind === "make") {
+      const { bench, box, makes, parts, by } = b;
+      const maker = asNamed(by);
+      if (!isStr(bench, MAX_ID4) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
+      record = { ...job, kind: b.kind, bench, box, makes, parts, by: maker };
     } else return null;
     return buildKey(jobIdOf(record)) === key ? record : null;
   }
   function placesOf2(b, there) {
     if (inRoom(b)) return ["vat"];
+    if (atBench(b)) return [`bench:${b.bench}:${b.by.key}`];
     if (atDoor(b)) return [`door:${b.doorId}`, `module:${b.roomId}`];
     return onHull(b) ? inHandOf(b, there).map(({ side }) => `side:${side}`) : ["own", ...SURFACES.map((side) => `side:${side}`)];
   }
@@ -13736,7 +13754,8 @@ ${err.toString()}`);
     for (const b of found.sort(byAge)) {
       const job = jobIdOf(b);
       const places = placesOf2(b, outside);
-      if (finished.has(job) || places.length === 0 || places.some((p) => taken.has(p)) || inRoom(b) && !sites.has(b.site)) {
+      const gone2 = inRoom(b) && !sites.has(b.site) || atBench(b) && !isBenchIn(map2.doc, b.bench);
+      if (finished.has(job) || places.length === 0 || places.some((p) => taken.has(p)) || gone2) {
         dead.push(b);
         continue;
       }
@@ -18266,7 +18285,7 @@ ${err.toString()}`);
       const bay = asBay(layout.get(id2)?.bay);
       return bay && isOut(doc3, bay.rack);
     };
-    return cratesIn(doc3).filter((crate) => crate.stands && isCrate(crate.id) && !goesTo(crate.label) && outOf(crate) !== null && (owner === void 0 ? crate.label.opens === "all" : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT).sort((a, b) => Number(outOf(b)) - Number(outOf(a)) || oreTotal(b.ore) - oreTotal(a.ore) || (a.id < b.id ? -1 : 1));
+    return cratesIn(doc3).filter((crate) => crate.stands && isCrate(crate.id) && !goesTo(crate.label) && outOf(crate) !== null && (owner === void 0 ? crate.label.opens === "all" : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT && !boxOf(crate)).sort((a, b) => Number(outOf(b)) - Number(outOf(a)) || oreTotal(b.ore) - oreTotal(a.ore) || (a.id < b.id ? -1 : 1));
   }
   var isAny = (ore) => ORES.some(({ kind }) => ore[kind] > 0);
   function putIn(doc3, pack) {

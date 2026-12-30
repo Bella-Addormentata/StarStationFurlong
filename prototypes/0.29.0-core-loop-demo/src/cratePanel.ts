@@ -304,7 +304,7 @@ export function cratePanelHtml(state: CrateState): string {
   const boxed = boxOf(crate);
   if (boxed) {
     return [
-      panelTitle(`🛠️ ${esc(crateTitle(crate, me))}`),
+      panelTitle(`🛠️ ${esc(crateTitle(crate, me).replace(/CRATE$/, 'BOX'))}`),
       panelLine(esc(opensLine(label, me).replace(' You can put something in.', '')), mayOpen(label, me) ? PANEL_GOOD : undefined),
       goesLine(crate),
       boxPart(boxed, { ...unpacks, open: unpacks.why !== 'shut' }),

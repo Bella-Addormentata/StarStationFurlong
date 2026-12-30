@@ -11,12 +11,15 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIden
 import type { Stays } from './armsHere';
 import type { Place } from './crates';
 import { createCrateUI } from './crateUI';
-import { bindCratesDoc, crateOf, writeCrate } from './cratesDoc';
+import { asCargo } from './cargo';
+import { boxOf } from './crates';
+import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { noMaterials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
+import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { bayOf } from './racks';
@@ -30,6 +33,7 @@ let why: Stays | null = 'shut';
 let stops: Place[] = [];
 const pickUp = vi.fn();
 const unpacked = vi.fn();
+let floor: { x: number; z: number } | null = null;
 
 /** This player's browser, with this in their pack. */
 function play(who: typeof bo, ore: Parameters<typeof oreOf>[0]): void {
@@ -42,7 +46,7 @@ function atCrate(edits = false, left = Infinity) {
   let on: ((e: unknown) => Promise<void>) | undefined;
   const panel = { style: {}, innerHTML: '', addEventListener: (_: string, press: typeof on) => { on = press; }, querySelector: () => null, contains: () => false, remove: vi.fn() };
   vi.stubGlobal('document', { activeElement: null, createElement: () => panel });
-  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => null, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked });
+  const ui = createCrateUI({ itemId: id, left: () => left, people: () => [bo], stops: () => stops, find: () => floor, editsRoom: () => edits, stays: () => why, pickUp, around: { editsRoom: () => edits, barred: () => false }, unpacked });
   ui.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   return { ui, panel, press: (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } }) };
 }
@@ -59,6 +63,7 @@ beforeEach(async () => {
   bindModuleBuildDoc(doc, 'home');
   bindCratesDoc(doc);
   bindWarehouseDoc(doc);
+  bindMovesDoc(doc);
   writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   play({ key: 'ann-key', name: 'Ann' }, { iron: 20 });
   id = (newCrate(() => ({ x: 1, z: 2 })) as { id: string }).id;
@@ -265,4 +270,40 @@ it('🏬 puts as much into a crate in a rack as the button said, or nothing, als
   fewer(2);
   await press('in:iron');
   expect(has()).toEqual([11, 0]);
+});
+
+it('🛠️ unpacks a machine there, by who may edit the room, or takes it apart at the second press', async () => {
+  const parts = { ...noMaterials(), beam: 4, plate: 2 };
+  const box = (): string => {
+    const { id: one } = newCrate(() => ({ x: 4, z: 4 })) as { id: string };
+    noteCrateCount(one, 'before', { in: asCargo(parts), out: noOre() });
+    writeCrate(one, { ...crateOf(one)!.label, holds: { kind: 'workbench', parts } });
+    return one;
+  };
+  id = box();
+  // (There is no floor for it in these tests, unless they say so.)
+  const guest = atCrate(false);
+  expect(guest.panel.innerHTML).toContain('It can only be unpacked where you may change the room.');
+  await guest.press('unpack');
+  expect([unpacked.mock.calls, crateOf(id)!.stands]).toEqual([[], true]);
+  const { panel, press } = atCrate(true);
+  await press('unpack');
+  expect(panel.innerHTML).toContain('There is not enough free floor for it near you.');
+  await press('apart');
+  expect(panel.innerHTML).toContain('PRESS AGAIN');
+  expect(panel.innerHTML).not.toContain('free floor');
+  // (Something else in between, and it takes two more.)
+  await press('for:all');
+  await press('apart');
+  expect(boxOf(crateOf(id)!)).not.toBeNull();
+  await press('apart');
+  expect([boxOf(crateOf(id)!), crateOf(id)!.ore]).toEqual([null, asCargo(parts)]);
+  expect(panel.innerHTML).toContain('− 4 STEEL BEAMS');
+
+  id = box();
+  floor = { x: 6, z: 6 };
+  await atCrate(true).press('unpack');
+  floor = null;
+  expect(unpacked.mock.calls).toEqual([['workbench']]);
+  expect([...readAllFurniture().values()].filter(({ kind }) => kind === 'workbench')).toHaveLength(1);
 });

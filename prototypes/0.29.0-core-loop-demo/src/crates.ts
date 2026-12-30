@@ -34,10 +34,11 @@
  * Pure: no DOM, no docs. Pinned by crates.test.ts.
  */
 
-import type { Cargo } from './cargo';
+import { asCargo, type Cargo } from './cargo';
 import { hash53 } from './hash53';
 import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
+import { isMaterials, type Materials } from './moduleBuild';
 import { peerName } from './peerName';
 
 /** Units a crate holds: a whole pack. */
@@ -95,8 +96,8 @@ export interface CrateLabel {
   /** 🚀 It belongs to a company: `by` is that, by the id of its book (companyBook.ts). */
   co?: true;
   /** 🛠️ It is the box of a machine (boxOf): which kind that is, one that this game may not know,
-   *  and how many units it is made of. */
-  holds?: { kind: string; units: number };
+   *  and what it is made of. */
+  holds?: { kind: string; parts: Materials };
 }
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
@@ -179,10 +180,12 @@ export function inCrate(counts: readonly CrateCount[]): Pick<Crate, 'ore' | 'owe
   return { ore: lessOre(into, out), owes: lessOre(out, into) };
 }
 
-/** 🛠️ The machine that is in this crate, if it is the box of one. (If anything was taken out of it all
- *  the same, by a game that knows no boxes, it is a crate with the rest in it.) */
+/** 🛠️ The machine that is in this crate, if it is the box of one: for as long as all that it is made of is in
+ *  there, and nothing else. (A player who was out of touch may have called it off as somebody else finished it, and
+ *  used the crate for something. Then it is a crate with that in it.) */
 export function boxOf({ label: { holds }, ore }: Pick<Crate, 'label' | 'ore'>): CrateLabel['holds'] | null {
-  return holds && oreTotal(ore) >= holds.units ? holds : null;
+  const parts = holds && asCargo(holds.parts);
+  return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
 }
 
 /** May the player with this key take out whatever is in it? */
@@ -243,8 +246,10 @@ const isTime = (value: unknown): value is number => Number.isFinite(value);
 
 /** 🛠️ What is in a box. */
 function asHolds(value: unknown): CrateLabel['holds'] | null {
-  const { kind, units } = (value ?? {}) as Partial<Record<'kind' | 'units', unknown>>;
-  return typeof kind === 'string' && /^[\w-]{1,64}$/.test(kind) && Number.isInteger(units) && (units as number) > 0 && (units as number) <= CRATE_LIMIT ? { kind, units: units as number } : null;
+  const { kind, parts } = (value ?? {}) as Partial<Record<'kind' | 'parts', unknown>>;
+  if (typeof kind !== 'string' || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
+  const units = oreTotal(asCargo(parts));
+  return units > 0 && units <= CRATE_LIMIT ? { kind, parts } : null;
 }
 
 /** 📮 Where one is sent, or null for anything else. */

@@ -32,7 +32,7 @@ import { getIdentityPub } from './keypair';
 import { anyMaterials, eachKind, jobIdOf, type MakeBuild, type Materials } from './moduleBuild';
 import { buildRoomId, cancelModuleBuild, finishModuleBuild, makeBuilds, readRoomBuilds, startMakeBuild, workByHand } from './moduleBuildDoc';
 import { doMoves, lastMove, moveOfOthers } from './movesDoc';
-import { lessOre, noOre, oreTotal } from './ore';
+import { noOre, oreTotal } from './ore';
 import { exchange, unpackBox, type KnownOfPiece, type Leg } from './orePack';
 import { bayWith } from './racksHere';
 import { alongOut, noteAtRack, noteGiven } from './warehouseHere';
@@ -144,8 +144,7 @@ function boxDown(crate: Crate, label: CrateLabel, find: FindSpot, also: () => vo
 }
 
 /** All the work on it is done: its box stands beside the bench. Every game in the room tries that, and
- *  whichever is first has done it for all of them. Why it can't be yet, or null. (If what it is made of is
- *  not all in there, as only an older copy of the room says so, it is a crate with what there is.) */
+ *  whichever is first has done it for all of them. Why it can't be yet, or null. */
 export function endMake(job: MakeBuild, find: FindSpot): string | null {
   if (!roomStateHere()) return NO_PLACE.coming;
   const crate = crateOf(job.box);
@@ -154,8 +153,7 @@ export function endMake(job: MakeBuild, find: FindSpot): string | null {
     over();
     return null;
   }
-  const isWhole = oreTotal(lessOre(asCargo(job.parts), crate.ore)) === 0;
-  return boxDown(crate, { ...crate.label, ...(isWhole && { holds: { kind: job.makes, units: unitsOfParts(job.parts) } }) }, find, over);
+  return boxDown(crate, { ...crate.label, holds: { kind: job.makes, parts: job.parts } }, find, over);
 }
 
 /** Call it off: what it would have been made of is in a crate of whose it is. (Where there is no floor for

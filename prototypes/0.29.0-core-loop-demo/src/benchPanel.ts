@@ -10,7 +10,7 @@ import { boxedName, recipesAt, sourceFor, type AtBench, type BenchKind, type Ben
 import { escapeHtml as esc } from './htmlEscape';
 import { laborMsFor } from './labor';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
-import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
+import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, materialList, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
 import { upper } from './ore';
 
 export interface BenchState {
@@ -146,9 +146,9 @@ export function withHands<B extends ModuleBuild>(build: B, ms: number): B {
 /** 📦 What there is to say of a machine in its box, with what the player can do about it: `why` it stays shut to
  *  them, wherever there may be floor for it, `open` whether it is theirs to open at all, and `sure` that they
  *  pressed once to take it apart. */
-export function boxPart({ kind, units }: { kind: string; units: number }, { why, open, sure }: { why: NotUnpacked | null; open: boolean; sure: boolean }): string {
+export function boxPart({ kind, parts }: { kind: string; parts: Materials }, { why, open, sure }: { why: NotUnpacked | null; open: boolean; sure: boolean }): string {
   return [
-    panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It weighs as much as the ${units} building material${units === 1 ? '' : 's'} that it is made of.`, 'color:#e0e2ee;'),
+    panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It is made of ${materialList(parts)}, and weighs as much.`, 'color:#e0e2ee;'),
     why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton('UNPACK IT HERE', 'unpack'),
     open ? panelChips([panelChip(sure ? 'PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN' : 'TAKE IT APART', 'apart')]) : '',
   ].join('');
