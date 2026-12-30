@@ -8,7 +8,8 @@
 
 import { benchKindOf, callOffMake, materialsAt, mayCallOff, ownMake, startMaking, workOn } from './benchHere';
 import { benchPanelHtml, makeRefusal, withHands, type BenchState } from './benchPanel';
-import { boxedName, type BenchKind } from './benchRecipes';
+import { GROUPS, boxedName, skillAt, type BenchKind, type Group } from './benchRecipes';
+import { isGadget, unitsWords } from './cargo';
 import { boxOf } from './crates';
 import { crateOf } from './cratesDoc';
 import type { FindSpot } from './cratesHere';
@@ -19,6 +20,8 @@ import { makeBuilds, readRoomBuilds } from './moduleBuildDoc';
 import { laborMsFor } from './labor';
 import { levelOf, wayToNext } from './skills';
 import { piecesOf } from './skillsHere';
+import { isMadeTool } from './tools';
+import { toolsHere } from './trunksHere';
 
 export interface BenchUIDeps {
   itemId: string;
@@ -40,10 +43,11 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
   let refused = '';
   let made: BenchState['made'] = null;
   let sure = false;
+  let group: Group = GROUPS[0].group;
   /** What they have in hand, and since when they are at it without a word of that to the room. */
   let hand: { job: string; since: number } | null = null;
-  /** The box that the player's own was to be in. */
-  let box: string | null = null;
+  /** The box that the player's own was to be in, and what that is. */
+  let box: { id: string; makes: string } | null = null;
 
   /** What there is to do for them now: their own, or what they help with. */
   const inHand = () => {
@@ -67,11 +71,13 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
     }
     // What they made is there.
     const own = ownMake(itemId);
-    if (own) box = own.record.box;
+    if (own) box = { id: own.record.box, makes: own.record.makes };
     else if (box) {
-      const crate = crateOf(box);
+      const crate = crateOf(box.id);
       const holds = crate?.stands ? boxOf(crate) : null;
-      if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true };
+      const loose = crate?.stands && isGadget(box.makes) ? crate.ore[box.makes] ?? 0 : 0;
+      if (loose > 0) made = { name: `${unitsWords(box.makes, loose)} ${loose === 1 ? 'is' : 'are'}`, broken: false, loose: true };
+      else if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true, tool: isMadeTool(holds.kind) };
       box = null;
     }
   };
@@ -79,14 +85,15 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
   const panel: LivePanel = {
     html() {
       const now = clock();
-      const pieces = piecesOf('assembly', now);
+      const bench = benchKindOf(itemId) ?? kind;
+      const pieces = piecesOf(skillAt(bench), now);
       const mine = (job: string): number => (hand?.job === job ? now - hand.since : 0);
       const all = makeBuilds(itemId, now).map((one) => withHands(one, mine(jobIdOf(one.record))));
       const own = ownMake(itemId);
       const isOwn = (record: object): boolean => !!own && jobIdOf(own.record) === jobIdOf(record as typeof own.record);
       return benchPanelHtml({
-        bench: benchKindOf(itemId) ?? kind, own: all.find(({ record }) => isOwn(record)) ?? null, others: all.filter(({ record }) => !isOwn(record)), helps,
-        at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
+        bench, group, own: all.find(({ record }) => isOwn(record)) ?? null, others: all.filter(({ record }) => !isOwn(record)), helps,
+        at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, tools: toolsHere(), robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
       });
     },
     async press(what) {
@@ -98,8 +105,10 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       if (verb === 'make') {
         made = null;
         const why = await startMaking(itemId, of, editsRoom);
-        if (why) refused = makeRefusal(why);
+        if (why) refused = makeRefusal(why, kind);
         else helps = null;
+      } else if (verb === 'group') {
+        group = GROUPS.find((one) => one.group === of)?.group ?? group;
       } else if (verb === 'help') {
         write(clock());
         helps = of || null;

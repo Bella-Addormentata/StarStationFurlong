@@ -106,6 +106,8 @@ describe('the scissors', () => {
   it('go straighter the more somebody has sewn', () => {
     const edge = [1, -1, 0.5];
     expect([steadied(edge, 0), steadied(edge, 50), steadied(edge, 100)]).toEqual([[1, -1, 0.5], [0.55, -0.55, 0.28], [0.1, -0.1, 0.05]]);
+    // 🔧 And half as far off with good shears.
+    expect(steadied(edge, 0, 0.5)).toEqual([0.5, -0.5, 0.25]);
     expect([offOf(edge).toFixed(2), offOf([])]).toEqual(['0.83', 0]);
     expect(REACH).toBeGreaterThan(OFF_MOST);
   });

@@ -12,6 +12,12 @@
  * it (boxOf). It goes wherever a crate goes. Unpacked, where the player may edit the room, what it was
  * made of is used up and the machine stands there; taken apart, it is a crate with that in it again.
  *
+ * 🔧 A tool goes from its box into the trunk of a room, whoever's that is, and helps everybody there from then on (tools.ts).
+ *
+ * 🔌 Motors and control boards come out of the player's own crates here, as they are nowhere else, and are in the box of a
+ * machine along with the rest. Those that somebody makes at an ELECTRONICS BENCH are in no box: as they are done, they are in the
+ * crate instead of what they were made of. Whoever's game sees to that writes the same down, so it is so once.
+ *
  * 📈 What a beginner makes may come out broken (skills.ts). Then it stays in its box until somebody repairs
  * it, anywhere: out of the same materials as something is made of.
  *
@@ -22,28 +28,30 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import type { Around } from './armsHere';
 import { settleMoves } from './armsHere';
 import type { ToRepair } from './benchPanel';
-import { benchSteps, boxedName, isBench, recipeFor, recipesAt, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
-import { asCargo, partsIn } from './cargo';
+import { allOf, alsoCargo, asksFor, benchSteps, boxedName, isBench, pieceMade, recipeFor, recipesAt, skillFor, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
+import { GADGETS, asCargo, gadgetsIn, isGadget, partsIn, unitsWords, type Cargo } from './cargo';
 import { managesIt } from './companyStores';
-import { CRATE_LIMIT, boxOf, isCrate, mayOpen, type Crate, type CrateLabel } from './crates';
-import { atOnce, crateCountOf, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
-import { atHand, inTurn, isMine, me, newName, whereToStand, writeMove, type FindSpot, type NotOut } from './cratesHere';
+import { CRATE_LIMIT, berthOf, boxOf, isCrate, madeOf, mayOpen, type Crate, type CrateLabel } from './crates';
+import { atOnce, crateCountOf, crateOf, crates, noteCrateCount, trunkWith, writeCrate } from './cratesDoc';
+import { atHand, inTurn, isMine, me, newName, sendTo, takeAway, whereToStand, writeMove, type FindSpot, type NotOut } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { goesTo } from './freight';
 import { readRoomDims } from './floorPlanDoc';
-import { readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { getIdentityPub } from './keypair';
 import { FABRIC, RUG } from './knit';
-import { anyMaterials, eachKind, jobIdOf, type MakeBuild, type Materials } from './moduleBuild';
+import { jobIdOf, type MakeBuild, type Materials } from './moduleBuild';
 import { buildRoomId, cancelModuleBuild, finishModuleBuild, makeBuilds, readRoomBuilds, repairHere, startMakeBuild, workByHand } from './moduleBuildDoc';
 import { doMoves, lastMove, moveOfOthers } from './movesDoc';
-import { noOre, oreTotal } from './ore';
+import { leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import { exchange, unpackBox, type KnownOfPiece, type Leg } from './orePack';
 import { bayWith } from './racksHere';
 import { ROBOT } from './recipes';
 import { countBuilt, isBroken } from './robotDoc';
-import { lostOf, piecesIn, repairOf } from './skills';
+import { lostOf, piecesIn, repairOf, type Skill } from './skills';
 import { begun, learn, skillLevel, skillLine } from './skillsHere';
+import { isMadeTool, timesWith, type MadeTool } from './tools';
+import { toolsHere, trunkFor } from './trunksHere';
 import { alongOut, noteAtRack, noteGiven } from './warehouseHere';
 
 /** Which bench that is, or null for none, or one that is gone. */
@@ -60,9 +68,11 @@ const ownCrates = (): Crate[] => crates()
   .filter((crate) => crate.stands && isCrate(crate.id) && isMine(crate) && !crate.label.co && !goesTo(crate.label) && !boxOf(crate))
   .sort((a, b) => unitsOfParts(partsIn(a.ore)) - unitsOfParts(partsIn(b.ore)));
 
-/** The building materials that a player can work with here. */
-export const materialsAt = (editsRoom: () => boolean): AtBench =>
-  ({ room: editsRoom() ? atHand({ editsRoom }).spare : null, crates: sumOf(ownCrates().map(({ ore }) => partsIn(ore))) });
+/** What a player can work with here. */
+export function materialsAt(editsRoom: () => boolean): AtBench {
+  const own = ownCrates();
+  return { room: editsRoom() ? atHand({ editsRoom }).spare : null, crates: sumOf(own.map(({ ore }) => partsIn(ore))), gadgets: gadgetsIn(own.reduce((sum, { ore }) => moreOre(sum, ore), noOre())) };
+}
 
 /** 🏭 Which of the player's own crates here takes what they make of ore at a workshop: the fullest with room in it,
  *  on the floor, as a room may ask for a share of what goes into its racks. Or why there is none. */
@@ -73,25 +83,42 @@ export function crateToFill(): Crate | 'none' | 'full' {
 }
 
 /** What comes out of which of these crates for that, or null where there is too little. */
-function outOfCrates(from: readonly Crate[], needs: Materials): Leg[] | null {
+function outOfCrates(from: readonly Crate[], needs: Cargo): Leg[] | null {
   let left = needs;
   const legs = from.flatMap(({ id, label, ore }): Leg[] => {
-    const has = partsIn(ore);
-    const some = eachKind((kind) => Math.min(left[kind], has[kind]));
-    if (!anyMaterials(some)) return [];
-    const was = left;
-    left = eachKind((kind) => was[kind] - some[kind]);
-    return [{ id, label, way: 'out', what: asCargo(some), known: (pack) => crateCountOf(id, pack), along: alongOut(id, asCargo(some)) }];
+    const some: Cargo = leastOre(left, ore);
+    if (oreTotal(some) === 0) return [];
+    left = lessOre(left, some);
+    return [{ id, label, way: 'out', what: some, known: (pack) => crateCountOf(id, pack), along: alongOut(id, some) }];
   });
-  return anyMaterials(left) ? null : legs;
+  return oreTotal(left) > 0 ? null : legs;
+}
+
+/** That comes out of these crates into this one, and `also` is so then. False when it can't be kept. */
+function moveInto(box: Pick<Crate, 'id' | 'label'>, legs: readonly Leg[], what: Cargo, also: () => void): boolean {
+  const done = exchange([...legs, { ...box, way: 'in', what, known: (pack) => crateCountOf(box.id, pack) }], buildRoomId());
+  if (!done) return false;
+  atOnce(() => {
+    tookOut(legs);
+    also();
+    noteGiven(done.pack, done.all);
+  });
+  return true;
+}
+/** 🏬 The racks that some of these are in hear of it. */
+function tookOut(legs: readonly Leg[]): void {
+  for (const { id, what } of legs) {
+    const bay = bayWith(id);
+    if (bay) noteAtRack(bay, { did: 'out', crate: id, what });
+  }
 }
 
 // ── Making it ────────────────────────────────────────────────────────────────
 
 /** Why nothing was begun: the room is still on its way, or is none, the bench is gone, or doesn't make
- *  that, the player is making something at it already, there is too little to make it of, the room has
+ *  that, the player is making something at it already, there is too little to make it of, 🔧 or no tool for it, the room has
  *  more building records than anybody can read, or the pack can't be kept. */
-export type NotMade = 'coming' | 'gone' | 'busy' | 'lacks' | 'records' | 'unsaved';
+export type NotMade = 'coming' | 'gone' | 'busy' | 'lacks' | 'no tool' | 'records' | 'unsaved';
 
 /** What the player makes at this bench just now, or null. */
 export const ownMake = (bench: string) => makeBuilds(bench).find(({ record }) => record.by.key === getIdentityPub()) ?? null;
@@ -106,30 +133,29 @@ export async function startMaking(bench: string, makes: string, editsRoom: () =>
     if (ownMake(bench)) return 'busy';
     const source = sourceFor(recipe, materialsAt(editsRoom));
     if (!source) return 'lacks';
+    const [tools, asks] = [toolsHere(), asksFor(kind, recipe)];
+    if (timesWith(tools, asks) === null) return 'no tool';
     const box = { id: newName(), label: { by: me(), at: now, opens: [] } satisfies CrateLabel };
+    const { also } = recipe;
     const begin = (): void => {
       writeCrate(box.id, box.label);
-      const { hours, broken } = begun(recipe);
+      const { hours, ...comes } = begun(recipe, tools, asks);
       startMakeBuild({
         kind: 'make', roomId: buildRoomId(), name: recipe.name, dims: readRoomDims(), steps: benchSteps({ hours }), bench, box: box.id, makes: recipe.makes, parts: recipe.needs,
-        ...(broken && { broken }), by: me(),
+        ...(also && { also }), ...comes, by: me(),
       }, now);
     };
-    const what = asCargo(recipe.needs);
-    if (source === 'room') return writeMove(box, 'in', what, { parts: true, also: begin }) ? null : 'unsaved';
-    const legs = outOfCrates(ownCrates(), recipe.needs);
-    if (!legs) return 'lacks';
-    const done = exchange([...legs, { ...box, way: 'in', what, known: (pack) => crateCountOf(box.id, pack) }], buildRoomId());
-    if (!done) return 'unsaved';
-    atOnce(() => {
-      for (const { id, what: took } of legs) {
-        const bay = bayWith(id);
-        if (bay) noteAtRack(bay, { did: 'out', crate: id, what: took });
-      }
-      begin();
-      noteGiven(done.pack, done.all);
-    });
-    return null;
+    if (source === 'crates') {
+      const legs = outOfCrates(ownCrates(), allOf(recipe));
+      return !legs ? 'lacks' : moveInto(box, legs, allOf(recipe), begin) ? null : 'unsaved';
+    }
+    // 🔌 (What the room has none of goes in first: whatever comes in between, that is in a crate of theirs.)
+    if (also) {
+      const legs = outOfCrates(ownCrates(), alsoCargo(also));
+      if (!legs) return 'lacks';
+      if (!moveInto(box, legs, alsoCargo(also), () => writeCrate(box.id, box.label))) return 'unsaved';
+    }
+    return writeMove(box, 'in', asCargo(recipe.needs), { parts: true, also: begin }) ? null : 'unsaved';
   });
 }
 
@@ -164,7 +190,14 @@ export function endMake(job: MakeBuild, find: FindSpot): string | null {
     over();
     return null;
   }
-  return boxDown(crate, { ...crate.label, holds: { kind: job.makes, parts: job.parts, ...(job.broken && { broken: true }) } }, find, over);
+  const { makes, parts, also, gives, broken } = job;
+  const label: CrateLabel = { ...crate.label, holds: { kind: makes, parts, ...(also && { goods: alsoCargo(also) }), ...(broken && { broken: true }) } };
+  if (!isGadget(makes)) return boxDown(crate, label, find, over);
+  // 🔌 (Counted as by the bench itself, so that it is once, however many games write it down.)
+  return boxDown(crate, label, find, () => {
+    noteCrateCount(crate.id, 'bench', { in: { ...noOre(), [makes]: gives ?? 1 }, out: asCargo(parts) });
+    over();
+  });
 }
 
 /** Call it off: what it would have been made of is in a crate of whose it is. (Where there is no floor for
@@ -179,8 +212,9 @@ export function callOffMake(job: MakeBuild, find: FindSpot): void {
 
 /** Why a box stays shut: the room is still on its way, it is not there any more, it is not the player's to
  *  open, 📈 what is in it has to be repaired first, or the room is not theirs to furnish, only a later game knows what is in it, the route of the ship around
- *  it lets no such thing aboard, there is no floor for it, or the pack can't be kept. */
-export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'unsaved';
+ *  it lets no such thing aboard, there is no floor for it, 🔧 no trunk for it, or a tool like it in there already, or the pack
+ *  can't be kept. */
+export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'no trunk' | 'have' | 'unsaved';
 
 /** May the player open this one, whatever is in it? */
 const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
@@ -193,12 +227,16 @@ export function whyShut(crate: Crate | undefined, { editsRoom, barred }: Pick<Ar
   const makes = comesOut(holds);
   if (!makes) return 'unknown';
   if (holds.broken) return 'broken';
+  if (isMadeTool(makes)) return notInto(trunkFor(makes));
   if (!editsRoom()) return 'not yours';
   return barred(makes) ? 'route' : null;
 }
 
-/** What stands there once a box is unpacked, 🧶 or lies there: a roll of fabric is a rug then. */
-const comesOut = ({ kind, knit }: NonNullable<CrateLabel['holds']>): FurnitureKind | undefined => (kind === FABRIC ? knit && RUG : recipeFor(kind)?.makes);
+const notInto = (trunk: string | null): 'no trunk' | 'have' | null => (trunk === null ? 'no trunk' : trunk === 'have' ? trunk : null);
+
+/** What stands there once a box is unpacked, 🧶 or lies there: a roll of fabric is a rug then. 🔧 Or which tool is in the
+ *  trunk. */
+const comesOut = ({ kind, knit }: NonNullable<CrateLabel['holds']>): FurnitureKind | MadeTool | undefined => (kind === FABRIC ? knit && RUG : isMadeTool(kind) ? kind : pieceMade(kind));
 
 /** What the piece is called that comes out of a box: the same in every game, so that two who unpack it at the
  *  same time have one machine and not two. (A crate may be used again, but not with the same `at`.) */
@@ -206,9 +244,15 @@ export const pieceOf = ({ id, label }: Pick<Crate, 'id' | 'label'>, kind: Furnit
 
 const known = (id: string) => (pack: string): KnownOfPiece => ({ last: lastMove(pack), after: moveOfOthers(id, pack), count: crateCountOf(id, pack) });
 
-/** Unpack it: the machine stands near the player. Which piece that is, or why not. `still`: do they want it
+/** What came out of a box: which piece that is, 🔧 or in the box of which crate the tool still is. */
+export interface Unpacked {
+  id: string;
+  kind: FurnitureKind | MadeTool;
+}
+
+/** Unpack it: the machine stands near the player, 🔧 or the tool is in the trunk. What that is, or why not. `still`: do they want it
  *  even as their turn comes? */
-export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'editsRoom' | 'barred'>, still = (): boolean => true): Promise<{ id: string; kind: FurnitureKind } | NotUnpacked> {
+export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'editsRoom' | 'barred'>, still = (): boolean => true): Promise<Unpacked | NotUnpacked> {
   return inTurn(() => {
     settleMoves();
     const crate = crateOf(id);
@@ -216,6 +260,7 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
     if (why || !crate) return why ?? 'gone';
     const kind = comesOut(boxOf(crate)!)!;
     if (kind === RUG) return layOut(crate, find);
+    if (isMadeTool(kind)) return stow(crate, kind);
     const piece = pieceOf(crate, kind);
     if (readAllFurniture().has(piece)) return 'gone';
     const spot = find({ id: piece, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
@@ -234,7 +279,7 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
 
 /** 🧶 A roll of fabric is laid out as a rug. That goes by the same name, and is still made of all that is in the roll: so
  *  put out again (cratesHere.ts putOutAgain) it is the roll in its box once more. */
-function layOut({ id, ore }: Crate, find: FindSpot): { id: string; kind: FurnitureKind } | NotUnpacked {
+function layOut({ id, ore }: Crate, find: FindSpot): Unpacked | NotUnpacked {
   const rug: FurnitureItem = { id, kind: RUG, pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(rug);
   if (!spot) return 'no floor';
@@ -244,6 +289,35 @@ function layOut({ id, ore }: Crate, find: FindSpot): { id: string; kind: Furnitu
     if (bay) noteAtRack(bay, { did: 'took', crate: id, what: ore });
   });
   return { id, kind: RUG };
+}
+
+/** 🔧 A tool goes into the trunk, for everybody in the room: its crate stands nowhere from then on, and says in which trunk
+ *  it is. */
+function stow({ id, ore }: Crate, kind: MadeTool): Unpacked | NotUnpacked {
+  if (!roomStateHere()) return 'coming';
+  const trunk = trunkFor(kind);
+  const why = notInto(trunk);
+  if (why) return why;
+  // (It goes nowhere else any more.)
+  sendTo(id, null);
+  const bay = bayWith(id);
+  atOnce(() => {
+    writeCrate(id, { ...crateOf(id)!.label, berth: berthOf(trunk!, 0) });
+    deleteFurnitureItem(id);
+    if (bay) noteAtRack(bay, { did: 'took', crate: id, what: ore });
+  });
+  return { id, kind };
+}
+
+/** May the player take a tool out of the trunk? Who could open its box, and who may edit the room. */
+export const mayTakeTool = (crate: Crate, editsRoom: boolean): boolean => editsRoom || isTheirs(crate);
+
+/** Take it out again, in its box. Why it stays, or null. */
+export function takeToolOut(id: string, find: FindSpot, editsRoom: boolean): string | null {
+  const crate = crateOf(id);
+  if (!crate || trunkWith(crate) === null || !mayTakeTool(crate, editsRoom)) return 'somebody was quicker';
+  const { berth: _, ...label } = crate.label;
+  return boxDown(crate, label, find, () => {})?.replace('the bench', 'the trunk') ?? null;
 }
 
 // ── 📈 Repairing it ──────────────────────────────────────────────────────────
@@ -277,7 +351,7 @@ export async function repairBox(id: string, editsRoom: () => boolean): Promise<N
     const label: CrateLabel = { ...crate.label, holds: whole };
     if (source === 'room') {
       if (repairHere(id, needs, () => writeCrate(id, label))) return 'lacks';
-    } else if (!useUp(outOfCrates(ownCrates(), needs)!, needs, () => writeCrate(id, label))) return 'unsaved';
+    } else if (!useUp(outOfCrates(ownCrates(), asCargo(needs))!, needs, () => writeCrate(id, label))) return 'unsaved';
     learn('assembly', piecesIn(needs), recipeFor(holds.kind)!.teaches);
     return null;
   });
@@ -288,10 +362,7 @@ function useUp(legs: readonly Leg[], what: Materials, also: () => void): boolean
   const done = exchange(legs, buildRoomId(), asCargo(what));
   if (!done) return false;
   atOnce(() => {
-    for (const { id, what: took } of legs) {
-      const bay = bayWith(id);
-      if (bay) noteAtRack(bay, { did: 'out', crate: id, what: took });
-    }
+    tookOut(legs);
     also();
     noteGiven(done.pack, done.all);
   });
@@ -321,6 +392,9 @@ export async function takeApartBox(id: string): Promise<NotUnpacked | null> {
 /** What the player is making in this room, by the box that it will be in. */
 let own: { room: string; makes: ReadonlyMap<string, string> } = { room: '', makes: new Map() };
 
+/** 🔌 Where motors and control boards are, and what for. */
+const LIE_THERE = 'They are in a crate of yours here: a WORKBENCH in the same room takes them out of that, or you sell them on the MARKET.';
+
 /** What the player hears of what they had made here: each thing once, as its box stands there. Looked at once a
  *  second (main.ts tellWhatIsNew). */
 export function tendMakes(): string[] {
@@ -331,11 +405,28 @@ export function tendMakes(): string[] {
   own = { room, makes: now };
   return [...was].filter(([box]) => !now.has(box)).flatMap(([box, makes]) => {
     const crate = crateOf(box);
+    if (isGadget(makes)) return crate?.stands && crate.ore[makes] ? [`🔌 You made ${unitsWords(makes, crate.ore[makes])}. ${LIE_THERE}`] : [];
     const holds = crate?.stands ? boxOf(crate) : null;
     if (!holds) return [];
     return [holds.broken ? `🛠️ You made ${boxedName(makes)}, and it came out broken. It is in its box beside the bench, and can be repaired there.`
+      : isMadeTool(makes) ? `🔧 You made ${boxedName(makes)}. It is in its box beside the bench: put it in the trunk from there, or carry it to the room where it is to help.`
       : `🛠️ You made ${boxedName(makes)}. It is in its box beside the bench: unpack it there, or carry it to where it is to stand.`];
   });
+}
+
+/** 🔌 Two motors more are no reason for one more crate on the floor: what they had made goes into the crate of theirs that has only
+ *  such things in it, where there is one on the floor that nobody else opens and that has room for it, and the one that it came in is put
+ *  away. Whether that was so. */
+export async function putTogether(id: string): Promise<boolean> {
+  const plain = ({ id: one, ore, label: { opens } }: Crate): boolean => !bayWith(one) && opens !== 'all' && opens.length === 0 && oreTotal(ore) > 0 && GADGETS.reduce((sum, { kind }) => sum + (ore[kind] ?? 0), 0) === oreTotal(ore);
+  return (await inTurn((): boolean => {
+    const all = ownCrates().filter(plain);
+    const from = all.find((one) => one.id === id);
+    if (!from) return false;
+    const into = all.filter((one) => one !== from && oreTotal(one.ore) + oreTotal(from.ore) <= CRATE_LIMIT).sort((a, b) => oreTotal(b.ore) - oreTotal(a.ore))[0];
+    const legs = into && outOfCrates([from], from.ore);
+    return !!legs && moveInto(into, legs, from.ore, () => {}) && (takeAway(id, false), true);
+  })) === true;
 }
 
 /** 📈 What the player had made here counts for their skill as they see it: the boxes that they find, and the robots that
@@ -344,17 +435,25 @@ export function tendMakes(): string[] {
 export function tendSkills(): string[] {
   if (!roomStateHere() || buildRoomId() === '') return [];
   const mine = getIdentityPub();
-  let better: number | null = null;
+  const better = new Map<Skill, number>();
+  const learns = (skill: Skill, pieces: number, teaches: number): void => {
+    const level = learn(skill, pieces, teaches);
+    if (level !== null) better.set(skill, level);
+  };
   for (const crate of crates()) {
-    const holds = crate.stands && crate.label.by.key === mine ? boxOf(crate) : null;
+    if (crate.label.by.key !== mine || !(crate.stands || trunkWith(crate) !== null)) continue;
+    const { holds: said, ...label } = crate.label;
+    // (🔌 A crate with motors in it is one like any other from then on.)
+    const holds = said && isGadget(said.kind) ? said : boxOf(crate);
     if (!holds || holds.counted || holds.knit) continue;
-    writeCrate(crate.id, { ...crate.label, holds: { ...holds, counted: true } });
-    better = learn('assembly', piecesIn(holds.parts), recipeFor(holds.kind)?.teaches ?? 0) ?? better;
+    writeCrate(crate.id, isGadget(holds.kind) ? label : { ...label, holds: { ...holds, counted: true } });
+    if (isGadget(holds.kind)) void putTogether(crate.id);
+    learns(skillFor(holds.kind), oreTotal(madeOf(holds)), recipeFor(holds.kind)?.teaches ?? 0);
   }
   const built = countBuilt(mine);
-  for (const { took } of built) better = learn('assembly', piecesIn(took), ROBOT.teaches) ?? better;
+  for (const { took } of built) learns('assembly', piecesIn(took), ROBOT.teaches);
   return [
     ...built.filter(isBroken).map(() => '🔧 The robot that you had built came out broken. It can be repaired at its charging dock.'),
-    ...(better === null ? [] : [`${skillLine('assembly', better)}: you learned from what you made.`]),
+    ...[...better].map(([skill, level]) => `${skillLine(skill, level)}: you learned from what you made.`),
   ];
 }

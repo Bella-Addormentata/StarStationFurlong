@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { cratePanelHtml, crateTitle, leftForYou, moveRefusal, opensLine, plateWords } from './cratePanel';
 import type { CrateState, Sending } from './cratePanel';
-import type { Cargo } from './cargo';
+import { NO_GADGETS, type Cargo } from './cargo';
 import { MAX_NAMED } from './crates';
 import type { Crate, CrateLabel, Place } from './crates';
 import type { Asked } from './deliverHere';
@@ -124,7 +124,7 @@ describe('🛠️ the box of a machine', () => {
 
   it('📈 is repaired first if it came out broken, by whoever it is let to', () => {
     const crate = boxed([], { holds: { kind: 'workbench', parts, broken: true } });
-    const repair = { needs: mats({ beam: 1, plate: 1 }), at: { room: mats({ beam: 3, plate: 3 }), crates: noMaterials() }, asks: 40, level: 2 };
+    const repair = { needs: mats({ beam: 1, plate: 1 }), at: { room: mats({ beam: 3, plate: 3 }), crates: noMaterials(), gadgets: NO_GADGETS }, asks: 40, level: 2 };
     const state: Partial<CrateState> = { crate, unpacks: { why: 'broken', sure: false, repair } };
     expect([buttons(state).slice(0, 2), words(state).includes('WHO CAN REPAIR IT, beside you?'), words(state).includes('UNPACK')]).toEqual([['repair', 'apart'], true, false]);
     expect(words({ crate: boxed(), unpacks: { why: null, sure: false, repair: null, whole: true } })).toContain('✅ It is whole again. 🛠️ A workbench , in its box.');

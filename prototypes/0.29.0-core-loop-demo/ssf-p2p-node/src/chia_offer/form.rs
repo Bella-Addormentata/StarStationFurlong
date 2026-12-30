@@ -15,11 +15,11 @@ use chia_protocol::{Bytes, Bytes32, Coin, CoinSpend, SpendBundle};
 use chia_puzzle_types::offer::{NotarizedPayment, Payment};
 use chia_puzzle_types::{DeriveSynthetic, LineageProof, Memos};
 use chia_sdk_driver::{
-    Action, AssetInfo, Cat, CatAssetInfo, CatInfo, Id, Layer, Offer, Outputs, Puzzle, Relation, RequestedPayments, SpendContext,
+    Action, AssetInfo, Cat, CatAssetInfo, CatInfo, CatLayer, Id, Layer, Offer, Outputs, Puzzle, Relation, RequestedPayments, SpendContext,
     Spends, StandardLayer, MIN_FEE_PER_COST,
 };
 use chia_sdk_types::{Condition, Conditions};
-use clvm_traits::{FromClvm, MatchByte};
+use clvm_traits::{FromClvm, MatchByte, ToClvm};
 use clvmr::{Allocator, NodePtr};
 use sha2::{Digest, Sha256};
 
@@ -467,31 +467,58 @@ fn signed_for(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<NodePtr> {
 }
 
 /// A spend of a plain wallet's coin.
-pub(super) struct Plain {
+pub(crate) struct Plain {
     /// Which units the coin is, None for test coins, …
-    of: Option<CatInfo>,
+    pub(crate) of: Option<CatInfo>,
     /// …the address that it belongs to…
     pub(super) home: Bytes32,
     /// …and what its owner signed: the puzzle that says what becomes of it,
     /// not run.
-    pub(super) signed: NodePtr,
+    pub(crate) signed: NodePtr,
 }
 
 /// `spend`, of test coins or of units, as it is read. One of any other form is
 /// refused.
-pub(super) fn plain_spend(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<Plain> {
+///
+/// Whoever puts a trade together writes what all the coins in it are told,
+/// those of the other side as well, and a signature is for one thing in there
+/// alone. So nothing else is read here than what the puzzles look at: in every
+/// other place the chain takes anything, and somebody may have written it so
+/// that the other side cannot read what became of their coins.
+pub(crate) fn plain_spend(ctx: &mut SpendContext, spend: &CoinSpend) -> Result<Plain> {
     let odd = || anyhow!("it is not made out of a plain wallet");
-    let (reveal, solution) = (ctx.alloc(&spend.puzzle_reveal).map_err(|_| odd())?, ctx.alloc(&spend.solution).map_err(|_| odd())?);
+    let (reveal, told) = (ctx.alloc(&spend.puzzle_reveal).map_err(|_| odd())?, ctx.alloc(&spend.solution).map_err(|_| odd())?);
     let puzzle = Puzzle::parse(ctx, reveal);
     ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == spend.coin.puzzle_hash, "it spends a coin that is another");
-    let (of, inner, solution) = match Cat::parse(ctx, spend.coin, puzzle, solution).map_err(|_| odd())? {
-        Some(unit) => (Some(unit.cat.info), unit.p2_puzzle, unit.p2_solution),
-        None => (None, puzzle, solution),
+    let (of, inner, told) = match CatInfo::parse(ctx, puzzle).map_err(|_| odd())? {
+        Some((units, inner)) => {
+            let inner = inner.ok_or_else(|| anyhow!("its units can be taken back by whoever made them"))?;
+            let (told, _) = <(NodePtr, NodePtr)>::from_clvm(&**ctx, told).map_err(|_| odd())?;
+            (Some(units), inner, told)
+        }
+        None => (None, puzzle, told),
     };
     StandardLayer::parse_puzzle(ctx, inner).map_err(|_| odd())?.ok_or_else(odd)?;
-    let solution = StandardLayer::parse_solution(ctx, solution).map_err(|_| odd())?;
-    ensure!(solution.original_public_key.is_none(), odd());
-    Ok(Plain { of, home: inner.curried_puzzle_hash().into(), signed: solution.delegated_puzzle })
+    // (Something in the first place would be the key for a puzzle that is
+    // hidden in the wallet's own, and then nobody signed.)
+    let ((), (signed, _)) = <((), (NodePtr, NodePtr))>::from_clvm(&**ctx, told).map_err(|_| odd())?;
+    Ok(Plain { of, home: inner.curried_puzzle_hash().into(), signed })
+}
+
+/// `coin`, whose spend this is, as the units of `asset` that it was, if it was
+/// some. Then all that came out of it are such units as well: their puzzle sees
+/// to that. (It is not run, and what it was told is not read, see
+/// [`plain_spend`]. Its hash is in the coin's id, and that id in those of the
+/// coins that came out of it.) `Err` for the spend of another coin.
+pub(crate) fn units_of(coin: Coin, spend: &PuzzleAndSolution, asset: Bytes32) -> Result<Option<Cat>> {
+    let mut allocator = Allocator::new();
+    let reveal = spend.puzzle_reveal.to_clvm(&mut allocator)?;
+    let puzzle = Puzzle::parse(&allocator, reveal);
+    ensure!(Bytes32::from(puzzle.curried_puzzle_hash()) == coin.puzzle_hash, "the chain gave the spend of another coin");
+    let units = CatLayer::<Puzzle>::parse_puzzle(&allocator, puzzle).ok().flatten().filter(|units| units.asset_id == asset);
+    // (Where they can be taken back by whoever made them, that is a part of
+    // the inner puzzle here.)
+    Ok(units.map(|units| Cat::new(coin, None, CatInfo::new(asset, None, units.inner_puzzle.curried_puzzle_hash().into()))))
 }
 
 /// What a coin has written on it.

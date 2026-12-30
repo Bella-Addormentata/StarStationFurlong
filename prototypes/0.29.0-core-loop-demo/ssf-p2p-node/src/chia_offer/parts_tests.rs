@@ -669,7 +669,7 @@ async fn a_false_lot_is_refused_before_anything_is_sent() {
         ("nobody signed it", tampered(&honest, |b| b.aggregated_signature = Default::default()), "it cannot be taken"),
         ("somebody else signed it", tampered(&honest, |b| b.aggregated_signature = other_signature), "it cannot be taken"),
         ("its units come from nowhere", ghost.text_of(SpendBundle::new(ghost.spends().0, draft().signed().aggregated_signature)), "it cannot be read"),
-        ("whoever made its units can take them back", Draft::new(&ann, &on_a_string, 20, ends).text(), "it does not give plain units"),
+        ("whoever made its units can take them back", Draft::new(&ann, &on_a_string, 20, ends).text(), "its units can be taken back by whoever made them"),
         ("it asks for units", signs(|i| i.requested_asset = PartialOfferAsset::Cat { asset_id: Bytes32::new([9; 32]), hidden_puzzle_hash: None }), "it does not ask for test coins"),
         ("it asks for a fee of its own", signs(|i| i.required_fee = Some(1)), "it asks for a fee of its own"),
         ("it has no end", signs(|i| i.expiration = None), "it has no end"),

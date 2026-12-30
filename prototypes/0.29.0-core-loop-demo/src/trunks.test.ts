@@ -13,7 +13,7 @@ const tray = (over: Partial<TrayState> = {}, ore = noOre(), opens: CrateLabel['o
   const crate: Crate = { id: 'trunk-a', label: { by: THE_ROOM, at: 0, opens, berth: 'trunk:0' }, ore, owes: noOre(), stands: true };
   return { crate, me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 10, refused: '', lets: false, people: [bo], ...over };
 };
-const state = (over: Partial<TrunkState> = {}): TrunkState => ({ things: asThings(undefined), at: -1, wears: 'default', tray: tray(), ...over });
+const state = (over: Partial<TrunkState> = {}): TrunkState => ({ things: asThings(undefined), made: [], stays: '', at: -1, wears: 'default', tray: tray(), ...over });
 const words = (over?: Partial<TrunkState>): string => trunkPanelHtml(state(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<TrunkState>): string[] => [...trunkPanelHtml(state(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 const things = ['thing:0', 'thing:1', 'thing:2', 'thing:8', 'thing:9', 'thing:10', 'thing:11'];
@@ -29,13 +29,25 @@ describe('🧰 the panel of a trunk', () => {
   });
 
   it('shows a tool closer, and an outfit to put on, or that it is on', () => {
-    expect(words({ at: 1 })).toContain('🥽 HULL SCANNER · Reads micro-fractures through 40cm of plating. Battery at 62%. IT IS EMPTY');
+    expect(words({ at: 1 })).toContain('🥽 HULL SCANNER · Reads micro-fractures through 40cm of plating. Battery at 62%. 🔧 What is made at an ELECTRONICS BENCH takes one. IT IS EMPTY');
     expect(words({ at: 10 })).toContain('🥽 EMBER FLIGHTCREW · Deep-red flight-deck fur and a knitted scarf. Smells of ozone. PUT IT ON IT IS EMPTY');
     expect([buttons({ at: 1 }), buttons({ at: 10 }), buttons({ at: 10, wears: 'ember' })]).toEqual([things, [...things, 'wear'], things]);
     expect(words({ at: 10, wears: 'ember' })).toContain('Smells of ozone. You are wearing it. IT IS EMPTY');
     // (The one that is looked at is lit, and it may be an empty slot by now.)
     expect(trunkPanelHtml(state({ at: 10 })).match(/data-press="([^"]*)" aria-pressed="true"/g)).toEqual(['data-press="thing:10" aria-pressed="true"']);
     expect(words({ at: 5 })).toBe(words());
+  });
+
+  it('🔧 has the tools that players made beside those, to take out again for who may', () => {
+    const made = [{ id: 'crate-a', kind: 'driver' as const, by: 'Bo <b>', takes: true }, { id: 'crate-b', kind: 'shears' as const, by: 'Ann', takes: false }];
+    expect([words({ made }).includes('TOOLS 🔧 📡 🛠️ ⚡ ✂️ OUTFITS'), buttons({ made }).slice(0, 5)]).toEqual([true, ['thing:0', 'thing:1', 'thing:2', 'made:crate-a', 'made:crate-b']]);
+    const at = { made, at: 'crate-a' };
+    expect(words(at)).toContain('POWERED DRIVER · Two speeds: loud, and through the wall. 🔧 Machines and robots are done a third sooner with it. It does what the hex wrench does, too. Made by Bo &lt;b&gt;. TAKE IT OUT, IN ITS BOX IT IS EMPTY');
+    expect([buttons(at).includes('out-of'), buttons({ made, at: 'crate-b' }).includes('out-of')]).toEqual([true, false]);
+    expect(words({ ...at, stays: 'there is no free floor near the trunk' })).toContain('It can’t be taken out now: there is no free floor near the trunk.');
+    expect(trunkPanelHtml(state(at)).match(/data-press="([^"]*)" aria-pressed="true"/g)).toEqual(['data-press="made:crate-a" aria-pressed="true"']);
+    // (Somebody else has taken it out by now.)
+    expect(words({ at: 'crate-c', made: [] })).toBe(words());
   });
 
   it('moves ore and ice, and says whose the player can take out', () => {

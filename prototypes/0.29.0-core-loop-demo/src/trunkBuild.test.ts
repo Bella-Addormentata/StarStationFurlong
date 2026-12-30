@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { CRATE_LIMIT } from './crates';
 import { FURNITURE_DEFS, buildItemGroup, disposeItemGroup } from './furniture';
 import { oreInfo, oreOf } from './ore';
+import { MADE_TOOLS } from './tools';
 import { TRAY, showTrunk } from './trunkBuild';
 
 beforeAll(() => {
@@ -72,6 +73,10 @@ describe('🧰 what is to be seen in a trunk', () => {
     let hidden: THREE.Object3D | undefined;
     trunk.traverse((part) => { if (part.name === 'trunkLid') hidden = part; });
     hidden!.removeFromParent(); // it is open
+    // 🔧 (A ray does not see that a tool which is not there is hidden.)
+    const away: THREE.Object3D[] = [];
+    trunk.traverse((part) => { if (part.userData.madeTool) away.push(part); });
+    for (const tool of away) tool.removeFromParent();
     const seen = (units: number): number => {
       showTrunk(trunk, oreOf({ iron: units }));
       const from = new THREE.Vector3(eye.x, eye.y, eye.z);
@@ -84,6 +89,23 @@ describe('🧰 what is to be seen in a trunk', () => {
     expect([seen(1), seen(9)]).toEqual([1, 9]);
     // (Those on top hide some of those below them.)
     for (const units of [18, 27, 36, 45, 50]) expect(seen(units)).toBeGreaterThanOrEqual(17);
+    // 🔧 And three tools of players' hide no more than two of the first nine.
+    trunk.add(...away);
+    trunk.updateMatrixWorld(true);
+    expect(seen(9)).toBeGreaterThanOrEqual(7);
+  });
+
+  it('🔧 is a tool that a player made only while that is in there, on the tray and under the lid', () => {
+    const { trunk } = build();
+    const made = (): THREE.Object3D[] => { const all: THREE.Object3D[] = []; trunk.traverse((part) => { if (part.userData.madeTool) all.push(part); }); return all; };
+    expect([made().map(({ userData }) => userData.madeTool).sort(), made().filter(({ visible }) => visible)]).toEqual([[...MADE_TOOLS].sort(), []]);
+    showTrunk(trunk, oreOf({ iron: 1 }), ['shears']);
+    expect(made().filter(({ visible }) => visible).map(({ userData }) => userData.madeTool)).toEqual(['shears']);
+    for (const box of made().map((one) => new THREE.Box3().setFromObject(one))) {
+      expect([box.min.y > 0.36, box.max.y < TRAY.top - 0.05, Math.max(-box.min.x, box.max.x) < TRAY.x, box.min.z > TRAY.front, box.max.z < 0.25]).toEqual([true, true, true, true, true]);
+    }
+    showTrunk(trunk);
+    expect(made().some(({ visible }) => visible)).toBe(false);
   });
 
   it('lets go of what it drew with', () => {

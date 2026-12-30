@@ -20,7 +20,7 @@
  * Pure: no DOM, no docs. Pinned by arms.test.ts.
  */
 
-import { boxedName, recipeFor } from './benchRecipes';
+import { boxedName, pieceMade } from './benchRecipes';
 import { CRATE_LIMIT, MOST_CRATED, asCrateLabel, boxOf } from './crates';
 import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
@@ -48,7 +48,7 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'casino-booth': 'a booth', 'sun-lounger': 'a sun lounger', 'bunk-bed': 'a bunk bed', 'cake-table': 'a cake table', 'tiki-back-bar': 'a bar shelf',
   'map-table': 'a map table', 'game-table': 'a game table', 'air-hockey-table': 'an air hockey table', 'computer-desk': 'a computer desk', 'tv-stand': 'a TV',
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
-  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop', workbench: 'a workbench', 'knitting-machine': 'a knitting machine', 'sewing-bench': 'a sewing bench', 'fabric-cutter': 'a fabric cutter',
+  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop', workbench: 'a workbench', 'electronics-bench': 'an electronics bench', 'knitting-machine': 'a knitting machine', 'sewing-bench': 'a sewing bench', 'fabric-cutter': 'a fabric cutter',
   'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
   'machine-rack': 'a machine rack', 'gas-can': 'a gas can', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
   'fuel-cell-full': 'a full-size fuel cell',
@@ -120,7 +120,7 @@ export function armsWords({ kind, crate }: Held): string {
 const isName = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isKind = (v: unknown): v is FurnitureKind => typeof v === 'string' && isLiftable(v as FurnitureKind);
 /** …or that somebody sets down: a jack, too, 🛠️ and what comes out of a box, which a jack may not lift. */
-const isPut = (v: unknown): v is FurnitureKind => isKind(v) || v === JACK || (typeof v === 'string' && recipeFor(v) !== undefined);
+const isPut = (v: unknown): v is FurnitureKind => isKind(v) || v === JACK || (typeof v === 'string' && pieceMade(v) !== undefined);
 const isPlace = (v: unknown): v is number => Number.isFinite(v) && Math.abs(v as number) < 1000;
 
 /** A piece, as others write it down, but for a jack. */

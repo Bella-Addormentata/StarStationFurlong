@@ -4,6 +4,10 @@
  * and go to whichever room the crate is emptied in. Those are never in a pack: who wants them
  * somewhere else takes the crate there.
  *
+ * 🔌 And motors and control boards, which an ELECTRONICS BENCH makes (benchRecipes.ts). Those are in crates alone,
+ * neither in a pack nor among a room's building materials: they go from one crate into another as they are sold, and
+ * into the box of a machine as it is made.
+ *
  * All of it is counted alike, a unit each. A building material takes two or three units of
  * ore (workshop.ts), so whoever makes them first has fewer crates to haul.
  *
@@ -19,16 +23,20 @@ import type { OreCount, OreKind } from './ore';
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
-export type CargoKind = OreKind | PartKind;
+/** 🔌 What goes into the harder machines, beside building materials. */
+export type GadgetKind = 'motor' | 'board';
+export type CargoKind = OreKind | PartKind | GadgetKind;
 
 /** A count of what is in a crate: of every ore, and of the building materials that there are. 🛢️ Or
  *  of what is in a gas can (gasCan.ts), into which nothing of that ever goes. */
-export type Cargo = OreCount & { [kind in PartKind | Fluid]?: number };
+export type Cargo = OreCount & { [kind in PartKind | GadgetKind | Fluid]?: number };
 
 export interface CargoInfo {
   kind: CargoKind;
   /** Which building material it is, if it is one. */
   part?: MaterialKind;
+  /** 🔌 Is it nowhere but in crates? */
+  gadget?: true;
   /** One of it, and more. */
   one: string;
   many: string;
@@ -43,9 +51,16 @@ const PARTS: Record<MaterialKind, { kind: PartKind; css: string }> = {
   copper: { kind: 'pipe', css: '#e79a72' },
 };
 
+export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind }> = [
+  { kind: 'motor', gadget: true, one: 'motor', many: 'motors', css: '#9fb7ff' },
+  { kind: 'board', gadget: true, one: 'control board', many: 'control boards', css: '#7fe0a0' },
+];
+export const isGadget = (kind: unknown): kind is GadgetKind => GADGETS.some((one) => one.kind === kind);
+
 export const CARGO: readonly CargoInfo[] = [
   ...ORES.map(({ kind, name, css }) => ({ kind, one: name, many: name, css })),
   ...MATERIALS.map(({ kind: part, one, many }) => ({ ...PARTS[part], part, one, many })),
+  ...GADGETS,
 ];
 
 export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ?? 0;
@@ -73,3 +88,11 @@ export const partsIn = (cargo: Cargo): Materials => eachKind((part) => unitsOf(c
 export function asCargo(parts: Materials): Cargo {
   return { ...noOre(), ...Object.fromEntries(MATERIALS.map(({ kind }) => [PARTS[kind].kind, parts[kind]])) };
 }
+
+/** 🔌 So many motors and control boards. */
+export type Gadgets = Readonly<Record<GadgetKind, number>>;
+export const NO_GADGETS: Gadgets = { motor: 0, board: 0 };
+export const gadgetsIn = (cargo: Cargo): Gadgets => ({ motor: unitsOf(cargo, 'motor'), board: unitsOf(cargo, 'board') });
+const isSome = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1000;
+/** Is that such a count, out of a record? */
+export const isGadgets = (v: unknown): v is Gadgets => GADGETS.every(({ kind }) => isSome((v as Partial<Gadgets> | null | undefined)?.[kind]));

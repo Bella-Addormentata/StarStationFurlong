@@ -1,7 +1,7 @@
-/** 🛠️ One room with a workbench and a workshop, and three players, one of them at two computers, who lose touch
+/** 🛠️ One room with a workbench, a workshop 🔌 and an electronics bench, and three players, one of them at two computers, who lose touch
  *  with the room now and then, and whose games close in the middle of what they do. In a random order they make
  *  building materials of ore, for the room or into crates of their own, make machines of them, work on those, call
- *  them off, unpack them or take them apart, 📈 repair those that came out broken, and move what is in the crates.
+ *  them off, unpack them or take them apart, 🔌 make motors and control boards for some of them, 🔧 put tools into the trunk and take them out again, 📈 repair those that came out broken, and move what is in the crates.
  *  Once they have all heard from each other, all that they had is there still, as ore, building materials or
  *  machines, but for what repairs took and pieces of ore that skill saved, and nothing is there twice. */
 
@@ -15,12 +15,12 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 vi.mock('./deviceFocus', () => ({ deviceFocus: {} }));
 
 import { settleMoves } from './armsHere';
-import { callOffMake, endMake, ownMake, repairBox, startMaking, takeApartBox, tendSkills, toRepair, unpack, workOn } from './benchHere';
-import { BENCH_RECIPES, recipeFor } from './benchRecipes';
-import { CARGO, unitsOf } from './cargo';
+import { callOffMake, endMake, ownMake, putTogether, repairBox, startMaking, takeApartBox, takeToolOut, tendSkills, toRepair, unpack, workOn } from './benchHere';
+import { recipeFor, recipesAt } from './benchRecipes';
+import { CARGO, GADGETS, NO_GADGETS, gadgetsIn, isGadget, unitsOf, type Cargo, type GadgetKind } from './cargo';
 import { CRATE_LIMIT, boxOf } from './crates';
-import { bindCratesDoc, crates } from './cratesDoc';
-import { isMine, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
+import { bindCratesDoc, crates, noteCrateCount } from './cratesDoc';
+import { inTurn, isMine, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { MATERIALS, addMaterialsTo, eachKind, isMaterials, jobIdOf, noMaterials, type Materials } from './moduleBuild';
@@ -30,11 +30,13 @@ import { ORES, noOre, oreOf } from './ore';
 import { readPack } from './orePack';
 import { bindRobotDoc } from './robotDoc';
 import { lostOf, piecesFor } from './skills';
+import { isMadeTool } from './tools';
+import { madeToolsIn } from './trunksHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { RECIPES } from './workshop';
 import { pressWorkshop } from './workshopSession';
 
-const RUNS = 60;
+const RUNS = 90;
 const STEPS = 90;
 const LIMIT_MS = 60_000;
 
@@ -92,9 +94,17 @@ class Room {
     this.play(0);
     writeFurnitureItem({ id: 'bench', kind: 'workbench', pos: { x: 0, z: 0 }, rot: 0, movable: true });
     writeFurnitureItem({ id: 'shop', kind: 'workshop', pos: { x: 5, z: 0 }, rot: 0, movable: true });
+    writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 8, z: 0 }, rot: 0, movable: true });
+    writeFurnitureItem({ id: 'fine', kind: 'electronics-bench', pos: { x: 11, z: 0 }, rot: 0, movable: true });
     addMaterials({ beam: 10 + this.pick(20), plate: 5 + this.pick(15), insulation: 1 + this.pick(8), copper: 10 + this.pick(20) });
     this.tell(0);
-    for (const { game } of GAMES) this.tell(game);
+    // 🔌 (Two of them have some to begin with, or it would be long before a machine with any is made.)
+    for (const game of [0, 1]) {
+      this.tell(game);
+      const { id } = newCrate(() => ({ x: 14, z: 2 + game * 2 }), 1) as { id: string };
+      noteCrateCount(id, 'thinair', { in: { ...noOre(), motor: 5, board: 5 }, out: noOre() });
+    }
+    for (const { game } of [...GAMES, ...GAMES]) this.tell(game);
   }
   fresh = (): Y.Doc => Object.assign(new Y.Doc(), { clientID: 1 + this.pick(2 ** 30) });
   play(game: number): void {
@@ -134,6 +144,11 @@ function allThereIs(room: Room): All {
     const { needs } = RECIPES.find(({ makes }) => makes === kind)!;
     for (const { kind: ore } of ORES) all[ore] += needs[ore] * n;
   };
+  // 🔌 A motor is half of what two of them are made of.
+  const gadget = (kind: GadgetKind, n: number): void => {
+    const { needs, gives } = recipeFor(kind)!;
+    for (const { kind: of } of MATERIALS) part(of, (needs[of] * n) / gives!);
+  };
   for (const { me, game } of GAMES) {
     player.me = me;
     room.game = game;
@@ -145,8 +160,15 @@ function allThereIs(room: Room): All {
     for (const { kind, part: of } of CARGO) {
       const units = unitsOf(ore, kind) - unitsOf(owes, kind);
       if (of) part(of, units);
+      else if (isGadget(kind)) gadget(kind, units);
       else if (kind in all) all[kind] += units;
     }
+  }
+  // 🔌 (And one more than that came out for nothing, by who is good at it.)
+  for (const [key, value] of room.whole.getMap('crates').entries()) {
+    if (!key.endsWith(':bench')) continue;
+    const { in: made } = value as { in: Cargo };
+    for (const { kind } of GADGETS) if (unitsOf(made, kind) > 0) gadget(kind, recipeFor(kind)!.gives! - unitsOf(made, kind));
   }
   for (const { kind } of MATERIALS) part(kind, ownOf(room.whole)[kind]);
   // 📈 (What repairs took of the room's own is on record there: ownOf has it as gone.)
@@ -156,6 +178,7 @@ function allThereIs(room: Room): All {
   for (const [id, { kind }] of readAllFurniture()) {
     const times = room.unpacked.get(id) ?? 0;
     for (const { kind: of } of MATERIALS) part(of, (recipeFor(kind)?.needs[of] ?? 0) * times);
+    for (const { kind: of } of GADGETS) gadget(of, (recipeFor(kind)?.also ?? NO_GADGETS)[of] * times);
   }
   return all;
 }
@@ -185,12 +208,12 @@ async function step(room: Room): Promise<string> {
   const editsRoom = (): boolean => edits;
   const around = { editsRoom, barred: () => pick(15) === 0 };
   const left = (): number => (pick(12) === 0 ? 3 : Infinity);
-  const benches = ['bench', 'shop'];
+  const benches = ['bench', 'shop', 'fine'];
   const standing = crates().filter(({ stands }) => stands);
   const crate = standing[pick(standing.length)];
   const boxes = standing.filter((one) => boxOf(one));
   const broken = boxes.find((one) => boxOf(one)!.broken);
-  const what = broken && pick(3) === 0 ? (pick(4) === 0 ? 17 : 30) : pick(30);
+  const what = broken && pick(3) === 0 ? (pick(2) === 0 ? 17 : 30) : pick(30);
   const box = (what === 17 && broken) || boxes[pick(boxes.length)];
   const orCut = async (what: () => Promise<void>): Promise<void> => {
     if (pick(7) === 0) await room.cut(what);
@@ -207,8 +230,9 @@ async function step(room: Room): Promise<string> {
     });
   } else if (what < 8) {
     await orCut(async () => {
-      const at = benches[pick(4) === 0 ? 1 : 0];
-      const makes = at === 'shop' ? 'workbench' : BENCH_RECIPES[pick(BENCH_RECIPES.length)].makes;
+      const at = benches[Math.max(0, pick(6) - 3)];
+      const all = recipesAt(at === 'shop' ? 'workshop' : at === 'fine' ? 'electronics-bench' : 'workbench');
+      const { makes } = all[pick(all.length)];
       say(`starts ${makes} at ${at}: ${await startMaking(at, makes, editsRoom, clock) ?? 'yes'}`);
     });
   } else if (what < 11) {
@@ -223,7 +247,9 @@ async function step(room: Room): Promise<string> {
       for (const { record, state } of makeBuilds(undefined, clock)) if (state === 'built') say(`ends ${record.makes}: ${endMake(record, find) ?? 'yes'}`);
     });
   } else if (what === 14) {
-    const own = ownMake(benches[pick(2)]);
+    const tool = madeToolsIn('trunk')[0]?.crate;
+    if (tool) await orCut(async () => { say(`takes ${tool.id} out of the trunk: ${takeToolOut(tool.id, find, edits) ?? 'yes'}`); });
+    const own = ownMake(benches[pick(3)]);
     if (own) await orCut(async () => {
       callOffMake(own.record, find);
       say(`calls off ${own.record.makes}`);
@@ -231,8 +257,9 @@ async function step(room: Room): Promise<string> {
   } else if (what !== 30 && (what < 17 || what > 21) && box) {
     await orCut(async () => {
       const done = await unpack(box.id, find, around);
-      if (typeof done !== 'string') room.unpacked.set(done.id, (room.unpacked.get(done.id) ?? 0) + 1);
-      say(`unpacks ${box.id}: ${typeof done === 'string' ? done : done.id}`);
+      // (🔧 A tool in the trunk is still in its box, as far as the records go.)
+      if (typeof done !== 'string' && !isMadeTool(done.kind)) room.unpacked.set(done.id, (room.unpacked.get(done.id) ?? 0) + 1);
+      say(typeof done !== 'string' && isMadeTool(done.kind) ? `puts ${box.id} in the trunk` : `unpacks ${box.id}: ${typeof done === 'string' ? done : done.id}`);
     });
   } else if (what === 17 && box) {
     await orCut(async () => {
@@ -271,7 +298,16 @@ async function step(room: Room): Promise<string> {
     room.tell(game);
   }
   if (pick(4) === 0) room.tick(game);
-  if (pick(4) === 0) tendSkills();
+  // 🔌 (What somebody made just now goes to the others of its kind by that, which is done before anything else is.)
+  if (pick(4) === 0) {
+    tendSkills();
+    await inTurn(() => null);
+  }
+  const some = standing.filter(({ ore }) => gadgetsIn(ore).motor + gadgetsIn(ore).board > 0);
+  if (some.length > 0 && pick(3) === 0) {
+    const { id } = some[pick(some.length)];
+    await orCut(async () => { say(`puts ${id} with the others: ${(await putTogether(id)) ? 'yes' : 'no'}`); });
+  }
   return log.at(-1)!;
 }
 
@@ -296,7 +332,7 @@ const games = (): number => now.game;
 
 describe('what players make at the benches of a room', () => {
   it('is all there in the end, as ore, building materials or machines, whoever lost touch or was cut off', async () => {
-    const seen = { broken: 0, repaired: 0, gone: 0, made: 0, unpacked: 0, twice: 0, apart: 0, off: 0, crated: 0, cut: 0 };
+    const seen = { broken: 0, repaired: 0, gone: 0, made: 0, unpacked: 0, twice: 0, apart: 0, off: 0, crated: 0, cut: 0, stowed: 0, out: 0, fine: 0, gathered: 0, harder: 0 };
     for (let seed = 1; seed <= RUNS; seed++) {
       now = new Room(seed);
       const start = allThereIs(now);
@@ -323,6 +359,11 @@ describe('what players make at the benches of a room', () => {
       seen.off += count(/ calls off /);
       seen.crated += count(/, IN YOUR CRATE/);
       seen.cut += count(/cut off/);
+      seen.stowed += count(/ puts .* in the trunk/);
+      seen.fine += count(/ ends (motor|board): yes/);
+      seen.gathered += count(/ with the others: yes/);
+      seen.harder += count(/ ends (electrolysis|scrubber|air|fuel|plant).*: yes/);
+      seen.out += count(/ out of the trunk: yes/);
     }
     for (const often of [seen.made, seen.unpacked, seen.crated, seen.cut]) expect(often, JSON.stringify(seen)).toBeGreaterThan(RUNS / 2);
     expect(Object.values(seen).every((n) => n > 0), JSON.stringify(seen)).toBe(true);

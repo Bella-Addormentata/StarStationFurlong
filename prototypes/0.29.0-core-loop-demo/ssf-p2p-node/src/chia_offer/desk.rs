@@ -8,11 +8,9 @@ use std::future::Future;
 use anyhow::Result;
 use chia_bls::SecretKey;
 use chia_protocol::{Bytes32, Coin, SpendBundle};
-use chia_sdk_driver::{Cat, CatInfo, Puzzle};
-use clvm_traits::ToClvm;
-use clvmr::Allocator;
+use chia_sdk_driver::{Cat, CatInfo};
 
-use super::form::{called_back, ensure_trade, made, Offered, Purse, Side, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
+use super::form::{called_back, ensure_trade, made, units_of, Offered, Purse, Side, COIN_FEE, MAX_SELLER_COINS, UNIT_FEE};
 use super::kept::{Book, Own, MAX_STANDING};
 use super::parts::Lot;
 use super::*;
@@ -400,13 +398,13 @@ impl Desk<'_> {
     ) -> Result<(Purse, u64, Vec<ParkedInput>), Refused> {
         let confirmed = |coin: &Coin| records.get(&coin.coin_id()).map(|r| r.confirmed_block_index);
         let mut inputs: Vec<ParkedInput> = lying.iter().map(|coin| ParkedInput { coin_id: coin.coin_id(), seen_at: confirmed(coin) }).collect();
-        if give.asset.is_none() {
+        let Some(asset) = give.asset else {
             return Ok((Purse { coins: lying.to_vec(), units: Vec::new() }, COIN_FEE * lying.len() as u64, inputs));
-        }
+        };
         let mut units = Vec::new();
         for coin in lying {
             let known = FaucetCoin { coin: *coin, confirmed_height: confirmed(coin).unwrap_or_default() };
-            units.push(self.unit(client, &known).await?.ok_or_else(|| Refused::new(OfferWhy::Refused, "its coins are no units"))?);
+            units.push(self.unit(client, wallet, asset, &known).await?.ok_or_else(|| Refused::new(OfferWhy::Refused, "its coins are no units"))?);
         }
         let fee = UNIT_FEE * units.len() as u64;
         let (coins, paying) = self.fee_coins(client, wallet, fee).await?;
@@ -605,7 +603,7 @@ impl Desk<'_> {
                 let inputs = picked.iter().map(|c| ParkedInput { coin_id: c.coin_id(), seen_at: Some(known(c).confirmed_height) }).collect();
                 return Ok((units, inputs));
             };
-            match self.unit(client, &next).await? {
+            match self.unit(client, wallet, asset, &next).await? {
                 Some(unit) => {
                     found.insert(next.coin.coin_id(), unit);
                 }
@@ -620,9 +618,10 @@ impl Desk<'_> {
         Err(Refused::new(OfferWhy::Refused, "your wallet holds many coins that only look like these units; try again"))
     }
 
-    /// `known` with the proof that a spend of units has to bring: who its
-    /// parent was. None when it is none, although it lies where units would.
-    async fn unit(&self, client: &impl ChainAccess, known: &FaucetCoin) -> Result<Option<Cat>, Refused> {
+    /// `known`, which lies where units of `asset` in `wallet` would, with the
+    /// proof that a spend of them has to bring: who their parent was. None when
+    /// it is none.
+    async fn unit(&self, client: &impl ChainAccess, wallet: &SecretKey, asset: Bytes32, known: &FaucetCoin) -> Result<Option<Cat>, Refused> {
         let parent = known.coin.parent_coin_info;
         let (records, _) = records_named(client, vec![parent]).await.map_err(chain_silent)?;
         // (Only what a block pays its farmer has no parent.)
@@ -630,17 +629,11 @@ impl Desk<'_> {
             return Ok(None);
         };
         let spend = fetch_coin_spend(client, parent.coin_id(), known.confirmed_height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a spend is missing"))?;
-        let mut allocator = Allocator::new();
-        let read = |_| Refused::new(OfferWhy::Chain, "the chain gave a spend that does not read");
-        let reveal = spend.puzzle_reveal.to_clvm(&mut allocator).map_err(read)?;
-        let solution = spend.solution.to_clvm(&mut allocator).map_err(read)?;
-        let puzzle = Puzzle::parse(&allocator, reveal);
-        let children = Cat::parse_children(&mut allocator, parent, puzzle, solution).ok().flatten().unwrap_or_default();
-        let unit = children.into_iter().find(|child| child.coin == known.coin);
-        if unit.is_none() {
+        let Some(parent) = units_of(parent, &spend, asset).map_err(chain_silent)? else {
             self.book.found_no_units(known.coin.coin_id());
-        }
-        Ok(unit)
+            return Ok(None);
+        };
+        Ok(Some(Cat::new(known.coin, Some(parent.child_lineage_proof()), CatInfo::new(asset, None, our_puzzle_hash(wallet)))))
     }
 }
 

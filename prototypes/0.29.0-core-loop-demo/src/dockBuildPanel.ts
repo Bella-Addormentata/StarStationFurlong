@@ -14,6 +14,7 @@ import type { Materials } from './moduleBuild';
 import { materialsHtml } from './moduleBuildPanel';
 import { ROBOT } from './recipes';
 import { brokenIn100, lostOf, quickly, repairOf } from './skills';
+import { brokenWith, helpWords, timesWith, type Tools } from './tools';
 
 export interface DockBuild {
   /** Those that it is building, the one that it is at first: the number that each has at the dock, how far
@@ -23,6 +24,8 @@ export interface DockBuild {
   broken: ReadonlyArray<{ id: string; number: number; took: Materials }>;
   /** 📈 The player's ASSEMBLY. */
   level: number;
+  /** 🔧 The tools that there are in the room. */
+  tools: Tools;
   /** What there is of the room's materials beside what its open builds will use. */
   spare: Materials;
   /** The dock has as many robots as it takes. */
@@ -54,7 +57,7 @@ function brokenRobot({ id, number, took }: DockBuild['broken'][number], { level,
 /** Its buttons are `data-build-robot`, and `data-cancel-robot` and 📈 `data-repair-robot` with a robot.
  *  `escape`: for what a peer may have written. */
 export function dockBuildHtml(dock: DockBuild, escape: (s: string) => string): string {
-  const { building, broken, level, spare, full, fits, owner, pressedOnce } = dock;
+  const { building, broken, level, tools, spare, full, fits, owner, pressedOnce } = dock;
   const repairs = broken.map((one) => brokenRobot(one, dock, escape)).join('');
   const under = building.map(({ id, number, part, ms }, i) => `
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
@@ -67,10 +70,11 @@ export function dockBuildHtml(dock: DockBuild, escape: (s: string) => string): s
   const says = full ? line('This dock has all the robots that it takes.', AMBER)
     : anyMaterials(short) ? line(`The room is short of ${materialList(short)} for one. A workshop makes them out of ore, which ships dig ${whereToDig()}, and crates bring them from other modules.`, AMBER)
       : fits ? '' : line('There is no floor for one more in line here: it would wait beside it, and not touch the charger.', AMBER);
-  const chance = brokenIn100(ROBOT.level, level);
+  const chance = brokenWith(tools, brokenIn100(ROBOT.level, level));
   return repairs + title('BUILD A ROBOT') + under
-    + `<div style="display:flex; flex-wrap:wrap; gap:4px 10px; font-size:10px;">${materialsHtml(spare, ROBOT.takes)} <span style="white-space:nowrap;">⏱ ${minutes(laborMsFor(quickly(ROBOT.hours, level)))}</span> <span style="white-space:nowrap;">📈 ASSEMBLY ${level}</span></div>`
+    + `<div style="display:flex; flex-wrap:wrap; gap:4px 10px; font-size:10px;">${materialsHtml(spare, ROBOT.takes)} <span style="white-space:nowrap;">⏱ ${minutes(laborMsFor(quickly(ROBOT.hours, level) * timesWith(tools, null)!))}</span> <span style="white-space:nowrap;">📈 ASSEMBLY ${level}</span></div>`
     + says + (full || anyMaterials(short) ? '' : row([button('data-build-robot', `🔧 BUILD ${building.length > 0 ? 'ONE MORE' : 'A ROBOT'}`)]))
     + line('It can do any job. Its dock goes on with it when nobody is here.')
-    + (chance > 0 ? line(`${chance} in 100 come out broken as you make them now, and none from ASSEMBLY ${ROBOT.level} on. It grows with what you make.`) : '');
+    + (chance > 0 ? line(`${chance} in 100 come out broken as you make them now, and none from ASSEMBLY ${ROBOT.level} on. It grows with what you make.`) : '')
+    + helpWords(tools).map((words) => line(words, GREEN)).join('');
 }

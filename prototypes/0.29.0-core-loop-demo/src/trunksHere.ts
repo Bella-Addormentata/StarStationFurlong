@@ -9,20 +9,26 @@
  * put away with what is in it, and players take theirs out on the PACK page of their phone
  * (packApp.ts), or once that trunk is back.
  *
+ * 🔧 The tools that players made lie in a trunk, too (tools.ts). Each is still in its box, a crate of whoever made it that
+ * stands nowhere: so what it is made of is there once, and it can be taken out again. All tools in the trunks of a room
+ * count for everybody who makes something there.
+ *
  * Pinned by trunksHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
 import type { Cargo } from './cargo';
 import { THE_ROOM, berthOf, isTrunk, opened, trunkIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { crateOf, crates, cratesVisit, noteLets, noteThings, thingsNoted, writeCrate } from './cratesDoc';
+import { crateOf, crates, cratesVisit, noteLets, noteThings, thingsNoted, trunkWith, writeCrate } from './cratesDoc';
 import { forMe, ownIn, takeAll } from './cratesHere';
 import type { OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { asThings, slotFor } from './items';
+import { readAllFurniture } from './furnitureDoc';
+import { asThings, slotFor, thingsOf } from './items';
 import type { ItemDef, Things } from './items';
 import { buildRoomId } from './moduleBuildDoc';
 import { leastOre, moreOre, noOre, oreTotal } from './ore';
+import type { MadeTool, Tools } from './tools';
 
 /** The tray in this trunk, whether it was ever used or not. Null where the room has no name of
  *  its own to know it by, as in no room at all: nothing can go in there. */
@@ -85,4 +91,22 @@ export function addThing(piece: string, { id, kind }: ItemDef): number | null {
   const slot = roomStateHere() ? slotFor(things, kind) : null;
   if (slot !== null) noteThings(piece, things.map((there, i) => (i === slot ? id : there)));
   return slot;
+}
+
+// ── 🔧 Tools ─────────────────────────────────────────────────────────────────
+
+/** The tools in this trunk that players made, with the crate that each is still in. */
+export const madeToolsIn = (piece: string): Array<{ kind: MadeTool; crate: Crate }> =>
+  crates().filter((crate) => trunkWith(crate) === piece).map((crate) => ({ kind: crate.label.holds!.kind as MadeTool, crate }));
+
+const trunksHere = (): string[] => [...readAllFurniture()].filter(([, { kind }]) => kind === 'storage-trunk').map(([id]) => id);
+
+/** All the tools that there are in this room. */
+export const toolsHere = (): Tools =>
+  new Set(trunksHere().flatMap((piece) => [...thingsOf(thingsIn(piece), 'tool').map(({ def }) => def.id), ...madeToolsIn(piece).map(({ kind }) => kind)]));
+
+/** The trunk that a tool like this goes into: the first one here, 'have' if there is one like it in the room already, or
+ *  null where there is no trunk. */
+export function trunkFor(tool: MadeTool): string | 'have' | null {
+  return toolsHere().has(tool) ? 'have' : trunksHere()[0] ?? null;
 }

@@ -250,6 +250,7 @@ import type { RobotConfig, RobotRoutine, RobotStep } from './robotDoc';
 import { dockBuildHtml } from './dockBuildPanel';
 import { piecesIn, repairOf } from './skills';
 import { begun, learn, skillLevel, skillLine } from './skillsHere';
+import { toolsHere } from './trunksHere';
 import { dockCrewHtml, type DockCrew } from './dockCrewPanel';
 import { laborMsFor } from './labor';
 import { ROBOT } from './recipes';
@@ -386,7 +387,7 @@ const inShort = (names: readonly string[]): string => (names.length > 2 ? `${nam
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'electronicsBench' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -5338,7 +5339,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       return made && isBroken(made) ? [{ id, number: i + 1, took: made.took }] : [];
     });
     return dockBuildHtml({
-      building, broken, level: skillLevel('assembly'), spare: readRoomBuilds(now).spare, owner, pressedOnce: awayOnce,
+      building, broken, level: skillLevel('assembly'), tools: toolsHere(), spare: readRoomBuilds(now).spare, owner, pressedOnce: awayOnce,
       full: here.length >= MAX_AT_DOCK, fits: deps.lineTakes?.(building.length + 1) ?? true,
     }, escAttr);
   };
@@ -5415,7 +5416,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
   };
   /** 🔧 The one that was begun last is the one to pick a job for. */
   const buildRobot = (): void => {
-    const refusal = deps.canEdit() ? startRobot(deps.itemId, { key: getIdentityPub(), name: getPlayerName() }, { ...ROBOT, ...begun(ROBOT) }) : null;
+    const refusal = deps.canEdit() ? startRobot(deps.itemId, { key: getIdentityPub(), name: getPlayerName() }, { ...ROBOT, ...begun(ROBOT, toolsHere()) }) : null;
     if (refusal) flash = `A robot can't be built: ${refusal}`;
     else [robot, flash, awayOnce] = [robotsAtDock(deps.itemId).at(-1) ?? robot, null, null];
     render();
