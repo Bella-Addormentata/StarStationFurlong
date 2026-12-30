@@ -35,8 +35,8 @@ describe('the goods', () => {
     expect(new Set(GOODS.map(({ code }) => code)).size).toBe(GOODS.length);
     expect(new Set(GOODS.map(({ kind }) => kind)).size).toBe(GOODS.length);
     for (const { kind, many } of CARGO) expect(goodOf(kind)?.name).toBe(many);
-    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'H2', 'O2', 'H2O', 'CO2']);
-    expect(goodOf('gold')).toBeUndefined();
+    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'H2', 'O2', 'H2O', 'CO2']);
+    expect(goodOf('plutonium')).toBeUndefined();
   });
 
   it('keep their codes to themselves: the node lets no company have one', () => {
@@ -62,8 +62,8 @@ describe('what may be listed', () => {
     expect(termsProblem({ ...TERMS, side: 'want' })).toBeNull();
     const wrong: Array<[object, RegExp]> = [
       [{ side: 'give' }, /CANNOT BE LISTED/],
-      [{ good: 'gold' }, /PICK WHAT/],
-      [{ price: { good: 'gold', pay: 1, for: 2 } }, /PICK WHAT/],
+      [{ good: 'plutonium' }, /PICK WHAT/],
+      [{ price: { good: 'plutonium', pay: 1, for: 2 } }, /PICK WHAT/],
       [{ price: priceOf('iron', 1, 2) }, /SOMETHING ELSE/],
       [{ units: 40.5 }, /WHOLE UNITS/],
       [{ units: MOST_UNITS + 1 }, /WHOLE UNITS/],
@@ -142,7 +142,7 @@ describe('an entry', () => {
   });
 
   it('of a later version is passed on, and not shown', () => {
-    const later = [{ ...listed(1), v: 2 }, { ...listed(1, { id: 2 }), offer: 'offer1…' }, listed(1, { id: 3, terms: { good: 'gold' as never } })];
+    const later = [{ ...listed(1), v: 2 }, { ...listed(1, { id: 2 }), offer: 'offer1…' }, listed(1, { id: 3, terms: { good: 'plutonium' as never } })];
     for (const entry of later) expect(asEntry(entryKey(entry), entry)).toEqual(entry);
     expect(read(later)).toEqual({ shown: [], mine: [], prune: [] });
   });

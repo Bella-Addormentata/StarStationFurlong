@@ -1,13 +1,13 @@
 /**
- * ✂️ What lies on the top of a SEWING BENCH, drawn from above (sewingBuild.ts puts it there): a mat with a grid, the fabric on
+ * ✂️ What lies on the top of a SEWING BENCH, or in a FABRIC CUTTER, drawn from above (sewingBuild.ts and cutterBuild.ts put it there): a mat with a grid, the fabric on
  * that with a chalk line around each piece, or the piece whose seam is next, with the holes that the needle goes through.
  */
 
 import { COLLAR_LONG, PIECE_NAMES, TURN, lyingAt, onFabric, outlineOf, piecesOf, type PieceId, type Shape, type Spot } from './garment';
 import { offAt } from './garmentShape';
 import { KNIT_H, KNIT_W, unpackStitches, type Knit } from './knit';
-import { colorsOf, paintFabric } from './knitPaint';
-import { nextOf, seamsOf, type Seam } from './sewing';
+import { looksOf, paintFabric } from './knitPaint';
+import { cutBy, lineTo, nextOf, seamsOf, type Seam } from './sewing';
 import type { OnBench } from './sewingDoc';
 
 /** The mat, in stitches: the fabric lies in the middle of it. */
@@ -25,7 +25,7 @@ function fabricOf({ yarns, stitches }: Pick<Knit, 'yarns' | 'stitches'>): HTMLCa
   if (last?.of === of) return last.canvas;
   if (!all) return null;
   last = { of, canvas: document.createElement('canvas') };
-  paintFabric(last.canvas, all, colorsOf(yarns));
+  paintFabric(last.canvas, all, looksOf(yarns));
   return last.canvas;
 }
 
@@ -45,19 +45,34 @@ function asCutOut(outline: readonly Spot[], edge: readonly number[] | undefined)
   });
 }
 
+/** ⚙️ The bed of a FABRIC CUTTER, with what that is at `now`. */
+export function paintCutter(ctx: CanvasRenderingContext2D, on: OnBench | null, now: number): void {
+  const by = on && cutBy(on.sewing, on.stage, now);
+  paintMat(ctx, '#39414f');
+  const fabric = by && fabricOf(on.sewing.knit);
+  if (!fabric) return;
+  const path = by.now ? lineTo(lyingAt(on.sewing.cut.shape, by.now, on.sewing.cut.lay[by.now]!), by.around) : [];
+  paintCutting(ctx, { ...on, stage: { ...on.stage, cut: [...on.stage.cut, ...by.done] } }, fabric, by.now, { path, at: null });
+}
+
 export function paintBench(ctx: CanvasRenderingContext2D, on: OnBench | null, live: Live): void {
+  paintMat(ctx, '#23483f');
+  // (What a machine cuts lies on that.)
+  const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
+  const fabric = on && fabricOf(on.sewing.knit);
+  if (!on || !next || !fabric) return;
+  if ('cut' in next) paintCutting(ctx, on, fabric, next.cut, live && 'cut' in live ? live.cut : null);
+  else paintSeam(ctx, on, fabric, next.sew, live && 'through' in live ? live : { through: 0, to: null });
+}
+
+function paintMat(ctx: CanvasRenderingContext2D, color: string): void {
   ctx.setTransform(PX, 0, 0, PX, 0, 0);
-  ctx.fillStyle = '#23483f';
+  ctx.fillStyle = color;
   ctx.fillRect(0, 0, MAT.w, MAT.h);
   ctx.translate((MAT.w - KNIT_W) / 2, (MAT.h - KNIT_H) / 2);
   ctx.fillStyle = 'rgba(214,236,224,0.16)';
   for (let x = 0; x <= KNIT_W; x += 4) ctx.fillRect(x - 0.05, -2, x % 16 === 0 ? 0.16 : 0.07, KNIT_H + 4);
   for (let y = 0; y <= KNIT_H; y += 4) ctx.fillRect(-3, y - 0.05, KNIT_W + 6, y % 16 === 0 ? 0.16 : 0.07);
-  const next = on && nextOf(on.sewing, on.stage);
-  const fabric = on && fabricOf(on.sewing.knit);
-  if (!on || !next || !fabric) return;
-  if ('cut' in next) paintCutting(ctx, on, fabric, next.cut, live && 'cut' in live ? live.cut : null);
-  else paintSeam(ctx, on, fabric, next.sew, live && 'through' in live ? live : { through: 0, to: null });
 }
 
 const trace = (ctx: CanvasRenderingContext2D, spots: readonly Spot[], close = true): void => {
@@ -91,7 +106,7 @@ function name(ctx: CanvasRenderingContext2D, id: PieceId, [x, y]: Spot, faint: b
   ctx.fillText(PIECE_NAMES[id], x, y + 0.1);
 }
 
-function paintCutting(ctx: CanvasRenderingContext2D, { sewing: { cut: { shape, lay } }, stage }: OnBench, fabric: HTMLCanvasElement, now: PieceId, cut: { path: readonly Spot[]; at: Spot | null } | null): void {
+function paintCutting(ctx: CanvasRenderingContext2D, { sewing: { cut: { shape, lay } }, stage }: OnBench, fabric: HTMLCanvasElement, now: PieceId | null, cut: { path: readonly Spot[]; at: Spot | null } | null): void {
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.fillRect(0.4, 0.4, KNIT_W, KNIT_H);
   ctx.drawImage(fabric, 0, 0, KNIT_W, KNIT_H);
@@ -112,9 +127,11 @@ function paintCutting(ctx: CanvasRenderingContext2D, { sewing: { cut: { shape, l
     line(ctx, id === now ? 0.32 : 0.18, id === now ? '#ffffff' : 'rgba(255,255,255,0.65)', id === now ? [] : [1, 0.8]);
     name(ctx, id, middle, id !== now);
   }
+  if (cut && cut.path.length > 1) {
+    trace(ctx, cut.path, false);
+    line(ctx, 0.62, '#0c1815');
+  }
   if (!cut?.at) return;
-  trace(ctx, cut.path, false);
-  line(ctx, 0.62, '#0c1815');
   dot(ctx, cut.at, 0.95, 'rgba(255,196,64,0.95)');
   dot(ctx, cut.at, 0.5, '#7a4a00');
 }
@@ -178,4 +195,4 @@ function thread(ctx: CanvasRenderingContext2D, holes: readonly Spot[]): void {
 
 /** What there is to see of it, in short: it is painted again when that changes. */
 export const looksLike = (on: OnBench | null): string =>
-  (on ? `${on.sewing.at} ${on.sewing.roll} ${on.stage.cut.join()} ${on.stage.sewn}` : '');
+  (on ? `${on.sewing.at} ${on.sewing.roll} ${on.stage.cut.join()} ${on.stage.sewn} ${on.stage.cutter?.id ?? ''}` : '');

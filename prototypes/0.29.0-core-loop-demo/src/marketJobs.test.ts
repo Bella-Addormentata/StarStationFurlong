@@ -66,7 +66,7 @@ describe('an entry on the board', () => {
     const good = jobIn(terms()).job as Record<string, unknown>;
     const bad = [
       { sent: 0 }, { sent: 1.5 }, { again: -1 }, { again: '1' }, { again: null }, { what: 'sack' }, { from: at('') }, { to: null }, { to: { ...at('x'), more: 1 } }, { from: { place: at('x').place } }, { pays: null, more: 1 },
-      { pays: { iron: 0 } }, { pays: { iron: 51 } }, { pays: { iron: 30, ice: 30 } }, { pays: { gold: 1 } }, { pays: { iron: '1' } },
+      { pays: { iron: 0 } }, { pays: { iron: 51 } }, { pays: { iron: 30, ice: 30 } }, { pays: { silver: 1 } }, { pays: { iron: '1' } },
       { from: { ...at('x'), place: { ...at('x').place, roomName: 'x'.repeat(200) } } },
     ];
     expect(asJob(entry(1, { job: good }))).not.toBeNull();

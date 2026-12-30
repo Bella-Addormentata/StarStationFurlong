@@ -24,7 +24,7 @@
  */
 
 import { MOST_CRATED } from './crates';
-import { DUG, asOreCount, lessOre, mostOre, noOre, oreTotal } from './ore';
+import { MINED, asOreCount, isRare, lessOre, mostOre, noOre, oreTotal } from './ore';
 import type { OreCount, DugKind } from './ore';
 import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
 import type { DigStay } from './digSites';
@@ -213,10 +213,10 @@ export function digOn(book: DigBook, until: number, world: Pick<DigWorld, 'byHan
       r.at = undefined;
     }
   };
-  /** Is there ore for a robot in a seam? */
+  /** Is there ore for a robot in a seam? (🌟 What is rare it leaves to the players.) */
   const hasOre = (r: Robot, id: string | undefined): boolean => {
     const s = rocks.seams.get(id ?? '');
-    return s !== undefined && (r.ore ? s.ore === r.ore : s.ore !== 'ice') && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
+    return s !== undefined && (r.ore ? s.ore === r.ore : s.ore !== 'ice' && !isRare(s.ore)) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
   };
   /** The seam for a robot's next unit: the same as before, while there is any
    *  left in it, or else where the fewest others are, then on the same rock, then
@@ -397,7 +397,7 @@ function asDigger(value: unknown): Digger | null {
   const n = Object.entries(r.n ?? {}).slice(0, MAX_SEAMS).filter(([seam, units]) => SEAM.test(seam) && isUnits(units));
   const robot: Digger = { got, out: asOreCount(r.out) ?? noOre(), n: Object.fromEntries(n), part: Math.floor(r.part), works: r.works };
   if (r.gone === true) robot.gone = true;
-  if (DUG.some((o) => o.kind === r.ore)) robot.ore = r.ore;
+  if (MINED.some((o) => o.kind === r.ore)) robot.ore = r.ore;
   if (typeof r.at === 'string' && SEAM.test(r.at)) robot.at = r.at;
   return robot;
 }

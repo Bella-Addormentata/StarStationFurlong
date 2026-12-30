@@ -10,7 +10,7 @@
 
 import { siteWords, whereToDig } from './digSites';
 import { line, row } from './moduleBuildPanel';
-import { DUG, ORES, listed, oreInfo, oreTotal } from './ore';
+import { MINED, ORES, listed, oreInfo, oreTotal } from './ore';
 import type { OreCount, DugKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { HOPPER_LIMIT, MAX_DIGGERS } from './robotDig';
@@ -104,7 +104,7 @@ export function digConsoleHtml(c: DigConsole): string {
   const goesAfter = c.mines
     ? row(line('Digs', GOLD) + `<span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px;">${
       button('data-dig-ore=""', 'ANY ORE', !c.ore, c.owner)}${
-      DUG.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
+      MINED.map(({ kind, name }) => button(`data-dig-ore="${kind}"`, name.toUpperCase(), c.ore === kind, c.owner)).join('')}</span>`)
     : '';
   return [
     c.mines ? doingLine(c) : line('⛏️ It has ore in its hopper from when it was mining.', WAITS),

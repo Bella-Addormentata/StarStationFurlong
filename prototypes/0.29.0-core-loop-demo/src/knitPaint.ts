@@ -4,7 +4,7 @@
  * Pure: numbers in, pixels out. Pinned by knitPaint.test.ts.
  */
 
-import { KNIT_H, KNIT_W, at, dyeOf, isPurl, unpackStitches, yarnOf, type Knit, type Stitches } from './knit';
+import { KNIT_H, KNIT_W, at, dyeOf, isPurl, unpackStitches, yarnOf, yarnsIn, type Dye, type Knit, type Stitches } from './knit';
 
 /** A stitch is this many pixels each way. */
 export const STITCH_PX = 6;
@@ -19,30 +19,58 @@ const LIGHT: Record<string, number> = { '#': 1, '+': 0.86, '.': 0.58 };
 const shades = (rows: readonly string[]): number[] => rows.flatMap((row) => [...row].map((one) => LIGHT[one]));
 const [KNIT_LOOK, PURL_LOOK] = [shades(V), shades(BUMP)];
 
-export const colorsOf = (yarns: Knit['yarns']): number[] => yarns.map((id) => dyeOf(id).color);
+/** What a yarn looks like. */
+export type YarnLook = Pick<Dye, 'color' | 'look'>;
+export const looksOf = (yarns: Knit['yarns']): YarnLook[] => yarns.map(dyeOf);
+export const colorsOf = (yarns: Knit['yarns']): number[] => looksOf(yarns).map(({ color }) => color);
 
-/** The whole piece, as RGBA, in these colours of its four yarns. */
-export function fabricPixels(all: Stitches, colors: readonly number[]): Uint8ClampedArray<ArrayBuffer> {
+/** 🌟 How much of the light's own colour there is in a pixel of yarn that glitters: where a stitch is brightest, on some of
+ *  them more than on others. */
+const SHINE = [0.75, 0.1, 0.35, 0, 0.55, 0.15, 0] as const;
+const LIGHT_COLOR = 0xfff6d8;
+/** What glows is not as dark in the hollows between its stitches. */
+const lit = (light: number): number => 0.5 + light / 2;
+
+/** The whole piece, as RGBA, with its four yarns looking like that. */
+export function fabricPixels(all: Stitches, yarns: readonly YarnLook[]): Uint8ClampedArray<ArrayBuffer> {
   const out = new Uint8ClampedArray(FABRIC_W * FABRIC_H * 4);
   for (let y = 0; y < FABRIC_H; y++) {
     for (let x = 0; x < FABRIC_W; x++) {
-      const stitch = all[at(Math.floor(x / STITCH_PX), Math.floor(y / STITCH_PX))];
-      const light = (isPurl(stitch) ? PURL_LOOK : KNIT_LOOK)[(y % STITCH_PX) * STITCH_PX + (x % STITCH_PX)];
-      const color = colors[yarnOf(stitch)];
+      const [col, row] = [Math.floor(x / STITCH_PX), Math.floor(y / STITCH_PX)];
+      const stitch = all[at(col, row)];
+      const { color, look } = yarns[yarnOf(stitch)];
+      let light = (isPurl(stitch) ? PURL_LOOK : KNIT_LOOK)[(y % STITCH_PX) * STITCH_PX + (x % STITCH_PX)];
+      const shine = look === 'glitters' && light === 1 ? SHINE[(col * 3 + row * 5) % SHINE.length] : 0;
+      if (look === 'glows') light = lit(light);
       const i = (y * FABRIC_W + x) * 4;
-      out[i] = ((color >> 16) & 0xff) * light;
-      out[i + 1] = ((color >> 8) & 0xff) * light;
-      out[i + 2] = (color & 0xff) * light;
+      for (const [n, shift] of [16, 8, 0].entries()) {
+        const own = ((color >> shift) & 0xff) * light;
+        out[i + n] = own + (((LIGHT_COLOR >> shift) & 0xff) - own) * shine;
+      }
       out[i + 3] = 255;
     }
   }
   return out;
 }
 
+/** 🌟 Is there any yarn in it that glows? */
+export const glows = (all: Stitches, yarns: readonly YarnLook[]): boolean => yarnsIn(all).some((no) => yarns[no].look === 'glows');
+
+/** The light that a piece like that gives off: all of what glows, and of the rest so big a share. */
+export function lightPixels(all: Stitches, yarns: readonly YarnLook[], rest: number): Uint8ClampedArray<ArrayBuffer> {
+  const out = fabricPixels(all, yarns);
+  for (let i = 0; i < out.length; i += 4) {
+    const px = i / 4;
+    const stitch = all[at(Math.floor((px % FABRIC_W) / STITCH_PX), Math.floor(px / FABRIC_W / STITCH_PX))];
+    if (yarns[yarnOf(stitch)].look !== 'glows') for (const n of [0, 1, 2]) out[i + n] *= rest;
+  }
+  return out;
+}
+
 /** The same on a canvas, which is as big as that then. */
-export function paintFabric(canvas: HTMLCanvasElement, all: Stitches, colors: readonly number[]): void {
+export function paintFabric(canvas: HTMLCanvasElement, all: Stitches, yarns: readonly YarnLook[], pixels = fabricPixels(all, yarns)): void {
   if (canvas.width !== FABRIC_W || canvas.height !== FABRIC_H) [canvas.width, canvas.height] = [FABRIC_W, FABRIC_H];
-  canvas.getContext('2d')?.putImageData(new ImageData(fabricPixels(all, colors), FABRIC_W, FABRIC_H), 0, 0);
+  canvas.getContext('2d')?.putImageData(new ImageData(pixels, FABRIC_W, FABRIC_H), 0, 0);
 }
 
 /** The pictures that were made of knits, by their yarns and stitches. */

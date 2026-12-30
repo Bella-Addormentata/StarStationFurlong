@@ -11,9 +11,9 @@ const asked = (units: number, pay: number, each: number, least = each) => ({ sid
 const purse = (has: number, room = Infinity) => ({ has, fits: (units: number, paid: number) => units - paid <= room });
 
 describe('what can be bought at a crate', () => {
-  it('is ore, ice and cotton out of a pack, building materials out of a crate, and what goes into tanks out of a gas can', () => {
+  it('is ore, ice, cotton and what is rare out of a pack, building materials out of a crate, and what goes into tanks out of a gas can', () => {
     const by = (kept: string) => GOODS.filter(({ kind }) => keptIn(kind) === kept).map(({ code }) => code);
-    expect([by('pack'), by('crate'), by('can')]).toEqual([['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON'], ['BEAM', 'PLATE', 'INSUL', 'PIPE'], ['H2', 'O2', 'H2O', 'CO2']]);
+    expect([by('pack'), by('crate'), by('can')]).toEqual([['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM'], ['BEAM', 'PLATE', 'INSUL', 'PIPE'], ['H2', 'O2', 'H2O', 'CO2']]);
     expect(GOODS.filter(({ kind }) => isFor('can-1', kind)).map(({ code }) => code)).toEqual(by('can'));
     expect(GOODS.filter(({ kind }) => isFor('crate-1', kind)).map(({ code }) => code)).toEqual([...by('pack'), ...by('crate')]);
     expect(GOODS.some(({ kind }) => isFor('sack-1', kind))).toBe(false);

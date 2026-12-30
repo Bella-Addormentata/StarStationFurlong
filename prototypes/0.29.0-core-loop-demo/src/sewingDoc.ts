@@ -45,3 +45,9 @@ export function noteStage(bench: string, stage: Stage): void {
 
 /** The rolls that lie on a bench: they are nobody's to put out. */
 export const rollsOnBenches = (): ReadonlySet<string> => new Set([...sewings().values()].map(({ sewing }) => sewing.roll));
+
+/** ⚙️ What a FABRIC CUTTER in this room is at, and on which bench that is. */
+export function cuttingAt(cutter: string): { bench: string; on: OnBench } | null {
+  for (const [bench, on] of sewings()) if (on.stage.cutter?.id === cutter) return { bench, on };
+  return null;
+}

@@ -29,7 +29,7 @@ describe('an entry about a module that is for sale', () => {
 
   it('is nothing with anything else in it, or once it is over', () => {
     const bad: Record<string, unknown>[] = [
-      { co: 'C' }, { ask: 7 }, { module: 3 }, { module: 'x'.repeat(65) }, { company: null }, { company: 'x'.repeat(65) }, { good: 'gold' }, { good: 'oxygen' }, { least: 0 }, { least: 1.5 }, { least: 1_001 }, { until: 0 },
+      { co: 'C' }, { ask: 7 }, { module: 3 }, { module: 'x'.repeat(65) }, { company: null }, { company: 'x'.repeat(65) }, { good: 'silver' }, { good: 'oxygen' }, { least: 0 }, { least: 1.5 }, { least: 1_001 }, { until: 0 },
       { at: null }, { at: { ...at, x: 1 } }, { at: { ...at, region: '' } }, { x: 1 },
     ];
     for (const over of bad) expect([over, asHome(home(over))]).toEqual([over, null]);

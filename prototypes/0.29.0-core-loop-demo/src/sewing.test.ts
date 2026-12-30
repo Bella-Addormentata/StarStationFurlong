@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { readyCuts } from './cuts';
 import { EDGE_SPOTS, OFF_MOST, isInside, lyingAt, outlineOf, piecesOf, type PieceId, type Spot } from './garment';
 import { PATTERNS } from './knitting';
-import { REACH, asSewing, asStage, createCutting, createStitching, garmentOf, nextOf, noStage, offOf, seamsOf, steadied, stepsOf, type Cutting, type Sewing } from './sewing';
+import { REACH, asSewing, asStage, createCutting, createStitching, cutBy, garmentOf, lineTo, nextOf, noStage, offOf, seamsOf, steadied, stepsOf, stopped, type Cutting, type Sewing } from './sewing';
 
 const ANN = { key: 'ann', name: 'Ann' };
 const [sweater, vest, dress] = readyCuts();
@@ -143,6 +143,45 @@ describe('the needle', () => {
     // The two sides are on different sides.
     const [one, other] = seamsOf(sweater.shape);
     expect([one.holes[6][0] > 5, other.holes[6][0] < -5]).toEqual([true, true]);
+  });
+});
+
+describe('⚙️ a FABRIC CUTTER', () => {
+  const stage = { ...noStage(5), cut: ['back' as const], cutter: { id: 'cutter', at: 10_000 } };
+  it('cuts what is left, one piece after the other, and is as far in every game', () => {
+    expect(cutBy(sewing, noStage(5), 10_000)).toBeNull();
+    const begun = cutBy(sewing, stage, 10_000)!;
+    expect(begun).toMatchObject({ done: [], now: 'front', around: 0, part: 0 });
+    expect(begun.left).toBeGreaterThan(20_000);
+    expect(begun.left).toBeLessThan(180_000);
+    const seen: Array<string | null> = [];
+    let last = 0;
+    for (let at = 9_000; at <= 10_000 + begun.left + 500; at += 250) {
+      const { now, part, done, left } = cutBy(sewing, stage, at)!;
+      if (seen.at(-1) !== now) seen.push(now);
+      expect([part >= last, done.includes('back'), Math.abs(left - (begun.left - Math.max(0, at - 10_000))) < 1 || part === 1]).toEqual([true, false, true]);
+      last = part;
+    }
+    expect([seen, last]).toEqual([['front', 'left', 'right', null], 1]);
+  });
+
+  it('leaves the pieces that it is done with, exactly along their lines, as it stops', () => {
+    const { left } = cutBy(sewing, stage, 10_000)!;
+    expect(stopped(sewing, stage, 10_500)).toEqual({ ...noStage(5), cut: ['back'] });
+    expect(stopped(sewing, stage, 10_000 + left - 100)).toEqual({ ...noStage(5), cut: ['front', 'back', 'left'] });
+    expect(stopped(sewing, stage, 10_000 + left)).toEqual({ ...noStage(5), cut: ['front', 'back', 'left', 'right'] });
+  });
+
+  it('is on the record only while there is something to cut', () => {
+    expect(asStage(JSON.parse(JSON.stringify(stage)), sewing)).toEqual(stage);
+    expect(asStage({ ...stage, cut: piecesOf(sweater.shape) }, sewing).cutter).toBeUndefined();
+    for (const cutter of [null, 'x', { id: 3, at: 1 }, { id: 'a' }, { id: 'a', at: 'b' }]) expect(asStage({ ...stage, cutter }, sewing).cutter).toBeUndefined();
+  });
+
+  it('goes around a line from its first spot', () => {
+    expect(lineTo(square, 0)).toEqual([[10, 10], [10, 10]]);
+    expect(lineTo(square, 0.375)).toEqual([[10, 10], [30, 10], [30, 20]]);
+    expect(lineTo(square, 1).at(-1)).toEqual([10, 10]);
   });
 });
 

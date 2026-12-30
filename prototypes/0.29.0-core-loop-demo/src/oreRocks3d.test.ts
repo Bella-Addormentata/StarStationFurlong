@@ -4,9 +4,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { SUN } from './moonLight';
-import { DUG } from './ore';
+import { DUG, RARE } from './ore';
 import type { DugKind } from './ore';
-import { CRYSTALS, rocksOfDay } from './oreRocks';
+import { CRYSTALS, nextRare, rocksOfDay } from './oreRocks';
 import { buildRock, heatColor, mainOre } from './oreRocks3d';
 
 describe('a rock, drawn', () => {
@@ -18,9 +18,14 @@ describe('a rock, drawn', () => {
   });
 
   it('has a stone for every crystal, each ore its own kind', () => {
-    // The first rock ever that is mostly copper, one on the moon, and the first of ice.
+    // The first rock ever that is mostly copper, one on the moon, the first of ice, and the first of each rare kind.
+    const rare = RARE.map(({ kind, site }) => {
+      const rock = rocksOfDay(nextRare(0, kind).day, site).at(-1)!;
+      return [rock, DUG.map((one) => (one.kind === kind ? rock.seams.reduce((n, s) => n + s.units, 0) : 0))] as const;
+    });
     const kinds = [
-      [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0]], [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35]],
+      [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0, 0, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0, 0, 0, 0]],
+      [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35, 0, 0, 0]], ...rare,
     ] as const;
     const shapes = kinds.flatMap(([rock, units]) => {
       expect(DUG.map(({ kind }) => rock.seams.filter((s) => s.ore === kind).reduce((n, s) => n + s.units, 0))).toEqual(units);
@@ -28,7 +33,10 @@ describe('a rock, drawn', () => {
       const stones = model.group.children.filter((o) => o.name === 'oreStones') as THREE.InstancedMesh[];
       expect(stones.map((mesh) => mesh.count)).toEqual(units.filter((n) => n > 0).map((n) => n * CRYSTALS * 3));
       model.dispose();
-      return stones.map((mesh) => mesh.geometry.type);
+      return stones.map(({ geometry }) => {
+        geometry.computeBoundingBox();
+        return `${geometry.type} ${geometry.boundingBox!.getSize(new THREE.Vector3()).toArray().map((n) => n.toFixed(1)).join()}`;
+      });
     });
     expect(new Set(shapes).size).toBe(DUG.length);
     // Cold, each is of a colour of its own too.
