@@ -50,6 +50,11 @@ pub(super) fn id_of(text: &str) -> Option<Bytes32> {
     Some(Bytes32::new(bytes))
 }
 
+/// [`id_of`] what a request names as its `what`.
+pub(super) fn named(text: &str, what: &str) -> Result<Bytes32> {
+    id_of(text).ok_or_else(|| anyhow!("{text:?} is no {what}"))
+}
+
 fn filed(net: ChiaNet, kind: &str, of: &[u8]) -> Bytes32 {
     let mut hash = Sha256::new();
     hash.update(format!("ssf-shares:v1\n{}\n{kind}\n", net.id()));
@@ -84,8 +89,7 @@ pub(super) struct Word {
 impl Word {
     /// The one in `req`, for its company.
     pub(super) fn of(net: ChiaNet, req: &SharesRequest) -> Result<Self> {
-        let line = id_of(&req.line).ok_or_else(|| anyhow!("{:?} is no line of a book", req.line))?;
-        let by = id_of(&req.by).ok_or_else(|| anyhow!("{:?} is no player", req.by))?;
+        let (line, by) = (named(&req.line, "line of a book")?, named(&req.by, "player")?);
         let sig = URL_SAFE_NO_PAD.decode(&req.sig).ok().and_then(|sig| sig.try_into().ok()).ok_or_else(|| anyhow!("the player has not signed it"))?;
         let word = Self { line, by, sig };
         ensure!(word.holds(net, &req.company), "the player has not signed it");

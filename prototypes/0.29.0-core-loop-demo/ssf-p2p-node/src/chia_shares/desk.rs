@@ -15,7 +15,7 @@ use clvmr::Allocator;
 use futures_util::future::join_all;
 
 use super::founding::{code_of, made_by, Founded, Making, Plan, ALL_UNITS};
-use super::marks::{self, id_of, under_code, under_company, under_line, Mark, Word, MARKS_LIE_AT};
+use super::marks::{self, named, under_code, under_company, under_line, Mark, Word, MARKS_LIE_AT};
 use super::proof;
 use super::*;
 use crate::chia_chain::{ChainAccess, ChainError, CoinListing, CoinRecord, PagedRecords, PuzzleAndSolution};
@@ -158,29 +158,29 @@ impl Shares<'_> {
 
     async fn check(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Cost, Refused> {
         let _gate = self.desk.turn(client).await?;
-        let (plan, _, _) = self.planned(client, req).await?;
+        let (plan, ..) = self.planned(client, req).await?;
         Ok(plan.cost())
     }
 
     async fn found(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Sent, Option<String>), Refused> {
         let wallet = self.desk.wallet()?;
         let _gate = self.desk.turn(client).await?;
-        let (plan, from, peak) = self.planned(client, req).await?;
+        let (plan, word, from, peak) = self.planned(client, req).await?;
         let fee = plan.cost().fee;
         ensure_shown(fee, req)?;
-        let bundle = plan.made(self.desk.net, wallet, from.coin, peak, peak.saturating_add(PAY_WINDOW_BLOCKS))?;
+        let bundle = plan.made(wallet, &word, from.coin, peak, peak.saturating_add(PAY_WINDOW_BLOCKS))?;
         let unanswered = self.desk.send(client, wallet, bundle, vec![from.parked()]).await?;
         let asset = hex::encode(made_by(from.coin.coin_id()));
         println!("⛓️📜 shares: making {} as {asset}, fee {fee}{}", plan.code, told(&unanswered));
         Ok((Sent { asset, amount: ALL_UNITS, fee }, unanswered))
     }
 
-    /// What `req` would found, the coin of the wallet to make it out of, and
-    /// the chain's height, once nothing was found that speaks against it. The
-    /// caller holds the lease's gate.
-    async fn planned(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Plan, From, u32), Refused> {
+    /// What `req` would found, the word that it takes, the coin of the wallet
+    /// to make it out of, and the chain's height, once nothing was found that
+    /// speaks against it. The caller holds the lease's gate.
+    async fn planned(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Plan, Word, From, u32), Refused> {
         let wallet = self.desk.wallet()?;
-        let plan = Plan::of(self.desk.net, req)?;
+        let (plan, word) = (Plan::of(self.desk.net, req)?, Word::of(self.desk.net, req)?);
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let mut left = MOST_MARKS;
         if self.by(client, &plan, peak, &mut left).await?.is_some() {
@@ -197,7 +197,7 @@ impl Shares<'_> {
         }
         // (One coin, since the units are known by the coin that made them.)
         let from = self.one_coin(client, wallet, plan.cost().total).await?;
-        Ok((plan, from, peak))
+        Ok((plan, word, from, peak))
     }
 
     /// The smallest coin of the wallet that holds `needed` mojos.
@@ -398,9 +398,11 @@ impl Shares<'_> {
     }
 
     /// All that the chain has for the company, each line once, as far as it
-    /// could be read now, and why that may not be all.
+    /// could be read now, and why that may not be all. (Without `req.asset`
+    /// only the foundings: nobody has shares of nothing.)
     async fn marks(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Marked>, Option<String>), Refused> {
-        let (company, asset, by) = (named(&req.company, "company")?, id(&req.asset)?, named(&req.by, "player")?);
+        let (company, by) = (named(&req.company, "company")?, named(&req.by, "player")?);
+        let asset = Some(&req.asset).filter(|asset| !asset.is_empty()).map(|asset| id(asset)).transpose()?;
         let filed = under_company(self.desk.net, company);
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let mut left = MOST_MARKS;
@@ -418,11 +420,14 @@ impl Shares<'_> {
             if there.mark.filed != filed || (there.founded.is_some() && !there.mark.is_by(self.desk.net, &req.company, by)) {
                 continue;
             }
-            let units = match self.counted(client, asset, &[there.from], there.height, peak).await {
-                Ok(units) => units[0],
+            let units = match asset {
+                Some(asset) => self.counted(client, asset, &[there.from], there.height, peak).await.map(|units| units[0]),
+                None => Ok(0),
+            };
+            let marked = match units {
+                Ok(units) => there.marked(units),
                 Err(no) => break Some(no.words),
             };
-            let marked = there.marked(units);
             let counts = marked.asset.is_some() || marked.units >= UNITS;
             if counts && !marks.iter().any(|known| (&known.line, known.asset.is_some()) == (&marked.line, marked.asset.is_some())) {
                 marks.push(marked);
@@ -665,10 +670,6 @@ fn all_ids(ids: &[String], most: usize, of: &str) -> Result<Vec<Bytes32>, Refuse
     ids.iter().map(|hex_id| id(hex_id)).collect()
 }
 
-/// What the book writes as `text`, if that can be a `what`.
-fn named(text: &str, what: &str) -> Result<Bytes32, Refused> {
-    id_of(text).ok_or_else(|| Refused::new(OfferWhy::Refused, format!("{text:?} is no {what}")))
-}
 
 /// Where `to` is: a wallet's address as people pass it on (`txch1…`), or what
 /// lies behind it (hex).

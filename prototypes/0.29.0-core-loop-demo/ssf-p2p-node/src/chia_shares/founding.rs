@@ -24,7 +24,7 @@ use chia_puzzle_types::{DeriveSynthetic, Memos};
 use chia_sdk_driver::{Cat, CatLayer, Layer, Puzzle, SpendContext, StandardLayer};
 use chia_sdk_types::{Condition, Conditions};
 
-use super::marks::{id_of, memos_of, plainly, under_code, under_company, Mark, Word, COMPANYS, MARKS_LIE_AT, OTHERS};
+use super::marks::{memos_of, named, plainly, under_code, under_company, Mark, Word, COMPANYS, MARKS_LIE_AT, OTHERS};
 use super::{Cost, Hand, SharesRequest, SHARES, UNITS};
 use crate::chia_chain::PuzzleAndSolution;
 use crate::chia_faucet::GIVE_FEE_PER_COIN;
@@ -90,8 +90,9 @@ pub(super) struct Plan {
     company: String,
     /// What its marks are filed under ([`under_company`]).
     pub(super) filed: Bytes32,
-    /// The line that the shares are made by, and whose it is.
-    word: Word,
+    /// The line that the shares are made by, and whose word it takes for that.
+    line: Bytes32,
+    by: Bytes32,
     pub(super) code: String,
     /// The addresses, and how many units go to each.
     hands: Vec<(Bytes32, u64)>,
@@ -99,8 +100,8 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn of(net: ChiaNet, req: &SharesRequest) -> Result<Self> {
-        let company = id_of(&req.company).ok_or_else(|| anyhow!("{:?} is no company", req.company))?;
-        let word = Word::of(net, req)?;
+        let filed = under_company(net, named(&req.company, "company")?);
+        let (line, by) = (named(&req.line, "line of a book")?, named(&req.by, "player")?);
         let code = code_of(&req.code)?.to_string();
         let mut hands: Vec<(Bytes32, u64)> = Vec::new();
         for Hand { to, shares } in &req.hands {
@@ -112,13 +113,13 @@ impl Plan {
         }
         ensure!(hands.iter().map(|(_, units)| units).sum::<u64>() == ALL_UNITS, "all {SHARES} shares go to somebody, and no more than those");
         hands.sort_unstable();
-        Ok(Self { net, company: req.company.clone(), filed: under_company(net, company), word, code, hands })
+        Ok(Self { net, company: req.company.clone(), filed, line, by, code, hands })
     }
 
     /// Whether `founded` is just this.
     pub(super) fn is(&self, founded: &Founded) -> bool {
         let Founded { mark, code, hands, .. } = founded;
-        (self.word.line, &self.code, &self.hands) == (mark.line, code, hands) && mark.is_by(self.net, &self.company, self.word.by)
+        (self.line, &self.code, &self.hands) == (mark.line, code, hands) && mark.is_by(self.net, &self.company, self.by)
     }
 
     fn coins(&self) -> impl Iterator<Item = (Bytes32, u64)> + '_ {
@@ -136,11 +137,13 @@ impl Plan {
         Cost { fee: self.fee(), total: ALL_UNITS + COMPANYS + OTHERS + self.fee() }
     }
 
-    /// The whole transaction, out of `wallet`'s coin `from`, read back as
-    /// every other node will read it, and worked through by Chia's own rules
-    /// at the height `peak`. `last`: the block from which no more can hold it.
-    pub(super) fn made(&self, net: ChiaNet, wallet: &SecretKey, from: Coin, peak: u32, last: u32) -> Result<SpendBundle> {
-        let bundle = self.signed(net, wallet, from, last)?;
+    /// The whole transaction, with the player's `word` for it and out of
+    /// `wallet`'s coin `from`, read back as every other node will read it, and
+    /// worked through by Chia's own rules at the height `peak`. `last`: the
+    /// block from which no more can hold it.
+    pub(super) fn made(&self, wallet: &SecretKey, word: &Word, from: Coin, peak: u32, last: u32) -> Result<SpendBundle> {
+        let net = self.net;
+        let bundle = self.signed(wallet, word, from, last)?;
         let found = worked_through(net, &bundle, peak)?;
         ensure_pays(&found, self.fee(), 0)?;
         let spend = |coin: Coin| {
@@ -155,7 +158,7 @@ impl Plan {
         Ok(bundle)
     }
 
-    fn signed(&self, net: ChiaNet, wallet: &SecretKey, from: Coin, last: u32) -> Result<SpendBundle> {
+    fn signed(&self, wallet: &SecretKey, word: &Word, from: Coin, last: u32) -> Result<SpendBundle> {
         let rest = from.amount.checked_sub(self.cost().total).ok_or_else(|| anyhow!("the coin does not reach"))?;
         let mut ctx = SpendContext::new();
         let mut hand_out = Conditions::new();
@@ -166,8 +169,8 @@ impl Plan {
         }
         let (made, units) = Cat::single_issuance(&mut ctx, from.coin_id(), None, ALL_UNITS, hand_out)?;
         let first = units.first().ok_or_else(|| anyhow!("nobody gets a share"))?;
-        let company = self.word.mark(self.filed).memos(&mut ctx)?;
-        let code = ctx.memos(&[Bytes::from(under_code(net, &self.code)), Bytes::new(self.code.as_bytes().to_vec())])?;
+        let company = word.mark(self.filed).memos(&mut ctx)?;
+        let code = ctx.memos(&[Bytes::from(under_code(self.net, &self.code)), Bytes::new(self.code.as_bytes().to_vec())])?;
         let mut conditions = made
             .create_coin(MARKS_LIE_AT, COMPANYS, company)
             .create_coin(MARKS_LIE_AT, OTHERS, code)
@@ -180,7 +183,7 @@ impl Plan {
             conditions = conditions.create_coin(our_puzzle_hash(wallet), rest, Memos::None);
         }
         StandardLayer::new(wallet.public_key().derive_synthetic()).spend(&mut ctx, from, conditions)?;
-        sign_spends_of(net, &[wallet], ctx.take())
+        sign_spends_of(self.net, &[wallet], ctx.take())
     }
 }
 

@@ -95,6 +95,7 @@ pub struct Claim {
 /// - `found`: does that, for a `fee` to the network of what `check` said at
 ///   most.
 /// - `founded`: the founding on Chia that is just that, and who has `code`.
+///   (For that nobody has to sign anything: the chain has the signature.)
 /// - `code`: who has the short name `code`.
 /// - `have`: what this wallet holds of `assets`, and its address.
 /// - `held`: how much of `asset` lay at each of the addresses `homes`, after
@@ -110,8 +111,9 @@ pub struct Claim {
 /// - `decided`: the block since which Chia has that, and how much of `asset`
 ///   lay at each of `homes` after it.
 /// - `marks`: every line of the book of `company` that Chia names: those that
-///   shares were made by with the word of `by`, who founded it, and those that
-///   a wallet left with a share in it.
+///   shares were made by with the word of `by`, who founded it, and, where
+///   `asset` says which shares it has, those that a wallet left with one of
+///   them in it.
 /// - `prove`: this wallet's word that `who` speaks for the shares of `company`
 ///   in it.
 /// - `proven`: the address that each of `claims` holds for, in `company`.

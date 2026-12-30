@@ -70,7 +70,9 @@ impl Node {
     }
 
     async fn founded(&self, chain: &Ledger, way: &Way) -> SharesReply {
-        let reply = self.ask(chain, way.ask("founded")).await;
+        let mut asked = way.ask("founded");
+        asked["sig"] = json!(""); // (nobody but the founder has that)
+        let reply = self.ask(chain, asked).await;
         assert!(reply.ok, "{reply:?}");
         reply
     }
@@ -998,6 +1000,10 @@ async fn nothing_that_counts_can_be_kept_secret() {
     let second = Marked { asset: Some(asset.clone()), ..Decision { line: way.line, ..Decision::of(1, 7) }.marked(&chain, &ann, 100_000) };
     let marks = || cid.ask(&chain, Decision::of(1, 7).ask("marks", &asset));
     assert_eq!(marks().await.marks, Some(vec![first.clone(), second.clone()]));
+    let mut of_any = Decision::of(1, 7).ask("marks", "");
+    assert_eq!(cid.ask(&chain, of_any.clone()).await.marks.unwrap().into_iter().map(|mark| mark.asset).collect::<Vec<_>>(), [first.asset.clone(), second.asset.clone()]);
+    of_any["by"] = json!(URL_SAFE_NO_PAD.encode([9; 32]));
+    assert_eq!(cid.ask(&chain, of_any).await.marks, Some(vec![]), "whoever founded the company has not made these");
     // One without the founder's word is not said to be theirs, and is none.
     let unsigned = Way { line: [51; 32], ..secret };
     let mut by_hand = ByHand::of(&unsigned);
