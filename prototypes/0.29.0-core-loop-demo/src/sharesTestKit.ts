@@ -240,9 +240,9 @@ export function allAnswers(chain: SharesChain, co: string, lines: ReadonlyMap<st
   let answers: Answers = { net: NET, said };
   const seconds = (of: object | undefined): { height: number; at: number } & Record<string, unknown> => ({ ...(of as { height: number; at: number }), at: (of as { at: number }).at * 1000 });
   for (let round = 0; round < 1_000; round += 1) {
-    const { chia, founder, asked, moving, unread } = read(answers);
+    const { chia, founder, asked, mayBeThere } = read(answers);
     const asset = chia?.asset;
-    if ((chia || unread || moving?.moved) && (!answers.marks || answers.marks.asset !== asset)) {
+    if (mayBeThere && (!answers.marks || answers.marks.asset !== asset)) {
       const { marks } = chain.answer(wallet, { op: 'marks', company: co, by: founder, ...(asset && { asset }) }) as unknown as { marks: object[] };
       const all = marks.map((one) => seconds(one) as unknown as { line: string; height: number; at: number; asset?: string });
       answers = { ...answers, marks: { all: all.map(({ line, height, at, asset: made }) => ({ line, height, at, ...(made && { asset: made }) })), more: false, height: chain.height, at: now, ...(asset && { asset }) } };

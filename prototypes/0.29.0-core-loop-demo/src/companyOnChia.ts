@@ -169,7 +169,9 @@ export class ChainReader {
   /** What it takes to know more, what matters most first, by what each is called. */
   readonly asked = new Map<string, Question>();
   readonly doubts: Doubt[] = [];
-  /** The shares are on Chia, or may be, and this game can't tell how things stand there. */
+  /** The founder signed that they are made. So they are on Chia, or may still come there: that has to be looked for… */
+  mayBeThere = false;
+  /** …and this game can't tell how things stand there. */
   unread = false;
   /** The lines that this game has to keep whatever it knows: others may know more. */
   readonly keeps = new Set<string>();
@@ -187,14 +189,11 @@ export class ChainReader {
     const { asset, height, at, stands } = this.founding;
     // (Which decisions there are can only be asked for once it is known whose shares count.)
     if (marks!.asset !== asset) this.unread = true;
-    const known = marks!.all.filter(({ line }) => lines.has(line));
     for (const mark of marks!.all) {
-      if (known.includes(mark)) continue;
-      if (mark.asset === undefined) this.doubts.push({ k: 'unheard', at: mark.at });
-      else if (mark.height <= height) this.doubts.push({ k: 'before', at: mark.at });
+      if (mark.asset === undefined) this.decide(mark);
+      else if (!this.has(mark.line) && mark.height <= height) this.doubts.push({ k: 'before', at: mark.at });
     }
     if ([...stands].some((id) => !lines.has(id))) this.doubts.push({ k: 'unheard', at });
-    for (const { line, at, asset: made } of known) if (made === undefined) this.decide(line, at);
     this.wallets = this.walletsOf(this.founding);
   }
 
@@ -203,6 +202,10 @@ export class ChainReader {
     if (!this.asked.has(name)) this.asked.set(name, question);
     return this.answers.said.get(name) as Answer[(typeof question)['op']] | undefined;
   };
+
+  /** Does this game know these lines? Then it keeps them: Chia names them, and a game that lacks one can't tell what that
+   *  is. */
+  private has = (...ids: readonly string[]): boolean => ids.filter((id) => this.lines.has(id) && this.keeps.add(id)).length === ids.length;
 
   /** What the founder signed for, as far as it holds together. */
   private moves(): Move[] {
@@ -225,15 +228,16 @@ export class ChainReader {
     for (const move of this.moves()) {
       const { id, goes, ways, until } = move;
       const [[, { net, code }]] = goes;
+      const isThere = marks?.all.some(({ line, asset }) => line === id && asset !== undefined);
+      // (It never comes any more. The time in a block can be a little off.)
+      if (marks && !marks.more && !isThere && marks.at > until + DAY) continue;
+      this.mayBeThere = true;
+      this.has(id, ...goes.map(([its]) => its), ...ways.flatMap((way) => way.flatMap(({ gone }) => gone?.[0] ?? [])));
       const out = this.leftOut(move);
       if (out) {
         this.doubts.push(out);
         continue;
       }
-      const isThere = marks?.all.some(({ line, asset }) => line === id && asset !== undefined);
-      // (It never comes any more. The time in a block can be a little off.)
-      if (marks && !marks.more && !isThere && marks.at > until + DAY) continue;
-      for (const one of [id, ...goes.map(([its]) => its), ...ways.flatMap((way) => way.flatMap(({ gone }) => gone?.[0] ?? []))]) this.keeps.add(one);
       if (!marks || marks.more || now - marks.at > READ_FOR || net !== read) this.unread = true;
       const homes = net === read ? this.homesOf(goes) : null;
       if (homes === null || !isThere) continue;
@@ -313,12 +317,10 @@ export class ChainReader {
     return [...all.values()];
   }
 
-  /** The wallets of those who said yes, by a line that says that something is decided; '' for one that this game doesn't
-   *  know yet, or that isn't theirs. Undefined if it hasn't heard of all that is named there; null if that is something
-   *  else. */
-  private saidYes({ to, yes, as }: Done): { homes: string[] } | null | undefined {
-    const [question, all, wallets] = [this.lines.get(to), yes.map((id) => this.lines.get(id)), as.map((id) => this.lines.get(id))];
-    if (!question || all.includes(undefined) || wallets.includes(undefined)) return undefined;
+  /** The wallets of those who said yes, by a line that says that something is decided, all of whose lines this game knows;
+   *  '' for one that it can't tell yet, or that isn't theirs. Null if it says something else. */
+  private saidYes({ to, yes, as }: Done): string[] | null {
+    const [question, all, wallets] = [this.lines.get(to)!, yes.map((id) => this.lines.get(id)), as.map((id) => this.lines.get(id))];
     if (!isQuestion(question) || question.of.length) return null;
     const by = new Set([question.by]);
     for (const line of all) {
@@ -332,24 +334,21 @@ export class ChainReader {
       if (home === undefined) this.unread = true;
       homes.add(home ?? '');
     }
-    return { homes: [...homes].sort() };
+    return [...homes].sort();
   }
 
   /** Chia names this line since then. Is there something decided by it? */
-  private decide(id: string, at: number): void {
-    const line = this.lines.get(id)!;
-    if (line.k !== 'done') return;
-    const who = this.saidYes(line);
-    if (who === undefined) this.doubts.push({ k: 'unheard', at });
-    if (!who) return;
-    for (const one of [id, line.to, ...line.yes, ...line.as]) this.keeps.add(one);
-    if (who.homes.includes('')) return;
-    const answer = this.say({ op: 'decided', line: id, by: line.by, asset: this.founding!.asset, homes: who.homes });
+  private decide({ line: id, at }: Mark): void {
+    const line = this.lines.get(id);
+    if (!this.has(id) || (line!.k === 'done' && !this.has(line!.to, ...line!.yes, ...line!.as))) return void this.doubts.push({ k: 'unheard', at });
+    const homes = line!.k === 'done' ? this.saidYes(line!) : null;
+    if (line!.k !== 'done' || !homes || homes.includes('')) return;
+    const answer = this.say({ op: 'decided', line: id, by: line!.by, asset: this.founding!.asset, homes });
     if (answer === undefined) this.unread = true;
-    const question = this.lines.get(line.to)!;
+    const question = this.lines.get(line!.to)!;
     if (!answer || !isQuestion(question) || answer.units < NEEDS[question.k] * UNITS || answer.at > question.at + ASKED_FOR) return;
-    const last = this.decisions.get(line.to);
-    if (!last || answer.height < last.height || (answer.height === last.height && id < last.id)) this.decisions.set(line.to, { id, ...answer });
+    const last = this.decisions.get(line!.to);
+    if (!last || answer.height < last.height || (answer.height === last.height && id < last.id)) this.decisions.set(line!.to, { id, ...answer });
   }
 
   /** The last word that this question is decided, where Chia doesn't have it, as of then. */
@@ -358,7 +357,7 @@ export class ChainReader {
     const [last] = [...this.lines].filter((one): one is [string, Done] => one[1].k === 'done' && one[1].to === question && this.isIn(one[1].by) && !there.has(one[0])).sort(byTime).reverse();
     if (!last) return undefined;
     const [line, { at, yes, as }] = last;
-    for (const id of [line, ...yes, ...as]) if (this.lines.has(id)) this.keeps.add(id);
+    this.has(line, ...yes, ...as);
     return { line, at };
   }
 

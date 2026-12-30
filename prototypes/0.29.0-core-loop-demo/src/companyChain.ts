@@ -141,15 +141,14 @@ const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.s
 function* stepsFor(co: string, books: Books, net: string, now: number): Generator<Step> {
   const company = books.read(co);
   if (!company) return;
-  const { chia, moving, unread, asked } = company;
-  const isThere = chia !== undefined || unread || moving?.moved !== undefined;
-  if (!isThere && !asked.length) return;
+  const { chia, mayBeThere, asked } = company;
+  if (!mayBeThere && !asked.length) return;
   if (known().get(co)?.net !== net) known().set(co, { net, said: new Map(), asked: new Map() });
   const [kept, its, every] = [known().get(co)!, runningOf(co), everyOf(company, now)];
   const isOld = (at: number): boolean => Math.abs(now - at) >= every;
   const asset = chia?.asset;
 
-  if (isThere && (!kept.marks || kept.marks.asset !== asset || isOld(kept.marks.at))) {
+  if (mayBeThere && (!kept.marks || kept.marks.asset !== asset || isOld(kept.marks.at))) {
     yield {
       name: 'marks', ask: { op: 'marks', company: co, by: company.founder, ...(asset && { asset }) },
       take({ marks, more, height }) {

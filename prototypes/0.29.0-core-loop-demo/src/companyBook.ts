@@ -200,8 +200,9 @@ export interface Company {
   moving?: Moving;
   /** …and those with these numbers wait for it until then: they can't be given away or say yes meanwhile. */
   going: ReadonlyMap<number, number>;
-  /** The shares are on Chia, or may be, and this game can't tell how things stand there: what it says here is the last
-   *  that it knows. */
+  /** They are on Chia, or may still come there… */
+  mayBeThere: boolean;
+  /** …and this game can't tell how things stand there: what it says here is the last that it knows. */
   unread: boolean;
   /** What speaks against it, for whoever thinks of buying shares in it. */
   doubts: readonly Doubt[];
@@ -435,8 +436,9 @@ export function readBook(co: string, heard: ReadonlyMap<string, Line>, now: numb
     chia: chain.onChia,
     ...(moving && { moving }),
     going: chain.going,
+    mayBeThere: chain.mayBeThere,
     unread: chain.unread,
-    doubts: chain.doubts,
+    doubts: chain.doubts.sort((a, b) => a.at - b.at || (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
     asked: [...chain.asked.values()],
   };
 }
