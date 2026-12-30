@@ -40,6 +40,8 @@ export type SharesAsk =
   | { op: 'have'; assets: readonly string[] }
   /** What lay at these addresses, now or after that block. */
   | { op: 'held'; asset: string; homes: readonly string[]; at?: number }
+  /** …and at each of these after a block of its own. */
+  | { op: 'was'; asset: string; homes: readonly string[]; ats: readonly number[] }
   /** What it costs to send some on, and send them. */
   | { op: 'weigh'; asset: string; to: string; amount: number }
   | { op: 'send'; asset: string; to: string; amount: number; fee: number }
@@ -97,6 +99,8 @@ export interface SharesReply {
   home?: string;
   address?: string;
   held?: number[];
+  /** Null where it can't be told now: the node hasn't heard of that block yet, or there is too much in that wallet. */
+  was?: (number | null)[];
   mark?: MarkSeen;
   marks?: MarkSeen[];
   /** There may be more of them than those. */
@@ -146,6 +150,7 @@ export function readSharesReply(payload: unknown, net: ChiaNetwork): SharesReply
     home: isText(raw.home) ? raw.home : undefined,
     address: isText(raw.address) ? raw.address : undefined,
     held: listOf(raw.held, (units) => (isAmount(units) ? units : undefined)),
+    was: listOf(raw.was, (units) => (isAmount(units) || units === null ? units : undefined)),
     mark: markOf(raw.mark),
     marks: listOf(raw.marks, markOf),
     more: isText(raw.more) ? true : undefined,

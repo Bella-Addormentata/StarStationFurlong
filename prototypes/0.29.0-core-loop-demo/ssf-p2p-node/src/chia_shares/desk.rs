@@ -2,7 +2,7 @@
 //! making a company's shares, looking up whose they are and who holds them,
 //! and sending some of them on.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::hash::Hash;
 use std::sync::{LazyLock, Mutex};
@@ -143,6 +143,7 @@ impl Shares<'_> {
             "code" => self.code(client, req).await.map(|(height, first)| SharesReply { height: Some(height), first, ..done }),
             "have" => self.have(client, req).await.map(|(home, address, have)| SharesReply { home: Some(home), address: Some(address), have: Some(have), ..done }),
             "held" => self.held(client, req).await.map(|(height, held)| SharesReply { height: Some(height), held: Some(held), ..done }),
+            "was" => self.was(client, req).await.map(|(height, was)| SharesReply { height: Some(height), was: Some(was), ..done }),
             "weigh" => self.weigh(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
             "send" => self.send(client, req).await.map(|(sent, unanswered)| SharesReply { sent: Some(sent), unanswered, ..done }),
             "ready" => self.ready(client, req).await.map(|cost| SharesReply { cost: Some(cost), ..done }),
@@ -446,9 +447,10 @@ impl Shares<'_> {
             // counted: there is no less than this.)
             let (mut coins, _) = records_from(client, lie_at(asset, home), UNITS).await.map_err(chain_silent)?;
             coins.retain(|r| !r.spent);
-            let units = self.real(client, asset, coins).await?;
-            let sum = |of: &mut dyn Iterator<Item = &CoinRecord>| of.map(|r| r.coin.amount).sum();
-            let free = |r: &&CoinRecord| !self.desk.lease.is_taken(&r.coin.coin_id());
+            let real = self.real(client, asset, coins.iter()).await?;
+            let units = units_in(&coins, &real).map_err(chain_silent)?;
+            let sum = |of: &mut dyn Iterator<Item = &&CoinRecord>| of.map(|r| r.coin.amount).sum();
+            let free = |r: &&&CoinRecord| !self.desk.lease.is_taken(&r.coin.coin_id());
             have.push(Holding { units: sum(&mut units.iter()), free: sum(&mut units.iter().filter(free)) });
         }
         Ok((hex::encode(home), receive_address(self.desk.net, wallet), have))
@@ -462,50 +464,84 @@ impl Shares<'_> {
         Ok((at, self.counted(client, asset, &homes, at, peak).await?))
     }
 
-    /// How many units of `asset` lay at each of `homes` after the block `at`.
-    async fn counted(&self, client: &impl ChainAccess, asset: Bytes32, homes: &[Bytes32], at: u32, peak: u32) -> Result<Vec<u64>, Refused> {
-        let mut held: HashMap<Bytes32, u64> = homes.iter().filter_map(|home| Some((*home, self.seen.held.get(&(asset, *home, at))?))).collect();
-        let others: Vec<Bytes32> = homes.iter().filter(|home| !held.contains_key(home)).copied().collect();
-        // As of that one block for all of them, whatever else comes while they
-        // are asked for: what goes from one to another is counted once.
-        let there = |r: &CoinRecord| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at);
-        // All coins there first, and then whether they are units, so that
-        // holders whose coins came out of one spend share the question.
-        let mut coins = Vec::new();
-        for some in others.chunks(AT_ONCE) {
-            let lists = some.iter().map(|home| listed(at, |cursor| client.coin_records_by_puzzle_hash(lie_at(asset, *home), UNITS, true, cursor)));
-            for listed in join_all(lists).await {
-                let (records, partial) = listed?;
-                whole(partial)?;
-                coins.extend(records.into_iter().filter(there));
-            }
+    /// The same after a block of its own for each of them, `req.ats`, as far as
+    /// it can be told now. (Anybody can have the page ask about any wallet, and
+    /// so none of them holds up the others.)
+    async fn was(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Option<u64>>), Refused> {
+        let asset = id(&req.asset)?;
+        let homes = all_ids(&req.homes, SHARES as usize, "addresses")?;
+        if homes.len() != req.ats.len() {
+            return Err(Refused::new(OfferWhy::Refused, "name one block for each address"));
         }
-        let units = self.real(client, asset, coins).await?;
-        for home in others {
-            let there = units.iter().filter(|r| r.coin.puzzle_hash == lie_at(asset, home)).map(|r| r.coin.amount).sum();
-            if is_deep(at, peak) {
-                self.seen.held.keep((asset, home, at), there);
-            }
-            held.insert(home, there);
-        }
-        Ok(homes.iter().map(|home| held[home]).collect())
+        let peak = client.peak_height().await.map_err(chain_silent)?;
+        let then: Vec<(Bytes32, u32)> = homes.into_iter().zip(req.ats.iter().copied()).collect();
+        Ok((peak, self.counts(client, asset, &then, peak).await?.into_iter().map(Result::ok).collect()))
     }
 
-    /// Those of `coins` that are units of `asset`. All of them lie where such
-    /// units would, but anybody can send other coins there. Units come out of
-    /// units and out of nothing else, so the spend that made a coin tells.
-    async fn real(&self, client: &impl ChainAccess, asset: Bytes32, coins: Vec<CoinRecord>) -> Result<Vec<CoinRecord>, Refused> {
-        let mut units: HashMap<Bytes32, bool> = HashMap::new();
-        let mut makers: BTreeMap<Bytes32, u32> = BTreeMap::new();
-        for record in &coins {
-            let id = record.coin.coin_id();
-            match self.seen.units.get(&id) {
-                Some(known) => drop(units.insert(id, known)),
-                None => drop(makers.insert(record.coin.parent_coin_info, record.confirmed_block_index)),
+    /// How many units of `asset` lay at each of `homes` after the block `at`.
+    /// (As of that one block for all of them, whatever else comes while they
+    /// are asked for: what goes from one to another is counted once.)
+    async fn counted(&self, client: &impl ChainAccess, asset: Bytes32, homes: &[Bytes32], at: u32, peak: u32) -> Result<Vec<u64>, Refused> {
+        let then: Vec<(Bytes32, u32)> = homes.iter().map(|home| (*home, at)).collect();
+        self.counts(client, asset, &then, peak).await?.into_iter().map(|units| units.map_err(chain_silent)).collect()
+    }
+
+    /// How many units of `asset` lay at each of these addresses after the block
+    /// that stands with it, or why that cannot be told now.
+    async fn counts(&self, client: &impl ChainAccess, asset: Bytes32, then: &[(Bytes32, u32)], peak: u32) -> Result<Vec<Result<u64, String>>, Refused> {
+        let mut told: HashMap<(Bytes32, u32), Result<u64, String>> = HashMap::new();
+        let mut others: Vec<(Bytes32, u32)> = Vec::new();
+        for one @ (home, at) in then {
+            match self.seen.held.get(&(asset, *home, *at)) {
+                Some(units) => drop(told.insert(*one, Ok(units))),
+                None if *at > peak => drop(told.insert(*one, Err(NOT_YET.to_string()))),
+                None if others.contains(one) => {}
+                None => others.push(*one),
             }
         }
-        let unread = makers.len().saturating_sub(MOST_SPENDS);
-        let makers: Vec<(Bytes32, u32)> = makers.into_iter().take(MOST_SPENDS).collect();
+        // All coins there first, and then whether they are units, so that
+        // holders whose coins came out of one spend share the question.
+        let mut there: Vec<((Bytes32, u32), Vec<CoinRecord>)> = Vec::new();
+        for some in others.chunks(AT_ONCE) {
+            let lists = some.iter().map(|(home, at)| listed(*at, |cursor| client.coin_records_by_puzzle_hash(lie_at(asset, *home), UNITS, true, cursor)));
+            for (one, listed) in some.iter().zip(join_all(lists).await) {
+                let (mut coins, partial) = listed?;
+                coins.retain(|r| r.confirmed_block_index <= one.1 && !(r.spent && r.spent_block_index <= one.1));
+                match whole(partial) {
+                    Ok(()) => there.push((*one, coins)),
+                    Err(no) => drop(told.insert(*one, Err(no.words))),
+                }
+            }
+        }
+        let real = self.real(client, asset, there.iter().flat_map(|(_, coins)| coins)).await?;
+        for (one @ (home, at), coins) in there {
+            let units = units_in(&coins, &real).map(|units| units.iter().map(|r| r.coin.amount).sum());
+            if let (Ok(units), true) = (&units, is_deep(at, peak)) {
+                self.seen.held.keep((asset, home, at), *units);
+            }
+            told.insert(one, units);
+        }
+        Ok(then.iter().map(|one| told[one].clone()).collect())
+    }
+
+    /// Which of `coins` are units of `asset`, by their ids, and which are not.
+    /// All of them lie where such units would, but anybody can send other coins
+    /// there. Units come out of units and out of nothing else, so the spend that
+    /// made a coin tells. (It is missing for those that are too many to be
+    /// looked into now, the last ones.)
+    async fn real(&self, client: &impl ChainAccess, asset: Bytes32, coins: impl Iterator<Item = &CoinRecord> + Clone) -> Result<HashMap<Bytes32, bool>, Refused> {
+        let mut units: HashMap<Bytes32, bool> = HashMap::new();
+        let mut makers: Vec<(Bytes32, u32)> = Vec::new();
+        let mut named: HashSet<Bytes32> = HashSet::new();
+        for record in coins.clone() {
+            let id = record.coin.coin_id();
+            if let Some(known) = self.seen.units.get(&id) {
+                units.insert(id, known);
+            } else if named.insert(record.coin.parent_coin_info) {
+                makers.push((record.coin.parent_coin_info, record.confirmed_block_index));
+            }
+        }
+        makers.truncate(MOST_SPENDS);
         for some in makers.chunks(AT_ONCE) {
             let (records, judged) = records_named(client, some.iter().map(|(id, _)| *id).collect()).await.map_err(chain_silent)?;
             let spends = join_all(some.iter().map(|(id, height)| fetch_coin_spend(client, *id, *height))).await;
@@ -516,16 +552,13 @@ impl Shares<'_> {
                     // What a block pays its farmer comes out of no coin.
                     None => false,
                 };
-                for coin in coins.iter().map(|r| r.coin).filter(|c| c.parent_coin_info == *maker) {
+                for coin in coins.clone().map(|r| r.coin).filter(|c| c.parent_coin_info == *maker) {
                     self.seen.units.keep(coin.coin_id(), real);
                     units.insert(coin.coin_id(), real);
                 }
             }
         }
-        if unread > 0 {
-            return Err(chain_silent("the chain has more coins there than can be looked into at once: try again"));
-        }
-        Ok(coins.into_iter().filter(|r| units.get(&r.coin.coin_id()).copied().unwrap_or(false)).collect())
+        Ok(units)
     }
 
     async fn weigh(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<Cost, Refused> {
@@ -615,6 +648,22 @@ struct Parcel {
     inputs: Vec<ParkedInput>,
 }
 
+const NOT_YET: &str = "the chain's nodes have not come to that block yet";
+
+/// Those of `coins` that are units, by what [`Shares::real`] found, or why that
+/// cannot be told of all of them yet.
+fn units_in<'a>(coins: &'a [CoinRecord], real: &HashMap<Bytes32, bool>) -> Result<Vec<&'a CoinRecord>, String> {
+    let mut units = Vec::new();
+    for record in coins {
+        match real.get(&record.coin.coin_id()) {
+            Some(true) => units.push(record),
+            Some(false) => {}
+            None => return Err("the chain has more coins there than can be looked into at once: try again".to_string()),
+        }
+    }
+    Ok(units)
+}
+
 /// A list of coins as of the block at `at` or a later one, all its pages
 /// together, and whether some may be missing in it.
 async fn listed<F>(at: u32, page: impl Fn(Option<String>) -> F) -> Result<(Vec<CoinRecord>, bool), Refused>
@@ -627,7 +676,7 @@ where
     for _ in 0..MAX_FAUCET_PAGES {
         let page = page(cursor.take()).await.map_err(chain_silent)?;
         if page.judged_at.is_some_and(|judged| judged < at) {
-            return Err(chain_silent("the chain's nodes have not come to that block yet"));
+            return Err(chain_silent(NOT_YET));
         }
         gathered.fold(page.records);
         match page.next_cursor {

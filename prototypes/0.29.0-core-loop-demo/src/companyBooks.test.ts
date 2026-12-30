@@ -639,6 +639,37 @@ describe('a company whose shares are on Chia', () => {
     expect(cid.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME' }, shares: new Map([[ann.key, 100]]), doubts: [{ k: 'twice', by: ann.key, to: ben.key, shares: 30 }] });
   });
 
+  it('…also where it takes a while to look through a long book, and more comes in meanwhile', async () => {
+    const ann = (await Member.make('Ann')).on(chain);
+    const [elsewhere, ben] = [await Member.make('Ann', ann), await Member.make('Ben')];
+    const co = ann.found('Acme');
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    ann.meet(elsewhere.enter('hall'), 'hall');
+    await settle();
+    const gift = elsewhere.give(co, ben, 30);
+    await skip(1000);
+    await toChia(chain, [ann], co);
+    // Cid comes to a room where all of it lies, the founder's word that the shares are on Chia last.
+    const cid = (await Member.make('Cid')).on(chain);
+    const room = newDoc();
+    const map = room.getMap<unknown>('company');
+    const all = [elsewhere, ann].flatMap((one) => [...one.rooms.get('hall')!.getMap('company')]);
+    const isMoved = ([, line]: [string, unknown]): boolean => (line as { k: string }).k === 'moved';
+    expect([all.filter(isMoved).length > 0, all.some(([id]) => id === gift)]).toEqual([true, true]);
+    for (const [id, line] of [...all.filter((one) => !isMoved(one)), ...all.filter(isMoved)]) map.set(id, line);
+    cid.rooms.set('den', room);
+    cid.enter('den');
+    cid.as(({ books }) => books.lookFor(co));
+    for (let nth = 0; nth < 60; nth += 1) {
+      cid.as(() => map.set(`x${nth}`, nth));
+      await pass(0);
+    }
+    await settle();
+    cid.tend();
+    await settle();
+    expect(cid.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME' }, doubts: [{ k: 'twice', to: ben.key, shares: 30 }] });
+  });
+
   /** Ann founded it and gave it the hall, where all of them are. Ben has 40 of its shares. Eve's node is on no test network,
    *  so her game can't tell what became of it on Chia. */
   async function ours(): Promise<{ co: string; ann: Member; ben: Member; eve: Member; doc: (one: Member) => Y.Doc; meet: () => Promise<void> }> {
@@ -730,6 +761,50 @@ describe('a company whose shares are on Chia', () => {
     eve.on(chain);
     await meet();
     expect(seen(eve)).toMatchObject({ owner: ben.key });
+  });
+
+  it('loses no module to who only says that it was sold, or before that can be, also in a game that can\'t look', async () => {
+    const { co, ann, ben, eve, doc, meet } = await ours();
+    const module = ann.company(co)!.owns[0];
+    const seen = (one: Member) => one.as(({ deeds }) => deeds.deedIn(doc(one), 'hall'));
+    /** They write that it is theirs by this sale, as of then: it stays the company's. */
+    const lie = async (one: Member, ask: string, at: number, what: string): Promise<void> => {
+      const line = one.as(({ keypair }) => signDeedLine(nextDeedLine(seen(one)!, { k: 'sold', to: one.key, ask }, at), keypair.signIdentity));
+      doc(one).getMap('deed').set(deedLineId(line), line);
+      await meet();
+      for (const each of [ann, ben, eve]) expect(seen(each), `${what}, for ${each.name}`).toMatchObject({ owner: ann.key, co: { id: co } });
+      for (const each of [ann, ben, eve]) doc(each).getMap('deed').delete(deedLineId(line));
+    };
+    /** …and what they need for that, written into the book by hand. */
+    const write = (one: Member, line: object): string => one.as(({ book, keypair }) => {
+      const signed = book.signLine({ v: 1, co, by: one.key, ...line } as never, keypair.signIdentity);
+      doc(one).getMap('company').set(book.lineId(signed), signed);
+      return book.lineId(signed);
+    });
+    const asks = (one: Member, at: number): string => write(one, { k: 'sell', at, room: 'hall', name: 'Hall', deed: module.deed, good: 'iron', least: 1, of: [] });
+    const bids = (one: Member, to: string, at: number): string => write(one, { k: 'bid', at, to, as: one.name, units: 5 });
+    await skip(20 * DAY);
+    const start = ann.me().now;
+    // Eve has no share, …
+    const eves = asks(eve, start - 10 * DAY);
+    bids(eve, eves, start - 5 * DAY);
+    await lie(eve, eves, start, 'a sale that a stranger asked for');
+    // …Ben has 40, which are not enough, …
+    const bens = asks(ben, start - 10 * DAY);
+    bids(ben, bens, start - 5 * DAY);
+    await lie(ben, bens, start, 'a sale that only some said yes to');
+    // …and with Ann's they are, but there is a time for bids.
+    ann.sign(() => ({ line: { v: 1, k: 'yes', co, by: ann.key, at: start, to: bens, of: [] } }));
+    await meet();
+    await lie(ben, bens, start - 10 * DAY + 7 * DAY, 'a sale before the end of it');
+    await lie(ben, bens, start + DAY, 'a sale of tomorrow');
+    await meet();
+    // (What may be so, for all that Eve's game knows, leaves the module without anybody there. Nobody can lie that far
+    // without the shares for it.)
+    const line = ben.as(({ keypair }) => signDeedLine(nextDeedLine(seen(ben)!, { k: 'sold', to: ben.key, ask: bens }, start), keypair.signIdentity));
+    doc(ben).getMap('deed').set(deedLineId(line), line);
+    await meet();
+    expect([ann, ben, eve].map((each) => seen(each)?.owner ?? null)).toEqual([ann.key, ann.key, null]);
   });
 
   it('is closed by a vote there, and whoever they named takes what is left', async () => {

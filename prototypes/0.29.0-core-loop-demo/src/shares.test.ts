@@ -24,12 +24,13 @@ describe('an answer of the node\'s', () => {
     expect(read({ op: 'marks', ok: true, height: 7, marks: [mark, { ...mark, asset: ID }], more: 'try again' })).toEqual({ ok: true, height: 7, marks: [seen, { ...seen, asset: ID }], more: true });
     expect(read({ op: 'prove', ok: true, proof: { key: 'k', sig: 's', to: ID } })).toEqual({ ok: true, proof: { key: 'k', sig: 's', to: ID } });
     expect(read({ op: 'proven', ok: true, proven: [ID, null] })).toEqual({ ok: true, proven: [ID, null] });
+    expect(read({ op: 'was', ok: true, height: 7, was: [5_000, null, 0] })).toEqual({ ok: true, height: 7, was: [5_000, null, 0] });
     expect(read({ op: 'found', ok: false, why: 'short', error: 'too little', reach: 12 })).toEqual({ ok: false, why: 'short', error: 'too little', reach: 12 });
     expect(read({ op: 'found', ok: false, why: 'a new one', error: 'odd' })).toEqual({ ok: false, why: 'refused', error: 'odd' });
   });
 
   it('is left out where a part of it is something else, and never half read', () => {
-    for (const bad of [{ held: [1, 'x'] }, { held: [1, -1] }, { held: 'x' }, { proven: [ID, 7] }, { have: [{ units: 1 }] }, { marks: [{ line: 'L' }] }, { mark: 'x' }, { founding: { asset: ID } }, { cost: { fee: 1 } }, { sent: 7 }, { proof: { key: 'k' } }, { height: 1.5 }, { home: 7 }]) {
+    for (const bad of [{ held: [1, 'x'] }, { held: [1, -1] }, { held: 'x' }, { held: [null] }, { was: [1, 'x'] }, { was: [-1] }, { proven: [ID, 7] }, { have: [{ units: 1 }] }, { marks: [{ line: 'L' }] }, { mark: 'x' }, { founding: { asset: ID } }, { cost: { fee: 1 } }, { sent: 7 }, { proof: { key: 'k' } }, { height: 1.5 }, { home: 7 }]) {
       expect(read({ ok: true, ...bad }), JSON.stringify(bad)).toEqual({ ok: true });
     }
     for (const none of ['', 'no base64 !', payloadOf([]), payloadOf({ net: 'testnet11' }), null, 7]) expect(readSharesReply(none, TESTNET11)).toBeNull();

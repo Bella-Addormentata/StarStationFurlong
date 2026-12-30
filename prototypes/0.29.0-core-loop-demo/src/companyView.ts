@@ -319,10 +319,16 @@ function asksPart(company: Company): string {
 }
 /** Once its shares are on Chia something is decided as soon as that is there, too. */
 function enough(company: Company, ask: Ask, now: number): string {
-  if (ask.waits && isOnItsWay(ask.waits, now)) return small('⏳ That it is decided is on its way to Chia. It counts as soon as it is there.');
-  if (!canBeDecided(company, { ...ask, waits: undefined }, now)) return '';
-  const canI = company.shares.has(getIdentityPub()) && paysOn() !== null;
-  return `${small('Enough shares say yes. It counts as soon as somebody with a share has it on Chia that this is decided.')}${canI ? `<div style="margin-top:4px;">${button('⛓ HAVE IT DECIDED', { act: 'decide', id: ask.id }, GREEN)}</div>` : ''}`;
+  const [one, ...more] = (ask.waits ?? []).filter((wait) => isOnItsWay(wait, now)).sort((a, b) => Number(isMe(b.by)) - Number(isMe(a.by)));
+  if (one && isMe(one.by)) return small('⏳ That it is decided is on its way to Chia. It counts as soon as it is there.');
+  const isEnough = canBeDecided(company, ask);
+  if (!one && !isEnough) return '';
+  const canI = isEnough && company.shares.has(getIdentityPub()) && paysOn() !== null;
+  // (Anybody with a share can say that it is on its way. So nobody has to wait for what others say.)
+  const words = one
+    ? `⏳ ${esc(nameOf(company, one.by))} ${more.length ? 'and others say' : 'says'} that this is on its way to Chia. It counts as soon as it is there.${canI ? ' If that takes too long, have it decided yourself.' : ''}`
+    : 'Enough shares say yes. It counts as soon as somebody with a share has it on Chia that this is decided.';
+  return `${small(words)}${canI ? `<div style="margin-top:4px;">${button('⛓ HAVE IT DECIDED', { act: 'decide', id: ask.id }, one ? '' : GREEN)}</div>` : ''}`;
 }
 function outcome(company: Company, { passed, sale }: Ask, now: number): string {
   if (sale?.taken) return `SOLD to ${esc(nameOf(company, sale.taken.by))}`;
@@ -395,7 +401,7 @@ function chiaPart(company: Company): string {
     : !isLate
       ? `⏳ Its shares are on their way to Chia's test network, as ${esc(code)}.`
       : moved
-        ? `Its shares should be on Chia's test network as ${esc(code)} by now, and are not. ${isFounder ? 'Try it again.' : `${esc(nameOf(company, founder))} can try it again.`}`
+        ? `${why ? `Its shares are not on Chia's test network as ${esc(code)} yet.` : `Its shares should be on Chia's test network as ${esc(code)} by now, and are not.`} ${isFounder ? 'Try it again.' : `${esc(nameOf(company, founder))} can try it again.`}`
         : `Everybody says that their shares go to Chia's test network, as ${esc(code)}. Now ${isFounder ? 'you have' : `${esc(nameOf(company, founder))} has`} to make them there, by ${dayWords(until)}.`;
   return `${heading('ON CHIA')}
     ${small(state)}${why ? small(`⚠️ ${esc(why)}`) : ''}${warnings}

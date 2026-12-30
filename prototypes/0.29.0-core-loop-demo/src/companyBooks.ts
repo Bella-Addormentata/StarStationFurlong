@@ -32,10 +32,11 @@ import { bytesToHex } from '@noble/hashes/utils';
 import type * as Y from 'yjs';
 import { unitsWords } from './cargo';
 import {
-  ASKED_FOR, asLine, byTime, isClosed, isIn, isKnownKind, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, managerOf, mayDo, readBook, rightsWords, signLine, turnAt,
+  ASKED_FOR, BIDS_FOR, BIDS_LATE, CLOSED_AFTER, NEEDS, asLine, byTime, isClosed, isIn, isKnownKind, isSelling, isTheirs, isWritten, keeperOf, lineBytes, lineId, managerOf, mayDo, readBook, rightsWords, signLine, turnAt,
   canBeDecided, canStillSay, isEverybodys, type Ask, type Company, type Lets, type Line, type Right, type Sale, type Written,
 } from './companyBook';
 import { answersOf, tendChain, type Books } from './companyChain';
+import { ON_ITS_WAY } from './companyOnChia';
 import { getIdentityPub, signIdentity } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
@@ -117,11 +118,17 @@ function put(into: Map<string, Book>, id: string, line: Line): boolean {
   return true;
 }
 
+/** What this game keeps of a book, and passes on: the lines that count, and what the player said of a wallet of theirs, which
+ *  counts only once it is looked up. */
+function keptOf({ id, counts }: Company): [string, Line][] {
+  const me = getIdentityPub();
+  return [...known().get(id)!.lines].filter(([one, line]) => counts.has(one) || (line.k === 'speaks' && line.by === me));
+}
 /** Keep the books that the player has to do with. (Another window of the game may have written there
  *  meanwhile: what it knows is taken in first.) */
 function keep(): void {
   for (const lines of stored()) for (const line of lines) put(known(), lineId(line), line);
-  const mine = [...myCompanies(), ...watched()].slice(0, KEPT_MAX).map(({ id, counts }) => [...known().get(id)!.lines].filter(([line]) => counts.has(line)).map(([, line]) => line));
+  const mine = [...myCompanies(), ...watched()].slice(0, KEPT_MAX).map((company) => keptOf(company).map(([, line]) => line));
   try {
     const text = JSON.stringify(mine);
     if (storage.getItem(STORE_KEY) !== text) storage.setItem(STORE_KEY, text);
@@ -132,13 +139,15 @@ function keep(): void {
 
 const heardOf = (id: string, line: Line): Line | undefined => known().get(line.k === 'made' ? id : line.co)?.lines.get(id);
 
+/** That the shares are on Chia comes first: a game that hears of it and of other gifts at once goes by Chia. */
+const isMoved = (line: unknown): number => ((line as { k?: unknown } | null)?.k === 'moved' ? 1 : 0);
+const movedFirst = ([, a]: readonly [string, unknown], [, b]: readonly [string, unknown]): number => isMoved(b) - isMoved(a);
+
 /** These lines are signed as they say. */
 function hear(lines: readonly [id: string, line: Line][]): void {
   const fresh = lines.filter(([id, line]) => !heardOf(id, line));
   if (!fresh.length) return;
-  // (That the shares are on Chia comes first: a game that hears of it and of other gifts at once goes by Chia.)
-  const isMoved = (line: Line): number => (line.k === 'moved' ? 1 : 0);
-  for (const [id, line] of fresh.sort((a, b) => isMoved(b[1]) - isMoved(a[1]) || byTime(a, b))) put(known(), id, line);
+  for (const [id, line] of fresh.sort((a, b) => movedFirst(a, b) || byTime(a, b))) put(known(), id, line);
   companyWordChanged();
   keep();
   for (const place of places) spread(place);
@@ -174,12 +183,17 @@ setCompanyWord({
   isUnread: (co) => companyBook(co)?.unread === true,
   sold(co, by, { ask, to, at }) {
     const company = companyBook(co);
-    const how = company && (at! <= Date.now() + AHEAD_MS ? isTheirs(company, ask!, by, to, at!) : 0);
+    if (company && at! > Date.now() + AHEAD_MS) return 0;
+    const how = company && isTheirs(company, ask!, by, to, at!);
     if (how || !company?.unread) return how;
-    // It may have been decided on Chia, where this game can't look.
-    const lines = known().get(co)!.lines;
+    // It may have been decided on Chia, where this game can't look: if there was time for that, and those who said yes had
+    // enough shares when it looked last. (Anybody can write that something is asked, and that they have it now.)
+    const { lines } = known().get(co)!;
     const asked = lines.get(ask!);
-    if ((asked?.k !== 'close' && asked?.k !== 'sell') || asked.of.length) return 0;
+    if ((asked?.k !== 'close' && asked?.k !== 'sell') || asked.of.length || at! < asked.at + (asked.k === 'close' ? CLOSED_AFTER : BIDS_FOR + BIDS_LATE)) return 0;
+    const said = new Set([asked.by]);
+    for (const line of lines.values()) if (line.k === 'yes' && line.to === ask && !line.of.length) said.add(line.by);
+    if ([...said].reduce((sum, who) => sum + (company.shares.get(who) ?? 0), 0) < NEEDS[asked.k]) return 0;
     const isFor = asked.k === 'close' ? asked.who === to : asked.deed === by && [...lines.values()].some((line) => line.k === 'bid' && line.to === ask && line.by === to);
     return isFor ? null : 0;
   },
@@ -232,7 +246,8 @@ const asPair = (id: string, line: Line | null): [string, Line][] => (line ? [[id
 function openPlace(map: Y.Map<unknown>, whose: Place['whose']): Place {
   const look = (): void => {
     if (!places.has(place)) return;
-    hear([...map].flatMap(([key, raw]) => asPair(key, place.once.at(key, raw))));
+    // (…also where some of them are checked before others: they are in the order in which they are asked for.)
+    hear([...map].sort(movedFirst).flatMap(([key, raw]) => asPair(key, place.once.at(key, raw))));
     spread(place);
   };
   const place: Place = {
@@ -271,7 +286,7 @@ function spread({ map, whose, putAt, once }: Place): void {
     if (!company) continue;
     const { lines } = known().get(co)!;
     const newest = lastWord(company);
-    for (const id of company.counts) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, lines.get(id)!]);
+    for (const [id, line] of keptOf(company)) if (!map.has(id) && Math.abs(now - (putAt.get(id) ?? -Infinity)) > PUT_BACK_EVERY_MS) missing.push([id, line]);
     if (company.unread) continue; // (others can tell what counts)
     for (const [id, line] of lines) if (map.has(id) && !company.counts.has(id) && isKnownKind(line) && line.at < newest - STALE_AFTER) stale.push(id);
   }
@@ -613,7 +628,7 @@ export function companyNews(now = Date.now()): CompanyNews[] {
       if (state === 'passed' && who === me && by !== me && k === 'hire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} made you a manager.` });
       if (state === 'passed' && who === me && by !== me && k === 'fire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} sent you off: you are no manager any more.` });
       if (canStillSay(company, ask, me)) news.push({ id, text: `🚀 ${name} asks its shareholders: ${askWords(k, called(who), sale)}? You have a vote, in VENTURES.` });
-      else if (canDecide && canBeDecided(company, ask, now)) news.push({ id: `${id}=`, text: `🚀 Enough shares of ${name} say yes: ${askWords(k, called(who), sale)}? It is decided as soon as somebody with a share has that on Chia, in VENTURES.` });
+      else if (canDecide && canBeDecided(company, ask) && !ask.waits?.some(({ by: whose, at }) => whose === me && now - at < ON_ITS_WAY)) news.push({ id: `${id}=`, text: `🚀 Enough shares of ${name} say yes: ${askWords(k, called(who), sale)}? It is decided as soon as somebody with a share has that on Chia, in VENTURES.` });
       if (sale?.until) news.push(...saleNews(company, id, sale, now));
     }
     if (company.closes) news.push({ id: `${company.closes.id}+`, text: `🚀 The shares of ${name} close it on ${dayWords(company.closes.at)}. ${company.closes.who === me ? 'You have' : `${called(company.closes.who)} has`} what is left of it then.` });

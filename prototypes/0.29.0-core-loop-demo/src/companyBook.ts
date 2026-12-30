@@ -44,7 +44,7 @@ import {
   isCode, type Bid, type Brings, type Close, type Done, type Draft, type Fire, type Gave, type Goes, type Held, type Hire, type Lent, type Lets, type Line, type Made, type Moved, type Question, type Right, type Sell,
   type Speaks, type Took, type Vote, type Yes,
 } from './companyLines';
-import { ChainReader, GOES_FOR, ON_ITS_WAY, UNITS, type Answers, type Doubt, type Moving, type OnChia, type Question as ToAsk } from './companyOnChia';
+import { ChainReader, GOES_FOR, UNITS, type Answers, type Doubt, type Moving, type OnChia, type Question as ToAsk, type Wait } from './companyOnChia';
 import { listed } from './ore';
 import { peerName } from './peerName';
 
@@ -98,8 +98,8 @@ export interface Ask {
   needs: number;
   /** When it was decided, by the dates of who said yes, or by the block that Chia has it in. */
   passed?: number;
-  /** On Chia: somebody signed that it is decided, by this line and at that time, and Chia doesn't have it yet. */
-  waits?: { line: string; at: number };
+  /** On Chia: those who have a share say that it is decided, and Chia doesn't have it yet. */
+  waits?: readonly Wait[];
   /** `open`: more can say yes. `over`: the time was up. */
   state: 'open' | 'passed' | 'over';
 }
@@ -557,10 +557,8 @@ export function canStillSay(company: Company, { state, yes, spoke }: Pick<Ask, '
   return company.hands.filter(({ who }, i) => who === key && !yes.has(i + 1) && !company.going.has(i + 1)).length;
 }
 
-/** Enough have said yes to it, and it is decided once Chia has that. Is that still to be done? (After so long what was
- *  sent there never comes.) */
-export const canBeDecided = ({ chia, unread }: Company, { state, count, needs, waits }: Ask, now = Date.now()): boolean =>
-  chia !== undefined && !unread && state === 'open' && count >= needs && (!waits || now - waits.at > ON_ITS_WAY);
+/** Enough have said yes to it, and it is decided once Chia has that. */
+export const canBeDecided = ({ chia, unread }: Company, { state, count, needs }: Ask): boolean => chia !== undefined && !unread && state === 'open' && count >= needs;
 /** Do all shares go to Chia, by what is signed? */
 export const isEverybodys = ({ who }: Moving): boolean => [...who.values()].reduce((sum, shares) => sum + shares, 0) === SHARES;
 

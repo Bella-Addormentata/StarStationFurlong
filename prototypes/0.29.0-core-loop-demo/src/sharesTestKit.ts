@@ -58,8 +58,11 @@ export class SharesChain {
   readonly has = new Map<string, number>();
   /** What the nodes were asked, in order. */
   readonly asked: { wallet: string; ask: SharesAsk }[] = [];
-  /** What a node says to the next requests of this kind, in place of its answer; null: nothing. */
-  readonly instead = new Map<SharesAsk['op'], (object | null)[]>();
+  /** What a node says to the next requests of this kind, in place of its answer; null: nothing. `unheard`: it does what it
+   *  is asked to, and its answer never arrives. */
+  readonly instead = new Map<SharesAsk['op'], (object | null | 'unheard')[]>();
+  /** The addresses at which there is so much that nobody can count it. */
+  readonly flooded = new Set<string>();
   /** What was sent, and is in no block yet. */
   waits: Waits[] = [];
   /** All marks, in the order of their blocks. */
@@ -104,9 +107,10 @@ export class SharesChain {
     return async (ask) => {
       const [says, ...more] = this.instead.get(ask.op) ?? [];
       if (says !== undefined) {
-        this.asked.push({ wallet, ask });
+        if (says === 'unheard') this.answer(wallet, ask);
+        else this.asked.push({ wallet, ask });
         this.instead.set(ask.op, more);
-        return says && payloadOf({ op: ask.op, net: NET, ...says });
+        return says && says !== 'unheard' ? payloadOf({ op: ask.op, net: NET, ...says }) : null;
       }
       return payloadOf({ op: ask.op, net: NET, ...this.answer(wallet, ask) });
     };
@@ -152,6 +156,8 @@ export class SharesChain {
         return { ok: true, home, address: addressOf(home), have: ask.assets.map((asset) => ({ units: this.held(asset, home), free: this.held(asset, home) })) };
       case 'held':
         return { ok: true, height: ask.at ?? this.height, held: ask.homes.map((one) => this.held(ask.asset, one, ask.at)) };
+      case 'was':
+        return { ok: true, height: this.height, was: ask.homes.map((one, i) => (ask.ats[i] > this.height || this.flooded.has(one) ? null : this.held(ask.asset, one, ask.ats[i]))) };
       case 'weigh':
       case 'send': {
         const { asset, amount } = ask;

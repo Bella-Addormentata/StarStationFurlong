@@ -111,6 +111,8 @@ describe('a line', () => {
     for (const bad of [{ key: 'A'.repeat(96) }, { key: 'a'.repeat(95) }, { word: 'b'.repeat(190) }, { net: 'x'.repeat(33) }]) expect(asLine({ ...gone, ...bad })).toBeNull();
     expect(asLine({ ...gave, to: ANN })).toBeNull(); // to who has them
     expect(asLine({ ...gave, said: Array(500).fill(vote) })).toBeNull(); // as long as a book
+    // (What names all that was ever decided can be long.)
+    expect([500, 2_000, 2_500].map((many) => asLine({ ...gone, stands: Array(many).fill(vote) }) !== null)).toEqual([true, true, false]);
     expect([null, 7, 'line', [], {}, { ...gave, v: 2 }, { ...gave, by: 'ann' }, { ...gave, at: -1 }].map(asLine)).toEqual(Array(8).fill(null));
   });
 });

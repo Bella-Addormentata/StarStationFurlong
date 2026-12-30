@@ -87,7 +87,7 @@ pub struct Claim {
     pub sig: String,
 }
 
-/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "weigh" | "send" | "ready" | "decide" | "decided" | "marks" | "prove" | "proven", … }`
+/// `{ "op": "check" | "found" | "founded" | "code" | "have" | "held" | "was" | "weigh" | "send" | "ready" | "decide" | "decided" | "marks" | "prove" | "proven", … }`
 /// - `check`: what it costs to make the shares of `company` by the `line` of
 ///   its book, which the player `by` signs for the chain with `sig`
 ///   (`marks.rs`), under the short name `code`, and to hand them to `hands`.
@@ -100,6 +100,8 @@ pub struct Claim {
 /// - `have`: what this wallet holds of `assets`, and its address.
 /// - `held`: how much of `asset` lay at each of the addresses `homes`, after
 ///   the block `at`, or now. Coins of less than a share do not count.
+/// - `was`: the same after a block of its own for each of them, `ats`, and
+///   nothing for one that this cannot be told of now.
 /// - `weigh`: what it costs to send `amount` units of `asset` to the address
 ///   `to`.
 /// - `send`: does that, for a `fee` of what `weigh` said at most.
@@ -143,6 +145,8 @@ struct SharesRequest {
     homes: Vec<String>,
     #[serde(default)]
     at: Option<u32>,
+    #[serde(default)]
+    ats: Vec<u32>,
     #[serde(default)]
     to: String,
     #[serde(default)]
@@ -255,6 +259,8 @@ pub struct SharesReply {
     pub address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<Vec<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<Vec<Option<u64>>>,
     /// `decided`: None as long as the chain does not have it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mark: Option<Marked>,
@@ -344,7 +350,7 @@ mod request_tests {
     async fn no_shares_are_made_or_read_on_mainnet() {
         let rooms = Default::default();
         let built = crate::chia_chain::CLIENTS_BUILT.with(std::cell::Cell::get);
-        for op in ["check", "found", "founded", "code", "have", "held", "weigh", "send", "ready", "decide", "decided", "marks", "prove", "proven", "nonsense"] {
+        for op in ["check", "found", "founded", "code", "have", "held", "was", "weigh", "send", "ready", "decide", "decided", "marks", "prove", "proven", "nonsense"] {
             let reply = handle_request(&context(ChiaNet::Mainnet, &rooms), format!(r#"{{"op":"{op}"}}"#).as_bytes()).await;
             assert_eq!((reply.ok, reply.why, reply.error.as_deref()), (false, Some(OfferWhy::Mainnet), Some(MAINNET_NO_SHARES)), "{op}");
             assert_eq!((reply.op.as_str(), reply.net.as_str()), (op, ChiaNet::Mainnet.id()));

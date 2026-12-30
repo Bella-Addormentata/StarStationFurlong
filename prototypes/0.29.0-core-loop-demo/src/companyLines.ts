@@ -16,9 +16,10 @@ export const NEEDS = { hire: 51, fire: 51, sell: 67, close: 75 } as const;
 export const ASKED_FOR = 30 * DAY;
 /** Units at most, in a bid or asked for: as much as twenty crates hold. */
 export const MOST_BID = 1_000;
-/** As long as a name may be, and all of a line. */
+/** As long as a name may be, and all of a line. (One by which shares go to Chia names all that was ever decided.) */
 export const NAME_MAX = 48;
 const LINE_MAX = 16_000;
+const GOES_MAX = 100_000;
 
 /** What a manager can let somebody do in the company's modules, and with its crates (companyStores.ts). */
 export const RIGHTS = [
@@ -250,7 +251,7 @@ export function asLine(raw: unknown): Line | null {
   if (!isText(line.k, 16) || (line.k !== 'made' && !isId(line.co))) return null;
   const fits = KINDS.get(line.k) ?? (() => true);
   try {
-    return fits(line) && canonicalJson(line).length <= LINE_MAX ? (raw as Line) : null;
+    return fits(line) && canonicalJson(line).length <= (line.k === 'goes' ? GOES_MAX : LINE_MAX) ? (raw as Line) : null;
   } catch {
     return null;
   }

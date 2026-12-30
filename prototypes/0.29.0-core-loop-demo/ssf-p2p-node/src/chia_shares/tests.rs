@@ -359,7 +359,9 @@ async fn a_false_founding_is_no_founding() {
         ("the short name's mark is filed under another", Box::new(|f| f.code.as_mut().unwrap().2[0] = under_code(T11, "ACMF").to_vec())),
         ("the short name's mark says it in small letters", Box::new(|f| f.code.as_mut().unwrap().2[1] = b"acme".to_vec())),
         ("the company's mark holds more", Box::new(|f| f.company.as_mut().unwrap().1 = 3)),
+        ("the short name's mark holds more", Box::new(|f| f.code.as_mut().unwrap().1 = 5)),
         ("a third mark lies beside them", Box::new(|f| f.third = true)),
+        ("the company's mark lies where somebody can move it", Box::new(move |f| f.company.as_mut().unwrap().0 = stranger)),
         ("the marks lie where somebody can move them", Box::new(move |f| (f.company.as_mut().unwrap().0, f.code.as_mut().unwrap().0) = (stranger, stranger))),
         ("what the founder signed has to be worked out", Box::new(|f| f.worked_out = true)),
     ];
@@ -645,6 +647,62 @@ async fn whoever_held_the_shares_after_a_block_did() {
     assert_eq!(counted().await.held, Some(vec![0, 99_500, 0]));
 }
 
+/// Each wallet is counted as of a block of its own, and none holds up the
+/// others: neither one with too much in it, nor one at a block that is yet to
+/// come.
+#[tokio::test]
+async fn one_wallet_holds_up_none_of_the_others() {
+    let chain = Ledger::new();
+    let (ann, ben, asset) = acme(&chain, 70).await;
+    let (cid, late) = (Node::new(3), Node::new(4));
+    let id = crate::chia_resolve::parse_hex32(&asset).unwrap();
+    async fn was(by: &Node, chain: &Ledger, asset: &str, then: &[(&Node, u32)]) -> Vec<Option<u64>> {
+        let (homes, ats): (Vec<String>, Vec<u32>) = then.iter().map(|(of, at)| (of.home(), *at)).unzip();
+        let reply = by.ask(chain, json!({"op": "was", "asset": asset, "homes": homes, "ats": ats})).await;
+        assert_eq!((reply.ok, reply.height), (true, Some(chain.height())), "{reply:?}");
+        reply.was.unwrap()
+    }
+    let start = chain.height();
+    let sent = ann.ask(&chain, json!({"op": "send", "asset": &asset, "to": ben.home(), "amount": 10_000, "fee": TXCH})).await;
+    assert!(sent.ok, "{sent:?}");
+    chain.farm(0);
+    let moved = chain.height();
+    let all = [(&ann, start), (&ben, moved), (&ann, moved), (&ben, start), (&cid, moved), (&ann, start)];
+    let want = [Some(70_000), Some(40_000), Some(60_000), Some(30_000), Some(0), Some(70_000)];
+    assert_eq!(was(&cid, &chain, &asset, &all).await, want);
+    // (There may be more by then.)
+    assert_eq!(was(&cid, &chain, &asset, &[(&ann, moved + 1), (&ben, moved)]).await, [None, Some(40_000)]);
+
+    // Nobody can count what ben has: that is no word on the others.
+    chain.crowd(Some(ben.of.home_of(id)));
+    assert_eq!(was(&late, &chain, &asset, &all).await, want.map(|units| units.filter(|units| ![40_000, 30_000].contains(units))));
+    let reply = late.ask(&chain, json!({"op": "held", "asset": &asset, "homes": [ann.home(), ben.home()], "at": moved})).await;
+    assert_eq!((why(&reply), reply.held), (OfferWhy::Chain, None), "and so nobody knows how it stands at that block");
+    chain.crowd(None);
+    assert_eq!(was(&late, &chain, &asset, &all).await, want);
+
+    // cid has more of what only looks like shares than is looked into at once.
+    for _ in 0..MOST_SPENDS + 5 {
+        chain.give(cid.of.home_of(id), 1_000);
+    }
+    let (late, now) = (Node::new(5), chain.height());
+    let all = [(&ann, moved), (&cid, now), (&ben, now)];
+    assert_eq!(was(&late, &chain, &asset, &all).await[..2], [Some(60_000), None]);
+    assert_eq!(was(&late, &chain, &asset, &all).await, [Some(60_000), Some(0), Some(40_000)]);
+
+    // What lies deep in the chain is asked for once.
+    chain.farm(40);
+    let all = [(&ann, start), (&ben, moved)];
+    assert_eq!(was(&late, &chain, &asset, &all).await, [Some(70_000), Some(40_000)]);
+    chain.crowd(Some(ben.of.home_of(id)));
+    assert_eq!(was(&late, &chain, &asset, &all).await, [Some(70_000), Some(40_000)]);
+    assert_eq!(was(&late, &chain, &asset, &[(&ben, chain.height())]).await, [None]);
+
+    // Without an answer there is nothing to say.
+    chain.go_silent(true);
+    assert_eq!(why(&late.ask(&chain, json!({"op": "was", "asset": &asset, "homes": [ann.home()], "ats": [moved + 1]})).await), OfferWhy::Chain);
+}
+
 /// A list of marks that was cut short shows who came first as long as that
 /// one is in it. That nobody has a name, it never shows.
 #[tokio::test]
@@ -767,6 +825,7 @@ async fn a_decision_is_on_the_chain_for_everybody() {
     let (ann, ben, asset) = acme(&chain, 60).await;
     let cid = Node::with(&chain, 3, TXCH);
     let founding = Marked { asset: Some(asset.clone()), ..Decision { line: [101; 32], ..Decision::of(1, 7) }.marked(&chain, &ann, 60_000) };
+    chain.give(ann.of.home(), TXCH); // (another coin to pay with)
     let before = chain.held(ann.of.home());
 
     let decision = Decision::of(1, 7);
@@ -787,6 +846,10 @@ async fn a_decision_is_on_the_chain_for_everybody() {
     }
     let reply = cid.ask(&chain, decision.ask_of(&asset, &[&ann])).await;
     assert_eq!((reply.ok, reply.height, reply.mark, reply.held), (true, Some(chain.height()), None, None), "on its way is not there");
+    // It pays what it said, and does not come any time later.
+    let [sent] = &chain.mempool()[..] else { panic!("one spend") };
+    let does = chain.judge(sent).unwrap();
+    assert_eq!((does.reserve_fee, does.before_height_absolute), (cost.fee, Some(chain.height() + PAY_WINDOW_BLOCKS)));
 
     chain.farm(0);
     let mark = decision.marked(&chain, &ann, 60_000);
@@ -862,7 +925,12 @@ async fn a_false_mark_decides_nothing() {
         ("it names another line", Some(8), Box::new(|f| f.company = companys(&Decision { line: [8; 32], ..decision }))),
         ("it is another company's", None, Box::new(|f| f.company = companys(&Decision { company: [2; 32], ..decision }))),
         ("it is filed under another company", None, Box::new(|f| f.company.as_mut().unwrap().2[0] = under_company(T11, Bytes32::new([2; 32])).to_vec())),
+        ("it is another company's, and this one's list has something of it", None, Box::new(|f| {
+            f.company = companys(&Decision { company: [2; 32], ..decision });
+            f.code.as_mut().unwrap().2[0] = under_company(T11, Bytes32::new([1; 32])).to_vec();
+        })),
         ("it holds more", None, Box::new(|f| f.company.as_mut().unwrap().1 = 3)),
+        ("it lies where somebody can move it", None, Box::new(move |f| f.company.as_mut().unwrap().0 = stranger)),
         ("the marks lie where somebody can move them", None, Box::new(move |f| (f.company.as_mut().unwrap().0, f.code.as_mut().unwrap().0) = (stranger, stranger))),
         ("no plain wallet left it", None, Box::new(|f| f.masked = true)),
         ("what was signed has to be worked out", None, Box::new(|f| f.worked_out = true)),
@@ -1015,11 +1083,18 @@ async fn nothing_that_counts_can_be_kept_secret() {
     ann.of.settle(&chain).await;
     assert!(ann.ask(&chain, Decision::of(1, 9).ask("decide", &asset)).await.ok);
     chain.farm(0);
-    assert_eq!(marks().await.marks, Some(vec![first, second, Decision::of(1, 9).marked(&chain, &ann, 100_000)]));
+    let third = Decision::of(1, 9).marked(&chain, &ann, 100_000);
+    assert_eq!(marks().await.marks, Some(vec![first.clone(), second.clone(), third.clone()]));
+    // …or says of what made the shares that it is decided, too.
+    ann.of.settle(&chain).await;
+    let twice = Decision { line: way.line, ..Decision::of(1, 7) };
+    assert!(ann.ask(&chain, twice.ask("decide", &asset)).await.ok);
+    chain.farm(0);
+    assert_eq!(marks().await.marks, Some(vec![first, second, third, twice.marked(&chain, &ann, 100_000)]));
     // A node that can't count who had shares says that there may be more.
     chain.fall_behind(By::Address, 1);
     let reply = Node::new(4).ask(&chain, Decision::of(1, 7).ask("marks", &asset)).await;
-    assert_eq!((reply.marks.map(|marks| marks.len()), reply.more.is_some()), (Some(2), true));
+    assert_eq!((reply.marks.map(|marks| marks.len()), reply.more.is_some()), (Some(3), true));
 }
 
 /// A friend's address comes as they read it in their own game, or in any other
@@ -1341,6 +1416,10 @@ async fn the_page_reads_every_answer() {
         said(&ann.ask(&chain, json!({"op": "held", "asset": &asset, "homes": [&home]})).await),
         format!(r#"{{"op":"held","ok":true,"net":"testnet11","height":{height},"held":[100000]}}"#)
     );
+    assert_eq!(
+        said(&ann.ask(&chain, json!({"op": "was", "asset": &asset, "homes": [&home, &home], "ats": [height, height + 1]})).await),
+        format!(r#"{{"op":"was","ok":true,"net":"testnet11","height":{height},"was":[100000,null]}}"#)
+    );
     let company = URL_SAFE_NO_PAD.encode(way.company);
     let reply = ann.ask(&chain, json!({"op": "prove", "company": &company, "who": "ann"})).await;
     let Proof { key, sig, .. } = reply.proof.clone().unwrap();
@@ -1394,6 +1473,10 @@ async fn a_question_has_its_limits() {
         (json!({"op": "held", "asset": "11".repeat(32), "homes": ids(100)}), true),
         (json!({"op": "held", "asset": "11".repeat(32), "homes": ids(101)}), false),
         (json!({"op": "held", "asset": "", "homes": ids(1)}), false),
+        (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(100), "ats": vec![1; 100]}), true),
+        (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(101), "ats": vec![1; 101]}), false),
+        (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(2), "ats": [1]}), false),
+        (json!({"op": "was", "asset": "11".repeat(32), "homes": ids(1), "ats": [1, 1]}), false),
         (json!({"op": "decided", "company": &company, "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(100)}), true),
         (json!({"op": "decided", "company": &company, "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(101)}), false),
         (json!({"op": "decided", "company": "ACME", "line": &company, "by": &company, "asset": "11".repeat(32), "homes": ids(1)}), false),

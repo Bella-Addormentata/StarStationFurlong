@@ -166,7 +166,7 @@ describe('the shares of a company', () => {
     chain.block();
     expect(await ann.ask('⚠ CONFIRM')).toBe('Another company has this short name already. Pick another one.');
     await tend(ann);
-    expect(part(ann, 'ON CHIA')).toMatch(/and are not\. Try it again\. ⚠️ Another company has this short name already\. Pick another one\./);
+    expect(part(ann, 'ON CHIA')).toMatch(/^Its shares are not on Chia's test network as ACME yet\. Try it again\. ⚠️ Another company has this short name already\. Pick another one\./);
     ann.type('company-code', 'ACME');
     expect(await ann.ask('ANOTHER SHORT NAME')).toBe('Another company has this short name already. Pick another one.');
     // With another one, and it gets lost on its way.
@@ -310,7 +310,12 @@ describe('shares on Chia', () => {
     expect(await cid.ask('HAVE IT DECIDED')).toMatch(/^Have it on Chia that this is decided\? It counts from then on, if those who said yes still have 51 shares at that moment\. It takes 0\.00021 TXCH out of your wallet\.$/);
     expect(await cid.ask('⚠ CONFIRM')).toMatch(/^That is on its way to Chia\./);
     await meet();
-    for (const one of [ann, ben, cid]) expect(part(one, 'ASKED'), one.member.name).toMatch(/⏳ That it is decided is on its way to Chia\./);
+    expect(part(cid, 'ASKED')).toMatch(/⏳ That it is decided is on its way to Chia\. It counts as soon as it is there\.$/);
+    // (That is what Cid says. Nobody has to wait for it.)
+    for (const one of [ann, ben]) {
+      expect(part(one, 'ASKED'), one.member.name).toMatch(/⏳ Cid says that this is on its way to Chia\. It counts as soon as it is there\. If that takes too long, have it decided yourself\. ⛓ HAVE IT DECIDED/);
+    }
+    expect([ben, cid].map(({ member }) => member.news().some((news) => news.startsWith('🚀 Enough shares of Acme say yes')))).toEqual([true, false]);
     chain.block();
     await skip(20_000);
     await meet();
@@ -378,6 +383,77 @@ describe('shares on Chia', () => {
     await skip(20_000);
     await meet();
     expect(part(ann, 'ASKED')).toMatch(/✓ YES/);
+  });
+});
+
+describe('a node that gives no answer', () => {
+  it('may have sent shares all the same: nobody sends them twice unaware', async () => {
+    const { co, ann, rest: [ben], meet } = await onChia(['Ben', 30]);
+    const ask = async (shares: string): Promise<string> => (ann.type('company-shares', shares).type('company-send-to', ben.member.key), ann.ask('SEND'));
+    const has = (): number[] => [...ben.member.company(co)!.shares.values()];
+    const none = 'Your node gave no answer. It may have sent them all the same: see in half an hour how many you have, before you send any again.';
+    chain.instead.set('send', ['unheard']);
+    expect(await ask('5')).toMatch(/^Send 5 shares of Acme to Ben/);
+    expect(await ann.ask('⚠ CONFIRM')).toBe(none);
+    expect(ann.has('SEND')).toBe(false); // (first the wallet is looked into anew)
+    await tend(ann);
+    expect(await ann.ask('SEND')).toMatch(/^Pick who gets them/); // (nothing is left there that a second tap would send)
+    expect(await ask('2')).toMatch(/^⚠️ Your node gave no answer the last time, and may have sent 5 shares already\. Send 2 shares of Acme to Ben/);
+    chain.block();
+    await skip(MINUTE);
+    await meet();
+    expect(has()).toEqual([65, 35]);
+    expect(await ask('1')).toMatch(/^Send 1 share of Acme to Ben/); // (they are gone: so they were sent)
+    // Another time nothing was sent. Half an hour later that is for sure.
+    chain.instead.set('send', [null]);
+    expect(await ann.ask('⚠ CONFIRM')).toBe(none.replace('them', 'it'));
+    await tend(ann);
+    expect(await ask('1')).toMatch(/^⚠️ .* may have sent 1 share already\. Send 1 share/);
+    chain.block();
+    await skip(31 * MINUTE);
+    await meet();
+    expect(await ask('1')).toMatch(/^Send 1 share of Acme to Ben/);
+    expect(await ann.ask('⚠ CONFIRM')).toBe('1 share is on its way to Chia. That takes a few minutes, and half an hour at most.');
+    chain.block();
+    await skip(MINUTE);
+    await meet();
+    expect(has()).toEqual([64, 36]);
+  });
+
+  it('is asked by the same word again, so that nothing is there twice', async () => {
+    const all = await company();
+    const { co, ann } = all;
+    const silent = /^Your node gave no answer, so it may have gone out or not\. Try it again if nothing comes of it: it never goes out twice\.$/;
+    const waits = /^Your wallet waits for something else to reach Chia\./;
+    const said = (kind: string): number => JSON.parse(ann.member.game.kept.get('ssf-company-books')!).flat().filter(({ k }: { k: string }) => k === kind).length;
+    // The shares, which it did send, …
+    chain.instead.set('found', ['unheard']);
+    ann.type('company-code', 'ACME');
+    expect(await ann.do('PUT THEM ON CHIA')).toMatch(silent);
+    expect(part(ann, 'ON CHIA')).toMatch(/^Its shares are not on Chia's test network as ACME yet\. Try it again\. ⚠️ Your node gave no answer/);
+    await tend(ann);
+    expect(await ann.ask('TRY IT AGAIN')).toMatch(waits);
+    chain.block();
+    await skip(MINUTE);
+    await tend(ann);
+    expect(part(ann, 'ON CHIA')).toMatch(/^They are on Chia's test network as ACME/);
+    expect([said('moved'), chain.left.length]).toEqual([1, 1]);
+    // …and a decision, which it didn't.
+    const ben = await Phone.of('Ben');
+    ann.met = [ben.member];
+    ann.type('company-hire', ben.member.key);
+    ann.sure('APPOINT');
+    chain.instead.set('decide', [null, 'unheard']);
+    for (let time = 0; time < 2; time += 1) {
+      expect(await ann.do('HAVE IT DECIDED')).toMatch(silent);
+      await skip(5_000);
+    }
+    expect(await ann.ask('HAVE IT DECIDED')).toMatch(waits); // (now it is on its way)
+    chain.block();
+    await skip(MINUTE);
+    await tend(ann);
+    expect(ann.member.company(co)!.asks).toMatchObject([{ state: 'passed' }]);
+    expect([said('done'), chain.left.length]).toEqual([1, 2]);
   });
 });
 

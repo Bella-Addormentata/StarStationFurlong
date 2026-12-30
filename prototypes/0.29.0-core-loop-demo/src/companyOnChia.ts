@@ -38,6 +38,12 @@ export const READ_FOR = 60 * 60_000;
 /** Something that was sent there comes no later than so long after: no block takes it any more. (Some 20 minutes. The
  *  time in a line is its signer's.) */
 export const ON_ITS_WAY = 30 * 60_000;
+/** So many things that are said of wallets are looked into at a time, … */
+const MOST_WORDS = 100;
+/** …and so many on the same wallet, the last ones. */
+const MOST_ON_ONE = 3;
+/** There is no more than a block in so long, for all that this game knows. (It is 19 seconds, taken together.) */
+const BLOCK_MS = 10_000;
 
 // ── What Chia says ───────────────────────────────────────────────────────────
 
@@ -157,6 +163,10 @@ export interface Decision {
   /** How much of it those had who said yes. */
   units: number;
 }
+/** Somebody with a share says that something is decided, and Chia doesn't have it, as of then. */
+export interface Wait extends Pick<Done, 'by' | 'at' | 'yes' | 'as'> {
+  line: string;
+}
 
 export type Lines = ReadonlyMap<string, Line>;
 type Say = <Q extends Question>(question: Q) => Answer[Q['op']] | undefined;
@@ -189,8 +199,9 @@ export class ChainReader {
     this.founding = this.found();
     if (!this.founding) return;
     const { asset, height, at, stands } = this.founding;
-    // (Which decisions there are can only be asked for once it is known whose shares count.)
-    if (marks!.asset !== asset) this.unread = true;
+    // (Which decisions there are can only be asked for once it is known whose shares count, and so can who has some now.)
+    const { held } = answers;
+    if (marks!.asset !== asset || held?.asset !== asset || now - held.at > READ_FOR) this.unread = true;
     for (const mark of marks!.all) {
       if (mark.asset === undefined) this.decide(mark);
       else if (!this.has(mark.line) && mark.height <= height) this.doubts.push({ k: 'before', at: mark.at });
@@ -298,20 +309,30 @@ export class ChainReader {
 
   /** Has their wallet had one of these shares? */
   isIn = (who: string): boolean => this.wallets.some((wallet) => wallet.who === who);
+  /** …and has it one now, as far as this game knows? */
+  private hasOne = (who: string): boolean => this.wallets.some((wallet) => wallet.who === who && wallet.units >= UNITS);
 
   /** Whose these shares are, by who has the wallets that they lie in. The last word of a wallet counts: whoever plays
    *  with another key now can still speak for theirs. */
   private walletsOf({ goes, asset, height, net }: Founding): Wallet[] {
-    const read = this.answers.held?.asset === asset ? this.answers.held.units : undefined;
+    const { held, marks, said } = this.answers;
+    const read = held?.asset === asset ? held.units : undefined;
     const first = new Map(this.homesOf(goes));
     const all = new Map<string, Wallet>();
     const add = (line: string, who: string, home: string): unknown => all.has(home) || all.set(home, { line, who, home, units: read?.get(home) ?? (first.get(home) ?? 0) * UNITS });
+    // Anybody can write such lines, and give this game something to ask for: it looks into no more than so many at a time.
+    // (And into none of a block that can't be there yet.)
+    let left = MOST_WORDS;
+    const look: Say = (question) => (said.has(nameOf(question)) || (left -= 1) >= 0 ? this.say(question) : undefined);
+    const latest = marks!.height + Math.max(0, this.now - marks!.at) / BLOCK_MS + 10;
+    const on = new Map<string, number>();
     for (const [line, its] of [...this.lines].sort(byTime).reverse()) {
-      if (its.k !== 'speaks' || its.net !== net || its.height < height) continue;
-      const home = this.say({ op: 'proven', line });
-      if (!home || all.has(home)) continue;
-      // (Anybody can say that they have a wallet with nothing in it.)
-      if ((this.say({ op: 'held', asset, home, height: its.height }) ?? 0) < UNITS) continue;
+      if (its.k !== 'speaks' || its.net !== net || its.height < height || its.height > latest) continue;
+      const home = look({ op: 'proven', line });
+      if (!home || all.has(home) || on.get(home) === MOST_ON_ONE) continue;
+      on.set(home, (on.get(home) ?? 0) + 1);
+      // (They can say so of a wallet with nothing in it.)
+      if ((look({ op: 'held', asset, home, height: its.height }) ?? 0) < UNITS) continue;
       this.keeps.add(line);
       add(line, its.by, home);
     }
@@ -353,14 +374,18 @@ export class ChainReader {
     if (!last || answer.height < last.height || (answer.height === last.height && id < last.id)) this.decisions.set(line!.to, { id, ...answer });
   }
 
-  /** The last word that this question is decided, where Chia doesn't have it, as of then. */
-  waiting(question: string): { line: string; at: number } | undefined {
+  /** Who says that this question is decided, where Chia doesn't have it, as of then: the last word of each of them, the
+   *  latest first. */
+  waiting(question: string): Wait[] {
     const there = new Set(this.answers.marks?.all.map(({ line }) => line));
-    const [last] = [...this.lines].filter((one): one is [string, Done] => one[1].k === 'done' && one[1].to === question && this.isIn(one[1].by) && !there.has(one[0])).sort(byTime).reverse();
-    if (!last) return undefined;
-    const [line, { at, yes, as }] = last;
-    this.has(line, ...yes, ...as);
-    return { line, at };
+    const all = new Map<string, Wait>();
+    for (const [line, its] of [...this.lines].sort(byTime).reverse()) {
+      if (its.k !== 'done' || its.to !== question || all.has(its.by) || there.has(line) || !this.hasOne(its.by)) continue;
+      const { by, at, yes, as } = its;
+      this.has(line, ...yes, ...as);
+      all.set(by, { line, by, at, yes, as });
+    }
+    return [...all.values()];
   }
 
   /** How it stands on Chia, as the pages have it. */

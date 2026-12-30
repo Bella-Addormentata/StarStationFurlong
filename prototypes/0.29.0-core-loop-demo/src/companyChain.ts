@@ -14,7 +14,7 @@
  */
 
 import type { Company, Line } from './companyBook';
-import { ON_ITS_WAY, nameOf, type Answer, type Answers, type Question } from './companyOnChia';
+import { ON_ITS_WAY, nameOf, type Answer, type Answers, type Mark, type Question } from './companyOnChia';
 import { paysOn } from './pay';
 import { storageOf } from './playersHere';
 import { MOST_HOMES, askShares, type SharesAsk, type SharesReply } from './shares';
@@ -24,9 +24,10 @@ const OPEN_MS = 60_000;
 const ELSE_MS = 10 * 60_000;
 /** What the node has no answer to is asked again after so long, and then less and less often. */
 const REST_MS = 30_000;
-/** So many things are asked for in one go, and after so many without an answer it waits. (Anybody can write into a book, and
- *  give the game something to ask for.) */
-const MOST_STEPS = 60;
+/** So many things are asked for about one company in one go, and then the others have their turn: anybody can write into a
+ *  book, and give the game something to ask for. */
+const MOST_STEPS = 20;
+/** …and after so many without an answer it waits. */
 const MOST_FAILED = 3;
 /** Such a block is never taken back. (ssf-p2p-node/src/chia_shares/desk.rs KEPT_BLOCKS) */
 const DEEP = 32;
@@ -121,16 +122,16 @@ export interface Books {
   changed(co: string): void;
 }
 
-/** Something to ask for, and what to do with the answer: whether it says anything, and anything new. */
+/** Something to ask for, and what to do with the answer: whether it says anything, all of it, and anything new. */
 interface Step {
   name: string;
   ask: SharesAsk;
-  take(reply: SharesReply): 'nothing' | 'same' | 'new';
+  take(reply: SharesReply): 'nothing' | 'part' | 'same' | 'new';
 }
 
 function everyOf({ id, moving, asks }: Company, now: number): number {
   const isRecent = (at: number | undefined): boolean => at !== undefined && now - at < ON_ITS_WAY;
-  if (now < runningOf(id).soon || isRecent(moving?.moved?.at) || asks.some(({ waits }) => isRecent(waits?.at))) return SOON_MS;
+  if (now < runningOf(id).soon || isRecent(moving?.moved?.at) || asks.some(({ waits }) => waits?.some(({ at }) => isRecent(at)))) return SOON_MS;
   return id === looksAt ? OPEN_MS : ELSE_MS;
 }
 const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -146,13 +147,19 @@ function* stepsFor(co: string, books: Books, net: string, now: number): Generato
   const isOld = (at: number): boolean => Math.abs(now - at) >= every;
   const asset = chia?.asset;
 
-  if (mayBeThere && (!kept.marks || kept.marks.asset !== asset || isOld(kept.marks.at))) {
+  if (mayBeThere && (!kept.marks || kept.marks.more || kept.marks.asset !== asset || isOld(kept.marks.at))) {
     yield {
       name: 'marks', ask: { op: 'marks', company: co, by: company.founder, ...(asset && { asset }) },
       take({ marks, more, height }) {
         if (!marks || height === undefined) return 'nothing';
         const before = kept.marks;
-        kept.marks = { all: marks.map(({ units: _, ...mark }) => mark), more: more === true, height, at: now, ...(asset && { asset }) };
+        const read: Mark[] = marks.map(({ units: _, ...mark }) => mark);
+        // Where the node came through a part of them alone, what was there before is there still, and goes on being good for
+        // as long as it would have been.
+        const isGood = ({ asset: made }: Mark): boolean => before!.asset === asset || made !== undefined;
+        const others = more && before ? before.all.filter((mark) => isGood(mark) && !read.some(({ line, asset: made }) => line === mark.line && !made === !mark.asset)) : [];
+        const all = [...others, ...read].sort((a, b) => a.height - b.height);
+        kept.marks = more && before && !before.more && before.asset === asset ? { ...before, all } : { all, more: more === true, height, at: now, ...(asset && { asset }) };
         return before && isSame({ ...before, at: 0, height: 0 }, { ...kept.marks, at: 0, height: 0 }) ? 'same' : 'new';
       },
     };
@@ -211,8 +218,9 @@ function* stepsFor(co: string, books: Books, net: string, now: number): Generato
     const isGood = (read: Answers['held']): boolean => read?.asset === chia.asset && !isOld(read.at);
     const lacks = (read: Answers['held']): string[] => homes.filter((home) => !read?.units.has(home));
     if (!isGood(kept.held) || lacks(kept.held).length) {
-      // (All of them as of one block: what goes from one to another meanwhile is counted once.)
-      const part = isGood(kept.held) ? kept.held : isGood(its.part) ? its.part : undefined;
+      // (All of them as of one block: what goes from one to another meanwhile is counted once. Where one question can name
+      // them all, that is the last one there is.)
+      const part = isGood(its.part) ? its.part : homes.length > MOST_HOMES && isGood(kept.held) ? kept.held : undefined;
       const some = lacks(part).slice(0, MOST_HOMES);
       yield {
         name: 'wallets', ask: { op: 'held', asset: chia.asset, homes: some, ...(part && { at: part.height }) },
@@ -238,12 +246,18 @@ function* stepsFor(co: string, books: Books, net: string, now: number): Generato
       };
     }
   }
-  for (const question of open) {
-    // (A block that isn't there yet says nothing.)
-    if (question.op !== 'held' || question.height > (kept.marks?.height ?? 0)) continue;
+  const then = open.flatMap((question) => (question.op === 'held' ? [question] : [])).slice(0, MOST_HOMES);
+  if (then.length) {
     yield {
-      name: nameOf(question), ask: { op: 'held', asset: question.asset, homes: [question.home], at: question.height },
-      take: ({ held }) => (held?.length === 1 ? say(question, held[0], question.height) : 'nothing'),
+      name: 'was', ask: { op: 'was', asset: then[0].asset, homes: then.map(({ home }) => home), ats: then.map(({ height }) => height) },
+      take({ was }) {
+        if (was?.length !== then.length) return 'nothing';
+        const says = then.flatMap((question, i) => {
+          const units = was[i];
+          return units === null ? [] : [say(question, units, question.height)];
+        });
+        return !says.length ? 'nothing' : says.length < then.length ? 'part' : says.includes('new') ? 'new' : 'same';
+      },
     };
   }
 }
@@ -257,16 +271,17 @@ export async function tendChain(cos: readonly string[], books: Books): Promise<v
   isAsking = true;
   try {
     let isNew = false;
-    let left = MOST_STEPS;
-    for (let failed = 0; ; left -= 1) {
+    const steps = new Map<string, number>();
+    const hadTheirs = (co: string): boolean => steps.get(co) === MOST_STEPS;
+    for (let failed = 0; ;) {
       const [net, now] = [paysOn(), Date.now()];
-      const next = net && firstStep(cos, books, net.id, now);
-      if (!next) break;
-      if (!left || failed >= MOST_FAILED) {
-        restUntil = now + REST_MS;
+      const next = net && firstStep(cos.filter((co) => !hadTheirs(co)), books, net.id, now);
+      if (!next || failed >= MOST_FAILED) {
+        if (next || cos.some(hadTheirs)) restUntil = now + REST_MS;
         break;
       }
       const { co, step } = next;
+      steps.set(co, (steps.get(co) ?? 0) + 1);
       const reply = await askShares(step.ask);
       const said = reply.ok ? step.take(reply) : 'nothing';
       const tries = runningOf(co).failed;
@@ -277,10 +292,12 @@ export async function tendChain(cos: readonly string[], books: Books): Promise<v
         continue;
       }
       failed = 0;
-      tries.delete(step.name);
+      // (Where the node came through a part of it alone, the rest is asked for soon.)
+      if (reply.more || said === 'part') tries.set(step.name, { times: 0, again: Date.now() + REST_MS });
+      else tries.delete(step.name);
       isNew = true;
       // (What was read long ago says as much again once it is read anew.)
-      if (said === 'new' || books.read(co)?.unread) books.changed(co);
+      if (said === 'new' || said === 'part' || books.read(co)?.unread) books.changed(co);
     }
     if (isNew) keep(cos, books);
   } finally {

@@ -213,7 +213,7 @@ mod tests {
     use super::*;
 
     /// What a mark is filed under is another for every network, and for a
-    /// company and a short name of the same letters.
+    /// company, a short name and a line of the same letters.
     #[test]
     fn nothing_is_filed_under_the_same() {
         use crate::chia_network::ChiaNet::{Mainnet, Testnet11};
@@ -225,6 +225,8 @@ mod tests {
             under_company(Testnet11, as_company),
             under_company(Mainnet, as_company),
             under_code(Testnet11, "ACMEACMEACMEACMEACMEACMEACMEACME"),
+            under_line(Testnet11, as_company),
+            under_line(Mainnet, as_company),
         ];
         for (i, one) in all.iter().enumerate() {
             assert!(!all[..i].contains(one), "{i}");

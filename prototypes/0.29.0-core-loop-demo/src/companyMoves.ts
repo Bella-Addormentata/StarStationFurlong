@@ -12,7 +12,7 @@
 import { SHARES, goToChia, lineId, makeShares, sayDecided, speakFor, type Company, type Line, type Me, type OfWallet, type Written } from './companyBook';
 import { companyBook, sign } from './companyBooks';
 import { mineOf, sentOff } from './companyChain';
-import { GOES_FOR, ON_ITS_WAY, UNITS, markBytes } from './companyOnChia';
+import { GOES_FOR, ON_ITS_WAY, UNITS, markBytes, type Wait } from './companyOnChia';
 import type { ChiaNetwork } from './chiaNetwork';
 import { getIdentityPub, signIdentity } from './keypair';
 import { listed } from './ore';
@@ -40,6 +40,8 @@ async function node(ask: SharesAsk, net: ChiaNetwork, isSending = false): Promis
   const reply = await askShares(ask);
   return reply.ok ? reply : noWords(reply, net, isSending);
 }
+/** …where it was to send something. Without an answer nobody knows whether it did. */
+const NO_ANSWER = 'Your node gave no answer, so it may have gone out or not. Try it again if nothing comes of it: it never goes out twice.';
 const NOT_READ = 'Your node answers in a way that this game doesn\'t know. One of the two is out of date.';
 /** No more than that, as people read it. */
 const coins = (mojos: number, net: ChiaNetwork): string => coinsOf(Math.ceil(mojos / 1e7) * 1e7, net);
@@ -52,11 +54,11 @@ export function isOnItsWay({ line, at }: { line: string; at: number }, now = Dat
   const last = tries.get(line);
   return last?.why === undefined && now - Math.max(at, last?.at ?? 0) < ON_ITS_WAY;
 }
-/** Something goes out to Chia that names this line. */
+/** Something goes out to Chia that names this line. (The node sends no two that name the same one, as long as it runs.) */
 async function sendOut(co: string, line: string, ask: SharesAsk, net: ChiaNetwork, done: Done): Promise<Done> {
   sentOff(co);
-  const reply = await node(ask, net);
-  const why = typeof reply === 'string' ? reply : undefined;
+  const reply = await askShares(ask);
+  const why = reply.ok ? undefined : reply.why === 'silent' ? NO_ANSWER : noWords(reply, net);
   tries.set(line, { at: Date.now(), ...(why && { why }) });
   return why ? { say: why } : done;
 }
@@ -150,6 +152,9 @@ async function make({ id: company, name, shares }: Company, net: ChiaNetwork, { 
   };
 }
 
+/** So many shares may have gone out, as the node gave no answer, when the wallet held so many units. */
+const unsure = new Map<string, { at: number; had: number | undefined; shares: number }>();
+
 /** Some of the shares in the player's wallet go to another one. `to`: the key of somebody whose wallet the book has, or the
  *  address of any. */
 export async function sendOn(co: string, to: string, shares: number, called: (key: string) => string): Promise<Move> {
@@ -164,13 +169,19 @@ export async function sendOn(co: string, to: string, shares: number, called: (ke
   if (typeof can === 'string') return { say: can };
   if (!can.cost) return { say: NOT_READ };
   const { fee } = can.cost;
+  const last = unsure.get(co);
+  const isUnsure = last !== undefined && Date.now() - last.at < ON_ITS_WAY && (last.had === undefined || (mineOf(co)?.units ?? last.had) === last.had);
   return {
-    ask: `Send ${sharesWords(shares)} of ${company.name} to ${theirs ? called(to) : `the wallet ${short(to)}`}? You can't take them back. It takes ${coins(fee, net)} out of your wallet.`,
+    ask: `${isUnsure ? `⚠️ Your node gave no answer the last time, and may have sent ${sharesWords(last.shares)} already. ` : ''}Send ${sharesWords(shares)} of ${company.name} to ${theirs ? called(to) : `the wallet ${short(to)}`}? You can't take them back. It takes ${coins(fee, net)} out of your wallet.`,
     async go() {
       const had = mineOf(co)?.units;
       sentOff(co);
-      const sent = await node({ op: 'send', ...what, fee }, net, true);
-      if (typeof sent === 'string') return { say: sent };
+      const sent = await askShares({ op: 'send', ...what, fee });
+      if (sent.why === 'silent') {
+        unsure.set(co, { at: Date.now(), had, shares });
+        return { say: `Your node gave no answer. It may have sent ${shares === 1 ? 'it' : 'them'} all the same: see in half an hour how many you have, before you send any again.`, isDone: true };
+      }
+      if (!sent.ok) return { say: noWords(sent, net, true) };
       return { say: `${sharesWords(shares)} ${onWay(shares === 1)}`, isDone: true, isOver: () => had !== undefined && (mineOf(co)?.units ?? had) !== had };
     },
   };
@@ -206,7 +217,10 @@ export async function haveDecided(co: string, question: string): Promise<Move> {
   if (!company || !ask || !net) return { say: CANT_TELL };
   const written = sayDecided(company, me(), ask);
   if ('error' in written) return { say: written.error };
-  const line = lineId(written.line);
+  // (Where they said just that before, and Chia doesn't have it, it is that line again: so it never goes out twice.)
+  const says = ({ by, yes, as }: Pick<Wait, 'by' | 'yes' | 'as'>): unknown => [by, yes, as];
+  const again = ask.waits?.find((one) => isSame(says(one), says(written.line)))?.line;
+  const line = again ?? lineId(written.line);
   const what = { company: co, line, by: getIdentityPub(), sig: signIdentity(markBytes(net.id, co, line)), asset: company.chia!.asset };
   const can = await node({ op: 'ready', ...what }, net);
   if (typeof can === 'string') return { say: can };
@@ -216,7 +230,7 @@ export async function haveDecided(co: string, question: string): Promise<Move> {
     ask: `Have it on Chia that this is decided? It counts from then on, if those who said yes still have ${ask.needs} shares at that moment. It takes ${coins(total, net)} out of your wallet.`,
     async go() {
       if (companyBook(co)?.asks.find(({ id }) => id === question)?.state !== 'open') return { say: CHANGED };
-      const done = sign<Line>(written);
+      const done = again ? { id: again } : sign<Line>(written);
       if ('error' in done) return { say: done.error };
       return sendOut(co, line, { op: 'decide', ...what, fee }, net, { say: `That ${onWay(true)}`, isDone: true, isOver: () => companyBook(co)?.asks.find(({ id }) => id === question)?.state !== 'open' });
     },

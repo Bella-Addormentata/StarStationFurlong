@@ -6,7 +6,7 @@ import {
   ASKED_FOR, HIRED_AFTER, askToHire, askToSell, asLine, bring, byTime, canBeDecided, found, giveShares, goToChia, isWritten, lineId, makeShares, readBook, sayDecided, sayYes, signLine, speakFor,
   type Company, type Done, type Gave, type Goes, type Line, type Written,
 } from './companyBook';
-import { GOES_FOR, ON_ITS_WAY, READ_FOR, UNITS, markBytes, nameOf, type Answers } from './companyOnChia';
+import { GOES_FOR, READ_FOR, UNITS, markBytes, nameOf, type Answers, type Question } from './companyOnChia';
 import { SharesChain, allAnswers, homeOf, proofOf } from './sharesTestKit';
 
 const HOUR = 60 * 60_000;
@@ -442,10 +442,14 @@ describe('what is decided on Chia', () => {
     const other = game.hire(CID, EVE);
     const done = game.done(ANN, id); // whoever has a share can say so, also who said nothing
     const { sig: _, ...same } = game.heard.get(done) as Done;
-    game.write<Done>({ line: { ...same, by: DEE, at: now + 1 } }); // (nobody waits for what others say)
-    expect(game.ask(id)).toMatchObject({ state: 'open', waits: { line: done, at: now } });
-    expect(game.ask(other).waits).toBeUndefined();
-    expect([now, now + ON_ITS_WAY, now + ON_ITS_WAY + 1].map((time) => canBeDecided(game.book, game.ask(id), time))).toEqual([false, false, true]); // (what was sent may not arrive)
+    game.write<Done>({ line: { ...same, by: DEE, at: now + 1 } }); // (what somebody without a share says is nothing)
+    expect(game.ask(id)).toMatchObject({ state: 'open', waits: [{ line: done, by: ANN, at: now, yes: same.yes, as: same.as }] });
+    expect(game.ask(other).waits).toEqual([]);
+    expect([canBeDecided(game.book, game.ask(id)), canBeDecided(game.book, game.ask(other))]).toEqual([true, false]);
+    // Each of those who have one says it for themselves: the last word of each, the latest first.
+    const bens = game.write<Done>({ line: { ...same, by: BEN, at: now + 2 } });
+    game.write<Done>({ line: { ...same, at: now - 1 } });
+    expect(game.ask(id).waits!.map(({ line }) => line)).toEqual([bens, done]);
     expect(game.decide(done, ANN)).toMatchObject({ ok: true, cost: { fee: 200_000_000 } });
     now += HOUR;
     chain.block();
@@ -511,8 +515,7 @@ describe('what is decided on Chia', () => {
     chain.move(asset, 'ben', 'eve', 10 * UNITS);
     game.decide(done, BEN);
     chain.block();
-    expect(game.ask(id)).toMatchObject({ state: 'open', count: 45 });
-    expect(game.ask(id).waits).toBeUndefined(); // (Chia has it, and it wasn't enough)
+    expect(game.ask(id)).toMatchObject({ state: 'open', count: 45, waits: [] }); // (Chia has it, and it wasn't enough)
     // Whoever has them now can say yes as well. (And no share counts twice.)
     chain.move(asset, 'ben', 'eve', 20 * UNITS);
     chain.block();
@@ -526,6 +529,20 @@ describe('what is decided on Chia', () => {
     game.decide(again, EVE);
     chain.block();
     expect(game.ask(id)).toMatchObject({ state: 'passed', count: 55 });
+  });
+
+  it('and is waited for by the word of those alone who have a share now', () => {
+    const game = onChia([[BEN, 30]]);
+    const { asset } = game.book.chia!;
+    const id = game.hire(ANN, DEE);
+    const done = game.done(BEN, id);
+    const waits = (): unknown => game.ask(id).waits!.map(({ line, by }) => [line, by]);
+    for (const [units, is] of [[29 * UNITS, true], [1, false], [-1, true], [UNITS, false]] as const) {
+      if (units > 0) chain.move(asset, 'ben', 'cid', units);
+      else chain.move(asset, 'cid', 'ben', -units);
+      chain.block();
+      expect(waits(), `${units}`).toEqual(is ? [[done, BEN]] : []);
+    }
   });
 
   it('not by those who didn\'t say yes, or whose wallet somebody else has', () => {
@@ -638,6 +655,9 @@ describe('a game that can\'t tell', () => {
       ['what was made', { ...all, said: said('founded') }],
       ['what is there now', { ...all, marks: { ...marks, at: now - READ_FOR - 1 } }],
       ['what was decided', { ...all, marks: { ...marks, asset: undefined } }],
+      ['who has them', { ...all, held: undefined }],
+      ['who has them now', { ...all, held: { ...all.held!, at: now - READ_FOR - 1 } }],
+      ['who has these', { ...all, held: { ...all.held!, asset: 'aa'.repeat(32) } }],
       ['which network it is', { ...all, net: 'mainnet' }],
     ];
     for (const [what, answers] of some) {
@@ -656,7 +676,7 @@ describe('a game that can\'t tell', () => {
     now -= GOES_FOR + HOUR;
     // As long as nothing was read of what the wallets hold now, they have what everybody had to begin with.
     const book = game.read({ ...all, held: undefined });
-    expect([book.unread, book.chia!.readAt, book.shares]).toEqual([false, undefined, new Map([[ANN, 60], [BEN, 40]])]);
+    expect([book.unread, book.chia!.readAt, book.shares]).toEqual([true, undefined, new Map([[ANN, 60], [BEN, 40]])]);
   });
 
   it('asks for what it takes, and for nothing before the shares are to go there', () => {
@@ -670,6 +690,57 @@ describe('a game that can\'t tell', () => {
     game.found(moved);
     chain.block();
     expect(game.book.asked.map(({ op }) => op).sort()).toEqual(['founded', 'proven', 'proven']);
+  });
+});
+
+describe('what anybody can say of a wallet', () => {
+  /** What there is still to ask for, with these answers. */
+  const open = (game: Game, answers: Answers): Question[] => game.read(answers).asked.filter((question) => !answers.said.has(nameOf(question)));
+  /** Eve says that these wallets are hers. */
+  const eves = (game: Game, wallet: string, height: number): string =>
+    game.write({ line: { v: 1, k: 'speaks', co: game.co, by: EVE, at: now += 1, as: 'Eve', ...proofOf(wallet, game.co, EVE), height } });
+
+  it('gives a game only so much to ask for at a time, and holds up nobody else\'s word for good', () => {
+    const game = onChia([[BEN, 30]]);
+    chain.move(game.book.chia!.asset, 'ben', 'cid', 5 * UNITS);
+    chain.block();
+    game.speaks(CID);
+    for (let nth = 0; nth < 250; nth += 1) eves(game, `w${nth}`, chain.height);
+    const most: number[] = [];
+    const read = (answers: Answers): Company => {
+      most.push(open(game, answers).length);
+      return game.read(answers);
+    };
+    const all = allAnswers(chain, game.co, game.heard, now, read);
+    expect(Math.max(...most)).toBe(100);
+    expect(most.length).toBeLessThan(20);
+    expect([...game.read(all).shares]).toEqual([[ANN, 70], [BEN, 25], [CID, 5]]);
+    // (Nobody keeps what says nothing.)
+    expect([...game.read(all).counts].filter((id) => (game.heard.get(id)!.by === EVE))).toEqual([]);
+  });
+
+  it('is looked into three times for one wallet, the last ones', () => {
+    const game = onChia();
+    chain.block(20);
+    for (let nth = 0; nth < 10; nth += 1) eves(game, 'eve', chain.height - 10 + nth);
+    const heights = game.book.asked.flatMap((question) => (question.op === 'held' ? [question.height] : []));
+    expect(heights).toEqual([1, 2, 3].map((back) => chain.height - back));
+  });
+
+  it('is looked into once such a block can be there', () => {
+    const game = onChia();
+    const before = game.answers;
+    const height = chain.height + 60;
+    eves(game, 'eve', height);
+    const asked = (): boolean => {
+      const answers = { ...before, said: new Map([...before.said, ...[...game.heard].flatMap(([line, { k }]) => (k === 'speaks' ? [[`proven ${line}`, homeOf('eve')] as const] : []))]) };
+      return game.read(answers).asked.some((question) => question.op === 'held' && question.height === height);
+    };
+    expect(asked()).toBe(false);
+    now += 5 * 60_000;
+    expect(asked()).toBe(false);
+    now += 5 * 60_000; // (that is about 32 blocks, and may be some more)
+    expect(asked()).toBe(true);
   });
 });
 
