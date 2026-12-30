@@ -393,10 +393,16 @@ export function hoppersIn(doc: Y.Doc, now = Date.now()): Array<{ dock: string; d
 
 /** All that one pack ever took out of a hopper, by any ship's doc… */
 export const tookIn = (doc: Y.Doc, hopper: string, pack: string): OreCount => takings(doc.getMap('oreRobots')).get(`${pack}:${hopper}`)?.all ?? noOre();
-/** …and the room's word for it from now on. (The book has it with tendRobotDigIn.) */
-export function noteTook(doc: Y.Doc, hopper: string, pack: string, all: OreCount): void {
+/** …and the room's word for it from now on, out of what the robot has by then. So the book goes up to then
+ *  first (with tendRobotDigIn it has the word, too): one from hours ago would else have the hopper empty
+ *  all that time, and full again now. */
+export function noteTook(doc: Y.Doc, hopper: string, pack: string, all: OreCount, now: number): void {
   const map = doc.getMap('oreRobots');
-  write(map, `took:${doc.clientID}:${pack}:${hopper}`, all, takings(map).get(`${pack}:${hopper}`)?.keys ?? []);
+  const { book, read, world } = readRecords(map, now);
+  doc.transact(() => {
+    if (book) putBook(map, digOn(book, now, world).book, read);
+    write(map, `took:${doc.clientID}:${pack}:${hopper}`, all, takings(map).get(`${pack}:${hopper}`)?.keys ?? []);
+  });
 }
 
 /** Write a value under a key of this game's own, in place of those it stands

@@ -82,17 +82,26 @@ let boundDoc: Y.Doc | null = null;
 let visit = 0;
 /** (Read once, for as long as nothing changes.) */
 let seen: Records | null = null;
+/** What somebody is changing in the room, or has changed and nobody was told of yet: another change that
+ *  came out of the last one, say. For that long it is read anew each time. */
+let changing: ReadonlySet<Y.Transaction> = new Set();
 const listeners = new Set<(mine: boolean) => void>();
 
 const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
-const recordsHere = (): Records | null => (docAlive() ? (seen ??= recordsIn(boundDoc!)) : null);
+const recordsHere = (): Records | null => (!docAlive() ? null : changing.size > 0 ? recordsIn(boundDoc!) : (seen ??= recordsIn(boundDoc!)));
 
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
   const maps = ['crates', 'furniture', 'swaps'].map((of) => doc.getMap(of));
+  const open = new Set<Y.Transaction>();
+  changing = open;
+  doc.on('beforeTransaction', (change: Y.Transaction) => open.add(change));
   // Before anybody hears of a change, or who hears of it first would still read the old list.
-  doc.on('beforeObserverCalls', ({ changed }: Y.Transaction) => { if (maps.some((map) => (changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null; });
+  doc.on('beforeObserverCalls', (change: Y.Transaction) => {
+    open.delete(change);
+    if (maps.some((map) => (change.changed as ReadonlyMap<unknown, unknown>).has(map))) seen = null;
+  });
   for (const map of maps) map.observe((_, { local }) => tell(local));
   seen = null;
   tell(false);
