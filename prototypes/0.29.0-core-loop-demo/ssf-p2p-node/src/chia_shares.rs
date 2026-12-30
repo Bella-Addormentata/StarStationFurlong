@@ -103,12 +103,14 @@ pub struct Claim {
 ///   `to`.
 /// - `send`: does that, for a `fee` of what `weigh` said at most.
 /// - `ready`: what it costs to say on Chia that the `line` of the book of
-///   `company` is decided, which `by` signs with `sig`. It fails with the
-///   reason for which `decide` would.
+///   `company` is decided, which `by` signs with `sig`. That takes a wallet
+///   with a share in it, 1,000 units of `asset`. It fails with the reason for
+///   which `decide` would.
 /// - `decide`: does that, for a `fee` of what `ready` said at most.
 /// - `decided`: the block since which Chia has that, and how much of `asset`
 ///   lay at each of `homes` after it.
-/// - `marks`: every line of the book of `company` that Chia names.
+/// - `marks`: every line of the book of `company` that Chia names: those that
+///   shares were made by, and those that a wallet left with a share in it.
 /// - `prove`: this wallet's word that `who` speaks for the shares of `company`
 ///   in it.
 /// - `proven`: the address that each of `claims` holds for, in `company`.
@@ -167,6 +169,13 @@ pub struct Marked {
     /// The block it is in, and the time in that block, unix seconds.
     pub height: u32,
     pub at: u64,
+    /// The address of the wallet that left it, and how many units lay there
+    /// after that block.
+    pub from: String,
+    pub units: u64,
+    /// The kind of units that it made, if it is a founding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 /// What a founding, a parcel or a decision costs, in mojos.

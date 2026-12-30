@@ -2,7 +2,7 @@
 //! making a company's shares, looking up whose they are and who holds them,
 //! and sending some of them on.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::hash::Hash;
 use std::sync::{LazyLock, Mutex};
@@ -32,6 +32,10 @@ use crate::house_bytes::b64url;
 /// How deep in the chain something lies before it is remembered: no block that
 /// deep is ever taken back.
 const KEPT_BLOCKS: u32 = 32;
+
+fn is_deep(height: u32, peak: u32) -> bool {
+    peak >= height.saturating_add(KEPT_BLOCKS)
+}
 
 /// How many marks are read for one question. Anybody can leave some under any
 /// name, and each takes a few questions of its own. Those that were read are
@@ -81,12 +85,16 @@ pub(super) struct Seen {
     marks: Known<Bytes32, Option<There>>,
     /// Whether a coin that lies where units would is one.
     units: Known<Bytes32, bool>,
+    /// How many units of a kind lay at an address after a block.
+    held: Known<(Bytes32, Bytes32, u32), u64>,
 }
 
 /// What one spend left under a company's name, and where on the chain.
 #[derive(Clone)]
 struct There {
     mark: Mark,
+    /// The address of the wallet that left it.
+    from: Bytes32,
     /// …with shares, if it made some.
     founded: Option<Founded>,
     height: u32,
@@ -99,10 +107,22 @@ impl There {
         self.founded.map(|founded| Founding { asset: hex::encode(founded.asset), height: self.height, at: self.at })
     }
 
-    fn marked(&self) -> Marked {
+    fn marked(&self, units: u64) -> Marked {
         let text = |id: Bytes32| b64url(id.as_ref());
-        Marked { line: text(self.mark.word.line), by: text(self.mark.word.by), height: self.height, at: self.at }
+        let asset = self.founded.as_ref().map(|founded| hex::encode(founded.asset));
+        Marked { line: text(self.mark.word.line), by: text(self.mark.word.by), height: self.height, at: self.at, from: hex::encode(self.from), units, asset }
     }
+}
+
+/// The marks under one name that are still to be read, in their order: first
+/// the one in the earliest block, and of two in one block the one whose coin
+/// has the lower id. So everybody comes to the same answer.
+struct Heap {
+    /// The block that each is in, and the coin that made it.
+    marks: VecDeque<(u32, Bytes32)>,
+    makers: HashMap<Bytes32, CoinRecord>,
+    /// There may be more than these.
+    partial: bool,
 }
 
 pub(super) static SEEN: LazyLock<Seen> = LazyLock::new(Seen::default);
@@ -221,50 +241,52 @@ impl Shares<'_> {
         self.first(client, under_code(self.desk.net, code), peak, left, |there| there.founded.as_ref().is_some_and(|founded| founded.code == code)).await
     }
 
-    /// The first thing that `is_it`, of what was left under `hint`.
+    /// The first thing that `is_it`, of what was left under `hint`. `left`:
+    /// how many marks may still be read.
     async fn first(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, is_it: impl Fn(&There) -> bool) -> Result<Option<There>, Refused> {
-        let mut first = None;
-        let more = self.walk(client, hint, peak, left, |there| {
-            first = is_it(there).then(|| there.clone());
-            first.is_some()
-        });
-        match more.await? {
-            Some(more) if first.is_none() => Err(more),
-            _ => Ok(first),
+        let mut heap = self.under(client, hint, peak, *left).await?;
+        loop {
+            match self.next(client, &mut heap, peak, left).await? {
+                Some(there) if !is_it(&there) => {}
+                last => return Ok(last),
+            }
         }
     }
 
-    /// Goes through what was left under `hint`, until `stop` says so. First is
-    /// what is in the earliest block, and of two in one block the one whose
-    /// coin has the lower id: a rule that everybody comes to the same answer
-    /// by. `left`: how many marks may still be read. `Some`: there may be more
-    /// of them, and why it does not go on.
-    async fn walk(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, left: &mut usize, mut stop: impl FnMut(&There) -> bool) -> Result<Option<Refused>, Refused> {
-        // The block that each mark is in, and the coin that made it. (What was
-        // sent to an address of that name is listed as well.)
+    /// All marks under `hint`, and the coins that made the next `most` of
+    /// them that were not read yet.
+    async fn under(&self, client: &impl ChainAccess, hint: Bytes32, peak: u32, most: usize) -> Result<Heap, Refused> {
+        // (What was sent to an address of that name is listed as well.)
         let (records, partial) = listed(peak, |cursor| client.coin_records_by_hint(hint, None, true, cursor)).await?;
         let marks: BTreeSet<(u32, Bytes32)> = records.iter().filter(|r| r.coin.puzzle_hash == MARKS_LIE_AT).map(|r| (r.confirmed_block_index, r.coin.parent_coin_info)).collect();
-        let unread: Vec<Bytes32> = marks.iter().map(|(_, by)| *by).filter(|by| self.seen.marks.get(by).is_none()).take(*left).collect();
+        let unread: Vec<Bytes32> = marks.iter().map(|(_, by)| *by).filter(|by| self.seen.marks.get(by).is_none()).take(most).collect();
         let makers = if unread.is_empty() { HashMap::new() } else { records_named(client, unread).await.map_err(chain_silent)?.0 };
-        for (height, by) in marks {
+        Ok(Heap { marks: marks.into_iter().collect(), makers, partial })
+    }
+
+    /// The next thing in `heap`, None once there is nothing left in it. `Err`
+    /// too where there may be more than could be read now.
+    async fn next(&self, client: &impl ChainAccess, heap: &mut Heap, peak: u32, left: &mut usize) -> Result<Option<There>, Refused> {
+        while let Some((height, by)) = heap.marks.pop_front() {
             let there = match self.seen.marks.get(&by) {
                 Some(known) => known,
-                None if *left == 0 => return Ok(Some(chain_silent("the chain has more marks under this name than can be read at once: try again"))),
+                None if *left == 0 => return Err(chain_silent("the chain has more marks under this name than can be read at once: try again")),
                 None => {
                     *left -= 1;
-                    let maker = makers.get(&by).ok_or_else(|| chain_silent("a coin is missing"))?.coin;
+                    let maker = heap.makers.get(&by).ok_or_else(|| chain_silent("a coin is missing"))?.coin;
                     let there = self.read(client, maker, height).await?;
-                    if peak >= height.saturating_add(KEPT_BLOCKS) {
+                    if is_deep(height, peak) {
                         self.seen.marks.keep(by, there.clone());
                     }
                     there
                 }
             };
-            if there.is_some_and(|there| stop(&there)) {
-                return Ok(None);
+            if there.is_some() {
+                return Ok(there);
             }
         }
-        Ok(whole(partial).err())
+        whole(heap.partial)?;
+        Ok(None)
     }
 
     /// What the spend of `maker` in the block at `height` left, if it did.
@@ -278,7 +300,7 @@ impl Shares<'_> {
             None => None,
         };
         let at = client.block_time(height).await.map_err(chain_silent)?.ok_or_else(|| chain_silent("a block with a spend in it shows no time"))?;
-        Ok(Some(There { mark, founded, height, at }))
+        Ok(Some(There { mark, from: maker.puzzle_hash, founded, height, at }))
     }
 
     /// The founding that `making` is the first half of, if the other one is
@@ -323,25 +345,43 @@ impl Shares<'_> {
 
     /// The word in `req` that something is decided, its company, the coin of
     /// the wallet to say so with, and the chain's height, once it is known
-    /// that the chain does not have it yet. The caller holds the lease's gate.
+    /// that it would count there, and is not there yet. The caller holds the
+    /// lease's gate.
     async fn undecided(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(Bytes32, Word, From, u32), Refused> {
         let wallet = self.desk.wallet()?;
         let (company, word) = self.word(req)?;
+        let asset = id(&req.asset)?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
-        if self.left(client, req, &word.line, &word.by, peak).await?.is_some() {
+        if self.left(client, req, asset, &word.line, &word.by, peak).await?.is_some() {
             return Err(Refused::new(OfferWhy::Refused, "this is decided already"));
         }
         if !self.desk.lease.held_writes_under_locked(under_line(self.desk.net, word.line)).is_empty() {
             return Err(Refused::new(OfferWhy::Busy, "this is being decided already"));
         }
+        if self.counted(client, asset, &[our_puzzle_hash(wallet)], peak, peak).await?[0] < UNITS {
+            return Err(Refused::new(OfferWhy::Refused, "only a wallet with a share in it can say that"));
+        }
         let from = self.one_coin(client, wallet, marks::cost().total).await?;
         Ok((company, word, from, peak))
     }
 
-    /// The first mark for `line` that `by` left for `req.company`.
-    async fn left(&self, client: &impl ChainAccess, req: &SharesRequest, line: &Bytes32, by: &Bytes32, peak: u32) -> Result<Option<There>, Refused> {
-        let is_it = |there: &There| (&there.mark.word.line, &there.mark.word.by) == (line, by) && there.mark.is_of(self.desk.net, &req.company);
-        self.first(client, under_line(self.desk.net, *line), peak, &mut { MOST_MARKS }, is_it).await
+    /// The first mark for `line` that `by` signed for `req.company`, and that a
+    /// wallet left which had a share right after it. So whoever decides
+    /// something and tells nobody has left a mark that everybody can tell from
+    /// those of people who have nothing to say there.
+    async fn left(&self, client: &impl ChainAccess, req: &SharesRequest, asset: Bytes32, line: &Bytes32, by: &Bytes32, peak: u32) -> Result<Option<(There, u64)>, Refused> {
+        let mut left = MOST_MARKS;
+        let mut heap = self.under(client, under_line(self.desk.net, *line), peak, left).await?;
+        while let Some(there) = self.next(client, &mut heap, peak, &mut left).await? {
+            if (&there.mark.word.line, &there.mark.word.by) != (line, by) || !there.mark.is_of(self.desk.net, &req.company) {
+                continue;
+            }
+            let units = self.counted(client, asset, &[there.from], there.height, peak).await?[0];
+            if units >= UNITS {
+                return Ok(Some((there, units)));
+            }
+        }
+        Ok(None)
     }
 
     /// Where the chain has it that `req.line` is decided, and what lay at each
@@ -352,28 +392,42 @@ impl Shares<'_> {
         let (line, by) = (named(&req.line, "line of a book")?, named(&req.by, "player")?);
         let (asset, homes) = (id(&req.asset)?, all_ids(&req.homes, SHARES as usize, "addresses")?);
         let peak = client.peak_height().await.map_err(chain_silent)?;
-        let Some(there) = self.left(client, req, &line, &by, peak).await? else {
+        let Some((there, units)) = self.left(client, req, asset, &line, &by, peak).await? else {
             return Ok((peak, None, None));
         };
-        let held = self.counted(client, asset, &homes, there.height).await?;
-        Ok((peak, Some(there.marked()), Some(held)))
+        let held = self.counted(client, asset, &homes, there.height, peak).await?;
+        Ok((peak, Some(there.marked(units)), Some(held)))
     }
 
     /// All that the chain has for the company, each line once, as far as it
-    /// could be read now.
+    /// could be read now, and why that may not be all.
     async fn marks(&self, client: &impl ChainAccess, req: &SharesRequest) -> Result<(u32, Vec<Marked>, Option<String>), Refused> {
-        let company = company_of(&req.company)?;
+        let (company, asset) = (company_of(&req.company)?, id(&req.asset)?);
         let peak = client.peak_height().await.map_err(chain_silent)?;
-        let mut marks: Vec<Marked> = Vec::new();
         let mut left = MOST_MARKS;
-        let more = self.walk(client, under_company(self.desk.net, company), peak, &mut left, |there| {
-            let marked = there.marked();
-            if there.mark.is_of(self.desk.net, &req.company) && !marks.iter().any(|known| (&known.line, &known.by) == (&marked.line, &marked.by)) {
+        let mut heap = self.under(client, under_company(self.desk.net, company), peak, left).await?;
+        let mut marks: Vec<Marked> = Vec::new();
+        let more = loop {
+            let there = match self.next(client, &mut heap, peak, &mut left).await {
+                Ok(Some(there)) => there,
+                Ok(None) => break None,
+                Err(no) => break Some(no.words),
+            };
+            if !there.mark.is_of(self.desk.net, &req.company) {
+                continue;
+            }
+            let units = match self.counted(client, asset, &[there.from], there.height, peak).await {
+                Ok(units) => units[0],
+                Err(no) => break Some(no.words),
+            };
+            let marked = there.marked(units);
+            // Whoever has no share left it for nothing, and so did somebody
+            // who copied it later. A founding stands for itself.
+            let counts = marked.asset.is_some() || marked.units >= UNITS;
+            if counts && !marks.iter().any(|known| (&known.line, &known.by, known.asset.is_some()) == (&marked.line, &marked.by, marked.asset.is_some())) {
                 marks.push(marked);
             }
-            false
-        });
-        let more = more.await?.map(|no| no.words);
+        };
         Ok((peak, marks, more))
     }
 
@@ -400,18 +454,20 @@ impl Shares<'_> {
         let homes = all_ids(&req.homes, SHARES as usize, "addresses")?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let at = req.at.unwrap_or(peak);
-        Ok((at, self.counted(client, asset, &homes, at).await?))
+        Ok((at, self.counted(client, asset, &homes, at, peak).await?))
     }
 
     /// How many units of `asset` lay at each of `homes` after the block `at`.
-    async fn counted(&self, client: &impl ChainAccess, asset: Bytes32, homes: &[Bytes32], at: u32) -> Result<Vec<u64>, Refused> {
+    async fn counted(&self, client: &impl ChainAccess, asset: Bytes32, homes: &[Bytes32], at: u32, peak: u32) -> Result<Vec<u64>, Refused> {
+        let mut held: HashMap<Bytes32, u64> = homes.iter().filter_map(|home| Some((*home, self.seen.held.get(&(asset, *home, at))?))).collect();
+        let others: Vec<Bytes32> = homes.iter().filter(|home| !held.contains_key(home)).copied().collect();
         // As of that one block for all of them, whatever else comes while they
         // are asked for: what goes from one to another is counted once.
         let there = |r: &CoinRecord| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at);
         // All coins there first, and then whether they are units, so that
         // holders whose coins came out of one spend share the question.
         let mut coins = Vec::new();
-        for some in homes.chunks(AT_ONCE) {
+        for some in others.chunks(AT_ONCE) {
             let lists = some.iter().map(|home| listed(at, |cursor| client.coin_records_by_puzzle_hash(lie_at(asset, *home), UNITS, true, cursor)));
             for listed in join_all(lists).await {
                 let (records, partial) = listed?;
@@ -420,7 +476,14 @@ impl Shares<'_> {
             }
         }
         let units = self.real(client, asset, coins).await?;
-        Ok(homes.iter().map(|home| units.iter().filter(|r| r.coin.puzzle_hash == lie_at(asset, *home)).map(|r| r.coin.amount).sum()).collect())
+        for home in others {
+            let there = units.iter().filter(|r| r.coin.puzzle_hash == lie_at(asset, home)).map(|r| r.coin.amount).sum();
+            if is_deep(at, peak) {
+                self.seen.held.keep((asset, home, at), there);
+            }
+            held.insert(home, there);
+        }
+        Ok(homes.iter().map(|home| held[home]).collect())
     }
 
     /// Those of `coins` that are units of `asset`. All of them lie where such
