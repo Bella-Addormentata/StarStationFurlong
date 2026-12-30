@@ -13,7 +13,7 @@
 
 import { doubtWords } from './companyView';
 import { SHARES, managerOf, type Company } from './companyBook';
-import { dayWords, lookedFor } from './companyBooks';
+import { companyBook, dayWords, lookedFor } from './companyBooks';
 import type { Done, Move } from './companyMoves';
 import { UNITS } from './companyOnChia';
 import { button, el, factsOf, line, listOf, write, type Page } from './crtMarketParts';
@@ -237,10 +237,11 @@ export function sellerPage(key: string, { open, back, refresh, past }: { open: (
       if (of) facts.show(company ? companyFacts(company) : [['SHORT NAME', `${of.code}${isFirst(of) === false ? `, BUT ${NOT_FIRST(of.code)}` : ''}`], ['SAYS', of.all[0] ? whoWords(of.all[0].who, of.all[0].name) : '']]);
       write(against, company ? company.doubts.map((doubt) => doubtWords(company, doubt)).join(' ').toUpperCase() : '');
       against.hidden = !against.textContent;
-      const isLooking = !!of && !company && lookedFor().includes(of.co);
-      write(said, !of || company ? '' : isLooking ? 'LOOKING FOR ITS BOOK. IT COMES ONCE SOMEBODY WHO HAS IT PLAYS AT THE SAME TIME AS YOU.' : 'WHOSE SHARES THESE ARE IS IN THE BOOK OF THE COMPANY. LOOK THAT UP BEFORE YOU BUY ANY.');
+      const isHere = !!of && companyBook(of.co) !== null;
+      const isLooking = !!of && lookedFor().includes(of.co);
+      write(said, !of || company ? '' : isHere ? 'ITS BOOK IS HERE. HOW ITS SHARES STAND IS BEING READ FROM CHIA...' : isLooking ? 'LOOKING FOR ITS BOOK. IT COMES ONCE SOMEBODY WHO HAS IT PLAYS AT THE SAME TIME AS YOU.' : 'WHOSE SHARES THESE ARE IS IN THE BOOK OF THE COMPANY. LOOK THAT UP BEFORE YOU BUY ANY.');
       said.hidden = !said.textContent;
-      find.hidden = !of || !!company;
+      find.hidden = !of || isHere;
       find.disabled = isLooking;
       prices.hidden = !of || !paysOn();
       list.show(seller?.all ?? []);

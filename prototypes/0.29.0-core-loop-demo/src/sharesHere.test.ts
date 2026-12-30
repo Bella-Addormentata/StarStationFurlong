@@ -652,6 +652,8 @@ describe('what stands against buying any', () => {
     expect(doubts).toMatchObject([{ k: 'before' }]);
     const said = cid.as(({ market }) => market.whyNotBuy(best, chia!.asset));
     expect(said).toMatch(/^Whoever founded it made other shares for it before these, on .*, by something that this game has never heard of\. It may be those that count\.$/);
+    // …nor can anybody sell them.
+    expect((await sure(cid, (market) => market.sell(best, 1, EACH, 3)))[1]).toBe(said);
   });
 
   it('is that the company is closed', async () => {
@@ -666,6 +668,7 @@ describe('what stands against buying any', () => {
     await skip(DAY + MINUTE);
     await allMeet([ann, ben], co);
     expect(why()).toBe('This company is closed. Its shares are good for nothing any more.');
+    expect((await sells(ann, 1))[1]).toBe(why());
   });
 
   it('is said in the question as well, where it is only a warning; and what comes up after it counts, too', async () => {

@@ -228,8 +228,10 @@ const DAY = 24 * 60 * 60_000;
 export async function sell(co: string, shares: number, each: number, days: number): Promise<Move> {
   const [company, net] = [companyBook(co), paysOn()];
   if (!net) return { say: NO_NET };
-  if (!company?.chia || company.unread) return { say: CANT_TELL };
+  if (!company?.chia) return { say: CANT_TELL };
   const { name, chia: { asset, code } } = company;
+  const no = whyNotBuy(co, asset); // (What nobody could buy isn't put up.)
+  if (no) return { say: no };
   if (!Number.isInteger(shares) || shares < 1) return { say: 'Say how many, in whole shares.' };
   const price = shares * each;
   if (!(price >= LEAST_PRICE)) return { say: `Ask for ${coinsOf(LEAST_PRICE, net)} in all at least.` };

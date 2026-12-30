@@ -562,9 +562,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (ofShares && !draft.changes) {
       const part = sellSharesPart(sharesDraft, {
         refresh, past: (of) => pastOf(of, sellPage), done: () => {
-          said = 'LISTED.';
+          said = boardState() === 'live' ? '' : 'THEY GO UP AS SOON AS THE BOARD IS THERE.';
           [ofShares, sharesDraft] = [false, newSharesDraft()];
-          go('mine');
+          go('mine'); // (which says that they are for sale, for as long as that is so)
         },
       });
       box.append(side.box, part.box);
