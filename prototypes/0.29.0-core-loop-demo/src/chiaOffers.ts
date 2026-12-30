@@ -67,7 +67,8 @@ const WORDS: readonly OfferWord[] = ['open', 'landing', 'paid', 'back', 'ended',
 export interface OfferSeen extends Trade {
   id: string;
   word: OfferWord;
-  /** The player's own wallet has sent something that takes it, or takes it back. */
+  /** The player's own wallet has sent something that takes it, or takes it back. With `back`: that is not for long enough on
+   *  Chia yet, and may still be undone. */
   moving: boolean;
   /** What it gave went to the player's wallet. */
   got: boolean;
