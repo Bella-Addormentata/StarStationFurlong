@@ -1,0 +1,93 @@
+// benchPanel.ts tests: what a bench says of what can be made there, of what is on the way, and of a machine in its box.
+
+import { describe, expect, it } from 'vitest';
+import { benchPanelHtml, boxPart, makeRefusal, unpackRefusal, withHands, type BenchState } from './benchPanel';
+import { benchSteps, recipeFor } from './benchRecipes';
+import { jobIdOf, noMaterials, progressAt, reachOf, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
+
+const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
+const T0 = 1_000_000;
+/** Somebody is making one of these, and has got so far with it, in minutes of one player's work. */
+function job(makes: string, hours: number, over: Partial<ModuleBuild<MakeBuild>> = {}, by = { key: 'ann-key', name: 'Ann <3' }): ModuleBuild<MakeBuild> {
+  const recipe = recipeFor(makes)!;
+  const steps = benchSteps(recipe);
+  const record: MakeBuild = { kind: 'make', roomId: 'home', name: recipe.name, dims: { cols: 1, rows: 1 }, steps, startedAt: T0, bench: 'bench', box: `crate-${by.key}`, makes, parts: recipe.needs, by };
+  return { record, state: 'working', crew: [], progress: progressAt(steps, hours), have: noMaterials(), reach: reachOf(steps, noMaterials()), hours, since: { at: T0, hours }, ...over };
+}
+const at = (over: Partial<BenchState> = {}): BenchState => ({
+  bench: 'workbench', own: null, others: [], helps: null, at: { room: mats({ beam: 4, plate: 2 }), crates: noMaterials() }, robots: 0, blocked: () => null, sure: false, made: '', refused: '', ...over,
+});
+const words = (over?: Partial<BenchState>): string => benchPanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const buttons = (over?: Partial<BenchState>): string[] => [...benchPanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
+
+describe('what can be made at a bench', () => {
+  it('is on it with what it takes, how long that is, and a button where there is enough', () => {
+    expect(words()).toMatch(/^🛠️ WORKBENCH It is made of this room’s building materials, or of those in crates of your own here\. 🏬 CARGO RACK · 2 min /);
+    expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
+    expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
+    expect(words()).toMatch(/ORE CUTTER · 8 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
+    expect(buttons()).toEqual(['make:cargo-rack', 'make:workbench']);
+    expect(buttons({ at: { room: mats({ beam: 3 }), crates: noMaterials() } })).toEqual([]);
+    // The workshop makes the first workbench.
+    expect([words({ bench: 'workshop' }).slice(0, 23), buttons({ bench: 'workshop' })]).toEqual(['🏭 MADE AT THE WORKSHOP', ['make:workbench']]);
+  });
+
+  it('comes out of one’s own crates where the room has too little, or is not theirs', () => {
+    const crates = mats({ beam: 4 });
+    expect([words({ at: { room: mats({ beam: 1 }), crates } }).includes('MAKE IT, OUT OF YOUR CRATES'), buttons({ at: { room: mats({ beam: 1 }), crates } })]).toEqual([true, ['make:cargo-rack']]);
+    const guest = words({ at: { room: null, crates } });
+    expect([guest.includes('It is made of the building materials in your own crates here.'), guest.includes('MAKE IT'), guest.includes('OUT OF')]).toEqual([true, true, false]);
+    expect(words({ at: { room: null, crates: noMaterials() } })).toContain('This room is not yours, so bring your own building materials: put a crate of yours down here, from the PACK page of your phone.');
+  });
+
+  it('says why nothing was begun, and what was made last', () => {
+    expect(words({ refused: makeRefusal('lacks') })).toContain('There is not enough to make it of any more.');
+    expect(words({ made: 'an ore cutter' })).toContain('✅ An ore cutter is in its box beside the bench.');
+  });
+});
+
+describe('what is being made', () => {
+  it('has its steps, how long it is with whoever is at it, and a way to call it off, pressed twice', () => {
+    const own = job('workbench', 2);
+    expect(words({ own })).toMatch(/^🛠️ WORKBENCH YOU ARE MAKING A WORKBENCH · 50% ✓ CUT TO SIZE done ▸ PUT TOGETHER 50% · INTO ITS BOX 🔨 You are at work on it: 2 min to go, for as long as you stay here\. A robot in this room that is set to Construction helps you/);
+    expect(words({ own: { ...own, crew: ['dock'] }, robots: 1 })).toContain('at work on it with a robot: 1 min to go, for as long as you stay here. You can leave it to them, too.');
+    expect([words({ own: { ...own, hands: 1 } }).includes('at work on it: 2 min'), words({ own: { ...own, hands: 2 } }).includes('at work on it with another player: 1 min to go'), words({ own: { ...job('ore-cutter', 0), hands: 3, crew: ['dock'] }, robots: 1 }).includes('at work on it with 2 other players and a robot: 2 min to go')]).toEqual([true, true, true]);
+    expect(words({ own, robots: 2 })).toContain('The robots here are busy with something older.');
+    expect([buttons({ own }), words({ own, sure: true }).includes('PRESS AGAIN: THE WORK IS LOST, THE MATERIALS COME BACK IN A CRATE')]).toEqual([['off'], true]);
+    const done = job('workbench', 4, { state: 'built' });
+    expect([words({ own: done }).includes('Its box is on its way to the floor.'), words({ own: done, blocked: () => 'there is no free floor near the bench' }).includes('Its box can’t be put down yet: there is no free floor near the bench.')]).toEqual([true, true]);
+  });
+
+  it('is seen of others, who get a hand, unless one has something of one’s own to do', () => {
+    const others = [job('ore-cutter', 4, {}, { key: 'bo-key', name: 'Bo <3' })];
+    const id = jobIdOf(others[0].record);
+    expect(words({ others })).toMatch(/^🛠️ WORKBENCH Bo &lt;3 makes an ore cutter here, 50%\. LEND A HAND/);
+    expect([buttons({ others })[0], buttons({ others, helps: id })[0], words({ others, helps: id }).includes('You lend a hand. STOP HELPING')]).toEqual([`help:${id}`, 'help:', true]);
+    expect(buttons({ others, own: job('workbench', 1) })).toEqual(['off']);
+    expect(words({ others: [{ ...others[0], state: 'built' }] })).not.toContain('LEND A HAND');
+  });
+
+  it('is further on by what the player did since the room was told, and no further than done', () => {
+    const own = job('workbench', 1);
+    expect([withHands(own, 60_000).hours, withHands(own, 60_000).progress.step, withHands(own, 99 * 60_000).hours, withHands(own, 0)]).toEqual([2, 1, 4, own]);
+    const built = job('workbench', 4, { state: 'built' });
+    expect(withHands(built, 5)).toBe(built);
+  });
+});
+
+describe('a machine in its box', () => {
+  const box = { kind: 'workbench', parts: recipeFor('workbench')!.needs };
+  const says = (over: Partial<Parameters<typeof boxPart>[1]> = {}, what = box): string => boxPart(what, { why: null, open: true, sure: false, ...over }).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+  it('is unpacked, or taken apart, pressed twice', () => {
+    expect(says()).toBe('🛠️ A workbench , in its box. It is made of 4 steel beams and 2 hull plates, and weighs as much. UNPACK IT HERE TAKE IT APART');
+    expect(says({ sure: true })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
+  });
+
+  it('says why it stays shut', () => {
+    expect(says({ why: 'not yours' })).toMatch(/It can only be unpacked where you may change the room\. Carry it to a module of yours\. TAKE IT APART$/);
+    expect(says({ why: 'shut', open: false })).toMatch(/and weighs as much\.$/);
+    expect(says({ why: 'unknown' }, { ...box, kind: 'time-machine' })).toMatch(/^🛠️ A machine , in its box\..*Only a newer version of the game knows what is in it\./);
+    expect([unpackRefusal('route'), unpackRefusal('route', true)]).toEqual(['The route of this module lets no such thing come aboard now.', 'The route of this ship lets no such thing come aboard now.']);
+  });
+});

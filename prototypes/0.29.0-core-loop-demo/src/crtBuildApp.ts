@@ -17,7 +17,7 @@ import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
 import { doorDisplayName, type DoorWall } from './doorLayoutDoc';
 import {
-  CANCEL_WORDS, MATERIALS, atDoor, atEnd, billOf, buildStatusText, busyWith, inRoom, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
+  CANCEL_WORDS, MATERIALS, atBench, atDoor, atEnd, billOf, buildStatusText, busyWith, inRoom, jobIdOf, jobTitle, movedOn, percentDone, readNews, stepName,
   type BuildKind, type ModuleBuild, type ModuleBuildRecord,
 } from './moduleBuild';
 import type { BuildNews } from './moduleBuildNews';
@@ -89,6 +89,7 @@ export interface BuildNames {
 function placeOf(job: ModuleBuildRecord, names: BuildNames): string {
   if (atDoor(job)) return `AT ${names.door(job.doorId)}`;
   if (inRoom(job)) return 'INSIDE THIS MODULE';
+  if (atBench(job)) return `BY ${job.by.name.toUpperCase()}, AT A BENCH`;
   return atEnd(job) ? `AT ${names.end(job.end).toUpperCase()}` : 'OUTSIDE THIS MODULE';
 }
 

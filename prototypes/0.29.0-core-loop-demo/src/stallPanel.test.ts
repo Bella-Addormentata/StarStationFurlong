@@ -69,7 +69,7 @@ describe('what is for sale', () => {
     const crate = (opens: Crate['label']['opens'] = []): Crate => ({ id: 'crate-1', label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens }, ore: oreOf({ iron: 30 }), owes: noOre(), stands: true });
     const says = (me: string, opens?: Crate['label']['opens']): string => {
       const state: CrateState = {
-        crate: crate(opens), me, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: { stops: [], calls: [], asked: [], sells: [], list: 'off' }, lift: false, away: false, stores: { companies: [], sure: '', log: [], now: 0 }, refused: '', deals: [deal()],
+        crate: crate(opens), me, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: { stops: [], calls: [], asked: [], sells: [], list: 'off' }, lift: false, away: false, stores: { companies: [], sure: '', log: [], now: 0 }, refused: '', deals: [deal()], unpacks: { why: 'gone', sure: false },
       };
       return words(cratePanelHtml(state));
     };

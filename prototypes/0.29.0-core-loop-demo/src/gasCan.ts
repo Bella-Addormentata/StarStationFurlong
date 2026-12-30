@@ -18,7 +18,8 @@
  */
 
 import { cargoList, cargoPiles, type Cargo } from './cargo';
-import { CRATE_LIMIT, isCan, type Crate } from './crates';
+import { boxedName } from './benchRecipes';
+import { CRATE_LIMIT, boxOf, isCan, type Crate } from './crates';
 import { TANK_COLOR, TANK_NAMES, type TankFor } from './hullTank';
 import { FUEL_PER_ICE } from './iceFuel';
 import { ORES, eachOre, listed, oreTotal, type OreCount } from './ore';
@@ -104,5 +105,8 @@ export const fluidList = (ore: Cargo): string => listed(fluidsIn({ ore }).map(({
 /** All of it in words, whether it goes into crates or into cans: "4 copper ore and 200 oxygen". */
 export const goodsList = (cargo: Cargo): string => listed([...cargoPiles(cargo), ...fluidsIn({ ore: cargo }).map(({ kind }) => fluidWords(kind, fluidOf(cargo, kind)))]);
 
-/** What is in a crate, or a can, in words. */
-export const contentsOf = ({ id, ore }: Pick<Crate, 'id' | 'ore'>): string => (isCan(id) ? fluidList(ore) : cargoList(ore));
+/** What is in a crate, or a can, in words. 🛠️ Of a machine in its box that is which it is. */
+export function contentsOf({ id, ore, label }: Pick<Crate, 'id' | 'ore'> & Partial<Pick<Crate, 'label'>>): string {
+  const boxed = label && boxOf({ label, ore });
+  return boxed ? `${boxedName(boxed.kind)} in its box` : isCan(id) ? fluidList(ore) : cargoList(ore);
+}

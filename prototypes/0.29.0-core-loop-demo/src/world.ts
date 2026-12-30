@@ -83,8 +83,8 @@ import { dockFloor } from "./dockFloor";
 import type { RobotRoutine } from "./robotDoc";
 import { stillJoined } from "./disassemblyDoc";
 import {
-  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, isVatBuild, jobIdOf, onHull, percentDone, stepsDone, vatOf,
-  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type ModuleBuild, type VatBuild,
+  buildAnnouncement, fittingsOn, goesUp, isDoorBuild, isHullBuild, isLengthBuild, isMakeBuild, isVatBuild, jobIdOf, onHull, percentDone, stepsDone, vatOf,
+  type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type MakeBuild, type ModuleBuild, type VatBuild,
 } from "./moduleBuild";
 import { doorsHeld, inHand, readRoomBuilds } from "./moduleBuildDoc";
 import { ModuleBuildView, hullSite, moduleSite } from "./moduleBuildView";
@@ -347,7 +347,7 @@ import { isMarkedOut, racksChanged } from "./warehouseDoc";
 import { createMachineRackUI } from "./machineRackUI";
 import { asBay, highOf, isRack } from "./racks";
 import { bayWith, emptySlots, freeBays } from "./racksHere";
-import { spotFacingPlayer } from "./spawnSpot";
+import { spotFacingPlayer, spotNear } from "./spawnSpot";
 import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -377,6 +377,9 @@ import { isOfficialRoom } from "./defaultStation";
 import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
 import { createVatSiteUI } from "./vatSiteUI";
+import { createBenchUI, type BenchUIDeps } from "./benchUI";
+import { boxedName, type BenchKind } from "./benchRecipes";
+import { showBenches } from "./workbenchBuild";
 import { vatStock } from "./vatStock";
 import { sownOn, waterVisit } from "./waterDoc";
 import { meltIce, waterIn } from "./waterHere";
@@ -7389,6 +7392,7 @@ export class World {
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
     this.vatJob = room.builds.find(isVatBuild) ?? null;
     showVatSite(this.vatJob);
+    showBenches(room.builds.filter(isMakeBuild));
     this.refreshLengthSite();
     this.refreshOutside(room.builds.filter(isHullBuild));
     this.refreshUnderside();
@@ -7628,10 +7632,37 @@ export class World {
     return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
   }
 
+  /** 🛠️ And at a bench that something is made at: at its ends, or behind it, as its front is for
+   *  whoever makes it. */
+  private benchPost({ bench }: MakeBuild, slot: number): RobotPost | null {
+    const item = FURNITURE.find(({ id }) => id === bench);
+    const size = item && FURNITURE_DEFS[item.kind].footprint;
+    if (!item || !size) return null;
+    const { pos, rot } = item;
+    const [wide, deep] = [size.w / 2 + World.PILOT_HELM_SIDESTEP, size.d / 2 + World.PILOT_HELM_SIDESTEP];
+    const sides = ([[wide, 0], [-wide, 0], [0, deep], [0, -deep]] as const).flatMap(([x, z]) => {
+      const by = rotXZ(x, z, rot);
+      const cell = nearestWalkableCell(pos.x + by.x, pos.z + by.z, 1);
+      return cell ? [{ x: cell.x, z: cell.z, faceAngle: Math.atan2(pos.x - cell.x, pos.z - cell.z) }] : [];
+    });
+    return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
+  }
+
+  /** 🛠️ What a player needs at a bench (benchUI.ts). */
+  private atBench(itemId: string, kind: BenchKind): BenchUIDeps {
+    return {
+      itemId, kind,
+      editsRoom: () => canEditRoom().ok,
+      find: (item) => spotNear(this, item, findDevice(itemId)?.front),
+      blocked: (job) => this.dockingSystem?.buildBlocker(job) ?? null,
+    };
+  }
+
   /** 🏗️ Where the `slot`th robot at work on this stands. */
   private postOn(build: ModuleBuild, slot: number): RobotPost | null {
     if (isHullBuild(build)) return this.outsidePost(inHand(build.record), slot);
     if (isVatBuild(build)) return this.vatPost(build.record, slot);
+    if (isMakeBuild(build)) return this.benchPost(build.record, slot);
     const base = isDoorBuild(build) ? this.pilotDoorPost(build.record.doorId) : isLengthBuild(build) ? this.endPost(build.record) : null;
     return base && this.workPost(base, slot);
   }
@@ -8666,6 +8697,8 @@ export class World {
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
+        around: this.around,
+        unpacked: (kind) => deviceFocus.releaseThen(() => showHint(`🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
       }));
       return;
     }
@@ -8694,6 +8727,11 @@ export class World {
       return;
     }
 
+    if (device.kind === "workbench") {
+      deviceFocus.beginFocus(this.player, device, createBenchUI(this.atBench(deviceId, "workbench")));
+      return;
+    }
+
     if (device.kind === "workshop") {
       // 🏭 Worked on its own screen, like the cashier.
       const group = this.furnitureGroups.get(deviceId);
@@ -8702,6 +8740,8 @@ export class World {
         screen: machineScreenOf(group),
         machine: workshopHandleOf(group),
         left: cargoLeft,
+        editsRoom: () => canEditRoom().ok,
+        bench: this.atBench(deviceId, "workshop"),
       }));
       return;
     }
@@ -9213,6 +9253,8 @@ export class World {
   private initializeDockingPorts() {
     this.dockingSystem = new DoorDockingPortSystem(this.platformGroup);
     this.dockingSystem.buildPorts();
+    // 🛠️ What is made at a bench is put down beside it.
+    this.dockingSystem.boxSpot = (bench) => (item) => spotNear(this, item, findDevice(bench)?.front);
     // 🚪 #159: the hull opens behind a door as its leaves part, follows its
     // frame when that moves, and heals once the leaves have shut or the door
     // is gone — see collectHullDoorOpenings.

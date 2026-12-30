@@ -20,7 +20,7 @@
 
 import type * as Y from 'yjs';
 import type { Cargo } from './cargo';
-import { CRATE_LIMIT, asCrateCount, isCrate, mayOpen, noCount } from './crates';
+import { CRATE_LIMIT, asCrateCount, boxOf, isCrate, mayOpen, noCount } from './crates';
 import type { Crate } from './crates';
 import { cratesIn } from './cratesDoc';
 import { goesTo } from './freight';
@@ -46,7 +46,7 @@ export function cratesToFill(doc: Y.Doc): Crate[] {
   };
   return cratesIn(doc)
     .filter((crate) => crate.stands && isCrate(crate.id) && !goesTo(crate.label) && outOf(crate) !== null
-      && (owner === undefined ? crate.label.opens === 'all' : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT)
+      && (owner === undefined ? crate.label.opens === 'all' : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT && !boxOf(crate))
     .sort((a, b) => Number(outOf(b)) - Number(outOf(a)) || oreTotal(b.ore) - oreTotal(a.ore) || (a.id < b.id ? -1 : 1));
 }
 

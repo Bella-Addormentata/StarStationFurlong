@@ -399,6 +399,13 @@ export function leaveDockEmpty(dockId: string, now = Date.now()): void {
   ensureMap().set(`bot:${dockId}`, { dock: '', since: now } satisfies Berth);
 }
 
+/** 🛠️ And so does one that a player unpacks out of its box (movesDoc.ts), in any room's doc: once, however often
+ *  that is written down again. */
+export function unpackedEmpty(doc: Y.Doc, dockId: string, now = Date.now()): void {
+  const map = doc.getMap('robot');
+  if (!map.has(`bot:${dockId}`)) map.set(`bot:${dockId}`, { dock: '', since: now } satisfies Berth);
+}
+
 /** Send a robot away for good, with what it is set to. Its dock stays. (🔧 One that was
  *  built is taken apart: what it took is back among the room's materials, moduleBuildDoc.ts.) */
 export function sendRobotAway(robotId: string): void {

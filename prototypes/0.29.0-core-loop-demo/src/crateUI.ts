@@ -8,7 +8,9 @@
  */
 
 import { jackInHand } from './armsHere';
-import type { Stays } from './armsHere';
+import type { Around, Stays } from './armsHere';
+import { takeApartBox, unpack, whyShut } from './benchHere';
+import { unpackRefusal } from './benchPanel';
 import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
@@ -47,6 +49,9 @@ export interface CrateUIDeps {
   stays(): Stays | null;
   /** They pick it up, and leave the panel for that. */
   pickUp(): void;
+  /** 🛠️ What the room lets them unpack, and that they did: what stands there now. */
+  around: Pick<Around, 'editsRoom' | 'barred'>;
+  unpacked(kind: string): void;
 }
 
 /** What the player moves with a panel's buttons, at a crate, 🗄️ a drawer (drawerUI.ts) or 🧰 a
@@ -96,7 +101,9 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   };
 }
 
-export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp }: CrateUIDeps): DeviceUI {
+export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp, around, unpacked }: CrateUIDeps): DeviceUI {
+  /** 🛠️ Why nothing came of unpacking what is in it, that they pressed once to take it apart, and that they left. */
+  let [shut, sure, gone] = ['', false, false];
   const [moving, sale, sends, stores] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left }), storesAt(itemId)];
 
   const panel = createMachinePanel({
@@ -109,16 +116,31 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
       const state = moving.state(crate);
       return cratePanelHtml({
         ...state,
-        refused: sale.refused() || sends.refused() || stores.refused() || state.refused,
+        refused: shut || sale.refused() || sends.refused() || stores.refused() || state.refused,
         deals: sale.deals(crate),
         people: isMine(crate) ? people() : [],
         sends: sends.state(crate),
         stores: stores.state(crate),
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
+        unpacks: { why: whyShut(crate, around), sure },
       });
     },
     async press(what) {
+      const wasSure = sure;
+      [shut, sure] = ['', false];
+      if (what === 'unpack') {
+        const done = await unpack(itemId, find, around, () => !gone);
+        if (typeof done !== 'string') unpacked(done.kind);
+        else shut = unpackRefusal(done);
+        return;
+      }
+      if (what === 'apart') {
+        const why = wasSure ? await takeApartBox(itemId) : null;
+        sure = !wasSure;
+        shut = why ? unpackRefusal(why) : '';
+        return;
+      }
       await Promise.all([moving.press(itemId, what), sale.press(what), sends.press(what), stores.press(what)]);
       if (what === 'away') takeAway(itemId, editsRoom());
       else if (what === 'lift') pickUp();
@@ -131,6 +153,7 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
   return {
     ...panel,
     unmount() {
+      gone = true;
       panel.unmount();
       moving.leave();
       sale.leave();

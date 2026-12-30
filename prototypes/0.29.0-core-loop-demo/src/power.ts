@@ -59,7 +59,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'lazy-pool': 2000, 'classic-pool': 2000, 'infinity-pool': 2000, 'hot-tub': 3000, 'classic-hot-tub': 3000,
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
-  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'ore-cutter': 8000,
+  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'ore-cutter': 8000,
   // Air, with nobody to make it for (air.ts has the rest), and the lights that
   // plants make it by.
   'electrolysis-small': 250, 'electrolysis-machine': 500, 'electrolysis-full': 1000,
