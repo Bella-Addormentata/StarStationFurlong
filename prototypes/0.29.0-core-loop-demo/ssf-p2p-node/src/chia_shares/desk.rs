@@ -281,9 +281,6 @@ impl Shares<'_> {
         let homes = all_ids(&req.homes, SHARES as usize, "addresses")?;
         let peak = client.peak_height().await.map_err(chain_silent)?;
         let at = req.at.unwrap_or(peak);
-        if at > peak {
-            return Err(chain_silent("the chain has no such block yet"));
-        }
         // As of that one block for all of them, whatever else comes while they
         // are asked for: what goes from one to another is counted once.
         let there = |r: &CoinRecord| r.confirmed_block_index <= at && !(r.spent && r.spent_block_index <= at);

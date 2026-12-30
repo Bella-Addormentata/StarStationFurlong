@@ -357,6 +357,29 @@ async fn a_false_founding_is_no_founding() {
     }
 }
 
+/// The founder's coin makes the units and the marks in one block, and the
+/// units are handed out in a later one, or never.
+#[tokio::test]
+async fn a_founding_in_two_halves_is_none() {
+    let chain = Ledger::new();
+    let (ann, ben) = (Node::new(1), Node::with(&chain, 2, TXCH));
+    let way = Way::of(1, "ACME", &[(&ann, 60), (&ben, 40)]);
+    let (bundle, _, coin) = ByHand::of(&way).signed(&chain, &ann.of);
+    let (marks, mut hands): (Vec<_>, Vec<_>) = bundle.coin_spends.into_iter().partition(|spend| spend.coin == coin);
+    // (Another coin of the founder's pays for the second half.)
+    let mut ctx = SpendContext::new();
+    let key = StandardLayer::new(ann.of.key.public_key().derive_synthetic());
+    key.spend(&mut ctx, chain.give(ann.of.home(), 10 * COIN_FEE), Conditions::new().reserve_fee(10 * COIN_FEE)).unwrap();
+    hands.extend(ctx.take());
+    for half in [SpendBundle::new(marks, bundle.aggregated_signature), sign_spends_of(T11, &[&ann.of.key], hands).unwrap()] {
+        chain.push(half).expect("the chain takes it");
+        chain.farm(0);
+        let reply = ben.founded(&chain, &way).await;
+        assert_eq!((reply.ok, reply.founding, reply.first), (true, None, None));
+    }
+    assert!(ben.found(&chain, &way).await.ok, "the name is free");
+}
+
 /// The test above would show nothing if what it starts from were no founding.
 /// And what the 900 are: shares like all others, for whoever looks at the
 /// units alone.
