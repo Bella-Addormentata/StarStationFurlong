@@ -8767,6 +8767,11 @@ export class World {
       return;
     }
 
+    if (device.kind === "electronicsBench") {
+      deviceFocus.beginFocus(this.player, device, createBenchUI(this.atBench(deviceId, "electronics-bench")));
+      return;
+    }
+
     if (device.kind === "knittingMachine") {
       deviceFocus.beginFocus(this.player, device, createKnittingUI({
         itemId: deviceId, editsRoom: () => canEditRoom().ok, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),

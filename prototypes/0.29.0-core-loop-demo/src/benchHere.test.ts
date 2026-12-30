@@ -18,10 +18,10 @@ vi.mock('./skillsHere', async (original) => {
 
 import { getJack, pickUp, setDown, settleMoves, whyStays, type Around } from './armsHere';
 import { armsWords } from './arms';
-import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, repairBox, startMaking, takeApartBox, takeToolOut, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
+import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, putTogether, repairBox, startMaking, takeApartBox, takeToolOut, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
 import { workingAt } from './benchUI';
 import { benchSteps, recipeFor } from './benchRecipes';
-import { asCargo, partsIn, type Cargo } from './cargo';
+import { NO_GADGETS, asCargo, partsIn, type Cargo } from './cargo';
 import { boxOf, type Named } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { atHand, letOpen, mayPutOut, movable, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
@@ -251,7 +251,7 @@ describe('at a bench in a room that is not theirs', () => {
     play(cy, {});
     crateWith({ beam: 9, plate: 9 });
     play(bo, {});
-    expect([materialsAt(edits), await startMaking('bench', 'workbench', edits, clock)]).toEqual([{ room: null, crates: noMaterials() }, 'lacks']);
+    expect([materialsAt(edits), await startMaking('bench', 'workbench', edits, clock)]).toEqual([{ room: null, crates: noMaterials(), gadgets: NO_GADGETS }, 'lacks']);
     const [some, more] = [crateWith({ beam: 1, plate: 1 }), crateWith({ beam: 8, plate: 8 })];
     const before = allThereIs();
     expect(materialsAt(edits).crates).toEqual(mats({ beam: 9, plate: 9 }));
@@ -830,5 +830,154 @@ describe('🔧 tools', () => {
       enter(doc);
       expect([madeToolsIn('trunk').length + (crateOf(box)!.label.holds ? 0 : 1), inside(box)]).toEqual([1, recipeFor('driver')!.needs]);
     }
+  });
+});
+
+describe('🔌 motors and control boards', () => {
+  const plenty = mats({ beam: 60, plate: 60, insulation: 60, copper: 60 });
+  const lots = 20 * 60_000;
+  beforeEach(() => { writeFurnitureItem({ id: 'fine', kind: 'electronics-bench', pos: { x: 12, z: 0 }, rot: 0, movable: true }); });
+  /** What is in this crate, with nothing left out. */
+  const all = (id: string): Partial<Cargo> => Object.fromEntries(Object.entries(crateOf(id)!.ore).filter(([, n]) => n > 0));
+
+  it('are in a crate as they are done, two at a time, instead of what they were made of, and stay in crates', async () => {
+    addMaterials(plenty);
+    const box = await made('motor', 'fine');
+    expect([all(box), stock().beam, stock().copper, boxOf(crateOf(box)!), crateOf(box)!.stands]).toEqual([{ motor: 2 }, 58, 56, null, true]);
+    expect(tendMakes()).toEqual([]);
+    expect([movable(crateOf(box)!, 'out', 'motor', { left: () => Infinity, editsRoom: edits, back: noOre() }), await moveCargo(box, 'out', 'motor', 9, { left: () => Infinity, editsRoom: edits, back: noOre() })]).toEqual([0, 0]);
+    // It is a crate like any other: iron goes in with them, and comes out again.
+    play(ann, { iron: 3 });
+    expect([await moveCargo(box, 'in', 'iron', 3, { left: () => Infinity, editsRoom: edits, back: noOre() }), all(box)]).toEqual([3, { iron: 3, motor: 2 }]);
+  });
+
+  it('are asked for with a hull scanner, and teach a skill of their own, by which one more comes out now and then', async () => {
+    addMaterials(plenty);
+    deleteFurnitureItem('trunk');
+    expect(await startMaking('fine', 'motor', edits, clock)).toBe('no tool');
+    writeFurnitureItem({ id: 'trunk', kind: 'storage-trunk', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+    expect([await startMaking('fine', 'scrubber-small', edits, clock), await startMaking('bench', 'motor', edits, clock)]).toEqual(['gone', 'gone']);
+    luck.is = 0;
+    const box = await made('motor', 'fine');
+    // As many pieces as there were building materials in it. And from then on nothing on the crate says that they were made.
+    expect([tendSkills(), piecesOf('electronics'), piecesOf('assembly'), crateOf(box)!.label.holds, tendSkills()]).toEqual([['📈 ELECTRONICS 6: you learned from what you made.'], 6, 0, undefined, []]);
+    expect(all(box)).toEqual({ motor: 2 });
+    learn('electronics', piecesFor(100), 100);
+    const more = await made('board', 'fine');
+    expect(all(more)).toEqual({ board: 3 });
+    luck.is = 0.41;
+    expect(all(await made('board', 'fine'))).toEqual({ board: 2 });
+  });
+
+  it('go out of crates of one’s own into the box of a machine, whoever’s building materials the rest is', async () => {
+    addMaterials(plenty);
+    const [motors, boards] = [await made('motor', 'fine'), await made('board', 'fine')];
+    expect(materialsAt(edits).gadgets).toEqual({ motor: 2, board: 2 });
+    const box = await made('scrubber-small');
+    const { needs, also } = recipeFor('scrubber-small')!;
+    expect([all(motors), all(boards), all(box), boxOf(crateOf(box)!)?.kind]).toEqual([{ motor: 1 }, { board: 1 }, { beam: 2, plate: 1, insulation: 2, motor: 1, board: 1 }, 'scrubber-small']);
+    // It is not short of anything on the way, or once it is unpacked.
+    expect([inside(box), also]).toEqual([needs, { motor: 1, board: 1 }]);
+    expect(await unpack(box, beside, around)).toMatchObject({ kind: 'scrubber-small' });
+    expect([kinds().filter((kind) => kind !== 'cargo-crate'), all(box)]).toEqual([['electronics-bench', 'scrubber-small', 'workbench', 'workshop'], {}]);
+    // Another one is made, out of a guest's own crates, and taken apart: all of it is there again.
+    play(bo, {});
+    expect(await startMaking('bench', 'scrubber-small', edits, clock)).toBe('lacks');
+    const own = crateWith(needs);
+    expect(await startMaking('bench', 'scrubber-small', edits, clock)).toBe('lacks');
+    noteCrateCount(own, 'thinair', { in: { ...asCargo(needs), motor: 4, board: 1 }, out: noOre() });
+    const second = await made('scrubber-small');
+    expect([all(own), all(motors), await takeApartBox(second), all(second), boxOf(crateOf(second)!)]).toEqual([{ motor: 3 }, { motor: 1 }, null, { beam: 2, plate: 1, insulation: 2, motor: 1, board: 1 }, null]);
+  });
+
+  it('go into the crate of them that stands there already, so that there is one crate on the floor and not one more each time', async () => {
+    addMaterials(plenty);
+    const first = await made('motor', 'fine');
+    tendSkills();
+    expect([await putTogether(first), all(first)]).toEqual([false, { motor: 2 }]);
+    const second = await made('board', 'fine');
+    // As its maker finds it there.
+    tendSkills();
+    await vi.waitFor(() => expect([all(first), crateOf(second)!.stands, all(second)]).toEqual([{ motor: 2, board: 2 }, false, {}]));
+    expect(materialsAt(edits).gadgets).toEqual({ motor: 2, board: 2 });
+    // Not into one that others may open, or that has something else in it, or is all but full.
+    letOpen(first, 'all');
+    const third = await made('motor', 'fine');
+    expect(await putTogether(third)).toBe(false);
+    letOpen(first, 'nobody');
+    noteCrateCount(first, 'thinair', { in: { ...noOre(), motor: 45 }, out: noOre() });
+    expect(await putTogether(third)).toBe(false);
+    noteCrateCount(first, 'thinair', { in: { ...noOre(), motor: 44 }, out: { ...noOre(), motor: 40 } });
+    noteCrateCount(third, 'thinair', { in: { ...noOre(), iron: 1 }, out: noOre() });
+    expect([await putTogether(third), crateOf(third)!.stands]).toEqual([false, true]);
+    noteCrateCount(third, 'thinair', { in: { ...noOre(), iron: 1 }, out: { ...noOre(), iron: 1 } });
+    // Nor by anybody but whose they are.
+    play(bo, {});
+    expect(await putTogether(third)).toBe(false);
+    play(ann);
+    expect([await putTogether(third), all(first).motor, crateOf(third)!.stands]).toEqual([true, 9, false]);
+  });
+
+  it('come back in a crate as the work is called off, and are repaired around, without a new one', async () => {
+    addMaterials(plenty);
+    await made('motor', 'fine');
+    await made('board', 'fine');
+    expect(await startMaking('bench', 'air-scrubber', edits, clock)).toBeNull();
+    const { record } = ownMake('bench')!;
+    expect([record.also, materialsAt(edits).gadgets]).toEqual([{ motor: 2, board: 1 }, { motor: 0, board: 1 }]);
+    callOffMake(record, beside);
+    expect([all(record.box), materialsAt(edits).gadgets]).toEqual([{ beam: 4, plate: 2, insulation: 4, motor: 2, board: 1 }, { motor: 2, board: 2 }]);
+    luck.is = 0;
+    const broken = await made('air-scrubber');
+    expect(await unpack(broken, beside, around)).toBe('broken');
+    expect([toRepair(crateOf(broken)!, edits)!.needs, await repairBox(broken, edits), all(broken).motor]).toEqual([mats({ beam: 1, plate: 1, insulation: 1 }), null, 2]);
+    expect(await unpack(broken, beside, around)).toMatchObject({ kind: 'air-scrubber' });
+  });
+
+  it('are there once, whoever’s games put them down at the same time, or call that off', async () => {
+    addMaterials(plenty);
+    expect(await startMaking('fine', 'motor', edits, clock)).toBeNull();
+    const { record } = ownMake('fine')!;
+    workDone(jobIdOf(record));
+    const [here, there] = [room, copyOf(room)];
+    endMake(record, beside);
+    enter(there);
+    play(bo, {});
+    endMake(record, beside);
+    meet(here, there);
+    for (const doc of [here, there]) {
+      enter(doc);
+      expect(all(record.box)).toEqual({ motor: 2 });
+    }
+    // Called off by one as another finishes it: then they are motors all the same, and nothing else.
+    play(ann);
+    expect(await startMaking('fine', 'motor', edits, clock)).toBeNull();
+    const second = ownMake('fine')!.record;
+    clock += lots;
+    workOn(jobIdOf(second), lots, clock);
+    const [one, two] = [room, copyOf(room)];
+    callOffMake(second, beside);
+    enter(two);
+    endMake(second, beside);
+    meet(one, two);
+    enter(one);
+    expect([all(second.box), stock().beam, stock().copper]).toEqual([{ motor: 2 }, 56, 52]);
+  });
+
+  it('are said to be there by the panel and the news', async () => {
+    addMaterials(plenty);
+    const at = workingAt({ itemId: 'fine', kind: 'electronics-bench', editsRoom: edits, find: beside, blocked: () => null }, () => clock);
+    await at.panel.press('make:motor');
+    const { record } = ownMake('fine')!;
+    tendMakes();
+    at.tend();
+    workDone(jobIdOf(record));
+    endMake(record, beside);
+    at.tend();
+    expect(at.panel.html()).toContain('✅ 2 motors are in a crate of yours here.');
+    expect(tendMakes()).toEqual(['🔌 You made 2 motors. They are in a crate of yours here: a WORKBENCH in the same room takes them out of that, or you sell them on the MARKET.']);
+    deleteFurnitureItem('trunk');
+    await at.panel.press('make:motor');
+    expect(at.panel.html()).toContain('There is no hull scanner in this room any more.');
   });
 });

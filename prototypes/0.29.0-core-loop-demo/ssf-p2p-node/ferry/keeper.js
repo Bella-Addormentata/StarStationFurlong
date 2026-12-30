@@ -11515,15 +11515,23 @@ ${err.toString()}`);
     insulation: { kind: "insulation", css: "#e0cc9a" },
     copper: { kind: "pipe", css: "#e79a72" }
   };
+  var GADGETS = [
+    { kind: "motor", gadget: true, one: "motor", many: "motors", css: "#9fb7ff" },
+    { kind: "board", gadget: true, one: "control board", many: "control boards", css: "#7fe0a0" }
+  ];
+  var isGadget = (kind) => GADGETS.some((one) => one.kind === kind);
   var CARGO = [
     ...ORES.map(({ kind, name, css }) => ({ kind, one: name, many: name, css })),
-    ...MATERIALS.map(({ kind: part, one, many }) => ({ ...PARTS[part], part, one, many }))
+    ...MATERIALS.map(({ kind: part, one, many }) => ({ ...PARTS[part], part, one, many })),
+    ...GADGETS
   ];
   var unitsOf = (cargo, kind) => cargo[kind] ?? 0;
   var partsIn = (cargo) => eachKind((part) => unitsOf(cargo, PARTS[part].kind));
   function asCargo(parts) {
     return { ...noOre(), ...Object.fromEntries(MATERIALS.map(({ kind }) => [PARTS[kind].kind, parts[kind]])) };
   }
+  var isSome = (v) => Number.isInteger(v) && v >= 0 && v <= 1e3;
+  var isGadgets = (v) => GADGETS.every(({ kind }) => isSome(v?.[kind]));
 
   // src/hash53.ts
   function hash53(str) {
@@ -11683,7 +11691,7 @@ ${err.toString()}`);
   }
   var madeOf = ({ parts, goods }) => goods ? moreOre(asCargo(parts), goods) : asCargo(parts);
   function boxOf({ label: { holds }, ore }) {
-    const parts = holds && madeOf(holds);
+    const parts = holds && !isGadget(holds.kind) && madeOf(holds);
     return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
   }
   function mayOpen({ by, opens }, key) {
@@ -13832,7 +13840,7 @@ ${err.toString()}`);
   var isStr = (v, max2) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var layoutOf = (doc3) => doc3.getMap("furniture");
   var SITE = "vat-site";
-  var BENCHES = ["workbench", "workshop"];
+  var BENCHES = ["workbench", "workshop", "electronics-bench"];
   var isBenchIn = (doc3, id2) => BENCHES.includes(layoutOf(doc3).get(id2)?.kind);
   function sitesIn(doc3) {
     const sites = /* @__PURE__ */ new Set();
@@ -13892,10 +13900,11 @@ ${err.toString()}`);
       if (!isStr(b.site, MAX_SITE)) return null;
       record = { ...job, kind: b.kind, site: b.site };
     } else if (b.kind === "make") {
-      const { bench, box, makes, parts, broken, by } = b;
+      const { bench, box, makes, parts, also, gives, broken, by } = b;
       const maker = asNamed(by);
       if (!isStr(bench, MAX_ID4) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-      record = { ...job, kind: b.kind, bench, box, makes, parts, ...broken === true && { broken }, by: maker };
+      if (also !== void 0 && !isGadgets(also) || gives !== void 0 && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT)) return null;
+      record = { ...job, kind: b.kind, bench, box, makes, parts, ...also && { also: { motor: also.motor, board: also.board } }, ...gives && { gives }, ...broken === true && { broken }, by: maker };
     } else return null;
     return buildKey(jobIdOf(record)) === key ? record : null;
   }

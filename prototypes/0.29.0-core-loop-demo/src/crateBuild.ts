@@ -11,13 +11,14 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CARGO, unitsOf } from './cargo';
+import { CARGO, GADGETS, unitsOf, type CargoKind, type GadgetKind } from './cargo';
 import type { Cargo } from './cargo';
 import { boxOf, type Crate } from './crates';
 import { plateWords } from './cratePanel';
 import type { Offer } from './dealHere';
 import { goesTo } from './freight';
 import type { BuildCtx } from './furniture';
+import { GADGET_SHAPES, gadgetSkin } from './gadgetShapes';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { heap } from './minerGear';
 import { MATERIALS } from './moduleBuild';
@@ -63,6 +64,7 @@ const MADE_AT = SPOTS.map((at, i) => new THREE.Matrix4().makeRotationY(((i * 5) 
 const MADE_LONG = 0.174;
 const MADE_HIGH: Readonly<Record<MaterialKind, number>> = { beam: 0.112, plate: 0.066, insulation: 0.126, copper: 0.104 };
 const PLATE_THICK = 2.3;
+const GADGET_HIGH: Readonly<Record<GadgetKind, number>> = { motor: 0.112, board: 0.145 };
 
 interface CrateLook {
   fill(cargo: Cargo): void;
@@ -109,10 +111,11 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   };
   const ore = manyOf(new THREE.IcosahedronGeometry(0.098, 0), m(0xffffff, 0.75, 0.15));
   ore.setColorAt(0, new THREE.Color());
-  const made = new Map(MATERIALS.map(({ kind }) => {
+  const made = new Map<CargoKind | MaterialKind, THREE.InstancedMesh>(MATERIALS.map(({ kind }) => {
     const { shape, skin } = MATERIAL_LOOKS[kind];
     return [kind, manyOf(shape(MADE_LONG, MADE_HIGH[kind]).scale(1, kind === 'plate' ? PLATE_THICK : 1, 1), m(...skin))];
   }));
+  for (const { kind } of GADGETS) made.set(kind, manyOf(GADGET_SHAPES[kind](MADE_LONG, GADGET_HIGH[kind]), gadgetSkin()));
 
   // 🛠️ The lid, with a strap across: as good as not there on any other. (World shows every part of a
   // piece anew in each frame.)
@@ -153,7 +156,7 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       // (Two who fill it at the same time get more into it than it holds, or than is to be seen.)
       const most = SPOTS.length;
       const things: Array<readonly [mesh: THREE.InstancedMesh, color?: number]> = [
-        ...CARGO.flatMap(({ kind, part }) => (part ? Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [made.get(part)!] as const) : [])),
+        ...CARGO.flatMap(({ kind, part, gadget }) => (part || gadget ? Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [made.get(part ?? kind)!] as const) : [])),
         ...heap(eachOre((kind) => cargo[kind]), most, most).map((color) => [ore, color] as const),
       ];
       const all = [ore, ...made.values()];

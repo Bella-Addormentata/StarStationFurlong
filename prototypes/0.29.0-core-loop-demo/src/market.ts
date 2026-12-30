@@ -45,6 +45,7 @@ const CODES: Record<GoodKind, string> = {
   iron: 'FE-ORE', silica: 'SIO2', copper: 'CU-ORE', anorthite: 'ANOR', ice: 'ICE', cotton: 'COTTON',
   cobalt: 'CO-ORE', gold: 'AU-ORE', willemite: 'WILLEM',
   beam: 'BEAM', plate: 'PLATE', insulation: 'INSUL', pipe: 'PIPE',
+  motor: 'E-MOTOR', board: 'C-BOARD',
   hydrogen: 'H2', oxygen: 'O2', water: 'H2O', carbondioxide: 'CO2',
 };
 

@@ -16,7 +16,7 @@ import { madeEver } from './orePack';
 import { storageOf } from './playersHere';
 import type { Recipe } from './recipes';
 import { NO_TOOLS, brokenWith, timesWith, type Tools } from './tools';
-import { METAL_TEACHES, SKILLS, brokenIn100, learnt, levelOf, piecesIn, quickly, type Skill } from './skills';
+import { METAL_TEACHES, SKILLS, brokenIn100, learnt, levelOf, oneMoreIn100, piecesIn, quickly, type Skill } from './skills';
 
 /** How many pieces of each. */
 export type Pieces = Readonly<Record<Skill, number>>;
@@ -30,19 +30,19 @@ const KEY = 'ssf-skills';
 const MOST = 100_000;
 const count = (v: unknown): number => (Number.isFinite(v) ? Math.min(MOST, Math.max(0, Math.floor(v as number))) : 0);
 const asPieces = (v: unknown): Pieces => {
-  const { metalwork, assembly, tailoring } = (v ?? {}) as Partial<Record<Skill, unknown>>;
-  return { metalwork: count(metalwork), assembly: count(assembly), tailoring: count(tailoring) };
+  const { metalwork, assembly, tailoring, electronics } = (v ?? {}) as Partial<Record<Skill, unknown>>;
+  return { metalwork: count(metalwork), assembly: count(assembly), tailoring: count(tailoring), electronics: count(electronics) };
 };
 
 const both = (a: Pieces, b: Pieces, how: (a: number, b: number) => number): Pieces =>
-  ({ metalwork: how(a.metalwork, b.metalwork), assembly: how(a.assembly, b.assembly), tailoring: how(a.tailoring, b.tailoring) });
+  ({ metalwork: how(a.metalwork, b.metalwork), assembly: how(a.assembly, b.assembly), tailoring: how(a.tailoring, b.tailoring), electronics: how(a.electronics, b.electronics) });
 
 /** ⚒️ What a player made at workshops before there were skills counts, too, as far as their pack knows of it: the
  *  easy ones first, which teach less far. */
 function fromBefore(): Kept {
   const made = madeEver();
   const [easy, hard] = [made.beam + made.insulation, made.copper + made.plate];
-  return { metalwork: learnt(learnt(0, easy, METAL_TEACHES.beam), hard, METAL_TEACHES.plate), assembly: 0, tailoring: 0, saved: 0 };
+  return { metalwork: learnt(learnt(0, easy, METAL_TEACHES.beam), hard, METAL_TEACHES.plate), assembly: 0, tailoring: 0, electronics: 0, saved: 0 };
 }
 
 function own(pub: string): Kept {
@@ -124,10 +124,16 @@ export const learnMetal = (makes: Materials, saved: number): number | null =>
 
 /** 🔩 How long something takes that this player begins now, and whether it will come out broken, 🔧 with
  *  the tools that are there for it. That is written down with the job from the start, or two games could think differently
- *  of it. `asks`: the tool that it takes. (Whoever begins it has seen to it that there is one.) */
-export function begun({ hours, level }: Pick<Recipe, 'hours' | 'level'>, tools: Tools = NO_TOOLS, asks: string | null = null, luck = Math.random()): { hours: number; broken?: true } {
-  const skill = skillLevel('assembly');
-  return { hours: quickly(hours, skill) * (timesWith(tools, asks) ?? 1), ...(luck * 100 < brokenWith(tools, brokenIn100(level, skill)) && { broken: true }) };
+ *  of it. `asks`: the tool that it takes. (Whoever begins it has seen to it that there is one.) 🔌 And of motors and
+ *  control boards, which `gives` so many, how many will come out. */
+export function begun(
+  { hours, level, gives }: Pick<Recipe, 'hours' | 'level'> & { gives?: number }, tools: Tools = NO_TOOLS, asks: string | null = null, luck = Math.random(),
+): { hours: number; broken?: true; gives?: number } {
+  const skill = skillLevel(gives ? 'electronics' : 'assembly');
+  return {
+    hours: quickly(hours, skill) * (timesWith(tools, asks) ?? 1),
+    ...(gives ? { gives: gives + (luck * 100 < oneMoreIn100(gives, skill) ? 1 : 0) } : luck * 100 < brokenWith(tools, brokenIn100(level, skill)) && { broken: true as const }),
+  };
 }
 
 /** "📈 ASSEMBLY 12", for news and panels. */

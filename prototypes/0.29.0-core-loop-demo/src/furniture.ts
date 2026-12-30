@@ -129,6 +129,7 @@ import { CRT_DESK_ANCHOR, CRT_DESK_EYE, buildCrtDesk, buildPhoneDockModel } from
 import { DOCK_BAR } from "./dockLine";
 import { buildOreCutter } from "./oreCutterBuild";
 import { buildWorkbench } from "./workbenchBuild";
+import { buildElectronicsBench } from "./electronicsBuild";
 import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
 import { RUG_SIZE } from "./knitting";
 import { buildSewingBench } from "./sewingBuild";
@@ -236,6 +237,8 @@ export type FurnitureKind =
   | "workshop"
   // 🛠️ And of these it makes machines (benchHere.ts).
   | "workbench"
+  // 🔌 …with motors and control boards out of this one in the harder of them.
+  | "electronics-bench"
   | "knitting-machine"
   | "sewing-bench"
   | "fabric-cutter"
@@ -5563,6 +5566,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left, and one looks down on what lies there.)
       eye: { x: 0.5, y: 1.95, z: -1.75 },
       anchor: { x: 0.42, y: 1.0, z: 0.05 },
+    },
+  },
+  // 🔌 The electronics bench: motors and control boards for some of those.
+  "electronics-bench": {
+    kind: "electronics-bench",
+    build: buildElectronicsBench,
+    footprint: { w: 2, d: 1 },
+    functions: ["electronicsBench"],
+    device: {
+      kind: "electronicsBench",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.44, y: 1.72, z: -1.6 },
+      anchor: { x: 0.36, y: 1.0, z: 0.05 },
     },
   },
   // 🧶 The knitting machine: cotton into fabric (knittingHere.ts)…

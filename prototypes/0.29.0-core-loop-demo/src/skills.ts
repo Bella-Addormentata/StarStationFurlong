@@ -4,7 +4,8 @@
  *
  * METALWORK is what they make of ore at a workshop, and saves some of the ore. ASSEMBLY is what they make of
  * building materials, at a bench or at a charging dock, and takes less time. TAILORING is what they sew, and
- * makes for a steadier hand (sewing.ts). Each goes from 0 to 100, and
+ * makes for a steadier hand (sewing.ts). ELECTRONICS is motors and control boards, which take less time then, and now and
+ * then one more comes out. Each goes from 0 to 100, and
  * every piece counts, with no luck in it: a machine is as many pieces as there are building materials in it.
  * What is easy to make teaches only so far.
  *
@@ -20,12 +21,13 @@
 
 import { MATERIALS, eachKind, noMaterials, type Materials } from './moduleBuild';
 
-export type Skill = 'metalwork' | 'assembly' | 'tailoring';
+export type Skill = 'metalwork' | 'assembly' | 'tailoring' | 'electronics';
 
 export const SKILLS: ReadonlyArray<{ skill: Skill; name: string; icon: string; grows: string }> = [
   { skill: 'metalwork', name: 'METALWORK', icon: '⚒️', grows: 'with what you make of ore at a workshop' },
   { skill: 'assembly', name: 'ASSEMBLY', icon: '🔩', grows: 'with machines and robots that you make, and with repairs' },
   { skill: 'tailoring', name: 'TAILORING', icon: '🧵', grows: 'with clothes that you cut and sew at a SEWING BENCH' },
+  { skill: 'electronics', name: 'ELECTRONICS', icon: '🔌', grows: 'with motors and control boards that you make at an ELECTRONICS BENCH' },
 ];
 
 /** The highest that a skill goes, and the ASSEMBLY that the hardest thing to make asks for (benchRecipes.ts). */
@@ -84,6 +86,10 @@ export const quickly = (hours: number, level: number): number => hours * (1 - le
  *  it asks for (`asks`; 0: it never does). */
 export const brokenIn100 = (asks: number, level: number): number => Math.max(0, asks - level);
 
+/** 🔌 In how many of a hundred tries one more comes out, where `n` are made: at 100 as many as one for each five. (It is drawn as the work begins, as for
+ *  what comes out broken.) */
+export const oneMoreIn100 = (n: number, level: number): number => Math.min(100, (n * level) / 5);
+
 const pipe: Materials = { ...noMaterials(), copper: 1 };
 /** 🔩 What it takes to repair something: about a third of what it is made of, or a pipe for who is good enough. */
 export const repairOf = (parts: Materials, asks: number, level: number): Materials =>
@@ -95,6 +101,7 @@ export const lostOf = (parts: Materials): Materials => repairOf(parts, 1, 0);
 export function goodFor(skill: Skill, level: number): string {
   if (level === 0) return `It grows ${SKILLS.find((one) => one.skill === skill)!.grows}.`;
   if (skill === 'tailoring') return `Your scissors go astray ${Math.round(0.9 * level)}% less.`;
+  if (skill === 'electronics') return `Your work is done ${Math.max(1, Math.round(level / 3))}% sooner, and in ${Math.round(oneMoreIn100(2, level))} of 100 tries one more comes out.`;
   return skill === 'metalwork' ? `About one piece in ${Math.round(500 / level)} costs you no ore.`
     : `Your work is done ${Math.max(1, Math.round(level / 3))}% sooner${level < HARDEST ? ', and less of it comes out broken' : ', and none of it comes out broken'}.`;
 }

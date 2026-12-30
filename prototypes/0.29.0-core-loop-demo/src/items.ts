@@ -48,7 +48,7 @@ export const ITEM_DEFS: ItemDef[] = [
     icon: '📡',
     kind: 'tool',
     flavor: 'Reads micro-fractures through 40cm of plating. Battery at 62%.',
-    does: 'Nothing that you can make asks for it yet.',
+    does: 'What is made at an ELECTRONICS BENCH takes one.',
   },
   {
     id: 'multitool',

@@ -8,7 +8,7 @@
 
 import { ARMS_UNITS } from './arms';
 import { MANY_CRATES } from './armsBar';
-import { CARGO, cargoName, unitsOf } from './cargo';
+import { CARGO, GADGETS, cargoName, unitsOf } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
 import { boxPart, type ToRepair } from './benchPanel';
@@ -197,12 +197,13 @@ function takingOut(state: MovingState): string {
   const { crate: { id, label, ore }, me, allowed, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me) && !allowed?.left) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
-  const full = oreTotal(pack) >= PACK_LIMIT && CARGO.some(({ kind, part }) => !part && unitsOf(ore, kind) > 0);
+  const full = oreTotal(pack) >= PACK_LIMIT && ORES.some(({ kind }) => ore[kind] > 0);
   const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
     parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts) : '',
     recordsFull('The crate’s', stay, 'come out here'),
+    GADGETS.some(({ kind }) => unitsOf(ore, kind) > 0) ? panelLine('🔌 Motors and control boards stay in here: a WORKBENCH in the same room takes them out of your crate. Or sell them on the MARKET.') : '',
   ].join('');
 }
 

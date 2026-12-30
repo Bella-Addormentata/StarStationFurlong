@@ -29,16 +29,22 @@ const boxes = (list: readonly Box[]): THREE.BufferGeometry =>
 const along = (at: number, from: number, to: number): number => Math.min(1, Math.max(0, (at - from) / (to - from)));
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
-/** What is on each bench here: how many of its three steps are done, and whether somebody is at it. */
-let now: ReadonlyMap<string, { done: number; works: boolean }> = new Map();
+/** What is on each bench here: how many of its three steps are done, whether somebody is at it, and what it will be. */
+interface OnBench {
+  done: number;
+  works: boolean;
+  makes: string;
+}
+let now: ReadonlyMap<string, OnBench> = new Map();
+export const benchNow = (id: string): OnBench | undefined => now.get(id);
 
 /** What is being made in this room (World). At a bench where more than one thing is, it is the oldest that
  *  somebody works on, or else the oldest. */
 export function showBenches(builds: ReadonlyArray<ModuleBuild<MakeBuild>>): void {
-  const next = new Map<string, { done: number; works: boolean }>();
-  for (const { record: { bench, steps }, progress: { step, part, whole }, state } of builds) {
+  const next = new Map<string, OnBench>();
+  for (const { record: { bench, steps, makes }, progress: { step, part, whole }, state } of builds) {
     const works = state === 'working';
-    if (!next.has(bench) || (works && !next.get(bench)!.works)) next.set(bench, { done: steps.length === 3 ? step + part : whole * 3, works });
+    if (!next.has(bench) || (works && !next.get(bench)!.works)) next.set(bench, { done: steps.length === 3 ? step + part : whole * 3, works, makes });
   }
   now = next;
 }
