@@ -292,6 +292,41 @@ describe('the book of a company', () => {
     expect(ben.as(({ books }) => books.lookedFor())).toEqual([]);
   });
 
+  it('stays on the list for as long as there are shares of it in the player\'s wallet', async () => {
+    const [ann, ben, dee] = [await Member.make('Ann'), await Member.make('Ben'), await Member.make('Dee')];
+    const co = ann.found('Acme');
+    ann.give(co, ben, 10);
+    const has = (is: boolean): void => dee.as(({ books }) => books.walletHas(co, is));
+    const list = (): string[] => dee.as(({ books }) => [...books.watched().map(({ name }) => name), ...books.lookedFor().map((one) => one.slice(-2))]);
+    has(false);
+    expect(list()).toEqual([]);
+    dee.as(({ books }) => books.lookFor(co));
+    await allMeet([ann, dee], co);
+    has(true);
+    await skip(40 * DAY);
+    // Ten others are looked for at most, and it isn't one of those.
+    for (let i = 10; i < 23; i += 1) dee.as(({ books }) => books.lookFor(`${'A'.repeat(41)}${i}`));
+    expect(list()).toEqual(['Acme', '22', '21', '20', '19', '18', '17', '16', '15', '14', '13']);
+    dee.as(({ books }) => books.lookFor(co));
+    await skip(40 * DAY);
+    await dee.reload();
+    expect(list()).toEqual(['Acme']);
+    // Once there are none any more it is as if they had just looked it up.
+    has(false);
+    await skip(29 * DAY);
+    has(false);
+    expect(list()).toEqual(['Acme']);
+    await skip(2 * DAY);
+    expect(list()).toEqual([]);
+    // There are some after all: it is there again, and its book, too.
+    dee.as(({ books }) => books.lookFor('B'.repeat(43)));
+    has(true);
+    await dee.reload();
+    expect(list()).toEqual(['Acme', 'BB']);
+    dee.as(({ books }) => books.forgetCompany(co));
+    expect(list()).toEqual(['BB']);
+  });
+
   it('goes to the four that the player signed something in, if they are in more', async () => {
     const [ann, ben] = [await Member.make('Ann'), await Member.make('Ben')];
     const all: string[] = [];

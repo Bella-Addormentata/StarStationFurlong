@@ -60,6 +60,7 @@ describe('what is said of shares', () => {
     expect(sold({ word: 'landing' })).toEqual(['ON ITS WAY', 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.']);
     expect(sold({ moving: true, back: true })).toEqual(['ON ITS WAY', 'YOU TAKE THEM BACK. UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY THEM.']);
     expect(sold({ moving: true, back: true, unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE TAKEN THEM BACK /);
+    expect(sold({ word: 'back', moving: true, back: true })).toEqual(['ON ITS WAY', 'YOU TAKE THEM BACK. THAT TAKES SOME MINUTES.']);
     expect(sold({ back: true })).toEqual(['OPEN', 'TAKING THEM BACK CAME TO NOTHING. TRY IT AGAIN.']);
     for (const over of [{}, { back: true as const }]) expect(sold(over, NOW + 3 * DAY)).toEqual(['ENDED', 'THEIR TIME IS UP. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT.']);
     expect(sold({ word: 'paid' })).toEqual(['SOLD', 'THE TEST COINS ARE IN YOUR WALLET.']);
@@ -67,10 +68,11 @@ describe('what is said of shares', () => {
     expect(said({})).toEqual(['ON ITS WAY', 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.']);
     expect(said({ word: 'landing', got: true })).toEqual(said({}));
     expect(said({ word: 'landing' })).toEqual(['TOO LATE?', 'SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.']);
+    expect(said({ word: 'back', moving: true })).toEqual(['TOO LATE?', 'THE SELLER SEEMS TO HAVE TAKEN THEM BACK. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.']);
     expect(said({ unheard: true })[1]).toMatch(/^YOUR NODE GAVE NO ANSWER\. IT MAY HAVE BOUGHT THEM /);
     expect(said({ word: 'paid', got: true })).toEqual(['YOURS', 'THEY ARE IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT THEY ARE YOURS.']);
     expect(said({ word: 'paid', got: true, shares: 1 })[1]).toBe('IT IS IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT IT IS YOURS.');
-    expect([said({ word: 'paid' }), said({ word: 'back' }), said({ word: 'ended' }), said({}, NOW + 40 * MINUTE)]).toEqual([
+    expect([said({ word: 'paid' }), said({ word: 'back' }), said({ word: 'ended' }), said({ asOf: NOW + 40 * MINUTE })]).toEqual([
       'SOMEBODY ELSE WAS FIRST.', 'THE SELLER TOOK THEM BACK.', 'THEIR TIME WAS UP.', 'IT DID NOT GET THROUGH.',
     ].map((why) => ['NOT YOURS', `${why} YOU PAID NOTHING.`]));
   });
@@ -372,12 +374,10 @@ describe('at their desks', () => {
     expect(await ann.does('YES, TAKE THEM BACK')).toMatch(/ \/ ON ITS WAY \/ ACME · ACME · YOU TAKE THE REST BACK\. /);
     await blocks(1);
     await live(20);
-    // (She hears of the last one who bought before it goes off the list.)
-    const HOME = 'SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / TAKEN BACK / ACME · ACME · SOLD: 16 OF 20. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE.';
-    expect(sees(ann)).toBe(HOME);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / ON ITS WAY / ACME · ACME · YOU TAKE THE REST BACK. THAT TAKES SOME MINUTES.');
     await blocks(6);
     await live(20);
-    expect(sees(ann)).toBe(`${HOME} / OFF THIS LIST`);
+    expect(sees(ann)).toBe('SHARES OF COMPANIES: / 20 SHARES FOR 0.4 TXCH / TAKEN BACK / ACME · ACME · SOLD: 16 OF 20. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE. / OFF THIS LIST');
     expect(ann.one.as(({ market }) => market.tradeNews())).toEqual([5, 11].map((n) => `📜 Somebody bought ${n} of your 20 shares of Acme for ${n / 50} TXCH. The test coins are in your wallet.`));
     expect(sees(ben)).toMatch(/ \/ (THEY ARE IN YOUR WALLET\.|YOU PAID, AND THEY ARE ON THEIR WAY) .* \/ SEE MINE$/);
     expect(await ben.does('SEE MINE')).toMatch(/^SHARES OF COMPANIES: \/ BOUGHT: 5 SHARES FOR 0\.1 TXCH \/ /);
@@ -408,7 +408,7 @@ describe('at their desks', () => {
     expect(await ben.does('GOODS')).toBe('NOTHING IS LISTED. BE THE FIRST: PRESS SELL.');
     expect(await ann.does('TAKE BACK')).toMatch(/ \/ TAKE BACK THE REST, 17 SHARES OF ACME\? THAT TAKES 0\.0003 TXCH FOR THE NETWORK\. \/ YES, TAKE THEM BACK$/);
     expect(await ann.does('YES, TAKE THEM BACK')).toMatch(/ \/ ON ITS WAY \/ ACME · ACME · YOU TAKE THE REST BACK\. THAT TAKES SOME MINUTES\.$/);
-    await blocks(1);
+    await blocks(7);
     await live(20);
     expect(sees(ann)).toMatch(/ \/ TAKEN BACK \/ ACME · ACME · SOLD: 3 OF 20\. THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
   });
@@ -596,6 +596,9 @@ describe('at their desks', () => {
     await live();
     expect(sees(ben)).toBe('NOTHING IS LISTED. BE THE FIRST: PRESS SELL.');
     await blocks(1);
+    await live(20);
+    expect(sees(ann)).toMatch(/ON ITS WAY \/ ACME · ACME · YOU TAKE THEM BACK\. THAT TAKES SOME MINUTES\.$/);
+    await blocks(6);
     await live(20);
     expect(sees(ann)).toMatch(/TAKEN BACK \/ ACME · ACME · THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
   });

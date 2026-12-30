@@ -92,8 +92,8 @@ const STATES: Record<Deal['k'], Record<Standing, string>> = {
  *  open: somebody may have paid at the last moment.) */
 const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
 const canTakeBack = (deal: Deal, now: number): boolean => canGo(deal, now) || standing(deal, now) === 'rest';
-/** Does it look as if somebody else had been faster than the player? */
-const isLate = ({ k, word, got }: Deal): boolean => k === 'buys' && word === 'landing' && !got;
+/** Does it look as if somebody else had been faster than the player, or the seller? */
+const isLate = ({ k, word, moving, got }: Deal): boolean => k === 'buys' && (word === 'landing' || (word === 'back' && moving === true)) && !got;
 /** Did somebody buy some of these? */
 const isPartly = ({ shares, left = shares }: Deal): boolean => left < shares;
 /** How it stands with something that the player sells, or bought. */
@@ -113,14 +113,14 @@ export function dealSays(deal: Deal, now = Date.now()): string {
     const again = back ? `TAKING ${them} BACK CAME TO NOTHING. TRY IT AGAIN.` : '';
     if (how === 'way') {
       return word === 'landing' ? 'SOMEBODY HAS PAID. IT TAKES A FEW MINUTES UNTIL CHIA HAS IT FOR GOOD.' : unheard ? noAnswer(`TAKEN ${them} BACK`)
-        : `YOU TAKE ${them} BACK. ${word === 'ended' ? 'THAT TAKES SOME MINUTES.' : `UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY ${sold ? 'SOME OF THEM' : 'THEM'}.`}`;
+        : `YOU TAKE ${them} BACK. ${word === 'ended' || word === 'back' ? 'THAT TAKES SOME MINUTES.' : `UNTIL CHIA HAS THAT, SOMEBODY CAN STILL BUY ${sold ? 'SOME OF THEM' : 'THEM'}.`}`;
     }
     if (how === 'rest') return `${sold}${again || 'TAKE THE REST BACK: UNTIL THEN IT HAS NO VOTE.'}`;
     if (how === 'open' && !canGo(deal, now)) return 'THEIR TIME IS UP. IN SOME MINUTES YOUR NODE KNOWS WHETHER SOMEBODY PAID AT THE LAST MOMENT.';
     if (how === 'open') return `${sold}${again || `${sold ? 'THE REST HAS NO VOTE UNTIL IT IS SOLD, OR YOU TAKE IT BACK. ' : ''}${leftWords(deal.until, now)}`}`;
     return how === 'done' ? 'THE TEST COINS ARE IN YOUR WALLET.' : sold ? `${sold}THE REST IS IN YOUR WALLET, AND NOT FOR SALE ANY MORE.` : 'THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE.';
   }
-  if (isLate(deal)) return 'SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.';
+  if (isLate(deal)) return `${word === 'back' ? 'THE SELLER SEEMS TO HAVE TAKEN THEM BACK' : 'SOMEBODY ELSE SEEMS TO HAVE BEEN FIRST'}. THEN YOU PAID NOTHING. IN SOME MINUTES THAT IS CERTAIN.`;
   if (how === 'way') return unheard ? noAnswer('BOUGHT THEM') : 'YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.';
   if (how === 'done') return `${shares === 1 ? 'IT IS' : 'THEY ARE'} IN YOUR WALLET. FOR A VOTE, SAY UNDER VENTURES ON YOUR PHONE THAT ${shares === 1 ? 'IT IS' : 'THEY ARE'} YOURS.`;
   return `${word === 'paid' ? 'SOMEBODY ELSE WAS FIRST.' : word === 'back' ? 'THE SELLER TOOK THEM BACK.' : word === 'ended' ? 'THEIR TIME WAS UP.' : 'IT DID NOT GET THROUGH.'} YOU PAID NOTHING.`;

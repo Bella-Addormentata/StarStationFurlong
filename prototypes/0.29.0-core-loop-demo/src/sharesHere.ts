@@ -18,7 +18,7 @@
 
 import { MOST_LOOKED, askOffers, noOfferWords, type OfferSeen, type OfferWord, type Part } from './chiaOffers';
 import { isClosed, type Company } from './companyBook';
-import { companyBook, dayWords, lookFor, myCompanies, newsToTell as newsOfBooks, watched } from './companyBooks';
+import { companyBook, dayWords, lookFor, myCompanies, newsToTell as newsOfBooks, walletHas, watched } from './companyBooks';
 import { sentOff } from './companyChain';
 import type { Done, Move } from './companyMoves';
 import { ON_ITS_WAY, UNITS } from './companyOnChia';
@@ -44,8 +44,9 @@ export interface Deal extends ShareTerms {
   k: 'sells' | 'buys';
   /** When they put these up, or bought them. */
   at: number;
-  /** The last that the node had to say of it. */
+  /** The last that the node had to say of it, and when. */
   word: OfferWord;
+  asOf?: number;
   moving?: boolean;
   got?: boolean;
   /** Of a lot that they sell: so many are left, … */
@@ -96,25 +97,30 @@ function keep(next: readonly Deal[]): void {
  *  once. */
 export const dealKey = ({ text, least, at }: Deal): string => (least !== undefined ? `${text} ${at}` : text);
 const put = (deal: Deal): void => keep([deal, ...deals().filter((one) => dealKey(one) !== dealKey(deal))]);
+/** What they have of this trade. (Whoever lost their computer has another text for what is left of a lot.) */
+const dealOf = ({ text, ends, ...one }: Pick<OfferSeen, 'text' | 'give' | 'want' | 'least' | 'ends'>, isLot: boolean): Deal | undefined =>
+  deals().find((deal) => deal.text === text || (isLot && deal.k === 'sells' && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
 const change = (key: string, by: Partial<Deal>): void => keep(deals().map((one) => (dealKey(one) === key ? { ...one, ...by } : one)));
 
 export const forgetDeal = (key: string): void => keep(deals().filter((one) => dealKey(one) !== key || one.over === undefined));
 
 /** How it stands with one of them, for the player:
  *  - `open`: it can be bought;
- *  - `way`: something is on its way to Chia, or not there for long enough yet;
+ *  - `way`: something is on its way to Chia, or not there for long enough yet: until then Chia can still undo it, and what
+ *    comes in its place may be somebody else's;
  *  - `done`: they are sold, or theirs;
  *  - `back`, `ended`: they have them still;
  *  - `rest`: the time of a lot is up, and what is left of it waits for them to take it back;
- *  - `lost`: they didn't get what they wanted to buy, and paid nothing. */
+ *  - `lost`: they didn't get what they wanted to buy, and paid nothing. (Nobody can say that before the node does.) */
 export type Standing = 'open' | 'way' | 'done' | 'back' | 'ended' | 'rest' | 'lost';
-export function standing({ k, word, moving, got, at, until, apart }: Deal, now = Date.now()): Standing {
+export function standing({ k, word, asOf, moving, got, at, until, apart }: Deal, now = Date.now()): Standing {
   if (word === 'ended' && apart) return moving ? 'way' : 'rest';
+  if (word === 'back' && moving) return 'way';
   // (Chia may know nothing that is in it, for good where a test network began anew. That is over a day after its end.)
   if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : word === 'unknown' && now >= until + DAY ? 'ended' : 'open';
   if (word === 'paid') return got ? 'done' : 'lost';
   if (word === 'back' || word === 'ended') return 'lost';
-  return word === 'landing' || moving || Math.abs(now - at) < ON_ITS_WAY ? 'way' : 'lost';
+  return word === 'landing' || moving || Math.abs((asOf ?? at) - at) < ON_ITS_WAY ? 'way' : 'lost';
 }
 const isOver = (how: Standing): boolean => how !== 'open' && how !== 'way' && how !== 'rest';
 
@@ -128,10 +134,19 @@ function sawThat(text: string, is: OfferSeen | null, at = Date.now()): void {
   saw.set(text, { at, is });
 }
 
+/** What is on the board and not on the screen, by what the node said of it last, but may be there again: it could tell
+ *  nothing of it, or somebody is about to have it, which Chia can still undo. */
+let hidden: string[] = [];
 /** All that is for sale now, but for what is by players who are BLOCKed. */
 export function sharesNow(now = Date.now()): ForSale[] {
   const net = paysOn();
-  return net ? sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf: (text) => saw.get(text)?.is }, now) : [];
+  hidden = [];
+  const sawOf = (text: string): OfferSeen | null | undefined => {
+    const is = saw.get(text)?.is;
+    if (is === null || is?.word === 'landing' || is?.word === 'unknown' || (is?.word === 'back' && is.moving)) hidden.push(text);
+    return is;
+  };
+  return net ? sharesOn(boardView(now), { net: net.id, bookOf: companyBook, sawOf }, now) : [];
 }
 /** Is there anything on the board that this game can't show, as its node is not on that network? */
 export const isElsewhere = (): boolean => !paysOn() && (boardView()?.shares.length ?? 0) > 0;
@@ -164,6 +179,7 @@ export function choiceWords({ left, least = left }: Pick<ForSale, 'left' | 'leas
   if (most < least) return `You can buy ${left === 1 ? 'the one that is left' : `all ${left} of them, and no fewer`}.`;
   return most + 1 === left ? `You can buy 1 to ${left} of them.` : `You can buy ${least === most ? least : `${least} to ${most}`} of them, or all ${left}.`;
 }
+const termsOf = ({ co, company, code, asset, net, shares, price, least, text, until }: ShareTerms): ShareTerms => ({ co, company, code, asset, net, shares, price, ...(least !== undefined && { least }), text, until });
 /** Buy these, for what is asked: so many of a lot. */
 export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
   const net = paysOn();
@@ -179,11 +195,16 @@ export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
     return { say: noOfferWords(read, net, 'buy') };
   }
   const { offer } = read;
-  if (offer?.fee === undefined || (least !== undefined && (offer.left === undefined || offer.cost === undefined))) return { say: NOT_READ };
+  if (offer?.fee === undefined || (least !== undefined && !offer.own && (offer.left === undefined || offer.cost === undefined))) return { say: NOT_READ };
   const before = saw.get(text)?.is;
   sawThat(text, { ...before, ...offer, word: 'open', moving: false, got: false });
   if (!isSame(sale, offer)) return { say: 'What the seller has signed is not what it says here.' };
-  if (offer.own) return { say: 'These are your own. You can take them back under MINE.' };
+  if (offer.own) {
+    // (They sold it at another computer. If that is lost, this is where they find it again.)
+    if (!dealOf({ ...offer, text }, least !== undefined)) put({ ...termsOf(sale), k: 'sells', at: Date.now(), word: 'open', ...(least !== undefined && { left: sale.left, told: 0 }) });
+    askedAt = -Infinity;
+    return { say: 'These are your own. You can take them back under MINE.' };
+  }
   const { give, want, fee, cost: price = want.amount } = offer;
   const company = companyBook(co)!;
   const against = company.doubts.map((doubt) => ` But: ${doubtWords(company, doubt)}`).join('');
@@ -197,9 +218,9 @@ export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
         saw.delete(text);
         return { say: noOfferWords(sent, net, 'buy') };
       }
-      const [{ until, code }, { coin, after = before?.parts?.length ?? 0 }] = [sale, sent.sent ?? {}];
+      const { coin, after = before?.parts?.length ?? 0 } = sent.sent ?? {};
       put({
-        k: 'buys', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, ...(least !== undefined && { least, after }), text, until,
+        ...termsOf(sale), k: 'buys', at: Date.now(), word: 'open', shares, price, ...(least !== undefined && { after }),
         ...(coin !== undefined && { coin }), ...(!sent.ok && { unheard: true as const }),
       });
       if (!sent.ok) askedAt = -Infinity; // (the node may know better by now)
@@ -349,8 +370,9 @@ export async function takeBack(deal: Deal): Promise<Move> {
 // ── Once a second ────────────────────────────────────────────────────────────
 
 const [SOON_MS, OWN_MS, SCREEN_MS, STOCK_MS] = [20_000, 2 * 60_000, 60_000, 20_000];
-/** Who had a short name first hardly ever changes. */
-const FIRST_MS = 60 * 60_000;
+/** Who had a short name first hardly ever changes. And what is in the wallet matters little while nobody looks at it: only the
+ *  companies of which there are shares in there are to stay on the player's list (companyBooks.ts). */
+const SELDOM_MS = 60 * 60_000;
 /** What the page shows counts for so long. */
 const SHOWN_MS = 3_000;
 const MOST_CODES = 500;
@@ -361,6 +383,8 @@ let askedAt = -Infinity;
 let ownShownAt = -Infinity;
 /** …and is all to be asked for that the node has of theirs? Some may not be on this list. */
 let ownWanted = false;
+/** When the wallet was counted last while nobody looked. */
+let countedAt = -Infinity;
 let shown: { texts: readonly string[]; codes: readonly string[]; at: number } = { texts: [], codes: [], at: -Infinity };
 let isAsking = false;
 let restsUntil = -Infinity;
@@ -385,13 +409,17 @@ function next(now: number): (() => Promise<boolean>) | null {
   if (going.length && isDue(askedAt, isSoon ? SOON_MS : OWN_MS, now)) return () => look([...new Set(going.map(({ text }) => text))], now);
   if (ownWanted) return findOwn;
   const isShown = Math.abs(now - shown.at) < SHOWN_MS;
-  const late = isShown ? shown.texts.filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
+  const late = isShown ? [...shown.texts, ...hidden].filter((text) => isDue(saw.get(text)?.at, SCREEN_MS, now)) : [];
   if (late.length) return () => look(late, now);
   if (Math.abs(now - stockWanted) < SHOWN_MS && (stock?.after !== changes || isDue(stock.at, STOCK_MS, now))) return () => count(now);
   const { asset } = pastWanted;
   if (Math.abs(now - pastWanted.at) < SHOWN_MS && (past?.asset !== asset || isDue(past.at, SCREEN_MS, now))) return () => readPast(asset, now);
-  const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, FIRST_MS, now)) : undefined;
-  return code === undefined ? null : () => whoIsFirst(code, now);
+  const code = isShown ? shown.codes.find((one) => isDue(firsts.get(one)?.at, SELDOM_MS, now)) : undefined;
+  if (code !== undefined) return () => whoIsFirst(code, now);
+  if (!isDue(countedAt, SELDOM_MS, now)) return null;
+  countedAt = now;
+  // (Nothing else has to wait where the node can't tell.)
+  return watched().some(({ chia }) => chia) ? async () => (await count(now), true) : null;
 }
 
 /** Looked at once a second (main.ts tendVentures). */
@@ -415,10 +443,10 @@ async function look(texts: readonly string[], now: number): Promise<boolean> {
   const some = [...texts].sort((one, other) => (saw.get(one)?.at ?? 0) - (saw.get(other)?.at ?? 0)).slice(0, MOST_LOOKED);
   const { ok, seen } = await askOffers({ op: 'look', offers: some });
   if (!ok || seen?.length !== some.length) return false;
-  // (Where the node can't tell now, it is what it was.)
+  // (Where the node can't tell now, it is what it was, and nothing is new.)
   some.forEach((text, i) => sawThat(text, seen[i] ?? saw.get(text)?.is ?? null, now));
   if (deals().every(({ text, over }) => over !== undefined || !isDue(saw.get(text)?.at, SOON_MS, now))) askedAt = now;
-  heard(some, now);
+  heard(some.filter((_, i) => seen[i]), now);
   return true;
 }
 
@@ -433,15 +461,15 @@ function heard(texts: readonly string[], now: number): void {
     const says = !parts ? { word: is.word, moving: is.moving, got: is.got } : deal.k === 'buys' ? boughtOf(deal, is, theirs)
       : { word: is.word, moving: is.moving, left: left! / UNITS, apart: is.apart, told: tellOfBuyers(deal, parts) };
     // (Now the node knows of it, one way or the other.)
-    const after: Deal = { ...known, ...says, ...(unheard && says.word === 'open' && !says.moving && { unheard }) };
+    const after: Deal = { ...known, ...says, asOf: now, ...(unheard && says.word === 'open' && !says.moving && { unheard }) };
     const how = standing(after, now);
     if ((how === 'way' && standing(deal, now) === 'open') || after.left !== deal.left) moves(deal.co);
     if (after.apart && after.word === 'ended' && deal.word !== 'ended') {
       news.push(`📜 The time is up, and nobody bought ${after.left} of your ${sharesWords(deal.shares)} of ${deal.company}. Take the rest back under MINE on the MARKET: until then it has no vote.`);
     }
-    // (Each buyer is still to be told of.)
-    if (!isOver(how) || (deal.k === 'sells' && parts?.some(({ landing }) => landing))) return after;
+    if (!isOver(how)) return after;
     moves(deal.co);
+    if (deal.k === 'buys' && how === 'done') walletHas(deal.co, true);
     tellOf(after, how);
     return { ...after, over: now };
   }));
@@ -508,8 +536,8 @@ async function findOwn(): Promise<boolean> {
     const known = companies().find(({ chia }) => chia!.asset === give.asset);
     // (Of whose shares they are this computer may lack the book. The player has said so on the board, then.)
     const of = known ? { co: known.id, company: known.name, code: known.chia!.code } : listed().find((sale) => sale.text === text);
-    // (Whoever lost their computer has another text for what is left of a lot, and that does not come home by itself.)
-    const had = deals().find((deal) => deal.text === text || (apart && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
+    // (What is left of a lot does not come home by itself.)
+    const had = dealOf(one, apart !== undefined);
     if (!(of || had || apart)) continue;
     const { co, company, code } = of ?? had ?? UNKNOWN;
     if (had) change(dealKey(had), { co, company, code });
@@ -529,7 +557,12 @@ async function count(now: number): Promise<boolean> {
   const { have } = reply;
   trouble.stock = wordsOf(reply, have?.length === assets.length);
   if (trouble.stock) return false;
-  stock = { at: now, after, of: new Map(assets.map((asset, i) => [asset, have![i]])) };
+  const of = new Map(assets.map((asset, i) => [asset, have![i]]));
+  stock = { at: now, after, of };
+  for (const { id, chia } of watched()) {
+    const has = of.get(chia?.asset ?? '');
+    if (has) walletHas(id, has.units > 0);
+  }
   return true;
 }
 
@@ -590,8 +623,9 @@ export function forgetSharesForTest(): void {
   [stock, past] = [null, null];
   pastWanted = { asset: '', at: -Infinity };
   [trouble.stock, trouble.past] = ['', ''];
-  [askedAt, ownShownAt, stockWanted, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
+  [askedAt, ownShownAt, stockWanted, countedAt, tidiedAt, restsUntil] = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
   [ownWanted, isAsking] = [false, false];
   shown = { texts: [], codes: [], at: -Infinity };
+  hidden = [];
   news.length = 0;
 }

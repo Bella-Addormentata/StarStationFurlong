@@ -159,7 +159,7 @@ impl Desk<'_> {
         Ok(OfferSeen {
             id: lot.id.clone(),
             word,
-            moving: there.is_some_and(|coin| self.lease.is_sending(&coin)),
+            moving: there.is_some_and(|coin| self.lease.is_sending(&coin)) || (word == OfferWord::Back && height.is_some_and(is_landing)),
             got: trail.parts.iter().any(|part| part.coin.is_some()),
             height,
             terms: lot.terms(),

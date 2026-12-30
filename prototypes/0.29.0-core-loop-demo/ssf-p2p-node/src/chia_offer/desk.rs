@@ -525,8 +525,8 @@ impl Desk<'_> {
             return Ok(of(OfferWord::Ended));
         }
         let gone = offered.coins.iter().filter_map(|coin| records.get(&coin.coin_id())).filter(|r| r.spent).map(|r| r.spent_block_index).min();
-        if gone.is_some() {
-            return Ok(of(OfferWord::Back));
+        if let Some(height) = gone {
+            return Ok(OfferSeen { moving: !deep(height), ..of(OfferWord::Back) });
         }
         Ok(OfferSeen { moving: self.lease.is_sending(&lead), ..of(OfferWord::Open) })
     }

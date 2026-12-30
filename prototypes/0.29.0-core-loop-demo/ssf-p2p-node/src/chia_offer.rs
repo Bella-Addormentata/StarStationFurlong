@@ -248,7 +248,9 @@ pub struct OfferSeen {
     pub id: String,
     pub word: OfferWord,
     /// A spend of this node's own that ends it is on its way: a take, or the
-    /// seller's taking it back.
+    /// seller's taking it back. With [`OfferWord::Back`]: that is not
+    /// [`PAID_BLOCKS`] deep in the chain yet, whoever's node this is. (Until
+    /// then those blocks may be undone, and a sale be in the next ones.)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub moving: bool,
     /// What it gave went to this wallet.

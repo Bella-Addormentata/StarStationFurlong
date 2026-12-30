@@ -704,11 +704,15 @@ async fn an_offer_taken_back_is_gone() {
     let seen = ann.look(&chain, &text).await;
     assert_eq!((seen.word, seen.moving), (OfferWord::Open, true), "until it is on the chain, it can be taken");
     assert_eq!(why(&ann.back(&chain, &text).await), OfferWhy::Busy);
-    chain.farm(0);
-    ann.settle(&chain).await;
-    for who in [&ann, &ben] {
-        assert_eq!(who.look(&chain, &text).await, OfferSeen { word: OfferWord::Back, moving: false, ..seen.clone() });
-        assert_eq!(why(&who.check(&chain, &text).await), OfferWhy::Gone);
+    // (Until it is deep enough its block may be undone, and a sale be in the
+    // next one.)
+    for (more, moving) in [(0, true), (PAID_BLOCKS - 2, true), (0, false)] {
+        chain.farm(more);
+        ann.settle(&chain).await;
+        for who in [&ann, &ben] {
+            assert_eq!(who.look(&chain, &text).await, OfferSeen { word: OfferWord::Back, moving, ..seen.clone() });
+            assert_eq!(why(&who.check(&chain, &text).await), OfferWhy::Gone);
+        }
     }
     assert_eq!(why(&ben.take_it(&chain, &text).await), OfferWhy::Gone);
     assert_eq!(why(&ann.back(&chain, &text).await), OfferWhy::Gone);

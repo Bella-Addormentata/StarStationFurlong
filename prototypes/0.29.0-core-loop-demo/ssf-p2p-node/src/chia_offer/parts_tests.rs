@@ -206,10 +206,14 @@ async fn a_lot_that_nobody_bought_from_never_was_on_the_chain() {
     let sent = ann.back(&chain, &text).await.sent.unwrap();
     assert_eq!((sent.goods, sent.fee), (units(asset, 100 * SHARE), UNIT_FEE + COIN_FEE));
     assert!(ann.look(&chain, &text).await.moving);
-    chain.farm(0);
-    for who in [&ann, &ben] {
-        let seen = who.look(&chain, &text).await;
-        assert_eq!((seen.word, seen.left, seen.apart.is_some(), seen.moving), (OfferWord::Back, Some(20 * SHARE), false, false));
+    // (Until it is deep enough its block may be undone, and a sale be in the
+    // next one.)
+    for (more, moving) in [(0, true), (PAID_BLOCKS - 2, true), (0, false)] {
+        chain.farm(more);
+        for who in [&ann, &ben] {
+            let seen = who.look(&chain, &text).await;
+            assert_eq!((seen.word, seen.left, seen.apart.is_some(), seen.moving), (OfferWord::Back, Some(20 * SHARE), false, moving));
+        }
     }
 
     let text = ann.make_lot(&chain, asset, 20, 1).await.text.unwrap();
