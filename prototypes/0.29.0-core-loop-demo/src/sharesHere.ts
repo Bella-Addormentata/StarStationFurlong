@@ -94,7 +94,7 @@ function keep(next: readonly Deal[]): void {
 }
 /** Each text is there once: somebody who took theirs back can't have bought it. But out of a lot they can buy more than
  *  once. */
-export const dealKey = ({ k, text, least, at }: Deal): string => (k === 'buys' && least !== undefined ? `${text} ${at}` : text);
+export const dealKey = ({ text, least, at }: Deal): string => (least !== undefined ? `${text} ${at}` : text);
 const put = (deal: Deal): void => keep([deal, ...deals().filter((one) => dealKey(one) !== dealKey(deal))]);
 const change = (key: string, by: Partial<Deal>): void => keep(deals().map((one) => (dealKey(one) === key ? { ...one, ...by } : one)));
 
@@ -109,7 +109,7 @@ export const forgetDeal = (key: string): void => keep(deals().filter((one) => de
  *  - `lost`: they didn't get what they wanted to buy, and paid nothing. */
 export type Standing = 'open' | 'way' | 'done' | 'back' | 'ended' | 'rest' | 'lost';
 export function standing({ k, word, moving, got, at, until, apart }: Deal, now = Date.now()): Standing {
-  if (k === 'sells' && word === 'ended' && apart) return moving ? 'way' : 'rest';
+  if (word === 'ended' && apart) return moving ? 'way' : 'rest';
   // (Chia may know nothing that is in it, for good where a test network began anew. That is over a day after its end.)
   if (k === 'sells') return word === 'paid' ? 'done' : word === 'back' || word === 'ended' ? word : word === 'landing' || moving ? 'way' : word === 'unknown' && now >= until + DAY ? 'ended' : 'open';
   if (word === 'paid') return got ? 'done' : 'lost';
@@ -160,9 +160,9 @@ export function whyNotBuy(co: string, asset: string, now = Date.now()): string |
 }
 /** How many of those that are left somebody can buy. */
 export function choiceWords({ left, least = left }: Pick<ForSale, 'left' | 'least'>): string {
-  const most = left - least;
+  const most = Math.floor(left - least); // (another program can have bought parts of a share)
   if (most < least) return `You can buy ${left === 1 ? 'the one that is left' : `all ${left} of them, and no fewer`}.`;
-  return least === 1 ? `You can buy 1 to ${left} of them.` : `You can buy ${least === most ? least : `${least} to ${Math.floor(most)}`} of them, or all ${left}.`;
+  return most + 1 === left ? `You can buy 1 to ${left} of them.` : `You can buy ${least === most ? least : `${least} to ${most}`} of them, or all ${left}.`;
 }
 /** Buy these, for what is asked: so many of a lot. */
 export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
@@ -173,7 +173,7 @@ export async function buy(sale: ForSale, shares = sale.left): Promise<Move> {
   if (no) return { say: no };
   if (!canBuy(shares, sale)) return { say: choiceWords(sale) };
   const amount = Math.round(shares * UNITS);
-  const read = await askOffers({ op: 'check', text, ...(least !== undefined && { part: amount }) });
+  const read = await askOffers({ op: 'check', text, part: amount });
   if (!read.ok) {
     if (read.why === 'gone' || read.why === 'fewer') saw.delete(text); // (so that it is asked for at once)
     return { say: noOfferWords(read, net, 'buy') };
@@ -447,12 +447,15 @@ function heard(texts: readonly string[], now: number): void {
   }));
 }
 
-/** What became of some that they bought out of a lot, in the words for what is bought whole. `others`: what it is that all
- *  their deals brought them. */
-function boughtOf({ coin: ours, shares, after = 0 }: Deal, { word, moving, parts = [] }: OfferSeen, others: ReadonlySet<string>): Pick<Deal, 'word' | 'moving' | 'got'> & { coin?: string } {
+/** What became of some that they bought out of a lot, in the words for what is bought whole. `theirs`: what all their deals
+ *  brought them, as far as that is known. */
+function boughtOf({ coin: ours, shares, after = 0 }: Deal, { word, moving, parts = [] }: OfferSeen, theirs: Set<string>): Pick<Deal, 'word' | 'moving' | 'got'> & { coin?: string } {
   // (Where the node gave no answer nobody knows which it is: then it is one of just as many, and of no other deal.)
-  const it = parts.find(({ coin, amount }, i) => coin !== undefined && (ours === undefined ? i >= after && amount === Math.round(shares * UNITS) && !others.has(coin) : coin === ours));
-  if (it) return { word: it.landing ? 'landing' : 'paid', moving: false, got: true, coin: it.coin };
+  const it = parts.find(({ coin, amount }, i) => coin !== undefined && (ours === undefined ? i >= after && amount === Math.round(shares * UNITS) && !theirs.has(coin) : coin === ours));
+  if (it) {
+    theirs.add(it.coin!);
+    return { word: it.landing ? 'landing' : 'paid', moving: false, got: true, coin: it.coin };
+  }
   // Somebody else has what was the next part then. (For some minutes that can still be undone, and theirs be there after all.)
   const other = ours !== undefined && parts[after];
   return other ? { word: other.landing ? 'landing' : 'paid', moving: false, got: false } : { word, moving, got: false };
@@ -506,11 +509,11 @@ async function findOwn(): Promise<boolean> {
     // (Of whose shares they are this computer may lack the book. The player has said so on the board, then.)
     const of = known ? { co: known.id, company: known.name, code: known.chia!.code } : listed().find((sale) => sale.text === text);
     // (Whoever lost their computer has another text for what is left of a lot, and that does not come home by itself.)
-    const had = deals().find((deal) => deal.text === text || (apart && deal.k === 'sells' && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
-    if (had && of && !had.co) change(dealKey(had), { co: of.co, company: of.company, code: of.code });
-    if (had || !(of || apart)) continue;
-    const { co, company, code } = of ?? UNKNOWN;
-    put({
+    const had = deals().find((deal) => deal.text === text || (apart && isSame(deal, one) && Math.floor(deal.until / 1000) * 1000 === ends));
+    if (!(of || had || apart)) continue;
+    const { co, company, code } = of ?? had ?? UNKNOWN;
+    if (had) change(dealKey(had), { co, company, code });
+    else put({
       k: 'sells', at: now, word, moving, co, company, code, asset: give.asset!, net: net.id, shares: give.amount / UNITS, price: want.amount, text, until: ends, ...(moving && { back: true as const }),
       ...(least !== undefined && { least: least / UNITS, left: left! / UNITS, apart }),
     });

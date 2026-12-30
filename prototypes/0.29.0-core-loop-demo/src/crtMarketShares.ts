@@ -94,8 +94,8 @@ const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standi
 const canTakeBack = (deal: Deal, now: number): boolean => canGo(deal, now) || standing(deal, now) === 'rest';
 /** Does it look as if somebody else had been faster than the player? */
 const isLate = ({ k, word, got }: Deal): boolean => k === 'buys' && word === 'landing' && !got;
-/** Did somebody buy some of these, but not all? */
-const isPartly = ({ shares, left = shares }: Deal): boolean => left > 0 && left < shares;
+/** Did somebody buy some of these? */
+const isPartly = ({ shares, left = shares }: Deal): boolean => left < shares;
 /** How it stands with something that the player sells, or bought. */
 export function stateWords(deal: Deal, now = Date.now()): string {
   const how = standing(deal, now);
@@ -318,7 +318,7 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
       // (The last one first: out of a lot they may have bought before.)
       const ours = deals().filter((one) => one.text === text);
       const [deal] = ours;
-      const isTheirs = deal?.k === 'sells' || of?.who === getIdentityPub();
+      const isTheirs = of?.who === getIdentityPub();
       const now = Date.now();
       const canGet = !isTheirs && sale !== undefined && whyNotBuy(sale.co, sale.asset) === null && !holdsUp(sale, deal, now);
       const picked = sale ? wanted(sale) : '';
@@ -352,8 +352,8 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
     },
   };
 }
-/** Did the player buy these, so that there is nothing more to buy just now? (Out of a lot they can buy again, once Chia
- *  has the first of it.) */
+/** Is there nothing to buy for the player just now, as they sell these themselves, or have bought them? (Out of a lot they
+ *  can buy again, once Chia has the first of it.) */
 function holdsUp(sale: ForSale, deal: Deal | undefined, now: number): boolean {
   const how = deal && standing(deal, now);
   return how !== undefined && how !== 'lost' && !(sale.least !== undefined && (how === 'done' || deal!.word === 'landing'));

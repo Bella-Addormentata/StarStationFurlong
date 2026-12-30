@@ -133,6 +133,8 @@ describe('some that go in parts', () => {
     expect([4_000, 3_999, 0].map((left) => seen([lotOf()], { node: () => node({ left }) }).length)).toEqual([1, 0, 0]);
     // The board says one thing of what a buyer has to take, and the seller signed another.
     for (const least of [3_000, undefined]) expect([least, seen([lotOf()], { node: () => node({ least }) })]).toEqual([least, []]);
+    // (Until the node has read it, nobody hides what the seller says by saying the same with another number.)
+    expect(seen([lotOf(), lotOf({ least: 3 }, { seller: EVE, name: 'Eve', from: NOW - 5 })]).map(({ name, least }) => [name, least])).toEqual([['Eve', 3], ['Ann', 4]]);
     expect(seen([entry()], { node: () => saw({ least: 1_000 }) })).toEqual([]);
     const [seller] = sellersOf(seen([lotOf(), entry({ text: textOf(3) })], { node: (text) => (text.startsWith('partial1') ? node({ left: 7_000 }) : undefined) }));
     expect([seller.shares, seller.all.length]).toEqual([12, 2]);

@@ -38,7 +38,7 @@ export type OfferAsk =
   /** How much of what they give would lie still until then, and make it, with no more than that. */
   | ({ op: 'weigh' } & Trade)
   | ({ op: 'make'; holds: number } & Trade)
-  /** What it says, and what it costs to take it, or the player's own back. `part`: so much of a lot. */
+  /** What it says, and what it costs to take it, or the player's own back. `part`: so much of it. */
   | { op: 'check'; text: string; part?: number }
   | { op: 'take'; text: string; give: Goods; want: Goods; fee: number }
   | { op: 'back'; text: string; fee: number }

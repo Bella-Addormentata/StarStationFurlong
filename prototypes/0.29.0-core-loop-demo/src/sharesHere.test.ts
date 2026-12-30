@@ -12,7 +12,7 @@ import type { Signed } from './market';
 import { MOST_OPEN } from './market';
 import { sharesIn, type ForSale, type ShareTerms } from './marketShares';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
-import { standing, type Deal, type Past, type Standing } from './sharesHere';
+import { choiceWords, standing, type Deal, type Past, type Standing } from './sharesHere';
 import { SharesChain, homeOf } from './sharesTestKit';
 
 const [MINUTE, DAY] = [60_000, 24 * 60 * 60_000];
@@ -375,6 +375,15 @@ describe('shares that go in parts', () => {
     await live([ann, dee], 5);
     expect(news(ann)).toEqual(['📜 12.3 of your 20 shares of Acme were bought in 3 parts for 0.246 TXCH. The test coins are in your wallet.']);
     expect([left(dee), await some(dee, 4)]).toEqual([[[7.7, 20, 4]], ['', 'You can buy all 7.7 of them, and no fewer.', false]]);
+    // Whoever takes all that is left has just that. (As shares it is 8.05, and 8.05 × 1,000 is a little more than 8,050.)
+    await sells(ben, 20, EACH, 3, 4);
+    const [other] = [...chain.offers.values()].slice(1);
+    expect(chain.trade('Cid', { op: 'take', text: other.text, give: { ...give, amount: 11_950 }, want: { amount: 239_000_000_000 }, fee: 1e9 }).ok).toBe(true);
+    chain.block();
+    await live([ben, dee], 5);
+    expect(await buys(dee, here(dee).find(({ text: of }) => of === other.text))).toEqual(['Buy 8.05 shares of Acme for 0.161 TXCH? The network takes 0.0007 TXCH on top.', WAY, true]);
+    await blocks([ben, dee], 8);
+    expect(stand(dee)).toEqual(['buys 8.05: done']);
   });
 
   it('go to whoever is first, and the other one pays nothing, and can have others at once', async () => {
@@ -389,6 +398,8 @@ describe('shares that go in parts', () => {
     expect((await some(cid, 5))[2]).toBe(true);
     await blocks([ann, dee, cid], 6);
     expect([stand(cid), news(cid)]).toEqual([['buys 5: way', 'buys 5: lost'], ['📜 You did not get the 5 shares of Acme, as somebody else was first. You paid nothing.']]);
+    // (Both are of one text. It is asked about once at a time.)
+    expect(new Set(chain.askedOf.flatMap(({ ask: asked }) => (asked.op === 'look' ? [asked.offers.length] : [])))).toEqual(new Set([1]));
     await blocks([ann, dee, cid], 2);
     expect([stand(dee), stand(cid), await stock(cid)]).toEqual([['buys 5: done'], ['buys 5: done', 'buys 5: lost'], [['Acme', 5, 5]]]);
   });
@@ -516,6 +527,33 @@ describe('shares that go in parts', () => {
     expect([stand(ann), news(ann), await stock(ann)]).toEqual([['sells 20: ended'], ['📜 Nobody bought your 20 shares of Acme in time. You can sell them again.'], [['Acme', 60, 60]]]);
   });
 
+  it('are out of the wallet with the first buyer, and what was counted there before is old by then', async () => {
+    await lot();
+    expect(await stock(ann)).toEqual([['Acme', 60, 40]]);
+    const has = (): number | undefined => dee.as(({ chain: { mineOf } }) => mineOf(co)?.units);
+    expect(has()).toBe(0);
+    await some(dee, 5);
+    expect(has()).toBeUndefined(); // (what the page of the company says of her wallet is read anew, too)
+    chain.block();
+    await skip(2 * MINUTE);
+    await live([ann, dee], 5);
+    expect([deals(ann)[0].left, ann.as(({ market }) => market.sharesStock())]).toEqual([15, null]);
+    expect([await stock(ann), has()]).toEqual([[['Acme', 40, 40]], 5_000]);
+  });
+
+  it('are told of once, also where the node falls some blocks behind', async () => {
+    await lot();
+    await some(dee, 5);
+    await blocks([ann, dee], 8);
+    expect(news(ann)).toHaveLength(1);
+    for (const more of [-5, 5]) {
+      chain.height += more;
+      await skip(2 * MINUTE);
+      await live([ann, dee], 5);
+    }
+    expect([news(ann), deals(ann)[0].told]).toEqual([[], 1]);
+  });
+
   it('leave the seller as many votes as they have in their wallet, which they are told of first', async () => {
     const said = async (shares: number): Promise<string> => (await ask(ann, (market) => market.sell(co, shares, EACH, 3, 1)) as { ask: string }).ask;
     const alone = 'With fewer than 51 you no longer appoint its managers alone.';
@@ -549,6 +587,7 @@ describe('shares that go in parts', () => {
     await some(dee, 5);
     await blocks([ann, dee, cid], 8);
     chain.insteadOf.set('take', ['unheard']);
+    await ask(dee, (market) => market.buy(market.sharesNow()[0], 6)); // (She only asked, …)
     expect((await some(dee, 5))[1]).toMatch(/^Your node gave no answer\. It may have bought them all the same/);
     expect(deals(dee)[0]).toMatchObject({ unheard: true, after: 1 });
     expect(deals(dee)[0].coin).toBeUndefined();
@@ -570,15 +609,41 @@ describe('shares that go in parts', () => {
     expect([stand(dee)[0], stand(cid), news(dee).at(-1)]).toEqual(['buys 5: lost', ['buys 5: done'], '📜 You did not get the 5 shares of Acme. You paid nothing.']);
   });
 
-  it('are found again by the player who lost their computer: what is left of them comes home', async () => {
+  it('that a node gave no answer about are theirs only as far as they came', async () => {
     await lot();
-    await some(dee, 5);
-    await blocks([ann, dee, cid], 8);
-    // Ann has another computer, and the same wallet. Nothing else came with her.
+    const [sale] = here(dee);
+    // Dee's wallet buys some at another computer. Here it buys five, of which nobody hears, and five that never leave: this
+    // game knows of none of the others by then.
+    expect(chain.trade('Dee', { op: 'take', text: sale.text, give: { asset: sale.asset, amount: 4_000 }, want: { amount: 4 * EACH }, fee: 1e9 }).ok).toBe(true);
+    chain.block();
+    chain.insteadOf.set('take', ['unheard', null]);
+    for (let i = 0; i < 2; i += 1) {
+      expect((await buys(dee, sale, 5))[1]).toMatch(/^Your node gave no answer\./);
+      chain.block();
+      await pass(1_000);
+    }
+    expect(deals(dee).map(({ coin, after }) => [coin, after])).toEqual([[undefined, 0], [undefined, 0]]);
+    await blocks([ann, dee], 8);
+    expect(stand(dee).sort()).toEqual(['buys 5: done', 'buys 5: way']);
+    await skip(30 * MINUTE);
+    await live([ann, dee], 25);
+    expect([stand(dee).sort(), await stock(dee)]).toEqual([['buys 5: done', 'buys 5: lost'], [['Acme', 9, 9]]]);
+  });
+
+  /** Ann has another computer, and the same wallet. Nothing else came with her. */
+  async function lost(): Promise<Member> {
     ann.as(() => ann.game.market.closeBoard());
     chain.loseTexts('Ann');
     const anew = (await Member.make('Ann')).on(chain, 'Ann');
     all.push(anew);
+    return anew;
+  }
+
+  it('are found again by the player who lost their computer: what is left of them comes home', async () => {
+    await lot();
+    await some(dee, 5);
+    await blocks([ann, dee, cid], 8);
+    const anew = await lost();
     expect(anew.key).not.toBe(ann.key);
     const looks = async (): Promise<void> => {
       await skip(MINUTE);
@@ -607,6 +672,56 @@ describe('shares that go in parts', () => {
     expect(await back(anew)).toEqual([expect.stringMatching(/^Take back the rest, 10 shares of Acme\?/), 'They are on their way back.', true]);
     await blocks([anew, dee, cid], 2);
     expect([stand(anew), left(dee), await stock(anew)]).toEqual([['sells 20: back'], [], [['Acme', 50, 50]]]);
+  });
+
+  it('are found again also after their time, and are said to wait for the seller at once', async () => {
+    await lot(1);
+    await some(dee, 5);
+    await blocks([ann, dee, cid], 8);
+    await skip(DAY + 11 * MINUTE);
+    chain.block();
+    const [anew, node] = [await lost(), chain.trades('Ann')];
+    // (The node is asked for all that it has of hers, and has no answer after that.)
+    let isAnswering = false;
+    anew.as(({ offers }) => offers.setOffersLane((asked) => (isAnswering || (asked.op === 'look' && !asked.offers.length) ? node(asked) : Promise.resolve(null))));
+    anew.as(({ market }) => market.lookForOwn());
+    await live([anew], 3);
+    expect([stand(anew), deals(anew)]).toMatchObject([['sells 20: rest'], [{ left: 15, least: 4, apart: expect.any(String) }]]);
+    isAnswering = true;
+    await live([anew], 25);
+    expect((await back(anew))[2]).toBe(true);
+    await blocks([anew], 2);
+    expect([stand(anew), chain.held(ann.company(co)!.chia!.asset, homeOf('Ann'))]).toEqual([['sells 20: back'], 55_000]);
+  });
+
+  it('keep the name that the page has for them, also where it lacks the company\'s book', async () => {
+    await lot(1);
+    await some(dee, 5);
+    await blocks([ann, dee], 8);
+    await skip(DAY + 11 * MINUTE);
+    chain.block();
+    const there = (await Member.make('Ann')).on(chain, 'Ann');
+    all.push(there);
+    there.game.kept.set('ssf-market-shares', JSON.stringify(deals(ann)));
+    await there.reload();
+    there.as(({ market }) => market.lookForOwn());
+    await live([], 3);
+    expect(chain.askedOf.filter(({ ask: asked }) => asked.op === 'look' && !asked.offers.length)).toHaveLength(1);
+    expect(deals(there)).toMatchObject([{ co, company: 'Acme', code: 'ACME', left: 15 }]);
+  });
+
+  it('are told apart from others of the seller\'s that the page has not heard of', async () => {
+    await lot();
+    const [{ text, give, want, least, ends }] = [...chain.offers.values()];
+    // Two that she put up at another computer: one just like it but for a later end, and one that ends at the same time.
+    const others = [{ give, want, least, ends: ends + 60 }, { give: { ...give, amount: 10_000 }, want, least, ends }].map((terms) => chain.trade('Ann', { op: 'make', ...terms, holds: give.amount }).offer as { text: string });
+    for (const [one, price] of [[text, 4 * EACH], [others[0].text, 4 * EACH], [others[1].text, 8 * EACH]] as const) expect(chain.trade('Cid', { op: 'take', text: one, give: { ...give, amount: 4_000 }, want: { amount: price }, fee: 1e9 }).ok).toBe(true);
+    chain.block();
+    chain.loseTexts('Ann');
+    ann.as(({ market }) => market.lookForOwn());
+    await live([ann], 5);
+    expect(deals(ann).map(({ shares, left: rest }) => [shares, rest]).sort()).toEqual([[10, 6], [20, 16], [20, 16]]);
+    expect(new Set(deals(ann).map(({ apart }) => apart)).size).toBe(3);
   });
 
   it('are there once, where the page still has what the node has lost', async () => {
@@ -639,6 +754,14 @@ describe('shares that go in parts', () => {
     }
     expect(past()!.sales.map(({ units, price }) => [units, price])).toEqual([[7_000, 7 * EACH], [5_000, 5 * EACH]]);
   });
+});
+
+it('says how many somebody can buy of those that are left', () => {
+  const words = [[20, 4], [9.5, 4], [8, 4], [7, 4], [3, 1], [2, 1], [1, 1], [5.5, 1], [2.5, 1], [5]].map(([left, least]) => choiceWords({ left, least }));
+  expect(words.map((text) => text.replace('You can buy ', ''))).toEqual([
+    '4 to 16 of them, or all 20.', '4 to 5 of them, or all 9.5.', '4 of them, or all 8.', 'all 7 of them, and no fewer.', '1 to 3 of them.', '1 to 2 of them.',
+    'the one that is left.', '1 to 4 of them, or all 5.5.', '1 of them, or all 2.5.', 'all 5 of them, and no fewer.',
+  ]);
 });
 
 describe('how it stands with some of them', () => {
@@ -809,6 +932,14 @@ describe('a node that gives no answer', () => {
     ann.as(({ market }) => market.lookForOwn());
     await live([ann], 3);
     expect(deals(ann)).toEqual([]);
+  });
+
+  it('may have made another one just like the last: then both are there', async () => {
+    await sells(ann);
+    chain.insteadOf.set('make', ['unheard']);
+    await sells(ann); // (in the same second)
+    await live([ann], 3);
+    expect([stand(ann), new Set(deals(ann).map(({ text }) => text)).size, new Set(deals(ann).map(({ until }) => Math.floor(until / 1000))).size]).toEqual([['sells 5: open', 'sells 5: open'], 2, 1]);
   });
 
   it('has more of the player\'s own than shares for test coins, which the game leaves alone', async () => {
@@ -1152,6 +1283,18 @@ describe('what else a page asks for', () => {
     await sells(ann, 1);
     await look(free, 12);
     expect(free()).toBe(34_000);
+  });
+
+  it('is counted anew every twenty seconds as long as they look at it, as some can come from elsewhere', async () => {
+    const units = (): number | undefined => ann.as(({ market }) => market.sharesStock()?.map((one) => one.units)[0]);
+    await look(units);
+    expect(units()).toBe(60_000);
+    chain.move(ann.company(co)!.chia!.asset, 'Ben', 'Ann', 3_000);
+    chain.block();
+    await look(units, 15);
+    expect(units()).toBe(60_000);
+    await look(units, 10);
+    expect(units()).toBe(63_000);
   });
 
   it('comes with the reason why there is none, for as long as that is so', async () => {

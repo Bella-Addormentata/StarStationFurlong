@@ -41,9 +41,12 @@ describe('an answer of the node\'s about a trade', () => {
     expect(seen({ apart: ID, got: true, moving: true })).toEqual({ ...said, apart: ID, got: true, moving: true });
     expect(seen({ left: 0, parts: [], word: 'back' })).toMatchObject({ left: 0, parts: [], word: 'back' });
     // (What an older node says of it is not enough, and nothing is made up.)
-    for (const over of [{ left: undefined }, { left: -1 }, { parts: undefined }, { parts: 'x' }, { parts: [{ amount: 1 }] }, { parts: [...parts, { amount: 1, cost: 'x' }] }, { least: 'x' }]) expect([over, seen(over)]).toEqual([over, undefined]);
+    for (const over of [{ left: undefined }, { left: -1 }, { parts: undefined }, { parts: 'x' }, { parts: [{ amount: 1 }] }, { parts: [{ cost: 1 }] }, { parts: [...parts, { amount: 1, cost: 'x' }] }, { least: 'x' }]) expect([over, seen(over)]).toEqual([over, undefined]);
     expect(seen({ apart: true, parts: [{ ...parts[0], landing: 'yes', coin: 7 }] })).toEqual({ ...said, parts: [{ amount: 1_000, cost: 5, landing: false }] });
     expect(read({ ok: true, offer: { id: ID, ...terms, least: 1.5 } })).toEqual({ ok: true });
+    expect(read({ op: 'check', ok: true, offer: { id: ID, ...lot, fee: 700, left: -1, cost: 'x' } })?.offer).toEqual({ id: ID, ...read_, own: false, fee: 700 });
+    // (Which part it is and how many there were before say something only together.)
+    for (const over of [{ coin: ID }, { after: 0 }, { coin: 7, after: 0 }, { coin: ID, after: -1 }]) expect([over, read({ op: 'take', ok: true, sent: { ...give, fee: 700, ...over } })?.sent]).toEqual([over, { ...give, fee: 700 }]);
   });
 
   it('is left out where a part of it is something else, and never half read', () => {
