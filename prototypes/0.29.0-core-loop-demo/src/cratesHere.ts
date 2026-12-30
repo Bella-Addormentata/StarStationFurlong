@@ -36,6 +36,7 @@ import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { boxesInMachines } from './knittingDoc';
+import { rollsOnBenches } from './sewingDoc';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { boxesInWork, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
@@ -422,7 +423,7 @@ export const isRug = (id: string): boolean => readAllFurniture().get(id)?.kind =
  *  something is being made in is at the bench.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
   !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || managesIt(crate) || editsRoom)
-  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && (editsRoom || !isRug(crate.id));
+  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && !rollsOnBenches().has(crate.id) && (editsRoom || !isRug(crate.id));
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

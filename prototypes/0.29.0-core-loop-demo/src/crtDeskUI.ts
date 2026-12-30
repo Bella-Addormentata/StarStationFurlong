@@ -70,6 +70,7 @@ import { mountCrtBuild, paintBuildOnTube, type BuildDesk, type CrtBuildApp } fro
 import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp';
 import { mountCrtMarket, paintMarketOnTube, type CrtMarketApp } from './crtMarketApp';
 import { mountCrtKnit, paintKnitOnTube, type CrtKnitApp } from './crtKnitApp';
+import { mountCrtSew, paintSewOnTube, type CrtSewApp } from './crtSewApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, standsAt, wrongStoreText, type DeskItem, type SmallMonitor } from './deskItems';
@@ -701,6 +702,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintKnitOnTube);
       return;
     }
+    if (a.id === 'sew' && sewApp) {
+      deps.handle?.setApp(app, paintSewOnTube);
+      return;
+    }
     if (a.id === 'settings' && settingsApp) {
       deps.handle?.setApp(app, paintSettingsOnTube);
       return;
@@ -713,7 +718,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'market' ? paintMarketOnTube : a.id === 'knit' ? paintKnitOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'market' ? paintMarketOnTube : a.id === 'knit' ? paintKnitOnTube : a.id === 'sew' ? paintSewOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
@@ -751,6 +756,12 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         localPoint: glassLocal,
         onPicture: () => { if (app === 'knit') deps.handle?.setApp('knit', paintKnitOnTube); },
       });
+    } else if (a.id === 'sew') {
+      content.classList.remove('slot');
+      sewApp = mountCrtSew(content, {
+        localPoint: glassLocal,
+        onPicture: () => { if (app === 'sew') deps.handle?.setApp('sew', paintSewOnTube); },
+      });
     } else if (a.id === 'settings') {
       content.classList.remove('slot');
       settingsApp = mountCrtSettings(content, {
@@ -776,6 +787,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     marketApp = null;
     knitApp?.unmount();
     knitApp = null;
+    sewApp?.unmount();
+    sewApp = null;
     chatApp?.unmount();
     chatApp = null;
     settingsApp?.unmount();
@@ -826,8 +839,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       if (gamesApp?.escape()) return;
       // A page of MARKET goes back to its first one.
       if (marketApp?.escape()) return;
-      // A line being drawn in KNIT-CAD, or its list, goes first.
-      if (knitApp?.escape()) return;
+      // A line being drawn in KNIT-CAD, a piece being moved in SEW-CAD, or a list there, goes first.
+      if (knitApp?.escape() || sewApp?.escape()) return;
       // An option's page in SETTINGS goes back to the icons first.
       if (settingsApp?.escape()) return;
       pick('phone');
@@ -1351,6 +1364,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   /** MARKET, while it is up. */
   let marketApp: CrtMarketApp | null = null;
   let knitApp: CrtKnitApp | null = null;
+  let sewApp: CrtSewApp | null = null;
   /** SETTINGS, while it is up, and the bar's gear that opens it. */
   let settingsApp: CrtSettingsApp | null = null;
   let gearBtn: HTMLButtonElement | null = null;

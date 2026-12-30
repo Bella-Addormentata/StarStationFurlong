@@ -26,6 +26,10 @@ import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
 import { crates, subscribeCrates } from './cratesDoc';
+import { change, clothes, inHand, pack, putOnFromHand, type Clothing } from './closetHere';
+import { closetPart, notOnWords } from './closetPanel';
+import type { Garment } from './garment';
+import { garmentPicture } from './garmentPicture';
 import { isRug, mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, outRefusal, owesLine } from './cratePanel';
@@ -99,6 +103,9 @@ export interface PackPage {
    *  rooms, in words. */
   waits: readonly Waiting[];
   elsewhere: readonly string[];
+  /** 🧵 Their clothes, and the one that is in their arms in its box. */
+  clothes: readonly Clothing[];
+  hand: Garment | null;
   /** 📈 How many pieces they made, of each skill. */
   pieces: Pieces;
   /** The player's key. */
@@ -249,6 +256,7 @@ export function packPageHtml(page: PackPage): string {
     panelButton('🛢️ PUT A GAS CAN DOWN HERE', 'can'),
     refused ? panelLine(refused, PANEL_BAD) : panelLine(`A crate holds ${CRATE_LIMIT} units of ore, ice and building materials. A gas can holds ${CAN_HOLDS}, out of a module’s tanks. Fill either for yourself or for a friend: you say who can open it.`),
     ...page.along.map((words) => panelLine(esc(words), 'color:#f5c518;')),
+    closetPart(page.clothes, page.hand, garmentPicture),
     skillsPart(page),
     here.length > 0 ? panelTitle(`CRATES IN THIS ROOM · ${here.length}`) : '',
     ...here.filter((crate) => !shut.includes(crate)).map((crate) => crateCard(crate, page)),
@@ -320,7 +328,7 @@ function page(): PackPage {
     pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -342,6 +350,14 @@ async function press(what: string): Promise<void> {
   }
   else if (verb === 'wait') {
     const why = await fetchWaiting(Number(of));
+    if (why) refused = staysWords(why);
+  }
+  else if (what === 'bare' || verb === 'wear') {
+    const why = what === 'wear:hand' ? await putOnFromHand() : await change(what === 'bare' ? null : of) ? null : 'unsaved';
+    if (why) refused = notOnWords(why);
+  }
+  else if (verb === 'box') {
+    const why = await pack(of);
     if (why) refused = staysWords(why);
   }
   else if (verb === 'to') to = of;

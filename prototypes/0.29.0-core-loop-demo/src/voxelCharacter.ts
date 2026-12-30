@@ -55,6 +55,9 @@
 import * as THREE from 'three';
 import type { PackLook } from './backpack';
 import { Backpack } from './backpackBuild';
+import { Clothes } from './clothesBuild';
+import { ARM, DEEP, PEAR, PEAR_STEPS, bowed } from './foxTorso';
+import type { Garment } from './garment';
 import { tintFur, type OutfitDef, type PaletteRole, type AccessoryKind } from './outfits';
 
 /** 📞 A face from a call (callCore.ts FacePose's drawn part): head angles in
@@ -1235,20 +1238,10 @@ export class VoxelCharacter {
     // body isn't a perfect ball from the side (sheet side view).
     // Bottom two points make the sheet's belly-to-crotch S-tuck (the
     // underside curls in before meeting the legs, not a flat cap).
-    const pearCtrl: THREE.Vector2[] = [
-      new THREE.Vector2(0.000, -0.445),
-      new THREE.Vector2(0.130, -0.425),
-      new THREE.Vector2(0.240, -0.38),
-      new THREE.Vector2(0.400, -0.24),
-      new THREE.Vector2(0.455, -0.06),
-      new THREE.Vector2(0.430,  0.10),
-      new THREE.Vector2(0.345,  0.24),
-      new THREE.Vector2(0.240,  0.33),
-      new THREE.Vector2(0.000,  0.38),
-    ];
-    const pearPts = new THREE.SplineCurve(pearCtrl).getPoints(36);
+    // (foxTorso.ts has these, as clothes are cut to them.)
+    const pearPts = new THREE.SplineCurve(PEAR.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(PEAR_STEPS);
     const torsoGeo = new THREE.LatheGeometry(pearPts, 48);
-    torsoGeo.scale(1.0, 1.0, 0.82);
+    torsoGeo.scale(1.0, 1.0, DEEP);
     // BELLY-FORWARD ASYMMETRY + BACK-S (sheet side view): the belly bows
     // clearly forward (+6% depth) while the back is NOT one flat line —
     // it's an S: flat across the shoulder-blades (−13%), easing into a
@@ -1258,13 +1251,7 @@ export class VoxelCharacter {
     {
       const tp = torsoGeo.attributes.position;
       for (let i = 0; i < tp.count; i++) {
-        const y = tp.getY(i);
-        const z = tp.getZ(i);
-        const rump = Math.min(1, Math.max(0, (-y - 0.05) / 0.25));
-        const backF = 0.87 + 0.10 * rump;
-        const s = Math.min(1, Math.max(0, (z + 0.06) / 0.12));
-        const blend = s * s * (3 - 2 * s);
-        tp.setZ(i, z * (backF + (1.06 - backF) * blend));
+        tp.setZ(i, bowed(tp.getY(i), tp.getZ(i)));
       }
       torsoGeo.computeVertexNormals();
     }
@@ -1279,6 +1266,7 @@ export class VoxelCharacter {
     const bib = new THREE.Mesh(bibGeo, creamMat);
     bib.position.set(0, 0.30, 0.14);   // snug against the chest, not floating
     addWithOutline(this.chest, bib, 0.022);
+    this.bib.push(...this.chest.children.slice(-2));
 
     // A tight fan hanging off the mound — the sheet's tuft is one fluffy
     // triangular MASS, so the teardrops overlap instead of ringing like a
@@ -1297,6 +1285,7 @@ export class VoxelCharacter {
       // Point DOWN-and-forward with a per-spike sideways splay
       spike.rotation.set(Math.PI * 0.88, 0, rz);
       addWithOutline(this.chest, spike, 0.020);
+      this.tufts.push(...this.chest.children.slice(-2));
     }
 
     // Second (upper) bib row — the sheet layers the chest tuft in TWO
@@ -1313,6 +1302,7 @@ export class VoxelCharacter {
       lock.position.set(x, y, z);
       lock.rotation.set(Math.PI * 0.86, 0, rz);
       this.chest.add(lock);
+      this.bib.push(lock);
     }
 
     // Rump fluff — the sheet's back view shows a fur burst where the tail
@@ -1332,6 +1322,7 @@ export class VoxelCharacter {
       // was misread as a tail-tube artifact three fixes running.
       lock.rotation.set(-Math.PI * 0.82, 0, rz);
       this.chest.add(lock);
+      this.tufts.push(lock);
     }
 
     // Hip tufts — small locks flicking down-and-out where the belly meets
@@ -1341,6 +1332,7 @@ export class VoxelCharacter {
       hip.position.set(hs * 0.40, -0.24, 0.02);
       hip.rotation.z = -hs * 2.5;   // tip points down-and-out
       this.chest.add(hip);          // no shell — halo risk (see rump note)
+      this.tufts.push(hip);
     }
 
     // Nape ruff — the sheet's BACK view shows a fur collar where the head
@@ -1358,6 +1350,7 @@ export class VoxelCharacter {
       // Drape DOWN-and-back over the shoulder blades
       lock.rotation.set(-2.55, 0, rz);
       this.chest.add(lock);         // no shell — halo risk (see rump note)
+      this.tufts.push(lock);
     }
 
     // Outfit roles: torso shell = fur; chest bib + spikes = cream.
@@ -1387,17 +1380,17 @@ export class VoxelCharacter {
       const armRadii: number[] = [];
       for (let i = 0; i < ARM_RINGS; i++) {
         const t = i / (ARM_RINGS - 1);
-        armSpine.push([0.42 * t, 0.038 * Math.sin(Math.PI * t)]);
-        armRadii.push(0.135 - 0.023 * t);
+        armSpine.push([ARM.long * t, ARM.bow * Math.sin(Math.PI * t)]);
+        armRadii.push(ARM.thick[0] + (ARM.thick[1] - ARM.thick[0]) * t);
       }
       const armGeo = flameTubeGeo(armSpine, armRadii, 24, 1.0, undefined, 0.6);
       armGeo.rotateZ(Math.PI);                 // +Y spine → hangs down -Y
       armGeo.rotateY(side * Math.PI * 0.5);    // elbow bow → outward ±X
       const arm = new THREE.Mesh(armGeo, furMat);
       addWithOutline(group, arm, 0.024);
-      const shoulderGeo = new THREE.SphereGeometry(0.135, 24, 18);
+      const shoulderGeo = new THREE.SphereGeometry(ARM.shoulder.r, 24, 18);
       const shoulder = new THREE.Mesh(shoulderGeo, furMat);
-      shoulder.position.y = -0.02;
+      shoulder.position.y = ARM.shoulder.y;
       group.add(shoulder);
 
       // Mitten paw — a sculpted SCOOP, not a plain ball: narrower at the
@@ -2156,6 +2149,32 @@ export class VoxelCharacter {
     }
   }
 
+  /** 🧵 The fur on its body that stands off so far that it would stick out of clothes. */
+  private readonly tufts: THREE.Object3D[] = [];
+  /** And what is under its chin, which looks out of anything but a collar that stands up. */
+  private readonly bib: THREE.Object3D[] = [];
+  /** 🧵 What it wears, if anything. */
+  private clothes: Clothes | null = null;
+
+  /** It wears this from now on, or nothing (garment.ts). It has nothing on in the clone vat, where its shape is held. */
+  public wearClothes(garment: Garment | null): void {
+    this.clothes?.dispose();
+    this.clothes = garment && new Clothes(garment, GRAD, OUTLINE_MAT);
+    if (this.clothes) {
+      this.torso.add(this.clothes.body);
+      this.leftArm.add(this.clothes.sleeves[0]);
+      this.rightArm.add(this.clothes.sleeves[1]);
+    }
+    this.showClothes();
+  }
+
+  private showClothes(): void {
+    const on = this.clothes !== null && !this.sizeHeld;
+    this.clothes?.show(on, this.currentState === 'idle' || this.currentState === 'walk');
+    for (const tuft of this.tufts) tuft.visible = !on;
+    for (const part of this.bib) part.visible = !(on && this.clothes!.high);
+  }
+
   /** 🎒 The backpack on its back, while there is one. */
   private backpack: Backpack | null = null;
 
@@ -2396,6 +2415,7 @@ export class VoxelCharacter {
       this.rightArm.rotation.z = this.armHung - bite.raise * (this.armHung + 0.48);
     }
     this.stepHold(armsWere, delta);
+    if (this.clothes) this.showClothes();
     if (this.backpack) this.backpack.group.visible = !this.sizeHeld && (this.currentState === 'idle' || this.currentState === 'walk');
 
     // Face expression — blink + smile. Asleep ⇒ eyes held fully closed (the

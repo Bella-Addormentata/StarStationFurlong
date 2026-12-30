@@ -11,6 +11,7 @@ import { jackInHand } from './armsHere';
 import type { Around, Stays } from './armsHere';
 import { repairBox, takeApartBox, toRepair, unpack, whyShut } from './benchHere';
 import { repairRefusal, unpackRefusal } from './benchPanel';
+import { notOnWords } from './closetPanel';
 import { CARGO } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
@@ -21,6 +22,7 @@ import type { AtCrate, FindSpot } from './cratesHere';
 import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import { sendingAt } from './deliverUI';
+import type { NotOn } from './closetHere';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
@@ -52,6 +54,8 @@ export interface CrateUIDeps {
   /** 🛠️ What the room lets them unpack, and that they did: what stands there now. */
   around: Pick<Around, 'editsRoom' | 'barred'>;
   unpacked(kind: string): void;
+  /** 🧵 They put on the garment that is in it. Why they can't, or null once they have it on. */
+  putOn(still: () => boolean): Promise<NotOn | null>;
 }
 
 /** What the player moves with a panel's buttons, at a crate, 🗄️ a drawer (drawerUI.ts) or 🧰 a
@@ -101,7 +105,7 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
   };
 }
 
-export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp, around, unpacked }: CrateUIDeps): DeviceUI {
+export function createCrateUI({ itemId, left, people, stops, find, editsRoom, stays, pickUp, around, unpacked, putOn }: CrateUIDeps): DeviceUI {
   /** 🛠️ Why nothing came of unpacking what is in it, that they pressed once to take it apart, 📈 that they
    *  repaired it, and that they left. */
   let [shut, sure, whole, gone] = ['', false, false, false];
@@ -134,6 +138,11 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
         const done = await unpack(itemId, find, around, () => !gone);
         if (typeof done !== 'string') unpacked(done.kind);
         else shut = unpackRefusal(done);
+        return;
+      }
+      if (what === 'wear') {
+        const why = await putOn(() => !gone);
+        shut = why ? notOnWords(why) : '';
         return;
       }
       if (what === 'repair') {

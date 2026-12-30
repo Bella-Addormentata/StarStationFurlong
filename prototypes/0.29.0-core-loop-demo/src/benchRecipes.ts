@@ -14,6 +14,7 @@
  */
 
 import type { FurnitureKind } from './furniture';
+import { GARMENT } from './garment';
 import { FABRIC } from './knit';
 import { MATERIALS, addMaterialsTo, anyMaterials, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
 
@@ -44,6 +45,7 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'cargo-rack', name: 'a cargo rack', icon: '🏬', does: 'Holds crates and gas cans, one above the other.', needs: of(4, 0, 0, 0), hours: 2, at: ['workbench'], level: 0, teaches: 30 },
   { makes: 'workbench', name: 'a workbench', icon: '🛠️', does: 'Makes machines out of building materials.', needs: of(4, 2, 0, 0), hours: 4, at: ['workbench', 'workshop'], level: 0, teaches: 40 },
   { makes: 'knitting-machine', name: 'a knitting machine', icon: '🧶', does: 'Knits fabric out of cotton, after a pattern of yours.', needs: of(2, 2, 0, 3), hours: 5, at: ['workbench'], level: 20, teaches: 60 },
+  { makes: 'sewing-bench', name: 'a sewing bench', icon: '✂️', does: 'Fabric is cut there and sewn into clothes.', needs: of(3, 1, 0, 1), hours: 3, at: ['workbench'], level: 0, teaches: 40 },
   { makes: 'charging-dock', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'], level: 0, teaches: 50 },
   { makes: 'ore-cutter', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
   { makes: 'workshop', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'], level: 50, teaches: 100 },
@@ -53,7 +55,7 @@ export const recipesAt = (bench: BenchKind): BenchRecipe[] => BENCH_RECIPES.filt
 export const recipeFor = (kind: string): BenchRecipe | undefined => BENCH_RECIPES.find(({ makes }) => makes === kind);
 
 /** What is in a box, in words. (A later game may make other things, which this one can't unpack.) */
-export const boxedName = (kind: string): string => (kind === FABRIC ? 'a roll of fabric' : recipeFor(kind)?.name ?? 'a machine');
+export const boxedName = (kind: string): string => (kind === FABRIC ? 'a roll of fabric' : kind === GARMENT ? 'a garment' : recipeFor(kind)?.name ?? 'a machine');
 
 /** Units of a crate that all of it takes. */
 export const unitsOfParts = (parts: Materials): number => MATERIALS.reduce((sum, { kind }) => sum + parts[kind], 0);
