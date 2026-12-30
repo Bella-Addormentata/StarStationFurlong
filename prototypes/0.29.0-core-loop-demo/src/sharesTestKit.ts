@@ -1,0 +1,281 @@
+/**
+ * 🧪⛓️ For the tests of companies whose shares are on Chia: a chain, and a node on it for each wallet, which answers as
+ * the real one does (ssf-p2p-node/src/chia_shares/desk.rs). No app code imports it.
+ */
+
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import type { Company } from './companyBook';
+import { UNITS, markBytes, nameOf, type Answer, type Answers, type Question } from './companyOnChia';
+import type { Line } from './companyLines';
+import { verifyIdentity } from './keypair';
+import { payloadOf } from './payTestKit';
+import type { SharesAsk, SharesLane } from './shares';
+
+const NET = 'testnet11';
+const hashOf = (...of: unknown[]): string => bytesToHex(sha256(utf8ToBytes(of.join('|'))));
+
+/** What a wallet's key is, and where its coins lie. */
+const keyOf = (wallet: string): string => (hashOf('key', wallet) + hashOf('more', wallet)).slice(0, 96);
+const homeOfKey = (key: string): string => hashOf('home', key);
+export const homeOf = (wallet: string): string => homeOfKey(keyOf(wallet));
+const addressOf = (home: string): string => `txch1${home}`;
+const wordOf = (key: string, company: string, who: string): string => [1, 2, 3].map((part) => hashOf(part, key, company, who)).join('');
+/** This wallet's word that `who` speaks for the shares of `company` in it. */
+export const proofOf = (wallet: string, company: string, who: string): { net: string; key: string; word: string } => ({ net: NET, key: keyOf(wallet), word: wordOf(keyOf(wallet), company, who) });
+
+const [MARK_FEE, SEND_FEE] = [200_000_000, 300_000_000];
+/** So many blocks after it was sent something has run out. */
+const GOOD_FOR = 64;
+
+/** A tiny coin that names a line of a company's book. */
+interface Left {
+  height: number;
+  at: number;
+  company: string;
+  line: string;
+  sig: string;
+  /** The address of the wallet that left it. */
+  from: string;
+  /** …with shares, under this name, for these addresses. */
+  made?: { asset: string; code: string; hands: string };
+}
+interface Waits {
+  wallet: string;
+  what: string;
+  until: number;
+  lands: () => void;
+}
+type Reply = Record<string, unknown> & { ok: boolean };
+const no = (why: string, error: string, more: object = {}): Reply => ({ ok: false, why, error, ...more });
+const handsText = (hands: readonly { to: string; shares: number }[]): string => hands.map(({ to, shares }) => `${to}:${shares}`).sort().join();
+
+export class SharesChain {
+  height = 1_000;
+  /** The time in the last block. */
+  at = 0;
+  /** What each wallet holds, in mojos: a whole coin where nothing is said. */
+  readonly has = new Map<string, number>();
+  /** What the nodes were asked, in order. */
+  readonly asked: { wallet: string; ask: SharesAsk }[] = [];
+  /** What a node says to the next requests of this kind, in place of its answer; null: nothing. */
+  readonly instead = new Map<SharesAsk['op'], (object | null)[]>();
+  /** What was sent, and is in no block yet. */
+  waits: Waits[] = [];
+  /** All marks, in the order of their blocks. */
+  readonly left: Left[] = [];
+  private readonly moves: { height: number; asset: string; from: string; to: string; units: number }[] = [];
+  private coins = 0;
+
+  /** `isSigned`: another way to look at a player's signature. */
+  constructor(private readonly now: () => number = Date.now, private readonly isSigned: (by: string, bytes: Uint8Array, sig: string) => boolean = verifyIdentity) {}
+
+  /** So many more blocks. What was sent is in the first of them. */
+  block(blocks = 1): void {
+    for (let nth = 0; nth < blocks; nth += 1) {
+      this.height += 1;
+      this.at = this.now();
+      const landing = this.waits.filter(({ until }) => this.height <= until);
+      this.waits = [];
+      for (const { lands } of landing) lands();
+    }
+  }
+  /** Nothing of this kind ever arrives. */
+  lose(what = ''): void {
+    this.waits = this.waits.filter((one) => what && !one.what.startsWith(what));
+  }
+
+  /** How many units lie at this address, after that block. */
+  held(asset: string, home: string, at = this.height): number {
+    return this.moves.reduce((sum, move) => (move.asset !== asset || move.height > at ? sum : sum + (move.to === home ? move.units : 0) - (move.from === home ? move.units : 0)), 0);
+  }
+  /** Units go from one wallet to another one, in the next block. (An offer that somebody took does that too.) */
+  move(asset: string, from: string, to: string, units: number): void {
+    this.waits.push({
+      wallet: from, what: `move ${asset}`, until: this.height + GOOD_FOR,
+      lands: () => {
+        if (this.held(asset, homeOf(from)) >= units) this.moves.push({ height: this.height, asset, from: homeOf(from), to: homeOf(to), units });
+      },
+    });
+  }
+
+  /** The way to the node that has this wallet. ('' for a node without one.) */
+  lane(wallet: string): SharesLane {
+    return async (ask) => {
+      const [says, ...more] = this.instead.get(ask.op) ?? [];
+      if (says !== undefined) {
+        this.asked.push({ wallet, ask });
+        this.instead.set(ask.op, more);
+        return says && payloadOf({ op: ask.op, net: NET, ...says });
+      }
+      return payloadOf({ op: ask.op, net: NET, ...this.answer(wallet, ask) });
+    };
+  }
+
+  answer(wallet: string, ask: SharesAsk): Reply {
+    this.asked.push({ wallet, ask });
+    const mine = ['check', 'found', 'have', 'weigh', 'send', 'ready', 'decide', 'prove'].includes(ask.op);
+    if (mine && !wallet) return no('off', 'this node has no wallet');
+    const home = homeOf(wallet);
+    switch (ask.op) {
+      case 'check':
+      case 'found': {
+        const { company, line, by, sig, code, hands } = ask;
+        const bad = this.badPlan(ask);
+        if (bad) return bad;
+        if (!this.isSigned(by, markBytes(NET, company, line), sig)) return no('refused', 'the player has not signed it');
+        if (this.founding(ask)) return no('refused', 'the shares of this company are made already');
+        if (this.first(code)) return no('taken', `another company's shares go by the name ${code} already`);
+        if (this.waits.some((one) => one.wallet === wallet && one.what === `found ${company}`)) return no('busy', 'the shares of this company are being made already');
+        const fee = 400_000_000 + 20_000_000 * hands.reduce((sum, { shares }) => sum + Math.ceil(Math.log2(shares + 1)), 0);
+        const cost = { fee, total: fee + 100_000 + 3 };
+        const pays = this.pay(wallet, cost.total, ask.op === 'found' ? ask.fee : undefined, fee);
+        if (pays) return pays;
+        if (ask.op === 'check') return { ok: true, cost };
+        const asset = hashOf('asset', wallet, this.coins += 1);
+        this.waits.push({
+          wallet, what: `found ${company}`, until: this.height + GOOD_FOR,
+          lands: () => {
+            this.left.push({ height: this.height, at: this.at, company, line, sig, from: home, made: { asset, code, hands: handsText(hands) } });
+            for (const { to, shares } of hands) this.moves.push({ height: this.height, asset, from: '', to, units: shares * UNITS });
+          },
+        });
+        return { ok: true, sent: { asset, amount: 100 * UNITS, fee } };
+      }
+      case 'founded': {
+        const bad = this.badPlan(ask);
+        return bad ?? { ok: true, height: this.height, founding: this.founded(this.founding(ask)), first: this.founded(this.first(ask.code)) };
+      }
+      case 'code':
+        return /^[A-Z]{3,5}$/.test(ask.code) && ask.code !== 'BEAM' ? { ok: true, height: this.height, first: this.founded(this.first(ask.code)) } : no('refused', 'a short name is three to five letters, A to Z, and none that goods or coins have');
+      case 'have':
+        return { ok: true, home, address: addressOf(home), have: ask.assets.map((asset) => ({ units: this.held(asset, home), free: this.held(asset, home) })) };
+      case 'held':
+        return { ok: true, height: ask.at ?? this.height, held: ask.homes.map((one) => this.held(ask.asset, one, ask.at)) };
+      case 'weigh':
+      case 'send': {
+        const { asset, amount } = ask;
+        const to = ask.to.replace(/^txch1/, '');
+        if (!/^[0-9a-f]{64}$/.test(to)) return no('refused', `${JSON.stringify(ask.to)} is no address on testnet11`);
+        if (to === home) return no('refused', "that is this wallet's own address");
+        const has = this.held(asset, home);
+        if (!has) return no('empty', 'your wallet holds none of these units');
+        if (has < amount) return no('short', `your wallet can hand over ${has} of these units right now`, { reach: has });
+        const pays = this.pay(wallet, SEND_FEE, ask.op === 'send' ? ask.fee : undefined, SEND_FEE);
+        if (pays) return pays;
+        if (ask.op === 'weigh') return { ok: true, cost: { fee: SEND_FEE, total: SEND_FEE } };
+        this.waits.push({
+          wallet, what: `send ${asset}`, until: this.height + GOOD_FOR,
+          lands: () => {
+            if (this.held(asset, home) >= amount) this.moves.push({ height: this.height, asset, from: home, to, units: amount });
+          },
+        });
+        return { ok: true, sent: { asset, amount, fee: SEND_FEE } };
+      }
+      case 'ready':
+      case 'decide': {
+        const { company, line, by, sig, asset } = ask;
+        if (!this.isSigned(by, markBytes(NET, company, line), sig)) return no('refused', 'the player has not signed it');
+        if (this.decision(ask)) return no('refused', 'this is decided already');
+        if (this.waits.some((one) => one.wallet === wallet && one.what === `decide ${line}`)) return no('busy', 'this is being decided already');
+        if (this.held(asset, home) < UNITS) return no('refused', 'only a wallet with a share in it can say that');
+        const cost = { fee: MARK_FEE, total: MARK_FEE + 3 };
+        const pays = this.pay(wallet, cost.total, ask.op === 'decide' ? ask.fee : undefined, MARK_FEE);
+        if (pays) return pays;
+        if (ask.op === 'decide') this.waits.push({ wallet, what: `decide ${line}`, until: this.height + GOOD_FOR, lands: () => void this.left.push({ height: this.height, at: this.at, company, line, sig, from: home }) });
+        return { ok: true, cost };
+      }
+      case 'decided': {
+        const there = this.decision(ask);
+        return { ok: true, height: this.height, ...(there && { mark: this.marked(there, ask.asset), held: ask.homes.map((one) => this.held(ask.asset, one, there.height)) }) };
+      }
+      case 'marks': {
+        const all = this.left.filter((one) => one.company === ask.company && (one.made ? this.isBy(one, ask.by) : ask.asset !== undefined && this.held(ask.asset, one.from, one.height) >= UNITS));
+        const each = all.filter((one, i) => all.findIndex(({ line, made }) => line === one.line && !made === !one.made) === i);
+        return { ok: true, height: this.height, marks: each.map((one) => this.marked(one, ask.asset)) };
+      }
+      case 'prove':
+        return { ok: true, proof: { key: keyOf(wallet), sig: wordOf(keyOf(wallet), ask.company, ask.who), to: home } };
+      case 'proven':
+        return { ok: true, proven: ask.claims.map(({ who, key, sig }) => (sig === wordOf(key, ask.company, who) ? homeOfKey(key) : null)) };
+    }
+  }
+
+  /** A mark that somebody left without this game: any wallet, any line. */
+  leave(mark: Omit<Left, 'height' | 'at'>): void {
+    this.waits.push({ wallet: '', what: 'leave', until: this.height + GOOD_FOR, lands: () => void this.left.push({ ...mark, height: this.height, at: this.at }) });
+  }
+
+  private isBy = ({ company, line, sig }: Left, by: string): boolean => this.isSigned(by, markBytes(NET, company, line), sig);
+  private badPlan({ code, hands }: { code: string; hands: readonly { to: string; shares: number }[] }): Reply | null {
+    if (!/^[A-Z]{3,5}$/.test(code)) return no('refused', 'a short name is three to five letters, A to Z, and none that goods or coins have');
+    if (new Set(hands.map(({ to }) => to)).size < hands.length) return no('refused', 'every address is named once');
+    return hands.reduce((sum, { shares }) => sum + shares, 0) === 100 && hands.every(({ shares }) => shares >= 1) ? null : no('refused', 'all 100 shares go to somebody, and no more than those');
+  }
+  /** Takes it out of the wallet, unless it is only asked what it costs. */
+  private pay(wallet: string, total: number, shown: number | undefined, fee: number): Reply | null {
+    const has = this.has.get(wallet) ?? 1e12;
+    if (!has) return no('empty', 'the wallet is empty');
+    if (has < total) return no('short', `this takes one coin of ${total} mojos`, { reach: has });
+    if (shown === undefined) return null;
+    if (fee > shown) return no('other', `the network takes ${fee} mojos for it, more than you were shown`);
+    this.has.set(wallet, has - total);
+    return null;
+  }
+  private founding({ company, line, by, code, hands }: { company: string; line: string; by: string; code: string; hands: readonly { to: string; shares: number }[] }): Left | undefined {
+    return this.left.find((one) => one.company === company && one.line === line && one.made?.code === code && one.made.hands === handsText(hands) && this.isBy(one, by));
+  }
+  private first = (code: string): Left | undefined => this.left.find(({ made }) => made?.code === code);
+  private founded = (one: Left | undefined): object | undefined => one && { asset: one.made!.asset, height: one.height, at: Math.floor(one.at / 1000) };
+  private decision = ({ company, line, by, asset }: { company: string; line: string; by: string; asset: string }): Left | undefined =>
+    this.left.find((one) => one.company === company && one.line === line && !one.made && this.isBy(one, by) && this.held(asset, one.from, one.height) >= UNITS);
+  private marked = ({ line, height, at, from, made }: Left, asset?: string): object =>
+    ({ line, height, at: Math.floor(at / 1000), from, units: asset ? this.held(asset, from, height) : 0, ...(made && { asset: made.asset }) });
+}
+
+/** All that a game would know of Chia after it asked for everything there is to ask: what companyChain.ts comes to in the
+ *  end, by a way of its own. `read`: reads the book by these answers. */
+export function allAnswers(chain: SharesChain, co: string, lines: ReadonlyMap<string, Line>, now: number, read: (answers: Answers) => Company, wallet = ''): Answers {
+  const said = new Map<string, Answer[Question['op']]>();
+  let answers: Answers = { net: NET, said };
+  const seconds = (of: object | undefined): { height: number; at: number } & Record<string, unknown> => ({ ...(of as { height: number; at: number }), at: (of as { at: number }).at * 1000 });
+  for (let round = 0; round < 1_000; round += 1) {
+    const { chia, founder, asked, moving, unread } = read(answers);
+    const asset = chia?.asset;
+    if ((chia || unread || moving?.moved) && (!answers.marks || answers.marks.asset !== asset)) {
+      const { marks } = chain.answer(wallet, { op: 'marks', company: co, by: founder, ...(asset && { asset }) }) as unknown as { marks: object[] };
+      const all = marks.map((one) => seconds(one) as unknown as { line: string; height: number; at: number; asset?: string });
+      answers = { ...answers, marks: { all: all.map(({ line, height, at, asset: made }) => ({ line, height, at, ...(made && { asset: made }) })), more: false, height: chain.height, at: now, ...(asset && { asset }) } };
+      continue;
+    }
+    const homes = chia?.wallets.map(({ home }) => home) ?? [];
+    const open = asked.filter((question) => !said.has(nameOf(question)));
+    if (chia && (answers.held?.asset !== asset || homes.some((home) => !answers.held!.units.has(home)))) {
+      answers = { ...answers, held: { asset: chia.asset, units: new Map(homes.map((home) => [home, chain.held(chia.asset, home)])), height: chain.height, at: now } };
+      continue;
+    }
+    if (!open.length) return answers;
+    for (const question of open) said.set(nameOf(question), answerTo(chain, co, founder, lines, question));
+  }
+  throw new Error('there is no end to what it asks');
+}
+function answerTo(chain: SharesChain, company: string, by: string, lines: ReadonlyMap<string, Line>, question: Question): Answer[Question['op']] {
+  switch (question.op) {
+    case 'proven': {
+      const line = lines.get(question.line)!;
+      if (line.k !== 'goes' && line.k !== 'speaks') return null;
+      return (chain.answer('', { op: 'proven', company, claims: [{ who: line.by, key: line.key, sig: line.word }] }).proven as (string | null)[])[0];
+    }
+    case 'founded': {
+      const { line, code, hands } = question;
+      const { founding, first } = chain.answer('', { op: 'founded', company, line, by, code, hands: hands.map(([to, shares]) => ({ to, shares })) }) as unknown as { founding?: { asset: string; height: number; at: number }; first?: { asset: string } };
+      return founding ? { ...founding, at: founding.at * 1000, isFirst: first?.asset === founding.asset } : null;
+    }
+    case 'held':
+      return chain.held(question.asset, question.home, question.height);
+    case 'decided': {
+      const { mark, held } = chain.answer('', { op: 'decided', company, line: question.line, by: question.by, asset: question.asset, homes: question.homes }) as unknown as { mark?: { height: number; at: number }; held: number[] };
+      return mark ? { height: mark.height, at: mark.at * 1000, units: held.reduce((sum, units) => sum + units, 0) } : null;
+    }
+  }
+}

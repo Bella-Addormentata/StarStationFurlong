@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASKED_FOR, BIDS_FOR, BIDS_LATE, CLOSED_AFTER, HIRED_AFTER, MOST_A_DAY, MOST_ASKS, MOST_BID, MOST_TURNS, NAME_MAX, SHARES, TURN,
-  asLine, askToClose, askToFire, askToHire, askToSell, bidFor, bring, byTime, companyOf, found, giveShares, isClosed, isIn, isSelling, isTheirs, isWritten, keeperOf, lend, letDo,
+  asLine, askToClose, askToFire, askToHire, askToSell, bidFor, bring, byTime, companyOf, found, giveShares, isClosed, isIn, isSelling, isTheirs, isWritten, goToChia, keeperOf, lend, letDo,
   lineBytes, lineId, managerOf, mayDo, mayTakeADay, openAsk, readBook, rightsWords, sayYes, signLine, took, turnAt, type Company, type Draft, type Line, type Written,
 } from './companyBook';
 
@@ -79,8 +79,14 @@ describe('a line', () => {
     game.write({ line: { v: 1, k: 'bid', co: game.co, by: CID, at: NOW, to: sale, as: 'Cid', units: 5 } });
     game.write(took(game.book, game.me(CID), sale, DEED));
     game.write(askToClose(game.book, game.me(ANN), ANN, 'Ann'));
+    const wallet = { net: 'testnet11', key: 'a'.repeat(96), word: 'b'.repeat(192) };
+    const goes = game.write(goToChia(game.book, game.me(ANN), 'ACME', wallet));
+    const word = { v: 1, co: game.co, by: ANN, at: NOW } as const;
+    game.write({ line: { ...word, k: 'moved', of: [goes] } });
+    game.write({ line: { ...word, k: 'speaks', as: 'Ann', ...wallet, height: 7 } });
+    game.write({ line: { ...word, k: 'done', to: vote, yes: [sale], as: [goes] } });
     const lines = [...game.heard.values()];
-    expect(new Set(lines.map(({ k }) => k)).size).toBe(12);
+    expect(new Set(lines.map(({ k }) => k)).size).toBe(16);
     for (const line of lines) {
       expect(asLine(JSON.parse(JSON.stringify(line)))).toEqual(line);
       // Each of its parts matters, but for a few that need not be there.
@@ -90,12 +96,19 @@ describe('a line', () => {
       }
     }
     const yes = lines.find(({ k }) => k === 'yes')!;
-    for (const of of [[], [[vote, 0, 3]], [[vote, 5, 4]], [[vote, 1, 101]], [[vote, 1.5, 2]], [['short', 1, 2]], [[vote, 1]], Array(101).fill([vote, 1, 1])]) expect(asLine({ ...yes, of })).toBeNull();
+    expect(asLine({ ...yes, of: [] })).not.toBeNull(); // (with shares that are on Chia)
+    for (const of of [[[vote, 0, 3]], [[vote, 5, 4]], [[vote, 1, 101]], [[vote, 1.5, 2]], [['short', 1, 2]], [[vote, 1]], Array(101).fill([vote, 1, 1]), [[vote, 3, 5], [vote, 5, 6]], [[vote, 3, 5], [vote, 1, 2]]]) expect(asLine({ ...yes, of })).toBeNull();
     const made = lines[0];
     for (const split of [[], [[ANN, 99, '']], [[ANN, 50, ''], [ANN, 50, '']], [[ANN, 100]], [['no key', 100, '']], [[ANN, 101, '']]]) expect(asLine({ ...made, split })).toBeNull();
     expect(asLine({ ...made, split: [[ANN, 60, 'Ann'], [BEN, 40, 'Ben']], was: 'vnt-1' })).not.toBeNull();
     for (const name of ['', '  ', 'x'.repeat(NAME_MAX + 1)]) expect(asLine({ ...made, name })).toBeNull();
-    const gave = lines.find(({ k }) => k === 'gave')!;
+    const [gave, gone, moved, done] = ['gave', 'goes', 'moved', 'done'].map((kind) => lines.find(({ k }) => k === kind)!);
+    for (const line of [gave, gone]) expect(asLine({ ...line, of: [] })).toBeNull();
+    for (const of of [[], [goes, goes], ['short'], Array.from({ length: 101 }, (_, i) => `${i}`.padEnd(43, 'x'))]) expect(asLine({ ...moved, of })).toBeNull();
+    expect([[], [goes, goes]].map((as) => asLine({ ...done, as }))).toEqual([null, null]);
+    expect(asLine({ ...done, yes: [] })).not.toBeNull(); // (whoever asked had enough alone)
+    for (const code of ['AC', 'ACMEEE', 'Acme', 'AC1E']) expect(asLine({ ...gone, code })).toBeNull();
+    for (const bad of [{ key: 'A'.repeat(96) }, { key: 'a'.repeat(95) }, { word: 'b'.repeat(190) }, { net: 'x'.repeat(33) }]) expect(asLine({ ...gone, ...bad })).toBeNull();
     expect(asLine({ ...gave, to: ANN })).toBeNull(); // to who has them
     expect(asLine({ ...gave, said: Array(500).fill(vote) })).toBeNull(); // as long as a book
     expect([null, 7, 'line', [], {}, { ...gave, v: 2 }, { ...gave, by: 'ann' }, { ...gave, at: -1 }].map(asLine)).toEqual(Array(8).fill(null));
@@ -202,7 +215,7 @@ describe('a manager', () => {
     const game = company([[BEN, 30], [CID, 21]]);
     game.now += 1000;
     const id = game.hire(ANN, DEE);
-    expect(game.book.asks).toEqual([{ id, k: 'hire', by: ANN, at: game.now, who: DEE, yes: expect.any(Set), needs: 51, passed: undefined, state: 'open' }]);
+    expect(game.book.asks).toEqual([{ id, k: 'hire', by: ANN, at: game.now, who: DEE, spoke: [[ANN, id]], yes: expect.any(Set), count: 49, needs: 51, passed: undefined, state: 'open' }]);
     expect(game.book.asks[0].yes.size).toBe(49);
     expect(() => game.hire(ANN, DEE)).toThrow('All of your shares have said yes to this.');
     expect(() => game.hire(DEE, DEE)).toThrow('Only shares have a vote');

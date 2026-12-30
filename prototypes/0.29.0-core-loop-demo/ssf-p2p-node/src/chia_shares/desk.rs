@@ -670,7 +670,6 @@ fn all_ids(ids: &[String], most: usize, of: &str) -> Result<Vec<Bytes32>, Refuse
     ids.iter().map(|hex_id| id(hex_id)).collect()
 }
 
-
 /// Where `to` is: a wallet's address as people pass it on (`txch1…`), or what
 /// lies behind it (hex).
 fn address(net: ChiaNet, to: &str) -> Result<Bytes32, Refused> {
