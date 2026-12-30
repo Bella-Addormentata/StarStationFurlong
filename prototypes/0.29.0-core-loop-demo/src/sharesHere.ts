@@ -13,7 +13,7 @@
  * Pinned by sharesHere.test.ts, with several games.
  */
 
-import { LEAST_FOR, MOST_LOOKED, askOffers, noOfferWords, type OfferSeen, type OfferWord } from './chiaOffers';
+import { MOST_LOOKED, askOffers, noOfferWords, type OfferSeen, type OfferWord } from './chiaOffers';
 import { isClosed, type Company } from './companyBook';
 import { companyBook, dayWords, lookFor, myCompanies, watched } from './companyBooks';
 import { sentOff } from './companyChain';
@@ -21,7 +21,7 @@ import type { Done, Move } from './companyMoves';
 import { ON_ITS_WAY, UNITS } from './companyOnChia';
 import { doubtWords } from './companyView';
 import { MAINNET, type ChiaNetwork } from './chiaNetwork';
-import { LONGEST, MOST_OPEN } from './market';
+import { MOST_OPEN } from './market';
 import { boardView, endListing, myEntries, tellBoard, wantBoard } from './marketBoard';
 import { ALONE, STOPS_A_SALE, asShares, givesUp, isSame, sharesIn, sharesOn, type ForSale, type ShareTerms } from './marketShares';
 import { LEAST_PRICE, coinsOf, paysOn } from './pay';
@@ -139,9 +139,6 @@ export function whyNotBuy(co: string, asset: string, now = Date.now()): string |
   if (before) return doubtWords(company, before);
   return isClosed(company, now) ? 'This company is closed. Its shares are good for nothing any more.' : null;
 }
-/** What else there is to say against it. */
-export const warnings = (company: Company): string[] => company.doubts.filter(({ k }) => k !== 'before').map((doubt) => doubtWords(company, doubt));
-
 /** Buy these, for what is asked. */
 export async function buy(sale: ForSale): Promise<Move> {
   const net = paysOn();
@@ -160,7 +157,8 @@ export async function buy(sale: ForSale): Promise<Move> {
   if (!isSame(sale, offer)) return { say: 'What the seller has signed is not what it says here.' };
   if (offer.own) return { say: 'These are your own. You can take them back under MINE.' };
   const { give, want, fee } = offer;
-  const against = warnings(companyBook(co)!).map((words) => ` But: ${words}`).join('');
+  const company = companyBook(co)!;
+  const against = company.doubts.map((doubt) => ` But: ${doubtWords(company, doubt)}`).join('');
   return {
     ask: `Buy ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? The network takes ${feeOf(fee, net)} on top.${against}`,
     async go(): Promise<Done> {
@@ -173,6 +171,7 @@ export async function buy(sale: ForSale): Promise<Move> {
       }
       const { until, code } = sale;
       put({ k: 'buys', at: Date.now(), word: 'open', co, company: name, code, asset, net: net.id, shares, price, text, until, ...(!sent.ok && { unheard: true as const }) });
+      if (!sent.ok) askedAt = -Infinity; // (the node may know better by now)
       sentOff(co);
       return sent.ok ? { say: 'They are on their way to your wallet. That takes some minutes.', isDone: true }
         : { say: 'Your node gave no answer. It may have bought them all the same: this page says so in some minutes.', isDone: true };
@@ -224,7 +223,8 @@ export const standingNow = (): Deal[] => deals().filter(({ k, over }) => k === '
 export const SELL_DAYS = [1, 3, 7] as const;
 const DAY = 24 * 60 * 60_000;
 
-/** Put so many shares of theirs up for sale, each for so many mojos. */
+/** Put so many shares of theirs up for sale, each for so many mojos. (What the wallet signs names its coins, and who
+ *  sells them stands beside that on the board: so they are told who can see it.) */
 export async function sell(co: string, shares: number, each: number, days: number): Promise<Move> {
   const [company, net] = [companyBook(co), paysOn()];
   if (!net) return { say: NO_NET };
@@ -232,10 +232,10 @@ export async function sell(co: string, shares: number, each: number, days: numbe
   const { name, chia: { asset, code } } = company;
   if (!Number.isInteger(shares) || shares < 1) return { say: 'Say how many, in whole shares.' };
   const price = shares * each;
-  if (!Number.isInteger(each) || !(price >= LEAST_PRICE)) return { say: `Ask for ${coinsOf(LEAST_PRICE, net)} in all at least.` };
+  if (!(price >= LEAST_PRICE)) return { say: `Ask for ${coinsOf(LEAST_PRICE, net)} in all at least.` };
   if (price > Number.MAX_SAFE_INTEGER) return { say: 'Nobody has that much.' };
   if (standingNow().length >= MOST_OPEN) return { say: `You have shares up for sale ${MOST_OPEN} times. Take some back first.` };
-  const ends = Math.floor((Date.now() + Math.min(Math.max(days * DAY, LEAST_FOR), LONGEST)) / 1000) * 1000;
+  const ends = Math.floor((Date.now() + days * DAY) / 1000) * 1000;
   const trade = { give: { asset, amount: shares * UNITS }, want: { amount: price }, ends };
   const can = await askOffers({ op: 'weigh', ...trade });
   if (!can.ok) return { say: noOfferWords(can, net, 'offer') };
@@ -245,7 +245,7 @@ export async function sell(co: string, shares: number, each: number, days: numbe
   const lies = holds > shares * UNITS ? ` ${sharesWords(holds / UNITS)} of yours lie still for that, as they are in one piece.` : '';
   const loses = givesUp(has, shares).map((needs) => (needs === ALONE ? ` With fewer than ${ALONE} you no longer appoint its managers alone.` : ` With fewer than ${STOPS_A_SALE} its modules can be sold without you.`)).join('');
   return {
-    ask: `Sell ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? Whoever pays first has them, until ${dayWords(ends)}, also while you are away.${lies}${loses}`,
+    ask: `Sell ${sharesWords(shares)} of ${name} for ${coinsOf(price, net)}? Whoever pays first has them, until ${dayWords(ends)}, also while you are away. Everybody can see which wallet is yours then, and all that it does on Chia.${lies}${loses}`,
     async go(): Promise<Done> {
       const made = await askOffers({ op: 'make', ...trade, holds });
       if (made.why === 'silent') {
@@ -283,6 +283,7 @@ export async function takeBack({ text, co, shares, company }: Deal): Promise<Mov
         return { say: noOfferWords(sent, net, 'back') };
       }
       change(text, { back: true, moving: true, ...(!sent.ok && { unheard: true as const }) });
+      if (!sent.ok) askedAt = -Infinity;
       sentOff(co);
       tidyBoard();
       return sent.ok ? { say: 'They are on their way back.', isDone: true } : { say: 'Your node gave no answer. It may have taken them back all the same: this page says so in some minutes.', isDone: true };
@@ -367,7 +368,6 @@ async function look(texts: readonly string[], now: number): Promise<boolean> {
 
 /** What the node says of the player's own. */
 function heard(texts: readonly string[], now: number): void {
-  let isNew = false;
   keep(deals().map((deal) => {
     const is = texts.includes(deal.text) && deal.over === undefined ? saw.get(deal.text)?.is : undefined;
     if (!is) return deal;
@@ -378,20 +378,18 @@ function heard(texts: readonly string[], now: number): void {
     const how = standing(after, now);
     if (how === 'way' && standing(deal, now) === 'open') sentOff(deal.co); // (what is in the wallet changes)
     if (!isOver(how)) return after;
-    isNew = true;
     sentOff(deal.co);
     tellOf(after, how);
     return { ...after, over: now };
   }));
-  if (isNew) tidyBoard(now);
 }
 
-function tellOf({ k, company, shares, price, word, back }: Deal, how: Standing): void {
+function tellOf({ k, company, shares, price, word }: Deal, how: Standing): void {
   const net = paysOn();
   const what = `${sharesWords(shares)} of ${company}`;
   if (k === 'sells') {
     if (how === 'done') news.push(`📜 Somebody bought your ${what}${net ? ` for ${coinsOf(price, net)}` : ''}. The test coins are in your wallet.`);
-    else if (how === 'ended' && !back) news.push(`📜 Nobody bought your ${what} in time. You can sell them again.`);
+    else if (how === 'ended') news.push(`📜 Nobody bought your ${what} in time. You can sell them again.`);
   } else if (how === 'done') news.push(`📜 The ${what} that you bought ${shares === 1 ? 'is' : 'are'} in your wallet. Show in VENTURES that ${shares === 1 ? 'it is' : 'they are'} yours, and you have a vote.`);
   else news.push(`📜 You did not get the ${what}${word === 'paid' ? ', as somebody else was first' : word === 'back' ? ', as the seller took them back' : ''}. You paid nothing.`);
 }
@@ -449,10 +447,12 @@ async function whoIsFirst(code: string, now: number): Promise<boolean> {
   return true;
 }
 
-/** How often the board is looked at for what is missing there, or over; and how soon the same is put there again. */
-const [TIDY_MS, AGAIN_MS] = [15_000, 10 * 60_000];
+/** How often the board is looked at for what is missing there, or over. */
+const TIDY_MS = 15_000;
 let tidiedAt = -Infinity;
-const putAt = new Map<string, number>();
+/** What was put there. (Once: the board itself puts back what gets lost. And nobody could read some of it, if it were
+ *  put there over and over.) */
+const told = new Set<string>();
 
 /** What the player sells is on the board, and nothing else of theirs. */
 function tidyBoard(now = Date.now()): void {
@@ -464,8 +464,8 @@ function tidyBoard(now = Date.now()): void {
     const there = listed.filter(({ text }) => text === deal.text);
     const how = standing(deal, now);
     if (deal.back || isOver(how)) for (const { entry } of there) endListing(entry.id, how === 'done' ? 'sold' : 'back');
-    else if (how === 'open' && !there.length && deal.until > now && isDue(putAt.get(deal.text), AGAIN_MS, now)) {
-      putAt.set(deal.text, now);
+    else if (how === 'open' && !there.length && deal.until > now && !told.has(deal.text)) {
+      told.add(deal.text);
       tellBoard(sharesIn(deal), { until: deal.until });
     }
   }
@@ -476,7 +476,7 @@ export function forgetSharesForTest(): void {
   all = null;
   saw.clear();
   firsts.clear();
-  putAt.clear();
+  told.clear();
   [stock, past] = [null, null];
   pastWanted = { asset: '', at: -Infinity };
   [trouble.stock, trouble.past] = ['', ''];

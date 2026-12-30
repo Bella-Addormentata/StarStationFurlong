@@ -45,8 +45,12 @@ describe('an entry about shares that are for sale', () => {
   });
 
   it('has names no longer than a player\'s, and on one line', () => {
-    const long = asShares(entry({ company: `Acme\n${'x'.repeat(60)}` }))!;
-    expect([long.company.length, long.company.includes('\n')]).toEqual([32, false]);
+    const company = `Acme\n${'x'.repeat(50)}`;
+    // (Also where somebody else's game wrote it, …)
+    const { company: read } = asShares(having({ company }))!;
+    // …and this one writes them so.
+    const { company: written } = sharesIn({ ...terms, company }).shares as ShareTerms;
+    for (const name of [read, written]) expect([name.length, name.includes('\n')]).toEqual([32, false]);
   });
 });
 

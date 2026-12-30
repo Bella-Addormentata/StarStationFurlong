@@ -57,7 +57,7 @@ const isAsset = (value: unknown): value is string => typeof value === 'string' &
 /** (Out of eight coins of the seller's it has some 2,100 letters.) */
 const isTradeText = (value: unknown): value is string => typeof value === 'string' && /^offer1[02-9ac-hj-np-z]{100,2900}$/.test(value);
 const isTestNet = (value: unknown): value is string => CHIA_NETWORKS.some(({ id, test }) => test && id === value);
-const isCount = (value: unknown, least: number, most: number): value is number => Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most;
+const isCount = (value: unknown, least: number, most = Infinity): value is number => Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most;
 
 const TERMS = ['co', 'company', 'code', 'asset', 'net', 'shares', 'price', 'text'] as const;
 
@@ -71,7 +71,7 @@ export function asShares(entry: Signed): ShareSale | null {
   if (!hasJust(entry.shares, TERMS)) return null;
   const { co, company, code, asset, net, shares, price, text } = entry.shares;
   if (!isId(co) || !isName(company) || !isCode(code) || !isAsset(asset) || !isTestNet(net) || !isTradeText(text)) return null;
-  if (!isCount(shares, 1, SHARES) || !isCount(price, LEAST_PRICE, Number.MAX_SAFE_INTEGER)) return null;
+  if (!isCount(shares, 1, SHARES) || !isCount(price, LEAST_PRICE)) return null;
   return { co, company: playerName(company), code, asset, net, shares, price, text, until: entry.until, who: entry.seller, name: playerName(entry.name), from: entry.from, entry: headOf(entry) };
 }
 

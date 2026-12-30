@@ -330,6 +330,7 @@ export class SharesChain {
         return { ok: true, sent: { ...give, amount: holds, fee: BACK_FEE } };
       }
       case 'look': {
+        if (ask.offers.length > 32) return no('refused', 'no more than 32 at a time');
         const all = ask.offers.length ? ask.offers.map((text) => this.offers.get(text)) : [...this.offers.values()].filter((other) => other.wallet === wallet);
         return {
           ok: true,

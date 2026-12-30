@@ -37,6 +37,7 @@ describe('an answer of the node\'s about a trade', () => {
     ];
     for (const one of bad) expect(read({ ok: true, ...one }), JSON.stringify(one)).toEqual({ ok: true });
     expect(read({ ok: true, offer: { id: ID, ...terms, own: 'yes', text: 7, fee: 'x' } })).toEqual({ ok: true, offer: { id: ID, ...trade, own: false } });
+    expect(read({ ok: true, seen: [{ id: ID, word: 'open', ...terms, moving: 'yes', got: 1, text: 7 }] })).toEqual({ ok: true, seen: [{ id: ID, word: 'open', ...trade, moving: false, got: false }] });
     for (const none of ['', 'no base64 !', payloadOf([]), payloadOf({ net: 'testnet11' }), null, 7]) expect(readOffersReply(none, TESTNET11)).toBeNull();
     expect(readOffersReply(payloadOf({ ok: true, net: 'mainnet', holds: 1 }), TESTNET11)).toEqual({ ok: false, why: 'mainnet' });
   });

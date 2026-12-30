@@ -118,9 +118,12 @@ export class Member {
   /** The page is loaded again: what is only in its memory is gone. */
   async reload(): Promise<void> {
     this.drop();
+    this.as(() => this.game.market.closeBoard());
     const { vi } = await import('vitest');
     vi.resetModules();
     this.code = await this.game.run(codeOf);
+    this.game.market = await this.game.run(() => import('./marketBoard'));
+    this.game.reload();
     this.plug();
   }
 
@@ -216,8 +219,8 @@ async function landed(chain: SharesChain, members: readonly Member[], co: string
   await allMeet(members, co);
 }
 /** The shares of a company go to Chia. These have some, and the first of them founded it. */
-export async function toChia(chain: SharesChain, members: readonly Member[], co: string): Promise<void> {
-  for (const one of members) await sure(one, ({ moves }) => moves.goThere(co, 'ACME', String));
+export async function toChia(chain: SharesChain, members: readonly Member[], co: string, code = 'ACME'): Promise<void> {
+  for (const one of members) await sure(one, ({ moves }) => moves.goThere(co, code, String));
   await allMeet(members, co);
   if (members.length > 1) await sure(members[0], ({ moves }) => moves.makeThem(co, String));
   await landed(chain, members, co);

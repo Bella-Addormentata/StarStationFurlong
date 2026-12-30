@@ -42,8 +42,6 @@ export type OfferAsk =
 
 /** One `look` names no more than so many. */
 export const MOST_LOOKED = 32;
-/** It stands for so long at least. (And a week at most.) */
-export const LEAST_FOR = 5 * 60_000;
 
 /** One that was made, or read. */
 export interface Offer extends Trade {

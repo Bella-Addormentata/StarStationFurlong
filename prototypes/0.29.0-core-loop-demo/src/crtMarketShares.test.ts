@@ -3,15 +3,17 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Company } from './companyBook';
+import { markBytes } from './companyOnChia';
 import { Member, allMeet, readCode, toChia } from './companyTestKit';
 import type { CrtMarketApp } from './crtMarketApp';
 import {
   companyFacts, dealSays, draftWords, eachWords, howToBuy, newSharesDraft, officeWords, saleWords, sharesDots, stateWords, stockWords, titleWords,
 } from './crtMarketShares';
+import { sharesIn, type ShareTerms } from './marketShares';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { FakeElement, Reader, beginPages } from './pageTestKit';
 import type { Deal, Stock } from './sharesHere';
-import { SharesChain } from './sharesTestKit';
+import { SharesChain, homeOf } from './sharesTestKit';
 
 const [MINUTE, DAY, COIN] = [60_000, 24 * 60 * 60_000, 1e12];
 const NOW = 1_800_000_000_000;
@@ -112,9 +114,10 @@ class Trader extends Reader {
   private constructor(readonly one: Member, page: FakeElement) {
     super(page);
   }
-  static async make(name: string): Promise<Trader> {
+  /** `same`: the same player at another computer. */
+  static async make(name: string, same?: Trader): Promise<Trader> {
     let crt!: typeof import('./crtMarketApp');
-    const one = (await Member.make(name, undefined, async () => { crt = await import('./crtMarketApp'); })).on(chain);
+    const one = (await Member.make(name, same?.one, async () => { crt = await import('./crtMarketApp'); })).on(chain);
     const host = new FakeElement('div');
     const trader = new Trader(one, host);
     trader.open = () => { trader.app = one.as(() => crt.mountCrtMarket(host as unknown as HTMLElement, { onPicture: () => {} })); };
@@ -209,7 +212,7 @@ describe('at their desks', () => {
     ann.type('HOW MANY', '5');
     ann.type('TEST COINS FOR EACH', '0.02');
     expect(await ann.does('7 DAYS')).toContain('5 SHARES FOR 0.1 TXCH, WHICH IS 0.02 TXCH EACH. / LIST THEM');
-    expect(await ann.does('LIST THEM')).toMatch(/ SELL 5 SHARES OF ACME FOR 0\.1 TXCH\? WHOEVER PAYS FIRST HAS THEM, UNTIL .*, ALSO WHILE YOU ARE AWAY\. \/ YES, SELL THEM$/);
+    expect(await ann.does('LIST THEM')).toMatch(/ SELL 5 SHARES OF ACME FOR 0\.1 TXCH\? WHOEVER PAYS FIRST HAS THEM, UNTIL .*, ALSO WHILE YOU ARE AWAY\. EVERYBODY CAN SEE WHICH WALLET IS YOURS THEN, AND ALL THAT IT DOES ON CHIA\. \/ YES, SELL THEM$/);
     expect(chain.offers.size).toBe(0);
     // Whatever is changed after the question asks for another one.
     ann.type('HOW MANY', '6');
@@ -225,13 +228,17 @@ describe('at their desks', () => {
     expect(await ben.does('5 SHARES')).toContain('LOOK THAT UP FIRST.');
     expect(ben.buttons()).not.toContain('BUY');
     expect(await ben.does('◂ BACK', 'LOOK UP ITS BOOK')).toContain('LOOKING FOR ITS BOOK. IT COMES ONCE SOMEBODY WHO HAS IT PLAYS AT THE SAME TIME AS YOU.');
+    expect(ben.buttons()).not.toContain('LOOK UP ITS BOOK');
     await allMeet([ann.one, ben.one], co);
     await live(3);
     expect(sees(ben)).toMatch(/FOUNDER \/ ANN · KEY \w+ \/ SHORT NAME \/ ACME \/ ON CHIA \/ SINCE .* \/ MODULES \/ NONE \/ MOST SHARES \/ ANN, 100 OF 100 \/ MANAGERS \/ ANN \/ 5 SHARES FOR 0\.1 TXCH/);
     expect(ben.buttons()).not.toContain('LOOK UP ITS BOOK');
 
     expect(await ben.does('5 SHARES')).toContain('YOU PAY AND HAVE THEM IN THE SAME MOMENT, FROM WHEREVER YOU ARE. EACH OF THE 100 SHARES IS A VOTE IN THE COMPANY.');
-    expect(await ben.does('BUY')).toContain('BUY 5 SHARES OF ACME FOR 0.1 TXCH? THE NETWORK TAKES 0.0006 TXCH ON TOP. / YES, BUY THEM');
+    ben.press('BUY');
+    expect([sees(ben).includes('ASKING YOUR NODE...'), ben.buttons().includes('BUY')]).toEqual([true, false]);
+    await pass(50);
+    expect(sees(ben)).toContain('BUY 5 SHARES OF ACME FOR 0.1 TXCH? THE NETWORK TAKES 0.0006 TXCH ON TOP. / YES, BUY THEM');
     expect(chain.askedOf.filter(({ ask }) => ask.op === 'take')).toEqual([]);
     expect(await ben.does('YES, BUY THEM')).toMatch(/ YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET\. THAT TAKES SOME MINUTES\. \/ SEE MINE$/);
     expect(await ben.does('SEE MINE')).toBe('SHARES OF COMPANIES: / BOUGHT: 5 SHARES FOR 0.1 TXCH / ON ITS WAY / ACME · ACME · YOU PAID, AND THEY ARE ON THEIR WAY TO YOUR WALLET. THAT TAKES SOME MINUTES.');
@@ -271,10 +278,78 @@ describe('at their desks', () => {
     chain.block();
     await live(25);
     expect(ben.buttons()).toContain('BUY');
+    expect(sees(ben)).toContain(' / YOU PAY AND HAVE THEM IN THE SAME MOMENT, ');
     expect(await ben.does('BUY', 'YES, BUY THEM')).toContain('YOU PAID, AND THEY ARE ON THEIR WAY');
     await blocks(8);
     await live(20);
     expect(sees(ben)).toContain('THEY ARE IN YOUR WALLET.');
+  });
+
+  it('one is told why nothing came of it, and stays where they are', async () => {
+    chain.insteadOf.set('make', [{ ok: false, why: 'other', error: 'x' }]);
+    expect(await sells(5, '0.02')).toMatch(/MORE OF YOUR SHARES WOULD LIE STILL FOR IT NOW THAN YOU WERE SHOWN\. LOOK AT IT AGAIN\. \/ LIST THEM$/);
+    // What the node says of the number that stood there before is of no use any more.
+    ann.press('LIST THEM');
+    ann.type('HOW MANY', '7');
+    await pass(50);
+    expect(sees(ann)).toMatch(/7 SHARES FOR 0\.14 TXCH, WHICH IS 0\.02 TXCH EACH\. \/ LIST THEM$/);
+    // …and nothing stays as it is for ever, whatever goes wrong.
+    ann.one.as(({ offers }) => offers.setOffersLane(() => { throw new Error('odd'); }));
+    expect(await ann.does('LIST THEM')).toMatch(/SOMETHING WENT WRONG\. TRY IT AGAIN\. \/ LIST THEM$/);
+    expect([ann.buttons().includes('LIST THEM'), chain.offers.size]).toEqual([true, 0]);
+  });
+
+  it('the seller sees at another computer that they are theirs, and can\'t buy them', async () => {
+    await sells(5, '0.02');
+    const there = await Trader.make('Ann', ann);
+    there.open();
+    await allMeet([ann.one, there.one], co);
+    await live(5);
+    await there.does('SHARES', 'ACME · ACME');
+    expect(sees(there)).toMatch(/ \/ 5 SHARES FOR 0\.1 TXCH0\.02 TXCH EACHYOURS · 3 DAYS LEFT$/);
+    expect(await there.does('5 SHARES')).toMatch(/ \/ SELLER \/ YOU \/ .* \/ THESE ARE YOURS\. YOU CAN TAKE THEM BACK UNDER MINE\. \/ SEE MINE$/);
+  });
+
+  it('nobody is taken in by the name of a company', async () => {
+    const eve = await Trader.make('Eve');
+    eve.open();
+    await sells(5, '0.02');
+    await live();
+    const [{ k: _, at: __, word: ___, ...deal }] = ann.one.as(({ market }) => market.deals());
+    const says = (over: Partial<ShareTerms>): void => eve.one.as(() => eve.one.game.market.tellBoard(sharesIn({ ...deal, ...over }), { until: deal.until }));
+    // Eve sells something else under the short name, and calls Ann's by another name.
+    chain.insteadOf.set('look', Array(200).fill(null));
+    says({ asset: 'ee'.repeat(32), text: `offer1${'z'.repeat(140)}` });
+    says({ company: 'Acme Two' });
+    await live(5);
+    await ben.does('SHARES');
+    await live(65);
+    expect(ben.buttons().slice(-3).sort()).toEqual([
+      'ACME TWO · ACME5 FOR SALEFROM 0.02 TXCH EACH · SAYS EVE', 'ACME · ACME5 FOR SALEFROM 0.02 TXCH EACH · NOT THE FIRST ACME · SAYS EVE', 'ACME · ACME5 FOR SALEFROM 0.02 TXCH EACH · SAYS ANN',
+    ]);
+    expect(await ben.does('ACME · ACME5 FOR SALEFROM 0.02 TXCH EACH · NOT')).toMatch(/ \/ SHORT NAME \/ ACME, BUT NOT THE FIRST ACME \/ .* 5 SHARES FOR 0\.1 TXCH0\.02 TXCH EACHEVE · 3 DAYS LEFT · YOUR NODE READS IT\.\.\.$/);
+    // Ben goes by the wrong name: once he has the book, he is with the same shares under the right one.
+    expect(await ben.does('◂ BACK', 'ACME TWO')).toMatch(/^◂ BACK \/ ACME TWO · ACME \/ .* 5 SHARES FOR 0\.1 TXCH0\.02 TXCH EACHEVE · 3 DAYS LEFT$/);
+    await ben.does('LOOK UP ITS BOOK');
+    await allMeet([ann.one, ben.one], co);
+    await live(3);
+    expect(sees(ben)).toMatch(/^◂ BACK \/ ACME · ACME \/ FOUNDER \/ ANN · KEY .* 5 SHARES FOR 0\.1 TXCH0\.02 TXCH EACHANN · 3 DAYS LEFT$/);
+    expect((await ben.does('◂ BACK')).split(' / ').slice(2)).toEqual([expect.stringMatching(/^ACME · ACME5 FOR SALEFROM 0\.02 TXCH EACH · MODULES: NONE$/)]);
+  });
+
+  it('they hear what stands against a company, and that nobody sells any of its shares any more', async () => {
+    await sells(5, '0.02');
+    const line = 'x'.repeat(43);
+    chain.leave({ company: co, line, sig: ann.one.as(({ keypair }) => keypair.signIdentity(markBytes('testnet11', co, line))), from: homeOf('Ann') });
+    chain.block();
+    await skip(11 * MINUTE);
+    await live(25);
+    await finds();
+    await live(20);
+    expect(sees(ben)).toMatch(/ \/ SOMETHING WAS DECIDED IN IT ON .* THAT THIS GAME HAS NOT HEARD OF\. SOMEBODY WHO IS IN IT CAN TELL\. \/ 5 SHARES /);
+    await ann.does('MINE', 'TAKE BACK', 'YES, TAKE THEM BACK');
+    await live(3);
+    expect(sees(ben)).toMatch(/ \/ NONE OF ITS SHARES ARE FOR SALE ANY MORE\.$/);
   });
 
   it('one takes theirs back, and the board has them no longer', async () => {
@@ -287,6 +362,54 @@ describe('at their desks', () => {
     await blocks(1);
     await live(20);
     expect(sees(ann)).toMatch(/TAKEN BACK \/ ACME · ACME · THEY ARE IN YOUR WALLET, AND NOT FOR SALE ANY MORE\. \/ OFF THIS LIST$/);
+  });
+
+  it('one is asked anew whenever something changes, and begins with nothing filled in after that', async () => {
+    const best = ann.one.found('Best');
+    await toChia(chain, [ann.one], best, 'BEST');
+    await ann.does('SELL', 'I SELL SHARES');
+    await live(25);
+    expect(sees(ann)).toContain('THE SHARES IN YOUR WALLET: / 100 BEST / 100 ACME');
+    expect(ann.buttons()).not.toContain('LIST THEM');
+    await ann.does('100 ACME');
+    ann.type('HOW MANY', '5');
+    ann.type('TEST COINS FOR EACH', '0.02');
+    for (const other of ['1 DAY', '100 BEST']) {
+      expect(await ann.does('LIST THEM')).toMatch(/ \/ YES, SELL THEM$/);
+      expect(await ann.does(other)).toMatch(/ \/ 5 SHARES FOR 0\.1 TXCH, WHICH IS 0\.02 TXCH EACH\. \/ LIST THEM$/);
+    }
+    expect(await ann.does('LIST THEM')).toMatch(/ SELL 5 SHARES OF BEST FOR 0\.1 TXCH\?/);
+    expect(await ann.does('YES, SELL THEM')).toMatch(/^LISTED\. \/ .* \/ OPEN \/ BEST · BEST · 24 H LEFT \/ TAKE BACK$/);
+    // The next one begins with goods, and with nothing.
+    expect(await ann.does('SELL')).toMatch(/^I SELL \/ I LOOK FOR \/ I SELL SHARES \/ YOU HAVE NOTHING TO SELL IN A CRATE/);
+    expect(await ann.does('I SELL SHARES')).toMatch(/ \/ THE SHARES IN YOUR WALLET: \/ 100 BEST \/ 100 ACME$/);
+    expect(await ann.does('100 BEST')).toMatch(/ \/ SAY HOW MANY, IN WHOLE SHARES\. \/ LIST THEM$/);
+    // Somebody without any is told how one gets some.
+    await ben.does('SELL', 'I SELL SHARES');
+    await live(3);
+    expect(sees(ben)).toMatch(/ \/ THERE ARE NO SHARES IN YOUR WALLET\. FOUND A COMPANY UNDER VENTURES ON YOUR PHONE, AND PUT ITS SHARES ON CHIA\.$/);
+  });
+
+  it('they are among what is for sale, and not among what somebody looks for', async () => {
+    await sells(5, '0.02');
+    await live();
+    const filtered = async (): Promise<string> => {
+      await ben.does(ben.buttons().find((one) => ['ALL DEALS', 'FOR SALE', 'WANTED'].some((side) => one.startsWith(side)))!);
+      return ben.text();
+    };
+    expect([await filtered(), await filtered(), await filtered()]).toEqual([
+      expect.stringMatching(/^EVERYWHERE ▸ \/ FOR SALE ▸ \/ SHARES5 FOR SALE/), 'EVERYWHERE ▸ / WANTED ▸ / NOTHING THAT FITS, OF 1 LISTED. TRY EVERYWHERE.', expect.stringMatching(/^SHARES5 FOR SALE/),
+    ]);
+  });
+
+  it('SELL is about a listing that somebody changes, though it was about shares before', async () => {
+    const place = { room: 'station-dvrykoic', roomName: "Ann's Vault", station: 'v4_ann', stationName: "Ann's Spa" };
+    const { listOnBoard } = ann.one.game.market;
+    expect(ann.one.as(() => listOnBoard({ side: 'want', good: 'water', units: 5, price: { good: 'oxygen', pay: 1, for: 1 }, least: 5, region: 'moon', place }, 3))).toMatchObject({ ok: true });
+    await ann.does('SELL', 'I SELL SHARES', 'MINE');
+    await live(3);
+    const change = ann.buttons().find((one) => one.startsWith('CHANGE'))!;
+    expect(await ann.does(change)).not.toMatch(/WALLET/);
   });
 
   it('they see what the shares went for so far, and go back to where they were', async () => {
@@ -308,10 +431,20 @@ describe('at their desks', () => {
     await ann.does('PAST PRICES');
     await live(3);
     expect(sees(ann)).toMatch(/^◂ BACK \/ ACME · ACME: PAST PRICES \/ TEST COINS FOR ALL 100 SHARES \/ .*5 SHARES FOR 0\.1 TXCH, WHICH IS 2 · \d+ MIN AGO \/ THE ONLY SALE SO FAR\. \/ 5 SHARES FOR 0\.1 TXCH \/ \d+ MIN AGO \/ THAT IS WHAT WAS PAID ON CHIA\. ANYBODY CAN BUY THEIR OWN SHARES, SO LOOK AT MORE THAN ONE SALE\.$/);
+    chain.instead.set('sales', [{ ok: true, height: 7, sales: [{ height: 5, at: 1_800_000_000, units: 5_000, price: COIN }], more: 'there are more' }]);
+    await live(65);
+    expect(sees(ann)).toMatch(/ \/ THERE MAY BE MORE THAN THESE\. THAT IS WHAT WAS PAID ON CHIA\. /);
+    // (Never for more than all there are, however cheap they were.)
+    chain.instead.set('sales', [{ ok: true, height: 7, sales: [{ height: 5, at: 1_800_000_000, units: 5_000, price: COIN / 200 }] }]);
+    await live(65);
+    expect(sees(ann)).toMatch(/: PAST PRICES \/ TEST COINS FOR ALL 100 SHARES \/ .* 5 SHARES FOR 0\.005 TXCH, WHICH IS 0\.1 · /);
     // What they had filled in is still there.
     expect(ann.one.as(() => ann.app.escape())).toBe(true);
     ann.type('TEST COINS FOR EACH', '0.01');
     expect(sees(ann)).toContain('7 SHARES FOR 0.07 TXCH');
+    // …and nothing leads back to the prices from elsewhere.
+    await ann.does('PAST PRICES', 'GOODS');
+    expect(ann.one.as(() => ann.app.escape())).toBe(false);
   });
 
   it('Escape goes back page by page, and says when there is none left', async () => {
