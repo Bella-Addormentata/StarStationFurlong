@@ -1378,13 +1378,15 @@ async fn what_others_file_under_an_address_hides_nothing() {
     spends.extend(ctx.take());
     chain.push(sign_spends_of(T11, &[&ben.key], spends).unwrap()).unwrap();
     chain.farm(0);
-    // About one of them the chain says nothing.
-    chain.hide_the_spend(Some(Coin::new(from.coin_id(), ben.home(), 1).coin_id()));
-    let again = ann.again();
-    assert_eq!(own_lots(&chain, &again).await, [], "not all was looked into");
-    for _ in 0..2 {
-        let found = own_lots(&chain, &again).await;
-        assert_eq!(found.iter().map(|seen| (seen.left, seen.apart.is_some())).collect::<Vec<_>>(), [(Some(16 * SHARE), true)]);
+    // (The second time the chain says nothing about one of them.)
+    for hidden in [None, Some(Coin::new(from.coin_id(), ben.home(), 1).coin_id())] {
+        chain.hide_the_spend(hidden);
+        let again = ann.again();
+        assert_eq!(own_lots(&chain, &again).await, [], "not all was looked into");
+        for _ in 0..2 {
+            let found = own_lots(&chain, &again).await;
+            assert_eq!(found.iter().map(|seen| (seen.left, seen.apart.is_some())).collect::<Vec<_>>(), [(Some(16 * SHARE), true)]);
+        }
     }
 }
 
