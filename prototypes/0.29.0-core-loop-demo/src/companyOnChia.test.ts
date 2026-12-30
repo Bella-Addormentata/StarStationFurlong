@@ -112,7 +112,7 @@ describe('the shares go to Chia', () => {
     const game = company();
     now += HOUR;
     const goes = game.goes(ANN);
-    expect(game.book.moving).toEqual({ net: NET, code: 'ACME', goes: [goes], who: new Map([[ANN, 100]]), until: now + GOES_FOR, isProven: true });
+    expect(game.book.moving).toEqual({ net: NET, code: 'ACME', goes: [goes], who: new Map([[ANN, 100]]), until: now + GOES_FOR, homes: [[homeOf('ann'), 100]] });
     expect(game.book.unread).toBe(false);
     const moved = game.made();
     expect(game.book).toMatchObject({ unread: false, moving: { moved: { line: moved, at: now } } });

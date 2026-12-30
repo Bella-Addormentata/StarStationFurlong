@@ -85,6 +85,7 @@ describe('the words', () => {
     expect(words('short', { error: "the network's fee is paid in test coins: too few" }, true)).toBe("The network's fee is paid in test coins: too few.");
     expect(words('empty', { error: 'your wallet holds none of these units' }, true)).toBe('Your wallet holds none of these units.');
     expect(words('busy', {}, true)).toContain('Try again in a few minutes.');
-    expect([500, 1_000, 2_500].map(sharesWords)).toEqual(['0.5 shares', '1 share', '2.5 shares']);
+    expect(words('other', { error: 'the network takes 12 mojos for it, more than you were shown' })).not.toContain('mojos');
+    expect([0.5, 1, 2.5].map(sharesWords)).toEqual(['0.5 shares', '1 share', '2.5 shares']);
   });
 });

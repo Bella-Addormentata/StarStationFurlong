@@ -39,6 +39,7 @@ import { answersOf, tendChain, type Books } from './companyChain';
 import { getIdentityPub, signIdentity } from './keypair';
 import type { RoomMemberHint } from './network/protocol';
 import { openRecord, type OpenRecord, type Resolve } from './openRecord';
+import { paysOn } from './pay';
 import { storageOf } from './playersHere';
 import { deedLineId, deedThen, type Deed, type DeedLine } from './roomDeed';
 import { companyWordChanged, deedIn, keptDeed, setCompanyWord } from './roomDeedDoc';
@@ -605,12 +606,13 @@ export function companyNews(now = Date.now()): CompanyNews[] {
       }
     }
     news.push(...chiaNews(company));
+    const canDecide = company.shares.has(me) && paysOn() !== null;
     for (const ask of asks) {
       const { id, k, by, who, state, sale } = ask;
       if (state === 'passed' && who === me && by !== me && k === 'hire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} made you a manager.` });
       if (state === 'passed' && who === me && by !== me && k === 'fire') news.push({ id: `${id}+`, text: `🚀 The shares of ${name} sent you off: you are no manager any more.` });
       if (canStillSay(company, ask, me)) news.push({ id, text: `🚀 ${name} asks its shareholders: ${askWords(k, called(who), sale)}? You have a vote, in VENTURES.` });
-      else if (canBeDecided(company, ask) && company.shares.has(me)) news.push({ id: `${id}=`, text: `🚀 Enough shares of ${name} say yes: ${askWords(k, called(who), sale)}? It is decided as soon as somebody with a share has that on Chia, in VENTURES.` });
+      else if (canDecide && canBeDecided(company, ask, now)) news.push({ id: `${id}=`, text: `🚀 Enough shares of ${name} say yes: ${askWords(k, called(who), sale)}? It is decided as soon as somebody with a share has that on Chia, in VENTURES.` });
       if (sale?.until) news.push(...saleNews(company, id, sale, now));
     }
     if (company.closes) news.push({ id: `${company.closes.id}+`, text: `🚀 The shares of ${name} close it on ${dayWords(company.closes.at)}. ${company.closes.who === me ? 'You have' : `${called(company.closes.who)} has`} what is left of it then.` });
@@ -627,7 +629,7 @@ export function companyNews(now = Date.now()): CompanyNews[] {
 function chiaNews({ name, founder, shares, chia, moving, going, hands }: Company): CompanyNews[] {
   const me = getIdentityPub();
   if (chia) return shares.has(me) ? [{ id: `${chia.id}+`, text: `🚀 The shares of ${name} are on Chia's test network now, as ${chia.code}.` }] : [];
-  if (!moving || !shares.has(me)) return [];
+  if (!moving || !shares.has(me) || !paysOn()) return [];
   const first = moving.goes[moving.goes.length - 1];
   if (hands.some(({ who }, i) => who === me && !going.has(i + 1))) return [{ id: `${first}>`, text: `🚀 The shares of ${name} are to go to Chia's test network, as ${moving.code}. Say in VENTURES if yours do, by ${dayWords(moving.until)}.` }];
   return founder === me && isEverybodys(moving) && !moving.moved && shares.size > 1 ? [{ id: `${first}=`, text: `🚀 Everybody who has shares of ${name} said yes: you can make them on Chia now, in VENTURES, by ${dayWords(moving.until)}.` }] : [];

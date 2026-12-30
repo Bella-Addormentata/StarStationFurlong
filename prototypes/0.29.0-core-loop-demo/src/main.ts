@@ -544,6 +544,7 @@ import {
   onBooksChange,
   tendCompanies,
 } from "./companyBooks";
+import { lookAt } from "./companyChain";
 import type { Right } from "./companyBook";
 import { bindRoomChanges, putBackWords, tendRoomChanges } from "./roomChangesDoc";
 import { FIELD, PILL, closeCompany, companyBlocks, companyPage, companyRows, companyTap, companyTyped, heading, openCompany, paint, row, type Here } from "./companyView";
@@ -3393,6 +3394,8 @@ function tendBuilds(): void {
     keepPackAppUp();
     tendMarket();
     tendStall();
+    const ventures = document.getElementById("phone-app-ventures");
+    lookAt(ventures && treasuryViewOnScreen(ventures) ? openCompany() : "");
     tendCompanies();
     tendHomes();
     const undone = tendRoomChanges();

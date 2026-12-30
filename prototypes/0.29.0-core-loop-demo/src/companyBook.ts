@@ -680,7 +680,7 @@ export function makeShares(company: Company, { key, now }: Me): Written<Moved> {
   if (chia || unread) return { error: chia ? 'Its shares are on Chia already.' : CANT_TELL };
   if (key !== founder) return { error: 'Only whoever founded it can make them.' };
   if (!moving || !isEverybodys(moving)) return { error: 'Not everybody who has shares in it has said yes to that.' };
-  if (!moving.isProven) return { error: 'This game is still looking at the wallets that they go to. Try again in a moment.' };
+  if (!moving.homes) return { error: 'This game is still looking at the wallets that they go to. Try again in a moment.' };
   if (now > moving.until - TIME_TO_MAKE) return { error: 'What was signed for that is no longer good for long enough. Everybody has to say yes to it again.' };
   return { line: { v: 1, k: 'moved', co: company.id, by: key, at: now, of: [...moving.goes] } };
 }

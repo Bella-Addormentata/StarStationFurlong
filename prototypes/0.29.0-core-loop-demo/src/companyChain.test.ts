@@ -1,0 +1,245 @@
+// companyChain.ts: when a game asks its node for what is on Chia of the companies that it knows, for what, and what it keeps.
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Member, allMeet, readCode } from './companyTestKit';
+import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
+import { SharesChain, homeOf, proofOf } from './sharesTestKit';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+let chain: SharesChain;
+beforeAll(readCode, 60_000);
+beforeEach(() => {
+  beginGames();
+  let n = 0;
+  chanceIs(() => (n = (n * 16807 + 11) % 2147483647) / 2147483647);
+  chain = new SharesChain(() => Date.now());
+});
+afterEach(endGames);
+
+/** What they were asked since the last time, by the node of this wallet. */
+let seen = 0;
+beforeEach(() => { seen = 0; });
+function asked(wallet: string): string[] {
+  const all = chain.asked.slice(seen).filter((one) => one.wallet === wallet).map(({ ask }) => ask.op);
+  seen = chain.asked.length;
+  return all;
+}
+/** Their game looks after its companies once a second for so long. */
+async function play(member: Member, seconds: number): Promise<void> {
+  for (let second = 0; second < seconds; second += 1) {
+    member.tend();
+    await pass(1_000);
+  }
+}
+/** Ann signs that all of her shares go to Chia, and that she makes them. Her node hasn't heard of that yet. */
+function signed(ann: Member, co: string, code = 'ACME'): string {
+  ann.sign(({ book }) => book.goToChia(ann.company(co)!, ann.me(), code, proofOf(ann.name, co, ann.key)));
+  const goes = ann.company(co)!.moving!.goes;
+  return ann.sign(() => ({ line: { v: 1, k: 'moved', co, by: ann.key, at: ann.me().now, of: [...goes] } }));
+}
+/** …and makes them. */
+async function founded(name = 'Acme', code = 'ACME'): Promise<{ ann: Member; co: string }> {
+  const ann = (await Member.make('Ann')).on(chain);
+  const co = ann.found(name);
+  const line = signed(ann, co, code);
+  await make(ann, co, line, code);
+  return { ann, co };
+}
+async function make(ann: Member, co: string, line: string, code: string): Promise<void> {
+  const { markBytes } = await import('./companyOnChia');
+  const sig = ann.as(({ keypair }) => keypair.signIdentity(markBytes('testnet11', co, line)));
+  expect(chain.answer(ann.name, { op: 'found', fee: 1e12, company: co, line, by: ann.key, sig, code, hands: [{ to: homeOf(ann.name), shares: 100 }] })).toMatchObject({ ok: true });
+  chain.block();
+}
+
+it('nothing is asked for before the shares of a company are to go there', async () => {
+  const [ann, ben] = [(await Member.make('Ann')).on(chain), (await Member.make('Ben')).on(chain)];
+  const co = ann.found('Acme');
+  ann.give(co, ben, 40);
+  ann.hire(co, ben);
+  await allMeet([ann, ben], co);
+  await play(ann, 60);
+  expect(chain.asked).toEqual([]);
+  expect(ann.game.kept.get('ssf-company-chia') ?? '[]').toBe('[]');
+});
+
+it('what it takes is asked for in turn, and kept', async () => {
+  const { ann, co } = await founded();
+  asked('Ann');
+  ann.tend();
+  await pass(10);
+  expect(ann.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME', height: chain.height }, shares: new Map([[ann.key, 100]]) });
+  // (What was made comes first, then whose wallet that is, what was made for it, what was decided by those who have some.)
+  expect(asked('Ann')).toEqual(['marks', 'proven', 'founded', 'marks', 'held']);
+  await play(ann, 15);
+  expect(asked('Ann')).toEqual([]);
+  // The page is loaded anew, a while later: what can't change is known, and what can is asked for again.
+  chain.block(40);
+  await skip(10 * MINUTE);
+  ann.tend();
+  await pass(10);
+  expect(asked('Ann')).toEqual(['marks', 'founded', 'held']);
+  await ann.reload();
+  expect(ann.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME' } });
+  await play(ann, 5);
+  expect(asked('Ann')).toEqual([]);
+  await skip(DAY);
+  expect(ann.company(co)).toMatchObject({ unread: true, chia: { code: 'ACME' } }); // that was long ago: more may have happened
+  ann.tend();
+  await pass(10);
+  expect(asked('Ann')).toEqual(['marks', 'held']);
+  expect(ann.company(co)!.unread).toBe(false);
+});
+
+it('it is asked for often where something is on its way, or the page is open, and else now and then', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 5);
+  /** How many times the marks were asked for in ten minutes. */
+  const often = async (): Promise<number> => {
+    asked('Ann');
+    await play(ann, 600);
+    return asked('Ann').filter((op) => op === 'marks').length;
+  };
+  // (The founder's word that they are made was just now, but they are there.)
+  expect(await often()).toBeLessThanOrEqual(1);
+  ann.as(({ chain: { lookAt } }) => lookAt(co));
+  expect(await often()).toBe(10);
+  ann.as(({ chain: { sentOff } }) => sentOff(co));
+  expect(await often()).toBe(30);
+  await skip(HOUR);
+  ann.as(({ chain: { lookAt } }) => lookAt(''));
+  expect(await often()).toBeLessThanOrEqual(2);
+});
+
+it('it looks for shares that somebody else makes just now, until it is too late for them', async () => {
+  const [ann, ben] = [(await Member.make('Ann')).on(chain), (await Member.make('Ben')).on(chain)];
+  const co = ann.found('Acme');
+  ann.give(co, ben, 40);
+  await allMeet([ann, ben], co);
+  ben.as(({ books }) => books.lookFor(co));
+  await allMeet([ann, ben], co);
+  for (const one of [ann, ben]) one.sign(({ book }) => book.goToChia(one.company(co)!, one.me(), 'ACME', proofOf(one.name, co, one.key)));
+  await allMeet([ann, ben], co);
+  ann.sign(({ book }) => book.makeShares(ann.company(co)!, ann.me()));
+  await allMeet([ann, ben], co);
+  asked('Ben');
+  await play(ben, 200);
+  expect(asked('Ben').filter((op) => op === 'marks').length).toBeGreaterThanOrEqual(9);
+  // They never come: it goes on asking now and then, until they couldn't be any that count.
+  await skip(HOUR);
+  await play(ben, 5);
+  expect(asked('Ben')).toEqual(['marks']);
+  expect(ben.company(co)!.mayBeThere).toBe(true);
+  await skip(5 * DAY);
+  await play(ben, 5);
+  expect(ben.company(co)).toMatchObject({ mayBeThere: false, unread: false, chia: undefined });
+  asked('Ben');
+  await skip(HOUR);
+  await play(ben, 5);
+  expect(asked('Ben')).toEqual([]);
+});
+
+it('a node that gives no answer is asked less and less often, and the rest goes on', async () => {
+  const { ann, co } = await founded();
+  asked('Ann');
+  chain.instead.set('founded', Array.from({ length: 100 }, () => ({ ok: false, why: 'chain', error: 'no' })));
+  await play(ann, 600);
+  const ops = asked('Ann');
+  expect(ops.filter((op) => op === 'founded').length).toBeLessThanOrEqual(6);
+  expect(ops.slice(0, 3)).toEqual(['marks', 'proven', 'founded']);
+  expect(ann.company(co)).toMatchObject({ unread: true, chia: undefined });
+  chain.instead.clear();
+  await play(ann, 600);
+  expect(ann.company(co)).toMatchObject({ unread: false, chia: { code: 'ACME' } });
+  // An answer that lacks what it should have is none.
+  await skip(HOUR);
+  chain.instead.set('marks', [{ ok: true }, { ok: true, height: 7 }, { ok: true, marks: 'x', height: 7 }]);
+  chain.instead.set('held', [{ ok: true, height: 7, held: [] }, { ok: true, held: [1] }]);
+  await play(ann, 5);
+  expect(ann.company(co)).toMatchObject({ unread: true, shares: new Map([[ann.key, 100]]) });
+  await play(ann, 600);
+  expect(ann.company(co)).toMatchObject({ unread: false, shares: new Map([[ann.key, 100]]) });
+});
+
+it('a game whose node is on no test network asks for nothing, and goes by nothing that it had read long ago', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 5);
+  ann.on(null);
+  asked('Ann');
+  await play(ann, 60);
+  expect(ann.company(co)!.unread).toBe(false); // it was read a moment ago
+  await skip(2 * HOUR);
+  await play(ann, 60);
+  expect(chain.asked.slice(seen)).toEqual([]);
+  expect(ann.company(co)).toMatchObject({ unread: true, chia: { code: 'ACME' } });
+});
+
+it('it counts what is in many wallets as of one block', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 2);
+  const { asset } = ann.company(co)!.chia!;
+  // 150 wallets that had a share each, all of them Ann's: more than one question can name.
+  for (let nth = 0; nth < 150; nth += 1) {
+    const wallet = `w${nth}`;
+    chain.move(asset, nth ? `w${nth - 1}` : 'Ann', wallet, 1_000);
+    chain.block();
+    ann.sign(({ book }) => book.speakFor(ann.company(co)!, ann.me(), 'Ann', proofOf(wallet, co, ann.key), chain.height));
+  }
+  await skip(11 * MINUTE);
+  asked('Ann');
+  await play(ann, 150);
+  expect(asked('Ann').length).toBeLessThan(330); // (two for each: what it held then, and now)
+  // Once all of that lies deep in the chain, only what is in them now is asked for.
+  chain.block(40);
+  for (let time = 0; time < 2; time += 1) {
+    await skip(11 * MINUTE);
+    asked('Ann');
+    await play(ann, 120);
+  }
+  const held = chain.asked.slice(seen).flatMap(({ ask }) => (ask.op === 'held' ? [[ask.homes.length, ask.at]] : []));
+  expect(held).toEqual([[100, undefined], [51, chain.height]]);
+  expect(ann.company(co)!.chia!.wallets.filter(({ units }) => units).map(({ home, units }) => [home, units])).toEqual([[homeOf('w149'), 1_000], [homeOf('Ann'), 99_000]]);
+}, 60_000);
+
+it('the player\'s own wallet is looked into for the page that is open alone', async () => {
+  const { ann, co } = await founded();
+  await play(ann, 5);
+  expect(asked('Ann')).not.toContain('have');
+  expect(ann.as(({ chain: { mineOf } }) => mineOf(co))).toBeUndefined();
+  ann.as(({ chain: { lookAt } }) => lookAt(co));
+  await play(ann, 5);
+  expect(ann.as(({ chain: { mineOf } }) => mineOf(co))).toMatchObject({ units: 100_000, free: 100_000, home: homeOf('Ann'), address: `txch1${homeOf('Ann')}` });
+  // They sent some: that is looked up again at once.
+  ann.as(({ chain: { sentOff } }) => sentOff(co));
+  asked('Ann');
+  await play(ann, 2);
+  expect(asked('Ann')).toContain('have');
+});
+
+describe('what anybody can write into a book', () => {
+  it('doesn\'t keep the game from asking for what matters', async () => {
+    const { ann, co } = await founded();
+    const eve = await Member.make('Eve');
+    await play(ann, 5);
+    ann.own('hall').enter('hall').lend(co, 'hall');
+    // Eve claims two hundred wallets in the room, none of them hers, and at blocks that aren't there yet.
+    const { signIdentity } = await eve.game.run(() => import('./keypair'));
+    const room = ann.rooms.get('hall')!.getMap('company');
+    for (let nth = 0; nth < 200; nth += 1) {
+      const line = eve.as(({ book }) => book.signLine({ v: 1, k: 'speaks', co, by: eve.key, at: ann.me().now + nth, as: 'Eve', ...proofOf(`w${nth}`, co, nth % 2 ? eve.key : 'other'), height: chain.height + nth }, signIdentity));
+      room.set(eve.as(({ book }) => book.lineId(line)), line);
+    }
+    await pass(1_000);
+    asked('Ann');
+    await skip(11 * MINUTE);
+    chain.block(3);
+    await play(ann, 120);
+    const ops = asked('Ann');
+    expect(ops[0]).toBe('marks');
+    expect(ops.length).toBeLessThan(60);
+    expect(ann.company(co)).toMatchObject({ unread: false, shares: new Map([[ann.key, 100]]) });
+    expect(ann.game.kept.get('ssf-company-books')).not.toContain('Eve');
+  }, 60_000);
+});

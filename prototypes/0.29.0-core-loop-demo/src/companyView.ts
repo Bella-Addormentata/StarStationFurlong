@@ -3,7 +3,7 @@
  * its shares are, who manages it, what its shareholders are asked, what it sells, who may do what in its
  * modules, which modules those are, and what is in its stores here (companyStores.ts). What they show is in the
  * company's signed book (companyBook.ts); what the player taps is a line that their key signs into it
- * (companyBooks.ts).
+ * (companyBooks.ts). For what has to do with its shares on Chia the player's node is asked first (companyMoves.ts).
  *
  * HTML goes out and taps come in, by name: main.ts has the screen. So all of it can be tested without
  * one, by companyView.test.ts.
@@ -11,10 +11,13 @@
 
 import {
   ASKED_FOR, BIDS_FOR, BIDS_LATE, CLOSED_AFTER, HIRED_AFTER, MOST_BID, NAME_MAX, NEEDS, RIGHTS, SHARES, TURN,
-  askToClose, askToFire, askToHire, askToSell, bidFor, canBring, found, giveShares, isClosed, isSelling, lend, letDo, managerOf, rightsWords, sayYes, turnAt,
+  askToClose, askToFire, askToHire, askToSell, bidFor, canBeDecided, canBring, canStillSay, found, giveShares, isClosed, isEverybodys, isSelling, lend, letDo, managerOf, rightsWords, sayYes, turnAt,
   type Ask, type Company, type Line, type Me, type Owned, type Right, type Sale, type Written,
 } from './companyBook';
 import { askWords, companyBook, companyHere, companyLink, dayWords, forgetCompany, isOpen, isOwnHere, lookedFor, myCompanies, sign, watched } from './companyBooks';
+import { mineOf } from './companyChain';
+import { goThere, haveDecided, isOnItsWay, makeThem, sendOn, showMine, whyNot, type Done, type Move } from './companyMoves';
+import { UNITS, type Doubt, type OnChia } from './companyOnChia';
 import { giveModule, takeModule, toPayWith, toTakeHere } from './companyProperty';
 import { allowanceIn, storesHere, storesLog } from './companyStores';
 import { CARGO, cargoList, unitsWords } from './cargo';
@@ -23,6 +26,8 @@ import { getIdentityPub } from './keypair';
 import { salesOpen } from './marketHomes';
 import { agoWords } from './marketList';
 import { listed, moreOre, noOre } from './ore';
+import { paysOn } from './pay';
+import { sharesWords } from './shares';
 import { storesWords } from './storesPanel';
 import { forgetStake, oldStakes, removeVenture, ventureRecord } from './ventures';
 
@@ -74,8 +79,8 @@ export function paint(view: HTMLElement, html: string): void {
 
 /** The company whose page is open; '' for the list. */
 let open = '';
-/** What asks once more before it is signed, as nobody can take it back. */
-let sure: { tap: string; ask: string } | null = null;
+/** What asks once more before it is signed, as nobody can take it back. `go`: what the player's node does then. */
+let sure: { tap: string; ask: string; go?: () => Promise<Done> } | null = null;
 let note = '';
 /** Whom the player is about to say an amount for, that they may take out of its stores in a day: their key, or ''. */
 let amountFor = '';
@@ -83,6 +88,11 @@ let amountFor = '';
 let sellWhat = '';
 /** …one of these. */
 const AMOUNTS_A_DAY: readonly number[] = [10, 50, 200];
+/** What the player's node is asked for just now, or sends, in words; '' for nothing. Until that is over nothing else is
+ *  begun. */
+let doing = '';
+/** So that what comes back later is said only on the page that it is for. */
+let visit = 0;
 /** What is in the fields, by their ids. */
 const typed = new Map<string, string>();
 
@@ -93,7 +103,8 @@ export function closeCompany(): void {
 }
 function forget(): void {
   sure = null;
-  note = amountFor = sellWhat = '';
+  note = amountFor = sellWhat = doing = '';
+  visit += 1;
   typed.clear();
 }
 /** Is it one of these pages' own fields? */
@@ -114,7 +125,7 @@ const button = (words: string, tap: Tap, look = ''): string => {
 };
 /** What it asks, or what came of a tap. It stays in sight however far down the page the button is. */
 const says = (): string => {
-  const words = sure?.ask ?? note;
+  const words = doing ? `⏳ ${doing}` : sure?.ask ?? note;
   const card = 'position:sticky; top:-14px; z-index:2; padding:5px 7px; background:#1a1405; border:1px solid rgba(255,179,0,0.4); border-radius:6px; ';
   return `<div role="status" style="${words ? card : ''}font-size:9px; color:#ffb300; margin-top:4px; min-height:11px;">${esc(words)}</div>`;
 };
@@ -127,7 +138,6 @@ const nameOf = ({ names }: Company, key: string): string => listContacts().find(
 /** With a piece of their key, since what they are called is theirs to pick. */
 const who = (company: Company, key: string): string =>
   `${isMe(key) ? '⭐' : '👤'} ${esc(nameOf(company, key))}${isMe(key) ? ' (you)' : ''} ${faint(esc(contactFingerprint(key)))}`;
-const sharesWords = (n: number): string => `${n} share${n === 1 ? '' : 's'}`;
 const can = (rights: readonly Right[]): string => listed(RIGHTS.filter(({ right }) => rights.includes(right)).map(({ name }) => name));
 
 /** Everybody the player can name: who is in it, who was in this room, their contacts. */
@@ -156,7 +166,7 @@ const lendingHere = ({ room, deed }: Here): { company: Company; at: number; by: 
 };
 
 /** Which shares of the player's haven't said yes to it? */
-const canSayYes = (company: Company, { state, yes }: Ask): boolean => state === 'open' && company.hands.some(({ who: key }, i) => isMe(key) && !yes.has(i + 1));
+const canSayYes = (company: Company, ask: Ask): boolean => canStillSay(company, ask, getIdentityPub()) > 0;
 const waiting = (company: Company): number => company.asks.filter((ask) => canSayYes(company, ask)).length;
 
 // ── The list ─────────────────────────────────────────────────────────────────
@@ -238,6 +248,7 @@ export function companyPage(here: Here): string | null {
     asksPart(company),
     salesPart(company),
     sharesPart(company, here),
+    chiaPart(company),
     managersPart(company, here),
     mayPart(company, here),
     storesPart(company),
@@ -297,23 +308,121 @@ function asksPart(company: Company): string {
   return heading('ASKED') + shown.map((ask) => {
     const words = esc(`${askWords(ask.k, nameOf(company, ask.who), ask.sale).replace(/^s/, 'S')}?`);
     if (ask.state !== 'open') return line(faint(words), faint(ask.state === 'passed' ? outcome(company, ask, now) : 'NOT ENOUGH SAID YES'));
-    const part = Math.min(100, (ask.yes.size / ask.needs) * 100);
+    const part = Math.min(100, (ask.count / ask.needs) * 100);
     return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px; font-size:10px;"><span>${words}</span>${canSayYes(company, ask) ? button('SAY YES', { act: 'yes', id: ask.id }, GREEN) : ''}</div>
       <div style="height:4px; border-radius:2px; background:rgba(212,168,75,0.15); margin-top:4px;"><div style="height:4px; border-radius:2px; width:${part.toFixed(1)}%; background:#69f0ae;"></div></div>
-      ${small(`${ask.yes.size} of ${SHARES} shares say yes, ${ask.needs} are needed. Asked by ${esc(nameOf(company, ask.by))}, open until ${dayWords(ask.at + ASKED_FOR)}.`)}`;
+      ${small(`${ask.count} of ${SHARES} shares say yes, ${ask.needs} are needed. Asked by ${esc(nameOf(company, ask.by))}, open until ${dayWords(ask.at + ASKED_FOR)}.`)}
+      ${enough(company, ask, now)}`;
   }).join('');
+}
+/** Once its shares are on Chia something is decided as soon as that is there, too. */
+function enough(company: Company, ask: Ask, now: number): string {
+  if (ask.waits && isOnItsWay(ask.waits, now)) return small('⏳ That it is decided is on its way to Chia. It counts as soon as it is there.');
+  if (!canBeDecided(company, { ...ask, waits: undefined }, now)) return '';
+  const canI = company.shares.has(getIdentityPub()) && paysOn() !== null;
+  return `${small('Enough shares say yes. It counts as soon as somebody with a share has it on Chia that this is decided.')}${canI ? `<div style="margin-top:4px;">${button('⛓ HAVE IT DECIDED', { act: 'decide', id: ask.id }, GREEN)}</div>` : ''}`;
 }
 function outcome(company: Company, { passed, sale }: Ask, now: number): string {
   if (sale?.taken) return `SOLD to ${esc(nameOf(company, sale.taken.by))}`;
   return sale && !isSelling(sale, now) ? 'NOBODY TOOK IT' : `✓ YES, ${agoWords(passed!, now)}`;
 }
 
+/** Is there one of the player's numbered shares that doesn't wait to go to Chia? */
+const hasFree = ({ hands, going }: Company): boolean => hands.some(({ who: key }, i) => isMe(key) && !going.has(i + 1));
+
+/** What this game can't tell for now, and why. */
+const cantRead = ({ chia }: Company): string =>
+  `⚠️ ${chia ? 'Its shares are' : 'Its shares may be'} on Chia's test network. ${paysOn() ? 'Your node has not read there yet how they stand, or can\'t just now.' : 'Your node doesn\'t run on that one, so this game can\'t read how they stand.'} What it says here is the last that this game knows.`;
+
 function sharesPart(company: Company, here: Here): string {
-  const mine = company.shares.get(getIdentityPub()) ?? 0;
+  const { chia, shares: all, moving } = company;
+  const mine = all.get(getIdentityPub()) ?? 0;
+  const rest = chia ? SHARES - [...all.values()].reduce((sum, shares) => sum + shares, 0) : 0;
+  const isOnWay = paysOn() !== null && moving?.moved !== undefined && isOnItsWay(moving.moved);
   return `${heading('SHARES')}
-    ${[...company.shares].map(([key, shares]) => line(who(company, key), String(shares))).join('')}
-    ${mine ? `${fields(`<input type="number" id="company-shares" min="1" max="${mine}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`, pick('company-give-to', company, here), button('GIVE', { act: 'give' }))}
+    ${company.unread && !isOnWay ? small(cantRead(company)) : ''}
+    ${[...all].map(([key, shares]) => line(who(company, key), String(shares))).join('')}
+    ${rest > 0 ? line(faint('👛 in wallets that nobody has shown here'), String(+rest.toFixed(3))) : ''}
+    ${chia ? sendPart(company, chia) : mine && !company.unread && hasFree(company) ? `${fields(`<input type="number" id="company-shares" min="1" max="${mine}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`, pick('company-give-to', company, here), button('GIVE', { act: 'give' }))}
     ${small('A share is a vote, and lets nobody do anything by itself. What a share has said yes to stays said, whoever has it later. You can pick whoever was in this room, and your CONTACTS.')}` : ''}`;
+}
+
+/** The shares in the player's own wallet, and sending some of them on. */
+function sendPart(company: Company, { asset, wallets }: OnChia): string {
+  const own = mineOf(company.id);
+  if (company.unread || !paysOn() || own?.asset !== asset || !own.units) return '';
+  const isShown = wallets.some(({ who: key, home }) => isMe(key) && home === own.home);
+  const [has, free] = [own.units / UNITS, own.free / UNITS];
+  const to = new Map([...wallets].reverse().filter(({ who: key }) => !isMe(key)).map(({ who: key }) => [key, nameOf(company, key)]));
+  const picked = typed.get('company-send-to');
+  const options = [...to].map(([key, name]) => `<option value="${esc(key)}"${key === picked ? ' selected' : ''}>${esc(name)} · ${esc(contactFingerprint(key))}</option>`).join('');
+  return `${isShown ? '' : `${small(`👛 There ${has === 1 ? 'is' : 'are'} ${sharesWords(has)} of it in your wallet. ${has < 1 ? 'It takes a whole one to have a vote.' : `Show the others that ${has === 1 ? 'it is' : 'they are'} yours, and you have a vote with ${has === 1 ? 'it' : 'them'}.`}`)}${has < 1 ? '' : `<div style="margin-top:4px;">${button(has === 1 ? '👛 IT IS MINE' : '👛 THEY ARE MINE', { act: 'mine' }, GREEN)}</div>`}`}
+    ${fields(`<input type="number" id="company-shares" min="1" max="${free}" placeholder="#" value="${esc(typed.get('company-shares') ?? '')}" style="${FIELD} width:44px; flex:0 0 auto;">`,
+    `<select id="company-send-to" style="${FIELD}"><option value="">${to.size ? 'Pick somebody' : 'Nobody to pick'}</option>${options}</select>`, button('SEND', { act: 'send' }))}
+    ${fields(`<input type="text" id="company-send-address" maxlength="100" placeholder="or the address of any wallet" value="${esc(typed.get('company-send-address') ?? '')}" style="${FIELD}">`)}
+    ${small(`A share is a vote, and lets nobody do anything by itself. You can pick whoever has shown their wallet here. Anybody else can tell you their address: it is in the Bank.${free < has ? ` ${sharesWords(+(has - free).toFixed(3))} of yours can't be sent now: they are on offer, or on their way.` : ''}`)}`;
+}
+
+/** Its shares on Chia, or on their way there. */
+function chiaPart(company: Company): string {
+  const { chia, moving, founder, shares, doubts } = company;
+  const warnings = doubts.map((doubt) => small(`⚠️ ${esc(doubtWords(company, doubt))}`)).join('');
+  if (chia) {
+    return `${heading('ON CHIA')}
+      ${small(`They are on Chia's test network as ${esc(chia.code)} since ${dayWords(chia.at)}. Everybody reads the same of them there, and each is in the wallet of whoever has it.`)}
+      ${chia.isFirst ? '' : small(`⚠️ This is NOT THE FIRST ${esc(chia.code)}: another company had this short name before.`)}${warnings}
+      <div style="margin-top:4px;">${button('📋 COPY WHAT A WALLET KNOWS THEM BY', { act: 'asset', id: chia.asset })}</div>`;
+  }
+  const [mine, now] = [shares.get(getIdentityPub()) ?? 0, Date.now()];
+  const isFounder = isMe(founder);
+  if (!moving || !paysOn()) {
+    // (Nothing is there, and nothing can be done about it.)
+    if (!paysOn() || (!mine && !isFounder)) return warnings && heading('ON CHIA') + warnings;
+    const canBegin = mine > 0 && (isFounder || !shares.has(founder));
+    return `${heading('ON CHIA')}
+      ${small('So far its shares are in this book alone, which is for friends: somebody could sign the same share over to two others. On Chia\'s test network everybody reads the same of them, so anybody can have some. Each is in the wallet of whoever has it there, and has a vote as before. There is no way back.')}
+      ${canBegin ? shortName('PUT THEM ON CHIA') : small(shares.has(founder) ? `${esc(nameOf(company, founder))} founded it, and can begin with that.` : 'Those who have shares can begin with that.')}${warnings}`;
+  }
+  const { code, who: joined, until, moved } = moving;
+  const lacks = [...shares].filter(([key, has]) => (joined.get(key) ?? 0) < has);
+  const all = isEverybodys(moving);
+  const [why, isLate] = [moved && whyNot(moved.line), !moved || !isOnItsWay(moved, now)];
+  const isIn = mine > 0 && !hasFree(company);
+  const state = !all
+    ? `Its shares are to go to Chia's test network as ${esc(code)}, each to the wallet of whoever has it, as soon as everybody says so. ${listed(lacks.map(([key, has]) => `${isMe(key) ? 'You' : esc(nameOf(company, key))} (${has})`))} ${lacks.length === 1 && !isMe(lacks[0][0]) ? 'has' : 'have'} not yet. There is time until ${dayWords(until)}.`
+    : !isLate
+      ? `⏳ Its shares are on their way to Chia's test network, as ${esc(code)}.`
+      : moved
+        ? `Its shares should be on Chia's test network as ${esc(code)} by now, and are not. ${isFounder ? 'Try it again.' : `${esc(nameOf(company, founder))} can try it again.`}`
+        : `Everybody says that their shares go to Chia's test network, as ${esc(code)}. Now ${isFounder ? 'you have' : `${esc(nameOf(company, founder))} has`} to make them there, by ${dayWords(until)}.`;
+  return `${heading('ON CHIA')}
+    ${small(state)}${why ? small(`⚠️ ${esc(why)}`) : ''}${warnings}
+    ${isIn && !all ? small('Yours are among them. Until then you can\'t give them away or say yes with them.') : ''}
+    <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
+      ${mine > (joined.get(getIdentityPub()) ?? 0) ? button(`👛 YES, MINE GO THERE AS ${esc(code)}`, { act: 'go-there', id: code }, GREEN) : ''}
+      ${all && isFounder && isLate ? button(moved ? '⛓ TRY IT AGAIN' : `⛓ MAKE THE ${SHARES} SHARES`, { act: 'make' }, GREEN) : ''}
+    </div>
+    ${isFounder && mine > 0 && isLate ? shortName('ANOTHER SHORT NAME') : ''}`;
+}
+/** A field for what they are called there. */
+const shortName = (words: string): string => `${fields(
+  `<input type="text" id="company-code" maxlength="5" placeholder="short name, 3 to 5 letters" value="${esc(typed.get('company-code') ?? '')}" style="${FIELD} text-transform:uppercase;">`,
+  button(words, { act: 'go-there' }),
+)}`;
+
+/** What speaks against buying shares in it. */
+export function doubtWords(company: Company, doubt: Doubt): string {
+  const on = dayWords(doubt.at);
+  switch (doubt.k) {
+    case 'before':
+      return `Whoever founded it made other shares for it before these, on ${on}, by something that this game has never heard of. It may be those that count.`;
+    case 'unheard':
+      return `Something was decided in it on ${on} that this game has not heard of. Somebody who is in it can tell.`;
+    case 'twice':
+      return `${nameOf(company, doubt.by)} also signed ${sharesWords(doubt.shares)} over to ${nameOf(company, doubt.to)}, on ${on}, before these went to Chia. That came to nothing there.`;
+    case 'left-out':
+      return `Whoever founded it made the shares on Chia without ${nameOf(company, doubt.to)}, who had ${doubt.shares} of them since ${on}. This game goes by the book, and not by those.`;
+  }
 }
 
 function managersPart(company: Company, here: Here): string {
@@ -449,8 +558,9 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
     written: letDo(company, me(), of, name(of), rights, day),
     done: rights.length ? `${name(of)} has ${rightsWords({ rights, day })} now.` : `${name(of)} may do nothing in it any more.`,
   });
-  /** What comes of it if all of the player's say yes, and of what they still can say. */
-  const votes = (needs: number, before = 0): string => (before + mine >= needs ? 'That decides it.' : `That is ${before + mine} of the ${needs} it takes, so others have to say yes as well.`);
+  const decides = company.chia ? 'That is enough: it counts once somebody has it on Chia.' : 'That decides it.';
+  /** What comes of it if all of the player's say yes. */
+  const votes = (needs: number): string => (mine >= needs ? decides : `That is ${mine} of the ${needs} it takes, so others have to say yes as well.`);
   switch (act) {
     case 'give': {
       const [to, shares] = [typed.get('company-give-to') ?? '', Number(typed.get('company-shares') ?? '')];
@@ -477,11 +587,11 @@ function signingOf({ act, id = '', who: key = '', right }: Tap, company: Company
     case 'yes': {
       const ask = company.asks.find((one) => one.id === id);
       if (!ask) return null;
-      const more = company.hands.filter(({ who: holder }, i) => isMe(holder) && !ask.yes.has(i + 1)).length;
+      const more = canStillSay(company, ask, getIdentityPub());
       const what = { hire: `${key4(ask.who)} as a manager`, fire: `${key4(ask.who)} being no manager any more`, sell: ask.sale && saleWords(ask.sale), close: `closing ${company.name}, so that ${key4(ask.who)} has what is left of it` }[ask.k];
       return {
         written: sayYes(company, me(), ask),
-        ask: `Say yes with your ${sharesWords(more)} to ${what}? A yes stays said.${ask.yes.size + more >= ask.needs ? ' That decides it.' : ''}`,
+        ask: `Say yes with your ${sharesWords(more)} to ${what}? A yes stays said.${ask.count + more >= ask.needs ? ` ${decides}` : ''}`,
         done: 'Your shares have said yes.',
       };
     }
@@ -560,13 +670,71 @@ function isSureOf(tap: string, ask: string): boolean {
 
 const newSalt = (): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 
+/** What the player's node has to do with: it says what it takes, they say once more that they want it, and it does it. */
+function moveOf({ act, id = '' }: Tap, co: string, here: Here): Promise<Move> | null {
+  const company = companyBook(co);
+  if (!company) return null;
+  const called = (key: string): string => (isMe(key) ? 'you' : nameOf(company, key));
+  switch (act) {
+    case 'go-there':
+      return goThere(co, id || (typed.get('company-code') ?? '').trim().toUpperCase(), called);
+    case 'make':
+      return makeThem(co, called);
+    case 'send': {
+      const [picked, address] = [typed.get('company-send-to') ?? '', (typed.get('company-send-address') ?? '').trim()];
+      if (picked && address) return Promise.resolve({ say: 'Pick somebody, or paste an address: not both.' });
+      return sendOn(co, picked || address, Number(typed.get('company-shares') ?? ''), (key) => `${nameOf(company, key)} (key ${contactFingerprint(key)})`);
+    }
+    case 'mine':
+      return showMine(co, here.myName);
+    case 'decide':
+      return haveDecided(co, id);
+    default:
+      return null;
+  }
+}
+/** …one step of that. */
+function takeStep(tap: string, step: () => Promise<Move>, later: () => void): void {
+  const go = sure?.tap === tap ? sure.go : undefined;
+  const now = visit;
+  sure = null;
+  note = '';
+  doing = go ? 'Your node sends it…' : 'Your node looks up what that takes…';
+  void (go ?? step)().catch((e: unknown): Done => {
+    console.error('[companyView] that went wrong:', e);
+    return { say: 'That went wrong. Try again.' };
+  }).then((move) => {
+    if (visit !== now) return;
+    doing = '';
+    if ('ask' in move) sure = { tap, ...move };
+    else {
+      note = move.say;
+      if (move.isDone) typed.clear();
+    }
+    later();
+  });
+}
+
 /** One of these pages' own buttons was tapped. `copy`: put a text where the player can paste it from. `later`:
  *  something came of it later, so the page has to be painted anew. */
 export function companyTap(data: Readonly<Record<string, string | undefined>>, here: Here, copy: (text: string) => void, later: () => void = () => {}): void {
   const tap: Tap = { act: data.companyAct ?? '', id: data.id, who: data.who, right: data.right };
   const id = tap.id ?? '';
   const name = tapOf(tap);
+  if (doing && !['open', 'back', 'link', 'asset'].includes(tap.act)) return;
   switch (tap.act) {
+    case 'go-there':
+    case 'make':
+    case 'send':
+    case 'mine':
+    case 'decide': {
+      const co = open;
+      return takeStep(name, () => moveOf(tap, co, here) ?? Promise.resolve({ say: '' }), later);
+    }
+    case 'asset':
+      copy(id);
+      note = '📋 Copied. A wallet on testnet11 finds them by that.';
+      return;
     case 'open':
       forget();
       open = id;

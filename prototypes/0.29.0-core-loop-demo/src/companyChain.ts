@@ -57,7 +57,7 @@ interface Now {
   /** Something of the player's is on its way there until then. */
   soon: number;
   /** What is in the wallets, as far as it is read: that takes several questions where there are many. */
-  part?: { asset: string; units: Map<string, number>; height: number };
+  part?: NonNullable<Answers['held']>;
 }
 
 const STORE_KEY = 'ssf-company-chia'; // [[company, { net, marks, held, said, asked }], …]
@@ -208,21 +208,22 @@ function* stepsFor(co: string, books: Books, net: string, now: number): Generato
 
   if (chia) {
     const homes = chia.wallets.map(({ home }) => home);
-    const isAll = (units: ReadonlyMap<string, number> | undefined): boolean => homes.every((home) => units?.has(home));
-    if (kept.held?.asset !== chia.asset || !isAll(kept.held.units) || isOld(kept.held.at)) {
+    const isGood = (read: Answers['held']): boolean => read?.asset === chia.asset && !isOld(read.at);
+    const lacks = (read: Answers['held']): string[] => homes.filter((home) => !read?.units.has(home));
+    if (!isGood(kept.held) || lacks(kept.held).length) {
       // (All of them as of one block: what goes from one to another meanwhile is counted once.)
-      const part = its.part?.asset === chia.asset && !isAll(its.part.units) ? its.part : undefined;
-      const some = homes.filter((home) => !part?.units.has(home)).slice(0, MOST_HOMES);
+      const part = isGood(kept.held) ? kept.held : isGood(its.part) ? its.part : undefined;
+      const some = lacks(part).slice(0, MOST_HOMES);
       yield {
         name: 'wallets', ask: { op: 'held', asset: chia.asset, homes: some, ...(part && { at: part.height }) },
         take({ held, height }) {
           if (held?.length !== some.length || height === undefined) return 'nothing';
-          const units = new Map([...(part?.units ?? []), ...some.map((home, i): [string, number] => [home, held[i]])]);
-          its.part = isAll(units) ? undefined : { asset: chia.asset, units, height };
-          if (its.part) return 'same';
+          its.part = { asset: chia.asset, units: new Map([...(part?.units ?? []), ...some.map((home, i): [string, number] => [home, held[i]])]), height, at: part?.at ?? now };
+          if (lacks(its.part).length) return 'same';
           const before = kept.held;
-          kept.held = { asset: chia.asset, units, height, at: now };
-          return before && isSame([...before.units], [...units]) ? 'same' : 'new';
+          kept.held = its.part;
+          delete its.part;
+          return before && isSame([...before.units], [...kept.held.units]) ? 'same' : 'new';
         },
       };
     }
@@ -278,7 +279,8 @@ export async function tendChain(cos: readonly string[], books: Books): Promise<v
       failed = 0;
       tries.delete(step.name);
       isNew = true;
-      if (said === 'new') books.changed(co);
+      // (What was read long ago says as much again once it is read anew.)
+      if (said === 'new' || books.read(co)?.unread) books.changed(co);
     }
     if (isNew) keep(cos, books);
   } finally {

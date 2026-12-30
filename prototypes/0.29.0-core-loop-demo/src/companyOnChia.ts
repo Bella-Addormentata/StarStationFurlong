@@ -26,7 +26,7 @@
  */
 
 import { type Hand, handsOf, handsTo, numbersIn } from './companyHands';
-import { ASKED_FOR, NEEDS, byTime, isQuestion, type Done, type Gave, type Goes, type Line, type Made } from './companyLines';
+import { ASKED_FOR, NEEDS, SHARES, byTime, isQuestion, type Done, type Gave, type Goes, type Line, type Made } from './companyLines';
 
 const DAY = 24 * 60 * 60_000;
 /** So long a holder's word holds that their shares go there. */
@@ -117,8 +117,8 @@ export interface Moving {
   who: ReadonlyMap<string, number>;
   /** The first of these lines is good until then. */
   until: number;
-  /** Is it known that all those wallets are theirs? */
-  isProven: boolean;
+  /** The addresses that they go to, and how many to each, once it is known that all those wallets are theirs. */
+  homes?: readonly [home: string, shares: number][];
   /** The founder signed for all of them, by this line and at that time, and Chia doesn't have it yet. */
   moved?: { line: string; at: number };
 }
@@ -161,7 +161,6 @@ export interface Decision {
 export type Lines = ReadonlyMap<string, Line>;
 type Say = <Q extends Question>(question: Q) => Answer[Q['op']] | undefined;
 
-const isSome = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined;
 const sharesIn = ({ of }: Pick<Goes, 'of'>): number => of.reduce((sum, [, first, last]) => sum + last - first + 1, 0);
 
 /** What a player signs so that Chia can name this line of the book (ssf-p2p-node/src/chia_shares/marks.rs). */
@@ -372,7 +371,8 @@ export class ChainReader {
     return { id, net, code, asset, height, at, isFirst, wallets: this.wallets, ...(held?.asset === asset && { readAt: held.at }) };
   }
 
-  /** They are to go to Chia: the lines that are good now, for the most shares under one short name. */
+  /** They are to go to Chia: the lines that are good now, under the short name that the founder said last. (Where they have
+   *  no shares, under the one that most of them have.) */
   moving(hands: readonly Hand[]): Moving | undefined {
     const all = [...this.lines].filter((one): one is [string, Goes] => one[1].k === 'goes' && isGoing(one[1], hands, this.now)).sort(byTime).reverse();
     const groups = new Map<string, { goes: [string, Goes][]; numbers: Set<number> }>();
@@ -388,17 +388,19 @@ export class ChainReader {
       for (const n of numbers) group.numbers.add(n);
       groups.set(under, group);
     }
-    const [most] = [...groups.values()].sort((a, b) => b.numbers.size - a.numbers.size);
+    const founders = all.find(([, { by }]) => by === this.made.by)?.[0];
+    const rank = ({ goes, numbers }: { goes: [string, Goes][]; numbers: Set<number> }): number => (goes.some(([id]) => id === founders) ? SHARES : 0) + numbers.size;
+    const [most] = [...groups.values()].sort((a, b) => rank(b) - rank(a));
     if (!most) return undefined;
     const goes = most.goes.map(([id]) => id);
     const who = new Map<string, number>();
     for (const [, line] of most.goes) who.set(line.by, (who.get(line.by) ?? 0) + sharesIn(line));
     const [moved] = [...this.lines].filter(([, line]) => line.k === 'moved' && line.by === this.made.by && line.of.length === goes.length && line.of.every((id) => goes.includes(id))).sort(byTime);
     const { net, code } = most.goes[0][1];
+    const homes = this.homesOf(most.goes);
     return {
-      net, code, goes, who,
+      net, code, goes, who, ...(homes && { homes }),
       until: Math.min(...most.goes.map(([, { at }]) => at)) + GOES_FOR,
-      isProven: most.goes.every(([line]) => isSome(this.answers.said.get(nameOf({ op: 'proven', line })))),
       ...(moved && { moved: { line: moved[0], at: moved[1].at } }),
     };
   }
