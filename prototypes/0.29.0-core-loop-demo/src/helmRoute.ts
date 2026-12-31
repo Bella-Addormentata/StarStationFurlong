@@ -789,7 +789,7 @@ export function describeRouteStartRefusal(r: RouteStartRefusal, o: { stops: Read
   switch (r) {
     case 'no-owner': return 'Only whoever may fly this ship (its owner or a shareholder) can start its route.';
     case 'running': return 'The route is running. Stop it to edit or start it again.';
-    case 'not-flight-capable': return 'NOT SPACEWORTHY — mount at least one FUEL TANK, ENGINE BLOCK, and HELM CONSOLE.';
+    case 'not-flight-capable': return 'NOT SPACEWORTHY — mount at least one FUEL TANK, MAIN ENGINE, and HELM CONSOLE.';
     case 'invalid': return 'Fix the route first (see above).';
     case 'port-missing': return 'The route\'s dock port is no longer fitted on this module: pick another.';
     case 'robot-not-ready': return 'The robot captain\'s dock is not running 🚀 Ship pilot: pick it at the dock\'s console, or fly with people only.';

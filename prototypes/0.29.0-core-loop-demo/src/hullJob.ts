@@ -75,7 +75,8 @@ export function hullNow(): HullPlan {
     const side = sideOfWall(profile.narrowAxis, ROT_WALL[item.rot]);
     if (!side) continue;
     const [from, to] = profile.narrowAxis === 'x' ? [box.z0, box.z1] : [box.x0, box.x1];
-    const name = FURNITURE_DEFS[item.kind].functions?.includes('engine') ? 'an engine' : 'a small tank';
+    const does = FURNITURE_DEFS[item.kind].functions;
+    const name = does?.includes('engine') ? 'an engine' : does?.includes('thruster') ? 'a thruster' : 'a small tank';
     taken.push({ side, from: from - MARGIN, to: to + MARGIN, name, ahead: 0 });
   }
   return { profile, run: cupolaStripRun(cupolaPlans(half, readCupolaWalls()), profile.longHalf), taken, fittings: fittingsToBe() };

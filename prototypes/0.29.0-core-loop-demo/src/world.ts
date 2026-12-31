@@ -381,7 +381,7 @@ import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
 import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
-import { boxedName, type BenchKind } from "./benchRecipes";
+import { boxedName, hangsOutside, type BenchKind } from "./benchRecipes";
 import { isMadeTool } from "./tools";
 import { showBenches } from "./workbenchBuild";
 import { showRug } from "./knitBuild";
@@ -453,7 +453,7 @@ export interface PeerDressParts {
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
-import { ROT_WALL, exteriorItems, isExteriorItem } from "./hull";
+import { ROT_WALL, exteriorItems, findFreeExteriorSpot, isExteriorItem } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -8730,7 +8730,10 @@ export class World {
         left: cargoLeft,
         people: () => this.peopleToName(),
         stops: stopsHere,
-        find: (item) => (item.kind === RUG ? spotForRug(this, item) : spotFacingPlayer(this, item, at)),
+        find: (item) => (item.kind === RUG ? spotForRug(this, item)
+          // 🚀 (Outside, it is the hull itself that it goes on: a tank there may be let go of.)
+          : FURNITURE_DEFS[item.kind].mount === "exterior-wall" ? findFreeExteriorSpot(item.kind, item, this.player.getPosition(), true)
+          : spotFacingPlayer(this, item, at)),
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
@@ -8738,6 +8741,8 @@ export class World {
         unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
           ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
           : isMadeTool(kind) ? `🔧 The ${boxedName(kind).replace(/^an? /, "")} is in the trunk now, for everybody who works in this room.`
+          : hangsOutside(kind) ? `🚀 ${boxedName(kind).replace(/^a/, "A")} hangs on the outside of this module now, on the wall near you. The room computer's EDIT HULL shows it, and moves it.`
+          : kind === "fuel-tank" ? "🛢️ A fuel tank stands here now. The room computer's EDIT HULL can hang it outside, too."
           : `🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
         putOn: async (still) => {
           const why = await putOn(deviceId, this.around, still);

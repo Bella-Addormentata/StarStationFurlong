@@ -134,6 +134,7 @@ import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
 import { RUG_SIZE } from "./knitting";
 import { buildSewingBench } from "./sewingBuild";
 import { buildSpinningMachine } from "./spinnerBuild";
+import { buildMainEngine, buildThruster } from "./enginesBuild";
 import { buildLathe } from "./latheBuild";
 import { buildMill } from "./millBuild";
 import { buildFabricCutter } from "./cutterBuild";
@@ -234,6 +235,8 @@ export type FurnitureKind =
   | "game-table"
   | "fuel-tank"
   | "engine-block"
+  | "thruster"
+  | "main-engine"
   | "helm-console"
   | "cashier-atm"
   | "ore-cutter"
@@ -5528,6 +5531,25 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     functions: ["engine"],
     // 🛰️ Engines accept the wall OR a tank stack's outer face — and provide
     // nothing: the bells stay outermost (clear exhaust, always).
+    mount: "exterior-wall",
+    attach: { accepts: ["wall", "tankFace"] },
+  },
+  // 🔥🚀 What players build of the parts that they cut on a LATHE and a MILL
+  // (enginesBuild.ts): a small thruster steers a station, and only a main
+  // engine flies a ship. Both hang outside, as that one does.
+  "thruster": {
+    kind: "thruster",
+    build: buildThruster,
+    footprint: { w: 1, d: 1 },
+    functions: ["thruster"],
+    mount: "exterior-wall",
+    attach: { accepts: ["wall", "tankFace"] },
+  },
+  "main-engine": {
+    kind: "main-engine",
+    build: buildMainEngine,
+    footprint: { w: 2, d: 1 },
+    functions: ["engine"],
     mount: "exterior-wall",
     attach: { accepts: ["wall", "tankFace"] },
   },

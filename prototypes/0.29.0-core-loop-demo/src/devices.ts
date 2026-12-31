@@ -2701,7 +2701,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     const grounded = groundedBy();
     const stationRoomCopy = 'the station\'s own room: its engine, tank and helm keep the station in orbit, and a station never DEPARTs like a ship.';
     const message = !ready
-      ? 'NOT SPACEWORTHY YET — mount at least one ENGINE BLOCK and one FUEL TANK (edit mode places them; DEV menu stocks them for now).'
+      ? 'NOT SPACEWORTHY YET — mount at least one MAIN ENGINE and one FUEL TANK: a WORKBENCH makes both.'
       : grounded !== null && grounded !== 'bolted'
       ? `ALL SYSTEMS FITTED — but this is ${stationRoomCopy}`
       : bolted.length
@@ -2796,7 +2796,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
             if (why !== null) {
               return `This is ${stationRoomCopy}`;
             }
-            return 'NOT SPACEWORTHY — mount at least one FUEL TANK, ENGINE BLOCK, and HELM CONSOLE.';
+            return 'NOT SPACEWORTHY — mount at least one FUEL TANK, MAIN ENGINE, and HELM CONSOLE.';
           }
           case 'not-docked': return 'Ship is not at rest — cannot depart from mid-flight.';
           case 'chained-berth': return chainedCopy(refusal.chainedDoors.length);
@@ -2821,7 +2821,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       // 🚏 The route DEPART's own checks (a person flies the leg; §2b).
       const routeBlock = !routePlan ? ''
         : !commander ? 'Only whoever may fly this ship (its owner or a shareholder) can DEPART on its route.'
-          : !isShipReady() ? 'NOT SPACEWORTHY — mount at least one FUEL TANK, ENGINE BLOCK, and HELM CONSOLE.'
+          : !isShipReady() ? 'NOT SPACEWORTHY — mount at least one FUEL TANK, MAIN ENGINE, and HELM CONSOLE.'
             : chained.length > 0 ? 'Chained to a permanent connector — take the gangway down first (chained modules cannot fly).'
               : '';
       // 🚚 Another helm casting this ship off holds DEPART until it ends
@@ -2861,7 +2861,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       }
       // 🕹️ UNDOCK & FLY (issue 203): cast off and take the stick.
       const freeBlock = !commander ? 'Only the module\'s COMMANDER may fly it.'
-        : !isShipReady() ? 'NOT SPACEWORTHY — mount at least one FUEL TANK, ENGINE BLOCK, and HELM CONSOLE.'
+        : !isShipReady() ? 'NOT SPACEWORTHY — mount at least one FUEL TANK, MAIN ENGINE, and HELM CONSOLE.'
           : chained.length > 0 ? 'Chained to a permanent connector — take the gangway down first (chained modules cannot fly).'
             : towingNow ? 'Towing a station — the tug stays docked until it arrives.'
               : castingHere || heldElsewhere ? 'Casting off — waiting for every dock to let go.'
@@ -3000,7 +3000,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
       </div>
       ${row('LOCATION', esc(flight.status === 'in-flight' ? `leaving ${location.name}`
         : flight.status === 'free-flight' ? `flying free, undocked from ${location.name}` : location.name))}
-      ${row('ENGINES', `${check(engines >= 1)} ${engines} mounted`)}
+      ${row('ENGINES', `${check(engines >= 1)} ${engines} mounted${engines < 1 && countFunction('thruster') > 0 ? ' · a thruster is too small to fly it' : ''}`)}
       ${row('FUEL TANKS', `${check(capacity > 0)} ${tanks.length > 0 ? tanksBySize(tanks) : 'none — install a fuel tank'}`)}
       ${row('HELM', `${check(helms >= 1)} ${helms} online`)}
       ${row('DOCKING', dockingRow)}
@@ -3285,7 +3285,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     });
     panel.querySelector<HTMLButtonElement>('#helm-free-stick')?.addEventListener('click', () => {
       if (stickKeysTaken()) letGo();
-      else if (helmIsCommander() && !isShipReady()) flashFree('NOT SPACEWORTHY: the stick needs a FUEL TANK, ENGINE BLOCK and HELM CONSOLE mounted.');
+      else if (helmIsCommander() && !isShipReady()) flashFree('NOT SPACEWORTHY: the stick needs a FUEL TANK, MAIN ENGINE and HELM CONSOLE mounted.');
       else if (helmIsCommander()) takeStickKeys();
       render();
     });
@@ -4163,7 +4163,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
   /** A tow that refused last, said under the TOW buttons for a moment. */
   let towFlash: { text: string; until: number } | null = null;
 
-  /** 🚚 TOW STATION — only on a tug (TUG_MIN_ENGINES engine blocks) docked at
+  /** 🚚 TOW STATION — only on a tug (TUG_MIN_ENGINES engines) docked at
    *  a station: each other planet's torch flight, and TOW to go now. */
   const renderTowPanel = (engines: number, fuel: number, commander: boolean, now: number): string => {
     const c = towContext(engines, fuel, commander, now);
@@ -4475,7 +4475,7 @@ export function createHelmUI(docking?: HelmDockingDeps): DeviceUI {
     if (!helmIsCommander() || readFlightRecord().status !== 'free-flight') return;
     // The brake is the engines': a ship that lost one it flies by coasts on.
     if (!isShipReady()) {
-      flashFree('NOT SPACEWORTHY: PARK needs a FUEL TANK, ENGINE BLOCK and HELM CONSOLE mounted.');
+      flashFree('NOT SPACEWORTHY: PARK needs a FUEL TANK, MAIN ENGINE and HELM CONSOLE mounted.');
       if (panel) render();
       return;
     }
@@ -5491,7 +5491,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
       : current === 'pilot'
         ? flightCapable
           ? '🚀 Ready to fly: name this robot the robot captain in the helm&apos;s ROUTE panel.'
-          : '🚀 This module can&apos;t fly yet: mount a FUEL TANK, ENGINE BLOCK and HELM CONSOLE, then name this robot captain at the helm.'
+          : '🚀 This module can&apos;t fly yet: mount a FUEL TANK, MAIN ENGINE and HELM CONSOLE, then name this robot captain at the helm.'
         : '';
     const note = (text: string, color: string): string =>
       (text ? `<div style="font-size:9.5px; line-height:1.45; color:${color}; letter-spacing:0.3px;">${text}</div>` : '');

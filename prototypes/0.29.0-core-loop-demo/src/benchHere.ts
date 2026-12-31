@@ -28,7 +28,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import type { Around } from './armsHere';
 import { settleMoves } from './armsHere';
 import type { ToRepair } from './benchPanel';
-import { allOf, alsoCargo, asksFor, benchSteps, boxedName, isBench, looseWords, pieceMade, recipeFor, recipesAt, skillFor, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
+import { allOf, alsoCargo, asksFor, benchSteps, boxedName, hangsOutside, isBench, looseWords, pieceMade, recipeFor, recipesAt, skillFor, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
 import { GADGETS, asCargo, gadgetsIn, isGadget, partsIn, unitsWords, type Cargo } from './cargo';
 import { managesIt } from './companyStores';
 import { CRATE_LIMIT, berthOf, boxOf, isCrate, madeOf, mayOpen, type Crate, type CrateLabel } from './crates';
@@ -212,9 +212,9 @@ export function callOffMake(job: MakeBuild, find: FindSpot): void {
 
 /** Why a box stays shut: the room is still on its way, it is not there any more, it is not the player's to
  *  open, 📈 what is in it has to be repaired first, or the room is not theirs to furnish, only a later game knows what is in it, the route of the ship around
- *  it lets no such thing aboard, there is no floor for it, 🔧 no trunk for it, or a tool like it in there already, or the pack
+ *  it lets no such thing aboard, there is no floor for it, 🚀 or no room outside for what hangs there, 🔧 no trunk for it, or a tool like it in there already, or the pack
  *  can't be kept. */
-export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'no trunk' | 'have' | 'unsaved';
+export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'no hull' | 'no trunk' | 'have' | 'unsaved';
 
 /** May the player open this one, whatever is in it? */
 const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
@@ -264,7 +264,7 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
     const piece = pieceOf(crate, kind);
     if (readAllFurniture().has(piece)) return 'gone';
     const spot = find({ id: piece, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    if (!spot) return 'no floor';
+    if (!spot) return hangsOutside(kind) ? 'no hull' : 'no floor';
     const done = unpackBox(crate, buildRoomId(), { id: piece, put: { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0 } }, known, alongOut(id, crate.ore));
     if (!done) return 'unsaved';
     const bay = bayWith(id);

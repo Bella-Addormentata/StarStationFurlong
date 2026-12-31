@@ -79,16 +79,16 @@ function blockShape(length: number, height: number): THREE.BufferGeometry {
   ]);
 }
 
-/** ⚙️ What a LATHE makes, lying along x with its open end at +x: as the lathe leaves it (turning.ts), in fewer rings. */
-function turnedShape(part: TurnedPart, color: number, inner: number, length: number, height: number): THREE.BufferGeometry {
+/** ⚙️ What a LATHE makes, lying along x with its open end at +x: as the lathe leaves it (turning.ts), in fewer `rings`, and so `round`. */
+export function turnedShape(part: TurnedPart, color: number, inner: number, length: number, height: number, rings = 12, round = 20): THREE.BufferGeometry {
   const { out, hole } = turnedTo(part, TURNING[part].length);
   const widest = Math.max(...out);
-  const rings = Array.from({ length: 13 }, (_, i) => Math.round((i * (PLACES - 1)) / 12));
+  const places = Array.from({ length: rings + 1 }, (_, i) => Math.round((i * (PLACES - 1)) / rings));
   const at = (i: number, r: number): THREE.Vector2 => new THREE.Vector2(((r / widest) * height) / 2, (placeAt(i) / LONG - 0.5) * length);
-  const lie = (points: THREE.Vector2[], tint: number): THREE.BufferGeometry => inColor(new THREE.LatheGeometry(points, 20).rotateZ(-Math.PI / 2).translate(0, height / 2, 0), tint);
+  const lie = (points: THREE.Vector2[], tint: number): THREE.BufferGeometry => inColor(new THREE.LatheGeometry(points, round).rotateZ(-Math.PI / 2).translate(0, height / 2, 0), tint);
   return mergeGeometries([
-    lie([new THREE.Vector2(0.0001, -length / 2), ...rings.map((i) => at(i, out[i])), at(PLACES - 1, hole[PLACES - 1])], color),
-    lie(rings.filter((i) => hole[i] > 0).reverse().map((i) => at(i, hole[i])), inner),
+    lie([new THREE.Vector2(0.0001, -length / 2), ...places.map((i) => at(i, out[i])), at(PLACES - 1, hole[PLACES - 1])], color),
+    lie(places.filter((i) => hole[i] > 0).reverse().map((i) => at(i, hole[i])), inner),
   ]);
 }
 
