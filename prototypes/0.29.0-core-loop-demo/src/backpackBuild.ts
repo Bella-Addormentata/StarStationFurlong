@@ -1,6 +1,6 @@
 /**
  * 🎒 The backpack on a fox's back (backpack.ts): a sack of teal canvas, higher the fuller it
- * is, with lumps of what is in it at its top, 🧵 or spools of yarn, 🧶 or rolls of fabric. The rig wears it (voxelCharacter.ts wearPack).
+ * is, with lumps of what is in it at its top, 🧵 or spools of yarn, 🧶 rolls of fabric 📖 or books. The rig wears it (voxelCharacter.ts wearPack).
  *
  * Built in the frame of the torso: the fox looks along +z, and stands 1.03 m under the origin.
  * Pinned by backpackBuild.test.ts.
@@ -9,10 +9,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LUMPS, type PackLook } from './backpack';
+import { lyingBook } from './bookBuild';
+import { isBook, isPrint } from './bookKinds';
 import { lyingSpool } from './coneBuild';
-import { oreInfo } from './ore';
+import { isMade, oreInfo } from './ore';
 import { lyingRoll } from './rollBuild';
-import { isRoll } from './rollKinds';
 import { colorsOf } from './rolls';
 import { isYarn, yarnLook } from './yarn';
 
@@ -43,6 +44,7 @@ const STRAP = [
  *  little askew. */
 const MADE = { long: 0.23, thick: 0.13 } as const;
 const CARDBOARD = 0xc8ae7e;
+const LEAVES = 0xf4efe2;
 
 /** How to have the lumps of a sack be these. */
 const shows = new WeakMap<THREE.InstancedMesh, (look: PackLook) => void>();
@@ -63,12 +65,12 @@ export function lumpsAtTop(material: THREE.Material, deep = 1): THREE.InstancedM
     return mesh;
   };
   const lumps = manyOf(new THREE.IcosahedronGeometry(0.085, 0), lumpAt);
-  const [spool, roll] = [lyingSpool(MADE.long, MADE.thick), lyingRoll(MADE.long, MADE.thick)];
-  const [yarn, cloth] = [[spool.yarn, spool.core, spool.flecks], [roll.cloth, roll.core, roll.bands]].map((of) => of.map((part) => manyOf(part, madeAt)));
-  for (const part of [...yarn, ...cloth]) part.userData.disposeInstances = () => part.dispose();
-  lumps.add(...yarn, ...cloth);
+  const [spool, roll, book] = [lyingSpool(MADE.long, MADE.thick), lyingRoll(MADE.long, MADE.thick), lyingBook(MADE.long, MADE.thick * 0.8)];
+  const [yarn, cloth, books] = [[spool.yarn, spool.core, spool.flecks], [roll.cloth, roll.core, roll.bands], [book.cover, book.leaves]].map((of) => of.map((part) => manyOf(part, madeAt)));
+  for (const part of [...yarn, ...cloth, ...books]) part.userData.disposeInstances = () => part.dispose();
+  lumps.add(...yarn, ...cloth, ...books);
 
-  const all = [lumps, ...yarn, ...cloth];
+  const all = [lumps, ...yarn, ...cloth, ...books];
   const tint = new THREE.Color();
   const put = (mesh: THREE.InstancedMesh, at: THREE.Matrix4, color: number): void => {
     mesh.setMatrixAt(mesh.count, at);
@@ -77,8 +79,13 @@ export function lumpsAtTop(material: THREE.Material, deep = 1): THREE.InstancedM
   shows.set(lumps, (look) => {
     for (const mesh of all) mesh.count = 0;
     for (const [i, kind] of look.entries()) {
-      if (!isYarn(kind) && !isRoll(kind)) {
+      if (!isMade(kind)) {
         put(lumps, lumpAt[i], oreInfo(kind).color);
+        continue;
+      }
+      if (isPrint(kind)) {
+        if (isBook(kind)) put(books[0], madeAt[i], oreInfo(kind).color);
+        put(books[1], madeAt[i], LEAVES);
         continue;
       }
       const [main, core, bands] = isYarn(kind) ? yarn : cloth;

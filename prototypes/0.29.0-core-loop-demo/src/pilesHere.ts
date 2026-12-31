@@ -17,7 +17,7 @@
 import { moveInto } from './benchHere';
 import { managesIt } from './companyStores';
 import { boxOf, isPile, madeOf, mayOpen, type Crate, type CrateLabel } from './crates';
-import { atOnce, crateCountOf, crateOf, crates, noteCrateCount, tellOfRolls, writeCrate } from './cratesDoc';
+import { atOnce, crateCountOf, crateOf, crates, noteCrateCount, tellOfMade, writeCrate } from './cratesDoc';
 import { inTurn, isRug, me, movable, moveCargo, newName, putOut, whereToStand, type AtCrate, type FindSpot, type NotOut } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { goesTo } from './freight';
@@ -32,7 +32,7 @@ import { noOre, oreTotal, rollsIn, type OreCount } from './ore';
 import { readPack, type Leg } from './orePack';
 import type { RollKind } from './rollKinds';
 import { knitOn, rollOf } from './rolls';
-import { rollInPaws } from './spoolHere';
+import { inPaws, rollInPaws } from './spoolHere';
 import { alongOut } from './warehouseHere';
 
 const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
@@ -124,5 +124,5 @@ export function tendPiles(now = Date.now()): void {
     if (boxOf(crate)?.knit) rollUp(crate.id);
     else if (crate.label.pile && oreTotal(crate.ore) === 0 && Math.abs(now - crate.label.at) > NEW) deleteFurnitureItem(crate.id);
   }
-  tellOfRolls(rollInPaws());
+  tellOfMade(inPaws());
 }

@@ -7,8 +7,9 @@
  */
 
 import { benchKindOf, callOffMake, materialsAt, mayCallOff, ownMake, startMaking, workOn } from './benchHere';
-import { benchPanelHtml, makeRefusal, withHands, type BenchState } from './benchPanel';
-import { GROUPS, boxedName, hangsOutside, skillAt, type BenchKind, type Group } from './benchRecipes';
+import { BOOKS, benchPanelHtml, makeRefusal, withHands, type BenchState } from './benchPanel';
+import { GROUPS, boxedName, hangsOutside, skillAt, type BenchKind } from './benchRecipes';
+import { bookBenchHtml, pressBookBench } from './bookBench';
 import { isGadget, unitsWords } from './cargo';
 import { boxOf } from './crates';
 import { crateOf } from './cratesDoc';
@@ -18,6 +19,7 @@ import { createMachinePanel, type LivePanel } from './machinePanel';
 import { jobIdOf, totalHours } from './moduleBuild';
 import { makeBuilds, readRoomBuilds } from './moduleBuildDoc';
 import { laborMsFor } from './labor';
+import { readPack } from './orePack';
 import { levelOf, wayToNext } from './skills';
 import { piecesOf } from './skillsHere';
 import { isMadeTool } from './tools';
@@ -43,7 +45,9 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
   let refused = '';
   let made: BenchState['made'] = null;
   let sure = false;
-  let group: Group = GROUPS[0].group;
+  let group: BenchState['group'] = GROUPS[0].group;
+  /** 📖 What came of the last button for paper and books. */
+  let bookSaid: Awaited<ReturnType<typeof pressBookBench>> = null;
   /** What they have in hand, and since when they are at it without a word of that to the room. */
   let hand: { job: string; since: number } | null = null;
   /** The box that the player's own was to be in, and what that is. */
@@ -94,6 +98,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       return benchPanelHtml({
         bench, group, own: all.find(({ record }) => isOwn(record)) ?? null, others: all.filter(({ record }) => !isOwn(record)), helps,
         at: materialsAt(editsRoom), skill: { level: levelOf(pieces), way: wayToNext(pieces) }, tools: toolsHere(), robots: readRoomBuilds(now).robots.length, blocked, sure, made, refused,
+        ...(bench === 'workbench' ? { books: bookBenchHtml(readPack(), bookSaid) } : {}),
       });
     },
     async press(what) {
@@ -108,7 +113,10 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
         if (why) refused = makeRefusal(why, kind);
         else helps = null;
       } else if (verb === 'group') {
-        group = GROUPS.find((one) => one.group === of)?.group ?? group;
+        group = [...GROUPS, BOOKS].find((one) => one.group === of)?.group ?? group;
+        bookSaid = null;
+      } else if (verb === 'paper' || verb === 'bind') {
+        bookSaid = await pressBookBench(what);
       } else if (verb === 'help') {
         write(clock());
         helps = of || null;

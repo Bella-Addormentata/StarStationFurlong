@@ -2121,7 +2121,7 @@ export class VoxelCharacter {
   private held: HeldView | null = null;
   private armsHung: [left: number, right: number] = [0, 0];
 
-  /** It has this in its arms from now on, and nothing with null. It can walk with it: while
+  /** It has this in its arms from now on, and nothing with null. It can walk with it, 📖 and sit with a book: while
    *  it does anything else there is nothing to be seen of it. */
   public hold(held: HeldView | null): void {
     if (held === this.held) return;
@@ -2139,7 +2139,7 @@ export class VoxelCharacter {
   /** Its arms at what it holds, from where they were before this frame. */
   private stepHold(were: readonly [left: number, right: number], delta: number): void {
     if (!this.held) return;
-    this.held.group.visible = this.currentState === 'idle' || this.currentState === 'walk';
+    this.held.group.visible = this.currentState === 'idle' || this.currentState === 'walk' || (this.held.sits === true && this.currentState === 'sit_chair');
     if (!this.held.group.visible) return;
     const k = Math.min(14 * delta, 1);
     for (const [i, arm] of [this.leftArm, this.rightArm].entries()) {

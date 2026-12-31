@@ -55,9 +55,19 @@ export function wayToNext(pieces: number): number {
   return level === TOP ? 1 : (pieces - piecesFor(level)) / (piecesFor(level + 1) - piecesFor(level));
 }
 
-/** So many pieces more, of something that teaches no further than a level. */
-export const learnt = (pieces: number, more: number, teaches: number): number =>
-  Math.max(pieces, Math.min(ALL, pieces + more, piecesFor(teaches)));
+/** 📖 The levels that a book which somebody has read is for (books.ts). */
+export type Levels = readonly [from: number, to: number];
+/** So many pieces more, of something that teaches no further than a level. 📖 As long as the player is at one of the levels that they
+ *  have `read` a book for, each counts twice. */
+export function learnt(pieces: number, more: number, teaches: number, read: readonly Levels[] = []): number {
+  const most = Math.min(ALL, piecesFor(teaches));
+  if (read.length === 0) return Math.max(pieces, Math.min(most, pieces + more));
+  const twice = read.map(([from, to]) => [piecesFor(from), piecesFor(to)]);
+  let at = pieces;
+  // (The second time only as far as the book goes.)
+  for (let i = 0; i < more && at < most; i++) at += twice.some(([from, to]) => at >= from && at + 1 < to) ? 2 : 1;
+  return Math.max(pieces, Math.min(most, at));
+}
 
 // ── What it is good for ──────────────────────────────────────────────────────
 

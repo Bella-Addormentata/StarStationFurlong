@@ -9,6 +9,8 @@ import { amountChips } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import { booksIn } from './booksTold';
+import { coverImage } from './coverPaint';
 import { oreAndMore, oreName, oreTotal, kindsIn, rollsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
@@ -35,9 +37,9 @@ export interface SwapState {
  *  (swapUI.ts). */
 export const okTo = ({ deal, lie, put }: Omit<Offer, 'at'>): string => `ok:${deal.n}:${put}:${JSON.stringify([lie.a, lie.b])}`;
 
-/** All of a side in a line of its own, 🧶 with a picture of what is on each roll of fabric. */
+/** All of a side in a line of its own, 🧶 with a picture of what is on each roll of fabric, 📖 and of each book. */
 const sideLine = (ore: OreCount): string => {
-  const pictures = rollsIn(ore).map((kind) => rollPicture(kind, 56)).join('');
+  const pictures = [...rollsIn(ore).map((kind) => rollPicture(kind, 56)), ...booksIn(ore).map((kind) => coverImage(kind, 42))].join('');
   return panelLine(oreTotal(ore) > 0 ? `${oreAndMore(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;') + (pictures && `<div style="display:flex; flex-wrap:wrap; gap:6px;">${pictures}</div>`);
 };
 const heading = (text: string): string => `<div style="font-size:11px; font-weight:800; letter-spacing:1px; color:#F0C060;">${text}</div>`;

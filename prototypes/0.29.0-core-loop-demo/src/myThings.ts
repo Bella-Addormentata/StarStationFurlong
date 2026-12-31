@@ -22,9 +22,10 @@ import { momentAfter } from './sealedNotes';
 
 /** What an entry is on: a contact by their key, a room by its id, an offer by its
  *  nonce, one of the player's computers by what the rooms know them as there
- *  (identity.ts `getPlayerId`), and 📈 what they made on that one, for their
- *  skills (skillsHere.ts). */
-export type Kind = 'contact' | 'room' | 'offer' | 'computer' | 'skills';
+ *  (identity.ts `getPlayerId`), 📈 what they made on that one, for their
+ *  skills (skillsHere.ts), and 📖 a volume on one of these that they have read
+ *  (booksRead.ts). */
+export type Kind = 'contact' | 'room' | 'offer' | 'computer' | 'skills' | 'book';
 export const thingId = (kind: Kind, id: string): string => `${kind}:${id}`;
 
 /** A name on the list is no longer than this, but for one in a whole card. */
@@ -56,6 +57,8 @@ export interface Thing extends Entry {
   offer?: TransferOffer;
   /** 📈 How many pieces of each skill (skillsHere.ts reads that). */
   pieces?: unknown;
+  /** 📖 Up to which level the book went (booksRead.ts reads that). */
+  to?: unknown;
 }
 
 const isCard = (v: unknown): v is CardOnList => Number.isFinite((v as { issuedAt?: unknown } | null)?.issuedAt);
@@ -88,9 +91,12 @@ function newerCard(a: CardOnList | undefined, b: CardOnList | undefined): boolea
 
 /** The later word counts. The card in it is the contact's own word, and older or
  *  newer than the other's by itself: whichever of the player's computers was given
- *  the newer one, it counts, with the way to them that is in it. */
+ *  the newer one, it counts, with the way to them that is in it. 📖 And whoever has
+ *  read a volume up to one level has read it, also where another of their computers
+ *  says later that they read a copy that went less far. */
 function better(a: Thing, b: Thing): Thing {
   const [later, earlier] = b.at > a.at || (b.at === a.at && saying(b) > saying(a)) ? [b, a] : [a, b];
+  if (!later.gone && typeof later.to === 'number' && typeof earlier.to === 'number' && earlier.to > later.to && earlier.to <= 100) return readThing({ ...later, to: earlier.to })!;
   if (later.gone || !newerCard(later.card, earlier.card)) return later;
   return readThing({ ...later, card: earlier.card, nodes: earlier.nodes })!; // in the order that every list has it
 }

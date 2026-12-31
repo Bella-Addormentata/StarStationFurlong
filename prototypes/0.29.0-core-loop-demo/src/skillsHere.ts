@@ -8,6 +8,7 @@
  * Pinned by skillsHere.test.ts.
  */
 
+import { levelsRead } from './booksRead';
 import { getPlayerId } from './identity';
 import { getIdentityPub } from './keypair';
 import type { Materials } from './moduleBuild';
@@ -107,11 +108,11 @@ export function onSkillUp(listener: () => void): () => void {
 }
 
 /** The player made so many pieces of something that teaches a skill no further than `teaches`. The level that they
- *  got to by it, or null if it is the one from before. `saved`: ⚒️ as for paidOf. */
+ *  got to by it, or null if it is the one from before. 📖 They count twice where they have read a book for it. `saved`: ⚒️ as for paidOf. */
 export function learn(skill: Skill, pieces: number, teaches: number, { saved, now = Date.now() }: { saved?: number; now?: number } = {}): number | null {
   const pub = getIdentityPub();
   const [here, before] = [piecesHere(pub, now), piecesOf(skill, now)];
-  const after = learnt(before, pieces, teaches);
+  const after = learnt(before, pieces, teaches, levelsRead(skill, now));
   keep(pub, { ...here, [skill]: here[skill] + after - before, saved: saved ?? own(pub).saved });
   if (levelOf(after) === levelOf(before)) return null;
   for (const listener of [...listeners]) listener();

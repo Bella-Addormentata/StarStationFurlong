@@ -103,21 +103,30 @@ export function placeName(no: number, kind: FurnitureKind): string {
   return rackFor(kind) !== MACHINE_RACK ? `bay ${no + 1}` : n === 1 ? `slot ${no + 1}` : `slots ${no + 1} to ${no + n}`;
 }
 
-const button = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
+/** What such a bar looks like, at the top of the screen (📖 readingBar.ts has one, too)… */
+export const BAR_CSS = `position: fixed; left: 50%; transform: translateX(-50%); z-index: 4700; display: none; align-items: center; flex-wrap: wrap;
+  gap: 8px 10px; box-sizing: border-box; width: max-content; max-width: min(560px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
+  background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(240, 192, 96, 0.75); color: #f0c060; font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+  font-size: 12px; line-height: 1.45; letter-spacing: 0.4px;`;
+/** …and how far down it is: on a screen no wider than this it goes under the buttons there, px. */
+const NARROW = 880;
+export const barTop = (wide: number): string => (wide <= NARROW ? '122px' : '16px');
+
+export const barButton = (label: string, press: string, title: string, strong = false): string => `<button type="button" data-press="${press}" title="${title}" style="font-family:inherit; font-size:12px; letter-spacing:1px; padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap; ${
   strong ? 'background:#2fe6a0; border:1px solid #2fe6a0; color:#04101a; font-weight:bold;' : 'background:rgba(240,192,96,0.12); border:1px solid rgba(240,192,96,0.6); color:#f0c060;'}">${label}</button>`;
 
 export function barHtml(state: BarState): string {
   // (The buttons stay side by side where there is no room for them beside the words.)
   const bar = (text: string, ...buttons: string[]): string =>
     `<span style="flex:1 1 150px; min-width:0;">${text}</span><span style="display:flex; gap:10px; margin-left:auto;">${buttons.join('')}</span>`;
-  if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', button('CANCEL', 'cancel', 'Esc'));
-  if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, button('CANCEL', 'cancel', 'Esc'));
-  if ('putting' in state) return bar(`🏬 Putting it in ${placeName(state.putting, state.kind)}…`, button('CANCEL', 'cancel', 'Esc'));
+  if ('choosing' in state) return bar(state.choosing === 'jack' ? '🛒 Tap what you want to lift.' : '✋ Tap what you want to pick up.', barButton('CANCEL', 'cancel', 'Esc'));
+  if ('lifting' in state) return bar(`🛒 Lifting ${armsWords(state.lifting)}…`, barButton('CANCEL', 'cancel', 'Esc'));
+  if ('putting' in state) return bar(`🏬 Putting it in ${placeName(state.putting, state.kind)}…`, barButton('CANCEL', 'cancel', 'Esc'));
   const { held, why, bay, due = 0, there } = state;
-  if (!cargo(held)) return bar(withThem(held), button('LET GO', 'leave', 'Shift+G'), button('LIFT SOMETHING', 'choose', 'G', true));
+  if (!cargo(held)) return bar(withThem(held), barButton('LET GO', 'leave', 'Shift+G'), barButton('LIFT SOMETHING', 'choose', 'G', true));
   const [arrives, pays] = [there && due === 0 ? 'It goes here: set it down anywhere in this station.' : '', there && oreTotal(there) > 0 ? `You get ${oreAndMore(there)} for bringing it.` : ''];
   const good = [arrives, pays].filter(Boolean).join(' ');
   const more = why ? [`<span style="color:#ff9a7a;">${notDownWords(why)}</span>`] : [...(due > 0 ? [dueWords(due, 'that')] : []), ...(good ? [`<span style="color:#2fe6a0;">${good}</span>`] : [])];
   return bar([withThem(held), ...more].join('<br>'),
-    button(bay === undefined ? '↻ TURN' : `↻ ANOTHER ${rackFor(cargo(held)!.kind) === MACHINE_RACK ? 'SLOT' : 'BAY'}`, 'turn', 'R'), ...(why ? [] : [button(bay === undefined ? 'SET IT DOWN' : `PUT IT IN ${placeName(bay, cargo(held)!.kind).toUpperCase()}`, 'down', 'G', true)]));
+    barButton(bay === undefined ? '↻ TURN' : `↻ ANOTHER ${rackFor(cargo(held)!.kind) === MACHINE_RACK ? 'SLOT' : 'BAY'}`, 'turn', 'R'), ...(why ? [] : [barButton(bay === undefined ? 'SET IT DOWN' : `PUT IT IN ${placeName(bay, cargo(held)!.kind).toUpperCase()}`, 'down', 'G', true)]));
 }

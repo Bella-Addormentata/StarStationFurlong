@@ -12,6 +12,7 @@ import type { Around, Stays } from './armsHere';
 import { repairBox, takeApartBox, toRepair, unpack, whyShut } from './benchHere';
 import { repairRefusal, unpackRefusal } from './benchPanel';
 import { notOnWords } from './closetPanel';
+import { isBook, isPrint } from './bookKinds';
 import { cargoInfo } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
@@ -27,7 +28,7 @@ import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
-import { noOre, oreTotal } from './ore';
+import { isMade, noOre, oreTotal } from './ore';
 import { inArms } from './orePack';
 import { bayWith } from './racksHere';
 import { blocksIn, blocksInPaws, takeBlocks } from './blocksHere';
@@ -39,7 +40,6 @@ import { buyingAt } from './stallUI';
 import { storesAt } from './storesUI';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
-import { isYarn } from './yarn';
 
 export interface CrateUIDeps {
   itemId: string;
@@ -106,8 +106,8 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
         const wants = (units: number, due: number): boolean => gone === before && still() && (most === 1 && verb.endsWith('1') ? due === 0 : what === `${verb}:${of}${way === 'in' ? quoted(units, due, asked(id)) : ''}`);
         const moved = cargo ? await moveCargo(id, way, cargo.kind, most, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
-        // (🧵 Yarn that they take out is in their fox's paws, 🧶 and so is a roll of fabric.)
-        else if (way === 'out' && moved > 0 && cargo && (isYarn(cargo.kind) || isRoll(cargo.kind))) takeInPaws(cargo.kind);
+        // (🧵 Yarn that they take out is in their fox's paws, 🧶 and so is a roll of fabric 📖 or a book. Paper has no use there.)
+        else if (way === 'out' && moved > 0 && cargo && isMade(cargo.kind) && (isBook(cargo.kind) || !isPrint(cargo.kind))) takeInPaws(cargo.kind);
       }
     },
     /** Who has left takes nothing back any more, and a press that still waits for its turn then
