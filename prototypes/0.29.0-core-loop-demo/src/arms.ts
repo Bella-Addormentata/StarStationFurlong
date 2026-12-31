@@ -48,7 +48,7 @@ const HEAVY: Partial<Record<FurnitureKind, string>> = {
   'casino-booth': 'a booth', 'sun-lounger': 'a sun lounger', 'bunk-bed': 'a bunk bed', 'cake-table': 'a cake table', 'tiki-back-bar': 'a bar shelf',
   'map-table': 'a map table', 'game-table': 'a game table', 'air-hockey-table': 'an air hockey table', 'computer-desk': 'a computer desk', 'tv-stand': 'a TV',
   'arcade-cabinet': 'an arcade machine', 'arcade-cabinet-2p': 'an arcade machine', 'arcade-cabinet-wide': 'an arcade machine',
-  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop', workbench: 'a workbench', 'electronics-bench': 'an electronics bench', 'spinning-machine': 'a spinning machine', 'knitting-machine': 'a knitting machine', 'sewing-bench': 'a sewing bench', 'fabric-cutter': 'a fabric cutter', lathe: 'a lathe', mill: 'a mill', 'suit-stand': 'a suit stand',
+  'helm-console': 'a helm', 'fuel-tank': 'a fuel tank', 'fuel-cell': 'a fuel cell', 'ore-cutter': 'an ore cutter', workshop: 'a workshop', workbench: 'a workbench', 'electronics-bench': 'an electronics bench', 'spinning-machine': 'a spinning machine', 'knitting-machine': 'a knitting machine', 'sewing-bench': 'a sewing bench', 'fabric-cutter': 'a fabric cutter', lathe: 'a lathe', mill: 'a mill', 'sheet-roller': 'a sheet roller', 'pipe-bender': 'a pipe bender', 'suit-stand': 'a suit stand',
   'electrolysis-machine': 'an electrolysis machine', 'air-scrubber': 'an air scrubber', 'plant-rack': 'a plant rack', 'cargo-rack': 'a rack',
   'machine-rack': 'a machine rack', 'gas-can': 'a gas can', 'electrolysis-full': 'a full-size electrolysis machine', 'scrubber-full': 'a full-size air scrubber',
   'fuel-cell-full': 'a full-size fuel cell',

@@ -1,7 +1,7 @@
 /**
  * ⚙️ The LATHES and MILLS in this room (machining.ts), and what players do at them.
  *
- * A machine is set up for a part, and whoever is there puts metal blocks into it, several of them together if they like: those come out of a
+ * A machine is set up for a part, and whoever is there puts metal blocks into it, 📜 or hull plates, steel beams or copper pipes, several of them together if they like: those come out of a
  * crate (blocksHere.ts), and are in the machine's own from then on (loadsHere.ts). With the last one that whoever put it in begins to cut,
  * and goes on with it until it is done, or called off. The metal is written down each time that they lift the tool, so it can be left and
  * taken up again, and everybody sees it. In the end the part is in that crate instead of the blocks, once, and the crate stands beside the
@@ -22,19 +22,18 @@ import { getIdentityPub } from './keypair';
 import { inMachine } from './loads';
 import { loadOf, nextLoad } from './loadsDoc';
 import { labelOf, mayTakeOut, putInto, putLoadDown } from './loadsHere';
-import { isMetalMachine, isMetalPart, partInfo, partsAt, slipOf, type MetalJob, type MetalMachine, type MetalPart, type MetalStage } from './machining';
+import { STOCK, isMetalMachine, isMetalPart, partInfo, partsAt, slipOf, type MetalJob, type MetalMachine, type MetalPart, type MetalStage, type Stock } from './machining';
 import { metalAt, metalAtWork, metalJobAt, noteMetalJob, noteMetalStage, noteSetUp, setUpFor, type OnMetal } from './machiningDoc';
-import { MILLING } from './milling';
+import { stepWords } from './metalSteps';
 import { noMaterials } from './moduleBuild';
 import { buildRoomId } from './moduleBuildDoc';
 import { noOre } from './ore';
 import { storageOf } from './playersHere';
 import { learn, skillLevel } from './skillsHere';
 import { toolsHere } from './trunksHere';
-import { TURNING } from './turning';
 
-/** Why nothing came of it: the room is still on its way, the machine is gone, or somebody is at work on something in it; the player has no
- *  block in their paws, or all that it takes are in; there are blocks in it for something else; what is in it is not theirs; there is no
+/** Why nothing came of it: the room is still on its way, the machine is gone, or somebody is at work on something in it; the player has none
+ *  of it in their paws, or all that it takes are in; there are blocks in it for something else; what is in it is not theirs; there is no
  *  pipe to weld with, or something is missing; or their pack can't be kept. */
 export type NotCut = 'coming' | 'gone' | 'busy' | 'none' | 'enough' | 'blocks' | 'shut' | 'lacks' | 'unsaved';
 
@@ -47,10 +46,22 @@ export function partFor(id: string): MetalPart | null {
   const [machine, part] = [metalMachine(id), setUpFor(id)];
   return machine && (part && partInfo(part).at === machine ? part : partsAt(machine)[0].part);
 }
-export const stepsOf = (part: MetalPart): number => (part === 'valve' ? MILLING : TURNING[part]).length;
+export const stepsOf = (part: MetalPart): number => stepWords(part).length;
 
-const blocks = (units: number): Cargo => ({ ...noOre(), block: units });
-export const blocksInMachine = (id: string): number => unitsOf(inMachine(id), 'block');
+const metal = ({ kind, units }: Stock): Cargo => ({ ...noOre(), [kind]: units });
+/** What is in it, and of which kind; as a rule that's all of one. */
+export function stockIn(id: string): Stock | null {
+  const some = inMachine(id);
+  const kind = STOCK.find((one) => unitsOf(some, one) > 0);
+  return kind ? { kind, units: unitsOf(some, kind) } : null;
+}
+/** How many pieces are in it. */
+export const blocksInMachine = (id: string): number => stockIn(id)?.units ?? 0;
+/** What it still takes, for what it is set up for: null if there is something else in it. */
+function lacksOf(id: string, part: MetalPart): Stock | null {
+  const [{ of, takes }, has] = [partInfo(part), stockIn(id)];
+  return !has ? { kind: of, units: takes } : has.kind === of ? { kind: of, units: takes - has.units } : null;
+}
 
 function whyNot(id: string): NotCut | null {
   return buildRoomId() === '' || !roomStateHere() ? 'coming' : !metalMachine(id) ? 'gone' : metalJobAt(id) ? 'busy' : null;
@@ -61,7 +72,7 @@ export function setUp(id: string, part: MetalPart): NotCut | null {
   const why = whyNot(id);
   if (why) return why;
   if (partInfo(part).at !== metalMachine(id)) return 'gone';
-  if (blocksInMachine(id) > partInfo(part).blocks) return 'blocks';
+  if ((lacksOf(id, part)?.units ?? -1) < 0) return 'blocks';
   noteSetUp(id, part);
   return null;
 }
@@ -79,14 +90,16 @@ export async function putBlocks(id: string, now = Date.now()): Promise<NotCut | 
     const why = whyNot(id);
     if (why) return why;
     const [hand, part] = [blocksInPaws(), partFor(id)!];
-    if (!hand) return 'none';
-    const lacks = partInfo(part).blocks - blocksInMachine(id);
-    if (lacks < 1) return 'enough';
-    const units = Math.min(hand.units, lacks);
-    const legs = outOfCrates([crateOf(hand.crate)!], blocks(units));
+    const lacks = lacksOf(id, part);
+    if (!lacks) return 'blocks';
+    if (hand?.kind !== lacks.kind) return 'none';
+    if (lacks.units < 1) return 'enough';
+    const units = Math.min(hand.units, lacks.units);
+    const some = metal({ kind: hand.kind, units });
+    const legs = outOfCrates([crateOf(hand.crate)!], some);
     if (!legs) return 'none';
-    if (!putInto(id, blocks(units), () => { if (units === lacks) begin(id, part, now); }, now, legs)) return 'unsaved';
-    takeBlocks(hand.crate, hand.units - units);
+    if (!putInto(id, some, () => { if (units === lacks.units) begin(id, part, now); }, now, legs)) return 'unsaved';
+    takeBlocks(hand.crate, hand.units - units, hand.kind);
     return null;
   });
 }
@@ -100,7 +113,7 @@ export async function startCutting(id: string, editsRoom: boolean, now = Date.no
     const why = whyNot(id);
     if (why) return why;
     const part = partFor(id)!;
-    if (blocksInMachine(id) < partInfo(part).blocks) return 'lacks';
+    if (lacksOf(id, part)?.units !== 0) return 'lacks';
     if (!mayCut(id, editsRoom)) return 'shut';
     begin(id, part, now);
     return null;
@@ -125,30 +138,30 @@ export const noteSlip = (id: string): void => {
 };
 
 /** They lifted the tool: the metal is like that now. */
-export function noteMetal(id: string, metal: string): void {
+export function noteMetal(id: string, now: string): void {
   const on = ownMetal(id);
-  if (on && on.stage.metal !== metal) noteMetalStage(id, { ...on.stage, metal });
+  if (on && on.stage.metal !== now) noteMetalStage(id, { ...on.stage, metal: now });
 }
 
 /** What was cut too deep is filled up with a copper pipe: the metal is like that then. Null once it is. */
-export async function weldUp(id: string, metal: string, editsRoom: () => boolean): Promise<NotCut | null> {
+export async function weldUp(id: string, now: string, editsRoom: () => boolean): Promise<NotCut | null> {
   return inTurn((): NotCut | null => {
     const on = ownMetal(id);
     if (!on) return 'gone';
     const { job, stage } = on;
     const copper = (n: number) => ({ ...noMaterials(), copper: n });
     const done = mendWith(`weld:${job.load}`, copper(1), materialsAt(editsRoom), (source) => {
-      noteMetalStage(id, { ...stage, metal, pipes: stage.pipes + (source === 'room' ? 1 : 0) });
+      noteMetalStage(id, { ...stage, metal: now, pipes: stage.pipes + (source === 'room' ? 1 : 0) });
     }, copper(stage.pipes));
     return done === 'lacks' || done === 'unsaved' ? done : null;
   });
 }
 
 /** A step is done. With the last one it is what it was to be, and its crate is put down. */
-export function stepDone(id: string, metal: string, find: FindSpot): void {
+export function stepDone(id: string, now: string, find: FindSpot): void {
   const on = ownMetal(id);
   if (!on || on.stage.step >= stepsOf(on.job.part)) return;
-  const stage: MetalStage = { ...on.stage, step: on.stage.step + 1, metal };
+  const stage: MetalStage = { ...on.stage, step: on.stage.step + 1, metal: now };
   if (stage.step < stepsOf(on.job.part)) return noteMetalStage(id, stage);
   if (slipped.get(id) !== on.job.at) remember(on.job.part);
   finish(id, { job: on.job, stage }, find);
@@ -179,10 +192,10 @@ function partOut(id: string, job: MetalJob, find: FindSpot): string | null {
     over();
     return null;
   }
-  const { part, blocks: into, gives } = partInfo(job.part);
+  const { part, of, takes, gives } = partInfo(job.part);
   const why = putLoadDown(id, find, () => {
     // (Counted as by the machine itself, so that it is once, however many games write it down.)
-    noteCrateCount(job.load, 'cut', { in: { ...noOre(), [part]: gives }, out: blocks(into) });
+    noteCrateCount(job.load, 'cut', { in: { ...noOre(), [part]: gives }, out: metal({ kind: of, units: takes }) });
     over();
   });
   if (!why) void putTogether(job.load);

@@ -23,9 +23,14 @@ it('has the rig hold a piece, or a jack with whatever is on it, or nothing', () 
   holding.show({ kind: 'pallet-jack' });
   expect(show).toHaveBeenLastCalledWith({ kind: 'pallet-jack' });
   // 🧱 Metal blocks lie one on the other between its paws.
-  holding.show(null, null, 3);
+  holding.show(null, null, { kind: 'block', units: 3 });
   const { group, arms } = hold.mock.lastCall![0];
   expect([group.children[0].children.length, arms.every((arm: unknown) => arm !== null)]).toEqual([3, true]);
+  // 📜 So do hull plates, steel beams and copper pipes.
+  for (const kind of ['plate', 'beam', 'pipe'] as const) {
+    holding.show(null, null, { kind, units: 4 });
+    expect(hold.mock.lastCall![0].group.children[0].children.length).toBe(4);
+  }
   holding.show(null);
   expect([holding.jack, hold.mock.lastCall]).toEqual([null, [null]]);
   holding.show({ kind: 'pallet-jack' });

@@ -12,7 +12,8 @@
  *
  * 🔌 The harder ones take motors and control boards, too (cargo.ts GADGETS). An ELECTRONICS BENCH makes those, two at a time, and
  * they come out in a crate like any other: so whoever has no such bench can buy them on the MARKET. 🧱 A WORKSHOP casts metal blocks
- * the same way, for the LATHE and the MILL (machining.ts), which players run by hand.
+ * the same way, for the LATHE and the MILL (machining.ts), which players run by hand. 📜 So they do a SHEET ROLLER and a PIPE BENDER, which take the
+ * building materials themselves.
  *
  * Pure: no DOM, no docs. Pinned by benchRecipes.test.ts.
  */
@@ -21,6 +22,7 @@ import { GADGETS, NO_GADGETS, asCargo, isGadget, type Cargo, type GadgetKind, ty
 import type { FurnitureKind } from './furniture';
 import { GARMENT } from './garment';
 import { FABRIC } from './knit';
+import { isFormed } from './machining';
 import { MATERIALS, addMaterialsTo, anyMaterials, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
 import { moreOre } from './ore';
 import type { Skill } from './skills';
@@ -100,6 +102,8 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'electronics-bench', group: 'bench', name: 'an electronics bench', icon: '🔌', does: 'Makes motors and control boards, which the harder machines take.', needs: of(3, 2, 1, 4), hours: 7, at: ['workbench'], level: 30, teaches: 80 },
   { makes: 'lathe', group: 'bench', name: 'a lathe', icon: '🌀', does: 'Metal blocks are turned into nozzles, engine bells and gas cylinders there, by hand.', needs: of(5, 2, 0, 3), also: gadgets(1, 0), hours: 7, at: ['workbench'], level: 30, teaches: 80 },
   { makes: 'mill', group: 'bench', name: 'a mill', icon: '🧊', does: 'Metal blocks are cut into valves there, by hand.', needs: of(5, 2, 0, 3), also: gadgets(1, 1), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
+  { makes: 'sheet-roller', group: 'bench', name: 'a sheet roller', icon: '📜', does: 'Hull plates are rolled into flat panels there, by hand.', needs: of(5, 3, 0, 1), also: gadgets(1, 0), hours: 6, at: ['workbench'], level: 20, teaches: 70 },
+  { makes: 'pipe-bender', group: 'bench', name: 'a pipe bender', icon: '↪️', does: 'Steel beams and copper pipes are made into square and round tubes there, by hand.', needs: of(4, 2, 0, 2), also: gadgets(1, 0), hours: 5, at: ['workbench'], level: 20, teaches: 60 },
   { makes: 'plant-rack', group: 'station', name: 'a plant rack', icon: '🌱', does: 'Food, flowers or cotton grow on it under lamps, and make oxygen.', needs: of(3, 1, 0, 2), also: gadgets(0, 1), hours: 5, at: ['workbench'], level: 20, teaches: 70 },
   { makes: 'charging-dock', group: 'bench', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'], level: 0, teaches: 50 },
   { makes: 'ore-cutter', group: 'bench', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
@@ -146,7 +150,7 @@ export const allOf = ({ needs, also = NO_GADGETS }: Pick<BenchRecipe, 'needs' | 
 export const alsoCargo = (also: Gadgets): Cargo => ({ ...asCargo(noMaterials()), ...also });
 
 /** 🔌 What players do with those that lie in a crate of theirs. */
-export const looseWords = (kind: string): string => (kind === 'block' ? 'Take them in your paws there, and carry them to a LATHE or a MILL.' : 'A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.');
+export const looseWords = (kind: string): string => (kind === 'block' ? 'Take them in your paws there, and carry them to a LATHE or a MILL.' : isFormed(kind) ? 'They are for the hull of a module, or you sell them on the MARKET.' : 'A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.');
 
 /** What is in a box, in words. (A later game may make other things, which this one can't unpack.) */
 export const boxedName = (kind: string): string => (kind === FABRIC ? 'a roll of fabric' : kind === GARMENT ? 'a garment' : recipeFor(kind)?.name ?? 'a machine');

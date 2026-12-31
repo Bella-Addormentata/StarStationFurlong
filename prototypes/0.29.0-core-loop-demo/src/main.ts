@@ -60,6 +60,7 @@ import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
 import { tendSewing } from "./sewingHere";
+import { stockSaid, type Stock } from "./machining";
 import { bindMachiningDoc } from "./machiningDoc";
 import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
@@ -4227,7 +4228,7 @@ async function joinRoomAtEpoch(
   bindKnittingDoc(sync.doc); // 🧶 …and what its knitting machines knit
   bindSewingDoc(sync.doc); // ✂️ …and what lies on its sewing benches
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
-  bindMachiningDoc(sync.doc); // ⚙️ …and what is cut on its lathes and mills
+  bindMachiningDoc(sync.doc); // ⚙️ …and what is cut, rolled and bent on its metal machines
   bindSuitDoc(sync.doc); // 👩‍🚀 …and its space suits and its airlock
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
@@ -7991,8 +7992,8 @@ interface PlayerEntry {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
   yarn?: MadeKind;
-  /** 🧱 Or so many metal blocks (blocksHere.ts). */
-  blocks?: number;
+  /** 🧱 Or metal for a machine (blocksHere.ts), as every game is told of it (machining.ts). */
+  blocks?: number | Stock;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -8136,7 +8137,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
-    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: arms.blocks } : {}),
+    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: stockSaid(arms.blocks) } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
     ...(suitSeen ? { suit: suitSeen } : {}),

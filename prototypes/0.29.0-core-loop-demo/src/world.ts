@@ -401,6 +401,7 @@ import { spinnerOf } from "./spinnerBuild";
 import { knitPlacesOf } from "./knitBuild";
 import { createSewingUI } from "./sewingUI";
 import { createMachiningUI } from "./machiningUI";
+import type { Stock } from "./machining";
 import { metalTopOf } from "./metalLook";
 import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
@@ -453,8 +454,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws (spoolHere.ts). */
   yarn?: MadeKind;
-  /** 🧱 Or so many metal blocks (blocksHere.ts). */
-  blocks?: number;
+  /** 🧱 Or metal for a machine (blocksHere.ts). */
+  blocks?: Stock;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -5297,7 +5298,7 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? `${dress?.blocks ?? ""}`;
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? (dress?.blocks ? JSON.stringify(dress.blocks) : "");
     if (arms !== (avatar.arms ?? "")) {
       avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks);
       avatar.arms = arms;
@@ -8898,7 +8899,7 @@ export class World {
       return;
     }
 
-    if (device.kind === "lathe" || device.kind === "mill") {
+    if (device.kind === "lathe" || device.kind === "mill" || device.kind === "sheetRoller" || device.kind === "pipeBender") {
       // ⚙️ Worked by hand: the player holds the tool to the metal.
       deviceFocus.beginFocus(this.player, device, createMachiningUI({
         itemId: deviceId, top: metalTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
