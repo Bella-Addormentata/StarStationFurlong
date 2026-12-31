@@ -124,6 +124,8 @@ const SOFT = 2;
 const TIP = 0.013;
 const STEEP = 2.4;
 const REACH = 6;
+/** With so much of it off, what is left goes by itself: nobody has to look for the last bit of it. */
+const NEARLY = 0.99;
 /** A drill goes in so fast, and then chips jam it after so far, until it was so far out again. */
 const DRILLS = 0.42;
 const JAMS = 0.75;
@@ -168,6 +170,11 @@ function following(part: TurnedPart, step: TurningStep, metal: Turned, slip: num
     for (let i = nearest(at) - 1; i <= nearest(at) + 1; i++) if (i >= 0 && i < PLACES && at <= LONG + EACH) far = inside ? Math.min(far, face[i]) : Math.max(far, face[i]);
     return inside ? Math.max(0.02, Math.min(far, 1.2) - 0.03) : far + 0.05;
   };
+  /** It is so far down there now. */
+  const taken = (i: number, to: number): void => {
+    face[i] = to;
+    if (does === 'roll') metal.hole[i] = Math.min(metal.hole[i], Math.max(0, face[i] - WALL));
+  };
   /** Cut with the tip there. How much came off, by its section. */
   const cut = (tx: number, tr: number): number => {
     let off = 0;
@@ -180,8 +187,7 @@ function following(part: TurnedPart, step: TurningStep, metal: Turned, slip: num
       const is = way * face[i];
       if (to >= is) continue;
       off += (is - to) * EACH;
-      face[i] = way * to;
-      if (does === 'roll') metal.hole[i] = Math.min(metal.hole[i], Math.max(0, face[i] - WALL));
+      taken(i, way * to);
     }
     return off;
   };
@@ -202,6 +208,7 @@ function following(part: TurnedPart, step: TurningStep, metal: Turned, slip: num
         off += took;
         left -= Math.max((far * go) / (took > 0 ? IN_METAL : FREE), took / takesOff);
       }
+      if (off > 0 && 1 - muchIs() / atFirst >= NEARLY) for (const i of counts) if (over(i) > 0) taken(i, lines[i]);
       owed = Math.max(0, -left);
       // (It cuts on while it is at that.)
       cuts = off > 0 ? Math.min(1, off / (time + owed) / takesOff) : owed > 0 ? cuts : 0;

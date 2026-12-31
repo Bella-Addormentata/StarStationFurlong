@@ -121,6 +121,15 @@ describe('by hand', () => {
     }
   });
 
+  it('the last bit of it goes by itself, but not what is seen', () => {
+    // (The rim of the bell inside, which is easy to miss with the hand.)
+    for (const [short, done] of [[0.03, true], [0.25, false]] as const) {
+      const hand = createTurning('bell', 2, turnedTo('bell', 2), 1);
+      follow(hand, 'bell', 2, (x) => (x > LONG - short ? -0.3 : 0));
+      expect([short, hand.done, hand.flaws]).toEqual([short, done, 0]);
+    }
+  });
+
   it('who cuts too deep welds that up, and cuts it again', () => {
     const metal = newBlock();
     const hand = createTurning('nozzle', 0, metal, 1);
