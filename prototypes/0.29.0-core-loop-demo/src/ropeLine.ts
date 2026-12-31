@@ -7,6 +7,8 @@
 import type { V3 } from './spacewalk';
 
 const POINTS = 30;
+/** How much straighter it gets each time. */
+const STIFF = 0.25;
 /** How much of its drift is left after a second. */
 const KEEPS = 0.55;
 
@@ -56,7 +58,13 @@ export class RopeLine {
         }
       }
     }
-    if (far) for (let a = 3; a < at.length - 3; a += 3) this.keepOut(a, far);
+    // It would rather be straight.
+    for (let i = 3; i < at.length - 3; i++) at[i] += ((at[i - 3] + at[i + 3]) / 2 - at[i]) * STIFF;
+    if (!far) return;
+    for (let a = 3; a < at.length - 3; a += 3) {
+      // (The reel is on the hull, and in the ring of a docking port even a little way in.)
+      if (Math.hypot(at[a] - from.x, at[a + 1] - from.y, at[a + 2] - from.z) > 1.2) this.keepOut(a, far);
+    }
   }
 
   private keepOut(a: number, far: (p: V3) => number): void {

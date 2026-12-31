@@ -13,10 +13,12 @@ import { doorsLocked, isHatchOpen, letAirIn, lockHere, pumpOut, setSuitless, ten
 import { FULL } from './airlock';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
-import { FURNITURE, type FurnitureItem } from './furniture';
+import { bindDoorLayoutDoc, seedDoorLayoutSingle } from './doorLayoutDoc';
+import { FURNITURE, type FurnitureItem, type Rot } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
-import { DOOR_AT, PLATE_OUT } from './hatchBuild';
-import { hatchPose, hatches, hatchesOutside, tendHatchesOutside } from './hatchOutside';
+import { DOOR_AT } from './hatchBuild';
+import { hatchesOutside, tendHatchesOutside } from './hatchOutside';
+import { hatchSpot, hatches } from './hatchSpot';
 import { hatchNow } from './hatchState';
 import { bindSuitDoc } from './suitDoc';
 
@@ -74,22 +76,30 @@ it('fills by itself as soon as somebody is in there without a suit, and then alo
   expect(tendAirlock(T + 7000)).toBeNull();
 });
 
-it('is on the hull where it is in the room, its door behind its door, on every wall', () => {
-  for (const [pos, rot, out] of [[{ x: 0.5, z: -3 }, 0, [0, -1]], [{ x: 0.5, z: 3 }, 2, [0, 1]], [{ x: -3, z: 0.5 }, 1, [-1, 0]], [{ x: 3, z: 0.5 }, 3, [1, 0]]] as const) {
-    const [pose, turned] = [hatchPose({ pos, rot }), rot * (Math.PI / 2)];
+it('is on the hull where it is in the room, its door behind its door, but on an end of it in the ring there', () => {
+  const [north, south] = [[{ x: 0.5, z: -3 }, 0, [0, -1]], [{ x: 0.5, z: 3 }, 2, [0, 1]]] as const;
+  const across = ([pos, rot, out]: readonly [{ x: number; z: number }, Rot, readonly [number, number]]): number[] => {
+    const [spot, turned] = [hatchSpot({ pos, rot }), rot * (Math.PI / 2)];
     // Which way it looks, as three.js turns a group about y.
-    expect([Math.sin(pose.rotY), Math.cos(pose.rotY)]).toEqual([expect.closeTo(out[0], 6), expect.closeTo(out[1], 6)]);
+    expect([Math.sin(spot.rotY), Math.cos(spot.rotY)]).toEqual([expect.closeTo(out[0], 6), expect.closeTo(out[1], 6)]);
     const inside = [pos.x + DOOR_AT[0] * Math.cos(turned), pos.z - DOOR_AT[0] * Math.sin(turned)];
-    const outside = [pose.x + DOOR_AT[0] * Math.cos(pose.rotY), pose.z - DOOR_AT[0] * Math.sin(pose.rotY)];
-    expect(outside[0] - out[0] * PLATE_OUT).toBeCloseTo(inside[0], 5);
-    expect(outside[1] - out[1] * PLATE_OUT).toBeCloseTo(inside[1], 5);
-  }
+    const outside = [spot.x + DOOR_AT[0] * Math.cos(spot.rotY), spot.z - DOOR_AT[0] * Math.sin(spot.rotY)];
+    // How far out it is, and to the side.
+    const [dx, dz] = [outside[0] - inside[0], outside[1] - inside[1]];
+    return [dx * out[0] + dz * out[1], dx * out[1] - dz * out[0], spot.y].map((v) => Math.round(v * 100) / 100 + 0);
+  };
+  bindDoorLayoutDoc(new Y.Doc());
+  seedDoorLayoutSingle('y-', 0);
+  // (There is a door in the ring at the north end.)
+  for (const one of [north, [{ x: -3, z: 0.5 }, 1, [-1, 0]], [{ x: 3, z: 0.5 }, 3, [1, 0]]] as const) expect(across(one)).toEqual([0.01, 0, 0]);
+  expect([hatchSpot({ pos: south[0], rot: south[1] }).x, across(south)[0]]).toEqual([0, -0.35]);
+  expect(hatchSpot({ pos: south[0], rot: south[1] }).y).toBeGreaterThan(0.5);
 });
 
 it('shows on the hull whether it is open', () => {
   FURNITURE.push(hatch);
   expect(hatches()).toContain(hatch);
-  const { side } = hatchPose(hatch);
+  const { side } = hatchSpot(hatch);
   expect(hatchesOutside(side)).toHaveLength(0);
   const [group] = hatchesOutside();
   const show = vi.fn();

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { hatchPanelHtml, notPumpedWords, type HatchPanel } from './hatchPanel';
 
-const open: HatchPanel = { phase: 'space', air: 0, left: 0, whyNot: null, suit: { air: 600, gas: 1 }, arms: false, landed: false, line: 'rope' };
+const open: HatchPanel = { phase: 'space', air: 0, left: 0, whyNot: null, suit: { air: 600, gas: 1 }, arms: false, away: null, line: 'rope' };
 const panel = (as: Partial<HatchPanel> = {}): string => hatchPanelHtml({ ...open, ...as });
 const pressesOf = (html: string): string[] => [...html.matchAll(/data-(?:press|act|do)="([^"]+)"/g)].map(([, what]) => what);
 
@@ -16,7 +16,7 @@ it('pumps the air out, lets it in again, and lets somebody in a suit out', () =>
 });
 
 it('says why somebody can’t go out, and still lets the air in', () => {
-  for (const as of [{ arms: true }, { landed: true }, { line: 'free', suit: { air: 600, gas: 0 } }] as const) {
+  for (const as of [{ arms: true }, { away: 'moon' }, { away: 'flying' }, { line: 'free', suit: { air: 600, gas: 0 } }] as const) {
     expect(pressesOf(panel(as))).toEqual(['in', 'line:rope', 'line:hose', 'line:free']);
   }
   // With nothing to burn one can still go on a rope.

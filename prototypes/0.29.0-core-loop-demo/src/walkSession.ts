@@ -12,7 +12,7 @@ import type { Line } from './airlock';
 import { isHatchOpen } from './airlockHere';
 import { setCutterShot, cutterShot } from './cutterView';
 import type { FurnitureItem } from './furniture';
-import { hatchPose } from './hatchOutside';
+import { hatchSpot } from './hatchSpot';
 import { DOOR_AT, HOSE_AT, REEL_AT } from './hatchBuild';
 import { farFrom } from './hullFitting';
 import { INK } from './machineScreen';
@@ -50,9 +50,9 @@ export interface WalkDeps {
 
 /** What is around somebody who comes out of that hatch. */
 export function outsideOf(hatch: FurnitureItem, bodies: ReturnType<typeof stationOutside>['bodies']): { around: Outside; reel(line: Exclude<Line, 'free'>): V3 } {
-  const { x, z, rotY } = hatchPose(hatch);
+  const { x, y, z, rotY } = hatchSpot(hatch);
   const [s, c] = [Math.sin(rotY), Math.cos(rotY)];
-  const at = ([px, py, pz]: readonly [number, number, number]): V3 => ({ x: x + px * c + pz * s, y: py, z: z - px * s + pz * c });
+  const at = ([px, py, pz]: readonly [number, number, number]): V3 => ({ x: x + px * c + pz * s, y: y + py, z: z - px * s + pz * c });
   const far = (p: V3): number => bodies.reduce((least, body) => Math.min(least, farFrom(body, p)), Infinity);
   // Everything there is, from above and from below.
   let [over, below] = [8, -5];
@@ -93,6 +93,7 @@ const STYLE = `
 #walk-ui .pad button { padding:0; height:46px; font-size:16px; touch-action:none; }
 @media (pointer:coarse) { #walk-ui .pad { display:grid; } #walk-ui .keys { display:none; } }
 #walk-ui .hush { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+@media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { bottom:300px; } }
 @media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:180px; } #walk-ui .gauges { bottom:104px; width:200px; } }`;
 
 const PAD: ReadonlyArray<readonly [code: string, sign: string, name: string]> = [

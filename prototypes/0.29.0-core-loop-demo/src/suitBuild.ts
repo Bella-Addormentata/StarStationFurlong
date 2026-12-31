@@ -426,6 +426,15 @@ function colorIn({ knit }: Garment): number {
   return looksOf(knit)[many.indexOf(Math.max(...many))].color;
 }
 
+/** What a thruster blows out, 1 m of it along y: wider and fainter the further it is. */
+function jet(): THREE.BufferGeometry {
+  const jet = new THREE.CylinderGeometry(0.17, 0.06, 1, 14, 6, true).translate(0, 0.5, 0);
+  const at = jet.getAttribute('position');
+  const colors = new Float32Array(at.count * 3);
+  for (let i = 0; i < at.count; i++) colors.set([0.55, 0.8, 1].map((c) => c * 0.8 * (1 - at.getY(i)) ** 1.6), i * 3);
+  return jet.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
 export class SuitLook {
   /** What goes on each joint. */
   readonly on: Readonly<Record<Joint, THREE.Group>>;
@@ -481,10 +490,10 @@ export class SuitLook {
   burn(push: { x: number; y: number; z: number } | null): void {
     if (!this.parts.has('thruster-pack') || (!push && !this.flames)) return;
     if (!this.flames) {
-      const look = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false });
+      const look = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       this.looks.push(look);
       this.flames = THRUSTERS.map(({ at, way }) => {
-        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1, 12, 1, true).rotateX(Math.PI).translate(0, 0.5, 0), look);
+        const flame = new THREE.Mesh(jet(), look);
         flame.position.set(...at).addScaledVector(new THREE.Vector3(...way), 0.24);
         flame.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...way));
         flame.raycast = () => undefined;

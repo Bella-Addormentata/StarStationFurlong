@@ -5704,6 +5704,7 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       // (Its panel is at the left.)
       eye: { x: 0.95, y: 1.75, z: -4.1 },
+      eyeInside: true,
       anchor: { x: 0.95, y: 1.4, z: 0 },
     },
   },
@@ -15350,6 +15351,16 @@ export function buildSeatList(
   return seats;
 }
 
+/** Bring the eye nearer to what it looks at until it is within the walls. */
+function keepEyeInside({ eye, anchor }: DeviceTarget): void {
+  const { halfX, halfZ } = roomHalfExtents();
+  let share = 1;
+  for (const [from, to, half] of [[anchor.x, eye.x, halfX - 0.25], [anchor.z, eye.z, halfZ - 0.25]]) {
+    if (Math.abs(to) > half && Math.abs(from) < half) share = Math.min(share, (Math.sign(to) * half - from) / (to - from));
+  }
+  eye.lerpVectors(anchor, eye, share);
+}
+
 /**
  * Derive the world-space DeviceTarget list (#33 D0 — mirrors buildSeatList:
  * same rotXZ rotation + computeFront walkable-fallback). faceAngle is TOWARD
@@ -15383,6 +15394,7 @@ export function buildDeviceList(
         item.pos.z + anchor.z,
       ),
     });
+    if (t.eyeInside) keepEyeInside(devices.at(-1)!);
   }
   return devices;
 }

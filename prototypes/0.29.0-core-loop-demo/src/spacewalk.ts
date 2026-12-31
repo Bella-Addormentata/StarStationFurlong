@@ -25,7 +25,7 @@ export const ROUND = 0.8;
 /** Pulling oneself in, hand over hand: how fast, m/s. */
 const PULL = 1.8;
 /** This near to the hatch one can go in, m. */
-export const NEAR_HATCH = 1.6;
+export const NEAR_HATCH = 2.5;
 /** With less air than it takes to come home, and this much, s, the suit does that. */
 const SPARE_AIR = 25;
 /** How fast that is, m/s, and after how long one is just taken in, s. */

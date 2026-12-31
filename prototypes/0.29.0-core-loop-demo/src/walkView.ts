@@ -28,8 +28,8 @@ const FOV = 60;
 export const MIDDLE = 1.03;
 /** Where the rope is hooked to the frame of the pack, from there. */
 const HOOK = new THREE.Vector3(0, -0.46, -0.62);
-/** The camera behind the player: how far back, up and to the side. */
-const BEHIND = { back: 3.5, up: 0.95, side: 0.55 } as const;
+/** The camera behind the player: how far back, up and to the side, so that they don't hide what is ahead. */
+const BEHIND = { back: 4.7, up: 1.45, side: 1.35 } as const;
 /** The eyes, from the middle of the torso. */
 const EYES = new THREE.Vector3(0, 0.72, 0.34);
 const LINES: Readonly<Record<Exclude<Line, 'free'>, { r: number; color: number }>> = { rope: { r: 0.022, color: 0xb9a283 }, hose: { r: 0.045, color: 0x4d8fae } };
@@ -185,7 +185,9 @@ export class WalkView implements OwnShot {
       this.settled = false;
       return;
     }
-    const back = vec(ahead).multiplyScalar(-BEHIND.back).addScaledVector(vec(up), BEHIND.up).addScaledVector(vec(right), BEHIND.side);
+    // (On a narrow screen there is nothing beside them to see.)
+    const aside = Math.min(1, Math.max(0, this.camera.aspect - 0.5) / 0.9);
+    const back = vec(ahead).multiplyScalar(-BEHIND.back).addScaledVector(vec(up), BEHIND.up).addScaledVector(vec(right), BEHIND.side * aside);
     // Nearer, where a hull is behind them.
     let share = 1;
     const spot = new THREE.Vector3();
@@ -195,7 +197,7 @@ export class WalkView implements OwnShot {
     else this.eye.lerp(spot.sub(this.body.position), 1 - Math.exp(-dt * 7));
     this.settled = true;
     this.camera.position.copy(this.body.position).add(this.eye);
-    const target = vec(ahead).multiplyScalar(4).addScaledVector(vec(up), 0.35).add(this.body.position);
+    const target = vec(ahead).multiplyScalar(16).addScaledVector(vec(up), 0.9).addScaledVector(vec(right), 0.6 * aside).add(this.body.position);
     this.camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camera.position, target, vec(up)));
   }
 
@@ -230,7 +232,7 @@ export class WalkView implements OwnShot {
     for (const rope of this.ropes.values()) rope.dispose();
     this.ropes.clear();
     this.fox.wearSuit(null);
-    disposeAll(this.planet);
+    for (const part of [this.planet, this.body]) disposeAll(part);
     this.station.dispose();
     this.scene.clear();
     this.skyScene.clear();

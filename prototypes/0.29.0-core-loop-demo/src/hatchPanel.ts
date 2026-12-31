@@ -19,8 +19,8 @@ export interface HatchPanel {
   suit: { air: number; gas: number } | null;
   /** Something is in the player's arms. */
   arms: boolean;
-  /** The ship that it is in stands on the moon. */
-  landed: boolean;
+  /** The ship that it is in stands on the moon, or is flying. */
+  away: 'moon' | 'flying' | null;
   line: Line;
 }
 
@@ -50,7 +50,7 @@ export const LINE_WORDS: Readonly<Record<Line, { name: string; says: string }>> 
   free: { name: '🚀 FREE', says: 'On nothing but your thrusters, up to 150 m away. Watch your air and your fuel.' },
 };
 
-export function hatchPanelHtml({ phase, air, left, whyNot, suit, arms, landed, line }: HatchPanel): string {
+export function hatchPanelHtml({ phase, air, left, whyNot, suit, arms, away, line }: HatchPanel): string {
   const never = whyNot === 'big' || whyNot === 'vat';
   const says = { air: 'This room is full of air. The hatch stays shut.', pumping: `The pumps take the air out: ${left} s. The inner doors are locked.`, space: 'There is no air in here, and the hatch is open. The inner doors are locked.', filling: `The air comes back: ${left} s.` }[phase];
   return [
@@ -64,7 +64,7 @@ export function hatchPanelHtml({ phase, air, left, whyNot, suit, arms, landed, l
       panelLine(`Your suit has air for ${minutesWords(suit.air)}, and its cylinders are ${Math.round(suit.gas * 100)}% full.`, suit.gas > 0.1 ? PANEL_GOOD : PANEL_BAD),
       panelChips(LINES.map((one) => panelChip(LINE_WORDS[one].name, `line:${one}`, one === line))),
       panelLine(LINE_WORDS[line].says),
-      landed ? panelLine('This ship stands on the moon, and the suit is made for flying. Go out once you are in space again.', PANEL_BAD)
+      away ? panelLine(away === 'moon' ? 'This ship stands on the moon, and the suit is made for flying. Go out once you are in space again.' : 'This ship is flying: you would be left behind. Go out once it has arrived.', PANEL_BAD)
         : suit.gas <= 0 && line === 'free' ? panelLine('Your thrusters have nothing to burn: fill the cylinders at the SUIT STAND, or go on a tether.', PANEL_BAD)
         : arms ? panelLine('Put down what you have in your arms first.', PANEL_BAD)
         : panelButton('GO OUTSIDE', 'go'),

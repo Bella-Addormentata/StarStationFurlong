@@ -457,6 +457,8 @@ export interface DeviceTemplate {
   faceAngle: number;
   /** Local focus-camera eye pose (y is absolute height, x/z rotate with rot). */
   eye: { x: number; y: number; z: number };
+  /** The eye stays within the walls: nearer to the anchor where there is one in between (👩‍🚀 a SUIT STAND in a small airlock). */
+  eyeInside?: true;
   /** Local focus-camera look target. */
   anchor: { x: number; y: number; z: number };
   /** Alike from its other side: all of the above with x the other way round
