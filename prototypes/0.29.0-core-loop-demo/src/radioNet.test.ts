@@ -135,6 +135,15 @@ describe('who is on the radio', () => {
     expect(ada.net.light()).toBe('alone');
     expect(gone).toHaveLength(2);
   });
+  it('does not take somebody for gone because this computer was busy', async () => {
+    const [ada, bo] = [player('Ada'), player('Bo')];
+    await pass(500);
+    vi.setSystemTime(Date.now() + 20_000);
+    await pass(250);
+    expect([names(ada.net), names(bo.net)]).toEqual([['Bo 1'], ['Ada 1']]);
+    await pass(500);
+    expect(ada.net.light()).toBe('linked');
+  });
   it('has nothing from who is blocked', async () => {
     const [ada, bo] = [player('Ada'), player('Bo')];
     blocked.add(`Ada:${bo.pub}`);

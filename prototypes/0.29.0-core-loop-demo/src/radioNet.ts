@@ -55,6 +55,7 @@ interface Other {
   played: ReplayWindow;
 }
 
+const TICK_MS = 250;
 const LANE = 8;
 const laneOf = (bytes: Uint8Array): string => String.fromCharCode(...bytes.subarray(0, LANE));
 /** One lane says no more than so many words in a second: each is a signature to check. */
@@ -80,6 +81,7 @@ export class RadioNet implements VoiceLine {
   private session = newSession();
   private ownKey: Promise<CryptoKey> | null = null;
   private toldAt = 0;
+  private tickedAt = 0;
   private lastAt = 0;
 
   private readonly others = new Map<string, Other>();
@@ -109,7 +111,8 @@ export class RadioNet implements VoiceLine {
     this.words = new Words(radioKey);
     this.renew();
     this.retryIn = RETRY_MS;
-    this.clock = setInterval(() => this.tick(), 250);
+    this.tickedAt = this.now();
+    this.clock = setInterval(() => this.tick(), TICK_MS);
     void this.connect(this.turn);
     this.tell();
   }
@@ -174,6 +177,10 @@ export class RadioNet implements VoiceLine {
 
   // ── Words ──────────────────────────────────────────────────────────────────
 
+  private sayIfDue(): void {
+    const now = this.now();
+    if (now - this.toldAt >= WORD_MS || now < this.toldAt) this.say();
+  }
   private say(): void {
     if (!this.isOn || !this.link) return;
     this.toldAt = this.now();
@@ -194,8 +201,13 @@ export class RadioNet implements VoiceLine {
   }
   private tick(): void {
     const now = this.now();
-    if (now - this.toldAt >= WORD_MS || now < this.toldAt) this.say();
-    for (const [who, { wordAt }] of [...this.others]) if (now - wordAt > GONE_MS) this.drop(who);
+    // (A computer that was busy, or a page that nobody looked at, comes to this late, and to what the others sent meanwhile later still: they
+    // are not gone for that.)
+    const late = now - this.tickedAt - TICK_MS;
+    this.tickedAt = now;
+    if (late > TICK_MS) for (const other of this.others.values()) other.wordAt += late;
+    this.sayIfDue();
+    for (const [who, { wordAt, voiceAt }] of [...this.others]) if (now - Math.max(wordAt, voiceAt) > GONE_MS) this.drop(who);
     this.tell();
   }
   private drop(who: string): void {
@@ -235,7 +247,9 @@ export class RadioNet implements VoiceLine {
     from.session = word.session;
     this.lanes.set(lane, from);
     // (Whoever is new hears of the player at once, and not only with the next word.)
+    // (And a page that nobody looks at gets its clock only now and then, but every word that comes.)
     if (!other) this.say();
+    else this.sayIfDue();
     this.tell();
   }
 
