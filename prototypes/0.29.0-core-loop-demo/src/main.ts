@@ -3471,7 +3471,7 @@ function tellWhatIsNew(): void {
   tendSewing(beside);
   tendMachining(beside);
   tendPiles();
-  tendPosters();
+  tendPosters(edits);
   tendOwnSuit();
   tendLoads(beside);
   const news = [

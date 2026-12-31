@@ -23,16 +23,17 @@ import { packRoom, readPack } from './orePack';
 
 export const POSTER: FurnitureKind = 'poster';
 
-/** Why it doesn't hang there: why nothing is put out, it is not there any more, or the pack can't be kept. */
-export type NotHung = NotOut | 'gone' | 'unsaved';
+/** Why it doesn't hang there: why nothing is put out, it is not there any more, the ship can carry no more, or the pack can't be kept. */
+export type NotHung = NotOut | 'gone' | 'heavy' | 'unsaved';
 
 /** The posters in the player's pack. */
 export const ownPosters = (): PageKind[] => printsIn(readPack()).filter(isPages).filter((kind) => posterIn(kind) !== null);
 
-/** Hang one up on the wall that `find` says. Null once it hangs there, or why not. */
-export const hangUp = (kind: PageKind, find: FindSpot, now = Date.now()): Promise<NotHung | null> => inTurn((): NotHung | null => {
+/** Hang one up on the wall that `find` says; `left`: units that the ship around them can still carry. Null once it hangs there, or why not. */
+export const hangUp = (kind: PageKind, find: FindSpot, left: () => number, now = Date.now()): Promise<NotHung | null> => inTurn((): NotHung | null => {
   if (buildRoomId() === '') return 'coming';
   if ((readPack()[kind] ?? 0) < 1 || !posterIn(kind)) return 'gone';
+  if (left() < 1) return 'heavy';
   const id = newName('poster');
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;
@@ -74,8 +75,9 @@ export async function hangAgain(id: string, find: FindSpot): Promise<NotOut | nu
 
 /** One that is only just hung up may have nothing on it yet for a moment, ms. */
 const NEW = 10_000;
-/** Once a second (main.ts): no empty sheet stays on a wall. (Two tabs may have taken it down at once.) */
-export function tendPosters(now = Date.now()): void {
-  if (!roomStateHere() || buildRoomId() === '') return;
+/** Once a second (main.ts), at who may edit the room: no empty sheet stays on a wall. (Two tabs may have taken it down at once. And what
+ *  anybody else does to the room is put back: roomChangesDoc.ts.) */
+export function tendPosters(editsRoom: boolean, now = Date.now()): void {
+  if (!editsRoom || !roomStateHere() || buildRoomId() === '') return;
   for (const { id, stands, ore, label } of crates()) if (isPoster(id) && stands && oreTotal(ore) === 0 && Math.abs(now - label.at) > NEW) deleteFurnitureItem(id);
 }

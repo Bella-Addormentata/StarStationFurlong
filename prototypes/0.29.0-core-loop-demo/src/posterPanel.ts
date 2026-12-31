@@ -45,7 +45,7 @@ export const downRefusal = (why: NonNullable<Awaited<ReturnType<typeof takeDown>
 }[why]);
 /** Why it isn't hung up. */
 export const hangRefusal = (why: NotHung): string => (why === 'gone' ? 'It is not in your pack any more.' : why === 'unsaved' ? 'This browser can keep nothing, so it stays in your pack.'
-  : why === 'many' ? 'There are as many posters in this room as there can be.' : why === 'no floor' ? 'There is no free place for it on a wall here.' : outRefusal(why, 'poster'));
+  : why === 'heavy' ? 'The ship can carry nothing more, not even a sheet of paper.' : why === 'many' ? 'There are as many posters in this room as there can be.' : why === 'no floor' ? 'There is no free place for it on a wall here.' : outRefusal(why, 'poster'));
 export const HUNG = '🖼️ It hangs on the wall near you. Click it to look at it closely or to take it down, and move it in EDIT ROOM.';
 
 /** What whoever takes one away in EDIT ROOM is told: null for their own. */

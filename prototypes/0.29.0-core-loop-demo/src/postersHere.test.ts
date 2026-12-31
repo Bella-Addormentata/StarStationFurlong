@@ -48,6 +48,8 @@ function copyOf(doc: Y.Doc): Y.Doc {
 }
 const onWall: FindSpot = (item) => (expect(item.kind).toBe('poster'), { x: spots++, z: -4.99, rot: 0 });
 const at = (): AtCrate => ({ editsRoom: () => true, left: () => Infinity, back: noOre() });
+/** (No ship.) */
+const room = (): number => Infinity;
 const hanging = () => crates().filter(({ id, stands }) => isPoster(id) && stands).map(({ id }) => id);
 const own = (kind: PageKind = race): number => readPack()[kind] ?? 0;
 
@@ -73,45 +75,47 @@ beforeEach(() => {
 describe('🖼️ a poster on the wall', () => {
   it('goes there out of the pack, and back into it', async () => {
     expect(ownPosters().sort()).toEqual([race, moon].sort());
-    expect(await hangUp(race, onWall, 5)).toBeNull();
+    expect(await hangUp(race, onWall, room, 5)).toBeNull();
     const [id] = hanging();
     expect([own(), readAllFurniture().get(id)?.kind, posterAt(id)]).toEqual([1, 'poster', { crate: expect.objectContaining({ stands: true }), kind: race }]);
-    expect(await hangUp(race, onWall)).toBeNull();
+    expect(await hangUp(race, onWall, room)).toBeNull();
     expect([own(), hanging().length, ownPosters()]).toEqual([0, 2, [moon]]);
-    expect(await hangUp(race, onWall)).toBe('gone');
+    expect(await hangUp(race, onWall, room)).toBe('gone');
     expect([await takeDown(id, true), own(), hanging().length, oreTotal(crateOf(id)!.ore)]).toEqual([null, 1, 1, 0]);
     expect([await takeDown(id, true), own()]).toEqual([null, 1]);
     // (Pages of a book are none.)
-    expect(await hangUp(pages, onWall)).toBe('gone');
+    expect(await hangUp(pages, onWall, room)).toBe('gone');
   });
   it('says why it doesn’t', async () => {
-    expect([await hangUp(race, () => null), own()]).toEqual(['no floor', 2]);
+    expect([await hangUp(race, () => null, room), own()]).toEqual(['no floor', 2]);
+    // (Aboard a ship that is full.)
+    expect([await hangUp(race, onWall, () => 0), own(), hanging()]).toEqual(['heavy', 2, []]);
     arrived = false;
-    expect([await hangUp(race, onWall), own()]).toEqual(['coming', 2]);
+    expect([await hangUp(race, onWall, room), own()]).toEqual(['coming', 2]);
     [arrived, full] = [true, true];
-    expect([await hangUp(race, onWall), hanging()]).toEqual(['unsaved', []]);
+    expect([await hangUp(race, onWall, room), hanging()]).toEqual(['unsaved', []]);
   });
   it('stays there with a full pack, and for who may not edit the room', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     const [id] = hanging();
     expect(await takeDown(id, false)).toBe('not yours');
     play(ann, { iron: PACK_LIMIT });
     expect([await takeDown(id, true), hanging().length, oreTotal(crateOf(id)!.ore)]).toEqual(['full', 1, 1]);
   });
   it('is no crate: nothing goes in or out of it as with those, and it takes no room of theirs', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     const [id] = hanging();
     const crate = crateOf(id)!;
     expect([isPiece(id), movable(crate, 'out', race, at()), movable(crate, 'in', 'iron', at())]).toEqual([true, 0, 0]);
     await moveCargo(id, 'in', 'iron', 1, at());
     expect([readPack().iron, posterAt(id)!.kind]).toEqual([1, race]);
     play(ann, { [moon]: MOST_POSTERS + 5 });
-    for (let i = 1; i < MOST_POSTERS; i++) expect(await hangUp(moon, onWall)).toBeNull();
-    expect([await hangUp(moon, onWall), hanging().length, own(moon)]).toEqual(['many', MOST_POSTERS, 6]);
+    for (let i = 1; i < MOST_POSTERS; i++) expect(await hangUp(moon, onWall, room)).toBeNull();
+    expect([await hangUp(moon, onWall, room), hanging().length, own(moon)]).toEqual(['many', MOST_POSTERS, 6]);
     expect([MOST_POSTERS > MAX_CRATES, newCrate(() => ({ x: 40, z: 40 }))]).toEqual([true, { id: expect.stringMatching(/^crate-/) }]);
   });
   it('that somebody else takes down waits for whose it is, on a phone, and hangs there again', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     const [id] = hanging();
     play(bo);
     enter(home);
@@ -126,25 +130,28 @@ describe('🖼️ a poster on the wall', () => {
     expect([await hangAgain(id, onWall), hanging(), takenDown()]).toEqual([null, [id], []]);
   });
   it('is told to everybody there, also to who comes later', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     expect([...copyOf(home).getMap('books').entries()]).toEqual([[race, expect.anything()]]);
   });
   it('that two tabs took down at once leaves no empty sheet, but one that has only just come is let be', async () => {
-    await hangUp(race, onWall, 1000);
+    await hangUp(race, onWall, room, 1000);
     const [id] = hanging();
     await takeDown(id, true);
     writeFurnitureItem({ id, kind: 'poster', pos: { x: 1, z: -4.99 }, rot: 0, movable: true });
     expect(hanging()).toEqual([id]);
-    tendPosters(1500);
+    tendPosters(true, 1500);
     expect(hanging()).toEqual([id]);
-    tendPosters(60_000);
+    // (A visitor leaves it to who may edit the room.)
+    tendPosters(false, 60_000);
+    expect(hanging()).toEqual([id]);
+    tendPosters(true, 60_000);
     expect(hanging()).toEqual([]);
-    await hangUp(moon, onWall, 1000);
-    tendPosters(60_000);
+    await hangUp(moon, onWall, room, 1000);
+    tendPosters(true, 60_000);
     expect(hanging().length).toBe(1);
   });
   it('that is gone out of the room with its record comes out again as one', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     const [id] = hanging();
     deleteFurnitureItem(id);
     expect([takenDown().length, putOutAgain(id, onWall)]).toEqual([1, { id }]);
@@ -154,7 +161,7 @@ describe('🖼️ a poster on the wall', () => {
 describe('what there is to say of it', () => {
   const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   it('who printed it, who hung it up, and how it comes down', async () => {
-    await hangUp(race, onWall);
+    await hangUp(race, onWall, room);
     const crate = posterAt(hanging()[0])!.crate;
     const says = (over: Partial<Parameters<typeof posterPanelHtml>[0]> = {}): string => posterPanelHtml({ crate, poster, me: ann.key, edits: true, refused: '', ...over });
     expect(words(says())).toBe('🖼️ POSTER Race &lt;night&gt; at the gate Printed by Ann. You hung it up here. TAKE IT DOWN');

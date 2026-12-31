@@ -98,6 +98,7 @@ export function mountPosterPage({ changed, told, done }: { changed(): void; told
   big.style.cssText = 'flex: 1 1 8em; width: 0; text-transform: none;';
   small.style.cssText = 'flex: 2 1 12em; width: 0; text-transform: none;';
   const anew = button('A NEW ONE', () => {
+    picks++;
     change({ ...NEW, picture: undefined, photo: undefined });
     big.focus({ preventScroll: true });
   });

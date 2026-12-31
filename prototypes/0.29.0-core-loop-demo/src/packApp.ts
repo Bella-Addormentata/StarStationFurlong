@@ -445,7 +445,7 @@ async function press(what: string): Promise<void> {
   }
   else if (verb === 'hang' && isPages(of) || verb === 'rehang') {
     if (!deps.hangsPosters()) return;
-    const why = isPages(of) ? await hangUp(of, deps.find) : await hangAgain(of, deps.find);
+    const why = isPages(of) ? await hangUp(of, deps.find, deps.left) : await hangAgain(of, deps.find);
     if (why) refused = hangRefusal(why);
     else deps.done(HUNG);
   }
