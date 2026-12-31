@@ -12,6 +12,7 @@ import { PIECE_NAMES, wrongIn, type Cut, type Garment } from './garment';
 import { escapeHtml as esc } from './htmlEscape';
 import type { Knit } from './knit';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import type { RollKind } from './rollKinds';
 import { cutBy, nextOf, stepsOf, stopped } from './sewing';
 import type { OnBench } from './sewingDoc';
 import type { NotSewn } from './sewingHere';
@@ -28,9 +29,9 @@ export interface SewingState {
   /** May the player call it off, and did they press for that once? */
   mayStop: boolean;
   sure: boolean;
-  /** The rolls of fabric that they can use, and which of them they have picked. */
-  rolls: ReadonlyArray<{ id: string; knit: Knit }>;
-  roll: string | null;
+  /** The rolls of fabric that they have with them, the one in their paws first, and which of them they have picked. */
+  rolls: ReadonlyArray<{ id: RollKind; knit: Knit }>;
+  roll: RollKind | null;
   /** The garments that they drew, the newest first, and the ones that every bench has, each with a name of its own here. */
   cuts: ReadonlyArray<{ id: string; cut: Cut }>;
   /** What they have just sewn, and why they can't have it on. */
@@ -49,8 +50,8 @@ export const sewRefusal = (why: NotSewn): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   gone: 'That can’t be made here any more.',
   busy: 'Somebody was quicker: something is on the bench already.',
-  'no roll': 'That roll is not here any more.',
-  shut: 'You may not open that roll.',
+  'no roll': 'You don’t have that roll with you any more.',
+  unsaved: 'Your pack cannot be saved in this browser, so everything stays where it is.',
   crooked: 'Its pieces can’t all be cut out as they lie. Move them in SEW-CAD.',
 }[why]);
 
@@ -78,7 +79,7 @@ function choosePart(state: SewingState): string[] {
   const has = cuts.filter(({ cut }) => isReady(cut));
   return [
     panelLine('Cut a garment out of a roll of fabric, and sew it together, all by hand. A KNITTING MACHINE makes such rolls.'),
-    rolls.length === 0 ? panelLine('There is no roll of fabric in this room that you may use. Set one down here, in its box.', PANEL_BAD) : panelLine('THE FABRIC') + panelChips(rolls.map((roll) => rollChip(roll, state))),
+    rolls.length === 0 ? panelLine('You have no fabric with you. Take a roll off a pile or out of a crate, and carry it here in your paws.', PANEL_BAD) : panelLine('THE FABRIC') + panelChips(rolls.map((roll) => rollChip(roll, state))),
     ...(own.length > 0 ? [panelLine('YOUR GARMENTS'), ...own.map((one) => card(one, state))] : [panelLine('Draw one of your own with SEW-CAD, on a computer desk, and SAVE it there: then it is here, too.')]),
     panelLine('IT COMES WITH'), ...has.map((one) => card(one, state)),
   ];
@@ -88,7 +89,7 @@ function choosePart(state: SewingState): string[] {
 export const cutterLeft = (ms: number): string => (ms > 59_000 ? `${Math.ceil(ms / 60_000)} min to go` : `${Math.max(1, Math.ceil(ms / 1000))} s to go`);
 
 /** What is left of it, if it is called off now. */
-const leaves = ({ cut }: OnBench['stage']): string => (cut.length > 0 ? 'only its cotton and dyes are left then' : 'the roll goes back into its box');
+const leaves = ({ cut }: OnBench['stage']): string => (cut.length > 0 ? 'only what it is made of is left then' : 'the roll lies beside the bench again then');
 
 /** What somebody else is at, or what can't be put down yet. */
 function onPart({ on, own, now, blocked, mayStop, sure, picture }: SewingState): string[] {

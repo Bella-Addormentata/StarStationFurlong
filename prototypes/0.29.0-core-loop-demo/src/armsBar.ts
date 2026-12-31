@@ -43,6 +43,7 @@ export const staysWords = (why: Stays): string => ({
   drawers: 'There is something in a drawer under that bed, so it stays here.',
   crates: 'There is something in that rack. Take that out first.',
   making: 'Somebody is making something at that bench, so it stays here.',
+  filled: 'There is something in that machine. Take that out first.',
   last: 'Something has to stay in every room, and here it is this one.',
   'in use': 'Somebody is sitting there.',
   route: 'The route of this ship needs that aboard. Stop the route at the helm first.',

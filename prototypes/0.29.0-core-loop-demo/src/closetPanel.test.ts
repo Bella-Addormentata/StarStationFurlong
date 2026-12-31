@@ -22,7 +22,7 @@ it('says who sewed it, and whose pattern and knit that is, where these are other
 
 it('in its box: what it is, and to put it on or unravel it for who may open that', () => {
   const html = garmentPart({ ...garment, by: bo }, goodsOf(KNITS[1]), 'pic', { open: true, sure: false });
-  expect(words(html)).toMatch(/SWEATER , sewn by Bo &lt;b&gt;, out of STRIPES\. It is made of .+cotton\. PUT IT ON UNRAVEL IT$/);
+  expect(words(html)).toMatch(/SWEATER , sewn by Bo &lt;b&gt;, out of STRIPES\. It is made of .+ and 1 white cotton yarn\. PUT IT ON UNRAVEL IT$/);
   expect([presses(html), html.includes('src="pic"')]).toEqual([['wear', 'apart'], true]);
   expect(presses(garmentPart(garment, goodsOf(KNITS[1]), '', { open: false, sure: false }))).toEqual([]);
   expect(words(garmentPart(garment, goodsOf(KNITS[1]), '', { open: true, sure: true }))).toContain('PRESS AGAIN: ONLY COTTON AND DYES ARE LEFT THEN');

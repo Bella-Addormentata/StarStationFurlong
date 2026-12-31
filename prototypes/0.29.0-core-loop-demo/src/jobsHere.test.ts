@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Trader } from './dealTestKit';
 import { MOST_OPEN } from './market';
 import { allHear, beginGames, endGames, pass, skip } from './marketTestKit';
-import { oreOf, type OreCount } from './ore';
+import { oreOf, type SomeOre } from './ore';
 
 let ann: Trader;
 let ben: Trader;
@@ -33,7 +33,7 @@ async function round(): Promise<void> {
   }
 }
 const to = (room: string) => ({ station: room, room, name: room });
-const send = (id: string, room: string | null, pays?: Partial<OreCount>): void => ann.as(({ cratesHere }) => {
+const send = (id: string, room: string | null, pays?: SomeOre): void => ann.as(({ cratesHere }) => {
   cratesHere.sendTo(id, room === null ? null : to(room));
   if (pays) cratesHere.payFor(id, oreOf(pays));
 });

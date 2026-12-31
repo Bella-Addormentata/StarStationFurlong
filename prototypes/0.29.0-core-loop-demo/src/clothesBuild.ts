@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import type { Garment } from './garment';
-import { bodyCloth, collarCloth, isLong, sleeveCloth, type Cloth } from './garmentShape';
+import { SNUG, bodyCloth, collarCloth, isLong, sleeveCloth, strideOf, type Cloth } from './garmentShape';
 import { knitCloth, type KnitCloth } from './knitCloth';
 
 function geometry({ at, on, faces }: Cloth): THREE.BufferGeometry {
@@ -35,6 +35,9 @@ export class Clothes {
   readonly sleeves: readonly [left: THREE.Group, right: THREE.Group] = [new THREE.Group(), new THREE.Group()];
   /** A long skirt as the fox stands, and as it sits. */
   private readonly skirts: readonly [stands: THREE.Group, sits: THREE.Group] | null;
+  /** 🦵 What the legs push at as the fox walks: where its points are as it stands, and how far off the fur. */
+  private readonly swings: ReadonlyArray<{ at: THREE.BufferAttribute; rest: Float32Array; off: number }>;
+  private strides = false;
   private readonly fabric: THREE.MeshToonMaterial;
   private readonly look: KnitCloth;
   /** Does its collar stand up? */
@@ -47,23 +50,27 @@ export class Clothes {
     this.look = knitCloth(this.fabric, 0.08);
     this.look.show(knit);
     const [stands, sits] = [new THREE.Group(), new THREE.Group()];
-    this.put(stands, bodyCloth(cut, edges));
+    this.swings = this.put(stands, bodyCloth(cut, { knit, edges })).map((of, i) => {
+      const at = of.attributes.position as THREE.BufferAttribute;
+      return { at, rest: at.array.slice() as Float32Array, off: SNUG + i * LINE };
+    });
     this.body.add(stands);
     this.skirts = isLong(cut.shape) ? [stands, sits] : null;
     if (this.skirts) {
-      this.put(sits, bodyCloth(cut, edges, true));
+      this.put(sits, bodyCloth(cut, { knit, edges }, true));
       sits.visible = false;
       this.body.add(sits);
     }
     if (cut.shape.collar > 0) this.put(this.body, collarCloth(cut));
-    if (cut.shape.sleeve > 0) for (const i of [0, 1] as const) this.put(this.sleeves[i], sleeveCloth(cut, i === 0 ? -1 : 1, edges));
+    if (cut.shape.sleeve > 0) for (const i of [0, 1] as const) this.put(this.sleeves[i], sleeveCloth(cut, i === 0 ? -1 : 1, { knit, edges }));
   }
 
-  private put(group: THREE.Group, cloth: Cloth): void {
+  private put(group: THREE.Group, cloth: Cloth): [cloth: THREE.BufferGeometry, line: THREE.BufferGeometry] {
     const made = geometry(cloth);
     const line = new THREE.Mesh(around(made), this.edge);
     line.renderOrder = -1;
     group.add(new THREE.Mesh(made, this.fabric), line);
+    return [made, line.geometry];
   }
 
   /** Are they to be seen, and does the fox stand? */
@@ -71,6 +78,17 @@ export class Clothes {
     this.body.visible = seen;
     for (const sleeve of this.sleeves) sleeve.visible = seen;
     if (this.skirts) [this.skirts[0].visible, this.skirts[1].visible] = [stands, !stands];
+  }
+
+  /** How far the legs are turned just now, as the fox stands or walks. */
+  stride(left: number, right: number): void {
+    const strides = Math.max(Math.abs(left), Math.abs(right)) > 0.03;
+    if (!strides && !this.strides) return;
+    this.strides = strides;
+    for (const { at, rest, off } of this.swings) {
+      strideOf(rest, strides ? [left, right] : [0, 0], off, at.array);
+      at.needsUpdate = true;
+    }
   }
 
   dispose(): void {

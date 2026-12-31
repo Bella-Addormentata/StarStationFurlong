@@ -4,14 +4,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Held } from './arms';
 import type { Crate } from './crates';
+import { KNITS } from './knitTestKit';
 import { noOre, oreOf } from './ore';
 import { rackPanelHtml } from './rackPanel';
 import type { LogLine, RackState } from './rackPanel';
+import { rollOf } from './rolls';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (over: Partial<Crate> = {}): Crate => ({ id: 'crate-a', label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const html = (over: Partial<RackState> = {}): string => rackPanelHtml({
-  page: 'bays', crates: new Map(), me: ann.key, held: null, why: null, due: 0, quote: 'told', uses: true, edits: false, out: false, who: 'all', share: 0, people: [], got: noOre(), fits: true, log: [], now: 0, refused: '', ...over,
+  page: 'bays', crates: new Map(), me: ann.key, held: null, why: null, due: 0, quote: 'told', uses: true, edits: false, out: false, who: 'all', share: 0, people: [], got: noOre(), fits: true, log: [], now: 0, rolls: [], refused: '', ...over,
 });
 const words = (over?: Partial<RackState>): string => html(over).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 /** What its buttons do, but for those that turn to another page. */
@@ -56,7 +58,7 @@ describe('the panel at a rack', () => {
 
   it('says before anything goes in how much of that is for the room, and to nobody who edits it', () => {
     const says = 'Of every 20 units of ore and ice that you put in, 1 is for this room.';
-    expect([words({ share: 20 }).includes(`put a new one in. ${says} BAY 1 free NEW CRATE`), words({ share: 20, edits: true }).includes('for this room')]).toEqual([true, false]);
+    expect([words({ share: 20 }).includes(`up to ten on one another. ${says} BAY 1 free NEW CRATE`), words({ share: 20, edits: true }).includes('for this room')]).toEqual([true, false]);
     expect(words({ share: 20, held, due: 0 })).toContain(`${says} BAY 1 free PUT IT HERE`);
     expect(words({ share: 20, held, due: 1 })).toContain(`${says} 1 unit of what you have there is for this room. BAY 1`);
     expect(words({ share: 20, held, due: 2 })).toContain(`${says} 2 units of what you have there are for this room. BAY 1`);
@@ -68,7 +70,7 @@ describe('the panel at a rack', () => {
   it('has no button to put something in for who may not, but lets them go to what is there', () => {
     const crates = new Map([[0, crate()]]);
     const not = 'The racks here are not for you to put something in. This room’s owner says who may.';
-    expect([words({ crates, uses: false, share: 20 }), buttons({ crates, uses: false })]).toEqual([expect.stringMatching(new RegExp(`put a new one in\\. ${not} BAY 1 YOUR CRATE empty GO TO IT BAY 2 free BAY 3 free BAY 4 free$`)), ['go:0']]);
+    expect([words({ crates, uses: false, share: 20 }), buttons({ crates, uses: false })]).toEqual([expect.stringMatching(new RegExp(`up to ten on one another\\. ${not} BAY 1 YOUR CRATE empty GO TO IT BAY 2 free BAY 3 free BAY 4 free$`)), ['go:0']]);
     const why = { crates, held, uses: false, why: 'racks' } as const;
     expect([words(why).split(not).length, buttons(why)]).toEqual([2, ['go:0']]);
   });
@@ -124,5 +126,27 @@ describe('what holds for the racks', () => {
     expect(buttons({ ...rules, out: true }).at(-1)).toBe('out:no');
     expect(picked({ ...rules, out: true })).toContain('out:no');
     expect(words({ page: 'rules', out: true })).toMatch(/^🏬 RACK BAYS LOG Four/);
+  });
+});
+
+describe('🧶 rolls of fabric in a rack', () => {
+  const [plain, , isle] = KNITS.map(rollOf);
+  const pile = (many: number): Crate => crate({ label: { by: ann, at: 1, opens: [], pile: true }, ore: { ...noOre(), [isle]: many } });
+
+  it('lie there without a crate: one goes into a free bay, or onto a pile that has room', () => {
+    const crates = new Map([[0, pile(3)], [1, pile(10)], [2, crate()]]);
+    expect(buttons({ crates, rolls: [isle] })).toEqual([`on:0:${isle}`, 'go:0', 'go:1', 'go:2', `lay:3:${isle}`, 'new:3']);
+    expect(words({ crates, rolls: [isle] })).toMatch(/You have a roll of FAIR ISLE with you\. BAY 1 YOUR PILE OF FABRIC 3 \/ 10 🧶 LAY IT ON TOP GO TO IT BAY 2 YOUR PILE OF FABRIC 10 \/ 10 GO TO IT BAY 3 .* BAY 4 free 🧶 LAY IT HERE NEW CRATE$/);
+  });
+
+  it('the player chooses which, if they have more of them', () => {
+    expect(buttons({ rolls: [plain, isle] }).slice(0, 3)).toEqual([`hold:${plain}`, `hold:${isle}`, `lay:0:${plain}`]);
+    expect(picked({ rolls: [plain, isle] })).toContain(`hold:${plain}`);
+  });
+
+  it('stay with who may not use the rack, or has something in their arms', () => {
+    const crates = new Map([[0, pile(3)]]);
+    expect(buttons({ crates, rolls: [isle], uses: false })).toEqual(['go:0']);
+    expect(buttons({ crates, rolls: [isle], held }).filter((what) => /^(lay|on|hold)/.test(what))).toEqual([]);
   });
 });

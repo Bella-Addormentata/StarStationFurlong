@@ -8,13 +8,13 @@
 
 import { ARMS_UNITS } from './arms';
 import { MANY_CRATES } from './armsBar';
-import { CARGO, GADGETS, cargoName, unitsOf } from './cargo';
+import { CARGO, GADGETS, cargoName, unitsOf, cargoIn } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
 import { boxPart, type ToRepair } from './benchPanel';
 import { boxedName } from './benchRecipes';
 import type { NotUnpacked } from './benchHere';
-import { CRATE_LIMIT, MAX_NAMED, boxOf, isCan, isDrawer, isSack, isTrunk, mayOpen, nameOf } from './crates';
+import { CRATE_LIMIT, MAX_NAMED, PILE_LIMIT, boxOf, isCan, isDrawer, isPile, isSack, isTrunk, mayOpen, nameOf } from './crates';
 import type { Crate, CrateLabel, Named, Place } from './crates';
 import type { NotOut } from './cratesHere';
 import type { Offer } from './dealHere';
@@ -27,9 +27,11 @@ import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, pa
 import { MOST_OPEN, type Listing } from './market';
 import { anyMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper } from './ore';
+import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { isRoll, type RollKind } from './rollKinds';
+import { pilePart, rollPicture } from './rollPanel';
 import { givenToYou } from './sacks';
 import { plateSale, priceWords, saleLines, unitsWords, type Deal } from './stallPanel';
 import { allowedLines, companyOpens, givingPart, storesLines, type StoresState } from './storesPanel';
@@ -102,6 +104,9 @@ export interface CrateState extends MovingState {
   /** 🛠️ Why the player can't unpack the machine in it here, if there is one, and whether they pressed once to
    *  take that apart. 📈 And what it takes them to repair it, if it came out broken; `whole`: they just did. */
   unpacks: { why: NotUnpacked | null; sure: boolean; repair?: ToRepair | null; whole?: boolean };
+  /** 🧶 The rolls of fabric that the player has with them, the one in this pile that they pressed once to unravel, and whether
+   *  they may lay one out as a rug here. */
+  rolls: { own: readonly RollKind[]; sure: RollKind | null; lays: boolean };
 }
 
 /** What the plate on it says: whose it is, and who else it is for; 📮 and where it goes, and what
@@ -124,6 +129,8 @@ export function plateWords({ label, ore }: Pick<Crate, 'label' | 'ore'>, offers:
 
 /** Who can open it, to the player at it. */
 export function opensLine(label: CrateLabel, me: string): string {
+  // (Nobody opens a pile of fabric.)
+  if (label.pile) return opensLine({ ...label, pile: undefined }, me).replace('open it', 'take from it').replace('put something in', 'lay one on top');
   if (label.co) return companyOpens(label.by.name);
   if (label.opens === 'all') return 'Everybody here can open it.';
   const opens = mayOpen(label, me);
@@ -132,7 +139,8 @@ export function opensLine(label: CrateLabel, me: string): string {
 }
 
 /** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN", 🚀 or "🚀 SPACE MINERS’S CRATE". */
-export const crateTitle = ({ id, label: { by, co } }: Pick<Crate, 'id' | 'label'>, me: string): string => `${co ? '🚀 ' : ''}${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${nameOf(id).toUpperCase()}`;
+export const crateTitle = ({ id, label: { by, co, pile } }: Pick<Crate, 'id' | 'label'>, me: string): string =>
+  `${co ? '🚀 ' : ''}${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${pile ? 'PILE OF FABRIC' : nameOf(id).toUpperCase()}`;
 
 /** What it says of what two took at the same time, while they had lost touch with each other;
  *  '' for nothing. */
@@ -167,10 +175,12 @@ export const outRefusal = (why: NotOut, what: string): string => ({
 export const quoted = (units: number, due: number, share: Share | undefined): string => (share === undefined ? '' : `:${quoteOf(units, due, share)}`);
 
 /** The buttons that move something one way: ore, or building materials. */
-const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits, rack }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
+const chipsFor = (way: 'in' | 'out', parts: boolean, { crate, pack, amount, fits, rack }: MovingState): string[] => cargoIn(way === 'in' ? pack : crate.ore).filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
   const due = way === 'in' && units > 0 ? rack?.due(info.kind, units) ?? 0 : 0;
-  return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${way === 'in' ? quoted(units, due, rack?.share) : ''}`, undefined, info.css)] : [];
+  // (🧶 Of a roll one sees best what it is by its knit.)
+  const [sign, picture] = [way === 'in' ? '+' : '−', isRoll(info.kind) ? rollPicture(info.kind) : ''];
+  return units > 0 ? [panelChip(`${picture && '<span style="display:flex; align-items:center; gap:7px;">'}${picture}${sign} ${units} ${cargoName(info, units).toUpperCase()}${picture && '</span>'}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${way === 'in' ? quoted(units, due, rack?.share) : ''}`, undefined, info.css)] : [];
 });
 
 /** Why some of the building materials stay where they are: none of these can go this way. */
@@ -197,7 +207,7 @@ function takingOut(state: MovingState): string {
   const { crate: { id, label, ore }, me, allowed, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me) && !allowed?.left) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
-  const full = oreTotal(pack) >= PACK_LIMIT && ORES.some(({ kind }) => ore[kind] > 0);
+  const full = oreTotal(pack) >= PACK_LIMIT && kindsIn(ore).some(({ kind }) => ore[kind] > 0);
   const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
@@ -210,7 +220,7 @@ function takingOut(state: MovingState): string {
 /** How full it is, … */
 export const fullBar = (ore: Cargo): string => panelBar(oreTotal(ore) === 0 ? 'IT IS EMPTY' : 'IN IT', `${oreTotal(ore)} / ${CRATE_LIMIT}`, Math.min(1, oreTotal(ore) / CRATE_LIMIT), '#e8760a');
 /** …what is in it, … */
-export const insideLines = (ore: Cargo): string => CARGO.map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
+export const insideLines = (ore: Cargo): string => cargoIn(ore).map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
   .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)).join('');
 
 /** …and what goes in and comes out. */
@@ -301,7 +311,7 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, allowed, people, sends, lift, away, deals, stores, unpacks, refused } = state;
+  const { crate, me, allowed, people, sends, lift, away, deals, stores, unpacks, rolls, refused } = state;
   const { label, ore } = crate;
   const boxed = boxOf(crate);
   if (boxed) {
@@ -313,6 +323,19 @@ export function cratePanelHtml(state: CrateState): string {
       boxPart(boxed, { ...unpacks, open: unpacks.why !== 'shut' }),
       refused ? panelLine(refused, PANEL_BAD) : '',
       label.by.key === me ? letting(`WHO CAN ${boxed.broken ? 'REPAIR IT' : boxed.garment ? 'HAVE IT' : 'UNPACK IT'}, beside you?`, label, people) + sending(crate, sends, []) : '',
+      lifting(lift),
+    ].join('');
+  }
+  if (isPile(crate)) {
+    const { own, sure, lays } = rolls;
+    return [
+      panelTitle(`🧶 ${esc(crateTitle(crate, me))}`),
+      allowed ? allowedLines(label.by.name, allowed) : panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
+      goesLine(crate),
+      pilePart({ ore, opens: mayOpen(label, me) || !!allowed?.left, lays, sure, own, full: oreTotal(ore) >= PILE_LIMIT, uses: state.rack?.uses !== false }),
+      refused ? panelLine(refused, PANEL_BAD) : '',
+      label.by.key === me ? letting('WHO CAN TAKE FROM IT, beside you?', label, people) + sending(crate, sends, deals) : '',
+      storesLines(stores.log, me, stores.now),
       lifting(lift),
     ].join('');
   }

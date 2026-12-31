@@ -13,7 +13,7 @@ vi.mock('./armsTab', () => ({ hasArms: () => tab.has }));
 
 import { ARMS_UNITS, JACK } from './arms';
 import { confirmMoves, getJack, isSettled, jackHere, jackInHand, letGo, pickUp, quoteFor, setDown, settleMoves, toPickUp, whyNotDown, whyStays, type Around } from './armsHere';
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import { MAX_CRATES, type Place } from './crates';
 import { bindCratesDoc, crateOf, drawerAt, noteCrateCount, unitsInCrates, whoFreighted } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo, type FindSpot } from './cratesHere';
@@ -289,7 +289,7 @@ describe('a crate', () => {
 
 describe('🛢️ a gas can', () => {
   /** Ann's, with so much in it that Zoe put there before. */
-  function can(inside: Partial<Cargo> = {}): string {
+  function can(inside: SomeCargo = {}): string {
     const put = newCrate(() => ({ x: 5, z: 5 }), 7, 'can');
     if (typeof put === 'string') throw new Error(put);
     noteCrateCount(put.id, 'zoe', { in: { ...noOre(), ...inside }, out: noOre() });

@@ -48,11 +48,16 @@ import { tendSwaps } from "./swapsHere";
 import { tendMakes, tendSkills } from "./benchHere";
 import { tendKnitting } from "./knittingHere";
 import { bindKnittingDoc } from "./knittingDoc";
+import { bindLoadsDoc } from "./loadsDoc";
+import { tendLoads } from "./loadsHere";
+import { bindSpinningDoc } from "./spinningDoc";
+import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
+import { tendPiles } from "./pilesHere";
 import { tendSewing } from "./sewingHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
 import { settleIceFuel } from "./iceFuelHere";
@@ -60,6 +65,7 @@ import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
+import type { MadeKind } from "./ore";
 import type * as Y from "yjs";
 import { encodeStateVector } from "yjs";
 import { NetworkProvider } from "./network/NetworkProvider";
@@ -3451,9 +3457,11 @@ function tellWhatIsNew(): void {
   const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const beside = (machine: string): FindSpot => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null);
   tendSewing(beside);
+  tendPiles();
+  tendLoads(beside);
   const news = [
     own && `🧬 ${waitsHere(own)}`,
-    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendKnitting(beside), ...tendSkills(),
+    left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(),
     ...newsToTell().map(({ text }) => text),
@@ -4209,6 +4217,8 @@ async function joinRoomAtEpoch(
   bindKnittingDoc(sync.doc); // 🧶 …and what its knitting machines knit
   bindSewingDoc(sync.doc); // ✂️ …and what lies on its sewing benches
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
+  bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
+  bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
   bindLoaderHere(sync.doc, boot.roomId); // 🤖📦 …and what the robots do that load ferries
   bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
@@ -7961,6 +7971,8 @@ interface PlayerEntry {
   snack?: Eating;
   /** ✋ What the fox has in its arms (arms.ts). */
   arms?: Held;
+  /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
+  yarn?: MadeKind;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -8063,7 +8075,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
-    ...(held ? { arms: held } : {}),
+    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
   };
@@ -11994,8 +12006,9 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-pack");
       if (view) {
         renderPackApp(view, {
-          find: (item) => world && spotFacingPlayer(world, item),
+          find: (item) => world && (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item),
           editsRoom: () => canEditRoom().ok,
+          laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           done: (text) => {
             putPhoneAway();
             showHint(text, 5000);
@@ -15951,7 +15964,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;

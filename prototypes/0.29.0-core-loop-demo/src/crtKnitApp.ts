@@ -15,7 +15,7 @@ import { RULER, button, cellFor, createCadList, css, el, ensureCadStyles, keptWo
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { me } from './cratesHere';
-import { KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, blank, isPurl, unpackStitches, yarnOf, yarnsIn, type Pattern, type Start, type Stitches, type YarnNo } from './knit';
+import { KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, blank, isPurl, unpackStitches, yarnNoOf, yarnsIn, type Pattern, type Start, type Stitches, type YarnNo } from './knit';
 import { TOOLS, createKnitEditor, type KnitEditor } from './knitEditor';
 import { UNDYED, paintFabric } from './knitPaint';
 import { dropKnit, keepKnit, keptKnits } from './knitsHere';
@@ -59,10 +59,10 @@ function drawStitches(ctx: CrtScreenSurface, all: Stitches, x: number, y: number
   for (let row = 0; row < KNIT_H; row++) {
     for (let n = 0; n < KNIT_W; n++) {
       const stitch = all[at(n, row)];
-      ctx.fillStyle = SHADES[yarnOf(stitch)];
+      ctx.fillStyle = SHADES[yarnNoOf(stitch)];
       ctx.fillRect(x + n * cell, y + row * cell, cell - gap, cell - gap);
       if (!isPurl(stitch) || cell < 3) continue;
-      ctx.fillStyle = BARS[yarnOf(stitch)];
+      ctx.fillStyle = BARS[yarnNoOf(stitch)];
       ctx.fillRect(x + n * cell + 1, y + row * cell + Math.floor((cell - gap) / 2) - (cell > 6 ? 1 : 0), cell - gap - 2, cell > 6 ? 2 : 1);
     }
   }

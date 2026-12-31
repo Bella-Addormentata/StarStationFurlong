@@ -3,11 +3,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DYES, KNIT_H, KNIT_W, PURL, REPEATS, STARTS, asKnit, asPattern, asYarns, at, blank, drawn, isPurl, lineOf, mirrored, packStitches, patchOf, repeated, startWith, takesOf, unpackStitches,
-  yarnOf, yarnsIn, type Knit,
+  FABRIC_TAKES, KNIT_H, KNIT_W, PURL, REPEATS, STARTS, asKnit, asPattern, asYarns, at, blank, drawn, fluffIn, isPurl, lineOf, mirrored, packStitches, patchOf, pullsOf, repeated, startWith, takesOf, unpackStitches,
+  yarnNoOf, yarnsIn, type Knit,
 } from './knit';
+import { kindOf, plain } from './yarn';
 
-const knit = (over: Partial<Knit> = {}): Knit => ({ name: 'ZIGZAG', by: { key: 'robin', name: 'Robin' }, yarns: ['white', 'rust', 'blue', 'black'], stitches: packStitches(startWith('FAIR ISLE')), ...over });
+const FOUR = [plain('white'), plain('rust'), plain('blue'), plain('black')] as const;
+const knit = (over: Partial<Knit> = {}): Knit => ({ name: 'ZIGZAG', by: { key: 'robin', name: 'Robin' }, yarns: FOUR, stitches: packStitches(startWith('FAIR ISLE')), ...over });
 
 describe('its stitches', () => {
   it('go into a record and come out as they were, purl ones too', () => {
@@ -15,7 +17,7 @@ describe('its stitches', () => {
     const packed = packStitches(all);
     expect(packed).toMatch(/^[\w-]{1536}$/);
     expect(unpackStitches(packed)).toEqual(all);
-    expect([yarnOf(PURL | 2), isPurl(PURL | 2), isPurl(2)]).toEqual([2, true, false]);
+    expect([yarnNoOf(PURL | 2), isPurl(PURL | 2), isPurl(2)]).toEqual([2, true, false]);
   });
 
   it('are nothing else that somebody may have written', () => {
@@ -28,20 +30,30 @@ it('one out of a record is whole, or none', () => {
   expect(asKnit(knit())).toEqual(knit());
   expect(asKnit({ ...knit(), more: 1, name: 'x'.repeat(99) })).toEqual(knit({ name: 'x'.repeat(24) }));
   expect(asKnit({ ...knit(), name: 7 })?.name).toBe('A KNIT');
-  for (const not of [null, 7, {}, { ...knit(), by: 'robin' }, { ...knit(), yarns: ['white'] }, { ...knit(), yarns: ['white', 'rust', 'blue', 'constructor'] }, { ...knit(), stitches: 'AA' }]) expect(asKnit(not)).toBeNull();
+  for (const not of [null, 7, {}, { ...knit(), by: 'robin' }, { ...knit(), yarns: [plain('white')] }, { ...knit(), yarns: ['white', 'rust', 'blue', 'constructor'] }, { ...knit(), stitches: 'AA' }]) expect(asKnit(not)).toBeNull();
   // A pattern is the same without colors, and four yarns are nothing else.
   const { yarns, ...pattern } = knit();
   expect([asPattern(knit()), asPattern(pattern), asKnit(pattern), asPattern({ ...pattern, stitches: 'AA' })]).toEqual([pattern, pattern, null, null]);
-  expect([asYarns([...yarns]), asYarns([...yarns, 'rust']), asYarns('white'), asYarns(['white', 'rust', 'blue', 7])]).toEqual([yarns, null, null, null]);
+  expect([asYarns([...yarns]), asYarns([...yarns, plain('rust')]), asYarns(plain('white')), asYarns([...FOUR.slice(1), 7])]).toEqual([yarns, null, null, null]);
+  // (Those of games before there was yarn are called by their colors: that was all cotton.)
+  expect(asYarns(['white', 'rust', 'blue', 'black'])).toEqual(yarns);
 });
 
-it('takes cotton, and each colour that is in it once', () => {
-  expect(takesOf(knit())).toEqual({ cotton: 4, ores: { iron: 1, silica: 1, copper: 1, anorthite: 1 }, co2: 1 });
-  // Yarns that are not in it take nothing, nor does a colour that is on two of them take more.
-  expect(takesOf(knit({ stitches: packStitches(blank()) }))).toEqual({ cotton: 4, ores: {}, co2: 0 });
-  expect(takesOf(knit({ yarns: ['rust', 'rust', 'ochre', 'green'] }))).toEqual({ cotton: 4, ores: { iron: 2, anorthite: 1, copper: 1 }, co2: 0 });
-  // And no two colours are made of the same.
-  expect(new Set(DYES.map((dye) => JSON.stringify([dye.ores, 'co2' in dye]))).size).toBe(DYES.length);
+it('takes four spools, of each yarn by how much of that is in it, and one at least', () => {
+  expect(takesOf(knit())).toEqual([1, 1, 1, 1]);
+  expect(takesOf(knit({ stitches: packStitches(blank()) }))).toEqual([4, 0, 0, 0]);
+  const one = drawn(blank(), [[3, 3]], 2);
+  expect(takesOf(knit({ stitches: packStitches(one) }))).toEqual([3, 0, 1, 0]);
+  const half = blank().map((_, i) => (i % 2));
+  expect(takesOf(knit({ stitches: packStitches(half) }))).toEqual([2, 2, 0, 0]);
+  for (const start of STARTS) expect(takesOf({ stitches: packStitches(startWith(start)) }).reduce((sum, n) => sum + n, 0)).toBe(FABRIC_TAKES);
+});
+
+it('draws in where its yarn stretches, half as much of it less than half as far, and hardly where it is fluffy', () => {
+  const fluffy = kindOf({ fiber: 'synthetic', dye: 'white', shade: 'normal', fleck: null, silky: false, fluffy: true });
+  expect(pullsOf(knit({ yarns: [plain('white'), plain('blue', 'blend'), plain('rust', 'synthetic'), fluffy] }))).toEqual([0, 0.25, 1, 0.3]);
+  expect(pullsOf({ stitches: knit().stitches })).toEqual([0, 0, 0, 0]);
+  expect([fluffIn(knit()), fluffIn(knit({ yarns: [fluffy, ...FOUR.slice(1)] as unknown as Knit['yarns'], stitches: packStitches(blank()) }))]).toEqual([0, 1]);
 });
 
 describe('drawing on it', () => {

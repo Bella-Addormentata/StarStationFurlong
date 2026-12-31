@@ -9,13 +9,13 @@
 import { appendFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import { CRATE_LIMIT, isCan, isCrate, isTill } from './crates';
 import { Trader, nameFrom, some } from './dealTestKit';
 import { fluidInfo, fluidsIn, type Fluid, type FluidInfo } from './gasCan';
 import { GOODS, aboutOf, isOpen, type GoodKind, type Listing, type Signed } from './market';
 import { allHear, beginGames, chanceIs, endGames, newDoc, pass } from './marketTestKit';
-import { moreOre, noOre, oreTotal, type OreKind } from './ore';
+import { moreOre, noOre, oreTotal, type ListedKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { goesTo, wayOf } from './freight';
 import { isOnList, jobKey } from './marketJobs';
@@ -26,7 +26,7 @@ const FIRST = Number(process.env.DEAL_SEED ?? 1);
 const STEPS = 120;
 const ROOMS = ['store', 'attic'];
 const KINDS = GOODS.map(({ kind }) => kind);
-const [ORES, PARTS, FLUIDS] = (['pack', 'crate', 'can'] as const).map((kept) => KINDS.filter((kind) => keptIn(kind) === kept)) as [OreKind[], GoodKind[], Fluid[]];
+const [ORES, PARTS, FLUIDS] = (['pack', 'crate', 'can'] as const).map((kept) => KINDS.filter((kind) => keptIn(kind) === kept)) as [ListedKind[], GoodKind[], Fluid[]];
 /** Hydrogen and oxygen go by the twenty. */
 const lotOf = (kind: GoodKind): number => (FLUIDS.includes(kind as Fluid) ? fluidInfo(kind as Fluid).each : 1);
 
@@ -223,7 +223,7 @@ async function story(seed: number, log: string[]): Promise<void> {
         given = moreOre(given, { ...noOre(), ...holds });
         log.push(`${nameOf(buyer)} puts ${buyer[kept](holds)} down with ${JSON.stringify(holds)}`);
       } else {
-        const [pack, good] = [buyer.as(({ orePack }) => orePack.readPack()), price.good as OreKind];
+        const [pack, good] = [buyer.as(({ orePack }) => orePack.readPack()), price.good as ListedKind];
         const more = Math.min(PACK_LIMIT - oreTotal(pack), 10);
         buyer.carry({ ...pack, [good]: pack[good] + more });
         given = moreOre(given, { ...noOre(), [good]: more });
@@ -463,7 +463,7 @@ async function story(seed: number, log: string[]): Promise<void> {
   for (const room of ROOMS) {
     all[0]!.enter(room);
     const tills = new Map(all[0]!.as(({ cratesDoc }) => cratesDoc.crates().filter(({ id }) => isTill(id)).map(({ id }) => [id, some(cratesDoc.countBy(id, () => true).in)])));
-    const paid = new Map<string, Partial<Cargo>>();
+    const paid = new Map<string, SomeCargo>();
     for (const { listing, units, cost, room: where } of sales) {
       if (where !== room) continue;
       const id = all[0]!.as(({ crates }) => crates.tillIdOf(room, listing));

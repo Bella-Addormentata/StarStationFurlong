@@ -17,7 +17,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
@@ -109,6 +109,23 @@ it('is not where flowers stand, or a ball lies, for anything', () => {
   // A rug is there to stand on, and what hangs on the ceiling is in nobody's way.
   furnish(piece('rug', 'rug-back', 2.5, 1.5), piece('light', 'chandelier', 2.5, 1.5));
   for (const kind of ['rose-bouquet', 'lamp-table'] as const) expect(spot(kind, { near, pad: 0.35 })).toEqual(near);
+});
+
+it('🧶 a rug lies beside the others, and on top of one only where there is no more room', () => {
+  const rug = piece('new', 'knit-rug');
+  const rugs: FurnitureItem[] = [];
+  const apart = (at: { x: number; z: number }, to: FurnitureItem): number => Math.max(Math.abs(at.x - to.pos.x), Math.abs(at.z - to.pos.z));
+  for (let i = 0; i < 6; i++) {
+    const at = spotForRug(world, rug)!;
+    // (All of it is to be seen.)
+    for (const other of rugs) expect(apart(at, other)).toBeGreaterThanOrEqual(2);
+    rugs.push(piece(`rug-${i}`, 'knit-rug', at.x, at.z));
+    furnish(...rugs);
+  }
+  // A floor that is full of them: never just where another one lies.
+  furnish(...[-4, -2, 0, 2, 4].flatMap((x) => [-4, -2, 0, 2, 4].map((z) => piece(`rug${x}${z}`, 'knit-rug', x, z))));
+  const at = spotForRug(world, rug)!;
+  for (const other of FURNITURE) expect(apart(at, other)).toBeGreaterThan(0.4);
 });
 
 it('is not in the sea, nor in a pool or a river, for what nobody bumps into', () => {

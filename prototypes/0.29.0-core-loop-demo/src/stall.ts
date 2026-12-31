@@ -53,7 +53,7 @@ export function tooMuch(terms: Asked): GoodKind | null {
  *  somewhere, nor if it is there for somebody: for the friends who can open it, or with what its owner left
  *  as they beamed out. 🛠️ Nor is what a machine in its box is made of. */
 export const isStock = ({ id, label, stands, ore }: Pick<Crate, 'id' | 'label' | 'stands' | 'ore'>): boolean =>
-  (isCrate(id) || isCan(id)) && stands && !goesTo(label) && !boxOf({ label, ore }) && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
+  (isCrate(id) || isCan(id)) && stands && !goesTo(label) && !boxOf({ label, ore }) && label.pile !== true && label.left !== true && (label.opens === 'all' || label.opens.length === 0);
 
 /** How many units were sold that this revision doesn't know of, of so many that ever were. */
 export const soldSince = ({ sold }: Pick<Listing, 'sold'>, ever: number): number => Math.max(0, ever - sold);

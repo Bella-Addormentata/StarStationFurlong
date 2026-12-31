@@ -6,9 +6,12 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { LUMPS } from './backpack';
 import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
+import { KNITS } from './knitTestKit';
 import { noOre, oreInfo, oreOf } from './ore';
+import { colorsOf, rollOf } from './rolls';
 import { buildSwapMat, showMat } from './swapMatBuild';
 import { MAT } from './swaps';
+import { plain, yarnLook } from './yarn';
 
 /** What is painted: words with where they are on the canvas and whether they are upside down, and
  *  the colour of the field at a spot, by what was filled last there. */
@@ -85,6 +88,28 @@ it('has lumps of what lies on either side, more the more that is, and none for n
     const box = lumpsBox(heap);
     expect([box.min.y > 0 && box.min.y < 0.03, box.max.x < MAT.w / 2, box.min.x > -MAT.w / 2, box.min.z * box.max.z > 0, Math.max(-box.min.z, box.max.z) < MAT.d / 2]).toEqual(Array(5).fill(true));
   }
+});
+
+it('has a roll of fabric and a spool of yarn lie there as what they are, and not as lumps', () => {
+  const group = build();
+  const [roll, yarn] = [rollOf(KNITS[1]), plain('rust')];
+  showMat(group, on({ ...noOre(), [roll]: 1 }, { ...oreOf({ iron: 5 }), [yarn]: 45 }));
+  const [front, back] = heaps(group);
+  const shown = (heap: THREE.InstancedMesh): number[][] => (heap.children as THREE.InstancedMesh[]).filter(({ count }) => count > 0).map((part) => {
+    const color = new THREE.Color();
+    part.getColorAt(0, color);
+    return [part.count, color.getHex()];
+  });
+  // The roll is one of its yarns with bands of the next, and a tube looks out of it.
+  expect([front.count, shown(front).length]).toEqual([0, 3]);
+  expect(shown(front).map(([, color]) => color)).toEqual(expect.arrayContaining(colorsOf(roll).slice(0, 2)));
+  expect([back.count > 0, back.count + shown(back)[0][0], shown(back)[0][1]]).toEqual([true, LUMPS, yarnLook(yarn).color]);
+  showMat(group, null);
+  expect([...shown(front), ...shown(back)]).toEqual([]);
+  let gone = 0;
+  for (const heap of [front, back]) for (const part of heap.children as THREE.InstancedMesh[]) part.addEventListener('dispose', () => { gone += 1; });
+  disposeItemGroup(group);
+  expect(gone).toBe(12);
 });
 
 it('hides no name behind a few lumps, seen from the other end', () => {
