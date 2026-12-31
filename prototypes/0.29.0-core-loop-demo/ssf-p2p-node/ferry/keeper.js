@@ -195,7 +195,7 @@ var SSFFerry = (() => {
     return { warn: say, error: say, log: () => void 0, info: () => void 0, debug: () => void 0 };
   });
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/map.js
+  // node_modules/lib0/map.js
   var create = () => /* @__PURE__ */ new Map();
   var copy = (m) => {
     const r = create();
@@ -227,10 +227,10 @@ var SSFFerry = (() => {
     return false;
   };
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/set.js
+  // node_modules/lib0/set.js
   var create2 = () => /* @__PURE__ */ new Set();
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/array.js
+  // node_modules/lib0/array.js
   var last = (arr) => arr[arr.length - 1];
   var from = Array.from;
   var every = (arr, f) => {
@@ -258,7 +258,7 @@ var SSFFerry = (() => {
   };
   var isArray = Array.isArray;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/observable.js
+  // node_modules/lib0/observable.js
   var ObservableV2 = class {
     constructor() {
       this._observers = create();
@@ -329,7 +329,7 @@ var SSFFerry = (() => {
     }
   };
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/math.js
+  // node_modules/lib0/math.js
   var floor = Math.floor;
   var abs = Math.abs;
   var min = (a, b) => a < b ? a : b;
@@ -337,7 +337,7 @@ var SSFFerry = (() => {
   var isNaN = Number.isNaN;
   var isNegativeZero = (n) => n !== 0 ? n < 0 : 1 / n < 0;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/binary.js
+  // node_modules/lib0/binary.js
   var BIT1 = 1;
   var BIT2 = 2;
   var BIT3 = 4;
@@ -379,7 +379,7 @@ var SSFFerry = (() => {
   var BITS30 = BIT31 - 1;
   var BITS31 = 2147483647;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/number.js
+  // node_modules/lib0/number.js
   var MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
   var MIN_SAFE_INTEGER = Number.MIN_SAFE_INTEGER;
   var LOWEST_INT32 = 1 << 31;
@@ -387,7 +387,7 @@ var SSFFerry = (() => {
   var isNaN2 = Number.isNaN;
   var parseInt2 = Number.parseInt;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/string.js
+  // node_modules/lib0/string.js
   var fromCharCode = String.fromCharCode;
   var fromCodePoint = String.fromCodePoint;
   var MAX_UTF16_CHARACTER = fromCharCode(65535);
@@ -418,7 +418,7 @@ var SSFFerry = (() => {
   }
   var repeat = (source, n) => unfold(n, () => source).join("");
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/encoding.js
+  // node_modules/lib0/encoding.js
   var Encoder = class {
     constructor() {
       this.cpos = 0;
@@ -725,7 +725,7 @@ var SSFFerry = (() => {
     }
   };
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/error.js
+  // node_modules/lib0/error.js
   var create3 = (s) => new Error(s);
   var methodUnimplemented = () => {
     throw create3("Method unimplemented");
@@ -734,11 +734,11 @@ var SSFFerry = (() => {
     throw create3("Unexpected case");
   };
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/webcrypto.js
+  // node_modules/lib0/webcrypto.js
   var subtle = crypto.subtle;
   var getRandomValues = crypto.getRandomValues.bind(crypto);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/random.js
+  // node_modules/lib0/random.js
   var uint32 = () => getRandomValues(new Uint32Array(1))[0];
   var uuidv4Template = "10000000-1000-4000-8000" + -1e11;
   var uuidv4 = () => uuidv4Template.replace(
@@ -747,20 +747,20 @@ var SSFFerry = (() => {
     (c) => (c ^ uint32() & 15 >> c / 4).toString(16)
   );
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/time.js
+  // node_modules/lib0/time.js
   var getUnixTime = Date.now;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/promise.js
+  // node_modules/lib0/promise.js
   var create4 = (f) => (
     /** @type {Promise<T>} */
     new Promise(f)
   );
   var all = Promise.all.bind(Promise);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/conditions.js
+  // node_modules/lib0/conditions.js
   var undefinedToNull = (v) => v === void 0 ? null : v;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/storage.js
+  // node_modules/lib0/storage.js
   var VarStoragePolyfill = class {
     constructor() {
       this.map = /* @__PURE__ */ new Map();
@@ -790,11 +790,11 @@ var SSFFerry = (() => {
   }
   var varStorage = _localStorage;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/trait/equality.js
+  // node_modules/lib0/trait/equality.js
   var EqualityTraitSymbol = Symbol("Equality");
   var equals = (a, b) => a === b || !!a?.[EqualityTraitSymbol]?.(b) || false;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/object.js
+  // node_modules/lib0/object.js
   var isObject = (o) => typeof o === "object";
   var assign = Object.assign;
   var keys = Object.keys;
@@ -831,7 +831,7 @@ var SSFFerry = (() => {
     return freeze(o);
   };
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/function.js
+  // node_modules/lib0/function.js
   var callAll = (fs, args2, i = 0) => {
     try {
       for (; i < fs.length; i++) {
@@ -919,7 +919,7 @@ var SSFFerry = (() => {
   };
   var isOneOf = (value, options) => options.includes(value);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/environment.js
+  // node_modules/lib0/environment.js
   var isNode = typeof process !== "undefined" && process.release && /node|io\.js/.test(process.release.name) && Object.prototype.toString.call(typeof process !== "undefined" ? process : 0) === "[object process]";
   var isMac = typeof navigator !== "undefined" ? /Mac/.test(navigator.platform) : false;
   var params;
@@ -972,7 +972,7 @@ var SSFFerry = (() => {
   var supportsColor = forceColor || !hasParam("--no-colors") && // @todo deprecate --no-colors
   !hasConf("no-color") && (!isNode || process.stdout.isTTY) && (!isNode || hasParam("--color") || getVariable("COLORTERM") !== null || (getVariable("TERM") || "").includes("color"));
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/pair.js
+  // node_modules/lib0/pair.js
   var Pair = class {
     /**
      * @param {L} left
@@ -985,7 +985,7 @@ var SSFFerry = (() => {
   };
   var create5 = (left, right) => new Pair(left, right);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/prng.js
+  // node_modules/lib0/prng.js
   var bool = (gen) => gen.next() >= 0.5;
   var int53 = (gen, min2, max2) => floor(gen.next() * (max2 + 1 - min2) + min2);
   var int32 = (gen, min2, max2) => floor(gen.next() * (max2 + 1 - min2) + min2);
@@ -1001,7 +1001,7 @@ var SSFFerry = (() => {
   };
   var oneOf = (gen, array) => array[int31(gen, 0, array.length - 1)];
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/schema.js
+  // node_modules/lib0/schema.js
   var schemaSymbol = Symbol("0schema");
   var ValidationError = class {
     constructor() {
@@ -1737,7 +1737,7 @@ ${err.toString()}`);
     _random($(schema), gen)
   );
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/dom.js
+  // node_modules/lib0/dom.js
   var doc = (
     /** @type {Document} */
     typeof document !== "undefined" ? document : {}
@@ -1759,10 +1759,10 @@ ${err.toString()}`);
   var DOCUMENT_FRAGMENT_NODE = doc.DOCUMENT_FRAGMENT_NODE;
   var $node = $custom((el) => el.nodeType === DOCUMENT_NODE);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/symbol.js
+  // node_modules/lib0/symbol.js
   var create6 = Symbol;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/logging.common.js
+  // node_modules/lib0/logging.common.js
   var BOLD = create6();
   var UNBOLD = create6();
   var BLUE = create6();
@@ -1804,7 +1804,7 @@ ${err.toString()}`);
   };
   var lastLoggingTime = getUnixTime();
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/logging.js
+  // node_modules/lib0/logging.js
   var _browserStyleMap = {
     [BOLD]: create5("font-weight", "bold"),
     [UNBOLD]: create5("font-weight", "normal"),
@@ -1874,7 +1874,7 @@ ${err.toString()}`);
   };
   var vconsoles = create2();
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/lib0/iterator.js
+  // node_modules/lib0/iterator.js
   var createIterator = (next) => ({
     /**
      * @return {IterableIterator<T>}
@@ -1897,7 +1897,7 @@ ${err.toString()}`);
     return { done, value: done ? void 0 : fmap(value) };
   });
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/yjs/dist/yjs.mjs
+  // node_modules/yjs/dist/yjs.mjs
   var DeleteItem = class {
     /**
      * @param {number} clock
@@ -7746,7 +7746,7 @@ ${err.toString()}`);
   // src/network/roomCap.ts
   var ed = __toESM(require_ed25519());
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/utils.js
+  // node_modules/@noble/hashes/esm/utils.js
   function isBytes(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
   }
@@ -7799,7 +7799,7 @@ ${err.toString()}`);
     return hashC;
   }
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/_md.js
+  // node_modules/@noble/hashes/esm/_md.js
   function setBigUint64(view, byteOffset, value, isLE) {
     if (typeof view.setBigUint64 === "function")
       return view.setBigUint64(byteOffset, value, isLE);
@@ -7921,7 +7921,7 @@ ${err.toString()}`);
     327033209
   ]);
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/_u64.js
+  // node_modules/@noble/hashes/esm/_u64.js
   var U32_MASK64 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
   var _32n = /* @__PURE__ */ BigInt(32);
   function fromBig(n, le = false) {
@@ -7956,7 +7956,7 @@ ${err.toString()}`);
   var add5L = (Al, Bl, Cl, Dl, El) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0) + (El >>> 0);
   var add5H = (low, Ah, Bh, Ch, Dh, Eh) => Ah + Bh + Ch + Dh + Eh + (low / 2 ** 32 | 0) | 0;
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/sha2.js
+  // node_modules/@noble/hashes/esm/sha2.js
   var K512 = /* @__PURE__ */ (() => split([
     "0x428a2f98d728ae22",
     "0x7137449123ef65cd",
@@ -8156,7 +8156,7 @@ ${err.toString()}`);
   };
   var sha512 = /* @__PURE__ */ createHasher(() => new SHA512());
 
-  // ../../../StarStationFurlong/prototypes/0.29.0-core-loop-demo/node_modules/@noble/hashes/esm/sha512.js
+  // node_modules/@noble/hashes/esm/sha512.js
   var sha5122 = sha512;
 
   // src/network/roomCap.ts
