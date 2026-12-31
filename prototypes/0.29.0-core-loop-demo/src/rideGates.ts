@@ -57,21 +57,25 @@ async function endAt({ at }: Stop, now: number): Promise<GateEnd | null> {
   const gate = station && gateAt(station);
   const seed = gate && ((await deps?.passTo(gate.room)) ?? gate.address);
   const pass = seed ? passOf(seed) : null;
-  return station && pass?.room === gate?.room ? { station: summaryToTell(station, now), pass: pass! } : null;
+  return station && pass ? { station: summaryToTell(station, now), pass } : null;
 }
 
-/** For whom that is under way, and when it was last tried. */
-let hands = { lift: '', at: -Infinity };
-const AGAIN_MS = 20_000;
+/** What this game does for whoever comes: by the offer and what it is, when it was tried last, and is it done? What isn't
+ *  is tried again after so long. */
+const tries = new Map<string, { at: number; isDone: boolean }>();
+const AGAIN_MS = 30_000;
+function isDue(key: string, now: number): boolean {
+  const last = tries.get(key);
+  if (last && (last.isDone || Math.abs(now - last.at) < AGAIN_MS)) return false;
+  tries.set(key, { at: now, isDone: false });
+  return true;
+}
 
 async function giveTo(lift: Lift, ride: Ride, now: number): Promise<void> {
   const [from, to] = await Promise.all([endAt(ride.from, now), endAt(ride.to, now)]);
   const text = from && to && handoverText({ from, to });
   if (text) handOver(text, lift);
 }
-
-/** The gates that were asked for, by the offer and the station. */
-const asked = new Map<string, { said: GateAsked | null; at: number }>();
 
 /** The gate in this module that such a ship would dock at, as its own record has it: one that takes it already first. */
 function doorFor(doc: Y.Doc, { ship, who }: Lift): string | undefined {
@@ -82,36 +86,31 @@ function doorFor(doc: Y.Doc, { ship, who }: Lift): string | undefined {
   return (ports.find(({ access }) => gateAdmits(access, ship.room)) ?? ports.find(({ access }) => access.access === 'pass'))?.doorId;
 }
 
-async function askAt(stop: Stop, lift: Lift, key: string, tell: (words: string) => void): Promise<void> {
+async function askAt(stop: Stop, lift: Lift, key: string): Promise<void> {
   const station = stationAt(stop.at);
   const gate = station && gateAt(station);
   if (!gate?.asks || !deps) return;
-  let said: GateAsked = 'unheard';
+  let said: Exclude<GateAsked, 'unheard'> = 'shut';
   const isSent = await deps.visit({ roomId: gate.room, address: gate.address }, (doc) => {
     const door = doorFor(doc, lift);
-    said = door === undefined ? 'shut' : leaveAsk(doc, gate.room, door, lift.ship.room, Date.now(), { pub: lift.who, captain: lift.name, shipName: lift.ship.name });
+    if (door !== undefined) said = leaveAsk(doc, gate.room, door, lift.ship.room, Date.now(), { pub: lift.who, captain: lift.name, shipName: lift.ship.name });
     return true;
   });
-  asked.set(key, { said: isSent ? said : 'unheard', at: Date.now() });
-  if (isSent && (said as GateAsked) === 'asked') tell(`🚕 The gate at ${stop.name} docks ships BY PERMISSION only. Its owner was asked to let ${lift.name} dock.`);
-  if (isSent && (said as GateAsked) === 'shut') tell(`🚕 The gate at ${stop.name} is closed to ships now, so ${lift.name} can't dock there.`);
+  if (!isSent) return;
+  tries.set(key, { at: 0, isDone: true });
+  if ((said as GateAsked) === 'asked') news.push(`🚕 The gate at ${stop.name} docks ships BY PERMISSION only. Its owner was asked to let ${lift.name} dock.`);
+  if ((said as GateAsked) === 'shut') news.push(`🚕 The gate at ${stop.name} is closed to ships now, so ${lift.name} can't dock there.`);
 }
-
-const isDue = (at: number, now: number): boolean => Math.abs(now - at) >= AGAIN_MS;
 
 function tendRider(now: number): void {
   const [ride, lift] = [myRide(now), whoComes(now)];
   if (!ride || !lift) return;
-  if (waitsForPasses(now) && (hands.lift !== lift.entry.id || isDue(hands.at, now))) {
-    hands = { lift: lift.entry.id, at: now };
+  if (waitsForPasses(now) && isDue(`${lift.entry.id} passes`, now)) {
     void giveTo(lift, ride, now).catch((e: unknown) => console.warn('[rides] no passes to give:', e));
   }
   for (const stop of [ride.from, ride.to]) {
     const key = `${lift.entry.id} ${stop.at}`;
-    const last = asked.get(key);
-    if (last && (last.said !== 'unheard' || !isDue(last.at, now))) continue;
-    asked.set(key, { said: 'unheard', at: now });
-    void askAt(stop, lift, key, (words) => news.push(words)).catch((e: unknown) => console.warn('[rides] no answer from that gate:', e));
+    if (isDue(key, now)) void askAt(stop, lift, key).catch((e: unknown) => console.warn('[rides] no answer from that gate:', e));
   }
 }
 
@@ -161,7 +160,7 @@ export function hasPlanFor({ to }: Pick<Lift, 'to'>): boolean {
  *  (What was there already they made themselves, and it stays, also where the list is full.) Which were put there. */
 function planned({ from, to }: Ride, ship: StationRecord | null, now: number): string[] {
   const [there, on] = [stationAt(from.at), stationAt(to.at)];
-  const pairs = [ship && ship.welcomeRoomId !== from.at ? [ship, there] : [], [there, on]];
+  const pairs = [[ship, there], [there, on]];
   return pairs.flatMap(([start, end]) => {
     const plan = start && end ? planBetween(start, end, deps?.playerName() ?? '', now) : null;
     return plan && !hasPlan(plan.id) && listPlans().length < PLANS_MAX && savePlan(plan) ? [plan.id] : [];
@@ -180,13 +179,17 @@ function tendDriver(now: number, ship: StationRecord | null): string[] {
   const passes = { ...keptNow().passes };
   for (const { station, pass } of [all.from, all.to]) {
     learnSummary(station, now);
-    noteGatesInAtlas(pass.room, gatesOf(station));
     // (Last in the order, also where there was one.)
     delete passes[pass.room];
     passes[pass.room] = seedOf(pass);
   }
   // (No flight is planned before the passes are there: the list has the gates by them.)
   keep({ passes: Object.fromEntries(Object.entries(passes).slice(-MOST_PASSES)), lift: got.lift.entry.id });
+  for (const { station, pass } of [all.from, all.to]) {
+    // (They were in that module before it had the gate: what they saw there themselves would count.)
+    const known = stationAt(station.welcomeRoomId);
+    if (known && !gatesAt(known).some(({ address }) => roomIdFromSeed(address) === pass.room)) noteGatesInAtlas(pass.room, gatesOf(station));
+  }
   keep({ plans: planned(got.ride, ship, now) });
   return [`🚖 ${got.ride.name} gave you passes to ${got.ride.from.name} and ${got.ride.to.name}.${hasPlanFor(got.lift) ? ' Where to fly is in PLANS on your phone.' : ''}`];
 }
@@ -205,6 +208,6 @@ export function tendGates(ship: StationRecord | null, now = Date.now()): string[
 }
 
 export function forgetRideGatesForTest(): void {
-  [hands, kept, news, deps] = [{ lift: '', at: -Infinity }, null, [], null];
-  asked.clear();
+  [kept, news, deps] = [null, [], null];
+  tries.clear();
 }

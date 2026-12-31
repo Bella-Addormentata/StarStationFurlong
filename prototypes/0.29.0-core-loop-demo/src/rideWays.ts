@@ -45,7 +45,7 @@ export type Whereabouts = 'aboard' | { gate?: number; module?: string } | null;
 export function whereIs(ship: string, { roomId, docks }: Standing): Whereabouts {
   if (ship === roomId) return 'aboard';
   const [dock] = docks.get(ship) ?? [];
-  if (dock) return { ...(dock.gate !== undefined && { gate: dock.gate }) };
+  if (dock) return { gate: dock.gate };
   const atlas = readAtlas();
   for (const room of atlasComponent(atlas, roomId)) {
     const { name, doors = {}, gates } = atlas[room] ?? {};

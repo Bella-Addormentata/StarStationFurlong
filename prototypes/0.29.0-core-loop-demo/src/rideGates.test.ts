@@ -5,7 +5,7 @@ import { readAsksIn } from './dockAsks';
 import { gateAdmits } from './dockRules';
 import { gateAccessIn } from './doorPolicy';
 import { beginGames, chanceIs, endGames } from './marketTestKit';
-import { PLANET, Rider, appCodeOf, gateRoom, hear } from './rideTestKit';
+import { PLANET, Rider, appCodeOf, gateRoom, hear, passTo } from './rideTestKit';
 
 let ann: Rider;
 let ben: Rider;
@@ -53,6 +53,9 @@ const gates = (one: Rider, name: string): number => one.as(({ ways, stations }) 
 const plans = (one: Rider): string[] => one.as(({ plans: all }) => all.listPlans().map(({ from, to }) => `${from.name} → ${to.name}`));
 const passes = (one: Rider): (string | undefined)[] => one.as(({ gates: { passFromRide } }) => ['Hub-hall', 'Mill-hall', 'Docks-hall'].map((room) => passFromRide(room) && (JSON.parse(atob(passFromRide(room)!)) as { roomId: string }).roomId));
 
+/** What their game has seen of modules. */
+const knows = (one: Rider, rooms: Record<string, object>): void => one.as(() => localStorage.setItem('ssf-station-atlas', JSON.stringify(Object.fromEntries(Object.entries(rooms).map(([roomId, seen]) => [roomId, { roomId, name: roomId, doors: {}, lastSeen: 1, ...seen }])))));
+
 describe('🚪 the gates at both ends of a ride', () => {
   it('are open to whoever comes: they have passes, and both flights in PLANS', async () => {
     expect([gates(ben, 'Hub'), gates(ben, 'Mill')]).toEqual([0, 0]);
@@ -62,6 +65,8 @@ describe('🚪 the gates at both ends of a ride', () => {
     expect([gates(ben, 'Hub'), gates(ben, 'Mill')]).toEqual([1, 1]);
     expect(plans(ben).sort()).toEqual(['Docks → Hub', 'Hub → Mill']);
     expect(ben.page()).toContain('You have a pass to both stations, and where to fly is under FLIGHT PLANS.');
+    // (Hers to the Mill, a module of her own, is newer than the one on her list.)
+    expect(['Hub-hall', 'Mill-hall'].map((room) => JSON.parse(atob(ben.as(({ gates: { passFromRide } }) => passFromRide(room)!))).memberHints[0].irohNodeId.slice(0, 2))).toEqual(['ab', 'cd']);
     // She has nothing from that, and nobody else can read it.
     expect([passes(ann), plans(ann)]).toEqual([[undefined, undefined, undefined], []]);
     const board = JSON.stringify([...ann.player.game.entries.values()]);
@@ -77,7 +82,7 @@ describe('🚪 the gates at both ends of a ride', () => {
     expect(passes(ben)).toEqual([undefined, undefined, undefined]);
     expect(ben.page()).toContain('Their game gives you a pass to both stations as soon as it can.');
     ann.holds.add('Hub');
-    expect((await live(25)).filter((words) => words.includes('passes'))).toHaveLength(1);
+    expect((await live(35)).filter((words) => words.includes('passes'))).toHaveLength(1);
     expect(passes(ben)).toEqual(['Hub-hall', 'Mill-hall', undefined]);
   });
 
@@ -99,6 +104,60 @@ describe('🚪 the gates at both ends of a ride', () => {
     await live(6);
     expect(passes(ben)).toEqual(['Hub-hall', 'Mill-hall', undefined]);
     expect(plans(ben)).toEqual([]);
+  });
+
+  it('are for the next one as well, at once, and he has them after the page is loaded again', async () => {
+    await together();
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(2);
+    ben.starts();
+    expect(passes(ben)).toEqual(['Hub-hall', 'Mill-hall', undefined]);
+    expect((await together()).at(-1)).toContain('Ben: 🚖 Ann gave you passes');
+    ben.starts();
+    expect(await live(3)).toEqual([]);
+    expect(plans(ben)).toHaveLength(2);
+    expect(ben.page()).toContain('You have a pass to both stations');
+    // The plans go with the ride also then.
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(6);
+    expect(plans(ben)).toEqual([]);
+  });
+
+  it('are kept of the last forty modules', async () => {
+    const old = Object.fromEntries(['Hub-hall', ...Array.from({ length: 39 }, (_, i) => `old-${i}`)].map((room) => [room, passTo(room)]));
+    const kept = (): string[] => ben.as(() => Object.keys(JSON.parse(localStorage.getItem('ssf-ride-gates')!).passes));
+    ben.as(() => localStorage.setItem('ssf-ride-gates', JSON.stringify({ passes: old })));
+    ben.starts();
+    await together();
+    expect(kept()).toHaveLength(40);
+    expect(kept().slice(0, 2)).toEqual(['old-1', 'old-2']);
+    expect(kept().slice(-3)).toEqual(['old-38', 'Hub-hall', 'Mill-hall']);
+    for (const junk of ['x', '7', 'null', '{"plans":7}']) {
+      ben.as(() => localStorage.setItem('ssf-ride-gates', junk));
+      ben.starts();
+      expect(passes(ben)).toEqual([undefined, undefined, undefined]);
+    }
+  });
+
+  it('are shown to him also where he has been in that module before it had one', async () => {
+    knows(ben, { 'Hub-hall': { gates: {} }, 'Mill-hall': { gates: { south: 4 } } });
+    await together();
+    expect([gates(ben, 'Hub'), gates(ben, 'Mill')]).toEqual([1, 1]);
+    // (Of the Mill he knows better: it has one.)
+    expect(ben.as(() => JSON.parse(localStorage.getItem('ssf-station-atlas')!)['Mill-hall'].gates)).toEqual({ south: 4 });
+  });
+
+  it('are the ones that take any ship, and free ones first', async () => {
+    const at = (name: string, roomId: string, gate: number, over: object = {}) => ({ roomId: `${name}-${roomId}`, doorId: 'north', gate, ...over });
+    ann.as(({ stations }) => stations.registerStation({ ...stations.listStations().find(({ name }) => name === 'Hub')!, berths: [at('Hub', 'hall', 1, { access: 'pass' }), at('Hub', 'annex', 2)] }));
+    // (She has seen a ship at one of the Mill's.)
+    knows(ann, { 'Mill-hall': { gates: { north: 1 }, doors: { north: { targetSeed: '', targetRoomId: 'a-ship', transient: true }, east: { targetSeed: '', targetRoomId: 'Mill-annex' } } }, 'Mill-annex': { gates: { north: 2 }, doors: { west: { targetSeed: '', targetRoomId: 'Mill-hall' } } } });
+    for (const annex of ['Hub-annex', 'Mill-annex']) ann.holds.add(annex);
+    await together();
+    expect(ben.as(({ gates: { passFromRide } }) => ['Hub-hall', 'Hub-annex', 'Mill-hall', 'Mill-annex'].filter(passFromRide))).toEqual(['Hub-annex', 'Mill-annex']);
+    expect(ann.visits).toBe(0);
   });
 
   it('leave alone what he had in PLANS himself', async () => {
@@ -149,6 +208,13 @@ describe('🚪 the gates at both ends of a ride', () => {
     await ann.press('yes:');
     await live(6);
     expect(plans(ben)).toEqual(['Hub → Mill']);
+    // Nor where he isn't aboard: he is at the Docks, and the ship may be anywhere.
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(3);
+    ben.at = 'Docks';
+    await together('Mill', () => { ben.ship = false; });
+    expect(plans(ben)).toEqual(['Hub → Mill']);
   });
 });
 
@@ -180,11 +246,59 @@ describe('🛂 gates BY PERMISSION', () => {
     // (Nobody is there at first.)
     expect((await together()).join()).not.toContain('PERMISSION');
     ann.modules.set('Mill-hall', mill);
-    expect(await live(25)).toEqual(['Ann: 🚕 The gate at Mill docks ships BY PERMISSION only. Its owner was asked to let Ben dock.']);
+    expect(await live(35)).toEqual(['Ann: 🚕 The gate at Mill docks ships BY PERMISSION only. Its owner was asked to let Ben dock.']);
     expect(mayDock(mill)).toBe(false);
     expect(readAsksIn(mill)).toEqual([expect.objectContaining({ doorId: 'north', ship: 'Ben-ship', shipName: 'The Ben', pub: ben.player.key, captain: 'Ben' })]);
     expect(await live(45)).toEqual([]);
     expect(ann.visits).toBe(2);
+    // Each ride asks anew: he could come with another ship.
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(2);
+    expect((await together()).join()).toContain('Its owner was asked');
+    expect(ann.visits).toBe(3);
+  });
+
+  it('are asked for again where they didn\'t say that they had heard it', async () => {
+    const mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    ann.isDeaf = true;
+    byPermission(ann);
+    expect((await together()).join()).not.toContain('PERMISSION');
+    ann.isDeaf = false;
+    // (Also with a clock that was set back since.)
+    ann.player.game.ahead = -10 * 60_000;
+    expect(await live(4)).toEqual([expect.stringContaining('Its owner was asked to let Ben dock.')]);
+  });
+
+  it('are the free ones, and are not asked for where another gate of that module takes any ship', async () => {
+    const dock = (door: string, more: object) => mill.getMap('doors').set(door, { connectedRoomAddress: passTo('other'), paired: true, connectedAt: 1, ...more });
+    const more = (door: string, wall: string, gateAccess: string): void => {
+      mill.getMap('doorLayout').set(door, { id: door, wall, lateral: 0, placed: true });
+      mill.getMap('doorPolicy').set(door, { passage: 'public', construction: 'owner', adapter: true, gate: 2, gateAccess });
+    };
+    const asks = async (): Promise<string[]> => {
+      const news = await together();
+      await ann.press('off ride');
+      await ann.press('yes:off ride');
+      await live(2);
+      return [readAsksIn(mill).map(({ doorId }) => doorId).join(), news.find((words) => words.startsWith('Ann: 🚕 The gate')) ?? ''];
+    };
+    byPermission(ann);
+    let mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    more('east', 'x+', 'open');
+    expect(await asks()).toEqual(['', '']);
+    // One that has another module on it for good is none.
+    dock('east', {});
+    expect(await asks()).toEqual(['north', expect.stringContaining('asked')]);
+    // The free one of two, and none that is closed.
+    mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    dock('north', { transient: true });
+    more('east', 'x+', 'closed');
+    more('west', 'x-', 'pass');
+    expect(await asks()).toEqual(['west', expect.stringContaining('asked')]);
   });
 
   it('are said to be closed, if they are by now', async () => {

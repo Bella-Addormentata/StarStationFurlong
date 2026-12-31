@@ -111,6 +111,10 @@ describe('🚕 RIDES', () => {
     await live();
     await ben.press('offer:');
     await live();
+    // (Nor is it over where nobody comes yet.)
+    ann.at = 'Mill';
+    expect(await live()).toEqual([]);
+    ann.at = 'Hub';
     // (A ship that is there already, of somebody who isn't picked yet, is no news.)
     ann.docks.set('Ben-ship', [{ gate: 2 }]);
     expect(await live()).toEqual([]);
@@ -120,6 +124,10 @@ describe('🚕 RIDES', () => {
     await ann.press('yes:');
     await live(8);
     expect(ann.page()).toMatch(/Ben comes for you with The Ben, there at/);
+    // (Whoever is aboard already needs no news of that.)
+    ann.roomId = 'Ben-ship';
+    expect(await live()).toEqual([]);
+    ann.roomId = 'Hub-hall';
     ann.docks.set('Ben-ship', [{ gate: 2 }]);
     expect(await live()).toEqual(['Ann: 🚕 Ben is here: The Ben is docked at gate 2. Go aboard.']);
     expect(ann.page()).toContain('Ben is here: The Ben is docked at gate 2. Go aboard. They ask');

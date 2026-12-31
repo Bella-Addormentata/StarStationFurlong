@@ -200,7 +200,8 @@ export function handOver(text: string, to: Lift): boolean {
 /** What they got from whom they come for, once it is there. */
 export function handedOver(now = Date.now()): { lift: Lift; ride: Ride; text: string } | null {
   const { lift, ride } = comingFor(now) ?? {};
-  const text = lift && ride && isPicked(lift, ride) && ride.picked!.handed && openSealed(secretFor(lift), ride.picked!.handed, about(lift));
+  // (What is for another driver doesn't open.)
+  const text = lift && ride?.picked?.handed && openSealed(secretFor(lift), ride.picked.handed, about(lift));
   return text ? { lift, ride: ride!, text } : null;
 }
 

@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trip } from './marketRides';
 import { cleanStationSummary, type StationSummary } from './planetSummary';
+import type { StationMove } from './stations';
 import { MOST_HANDED, gatesOf, handoverText, passOf, readHandover, seedOf, type GateEnd } from './rideHandover';
 
 const NOW = new Date(2027, 0, 15, 8, 0).getTime();
@@ -29,6 +30,7 @@ describe('a pass', () => {
     for (const link of [`https://game.example/?seed=${encodeURIComponent(pass())}`, `https://game.example/?a=1&seed=${encodeURIComponent(pass())}&b=2#c`]) expect(passOf(link)).toEqual(passOf(pass()));
     expect(passOf(pass({ memberHints: [{ irohNodeId: NODE, irohRelayUrls: [], irohDirectAddrs: ['10.0.0.1:4'] }] }))!.at).toEqual([{ id: NODE, addrs: ['10.0.0.1:4'] }]);
     expect(passOf(pass({ memberHints: [{ irohNodeId: NODE }, { irohNodeId: 'no' }, {}, null, 7, { irohNodeId: 'cd'.repeat(32) }, { irohNodeId: 'ef'.repeat(32) }] }))!.at).toEqual([{ id: NODE }, { id: 'cd'.repeat(32) }]);
+    expect(passOf(pass({ memberHints: [{ irohNodeId: NODE, irohRelayUrls: ['r'.repeat(201), 'r'.repeat(200)] }] }))!.at).toEqual([{ id: NODE, relays: ['r'.repeat(200)] }]);
     expect(passOf(pass({ memberHints: undefined }))!.at).toEqual([]);
   });
 
@@ -51,9 +53,13 @@ describe('what is handed over', () => {
     expect(got.from.station).toEqual({ welcomeRoomId: 'hub-hall', name: 'hub-hall', planetId: PLANET, orbitSlot: 1, updatedAt: NOW - 5_000, berthsAt: NOW - 4_000, berths: [{ roomId: 'hub-hall', doorId: 'north', gate: 1 }, { roomId: 'hub-hall', doorId: 'east', gate: 3, access: 'pass' }] });
     // (By when that module's own were read, if it says that.)
     expect(read(handoverText(both({ berthRoomsAt: { 'hub-hall': NOW - 9_000 } }))!)!.from.station.berthsAt).toBe(NOW - 9_000);
-    expect(gatesOf(got.from.station)).toEqual({ gates: { north: 1, east: 3 }, gateAccess: { east: { access: 'pass' } } });
-    expect(gatesOf({ ...got.from.station, berths: [{ roomId: 'hub-hall', doorId: 'west' }, { roomId: 'hub-hall', doorId: 'east', gate: 2, access: 'reserved', reservedFor: 'ship' }] })).toEqual({ gates: { east: 2 }, gateAccess: { east: { access: 'reserved', reservedFor: 'ship' } } });
-    expect(gatesOf({ ...got.from.station, berths: undefined })).toEqual({ gates: {}, gateAccess: {} });
+  });
+
+  it('has the gates as the atlas keeps them', () => {
+    const of = (berths?: StationSummary['berths']) => gatesOf(summary('hub-hall', { berths }));
+    expect(of([{ roomId: 'hub-hall', doorId: 'north', gate: 1 }, { roomId: 'hub-hall', doorId: 'east', gate: 3, access: 'pass' }])).toStrictEqual({ gates: { north: 1, east: 3 }, gateAccess: { east: { access: 'pass' } } });
+    expect(of([{ roomId: 'hub-hall', doorId: 'west' }, { roomId: 'hub-hall', doorId: 'east', gate: 2, access: 'reserved', reservedFor: 'ship' }])).toStrictEqual({ gates: { east: 2 }, gateAccess: { east: { access: 'reserved', reservedFor: 'ship' } } });
+    expect(of(undefined)).toStrictEqual({ gates: {}, gateAccess: {} });
   });
 
   it('does not say whose the station is, whatever the rider says of that', () => {
@@ -70,6 +76,21 @@ describe('what is handed over', () => {
     expect(read(handoverText(both({ trim }))!)!.from.station.trim).toEqual(trim);
   });
 
+  it('has where its moves took it, and not one that came to nothing', () => {
+    const ARIS = 'planet-aris';
+    // It moved from Aris to where the trip is, and a tug that was to tow it back was outbid.
+    const come = (at: string): StationMove => ({ stationId: 'st', welcomeRoomId: at, fromPlanetId: ARIS, fromSlot: 2, toPlanetId: PLANET, toSlot: 5, departAt: NOW - 20_000, arriveAt: NOW - 10_000, mode: 'thrusters', fuel: 10, fuelDrawn: 10, bookedAt: NOW - 25_000 });
+    const pin = (at: string): StationMove => ({ ...come(at), fromPlanetId: PLANET, fromSlot: 5, departAt: NOW - 10_000, arriveAt: NOW - 9_999, fuel: 0, fuelDrawn: 0, bookedAt: NOW - 9_000, settles: come(at) });
+    const tow = (at: string): StationMove => ({ ...come(at), fromPlanetId: PLANET, fromSlot: 5, toPlanetId: ARIS, toSlot: 3, departAt: NOW - 100, arriveAt: NOW - 50, mode: 'tug', tugRoomId: 'tug', bookedAt: NOW - 200 });
+    const moved = (over: (at: string) => Partial<StationSummary>) => ({ from: end('hub-hall', { planetId: ARIS, trim, ...over('hub-hall') }), to: end('mill-hall', { planetId: ARIS, trim, ...over('mill-hall') }) });
+    expect(read(handoverText(moved(() => ({})))!)).toBeNull();
+    expect(read(handoverText(moved((at) => ({ move: come(at) })))!)!.from.station.move).toEqual(come('hub-hall'));
+    const text = handoverText(moved((at) => ({ move: tow(at), stands: pin(at) })))!;
+    expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MOST_HANDED);
+    expect(read(text)!.to.station).toMatchObject({ move: pin('mill-hall') });
+    expect(text).not.toContain('tug');
+  });
+
   it('leaves out what it can do without, where it would be too long', () => {
     const size = (text: string | null): number => new TextEncoder().encode(text!).length;
     const holders = (n: number, long: number) => ({ at: Array.from({ length: n }, (_, i) => ({ id: `${i}`.repeat(64), relays: ['r'.repeat(long)] })) });
@@ -82,8 +103,7 @@ describe('what is handed over', () => {
     expect([20, 200].map(less)).toEqual([[true, 2, 2], [false, 1, 1]]);
     expect(handoverText(both({}, holders(3, 5)))).not.toContain('2222');
     // (By its bytes: a name can have letters of three.)
-    const far = both({ name: '㊙'.repeat(60) }, holders(1, 200));
-    expect(size(handoverText(far))).toBeLessThanOrEqual(MOST_HANDED);
+    for (let long = 100; long <= 200; long += 10) expect(size(handoverText(both({ name: '㊙'.repeat(60) }, holders(2, long))) ?? '')).toBeLessThanOrEqual(MOST_HANDED);
     expect(handoverText(both({ berths: Array.from({ length: 40 }, (_, i) => ({ roomId: 'hub-hall', doorId: `door-${i}-${'x'.repeat(30)}`, gate: i + 1 })) }))).toBeNull();
   });
 
