@@ -7,7 +7,7 @@
  * comes out again from here. 🏬 It shows the way to those in racks, 📮 and to those that are sent
  * somewhere, and says who took one of the player's own along (freight.ts). 🗄️ And to the player's own
  * drawer, or to a free one, and what is in one that is gone comes out here (drawersHere.ts), 🧰 as
- * does what is theirs in a trunk that is gone (trunksHere.ts), 🏬 and what the room got of what
+ * does what is theirs in a trunk that is gone (trunksHere.ts), 📚 or on a bookshelf, 🏬 and what the room got of what
  * others put in its racks, for who may edit it (warehouseHere.ts), 📮 and what the player earned
  * here (payHere.ts). ✋ And it is where who has no keyboard starts to pick something up, and 🛒 where
  * everybody gets a pallet jack (armsUI.ts). 🧬 What the player had with them as they beamed out of
@@ -22,7 +22,7 @@ import { JACK } from './arms';
 import type { Held } from './arms';
 import { staysWords, wasWithThem, withThem } from './armsBar';
 import { waitsThere } from './cloneTrip';
-import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isTrunk, mayOpen, nameOf } from './crates';
+import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isShared, isShelf, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
 import { crates, subscribeCrates } from './cratesDoc';
@@ -107,7 +107,7 @@ export interface PackPage {
    *  crates.ts berthOf calls it; null: there is none. */
   drawers: readonly Crate[];
   freeDrawer: string | null;
-  /** 🧰 What is in trunks that are gone, as far as it is for the player. */
+  /** 🧰 What is in trunks that are gone, 📚 and on such bookshelves, as far as it is for the player. */
   trunks: readonly Crate[];
   /** 🏬 What the room got as its share, for a player who may take that out. */
   share: OreCount;
@@ -180,9 +180,9 @@ function drawerCard(drawer: Crate, { me, pack }: PackPage): string {
 const emptying = ({ id }: Pick<Crate, 'id'>, words: string, pack: OreCount): string =>
   (packRoom(pack) > 0 ? panelButton(words, `empty:${id}`) : panelLine('Your pack is full.', PANEL_BAD));
 
-/** 🧰 What is the player's in a trunk that is gone: there may be more in it, for others. */
+/** 🧰 What is the player's in a trunk that is gone, 📚 or on a shelf: there may be more in it, for others. */
 const trunkCard = (trunk: Crate, { pack }: PackPage): string =>
-  box('<b>THE ROOM’S TRUNK</b>', [insideLine(trunk), panelLine('It was put away, with this in it for you.', PANEL_BAD), emptying(trunk, 'TAKE THAT OUT', pack)]);
+  box(`<b>THE ROOM’S ${isShelf(trunk.id) ? 'BOOKSHELF' : 'TRUNK'}</b>`, [insideLine(trunk), panelLine(`It was put away, with this ${isShelf(trunk.id) ? 'on' : 'in'} it for you.`, PANEL_BAD), emptying(trunk, 'TAKE THAT OUT', pack)]);
 
 /** 🏬 What the room got of what others put in its racks. */
 const shareCard = ({ share, pack }: PackPage): string => box('<b>THIS ROOM’S SHARE</b>', [
@@ -244,7 +244,7 @@ function booksPart({ books, arms, pack, paws }: PackPage): string {
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
       arms ? '' : panelChips([reads ? panelChip('SHUT IT', 'shut:') : panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
-  }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '');
+  }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '') + panelLine('📚 Put one on a BOOKSHELF, and everybody in that room can read it.');
 }
 
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
@@ -435,7 +435,7 @@ async function press(what: string): Promise<void> {
   else if (verb === 'go') deps.toCrate(of);
   else if (verb === 'drawer') deps.toDrawer(of);
   else if (verb === 'empty') {
-    const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : of === 'paid' ? fetchPaid() : (isTrunk(of) ? emptyTrunk : emptyDrawer)(of));
+    const out = await (of === 'share' ? takeShare(deps.editsRoom) : of === 'pay' ? takePay() : of === 'paid' ? fetchPaid() : (isShared(of) ? emptyTrunk : emptyDrawer)(of));
     if (typeof out === 'string') refused = moveRefusal(out);
   }
   else if (verb === 'back') {

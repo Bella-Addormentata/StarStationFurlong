@@ -32,7 +32,7 @@ import { bindModuleBuildDoc, readRoomBuilds, startModuleBuild } from './moduleBu
 import { apartSteps, moduleBill } from './moduleSize';
 import { loadRoomInventory } from './roomInventory';
 import { ROOM_TEMPLATES, placeFitting, templateItemsFor, overlayEnvelopeBoxes, roomOccupancy, addRoomTemplateItems, applyRoomTemplate, seedRoomTemplate, reconcileConcurrentAdds, exportCurrentRoomAsTemplate, type PlacementSpec } from './roomTemplates';
-import { FURNITURE, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, rotXZ, buildObstacleList, roomDoorPoints, itemOccupancyBox, wallMountHungOver, poolWaterContains, poolBasinAt, type Box, type FurnitureItem } from './furniture';
 
 const HALF = { halfX: 6, halfZ: 6 }; // the default 2×2 module
 const party = ROOM_TEMPLATES.find((t) => t.id === 'party-2')!;
@@ -801,5 +801,63 @@ describe('what + ADD keeps off', () => {
     expect(fresh.some((i) => i.kind === 'jungle-plant' && Math.abs(i.pos.x + 4.72) < 0.01 && Math.abs(i.pos.z + 5.72) < 0.01)).toBe(true);
     const fitted = layout(occ);
     for (const b of boxesOf(fitted)) expect(overlaps(b, occ[0])).toBe(false);
+  });
+});
+
+describe('📚 a library', () => {
+  const library = ROOM_TEMPLATES.find((t) => t.id === 'library-1')!;
+  const SQUARE = { cols: 2, rows: 2 };
+  const WALLS = ['x-', 'x+', 'y-', 'y+'] as const;
+  function room(dims: { cols: number; rows: number }, ...walls: DoorWall[]): FurnitureItem[] {
+    bindFloorPlan(new Y.Doc());
+    bindDoorLayoutDoc(new Y.Doc());
+    writeRoomDims(dims.cols, dims.rows);
+    seedDoorLayoutEmpty();
+    for (const wall of walls) writeDoorLayout({ id: wall, wall, lateral: 0, size: 'large' });
+    return templateItemsFor(library);
+  }
+  const count = (all: FurnitureItem[], ...kinds: string[]): number => all.filter(({ kind }) => kinds.includes(kind)).length;
+  const SEATS = ['armchair-left', 'armchair-right'];
+
+  it('has shelves, a desk with a printer, and somewhere to sit, as much as the room has space for', () => {
+    const many = (dims: { cols: number; rows: number }, ...walls: DoorWall[]): number[] => {
+      const all = room(dims, ...walls);
+      return [count(all, 'bookshelf'), count(all, ...SEATS), count(all, 'computer-desk')];
+    };
+    expect([many(SQUARE), many(SQUARE, ...WALLS)]).toEqual([[20, 4, 1], [12, 4, 1]]);
+    expect([many({ cols: 1, rows: 1 }), many({ cols: 1, rows: 2 }), many({ cols: 3, rows: 3 }), many({ cols: 4, rows: 2 })]).toEqual([[8, 2, 1], [14, 2, 1], [32, 16, 1], [32, 12, 1]]);
+    expect(room(SQUARE, ...WALLS).map(({ kind }) => kind).sort()).toEqual(library.items.map(({ kind }) => kind).sort());
+    expect(new Set(room({ cols: 3, rows: 3 }).map(({ id }) => id)).size).toBe(room({ cols: 3, rows: 3 }).length);
+  });
+
+  it('has a fox get to every shelf, armchair and desk, and to every door, from any of them', () => {
+    for (const dims of [SQUARE, { cols: 1, rows: 1 }, { cols: 1, rows: 2 }, { cols: 2, rows: 3 }, { cols: 4, rows: 2 }]) {
+      const all = room(dims, ...WALLS);
+      const boxes = boxesOf(all);
+      boxes.forEach((a, i) => { for (const b of boxes.slice(i + 1)) expect([dims, a, b, overlaps(a, b)]).toEqual([dims, a, b, false]); });
+      const { halfX, halfZ } = roomHalfExtents();
+      for (const wall of WALLS) {
+        const { front } = poseFromWall(wall, 0);
+        const reachable = computeReachable(boxes, front.x, front.z);
+        const isOpen = (at: { x: number; z: number }): boolean => Math.abs(at.x) < halfX && Math.abs(at.z) < halfZ
+          && reachable[worldToRow(at.z)][worldToCol(at.x)] && !boxes.some((box) => standsIn(box, at));
+        for (const { id, kind, pos, rot } of all) {
+          const { device, seats } = FURNITURE_DEFS[kind];
+          if (kind === 'wall-computer') continue;
+          for (const { x, z } of [...(device ? [device.front] : []), ...(seats ?? []).map((seat) => seat.front)].map((at) => rotXZ(at.x, at.z, rot))) {
+            expect([dims, wall, id, isOpen({ x: pos.x + x, z: pos.z + z })]).toEqual([dims, wall, id, true]);
+          }
+        }
+        for (const other of WALLS) expect([dims, wall, other, isOpen(poseFromWall(other, 0).front)]).toEqual([dims, wall, other, true]);
+      }
+    }
+  });
+
+  it('leaves out a shelf whose front would be shut by what stands in the room already', () => {
+    const free = library.layout!(HALF, []);
+    const sofa: Box = { x0: 2, z0: -4.9, x1: 4, z1: -3.9 };
+    const fitted = library.layout!(HALF, [sofa]);
+    const backRow = (all: FurnitureItem[]): number[] => all.filter(({ kind, pos }) => kind === 'bookshelf' && pos.z === -5.5).map(({ pos }) => pos.x);
+    expect(backRow(free).filter((x) => !backRow(fitted).includes(x))).toEqual([2.5, 3.5]);
   });
 });

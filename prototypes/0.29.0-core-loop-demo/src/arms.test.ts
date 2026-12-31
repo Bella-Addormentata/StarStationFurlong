@@ -48,7 +48,7 @@ describe('what a pallet jack can lift', () => {
   });
 
   it('is nothing that has to stay where it is, and no other jack', () => {
-    for (const kind of [JACK, 'storage-trunk', 'clone-vat', 'pool-square', 'fireplace', 'slot-machine', 'roulette-table', 'blossom-pot', 'wall-computer', 'toString', 'constructor']) {
+    for (const kind of [JACK, 'storage-trunk', 'bookshelf', 'clone-vat', 'pool-square', 'fireplace', 'slot-machine', 'roulette-table', 'blossom-pot', 'wall-computer', 'toString', 'constructor']) {
       expect([kind, isLiftable(kind as FurnitureKind)]).toEqual([kind, false]);
     }
   });

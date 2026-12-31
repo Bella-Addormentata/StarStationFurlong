@@ -148,6 +148,7 @@ import { buildPlantRack } from "./plantRackBuild";
 import { buildCrate } from "./crateBuild";
 import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
+import { buildBookshelf } from "./bookshelfBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
 import { buildVatSite } from "./vatSiteBuild";
@@ -280,6 +281,8 @@ export type FurnitureKind =
   | "cargo-crate"
   | "gas-can"
   | "cargo-rack"
+  // 📚 Everybody in the room reads what stands on it (shelfHere.ts).
+  | "bookshelf"
   | "gift-sack"
   | "swap-mat"
   | "pallet-jack"
@@ -5847,6 +5850,20 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0.7, y: 1.7, z: -2.9 },
       anchor: { x: 0.62, y: 1.0, z: 0 },
+    },
+  },
+  // 📚 For books (shelfHere.ts). It stands with its back to the wall behind it.
+  bookshelf: {
+    kind: "bookshelf",
+    build: buildBookshelf,
+    footprint: { w: 1, d: 1 },
+    functions: ["bookshelf"],
+    device: {
+      kind: "bookshelf",
+      front: { x: 0, z: -1.0 },
+      faceAngle: 0,
+      eye: { x: 0.75, y: 1.5, z: -2.5 },
+      anchor: { x: 0.62, y: 1.08, z: 0.1 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.

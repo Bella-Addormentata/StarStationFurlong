@@ -28,7 +28,7 @@
 import type { Box, FurnitureItem, FurnitureKind, RoomTheme, Rot } from "./furniture";
 import {
   DEFAULT_LOBBY_FURNITURE, OUTDOOR_FURNITURE, CASINO_FURNITURE, FURNITURE, buildObstacleList, wallMountHalfWidth,
-  seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
+  seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb, rotXZ, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
 } from "./furniture";
 import { replaceAllFurniture, readAllFurniture, addFurniture, deleteFurnitureItems, peerIdTag } from "./furnitureDoc";
 import { clonesCost } from "./cloneCost";
@@ -65,7 +65,8 @@ export type TemplateCategory =
   | "deck"
   | "party"
   | "warehouse"
-  | "data-center";
+  | "data-center"
+  | "library";
 
 export interface RoomTemplate {
   /** Unique variant id, `${category}-${n}` (e.g. "casino-1", "pool-2"). */
@@ -558,6 +559,56 @@ function layoutDataCenter({ halfX, halfZ }: { halfX: number; halfZ: number }, se
   return [...placed, ...machines];
 }
 
+/**
+ * 📚 A library, fitted to its room: bookshelves along the back wall and the back half of the side walls, a desk to write at with a
+ * printer in its drawer, and armchairs in fours around a rug, to sit and read in. (Dorkmo, 2026-12-31: "A big station might have a
+ * library?") There are no books on the shelves yet: those are for players to write.
+ */
+function layoutLibrary({ halfX, halfZ }: { halfX: number; halfZ: number }, seed: readonly Box[] = []): FurnitureItem[] {
+  const [KEEP, doors] = [0.45, doorLanes(halfX, halfZ, 0.5, 2)];
+  /** Where a fox stands who takes something off a shelf. */
+  const before = (x: number, z: number, rot: Rot): Box => {
+    const at = rotXZ(0, -1, rot);
+    return { x0: x + at.x - KEEP, x1: x + at.x + KEEP, z0: z + at.z - KEEP, z1: z + at.z + KEEP };
+  };
+  const shelves: PlacementSpec[] = [];
+  const shelfAt = (x: number, z: number, rot: Rot): void => {
+    // (With something right before it that is in the room already, one would not get at what is on it.)
+    if (!seed.some((box) => boxesOverlap(box, before(x, z, rot)))) shelves.push({ kind: "bookshelf", off: [x, z], rot, hugWall: true });
+  };
+  for (let x = 1.5 - halfX; x <= halfX - 1.5; x++) shelfAt(x, 0.5 - halfZ, 2);
+  for (let z = 1.5 - halfZ; z < 0; z++) {
+    shelfAt(0.5 - halfX, z, 3);
+    shelfAt(halfX - 0.5, z, 1);
+  }
+  const stand = placeFitting(shelves, halfX, halfZ, "library", [...seed, ...doors]);
+  const rest: PlacementSpec[] = [
+    { kind: "computer-desk", at: [-1, 1], off: [2.5, -0.5], rot: 2, hugWall: true },
+    // (In the corners behind the shelves, where nobody can stand.)
+    ...[-1, 1].map((x): PlacementSpec => ({ kind: "blossom-pot", at: [x, -1], off: [-0.62 * x, 0.62], hugWall: true })),
+  ];
+  const [wide, deep] = [2 * halfX - 4, 2 * halfZ - 4];
+  if (Math.min(wide, deep) < 6) {
+    // In a small one there are two armchairs to each six metres.
+    for (let x = 3 - halfX; x < halfX; x += 6) {
+      for (let z = 3 - halfZ; z < halfZ; z += 6) {
+        rest.push({ kind: "armchair-left", off: [x - 1.5, z + 1.5], hugWall: true }, { kind: "armchair-right", off: [x + 1.5, z + 1.5], hugWall: true });
+      }
+    }
+  } else {
+    const [cols, rows] = [Math.floor(wide / 6.5) || 1, Math.floor(deep / 6) || 1];
+    for (let i = 0; i < cols * rows; i++) {
+      const [x, z] = [((i % cols) - (cols - 1) / 2) * (wide / cols), (Math.floor(i / cols) - (rows - 1) / 2) * (deep / rows)];
+      const group = `reading-${i}`;
+      rest.push(...([[-1, "armchair-left"], [1, "armchair-right"]] as const).flatMap(([side, kind]): PlacementSpec[] => [
+        { kind, off: [x + 1.5 * side, z - 1], group }, { kind, off: [x + 1.5 * side, z + 1], group }, { kind: "lamp-table", off: [x + 1.5 * side, z], group },
+      ]), { kind: "rug-front", off: [x, z], group });
+    }
+  }
+  const taken = stand.flatMap(({ pos: { x, z }, rot }) => [{ x0: x - 0.5, x1: x + 0.5, z0: z - 0.5, z1: z + 0.5 }, before(x, z, rot)]);
+  return [...stand, ...placeFitting(rest, halfX, halfZ, "library", [...seed, ...doors, ...taken])];
+}
+
 /** Clone so applying a template never aliases the shared manifest arrays. */
 function cloneItems(items: FurnitureItem[]): FurnitureItem[] {
   return items.map((i) => ({
@@ -791,6 +842,19 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
       ...layoutDataCenter({ halfX: 6, halfZ: 6 }),
     ],
     layout: layoutDataCenter,
+    theme: "interior",
+  },
+  {
+    id: "library-1",
+    category: "library",
+    name: "Library",
+    description:
+      "Bookshelves along the walls, armchairs and lamps to read by, and a desk to write at with a printer in its drawer. Everybody who comes in can read what stands on the shelves. The books are yours to write.",
+    items: [
+      { id: "library-computer", kind: "wall-computer", pos: { x: 4.3, z: 5.97 }, rot: 2, movable: true },
+      ...layoutLibrary({ halfX: 6, halfZ: 6 }),
+    ],
+    layout: layoutLibrary,
     theme: "interior",
   },
   // Planned variants (author via EXPORT, then paste here):

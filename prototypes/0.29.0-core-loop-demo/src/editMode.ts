@@ -148,6 +148,8 @@ import { contentsOf } from './gasCan';
 import { isMine } from './cratesHere';
 import { putAwayWords } from './drawers';
 import { trunkAwayWords } from './trunks';
+import { BOOKSHELF, shelfAt } from './shelfHere';
+import { shelfAwayWords } from './shelfPanel';
 import { matAwayWords } from './swapsHere';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
@@ -2853,6 +2855,13 @@ class RoomEditController {
       return;
     }
     const left = trunk && oreTotal(trunk.ore) > 0 ? trunkAwayWords(trunk.ore) : '';
+    // 📚 And for books on a shelf (shelfHere.ts).
+    const shelf = item.kind === BOOKSHELF ? shelfAt(itemId) : null;
+    if (shelf && oreTotal(ownInTrunk(shelf)) > 0) {
+      showHint("CAN'T REMOVE — there is a book of yours on this shelf. Take that back first.", 3200);
+      return;
+    }
+    const books = shelf && oreTotal(shelf.ore) > 0 ? shelfAwayWords(oreTotal(shelf.ore)) : '';
     // 🏬 Nor a rack with crates in it, 🗄️ or machines.
     if (inRackAt(itemId, { ...item.pos, rot: item.rot }).length > 0) {
       showHint(`CAN'T REMOVE — there are ${item.kind === RACK ? 'crates' : 'machines'} in this rack. Take them out first.`, 3200);
@@ -2969,7 +2978,7 @@ class RoomEditController {
         : `The empty ${nameOf(itemId)} is gone.`, 4200);
       return;
     }
-    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}${left}`, 3200 + 2000 * (drawers.length + (left ? 1 : 0)));
+    showHint(`Removed ${itemId}${cascade.length ? ` +${cascade.length} mounted layer${cascade.length === 1 ? '' : 's'}` : ''} → room inventory (DEV menu › INVENTORY re-places it).${putAwayWords(drawers)}${left}${books}`, 3200 + 2000 * (drawers.length + (left || books ? 1 : 0)));
   }
 
   // ── Door add / remove (#28 S6b — the door editor MVP) ───────────────────────

@@ -232,7 +232,7 @@ import { boardKindOf, readBoardScreen } from "./boardDoc";
 import { lookBoardPhotos } from "./boardPhotos";
 import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
-import type { CrtDeskHandle } from "./crtDeskBuild";
+import { deskPrograms, type CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
 import { readDeskPlaces, readDrawerLocked, readPrinting, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
@@ -335,6 +335,9 @@ import { showSack } from "./sackBuild";
 import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { showTrunk } from "./trunkBuild";
+import { showShelf } from "./bookshelfBuild";
+import { shelfAt } from "./shelfHere";
+import { createShelfUI } from "./shelfUI";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
 import { gasIn, wearerOf } from "./suitDoc";
 import { showSuitStand } from "./suitStandBuild";
@@ -620,6 +623,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "knit-rug": (piece, id) => showRug(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
+  "bookshelf": (piece, id) => showShelf(piece, shelfAt(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
@@ -1078,11 +1082,13 @@ export class World {
     subscribeWallpaperLayout(() => this.reconcileWallpaper());
     // 🎨 #184: repaint air-hockey tables when their colour skins change.
     subscribeAirHockeyTheme(() => this.reconcileAirHockeyTheme());
-    // 🗄 Move the computer desks' items (webcam, headphones) when they move.
+    // 🗄 Move the computer desks' items (webcam, headphones) when they move,
+    // and list the programs that are on each computer.
     subscribeDeskGear(() => {
       for (const [itemId, desk] of this.crtDesks) {
         desk.setPlaces(readDeskPlaces(itemId));
         desk.setDrawerLocked(readDrawerLocked(itemId));
+        desk.setPrograms(deskPrograms(itemId));
         desk.setPrinting(readPrinting(itemId));
       }
     });
@@ -8614,6 +8620,15 @@ export class World {
           }
         : device;
       deviceFocus.beginFocus(this.player, target, ui);
+      return;
+    }
+
+    if (device.kind === "bookshelf") {
+      const ui = createShelfUI({
+        itemId: deviceId, left: cargoLeft, people: () => this.peopleToName(), editsRoom: () => canEditRoom().ok,
+        done: (text) => deviceFocus.releaseThen(() => showHint(text)),
+      });
+      deviceFocus.beginFocus(this.player, device, ui);
       return;
     }
 

@@ -102,7 +102,7 @@ describe('reading', () => {
 });
 
 describe('the bar', () => {
-  const state = (over: Partial<ReadingState> = {}): ReadingState => ({ kind, book, part: 0, reads: false, open: false, read: false, level: 10, ...over });
+  const state = (over: Partial<ReadingState> = {}): ReadingState => ({ kind, book, part: 0, reads: false, open: false, read: false, level: 10, lent: false, ...over });
   const words = (over?: Partial<ReadingState>): string => readingHtml(state(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const buttons = (over?: Partial<ReadingState>): string[] => [...readingHtml(state(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
@@ -113,6 +113,8 @@ describe('the bar', () => {
     expect(words({ part: 0.5, reads: true, open: true })).toBe('Hot &lt;metal&gt; by Ann &amp; Co “The more of them you make, the better. Nothing that you make there ever fails.” 50% read, less than a minute to go. You needn\'t look on. SHUT IT PUT IT AWAY');
     expect(words({ part: 0.5, reads: true })).toContain('Stand still or sit down somewhere, and your fox reads on.');
     expect(words({ read: true })).toMatch(/✓ You have read it\. .* READ IT AGAIN PUT IT AWAY$/);
+    // 📚 One off a bookshelf goes back there, and not into their pack.
+    expect([words({ lent: true }), buttons({ lent: true })]).toEqual([expect.stringMatching(/READ IT PUT IT BACK$/), ['read', 'away']]);
     expect([words({ book: null }), buttons({ book: null })]).toEqual(['📖 A book. Your game does not know yet what is in it. PUT IT AWAY', ['away']]);
   });
   it('says who has nothing of it, or not yet', () => {
@@ -131,7 +133,7 @@ describe('the bar', () => {
     try {
       const done = vi.fn();
       const at = { x: 1, z: 2 };
-      const bar = new ReadingBar({ free: () => false, at: () => at, pawsFree: () => true, done });
+      const bar = new ReadingBar({ free: () => false, at: () => at, pawsFree: () => true, done, gone: vi.fn() });
       readBook(kind);
       for (let i = 0; i < 40; i++) { bar.update(); vi.advanceTimersByTime(25); }
       const part = bookInPaws()!.part;

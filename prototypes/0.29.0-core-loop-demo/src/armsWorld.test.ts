@@ -250,7 +250,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   // All news of a moment is told at once, and while the title is up none: it is told only once.
   expect(from('function tendBuilds(').slice(0, 900)).toMatch(/\n    tellWhatIsNew\(\);\n    void tendMats\(\);\n    keepPackAppUp\(\);/);
   expect(from('async function tendMats(')).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n/);
-  expect(from('function tellWhatIsNew(').slice(0, 1400)).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n  const edits = canEditRoom\(\)\.ok;\n  const \[left, taken, drawer, trunk, share, pay, own, came, paid\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(edits\), tendPay\(\), tendLeft\(\), tendTanks\(edits\), tendPaid\(\)\];\n  const beside = [^\n]+\n  tendSewing\(beside\);\n  tendMachining\(beside\);\n  tendPiles\(\);\n  tendOwnSuit\(\);\n  tendLoads\(beside\);\s+const news = \[\s+own && `🧬 \$\{waitsHere\(own\)\}`,\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\), \.\.\.tendMakes\(\), \.\.\.tendSpinning\(\), \.\.\.tendKnitting\(beside\), \.\.\.tendSkills\(\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+came && tanksNews\(came\), paid && paidNews\(paid\), \.\.\.tendAsks\(isSoldHere\)\.map\(askWords\), \.\.\.tendJobs\(\)\.map\(jobWords\), \.\.\.ridesNews\(\),\s+\.\.\.newsToTell\(\)\.map\(\(\{ text \}\) => text\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\n\}/);
+  expect(from('function tellWhatIsNew(').slice(0, 1400)).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n  const edits = canEditRoom\(\)\.ok;\n  const \[left, taken, drawer, trunk, shelf, share, pay, own, came, paid\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShelves\(\), tendShare\(edits\), tendPay\(\), tendLeft\(\), tendTanks\(edits\), tendPaid\(\)\];\n  const beside = [^\n]+\n  tendSewing\(beside\);\n  tendMachining\(beside\);\n  tendPiles\(\);\n  tendOwnSuit\(\);\n  tendLoads\(beside\);\s+const news = \[\s+own && `🧬 \$\{waitsHere\(own\)\}`,\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\), \.\.\.tendMakes\(\), \.\.\.tendSpinning\(\), \.\.\.tendKnitting\(beside\), \.\.\.tendSkills\(\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), shelf && shelfNews\(shelf\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+came && tanksNews\(came\), paid && paidNews\(paid\), \.\.\.tendAsks\(isSoldHere\)\.map\(askWords\), \.\.\.tendJobs\(\)\.map\(jobWords\), \.\.\.ridesNews\(\),\s+\.\.\.newsToTell\(\)\.map\(\(\{ text \}\) => text\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\n\}/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 
@@ -341,7 +341,7 @@ describe('🗄️ a drawer under a bunk bed', () => {
     expect(world).toContain('  "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),');
     // A bed goes only without anything of whoever takes it away, and they hear whose else is put away.
     expect(edit).toMatch(/const drawers = fullDrawersOf\(itemId\);\s+if \(drawers\.some\(isMine\)\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;/);
-    expect(edit).toContain('${putAwayWords(drawers)}${left}`');
+    expect(edit).toContain('${putAwayWords(drawers)}${left}${books}`');
   });
 });
 
@@ -572,6 +572,9 @@ describe('🧰 the room’s trunk', () => {
     const [world, edit, dev] = ['./world.ts', './editMode.ts', './devMenu.ts'].map((file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'));
     expect(world).toMatch(/if \(device\.kind === "storageTrunk"\) \{\s+const ui = createTrunkUI\(\{\s+itemId: deviceId, left: cargoLeft, people: \(\) => this\.peopleToName\(\), editsRoom: \(\) => canEditRoom\(\)\.ok,\s+wear: \(outfit\) => \{ this\.applyLocalOutfit\(outfit\); \},\s+find: \(item\) => spotFacingPlayer\(this, item, device\),\s+\}\);/);
     expect(edit).toMatch(/const trunk = item\.kind === 'storage-trunk' \? trunkAt\(itemId\) : null;\s+if \(trunk && oreTotal\(ownInTrunk\(trunk\)\) > 0\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;\s+\}\s+const left = trunk && oreTotal\(trunk\.ore\) > 0 \? trunkAwayWords\(trunk\.ore\) : '';/);
+    // 📚 And so is a bookshelf.
+    expect(world).toMatch(/if \(device\.kind === "bookshelf"\) \{\s+const ui = createShelfUI\(\{\s+itemId: deviceId, left: cargoLeft, people: \(\) => this\.peopleToName\(\), editsRoom: \(\) => canEditRoom\(\)\.ok,/);
+    expect(edit).toMatch(/const shelf = item\.kind === BOOKSHELF \? shelfAt\(itemId\) : null;\s+if \(shelf && oreTotal\(ownInTrunk\(shelf\)\) > 0\) \{\s+showHint\("CAN'T REMOVE[^"]+"[^;]*;\s+return;/);
     // What the DEV menu puts in there is for everybody.
     expect(dev).toContain('const slot = addThing(trunk.id, def);');
   });

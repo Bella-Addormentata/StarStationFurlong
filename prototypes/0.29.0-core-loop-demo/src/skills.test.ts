@@ -82,7 +82,7 @@ describe('ASSEMBLY', () => {
     expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
     // Nobody's first steps go by luck.
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
-      ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['workbench', 0], ['spinning-machine', 10], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['lathe', 30], ['mill', 40], ['sheet-roller', 20], ['pipe-bender', 20], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
+      ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['bookshelf', 0], ['workbench', 0], ['spinning-machine', 10], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['lathe', 30], ['mill', 40], ['sheet-roller', 20], ['pipe-bender', 20], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
       ['thruster', 30], ['main-engine', 50], ['fuel-tank', 20],
       ['suit-stand', 10], ['airlock-hatch', 60], ['helmet', 60], ['life-pack', 70], ['thruster-pack', 80],
       ['driver', 30], ['gauge', 20], ['shears', 10], ['welder', 20],

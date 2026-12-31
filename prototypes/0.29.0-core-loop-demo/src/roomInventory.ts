@@ -38,11 +38,11 @@ export interface RoomInventoryEntry {
   empty?: boolean;
 }
 
-/** 🧰 What is in a trunk goes by what that is called (trunksHere.ts), and 🗄️ what is in the
+/** 🧰 What is in a trunk goes by what that is called (trunksHere.ts), 📚 what is on a bookshelf, too, and 🗄️ what is in the
  *  drawers under a bunk bed by what the bed is (drawersHere.ts). It is there again as the piece
  *  comes back, if that is called the same then. (A table or a board that comes back is a new
  *  one, without what was on it.) */
-const KEEPS: ReadonlySet<FurnitureKind> = new Set(['bunk-bed', 'storage-trunk']);
+const KEEPS: ReadonlySet<FurnitureKind> = new Set(['bunk-bed', 'storage-trunk', 'bookshelf']);
 
 /** Fired on every add/take so open UIs can refresh (detail: { roomId }). */
 export const ROOM_INVENTORY_EVENT = 'ssf-room-inventory-changed';
