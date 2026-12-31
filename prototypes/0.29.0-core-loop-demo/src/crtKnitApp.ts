@@ -165,7 +165,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   const list = createCadList(field, {
     starts: STARTS,
     begin: (start) => edit.begin(start as Start),
-    kept: () => keptKnits().map(({ id, knit }) => ({ id, says: keptLine(knit) + byLine(knit.by, me().key) })),
+    kept: () => keptKnits().map(({ id, knit, read }) => ({ id, says: keptLine(knit) + byLine(knit.by, read) })),
     take: (id) => {
       const one = keptKnits().find((kept) => kept.id === id);
       if (one) edit.open(one.knit, id);

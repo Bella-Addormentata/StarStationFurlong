@@ -10,7 +10,7 @@
 
 import { PIECE_NAMES, asCut, piecesOf, type Cut } from './garment';
 import { hash53 } from './hash53';
-import { KNIT_H, KNIT_W, asPattern, at, isPurl, unpackStitches, yarnNoOf, type Pattern } from './knit';
+import { KNIT_H, KNIT_W, REPEATS, asPattern, at, isPurl, unpackStitches, yarnNoOf, type Pattern } from './knit';
 import { listed } from './ore';
 import { STUFFS, asMix, has, mixKey, spun, yarnName, type Mix } from './yarn';
 
@@ -60,16 +60,18 @@ export function countWords(things: readonly Thing[]): string {
   return listed([...of('yarn', 'yarn recipe'), ...of('knit', 'knit'), ...of('cut', 'garment')]);
 }
 
-/** A knit as a typewriter draws it: a letter for every two stitches in every other row, and as many as fit on a line of the page. (What
- *  repeats does so after 16 letters at the most.) */
+/** A knit as a typewriter draws it: a letter for every two stitches in every other row. What repeats all the way is so many wide, since a
+ *  line of the page has no room for more. */
 const A_LINE = 24;
 const INKS = ['.', ':', 'o', '#'] as const;
 function typedKnit({ stitches }: Pattern): string[] {
   const all = unpackStitches(stitches)!;
-  return Array.from({ length: KNIT_H / 2 }, (_, y) => Array.from({ length: Math.min(A_LINE, KNIT_W / 2) }, (__, x) => {
+  const rows = Array.from({ length: KNIT_H / 2 }, (_, y) => Array.from({ length: KNIT_W / 2 }, (__, x) => {
     const stitch = all[at(x * 2, y * 2)];
     return isPurl(stitch) && yarnNoOf(stitch) === 0 ? '-' : INKS[yarnNoOf(stitch)];
   }).join(''));
+  const repeats = REPEATS.some((n) => rows.every((row) => row.startsWith(row.slice(n / 2))));
+  return repeats ? rows.map((row) => row.slice(0, A_LINE)) : rows;
 }
 
 /** What the page says of it. */

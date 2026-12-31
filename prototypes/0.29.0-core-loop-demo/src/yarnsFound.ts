@@ -9,7 +9,7 @@ import { createDrawings } from './keptDrawings';
 import { RECIPES, asMix, spun, type Mix, type Recipe, type YarnKind } from './yarn';
 
 /** (There is no way to delete one, and with a few recipe books there are more of them than anybody finds alone.) */
-export const MOST_FOUND = 120;
+export const MOST_FOUND = 300;
 const drawings = createDrawings<'mix', Mix>({ key: 'ssf-yarns', field: 'mix', most: MOST_FOUND, as: (value) => {
   const mix = asMix(value);
   return mix && spun(mix) ? mix : null;

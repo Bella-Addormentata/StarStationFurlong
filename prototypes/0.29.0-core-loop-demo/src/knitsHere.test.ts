@@ -57,15 +57,20 @@ it('one from when colors were drawn too is kept as the pattern that it is', () =
 
 it('📒 keeps the name of whoever drew it on what came out of a recipe book', () => {
   const [bo, me] = [{ key: 'bo', name: 'Bo' }, { key: 'robin', name: 'Robin' }];
-  const other = packStitches(drawn(blank(), [[3, 3]], 1));
-  const { id } = keepKnit({ ...knit('STARS'), by: bo }, null, 1) as { id: string };
-  // Opened, and kept again as it is, or under another name: it is Bo's.
-  expect(saveKnit({ ...knit('MY STARS'), by: me }, id, 2)).toEqual({ id });
-  expect(saveKnit({ ...knit('MY STARS'), by: me }, null, 3)).toEqual({ id });
-  expect(keptKnits().map((one) => [one.knit.name, one.knit.by])).toEqual([['MY STARS', bo]]);
+  const with_ = (x: number): string => packStitches(drawn(blank(), [[x, 3]], 1));
+  const names = (): string[] => keptKnits().map((one) => `${one.knit.name} by ${one.knit.by.name}`);
+  const { id } = keepKnit({ ...knit('STARS'), by: bo }, null, 1, true) as { id: string };
+  // Opened, and kept again as it is, under another name: it is Bo's.
+  expect([saveKnit({ ...knit('MY STARS'), by: me }, id, 2), names()]).toEqual([{ id }, ['MY STARS by Bo']]);
   // With a stitch changed it is another one, and Bo's is still there.
-  const mine = saveKnit({ name: 'B', by: me, stitches: other }, id, 4) as { id: string };
-  expect([mine.id === id, keptKnits().map((one) => [one.knit.name, one.knit.by])]).toEqual([false, [['B', me], ['MY STARS', bo]]]);
-  // What is their own is kept in its own place.
-  expect([saveKnit({ name: 'C', by: me, stitches: packStitches(drawn(blank(), [[4, 3]], 1)) }, mine.id, 5), keptKnits().length]).toEqual([{ id: mine.id }, 2]);
+  const mine = saveKnit({ name: 'B', by: me, stitches: with_(3) }, id, 4) as { id: string };
+  expect([mine.id === id, names()]).toEqual([false, ['B by Robin', 'MY STARS by Bo']]);
+  // What is their own is kept in its own place, whatever it is like by now: the same as Bo's, too.
+  for (const stitches of [with_(4), knit('').stitches]) expect(saveKnit({ name: 'C', by: me, stitches }, mine.id, 5)).toEqual({ id: mine.id });
+  expect(names()).toEqual(['C by Robin', 'MY STARS by Bo']);
+  // One that they began anew is theirs, even if Bo began with the same.
+  saveKnit({ ...knit('D'), by: me }, null, 6);
+  // And so is what they drew here before they had the key that they have now.
+  const { id: old } = keepKnit({ ...knit('E'), by: { key: 'old', name: 'Robin' } }, null, 7) as { id: string };
+  expect([saveKnit({ ...knit('E'), by: me }, old, 8), keptKnits()[0].knit.by, names()]).toEqual([{ id: old }, me, ['E by Robin', 'D by Robin', 'C by Robin', 'MY STARS by Bo']]);
 });

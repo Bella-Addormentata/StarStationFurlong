@@ -38,7 +38,7 @@ export function learnThings(things: readonly Thing[], now = Date.now()): { got: 
   const [got, full]: [Thing[], Thing[]] = [[], []];
   for (const thing of things) {
     if (hasThing(thing)) continue;
-    const kept = 'yarn' in thing ? noteFound(thing.yarn, now) && hasThing(thing) : typeof ('knit' in thing ? keepKnit(thing.knit, null, now) : keepCut(thing.cut, null, now)) === 'object';
+    const kept = 'yarn' in thing ? noteFound(thing.yarn, now) && hasThing(thing) : typeof ('knit' in thing ? keepKnit(thing.knit, null, now, true) : keepCut(thing.cut, null, now, true)) === 'object';
     (kept ? got : full).push(thing);
   }
   return { got, full };

@@ -225,7 +225,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
   const list = createCadList(field, {
     starts: READY_NAMES,
     begin: (start) => edit.begin(start as ReadyCut),
-    kept: () => keptCuts().map(({ id, cut }) => ({ id, says: `${cut.name}  ·  ${piecesOf(cut.shape).length} PIECES${byLine(cut.by, me().key)}` })),
+    kept: () => keptCuts().map(({ id, cut, read }) => ({ id, says: `${cut.name}  ·  ${piecesOf(cut.shape).length} PIECES${byLine(cut.by, read)}` })),
     take: (id) => {
       const one = keptCuts().find((kept) => kept.id === id);
       if (one) edit.open(one.cut, id);

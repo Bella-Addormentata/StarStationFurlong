@@ -196,7 +196,9 @@ it('what was found is kept once, and the oldest goes where there are too many', 
   expect([noteFound(RUST.needs), noteFound({ iron: 2 }), noteFound({ cotton: 4, silica: 2 }, 1), noteFound({ cotton: 8, silica: 1 })]).toEqual([false, false, true, false]);
   const seen = new Set<string>();
   let at = 10;
-  for (const [cotton, co2] of [[8, 0], [4, 4], [0, 8]]) for (const iron of [0, 1, 2, 4]) for (const copper of [0, 1, 2, 3]) for (const cobalt of [0, 1, 2, 5]) for (const silica of [0, 1]) for (const hydrogen of [0, 2, 8]) if (noteFound({ cotton, co2, iron, copper, cobalt, silica, hydrogen }, at++)) seen.add([co2, iron, copper, cobalt, silica, hydrogen].join());
+  for (const [cotton, co2] of [[8, 0], [4, 4], [0, 8]]) for (const iron of [0, 1, 4]) for (const copper of [0, 1, 3]) for (const cobalt of [0, 1, 5]) for (const gold of [0, 1, 3]) for (const willemite of [0, 1, 3]) for (const [silica, hydrogen] of [[0, 0], [2, 0], [0, 8], [2, 8]]) {
+    if (noteFound({ cotton, co2, iron, copper, cobalt, gold, willemite, silica, hydrogen }, at++)) seen.add([co2, iron, copper, cobalt, gold, willemite, silica, hydrogen].join());
+  }
   expect(seen.size).toBeGreaterThan(MOST_FOUND);
   expect(foundYarns()).toHaveLength(MOST_FOUND);
   expect(isKnownYarn(spun({ cotton: 4, silica: 2 })!.yarn)).toBe(false);

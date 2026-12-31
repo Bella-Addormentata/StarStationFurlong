@@ -42,7 +42,8 @@ describe('what is in one', () => {
     const [head, ...rows] = linesOfThing(STARS);
     expect([head, rows.length, new Set(rows.map((row) => row.length)), /^[.:o#]+$/.test(rows.join(''))]).toEqual(['KNIT: Stars, by Ann', 24, new Set([24]), true]);
     const [first] = linesOfThing({ knit: knit('A', packStitches(drawn(blank(), [[0, 0], [2, 0]], 4))) }).slice(1);
-    expect(first).toBe(`--${'.'.repeat(22)}`);
+    // (What does not repeat is all there.)
+    expect(first).toBe(`--${'.'.repeat(30)}`);
     expect(linesOfThing(DRESS)).toEqual(['GARMENT: Dress, by Ann', 'Cut 4 pieces at a SEWING BENCH: FRONT, BACK, LEFT SLEEVE and RIGHT SLEEVE.']);
   });
 });
