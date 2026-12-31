@@ -31,6 +31,7 @@ import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { isLoaded } from './loadsHere';
 import { knittingAt } from './knittingDoc';
+import { metalJobAt } from './machiningDoc';
 import { spinAt } from './spinningDoc';
 import { cuttingAt, sewingAt } from './sewingDoc';
 import { buildRoomId, makeBuilds } from './moduleBuildDoc';
@@ -117,7 +118,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
-  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || spinAt(id) || knittingAt(id) || sewingAt(id) || cuttingAt(id)) return 'making';
+  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || spinAt(id) || knittingAt(id) || sewingAt(id) || cuttingAt(id) || metalJobAt(id)) return 'making';
   else if (isLoaded(id)) return 'filled';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);

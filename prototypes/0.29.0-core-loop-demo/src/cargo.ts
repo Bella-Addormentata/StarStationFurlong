@@ -8,6 +8,9 @@
  * neither in a pack nor among a room's building materials: they go from one crate into another as they are sold, and
  * into the box of a machine as it is made.
  *
+ * ⚙️ So are metal blocks, which a WORKSHOP casts, and what players cut out of those on a LATHE and a MILL (machining.ts):
+ * nozzles, engine bells, gas cylinders and valves.
+ *
  * All of it is counted alike, a unit each. A building material takes two or three units of
  * ore (workshop.ts), so whoever makes them first has fewer crates to haul.
  *
@@ -24,8 +27,8 @@ import { isYarn, yarnInfo, type YarnKind } from './yarn';
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
-/** 🔌 What goes into the harder machines, beside building materials. */
-export type GadgetKind = 'motor' | 'board';
+/** 🔌 What goes into the harder machines, beside building materials: ⚙️ the last five are of metal (machining.ts). */
+export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve';
 /** (All but 🧵 yarn, of which there are too many kinds for a list.) */
 export type ListedCargo = ListedKind | PartKind | GadgetKind;
 export type CargoKind = OreKind | ListedCargo;
@@ -55,9 +58,14 @@ const PARTS: Record<MaterialKind, { kind: PartKind; css: string }> = {
   copper: { kind: 'pipe', css: '#e79a72' },
 };
 
-export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind }> = [
-  { kind: 'motor', gadget: true, one: 'motor', many: 'motors', css: '#9fb7ff' },
-  { kind: 'board', gadget: true, one: 'control board', many: 'control boards', css: '#7fe0a0' },
+export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind; icon: string }> = [
+  { kind: 'motor', gadget: true, icon: '⚙️', one: 'motor', many: 'motors', css: '#9fb7ff' },
+  { kind: 'board', gadget: true, icon: '📟', one: 'control board', many: 'control boards', css: '#7fe0a0' },
+  { kind: 'block', gadget: true, icon: '🧱', one: 'metal block', many: 'metal blocks', css: '#cfd6de' },
+  { kind: 'nozzle', gadget: true, icon: '🔥', one: 'thruster nozzle', many: 'thruster nozzles', css: '#ffb27a' },
+  { kind: 'bell', gadget: true, icon: '🚀', one: 'engine bell', many: 'engine bells', css: '#ff9a5c' },
+  { kind: 'cylinder', gadget: true, icon: '🛢️', one: 'gas cylinder', many: 'gas cylinders', css: '#8fd3ff' },
+  { kind: 'valve', gadget: true, icon: '🔧', one: 'valve', many: 'valves', css: '#ffd86b' },
 ];
 export const isGadget = (kind: unknown): kind is GadgetKind => GADGETS.some((one) => one.kind === kind);
 
@@ -98,10 +106,15 @@ export function asCargo(parts: Materials): Cargo {
   return { ...noOre(), ...Object.fromEntries(MATERIALS.map(({ kind }) => [PARTS[kind].kind, parts[kind]])) };
 }
 
-/** 🔌 So many motors and control boards. */
-export type Gadgets = Readonly<Record<GadgetKind, number>>;
+/** 🔌 So many motors and control boards, ⚙️ and of the others only what there is any of. (Records had the first two from the start.) */
+export type Gadgets = Readonly<Record<'motor' | 'board', number> & { [kind in GadgetKind]?: number }>;
 export const NO_GADGETS: Gadgets = { motor: 0, board: 0 };
-export const gadgetsIn = (cargo: Cargo): Gadgets => ({ motor: unitsOf(cargo, 'motor'), board: unitsOf(cargo, 'board') });
+export const gadgetsIn = (cargo: Cargo): Gadgets => asGadgets(cargo);
+const asGadgets = (some: { [kind in GadgetKind]?: number }): Gadgets =>
+  ({ ...NO_GADGETS, ...Object.fromEntries(GADGETS.flatMap(({ kind }) => (some[kind] ? [[kind, some[kind]]] : []))) });
 const isSome = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1000;
-/** Is that such a count, out of a record? */
-export const isGadgets = (v: unknown): v is Gadgets => GADGETS.every(({ kind }) => isSome((v as Partial<Gadgets> | null | undefined)?.[kind]));
+/** Such a count out of a record, without what this game knows nothing of, or null. */
+export function readGadgets(v: unknown): Gadgets | null {
+  const some = (typeof v === 'object' ? v : null) as { [kind in GadgetKind]?: unknown } | null;
+  return some && isSome(some.motor) && isSome(some.board) && GADGETS.every(({ kind }) => some[kind] === undefined || isSome(some[kind])) ? asGadgets(some as Gadgets) : null;
+}

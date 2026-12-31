@@ -27,7 +27,9 @@ import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre, oreTotal } from './ore';
+import { inArms } from './orePack';
 import { bayWith } from './racksHere';
+import { blocksIn, blocksInPaws, takeBlocks } from './blocksHere';
 import { takeInPaws } from './spoolHere';
 import { buyingAt } from './stallUI';
 import { storesAt } from './storesUI';
@@ -78,17 +80,19 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
     state(crate: Crate): MovingState {
       const at = atThe(crate.id);
       const [hand, room, share] = [atHand(at), left(), asked(crate.id)];
+      const [most, paws] = [inArms() ? 0 : blocksIn(crate), blocksInPaws()];
       const rack = share !== undefined && {
         uses: mayUse(editsRoom()), share, due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
       };
-      return { crate, me: getIdentityPub(), ...(crate.label.co && { allowed: allowanceOf(crate) }), ...hand, left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+      return { crate, me: getIdentityPub(), ...(crate.label.co && { allowed: allowanceOf(crate) }), ...hand, ...(most > 0 && { blocks: { most, held: paws?.crate === crate.id ? paws.units : 0 } }), left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
     async press(id: string, what: string, still = (): boolean => true): Promise<void> {
       const [verb, of] = what.split(':');
       refused = '';
-      if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
+      if (verb === 'paws') takeBlocks(id, Math.min(Number(of) || 0, blocksIn(crateOf(id))));
+      else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
         const cargo = cargoInfo(of);
         const before = gone;

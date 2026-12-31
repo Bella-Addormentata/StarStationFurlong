@@ -12,7 +12,8 @@ import type { Stays } from './armsHere';
 import type { NotOn } from './closetHere';
 import type { Place } from './crates';
 import { createCrateUI } from './crateUI';
-import { asCargo } from './cargo';
+import { blocksInPaws } from './blocksHere';
+import { asCargo, unitsOf } from './cargo';
 import { boxOf } from './crates';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { moveCargo, newCrate } from './cratesHere';
@@ -104,6 +105,21 @@ it('has the room’s own building materials put in, by who may edit it, and take
   await press('out:nothing');
   expect([crateOf(id)!.ore.beam, readRoomBuilds().stock.beam, readPack()]).toEqual([20, 10, oreOf({ iron: 15 })]);
   expect(panel.innerHTML).toMatch(/TAKE OUT, for this room to build with.*− 10 STEEL BEAMS.*− 1 COPPER PIPE/s);
+});
+
+it('🧱 has metal blocks taken in the paws, a few at a time, and put back, and says what else stays in it', async () => {
+  noteCrateCount(id, 'stock', { in: { ...noOre(), block: 2, valve: 4, motor: 1 }, out: noOre() });
+  const { panel, press, ui } = atCrate();
+  expect(panel.innerHTML).toMatch(/TAKE METAL BLOCKS IN YOUR PAWS/);
+  expect(panel.innerHTML).toMatch(/Motors and valves stay in here: a WORKBENCH/);
+  expect(panel.innerHTML).not.toMatch(/PUT THEM BACK|paws:3/);
+  await press('paws:2');
+  expect(blocksInPaws()).toEqual({ crate: id, units: 2 });
+  ui.update?.(1);
+  expect(panel.innerHTML).toMatch(/PUT THEM BACK/);
+  expect(unitsOf(crateOf(id)!.ore, 'block')).toBe(2);
+  await press('paws:0');
+  expect(blocksInPaws()).toBeNull();
 });
 
 it('has it picked up, by who can, and says when it is only too heavy for that', async () => {

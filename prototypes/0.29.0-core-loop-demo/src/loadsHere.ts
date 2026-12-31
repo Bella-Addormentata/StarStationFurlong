@@ -2,15 +2,15 @@
  * 🧺 Players put things into a machine by hand, and take them out again (Dorkmo, 2026-12-31: "the user should probably walk
  * between the storage bin and the machien to place it into the machine maually. instead of it automatically being available
  * on the machine"): raw materials into a SPINNING MACHINE, spools of yarn onto a KNITTING MACHINE. It comes out of their
- * pack, and goes back in there.
+ * pack, and goes back in there. ⚙️ Metal blocks for a LATHE or a MILL come out of a crate, and go into one.
  *
  * All of it is in a crate of the machine's (loadsDoc.ts), so none of it is ever there twice. Anybody may put something in.
  * Whoever did may take out what is in there, and so may who edits the room.
  *
- * Pinned by knittingHere.test.ts and spinningHere.test.ts.
+ * Pinned by knittingHere.test.ts, spinningHere.test.ts and machiningHere.test.ts.
  */
 
-import { boxDown } from './benchHere';
+import { boxDown, moveInto } from './benchHere';
 import type { Cargo } from './cargo';
 import { mayOpen, opened, type CrateLabel } from './crates';
 import { crateOf, writeCrate } from './cratesDoc';
@@ -20,6 +20,7 @@ import { getIdentityPub } from './keypair';
 import { inMachine, setLoadReader } from './loads';
 import { loadOf, loadsLeft, nextLoad, noteLoaded } from './loadsDoc';
 import { noOre, oreTotal } from './ore';
+import type { Leg } from './orePack';
 
 setLoadReader((machine) => crateOf(loadOf(machine))?.ore ?? noOre());
 /** Is there anything in it, so that nobody can take it away? */
@@ -32,15 +33,17 @@ export function mayTakeOut(machine: string, editsRoom: boolean): boolean {
   return label !== undefined && (editsRoom || mayOpen(label, getIdentityPub()));
 }
 
-/** Put that in, out of the pack, inside inTurn, with whatever `also` writes in the room then. False when it can't be kept. */
-export function putInto(machine: string, goods: Cargo, also = (): void => {}, now = Date.now()): boolean {
+/** Put that in, out of the pack, ⚙️ or out of crates (`from`), inside inTurn, with whatever `also` writes in the room then. False when it
+ *  can't be kept. */
+export function putInto(machine: string, goods: Cargo, also = (): void => {}, now = Date.now(), from?: readonly Leg[]): boolean {
   const [id, was] = [loadOf(machine), labelOf(machine)];
   const label: CrateLabel = !was ? { by: me(), at: now, opens: [] } : mayOpen(was, getIdentityPub()) ? was : { ...was, opens: opened(was.opens, me()) };
-  return writeMove({ id, label }, 'in', goods, { also: () => {
+  const then = (): void => {
     noteLoaded(machine);
     if (label !== was) writeCrate(id, label);
     also();
-  } });
+  };
+  return from ? moveInto({ id, label }, from, goods, then) : writeMove({ id, label }, 'in', goods, { also: then });
 }
 
 /** Take that out, into the pack, inside inTurn. The machine has another crate once nothing is left in this one. */

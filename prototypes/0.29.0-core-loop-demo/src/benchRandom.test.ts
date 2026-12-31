@@ -146,6 +146,7 @@ function allThereIs(room: Room): All {
   };
   // 🔌 A motor is half of what two of them are made of.
   const gadget = (kind: GadgetKind, n: number): void => {
+    if (n === 0) return;
     const { needs, gives } = recipeFor(kind)!;
     for (const { kind: of } of MATERIALS) part(of, (needs[of] * n) / gives!);
   };
@@ -178,7 +179,7 @@ function allThereIs(room: Room): All {
   for (const [id, { kind }] of readAllFurniture()) {
     const times = room.unpacked.get(id) ?? 0;
     for (const { kind: of } of MATERIALS) part(of, (recipeFor(kind)?.needs[of] ?? 0) * times);
-    for (const { kind: of } of GADGETS) gadget(of, (recipeFor(kind)?.also ?? NO_GADGETS)[of] * times);
+    for (const { kind: of } of GADGETS) gadget(of, ((recipeFor(kind)?.also ?? NO_GADGETS)[of] ?? 0) * times);
   }
   return all;
 }
@@ -304,7 +305,7 @@ async function step(room: Room): Promise<string> {
     await inTurn(() => null);
   }
   const some = standing.filter(({ ore }) => gadgetsIn(ore).motor + gadgetsIn(ore).board > 0);
-  if (some.length > 0 && pick(3) === 0) {
+  if (some.length > 0 && pick(3) > 0) {
     const { id } = some[pick(some.length)];
     await orCut(async () => { say(`puts ${id} with the others: ${(await putTogether(id)) ? 'yes' : 'no'}`); });
   }

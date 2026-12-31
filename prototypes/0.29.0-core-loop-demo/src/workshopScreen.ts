@@ -85,7 +85,7 @@ export function footButtons(to: WorkshopTo): WorkshopButton[] {
   const wide = (SCREEN_W - 2 * PAD - 10) / 2;
   return [
     { act: 'to', label: `INTO: ${to === 'room' ? 'THIS ROOM’S STOCK' : 'YOUR OWN CRATE'}`, makes: 1, x: PAD, y, w: wide, h },
-    { act: 'bench', label: 'MAKE A WORKBENCH', makes: 1, x: PAD + wide + 10, y, w: wide, h },
+    { act: 'bench', label: 'METAL BLOCKS, WORKBENCH', makes: 1, x: PAD + wide + 10, y, w: wide, h },
   ];
 }
 

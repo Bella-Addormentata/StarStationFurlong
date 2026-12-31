@@ -391,6 +391,8 @@ import { createSpinningUI } from "./spinningSession";
 import { spinnerOf } from "./spinnerBuild";
 import { knitPlacesOf } from "./knitBuild";
 import { createSewingUI } from "./sewingUI";
+import { createMachiningUI } from "./machiningUI";
+import { metalTopOf } from "./metalLook";
 import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
 import { vatStock } from "./vatStock";
@@ -442,6 +444,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🧵 The spool of yarn in its paws (spoolHere.ts). */
   yarn?: YarnKind;
+  /** 🧱 Or so many metal blocks (blocksHere.ts). */
+  blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -5260,9 +5264,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? "";
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? `${dress?.blocks ?? ""}`;
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null, dress?.yarn);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -8799,6 +8803,15 @@ export class World {
       deviceFocus.beginFocus(this.player, device, createSewingUI({
         itemId: deviceId, top: sewingTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
         find: (item) => spotNear(this, item, findDevice(deviceId)?.front), putOn: (id) => putOn(id, this.around),
+      }));
+      return;
+    }
+
+    if (device.kind === "lathe" || device.kind === "mill") {
+      // ⚙️ Worked by hand: the player holds the tool to the metal.
+      deviceFocus.beginFocus(this.player, device, createMachiningUI({
+        itemId: deviceId, top: metalTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
+        find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
       }));
       return;
     }

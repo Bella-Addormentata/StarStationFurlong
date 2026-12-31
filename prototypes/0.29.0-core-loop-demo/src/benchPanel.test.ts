@@ -34,7 +34,7 @@ describe('what can be made at a bench', () => {
     expect(allButtons({ at: { room: mats({ beam: 3 }), crates: noMaterials(), gadgets: NO_GADGETS } })).toEqual([]);
     // 📈 Who is good at it is done sooner, and nothing of theirs comes out broken. A beginner's may.
     expect(words({ skill: { level: 0, way: 0.4 } })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 0 It grows with what you make\. .* ORE CUTTER · 8 min Digs .* 40 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on\./);
-    expect([words().includes('come out broken as'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '11 in 100']]);
+    expect([words().includes('come out broken as'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '1 in 100', '11 in 100']]);
     // The workshop makes the first workbench.
     expect([words({ bench: 'workshop' }).slice(0, 23), buttons({ bench: 'workshop' })]).toEqual(['🏭 MADE AT THE WORKSHOP', ['make:workbench']]);
   });

@@ -66,6 +66,8 @@ export interface MovingState {
   stuck: Materials;
   /** How much of a kind can go one way or the other (cratesHere.ts movable). */
   fits(way: 'in' | 'out', kind: CargoKind): number;
+  /** 🧱 How many metal blocks they may take in their paws out of it, and how many of its are there already (blocksHere.ts). */
+  blocks?: { most: number; held: number };
   /** Units that the ship around it can still carry. */
   left: number;
   amount: Amount;
@@ -193,6 +195,19 @@ function puttingIn(state: MovingState): string {
   ].join('');
 }
 
+/** 🧱 Metal blocks go to a machine by hand, a few at a time. */
+const pawsPart = (blocks: MovingState['blocks']): string => (!blocks || blocks.most === 0 ? ''
+  : panelLine('🧱 TAKE METAL BLOCKS IN YOUR PAWS, for a LATHE or a MILL') + panelChips([
+    ...Array.from({ length: blocks.most }, (_, i) => panelChip(`${i + 1}`, `paws:${i + 1}`, i + 1 === blocks.held)), ...(blocks.held > 0 ? [panelChip('PUT THEM BACK', 'paws:0')] : []),
+  ]));
+/** ⚙️ What else is made in a room for a WORKBENCH stays where it is. */
+function madePart(ore: Cargo): string {
+  const kinds = GADGETS.filter(({ kind }) => kind !== 'block' && unitsOf(ore, kind) > 0);
+  if (kinds.length === 0) return '';
+  const names = listed(kinds.map((info) => cargoName(info, 2)));
+  return panelLine(`${kinds[0].icon} ${names[0].toUpperCase()}${names.slice(1)} stay in here: a WORKBENCH in the same room takes them out of your crate. Or sell them on the MARKET.`);
+}
+
 function takingOut(state: MovingState): string {
   const { crate: { id, label, ore }, me, allowed, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
@@ -203,7 +218,8 @@ function takingOut(state: MovingState): string {
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
     parts.length > 0 ? panelLine('TAKE OUT, for this room to build with') + panelChips(parts) : '',
     recordsFull('The crate’s', stay, 'come out here'),
-    GADGETS.some(({ kind }) => unitsOf(ore, kind) > 0) ? panelLine('🔌 Motors and control boards stay in here: a WORKBENCH in the same room takes them out of your crate. Or sell them on the MARKET.') : '',
+    pawsPart(state.blocks),
+    madePart(ore),
   ].join('');
 }
 

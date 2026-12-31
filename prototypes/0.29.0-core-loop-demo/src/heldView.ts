@@ -16,6 +16,7 @@ import { isAlong } from './jackFloor';
 import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
 import { buildCone } from './coneBuild';
+import { GADGET_SHAPES, gadgetSkin } from './gadgetShapes';
 import type { YarnKind } from './yarn';
 
 /** How far the arms are lifted to hold something, radians, and where the paws are then, m
@@ -159,6 +160,30 @@ export function buildSpool(kind: YarnKind): HeldView {
     dispose() {
       disposeItemGroup(cone.group);
       cone.group.parent?.removeFromParent();
+    },
+  };
+}
+
+/** 🧱 So many metal blocks, between its paws: one on the other. */
+export function buildBlocks(units: number): HeldView {
+  const [long, high] = [0.3, 0.12];
+  const [shape, skin, pile] = [GADGET_SHAPES.block(long, high), gadgetSkin(), new THREE.Group()];
+  for (let i = 0; i < units; i++) {
+    const block = new THREE.Mesh(shape, skin);
+    block.position.y = i * high;
+    block.rotation.y = i % 2 ? 0.12 : -0.05;
+    block.raycast = () => {};
+    pile.add(block);
+  }
+  pile.position.set(0, PAWS_Y - high / 2, BELLY_Z + 0.1);
+  const out = Math.asin((long / 2 + 0.06 - SHOULDER.x) / PAW_REACH);
+  return {
+    group: new THREE.Group().add(pile),
+    arms: [{ x: LIFTED, z: -out }, { x: LIFTED, z: out }],
+    dispose() {
+      shape.dispose();
+      skin.dispose();
+      pile.parent?.removeFromParent();
     },
   };
 }

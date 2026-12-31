@@ -6,8 +6,8 @@
  */
 
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
-import { GROUPS, asksFor, boxedName, lacksGadgets, recipeFor, recipesAt, skillAt, sourceFor, type AskedTool, type AtBench, type BenchKind, type BenchRecipe, type Group } from './benchRecipes';
-import { GADGETS, NO_GADGETS, cargoList, cargoName, type Gadgets } from './cargo';
+import { GROUPS, asksFor, boxedName, lacksGadgets, looseWords, recipeFor, recipesAt, skillAt, skillFor, sourceFor, type AskedTool, type AtBench, type BenchKind, type BenchRecipe, type Group } from './benchRecipes';
+import { GADGETS, NO_GADGETS, cargoList, type Gadgets } from './cargo';
 import { garmentPart } from './closetPanel';
 import { madeOf } from './crates';
 import type { Garment } from './garment';
@@ -43,8 +43,8 @@ export interface BenchState {
   /** The button that calls it off was pressed once. */
   sure: boolean;
   /** What the player made here last, 📈 whether it came out broken, 🔧 and whether it is a tool, 🔌 or lies in a crate
-   *  as it is. */
-  made: { name: string; broken: boolean; tool?: boolean; loose?: boolean } | null;
+   *  as it is, 🧱 to be carried to a LATHE or a MILL. */
+  made: { name: string; broken: boolean; tool?: boolean; loose?: boolean; block?: boolean } | null;
   /** Which of what can be made here they look at, where that is more than a few. */
   group: Group;
   refused: string;
@@ -95,7 +95,7 @@ function needsLine(needs: Materials, have: Materials, also: Gadgets = NO_GADGETS
     `<span title="${esc(many)}" style="display:inline-block; margin-right:14px; white-space:nowrap; color:${there >= asked ? '#2fe6a0' : '#ff8a50'};">${icon} ${Math.min(there, asked)}/${asked} ${esc(asked === 1 ? one : many)}</span>`;
   return panelLine([
     ...MATERIALS.filter(({ kind }) => needs[kind] > 0).map(({ kind, icon, one, many }) => line(icon, have[kind], needs[kind], one, many)),
-    ...GADGETS.filter(({ kind }) => also[kind] > 0).map((info) => line(recipeFor(info.kind)!.icon, own[info.kind], also[info.kind], cargoName(info, 1), cargoName(info, 2))),
+    ...GADGETS.map((info) => [info, also[info.kind] ?? 0, own[info.kind] ?? 0] as const).filter(([, asked]) => asked > 0).map(([info, asked, there]) => line(info.icon, there, asked, info.one, info.many)),
   ].join(' '));
 }
 
@@ -108,7 +108,7 @@ function recipeCard(recipe: BenchRecipe, { bench, at, skill, tools }: BenchState
   // 🔧 (Without any tool for it, it says how long it would take with that.)
   const asks = asksFor(bench, recipe);
   const times = timesWith(tools, asks);
-  const more = gives ? Math.round(oneMoreIn100(gives, skill.level)) : 0;
+  const more = gives && skillFor(makes) === 'electronics' ? Math.round(oneMoreIn100(gives, skill.level)) : 0;
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
     panelLine(`<b>${icon} ${esc(name.replace(/^an? /, '').toUpperCase())}</b> · ${minutes(quickly(hours, skill.level) * (times ?? 1))}`, 'color:#f0c060;'),
     panelLine(esc(does)),
@@ -201,7 +201,7 @@ export function benchPanelHtml(state: BenchState): string {
   const { bench, own, at, made, refused } = state;
   return [
     panelTitle({ workbench: '🛠️ WORKBENCH', workshop: '🏭 MADE AT THE WORKSHOP', 'electronics-bench': '🔌 ELECTRONICS BENCH' }[bench]),
-    !made ? '' : made.loose ? panelLine(`✅ ${esc(made.name)} in a crate of yours here. A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.`, PANEL_GOOD)
+    !made ? '' : made.loose ? panelLine(`✅ ${esc(made.name)} in a crate of yours here. ${looseWords(made.block ? 'block' : 'motor')}`, PANEL_GOOD)
       : made.broken ? panelLine(`⚠️ ${esc(upper(made.name))} came out broken. Step up to its box beside the bench to repair it.`, PANEL_BAD)
       : panelLine(`✅ ${esc(upper(made.name))} is in its box beside the bench. Step up to that to ${made.tool ? 'put it in the trunk, for everybody here' : 'unpack it, or to carry it to where it is to stand'}.`, PANEL_GOOD),
     refused ? panelLine(refused, PANEL_BAD) : '',

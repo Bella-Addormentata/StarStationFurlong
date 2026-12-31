@@ -3286,6 +3286,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // (startModuleBuild and the rest) are the door panel's and the World's.
       // knittingAt reads what a KNITTING MACHINE is at.
       './knittingDoc': ['knittingAt'],
+      // metalJobAt reads what somebody cuts on a LATHE or a MILL.
+      './machiningDoc': ['metalJobAt'],
       // sewingAt reads what is on a SEWING BENCH.
       './sewingDoc': ['cuttingAt', 'sewingAt'],
       // spinAt reads what a SPINNING MACHINE is at.

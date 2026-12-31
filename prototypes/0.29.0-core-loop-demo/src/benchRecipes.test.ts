@@ -28,7 +28,7 @@ describe('what is made at a bench', () => {
   });
 
   it('starts at the workshop, which makes the workbench that makes all of it, a workshop too', () => {
-    expect(recipesAt('workshop').map(({ makes }) => makes)).toEqual(['workbench']);
+    expect(recipesAt('workshop').map(({ makes }) => makes)).toEqual(['workbench', 'block']);
     expect(recipesAt('workbench')).toEqual(BENCH_RECIPES.filter(({ makes }) => !isGadget(makes)));
     expect(recipesAt('workbench').map(({ makes }) => makes)).toContain('workshop');
     expect([isBench('workbench'), isBench('workshop'), isBench('electronics-bench'), isBench('ore-cutter'), isBench(undefined)]).toEqual([true, true, true, false, false]);
@@ -58,7 +58,7 @@ describe('what is made at a bench', () => {
   it('🔌 has motors and control boards out of a bench of their own, two at a time, for the machines that a station runs on', () => {
     expect(recipesAt('electronics-bench').map(({ makes, gives }) => [makes, gives])).toEqual([['motor', 2], ['board', 2]]);
     const takeThem = BENCH_RECIPES.filter(({ also }) => also);
-    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack'].sort());
+    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack', 'lathe', 'mill'].sort());
     // Nothing that could be made before there were any takes one, or a player might not get to the first of them.
     for (const makes of ['workbench', 'workshop', 'storage-trunk', 'charging-dock', 'electronics-bench']) expect([makes, recipeFor(makes)!.also]).toEqual([makes, undefined]);
     const [small, full] = ['scrubber-small', 'scrubber-full'].map((kind) => recipeFor(kind)!);

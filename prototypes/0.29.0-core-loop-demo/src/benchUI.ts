@@ -76,7 +76,7 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       const crate = crateOf(box.id);
       const holds = crate?.stands ? boxOf(crate) : null;
       const loose = crate?.stands && isGadget(box.makes) ? crate.ore[box.makes] ?? 0 : 0;
-      if (loose > 0) made = { name: `${unitsWords(box.makes, loose)} ${loose === 1 ? 'is' : 'are'}`, broken: false, loose: true };
+      if (loose > 0) made = { name: `${unitsWords(box.makes, loose)} ${loose === 1 ? 'is' : 'are'}`, broken: false, loose: true, block: box.makes === 'block' };
       else if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true, tool: isMadeTool(holds.kind) };
       box = null;
     }

@@ -1,6 +1,6 @@
 /**
  * ✋ What a fox has with it, kept up on its rig (voxelCharacter.ts hold): a piece in its arms, 🧵 a
- * spool of yarn in its paws (spoolHere.ts), or 🛒 a pallet jack that it has by the handle. For the player's own (armsUI.ts), and for
+ * spool of yarn in its paws (spoolHere.ts), 🧱 or metal blocks (blocksHere.ts), or 🛒 a pallet jack that it has by the handle. For the player's own (armsUI.ts), and for
  * everybody else's in the room (world.ts dressPeer).
  *
  * Pinned by holding.test.ts.
@@ -8,7 +8,7 @@
 
 import { JACK } from './arms';
 import type { Held } from './arms';
-import { buildHeld, buildSpool } from './heldView';
+import { buildBlocks, buildHeld, buildSpool } from './heldView';
 import type { HeldView } from './heldView';
 import { JackView } from './jackView';
 import type { YarnKind } from './yarn';
@@ -19,11 +19,11 @@ export class Holding {
 
   constructor(private readonly rig: { hold(held: HeldView | null): void }) {}
 
-  /** It has this from now on, or nothing but a spool of that yarn, if that. A jack stays the same
+  /** It has this from now on, or nothing but a spool of that yarn, or so many metal blocks, if that. A jack stays the same
    *  one whatever is on it, and goes on from where it is. */
-  show(held: Held | null, yarn: YarnKind | null = null): void {
+  show(held: Held | null, yarn: YarnKind | null = null, blocks = 0): void {
     this.jack = held?.kind === JACK ? this.jack ?? new JackView() : null;
     if (held) this.jack?.show(held);
-    this.rig.hold(this.jack ?? (held ? buildHeld(held) : yarn && buildSpool(yarn)));
+    this.rig.hold(this.jack ?? (held ? buildHeld(held) : yarn ? buildSpool(yarn) : blocks > 0 ? buildBlocks(blocks) : null));
   }
 }

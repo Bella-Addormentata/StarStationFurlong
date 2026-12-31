@@ -125,7 +125,7 @@ it('is drawn anew when something else is in it, and seen and clicked wherever it
   group.updateMatrixWorld(true);
   const versions = (): number[] => piles(group).flatMap(({ instanceMatrix, instanceColor }) => [instanceMatrix.version, ...(instanceColor ? [instanceColor.version] : [])]);
   const before = versions();
-  expect(before).toHaveLength(13);
+  expect(before).toHaveLength(18);
   expect(down.intersectObjects(piles(group))).toEqual([]);
   for (const many of piles(group)) view.intersectsObject(many);
   showCrate(group, crate({ iron: 25, beam: 25 }));
@@ -141,7 +141,7 @@ it('leaves nothing behind once it is gone', () => {
   const gone = vi.fn();
   for (const many of piles(group)) many.addEventListener('dispose', gone);
   disposeItemGroup(group);
-  expect(gone).toHaveBeenCalledTimes(10);
+  expect(gone).toHaveBeenCalledTimes(15);
 });
 
 it('says whose it is and for whom, long names smaller, and is painted again only for something new', () => {
