@@ -5,8 +5,8 @@
  * piece (crtDeskBuild.ts) owns the canvas and says when to paint.
  *
  * Two pictures:
- *  - idle: the planet wallpaper under the menu bar, the dock's state and a
- *    blinking prompt to step up;
+ *  - idle: the planet wallpaper under the menu bar, the dock's state, the
+ *    computer's programs and a blinking prompt to step up;
  *  - in use (this game's player at the desk): the app rail and the app that
  *    is up, as on the big screen, small.
  * Nobody else's use shows: what is on a desk's screen is the game of whoever
@@ -42,6 +42,8 @@ export interface CrtRailApp {
   id: string;
   icon: PixelIconId;
   title: string;
+  /** Its short name, as under its icon on the rail. */
+  label?: string;
   /** false: an app opened from elsewhere (SETTINGS, from the bar's gear),
    *  named on its window but not listed on the rail. */
   rail?: false;
@@ -102,6 +104,18 @@ function windowFrame(ctx: CrtScreenSurface, x: number, y: number, w: number, h: 
   }
 }
 
+/** The idle screen's line of programs, in at most `cols` letters: as many
+ *  names as fit, and how many more there are. */
+export function idleAppsLine(names: readonly string[], cols: number): string {
+  if (names.length === 0) return 'NO PROGRAMS ON IT';
+  for (let n = names.length; n > 0; n--) {
+    const more = names.length - n;
+    const line = `APPS: ${names.slice(0, n).join(' · ')}${more > 0 ? ` +${more}` : ''}`;
+    if ([...line].length <= cols) return line;
+  }
+  return `APPS: ${names.length}`;
+}
+
 /** Paint the screen for `state`. `wallpaper` is the planet, once loaded. */
 export function paintCrtScreen(
   ctx: CrtScreenSurface,
@@ -123,7 +137,8 @@ export function paintCrtScreen(
     const y = 132;
     windowFrame(ctx, 24, y, 208, 54, 'DESK TERMINAL');
     drawPixelText(ctx, state.docked ? 'PHONE DOCK: PHONE IN' : 'PHONE DOCK: EMPTY', 30, y + 14, AMBER.hot);
-    drawPixelText(ctx, 'APPS: PHONE · MAPS · CHAT · GAMES', 30, y + 25, AMBER.mid);
+    const names = state.apps.filter((a) => a.rail !== false).map((a) => a.label ?? a.title);
+    drawPixelText(ctx, idleAppsLine(names, Math.floor((24 + 208 - 4 - 30) / PIXEL_ADVANCE)), 30, y + 25, AMBER.mid);
     const prompt = '▸ STEP UP TO LOG IN';
     const end = drawPixelText(ctx, prompt, 30, y + 38, AMBER.white);
     if (state.blink) {

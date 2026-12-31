@@ -27,7 +27,7 @@
 
 import * as THREE from 'three';
 import type { BuildCtx } from './furniture';
-import { readDeskPlaces, readDrawerLocked, readPrinting, type Printing } from './deskGearDoc';
+import { readDeskPlaces, readDrawerLocked, readPrinting, readProgramInstalled, type Printing } from './deskGearDoc';
 import { buildDeskPrinter, printAt } from './deskPrinterBuild';
 import {
   DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, SMALL_MONITORS, SMALL_MONITOR_HEIGHT, itemYaw, stackedOn, standsAt,
@@ -58,6 +58,9 @@ import {
  * CHAT ROOMS is the chat; MARKET has what players sell and look for. A new app
  * is one entry here and one mount in crtDeskUI.ts; one with `installed: false`
  * has its place on the rail and a window that says so.
+ *
+ * Which of them a desk's rail lists is the room owner's choice, desk by desk
+ * (SETTINGS ▸ PROGRAMS; deskPrograms and deskRail below).
  */
 export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: boolean; blurb: string; needs?: 'webcam' })[] = [
   { id: 'phone', icon: 'phone', title: 'PHONE LINK', label: 'PHONE', installed: true, blurb: 'Your SpacePhone on the big screen.' },
@@ -86,8 +89,23 @@ export const CRT_DESK_SETTINGS = {
   rail: false,
 } as const satisfies CrtRailApp & { label: string; installed: boolean; blurb: string };
 
-/** Everything the screen can have up: the rail's apps, then SETTINGS. */
-const CRT_DESK_SCREEN_APPS: readonly CrtRailApp[] = [...CRT_DESK_APPS, CRT_DESK_SETTINGS];
+/** The programs on this desk's computer (their ids, in rail order). */
+export function deskPrograms(itemId: string): string[] {
+  return CRT_DESK_APPS.filter((a) => readProgramInstalled(itemId, a.id)).map((a) => a.id);
+}
+
+/** What the rail lists: the computer's programs; the one that is up (`up`),
+ *  removed meanwhile or not, until its player leaves it; and PHONE LINK as
+ *  long as a phone is in the dock. */
+export function deskRail(programs: readonly string[], up: string | null, docked: boolean): typeof CRT_DESK_APPS {
+  return CRT_DESK_APPS.filter((a) => programs.includes(a.id) || a.id === up || (docked && a.id === 'phone'));
+}
+
+/** What a computer with these programs starts with, and where Esc goes back
+ *  to: the first on its rail, or SETTINGS when there is none. */
+export function deskHome(programs: readonly string[]): string {
+  return programs[0] ?? CRT_DESK_SETTINGS.id;
+}
 
 // ── Size ─────────────────────────────────────────────────────────────────────
 
@@ -215,6 +233,8 @@ export interface CrtDeskHandle {
   setDrawerOpen(open: boolean): void;
   /** The room's owner locked the drawer: a padlock hangs on it. */
   setDrawerLocked(locked: boolean): void;
+  /** The programs on this computer (deskPrograms): the rail, and the idle screen's list. */
+  setPrograms(programs: readonly string[]): void;
   /** The item in this player's hand (null: none), shown where setHand says. */
   setHeld(item: DeskItem | null): void;
   setHand(at: DeskHand): void;
@@ -730,12 +750,14 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   let clock = '';
   let blink = true;
   let blinkT = 0;
+  let programs: readonly string[] = deskPrograms(ctx.itemId);
   let painted = '';
   const paint = () => {
-    const key = `${app}|${docked}|${clock}|${blink}|${wallpaperReady}`;
+    const key = `${app}|${docked}|${clock}|${blink}|${wallpaperReady}|${programs.join()}`;
     if (key === painted) return;
     painted = key;
-    paintCrtScreen(screenCtx, { apps: CRT_DESK_SCREEN_APPS, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
+    const apps: readonly CrtRailApp[] = [...deskRail(programs, app, docked), CRT_DESK_SETTINGS];
+    paintCrtScreen(screenCtx, { apps, app, docked, clock, blink, paintApp }, wallpaperReady ? wallpaper : null);
     screenTex.needsUpdate = true;
     paintCrtLed(ledCtx, docked, clock);
     ledTex.needsUpdate = true;
@@ -888,6 +910,10 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     },
     setDrawerLocked(locked) {
       padlock.visible = locked;
+    },
+    setPrograms(p) {
+      programs = p;
+      paint();
     },
     setHeld(item) {
       held = item;
