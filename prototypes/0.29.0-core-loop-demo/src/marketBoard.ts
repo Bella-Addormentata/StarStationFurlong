@@ -273,7 +273,7 @@ export function boardView(now = Date.now()): Board | null {
   // (The same one again while nothing changed, as those who show it go by that.)
   if (s.shown?.of !== of || s.shown.without !== without) {
     const shown = <T extends { seller: string }>(all: readonly T[]): T[] => all.filter(({ seller }) => !blocked.has(seller));
-    s.shown = { of, without, board: blocked.size ? { ...of, listings: shown(of.listings), jobs: shown(of.jobs), homes: shown(of.homes), shares: shown(of.shares) } : of };
+    s.shown = { of, without, board: blocked.size ? { ...of, listings: shown(of.listings), jobs: shown(of.jobs), homes: shown(of.homes), shares: shown(of.shares), rides: shown(of.rides) } : of };
   }
   return s.shown.board;
 }
