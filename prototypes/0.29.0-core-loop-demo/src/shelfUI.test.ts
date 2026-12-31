@@ -163,6 +163,7 @@ describe('📚 the panel at a bookshelf', () => {
     await press(`read:${recipes}`);
     tendReading(true, 1);
     tendReading(true, 1 + 90_000);
+    await press(`look:${recipes}`);
     expect([words().includes('✓ READ'), buttons()]).toEqual([true, [`look:${recipes}`, `read:${recipes}`, `take:${recipes}`]]);
   });
 
