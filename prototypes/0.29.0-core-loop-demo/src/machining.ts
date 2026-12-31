@@ -21,7 +21,7 @@ export const METAL_MACHINES = ['lathe', 'mill'] as const;
 export type MetalMachine = (typeof METAL_MACHINES)[number];
 export const isMetalMachine = (kind: unknown): kind is MetalMachine => METAL_MACHINES.some((one) => one === kind);
 
-export type MetalPart = Extract<GadgetKind, 'nozzle' | 'bell' | 'cylinder' | 'valve'>;
+export type MetalPart = Extract<GadgetKind, 'nozzle' | 'bell' | 'cylinder' | 'valve' | 'ring'>;
 export interface PartInfo {
   part: MetalPart;
   at: MetalMachine;
@@ -40,6 +40,7 @@ export const PARTS: readonly PartInfo[] = [
   { part: 'nozzle', at: 'lathe', name: 'a thruster nozzle', does: 'For a small thruster.', blocks: 1, gives: 1, teaches: 70, pieces: 6 },
   { part: 'cylinder', at: 'lathe', name: 'a gas cylinder', does: 'For fuel tanks, and for the helium that pushes the fuel out of them.', blocks: 1, gives: 1, teaches: 80, pieces: 6 },
   { part: 'bell', at: 'lathe', name: 'an engine bell', does: 'For the main engine of a ship.', blocks: 3, gives: 1, teaches: 100, pieces: 12 },
+  { part: 'ring', at: 'lathe', name: 'a neck ring', does: 'For the helmet of a space suit: it locks that onto the rest, and holds the air in.', blocks: 1, gives: 1, teaches: 100, pieces: 6 },
   { part: 'valve', at: 'mill', name: 'two valves', does: 'For thrusters, engines and tanks.', blocks: 1, gives: 2, teaches: 100, pieces: 6 },
 ];
 export const partInfo = (part: MetalPart): PartInfo => PARTS.find((one) => one.part === part)!;

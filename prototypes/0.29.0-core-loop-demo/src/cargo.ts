@@ -9,7 +9,7 @@
  * into the box of a machine as it is made.
  *
  * ⚙️ So are metal blocks, which a WORKSHOP casts, and what players cut out of those on a LATHE and a MILL (machining.ts):
- * nozzles, engine bells, gas cylinders and valves.
+ * nozzles, engine bells, gas cylinders, valves, and the neck rings of space suits.
  *
  * All of it is counted alike, a unit each. A building material takes two or three units of
  * ore (workshop.ts), so whoever makes them first has fewer crates to haul.
@@ -28,8 +28,8 @@ import { isYarn } from './yarn';
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
-/** 🔌 What goes into the harder machines, beside building materials: ⚙️ the last five are of metal (machining.ts). */
-export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve';
+/** 🔌 What goes into the harder machines, beside building materials: ⚙️ the last six are of metal (machining.ts). */
+export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve' | 'ring';
 /** (All but 🧵 yarn and 🧶 rolls of fabric, of which there are too many kinds for a list.) */
 export type ListedCargo = ListedKind | PartKind | GadgetKind;
 export type CargoKind = OreKind | ListedCargo;
@@ -67,6 +67,7 @@ export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind; icon: string
   { kind: 'bell', gadget: true, icon: '🚀', one: 'engine bell', many: 'engine bells', css: '#ff9a5c' },
   { kind: 'cylinder', gadget: true, icon: '🛢️', one: 'gas cylinder', many: 'gas cylinders', css: '#8fd3ff' },
   { kind: 'valve', gadget: true, icon: '🔧', one: 'valve', many: 'valves', css: '#ffd86b' },
+  { kind: 'ring', gadget: true, icon: '⭕', one: 'neck ring', many: 'neck rings', css: '#d6c7ff' },
 ];
 export const isGadget = (kind: unknown): kind is GadgetKind => GADGETS.some((one) => one.kind === kind);
 

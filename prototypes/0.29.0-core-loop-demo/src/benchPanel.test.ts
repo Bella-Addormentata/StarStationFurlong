@@ -26,7 +26,7 @@ const allButtons = (over: Partial<BenchState> = {}): string[] => [...new Set(GRO
 
 describe('what can be made at a bench', () => {
   it('is on it with what it takes, how long that is, and a button where there is enough', () => {
-    expect(words({ group: 'store' })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. STORAGE BENCHES AND MACHINES AIR AND POWER ENGINES AND TANKS TOOLS 🏬 CARGO RACK · 2 min .* 🧰 TRUNK · 3 min With a hex wrench, /);
+    expect(words({ group: 'store' })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. STORAGE BENCHES AND MACHINES AIR AND POWER ENGINES AND TANKS SPACEWALKS TOOLS 🏬 CARGO RACK · 2 min .* 🧰 TRUNK · 3 min With a hex wrench, /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
     expect(words()).toMatch(/ORE CUTTER · 7 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);

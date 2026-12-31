@@ -8,10 +8,10 @@
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
 import { GROUPS, asksFor, boxedName, hangsOutside, lacksGadgets, looseWords, recipeFor, recipesAt, skillAt, skillFor, sourceFor, type AskedTool, type AtBench, type BenchKind, type BenchRecipe, type Group } from './benchRecipes';
 import { GADGETS, NO_GADGETS, cargoList, type Gadgets } from './cargo';
-import { garmentPart } from './closetPanel';
+import { garmentPart, madeBy } from './closetPanel';
 import { madeOf } from './crates';
 import type { Garment } from './garment';
-import { garmentPicture } from './garmentPicture';
+import { garmentImage, garmentPicture } from './garmentPicture';
 import { escapeHtml as esc } from './htmlEscape';
 import type { Knit } from './knit';
 import { knitPicture } from './knitPaint';
@@ -21,6 +21,8 @@ import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, pa
 import { CANCEL_WORDS, MATERIALS, jobIdOf, percentDone, materialList, progressAt, stepName, totalHours, type MakeBuild, type Materials, type ModuleBuild } from './moduleBuild';
 import { noOre, upper, type OreCount } from './ore';
 import { brokenIn100, lostOf, oneMoreIn100, quickly } from './skills';
+import { PART_ICONS, PART_NAMES, partIn, tightWords } from './suit';
+import { LAYERS } from './suitLayers';
 import { brokenWith, helpWords, isMadeTool, timesWith, type Tools } from './tools';
 
 export interface BenchState {
@@ -76,6 +78,9 @@ export const unpackRefusal = (why: NotUnpacked, ship = false): string => ({
   'no hull': 'There is no free place for it on the outside of this module: it hangs on a wall, clear of the doors, the windows, and what is there already.',
   'no trunk': 'It goes into a trunk, and there is none in this room. One can be made at a WORKBENCH.',
   have: 'There is one like it in the trunk here already.',
+  'no stand': 'It goes onto a SUIT STAND, and there is none in this room. One can be made at a WORKBENCH.',
+  hangs: 'There is one on the SUIT STAND here already. Take that off first, if this one is better.',
+  under: 'What goes under it is not on the SUIT STAND yet: a space suit is put together from the inside out.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays in its box.',
 }[why]);
 
@@ -243,6 +248,23 @@ function repairPart({ needs, at, asks, level }: ToRepair, open: boolean): string
   ].join('');
 }
 
+/** 👩‍🚀 …and of a part of a space suit in its. */
+function suitPart(
+  { kind, parts, goods, garment }: { kind: string; parts: Materials; goods?: OreCount; garment?: Garment },
+  { why, open, sure, repair }: { why: NotUnpacked | null; open: boolean; sure: boolean; repair: ToRepair | null }, apart: string,
+): string {
+  const part = partIn({ kind, garment })!;
+  return [
+    panelLine(`${PART_ICONS[part]} <b>${esc(upper(PART_NAMES[part]))}</b>, in its box${garment ? `, ${esc(madeBy(garment))}` : ''}.`, 'color:#e0e2ee;'),
+    panelLine(esc(garment ? LAYERS[garment.cut.shape.suit!].does : recipeFor(kind)!.does)),
+    garment ? garmentImage(garmentPicture(garment), esc(garment.cut.name)) + panelLine(`It is ${tightWords(garment)} tight: the straighter it was cut, the longer the air lasts in it.`) : '',
+    repair ? repairPart(repair, open)
+      : why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'under' || why === 'hangs' ? undefined : PANEL_BAD)) : panelButton('👩‍🚀 HANG IT ON THE SUIT STAND', 'unpack'),
+    open ? panelChips([panelChip(sure ? (garment ? 'PRESS AGAIN: ONLY COTTON AND DYES ARE LEFT THEN' : apart) : garment ? 'UNRAVEL IT' : 'TAKE IT APART', 'apart')]) : '',
+    garment && goods ? '' : panelLine(`It is made of ${goods ? cargoList(madeOf({ kind, parts, goods })) : materialList(parts)}, and weighs as much.`),
+  ].join('');
+}
+
 /** 📦 What there is to say of a machine in its box, with what the player can do about it: `why` it stays shut to
  *  them, wherever there may be floor for it, `open` whether it is theirs to open at all, `sure` that they
  *  pressed once to take it apart, and 📈 `repair` what it takes to repair it, if it is broken. */
@@ -251,6 +273,7 @@ export function boxPart(
   { why, open, sure, repair = null }: { why: NotUnpacked | null; open: boolean; sure: boolean; repair?: ToRepair | null },
 ): string {
   const apart = broken ? `PRESS AGAIN: ALL COMES BACK BUT ${materialList(lostOf(parts)).toUpperCase()}` : 'PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN';
+  if (partIn({ kind, garment })) return suitPart({ kind, parts, goods, garment }, { why, open, sure, repair }, apart);
   if (garment) return garmentPart(garment, goods ?? noOre(), garmentPicture(garment), { open, sure });
   if (knit) {
     return [

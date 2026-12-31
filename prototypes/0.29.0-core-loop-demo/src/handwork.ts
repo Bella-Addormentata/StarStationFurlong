@@ -5,7 +5,7 @@
  * Pinned by sewingHere.test.ts.
  */
 
-import { TRAITS, piecesOf, type Cut, type PieceId } from './garment';
+import { piecesOf, shapeKey, type Cut, type PieceId } from './garment';
 import type { Edges } from './garmentShape';
 
 const KEY = 'ssf-handwork';
@@ -13,7 +13,7 @@ const MOST = 24;
 
 /** The same for all that are cut alike, whatever they are called and of whatever fabric. */
 const nameOf = ({ shape, lay }: Pick<Cut, 'shape' | 'lay'>): string =>
-  [TRAITS.map((trait) => shape[trait]).join('.'), ...piecesOf(shape).map((id) => `${lay[id]?.x},${lay[id]?.y},${lay[id]?.turn}`)].join(' ');
+  [shapeKey(shape), ...piecesOf(shape).map((id) => `${lay[id]?.x},${lay[id]?.y},${lay[id]?.turn}`)].join(' ');
 
 type Line = { of: string; edges: Edges };
 function all(): Line[] {

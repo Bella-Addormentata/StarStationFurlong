@@ -96,8 +96,11 @@ export interface PeerDress {
   pack?: PackLook;
   /** 🧵 What it wears. */
   wears?: Garment;
+  /** 👩‍🚀 The SUIT STAND whose space suit it is in (suitsHere.ts). */
+  suit?: string;
 }
 
+const isPieceId = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0 && raw.length <= 120;
 const isBlocks = (raw: unknown): raw is number => Number.isInteger(raw) && (raw as number) > 0 && (raw as number) <= MOST_BLOCKS;
 
 /** `outfitsByLane` with each entry's look beside its outfit: the same
@@ -107,11 +110,11 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look, phone, snack, arms, yarn, blocks, pack, wears } = raw as Record<string, unknown>;
+    const { lane, outfitId, look, phone, snack, arms, yarn, blocks, pack, wears, suit } = raw as Record<string, unknown>;
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
     const [eating, held, carried, clothed] = [cleanEating(snack), asHeld(arms), asPackLook(pack), wears === undefined ? null : asGarment(wears)];
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isYarn(yarn) || isRoll(yarn) ? { yarn } : isBlocks(blocks) ? { blocks } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isYarn(yarn) || isRoll(yarn) ? { yarn } : isBlocks(blocks) ? { blocks } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}), ...(isPieceId(suit) ? { suit } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;

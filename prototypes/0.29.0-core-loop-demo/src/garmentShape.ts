@@ -13,6 +13,7 @@
 import { ARM, DEEP, armBow, bowed, radiusAt } from './foxTorso';
 import { EASE, STITCH, bodyAt, collarAt, longOf, onFabric, outlineOf, sleeveAt, type Cut, type EdgePart, type PieceId, type Shape, type Spot } from './garment';
 import { KNIT_H, KNIT_W, at as stitchAt, fluffIn, pullsOf, unpackStitches, yarnNoOf, type Seen } from './knit';
+import { suitEdge } from './suitCut';
 
 /** Points, m, the place on the fabric of each, from 0 to 1 and up from its lower edge, and three of them to a face, whose
  *  outside is where they go around to the left. */
@@ -54,7 +55,7 @@ export function shareOf(shape: Shape, id: PieceId, part: EdgePart): readonly [fr
 }
 
 /** A net of so many squares, with a point at each corner. Seen from outside, `u` goes to the right and `v` down. */
-function net(cols: number, rows: number, at: (u: number, v: number) => readonly [x: number, y: number, z: number, on: Spot]): Cloth {
+export function net(cols: number, rows: number, at: (u: number, v: number) => readonly [x: number, y: number, z: number, on: Spot]): Cloth {
   const cloth: Cloth = { at: [], on: [], faces: [] };
   for (let j = 0; j <= rows; j++) {
     for (let i = 0; i <= cols; i++) {
@@ -82,11 +83,12 @@ export function join(...all: readonly Cloth[]): Cloth {
 }
 
 /** Where a place of a piece is on the fabric: `s` and `t` as garment.ts has them, from the middle of its top. */
-function placer({ shape, lay }: Pick<Cut, 'shape' | 'lay'>, id: PieceId): (s: number, t: number) => Spot {
+export function placer({ shape, lay }: Pick<Cut, 'shape' | 'lay'>, id: PieceId): (s: number, t: number) => Spot {
   const at = lay[id] ?? { x: KNIT_W / 2, y: KNIT_H / 2, turn: 0 };
   const { spots } = outlineOf(shape, id);
   // (Its outline is around its middle: the left end of the neck tells how far that is from the top's.)
-  const first = id === 'left' || id === 'right' ? sleeveAt(shape, 1, 0) : bodyAt(shape, id === 'back', -1, 0);
+  const suit = shape.suit && id !== 'collar' ? suitEdge(shape.suit, id)[0][2](0) : null;
+  const first = suit ? { s: suit[0], t: suit[1] } : id === 'left' || id === 'right' ? sleeveAt(shape, 1, 0) : bodyAt(shape, id === 'back', -1, 0);
   const [ds, dt] = [spots[0][0] - first.s, spots[0][1] - first.t];
   return (s, t) => onFabric(at, [s + ds, t + dt]);
 }

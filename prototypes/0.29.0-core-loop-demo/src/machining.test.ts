@@ -8,8 +8,8 @@ import { TURNING, newBlock, turnedText } from './turning';
 
 describe('the parts', () => {
   it('are each made at one machine, and are goods', () => {
-    expect(PARTS.map(({ part, at, blocks, gives }) => [part, at, blocks, gives])).toEqual([['nozzle', 'lathe', 1, 1], ['cylinder', 'lathe', 1, 1], ['bell', 'lathe', 3, 1], ['valve', 'mill', 1, 2]]);
-    expect(METAL_MACHINES.map((machine) => partsAt(machine).length)).toEqual([3, 1]);
+    expect(PARTS.map(({ part, at, blocks, gives }) => [part, at, blocks, gives])).toEqual([['nozzle', 'lathe', 1, 1], ['cylinder', 'lathe', 1, 1], ['bell', 'lathe', 3, 1], ['ring', 'lathe', 1, 1], ['valve', 'mill', 1, 2]]);
+    expect(METAL_MACHINES.map((machine) => partsAt(machine).length)).toEqual([4, 1]);
     for (const { part } of PARTS) expect(GADGETS.some(({ kind }) => kind === part), part).toBe(true);
     expect([MOST_BLOCKS, partInfo('bell').name, isMetalPart('valve'), isMetalPart('block'), isMetalMachine('mill'), isMetalMachine('workshop')]).toEqual([3, 'an engine bell', true, false, true, false]);
   });

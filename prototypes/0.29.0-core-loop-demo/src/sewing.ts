@@ -12,8 +12,11 @@
  */
 
 import { asNamed, isCrate, type Named } from './crates';
-import { EDGE_SPOTS, OFF_MOST, PIECE_NAMES, asCut, isInside, outlineOf, piecesOf, wrongIn, type Cut, type Garment, type PieceId, type Shape, type Spot } from './garment';
+import { EDGE_SPOTS, OFF_MOST, PIECE_NAMES, asCut, isInside, outlineOf, piecesOf, shapeKey, wrongIn, type Cut, type Garment, type PieceId, type Shape, type Spot } from './garment';
 import { asKnit, type Knit } from './knit';
+import type { Materials } from './moduleBuild';
+import type { SuitLayer } from './suitCut';
+import { LAYERS } from './suitLayers';
 
 /** What is on a bench: whose it is, since when, ms, out of which roll (the crate that it is in), and what it is to be. */
 export interface Sewing {
@@ -31,6 +34,8 @@ export interface Stage {
   cut: PieceId[];
   edges: Partial<Record<PieceId, readonly number[]>>;
   sewn: number;
+  /** 👩‍🚀 What goes into a layer of a space suit is in it (suitLayers.ts). */
+  lined?: true;
   /** ⚙️ A FABRIC CUTTER is at the other pieces, since then, ms (cutBy). */
   cutter?: { id: string; at: number };
 }
@@ -56,22 +61,24 @@ export function asStage(value: unknown, { at, cut: { shape } }: Pick<Sewing, 'at
   }));
   const all = seamsOf(shape).length;
   const whole = cut.length === piecesOf(shape).length;
-  const sewn = whole && Number.isInteger(of.sewn) ? Math.min(all, Math.max(0, of.sewn as number)) : 0;
+  const lined = whole && shape.suit !== undefined && of.lined === true;
+  const sewn = whole && (lined || !shape.suit) && Number.isInteger(of.sewn) ? Math.min(all, Math.max(0, of.sewn as number)) : 0;
   const { id, at: since } = (of.cutter ?? {}) as Partial<Record<'id' | 'at', unknown>>;
-  return { at, cut, edges, sewn, ...(!whole && typeof id === 'string' && Number.isFinite(since) && { cutter: { id, at: since as number } }) };
+  return { at, cut, edges, sewn, ...(lined && { lined }), ...(!whole && !shape.suit && typeof id === 'string' && Number.isFinite(since) && { cutter: { id, at: since as number } }) };
 }
 
-/** What there is to do next: a piece to cut out, a seam to sew, or nothing any more. */
-export type Next = { cut: PieceId } | { sew: Seam; no: number } | null;
+/** What there is to do next: a piece to cut out, 👩‍🚀 something to lay into a space suit, a seam to sew, or nothing any more. */
+export type Next = { cut: PieceId } | { line: Materials } | { sew: Seam; no: number } | null;
 export function nextOf({ cut: { shape } }: Pick<Sewing, 'cut'>, stage: Stage): Next {
   const piece = piecesOf(shape).find((id) => !stage.cut.includes(id));
   if (piece) return { cut: piece };
+  if (shape.suit && !stage.lined) return { line: LAYERS[shape.suit].lining };
   const seam = seamsOf(shape)[stage.sewn];
   return seam ? { sew: seam, no: stage.sewn } : null;
 }
 /** How many things there are to do for it, and how many of them are done. */
 export const stepsOf = ({ cut: { shape } }: Pick<Sewing, 'cut'>, stage: Stage): { done: number; all: number } =>
-  ({ done: stage.cut.length + stage.sewn, all: piecesOf(shape).length + seamsOf(shape).length });
+  ({ done: stage.cut.length + Number(stage.lined === true) + stage.sewn, all: piecesOf(shape).length + Number(shape.suit !== undefined) + seamsOf(shape).length });
 
 /** What comes out of it. */
 export const garmentOf = ({ by, cut, knit }: Sewing, { edges }: Stage): Garment => ({ cut, knit, by, ...(Object.keys(edges).length > 0 && { edges }) });
@@ -109,7 +116,7 @@ const HOLES = 12;
 const seams = new Map<string, Seam[]>();
 /** All the seams of one, in the order that they are sewn in: both sides, up to the shoulders, each sleeve, and the collar. */
 export function seamsOf(shape: Shape): Seam[] {
-  const key = Object.values(shape).join('.');
+  const key = shapeKey(shape);
   const had = seams.get(key);
   if (had) return had;
   /** The spots of a piece from the first of some that go on for a while, and the one after them. */
@@ -121,7 +128,7 @@ export function seamsOf(shape: Shape): Seam[] {
     return [...spots.slice(from, end < 0 ? undefined : end), spots[(end < 0 ? spots.length : end) % spots.length]];
   };
   const of = (name: string, piece: PieceId, line: readonly Spot[], folded = false): Seam => ({ name, piece, folded, holes: lace(line, HOLES, outlineOf(shape, piece).spots) });
-  const all = [
+  const all = shape.suit ? suitSeams(shape.suit, of, run, (piece) => outlineOf(shape, piece).spots) : [
     of('ONE SIDE', 'front', run('front', 'side', 0)),
     // (That goes up the other side.)
     of('THE OTHER SIDE', 'front', run('front', 'side', 1)),
@@ -130,6 +137,30 @@ export function seamsOf(shape: Shape): Seam[] {
   if (seams.size > 200) seams.clear();
   seams.set(key, all);
   return all;
+}
+
+/** 👩‍🚀 Those of a layer of a space suit: what is laid into it is sewn on first, all the way down its front and its back, from side to side
+ *  as cooling tubes go. Then the seams, as with any garment, and what holds the air in has each of them twice. */
+function suitSeams(
+  layer: SuitLayer, of: (name: string, piece: PieceId, line: readonly Spot[], folded?: boolean) => Seam, run: (id: PieceId, part: 'side' | 'neck', which: 0 | 1) => Spot[], outline: (piece: PieceId) => readonly Spot[],
+): Seam[] {
+  const sides = [
+    of('ONE SIDE', 'front', run('front', 'side', 0)), of('THE OTHER SIDE', 'front', run('front', 'side', 1)),
+    ...(['left', 'right', 'leftLeg', 'rightLeg'] as const).map((id) => of(PIECE_NAMES[id], id, run(id, 'side', 0), true)),
+  ];
+  if (layer === 'pressure') return [...sides, ...sides.map((seam): Seam => ({ ...seam, name: `${seam.name}, ONCE MORE` }))];
+  const what = layer === 'cooling' ? 'THE WATER TUBES' : 'THE INSULATION';
+  return [...(['front', 'back'] as const).map((piece): Seam => ({ name: `${what}, ${PIECE_NAMES[piece]}`, piece, folded: false, holes: snake(outline(piece)) })), ...sides];
+}
+/** From side to side of a piece, and down it. */
+function snake(outline: readonly Spot[], rows = 6): Spot[] {
+  const [top, bottom] = [Math.min(...outline.map(([, y]) => y)), Math.max(...outline.map(([, y]) => y))];
+  return Array.from({ length: rows }, (_, row): Spot[] => {
+    const y = top + ((row + 1.1) / (rows + 0.9)) * (bottom - top);
+    const half = Math.min(...outline.filter(([x, at]) => x > 0 && Math.abs(at - y) < 1).map(([x]) => x)) - 1.8;
+    const line = [-1, -0.33, 0.33, 1].map((u): Spot => [u * half, y]);
+    return row % 2 === 0 ? line : line.reverse();
+  }).flat();
 }
 
 // ── Cutting by hand ──────────────────────────────────────────────────────────

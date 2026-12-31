@@ -32,7 +32,7 @@ export function createCutterUI({ itemId, editsRoom, goTo }: CutterUIDeps): Devic
         waits: benches.flatMap((bench) => {
           const on = ownAt(bench);
           const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
-          return next && 'cut' in next ? [{ bench, on: on! }] : [];
+          return next && 'cut' in next && !on.sewing.cut.shape.suit ? [{ bench, on: on! }] : [];
         }),
         bench: benches.find((id) => !sewingAt(id)) ?? null, benches: benches.length,
       });

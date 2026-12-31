@@ -23,7 +23,7 @@ describe('the panel', () => {
   });
   it('has a button for each of those', () => {
     const all = presses(machiningPanelHtml({ ...state, units: 1, mayCut: true }));
-    if (all.length > 0) expect(all).toEqual(['part:nozzle', 'part:cylinder', 'part:bell', 'begin', 'down']);
+    if (all.length > 0) expect(all).toEqual(['part:nozzle', 'part:cylinder', 'part:bell', 'part:ring', 'begin', 'down']);
   });
   it('says who is at it, and how far', () => {
     expect(says({ on: on(1) })).toMatch(/&lt;ANN&gt; IS MAKING A THRUSTER NOZZLE ✓ .* ▸ /);

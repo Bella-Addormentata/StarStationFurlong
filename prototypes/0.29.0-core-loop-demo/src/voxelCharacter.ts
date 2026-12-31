@@ -58,6 +58,7 @@ import { Backpack } from './backpackBuild';
 import { Clothes } from './clothesBuild';
 import { ARM, DEEP, PEAR, PEAR_STEPS, bowed } from './foxTorso';
 import type { Garment } from './garment';
+import { AT_CONTROLS, JOINTS, SuitLook, type SuitOn } from './suitBuild';
 import { tintFur, type OutfitDef, type PaletteRole, type AccessoryKind } from './outfits';
 
 /** 📞 A face from a call (callCore.ts FacePose's drawn part): head angles in
@@ -77,7 +78,7 @@ import type { HeldView } from './heldView';
 import { Snack, type Bite, type SnackKind } from './snack';
 import { vatPallorHex } from './vatGauge';
 
-export type CharacterState = 'idle' | 'walk' | 'sit_chair' | 'sit_ground' | 'sleep' | 'swim' | 'dive';
+export type CharacterState = 'idle' | 'walk' | 'sit_chair' | 'sit_ground' | 'sleep' | 'swim' | 'dive' | 'float';
 
 /** 🏋️ One frame of follow-the-coach pose (#77 coach routine) — produced by
  *  the coach bot (PoolWaiter.getFollowerPose), scaled to the chibi fox. */
@@ -136,6 +137,8 @@ const STATES: Record<CharacterState, PoseState> = {
   // 🏊‍♂️ Dive arc: face-down superman — POSITIVE bodyRotX tips onto the FRONT
   // (sleep's -π/2 is onto the back), arms stretched past the head.
   dive:       { rootY: 0.9,  legRotX: 0,             armRotX: -Math.PI * 0.85, bodyRotX: Math.PI * 0.45 },
+  // 👩‍🚀 Out in space (spacewalkView.ts): the legs trail a little behind.
+  float:      { rootY: 1.18, legRotX: 0.32,          armRotX: -0.5 },
 };
 
 /**
@@ -2177,6 +2180,47 @@ export class VoxelCharacter {
     for (const part of this.bib) part.visible = !(on && this.clothes!.high);
   }
 
+  /** 👩‍🚀 The space suit that it is in, if any. */
+  private suit: SuitLook | null = null;
+  /** What of the fox was to be seen before. */
+  private readonly inSuit = new Set<THREE.Object3D>();
+
+  /** It is in this space suit from now on, or in none (suitBuild.ts). Nothing of the fox itself is to be seen then. */
+  public wearSuit(parts: SuitOn | null): void {
+    this.suit?.dispose();
+    this.suit = null;
+    for (const part of this.inSuit) part.visible = true;
+    this.inSuit.clear();
+    if (parts) {
+      this.suit = new SuitLook(parts, GRAD, OUTLINE_MAT);
+      for (const joint of JOINTS) this[joint].add(this.suit.on[joint]);
+      this.showSuit();
+    } else this.showClothes();
+  }
+  public isInSuit(): boolean {
+    return this.suit !== null;
+  }
+  /** (Whatever it puts on or takes in its arms meanwhile is hidden too, but for what it carries.) */
+  private showSuit(): void {
+    const stay = new Set<THREE.Object3D>([...JOINTS.flatMap((joint) => [this[joint], this.suit!.on[joint]]), this.tail]);
+    if (this.held) stay.add(this.held.group);
+    for (const joint of [...JOINTS, 'tail'] as const) {
+      for (const part of this[joint].children) {
+        if (stay.has(part) || !part.visible) continue;
+        part.visible = false;
+        this.inSuit.add(part);
+      }
+    }
+  }
+  /** 🕹️ Its paws are at the controls of the thrusters, unless they are busy. */
+  private stepControls(were: readonly [left: number, right: number], delta: number): void {
+    if (!this.suit?.parts.has('thruster-pack') || this.held || this.phoneToEar) return;
+    if (this.currentState !== 'idle' && this.currentState !== 'walk' && this.currentState !== 'float') return;
+    const k = Math.min(12 * delta, 1);
+    this.leftArm.rotation.x = THREE.MathUtils.lerp(were[0], AT_CONTROLS.x, k);
+    this.rightArm.rotation.x = THREE.MathUtils.lerp(were[1], AT_CONTROLS.x, k);
+  }
+
   /** 🎒 The backpack on its back, while there is one. */
   private backpack: Backpack | null = null;
 
@@ -2417,8 +2461,11 @@ export class VoxelCharacter {
       this.rightArm.rotation.z = this.armHung - bite.raise * (this.armHung + 0.48);
     }
     this.stepHold(armsWere, delta);
-    if (this.clothes) this.showClothes();
-    if (this.backpack) this.backpack.group.visible = !this.sizeHeld && (this.currentState === 'idle' || this.currentState === 'walk');
+    if (this.suit) {
+      this.stepControls(armsWere, delta);
+      this.showSuit();
+    } else if (this.clothes) this.showClothes();
+    if (this.backpack) this.backpack.group.visible = !this.suit && !this.sizeHeld && (this.currentState === 'idle' || this.currentState === 'walk');
 
     // Face expression — blink + smile. Asleep ⇒ eyes held fully closed (the
     // blink squash at its max) with a soft contented smile.

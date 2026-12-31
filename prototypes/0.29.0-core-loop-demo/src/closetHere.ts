@@ -11,6 +11,7 @@
 import { cargo } from './arms';
 import { pickUp, type Around, type Stays } from './armsHere';
 import { boxOf } from './crates';
+import { crateOf } from './cratesDoc';
 import type { Garment } from './garment';
 import { MAX_CLOTHES, closet, inArms, putOnFrom, takeFromCloset, wearFromArms, withPack } from './orePack';
 import { hasArms } from './armsTab';
@@ -32,14 +33,19 @@ export const worn = (): Garment | null => clothes().find(({ on }) => on)?.garmen
 /** Is there a garment in its box in their arms, or on their jack? */
 export function inHand(): Garment | null {
   const crate = cargo(inArms())?.crate;
-  return (crate && boxOf(crate)?.garment) ?? null;
+  const garment = crate && boxOf(crate)?.garment;
+  return garment && !isLayer(garment) ? garment : null;
 }
 
 /** Why it is not on: see Stays, or they have too many clothes with them, or the pack can't be kept. */
-export type NotOn = Stays | 'clothes';
+export type NotOn = Stays | 'clothes' | 'suit';
+/** 👩‍🚀 A layer of a space suit goes on a SUIT STAND, and with all of the others (suitsHere.ts). */
+const isLayer = (garment: Garment | null | undefined): boolean => garment?.cut.shape.suit !== undefined;
 
 /** Put on what is in this box. Null once it is on. */
 export async function putOn(id: string, around: Around, still?: () => boolean): Promise<NotOn | null> {
+  const crate = crateOf(id);
+  if (crate && isLayer(boxOf(crate)?.garment)) return 'suit';
   if (closet().all.length >= MAX_CLOTHES) return 'clothes';
   const had = await pickUp(id, around, still);
   return typeof had === 'string' ? had : putOnFromHand();

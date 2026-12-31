@@ -48,6 +48,6 @@ it.each([['thruster', buildThruster], ['main-engine', buildMainEngine]] as const
 
 it('take parts that a LATHE and a MILL make, and motors and boards', () => {
   expect(GADGETS.map(({ kind }) => [kind, ...['thruster', 'main-engine', 'fuel-tank'].map((made) => recipeFor(made)!.also![kind] ?? 0)])).toEqual([
-    ['motor', 0, 2, 0], ['board', 1, 2, 0], ['block', 0, 0, 0], ['nozzle', 1, 0, 0], ['bell', 0, 1, 0], ['cylinder', 0, 1, 2], ['valve', 2, 4, 1],
+    ['motor', 0, 2, 0], ['board', 1, 2, 0], ['block', 0, 0, 0], ['nozzle', 1, 0, 0], ['bell', 0, 1, 0], ['cylinder', 0, 1, 2], ['valve', 2, 4, 1], ['ring', 0, 0, 0],
   ]);
 });

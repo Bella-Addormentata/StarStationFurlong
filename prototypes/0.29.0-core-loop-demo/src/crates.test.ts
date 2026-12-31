@@ -166,7 +166,7 @@ describe('🗄️ the label of a drawer', () => {
     expect([foot, head].map((berth) => [bunkOf(berth), drawerNoOf(berth)])).toEqual([['bed:1', 0], ['bed:1', 1]]);
     const drawer = { ...label(), berth: head };
     expect(asCrateLabel(drawer)).toEqual(drawer);
-    for (const berth of ['', 'bed', 'bed:2', ':0', 7, null, ['bed:0'], `${'x'.repeat(129)}:0`]) expect(asCrateLabel({ ...label(), berth })).toEqual(label());
+    for (const berth of ['', 'bed', 'bed:6', ':0', 7, null, ['bed:0'], `${'x'.repeat(129)}:0`]) expect(asCrateLabel({ ...label(), berth })).toEqual(label());
     expect(asCrateLabel({ ...drawer, turn: 3 })).toEqual({ ...drawer, turn: 3 });
     for (const turn of [0, -1, 1.5, '3', null, 1e300, NaN]) expect(asCrateLabel({ ...drawer, turn })).toEqual(drawer);
   });

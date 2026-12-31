@@ -11,12 +11,15 @@ import { garmentImage } from './garmentPicture';
 import { PIECE_NAMES, wrongIn, type Cut, type Garment } from './garment';
 import { escapeHtml as esc } from './htmlEscape';
 import type { Knit } from './knit';
+import { materialList } from './moduleBuild';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import type { RollKind } from './rollKinds';
 import { cutBy, nextOf, stepsOf, stopped } from './sewing';
 import type { OnBench } from './sewingDoc';
-import type { NotSewn } from './sewingHere';
+import type { NotLined, NotSewn } from './sewingHere';
 import { SKILLS, goodFor } from './skills';
+import { tightWords } from './suit';
+import { LAYERS, fabricFits } from './suitLayers';
 
 export interface SewingState {
   /** What is on the bench. */
@@ -53,6 +56,14 @@ export const sewRefusal = (why: NotSewn): string => ({
   'no roll': 'You don’t have that roll with you any more.',
   unsaved: 'Your pack cannot be saved in this browser, so everything stays where it is.',
   crooked: 'Its pieces can’t all be cut out as they lie. Move them in SEW-CAD.',
+  fabric: 'That layer can’t be made of this fabric.',
+}[why]);
+/** 👩‍🚀 …or laid into a space suit. */
+export const lineRefusal = (why: NotLined): string => ({
+  coming: 'This room is still coming in: try again in a moment.',
+  gone: 'There is nothing to lay in any more.',
+  lacks: 'There is not enough of that here. Bring it in a crate of your own, and put that down in this room.',
+  unsaved: 'Your pack cannot be saved in this browser, so everything stays where it is.',
 }[why]);
 
 const { name: TAILORING, icon } = SKILLS.find(({ skill }) => skill === 'tailoring')!;
@@ -72,16 +83,28 @@ function card({ id, cut }: SewingState['cuts'][number], state: SewingState): str
   fits && knit ? panelChips([panelChip('✂️ MAKE IT', `sew:${id}`)]) : ''}</div></div>`;
 }
 
+/** 👩‍🚀 One for a layer of a space suit. */
+function suitCard({ id, cut }: SewingState['cuts'][number], state: SewingState): string {
+  const layer = LAYERS[cut.shape.suit!];
+  const knit = state.rolls.find((roll) => roll.id === state.roll)?.knit;
+  const fits = knit !== undefined && fabricFits(cut.shape.suit!, knit);
+  return `<div style="display:flex; flex-direction:column; gap:5px; padding:9px 10px; border:1px solid rgba(143,211,255,0.35); border-radius:6px; background:rgba(143,211,255,0.06);">${
+    panelLine(`${layer.icon} <b>${esc(cut.name)}</b>`, 'color:#8fd3ff;')}${panelLine(layer.does)}${panelLine(layer.fabric, knit && !fits ? PANEL_BAD : undefined)}${
+    panelLine(`It also takes ${materialList(layer.lining)}.`)}${fits ? panelChips([panelChip('✂️ MAKE IT', `sew:${id}`)]) : ''}</div>`;
+}
+
 /** What there is to choose. */
 function choosePart(state: SewingState): string[] {
   const { rolls, cuts } = state;
   const own = cuts.filter(({ cut }) => !isReady(cut));
-  const has = cuts.filter(({ cut }) => isReady(cut));
+  const has = cuts.filter(({ cut }) => isReady(cut) && !cut.shape.suit);
+  const suits = cuts.filter(({ cut }) => cut.shape.suit);
   return [
     panelLine('Cut a garment out of a roll of fabric, and sew it together, all by hand. A KNITTING MACHINE makes such rolls.'),
     rolls.length === 0 ? panelLine('You have no fabric with you. Take a roll off a pile or out of a crate, and carry it here in your paws.', PANEL_BAD) : panelLine('THE FABRIC') + panelChips(rolls.map((roll) => rollChip(roll, state))),
     ...(own.length > 0 ? [panelLine('YOUR GARMENTS'), ...own.map((one) => card(one, state))] : [panelLine('Draw one of your own with SEW-CAD, on a computer desk, and SAVE it there: then it is here, too.')]),
     panelLine('IT COMES WITH'), ...has.map((one) => card(one, state)),
+    ...(suits.length > 0 ? [panelLine('👩‍🚀 THE LAYERS OF A SPACE SUIT'), panelLine('Six pieces each, all cut and sewn by hand, every time. The closer you keep to the lines, the tighter the suit is, and the longer its air lasts.'), ...suits.map((one) => suitCard(one, state))] : []),
   ];
 }
 
@@ -107,13 +130,18 @@ function onPart({ on, own, now, blocked, mayStop, sure, picture }: SewingState):
   ];
 }
 
-const sewnPart = ({ sewn, notOn, picture }: SewingState): string[] => [
+const sewnPart = ({ sewn, notOn, picture }: SewingState): string[] => (sewn!.cut.shape.suit ? [
+  panelLine(`${LAYERS[sewn!.cut.shape.suit].icon} <b>${esc(sewn!.cut.name)}</b> is sewn. It is in its box, beside the bench.`, PANEL_GOOD),
+  garmentImage(picture(sewn!), esc(sewn!.cut.name)),
+  panelLine(`It is ${tightWords(sewn!)} tight. Carry it to a SUIT STAND, and hang it on there.`),
+  panelChips([panelChip('MAKE ANOTHER', 'more')]),
+] : [
   panelLine(`🧵 <b>${esc(sewn!.cut.name)}</b> is sewn. It is in its box, beside the bench.`, PANEL_GOOD),
   garmentImage(picture(sewn!), esc(sewn!.cut.name)),
   notOn ? panelLine(notOnWords(notOn), PANEL_BAD) : '',
   panelButton('🧵 PUT IT ON', 'wear'),
   panelChips([panelChip('MAKE ANOTHER', 'more')]),
-];
+]);
 
 /** All of it. */
 export function sewingPanelHtml(state: SewingState): string {
@@ -128,12 +156,13 @@ export function sewingPanelHtml(state: SewingState): string {
 }
 
 /** The bar over the table: what to do next, and how. */
-export function workBarHtml({ sewing, stage }: OnBench, { lost, begun, again, cutter, sure }: { lost: boolean; begun: boolean; again: boolean; cutter: boolean; sure: boolean }): string {
+export function workBarHtml({ sewing, stage }: OnBench, { lost, begun, again, cutter, sure, refused = '' }: { lost: boolean; begun: boolean; again: boolean; cutter: boolean; sure: boolean; refused?: string }): string {
   const next = nextOf(sewing, stage);
   const { done, all } = stepsOf(sewing, stage);
   const [what, how] = !next ? ['', '']
     : 'cut' in next ? [`✂️ CUT OUT: ${PIECE_NAMES[next.cut]}`, lost ? 'The scissors wait where you left the line. Go back there.' : begun ? 'Go on around it, to where you began. You can let go and take up the scissors again.' : 'Press on its chalk line, and follow that all the way around.']
+      : 'line' in next ? [`👩‍🚀 ${LAYERS[sewing.cut.shape.suit!].line}`, refused || `It takes ${materialList(next.line)}.`]
       : [`🪡 SEW: ${next.sew.name}`, 'Press, and take the needle from hole to hole.'];
-  return `<div style="flex:1 1 240px; min-width:0;">${panelLine(`<b>${what}</b> <span style="color:#b8a57a;">${done + 1} OF ${all}</span>`, 'color:#f0c060; font-size:12px;')}${panelLine(sure ? `Press ✖ again to clear the bench: ${leaves(stage)}.` : how, lost || sure ? PANEL_BAD : undefined)}</div>${
-    panelChips([...(cutter && next && 'cut' in next ? [panelChip('⚙️ FABRIC CUTTER', 'cutter')] : []), ...(again ? [panelChip('AS LAST TIME', 'again')] : []), panelChip('LATER', 'later'), panelChip(sure ? '✖ SURE?' : '✖', 'off', undefined, '#ff8a50')])}`;
+  return `<div style="flex:1 1 240px; min-width:0;">${panelLine(`<b>${what}</b> <span style="color:#b8a57a;">${done + 1} OF ${all}</span>`, 'color:#f0c060; font-size:12px;')}${panelLine(sure ? `Press ✖ again to clear the bench: ${leaves(stage)}.` : how, lost || sure || refused ? PANEL_BAD : undefined)}</div>${
+    panelChips([...(next && 'line' in next ? [panelChip('LAY IT IN', 'line')] : []), ...(cutter && next && 'cut' in next ? [panelChip('⚙️ FABRIC CUTTER', 'cutter')] : []), ...(again ? [panelChip('AS LAST TIME', 'again')] : []), panelChip('LATER', 'later'), panelChip(sure ? '✖ SURE?' : '✖', 'off', undefined, '#ff8a50')])}`;
 }

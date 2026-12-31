@@ -72,7 +72,7 @@ const MADE_LONG = 0.174;
 const MADE_HIGH: Readonly<Record<MaterialKind, number>> = { beam: 0.112, plate: 0.066, insulation: 0.126, copper: 0.104 };
 const PLATE_THICK = 2.3;
 const SPOOL_THICK = 0.126;
-const GADGET_HIGH: Readonly<Record<GadgetKind, number>> = { motor: 0.112, board: 0.145, block: 0.118, nozzle: 0.126, bell: 0.13, cylinder: 0.1, valve: 0.12 };
+const GADGET_HIGH: Readonly<Record<GadgetKind, number>> = { motor: 0.112, board: 0.145, block: 0.118, nozzle: 0.126, bell: 0.13, cylinder: 0.1, valve: 0.12, ring: 0.05 };
 
 interface CrateLook {
   fill(cargo: Cargo): void;

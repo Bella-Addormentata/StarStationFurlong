@@ -31,8 +31,12 @@ import { ownRolls } from './pilesHere';
 import { rollOf } from './rolls';
 import type { RollKind } from './rollKinds';
 import { cutBy, nextOf, type Sewing } from './sewing';
+import { suitCuts } from './cuts';
+import { TIGHT } from './suitTestKit';
+import { addMaterials } from './moduleBuildDoc';
+import { noMaterials } from './moduleBuild';
 import { bindSewingDoc, cuttingAt, rollsOnBenches, sewingAt } from './sewingDoc';
-import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, sewSeam, sewingBlocked, startSewing, stopCutter, tendSewing } from './sewingHere';
+import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, lineIt, mayCallOffSewing, ownAt, sewSeam, sewingBlocked, startSewing, stopCutter, tendSewing } from './sewingHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { piecesOf as practised, skillLevel } from './skillsHere';
 
@@ -319,4 +323,29 @@ it('🔧 is cut half as far off its line where the trunk has good shears in it',
   noteThings('trunk', ['shears']);
   work('bench', 1);
   expect(sewingAt('bench')!.stage.edges).toEqual({ front: edge(1), back: edge(0.5) });
+});
+
+it('👩‍🚀 sews a layer of a space suit by hand alone, with what belongs into it', async () => {
+  const [cooling, pressure] = suitCuts();
+  // Not of cotton.
+  expect(await startSewing('bench', ROLL, cooling, 5)).toBe('fabric');
+  const tight = rollOf(TIGHT);
+  has(tight, tight);
+  expect(await startSewing('bench', tight, pressure, 5)).toBeNull();
+  last = sewingAt('bench')!.sewing.roll;
+  writeFurnitureItem({ id: 'cutter', kind: 'fabric-cutter', pos: { x: 9, z: 0 }, rot: 0, movable: true });
+  expect([letCut('bench'), asLastTime('bench', beside)]).toEqual([false, false]);
+  work('bench', 6, 0.5);
+  expect(nextOf(ownAt('bench')!.sewing, ownAt('bench')!.stage)).toEqual({ line: { ...noMaterials(), insulation: 2 } });
+  // There is no seam before that is in.
+  sewSeam('bench', beside);
+  expect(ownAt('bench')!.stage.sewn).toBe(0);
+  expect(await lineIt('bench', edits)).toBe('lacks');
+  addMaterials({ ...noMaterials(), insulation: 3 });
+  expect(await lineIt('bench', edits)).toBeNull();
+  expect([ownAt('bench')!.stage.lined, box().ore.insulation, boxOf(box())?.parts.insulation, await lineIt('bench', edits)]).toEqual([true, 2, 2, 'gone']);
+  work();
+  expect(box()).toMatchObject({ stands: true, label: { holds: { kind: GARMENT, garment: { cut: pressure, by: ann } } } });
+  // It is no pattern that a machine learns.
+  expect(lastTime(pressure)).toBeNull();
 });
