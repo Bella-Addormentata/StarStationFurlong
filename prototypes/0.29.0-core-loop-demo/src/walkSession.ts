@@ -1,6 +1,9 @@
 /**
  * 👩‍🚀 Out in space: the player flies about around the station in their suit (hatchUI.ts lets them out).
  *
+ * 📺 At the hatch there is a screen on the hull (hatchScreen.ts). They step up to it with C or by clicking on it, and hold on there: it sets
+ * the pumps, and changes the line that they are on.
+ *
  * How they move is spacewalk.ts's, and what they see walkView.ts's. Here is what they do: W and S push ahead and back, A and D to the sides,
  * R and F up and down, dragging or the arrow keys turn, X or Space brakes, Q pulls in on the rope or the hose, E goes in at the hatch, V
  * looks through the visor, and Esc flies home. A gamepad does the same, and on a touch screen there are buttons.
@@ -8,15 +11,19 @@
  * What the thrusters burn is out of the cylinders of the suit, and written down as they go (suitDoc.ts). The way home always works.
  */
 
+import * as THREE from 'three';
 import type { Line } from './airlock';
-import { isHatchOpen } from './airlockHere';
+import { isHatchOpen, letAirIn, pumpOut, whyNotPumped } from './airlockHere';
 import { setCutterShot, cutterShot } from './cutterView';
 import type { FurnitureItem } from './furniture';
 import { hatchSpot } from './hatchSpot';
-import { DOOR_AT, HOSE_AT, REEL_AT } from './hatchBuild';
+import { DOOR_AT, HOSE_AT, OUTER_DESK, REEL_AT, hatchDeskOf } from './hatchBuild';
+import { hatchButtons, hatchWords, isFirstAct, paintHatch, type HatchAct, type HatchView } from './hatchScreen';
+import { hatchNow } from './hatchState';
 import { farFrom } from './hullFitting';
 import { INK } from './machineScreen';
-import { REACH, apart, atHatch, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
+import { screenUI } from './screenUI';
+import { NOTHING, REACH, apart, atHatch, changeLine, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
 import { stationOutside } from './stationOutside';
 import { minutesWords } from './suit';
 import type { SuitOn } from './suitBuild';
@@ -46,10 +53,12 @@ export interface WalkDeps {
   air: number;
   /** Who else is out there. */
   people(): readonly Other[];
+  /** They changed it out there. */
+  tookLine(line: Line): void;
 }
 
 /** What is around somebody who comes out of that hatch. */
-export function outsideOf(hatch: FurnitureItem, bodies: ReturnType<typeof stationOutside>['bodies']): { around: Outside; reel(line: Exclude<Line, 'free'>): V3 } {
+export function outsideOf(hatch: FurnitureItem, bodies: ReturnType<typeof stationOutside>['bodies']): { around: Outside; reel(line: Exclude<Line, 'free'>): V3; desk: V3 } {
   const { x, y, z, rotY } = hatchSpot(hatch);
   const [s, c] = [Math.sin(rotY), Math.cos(rotY)];
   const at = ([px, py, pz]: readonly [number, number, number]): V3 => ({ x: x + px * c + pz * s, y: y + py, z: z - px * s + pz * c });
@@ -62,6 +71,7 @@ export function outsideOf(hatch: FurnitureItem, bodies: ReturnType<typeof statio
   return {
     around: { door: at([DOOR_AT[0], DOOR_AT[1], 1]), out: { x: s, y: 0, z: c }, reel: at(REEL_AT), far, over: Math.max(over, Math.max(...flat) + 2.5), below: Math.min(below, Math.min(...flat) - 2.5) },
     reel: (line) => at(line === 'rope' ? REEL_AT : HOSE_AT),
+    desk: at([OUTER_DESK.x, OUTER_DESK.y, OUTER_DESK.z]),
   };
 }
 
@@ -70,6 +80,10 @@ const HELD: Readonly<Record<string, Partial<Record<keyof Asks, number>>>> = {
   ArrowLeft: { turn: 1 }, ArrowRight: { turn: -1 }, ArrowUp: { tilt: 1 }, ArrowDown: { tilt: -1 },
 };
 const BRAKE = ['KeyX', 'Space'];
+const OWN_KEYS: Readonly<Record<string, string>> = { KeyE: 'in', KeyV: 'view', KeyC: 'screen' };
+/** A pointer that moves no more than this is a click, pixels. */
+const CLICK = 6;
+const TOO_FAR = 'Go to the hatch first.';
 
 const STYLE = `
 #walk-ui { position:absolute; inset:0; pointer-events:auto; touch-action:none; outline:none; cursor:grab; color:${INK.amber}; font-family:'SF Mono','Monaco','Consolas',monospace; user-select:none; -webkit-user-select:none; }
@@ -77,6 +91,8 @@ const STYLE = `
 #walk-ui .visor { position:absolute; inset:0; pointer-events:none; display:none; box-shadow:inset 0 0 18vmin 6vmin #0b0d10; border-radius:0;
   background:radial-gradient(ellipse 74% 78% at 50% 48%, rgba(255,190,90,.05) 60%, rgba(10,11,14,.55) 88%, #0b0d10 100%); }
 #walk-ui.inside .visor { display:block; }
+#walk-ui.at-screen { cursor:default; }
+#walk-ui.at-screen .visor, #walk-ui.at-screen .box, #walk-ui.at-screen .say { display:none; }
 #walk-ui .box { position:absolute; box-sizing:border-box; padding:11px 14px; border-radius:12px; background:rgba(6,9,14,.72); border:1px solid rgba(255,180,84,.28); font-size:12px; letter-spacing:1px; }
 #walk-ui .gauges { left:20px; bottom:20px; width:min(270px,calc(100vw - 40px)); display:flex; flex-direction:column; gap:9px; }
 #walk-ui .gauges div { display:flex; justify-content:space-between; gap:10px; }
@@ -94,16 +110,13 @@ const STYLE = `
 @media (pointer:coarse) { #walk-ui .pad { display:grid; } #walk-ui .keys { display:none; } }
 #walk-ui .hush { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 @media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { bottom:300px; } }
-@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:180px; } #walk-ui .gauges { bottom:104px; width:200px; } }`;
+@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:232px; } #walk-ui .gauges { bottom:104px; width:200px; } }`;
 
 const PAD: ReadonlyArray<readonly [code: string, sign: string, name: string]> = [
   ['KeyR', '⤒', 'Up'], ['KeyW', '▲', 'Ahead'], ['KeyX', '■', 'Brake'], ['KeyA', '◀', 'Left'], ['KeyS', '▼', 'Back'], ['KeyD', '▶', 'Right'], ['KeyF', '⤓', 'Down'],
 ];
-const START: Readonly<Record<Line, string>> = {
-  rope: 'You are on a rope of 30 m. W and S push ahead and back, A and D to the sides, R and F up and down. Drag to turn. X brakes, Q pulls you in.',
-  hose: 'You are on a hose of 15 m, with air for as long as you like. W, A, S, D, R and F push you, drag to turn. X brakes, Q pulls you in.',
-  free: 'You are free. W, A, S, D, R and F push you, drag to turn, and X brakes: nothing else does out here. Your suit flies home by itself if your air gets low.',
-};
+const PUSHES = 'W A S D R F push you, drag to turn. X brakes';
+const START: Readonly<Record<Line, string>> = { rope: `${PUSHES}, Q pulls you in.`, hose: `${PUSHES}, Q pulls you in.`, free: `${PUSHES}: nothing else does.` };
 
 export interface WalkSession {
   /** Every frame. True once they are in again. */
@@ -111,16 +124,17 @@ export interface WalkSession {
   dispose(): void;
 }
 
-export function startWalk({ host, roomId, hatch, stand, suit, line, air, people }: WalkDeps): WalkSession {
+export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, people, tookLine }: WalkDeps): WalkSession {
   const station = stationOutside(roomId);
-  const { around, reel } = outsideOf(hatch, station.bodies);
-  const walk: Walk = setOut(around, line, air, gasIn(stand));
+  const { around, reel, desk: deskAt } = outsideOf(hatch, station.bodies);
+  const desk = hatchDeskOf(station.group.children.find(({ userData }) => userData.hatch === hatch.id));
+  const walk: Walk = setOut(around, first, air, gasIn(stand));
   const view = new WalkView(station, roomId, suit, reel, people);
   setCutterShot(view);
   let sound: WalkSound | null = null;
   const held = new Set<string>();
   const touched = new Map<number, string>();
-  let drag: { id: number; x: number; y: number } | null = null;
+  let drag: { id: number; x: number; y: number; far: number } | null = null;
   let [turned, tilted] = [0, 0];
   let [sayUntil, notedAt, goesIn, warned] = [0, performance.now(), false, ''];
   let shut = !isHatchOpen();
@@ -129,10 +143,10 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
   root.id = 'walk-ui';
   root.tabIndex = 0;
   root.setAttribute('role', 'application');
-  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, V changes the view, Escape flies home.');
+  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, C steps up to the screen beside it, V changes the view, Escape flies home.');
   root.innerHTML = `<style>${STYLE}</style>
     <div class="visor"></div>
-    <div class="box does"><button type="button" class="go" data-act="in" hidden>GO IN (E)</button><button type="button" data-act="pull"${line === 'free' ? ' hidden' : ''}>PULL IN (Q)</button><button type="button" data-act="home">FLY HOME (ESC)</button><button type="button" data-act="view">VISOR (V)</button></div>
+    <div class="box does"><button type="button" class="go" data-act="in" hidden>GO IN (E)</button><button type="button" data-act="screen" class="desk" hidden>SCREEN (C)</button><button type="button" data-act="pull" class="pull">PULL IN (Q)</button><button type="button" data-act="home">FLY HOME (ESC)</button><button type="button" data-act="view">VISOR (V)</button></div>
     <div class="say"></div>
     <div class="box gauges">
       <div><span>🌬️ AIR</span><span class="air"></span></div><div class="bar"><i class="airBar"></i></div>
@@ -143,7 +157,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     <div class="hush" role="status" aria-live="polite"></div>
     <div class="dark" style="opacity:1"></div>`;
   const part = (name: string): HTMLElement => root.querySelector<HTMLElement>(`.${name}`)!;
-  const [says, hush, dark, airIs, airBar, gasIs, gasBar, speedIs, offIs, inButton] = ['say', 'hush', 'dark', 'air', 'airBar', 'gas', 'gasBar', 'speed', 'off', 'go'].map(part);
+  const [says, hush, dark, airIs, airBar, gasIs, gasBar, speedIs, offIs, inButton, deskButton, pullButton] = ['say', 'hush', 'dark', 'air', 'airBar', 'gas', 'gasBar', 'speed', 'off', 'go', 'desk', 'pull'].map(part);
   const say = (text: string, lasts = SAY_MS): void => {
     says.textContent = hush.textContent = text;
     sayUntil = performance.now() + lasts;
@@ -152,7 +166,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
   const show = (element: HTMLElement, text: string): void => { if (element.textContent !== text) element.textContent = text; };
 
   const goIn = (): void => {
-    if (!atHatch(walk, around)) say('Go to the hatch first: it is where your rope comes from.');
+    if (!atHatch(walk, around)) say(TOO_FAR);
     else goesIn = true;
   };
   const flyHome = (): void => {
@@ -168,6 +182,55 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     if (what === 'in') goIn();
     else if (what === 'home') flyHome();
     else if (what === 'view') look();
+    else if (what === 'screen') stepUp();
+  };
+
+  // ── 📺 The screen on the hull ──────────────────────────────────────────────
+
+  const ray = new THREE.Raycaster();
+  const rayTo = ({ clientX, clientY }: MouseEvent): THREE.Raycaster => {
+    ray.setFromCamera(new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, 1 - (clientY / window.innerHeight) * 2), view.camera);
+    return ray;
+  };
+  const shown = (): HatchView => ({ ...hatchNow(hatch.id), isOutside: true, at: { whyNot: whyNotPumped(), suit: { air: walk.air, gas: walk.gas }, arms: false, away: null, line: walk.line } });
+  const screen = screenUI<HatchAct>({
+    id: 'hatch-outside-capture',
+    label: 'Airlock, from outside. Arrow keys go between what is on its screen; Enter presses it. Escape lets go of it.',
+    strip: 'CLICK THE SCREEN · ESC TO LET GO',
+    screen: desk?.screen ?? null,
+    buttons: () => hatchButtons(shown()),
+    isFirst: isFirstAct,
+    paint: (c2d, at) => paintHatch(c2d, shown(), at),
+    words: (focus) => hatchWords(shown(), focus),
+    press(what) {
+      if (what === 'out') pumpOut();
+      else if (what === 'in') letAirIn();
+      else if (what === 'home') goesIn = true;
+      else if (what !== 'go') {
+        changeLine(walk, what.slice(5) as Line, air);
+        tookLine(walk.line);
+      }
+    },
+    ray: rayTo,
+    leave: () => letGoOfIt(),
+  });
+  let atScreen = false;
+  const stepUp = (): void => {
+    if (atScreen || !desk || walk.home) return;
+    if (!atHatch(walk, around)) return say(TOO_FAR);
+    atScreen = desk.isUsed = true;
+    letGo();
+    view.desk = { at: deskAt, out: around.out };
+    root.classList.add('at-screen');
+    screen.mount(root);
+  };
+  const letGoOfIt = (): void => {
+    if (!atScreen || !desk) return;
+    atScreen = desk.isUsed = false;
+    screen.unmount();
+    view.desk = null;
+    root.classList.remove('at-screen');
+    root.focus({ preventScroll: true });
   };
 
   // ── Hands ──────────────────────────────────────────────────────────────────
@@ -183,8 +246,15 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     // (On the way home already, Esc steps back as it does at every machine.)
     if (e.key === 'Escape' && walk.home) return;
     sound ??= createWalkSound();
-    if (e.key === 'Escape') flyHome();
-    else if (e.code === 'KeyE' || e.code === 'KeyV') { if (!e.repeat) act(e.code === 'KeyE' ? 'in' : 'view'); }
+    if (atScreen) {
+      // (The arrow keys are the screen's. Whoever flies on lets go of it.)
+      const goesOn = HELD[e.code] && !e.code.startsWith('Arrow');
+      if (!goesOn && !['Escape', 'KeyC', 'KeyE'].includes(e.code)) return;
+      letGoOfIt();
+      if (goesOn) held.add(e.code);
+      else if (e.code === 'KeyE') goIn();
+    } else if (e.key === 'Escape') flyHome();
+    else if (OWN_KEYS[e.code]) { if (!e.repeat) act(OWN_KEYS[e.code]); }
     else if (HELD[e.code] || BRAKE.includes(e.code) || e.code === 'KeyQ') held.add(e.code);
     else return;
     e.preventDefault();
@@ -198,13 +268,14 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
   };
   const onDown = (e: PointerEvent): void => {
     e.stopPropagation();
+    if (atScreen) return;
     sound ??= createWalkSound();
     const button = (e.target as HTMLElement).closest('button');
     const hold = button?.dataset.act === 'pull' ? 'KeyQ' : button?.dataset.hold;
     if (hold) touched.set(e.pointerId, hold);
     if (button && !hold) return;
     root.setPointerCapture(e.pointerId);
-    if (!hold && !drag) drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (!hold && !drag) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0 };
   };
   const onMove = (e: PointerEvent): void => {
     e.stopPropagation();
@@ -212,22 +283,26 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     // (As if one took hold of what one sees.)
     turned += (e.clientX - drag.x) * DRAG;
     tilted += (e.clientY - drag.y) * DRAG;
+    drag.far += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
     [drag.x, drag.y] = [e.clientX, e.clientY];
   };
   const onUp = (e: PointerEvent): void => {
     e.stopPropagation();
     touched.delete(e.pointerId);
-    if (drag?.id === e.pointerId) drag = null;
+    if (drag?.id !== e.pointerId) return;
+    if (drag.far < CLICK && e.type === 'pointerup' && desk?.screen.pick(rayTo(e))) stepUp();
+    drag = null;
   };
   const onClick = (e: MouseEvent): void => {
     e.stopPropagation();
     act((e.target as HTMLElement).closest('button')?.dataset.act);
-    root.focus({ preventScroll: true });
+    if (!atScreen) root.focus({ preventScroll: true });
   };
   const stop = (e: Event): void => e.stopPropagation();
 
   /** What the keys, the buttons, the pointer and a gamepad ask for. */
   const asked = (dt: number): Asks => {
+    if (atScreen) return NOTHING;
     const codes = [...held, ...touched.values()];
     const asks: Asks = { ahead: 0, right: 0, up: 0, turn: turned, tilt: tilted, brake: codes.some((code) => BRAKE.includes(code)), pull: codes.includes('KeyQ') };
     [turned, tilted] = [0, 0];
@@ -265,6 +340,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
   };
   const tell = (): void => {
     const all = Math.max(1, air);
+    const { line } = walk;
     show(airIs, line === 'hose' ? 'FROM THE HOSE' : minutesWords(walk.air));
     airBar.style.cssText = `width:${line === 'hose' ? 100 : (100 * walk.air) / all}%; background:${walk.air < LOW.air ? '#ff8a50' : '#7fd0ff'}`;
     airIs.classList.toggle('low', walk.air < LOW.air);
@@ -274,6 +350,8 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     show(speedIs, `${Math.hypot(walk.v.x, walk.v.y, walk.v.z).toFixed(1)} m/s`);
     show(offIs, line === 'free' ? `${Math.round(apart(walk.at, around.door))} m OFF` : `${Math.round(apart(walk.at, around.reel))} OF ${REACH[line]} m`);
     inButton.hidden = !atHatch(walk, around);
+    deskButton.hidden = inButton.hidden || !desk || walk.home !== null;
+    pullButton.hidden = line === 'free';
     if (walk.home?.why === 'air') warn('air', 'Your air is low: your suit flies you home.');
     else if (walk.home?.why === 'far') warn('far', 'That is as far as it goes: your suit flies you back.');
     else if (!walk.home && walk.gas <= 0) warn('gas', line === 'free' ? 'Your cylinders are empty, but for what it takes to fly home: press Esc.' : 'Your cylinders are empty. Pull yourself in with Q, or press Esc.');
@@ -301,17 +379,20 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
   host.append(root);
   root.focus({ preventScroll: true });
   requestAnimationFrame(() => { dark.style.opacity = '0'; });
-  say(START[line], 14000);
+  say(START[first], 14000);
 
   return {
     update(frame) {
       const dt = Math.min(0.1, frame);
       // (The suit is not theirs any more: the stand is gone, or the room.)
       if (suitOn() !== stand) return true;
+      if (atScreen) walk.v = { x: 0, y: 0, z: 0 };
       const there = stepWalk(walk, asked(dt), dt, around);
+      if (walk.home) letGoOfIt();
+      if (atScreen) screen.update(dt);
       if (walk.bump > 0.4) sound?.bump(walk.bump);
       sound?.tick(walk.burn ? Math.hypot(walk.burn.x, walk.burn.y, walk.burn.z) : 0);
-      setOwnWalk({ ...walk.at, yaw: walk.yaw, pitch: walk.pitch, line, burns: walk.burn !== null });
+      setOwnWalk({ ...walk.at, yaw: walk.yaw, pitch: walk.pitch, line: walk.line, burns: walk.burn !== null });
       view.tick(walk, dt);
       tell();
       if (shut !== !isHatchOpen()) {
@@ -324,6 +405,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line, air, people 
     dispose() {
       note();
       setOwnWalk(null);
+      letGoOfIt();
       if (cutterShot() === view) setCutterShot(null);
       view.dispose();
       sound?.dispose();

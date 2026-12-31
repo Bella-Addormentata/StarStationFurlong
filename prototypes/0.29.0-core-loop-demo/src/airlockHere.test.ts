@@ -9,14 +9,14 @@ const mine = vi.hoisted(() => ({ suit: null as string | null, short: false, here
 vi.mock('./suitsHere', () => ({ suitOn: () => mine.suit }));
 vi.mock('./powerState', () => ({ lowPower: () => mine.short }));
 
-import { doorsLocked, isHatchOpen, letAirIn, lockHere, pumpOut, setSuitless, tendAirlock, whyNotPumped } from './airlockHere';
+import { doorsLocked, isHatchOpen, letAirIn, lockHere, pumpOut, setOutside, setSuitless, tendAirlock, whyNotPumped } from './airlockHere';
 import { FULL } from './airlock';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { bindDoorLayoutDoc, seedDoorLayoutSingle } from './doorLayoutDoc';
 import { FURNITURE, type FurnitureItem, type Rot } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
-import { DOOR_AT } from './hatchBuild';
+import { DOOR_AT, hatchDeskOf } from './hatchBuild';
 import { hatchesOutside, tendHatchesOutside } from './hatchOutside';
 import { hatchSpot, hatches } from './hatchSpot';
 import { hatchNow } from './hatchState';
@@ -56,7 +56,7 @@ it('stays full in a big module, with a CLONE VAT, or with somebody who has no su
   expect(pumpOut(T)).toEqual({ without: ['Bo'] });
   bare.mockReturnValue([]);
   writeFurnitureItem({ id: 'vat', kind: 'clone-vat', pos: { x: 1, z: 1 }, rot: 0, movable: true });
-  expect([pumpOut(T), hatchNow('hatch').works]).toEqual(['vat', false]);
+  expect([pumpOut(T), hatchNow('hatch').never]).toEqual(['vat', 'vat']);
   writeRoomDims(2, 1);
   expect(pumpOut(T)).toBe('big');
   mine.here = false;
@@ -96,19 +96,32 @@ it('is on the hull where it is in the room, its door behind its door, but on an 
   expect(hatchSpot({ pos: south[0], rot: south[1] }).y).toBeGreaterThan(0.5);
 });
 
-it('shows on the hull whether it is open', () => {
+it('shows on the hull whether it is open, and who is outside, on a screen as well', () => {
+  const written: string[] = [];
+  const c2d = new Proxy({}, { get: (_, key) => (key === 'fillText' ? (text: string) => { written.push(text); } : () => undefined), set: () => true });
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => c2d }) });
+  setOutside(() => ['Bo']);
   FURNITURE.push(hatch);
   expect(hatches()).toContain(hatch);
   const { side } = hatchSpot(hatch);
   expect(hatchesOutside(side)).toHaveLength(0);
   const [group] = hatchesOutside();
-  const show = vi.fn();
-  group.userData.showOpen = show;
   const view = { children: [group] } as unknown as Parameters<typeof tendHatchesOutside>[0];
-  tendHatchesOutside(view);
-  expect(show).toHaveBeenLastCalledWith(false);
+  /** What is painted anew, if anything is. */
+  const says = (): string => {
+    written.length = 0;
+    tendHatchesOutside(view);
+    return written.join(' | ');
+  };
+  expect(written).toEqual(expect.arrayContaining(['100%', 'SHUT', 'OUTSIDE: BO']));
+  expect(says()).toBe('');
   pumpOut(Date.now() - 25_000);
-  tendHatchesOutside(view);
-  expect(show).toHaveBeenLastCalledWith(true);
+  expect(says()).toMatch(/OPEN TO SPACE.*0%.*LOCKED.*HATCH \| OPEN/);
+  // (Whoever is at it paints it.)
+  hatchDeskOf(group)!.isUsed = true;
+  letAirIn(Date.now() - 25_000);
+  expect(says()).toBe('');
+  hatchDeskOf(group)!.isUsed = false;
+  expect(says()).toMatch(/FULL OF AIR/);
   FURNITURE.splice(FURNITURE.indexOf(hatch), 1);
 });

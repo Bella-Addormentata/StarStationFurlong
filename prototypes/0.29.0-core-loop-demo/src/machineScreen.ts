@@ -20,36 +20,49 @@ export interface MachineScreen {
   pick(ray: THREE.Raycaster): { x: number; y: number } | null;
 }
 
+/** How big its canvas is, in what one paints on it with, and how many pixels there are to each of those. */
+export interface ScreenSize { w: number; h: number; sharp?: number }
+
+/** The glass of a screen, and what one does with it once it is on a mesh. (Its picture goes with it.) */
+export function screenGlass({ w, h, sharp = 1 }: ScreenSize): { glass: THREE.MeshBasicMaterial; on(mesh: THREE.Mesh): MachineScreen } {
+  const canvas = document.createElement('canvas');
+  canvas.width = w * sharp;
+  canvas.height = h * sharp;
+  const c2d = canvas.getContext('2d')!;
+  const map = new THREE.CanvasTexture(canvas);
+  // (A fine one would flicker from far off.)
+  map.minFilter = sharp > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.generateMipmaps = sharp > 1;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const glass = new THREE.MeshBasicMaterial({ map });
+  glass.addEventListener('dispose', () => map.dispose());
+  return {
+    glass,
+    on: (mesh) => ({
+      paint(draw) {
+        c2d.setTransform(sharp, 0, 0, sharp, 0, 0);
+        draw(c2d);
+        map.needsUpdate = true;
+      },
+      pick(ray) {
+        const uv = ray.intersectObject(mesh, false)[0]?.uv;
+        return uv ? { x: uv.x * w, y: (1 - uv.y) * h } : null;
+      },
+    }),
+  };
+}
+
 /** A screen `width` metres wide in a machine's front (−z), its middle at the
  *  point given and leaning back by `tilt`. */
 export function placeScreen({ place }: BuildCtx, width: number, x: number, y: number, z: number, tilt: number): MachineScreen {
-  const canvas = document.createElement('canvas');
-  canvas.width = SCREEN_W;
-  canvas.height = SCREEN_H;
-  const c2d = canvas.getContext('2d')!;
-  const map = new THREE.CanvasTexture(canvas);
-  map.minFilter = THREE.LinearFilter;
-  map.magFilter = THREE.LinearFilter;
-  map.generateMipmaps = false;
-  map.colorSpace = THREE.SRGBColorSpace;
-  const mesh = place(
-    new THREE.PlaneGeometry(width, (width * SCREEN_H) / SCREEN_W),
-    new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0 }),
-    x, y, z,
-  );
+  const { glass, on } = screenGlass({ w: SCREEN_W, h: SCREEN_H });
+  glass.transparent = true;
+  glass.opacity = 0;
+  const mesh = place(new THREE.PlaneGeometry(width, (width * SCREEN_H) / SCREEN_W), glass, x, y, z);
   mesh.rotation.x = tilt;
   mesh.rotation.y = Math.PI; // facing −z
-  const screen: MachineScreen = {
-    paint(draw) {
-      c2d.setTransform(1, 0, 0, 1, 0, 0);
-      draw(c2d);
-      map.needsUpdate = true;
-    },
-    pick(ray) {
-      const uv = ray.intersectObject(mesh, false)[0]?.uv;
-      return uv ? { x: uv.x * SCREEN_W, y: (1 - uv.y) * SCREEN_H } : null;
-    },
-  };
+  const screen = on(mesh);
   mesh.userData.machineScreen = screen;
   return screen;
 }

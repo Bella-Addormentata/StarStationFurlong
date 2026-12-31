@@ -11,6 +11,7 @@ import { focusRay } from './focusRay';
 import { INK } from './machineScreen';
 import { mayTakeOut } from './loadsHere';
 import { subscribePack } from './orePack';
+import { WAYS } from './screenButtons';
 import { paintSpin, recipesOf, spinButtonAt, spinButtons, spinNav, spinWords, type SpinAct, type SpinButton, type SpinTab, type SpinView } from './spinScreen';
 import { subscribeSpinning } from './spinningDoc';
 import { spinnerState } from './spinnerState';
@@ -29,7 +30,6 @@ export interface SpinningUIDeps {
 }
 
 const FLASH_S = 3;
-const NAV: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 /** Why nothing came of a press, as the screen says it. */
 export const spinRefusal = (why: NotSpun): string => ({
@@ -126,7 +126,7 @@ export function createSpinningUI({ itemId, spinner, editsRoom, find }: SpinningU
     if (document.getElementById('spacephone-container')?.classList.contains('active')) return;
     const target = e.target as HTMLElement | null;
     if (target !== capture && target !== document.body && target !== null) return;
-    if (NAV[e.key]) focus = spinNav(spinButtons(view()), focus, NAV[e.key]);
+    if (WAYS[e.key]) focus = spinNav(spinButtons(view()), focus, WAYS[e.key]);
     else if ((e.key === 'Enter' || e.key === ' ') && focus) {
       if (!e.repeat) void press(focus);
     } else return;
