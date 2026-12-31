@@ -9,7 +9,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import type { BookKind } from './bookKinds';
-import { kindOfBook, type Book } from './books';
+import { kindOfPrint, type Book } from './books';
 import { bindCratesDoc, crateOf } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
@@ -26,7 +26,7 @@ import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy <i>'].map((name) => ({ key: `${name.split(' ')[0].toLowerCase()}-key`, name }));
 const book: Book = { what: 'skill', skill: 'metalwork', vol: 2, to: 40, title: 'Hot <metal>', by: { key: 'ann-key', name: 'Ann & Co' }, cover: 'card' };
-const [hot, zinc] = [book, { ...book, title: 'Zinc', skill: 'tailoring' as const }].map(kindOfBook) as BookKind[];
+const [hot, zinc] = [book, { ...book, title: 'Zinc', skill: 'tailoring' as const }].map(kindOfPrint) as BookKind[];
 const stores = new Map<string, Map<string, string>>();
 const shelf = { id: 'shelf', kind: 'bookshelf' as const, pos: { x: 0, z: 0 }, rot: 0 as const, movable: true };
 
@@ -155,7 +155,7 @@ describe('📚 the panel at a bookshelf', () => {
   });
 
   it('📒 says all that is in a recipe book', async () => {
-    const recipes = kindOfBook({ what: 'recipes', title: 'Mine', by: ann, cover: 'card', things: [{ yarn: { cotton: 4, iron: 1, copper: 1 } }, { knit: { ...KNITS[0], name: 'A <b>', by: ann } }] }) as BookKind;
+    const recipes = kindOfPrint({ what: 'recipes', title: 'Mine', by: ann, cover: 'card', things: [{ yarn: { cotton: 4, iron: 1, copper: 1 } }, { knit: { ...KNITS[0], name: 'A <b>', by: ann } }] }) as BookKind;
     play(ann, { [recipes]: 1 });
     const { press, words, buttons } = at();
     await press(`put:${recipes}`);

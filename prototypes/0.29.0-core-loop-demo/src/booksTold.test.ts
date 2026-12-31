@@ -4,14 +4,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { PAPER, type BookKind } from './bookKinds';
-import { kindOfBook, type Book } from './books';
+import { kindOfPrint, type Book } from './books';
 import { BOOKS_KEPT, forgetBooks, tellBooksTo, tellOfBooksIn } from './booksTold';
 import { KNITS } from './knitTestKit';
 import { noOre } from './ore';
 
 const pages: Book = { what: 'skill', skill: 'assembly', vol: 1, to: 20, title: 'Screws', by: { key: 'ann-key', name: 'Ann' } };
 const [card, wool]: Book[] = [{ ...pages, cover: 'card' }, { ...pages, cover: KNITS[1] }];
-const [a, b, c] = [pages, card, wool].map(kindOfBook);
+const [a, b, c] = [pages, card, wool].map(kindOfPrint);
 let store = new Map<string, string>();
 beforeEach(() => {
   store = new Map();
@@ -38,7 +38,7 @@ it('a room is told of those that somebody brings, once, and tells others', async
 
 it('a room forgets those that are gone, where there are a great many', () => {
   const doc = new Y.Doc();
-  const all = Array.from({ length: BOOKS_KEPT + 1 }, (_, i) => kindOfBook({ ...pages, title: `N ${i}` }));
+  const all = Array.from({ length: BOOKS_KEPT + 1 }, (_, i) => kindOfPrint({ ...pages, title: `N ${i}` }));
   tellBooksTo(doc, all.slice(0, BOOKS_KEPT));
   forgetBooks(doc, [all[3]]);
   expect(doc.getMap('books').size).toBe(BOOKS_KEPT);
@@ -49,7 +49,7 @@ it('a room forgets those that are gone, where there are a great many', () => {
 
 it('a browser keeps what is in those of its pack, for a game that starts anew', async () => {
   const one = await game();
-  for (const book of [pages, card, wool]) one.kindOfBook(book);
+  for (const book of [pages, card, wool]) one.kindOfPrint(book);
   expect(one.pack.stowAll({ [b]: 2, [PAPER]: 1 })).toBe(true);
   expect(JSON.parse(store.get('ssf-books')!)).toEqual({ [b]: card });
   const next = await game();

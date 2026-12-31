@@ -12,6 +12,8 @@
  * (bookKinds.ts): the same for two copies and for no others. So a book goes into a crate as a mere name, and the record goes along
  * beside it (booksTold.ts).
  *
+ * 🖼️ A poster (posters.ts) is printed and told of in the same way, though there is nothing to bind.
+ *
  * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
  *
  * A skill is each player's own word, so nobody can prove how good an author was: a book may help to learn,
@@ -20,15 +22,18 @@
  * Pure: no DOM, no docs. Pinned by books.test.ts.
  */
 
-import { callPrint, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
+import { callPoster, callPrint, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
 import { asNamed, type Named } from './crates';
 import { hash53 } from './hash53';
 import { asKnit, type Knit } from './knit';
 import { laborMsFor } from './labor';
+import { printsIn, type OreCount } from './ore';
 import { peerName } from './peerName';
-import { colorsOf, rollOf } from './rolls';
+import { asPoster, type Poster } from './posters';
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
+import { colorsOf, rollOf } from './rolls';
 import { SKILLS, TOP, type Skill } from './skills';
+import { dyeOf } from './yarn';
 
 export type VolumeNo = 1 | 2 | 3 | 4;
 export interface Volume {
@@ -106,43 +111,61 @@ export function asBook(value: unknown): Book | null {
 
 // ── Books as goods ───────────────────────────────────────────────────────────
 
-const known = new Map<BookKind | PageKind, Book>();
+/** All that comes out of the printer with something on it. */
+export type Print = Book | Poster;
+const asPrint = (value: unknown): Print | null => asPoster(value) ?? asBook(value);
+
+const known = new Map<BookKind | PageKind, Print>();
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
-function nameFor(book: Book): BookKind | PageKind {
-  const { what, title, by, cover } = book;
-  const about = book.what === 'skill' ? [book.skill, book.vol, book.to] : [book.things];
+function nameFor(print: Print): BookKind | PageKind {
+  const { what, title, by } = print;
+  const cover = print.what === 'poster' ? undefined : print.cover;
+  const about = print.what === 'skill' ? [print.skill, print.vol, print.to] : print.what === 'recipes' ? [print.things] : [print.line, print.ink, print.look, print.picture];
   let [left, word] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])])), 16), ''];
   for (let i = 0; i < 12; i++) [left, word] = [Math.floor(left / 26), LETTERS[left % 26] + word];
   return cover ? `book${word}` : `page${word}`;
 }
 
-/** One of these, as it is counted: a book, or pages for as long as it has no cover. */
-export function kindOfBook(book: Book): BookKind | PageKind {
+/** One of these, as it is counted: a book, or pages for as long as it has no cover, as a poster never has. */
+export function kindOfPrint(print: Print): BookKind | PageKind {
   // (As everybody reads it who gets to know it.)
-  const as = asBook(book) ?? book;
+  const as = asPrint(print) ?? print;
   const kind = nameFor(as);
   if (!known.has(kind)) learn(kind, as);
   return kind;
 }
 
-function learn(kind: BookKind | PageKind, book: Book): void {
-  known.set(kind, book);
-  callPrint(kind, book.title, coverColors(book)[0]);
+function learn(kind: BookKind | PageKind, print: Print): void {
+  known.set(kind, print);
+  if (print.what === 'poster') callPoster(kind, print.title || print.line || '', dyeOf(print.ink).colors.normal);
+  else callPrint(kind, print.title, coverColors(print)[0]);
 }
 
 /** Somebody has written down that this is what is in it. Whether it is. */
-export function learnBook(kind: unknown, value: unknown): kind is BookKind | PageKind {
+export function learnPrint(kind: unknown, value: unknown): kind is BookKind | PageKind {
   if (!isBook(kind) && !isPages(kind)) return false;
   if (known.has(kind)) return true;
-  const book = asBook(value);
-  if (!book || nameFor(book) !== kind) return false;
-  learn(kind, book);
+  const print = asPrint(value);
+  if (!print || nameFor(print) !== kind) return false;
+  learn(kind, print);
   return true;
 }
 
-/** What is in one, or null for one that nobody has told this game of. */
-export const bookIn = (kind: BookKind | PageKind): Book | null => known.get(kind) ?? null;
+/** What is on one, or null for one that nobody has told this game of… */
+export const printIn = (kind: BookKind | PageKind): Print | null => known.get(kind) ?? null;
+/** …what is in one, if it is a book… */
+export function bookIn(kind: BookKind | PageKind): Book | null {
+  const print = printIn(kind);
+  return print?.what === 'poster' ? null : print;
+}
+/** …🖼️ and what is on one, if it is a poster. */
+export function posterIn(kind: BookKind | PageKind): Poster | null {
+  const print = printIn(kind);
+  return print?.what === 'poster' ? print : null;
+}
+/** 🖼️ The one among these goods, as on a wall (postersHere.ts), where there is no other; null for none, or for one that nobody has told this game of. */
+export const posterOn = (ore: OreCount | undefined): PageKind | null => (ore ? printsIn(ore).filter(isPages) : []).find((kind) => posterIn(kind) !== null) ?? null;
 
 // ── How long it takes ────────────────────────────────────────────────────────
 

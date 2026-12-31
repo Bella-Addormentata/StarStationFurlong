@@ -62,12 +62,13 @@ import { isWalkTick, ownWalk, readWalkTick, walkTick } from "./walkTick";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
+import { tendPosters } from "./postersHere";
 import { tendSewing } from "./sewingHere";
 import { bindMachiningDoc } from "./machiningDoc";
 import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
 import { settleIceFuel } from "./iceFuelHere";
@@ -3470,6 +3471,7 @@ function tellWhatIsNew(): void {
   tendSewing(beside);
   tendMachining(beside);
   tendPiles();
+  tendPosters();
   tendOwnSuit();
   tendLoads(beside);
   const news = [
@@ -12080,9 +12082,10 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-pack");
       if (view) {
         renderPackApp(view, {
-          find: (item) => world && (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item),
+          find: (item) => world && (item.kind === "knit-rug" ? spotForRug : item.kind === "poster" ? spotOnWall : spotFacingPlayer)(world, item),
           editsRoom: () => canEditRoom().ok,
           laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
+          hangsPosters: () => canEditRoom().ok,
           done: (text) => {
             putPhoneAway();
             showHint(text, 5000);

@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { isBook, isPages } from './bookKinds';
-import { aboutWords, asBook, bookIn, coverColors, helpsWords, kindOfBook, learnBook, msForThing, msToRead, paperOfBook, plainTitle, RECIPE_CARD, shortWords, type RecipeBook } from './books';
+import { aboutWords, asBook, bookIn, coverColors, helpsWords, kindOfPrint, learnPrint, msForThing, msToRead, paperOfBook, plainTitle, RECIPE_CARD, shortWords, type RecipeBook } from './books';
 import { readAt, typedOf } from './bookTexts';
 import { asCut, piecesOf, type Cut, type Shape } from './garment';
 import { blank, drawn, packStitches, startWith, type Pattern } from './knit';
@@ -50,13 +50,13 @@ describe('what is in one', () => {
 
 describe('a recipe book', () => {
   it('is one of the goods, and is known by all that is in it', () => {
-    const [pages, bound] = [kindOfBook(book()), kindOfBook(book({ cover: 'card' }))];
-    expect([isPages(pages), isBook(bound), kindOfBook(copy(book())) === pages]).toEqual([true, true, true]);
-    expect(new Set([book(), book({ title: 'B' }), book({ by: bo }), book({ things: [YARN, STARS] }), book({ things: [STARS, YARN, DRESS] }), book({ things: [YARN, { knit: { ...knit('Stars'), by: bo } }, DRESS] })].map(kindOfBook)).size).toBe(6);
+    const [pages, bound] = [kindOfPrint(book()), kindOfPrint(book({ cover: 'card' }))];
+    expect([isPages(pages), isBook(bound), kindOfPrint(copy(book())) === pages]).toEqual([true, true, true]);
+    expect(new Set([book(), book({ title: 'B' }), book({ by: bo }), book({ things: [YARN, STARS] }), book({ things: [STARS, YARN, DRESS] }), book({ things: [YARN, { knit: { ...knit('Stars'), by: bo } }, DRESS] })].map(kindOfPrint)).size).toBe(6);
     expect(bookIn(bound)).toEqual(book({ cover: 'card' }));
     // Whoever says what is in one has to be right.
     const secret = book({ title: 'Told', cover: 'card' });
-    expect([learnBook('bookaaaaaaaaaaaa', copy(secret)), learnBook(kindOfBook(secret), copy(secret))]).toEqual([false, true]);
+    expect([learnPrint('bookaaaaaaaaaaaa', copy(secret)), learnPrint(kindOfPrint(secret), copy(secret))]).toEqual([false, true]);
   });
 
   it('is read out of a record, and nothing that makes no sense', () => {

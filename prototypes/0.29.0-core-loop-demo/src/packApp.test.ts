@@ -11,7 +11,7 @@ vi.mock('./phoneKeys', () => ({ wireButtonKeys: () => undefined }));
 import { clothes, worn } from './closetHere';
 import { payIdOf, shareIdOf, tillIdOf } from './crates';
 import type { Crate, Named } from './crates';
-import { bindCratesDoc, crateOf, crates, noteCrateCount, noteFreighted, writeCrate } from './cratesDoc';
+import { bindCratesDoc, crateKind, crateOf, crates, noteCrateCount, noteFreighted, writeCrate } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { moveCargo, type FindSpot } from './cratesHere';
 import { claimDrawer, freeDrawerNear } from './drawersHere';
@@ -27,8 +27,8 @@ import { inArms, readPack, waiting } from './orePack';
 import { outRefusal } from './cratePanel';
 import { keepPackAppUp, packPageHtml, renderPackApp } from './packApp';
 import type { OwnBook, PackAppDeps, PackPage } from './packApp';
-import type { BookKind } from './bookKinds';
-import { kindOfBook, type Book } from './books';
+import type { BookKind, PageKind } from './bookKinds';
+import { kindOfPrint, type Book } from './books';
 import { rollOf } from './rolls';
 import { bindSwapsDoc, noteMade } from './swapsDoc';
 import { movePart, swapWith, swaps, type Swap } from './swapsHere';
@@ -37,14 +37,14 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true }, twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 
 describe('📖 the books on the PACK page', () => {
   const book: Book = { what: 'skill', skill: 'assembly', vol: 2, to: 45, title: 'Bolts & <nuts>', by: bo, cover: 'card' };
-  const kind = kindOfBook(book) as BookKind;
+  const kind = kindOfPrint(book) as BookKind;
   const one: OwnBook = { kind, book, part: 0, read: false, reads: false };
   const held = (over: Partial<PackPage> = {}): Partial<PackPage> => ({ pack: oreOf({ [kind]: 2, iron: 1 }), books: [one], ...over });
   it('are there to be read, with who wrote them and what they help with', () => {
@@ -391,11 +391,11 @@ describe('the page as it is on the phone', () => {
   };
   const press = (what: string) => on!({ stopPropagation() {}, target: { closest: () => ({ getAttribute: () => what }) } });
   const phone = ({ people = () => [], left = () => Infinity, spot = { x: 2, z: 2 } }: Partial<Pick<PackAppDeps, 'people' | 'left'>> & { spot?: ReturnType<FindSpot> } = {}) => {
-    vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
+    vi.stubGlobal('document', { activeElement: null, createElement: () => ({ getContext: () => null }), getElementById: (id: string) => (id === 'spacephone-container' ? { classList: { contains: (name: string) => phoneHas.has(name) } } : null) });
     const deps = {
       editsRoom: () => edits, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
-      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(), roomName: (id: string) => ({ annex: 'The Annex' })[id] ?? '', laysRugs: () => edits,
+      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(), roomName: (id: string) => ({ annex: 'The Annex' })[id] ?? '', laysRugs: () => edits, hangsPosters: () => edits,
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -414,6 +414,33 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('🖼️ hangs a poster up, takes back one that somebody took off the wall, and hangs that up again', async () => {
+    const kind = kindOfPrint({ what: 'poster', title: 'Race night', ink: 'black', look: 'plain', by: ann }) as PageKind;
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [kind]: 1 }));
+    const { deps, show } = phone();
+    show();
+    expect(reads()).toContain('YOUR POSTERS Race night by Ann HANG IT UP');
+    expect(reads()).not.toContain('◆ 1 poster');
+    await press(`hang:${kind}`);
+    const [{ id }] = crates();
+    expect([crateKind(id), crates()[0].stands, readPack()[kind] ?? 0, deps.find.mock.calls.length, String(deps.done.mock.calls[0])]).toEqual(['poster', true, 0, 1, expect.stringContaining('It hangs on the wall')]);
+    deleteFurnitureItem(id);
+    show();
+    expect(reads()).toContain('Race night by Ann It was taken off the wall here. HANG IT UP AGAIN TAKE IT');
+    await press(`rehang:${id}`);
+    expect([crates()[0].stands, deps.done.mock.calls.length]).toEqual([true, 2]);
+    deleteFurnitureItem(id);
+    show();
+    await press(`unhang:${id}`);
+    expect([readPack()[kind], crates()[0].stands]).toEqual([1, false]);
+    edits = false;
+    show();
+    expect(reads()).toContain('Posters are hung up by who may edit the room.');
+    await press(`hang:${kind}`);
+    edits = true;
+    expect([readPack()[kind], deps.done.mock.calls.length]).toEqual([1, 2]);
   });
 
   it('🛢️ puts a gas can down, and out again', async () => {

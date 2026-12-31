@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { PAPER, isBook, isPages, isPrint, printInfo } from './bookKinds';
-import { CARD, LEAST_LEVELS, VOLUMES, asBook, bookIn, helpsWords, kindOfBook, minutesWords, msToRead, msToWrite, plainTitle, volumeOf, writesTo, type SkillBook } from './books';
+import { CARD, LEAST_LEVELS, VOLUMES, asBook, bookIn, helpsWords, kindOfPrint, minutesWords, msToRead, msToWrite, plainTitle, volumeOf, writesTo, type SkillBook } from './books';
 import { asCargo, cargoInfo, cargoList, unitsWords } from './cargo';
 import { KNITS } from './knitTestKit';
 import { noMaterials } from './moduleBuild';
@@ -19,34 +19,34 @@ const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 
 describe('the name of a book', () => {
   it('is the same for all that are alike, and another one for any other', () => {
-    const pages = kindOfBook(book());
-    expect([isPages(pages), isBook(pages), isPrint(pages), kindOfBook(copy(book())) === pages]).toEqual([true, false, true, true]);
-    const bound = [book({ cover: 'card' }), book({ cover: ISLE }), book({ cover: { ...ISLE, name: 'OTHER' } })].map(kindOfBook);
+    const pages = kindOfPrint(book());
+    expect([isPages(pages), isBook(pages), isPrint(pages), kindOfPrint(copy(book())) === pages]).toEqual([true, false, true, true]);
+    const bound = [book({ cover: 'card' }), book({ cover: ISLE }), book({ cover: { ...ISLE, name: 'OTHER' } })].map(kindOfPrint);
     expect(bound.map(isBook)).toEqual([true, true, true]);
-    const others = [book({ to: 46 }), book({ vol: 1, to: 25 }), book({ title: 'Hot Metal' }), book({ skill: 'assembly' }), book({ by: { ...ann, name: 'Bo' } }), book({ by: { ...ann, key: 'bo-key' } })].map(kindOfBook);
+    const others = [book({ to: 46 }), book({ vol: 1, to: 25 }), book({ title: 'Hot Metal' }), book({ skill: 'assembly' }), book({ by: { ...ann, name: 'Bo' } }), book({ by: { ...ann, key: 'bo-key' } })].map(kindOfPrint);
     expect(new Set([pages, ...bound, ...others]).size).toBe(10);
     expect([isBook('book'), isBook('bookabcdefghijk'), isBook('bookabcdefghijkl'), isPages(PAPER), isPrint(PAPER), isMade(PAPER), isPrint(7)]).toEqual([false, false, true, false, true, true, false]);
   });
 
   it('says what is in it, to whom somebody has told that', async () => {
     const [card, wool] = [book({ cover: 'card' }), book({ cover: ISLE })];
-    const [kind, knitted] = [card, wool].map(kindOfBook);
+    const [kind, knitted] = [card, wool].map(kindOfPrint);
     expect([bookIn(kind), bookIn(knitted)]).toEqual([card, wool]);
     // Another game, which has not heard of any.
     vi.resetModules();
     const [there, kinds] = [await import('./books'), await import('./bookKinds')];
-    expect([there.bookIn(kind), kinds.printInfo(kind).name, kinds.printInfo(kindOfBook(book())).name]).toEqual([null, 'book', 'bundle of printed pages']);
+    expect([there.bookIn(kind), kinds.printInfo(kind).name, kinds.printInfo(kindOfPrint(book())).name]).toEqual([null, 'book', 'bundle of printed pages']);
     // It believes nobody who says another thing of it, or nothing sensible.
     for (const [as, value] of [[kind, copy(wool)], [kind, { ...copy(card), to: 50 }], [kind, { ...copy(card), title: 'Mine' }], [kind, null], [kind, 'x'], [PAPER, copy(card)], ['iron', copy(card)], [knitted, { ...copy(wool), cover: 'card' }]]) {
-      expect(there.learnBook(as, value)).toBe(false);
+      expect(there.learnPrint(as, value)).toBe(false);
     }
-    expect([there.learnBook(kind, copy(card)), there.learnBook(knitted, copy(wool)), there.learnBook(kind, 'x')]).toEqual([true, true, true]);
+    expect([there.learnPrint(kind, copy(card)), there.learnPrint(knitted, copy(wool)), there.learnPrint(kind, 'x')]).toEqual([true, true, true]);
     expect([there.bookIn(kind), kinds.printInfo(kind).name, kinds.printInfo(knitted).many]).toEqual([card, 'book “Hot metal”', 'books “Hot metal”']);
     expect([kinds.printInfo(kind).color, kinds.printInfo(knitted).color]).toEqual([CARD.metalwork, colorsOf(rollOf(ISLE))[0]]);
   });
 
   it('has nothing in it that means something in HTML', () => {
-    const { name, many } = printInfo(kindOfBook(book({ title: `<b>"A" & 'B'` })));
+    const { name, many } = printInfo(kindOfPrint(book({ title: `<b>"A" & 'B'` })));
     expect(name + many).not.toMatch(/[<>&"'`]/);
   });
 });
@@ -61,7 +61,7 @@ it('a record of one is only what makes sense', () => {
 });
 
 describe('a count with books in it', () => {
-  const [a, b, pages] = [book({ cover: 'card' }), book({ cover: 'card', title: 'Zinc' }), book()].map(kindOfBook);
+  const [a, b, pages] = [book({ cover: 'card' }), book({ cover: 'card', title: 'Zinc' }), book()].map(kindOfPrint);
   const some = oreOf({ iron: 2, [plain('blue')]: 1, [b]: 1, [a]: 3, [pages]: 1, [PAPER]: 4 });
   it('is one of so many units, and names them: paper first, then pages, then books', () => {
     expect([oreTotal(some), printsIn(some), printsIn(noOre(), some)]).toEqual([12, [PAPER, pages, a, b], [PAPER, pages, a, b]]);

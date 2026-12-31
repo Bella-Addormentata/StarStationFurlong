@@ -226,6 +226,9 @@ export function spotForRug(world: World, item: FurnitureItem): SpawnSpot | null 
   return findSpawnSpot(world, item, ANYWHERE, { ok: ok(half) }) ?? findSpawnSpot(world, item);
 }
 
+/** 🖼️ And for what hangs on a wall: on the one nearest to the player, in a free place there. */
+export const spotOnWall = (world: World, item: FurnitureItem): SpawnSpot | null => findSpawnSpot(world, item, [{ margin: 0 }]);
+
 /** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
 export type Sight = Readonly<Record<'eye' | 'anchor', { x: number; z: number }>>;
 /** What stands this near to the line between the two is in their way, m. */

@@ -30,7 +30,7 @@ import { change, clothes, inHand, pack, putOnFromHand, type Clothing } from './c
 import { closetPart, notOnWords } from './closetPanel';
 import type { Garment } from './garment';
 import { garmentPicture } from './garmentPicture';
-import { isRug, mayPutOut, newCrate, putOutAgain, takeBack, takeShare } from './cratesHere';
+import { isMine, isRug, mayPutOut, newCrate, putOutAgain, takeAll, takeBack, takeShare } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { AMOUNTS, amountChips, crateTitle, goesLine, moveRefusal, opensLine, outRefusal, owesLine } from './cratePanel';
 import type { Amount } from './cratePanel';
@@ -58,8 +58,11 @@ import { BAYS } from './racks';
 import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { layDown, layOutRoll, unravel } from './pilesHere';
-import { isBook, type BookKind } from './bookKinds';
-import { aboutWords, type Book } from './books';
+import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
+import type { Poster } from './posters';
+import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
+import { isBook, isPages, type BookKind, type PageKind } from './bookKinds';
+import { aboutWords, posterIn, type Book } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
 import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
@@ -124,6 +127,8 @@ export interface PackPage {
   hand: Garment | null;
   /** 📖 The books in their pack: how far they are with each, 0 to 1, and whether they have read that much of it before. */
   books: readonly OwnBook[];
+  /** 🖼️ */
+  posters: OwnPosters;
   /** 📈 How many pieces they made, of each skill, 📖 and up to which level those count twice just now. */
   pieces: Pieces;
   twice: Partial<Record<Skill, number>>;
@@ -300,10 +305,11 @@ export function packPageHtml(page: PackPage): string {
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
-    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0 && !isBook(kind)).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
+    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0 && !isBook(kind) && !page.posters.own.some((one) => one.kind === kind)).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
     yarnPart(page),
     rollPart(page),
     booksPart(page),
+    postersPart(page.posters),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
     ...page.waits.map((one) => waitCard(one, page)),
@@ -340,6 +346,8 @@ export interface PackAppDeps {
   editsRoom(): boolean;
   /** 🧶 May they lay out a rug in it? */
   laysRugs(): boolean;
+  /** 🖼️ Or hang something on its walls? */
+  hangsPosters(): boolean;
   /** A crate stands there now: put the phone away, and say this. */
   done(text: string): void;
   /** Put the phone away, and have the player pick out what to pick up, or to lift… */
@@ -399,6 +407,12 @@ function ownBooks(): OwnBook[] {
   });
 }
 
+function posters(): OwnPosters {
+  const pack = readPack();
+  const known = <T extends { kind: PageKind }>(all: readonly T[]): Array<T & { poster: Poster }> => all.flatMap((one) => { const poster = posterIn(one.kind); return poster ? [{ ...one, poster }] : []; });
+  return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters() };
+}
+
 function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
@@ -406,7 +420,7 @@ function page(): PackPage {
     pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
     pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
@@ -428,6 +442,17 @@ async function press(what: string): Promise<void> {
     if (why) refused = why === 'bare' || why === 'many' || why === 'no floor' ? outRefusal(why, verb === 'lay' ? 'roll' : verb === 'rug' ? 'rug' : 'crate') : rollRefusal(why);
     else deps.done(verb === 'lay' ? '🧶 The roll lies here now. Others go on top of it, up to ten.' : verb === 'rug' ? '🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone.'
       : '🧵 It is yarn again, in a crate beside you.');
+  }
+  else if (verb === 'hang' && isPages(of) || verb === 'rehang') {
+    if (!deps.hangsPosters()) return;
+    const why = isPages(of) ? await hangUp(of, deps.find) : await hangAgain(of, deps.find);
+    if (why) refused = hangRefusal(why);
+    else deps.done(HUNG);
+  }
+  else if (verb === 'unhang') {
+    const out = await takeAll(of, isMine);
+    if (typeof out === 'string') refused = moveRefusal(out);
+    else if (oreTotal(out.took) === 0) refused = 'Your pack is full.';
   }
   else if (what === 'pick') deps.pick();
   else if (what === 'jack') deps.jack();
