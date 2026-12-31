@@ -23,7 +23,7 @@ import {
 } from './marketRides';
 
 const MINUTE = 60_000;
-/** So long a request stands, and an offer, which the driver's game takes back then. */
+/** So long a request stands, and an offer, which the driver's game takes back then. (Until it does, one can have it.) */
 export const RIDE_STANDS_MS = 60 * MINUTE;
 export const LIFT_STANDS_MS = 10 * MINUTE;
 /** …and if that game is gone, it is over by itself so long after it was made: later than that, as clocks may differ. */
@@ -156,10 +156,10 @@ export function takeBackLift(lift: Lift): void {
 }
 const endLift = ({ entry }: Lift, state = BACK): void => tellBoard(OVER.lift, { last: entry, state, until: entry.until });
 
-/** They are there, by whichever of the two says so first: both are free for the next one. */
-export function endTogether(): void {
-  const now = Date.now();
-  const [ride, lift] = [whoComes(now) && myRide(now), comingFor(now)?.lift];
+/** They are there, says the rider, or the driver, whichever of these the player was: both are free for the next one. */
+export function endTogether(as: 'rider' | 'driver'): void {
+  const ride = as === 'rider' && whoComes() ? myRide() : null;
+  const lift = as === 'driver' ? comingFor()?.lift : null;
   if (ride) endRide(ride, DONE);
   if (lift) endLift(lift, DONE);
 }
@@ -200,6 +200,9 @@ export function tendRides(now = Date.now()): RideNews[] {
 }
 const hasListened = (now: number): boolean => now - awake.since >= ANSWER_MS;
 
+/** The offer whose answer they wait for, and since when, by this computer's clock. */
+let waits = { lift: '', since: 0 };
+
 function tendMine(now: number): RideNews[] {
   const rides = myRides(now);
   const ride = rides.pop();
@@ -215,7 +218,8 @@ function tendMine(now: number): RideNews[] {
   }
   if (answer !== 'no') {
     if (answer.comes > 0) return once('comes', answer) ? [{ what: 'comes', lift: answer }] : [];
-    if (now < ride.entry.from + ANSWER_MS || !hasListened(now)) return [];
+    if (waits.lift !== picked.lift) waits = { lift: picked.lift, since: now };
+    if (now < waits.since + ANSWER_MS || !hasListened(now)) return [];
   }
   // They can't come, or don't answer, or are BLOCKed by now: whoever else would come can say so again.
   unanswered.add(picked.lift);
@@ -245,21 +249,17 @@ function tendLifts(now: number): RideNews[] {
   const isOld = ({ lift }: Said): boolean => now >= lift.entry.from + LIFT_STANDS_MS;
   // They come for whom they said, or else for whoever picked them first.
   const said = all.find(({ lift }) => lift.comes > 0 && !isBlocked(lift.rider));
-  const on = said ?? all.filter((one) => one.isPicked && !isOver(one) && !isOld(one)).sort((one, other) => inOrder(one.ride!, other.ride!))[0];
-  // (Two computers of theirs that were out of touch may have gone with two riders, and each taken back what the other said.)
-  const was = coming;
-  const isLost = was && was.entry.id !== said?.lift.entry.id && was.entry.until > now && !isBlocked(was.rider) && lastWord(getIdentityPub(), was.entry.id)?.state !== DONE;
+  const on = said ?? all.filter((one) => one.isPicked && !isOver(one)).sort((one, other) => inOrder(one.ride!, other.ride!))[0];
+  const lost = coming && coming.entry.id !== said?.lift.entry.id ? newsOfLost(coming, now) : [];
   coming = on?.lift ?? null;
-  const lost: RideNews[] = isLost ? [{ what: 'other', lift: was, name: nameOf(was.rider) }] : [];
   return [...lost, ...all.flatMap((one): RideNews[] => {
-    const { lift, word, ride } = one;
+    const { lift, ride } = one;
     if (one === said) {
-      // (What the player's other computer goes by may be something that the rider said since.)
-      if (one.isPicked || !word || (isOpen(word) && word.rev < lift.comes)) return [];
-      const isThere = word.state === DONE;
-      endLift(lift, isThere ? DONE : BACK);
+      const news = newsBy(lift);
+      if (news.length === 0) return [];
+      endLift(lift, news[0].what === 'there' ? DONE : BACK);
       coming = null;
-      return isThere ? [{ what: 'there', name: nameOf(lift.rider) }] : [{ what: 'off', lift, name: nameOf(lift.rider) }];
+      return news;
     }
     if (one === on) {
       tellBoard(liftIn({ ...lift, comes: ride!.entry.rev }), { last: lift.entry, until: now + TOGETHER_MS });
@@ -269,6 +269,23 @@ function tendLifts(now: number): RideNews[] {
     if (on || isOver(one) || (isOld(one) && hasListened(now))) endLift(lift);
     return [];
   })];
+}
+
+/** Has the rider for whom they come ended that? */
+function newsBy(lift: Lift): RideNews[] {
+  const word = lastWord(lift.rider, lift.ride);
+  const ride = word && asRide(word);
+  // (What the player's other computer goes by may be something that the rider said since.)
+  if (!word || (ride && isPicked(lift, ride)) || (isOpen(word) && word.rev < lift.comes)) return [];
+  return [word.state === DONE ? { what: 'there', name: nameOf(lift.rider) } : { what: 'off', lift, name: nameOf(lift.rider) }];
+}
+
+/** They come for somebody no longer, by what another computer of theirs said: as the rider ended it, or for another reason.
+ *  (Two that were out of touch may have gone with two riders, and each taken back what the other one offered.) */
+function newsOfLost(lift: Lift, now: number): RideNews[] {
+  if (lift.entry.until <= now || isBlocked(lift.rider) || lastWord(getIdentityPub(), lift.entry.id)?.state === DONE) return [];
+  const news = newsBy(lift);
+  return news.length > 0 ? news : [{ what: 'other', lift, name: nameOf(lift.rider) }];
 }
 
 /** What somebody was called when they last signed something there. */
@@ -282,5 +299,6 @@ export function forgetRidesForTest(): void {
   unanswered.clear();
   awake = { since: 0, last: -Infinity };
   coming = null;
+  waits = { lift: '', since: 0 };
   [isNews, lookedAt] = [true, -Infinity];
 }

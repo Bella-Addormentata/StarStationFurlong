@@ -1,5 +1,5 @@
 /** 🚕 Five games with the market's board open, two of them one player's. In a random order their players ask for rides,
- *  offer to come, pick, call off, close the board, and lose touch with each other, and hear of it all late and out of
+ *  offer to come, pick, call off, get there, close the board, and lose touch with each other, and hear of it all late and out of
  *  order. Once they have all heard from each other, whoever is picked and says that they come does so for one rider
  *  only, and both of them know that. */
 
@@ -70,6 +70,10 @@ async function story(seed: number): Promise<string[]> {
       const lift = player.as(({ rides }) => rides.comingFor()?.lift ?? rides.myOffers()[0]);
       return !!lift && next() < 0.3 && (player.as(({ rides }) => rides.takeBackLift(lift)), true);
     },
+  };
+  acts['are there'] = (player) => {
+    const as = player.driver() ? 'rider' : player.rider() ? 'driver' : null;
+    return !!as && next() < 0.5 && (player.as(({ rides }) => rides.endTogether(as)), true);
   };
   const names = [...Object.keys(acts), 'offer', 'pick', ...Array<string>(12).fill('hear'), 'wait', 'open'];
 
@@ -143,6 +147,6 @@ describe('rides, in any order', () => {
     for (let seed = FIRST; seed < FIRST + RUNS && wrong.length === 0; seed++) wrong.push(...(await story(seed)));
     if (process.env.RIDES_RUNS) console.log(JSON.stringify(did));
     expect(wrong).toEqual([]);
-    if (RUNS >= 60) for (const what of ['ask', 'offer', 'pick', 'take back', 'not come', 'comes', 'gone', 'picked', 'off', 'together']) expect([what, did[what] ?? 0, (did[what] ?? 0) > 3]).toEqual([what, did[what] ?? 0, true]);
+    if (RUNS >= 60) for (const what of ['ask', 'offer', 'pick', 'take back', 'not come', 'comes', 'gone', 'picked', 'off', 'are there', 'there', 'together']) expect([what, did[what] ?? 0, (did[what] ?? 0) > 3]).toEqual([what, did[what] ?? 0, true]);
   }, 120_000);
 });
