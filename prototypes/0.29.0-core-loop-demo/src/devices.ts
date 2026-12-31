@@ -387,7 +387,7 @@ const inShort = (names: readonly string[]): string => (names.length > 2 ? `${nam
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'electronicsBench' | 'spinningMachine' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'lathe' | 'mill' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'electronicsBench' | 'spinningMachine' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'lathe' | 'mill' | 'suitStand' | 'airlock' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light
@@ -457,6 +457,8 @@ export interface DeviceTemplate {
   faceAngle: number;
   /** Local focus-camera eye pose (y is absolute height, x/z rotate with rot). */
   eye: { x: number; y: number; z: number };
+  /** The eye stays within the walls: nearer to the anchor where there is one in between (👩‍🚀 a SUIT STAND in a small airlock). */
+  eyeInside?: true;
   /** Local focus-camera look target. */
   anchor: { x: number; y: number; z: number };
   /** Alike from its other side: all of the above with x the other way round

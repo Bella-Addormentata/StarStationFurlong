@@ -87,7 +87,7 @@ export function turnedShape(part: TurnedPart, color: number, inner: number, leng
   const at = (i: number, r: number): THREE.Vector2 => new THREE.Vector2(((r / widest) * height) / 2, (placeAt(i) / LONG - 0.5) * length);
   const lie = (points: THREE.Vector2[], tint: number): THREE.BufferGeometry => inColor(new THREE.LatheGeometry(points, round).rotateZ(-Math.PI / 2).translate(0, height / 2, 0), tint);
   return mergeGeometries([
-    lie([new THREE.Vector2(0.0001, -length / 2), ...places.map((i) => at(i, out[i])), at(PLACES - 1, hole[PLACES - 1])], color),
+    lie([new THREE.Vector2(hole[0] > 0 ? ((hole[0] / widest) * height) / 2 : 0.0001, -length / 2), ...places.map((i) => at(i, out[i])), at(PLACES - 1, hole[PLACES - 1])], color),
     lie(places.filter((i) => hole[i] > 0).reverse().map((i) => at(i, hole[i])), inner),
   ]);
 }
@@ -106,6 +106,10 @@ function valveShape(length: number, height: number): THREE.BufferGeometry {
   ]);
 }
 
+/** ⭕ A neck ring lies flat: as wide as others are long. */
+const ringShape = (length: number, height: number): THREE.BufferGeometry =>
+  turnedShape('ring', 0xd9dee4, 0x8b95a1, height, length, 12, 28).translate(0, -length / 2, 0).rotateZ(Math.PI / 2).translate(0, height / 2, 0);
+
 /** Lying along x, standing on y = 0. Their colors are in them (gadgetSkin). */
 export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height: number) => THREE.BufferGeometry>> = {
   motor: motorShape, board: (length, height) => boardShape(length, height),
@@ -113,5 +117,6 @@ export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height:
   nozzle: (length, height) => turnedShape('nozzle', 0xc7ced6, 0x6d5a4e, length, height),
   bell: (length, height) => turnedShape('bell', 0xb98a5e, 0x5a4a42, length, height),
   cylinder: (length, height) => turnedShape('cylinder', 0x7fb7d6, 0x3a4454, length, height),
+  ring: ringShape,
 };
 export const gadgetSkin = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 });

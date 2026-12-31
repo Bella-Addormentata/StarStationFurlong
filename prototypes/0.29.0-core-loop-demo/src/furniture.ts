@@ -136,6 +136,8 @@ import { buildSewingBench } from "./sewingBuild";
 import { buildSpinningMachine } from "./spinnerBuild";
 import { buildMainEngine, buildThruster } from "./enginesBuild";
 import { buildLathe } from "./latheBuild";
+import { HATCH_W, buildHatch } from "./hatchBuild";
+import { buildSuitStand } from "./suitStandBuild";
 import { buildMill } from "./millBuild";
 import { buildFabricCutter } from "./cutterBuild";
 import { buildWorkshop } from "./workshopBuild";
@@ -252,6 +254,9 @@ export type FurnitureKind =
   // ⚙️ And metal blocks are cut by hand at these (machiningHere.ts).
   | "lathe"
   | "mill"
+  // 👩‍🚀 A space suit is put together on this one (suit.ts), and the hatch lets who is in it out (airlock.ts).
+  | "suit-stand"
+  | "airlock-hatch"
   | "knit-rug"
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
@@ -5685,6 +5690,37 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left. While the player is at work, they look down on it: machiningUI.ts.)
       eye: { x: 0.44, y: 1.85, z: -1.75 },
       anchor: { x: 0.34, y: 1.02, z: 0 },
+    },
+  },
+  // 👩‍🚀 A space suit stands on it, that players put together part by part (suitsHere.ts).
+  "suit-stand": {
+    kind: "suit-stand",
+    build: buildSuitStand,
+    footprint: { w: 2, d: 2 },
+    functions: ["suitStand"],
+    device: {
+      kind: "suitStand",
+      front: { x: 0, z: -1.5 },
+      faceAngle: 0,
+      // (Its panel is at the left.)
+      eye: { x: 0.95, y: 1.75, z: -4.1 },
+      eyeInside: true,
+      anchor: { x: 0.95, y: 1.4, z: 0 },
+    },
+  },
+  // 🚪 On an outer wall of a small module: that is an airlock then (airlockHere.ts).
+  "airlock-hatch": {
+    kind: "airlock-hatch",
+    build: buildHatch,
+    footprint: null,
+    wallMount: { halfW: HATCH_W / 2 },
+    functions: ["airlock"],
+    device: {
+      kind: "airlock",
+      front: { x: 0, z: 1.1 },
+      faceAngle: Math.PI,
+      eye: { x: -0.7, y: 1.6, z: 2.5 },
+      anchor: { x: -0.7, y: 1.3, z: 0.05 },
     },
   },
   // 🧊 …and the mill, for valves.
@@ -15315,6 +15351,16 @@ export function buildSeatList(
   return seats;
 }
 
+/** Bring the eye nearer to what it looks at until it is within the walls. */
+function keepEyeInside({ eye, anchor }: DeviceTarget): void {
+  const { halfX, halfZ } = roomHalfExtents();
+  let share = 1;
+  for (const [from, to, half] of [[anchor.x, eye.x, halfX - 0.25], [anchor.z, eye.z, halfZ - 0.25]]) {
+    if (Math.abs(to) > half && Math.abs(from) < half) share = Math.min(share, (Math.sign(to) * half - from) / (to - from));
+  }
+  eye.lerpVectors(anchor, eye, share);
+}
+
 /**
  * Derive the world-space DeviceTarget list (#33 D0 — mirrors buildSeatList:
  * same rotXZ rotation + computeFront walkable-fallback). faceAngle is TOWARD
@@ -15348,6 +15394,7 @@ export function buildDeviceList(
         item.pos.z + anchor.z,
       ),
     });
+    if (t.eyeInside) keepEyeInside(devices.at(-1)!);
   }
   return devices;
 }

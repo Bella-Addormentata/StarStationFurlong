@@ -46,7 +46,7 @@ const CODES: Record<GoodKind, string> = {
   cobalt: 'CO-ORE', gold: 'AU-ORE', willemite: 'WILLEM',
   beam: 'BEAM', plate: 'PLATE', insulation: 'INSUL', pipe: 'PIPE',
   motor: 'E-MOTOR', board: 'C-BOARD',
-  block: 'M-BLOCK', nozzle: 'NOZZLE', bell: 'E-BELL', cylinder: 'GAS-CYL', valve: 'VALVES',
+  block: 'M-BLOCK', nozzle: 'NOZZLE', bell: 'E-BELL', cylinder: 'GAS-CYL', valve: 'VALVES', ring: 'N-RING',
   hydrogen: 'H2', oxygen: 'O2', water: 'H2O', carbondioxide: 'CO2',
 };
 

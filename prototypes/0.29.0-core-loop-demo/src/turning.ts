@@ -75,6 +75,12 @@ export const TURNING: Readonly<Record<TurnedPart, readonly TurningStep[]>> = {
     { does: 'roll', name: 'ROLL THE END SHUT', how: 'The end glows. Push it in with the roller, down to the line, until it is a dome with a neck.', from: 0.45 * LONG, line: through([0, 0.88], [0.5, 0.88], [0.84, 0.27], [1, 0.27]) },
     { does: 'drill', name: 'DRILL THE NECK', how: DRILL, from: 0.66 * LONG, line: () => 0.12 },
   ],
+  // (Two grooves, for the seal and for the lock, and a thin wall: the most exact work of all of these.)
+  ring: [
+    { does: 'turn', name: 'TURN THE GROOVES', how: TURN, from: 0, line: through([0, 0.94], [0.24, 0.94], [0.3, 0.8], [0.4, 0.8], [0.46, 0.94], [0.58, 0.94], [0.64, 0.84], [0.74, 0.84], [0.8, 0.94], [1, 0.9]) },
+    { does: 'drill', name: 'DRILL IT THROUGH', how: DRILL, from: 0, line: () => 0.5 },
+    { does: 'bore', name: 'BORE IT WIDE', how: BORE, from: 0, line: through([0, 0.71], [0.7, 0.71], [0.8, 0.78], [1, 0.78]) },
+  ],
 };
 
 /** How thick the wall of a cylinder is once its end is rolled shut. */
@@ -117,7 +123,7 @@ export function readTurned(text: string, part: TurnedPart, step: number): Turned
 const FREE = 7;
 const IN_METAL = 1.1;
 /** How much of it comes off in a second, by its section: an engine bell is larger, so that takes longer. */
-const TAKES_OFF: Readonly<Record<TurnedPart, number>> = { nozzle: 0.12, cylinder: 0.12, bell: 0.075 };
+const TAKES_OFF: Readonly<Record<TurnedPart, number>> = { nozzle: 0.12, cylinder: 0.12, bell: 0.075, ring: 0.12 };
 /** The end is soft as it glows. */
 const SOFT = 2;
 /** Its tip is so wide to either side, and goes up so steeply from there. */

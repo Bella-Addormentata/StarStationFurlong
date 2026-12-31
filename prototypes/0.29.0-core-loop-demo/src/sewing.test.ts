@@ -193,7 +193,7 @@ describe('how far it is', () => {
     let stage = noStage(5);
     const did: string[] = [];
     for (let next = nextOf(sewing, stage); next; next = nextOf(sewing, stage)) {
-      did.push('cut' in next ? next.cut : next.sew.name);
+      did.push('cut' in next ? next.cut : 'sew' in next ? next.sew.name : '');
       stage = 'cut' in next ? { ...stage, cut: [...stage.cut, next.cut], edges: { ...stage.edges, [next.cut]: edge } } : { ...stage, sewn: stage.sewn + 1 };
       expect(asStage(JSON.parse(JSON.stringify(stage)), sewing)).toEqual(stage);
     }

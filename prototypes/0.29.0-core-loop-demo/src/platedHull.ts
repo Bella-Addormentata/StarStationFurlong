@@ -18,6 +18,7 @@ import { readDoorPolicy } from './doorPolicy';
 import { readDoor } from './doorsDoc';
 import { roomCupolas, roomHalfExtents } from './floorPlanDoc';
 import { buildItemGroup, type Box, type FurnitureItem } from './furniture';
+import { hatchBoxes } from './hatchSpot';
 import { exteriorItemBoxes, exteriorItems } from './hull';
 import { SURFACE_BY_EDGE, computeOctagonProfile, sectionToWorld, surfaceEdge, type OctagonProfile } from './hullSection';
 import { fittingsOf, type HullFitting } from './hullFitting';
@@ -67,7 +68,7 @@ export function ownModule(): PlatedModule {
       return used ? [{ wall, lateral }] : [];
     }),
     windows: collectWindowOpenings(),
-    mounted: exteriorItemBoxes().map(({ box }) => box),
+    mounted: [...exteriorItemBoxes().map(({ box }) => box), ...hatchBoxes()],
     outside: fittingsStanding(),
     inHand: hullBuilds().flatMap(({ record }) => inHand(record)),
   };

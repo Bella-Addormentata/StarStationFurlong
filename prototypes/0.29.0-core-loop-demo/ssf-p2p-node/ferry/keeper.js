@@ -11621,7 +11621,8 @@ ${err.toString()}`);
     { kind: "nozzle", gadget: true, icon: "\u{1F525}", one: "thruster nozzle", many: "thruster nozzles", css: "#ffb27a" },
     { kind: "bell", gadget: true, icon: "\u{1F680}", one: "engine bell", many: "engine bells", css: "#ff9a5c" },
     { kind: "cylinder", gadget: true, icon: "\u{1F6E2}\uFE0F", one: "gas cylinder", many: "gas cylinders", css: "#8fd3ff" },
-    { kind: "valve", gadget: true, icon: "\u{1F527}", one: "valve", many: "valves", css: "#ffd86b" }
+    { kind: "valve", gadget: true, icon: "\u{1F527}", one: "valve", many: "valves", css: "#ffd86b" },
+    { kind: "ring", gadget: true, icon: "\u2B55", one: "neck ring", many: "neck rings", css: "#d6c7ff" }
   ];
   var isGadget = (kind) => GADGETS.some((one) => one.kind === kind);
   var CARGO = [
@@ -11732,17 +11733,23 @@ ${err.toString()}`);
     return all2;
   }
 
+  // src/suitCut.ts
+  var SUIT_LAYERS = ["cooling", "pressure", "outer"];
+  var isSuitLayer = (value) => SUIT_LAYERS.some((one) => one === value);
+  var SUIT_PIECES = ["front", "back", "left", "right", "leftLeg", "rightLeg"];
+
   // src/garment.ts
   var EASE = 0.024;
   var MOST = { length: 10, hem: 6, sleeve: 6, cuff: 4, neck: 4, vee: 1, wide: 2, collar: 2 };
   var TRAITS = Object.keys(MOST);
-  var piecesOf = ({ sleeve, collar }) => ["front", "back", ...sleeve > 0 ? ["left", "right"] : [], ...collar > 0 ? ["collar"] : []];
+  var piecesOf = ({ sleeve, collar, suit }) => suit ? [...SUIT_PIECES] : ["front", "back", ...sleeve > 0 ? ["left", "right"] : [], ...collar > 0 ? ["collar"] : []];
   var TURN = 5;
   var TURNS = 360 / TURN;
   var MAX_CUT_NAME = 24;
   function asShape(value) {
     const of = value ?? {};
-    return TRAITS.every((trait) => Number.isInteger(of[trait]) && of[trait] >= 0 && of[trait] <= MOST[trait]) ? Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])) : null;
+    if (of.suit !== void 0 && !isSuitLayer(of.suit)) return null;
+    return TRAITS.every((trait) => Number.isInteger(of[trait]) && of[trait] >= 0 && of[trait] <= MOST[trait]) ? { ...Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])), ...of.suit && { suit: of.suit } } : null;
   }
   function asLay(value) {
     const { x, y, turn } = value ?? {};
@@ -11818,7 +11825,7 @@ ${err.toString()}`);
     const { key, name } = value ?? {};
     return typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, "Somebody") } : null;
   }
-  var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[01]$/.test(value);
+  var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[0-5]$/.test(value);
   var isTurn = (value) => Number.isSafeInteger(value) && value > 0;
   var asOpens = (value) => value === "all" ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
   var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;

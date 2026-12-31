@@ -59,7 +59,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'lazy-pool': 2000, 'classic-pool': 2000, 'infinity-pool': 2000, 'hot-tub': 3000, 'classic-hot-tub': 3000,
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
-  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'lathe': 1200, 'mill': 1000, 'ore-cutter': 8000,
+  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'lathe': 1200, 'mill': 1000, 'suit-stand': 50, 'airlock-hatch': 300, 'ore-cutter': 8000,
   // Air, with nobody to make it for (air.ts has the rest), and the lights that
   // plants make it by.
   'electrolysis-small': 250, 'electrolysis-machine': 500, 'electrolysis-full': 1000,
@@ -93,6 +93,8 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
   'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-small', 'electrolysis-machine',
   'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'plant-rack',
+  // 🚪 The air comes back into an airlock without any power, and 👩‍🚀 a suit hangs on its stand.
+  'airlock-hatch', 'suit-stand',
 ]);
 
 /** What becomes of a thing while there is too little power. */

@@ -3274,8 +3274,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // diggerAt works out what is in a mining robot's hopper by now.
       './robotDigDoc': ['diggerAt'],
       // crateOf adds up what is in a crate, and fullDrawersOf what is in the drawers under a
-      // bunk bed; isMine compares a key.
-      './cratesDoc': ['crateOf', 'fullDrawersOf'],
+      // bunk bed, and partsOn what hangs on a SUIT STAND; isMine compares a key.
+      './cratesDoc': ['crateOf', 'fullDrawersOf', 'partsOn'],
       './cratesHere': ['isMine'],
       // goesAway notes how a crate got out of a rack, in the rack's log.
       './warehouseHere': ['goesAway'],

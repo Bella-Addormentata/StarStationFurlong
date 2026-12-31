@@ -98,7 +98,7 @@ it('all of what is worked on is to be seen under the bar, in a wide window and o
       cam.position.set(eye.x, eye.y, eye.z);
       cam.lookAt(look.x, look.y, look.z);
       cam.updateMatrixWorld();
-      const on: ReadonlyArray<readonly [number, number]> = 'cut' in next ? [[0, 0], [KNIT_W, 0], [0, KNIT_H], [KNIT_W, KNIT_H]] : next.sew.holes.map(([x, y]) => [x + KNIT_W / 2, y + KNIT_H / 2] as const);
+      const on: ReadonlyArray<readonly [number, number]> = 'cut' in next ? [[0, 0], [KNIT_W, 0], [0, KNIT_H], [KNIT_W, KNIT_H]] : 'line' in next ? [] : next.sew.holes.map(([x, y]) => [x + KNIT_W / 2, y + KNIT_H / 2] as const);
       for (const [x, y] of on) {
         const at = new THREE.Vector3(MAT_AT.x - (x - KNIT_W / 2) * STITCH_AT, TOP, MAT_AT.z - (y - KNIT_H / 2) * STITCH_AT).project(cam);
         spots.push([(at.x + 1) / 2 * w, (1 - at.y) / 2 * h]);

@@ -31,15 +31,10 @@ import { ROT_WALL, exteriorItems } from "./hull";
 import { fittingsOf, furthest } from "./hullFitting";
 import { computeOctagonProfile } from "./hullSection";
 import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHull";
-import { atlasLayout, moduleOnDoor, readAtlas, tubeAnchor } from "./stationAtlas";
+import { atlasLayout, moduleOnDoor } from "./stationAtlas";
+import { atlasTubes } from "./atlasTubes";
+import { hatchesOutside, tendHatchesOutside } from "./hatchOutside";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
-import type { AtlasDoor } from "./stationAtlas";
-import {
-  buildConnectorChain,
-  buildVestibule,
-  setVestibuleOpacity,
-} from "./adapter";
-import type { VestibuleDoorId } from "./adapter";
 
 /** 🛑📐 #80 S1: draw every module in the level-3 atlas view as an OCTAGON shell
  *  (the new cross-section) instead of the flat box. Now the DEFAULT — disable
@@ -266,6 +261,8 @@ function buildGroup(): THREE.Group {
   for (const item of exteriorItems()) {
     if (ROT_WALL[item.rot] !== capOff?.end) g.add(mountedGroup(item));
   }
+  // 🚪 …and what an airlock's hatch is on the outside.
+  g.add(...hatchesOutside(capOff?.end));
 
   // 🗺️ The KNOWN STATION (#62 P5 findings): every module the atlas has seen,
   // posed by walking the connection graph with the same geometry the
@@ -353,53 +350,9 @@ function buildGroup(): THREE.Group {
       g.add(mod);
     }
 
-    // 🔗 #80: draw EVERY known connection in the atlas — the FULL ring, not
-    // just the current room's. world.ts already renders the current room's own
-    // paired-door tubes at level 3, and the reverse of one of those is the SAME
-    // physical tube, so we skip any edge touching the current room and dedupe
-    // each remaining neighbour↔neighbour link. The chain is built in the FROM
-    // module's local frame (buildConnectorChain / straight gangway fallback,
-    // at its door by the atlas, on a module of its size) and wrapped at that
-    // module's world pose.
-    const atlas = readAtlas();
-    const poseByRoom = new Map<
-      string,
-      { x: number; z: number; rotY: number }
-    >();
-    poseByRoom.set(currentRoomId, { x: 0, z: 0, rotY: 0 });
-    for (const p of poses)
-      poseByRoom.set(p.roomId, { x: p.x, z: p.z, rotY: p.rotY });
-    const drawnEdges = new Set<string>();
-    for (const [fromId, entry] of Object.entries(atlas)) {
-      const fromPose = poseByRoom.get(fromId);
-      if (!fromPose) continue; // module not placed in this layout
-      for (const [doorId, door] of Object.entries(entry.doors) as Array<
-        [VestibuleDoorId, AtlasDoor | undefined]
-      >) {
-        const toId = door?.targetRoomId;
-        if (!door || !toId || !poseByRoom.has(toId)) continue;
-        // world draws every current-room tube (and the reverse is the same one)
-        if (fromId === currentRoomId || toId === currentRoomId) continue;
-        const key = fromId < toId ? `${fromId}|${toId}` : `${toId}|${fromId}`;
-        if (drawnEdges.has(key)) continue;
-        drawnEdges.add(key);
-        const chain =
-          door.segments && door.segments.length > 0
-            ? buildConnectorChain(doorId, door.segments, tubeAnchor(entry, door))
-            : buildVestibule(doorId, tubeAnchor(entry, door));
-        // Not editable from the atlas — the bend editor targets the CURRENT
-        // room's chain, so clear the flag its click-routing keys on.
-        (chain.userData as { isConnectorChain?: boolean }).isConnectorChain =
-          false;
-        setVestibuleOpacity(chain, 1.0);
-        const wrap = new THREE.Group();
-        wrap.name = `atlasConnector-${fromId}-${doorId}`;
-        wrap.add(chain);
-        wrap.position.set(fromPose.x, 0, fromPose.z);
-        wrap.rotation.y = fromPose.rotY;
-        g.add(wrap);
-      }
-    }
+    // 🔗 #80: every known connection, not just the current room's: world.ts
+    // draws those at level 3 already.
+    g.add(...atlasTubes(currentRoomId, poses, false).map(({ tube }) => tube));
   }
 
   // 🌍 The planet is no longer hung below the station here: it sits off the
@@ -699,6 +652,7 @@ export function refreshExteriorView(): void {
 export function tickExterior(_dt: number): void {
   if (!active) return;
   bubbleReposition?.();
+  if (group) tendHatchesOutside(group);
   const off = worldRef().endCapOff?.();
   if (off?.end !== capOff?.end || off?.less !== capOff?.less) refreshExteriorView();
   // 🔧 World draws what is left of a module coming apart.

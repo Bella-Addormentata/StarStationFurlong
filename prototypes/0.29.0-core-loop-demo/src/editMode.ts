@@ -143,7 +143,7 @@ import { readShipRoute } from './shipRoute';
 import { madeOf, releaseDock, robotHome, robotsAtDock } from './robotDoc';
 import { noOre, oreTotal } from './ore';
 import { isCan, isSack, nameOf } from './crates';
-import { crateOf, fullDrawersOf } from './cratesDoc';
+import { crateOf, fullDrawersOf, partsOn } from './cratesDoc';
 import { contentsOf } from './gasCan';
 import { isMine } from './cratesHere';
 import { putAwayWords } from './drawers';
@@ -2866,6 +2866,11 @@ class RoomEditController {
     // 🧵 …or that yarn is on, or in.
     if (isLoaded(itemId)) {
       showHint("CAN'T REMOVE — there is something in this machine. Take that out first.", 3200);
+      return;
+    }
+    // 👩‍🚀 Nor a stand with parts of a space suit on it.
+    if (partsOn(itemId).size > 0) {
+      showHint("CAN'T REMOVE — there are parts of a space suit on this stand. Take them off first.", 3200);
       return;
     }
     // 🚏 Nor what the ship's route needs aboard, or flies on.

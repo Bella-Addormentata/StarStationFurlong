@@ -61,7 +61,8 @@ export function paintBench(ctx: CanvasRenderingContext2D, on: OnBench | null, li
   const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
   const fabric = on && fabricOf(on.sewing.knit);
   if (!on || !next || !fabric) return;
-  if ('cut' in next) paintCutting(ctx, on, fabric, next.cut, live && 'cut' in live ? live.cut : null);
+  // (👩‍🚀 With all its pieces cut out, something is laid into a space suit.)
+  if ('cut' in next || 'line' in next) paintCutting(ctx, on, fabric, 'cut' in next ? next.cut : null, live && 'cut' in live ? live.cut : null);
   else paintSeam(ctx, on, fabric, next.sew, live && 'through' in live ? live : { through: 0, to: null });
 }
 
@@ -195,4 +196,4 @@ function thread(ctx: CanvasRenderingContext2D, holes: readonly Spot[]): void {
 
 /** What there is to see of it, in short: it is painted again when that changes. */
 export const looksLike = (on: OnBench | null): string =>
-  (on ? `${on.sewing.at} ${on.sewing.roll} ${on.stage.cut.join()} ${on.stage.sewn} ${on.stage.cutter?.id ?? ''}` : '');
+  (on ? `${on.sewing.at} ${on.sewing.roll} ${on.stage.cut.join()} ${on.stage.lined ? 'lined' : ''} ${on.stage.sewn} ${on.stage.cutter?.id ?? ''}` : '');

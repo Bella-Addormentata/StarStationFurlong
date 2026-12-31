@@ -11,6 +11,7 @@ import type { Cut } from './garment';
 import { ARM_AT, bodyCloth, collarCloth, join, sleeveCloth, type Cloth, type Edges } from './garmentShape';
 import { KNIT_H, KNIT_W, at, isPurl, lookOf, unpackStitches, yarnNoOf, type Seen } from './knit';
 import { lookAt, looksOf } from './knitPaint';
+import { suitCloth } from './suitShape';
 
 /** A net around the y axis, for what is round on a fox. */
 function round(rings: ReadonlyArray<readonly [r: number, y: number]>, place: (x: number, y: number, z: number) => [number, number, number], n = 24): Cloth {
@@ -107,6 +108,15 @@ export function paintGarment(size: { w: number; h: number }, { cut, knit, edges 
   };
   draw(theFox(), fur);
   if (!back) for (const eye of EYES) draw(eye, 0x2a2622);
+  if (cut.shape.suit) {
+    const { torso, arms, legs } = suitCloth({ cut, edges });
+    draw(torso, null);
+    for (const [i, side] of ([-1, 1] as const).entries()) {
+      draw(hung(arms[i], side), null);
+      draw({ ...legs[i], at: legs[i].at.map((n, j) => n + [side * 0.17, -0.3, 0][j % 3]) }, null);
+    }
+    return out;
+  }
   draw(bodyCloth(cut, { knit, edges }), null);
   if (cut.shape.collar > 0) draw(collarCloth(cut), null);
   if (cut.shape.sleeve > 0) for (const side of [-1, 1] as const) draw(hung(sleeveCloth(cut, side, { knit, edges }), side), null);

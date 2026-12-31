@@ -10,7 +10,7 @@
  * Pinned by sewingHere.test.ts.
  */
 
-import { boxDown } from './benchHere';
+import { boxDown, materialsAt, putMaterials } from './benchHere';
 import { boxOf, type CrateLabel } from './crates';
 import { atOnce, crateOf, writeCrate } from './cratesDoc';
 import { inTurn, me, type FindSpot } from './cratesHere';
@@ -20,20 +20,21 @@ import { GARMENT, piecesOf, wrongIn, type Cut, type PieceId } from './garment';
 import type { Edges } from './garmentShape';
 import { lastTime, rememberHand } from './handwork';
 import { getIdentityPub } from './keypair';
-import { noMaterials } from './moduleBuild';
 import { buildRoomId } from './moduleBuildDoc';
 import { rollUp, unroll } from './pilesHere';
 import type { RollKind } from './rollKinds';
+import { knitOn } from './rolls';
 import { cutBy, garmentOf, nextOf, seamsOf, steadied, stopped, type Sewing, type Stage } from './sewing';
 import { cuttingAt, noteSewing, noteStage, sewingAt, sewings, type OnBench } from './sewingDoc';
 import { learn, skillLevel } from './skillsHere';
+import { fabricFits } from './suitLayers';
 import { strayWith } from './tools';
 import { toolsHere } from './trunksHere';
 
 /** Why nothing was begun: the room is still on its way, or is none, the bench is gone, something is on it already, the player has
- *  no such roll with them any more, or nobody knows what is on it, not all of the pieces can be cut out as they lie, or the
- *  pack can't be kept. */
-export type NotSewn = 'coming' | 'gone' | 'busy' | 'no roll' | 'crooked' | 'unsaved';
+ *  no such roll with them any more, or nobody knows what is on it, not all of the pieces can be cut out as they lie, 👩‍🚀 that layer of a space suit can't
+ *  be made of such fabric, or the pack can't be kept. */
+export type NotSewn = 'coming' | 'gone' | 'busy' | 'no roll' | 'crooked' | 'fabric' | 'unsaved';
 
 const isBench = (id: string): boolean => readAllFurniture().get(id)?.kind === 'sewing-bench';
 
@@ -44,6 +45,8 @@ export async function startSewing(bench: string, roll: RollKind, cut: Cut, now =
     if (!isBench(bench)) return 'gone';
     if (sewingAt(bench)) return 'busy';
     if (wrongIn(cut).size > 0) return 'crooked';
+    const knit = knitOn(roll);
+    if (cut.shape.suit && knit && !fabricFits(cut.shape.suit, knit)) return 'fabric';
     const why = unroll(roll, null, ({ id, label }, knit) => {
       writeCrate(id, label);
       noteSewing(bench, { by: me(), at: now, roll: id, knit, cut });
@@ -73,6 +76,26 @@ export function cutOut(bench: string, id: PieceId, edge: readonly number[]): voi
   noteStage(bench, { ...on.stage, cut: [...on.stage.cut, id], edges: { ...on.stage.edges, ...asItWas({ [id]: edge }, id) } });
 }
 
+/** Why nothing was laid into a space suit: the room is still on its way, that is not what is next, there is too little of it, or it can't
+ *  be written down. */
+export type NotLined = 'coming' | 'gone' | 'lacks' | 'unsaved';
+/** 👩‍🚀 What belongs into this layer of a space suit goes into it (suitLayers.ts): out of the room's building materials, for who may edit the
+ *  room, or out of the player's own crates here. Null once it is in there. */
+export async function lineIt(bench: string, editsRoom: () => boolean): Promise<NotLined | null> {
+  return inTurn((): NotLined | null => {
+    if (!roomStateHere()) return 'coming';
+    const on = ownAt(bench);
+    const [next, crate] = [on && nextOf(on.sewing, on.stage), on && crateOf(on.sewing.roll)];
+    const holds = crate && boxOf(crate);
+    if (!on || !next || !('line' in next) || !crate || !holds) return 'gone';
+    const box = { id: crate.id, label: { ...crate.label, holds: { ...holds, parts: next.line } } };
+    return putMaterials(box, next.line, materialsAt(editsRoom), () => {
+      writeCrate(box.id, box.label);
+      noteStage(bench, { ...on.stage, lined: true });
+    });
+  });
+}
+
 /** The next seam is sewn. With the last one it is a garment, and its box is put down. */
 export function sewSeam(bench: string, find: FindSpot): void {
   const on = ownAt(bench);
@@ -88,7 +111,8 @@ export const freeCutters = (): string[] => [...readAllFurniture()].filter(([id, 
 export function letCut(bench: string, cutter = freeCutters()[0], now = Date.now()): boolean {
   const on = ownAt(bench);
   const next = on && !on.stage.cutter && nextOf(on.sewing, on.stage);
-  if (!on || !next || !('cut' in next) || !cutter || !freeCutters().includes(cutter)) return false;
+  // (👩‍🚀 A space suit is too thick for it.)
+  if (!on || !next || !('cut' in next) || on.sewing.cut.shape.suit || !cutter || !freeCutters().includes(cutter)) return false;
   noteStage(bench, { ...on.stage, cutter: { id: cutter, at: now } });
   return true;
 }
@@ -98,10 +122,12 @@ export function stopCutter(bench: string, now = Date.now()): void {
   if (on?.stage.cutter) noteStage(bench, stopped(on.sewing, on.stage, now));
 }
 
+/** What there is of that for this one: nothing for a space suit, of which each is work by hand. */
+export const handBefore = (cut: Cut): Edges | null => (cut.shape.suit ? null : lastTime(cut));
 /** All that is left to do, just as they did it the last time. False if they never have. */
 export function asLastTime(bench: string, find: FindSpot): boolean {
   const on = ownAt(bench);
-  const edges = on && lastTime(on.sewing.cut);
+  const edges = on && handBefore(on.sewing.cut);
   if (!on || !edges || on.stage.cutter) return false;
   const { shape } = on.sewing.cut;
   const left = piecesOf(shape).filter((id) => !on.stage.cut.includes(id));
@@ -117,7 +143,7 @@ function finishTo(bench: string, { sewing }: OnBench, stage: Stage, find: FindSp
     noteStage(bench, stage);
     if (nextOf(sewing, stage)) return;
     const had = hand.get(bench);
-    if (had?.at === sewing.at && piecesOf(sewing.cut.shape).every((id) => had.edges[id])) rememberHand(sewing.cut, had.edges);
+    if (!sewing.cut.shape.suit && had?.at === sewing.at && piecesOf(sewing.cut.shape).every((id) => had.edges[id])) rememberHand(sewing.cut, had.edges);
     hand.delete(bench);
     // (What a machine has cut teaches nobody.)
     learn('tailoring', Object.keys(stage.edges).length + seamsOf(sewing.cut.shape).length, TEACHES);
@@ -139,7 +165,7 @@ function boxOut(bench: string, { sewing, stage }: OnBench, find: FindSpot): stri
   const { holds, ...plain } = crate.label;
   const roll = boxOf(crate);
   const label: CrateLabel = !roll?.goods || stage.cut.length === 0 ? crate.label
-    : nextOf(sewing, stage) ? plain : { ...plain, holds: { kind: GARMENT, parts: noMaterials(), goods: roll.goods, garment: garmentOf(sewing, stage) } };
+    : nextOf(sewing, stage) ? plain : { ...plain, holds: { kind: GARMENT, parts: roll.parts, goods: roll.goods, garment: garmentOf(sewing, stage) } };
   return boxDown(crate, label, find, () => {
     over();
     // 🧶 (What nobody has cut into is the roll that it was.)

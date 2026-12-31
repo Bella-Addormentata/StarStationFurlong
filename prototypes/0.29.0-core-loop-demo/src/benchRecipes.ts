@@ -25,6 +25,7 @@ import { MATERIALS, addMaterialsTo, anyMaterials, eachKind, noMaterials, type Bu
 import { moreOre } from './ore';
 import type { Skill } from './skills';
 import { PLAYERS_A_SLOT, SIZES, machineFor, machineName, type MachineJob, type MachineSize } from './stationMachines';
+import { isSuitGear, type SuitGear } from './suit';
 import { isMadeTool, type MadeTool } from './tools';
 
 /** The machines that something is made at. */
@@ -33,12 +34,12 @@ export const isBench = (kind: unknown): kind is BenchKind => kind === 'workbench
 
 /** What the recipes of a bench are shown by, if they are of more than one of these. */
 export const GROUPS = [
-  { group: 'store', name: 'STORAGE' }, { group: 'bench', name: 'BENCHES AND MACHINES' }, { group: 'station', name: 'AIR AND POWER' }, { group: 'ship', name: 'ENGINES AND TANKS' }, { group: 'tool', name: 'TOOLS' }, { group: 'part', name: 'PARTS' },
+  { group: 'store', name: 'STORAGE' }, { group: 'bench', name: 'BENCHES AND MACHINES' }, { group: 'station', name: 'AIR AND POWER' }, { group: 'ship', name: 'ENGINES AND TANKS' }, { group: 'suit', name: 'SPACEWALKS' }, { group: 'tool', name: 'TOOLS' }, { group: 'part', name: 'PARTS' },
 ] as const;
 export type Group = (typeof GROUPS)[number]['group'];
 
 export interface BenchRecipe {
-  makes: FurnitureKind | MadeTool | GadgetKind;
+  makes: FurnitureKind | MadeTool | GadgetKind | SuitGear;
   group: Group;
   /** What players call it, with its article. */
   name: string;
@@ -106,6 +107,11 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'thruster', group: 'ship', name: 'a thruster', icon: '🔥', does: 'Outside a module of a station, it trims the orbit and changes the altitude. It is too small to fly a ship.', needs: of(2, 1, 0, 2), also: { ...gadgets(0, 1), nozzle: 1, valve: 2 }, hours: 6, at: ['workbench'], outside: true, level: 30, teaches: 80 },
   { makes: 'main-engine', group: 'ship', name: 'a main engine', icon: '🚀', does: 'Outside a module, it flies that as a ship, if there are a fuel tank and a helm in it. Or it moves a whole station.', needs: of(4, 2, 1, 6), also: { ...gadgets(2, 2), bell: 1, valve: 4, cylinder: 1 }, hours: 12, at: ['workbench'], outside: true, level: 50, teaches: 100 },
   { makes: 'fuel-tank', group: 'ship', name: 'a fuel tank', icon: '🛢️', does: 'Hydrogen and oxygen for thrusters and engines. It stands on the floor, or hangs outside.', needs: of(2, 2, 1, 0), also: { ...gadgets(0, 0), cylinder: 2, valve: 1 }, hours: 5, at: ['workbench'], level: 20, teaches: 70 },
+  { makes: 'suit-stand', group: 'suit', name: 'a suit stand', icon: '👩‍🚀', does: 'A space suit is put together on it, part by part, and filled up for the next spacewalk.', needs: of(4, 1, 0, 2), hours: 4, at: ['workbench'], level: 10, teaches: 50 },
+  { makes: 'airlock-hatch', group: 'suit', name: 'an airlock hatch', icon: '🚪', does: 'It makes an airlock of a small module: the air is pumped out, and it opens to space. With a tether and an air hose.', needs: of(5, 6, 2, 3), also: { ...gadgets(3, 2), valve: 3 }, hours: 14, at: ['workbench'], level: 60, teaches: 100 },
+  { makes: 'helmet', group: 'suit', name: 'a space helmet', icon: '⛑️', does: 'A part of a space suit, for a SUIT STAND: with a gold visor, lamps and a radio.', needs: of(0, 2, 2, 2), also: { ...gadgets(0, 1), ring: 1 }, hours: 10, at: ['workbench'], level: 60, teaches: 100 },
+  { makes: 'life-pack', group: 'suit', name: 'a life support pack', icon: '🫁', does: 'A part of a space suit, for a SUIT STAND: a steel frame with hydrogen and oxygen in it, pumps, hoses and gauges.', needs: of(2, 1, 1, 4), also: { ...gadgets(2, 2), cylinder: 2, valve: 4 }, hours: 18, at: ['workbench'], level: 70, teaches: 100 },
+  { makes: 'thruster-pack', group: 'suit', name: 'a thruster pack', icon: '🚀', does: 'A part of a space suit, for a SUIT STAND: eight thrusters, and a hand control for each paw.', needs: of(2, 0, 0, 3), also: { ...gadgets(0, 2), nozzle: 8, valve: 8 }, hours: 24, at: ['workbench'], level: 80, teaches: 100 },
   { makes: 'driver', group: 'tool', name: 'a powered driver', icon: '⚡', does: 'A tool for the trunk: machines and robots are done a third sooner in that room.', needs: of(2, 2, 0, 3), hours: 5, at: ['workbench'], level: 30, teaches: 70 },
   { makes: 'gauge', group: 'tool', name: 'a caliper gauge', icon: '📐', does: 'A tool for the trunk: half as many machines and robots come out broken in that room.', needs: of(2, 3, 0, 0), hours: 4, at: ['workbench'], level: 20, teaches: 60 },
   { makes: 'shears', group: 'tool', name: 'a pair of shears', icon: '✂️', does: 'A tool for the trunk: whoever cuts fabric by hand in that room goes only half as far astray.', needs: of(2, 2, 0, 0), hours: 3, at: ['workbench'], level: 10, teaches: 50 },
@@ -122,7 +128,7 @@ export const hangsOutside = (kind: string): boolean => recipeFor(kind)?.outside 
 /** The same for one that is a piece of furniture once it is unpacked: which one. */
 export function pieceMade(kind: string): FurnitureKind | undefined {
   const makes = recipeFor(kind)?.makes;
-  return isMadeTool(makes) || isGadget(makes) ? undefined : makes;
+  return isMadeTool(makes) || isGadget(makes) || isSuitGear(makes) ? undefined : makes;
 }
 
 /** 🔧 The tool that it takes at this bench, or null for none. */

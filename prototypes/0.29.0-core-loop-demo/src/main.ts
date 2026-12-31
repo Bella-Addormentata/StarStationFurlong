@@ -51,6 +51,11 @@ import { bindKnittingDoc } from "./knittingDoc";
 import { bindLoadsDoc } from "./loadsDoc";
 import { tendLoads } from "./loadsHere";
 import { bindSpinningDoc } from "./spinningDoc";
+import { bindSuitDoc, setSuitWearers } from "./suitDoc";
+import { subscribeSuitOn, suitAt, suitOn, tendSuit } from "./suitsHere";
+import { missingOf } from "./suit";
+import { setSuitless, tendAirlock } from "./airlockHere";
+import { isWalkTick, ownWalk, readWalkTick, walkTick } from "./walkTick";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
@@ -3461,6 +3466,7 @@ function tellWhatIsNew(): void {
   tendSewing(beside);
   tendMachining(beside);
   tendPiles();
+  tendOwnSuit();
   tendLoads(beside);
   const news = [
     own && `🧬 ${waitsHere(own)}`,
@@ -4221,6 +4227,7 @@ async function joinRoomAtEpoch(
   bindSewingDoc(sync.doc); // ✂️ …and what lies on its sewing benches
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindMachiningDoc(sync.doc); // ⚙️ …and what is cut on its lathes and mills
+  bindSuitDoc(sync.doc); // 👩‍🚀 …and its space suits and its airlock
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
@@ -4958,6 +4965,7 @@ async function joinRoomAtEpoch(
     arms?.tend();
     showOwnPack(); // 🎒 …as our fox comes out of the clone vat
     showOwnClothes();
+    showOwnSuit();
     tendPower();
     void tendClone();
     void tendPurchases((one) => tellNews([{ says: `🧾 ${missedWords(one, knownRoomName(one.room))}` }]));
@@ -5705,6 +5713,11 @@ async function joinRoomAtEpoch(
       seenPeers.add(peerId);
       receivedTicks++;
       remoteLastSeen.set(peerId, performance.now());
+      // 👩‍🚀 Outside, in a space suit.
+      if (isWalkTick(tick.flags)) {
+        world.updateSpacewalker(peerId, readWalkTick(tick));
+        return;
+      }
       world.updateRemotePlayer(
         peerId,
         tick.x,
@@ -7982,6 +7995,8 @@ interface PlayerEntry {
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
   wears?: Garment;
+  /** 👩‍🚀 The SUIT STAND in this room whose space suit it is in (suitsHere.ts). */
+  suit?: string;
 }
 
 /** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
@@ -8010,6 +8025,45 @@ function showOwnClothes(): void {
   clothesSeen = garment;
   world.getPlayer().wearClothes(garment);
   updateLocalPlayerEntry();
+}
+
+/** 👩‍🚀 And which space suit they are in (suitsHere.ts). */
+let suitSeen: string | null = null;
+function showOwnSuit(): void {
+  const stand = world?.getPlayer().isShapeHeld() ? null : suitOn();
+  if (stand === suitSeen) return;
+  suitSeen = stand;
+  world.getPlayer().wearSuit(stand === null ? null : suitAt(stand));
+  updateLocalPlayerEntry();
+}
+/** Who of the others here is in a suit, by its stand: the lane of their ticks, and what they are called. */
+function othersInSuits(): Map<string, { lane: string; name: string }> {
+  const found = new Map<string, { lane: string; name: string }>();
+  for (const raw of (yjsSync?.doc.getMap("players").values() ?? []) as Iterable<Partial<PlayerEntry> | undefined>) {
+    const suit = raw?.lane && raw.lane !== myTickLane && world?.isPeerAround(`peer-${raw.lane}`) ? peerDress.get(raw.lane)?.suit : undefined;
+    const had = suit === undefined ? undefined : found.get(suit);
+    if (suit !== undefined && (!had || raw!.lane! < had.lane)) found.set(suit, { lane: raw!.lane!, name: String(raw!.name || "Somebody").slice(0, PLAYER_NAME_MAX_LENGTH) });
+  }
+  return found;
+}
+/** 🚪 Who of the others here has no whole suit on, by name. (Several may sit behind one name, and one that says nothing about itself has none.) */
+setSuitless(() => {
+  const names = new Set<string>();
+  for (const raw of (yjsSync?.doc.getMap("players").values() ?? []) as Iterable<Partial<PlayerEntry> | undefined>) {
+    if (!raw?.lane || raw.lane === myTickLane || !world?.isPeerAround(`peer-${raw.lane}`)) continue;
+    const suit = peerDress.get(raw.lane)?.suit;
+    if (!suit || missingOf(suitAt(suit)).length > 0) names.add(String(raw.name || "Somebody").slice(0, PLAYER_NAME_MAX_LENGTH));
+  }
+  return [...names];
+});
+/** Once a second: is it still theirs? */
+function tendOwnSuit(): void {
+  const others = suitOn() ? new Map([...othersInSuits()].map(([stand, { lane }]) => [stand, lane])) : new Map<string, string>();
+  if (tendSuit(myTickLane, others)) tellNews([{ says: "👩‍🚀 Somebody else got into that space suit in the same moment, so you are out of it again." }]);
+  showOwnSuit();
+  // 🚪 The air comes back into an airlock for whoever has none with them.
+  const bare = tendAirlock();
+  if (bare?.length) tellNews([{ says: `🚪 The air comes back into this airlock: ${bare.map((name) => name || "you").join(", ")} ${bare.length === 1 && bare[0] ? "has" : "have"} no space suit on.` }]);
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -8083,6 +8137,7 @@ function updateLocalPlayerEntry(): void {
     ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: arms.blocks } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
+    ...(suitSeen ? { suit: suitSeen } : {}),
   };
   sync.doc.transact(() => {
     players.set(id, entry);
@@ -15969,7 +16024,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
@@ -15977,6 +16032,8 @@ async function init() {
   showOwnPack();
   subscribePack(showOwnClothes);
   showOwnClothes();
+  setSuitWearers(() => new Map([...othersInSuits()].map(([stand, { name }]) => [stand, name])));
+  subscribeSuitOn(showOwnSuit);
   arms = new ArmsUI({
     world, scene, around: world.around,
     // (Not in the airlock either, where the room on screen is a stand-in.)
@@ -17397,7 +17454,8 @@ function animate() {
         seq: localSeq++,
       };
 
-      const packed = packTick(tickData);
+      const walk = ownWalk();
+      const packed = packTick(walk ? walkTick(walk, tickData.seq) : tickData);
       networkProvider.sendTick(packed);
       // 🪑 The counter a peer will see — breaks a seat clash (seatOccupancy).
       world.noteSentTickSeq(tickData.seq);
@@ -17440,7 +17498,7 @@ function animate() {
   const airlock = world.getAirlockScene();
   // 🎬 The arrival may change the camera this frame: draw the live one.
   const drawCamera = arrivalThisFrame ? window.gameRenderer.camera : camera;
-  // 🔦 At the ore cutter the picture is its drone's, out among the rocks.
+  // 🔦 At the ore cutter the picture is its drone's, out among the rocks, 👩‍🚀 and outside the airlock the player's own.
   const cutter = cutterShot();
   if (airlock) renderer.render(airlock, drawCamera);
   else if (cutter) cutter.draw(renderer, scene);

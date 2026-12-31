@@ -9,6 +9,7 @@ import { FURNITURE_DEFS } from './furniture';
 import { oreTotal } from './ore';
 import { JOBS, SIZES, machineFor } from './stationMachines';
 import { isMadeTool } from './tools';
+import { isSuitGear } from './suit';
 import { STEP_WORDS, billOf, isBuildSteps, noMaterials, totalHours, type Materials } from './moduleBuild';
 
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
@@ -18,7 +19,7 @@ describe('what is made at a bench', () => {
     expect(new Set(BENCH_RECIPES.map(({ makes }) => makes)).size).toBe(BENCH_RECIPES.length);
     for (const recipe of BENCH_RECIPES) {
       const { makes, name, at } = recipe;
-      expect([makes, isMadeTool(makes) || isGadget(makes) || !!FURNITURE_DEFS[makes], isGadget(makes) ? /^two [a-z ]+s$/.test(name) : /^an? [a-z -]+$/.test(name), at.length > 0, isGadget(makes)]).toEqual([makes, true, true, true, recipe.gives !== undefined]);
+      expect([makes, isMadeTool(makes) || isGadget(makes) || isSuitGear(makes) || !!FURNITURE_DEFS[makes], isGadget(makes) ? /^two [a-z ]+s$/.test(name) : /^an? [a-z -]+$/.test(name), at.length > 0, isGadget(makes)]).toEqual([makes, true, true, true, recipe.gives !== undefined]);
       expect(unitsOfParts(recipe.needs)).toBeGreaterThan(0);
       expect(oreTotal(allOf(recipe))).toBeLessThanOrEqual(ARMS_UNITS);
       expect([recipeFor(recipe.makes), boxedName(recipe.makes)]).toEqual([recipe, recipe.name]);
@@ -58,7 +59,7 @@ describe('what is made at a bench', () => {
   it('🔌 has motors and control boards out of a bench of their own, two at a time, for the machines that a station runs on', () => {
     expect(recipesAt('electronics-bench').map(({ makes, gives }) => [makes, gives])).toEqual([['motor', 2], ['board', 2]]);
     const takeThem = BENCH_RECIPES.filter(({ also }) => also);
-    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack', 'lathe', 'mill', 'thruster', 'main-engine', 'fuel-tank'].sort());
+    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack', 'lathe', 'mill', 'thruster', 'main-engine', 'fuel-tank', 'airlock-hatch', 'helmet', 'life-pack', 'thruster-pack'].sort());
     // Nothing that could be made before there were any takes one, or a player might not get to the first of them.
     for (const makes of ['workbench', 'workshop', 'storage-trunk', 'charging-dock', 'electronics-bench']) expect([makes, recipeFor(makes)!.also]).toEqual([makes, undefined]);
     const [small, full] = ['scrubber-small', 'scrubber-full'].map((kind) => recipeFor(kind)!);

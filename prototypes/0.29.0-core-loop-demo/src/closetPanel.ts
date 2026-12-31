@@ -45,4 +45,4 @@ export function closetPart(all: readonly Clothing[], hand: Garment | null, pictu
 }
 
 /** Why something is not on. */
-export const notOnWords = (why: NotOn): string => (why === 'clothes' ? `You have ${MAX_CLOTHES} clothes with you already. Take one into your arms and set it down first.` : staysWords(why));
+export const notOnWords = (why: NotOn): string => (why === 'suit' ? 'It is a layer of a space suit: it goes onto a SUIT STAND.' : why === 'clothes' ? `You have ${MAX_CLOTHES} clothes with you already. Take one into your arms and set it down first.` : staysWords(why));

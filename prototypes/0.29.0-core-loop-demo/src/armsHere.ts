@@ -18,7 +18,7 @@ import { managesIt, noteInStores } from './companyStores';
 import { hasArms } from './armsTab';
 import { mayOpen } from './crates';
 import type { Crate, Place } from './crates';
-import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount } from './cratesDoc';
+import { crateCountOf, crateOf, fullDrawersOf, isFullOfCrates, noteCrateCount, partsOn } from './cratesDoc';
 import { me, settleCrates } from './cratesHere';
 import type { FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -119,7 +119,7 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
   else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || spinAt(id) || knittingAt(id) || sewingAt(id) || cuttingAt(id) || metalJobAt(id)) return 'making';
-  else if (isLoaded(id)) return 'filled';
+  else if (isLoaded(id) || partsOn(id).size > 0) return 'filled';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

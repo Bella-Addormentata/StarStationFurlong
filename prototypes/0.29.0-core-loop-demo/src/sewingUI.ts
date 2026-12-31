@@ -10,13 +10,12 @@ import type { NotOn } from './closetHere';
 import { crateOf } from './cratesDoc';
 import { boxOf } from './crates';
 import type { FindSpot } from './cratesHere';
-import { readyCuts } from './cuts';
+import { readyCuts, suitCuts } from './cuts';
 import { keptCuts, subscribeCuts } from './cutsHere';
 import { FOCUS_FOV, deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { lyingAt, outlineOf, type Cut, type Garment, type Shape, type Spot } from './garment';
 import { garmentPicture } from './garmentPicture';
-import { lastTime } from './handwork';
 import { KNIT_H, KNIT_W, lookOf, type Knit } from './knit';
 import { knitPicture } from './knitPaint';
 import { PANEL_CSS, showLive } from './machinePanel';
@@ -27,8 +26,8 @@ import { createCutting, createStitching, nextOf, type Cutting, type Next, type S
 import { MAT_AT, STITCH_AT, TOP, type SewingTop } from './sewingBuild';
 import { MAT } from './sewingPaint';
 import { sewingAt, type OnBench } from './sewingDoc';
-import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
-import { sewRefusal, sewingPanelHtml, workBarHtml } from './sewingPanel';
+import { asLastTime, callOffSewing, cutOut, freeCutters, handBefore, letCut, lineIt, mayCallOffSewing, ownAt, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
+import { lineRefusal, sewRefusal, sewingPanelHtml, workBarHtml } from './sewingPanel';
 import { skillLevel } from './skillsHere';
 import { toolsHere } from './trunksHere';
 
@@ -52,7 +51,7 @@ export interface Region { x: number; y: number; w: number; h: number }
 const ALL_OF_IT: Region = { x: KNIT_W / 2, y: KNIT_H / 2, ...MAT };
 /** All of the mat while something is cut out, and the piece itself while that is sewn. */
 export function regionOf(shape: Shape, next: NonNullable<Next>): Region {
-  if ('cut' in next) return ALL_OF_IT;
+  if (!('sew' in next)) return ALL_OF_IT;
   const { w, h } = outlineOf(shape, next.sew.piece).size;
   // (A folded piece lies to the right of the middle.)
   const wide = next.sew.folded ? w / 2 : w;
@@ -87,7 +86,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
     return pictures.get(key) ?? '';
   };
   let cuts: Array<{ id: string; cut: Cut }> = [];
-  const readCuts = (): void => { cuts = [...keptCuts().map(({ id, cut }) => ({ id, cut })), ...readyCuts().map((cut, i) => ({ id: `own${i}`, cut }))]; };
+  const readCuts = (): void => { cuts = [...keptCuts().map(({ id, cut }) => ({ id, cut })), ...readyCuts().map((cut, i) => ({ id: `own${i}`, cut })), ...suitCuts().map((cut) => ({ id: `suit-${cut.shape.suit}`, cut }))]; };
 
   // ── The work ──
   /** What the hand is at: a line to cut, or a seam. */
@@ -100,7 +99,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
   };
   function takeUp(on: OnBench): void {
     const next = nextOf(on.sewing, on.stage)!;
-    const of = `${on.sewing.at} ${'cut' in next ? next.cut : next.no}`;
+    const of = `${on.sewing.at} ${'cut' in next ? next.cut : 'sew' in next ? next.no : 'line'}`;
     if (work?.of === of) return;
     work = {
       of, next,
@@ -207,7 +206,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
       top?.setHand(null);
     }
     // (All pieces are cut out from the same place.)
-    const next = on && work ? ('cut' in work.next ? 'mat' : `seam ${work.next.sew.piece}`) : 'panel';
+    const next = on && work ? ('sew' in work.next ? `seam ${work.next.sew.piece}` : 'mat') : 'panel';
     if (next !== at && panel && bar && capture) {
       // (The first time the camera may be on its way still: then it is asked again.)
       const view = on && work ? workView(window.innerWidth / Math.max(1, window.innerHeight), regionOf(on.sewing.cut.shape, work.next)) : null;
@@ -239,6 +238,9 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
     } else if (what === 'again') {
       const on = own();
       if (asLastTime(itemId, find)) noteSewn(on);
+    } else if (what === 'line') {
+      const why = await lineIt(itemId, editsRoom);
+      refused = why ? lineRefusal(why) : '';
     } else if (what === 'cutter') letCut(itemId);
     else if (what === 'hand') stopCutter(itemId);
     else if (what === 'later') deviceFocus.release();
@@ -284,7 +286,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
       showBar = showLive(bar, {
         html() {
           const on = own();
-          return on ? workBarHtml(on, { lost: work?.cutting?.lost ?? false, begun: work?.cutting?.from != null, again: lastTime(on.sewing.cut) !== null, cutter: freeCutters().length > 0, sure }) : '';
+          return on ? workBarHtml(on, { lost: work?.cutting?.lost ?? false, begun: work?.cutting?.from != null, again: handBefore(on.sewing.cut) !== null, cutter: !on.sewing.cut.shape.suit && freeCutters().length > 0, sure, refused }) : '';
         },
         press,
       });

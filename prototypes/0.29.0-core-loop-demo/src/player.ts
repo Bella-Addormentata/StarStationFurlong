@@ -69,6 +69,7 @@ import { VoxelCharacter, POSE_ROOT_Y, STAND_ROOT_Y } from "./voxelCharacter";
 import type { WorkoutPose } from "./voxelCharacter";
 import type { HeldView } from "./heldView";
 import type { PackLook } from "./backpack";
+import type { SuitOn } from "./suitBuild";
 import type { Garment } from "./garment";
 import type { SnackKind } from "./snack";
 import { WaypointReticle } from "./waypoint";
@@ -1217,6 +1218,11 @@ export class Player {
 
   public wearPack(look: PackLook | null): void {
     this.character.wearPack(look);
+  }
+
+  /** 👩‍🚀 The space suit that the fox is in from now on, or none (suitBuild.ts). */
+  public wearSuit(parts: SuitOn | null): void {
+    this.character.wearSuit(parts);
   }
 
   /** 📞 On a phone call: the fox holds a phone to its ear (callCard.ts). */

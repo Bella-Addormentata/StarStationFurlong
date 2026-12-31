@@ -57,6 +57,7 @@ import { forgetRolls, hearRollsOf, tellOfRollsIn, tellRollsTo } from './rollsDoc
 import type { RollKind } from './rollKinds';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
+import { SUIT_PARTS, partIn, type SuitPart } from './suit';
 import { isMadeTool } from './tools';
 
 /** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
@@ -321,6 +322,26 @@ export function trunkWith({ id, label, ore, stands }: Crate): string | null {
   if (!label.berth || !isMadeTool(box?.kind) || box?.broken) return null;
   const trunk = bunkOf(label.berth);
   return placedFurnitureIn(boundDoc!, trunk)?.kind === 'storage-trunk' ? trunk : null;
+}
+
+/** 👩‍🚀 What hangs on this SUIT STAND, part by part, each still in its box as far as the records go: a crate that stands nowhere, and says on which
+ *  stand it is. Of two that were hung in the same place by players who were out of touch it is the older one. */
+export function partsOn(stand: string): ReadonlyMap<SuitPart, Crate> {
+  const all = new Map<SuitPart, Crate>();
+  if (!docAlive() || placedFurnitureIn(boundDoc!, stand)?.kind !== 'suit-stand') return all;
+  for (const crate of crates()) {
+    const { id, label: { berth }, stands } = crate;
+    if (stands || !berth || !isCrate(id) || bunkOf(berth) !== stand) continue;
+    const box = boxOf(crate);
+    const part = box?.broken ? null : partIn(box);
+    if (part && !all.has(part) && berth === berthOf(stand, SUIT_PARTS.indexOf(part))) all.set(part, crate);
+  }
+  return all;
+}
+/** The stand that a crate hangs on, or null. */
+export function standWith({ id, label: { berth }, stands }: Crate): string | null {
+  const stand = !stands && berth ? bunkOf(berth) : null;
+  return stand !== null && [...partsOn(stand).values()].some((one) => one.id === id) ? stand : null;
 }
 
 /** 📮 What somebody did with a crate that was sent somewhere (freight.ts): they took it along from

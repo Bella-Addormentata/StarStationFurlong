@@ -14,6 +14,7 @@ import { asNamed, type Named } from './crates';
 import { ARM, SIDE, radiusAt } from './foxTorso';
 import { KNIT_H, KNIT_W, asKnit, type Knit } from './knit';
 import { peerName } from './peerName';
+import { SUIT_PIECES, isSuitLayer, suitEdge, type SuitLayer, type SuitPiece } from './suitCut';
 
 /** A stitch is so wide and tall on a fox, m. */
 export const STITCH = 0.04;
@@ -25,15 +26,18 @@ export const EASE = 0.024;
 /** What can be chosen, each a whole number from 0 to the most there is of it. */
 export const MOST = { length: 10, hem: 6, sleeve: 6, cuff: 4, neck: 4, vee: 1, wide: 2, collar: 2 } as const;
 export type Trait = keyof typeof MOST;
-export type Shape = Readonly<Record<Trait, number>>;
+/** (👩‍🚀 `suit`: it is that layer of a space suit, which has a shape of its own, suitCut.ts, whatever else is said here.) */
+export type Shape = Readonly<Record<Trait, number>> & { readonly suit?: SuitLayer };
 export const TRAITS = Object.keys(MOST) as Trait[];
+/** The same for all that have the same shape. */
+export const shapeKey = (shape: Shape): string => [...TRAITS.map((trait) => shape[trait]), ...(shape.suit ? [shape.suit] : [])].join('.');
 
-export type PieceId = 'front' | 'back' | 'left' | 'right' | 'collar';
-export const PIECE_NAMES: Record<PieceId, string> = { front: 'FRONT', back: 'BACK', left: 'LEFT SLEEVE', right: 'RIGHT SLEEVE', collar: 'COLLAR' };
+export type PieceId = SuitPiece | 'collar';
+export const PIECE_NAMES: Record<PieceId, string> = { front: 'FRONT', back: 'BACK', left: 'LEFT SLEEVE', right: 'RIGHT SLEEVE', collar: 'COLLAR', leftLeg: 'LEFT LEG', rightLeg: 'RIGHT LEG' };
 
 /** The pieces that it is made of. */
-export const piecesOf = ({ sleeve, collar }: Pick<Shape, 'sleeve' | 'collar'>): PieceId[] =>
-  ['front', 'back', ...(sleeve > 0 ? ['left', 'right'] as const : []), ...(collar > 0 ? ['collar'] as const : [])];
+export const piecesOf = ({ sleeve, collar, suit }: Pick<Shape, 'sleeve' | 'collar' | 'suit'>): PieceId[] =>
+  (suit ? [...SUIT_PIECES] : ['front', 'back', ...(sleeve > 0 ? ['left', 'right'] as const : []), ...(collar > 0 ? ['collar'] as const : [])]);
 
 /** Where a piece lies on the fabric: its middle, and how far it is turned, in steps of 5°. */
 export interface Lay { x: number; y: number; turn: number }
@@ -51,9 +55,10 @@ export interface Cut {
 export const MAX_CUT_NAME = 24;
 
 export function asShape(value: unknown): Shape | null {
-  const of = (value ?? {}) as Partial<Record<Trait, unknown>>;
+  const of = (value ?? {}) as Partial<Record<Trait | 'suit', unknown>>;
+  if (of.suit !== undefined && !isSuitLayer(of.suit)) return null;
   return TRAITS.every((trait) => Number.isInteger(of[trait]) && (of[trait] as number) >= 0 && (of[trait] as number) <= MOST[trait])
-    ? Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])) as unknown as Shape : null;
+    ? { ...Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])) as unknown as Shape, ...(of.suit && { suit: of.suit }) } : null;
 }
 
 function asLay(value: unknown): Lay | null {
@@ -260,13 +265,15 @@ const steps = (n: number): number[] => Array.from({ length: n }, (_, i) => i / n
 
 /** The outline of a piece around its own middle, not turned. */
 export function outlineOf(shape: Shape, id: PieceId): Outline {
-  const key = `${id}.${TRAITS.map((trait) => shape[trait]).join('.')}`;
+  const key = `${id}.${shapeKey(shape)}`;
   const had = outlines.get(key);
   if (had) return had;
   const edge = (part: EdgePart, n: number, at: (k: number) => { s: number; t: number }): Array<[EdgePart, number, number]> =>
     steps(n).map((k) => { const { s, t } = at(k); return [part, s, t]; });
   let all: Array<[EdgePart, number, number]>;
-  if (id === 'left' || id === 'right') {
+  if (shape.suit && id !== 'collar') {
+    all = suitEdge(shape.suit, id).flatMap(([part, n, at]) => edge(part, n, (k) => { const [s, t] = at(k); return { s, t }; }));
+  } else if (id === 'left' || id === 'right') {
     all = [
       ...edge('side', 16, (k) => sleeveAt(shape, 1, k)), ...edge('hem', 8, (k) => sleeveAt(shape, 1 - 2 * k, 1)), ...edge('side', 16, (k) => sleeveAt(shape, -1, 1 - k)),
     ];

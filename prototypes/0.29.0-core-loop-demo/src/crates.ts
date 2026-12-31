@@ -78,7 +78,7 @@ export interface CrateLabel {
   /** Who else may open it: 'all', or those named. */
   opens: 'all' | readonly Named[];
   /** 🗄️ Which drawer it is, for one that its owner has under a bunk bed, 🧰 or in which trunk
-   *  it is (berthOf)… */
+   *  it is, 👩‍🚀 or in which place on a SUIT STAND (berthOf)… */
   berth?: string;
   /** …and in which turn they have that: whoever claims it after the first has left it does so in
    *  the second (cratesDoc.ts turnAt). */
@@ -172,8 +172,8 @@ export const THE_ROOM: Named = { key: 'room', name: 'The room' };
  *  head. */
 export type DrawerNo = 0 | 1;
 export const DRAWERS: readonly DrawerNo[] = [0, 1];
-/** Which drawer of which bunk bed, as its owner's label says it… (🧰 A trunk has only one.) */
-export const berthOf = (bunk: string, no: DrawerNo): string => `${bunk}:${no}`;
+/** Which drawer of which bunk bed, as its owner's label says it… (🧰 A trunk has only one, 👩‍🚀 and a SUIT STAND one for each part.) */
+export const berthOf = (bunk: string, no: number): string => `${bunk}:${no}`;
 /** …which bunk bed that is, and which of its two. */
 export const bunkOf = (berth: string): string => berth.slice(0, -2);
 export const drawerNoOf = (berth: string): DrawerNo => (berth.endsWith(':0') ? 0 : 1);
@@ -251,7 +251,7 @@ function calledUpTo(most: number, value: unknown): Named | null {
   return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { key, name: peerName(name, most, 'Somebody') } : null;
 }
 
-const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[01]$/.test(value);
+const isBerth = (value: unknown): value is string => typeof value === 'string' && /^[^]{1,128}:[0-5]$/.test(value);
 const isTurn = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /** Who may open one, out of a room's record: nobody but whose it is where it doesn't say. */

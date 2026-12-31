@@ -250,7 +250,7 @@ it('🎁 has a tap on a friend’s fox open the PACK page on them, and a tap on 
   // All news of a moment is told at once, and while the title is up none: it is told only once.
   expect(from('function tendBuilds(').slice(0, 900)).toMatch(/\n    tellWhatIsNew\(\);\n    void tendMats\(\);\n    keepPackAppUp\(\);/);
   expect(from('async function tendMats(')).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n/);
-  expect(from('function tellWhatIsNew(').slice(0, 1400)).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n  const edits = canEditRoom\(\)\.ok;\n  const \[left, taken, drawer, trunk, share, pay, own, came, paid\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(edits\), tendPay\(\), tendLeft\(\), tendTanks\(edits\), tendPaid\(\)\];\n  const beside = [^\n]+\n  tendSewing\(beside\);\n  tendMachining\(beside\);\n  tendPiles\(\);\n  tendLoads\(beside\);\s+const news = \[\s+own && `🧬 \$\{waitsHere\(own\)\}`,\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\), \.\.\.tendMakes\(\), \.\.\.tendSpinning\(\), \.\.\.tendKnitting\(beside\), \.\.\.tendSkills\(\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+came && tanksNews\(came\), paid && paidNews\(paid\), \.\.\.tendAsks\(isSoldHere\)\.map\(askWords\), \.\.\.tendJobs\(\)\.map\(jobWords\), \.\.\.ridesNews\(\),\s+\.\.\.newsToTell\(\)\.map\(\(\{ text \}\) => text\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\n\}/);
+  expect(from('function tellWhatIsNew(').slice(0, 1400)).toMatch(/^[^\n]+\n  if \(document\.body\.classList\.contains\("pre-entry"\)\) return;\n  const edits = canEditRoom\(\)\.ok;\n  const \[left, taken, drawer, trunk, share, pay, own, came, paid\] = \[leftForMe\(\), tendSacks\(\), tendDrawer\(\), tendTrunks\(\), tendShare\(edits\), tendPay\(\), tendLeft\(\), tendTanks\(edits\), tendPaid\(\)\];\n  const beside = [^\n]+\n  tendSewing\(beside\);\n  tendMachining\(beside\);\n  tendPiles\(\);\n  tendOwnSuit\(\);\n  tendLoads\(beside\);\s+const news = \[\s+own && `🧬 \$\{waitsHere\(own\)\}`,\s+left\.length > 0 && leftForYou\(left, getIdentityPub\(\)\), \.\.\.tendFreight\(\)\.map\(\(one\) => freightWords\(one, getIdentityPub\(\)\)\), \.\.\.tendMakes\(\), \.\.\.tendSpinning\(\), \.\.\.tendKnitting\(beside\), \.\.\.tendSkills\(\),\s+taken\.length > 0 && takenWords\(taken\), drawer && drawerNews\(drawer\), trunk && trunkNews\(trunk\), share && shareNews\(share\), pay && `📮 \$\{restWords\(pay\)\}`,\s+came && tanksNews\(came\), paid && paidNews\(paid\), \.\.\.tendAsks\(isSoldHere\)\.map\(askWords\), \.\.\.tendJobs\(\)\.map\(jobWords\), \.\.\.ridesNews\(\),\s+\.\.\.newsToTell\(\)\.map\(\(\{ text \}\) => text\),\s+\]\.filter\(\(words\) => typeof words === "string"\);\s+tellNews\(news\.map\(\(says\) => \(\{ says \}\)\)\);\n\}/);
   expect(world).toMatch(/if \(device\.kind === "giftSack"\) \{\s+goToSack\(deviceId, this\.player\);\s+return;/);
 });
 
@@ -357,7 +357,7 @@ function follow() {
   bindCratesDoc(doc);
   const groups = new Map<string, THREE.Group>();
   const world = Object.assign(Object.create(room) as Room, {
-    furnitureBuilt: true, furnitureGroups: groups, arcadeCabinetVisuals: new Map(), cratesShown: [], cratesDrawn: new WeakSet(), around: {},
+    furnitureBuilt: true, furnitureGroups: groups, arcadeCabinetVisuals: new Map(), cratesShown: [], cratesDrawn: new WeakSet(), standsDrawn: new Map(), remotePlayers: new Map(), around: {},
     player: { onObstaclesChanged: vi.fn(), getPosition: () => ORBIT },
     isPlayerActive: () => true, hasPower: () => true, followRoomShift() {}, evictAndDefocusForItem: vi.fn(), updateNorthDoorForFireplace() {}, updateSideWallCoverage() {},
     refreshOutdoorFloor() {}, reconcileRobots() {}, computeRobotPatrol() {}, removeFurnitureVisuals: (id: string) => groups.delete(id),
@@ -552,7 +552,7 @@ describe('🧰 the room’s trunk', () => {
       trunk.traverse((part) => { if (part instanceof THREE.InstancedMesh) count = part.count; });
       return count;
     };
-    const world = { furnitureGroups: new Map([[item.id, buildItemGroup(item)]]), cratesShown: [], cratesDrawn: new WeakSet() };
+    const world = { furnitureGroups: new Map([[item.id, buildItemGroup(item)]]), cratesShown: [], cratesDrawn: new WeakSet(), standsDrawn: new Map(), remotePlayers: new Map() };
     const look = (): number => {
       room.updateCrates.call(world as never);
       return lumps(world.furnitureGroups.get(item.id)!);

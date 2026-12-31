@@ -22,13 +22,13 @@ const BED = 0.9;
 const AXIS = { y: 1.1, z: -0.05 } as const;
 const CHUCK = 0.4;
 /** Half the thickness of a block that something is made of, m: an engine bell is larger. */
-const SIZE: Readonly<Record<TurnedPart, number>> = { nozzle: 0.085, cylinder: 0.085, bell: 0.128 };
+const SIZE: Readonly<Record<TurnedPart, number>> = { nozzle: 0.085, cylinder: 0.085, bell: 0.128, ring: 0.1 };
 /** How long the chuck goes on turning for those who look on. */
 const RUNS_S = 4;
 
 const boxes = (list: readonly Box[]): THREE.BufferGeometry => mergeGeometries(list.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z)));
 const along = (radius: number, long: number, x: number, sides = 28): THREE.BufferGeometry => new THREE.CylinderGeometry(radius, radius, long, sides).rotateZ(Math.PI / 2).translate(x, 0, 0);
-const isTurned = (part: unknown): part is TurnedPart => part === 'nozzle' || part === 'bell' || part === 'cylinder';
+const isTurned = (part: unknown): part is TurnedPart => part === 'nozzle' || part === 'bell' || part === 'cylinder' || part === 'ring';
 
 export function buildLathe({ itemId, m, flat, place, attach }: BuildCtx): void {
   const green = m(0x3f6f62, 0.5, 0.25);

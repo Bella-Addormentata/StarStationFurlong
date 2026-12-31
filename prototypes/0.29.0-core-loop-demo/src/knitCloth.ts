@@ -26,8 +26,8 @@ export interface KnitCloth {
 }
 
 /** Make a material one with a knit on it, that has `own` light of its own: it often hangs or lies in the shade. 🌟 Yarn that
- *  glows has more. */
-export function knitCloth(of: THREE.MeshStandardMaterial | THREE.MeshToonMaterial, own: number): KnitCloth {
+ *  glows has more. 👩‍🚀 `coated`: one hardly sees its stitches, as on a space suit. */
+export function knitCloth(of: THREE.MeshStandardMaterial | THREE.MeshToonMaterial, own: number, coated = false): KnitCloth {
   const { canvas, map } = picture();
   /** What it gives off, where that is not all alike. */
   let light: ReturnType<typeof picture> | null = null;
@@ -43,7 +43,8 @@ export function knitCloth(of: THREE.MeshStandardMaterial | THREE.MeshToonMateria
   };
   return {
     show(knit) {
-      const [next, all, looks] = [lookOf(knit), unpackStitches(knit.stitches), looksOf(knit)];
+      const [next, all] = [lookOf(knit), unpackStitches(knit.stitches)];
+      const looks = looksOf(knit).map((look) => (coated ? { ...look, fluffy: true as const } : look));
       if (next === shown || !all) return false;
       shown = next;
       paintFabric(canvas, all, looks);

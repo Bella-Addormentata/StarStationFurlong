@@ -333,6 +333,15 @@ import { showSack } from "./sackBuild";
 import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { showTrunk } from "./trunkBuild";
+import { PART_NAMES, isSuitPart, missingOf } from "./suit";
+import { gasIn, wearerOf } from "./suitDoc";
+import { showSuitStand } from "./suitStandBuild";
+import { createSuitUI } from "./suitUI";
+import { doorsLocked } from "./airlockHere";
+import { createHatchUI } from "./hatchUI";
+import { MIDDLE, turnOf, type Other } from "./walkView";
+import type { WalkSeen, readWalkTick } from "./walkTick";
+import { lookKey, suitAt } from "./suitsHere";
 import { madeToolsIn, trunkAt } from "./trunksHere";
 import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
@@ -450,6 +459,8 @@ export interface PeerDressParts {
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
   wears?: Garment;
+  /** 👩‍🚀 The SUIT STAND whose space suit it is in (suitsHere.ts). */
+  suit?: string;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -531,6 +542,8 @@ interface RemoteAvatar {
   elevY: number;
   /** Last known 8-way facing (radians, π/4 steps). */
   heading: number;
+  /** 👩‍🚀 Where it is outside the station, as far as its ticks have said (walkTick.ts), and the `now` that is drawn; else it is in the room. */
+  walk?: Partial<WalkSeen> & { now?: Pick<WalkSeen, "x" | "y" | "z" | "yaw" | "pitch"> };
   /** 🧬 When it was last seen in a clone vat, while it is pale from that. */
   paleFrom?: number;
   /** 🏊 sender-reported swim flag (tick flags bit4) — 'swim' pose in the pool. */
@@ -561,6 +574,8 @@ interface RemoteAvatar {
   pack?: string;
   /** 🧵 What its entry says that it wears. */
   wears?: Garment;
+  /** 👩‍🚀 …and the stand of the space suit that it is in, as far as that is whole. */
+  suit?: string;
 }
 
 /** 🛑📐 #80: render each room as an OCTAGON barrel (walls + 45° roof + basement)
@@ -597,6 +612,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
+  "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
 };
 
 export class World {
@@ -5193,13 +5209,25 @@ export class World {
   private readonly shipDoors = new Map<string, string>();
   private stallShown = -1;
   private cratesDrawn = new WeakSet<THREE.Group>();
+  /** 👩‍🚀 How each SUIT STAND looks that is drawn: somebody getting into a suit changes no crate. */
+  private readonly standsDrawn = new Map<string, string>();
   private updateCrates(): void {
     const [now, said, sells, racks] = [crates(), swapsChanged(), stallChanged(), racksChanged()];
     const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown;
     [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown] = [now, said, sells, racks];
+    // (What a suit is made of may come in after somebody who is in it.)
+    if (!same && [...this.remotePlayers.keys()].some((id) => this.peerLook(id)?.suit)) this.refreshPeerLooks();
     for (const { id, kind } of FURNITURE) {
       const show = SHOWS[kind];
       const group = show && this.furnitureGroups.get(id);
+      if (kind === "suit-stand" && group) {
+        const key = `${group.uuid} ${lookKey(id)}`;
+        if (key !== this.standsDrawn.get(id)) {
+          this.standsDrawn.set(id, key);
+          show!(group, id);
+        }
+        continue;
+      }
       if (!group || (same && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
       show(group, id);
@@ -5246,6 +5274,11 @@ export class World {
     this.peerLook = look;
   }
 
+  /** Is this one of the others in the room now? */
+  public isPeerAround(id: string): boolean {
+    return this.remotePlayers.has(id);
+  }
+
   /** Dress every remote rig again: a players entry came, went or changed. */
   public refreshPeerLooks(): void {
     for (const [id, avatar] of this.remotePlayers) this.dressPeer(avatar, id);
@@ -5273,6 +5306,11 @@ export class World {
     if (dress?.wears !== avatar.wears) {
       if (JSON.stringify(dress?.wears) !== JSON.stringify(avatar.wears)) avatar.rig.wearClothes(dress?.wears ?? null);
       avatar.wears = dress?.wears;
+    }
+    const suit = dress?.suit && missingOf(suitAt(dress.suit)).length === 0 ? dress.suit : undefined;
+    if (suit !== avatar.suit) {
+      avatar.rig.wearSuit(suit ? suitAt(suit) : null);
+      avatar.suit = suit;
     }
     const pack = dress?.pack?.join() ?? "";
     if (pack !== (avatar.pack ?? "")) {
@@ -5539,6 +5577,13 @@ export class World {
     } else if (!avatar.swimming && swimming && !avatar.diving) {
       this.spawnSplash(x, POOL_WATER_Y, z, false);
     }
+    // 👩‍🚀 In from space again: it stands there at once.
+    if (avatar.walk) {
+      avatar.walk = undefined;
+      avatar.rig.burn(null);
+      avatar.rig.masterGroup.quaternion.identity();
+      avatar.rig.masterGroup.position.set(x, 0, z);
+    }
     // Store the network target; per-frame interpolation happens in
     // updateRemoteAvatars (Task 3.4 interpolation, now frame-rate-safe).
     avatar.targetX = x;
@@ -5556,6 +5601,37 @@ export class World {
     }
     avatar.seq = seq;
     this.settleSeatClash(avatar);
+  }
+
+  /** 👩‍🚀 Somebody of this room is out in space, and says where (walkTick.ts). */
+  public updateSpacewalker(id: string, seen: ReturnType<typeof readWalkTick>): void {
+    if (!this.remotePlayers.has(id)) this.updateRemotePlayer(id, seen.x, seen.z);
+    const avatar = this.remotePlayers.get(id)!;
+    avatar.walk = { ...avatar.walk, ...seen };
+    avatar.seated = avatar.moving = avatar.swimming = avatar.diving = false;
+    avatar.seatId = null;
+  }
+  /** Those who are out there now, to be drawn by whoever is too (walkView.ts). */
+  private spacewalkers(): Other[] {
+    return [...this.remotePlayers].flatMap(([id, { rig, walk }]) => (walk?.now ? [{ id, body: rig.masterGroup, at: walk.now, yaw: walk.now.yaw, pitch: walk.now.pitch, line: walk.line ?? "free" }] : []));
+  }
+  /** It floats where it is out there, turned about the middle of its torso. */
+  private floatOutside({ rig }: RemoteAvatar, walk: NonNullable<RemoteAvatar["walk"]>, factor: number): void {
+    const { x, y, z, yaw, pitch } = walk;
+    rig.masterGroup.visible = y !== undefined && yaw !== undefined;
+    if (x === undefined || z === undefined || y === undefined || yaw === undefined || pitch === undefined) return;
+    const now = (walk.now ??= { x, y, z, yaw, pitch });
+    now.x += (x - now.x) * factor;
+    now.y += (y - now.y) * factor;
+    now.z += (z - now.z) * factor;
+    now.yaw += Math.atan2(Math.sin(yaw - now.yaw), Math.cos(yaw - now.yaw)) * factor;
+    now.pitch += (pitch - now.pitch) * factor;
+    rig.masterGroup.quaternion.copy(turnOf(now));
+    rig.masterGroup.position.set(0, -MIDDLE, 0).applyQuaternion(rig.masterGroup.quaternion).add(new THREE.Vector3(now.x, now.y, now.z));
+    rig.squishTo(1, 0);
+    rig.setState("float", 0);
+    rig.update();
+    rig.burn(walk.burns ? { x: 0, y: 0, z: 1 } : null);
   }
 
   /**
@@ -5579,7 +5655,7 @@ export class World {
       ...(this.isPlayerActive()
         ? [{ rig: null as VoxelCharacter | null, x: me.position.x, y: me.position.y, z: me.position.z }]
         : []),
-      ...[...this.remotePlayers.values()].map((a) => {
+      ...[...this.remotePlayers.values()].filter((a) => !a.walk).map((a) => {
         const p = a.rig.masterGroup.position;
         return { rig: a.rig as VoxelCharacter | null, x: p.x, y: p.y, z: p.z };
       }),
@@ -5590,6 +5666,10 @@ export class World {
     this.player.squishTo(mine.width, mine.shift);
     const guests = this.vatGuests?.() ?? [];
     for (const [id, avatar] of this.remotePlayers) {
+      if (avatar.walk) {
+        this.floatOutside(avatar, avatar.walk, 1 - Math.pow(1 - 0.14, deltaTime * 60));
+        continue;
+      }
       const pos = avatar.rig.masterGroup.position;
       avatar.lastX = pos.x;
       avatar.lastZ = pos.z;
@@ -5865,6 +5945,11 @@ export class World {
   /** 🔧 Nobody goes into a module that is being taken apart, and is told so.
    *  Asked again on the way there: robots can begin on it meanwhile. */
   private refuseEntry(doorId: string): boolean {
+    // 🚪 Nor through the inner doors of an airlock that has no air.
+    if (doorsLocked()) {
+      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, at the hatch.");
+      return true;
+    }
     const apart = this.dockingSystem?.comingApart(doorId);
     if (apart) showHint(`${apart} is being taken apart: nobody goes in there now.`);
     return !!apart;
@@ -8740,6 +8825,7 @@ export class World {
         around: this.around,
         unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
           ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
+          : isSuitPart(kind) ? `👩‍🚀 The ${PART_NAMES[kind].replace(/^an? /, "")} hangs on the SUIT STAND now.`
           : isMadeTool(kind) ? `🔧 The ${boxedName(kind).replace(/^an? /, "")} is in the trunk now, for everybody who works in this room.`
           : hangsOutside(kind) ? `🚀 ${boxedName(kind).replace(/^a/, "A")} hangs on the outside of this module now, on the wall near you. The room computer's EDIT HULL shows it, and moves it.`
           : kind === "fuel-tank" ? "🛢️ A fuel tank stands here now. The room computer's EDIT HULL can hang it outside, too."
@@ -8818,6 +8904,20 @@ export class World {
         itemId: deviceId, top: metalTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
         find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
       }));
+      return;
+    }
+
+    if (device.kind === "suitStand") {
+      deviceFocus.beginFocus(this.player, device, createSuitUI({
+        itemId: deviceId, around: this.around, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
+        gotIn: () => deviceFocus.releaseThen(() => showHint("👩‍🚀 You are in the space suit now. An airlock with its hatch open takes you outside. The SUIT STAND lets you out of it again.")),
+      }));
+      return;
+    }
+
+    if (device.kind === "airlock") {
+      // 🚪 Its panel, and 👩‍🚀 what is on the other side of it.
+      deviceFocus.beginFocus(this.player, device, createHatchUI({ itemId: deviceId, roomId: World.activeRoomId(), people: () => this.spacewalkers() }));
       return;
     }
 

@@ -74,7 +74,7 @@ function choosePart({ machine, part, units, mayCut, hand }: MachiningState): str
     units > 0 && mayCut ? panelChips([panelChip('PUT THE METAL DOWN', 'down')]) : '',
   ];
 }
-const ICONS: Readonly<Record<MetalPart, string>> = { nozzle: '🔥', bell: '🚀', cylinder: '🛢️', valve: '🔧' };
+const ICONS: Readonly<Record<MetalPart, string>> = { nozzle: '🔥', bell: '🚀', cylinder: '🛢️', valve: '🔧', ring: '⭕' };
 
 /** What somebody else is at, or what can't be put down yet. */
 function onPart({ on, own, blocked, mayStop, sure }: MachiningState): string[] {
