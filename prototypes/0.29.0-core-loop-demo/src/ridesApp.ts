@@ -19,15 +19,16 @@ import {
   askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides, whoComes,
 } from './ridesHere';
 import {
-  OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
+  OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, hereWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
 } from './ridesPage';
-import { hasGate, minsThere, stopOf, stopsFrom, wayFor, type Cab } from './rideWays';
+import { hasPasses, hasPlanFor, tendGates } from './rideGates';
+import { hasGate, minsThere, stopOf, stopsFrom, wayFor, whereIs, type Cab, type Standing } from './rideWays';
 import { withStationSnapshot } from './stationDirectory';
 import type { StationRecord } from './stations';
 import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
 
 /** What main.ts knows of the player. */
-export interface RidesHere {
+export interface RidesHere extends Standing {
   /** The station that they are at, and null while they are on their way. */
   station: StationRecord | null;
   /** Around which planet they are. */
@@ -36,7 +37,7 @@ export interface RidesHere {
   ship: { room: string; name: string; tank: number; fuel: number } | null;
 }
 
-let here: () => RidesHere = () => ({ station: null, region: '', ship: null });
+let here: () => RidesHere = () => ({ roomId: '', docks: new Map(), station: null, region: '', ship: null });
 export const initRides = (reads: () => RidesHere): void => { here = reads; };
 
 /** Where they want to go, whether only friends are to come, why nothing came of the last button, what they have to say
@@ -72,6 +73,7 @@ const pageNow = (now: number): RidesPage => withStationSnapshot(() => pageOf(her
 
 function pageOf(at: RidesHere, now: number): RidesPage {
   const { station, region, ship } = at;
+  const [picked, coming] = [pickedOffer(now), comingFor(now)];
   const from = station && stopOf(station, now);
   const stops = station && from ? stopsFrom(station, now) : [];
   const duty = dutyAround();
@@ -82,10 +84,10 @@ function pageOf(at: RidesHere, now: number): RidesPage {
     now, region, board: whatBoard(), refused, sure, isFriend,
     wants: {
       from, hasGate: station !== null && hasGate(station), stops, to: stops.find((stop) => stop.at === to) ?? null, friends,
-      ride: myRide(now), picked: pickedOffer(now), offers: offersHere(now),
+      ride: myRide(now), picked, offers: offersHere(now), isAt: picked && whereIs(picked.ship.room, at),
     },
     drives: {
-      ship: mine, duty, fare: fareNow(), setsFare, ...requestsShown(asked, mine, now), coming: comingFor(now),
+      ship: mine, duty, fare: fareNow(), setsFare, ...requestsShown(asked, mine, now), coming, hasPasses: coming !== null && hasPasses(coming.lift), hasPlan: coming !== null && hasPlanFor(coming.lift),
       others: offers.filter((lift) => !asked.some(({ offered }) => offered === lift)).map((lift) => ({ lift, ride: requestOf(lift) })),
     },
   };
@@ -224,17 +226,39 @@ function minsNow({ ship }: Lift, ride: Ride, now: number): number | null | undef
   return way && minsThere(way, parked, now);
 }
 
+/** The ships that they heard of as they came for them. */
+const heardOf = new Set<string>();
+
+/** For whoever is picked up: the ship is there, or they are. */
+function tendArrival(at: RidesHere, now: number): string[] {
+  const [ride, lift] = [myRide(now), whoComes(now)];
+  if (!ride || !lift) return [];
+  if (at.station?.welcomeRoomId === ride.to.at) {
+    endTogether('rider');
+    return [`🚕 You are at ${ride.to.name}, and your ride is over. ${lift.name} hears of that.`];
+  }
+  const isAt = whereIs(lift.ship.room, at);
+  if (isAt === null || isAt === 'aboard' || heardOf.has(lift.entry.id)) return [];
+  heardOf.add(lift.entry.id);
+  return [hereWords(lift, isAt)];
+}
+
 /** Once a second (main.ts tellWhatIsNew): what is new for them, in words. */
 export function ridesNews(now = Date.now()): string[] {
-  // (Where they are matters only while they drive others.)
-  const at = dutyAround() || myOffers(now).length > 0 ? here() : null;
+  // (Where they are matters only to who uses it.)
+  const at = usesRides(now) ? here() : null;
   if (at?.ship) parked = cabNow(at, now);
-  return [...tendRides(now, (lift, ride) => minsNow(lift, ride, now)).map(rideWords), ...askedWords(tendDuty(at?.ship ? at.region : null, now))];
+  return [
+    ...tendRides(now, (lift, ride) => minsNow(lift, ride, now)).map(rideWords),
+    ...(at ? [...tendArrival(at, now), ...tendGates(at.ship && at.station, now)] : tendGates(null, now)),
+    ...askedWords(tendDuty(at?.ship ? at.region : null, now)),
+  ];
 }
 
 export function forgetRidesPageForTest(): void {
   [to, friends, refused, sure, setsFare, host] = ['', false, '', '', false, null];
   buttons = { all: '', since: -Infinity };
   [isRead, parked, goesOn] = [false, null, ''];
+  heardOf.clear();
   show = () => {};
 }

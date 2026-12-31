@@ -396,6 +396,7 @@ import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
 import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
+import { initRideGates, passFromRide } from "./rideGates";
 import { initRides, ridesNews, type RidesHere } from "./ridesApp";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
@@ -3332,6 +3333,12 @@ const hose = createHoseUI({
   link: hoseLink,
 });
 
+/** 🚕 And so has whoever is picked up by a ship, to the gates where it docks (rideGates.ts). */
+const rideLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+
 /** ⛽ And so has a ship that fills up by itself at a station of its owner's (autoRefuel.ts), to the
  *  modules there. (Not while the title is up: the player would hear nothing of it.) */
 const refuelLink = createGateLink({
@@ -4497,6 +4504,11 @@ async function joinRoomAtEpoch(
     });
     // 🚕 Rides are on it, too: who asks for one, and who offers to come.
     initRides(ridesHereNow);
+    initRideGates({
+      passTo: resolveOwnRoomAddress,
+      visit: (room, change) => (yjsSync && room.roomId === activeBootstrap?.roomId ? Promise.resolve(change(yjsSync.doc)) : rideLink.visit(room, change)),
+      playerName: getPlayerName,
+    });
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
@@ -4729,6 +4741,9 @@ async function joinRoomAtEpoch(
       // there.
       const held = heldPassFor(roomId);
       if (held) return held;
+      // 🚕 A pass that a rider gave, to a gate where they are picked up, or go to.
+      const given = passFromRide(roomId);
+      if (given) return given;
       // The build's own pass for the default station is trusted as shipped.
       return roomId === DEFAULT_STATION.welcomeRoomId ? DEFAULT_STATION.welcomeRoomLink || undefined : undefined;
     };
@@ -4904,6 +4919,7 @@ async function joinRoomAtEpoch(
   gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
   hoseLink.wake();
   refuelLink.wake();
+  rideLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5763,6 +5779,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
   hoseLink.close(); // 🛢️ …and the hose's to the tanks next door
   refuelLink.close(); // ⛽ …and the one that fills up the ship
+  rideLink.close(); // 🚕 …and the one to the gates of a ride
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).
@@ -15309,6 +15326,8 @@ function ridesHereNow(): RidesHere {
   const roomId = activeBootstrap?.roomId ?? "";
   const isTheirs = world?.dockingSystem?.isRoomOwner() === true && flightCapable(isShipReady());
   return {
+    roomId,
+    docks: docksHere(),
     station: stationNow(),
     region: planetForRoom(roomId).id,
     ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity(), fuel: readFuelLevel(shipFuelCapacity()) } : null,

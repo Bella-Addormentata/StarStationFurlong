@@ -3,68 +3,14 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { beginGames, chanceIs, endGames, pass } from './marketTestKit';
-import { Player, hear } from './rideTestKit';
+import { PLANET, Rider, appCodeOf, hear } from './rideTestKit';
 
 const MINUTE = 60_000;
-const PLANET = 'planet-sovereign';
-
-async function codeOf() {
-  const app = await import('./ridesApp');
-  const duty = await import('./taxiDuty');
-  const stations = await import('./stations');
-  const directory = await import('./stationDirectory');
-  const ways = await import('./rideWays');
-  return { app, duty, stations, directory, ways };
-}
-
-/** A player, and where they are. */
-class Rider {
-  at: string | null = 'Hub';
-  ship = false;
-  tank = 100;
-  room = 'ship';
-  region = PLANET;
-  private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof codeOf>>) {}
-
-  static async make(name: string, others: Rider[] = []): Promise<Rider> {
-    let code: Awaited<ReturnType<typeof codeOf>>;
-    const player = await Player.make(name, others.map((other) => other.player), undefined, async () => { code = await codeOf(); });
-    const one = new Rider(player, code!);
-    one.as(({ app, stations, directory }) => {
-      for (const [i, station] of ['Hub', 'Mill', 'Docks'].entries()) {
-        const welcomeRoomId = `${station}-hall`;
-        stations.registerStation({ id: `st-${station}`, name: station, planetId: PLANET, orbitSlot: i + 1, welcomeRoomId, berths: [{ roomId: welcomeRoomId, doorId: 'north', gate: 1 }] });
-      }
-      // (Another one that only its ships know: far up, where one waits for hours.)
-      stations.registerStation({ id: 'st-Far', name: 'Far', planetId: PLANET, orbitSlot: 15, welcomeRoomId: 'Far-hall', berths: [] });
-      directory.setStationDirectory(directory.directoryFromStationRecords(() => stations.listStations(), (roomId) => btoa(JSON.stringify({ roomId })), () => null));
-      app.initRides(() => ({
-        station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-${one.room}`, name: `The ${name}`, tank: one.tank, fuel: one.tank } : null,
-      }));
-    });
-    return one;
-  }
-  as<T>(what: (code: Awaited<ReturnType<typeof codeOf>>) => T): T {
-    return this.player.game.run(() => what(this.code));
-  }
-  /** What the page says… */
-  page = (): string => this.as(({ app }) => app.html()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  buttons = (): string[] => [...this.as(({ app }) => app.html()).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
-  /** …and one of its buttons, by the beginning of what it is. They look at it for a second first. */
-  async press(start: string): Promise<string> {
-    const button = this.buttons().find((what) => what.startsWith(start));
-    if (!button) throw new Error(`${this.player.name} has no button ${start}: ${this.buttons().join(' ')}`);
-    await pass(1_000);
-    this.as(({ app }) => app.press(button));
-    return this.page();
-  }
-  news = (): string[] => this.as(({ app }) => app.ridesNews());
-}
 
 let ann: Rider;
 let ben: Rider;
 let all: Rider[];
-beforeAll(async () => { await codeOf(); }, 60_000);
+beforeAll(async () => { await appCodeOf(); }, 60_000);
 beforeEach(async () => {
   beginGames();
   let n = 0;
@@ -114,9 +60,9 @@ describe('🚕 RIDES', () => {
     await ann.press('pick:');
     expect(await ann.press('yes:')).toMatch(/You said yes to Ben\. Their game answers/);
     const news = await live(6);
-    expect(news).toEqual([expect.stringMatching(/^Ben: 🚕 Ann takes your offer\./), expect.stringMatching(/^Ann: 🚕 Ben comes for you with The Ben, there at about \d\d:\d\d\.$/)]);
+    expect(news).toEqual([expect.stringMatching(/^Ben: 🚕 Ann takes your offer\./), expect.stringMatching(/^Ann: 🚕 Ben comes for you with The Ben, there at about \d\d:\d\d\.$/), 'Ben: 🚖 Ann gave you passes to Hub and Mill. Where to fly is in PLANS on your phone.']);
     expect(ann.page()).toMatch(/Ben comes for you with The Ben, there at about \d\d:\d\d\. They ask for 10 iron ore\./);
-    expect(ben.page()).toContain('Hub → Mill You come for Ann, for 10 iron ore. Fly to Hub, dock');
+    expect(ben.page()).toContain('Hub → Mill You come for Ann, for 10 iron ore. Fly to Hub, dock, and take them along. You have a pass to both stations, and');
 
     expect(await ben.press('over lift')).toContain('YES, WE ARE THERE NO');
     await ben.press('yes:over lift');
@@ -157,6 +103,33 @@ describe('🚕 RIDES', () => {
     expect(await live(6)).toEqual(['Ann: 🚕 Ben can\'t come for you after all. Others can offer again.']);
     expect(ann.page()).toContain('Nobody has offered to come yet.');
     expect(await ann.press('back')).toContain('Where to?');
+  });
+
+  it('tells who waits that the ship is there, once, and is over as soon as they are where they go', async () => {
+    await ben.press('duty');
+    await asks();
+    await live();
+    await ben.press('offer:');
+    await live();
+    // (A ship that is there already, of somebody who isn't picked yet, is no news.)
+    ann.docks.set('Ben-ship', [{ gate: 2 }]);
+    expect(await live()).toEqual([]);
+    ann.docks.clear();
+    await ann.press('pick:');
+    expect(ann.page()).toContain('YES');
+    await ann.press('yes:');
+    await live(8);
+    expect(ann.page()).toMatch(/Ben comes for you with The Ben, there at/);
+    ann.docks.set('Ben-ship', [{ gate: 2 }]);
+    expect(await live()).toEqual(['Ann: 🚕 Ben is here: The Ben is docked at gate 2. Go aboard.']);
+    expect(ann.page()).toContain('Ben is here: The Ben is docked at gate 2. Go aboard. They ask');
+    // She goes, and they fly.
+    [ann.roomId, ann.at, ann.docks] = ['Ben-ship', null, new Map()];
+    expect(ann.page()).toContain('You are aboard The Ben, with Ben.');
+    expect(await live()).toEqual([]);
+    [ann.roomId, ann.at] = ['Mill-hall', 'Mill'];
+    expect(await live(6)).toEqual(['Ann: 🚕 You are at Mill, and your ride is over. Ben hears of that.', 'Ben: 🚕 Ann says that your ride is over: you are there.']);
+    expect([ann.player.ride(), ben.player.rider()]).toEqual([null, null]);
   });
 
   it('is not called off with TAKE IT BACK in the moment in which somebody says that they come', async () => {

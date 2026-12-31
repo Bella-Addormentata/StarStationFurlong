@@ -1,6 +1,7 @@
 /** Players who ask for rides and offer them, each with a game of their own on the market's board: for ridesHere.test.ts
  *  and ridesRandom.test.ts. */
 
+import * as Y from 'yjs';
 import type { Fare, Lift, Ride, Stop, Trip } from './marketRides';
 import { Game, allHear, pass } from './marketTestKit';
 import type { MinsNow, RideNews } from './ridesHere';
@@ -91,3 +92,86 @@ const words = (news: RideNews): string => {
   if (!('name' in news)) return `${news.lift.name} ${news.what === 'offer' ? 'offers' : 'comes'}`;
   return `${news.name} ${{ gone: 'doesn\'t come', picked: 'picked them', off: 'called it off', other: 'is off by another computer', late: 'can\'t be reached in time', there: 'says they are there' }[news.what]}`;
 };
+
+// ── With a phone ─────────────────────────────────────────────────────────────
+
+/** What a player's phone has of it, beside that. */
+export async function appCodeOf() {
+  const app = await import('./ridesApp');
+  const duty = await import('./taxiDuty');
+  const stations = await import('./stations');
+  const directory = await import('./stationDirectory');
+  const ways = await import('./rideWays');
+  const gates = await import('./rideGates');
+  const plans = await import('./flightPlan');
+  const travel = await import('./travelHere');
+  const identity = await import('./identity');
+  return { app, duty, stations, directory, ways, gates, plans, travel, identity };
+}
+
+/** A pass to the module of that name, as the game gives them: with its key, and a computer that holds it. */
+export const passTo = (roomId: string): string => btoa(JSON.stringify({ v: 2, roomId, roomKeyB64: btoa(roomId.padEnd(32, '.').slice(0, 32)), memberHints: [{ irohNodeId: 'ab'.repeat(32), irohRelayUrls: ['https://relay.example./'], irohDirectAddrs: [], wtUrl: '' }] }));
+
+/** A module with one gate, as its own record has it. */
+export function gateRoom(owner: string, gateAccess = 'open'): Y.Doc {
+  const doc = new Y.Doc();
+  doc.getMap('roomInfo').set('owner', owner);
+  doc.getMap('doorLayout').set('north', { id: 'north', wall: 'y-', lateral: 0, placed: true });
+  doc.getMap('doorPolicy').set('north', { passage: 'public', construction: 'owner', adapter: true, gate: 1, gateAccess });
+  return doc;
+}
+
+/** A player, and where they are. */
+export class Rider {
+  at: string | null = 'Hub';
+  ship = false;
+  tank = 100;
+  room = 'ship';
+  region = PLANET;
+  roomId = 'Hub-hall';
+  docks = new Map<string, { gate?: number }[]>();
+  /** They hold passes to the stations of these names. */
+  readonly holds = new Set(['Hub', 'Mill', 'Docks']);
+  /** Modules that answer when somebody goes there, by their rooms. */
+  readonly modules = new Map<string, Y.Doc>();
+  visits = 0;
+  private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof appCodeOf>>) {}
+
+  static async make(name: string, others: Rider[] = []): Promise<Rider> {
+    let code: Awaited<ReturnType<typeof appCodeOf>>;
+    const player = await Player.make(name, others.map((other) => other.player), undefined, async () => { code = await appCodeOf(); });
+    const one = new Rider(player, code!);
+    one.as(({ app, stations, directory, gates }) => {
+      for (const [i, station] of ['Hub', 'Mill', 'Docks'].entries()) {
+        const welcomeRoomId = `${station}-hall`;
+        stations.registerStation({ id: `st-${station}`, name: station, planetId: PLANET, orbitSlot: i + 1, welcomeRoomId, berths: [{ roomId: welcomeRoomId, doorId: 'north', gate: 1 }] });
+      }
+      // (Another one that only its ships know: far up, where one waits for hours.)
+      stations.registerStation({ id: 'st-Far', name: 'Far', planetId: PLANET, orbitSlot: 15, welcomeRoomId: 'Far-hall', berths: [] });
+      directory.setStationDirectory(directory.directoryFromStationRecords(() => stations.listStations(), (roomId) => (one.holds.has(roomId.replace('-hall', '')) ? passTo(roomId) : gates.passFromRide(roomId)), () => null));
+      gates.initRideGates({
+        passTo: (roomId) => Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId) : null), playerName: () => name,
+        visit: (room, change) => { one.visits += 1; const doc = one.modules.get(room.roomId); return Promise.resolve(!!doc && change(doc)); },
+      });
+      app.initRides(() => ({
+        roomId: one.roomId, docks: one.docks as never, station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-${one.room}`, name: `The ${name}`, tank: one.tank, fuel: one.tank } : null,
+      }));
+    });
+    return one;
+  }
+  as<T>(what: (code: Awaited<ReturnType<typeof appCodeOf>>) => T): T {
+    return this.player.game.run(() => what(this.code));
+  }
+  /** What the page says… */
+  page = (): string => this.as(({ app }) => app.html()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  buttons = (): string[] => [...this.as(({ app }) => app.html()).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
+  /** …and one of its buttons, by the beginning of what it is. They look at it for a second first. */
+  async press(start: string): Promise<string> {
+    const button = this.buttons().find((what) => what.startsWith(start));
+    if (!button) throw new Error(`${this.player.name} has no button ${start}: ${this.buttons().join(' ')}`);
+    await pass(1_000);
+    this.as(({ app }) => app.press(button));
+    return this.page();
+  }
+  news = (): string[] => this.as(({ app }) => app.ridesNews());
+}

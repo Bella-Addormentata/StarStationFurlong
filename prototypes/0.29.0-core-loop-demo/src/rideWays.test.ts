@@ -12,7 +12,7 @@ const kept = vi.hoisted(() => {
 
 import type { Stop } from './marketRides';
 import { orbitForSlot } from './orbits';
-import { hasGate, minsThere, stopOf, stopsFrom, wayFor, type Cab } from './rideWays';
+import { hasGate, minsThere, stopOf, stopsFrom, wayFor, whereIs, type Cab } from './rideWays';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
 import { DEFAULT_PLANET_ID, listStations, registerStation, type StationBerthRecord, type StationRecord } from './stations';
 
@@ -125,5 +125,40 @@ describe('what it takes a driver', () => {
     expect([wayFor(cab(beside), trip, NOW), wayFor(cab(docks), { ...trip, to: beside }, NOW)]).toEqual([null, null]);
     // (Nor from another planet.)
     expect([wayFor(cab(docks, { region: 'planet-aris' }), trip, NOW), wayFor(cab(hub, { region: 'planet-aris' }), trip, NOW)]).toEqual([null, null]);
+  });
+});
+
+describe('the ship that comes', () => {
+  const at = (roomId: string, docks: Record<string, { gate?: number }[]> = {}) => ({ roomId, docks: new Map(Object.entries(docks)) });
+  /** A hall with an annex, as this game knows them, and with these doors in the annex. */
+  const atlas = (doors: Record<string, object>, over: object = {}): void => {
+    const door = (targetRoomId: string, more: object = {}) => ({ targetSeed: '', targetRoomId, ...more });
+    const entry = (roomId: string, own: object, more: object = {}) => ({ roomId, name: `The ${roomId}`, doors: own, lastSeen: NOW, ...more });
+    kept.set('ssf-station-atlas', JSON.stringify({ hall: entry('hall', { east: door('annex') }), annex: entry('annex', { west: door('hall'), ...doors }, over), ship: entry('ship', {}), far: entry('far', { north: door('ship', { transient: true }) }) }));
+  };
+  const berth = { targetSeed: '', targetRoomId: 'ship', transient: true };
+
+  it('is where they are aboard, or docked at the module that they are in', () => {
+    kept.clear();
+    expect(whereIs('ship', at('ship', { ship: [{ gate: 1 }] }))).toBe('aboard');
+    expect(whereIs('ship', at('hall', { ship: [{ gate: 3 }, { gate: 4 }] }))).toEqual({ gate: 3 });
+    expect(whereIs('ship', at('hall', { ship: [{}] }))).toEqual({});
+    expect(whereIs('ship', at('hall', { other: [{ gate: 3 }], ship: [] }))).toBeNull();
+  });
+
+  it('is at another module of the station, as far as this game has heard', () => {
+    atlas({ north: berth }, { gates: { north: 4 } });
+    expect(whereIs('ship', at('hall'))).toEqual({ gate: 4, module: 'The annex' });
+    expect(whereIs('other', at('hall'))).toBeNull();
+    // (What the module itself says of its docks counts there.)
+    expect(whereIs('ship', at('annex'))).toBeNull();
+    atlas({ north: berth }, { name: '' });
+    expect(whereIs('ship', at('hall'))).toEqual({});
+    // A module that belongs to the station is no ship at a gate.
+    atlas({ north: { ...berth, transient: undefined } });
+    expect(whereIs('ship', at('hall'))).toBeNull();
+    // Nor is one that is docked at another station.
+    atlas({});
+    expect(whereIs('ship', at('hall'))).toBeNull();
   });
 });

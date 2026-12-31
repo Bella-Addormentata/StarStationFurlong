@@ -16,7 +16,7 @@ import { span } from './marketList';
 import { MOST_FARE, flightFrom, isSameFare, type Fare, type Lift, type Ride, type Stop } from './marketRides';
 import { ORES, oreInfo, upper } from './ore';
 import type { RideNews } from './ridesHere';
-import { hasFuel, minsThere, type Way } from './rideWays';
+import { hasFuel, minsThere, type Way, type Whereabouts } from './rideWays';
 import { speakClock } from './shipPilot';
 import type { HopPlan } from './stationDirectory';
 import { planetById } from './stations';
@@ -36,6 +36,8 @@ export interface Wants {
   ride: Ride | null;
   picked: Lift | null;
   offers: readonly Lift[];
+  /** Where the ship is that comes for them, if it is there. */
+  isAt: Whereabouts;
 }
 
 /** Whoever drives others. */
@@ -56,6 +58,10 @@ export interface Drives {
   others: readonly { lift: Lift; ride: Ride | null }[];
   /** Whom they come for, and what that one's request says now, if that is known. */
   coming: { lift: Lift; ride: Ride | null } | null;
+  /** …and has that one given them their passes? */
+  hasPasses: boolean;
+  /** The flight with their rider is under FLIGHT PLANS. */
+  hasPlan: boolean;
 }
 export interface Asked {
   ride: Ride;
@@ -131,6 +137,11 @@ export function rideWords(news: RideNews): string {
       return `🚕 You don't come for ${news.name} any more, as another computer of yours has it.`;
   }
 }
+/** …and that the ship is there that comes for them (ridesApp.ts). */
+export const hereWords = ({ name, ship }: Lift, isAt: Exclude<Whereabouts, 'aboard' | null>): string => `🚕 ${name} is here: ${ship.name} is docked ${gateWords(isAt)}. Go aboard.`;
+const gateWords = ({ gate, module }: Exclude<Whereabouts, 'aboard' | null>, as = (text: string): string => text): string =>
+  `at ${gate === undefined ? 'a gate' : `gate ${gate}`}${module ? ` of ${as(module)}` : ''}`;
+
 /** …and whoever asks for a ride, to somebody on duty (taxiDuty.ts): in one line, if they are many. */
 export function askedWords(rides: readonly Ride[]): string[] {
   const all = rides.length > 2 ? [`${rides.length} players ask for rides around here`] : rides.map(({ name, from, to }) => `${name} asks for a ride from ${from.name} to ${to.name}`);
@@ -155,7 +166,7 @@ function askPart({ from, hasGate, stops, to, friends }: Wants, { now, region, bo
     panelChips(stops.map(({ at, name }) => panelChip(esc(name), `to:${at}`, at === to?.at))),
     hop ? panelLine(`${upper(roughly(hop.arriveAt - hop.departAt))} in flight.${hop.windowEveryMs ? ` A ship can leave every ${roughly(hop.windowEveryMs)}.` : ''}`) : '',
     panelChips([panelChip('FRIENDS ONLY', 'friends', friends)]),
-    panelLine(friends ? 'Only your friends see that they can come.' : 'Everybody who is on duty around here can offer to come. You pick one of them.'),
+    panelLine(`${friends ? 'Only your friends see that they can come.' : 'Everybody who is on duty around here can offer to come.'} You pick one of them, and they get a pass to both stations.`),
     // (Until the board is read, they may have a ride already, from another computer of theirs.)
     to && !board ? panelButton(`🚕 ASK FOR A RIDE TO ${esc(to.name.toUpperCase())}`, 'ask') : '',
   ];
@@ -168,7 +179,7 @@ function offerCard(lift: Lift, { sure, isFriend }: RidesPage): string {
     panelLine(`<b>${name}</b>${friend ? ', a friend of yours' : ''}, with ${shipOf(lift)}`, 'color:#f0c060;'),
     panelLine(`For ${fareWords(lift.fare)}. ${lift.mins === 0 ? 'They are at your station.' : `There about ${minutes(lift.mins)} after you say yes.`}`, 'color:#e0e2ee;'),
     ...(sure === key
-      ? [panelLine(`${name} is not a friend of yours. Do you want to fly with them?`, PANEL_BAD), panelChips([panelChip(`YES, ${go}`, `yes:${key}`), panelChip('NO', 'no')])]
+      ? [panelLine(`${name} is not a friend of yours. They get a pass to a module at both of these stations, and keep it.`, PANEL_BAD), panelChips([panelChip(`YES, ${go}`, `yes:${key}`), panelChip('NO', 'no')])]
       : [panelButton(go, `pick:${key}`)]),
   ]);
 }
@@ -183,13 +194,21 @@ function endings(over: string, off: string, sure: string, who: string): string[]
   ];
 }
 
-function ridePart(ride: Ride, { picked, offers }: Wants, page: RidesPage): string[] {
+/** Whoever comes, and how far they are. */
+function comesWords(lift: Lift, isAt: Whereabouts): string {
+  const name = esc(lift.name);
+  if (isAt === 'aboard') return `You are aboard ${shipOf(lift)}, with ${name}.`;
+  if (isAt) return `${name} is here: ${shipOf(lift)} is docked ${gateWords(isAt, esc)}. Go aboard.`;
+  return `${name} comes for you with ${shipOf(lift)}, ${thereWords(lift)}.`;
+}
+
+function ridePart(ride: Ride, { picked, offers, isAt }: Wants, page: RidesPage): string[] {
   const { now, sure } = page;
   const where = panelLine(route(ride.from, ride.to), 'color:#f0c060;');
   if (picked && picked.comes > 0) {
     return [
       where,
-      panelLine(`${esc(picked.name)} comes for you with ${shipOf(picked)}, ${thereWords(picked)}. They ask for ${fareWords(picked.fare)}.`, PANEL_GOOD),
+      panelLine(`${comesWords(picked, isAt)} They ask for ${fareWords(picked.fare)}.`, PANEL_GOOD),
       ...endings(OVER_RIDE, OFF_RIDE, sure, picked.name),
     ];
   }
@@ -265,7 +284,8 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
     const who = ride?.name ?? 'them';
     return [
       ride ? panelLine(route(ride.from, ride.to), 'color:#f0c060;') : '',
-      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock with a pass to its gate, and take them along.`, PANEL_GOOD),
+      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
+      panelLine(drives.hasPasses ? `You have a pass to both stations${drives.hasPlan ? ', and where to fly is under FLIGHT PLANS' : ''}.` : 'Their game gives you a pass to both stations as soon as it can.'),
       ...endings(OVER_LIFT, OFF_LIFT, page.sure, who),
     ];
   }
