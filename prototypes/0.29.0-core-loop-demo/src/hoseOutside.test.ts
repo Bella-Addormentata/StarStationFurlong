@@ -39,7 +39,7 @@ let out: HoseOutside;
 const outside = (over: Partial<HoseDeps> = {}): HoseOutside => new HoseOutside({
   roomId: 'lock', rooms: { now: () => ['lock', ...line.up].map(roomOf), call: (rooms) => void line.called.push(...rooms), close: () => {} },
   me: () => me, atHatch: () => isAtHatch, people: () => people, paws: (at) => at, say: (text) => void said.push(text), far: farFromAll(hoseModules('lock')),
-  carries: (one) => void carried.push(one), isBusy: () => isBusy, find: beside, edits: () => edits, ...over,
+  carries: (one) => void carried.push(one ?? null), isBusy: () => isBusy, find: beside, edits: () => edits, ...over,
 });
 const crateWith = (id: string, hoses: number): void => {
   writeCrate(id, { by: ann, at: 1, opens: [] }, { id, kind: 'cargo-crate', pos: { x: 1, z: 2 }, rot: 0, movable: true });
@@ -54,7 +54,7 @@ const click = async (target: HoseTarget): Promise<void> => { goTo(target.end); o
 const port = (end: HoseEnd): HoseTarget => ({ end, part: 'port' });
 const at = (end: HoseEnd, part: HosePart): HoseTarget => ({ end, part });
 const fitted = (): HoseOn[] => hosesOn('ferry', docOf('ferry'));
-const [A, B, HERE]: HoseEnd[] = [{ room: 'shuttle', port: 1 }, { room: 'ferry', port: 0 }, { room: 'lock', port: 1 }];
+const [B, HERE]: HoseEnd[] = [{ room: 'ferry', port: 0 }, { room: 'lock', port: 1 }];
 async function fit(a = HERE, b = B): Promise<void> {
   isAtHatch = true;
   out.press();
@@ -185,7 +185,7 @@ describe('its parts', () => {
     station();
     edits = false;
     await click(at(B, 'valve'));
-    expect([fitted()[0].to, said.at(-1)]).toEqual([null, expect.stringMatching(/^Only who may edit/)]);
+    expect([fitted()[0].to, said.at(-1)]).toEqual([null, expect.stringMatching(/^Only who may edit .+ lets something out of it\.$/)]);
   });
   it('are found under the pointer, but not through a hull', () => {
     const ray = (from: V3, to: THREE.Vector3): THREE.Ray => { const start = new THREE.Vector3(from.x, from.y, from.z); return new THREE.Ray(start, to.clone().sub(start).normalize()); };

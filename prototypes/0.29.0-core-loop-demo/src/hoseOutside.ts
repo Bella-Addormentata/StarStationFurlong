@@ -14,12 +14,13 @@
  */
 
 import * as THREE from 'three';
+import type * as Y from 'yjs';
 import type { FindSpot } from './cratesHere';
 import type { Fluid } from './gasCan';
 import { pushWith, type FitSaid } from './handFitting';
 import { partsOf } from './hoseHere';
 import { HOSE_TUBE, HosesLook, partAt, type HosePart } from './hoseLook';
-import { HOSE_REACH, carriesInfo, endKey, heldBack, hoseNews, nextCarried, reaches, sameEnd, tipOf, type HoseEnd, type HoseOn, type PortAt } from './hoseLine';
+import { HOSE_REACH, carriesInfo, endKey, heldBack, hoseNews, nextCarried, reaches, sameEnd, tipOf, type Carries, type HoseEnd, type HoseOn, type PortAt } from './hoseLine';
 import { hoseRecordsIn } from './hosesDoc';
 import { agreeOn, fitHose, hosesToTake, setHose, takeHoseOff, type HoseRoom, type NotHosed } from './hosesHere';
 import { hoseModules, hosesAround, isOnBoth, keepsTo, spotsAt, type HoseModule, type SpotOf } from './hoseSpots';
@@ -27,7 +28,7 @@ import { RopeLook } from './ropeLook';
 import type { SiteRooms } from './siteRooms';
 import type { V3 } from './spacewalk';
 import { noteHosesInAtlas } from './stationAtlas';
-import { tanksThere } from './tanksTold';
+import { co2ToSpare, tanksThere, toSpare, waterToSpare } from './tanksTold';
 
 /** They reach a port from so far, m. */
 const ARM = 5;
@@ -68,13 +69,19 @@ export interface HoseTarget { end: HoseEnd; part: HosePart | 'port' }
 /** For the box that says how it stands. */
 export interface HoseWords { name: string; state: string; rows: ReadonlyArray<readonly [string, string]> }
 
+/** How much of it a module could let out, as its records have it. */
+function toGive(doc: Y.Doc, carries: Carries): number {
+  if (!tanksThere(doc)) return Infinity;
+  return carries === 'water' ? waterToSpare(doc) : carries === 'carbondioxide' ? co2ToSpare(doc) : Math.min(...Object.values(toSpare(doc)));
+}
+
 const vec = ({ x, y, z }: V3): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 const WHY: Readonly<Record<NotHosed, string>> = {
   coming: 'This room is still on its way. Try again in a moment.',
   none: 'The hose isn’t in its crate any more.',
   taken: 'There is a hose on that port already.',
-  'not yours': 'Only who may edit one of the two modules can do that, and only who may edit a module lets something out of it.',
+  'not yours': 'Only who may edit one of the two modules can do that.',
   gone: 'Somebody has taken it off already.',
   open: 'Shut the valve first: the collar only turns while nothing goes through.',
   shared: 'These two are joined for good: they have that in common as it is.',
@@ -83,7 +90,7 @@ const WHY: Readonly<Record<NotHosed, string>> = {
   'no floor': 'No crate of yours in the airlock has room for it, and there is no place for a new one. It stays on.',
   unsaved: 'This computer can’t keep what you do just now.',
 };
-const HOW_TO = 'Hoses are made at a WORKBENCH, out of round tubes, valves and insulation. Put one into a crate in the airlock.';
+const HOW_TO = 'Hoses are made at a WORKBENCH, out of round tubes, valves and insulation. Carry the crate with one into the airlock.';
 
 export class HoseOutside {
   readonly group = new THREE.Group();
@@ -257,7 +264,7 @@ export class HoseOutside {
       return this.tell();
     }
     this.hand = null;
-    deps.say('✅ The hose is on. Turn the red wheel, and fuel goes from this module to the other one. The collar sets something else to go through.', 10_000);
+    deps.say('✅ The hose is on. The red wheel at either end lets fuel out of the module there, into the other one. The collar sets something else to go through.', 10_000);
     this.tell();
   }
 
@@ -294,7 +301,7 @@ export class HoseOutside {
     const to = hose.to !== null ? null : sameEnd(hose.ends[0], end) ? 1 : 0;
     const why = await this.does(() => setHose(hose, { to }, rooms));
     if (this.isDone) return;
-    if (why) return this.deps.say(WHY[why]);
+    if (why) return this.deps.say(why === 'not yours' && to !== null ? `Only who may edit ${this.name(end.room)} lets something out of it.` : WHY[why]);
     this.look();
     this.deps.say(to === null ? 'You shut it: nothing goes through.' : this.openWords(hose, to, rooms), 9000);
   }
@@ -303,6 +310,11 @@ export class HoseOutside {
     const { name } = carriesInfo(carries);
     const lacks = [from, into].find((room) => rooms.some((one) => one.room === room && this.tank(one, partsOf(carries)) === null));
     if (lacks !== undefined) return `It is open, but ${this.name(lacks)} has no tank for ${name}.`;
+    const source = rooms.find(({ room }) => room === from);
+    if (source && toGive(source.doc, carries) < 1) {
+      const stays = carries === 'fuel' ? ': the last 100 stay there, and so does fuel it got for free' : '';
+      return `It is open, but ${this.name(from)} has no ${name} to spare${stays}. The wheel at the other end sends it the other way.`;
+    }
     return `Open: ${name} goes from ${this.name(from)} to ${this.name(into)} by itself, for as long as somebody is in one of the two.`;
   }
   private async setCollar(hose: HoseOn): Promise<void> {

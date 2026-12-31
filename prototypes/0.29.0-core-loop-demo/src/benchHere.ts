@@ -205,7 +205,7 @@ export function endMake(job: MakeBuild, find: FindSpot): string | null {
   if (!isGadget(makes)) return boxDown(crate, label, find, over);
   // 🔌 (Counted as by the bench itself, so that it is once, however many games write it down.)
   return boxDown(crate, label, find, () => {
-    noteCrateCount(crate.id, 'bench', { in: { ...noOre(), [makes]: gives ?? 1 }, out: asCargo(parts) });
+    noteCrateCount(crate.id, 'bench', { in: { ...noOre(), [makes]: gives ?? 1 }, out: allOf({ needs: parts, also }) });
     over();
   });
 }

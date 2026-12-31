@@ -231,7 +231,7 @@ export class HosesLook {
   }
   tick(dt: number): void {
     this.clock += dt;
-    if (this.halo) (this.halo.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.35 * Math.sin(this.clock * 4);
+    if (this.halo) (this.halo.material as THREE.MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(this.clock * 4);
     for (const look of this.looks.values()) look.tick(dt);
   }
   dispose(): void {
