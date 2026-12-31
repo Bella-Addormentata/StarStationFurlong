@@ -49,7 +49,7 @@ describe('a pass', () => {
   });
 
   it('is none without a room or a key', () => {
-    for (const bad of ['', 'x', '%%%', btoa('null'), btoa('7'), btoa('hub'), pass({ roomKeyB64: undefined }), pass({ roomKeyB64: 'abc' }), pass({ roomKeyB64: 7 }), pass({ roomKeyB64: `${KEY}=` }), pass({ roomId: undefined }), pass({ roomId: '' }), pass({ roomId: 'x'.repeat(129) })]) expect([bad, passOf(bad)]).toEqual([bad, null]);
+    for (const bad of ['', 'x', '%%%', btoa('null'), btoa('7'), btoa('hub'), pass({ roomKeyB64: undefined }), pass({ roomKeyB64: 'abc' }), pass({ roomKeyB64: 7 }), pass({ roomKeyB64: `${KEY}=` }), pass({ roomId: undefined }), pass({ roomId: '' }), pass({ roomId: 'x'.repeat(129) }), pass({ roomId: 'hub hall' })]) expect([bad, passOf(bad)]).toEqual([bad, null]);
   });
 });
 
@@ -124,6 +124,11 @@ describe('what is handed over', () => {
     ];
     for (const said of bad) expect([said, read(said)]).toEqual([said, null]);
     expect(read(both(), { ...trip, region: 'planet-aris' })).toBeNull();
+    // What no pass could be written with, neither, or it goes without.
+    expect(read(both({}, { room: 'hub-hall☃' }))).toBeNull();
+    const got = read(both({}, { at: [{ id: NODE, relays: ['https://☃', 'https://relay.example./'] }] }))!;
+    expect(got.from.pass.at).toEqual([{ id: NODE, relays: ['https://relay.example./'] }]);
+    expect(passOf(seedOf(got.from.pass))).toEqual(got.from.pass);
     // (Without anybody who holds it, it is still a pass.)
     expect(read(both({}, { at: 'x' as never }))!.from.pass.at).toEqual([]);
     expect(read(both({}, { at: [null, 7, { id: 'no' }, { id: NODE, relays: 'x', addrs: ['a', 7, ''] }] as never }))!.from.pass.at).toEqual([{ id: NODE, addrs: ['a'] }]);

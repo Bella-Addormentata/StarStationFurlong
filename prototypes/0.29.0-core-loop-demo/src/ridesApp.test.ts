@@ -131,6 +131,11 @@ describe('🚕 RIDES', () => {
     ann.docks.set('Ben-ship', [{ gate: 2 }]);
     expect(await live()).toEqual(['Ann: 🚕 Ben is here: The Ben is docked at gate 2. Go aboard.']);
     expect(ann.page()).toContain('Ben is here: The Ben is docked at gate 2. Go aboard. They ask');
+    // (It has to leave for a while, and is back.)
+    ann.docks.clear();
+    expect(await live()).toEqual([]);
+    ann.docks.set('Ben-ship', [{ gate: 1 }]);
+    expect(await live()).toEqual(['Ann: 🚕 Ben is here: The Ben is docked at gate 1. Go aboard.']);
     // She goes, and they fly.
     [ann.roomId, ann.at, ann.docks] = ['Ben-ship', null, new Map()];
     expect(ann.page()).toContain('You are aboard The Ben, with Ben.');

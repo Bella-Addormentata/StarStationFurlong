@@ -21,6 +21,8 @@ const MINUTE = 60_000;
 const gate = (roomId: string, over: Partial<StationBerthRecord> = {}): StationBerthRecord => ({ roomId, doorId: 'north', gate: 1, ...over });
 /** The rooms that this computer has a pass to. */
 let passes: Set<string>;
+/** …and those with one of an earlier kind, without a key. */
+const old = new Set<string>();
 const station = (name: string, orbitSlot: number, berths: StationBerthRecord[] = [gate(`${name}-hall`)], planetId = DEFAULT_PLANET_ID): StationRecord => {
   registerStation({ id: `st-${name}`, name, planetId, orbitSlot, welcomeRoomId: `${name}-hall`, berths });
   passes.add(`${name}-hall`);
@@ -31,7 +33,8 @@ const names = (from: StationRecord): string[] => stopsFrom(from, NOW).map(({ nam
 beforeEach(() => {
   kept.clear();
   passes = new Set();
-  setStationDirectory(directoryFromStationRecords(() => listStations(), (roomId) => (passes.has(roomId) ? btoa(JSON.stringify({ roomId })) : undefined), () => null));
+  old.clear();
+  setStationDirectory(directoryFromStationRecords(() => listStations(), (roomId) => (passes.has(roomId) ? btoa(JSON.stringify({ roomId, ...(old.has(roomId) ? {} : { roomKeyB64: 'K'.repeat(43) }) })) : undefined), () => null));
 });
 
 describe('where one can go', () => {
@@ -51,6 +54,9 @@ describe('where one can go', () => {
     station('Asks', 4, [gate('Asks-hall', { access: 'closed' }), gate('Asks-hall', { doorId: 'east', access: 'pass' })]);
     station('Strange', 5, [gate('strangers-dock')]);
     station('Busy', 6, [gate('Busy-hall', { occupied: true })]);
+    // (A pass of an earlier kind can't be handed over.)
+    station('Old', 7);
+    old.add('Old-hall');
     expect(names(hub)).toEqual(['Asks', 'Busy']);
     expect(hasGate(hub)).toBe(true);
     passes.add('strangers-dock');
@@ -129,36 +135,39 @@ describe('what it takes a driver', () => {
 });
 
 describe('the ship that comes', () => {
+  const SEEN = 1_700_000_000_000;
   const at = (roomId: string, docks: Record<string, { gate?: number }[]> = {}) => ({ roomId, docks: new Map(Object.entries(docks)) });
   /** A hall with an annex, as this game knows them, and with these doors in the annex. */
   const atlas = (doors: Record<string, object>, over: object = {}): void => {
     const door = (targetRoomId: string, more: object = {}) => ({ targetSeed: '', targetRoomId, ...more });
-    const entry = (roomId: string, own: object, more: object = {}) => ({ roomId, name: `The ${roomId}`, doors: own, lastSeen: NOW, ...more });
+    const entry = (roomId: string, own: object, more: object = {}) => ({ roomId, name: `The ${roomId}`, doors: own, lastSeen: SEEN, ...more });
     kept.set('ssf-station-atlas', JSON.stringify({ hall: entry('hall', { east: door('annex') }), annex: entry('annex', { west: door('hall'), ...doors }, over), ship: entry('ship', {}), far: entry('far', { north: door('ship', { transient: true }) }) }));
   };
   const berth = { targetSeed: '', targetRoomId: 'ship', transient: true };
 
   it('is where they are aboard, or docked at the module that they are in', () => {
     kept.clear();
-    expect(whereIs('ship', at('ship', { ship: [{ gate: 1 }] }))).toBe('aboard');
-    expect(whereIs('ship', at('hall', { ship: [{ gate: 3 }, { gate: 4 }] }))).toEqual({ gate: 3 });
-    expect(whereIs('ship', at('hall', { ship: [{}] }))).toEqual({});
-    expect(whereIs('ship', at('hall', { other: [{ gate: 3 }], ship: [] }))).toBeNull();
+    expect(whereIs('ship', at('ship', { ship: [{ gate: 1 }] }), SEEN)).toBe('aboard');
+    expect(whereIs('ship', at('hall', { ship: [{ gate: 3 }, { gate: 4 }] }), SEEN)).toEqual({ gate: 3 });
+    expect(whereIs('ship', at('hall', { ship: [{}] }), SEEN)).toEqual({});
+    expect(whereIs('ship', at('hall', { other: [{ gate: 3 }], ship: [] }), SEEN)).toBeNull();
   });
 
   it('is at another module of the station, as far as this game has heard', () => {
     atlas({ north: berth }, { gates: { north: 4 } });
-    expect(whereIs('ship', at('hall'))).toEqual({ gate: 4, module: 'The annex' });
-    expect(whereIs('other', at('hall'))).toBeNull();
+    expect(whereIs('ship', at('hall'), SEEN)).toEqual({ gate: 4, module: 'The annex' });
+    expect(whereIs('other', at('hall'), SEEN)).toBeNull();
     // (What the module itself says of its docks counts there.)
-    expect(whereIs('ship', at('annex'))).toBeNull();
+    expect(whereIs('ship', at('annex'), SEEN)).toBeNull();
     atlas({ north: berth }, { name: '' });
-    expect(whereIs('ship', at('hall'))).toEqual({});
+    expect(whereIs('ship', at('hall'), SEEN)).toEqual({});
+    // (That was before they asked for it: it may have flown since.)
+    expect(whereIs('ship', at('hall'), SEEN + 1)).toBeNull();
     // A module that belongs to the station is no ship at a gate.
     atlas({ north: { ...berth, transient: undefined } });
-    expect(whereIs('ship', at('hall'))).toBeNull();
+    expect(whereIs('ship', at('hall'), SEEN)).toBeNull();
     // Nor is one that is docked at another station.
     atlas({});
-    expect(whereIs('ship', at('hall'))).toBeNull();
+    expect(whereIs('ship', at('hall'), SEEN)).toBeNull();
   });
 });

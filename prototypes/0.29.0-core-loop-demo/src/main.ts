@@ -4751,11 +4751,10 @@ async function joinRoomAtEpoch(
       // there.
       const held = heldPassFor(roomId);
       if (held) return held;
-      // 🚕 A pass that a rider gave, to a gate where they are picked up, or go to.
-      const given = passFromRide(roomId);
-      if (given) return given;
       // The build's own pass for the default station is trusted as shipped.
-      return roomId === DEFAULT_STATION.welcomeRoomId ? DEFAULT_STATION.welcomeRoomLink || undefined : undefined;
+      if (roomId === DEFAULT_STATION.welcomeRoomId && DEFAULT_STATION.welcomeRoomLink) return DEFAULT_STATION.welcomeRoomLink;
+      // 🚕 A pass that a rider gave, to a gate where they are picked up, or go to. (It is their word alone: last of all.)
+      return passFromRide(roomId);
     };
     // A remembered berth names its room only; the pass comes from here.
     setBerthSeedResolver(localSeedFor);

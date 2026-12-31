@@ -73,7 +73,7 @@ const pageNow = (now: number): RidesPage => withStationSnapshot(() => pageOf(her
 
 function pageOf(at: RidesHere, now: number): RidesPage {
   const { station, region, ship } = at;
-  const [picked, coming] = [pickedOffer(now), comingFor(now)];
+  const [ride, picked, coming] = [myRide(now), pickedOffer(now), comingFor(now)];
   const from = station && stopOf(station, now);
   const stops = station && from ? stopsFrom(station, now) : [];
   const duty = dutyAround();
@@ -84,7 +84,7 @@ function pageOf(at: RidesHere, now: number): RidesPage {
     now, region, board: whatBoard(), refused, sure, isFriend,
     wants: {
       from, hasGate: station !== null && hasGate(station), stops, to: stops.find((stop) => stop.at === to) ?? null, friends,
-      ride: myRide(now), picked, offers: offersHere(now), isAt: picked && whereIs(picked.ship.room, at),
+      ride, picked, offers: offersHere(now), isAt: ride && picked && whereIs(picked.ship.room, at, ride.entry.from),
     },
     drives: {
       ship: mine, duty, fare: fareNow(), setsFare, ...requestsShown(asked, mine, now), coming, hasPasses: coming !== null && hasPasses(coming.lift), hasPlan: coming !== null && hasPlanFor(coming.lift),
@@ -237,7 +237,9 @@ function tendArrival(at: RidesHere, now: number): string[] {
     endTogether('rider');
     return [`🚕 You are at ${ride.to.name}, and your ride is over. ${lift.name} hears of that.`];
   }
-  const isAt = whereIs(lift.ship.room, at);
+  // (Since they took that offer: the ship may have been docked there before.)
+  const isAt = whereIs(lift.ship.room, at, ride.entry.from);
+  if (isAt === null) heardOf.delete(lift.entry.id);
   if (isAt === null || isAt === 'aboard' || heardOf.has(lift.entry.id)) return [];
   heardOf.add(lift.entry.id);
   return [hereWords(lift, isAt)];

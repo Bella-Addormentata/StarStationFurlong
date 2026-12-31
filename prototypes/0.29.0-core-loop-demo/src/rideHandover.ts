@@ -45,7 +45,9 @@ const MOST_WAYS = 2;
 
 // ── Passes ───────────────────────────────────────────────────────────────────
 
-const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && one !== '' && one.length <= 200).slice(0, MOST_WAYS) : []);
+/** Without anything that a pass couldn't be written with (btoa). */
+const isPlain = (text: string, most: number): boolean => text.length <= most && /^[!-~]+$/.test(text);
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && isPlain(one, 200)).slice(0, MOST_WAYS) : []);
 
 function asHolder(value: unknown): Holder | [] {
   const { irohNodeId: id, irohRelayUrls, irohDirectAddrs } = Object(value) as Record<string, unknown>;
@@ -68,7 +70,7 @@ export function passOf(seed: string): Pass | null {
 }
 /** (A key is 32 bytes, as main.ts generateRoomKeyB64 writes them.) */
 function asPass({ room, key, at }: Pass): Pass | null {
-  return room !== '' && room.length <= 128 && /^[A-Za-z0-9_-]{43}$/.test(key) ? { room, key, at } : null;
+  return isPlain(room, 128) && /^[A-Za-z0-9_-]{43}$/.test(key) ? { room, key, at } : null;
 }
 
 const hintOf = ({ id, relays, addrs }: Holder) => ({ irohNodeId: id, ...(relays && { irohRelayUrls: relays }), ...(addrs && { irohDirectAddrs: addrs }) });

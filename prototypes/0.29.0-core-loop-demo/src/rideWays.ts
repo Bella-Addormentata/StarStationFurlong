@@ -14,6 +14,7 @@ import { flightFrom, stopAt, type Stop, type Trip } from './marketRides';
 import { stationHeard } from './planetSummary';
 import { givenName } from './playerHome';
 import { atlasComponent, isBerthDoor, readAtlas } from './stationAtlas';
+import { passOf } from './rideHandover';
 import { listStations as destinations, type HopPlan, type StationBerth } from './stationDirectory';
 import { listStations, planetById, type StationRecord } from './stations';
 
@@ -29,9 +30,10 @@ const LATEST_MS = 24 * 60 * MINUTE;
 export const stopOf = (station: StationRecord, now: number): Stop | null =>
   stopAt({ ...station, name: givenName(station.welcomeRoomId, station.name) }, now);
 
-/** Its gates that ships can dock at, be it by permission, with a pass to them on this computer. */
+/** Its gates that ships can dock at, be it by permission, with a pass to them on this computer that a driver can be given
+ *  (rideHandover.ts), too. */
 export const gatesAt = ({ id }: Pick<StationRecord, 'id'>): StationBerth[] =>
-  destinations().find((one) => one.id === id)?.berths?.filter(({ access }) => access !== 'closed' && access !== 'reserved') ?? [];
+  destinations().find((one) => one.id === id)?.berths?.filter(({ access, address }) => access !== 'closed' && access !== 'reserved' && passOf(address) !== null) ?? [];
 export const hasGate = (station: Pick<StationRecord, 'id'>): boolean => gatesAt(station).length > 0;
 
 /** Where they stand: the room that they are in, and the ships that are docked there (main.ts docksHere). */
@@ -40,16 +42,17 @@ export interface Standing {
   docks: ReadonlyMap<string, readonly Pick<BoardDock, 'gate'>[]>;
 }
 /** Where that ship is, seen from there: they are aboard, or it is docked at a gate of this module, or of another one of
- *  the station, as far as this game has heard. Null for neither. */
+ *  the station, as far as this game has heard since then (it may have been there before, on another day). Null for
+ *  neither. */
 export type Whereabouts = 'aboard' | { gate?: number; module?: string } | null;
-export function whereIs(ship: string, { roomId, docks }: Standing): Whereabouts {
+export function whereIs(ship: string, { roomId, docks }: Standing, since: number): Whereabouts {
   if (ship === roomId) return 'aboard';
   const [dock] = docks.get(ship) ?? [];
   if (dock) return { gate: dock.gate };
   const atlas = readAtlas();
   for (const room of atlasComponent(atlas, roomId)) {
-    const { name, doors = {}, gates } = atlas[room] ?? {};
-    const door = room !== roomId && Object.keys(doors).find((id) => doors[id].targetRoomId === ship && isBerthDoor(doors[id]));
+    const { name, doors = {}, gates, lastSeen = 0 } = atlas[room] ?? {};
+    const door = room !== roomId && lastSeen >= since && Object.keys(doors).find((id) => doors[id].targetRoomId === ship && isBerthDoor(doors[id]));
     if (door) return { ...(gates?.[door] !== undefined && { gate: gates[door] }), ...(name && { module: name }) };
   }
   return null;
