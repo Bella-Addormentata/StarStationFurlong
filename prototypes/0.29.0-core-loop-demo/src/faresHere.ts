@@ -74,7 +74,7 @@ function missing(lift: Lift): number {
 export function isPaid(lift: Lift): boolean {
   if (!lift.fare) return false;
   if (isIn(lift.ship.room)) return missing(lift) === 0;
-  const mine = dueOf(boxOf(lift)) && cratedAll().crates.get(boxOf(lift));
+  const mine = cratedAll().crates.get(boxOf(lift));
   return !!mine && mine.in[lift.fare.kind] - mine.out[lift.fare.kind] >= lift.fare.units;
 }
 /** So much of what a driver asks for they have with them. */
@@ -148,7 +148,7 @@ const change = (id: string, to: (one: Due) => Due): void => keep(dueNow().map((o
 export function payAnyway(lift: Lift): void {
   const box = isIn(lift.ship.room) ? crateOf(boxOf(lift)) : undefined;
   // (They may have paid at another computer, and this one knows of it only by the box.)
-  if (isBox(box) && isMine(box)) writeLabel(box.id, marked(box, { there: true }));
+  if (isBox(box)) writeLabel(box.id, marked(box, { there: true }));
   change(boxOf(lift), (one) => ({ ...one, isOver: true }));
 }
 
@@ -220,7 +220,7 @@ async function look(one: Due, station: string | null): Promise<Seen | null> {
       }
       const box = find();
       if (isBox(box) && areThere(box, station)) writeLabel(one.id, marked(box, { there: true }), doc);
-      seen = { box: find(), count: crateCountOf(one.id, pack, doc), isDocked: (flightIn(doc)?.status ?? 'docked') === 'docked' };
+      seen = { box: find(), count: crateCountOf(one.id, pack, doc), isDocked: flightIn(doc)?.status === 'docked' };
       return true;
     });
     if (isSent) {
