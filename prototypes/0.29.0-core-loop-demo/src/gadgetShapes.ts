@@ -1,6 +1,6 @@
 /**
  * 🔌 What motors and control boards look like, wherever they are to be seen: on the ELECTRONICS BENCH that makes them
- * (electronicsBuild.ts), and in a crate (crateBuild.ts). ⚙️ And metal blocks, and what is cut out of those (machining.ts).
+ * (electronicsBuild.ts), and in a crate (crateBuild.ts). ⚙️ And metal blocks, what is cut out of those, 📜 and the panels and tubes of a hull (machining.ts).
  */
 
 import * as THREE from 'three';
@@ -110,6 +110,36 @@ function valveShape(length: number, height: number): THREE.BufferGeometry {
 const ringShape = (length: number, height: number): THREE.BufferGeometry =>
   turnedShape('ring', 0xd9dee4, 0x8b95a1, height, length, 12, 28).translate(0, -length / 2, 0).rotateZ(Math.PI / 2).translate(0, height / 2, 0);
 
+/** 📜 A flat panel, its edges folded down, with a line of rivets at either end. */
+function panelShape(length: number, height: number): THREE.BufferGeometry {
+  const [deep, thick] = [length * 0.74, height * 0.42];
+  const rim = length * 0.035;
+  return mergeGeometries([
+    box(0xdfe6ec, length, thick, deep, 0, height - thick / 2, 0),
+    ...[-1, 1].flatMap((s) => [box(0xb4bec8, length, height * 0.9, rim, 0, height * 0.45, s * (deep / 2 - rim / 2)), box(0xb4bec8, rim, height * 0.9, deep, s * (length / 2 - rim / 2), height * 0.45, 0)]),
+    ...[-1, 1].flatMap((s) => [-0.36, -0.12, 0.12, 0.36].map((z) => box(0x7f8b97, rim * 0.9, height * 0.06, rim * 0.9, s * length * 0.43, height, z * deep))),
+  ]);
+}
+/** 🔲 A square tube: open at both ends. */
+function squareTubeShape(length: number, height: number): THREE.BufferGeometry {
+  const wall = height * 0.13;
+  const y = height / 2;
+  return mergeGeometries([
+    ...[-1, 1].flatMap((s) => [box(0xa9b9ca, length, wall, height, 0, y + s * (y - wall / 2), 0), box(0x9aabbd, length, height - 2 * wall, wall, 0, y, s * (y - wall / 2))]),
+    box(0x1d2530, length * 0.94, height - 2 * wall, height - 2 * wall, 0, y, 0),
+  ]);
+}
+/** ↪️ A round one: bent into a loop, that lies flat. */
+function roundTubeShape(length: number, height: number): THREE.BufferGeometry {
+  const r = height / 2;
+  const turn = length * 0.22;
+  const leg = length - turn - r;
+  const from = -length / 2;
+  const legs = [-1, 1].map((s) => inColor(new THREE.CylinderGeometry(r, r, leg, 14).rotateZ(Math.PI / 2).translate(from + leg / 2, r, s * turn), 0xd98a62));
+  const ends = [-1, 1].map((s) => inColor(new THREE.CylinderGeometry(r * 0.72, r * 0.72, length * 0.01, 14).rotateZ(Math.PI / 2).translate(from, r, s * turn), 0x2a1a14));
+  return mergeGeometries([...legs, ...ends, inColor(new THREE.TorusGeometry(turn, r, 14, 18, Math.PI).rotateZ(-Math.PI / 2).rotateX(Math.PI / 2).translate(from + leg, r, 0), 0xe09a74)]);
+}
+
 /** Lying along x, standing on y = 0. Their colors are in them (gadgetSkin). */
 export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height: number) => THREE.BufferGeometry>> = {
   motor: motorShape, board: (length, height) => boardShape(length, height),
@@ -117,6 +147,6 @@ export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height:
   nozzle: (length, height) => turnedShape('nozzle', 0xc7ced6, 0x6d5a4e, length, height),
   bell: (length, height) => turnedShape('bell', 0xb98a5e, 0x5a4a42, length, height),
   cylinder: (length, height) => turnedShape('cylinder', 0x7fb7d6, 0x3a4454, length, height),
-  ring: ringShape,
+  ring: ringShape, panel: panelShape, squaretube: squareTubeShape, roundtube: roundTubeShape,
 };
 export const gadgetSkin = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 });

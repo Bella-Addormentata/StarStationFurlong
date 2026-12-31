@@ -83,6 +83,14 @@ export const ITEM_DEFS: ItemDef[] = [
     flavor: 'For fabric only. Whoever opens a crate with them will be found.',
     does: 'At a SEWING BENCH your scissors go only half as far astray.',
   },
+  {
+    id: 'welder',
+    name: 'Hand Welder',
+    icon: '🔥',
+    kind: 'tool',
+    flavor: 'Burns anywhere, air or no air. Do not point it at the airlock.',
+    does: 'In the trunk of an airlock: whoever goes out from there welds parts onto a module three times as fast as with bolts.',
+  },
   // ── Outfits (each maps to an outfits.ts OUTFITS id, incl. its accessory) ──
   {
     id: 'outfit-default',

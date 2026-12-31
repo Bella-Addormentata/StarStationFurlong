@@ -132,11 +132,20 @@ describe('the looks by lane', () => {
     for (const arms of [null, 7, 'parasol', { kind: 'sofa-back' }, { kind: 'cargo-crate' }]) expect(looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, arms }]]).get(LANE_A)).toEqual({ outfitId: 'ember', look: null });
   });
 
+  it('🧑‍🏭 has the parts of a module that they build by hand outside, and the one that they are fitting', () => {
+    const has = (over: object) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, ...over }]]).get(LANE_A);
+    const fits = { kinds: ['panel', 'squaretube'], at: { job: 'module-a', no: 4, welds: true } };
+    expect(has({ fits })).toEqual({ outfitId: 'ember', look: null, fits });
+    expect(has({ fits: { kinds: ['gold'] } })).toEqual({ outfitId: 'ember', look: null });
+  });
+
   it('🧱 carries how many metal blocks are in its paws, unless something else is there', () => {
     const has = (over: object) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, ...over }]]).get(LANE_A);
-    expect(has({ blocks: 3 })).toEqual({ outfitId: 'ember', look: null, blocks: 3 });
+    expect(has({ blocks: 3 })).toEqual({ outfitId: 'ember', look: null, blocks: { kind: 'block', units: 3 } });
+    // 📜 And hull plates, steel beams or copper pipes.
+    expect(has({ blocks: { kind: 'beam', units: 4 } })).toEqual({ outfitId: 'ember', look: null, blocks: { kind: 'beam', units: 4 } });
     expect(has({ blocks: 2, arms: { kind: 'parasol' } })).toEqual({ outfitId: 'ember', look: null, arms: { kind: 'parasol' } });
-    for (const blocks of [0, -1, 1.5, 4, '2', null, NaN]) expect(has({ blocks })).toEqual({ outfitId: 'ember', look: null });
+    for (const blocks of [0, -1, 1.5, 4, '2', null, NaN, { kind: 'ice', units: 1 }, { kind: 'beam', units: 5 }, { units: 2 }]) expect(has({ blocks })).toEqual({ outfitId: 'ember', look: null });
   });
 
   it('carries what there is to see of its backpack, if that makes sense', () => {

@@ -87,6 +87,8 @@ import {
   type BuildAnnouncement, type DoorBuild, type HullBuild, type LengthBuild, type MakeBuild, type ModuleBuild, type VatBuild,
 } from "./moduleBuild";
 import { doorsHeld, inHand, readRoomBuilds } from "./moduleBuildDoc";
+import { fitPieces, type FitPieces } from "./fitPieces";
+import { unitsAt } from "./handFitHere";
 import { ModuleBuildView, hullSite, moduleSite } from "./moduleBuildView";
 import { readFittings } from "./exteriorDoc";
 import { bodiesOf, fittingsOf, planOf, type HullFitting } from "./hullFitting";
@@ -409,6 +411,8 @@ import { spinnerOf } from "./spinnerBuild";
 import { knitPlacesOf } from "./knitBuild";
 import { createSewingUI } from "./sewingUI";
 import { createMachiningUI } from "./machiningUI";
+import type { FitSaid } from "./handFitting";
+import type { Stock } from "./machining";
 import { metalTopOf } from "./metalLook";
 import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
@@ -463,8 +467,10 @@ export interface PeerDressParts {
   yarn?: MadeKind;
   /** 📖 It is reading that, a book (readingHere.ts). */
   reads?: true;
-  /** 🧱 Or so many metal blocks (blocksHere.ts). */
-  blocks?: number;
+  /** 🧱 Or metal for a machine (blocksHere.ts). */
+  blocks?: Stock;
+  /** 🧑‍🏭 Out in space, the parts for a module that it builds by hand, and which one it is fitting (handFitting.ts). */
+  fits?: FitSaid;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -681,7 +687,7 @@ export class World {
   private builds = new Map<string, ModuleBuild<DoorBuild>>();
   private openedUp: ReadonlySet<string> = new Set();
   private buildRobots = 0;
-  private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; footprint: XZPoint[]; opacity: number }>();
+  private buildSites = new Map<string, { view: ModuleBuildView; key: string; roomId: string; pieces: FitPieces | null; footprint: XZPoint[]; opacity: number }>();
   /** ↔️ This module's own change of length, as last read; its drawing, once
    *  the end cap is coming off, with the equipment and the doors that go with
    *  the cap; and the job the robots have yet to say is done. */
@@ -865,6 +871,8 @@ export class World {
   public onFaucetRequest: ((op: FaucetOp, amount?: number) => FaucetRequestTicket) | null = null;
   /** 🍅 main.ts tells the others in the room what our fox eats. */
   public onEat: ((kind: SnackKind) => void) | null = null;
+  /** 🧑‍🏭 Outside in a suit, the player has these parts for a module with them now, or none (main.ts tells the others). */
+  public onFit: ((said: FitSaid | null) => void) | null = null;
   /** ⛓️ main.ts installs the network the local node's fingerprint resolved
    *  (`chia_net`; `undefined` before any fingerprint was read), so the dish
    *  screen shows a status's network only when the fingerprint agrees. */
@@ -5317,9 +5325,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ? `${dress.yarn}${dress.reads ? " read" : ""}` : `${dress?.blocks ?? ""}`;
+    const arms = dress?.fits ? JSON.stringify(dress.fits) : dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ? `${dress.yarn}${dress.reads ? " read" : ""}` : dress?.blocks ? JSON.stringify(dress.blocks) : "";
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks, dress?.reads);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks, dress?.reads, dress?.fits);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -5634,7 +5642,7 @@ export class World {
   }
   /** Those who are out there now, to be drawn by whoever is too (walkView.ts). */
   private spacewalkers(): Other[] {
-    return [...this.remotePlayers].flatMap(([id, { rig, walk }]) => (walk?.now ? [{ id, body: rig.masterGroup, at: walk.now, yaw: walk.now.yaw, pitch: walk.now.pitch, line: walk.line ?? "free" }] : []));
+    return [...this.remotePlayers].flatMap(([id, { rig, walk }]) => (walk?.now ? [{ id, body: rig.masterGroup, at: walk.now, yaw: walk.now.yaw, pitch: walk.now.pitch, line: walk.line ?? "free", fits: this.peerLook(id)?.fits }] : []));
   }
   /** It floats where it is out there, turned about the middle of its torso. */
   private floatOutside({ rig }: RemoteAvatar, walk: NonNullable<RemoteAvatar["walk"]>, factor: number): void {
@@ -7500,7 +7508,7 @@ export class World {
     this.openedUp = new Set(atDoors.flatMap(({ record, progress }) => (record.kind === "apart" && progress.whole > 0 ? [record.roomId] : [])));
     this.buildRobots = room.robots.length;
     const drawn = new Set<string>();
-    for (const [doorId, { record: { kind, roomId, dims, pairing } }] of this.builds) {
+    for (const [doorId, { record: { kind, roomId, dims, pairing, steps } }] of this.builds) {
       if (!physicalDoorPoseOrNull(doorId)) continue; // its door is not laid out (yet)
       if (kind === "apart" && !this.openedUp.has(roomId)) continue;
       drawn.add(doorId);
@@ -7513,7 +7521,8 @@ export class World {
       if (old?.key === key) continue;
       old?.view.dispose();
       const half = moduleHalves(dims);
-      const view = new ModuleBuildView(moduleSite(half, birth, cupolas, outside));
+      const site = moduleSite(half, birth, cupolas, outside);
+      const view = new ModuleBuildView(site);
       view.place(at);
       World.noteBaseOpacity(view.group);
       this.platformGroup.add(view.group);
@@ -7521,6 +7530,7 @@ export class World {
         view,
         key,
         roomId,
+        pieces: kind === "new" ? fitPieces(site.parts, steps) : null,
         footprint: poseFootprint(at, half),
         opacity: old?.opacity ?? this.shellOpacity.get(roomId) ?? 0,
       });
@@ -7725,7 +7735,12 @@ export class World {
     const watched = this.dockingSystem?.openPaneDoor() ?? null;
     for (const [doorId, site] of this.buildSites) {
       const build = this.builds.get(doorId);
-      if (this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) && build) this.drawWork(site.view, build, deltaTime);
+      if (!this.showSite(site, watched === doorId, deltaTime, zoomLevel, revealing, cam, room) || !build) continue;
+      // 🧑‍🏭 What players fitted by hand outside is on, whatever the robots are at.
+      if (site.pieces && build.record.fitted?.length) {
+        const working = build.state === "working";
+        site.view.updateFitted(deltaTime, unitsAt(build), site.pieces, working ? build.crew.length : this.idleArms(), working);
+      } else this.drawWork(site.view, build, deltaTime);
     }
   }
 
@@ -8936,7 +8951,7 @@ export class World {
       return;
     }
 
-    if (device.kind === "lathe" || device.kind === "mill") {
+    if (device.kind === "lathe" || device.kind === "mill" || device.kind === "sheetRoller" || device.kind === "pipeBender") {
       // ⚙️ Worked by hand: the player holds the tool to the metal.
       deviceFocus.beginFocus(this.player, device, createMachiningUI({
         itemId: deviceId, top: metalTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
@@ -8957,6 +8972,7 @@ export class World {
       // 🚪 What it is worked by, and 👩‍🚀 what is on the other side of it.
       deviceFocus.beginFocus(this.player, seenWhole(device, window.innerWidth / window.innerHeight), createHatchUI({
         itemId: deviceId, roomId: World.activeRoomId(), desk: hatchDeskOf(this.furnitureGroups.get(deviceId)), people: () => this.spacewalkers(),
+        fits: (said) => this.onFit?.(said),
       }));
       return;
     }

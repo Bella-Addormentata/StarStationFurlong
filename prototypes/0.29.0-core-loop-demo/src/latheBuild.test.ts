@@ -1,19 +1,25 @@
 /**
- * 🌀 The LATHE in the room (latheBuild.ts), and the metal in it (turnedLook.ts).
+ * 🌀 The LATHE in the room (latheBuild.ts), and the metal in it (turnedLook.ts), 🧊 the MILL (millBuild.ts), 📜 the SHEET ROLLER (rollerBuild.ts) and
+ * the PIPE BENDER (benderBuild.ts).
  */
 import * as THREE from 'three';
 import { beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= { addEventListener: () => {}, location: { search: '' } }; });
+import { buildPipeBender } from './benderBuild';
+import { LONG as TUBE } from './bending';
 import type { BuildCtx } from './furniture';
 import { FURNITURE_DEFS } from './furniture';
 import { buildLathe } from './latheBuild';
 import { bindMachiningDoc, noteMetalJob, noteMetalStage } from './machiningDoc';
 import { METAL, metalTopOf, type MetalTop } from './metalLook';
 import { buildMill } from './millBuild';
-import { CELLS, HIGH, WIDE, createMilling, milledText, milledTo, newBillet } from './milling';
-import { LONG, TURNING, createTurning, newBlock, placeAt, turnedText, turnedTo } from './turning';
+import { handFor, metalBefore } from './metalSteps';
+import { CELLS, HIGH, WIDE, newBillet } from './milling';
+import { buildSheetRoller } from './rollerBuild';
+import { HIGH as ROLLED_HIGH, WIDE as ROLLED_WIDE } from './rolling';
+import { LONG, TURNING, newBlock, placeAt, turnedTo } from './turning';
 import { createTurnedShape } from './turnedLook';
 
 const by = { key: 'ann', name: 'Ann' };
@@ -37,14 +43,24 @@ function built(build: (ctx: BuildCtx) => void): { group: THREE.Group; top: Metal
   group.traverse((part) => { if (part instanceof THREE.Mesh) top ??= metalTopOf(part.userData.propAnim); });
   return { group, top: top! };
 }
-const both = [['lathe', buildLathe], ['mill', buildMill]] as const;
+/** Each with a part that it makes, places on the metal to point at, and how close to one is there. */
+const KINDS = {
+  lathe: { build: buildLathe, part: 'nozzle', spots: [[0, 0], [LONG, 1], [1.2, 0.5]], near: 0.06 },
+  mill: { build: buildMill, part: 'valve', spots: [[0, 0], [WIDE, HIGH], [12, 30]], near: 1.2 },
+  'sheet-roller': { build: buildSheetRoller, part: 'panel', spots: [[0, 0], [ROLLED_WIDE, ROLLED_HIGH], [12, 20]], near: 1 },
+  'pipe-bender': { build: buildPipeBender, part: 'squaretube', spots: [[0, 0], [TUBE, 0], [30, 14]], near: 1 },
+} as const;
+const both = (Object.keys(KINDS) as Array<keyof typeof KINDS>).map((kind) => [kind, KINDS[kind].build] as const);
 
 it.each(both)('a %s stands within its tiles, on the floor, and has not too many triangles', (kind, build) => {
   const { group, top } = built(build);
   const { w, d } = FURNITURE_DEFS[kind].footprint!;
   group.updateWorldMatrix(true, true);
-  for (const job of [null, { by, at: 1, part: kind === 'mill' ? 'valve' as const : 'bell' as const, load: 'crate-x' }]) {
-    noteMetalJob('machine', job);
+  const job = { by, at: 1, part: kind === 'lathe' ? 'bell' as const : KINDS[kind].part, load: 'crate-x' };
+  // (With nothing in it, and with metal after each of the steps.)
+  for (const step of [null, 0, 1, 2]) {
+    noteMetalJob('machine', step === null ? null : job);
+    if (step) noteMetalStage('machine', { step, metal: '', pipes: 0 });
     top.update(0.016);
     const box = new THREE.Box3();
     group.traverse((part) => { if (part instanceof THREE.Mesh && !(part instanceof THREE.InstancedMesh)) box.union(new THREE.Box3().setFromObject(part, true)); });
@@ -58,8 +74,8 @@ it.each(both)('a %s stands within its tiles, on the floor, and has not too many 
 
 it.each(both)('a %s knows where on the metal the player points, wherever it stands and whichever way', (kind, build) => {
   const { group, top } = built(build);
-  noteMetalJob('machine', { by, at: 1, part: kind === 'mill' ? 'valve' : 'nozzle', load: 'crate-x' });
-  const spots = kind === 'mill' ? [[0, 0], [WIDE, HIGH], [12, 30]] : [[0, 0], [LONG, 1], [1.2, 0.5]];
+  noteMetalJob('machine', { by, at: 1, part: KINDS[kind].part, load: 'crate-x' });
+  const { spots, near } = KINDS[kind];
   for (const [x, z, turn] of [[0, 0, 0], [7, -3, Math.PI / 2], [-4, 11, 2.2]]) {
     group.position.set(x, 0, z);
     group.rotation.y = turn;
@@ -78,12 +94,12 @@ it.each(both)('a %s knows where on the metal the player points, wherever it stan
       ray.setFromCamera(new THREE.Vector2(u, v), camera);
       const at = top.spotAt(ray.ray);
       spots.forEach((spot, i) => {
-        if (at && Math.hypot(at[0] - spot[0], at[1] - spot[1]) < (kind === 'mill' ? 1.2 : 0.06)) found[i] ??= new THREE.Vector2(u, v);
+        if (at && Math.hypot(at[0] - spot[0], at[1] - spot[1]) < near) found[i] ??= new THREE.Vector2(u, v);
       });
     }
     expect(found.every(Boolean)).toBe(true);
     expect(found[1].x).toBeGreaterThan(found[0].x + 0.5);
-    if (kind === 'mill') expect(found[1].y).toBeLessThan(found[0].y);
+    if (kind === 'mill' || kind === 'sheet-roller') expect(found[1].y).toBeLessThan(found[0].y);
   }
   expect(top.spotAt(new THREE.Ray(new THREE.Vector3(0, 3, 0), new THREE.Vector3(0, 1, 0)))).toBeNull();
 });
@@ -99,12 +115,14 @@ it.each(both)('a %s shows the metal as it is, with nothing in it and with somebo
   };
   top.update(0.016);
   const empty = seen();
-  noteMetalJob('machine', { by, at: 1, part: kind === 'mill' ? 'valve' : 'nozzle', load: 'crate-x' });
+  noteMetalJob('machine', { by, at: 1, part: KINDS[kind].part, load: 'crate-x' });
   top.update(0.016);
-  expect(seen()).toBe(empty + 1);
-  noteMetalStage('machine', { step: 1, metal: kind === 'mill' ? milledText(milledTo(1)) : turnedText(turnedTo('nozzle', 1)), pipes: 0 });
+  // (A PIPE BENDER has four of them in it.)
+  expect(seen()).toBe(empty + (kind === 'pipe-bender' ? 4 : 1));
+  const { part } = KINDS[kind];
+  noteMetalStage('machine', { step: 1, metal: metalBefore(part, 1), pipes: 0 });
   top.update(0.016);
-  const hand = kind === 'mill' ? createMilling(1, milledTo(1), 1) : createTurning('nozzle', 1, turnedTo('nozzle', 1), 1);
+  const hand = handFor(part, 1, metalBefore(part, 1), 1);
   top.setLive({ no: 1, hand, down: true });
   for (let i = 0; i < 30; i++) {
     hand.aim([1, 0.2], true);

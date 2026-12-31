@@ -41,10 +41,10 @@ import { loadsHere } from './loadsDoc';
 import { rollsOnBenches } from './sewingDoc';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { boxesInWork, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
+import { boxesInWork, buildDoc, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteFittedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
 import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, madeIn } from './ore';
 import type { OreCount } from './ore';
-import { cratedAll, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
+import { cratedAll, fittedFor, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
 import { isRoll } from './rollKinds';
@@ -261,6 +261,9 @@ export function settleCrates(now = Date.now()): void {
     }
     const own = parts.get(room);
     if (own) noteParts(pack, own);
+    // 🧑‍🚀 What they fitted by hand to modules that are built here, maybe from outside another one, as this one was out of reach.
+    const fits = room === '' ? null : fittedFor(room);
+    if (fits) noteFittedParts(buildDoc(), pack, fits.fits, null, now);
   });
 }
 

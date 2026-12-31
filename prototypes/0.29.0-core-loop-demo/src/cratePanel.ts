@@ -8,7 +8,7 @@
 
 import { ARMS_UNITS } from './arms';
 import { MANY_CRATES } from './armsBar';
-import { CARGO, GADGETS, cargoName, unitsOf, cargoIn } from './cargo';
+import { CARGO, GADGETS, cargoInfo, cargoName, unitsOf, cargoIn } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
 import { boxPart, type ToRepair } from './benchPanel';
@@ -23,6 +23,7 @@ import { whereToDig } from './digSites';
 import { goesTo, goesWords, namesOf, paysNow, sentWords } from './freight';
 import { contentsOf, fareOf } from './gasCan';
 import { escapeHtml as esc } from './htmlEscape';
+import { isFormed, type StockKind } from './machining';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { MOST_OPEN, type Listing } from './market';
 import { anyMaterials } from './moduleBuild';
@@ -70,8 +71,8 @@ export interface MovingState {
   stuck: Materials;
   /** How much of a kind can go one way or the other (cratesHere.ts movable). */
   fits(way: 'in' | 'out', kind: CargoKind): number;
-  /** 🧱 How many metal blocks they may take in their paws out of it, and how many of its are there already (blocksHere.ts). */
-  blocks?: { most: number; held: number };
+  /** 🧱 What metal they may take in their paws out of it, how many of that, and how many of its are there already (blocksHere.ts). */
+  blocks?: ReadonlyArray<{ kind: StockKind; most: number; held: number }>;
   /** Units that the ship around it can still carry. */
   left: number;
   amount: Amount;
@@ -207,17 +208,21 @@ function puttingIn(state: MovingState): string {
   ].join('');
 }
 
-/** 🧱 Metal blocks go to a machine by hand, a few at a time. */
-const pawsPart = (blocks: MovingState['blocks']): string => (!blocks || blocks.most === 0 ? ''
-  : panelLine('🧱 TAKE METAL BLOCKS IN YOUR PAWS, for a LATHE or a MILL') + panelChips([
-    ...Array.from({ length: blocks.most }, (_, i) => panelChip(`${i + 1}`, `paws:${i + 1}`, i + 1 === blocks.held)), ...(blocks.held > 0 ? [panelChip('PUT THEM BACK', 'paws:0')] : []),
-  ]));
-/** ⚙️ What else is made in a room for a WORKBENCH stays where it is. */
+/** 🧱 Metal goes to a machine by hand, a few pieces at a time: to which one. */
+const PAWS_FOR: Readonly<Record<StockKind, string>> = { block: 'a LATHE or a MILL', plate: 'a SHEET ROLLER', beam: 'a PIPE BENDER', pipe: 'a PIPE BENDER' };
+const pawsPart = (blocks: MovingState['blocks'] = []): string => blocks.map(({ kind, most, held }) => (
+  panelLine(`${kind === 'block' ? '🧱' : '📜'} TAKE ${cargoInfo(kind)!.many.toUpperCase()} IN YOUR PAWS, for ${PAWS_FOR[kind]}`) + panelChips([
+    ...Array.from({ length: most }, (_, i) => panelChip(`${i + 1}`, `paws:${kind}:${i + 1}`, i + 1 === held)), ...(held > 0 ? [panelChip('PUT THEM BACK', `paws:${kind}:0`)] : []),
+  ]))).join('');
+/** ⚙️ What else is made in a room for a WORKBENCH stays where it is, 📜 and so does what is for a hull. */
 function madePart(ore: Cargo): string {
-  const kinds = GADGETS.filter(({ kind }) => kind !== 'block' && unitsOf(ore, kind) > 0);
-  if (kinds.length === 0) return '';
-  const names = listed(kinds.map((info) => cargoName(info, 2)));
-  return panelLine(`${kinds[0].icon} ${names[0].toUpperCase()}${names.slice(1)} stay in here: a WORKBENCH in the same room takes them out of your crate. Or sell them on the MARKET.`);
+  const there = GADGETS.filter(({ kind }) => kind !== 'block' && unitsOf(ore, kind) > 0);
+  const say = (kinds: typeof there, then: string): string => {
+    if (kinds.length === 0) return '';
+    const names = listed(kinds.map((info) => cargoName(info, 2)));
+    return panelLine(`${kinds[0].icon} ${names[0].toUpperCase()}${names.slice(1)} stay in here: ${then} Or sell them on the MARKET.`);
+  };
+  return say(there.filter(({ kind }) => !isFormed(kind)), 'a WORKBENCH in the same room takes them out of your crate.') + say(there.filter(({ kind }) => isFormed(kind)), 'they are for the hull of a module.');
 }
 
 function takingOut(state: MovingState): string {

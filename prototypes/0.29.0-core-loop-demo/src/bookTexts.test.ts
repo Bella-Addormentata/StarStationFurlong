@@ -28,13 +28,13 @@ it('METALWORK is as they say', () => {
   says('metalwork', 2, /Past level 40 .* up to 70\./);
   expect(METAL_TEACHES).toEqual({ beam: 40, insulation: 40, plate: 70, copper: 70 });
   expect([goodFor('metalwork', 25), goodFor('metalwork', 100)]).toEqual([expect.stringContaining('one piece in 20 '), expect.stringContaining('one piece in 5 ')]);
-  says('metalwork', 3, /nozzle teaches up to 70, and a gas cylinder up to 80\. An engine bell takes three blocks, and counts as much as two/);
-  expect([partInfo('nozzle').teaches, partInfo('cylinder').teaches, partInfo('bell').blocks, partInfo('bell').pieces]).toEqual([70, 80, 3, 12]);
-  expect(PARTS.filter(({ part }) => part !== 'bell').every(({ pieces }) => pieces === 6)).toBe(true);
+  says('metalwork', 3, /nozzle teaches up to 70, and a gas cylinder up to 80\. An engine bell takes three blocks, and counts as much as two nozzles/);
+  expect([partInfo('nozzle').teaches, partInfo('cylinder').teaches, partInfo('bell').takes, partInfo('bell').pieces]).toEqual([70, 80, 3, 12]);
+  expect(PARTS.filter(({ part, of }) => part !== 'bell' && of === 'block').every(({ pieces }) => pieces === 6)).toBe(true);
   expect(slipOf(30, new Set(['gauge'])) / slipOf(30, new Set())).toBe(0.5);
   says('metalwork', 4, /Only engine bells, valves and neck rings .* cuts two valves out of a single block\. Engines take four .*every fifth piece/);
   expect(PARTS.filter(({ teaches }) => teaches === 100).map(({ part }) => part).sort()).toEqual(['bell', 'ring', 'valve']);
-  expect([partInfo('valve').blocks, partInfo('valve').gives, recipeFor('main-engine')!.also!.valve]).toEqual([1, 2, 4]);
+  expect([partInfo('valve').takes, partInfo('valve').gives, recipeFor('main-engine')!.also!.valve]).toEqual([1, 2, 4]);
 });
 
 it('ASSEMBLY is as they say', () => {

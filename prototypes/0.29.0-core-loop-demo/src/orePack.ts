@@ -22,7 +22,8 @@
  * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
  * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts). 🧵 And
  * it has their clothes, each with its box as it was in their arms, and which of them they wear
- * (closetHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
+ * (closetHere.ts). 🧑‍🚀 And it knows which parts they fitted by hand to modules that are built, as those come out of crates
+ * in one room and go to another (handFitHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -72,6 +73,12 @@ export interface CrateBook extends CrateCount {
   made?: Readonly<Record<string, Round>>;
 }
 
+/** 🧑‍🚀 The parts that its player fitted by hand to a module, by their numbers (buildUnits.ts), and which room builds that. */
+export interface FitBook {
+  room: string;
+  fitted: readonly number[];
+}
+
 /** 🧬 What was in the player's arms, or on their pallet jack, as they beamed out of this room, where
  *  it can't stand: it waits for them there. `n`: which of these it is. */
 export interface Waiting {
@@ -113,6 +120,8 @@ interface Pack {
   /** 🧵 Their clothes, and which of them they have on, by its box. */
   closet: readonly Carried[];
   wears: string | null;
+  /** 🧑‍🚀 What they fitted by hand, by the job. */
+  fits: ReadonlyMap<string, FitBook>;
 }
 
 const listeners = new Set<() => void>();
@@ -164,6 +173,11 @@ function asCrateBook(value: unknown): CrateBook | null {
   return count && label && typeof room === 'string' ? { ...count, room, label, ...(made.size > 0 && { made: Object.fromEntries(made) }) } : null;
 }
 
+function asFitBook(value: unknown): FitBook | null {
+  const { room, fitted } = (value ?? {}) as Partial<Record<keyof FitBook, unknown>>;
+  return typeof room === 'string' && Array.isArray(fitted) && fitted.every((no) => Number.isInteger(no) && no >= 0) ? { room, fitted } : null;
+}
+
 function asWaiting(value: unknown): Waiting | null {
   const { n, room, what } = (value ?? {}) as Partial<Record<keyof Waiting, unknown>>;
   const carried = asCarried(what);
@@ -190,7 +204,7 @@ function read(): Pack {
     if (text === seen?.text) return seen.pack;
     hearOfRolls(text);
     hearOfBooks(text);
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, fits, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -208,7 +222,7 @@ function read(): Pack {
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
         arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asEnded),
         waits: (Array.isArray(waits) ? waits : []).map(asWaiting).filter((one) => one !== null),
-        closet: (Array.isArray(closet) ? closet : []).map(asCarried).filter((one) => one !== null), wears: typeof wears === 'string' ? wears : null,
+        closet: (Array.isArray(closet) ? closet : []).map(asCarried).filter((one) => one !== null), wears: typeof wears === 'string' ? wears : null, fits: byName(fits, asFitBook),
       };
       seen = { text, pack };
       return pack;
@@ -218,16 +232,16 @@ function read(): Pack {
   }
   return {
     ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
-    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [], closet: [], wears: null,
+    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [], closet: [], wears: null, fits: new Map(),
   };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears, fits }: Pack): boolean {
   try {
     const text = JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
-      over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }),
+      over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }), ...(fits.size > 0 && { fits: Object.fromEntries(fits) }),
     });
     // 🧶 (What is on the rolls in it first, 📖 and in the books: nobody could tell any more, otherwise.)
     if (![keepRolls, keepBooks].every((keep) => keep(text, () => JSON.stringify([ore, arms, waits])))) return false;
@@ -426,6 +440,34 @@ export function exchange(legs: readonly Leg[], room: string, used: Cargo = noOre
   // (None of those is written down as none of it.)
   const held = { ...noOre(), ...Object.fromEntries(Object.entries(ore).filter(([, n]) => n > 0)) };
   return write({ ...so, ore: held }) ? { pack: pack.id, all } : null;
+}
+/** 🧑‍🚀 Parts come out of crates in this room and are fitted by hand to a module that another builds, or this one, all of them or none, inside
+ *  withPack. Nothing goes through the pack, but it has the count of it all, written at once. All that ever went either way at each crate
+ *  by now, all that ever came out of crates among that room's building materials, and all that the player ever fitted to that module, with
+ *  the pack's own name; or null when that cannot be kept. */
+export function fitOut(
+  legs: readonly Leg[], here: string,
+  to: { room: string; job: string; fitted: readonly number[]; what: Cargo; known: (pack: string) => { parts: CrateCount; fitted: readonly number[] } },
+): { pack: string; all: Gave[]; parts: CrateCount; fitted: readonly number[] } | null {
+  const pack = read();
+  let so = pack;
+  const all = legs.map(({ id, label, what, known, along }): Gave => {
+    const { so: next, all: count } = crated(so, { id, label }, here, 'out', what, known(pack.id), so.moves, along);
+    so = next;
+    return { id, label, all: count };
+  });
+  const known = to.known(pack.id);
+  const parts = ofRoom(so, to.room, known.parts, 'out', to.what);
+  const fitted = [...new Set([...known.fitted, ...(so.fits.get(to.job)?.fitted ?? []), ...to.fitted])].sort((a, b) => a - b);
+  so = { ...so, parts: new Map(so.parts).set(to.room, parts), fits: lastOf(so.fits, to.job, { room: to.room, fitted }) };
+  return write(so) ? { pack: pack.id, all, parts, fitted } : null;
+}
+/** 🧑‍🚀 All that they ever fitted to the modules that a room builds, and all that they ever took out of crates for that room, with the pack's own
+ *  name; null for nothing. */
+export function fittedFor(room: string): { pack: string; fits: Array<{ job: string; fitted: readonly number[] }>; parts: CrateCount | null } | null {
+  const { id, fits, parts } = read();
+  const own = [...fits].filter(([, one]) => one.room === room).map(([job, { fitted }]) => ({ job, fitted }));
+  return own.length > 0 ? { pack: id, fits: own, parts: parts.get(room) ?? null } : null;
 }
 /** The units of it that are not ore. */
 const others = (cargo: Cargo): number => oreTotal(cargo) - kindsIn(cargo).reduce((sum, { kind }) => sum + cargo[kind], 0);

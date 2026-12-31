@@ -26,9 +26,10 @@ import { asHeld, type Held } from './arms';
 import { asPackLook, type PackLook } from './backpack';
 import { asGarment, type Garment } from './garment';
 import { cleanLook, type FoxLook } from './foxLook';
+import { asFitSaid, type FitSaid } from './handFitting';
 import { cleanEating, type Eating } from './snack';
-import { MOST_BLOCKS } from './machining';
 import { isBook } from './bookKinds';
+import { asStock, type Stock } from './machining';
 import { isMade, type MadeKind } from './ore';
 
 /** A lane id as the page reads it off an addressed tick: 8 bytes, 16 hex. */
@@ -90,8 +91,10 @@ export interface PeerDress {
   /** 🧵 The spool of yarn, roll of fabric or 📖 book in its paws, if it has nothing in its arms, and that it reads that. */
   yarn?: MadeKind;
   reads?: true;
-  /** 🧱 Or so many metal blocks. */
-  blocks?: number;
+  /** 🧱 Or metal for a machine (machining.ts stockSaid). */
+  blocks?: Stock;
+  /** 🧑‍🏭 Out in space, the parts for a module that it builds by hand (handFitting.ts). */
+  fits?: FitSaid;
   /** 🎒 What there is to see of its backpack, unless that is empty. */
   pack?: PackLook;
   /** 🧵 What it wears. */
@@ -102,7 +105,6 @@ export interface PeerDress {
 }
 
 const isPieceId = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0 && raw.length <= 120;
-const isBlocks = (raw: unknown): raw is number => Number.isInteger(raw) && (raw as number) > 0 && (raw as number) <= MOST_BLOCKS;
 
 /** `outfitsByLane` with each entry's look beside its outfit: the same
  *  entries count, and a lane two entries claim is left out the same way. */
@@ -111,11 +113,11 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look, phone, snack, arms, yarn, reads, blocks, pack, wears, suit, keyB64 } = raw as Record<string, unknown>;
+    const { lane, outfitId, look, phone, snack, arms, yarn, reads, blocks, fits, pack, wears, suit, keyB64 } = raw as Record<string, unknown>;
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
-    const [eating, held, carried, clothed] = [cleanEating(snack), asHeld(arms), asPackLook(pack), wears === undefined ? null : asGarment(wears)];
+    const [eating, held, stock, fitted, carried, clothed] = [cleanEating(snack), asHeld(arms), asStock(blocks), asFitSaid(fits), asPackLook(pack), wears === undefined ? null : asGarment(wears)];
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isMade(yarn) ? { yarn, ...(reads === true && isBook(yarn) ? { reads } : {}) } : isBlocks(blocks) ? { blocks } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}), ...(isPieceId(suit) ? { suit, ...(typeof keyB64 === 'string' ? { pub: keyB64 } : {}) } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isMade(yarn) ? { yarn, ...(reads === true && isBook(yarn) ? { reads } : {}) } : stock ? { blocks: stock } : {}), ...(fitted ? { fits: fitted } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}), ...(isPieceId(suit) ? { suit, ...(typeof keyB64 === 'string' ? { pub: keyB64 } : {}) } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;

@@ -47,6 +47,7 @@ const CODES: Record<GoodKind, string> = {
   beam: 'BEAM', plate: 'PLATE', insulation: 'INSUL', pipe: 'PIPE',
   motor: 'E-MOTOR', board: 'C-BOARD',
   block: 'M-BLOCK', nozzle: 'NOZZLE', bell: 'E-BELL', cylinder: 'GAS-CYL', valve: 'VALVES', ring: 'N-RING',
+  panel: 'F-PANEL', squaretube: 'SQ-TUBE', roundtube: 'RD-TUBE',
   hydrogen: 'H2', oxygen: 'O2', water: 'H2O', carbondioxide: 'CO2',
 };
 

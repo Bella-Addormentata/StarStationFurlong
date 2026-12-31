@@ -4,14 +4,16 @@
  */
 
 export interface WalkSound {
-  /** Every frame: how hard the thrusters burn, 0 to 1. */
-  tick(burn: number): void;
+  /** Every frame: how hard the thrusters burn, 0 to 1, and whether they weld something (fitOutside.ts). */
+  tick(burn: number, welds?: boolean): void;
+  /** A part is set in its place, or is on. */
+  clank(): void;
   /** Against something, at so many m/s. */
   bump(speed: number): void;
   warn(): void;
   dispose(): void;
 }
-const SILENT: WalkSound = { tick: () => {}, bump: () => {}, warn: () => {}, dispose: () => {} };
+const SILENT: WalkSound = { tick: () => {}, clank: () => {}, bump: () => {}, warn: () => {}, dispose: () => {} };
 
 export function createWalkSound(): WalkSound {
   let audio: AudioContext;
@@ -41,7 +43,7 @@ export function createWalkSound(): WalkSound {
     source.start();
     return { band, gain };
   };
-  const [jets, breath] = [hiss(620, 0.7), hiss(900, 1.1)];
+  const [jets, breath, arc] = [hiss(620, 0.7), hiss(900, 1.1), hiss(3400, 0.9)];
   const note = (frequency: number, at: number, loud: number, lasts: number, type: OscillatorType = 'sine'): void => {
     const [osc, gain] = [audio.createOscillator(), audio.createGain()];
     osc.type = type;
@@ -53,14 +55,21 @@ export function createWalkSound(): WalkSound {
     osc.stop(at + lasts);
   };
   return {
-    tick(burn) {
+    tick(burn, welds = false) {
       const now = audio.currentTime;
+      // (It crackles.)
+      arc.gain.gain.setTargetAtTime(welds ? 0.05 + Math.random() * 0.16 : 0, now, 0.012);
       jets.gain.gain.setTargetAtTime(burn * 0.22, now, 0.04);
       // In, and a little longer out again.
       const k = (now % 4.2) / 4.2;
       const [loud, high] = k < 0.36 ? [Math.sin((k / 0.36) * Math.PI), 1250] : k < 0.46 ? [0, 1000] : k < 0.92 ? [0.8 * Math.sin(((k - 0.46) / 0.46) * Math.PI), 720] : [0, 720];
       breath.gain.gain.setTargetAtTime(loud * 0.05, now, 0.05);
       breath.band.frequency.setTargetAtTime(high, now, 0.1);
+    },
+    clank() {
+      const now = audio.currentTime;
+      note(311, now, 0.2, 0.18, 'triangle');
+      note(207, now + 0.05, 0.22, 0.26, 'triangle');
     },
     bump(speed) {
       const now = audio.currentTime;

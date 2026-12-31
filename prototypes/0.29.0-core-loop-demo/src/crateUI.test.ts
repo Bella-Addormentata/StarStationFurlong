@@ -110,17 +110,18 @@ it('has the room’s own building materials put in, by who may edit it, and take
 });
 
 it('🧱 has metal blocks taken in the paws, a few at a time, and put back, and says what else stays in it', async () => {
-  noteCrateCount(id, 'stock', { in: { ...noOre(), block: 2, valve: 4, motor: 1 }, out: noOre() });
+  noteCrateCount(id, 'stock', { in: { ...noOre(), block: 2, valve: 4, motor: 1, plate: 9, panel: 3 }, out: noOre() });
   const { panel, press, ui } = atCrate();
   expect(panel.innerHTML).toMatch(/TAKE METAL BLOCKS IN YOUR PAWS/);
   expect(panel.innerHTML).toMatch(/Motors and valves stay in here: a WORKBENCH/);
-  expect(panel.innerHTML).not.toMatch(/PUT THEM BACK|paws:3/);
-  await press('paws:2');
-  expect(blocksInPaws()).toEqual({ crate: id, units: 2 });
+  expect(panel.innerHTML).toMatch(/TAKE HULL PLATES IN YOUR PAWS, for a SHEET ROLLER.*paws:plate:4.*Flat panels stay in here: they are for the hull/s);
+  expect(panel.innerHTML).not.toMatch(/PUT THEM BACK|paws:block:3|paws:plate:5/);
+  await press('paws:block:2');
+  expect(blocksInPaws()).toEqual({ crate: id, kind: 'block', units: 2 });
   ui.update?.(1);
   expect(panel.innerHTML).toMatch(/PUT THEM BACK/);
   expect(unitsOf(crateOf(id)!.ore, 'block')).toBe(2);
-  await press('paws:0');
+  await press('paws:block:0');
   expect(blocksInPaws()).toBeNull();
 });
 

@@ -10,6 +10,9 @@
  *    that whoever ends it or calls it off does so for good, whatever a game
  *    that has not heard of that still does;
  *  - `waived:<job>`    the labor hours of it that the DEV menu waved through;
+ *  - `fit:[job, pack]` 🧑‍🚀 the parts of it that the player with this pack fitted by
+ *    hand (buildUnits.ts), all of them by now, as the pack has them. Their
+ *    materials are noted with them, as taken out of crates for the room;
  *  - `off:<roomId>`    since when a new module's build is off, until the
  *    player who started it has had its connection's parts back (docking.ts
  *    settleCalledOff);
@@ -55,6 +58,7 @@
  */
 
 import * as Y from 'yjs';
+import { asFitted } from './buildUnits';
 import { isGadget, readGadgets } from './cargo';
 import { CRATE_LIMIT, asNamed, isCrate } from './crates';
 import { doorsIn } from './doorLayoutDoc';
@@ -72,7 +76,7 @@ import {
 } from './labor';
 import {
   MAX_MATERIAL, addMaterialsTo, anyMaterials, atBench, atDoor, atEnd, billOf, byAge, eachKind, fittingsOn, goesUp, handsOf, inHandOf, inRoom, isBuildSteps, isDoorBuild,
-  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, vatOf,
+  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachFor, readBuild, shareOut, siteOf, totalHours, vatOf,
   type DoorBuild, type HoldingBuild, type HullBuild, type LengthBuild, type MakeBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
   type PanelBuild, type PanelsOff, type PanelsUp, type TankBuild, type TanksOff, type TanksUp, type VatBuild,
 } from './moduleBuild';
@@ -94,6 +98,17 @@ export const MAX_BUILD_SCAN = 1024;
 
 const buildKey = (job: string) => `build:${job}`;
 const waivedKey = (job: string) => `waived:${job}`;
+const FITS = 'fit:';
+const fitKey = (job: string, pack: string) => FITS + JSON.stringify([job, pack]);
+/** Whose job such a key is about. */
+function fitJob(key: string): string | null {
+  try {
+    const v: unknown = JSON.parse(key.slice(FITS.length));
+    return Array.isArray(v) && typeof v[0] === 'string' ? v[0] : null;
+  } catch {
+    return null;
+  }
+}
 const offKey = (roomId: string) => `off:${roomId}`;
 /** By the module and how many jobs on it came before, never by the job's own
  *  id: two players who each did it before hearing of the other did one job. */
@@ -161,6 +176,9 @@ function ensureMap(): Y.Map<unknown> {
 export function buildRoomId(): string {
   return docAlive() ? boundRoom : '';
 }
+
+/** 🧑‍🚀 That room's doc. */
+export const buildDoc = (): Y.Doc => ensureMap().doc!;
 
 /** Told of every change to the builds, the materials and the robots; `mine`: this game's own. */
 export function subscribeModuleBuilds(listener: (mine: boolean) => void): () => void {
@@ -326,6 +344,7 @@ interface BuildIndex {
 function indexBuilds(map: Y.Map<unknown>): BuildIndex {
   const found: ModuleBuildRecord[] = [];
   const waived = new Map<string, number>();
+  const fits: Array<{ key: string; job: string; fitted: unknown }> = [];
   const worked: Array<[string, Labor]> = [];
   const finished = new Set<string>();
   const off: string[] = [];
@@ -344,6 +363,9 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
       if (b) found.push(b);
     } else if (key.startsWith('waived:')) {
       if (typeof value === 'number' && value > 0) waived.set(key.slice(7), value);
+    } else if (key.startsWith(FITS)) {
+      const job = fitJob(key);
+      if (job !== null) fits.push({ key, job, fitted: value });
     } else if (key.startsWith('off:')) {
       off.push(key.slice(4));
     } else if (key.startsWith(ROBOT_KEYS)) {
@@ -391,12 +413,14 @@ function indexBuilds(map: Y.Map<unknown>): BuildIndex {
     if (inRoom(b)) sites.delete(b.site);
     // v0.57.0 keeps them in the job itself.
     const hours = Math.min(totalHours(b.steps), Math.max(b.waived ?? 0, waived.get(job) ?? 0));
-    builds.push(hours > 0 ? { ...b, waived: hours } : b);
+    // 🧑‍🚀 (What two players fitted out of touch is on once. Each brought a part, and the other is the room's to keep.)
+    const fitted = b.kind === 'new' ? asFitted(fits.filter((one) => one.job === job).flatMap((one) => (Array.isArray(one.fitted) ? one.fitted : [])), b.steps) : [];
+    builds.push({ ...b, ...(hours > 0 && { waived: hours }), ...(fitted.length > 0 && { fitted }) });
   }
   const labor = new Map<string, Labor>();
   // A job there is that this game can't read keeps what is its own.
   const open = (...jobs: string[]) => jobs.some((job) => map.has(buildKey(job)));
-  const stale = [...told.keys(), ...[...waived.keys()].filter((job) => !open(job)).map(waivedKey)];
+  const stale = [...told.keys(), ...[...waived.keys()].filter((job) => !open(job)).map(waivedKey), ...fits.filter(({ job }) => !open(job)).map(({ key }) => key)];
   for (const [key, w] of worked) {
     if (!builds.some((b) => onIt(b, w))) {
       if (!open(w.roomId, `${w.roomId}@${w.startedAt}`)) stale.push(key);
@@ -470,6 +494,9 @@ const beside = (stock: Materials, shares: ReadonlyMap<string, Materials>): Mater
 export function readRoomBuilds(now = Date.now()): RoomBuilds {
   return readIn(ensureMap(), now);
 }
+
+/** 🧑‍🚀 The same for any room's doc. */
+export const roomBuildsIn = (doc: Y.Doc, now = Date.now()): RoomBuilds => readIn(doc.getMap('moduleBuild'), now);
 
 /** What any room's doc has of building materials that none of its open builds will use, or
  *  null where nobody can tell, as it has more records than one read takes. */
@@ -612,7 +639,7 @@ function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): 
   let taken = false;
   for (const b of index.builds) {
     const work = laborOn(index, b);
-    const job = laborJob(b, reachOf(b.steps, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
+    const job = laborJob(b, reachFor(b, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
     const put = (w: Labor) => {
       putLabor(map, w);
       work.set(w.dockId, w);
@@ -658,7 +685,7 @@ function needsTending(map: Y.Map<unknown>, now: number): boolean {
   let taken = false;
   for (const b of index.builds) {
     const work = laborOn(index, b);
-    const job = laborJob(b, reachOf(b.steps, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
+    const job = laborJob(b, reachFor(b, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
     const full = readLabor(job, work.values(), robots);
     const due = jobDueAt(full);
     if (full.crew.length > 0 && due !== null && due <= now) return true;
@@ -680,10 +707,10 @@ export function tendModuleBuilds(now = Date.now()): boolean {
 
 /** A change to what the robots have to work with: settled as things stood,
  *  changed, and carried on from there. */
-function change(now: number, write: (map: Y.Map<unknown>, index: BuildIndex) => void): void {
-  const map = ensureMap();
-  boundDoc!.transact(() => {
-    const robots = robotsWorkingOn(boundDoc!, 'build');
+function change(now: number, write: (map: Y.Map<unknown>, index: BuildIndex) => void, map = ensureMap()): void {
+  const doc = map.doc!;
+  doc.transact(() => {
+    const robots = robotsWorkingOn(doc, 'build');
     tendIn(map, robots, now);
     write(map, indexBuilds(map));
     tendIn(map, robots, now);
@@ -748,8 +775,8 @@ export interface CratedParts {
 }
 
 /** …as the room has it down… */
-export function cratedParts(pack: string): CratedParts {
-  const there = ensureMap().get(cratedKey(pack));
+export function cratedParts(pack: string, map = ensureMap()): CratedParts {
+  const there = map.get(cratedKey(pack));
   return isDoneJob(there) ? { used: there.used, back: there.back } : { used: noMaterials(), back: noMaterials() };
 }
 
@@ -764,12 +791,36 @@ export function cratedLeft(pack: string): CratedParts {
 
 /** …and note all there ever was, as their pack has it: as noteMade does. (Never more than a
  *  record may say, or it would be written anew for ever.) */
-export function noteCratedParts(pack: string, all: CratedParts, now = Date.now()): void {
-  const was = cratedParts(pack);
+export function noteCratedParts(pack: string, all: CratedParts, now = Date.now(), map = ensureMap()): void {
+  const was = cratedParts(pack, map);
   const most = (which: keyof CratedParts): Materials => eachKind((k) => Math.min(MAX_MATERIAL, Math.max(was[which][k], all[which][k])));
   const [used, back] = [most('used'), most('back')];
   const more = eachKind((k) => used[k] - was.used[k] + back[k] - was.back[k]);
-  if (anyMaterials(more)) change(now, (map) => map.set(cratedKey(pack), { job: `crates:${pack}`, used, back } satisfies DoneJob));
+  if (anyMaterials(more)) change(now, (map) => map.set(cratedKey(pack), { job: `crates:${pack}`, used, back } satisfies DoneJob), map);
+}
+
+/** 🧑‍🚀 What the player with this pack fitted by hand to one of the modules that a room builds, all of it by now… */
+export interface FittedParts {
+  job: string;
+  fitted: readonly number[];
+}
+/** …as any room's doc has it down… */
+export const fittedBy = (doc: Y.Doc, job: string, pack: string): number[] => {
+  const there = doc.getMap('moduleBuild').get(fitKey(job, pack));
+  return Array.isArray(there) ? there.filter((no): no is number => Number.isInteger(no)) : [];
+};
+/** …and note all there ever was of that, with what of building materials the player ever took out of crates for this room (cratedParts): as
+ *  their pack has it, and all at once. Of a job that is over nothing is noted, but the materials are the room's. */
+export function noteFittedParts(doc: Y.Doc, pack: string, all: readonly FittedParts[], parts: CratedParts | null, now = Date.now()): void {
+  const map = doc.getMap('moduleBuild');
+  const news = all.flatMap(({ job, fitted }) => {
+    const was = new Set(fittedBy(doc, job, pack));
+    return map.has(buildKey(job)) && fitted.some((no) => !was.has(no)) ? [{ job, fitted: [...new Set([...was, ...fitted])].sort((a, b) => a - b) }] : [];
+  });
+  doc.transact(() => {
+    if (parts) noteCratedParts(pack, parts, now, map);
+    if (news.length > 0) change(now, () => { for (const { job, fitted } of news) map.set(fitKey(job, pack), fitted); }, map);
+  });
 }
 
 const TOO_MANY = "this room's building records can't all be read; it has too many";

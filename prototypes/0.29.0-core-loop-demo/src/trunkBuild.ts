@@ -74,6 +74,9 @@ export function buildMadeTools({ m, attach }: Pick<BuildCtx, 'm' | 'attach'>): v
     return mesh;
   };
   lay('shears', -0.07, [part(box(0.12, 0.006, 0.014), steel, -0.02, 0, 0.2), part(box(0.12, 0.006, 0.014), steel, -0.02, 0, -0.2, 0.006), ring(-0.022), ring(0.022)]);
+  const nozzle = part(new THREE.CylinderGeometry(0.006, 0.01, 0.06, 10), orange, 0.085, 0);
+  nozzle.rotation.z = Math.PI / 2;
+  lay('welder', 0.33, [part(box(0.09, 0.034, 0.036), yellow, 0, 0), part(box(0.03, 0.026, 0.05), dark, -0.025, 0.035), nozzle]);
 }
 /** Show what is in a trunk, 🔧 with those tools. */
 export function showTrunk(item: THREE.Object3D, ore: Cargo = noOre(), tools: readonly MadeTool[] = []): void {

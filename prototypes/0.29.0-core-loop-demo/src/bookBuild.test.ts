@@ -89,7 +89,7 @@ describe('in the paws', () => {
     const kind = (await import('./books')).kindOfPrint(theirs);
     const held: unknown[] = [];
     const holding = new Holding({ hold: (one) => { held.push(one); } });
-    holding.show(null, kind, 0, true);
+    holding.show(null, kind, null, true);
     holding.tend();
     expect(held).toHaveLength(1);
     expect(learnPrint(kind, theirs)).toBe(true);

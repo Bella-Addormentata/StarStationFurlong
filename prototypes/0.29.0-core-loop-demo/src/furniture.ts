@@ -139,6 +139,8 @@ import { buildLathe } from "./latheBuild";
 import { HATCH_W, buildHatch } from "./hatchBuild";
 import { buildSuitStand } from "./suitStandBuild";
 import { buildMill } from "./millBuild";
+import { buildPipeBender } from "./benderBuild";
+import { buildSheetRoller } from "./rollerBuild";
 import { buildFabricCutter } from "./cutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
@@ -256,6 +258,8 @@ export type FurnitureKind =
   // ⚙️ And metal blocks are cut by hand at these (machiningHere.ts).
   | "lathe"
   | "mill"
+  | "sheet-roller"
+  | "pipe-bender"
   // 👩‍🚀 A space suit is put together on this one (suit.ts), and the hatch lets who is in it out (airlock.ts).
   | "suit-stand"
   | "airlock-hatch"
@@ -5742,6 +5746,35 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0.44, y: 1.75, z: -1.7 },
       anchor: { x: 0.34, y: 1.12, z: 0 },
+    },
+  },
+  // 📜 Building materials are made into the panels and tubes of a hull by hand at these two: hull plates are rolled flat…
+  "sheet-roller": {
+    kind: "sheet-roller",
+    build: buildSheetRoller,
+    footprint: { w: 2, d: 1 },
+    functions: ["sheetRoller"],
+    device: {
+      kind: "sheetRoller",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left. While the player is at work, they look down on it.)
+      eye: { x: 0.44, y: 1.85, z: -1.75 },
+      anchor: { x: 0.34, y: 0.95, z: 0 },
+    },
+  },
+  // ↪️ …and beams and copper pipes become square and round tubes.
+  "pipe-bender": {
+    kind: "pipe-bender",
+    build: buildPipeBender,
+    footprint: { w: 2, d: 1 },
+    functions: ["pipeBender"],
+    device: {
+      kind: "pipeBender",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      eye: { x: 0.44, y: 1.85, z: -1.75 },
+      anchor: { x: 0.34, y: 0.95, z: 0 },
     },
   },
   // …and a roll of that, laid out. Not in the DEV menu: it comes out of its box.

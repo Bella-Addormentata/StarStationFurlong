@@ -1,7 +1,7 @@
 /** 👩‍🚀 Flying about in a space suit (spacewalk.ts): it takes fuel to stop, a rope holds, and everybody comes home. */
 import { describe, expect, it } from 'vitest';
 import { BURN } from './suit';
-import { FASTEST, NOTHING, PUSH, REACH, ROUND, apart, atHatch, changeLine, axesOf, homeBy, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
+import { FASTEST, NOTHING, PUSH, REACH, ROUND, apart, atHatch, changeLine, axesOf, homeBy, pullUpTo, setOut, stepWalk, turnsTo, type Asks, type Outside, type V3, type Walk } from './spacewalk';
 
 /** A module of 6 × 4 × 6 m, and a longer one behind it. */
 const box = (p: V3, [x0, x1]: number[], [y0, y1]: number[], [z0, z1]: number[]): number => Math.hypot(Math.max(0, x0 - p.x, p.x - x1), Math.max(0, y0 - p.y, p.y - y1), Math.max(0, z0 - p.z, p.z - z1));
@@ -116,6 +116,24 @@ describe('coming home', () => {
     while (!stepWalk(walk, NOTHING, 0.1, shut) && t < 200) t += 0.1;
     expect(t).toBeLessThan(95);
   });
+});
+
+it('🧑‍🏭 pulls up to what one holds on to, looks at it, and comes to rest there', () => {
+  const walk = { ...setOut(around, 'rope', 900, 1), at: { x: 10, y: 2, z: 10 }, v: { x: 1, y: 0, z: 0 } };
+  const spot = { x: 14, y: 4, z: 13 };
+  for (let t = 0; t < 8; t += 0.05) {
+    pullUpTo(walk, spot, 2.4, 0.05);
+    const { turn, tilt } = turnsTo(walk, spot, 0.09);
+    expect(Math.max(Math.abs(turn), Math.abs(tilt))).toBeLessThanOrEqual(0.09 + 1e-9);
+    walk.yaw += turn;
+    walk.pitch += tilt;
+    for (const way of ['x', 'y', 'z'] as const) walk.at[way] += walk.v[way] * 0.05;
+  }
+  expect([apart(walk.at, spot), Math.hypot(walk.v.x, walk.v.y, walk.v.z)]).toEqual([expect.closeTo(2.4, 1), expect.closeTo(0, 1)]);
+  const { ahead } = axesOf(walk);
+  const off = apart(walk.at, spot);
+  expect((ahead.x * (spot.x - walk.at.x) + ahead.y * (spot.y - walk.at.y) + ahead.z * (spot.z - walk.at.z)) / off).toBeGreaterThan(0.999);
+  expect(walk.gas).toBe(1);
 });
 
 it('another line: a hose has air without end, and fills the suit again', () => {

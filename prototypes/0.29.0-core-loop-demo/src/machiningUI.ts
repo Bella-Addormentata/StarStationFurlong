@@ -1,8 +1,8 @@
 /**
- * ⚙️ At a LATHE or a MILL: a panel beside it, with the place that metal blocks are put in to click on, and then the metal from above, with the
+ * ⚙️ At a LATHE or a MILL, 📜 a SHEET ROLLER or a PIPE BENDER: a panel beside it, with the place that metal is put in to click on, and then the metal from above, with the
  * tool going to where the pointer is.
  *
- * What it says is machiningPanel.ts's, how the tools go is turning.ts's and milling.ts's, and machiningHere.ts writes it down.
+ * What it says is machiningPanel.ts's, how the tools go is metalSteps.ts's, and machiningHere.ts writes it down.
  */
 
 import { blocksInPaws } from './blocksHere';
@@ -12,18 +12,17 @@ import { FOCUS_FOV, deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { focusRay } from './focusRay';
 import { PANEL_CSS, showLive } from './machinePanel';
-import { isMetalPart, type HandStep, type MetalPart, type Spot } from './machining';
+import { isMetalPart, partInfo, type HandStep, type MetalPart, type Spot, type StockKind } from './machining';
 import { metalAt, type OnMetal } from './machiningDoc';
 import {
-  blocksDown, blocksInMachine, callOffMetal, knowsBy, likeLastTime, mayCallOffMetal, mayCut, metalBlocked, metalMachine, noteMetal, noteSlip, ownMetal, partFor, putBlocks, setUp, slipHere, startCutting,
-  stepDone, stepsOf, weldUp, type NotCut,
+  blocksDown, callOffMetal, knowsBy, likeLastTime, mayCallOffMetal, mayCut, metalBlocked, metalMachine, noteMetal, noteSlip, ownMetal, partFor, putBlocks, setUp, slipHere, startCutting,
+  stepDone, stepsOf, stockIn, weldUp, type NotCut,
 } from './machiningHere';
 import { cutRefusal, machiningPanelHtml, metalBarHtml } from './machiningPanel';
 import type { MetalTop } from './metalLook';
-import { createMilling, readMilled } from './milling';
+import { handFor } from './metalSteps';
 import { skillLevel } from './skillsHere';
 import { toolsHere } from './trunksHere';
-import { createTurning, readTurned } from './turning';
 
 export interface MachiningUIDeps {
   itemId: string;
@@ -37,10 +36,6 @@ export interface MachiningUIDeps {
 const BAR_CSS = `position:absolute; top:12px; left:50%; transform:translateX(-50%); width:660px; max-width:calc(100vw - 24px); box-sizing:border-box; padding:10px 14px;
   display:none; flex-wrap:wrap; align-items:center; gap:10px; pointer-events:auto; background:rgba(4,8,22,0.94); border:1px solid rgba(212,168,75,0.28); border-radius:12px;
   color:#d4a84b; font-family:'SF Mono','Monaco','Consolas',monospace;`;
-
-/** The next step of that, by hand. */
-const handFor = ({ job: { part }, stage: { step, metal } }: OnMetal, slip: number): HandStep =>
-  (part === 'valve' ? createMilling(step, readMilled(metal, step), slip) : createTurning(part, step, readTurned(metal, part, step), slip));
 
 export function createMachiningUI({ itemId, top, editsRoom, find }: MachiningUIDeps): DeviceUI {
   let [refused, sure, made] = ['', false, null as MetalPart | null];
@@ -61,7 +56,7 @@ export function createMachiningUI({ itemId, top, editsRoom, find }: MachiningUID
   function takeUp(on: OnMetal): void {
     const of = `${on.job.at} ${on.stage.step} ${on.stage.pipes}`;
     if (work?.of === of) return;
-    work = { of, at: on.job.at, no: on.stage.step, hand: handFor(on, slipHere()) };
+    work = { of, at: on.job.at, no: on.stage.step, hand: handFor(on.job.part, on.stage.step, on.stage.metal, slipHere()) };
     // (Each step begins with the tool out of the metal.)
     pointer = null;
     show();
@@ -110,7 +105,8 @@ export function createMachiningUI({ itemId, top, editsRoom, find }: MachiningUID
     if (!work) {
       const ray = focusRay(e);
       const over = !!ray && !metalAt(itemId) && !!top?.pick(ray);
-      const units = over ? blocksInPaws()?.units ?? 0 : 0;
+      const hand = over ? blocksInPaws() : null;
+      const units = hand?.kind === takes() ? hand.units : 0;
       top?.point(units);
       capture!.style.cursor = units > 0 ? 'pointer' : 'default';
       return;
@@ -161,7 +157,9 @@ export function createMachiningUI({ itemId, top, editsRoom, find }: MachiningUID
     (on ? showBar : showPanel)?.();
   }
 
-  const why = (no: NotCut | null): string => (no ? cutRefusal(no) : '');
+  /** What it is set up for is made of this. */
+  const takes = (): StockKind => partInfo(partFor(itemId) ?? 'nozzle').of;
+  const why = (no: NotCut | null): string => (no ? cutRefusal(no, takes()) : '');
   async function press(what: string): Promise<void> {
     const wasSure = sure;
     [refused, sure] = ['', false];
@@ -230,7 +228,7 @@ export function createMachiningUI({ itemId, top, editsRoom, find }: MachiningUID
           const on = metalAt(itemId);
           return machiningPanelHtml({
             machine: metalMachine(itemId) ?? 'lathe', on, own: ownMetal(itemId) !== null, blocked: metalBlocked(itemId), mayStop: !!on && mayCallOffMetal(on.job, editsRoom()), sure,
-            part: partFor(itemId) ?? 'nozzle', units: blocksInMachine(itemId), mayCut: mayCut(itemId, editsRoom()), hand: blocksInPaws()?.units ?? 0,
+            part: partFor(itemId) ?? 'nozzle', has: stockIn(itemId), mayCut: mayCut(itemId, editsRoom()), hand: blocksInPaws(),
             made, level: skillLevel('metalwork'), gauge: toolsHere().has('gauge'), refused,
           });
         },

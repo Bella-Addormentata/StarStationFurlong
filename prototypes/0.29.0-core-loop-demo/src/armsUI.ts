@@ -49,6 +49,7 @@ import { RACK, asBay, bayOf, highOf, rackFor, tallInRack } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import { blocksInPaws, subscribeBlocks } from './blocksHere';
+import type { Stock } from './machining';
 import { inPaws } from './spoolHere';
 import type { World } from './world';
 
@@ -134,8 +135,8 @@ export class ArmsUI {
   get reads(): boolean {
     return this.yarn !== null && isReading(this.yarn);
   }
-  /** 🧱 Or so many metal blocks (blocksHere.ts). */
-  blocks = 0;
+  /** 🧱 Or metal for a machine (blocksHere.ts). */
+  blocks: Stock | null = null;
   /** Is its bar on the screen? */
   up = false;
   private seen = 'null';
@@ -223,9 +224,9 @@ export class ArmsUI {
     const player = this.deps.world.getPlayer();
     // (In the clone vat a fox has nothing in its arms.)
     const shown = player.isVatSpawning() ? null : this.shown();
-    const [yarn, blocks] = player.isVatSpawning() ? [null, 0] : [this.yarn, this.blocks];
+    const [yarn, blocks] = player.isVatSpawning() ? [null, null] : [this.yarn, this.blocks];
     const reads = yarn !== null && this.reads;
-    const seen = JSON.stringify(yarn ? [yarn, reads] : blocks || shown);
+    const seen = JSON.stringify(yarn ? [yarn, reads] : blocks ?? shown);
     if (seen !== this.seen) {
       this.seen = seen;
       this.holding.show(shown, yarn, blocks, reads);
@@ -522,7 +523,8 @@ export class ArmsUI {
     if (is && (is.id !== was?.id || is.kind !== was.kind)) this.turn = turned ?? (held?.kind === JACK ? lengthwise : frontToFox)(is.kind);
     this.held = held;
     this.yarn = inPaws();
-    this.blocks = blocksInPaws()?.units ?? 0;
+    const blocks = blocksInPaws();
+    this.blocks = blocks && { kind: blocks.kind, units: blocks.units };
     this.stood = '';
   }
 

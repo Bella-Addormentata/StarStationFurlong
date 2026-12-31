@@ -28,6 +28,7 @@ import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
+import { STOCK, isStock } from './machining';
 import { isMade, noOre, oreTotal } from './ore';
 import { inArms } from './orePack';
 import { bayWith } from './racksHere';
@@ -84,18 +85,19 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
     state(crate: Crate): MovingState {
       const at = atThe(crate.id);
       const [hand, room, share] = [atHand(at), left(), asked(crate.id)];
-      const [most, paws] = [inArms() ? 0 : blocksIn(crate), blocksInPaws()];
+      const paws = blocksInPaws();
+      const blocks = inArms() ? [] : STOCK.map((kind) => ({ kind, most: blocksIn(crate, kind), held: paws?.crate === crate.id && paws.kind === kind ? paws.units : 0 })).filter(({ most }) => most > 0);
       const rack = share !== undefined && {
         uses: mayUse(editsRoom()), share, due: (kind: CargoKind, units: number) => oreTotal(dueHere(crate, { ...noOre(), [kind]: units }, editsRoom()).ore),
       };
-      return { crate, me: getIdentityPub(), ...(crate.label.co && { allowed: allowanceOf(crate) }), ...hand, ...(most > 0 && { blocks: { most, held: paws?.crate === crate.id ? paws.units : 0 } }), left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
+      return { crate, me: getIdentityPub(), ...(crate.label.co && { allowed: allowanceOf(crate) }), ...hand, ...(blocks.length > 0 && { blocks }), left: room, amount, refused, ...(rack && { rack }), fits: (way, kind) => movable(crate, way, kind, { ...at, left: () => room }, hand) };
     },
     /** A button was pressed. (It may be none of these.) `still`: is the panel for the same one
      *  even as its turn comes? */
     async press(id: string, what: string, still = (): boolean => true): Promise<void> {
-      const [verb, of] = what.split(':');
+      const [verb, of, many] = what.split(':');
       refused = '';
-      if (verb === 'paws') takeBlocks(id, Math.min(Number(of) || 0, blocksIn(crateOf(id))));
+      if (verb === 'paws' && isStock(of)) takeBlocks(id, Math.min(Number(many) || 0, blocksIn(crateOf(id), of)), of);
       else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out' || verb === 'in1' || verb === 'out1') {
         // (🧶 Off a pile and onto it they go one at a time.)

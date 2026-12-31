@@ -2139,7 +2139,8 @@ export class VoxelCharacter {
   /** Its arms at what it holds, from where they were before this frame. */
   private stepHold(were: readonly [left: number, right: number], delta: number): void {
     if (!this.held) return;
-    this.held.group.visible = this.currentState === 'idle' || this.currentState === 'walk' || (this.held.sits === true && this.currentState === 'sit_chair');
+    this.held.group.visible = this.currentState === 'idle' || this.currentState === 'walk' || this.currentState === 'float'
+      || (this.held.sits === true && this.currentState === 'sit_chair');
     if (!this.held.group.visible) return;
     const k = Math.min(14 * delta, 1);
     for (const [i, arm] of [this.leftArm, this.rightArm].entries()) {

@@ -9,10 +9,12 @@
 import * as THREE from 'three';
 import type { Line } from './airlock';
 import type { OwnShot } from './cutterView';
+import { buildLoad } from './fitLoad';
 import { loadSavedLook, lookParts } from './foxLook';
 import { renderSky } from './farOrbitView';
+import type { FitSaid } from './handFitting';
 import { tendHatchesOutside } from './hatchOutside';
-import { farFrom } from './hullFitting';
+import { farFrom, type Body } from './hullFitting';
 import { buildPlanetInSky } from './moonGround';
 import { SUN } from './moonLight';
 import { disposeAll } from './platedHull';
@@ -31,6 +33,8 @@ export const MIDDLE = 1.03;
 const HOOK = new THREE.Vector3(0, -0.46, -0.62);
 /** The camera behind the player: how far back, up and to the side, so that they don't hide what is ahead. */
 const BEHIND = { back: 4.7, up: 1.45, side: 1.35 } as const;
+/** …and over their shoulder while they weld, so that they don't hide the spot either. */
+const BESIDE = { back: 3.1, up: 1.7, side: 2.9 } as const;
 /** The eyes, from the middle of the torso. */
 const EYES = new THREE.Vector3(0, 0.72, 0.34);
 const LINES: Readonly<Record<Exclude<Line, 'free'>, { r: number; color: number }>> = { rope: { r: 0.022, color: 0xb9a283 }, hose: { r: 0.045, color: 0x4d8fae } };
@@ -46,6 +50,8 @@ export interface Other {
   yaw: number;
   pitch: number;
   line: Line;
+  /** The parts for a module that they have with them, and the one that they fit (handFitting.ts). */
+  fits?: FitSaid;
 }
 
 /** A tube through the points of a line, drawn anew in each frame. */
@@ -119,6 +125,12 @@ export class WalkView implements OwnShot {
   inside = false;
   /** They hold on at the hatch: where that is on the hull, and which way it looks. */
   desk: { hull: V3; out: V3 } | null = null;
+  /** What they are welding on by hand. */
+  worksAt: V3 | null = null;
+  /** What the camera is to keep out of, beside the station: hulls that are nearly closed. */
+  shut: readonly Body[] = [];
+  private readonly workAt = new THREE.Vector3();
+  private leans = 0;
   private readonly eye = new THREE.Vector3();
   private settled = false;
   private clock = 0;
@@ -140,6 +152,11 @@ export class WalkView implements OwnShot {
     this.fox.wearSuit(suit);
     this.fox.setState('float', 0);
     this.fox.masterGroup.position.y = -MIDDLE;
+  }
+
+  /** What they carry for a module that they build by hand, or nothing. */
+  carry(said: FitSaid | null): void {
+    this.fox.hold(said && buildLoad(said));
   }
 
   /** 📻 What the phone on their chest shows. */
@@ -188,7 +205,7 @@ export class WalkView implements OwnShot {
   }
 
   private far(p: V3): number {
-    return this.station.bodies.reduce((least, body) => Math.min(least, farFrom(body, p)), Infinity);
+    return [...this.station.bodies, ...this.shut].reduce((least, body) => Math.min(least, farFrom(body, p)), Infinity);
   }
 
   private look(walk: Walk, dt: number): void {
@@ -211,9 +228,12 @@ export class WalkView implements OwnShot {
       this.settled = false;
       return;
     }
-    // (On a narrow screen there is nothing beside them to see.)
+    if (this.worksAt) this.workAt.copy(this.worksAt);
+    this.leans += ((this.worksAt ? 1 : 0) - this.leans) * (1 - Math.exp(-dt * 4));
+    const at = (way: keyof typeof BEHIND): number => THREE.MathUtils.lerp(BEHIND[way], BESIDE[way], this.leans);
+    // (On a narrow screen there is nothing beside them to see: there it is over their head.)
     const aside = Math.min(1, Math.max(0, this.camera.aspect - 0.5) / 0.9);
-    const back = vec(ahead).multiplyScalar(-BEHIND.back).addScaledVector(vec(up), BEHIND.up).addScaledVector(vec(right), BEHIND.side * aside);
+    const back = vec(ahead).multiplyScalar(-at('back')).addScaledVector(vec(up), at('up') + this.leans * (1 - aside)).addScaledVector(vec(right), at('side') * aside);
     // Nearer, where a hull is behind them.
     let share = 1;
     const spot = new THREE.Vector3();
@@ -223,7 +243,7 @@ export class WalkView implements OwnShot {
     else this.eye.lerp(spot.sub(this.body.position), 1 - Math.exp(-dt * 7));
     this.settled = true;
     this.camera.position.copy(this.body.position).add(this.eye);
-    const target = vec(ahead).multiplyScalar(16).addScaledVector(vec(up), 0.9).addScaledVector(vec(right), 0.6 * aside).add(this.body.position);
+    const target = vec(ahead).multiplyScalar(16).addScaledVector(vec(up), 0.9).addScaledVector(vec(right), 0.6 * aside).add(this.body.position).lerp(this.workAt, this.leans);
     this.camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camera.position, target, vec(up)));
   }
 
@@ -257,6 +277,7 @@ export class WalkView implements OwnShot {
   dispose(): void {
     for (const rope of this.ropes.values()) rope.dispose();
     this.ropes.clear();
+    this.fox.hold(null);
     this.fox.wearSuit(null);
     for (const part of [this.planet, this.body]) disposeAll(part);
     this.station.dispose();

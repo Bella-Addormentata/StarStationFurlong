@@ -19,6 +19,8 @@ import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
 import { buildCone } from './coneBuild';
 import { GADGET_SHAPES, gadgetSkin } from './gadgetShapes';
+import type { Stock } from './machining';
+import { MATERIAL_LOOKS } from './materialShapes';
 import { ROLL, buildRolls } from './rollBuild';
 import type { RollKind } from './rollKinds';
 import type { YarnKind } from './yarn';
@@ -170,10 +172,13 @@ export function buildSpool(kind: YarnKind): HeldView {
   };
 }
 
-/** 🧱 So many metal blocks, between its paws: one on the other. */
-export function buildBlocks(units: number): HeldView {
-  const [long, high] = [0.3, 0.12];
-  const [shape, skin, pile] = [GADGET_SHAPES.block(long, high), gadgetSkin(), new THREE.Group()];
+/** 🧱 So many metal blocks, between its paws, 📜 or hull plates, steel beams or copper pipes: one on the other. */
+export function buildBlocks({ kind, units }: Stock): HeldView {
+  const [long, high] = kind === 'block' ? [0.3, 0.12] : kind === 'plate' ? [0.42, 0.05] : [0.6, 0.08];
+  const part = kind === 'block' ? null : MATERIAL_LOOKS[kind === 'pipe' ? 'copper' : kind];
+  const [shape, skin, pile] = [
+    part ? part.shape(long, high) : GADGET_SHAPES.block(long, high), part ? new THREE.MeshStandardMaterial({ color: part.skin[0], roughness: part.skin[1], metalness: part.skin[2] }) : gadgetSkin(), new THREE.Group(),
+  ];
   for (let i = 0; i < units; i++) {
     const block = new THREE.Mesh(shape, skin);
     block.position.y = i * high;

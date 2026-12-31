@@ -24,7 +24,7 @@ const TEXTS: Readonly<Record<Skill, Readonly<Record<VolumeNo, readonly string[]>
     ],
     3: [
       'At the LATHE a thruster nozzle teaches up to 70, and a gas cylinder up to 80.',
-      'An engine bell takes three blocks, and counts as much as two of any other part.',
+      'An engine bell takes three blocks, and counts as much as two nozzles.',
       'A CALIPER GAUGE in the trunk halves how far you go astray, at the LATHE and at the MILL.',
     ],
     4: [

@@ -202,7 +202,7 @@ it('is in the page’s loop, its clicks, its keys and the player’s entry', () 
   expect(from('function onCanvasClick(')).toMatch(/^[\s\S]*?isEditModeActive\(\)[\s\S]*?if \(arms\?\.click\(raycaster, \(\) => farToDoor\(scene, raycaster\)\)\) return;[\s\S]*?#328/);
   // (In the room view the player sees the chairs through the doors on the near side.)
   expect(from('function farToDoor(')).toMatch(/^[^\n]+\n  if \(multiScaleZoom\?\.getLevel\(\) !== 1\) return Infinity;/);
-  expect(main).toContain('...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn, ...(arms.reads ? { reads: true as const } : {}) } : arms?.blocks ? { blocks: arms.blocks } : {}),');
+  expect(main).toContain('...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn, ...(arms.reads ? { reads: true as const } : {}) } : arms?.blocks ? { blocks: stockSaid(arms.blocks) } : {}),');
   expect(main).toContain('...(found.arms ? { arms: found.arms } : {})');
   expect(from('arms = new ArmsUI({')).toMatch(/^[\s\S]{0,700}world\.onPickUp = \(id\) => arms\?\.pick\(id\);/);
   expect(main).toMatch(/if \(e\.key\.toLowerCase\(\) === "g"\) arms\?\.key\(e\.shiftKey\);\s+else if \(e\.key\.toLowerCase\(\) === "r"\) arms\?\.turnIt\(\);\s+else if \(e\.key === "Escape" && [^)]+\)\) arms\?\.cancel\(\);/);

@@ -12,7 +12,7 @@
 
 import type { HandStep, MetalPart, Spot, StepWords } from './machining';
 
-export type TurnedPart = Exclude<MetalPart, 'valve'>;
+export type TurnedPart = Extract<MetalPart, 'nozzle' | 'bell' | 'cylinder' | 'ring'>;
 
 /** How long the work is, and at how many places it is known. */
 export const LONG = 2.4;

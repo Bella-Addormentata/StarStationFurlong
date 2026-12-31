@@ -152,6 +152,8 @@ const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
   'fabric-cutter': '⚙️ FABRIC CUTTER (FOR A SEWING BENCH)',
   'lathe': '🌀 LATHE (METAL BLOCKS INTO NOZZLES, ENGINE BELLS, GAS CYLINDERS)',
   'mill': '🧊 MILL (METAL BLOCKS INTO VALVES)',
+  'sheet-roller': '📜 SHEET ROLLER (HULL PLATES INTO FLAT PANELS)',
+  'pipe-bender': '↪️ PIPE BENDER (BEAMS AND COPPER PIPES INTO TUBES)',
   'suit-stand': '👩‍🚀 SUIT STAND (SPACE SUITS ARE PUT TOGETHER ON IT)',
   'airlock-hatch': '🚪 AIRLOCK HATCH (IN A SMALL MODULE, OUT TO SPACE)',
   'thruster': '🔥 THRUSTER (OUTSIDE, STEERS A STATION)',

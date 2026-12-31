@@ -141,8 +141,8 @@ export function buildLathe({ itemId, m, flat, place, attach }: BuildCtx): void {
     if (on && isTurned(on.job.part)) return { part: on.job.part, no: on.stage.step, metal: on.stage.metal, share: 1 };
     const told = setUpFor(itemId);
     const part = isTurned(told) ? told : 'nozzle';
-    const units = Math.min(partInfo(part).blocks, unitsOf(inMachine(itemId), 'block') + pointed);
-    return units > 0 ? { part, no: 0, metal: null, share: units / partInfo(part).blocks } : null;
+    const units = Math.min(partInfo(part).takes, unitsOf(inMachine(itemId), 'block') + pointed);
+    return units > 0 ? { part, no: 0, metal: null, share: units / partInfo(part).takes } : null;
   };
   const toWorld = (x: number, y: number, z: number): THREE.Vector3 => {
     hit.updateWorldMatrix(true, false);

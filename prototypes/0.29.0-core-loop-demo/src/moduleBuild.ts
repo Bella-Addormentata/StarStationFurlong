@@ -39,6 +39,7 @@ import type { HullFitting } from './hullFitting';
 import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
+import { fittedMs, fittedNeeds, unitsOfSteps } from './buildUnits';
 
 // ── Building materials ───────────────────────────────────────────────────────
 
@@ -276,6 +277,9 @@ interface JobRecord {
   startedAt: number;
   /** Labor hours the DEV menu waved through: as good as worked. */
   waived?: number;
+  /** 🧑‍🚀 The parts of it that players fitted by hand (buildUnits.ts), by their numbers, in order. The materials of those are the room's by then.
+   *  That is written beside the record, by whoever fitted them (moduleBuildDoc.ts), and never in it. */
+  fitted?: readonly number[];
 }
 
 /** A module going up at a door of the room, or coming down there. The record
@@ -451,19 +455,40 @@ export function reachOf(steps: readonly BuildStepCost[], have: Materials): Build
   return { hours, step: steps.length, short: noMaterials() };
 }
 
+/**
+ * …and one that players fitted parts to, by hand (buildUnits.ts). Those are on, whatever step they are of, and have their materials; what is left
+ * of each step gets as far as what is left of the materials. So a part of a later step never takes from the robots' work what they have done.
+ */
+export function reachFor({ steps, fitted }: Pick<ModuleBuildRecord, 'steps' | 'fitted'>, have: Materials): BuildReach {
+  const on = fittedNeeds(steps, fitted ?? []);
+  // (Where not even those are there any more, it waits for them.)
+  if (!fitted || KINDS.some((k) => have[k] < on[k])) return reachOf(steps, have);
+  const less = (a: Materials, b: Materials): Materials => eachKind((k) => Math.max(0, a[k] - b[k]));
+  const units = unitsOfSteps(steps);
+  const left = steps.map((one, step) => {
+    const its = fitted.filter((no) => units[no]?.step === step);
+    return { hours: Math.max(0, one.hours - fittedMs(steps, its) / laborMsFor(1)), needs: less(one.needs, fittedNeeds(steps, its)) };
+  });
+  const reach = reachOf(left, less(have, on));
+  return { ...reach, hours: reach.hours + fittedMs(steps, fitted) / laborMsFor(1) };
+}
+
 /** The room's materials shared out, by job id: the oldest build takes what it still
  *  needs first, the next one what that leaves, so a build started later never
  *  holds up one under way. */
 export function shareOut(stock: Materials, builds: readonly ModuleBuildRecord[]): Map<string, Materials> {
   let left = { ...stock };
-  const out = new Map<string, Materials>();
-  for (const b of builds) {
+  const take = (most: Materials): Materials => {
+    const some = eachKind((k) => Math.min(most[k], left[k]));
+    left = eachKind((k) => left[k] - some[k]);
+    return some;
+  };
+  // 🧑‍🚀 (What is on a module already is that one's, however old another is.)
+  const on = builds.map((b) => take(b.fitted ? fittedNeeds(b.steps, b.fitted) : noMaterials()));
+  return new Map(builds.map((b, i) => {
     const bill = billOf(b.steps);
-    const have = eachKind((k) => Math.min(bill[k], left[k]));
-    out.set(jobIdOf(b), have);
-    left = eachKind((k) => left[k] - have[k]);
-  }
-  return out;
+    return [jobIdOf(b), addMaterialsTo(on[i], take(eachKind((k) => bill[k] - on[i][k])))];
+  }));
 }
 
 /** Oldest first, the same order on every client. */
@@ -481,9 +506,13 @@ const isHands = ({ dockId }: Pick<Labor, 'dockId'>): boolean => dockId.startsWit
  *  from one time to the next. */
 export const HANDS_ON_MS = 12_000;
 
+/** Labor hours of a build that no robot has to work: the DEV menu's, 🧑‍🚀 and what players fitted by hand. */
+const sparedHours = (b: Pick<ModuleBuildRecord, 'waived' | 'steps' | 'fitted'>): number =>
+  (b.waived ?? 0) + (b.fitted ? fittedMs(b.steps, b.fitted) / laborMsFor(1) : 0);
+
 /** The robots' part of a build's first `hours`, as labor.ts counts it. */
 export function laborJob(b: ModuleBuildRecord, hours: number): LaborJob {
-  return { roomId: siteOf(b), startedAt: b.startedAt, laborHours: Math.max(0, hours - (b.waived ?? 0)) };
+  return { roomId: siteOf(b), startedAt: b.startedAt, laborHours: Math.max(0, hours - sparedHours(b)) };
 }
 
 /** Where some labor gets a build. */
@@ -574,13 +603,17 @@ export interface BuildFacts {
 /** Read one build. A robot counts as at work while its record says so and
  *  there is still something it can do: at the end of the materials it waits. */
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
-  const reach = reachOf(b.steps, f.have);
+  const reach = reachFor(b, f.have);
   // (Read twice, and it may be one that goes by only once.)
   const work = [...f.work];
   const job: LaborRead = readLabor(laborJob(b, reach.hours), work, f.robots);
-  const hoursBy = (at: number) => (b.waived ?? 0) + workedMs(job, at) / laborMsFor(1);
+  const spared = sparedHours(b);
+  const hoursBy = (at: number) => spared + workedMs(job, at) / laborMsFor(1);
   const hours = hoursBy(f.now);
-  const progress = progressAt(b.steps, hours);
+  // 🧑‍🚀 (With parts fitted by hand the work may be done before the last of the materials is there.)
+  const short = b.fitted !== undefined && reach.step < b.steps.length;
+  const done = progressAt(b.steps, hours);
+  const progress = short && done.step >= b.steps.length ? { step: b.steps.length - 1, part: 1, whole: 1 } : done;
   const canGoOn = hours < reach.hours - NEAR_HOURS;
   const crew = canGoOn ? job.crew : [];
   const hands = canGoOn && atBench(b) ? work.filter((w) => isHands(w) && w.startedAt === b.startedAt && Math.abs(f.now - w.asOf) < HANDS_ON_MS).length : 0;
@@ -624,6 +657,9 @@ export function busyWith(builds: readonly ModuleBuild[]): string | undefined {
   return builds.find((b) => b.state === 'working')?.record.name;
 }
 
+/** 🧑‍🏭 What goes on where the robots don't: players put a new module up by hand, too (fitOutside.ts). */
+const byHand = ({ record: { kind } }: ModuleBuild): string => (kind === 'new' ? ' Players can fit its parts by hand, outside in a space suit.' : '');
+
 /** One line on where a build stands, for the door panel, the robot console
  *  and the station's BUILD list. `blocked` says why the end of one that is
  *  done has to wait; `busyWith` names the build its robots are on. */
@@ -634,9 +670,9 @@ export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null;
       return `${done} ${opts.blocked ? `${not}: ${opts.blocked}.` : next}`;
     }
     case 'materials':
-      return `Out of materials. This step needs ${shortList(b)} more.`;
+      return `Out of materials. This step needs ${shortList(b)} more.${byHand(b)}`;
     case 'robots':
-      return atBench(b.record) ? 'Nobody is at work on it. Step up to the bench, or set a robot here to Construction.' : 'No construction robot in this room to work on it.';
+      return atBench(b.record) ? 'Nobody is at work on it. Step up to the bench, or set a robot here to Construction.' : `No construction robot in this room to work on it.${byHand(b)}`;
     case 'queued':
       return opts.busyWith ? `Waiting its turn: the robots are on ${opts.busyWith}.` : 'Waiting its turn.';
     case 'working':
