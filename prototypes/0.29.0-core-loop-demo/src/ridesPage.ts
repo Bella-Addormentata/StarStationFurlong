@@ -308,7 +308,10 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
     const who = ride?.name ?? 'them';
     return [
       ride ? panelLine(route(ride.from, ride.to), 'color:#f0c060;') : '',
-      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
+      // (With the fare in the box, they have come aboard.)
+      panelLine(drives.isPaid
+        ? `You take ${esc(who)} along, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.to.name)}` : 'there'}, and dock.`
+        : `You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
       driverFare(lift.fare, who, drives),
       panelLine(drives.hasPasses ? `You have a pass to both stations${drives.hasPlan ? ', and where to fly is under FLIGHT PLANS' : ''}.` : 'Their game gives you a pass to both stations as soon as it can.'),
       ...endings(OVER_LIFT, OFF_LIFT, page.sure, who),

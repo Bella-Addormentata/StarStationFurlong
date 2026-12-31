@@ -148,7 +148,7 @@ describe('for whoever drives', () => {
     const coming = { lift: lift({ comes: 2 }), ride: ride() };
     expect(half('DRIVE OTHERS', on({ coming }))).toBe('🚖 DRIVE OTHERS Hub &lt;1&gt; → Mill You come for Ann &lt;3, for 10 iron ore. Fly to Hub &lt;1&gt;, dock, and take them along. The fare box is empty. The fare goes in as Ann &lt;3 comes aboard with it. Their game gives you a pass to both stations as soon as it can. ✓ WE ARE THERE CALL IT OFF');
     expect(half('DRIVE OTHERS', on({ ship: null, coming, hasPasses: true }))).toContain('take them along. You have a pass to both stations. ✓');
-    expect(half('DRIVE OTHERS', on({ coming, isPaid: true, hasPasses: true, hasPlan: true }))).toContain('take them along. 10 iron ore is in the fare box. You get it as you arrive together. You have a pass to both stations, and where to fly is under FLIGHT PLANS. ✓');
+    expect(half('DRIVE OTHERS', on({ coming, isPaid: true, hasPasses: true, hasPlan: true }))).toContain('You take Ann &lt;3 along, for 10 iron ore. Fly to Mill, and dock. 10 iron ore is in the fare box. You get it as you arrive together. You have a pass to both stations, and where to fly is under FLIGHT PLANS. ✓');
     expect(half('DRIVE OTHERS', on({ coming: { ...coming, ride: null } }))).toContain('🚖 DRIVE OTHERS You come for them, for 10 iron ore. Fly there, dock');
     expect(half('DRIVE OTHERS', on({ coming: { ...coming, lift: lift({ comes: 2, fare: null }) } }))).not.toContain('fare box');
     // (Whoever isn't on duty any more still comes.)
