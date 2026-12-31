@@ -85,11 +85,16 @@ export function jobLines(jobs: readonly OpenJob[]): string[] {
   });
 }
 
-/** What it is called, and what it is about, if they say nothing else. */
+/** What it is called, and what it is about, if they say nothing else: "The Furlong Lobby Times", after the station that they are at. */
 export function plainPaper(): string {
   const at = spotHere();
-  const name = at ? placeName(at.place).trim() : '';
-  return `The ${fitPixelText(name.replace(/^the /i, '') || 'Station', MAX_PAPER - 10)} Times`;
+  return paperOf(at ? placeName(at.place) : '');
+}
+export function paperOf(place: string): string {
+  const words = place.trim().replace(/^the /i, '').replace(/ station$/i, '').split(/\s+/);
+  const paper = (): string => `The ${words.join(' ')} Times`;
+  while (words.length > 1 && [...paper()].length > MAX_PAPER) words.pop();
+  return words[0] && [...paper()].length <= MAX_PAPER ? paper() : 'The Station Times';
 }
 export const plainHead = (now = Date.now()): string => rareHeadline(now);
 

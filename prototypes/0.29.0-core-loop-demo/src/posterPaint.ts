@@ -65,7 +65,8 @@ function paintWords(pen: Pen, { title, line, picture }: Poster, colours: Colours
 /** …and over a calendar: a small picture, with the words beside it. */
 function paintOver(pen: Pen, { title, line, picture }: Poster, colours: Colours, letters: string, end: number): void {
   const words = Boolean(title || line);
-  if (picture) pen.photo(picture, colours, words ? EDGE : (SHEET.w - DOTS.w) / 2, EDGE, 1);
+  const dot = !words && EDGE + 2 * DOTS.h <= end ? 2 : 1;
+  if (picture) pen.photo(picture, colours, words ? EDGE : (SHEET.w - DOTS.w * dot) / 2, EDGE, dot);
   if (!words) return;
   const [x, high] = [picture ? EDGE + DOTS.w + 8 : EDGE, (picture ? EDGE + DOTS.h : end) - EDGE];
   const wide = SHEET.w - EDGE - x;

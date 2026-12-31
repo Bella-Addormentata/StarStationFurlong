@@ -109,7 +109,7 @@ export function mountPosterPage({ changed, told, done }: SheetPageDeps): SheetPa
   // 🗓️ (No month, this one, and those after it. One that is over by now is there for as long as it is on the poster.)
   let dated: Array<{ month: number | undefined; b: HTMLButtonElement }> = [];
   function showMonths(on: number | undefined): void {
-    const all = [undefined, ...new Set([...(on === undefined ? [] : [on]), ...monthsFrom(Date.now())])].sort((a, b) => (a ?? 0) - (b ?? 0));
+    const all = [undefined, ...[...new Set([...(on === undefined ? [] : [on]), ...monthsFrom(Date.now())])].sort((a, b) => a - b)];
     if (all.length === dated.length && all.every((month, i) => month === dated[i].month)) return;
     dated = all.map((month) => ({ month, b: button(month === undefined ? 'NO CALENDAR' : monthName(month).toUpperCase(), () => change({ month })) }));
     months.replaceChildren(...dated.map(({ b }) => b));

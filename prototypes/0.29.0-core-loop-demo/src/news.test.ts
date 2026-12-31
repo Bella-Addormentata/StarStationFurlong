@@ -17,7 +17,7 @@ import { nowWhat, takesOf, takesWords, timesMany } from './crtTypeApp';
 import { priceOf, type Listing, type Where } from './market';
 import type { OpenJob } from './marketJobs';
 import { MAX_HEAD, MAX_NEWS_LINE, MAX_PAPER, MAX_STORY, MOST_LINES, asNews, dateOf, type News } from './news';
-import { NOTHING, jobLines, keepNews, marketLines, newsDraft, newsNow, plainPaper } from './newsHere';
+import { NOTHING, jobLines, keepNews, marketLines, newsDraft, newsNow, paperOf, plainPaper } from './newsHere';
 import { paintNews } from './newsPaint';
 import { oreOf } from './ore';
 import { DOTS, nameOfSheet, pictureOf } from './posters';
@@ -78,6 +78,9 @@ describe('⌨️ the one that they write', () => {
       for (const key of store.keys()) store.set(key, odd);
       expect(newsDraft(), odd).toEqual(NOTHING);
     }
+  });
+  it('is called after the station, as far as that fits', () => {
+    expect(['', 'FURLONG LOBBY STATION', 'The Annex', 'Station', 'Halfway house of the seven moons', 'W'.repeat(40)].map(paperOf)).toEqual(['The Station Times', 'The FURLONG LOBBY Times', 'The Annex Times', 'The Station Times', 'The Halfway house of Times', 'The Station Times']);
   });
   it('takes a stack of paper a copy, and nothing else', () => {
     expect([takesOf(news), timesMany(takesOf(news), 5), takesWords(timesMany(takesOf({ what: 'poster', title: 'X', ink: 'rust', look: 'plain', by }), 5))]).toEqual([{ pageblank: 1 }, { pageblank: 5 }, '5 STACKS OF PAPER AND 5 IRON ORE']);

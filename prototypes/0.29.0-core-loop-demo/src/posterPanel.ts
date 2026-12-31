@@ -34,9 +34,10 @@ export interface PosterState {
 /** What is on one, in lines to read: with the days of a calendar by the clock of whoever reads it. */
 export function sheetLines(sheet: Sheet, now: number): string[] {
   const strong = (text: string): string => panelLine(`<b>${esc(text)}</b>`, 'color:#e0e2ee;');
+  const list = (lines: readonly string[]): string => panelLine(lines.map(esc).join('<br>'));
   if (sheet.what === 'news') {
     const { title, head, story, day, market, jobs } = sheet;
-    const box = (name: string, lines: readonly string[]): string[] => (lines.length > 0 ? [strong(name), ...lines.map((line) => panelLine(esc(line)))] : []);
+    const box = (name: string, lines: readonly string[]): string[] => (lines.length > 0 ? [strong(name), list(lines)] : []);
     return [strong(title), panelLine(esc(dateOf(day))), strong(head), ...(story ? [panelLine(esc(story))] : []), ...(market.length + jobs.length > 0 ? [...box(MARKET_HEAD, market), ...box(JOBS_HEAD, jobs)] : [panelLine(NO_NEWS)])];
   }
   const { title, line, month } = sheet;
@@ -44,7 +45,7 @@ export function sheetLines(sheet: Sheet, now: number): string[] {
   const rare = stillToCome(month, now);
   return [
     ...(title || line ? [strong(nameOfSheet(sheet)), ...(title && line ? [panelLine(esc(line))] : [])] : []), strong(monthName(month)),
-    ...(rare.length > 0 ? [panelLine('Rare rocks, by your clock:'), ...rare.map((one) => panelLine(`🌟 ${esc(one[0].toUpperCase() + one.slice(1))}`))] : [panelLine('No more rare rocks come this month.')]),
+    ...(rare.length > 0 ? [panelLine('Rare rocks, by your clock:'), list(rare.map((one) => `🌟 ${one[0].toUpperCase()}${one.slice(1)}`))] : [panelLine('No more rare rocks come this month.')]),
   ];
 }
 const titleOf = (sheet: Sheet | null): string => (sheet?.what === 'news' ? '📰 NEWSPAPER' : sheet?.month !== undefined ? '🗓️ CALENDAR' : '🖼️ POSTER');
