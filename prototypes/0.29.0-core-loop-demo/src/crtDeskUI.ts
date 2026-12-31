@@ -22,7 +22,9 @@
  * MARKET has what players sell and look for (crtMarketApp.ts). Each app is one
  * entry in CRT_DESK_APPS and one mount below. ⚙ SETTINGS on
  * the bar opens the desk computer's options as icons, LOCK (the drawer's
- * lock) first (crtSettingsApp.ts).
+ * lock) first (crtSettingsApp.ts). Its PROGRAMS page says which of the apps
+ * are on this computer, and so on the rail (deskRail); the first of them is
+ * what the terminal starts with (deskHome).
  *
  * DESK on the chin steps the terminal aside for the desk itself: the camera
  * rises over it, the top drawer slides open, and a click picks an item up
@@ -54,7 +56,7 @@
 import * as THREE from 'three';
 import type { DeviceUI } from './devices';
 import { FOCUS_FOV, deviceFocus } from './deviceFocus';
-import { CRT_DESK_APPS, CRT_DESK_SETTINGS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, type CrtDeskHandle, type DeskKnob } from './crtDeskBuild';
+import { CRT_DESK_APPS, CRT_DESK_SETTINGS, CRT_DESK_DRAWER_EYE, CRT_DESK_DRAWER_LOOK, deskHome, deskPrograms, deskRail, type CrtDeskHandle, type DeskKnob } from './crtDeskBuild';
 import { AMBER, CRT_SCREEN_H, CRT_SCREEN_W, crtClock } from './crtDeskScreen';
 import { PIXEL_ICONS, PIXEL_PHONE_ART, drawPixelIcon, type PixelIcon } from './pixelFont';
 import { PIXEL_FONT_FAMILY, ensurePixelWebFont } from './pixelWebFont';
@@ -167,6 +169,7 @@ const CSS = `
 .crtd-app-btn:hover, .crtd-app-btn:focus-visible { border-color: ${AMBER.mid}; outline: none; }
 .crtd-app-btn.on { background: ${AMBER.hot}; color: ${AMBER.black}; text-shadow: none; }
 .crtd-app-btn.later { color: ${AMBER.mid}; }
+.crtd-app-btn[hidden] { display: none; }
 .crtd-app-btn img { width: 48px; height: 48px; image-rendering: pixelated; }
 .crtd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px; }
 .crtd-window { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 2px solid ${AMBER.mid}; background: rgba(18,8,1,0.55); }
@@ -523,6 +526,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let led: HTMLDivElement | null = null;
   let clockEl: HTMLSpanElement | null = null;
   const railBtns = new Map<string, HTMLButtonElement>();
+  /** What this computer starts with, and where Esc goes back to. */
+  const home = () => deskHome(deskPrograms(deps.itemId));
   let app = 'phone';
   let docked = false;
   let clock = '';
@@ -576,9 +581,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   const onUndocked = () => {
     docked = false;
     showDock();
-    if (app === 'phone') renderApp();
+    // PHONE LINK was up for the phone alone, on a computer without it: back
+    // to what the computer starts with.
+    const gone = root !== null && app === 'phone' && !deskPrograms(deps.itemId).includes('phone');
+    if (gone) app = home();
+    if (gone || app === 'phone') renderApp();
+    else if (root) renderRail();
     // Out of the dock: the keys come back to the terminal, on DOCK PHONE.
-    if (root) focusInside(content?.querySelector<HTMLElement>('.crtd-btn') ?? dockBtn);
+    if (root) focusInside((gone ? railBtns.get(app) : content?.querySelector<HTMLElement>('.crtd-btn')) ?? dockBtn);
   };
 
   const dock = () => {
@@ -651,8 +661,17 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     c.append(wrap);
   };
 
-  /** The rail's buttons: the one up, and which can run on this desk now. */
+  /** The rail's buttons: which are on this computer, the one up, and which
+   *  can run on this desk now. */
   function renderRail(): void {
+    const listed = deskRail(deskPrograms(deps.itemId), app, docked);
+    const from = document.activeElement;
+    let lostFocus = false;
+    for (const [id, b] of railBtns) {
+      const hide = !listed.some((a) => a.id === id);
+      if (hide && b === from) lostFocus = true;
+      b.hidden = hide;
+    }
     if (gearBtn) {
       gearBtn.classList.toggle('on', app === 'settings');
       const img = gearBtn.querySelector('img');
@@ -666,6 +685,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       b.classList.toggle('later', !ready(def));
       b.title = ready(def) ? def.title : def.installed ? `${def.title} · needs the webcam on the desk` : `${def.title} · not installed yet`;
     }
+    // The button that had the keys left the rail: they go to the one that is up.
+    if (lostFocus) focusInside(railBtns.get(app) ?? gearBtn);
   }
 
   function renderApp(): void {
@@ -801,8 +822,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     renderApp();
   };
 
-  /** Esc: the docked phone's home screen takes the phone out; an app other
-   *  than PHONE LINK goes back to it; otherwise the desk lets go as usual. */
+  /** Esc: the docked phone's home screen takes the phone out; what is open
+   *  in an app closes first; an app other than the first on the rail goes
+   *  back to that one; otherwise the desk lets go as usual. */
   const onKey = (e: KeyboardEvent) => {
     if (!root) return;
     // 🔆 - and = turn the big screen's brightness, as its knobs do.
@@ -828,24 +850,29 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       eject();
       return;
     }
-    if (app !== 'phone') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      // An open panel in CHAT ROOMS (a new room, an invite) closes first.
-      if (chatApp?.escape()) return;
-      // A CANCEL pressed once in BUILD is let go first.
-      if (buildApp?.escape()) return;
-      // A game being played pauses first.
-      if (gamesApp?.escape()) return;
-      // A page of MARKET goes back to its first one.
-      if (marketApp?.escape()) return;
-      // A line being drawn in KNIT-CAD, a piece being moved in SEW-CAD, or a list there, goes first.
-      if (knitApp?.escape() || sewApp?.escape()) return;
-      // An option's page in SETTINGS goes back to the icons first.
-      if (settingsApp?.escape()) return;
-      pick('phone');
-    }
+    const closed = escapeInApp();
+    const back = home();
+    if (!closed && app === back) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!closed) pick(back);
   };
+
+  /** Esc inside the app that is up: true when something there closed. */
+  function escapeInApp(): boolean {
+    // An open panel in CHAT ROOMS (a new room, an invite) closes first.
+    if (chatApp?.escape()) return true;
+    // A CANCEL pressed once in BUILD is let go first.
+    if (buildApp?.escape()) return true;
+    // A game being played pauses first.
+    if (gamesApp?.escape()) return true;
+    // A page of MARKET goes back to its first one.
+    if (marketApp?.escape()) return true;
+    // A line being drawn in KNIT-CAD, a piece being moved in SEW-CAD, or a list there, goes first.
+    if (knitApp?.escape() || sewApp?.escape()) return true;
+    // An option's page in SETTINGS goes back to the icons first.
+    return settingsApp?.escape() === true;
+  }
 
   // ── 🗄 The DRAWER view (Dorkmo: "open the desk's drawer and pick up and put
   // away desk items. click to pick up and click to put down") ──
@@ -1378,7 +1405,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let unBright: (() => void) | null = null;
   /** The chin's DESK button. */
   let drawerBtn: HTMLButtonElement | null = null;
-  /** Stops following the desk's items (the rail's VIDEO comes and goes with the webcam). */
+  /** Stops following the desk's items and programs (the rail's VIDEO comes and
+   *  goes with the webcam, and the rail with what is on the computer). */
   let unwatchGear: (() => void) | null = null;
   /** Takes away the arrow parked at the screen's edge. */
   let unpark: (() => void) | null = null;
@@ -1547,13 +1575,15 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       unpark = parkCrtCursor(screen);
 
       docked = isPhoneDocked();
+      app = docked ? 'phone' : home();
       showDock();
       renderApp();
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', onResize);
       watchPhone();
       // The webcam put on or taken off (here, or by someone else in the room):
-      // the rail's VIDEO follows, and VIDEO CHAT redraws itself.
+      // the rail's VIDEO follows, and VIDEO CHAT redraws itself. A program
+      // added or removed: the rail follows, and one that is up stays up.
       unwatchGear = subscribeDeskGear(() => {
         if (!root) return;
         renderRail();
@@ -1562,7 +1592,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         syncDrawer();
       });
       renderSide();
-      if (!docked) focusInside(railBtns.get(app));
+      if (!docked) focusInside(railBtns.get(app) ?? gearBtn);
     },
 
     unmount(): void {

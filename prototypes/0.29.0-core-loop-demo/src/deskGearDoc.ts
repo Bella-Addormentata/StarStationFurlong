@@ -25,6 +25,15 @@
  * setDeskOwnerCheck. As with every room-doc write today, an honest client
  * keeps to it; nothing in the doc enforces it.
  *
+ * Which programs are on the desk's computer is here too (Dorkmo 2026-12-31:
+ * "change when programs are installed and show up on the side bar? That way
+ * a computer can be focused on what it is normally used for"): a record for
+ * each program that was ever removed or added back (`<desk id>|app:<program>`),
+ * so two changes at once never undo each other. A program with no record is
+ * on the computer: the desks from before keep all of theirs, and a program
+ * new to the game shows up by itself. The room's owner picks them, as with
+ * the lock.
+ *
  * Rebinds per join at the main.ts seam. Reads cross the peer trust boundary
  * and each place is shape-checked (parsePlace). Each record also carries when
  * it was written (`t`), so two items put on one spot at once are settled the
@@ -65,7 +74,8 @@ export function bindDeskGearDoc(doc: Y.Doc): void {
   notify();
 }
 
-/** Called whenever any desk's items move. Returns the unsubscribe. */
+/** Called whenever any desk's items move, or its lock or programs change.
+ *  Returns the unsubscribe. */
 export function subscribeDeskGear(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -73,7 +83,8 @@ export function subscribeDeskGear(listener: () => void): () => void {
   };
 }
 
-/** Who owns the room, for the drawer's lock (main.ts installs canEditRoom). */
+/** Who owns the room, for the drawer's lock and the computer's programs
+ *  (main.ts installs canEditRoom). */
 export function setDeskOwnerCheck(predicate: () => DeskGearPermission): void {
   ownerCheck = predicate;
 }
@@ -154,6 +165,38 @@ export function setDrawerLocked(itemId: string, locked: boolean): string | null 
   if (!docAlive() || !itemId) return 'NOT IN A ROOM.';
   boundDoc!.transact(() => {
     gearMap!.set(deskLockKey(itemId), { itemId, locked, t: Date.now() });
+  });
+  return null;
+}
+
+/** The map key of one program on one desk's computer. */
+export function deskProgramKey(itemId: string, program: string): string {
+  return `${itemId}|app:${program}`;
+}
+
+/** Is this program on this desk's computer? It is until the room's owner removes it. */
+export function readProgramInstalled(itemId: string, program: string): boolean {
+  if (!docAlive() || !itemId) return true;
+  const rec = gearMap!.get(deskProgramKey(itemId, program));
+  if (typeof rec !== 'object' || rec === null) return true;
+  const r = rec as { itemId?: unknown; app?: unknown; installed?: unknown };
+  return !(r.itemId === itemId && r.app === program && r.installed === false);
+}
+
+/** May this player add and remove programs (the room's owner, as for the lock)? */
+export function mayChangePrograms(): DeskGearPermission {
+  return mayLockDrawers();
+}
+
+/** Add a program to a desk's computer or remove it: the room's owner only.
+ *  Returns why not, or null when written. */
+export function setProgramInstalled(itemId: string, program: string, installed: boolean): string | null {
+  if (!mayChangePrograms().ok) return "ONLY THE ROOM'S OWNER CAN ADD AND REMOVE PROGRAMS.";
+  if (boundDoc === null) bindDeskGearDoc(new Y.Doc());
+  if (!docAlive() || !itemId) return 'NOT IN A ROOM.';
+  if (readProgramInstalled(itemId, program) === installed) return null;
+  boundDoc!.transact(() => {
+    gearMap!.set(deskProgramKey(itemId, program), { itemId, app: program, installed, t: Date.now() });
   });
   return null;
 }
