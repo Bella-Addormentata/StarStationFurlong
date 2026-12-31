@@ -97,8 +97,8 @@ describe('🚕 the fare of a ride', () => {
     expect(ann.page()).toContain('They ask for 10 iron ore. It goes into the fare box as you come aboard, and Ben gets it as you arrive together.');
     expect(ben.page()).toContain('The fare box is empty. The fare goes in as Ann comes aboard with it.');
     expect(await boards()).toEqual([
-      'Ann: 🚕 Your fare, 10 iron ore, is in the fare box. Ben gets it as you arrive together.',
       'Ben: 🚖 Ann is aboard, and the fare is in the fare box: 10 iron ore. You get it as you arrive together.',
+      'Ann: 🚕 Your fare, 10 iron ore, is in the fare box. Ben gets it as you arrive together.',
     ]);
     expect(all3()).toEqual([15, 10, 0]);
     // (That is no load for the ship, as it was none in her pack.)
@@ -262,10 +262,45 @@ describe('🚕 the fare of a ride', () => {
     // The ride is on: he can come back for her, and she pays again.
     ben.at = 'Hub';
     ann.docks.set(SHIP, [{ gate: 1 }]);
-    await boards();
+    expect(ofFare(await boards()).map((words) => words.slice(0, 4))).toEqual(['Ben:', 'Ann:']);
     expect(all3()).toEqual([15, 10, 0]);
     await flies('Mill');
     expect(all3()).toEqual([15, 0, 10]);
+  });
+
+  it('comes back at once the second time, too, and as much of it as there was no room for goes in with the rest', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    goesAshore();
+    gets(ann, 28);
+    await flies();
+    // (43 in her pack, so 7 of the 10 fit.)
+    expect(ofFare(await live(22))).toEqual(['Ann: 🚕 You have 7 iron ore of your fare back in your pack. That is full now, and the rest waits in the fare box.']);
+    expect(all3()).toEqual([50, 3, 0]);
+    ben.at = 'Hub';
+    ben.isUnderWay = false;
+    ann.docks.set(SHIP, [{ gate: 1 }]);
+    ann.enters(SHIP, ship);
+    expect(ann.page()).not.toContain('is in the fare box.');
+    await live(3);
+    expect(all3()).toEqual([43, 10, 0]);
+    expect(ann.page()).toContain('10 iron ore is in the fare box.');
+    goesAshore();
+    expect(ofFare(await callsOff(ann, 'off ride'))).toHaveLength(1);
+    expect(all3()).toEqual([50, 3, 0]);
+  });
+
+  it.each([1, 2])('is not his if she was aboard for %s s, and never on the way', async (seconds) => {
+    gets(ann, 25);
+    await comes();
+    ann.enters(SHIP, ship);
+    await live(4 + seconds);
+    goesAshore();
+    ann.docks.clear();
+    all = [ben];
+    await flies('Mill');
+    expect(all3()).toEqual([15, 10, 0]);
   });
 
   it('is his also if her game was closed on the way', async () => {
@@ -299,6 +334,7 @@ describe('🚕 the fare of a ride', () => {
     expect(due()).toEqual([]);
     all = [ann, ben];
     [ben.at, ben.isUnderWay] = ['Docks', false];
+    ben.starts();
     expect(ofFare(await live(3))).toEqual(['Ben: 🚖 You have 10 iron ore from Ann for the ride in your pack.']);
     expect(all3()).toEqual([15, 0, 10]);
   });
@@ -364,5 +400,209 @@ describe('🚕 the fare of a ride', () => {
     cyd.enters(SHIP, ship);
     await flies('Mill');
     expect([...all3(), iron(cyd)]).toEqual([15, 0, 10, 0]);
+  });
+
+  it('is his, and once only, if her game was closed as they left', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    all = [ben];
+    await flies('Mill');
+    expect(all3()).toEqual([15, 10, 0]);
+    // She wakes up aboard, where she wanted to go.
+    all = [ann, ben];
+    [ann.at, ann.isUnderWay] = ['Mill', false];
+    ann.starts();
+    expect(ofFare(await live(5))).toEqual(['Ben: 🚖 You have 10 iron ore from Ann for the ride in your pack.']);
+    expect(all3()).toEqual([15, 0, 10]);
+    expect(due()).toEqual([]);
+  });
+
+  it('isn\'t asked for again if she sleeps on aboard', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    await flies();
+    all = [ben];
+    await docks('Mill');
+    await flies('Docks');
+    expect(all3()).toEqual([15, 0, 10]);
+    all = [ann, ben];
+    [ann.at, ann.isUnderWay] = ['Docks', false];
+    ann.starts();
+    expect(ofFare(await live(5))).toEqual([]);
+    expect(ofFare(await flies('Mill'))).toEqual([]);
+    expect(all3()).toEqual([15, 0, 10]);
+  });
+
+  it('is told to a ship that never heard of the box', async () => {
+    gets(ann, 25);
+    await comes();
+    // (Her game is cut off as she pays.)
+    const hers = new Y.Doc();
+    Y.applyUpdate(hers, Y.encodeStateAsUpdate(ship));
+    ann.enters(SHIP, hers);
+    await live(3);
+    expect(all3()).toEqual([15, 0, 0]);
+    // (She might be aboard in another tab, for all that this one knows at first.)
+    goesAshore();
+    ann.starts();
+    expect(ofFare(await callsOff(ann, 'off ride'))).toEqual([]);
+    expect(ofFare(await live(90))).toEqual(['Ann: 🚕 You have 10 iron ore of your fare back in your pack.']);
+    expect(all3()).toEqual([25, 0, 0]);
+    expect(due()).toEqual([]);
+  });
+
+  it('stays in the box while she steps ashore now and then', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    for (let i = 0; i < 3; i++) {
+      goesAshore();
+      // (Seen from there, the ship isn't at the gate in the first moment.)
+      ann.docks.clear();
+      await live(2);
+      ann.docks.set(SHIP, [{ gate: 1 }]);
+      await live(5);
+      ann.enters(SHIP, ship);
+      await live(30);
+    }
+    expect(ann.visits(SHIP)).toBe(0);
+    expect(all3()).toEqual([15, 10, 0]);
+  });
+
+  it.each([['the way that the game knows now', 0], ['the one that it noted as she paid', 1]])('is fetched by %s', async (_, isLost) => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    goesAshore();
+    if (isLost) ann.isLost = true;
+    else ann.holders.set(SHIP, 'ef');
+    expect(ofFare(await callsOff(ann, 'off ride'))).toHaveLength(1);
+    expect(all3()).toEqual([25, 0, 0]);
+  });
+
+  it('is asked for less and less often, and not while her pack is full', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    goesAshore();
+    ann.modules.clear();
+    gets(ann, 35);
+    await callsOff(ann, 'off ride');
+    await live(60);
+    expect(ann.visits(SHIP)).toBe(0);
+    ann.as(({ pack }) => pack.spendOre({ ...pack.readPack(), iron: 20 }, {} as never, 'somewhere'));
+    await live(300);
+    // (At once, and after 30 s, 1, 2 and 4 minutes: one way each.)
+    expect(ann.visits(SHIP)).toBe(4);
+  });
+
+  it('is his where she says that they are there, also if her pack is full', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    goesAshore();
+    gets(ann, 35);
+    await ann.press('over ride');
+    await ann.press('yes:over ride');
+    expect(ofFare(await live(8))).toEqual(['Ben: 🚖 You have 10 iron ore from Ann for the ride in your pack.']);
+  });
+
+  it('stays where it is until the game knows where she is, what the room has, and what the board says', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    // On the title page, for a while.
+    ann.starts();
+    ann.as(({ builds, crates, tables }) => {
+      builds.bindModuleBuildDoc(new Y.Doc(), '');
+      crates.bindCratesDoc(new Y.Doc());
+      tables.setRoomStateArrivedCheck(() => false);
+    });
+    ann.roomId = '';
+    await live(200);
+    expect([ann.visits(SHIP), due().length]).toEqual([0, 1]);
+    // The ship is on its way: first there is the title page's record, then one from before.
+    ann.roomId = SHIP;
+    await live(3);
+    ann.as(({ builds, crates }) => {
+      builds.bindModuleBuildDoc(new Y.Doc(), SHIP);
+      crates.bindCratesDoc(new Y.Doc());
+    });
+    await live(3);
+    expect(due()).toHaveLength(1);
+    // And then the ship, while her game has yet to hear of the board.
+    ann.as(() => ann.player.game.market.closeBoard());
+    ann.enters(SHIP, ship);
+    expect(ofFare(ann.news())).toEqual([]);
+    expect(ofFare(await live(5))).toEqual([]);
+    expect(all3()).toEqual([15, 10, 0]);
+    expect(ann.page()).toContain('10 iron ore is in the fare box.');
+  });
+
+  it('waits for his pack also when he drives no more', async () => {
+    gets(ann, 25);
+    gets(ben, 46);
+    await comes();
+    await boards();
+    await flies('Mill');
+    await ben.press('duty');
+    await live(3);
+    expect(all3()).toEqual([15, 6, 50]);
+    ben.as(({ pack }) => pack.spendOre({ ...pack.readPack(), iron: 20 }, {} as never, 'somewhere'));
+    await live(3);
+    expect(all3()).toEqual([15, 0, 36]);
+  });
+
+  it('is no matter of hers any more once it is his, though he sleeps', async () => {
+    gets(ann, 25);
+    await comes();
+    await boards();
+    all = [ann];
+    await flies('Mill');
+    expect(all3()).toEqual([15, 10, 0]);
+    expect(due()).toEqual([]);
+  });
+
+  describe('with her game open in two tabs', () => {
+    let other: Rider;
+    beforeEach(async () => {
+      other = await Rider.make('Ann', [ann, ben], ann);
+      other.modules.set(SHIP, ship);
+      other.enters('Hub-hall', hall.get('Hub')!);
+      await other.as(() => other.player.game.market.openBoard());
+      all.push(other);
+      gets(ann, 25);
+      await comes();
+      other.docks.set(SHIP, [{ gate: 1 }]);
+    });
+    afterEach(() => other.as(() => other.player.game.market.closeBoard()));
+
+    it('is left where it is by the one that isn\'t aboard', async () => {
+      await boards();
+      await flies();
+      other.docks.clear();
+      await live(60);
+      expect(other.visits(SHIP)).toBe(0);
+      await callsOff(other, 'off ride');
+      expect(all3()).toEqual([15, 10, 0]);
+      await docks('Mill');
+      expect(all3()).toEqual([15, 0, 10]);
+    });
+
+    it('goes in once, and comes back once', async () => {
+      other.enters(SHIP, ship);
+      expect(ofFare(await boards()).filter((words) => words.startsWith('Ann'))).toHaveLength(1);
+      expect(all3()).toEqual([15, 10, 0]);
+      for (const one of [ann, other]) {
+        one.enters('Hub-hall', hall.get('Hub')!);
+        one.docks.clear();
+        // (Both are on the line at the same time.)
+        one.lag = 1_500;
+      }
+      expect(ofFare(await live(40))).toHaveLength(1);
+      expect(all3()).toEqual([25, 0, 0]);
+    });
   });
 });

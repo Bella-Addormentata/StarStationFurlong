@@ -57,7 +57,7 @@ async function story(seed: number): Promise<void> {
       await hear([...awake].map(({ player }) => player));
       if (isLinked) for (const doc of [hers, his, hers]) meet(doc);
       for (const player of awake) player.news();
-      if (ann.roomId === SHIP && docked === null && awake.has(ann) && boxIn(hers) > 0) flew = true;
+      if (ann.roomId === SHIP && docked === null && boxIn(hers) > 0) flew = true;
       if (ann.roomId === SHIP && docked === 'Mill' && flew) mayBeHis = true;
     }
   };

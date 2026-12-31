@@ -151,11 +151,15 @@ export class Rider {
   isLost = false;
   /** They answer after so long, ms. */
   lag = 0;
+  /** The computer that holds a room now, if that isn't the one of before: a pass that names another one leads nowhere. */
+  readonly holders = new Map<string, string>();
   private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof appCodeOf>>) {}
 
-  static async make(name: string, others: Rider[] = []): Promise<Rider> {
+  /** …or one more tab of the same browser of theirs. */
+  static async make(name: string, others: Rider[] = [], tabOf?: Rider): Promise<Rider> {
     let code: Awaited<ReturnType<typeof appCodeOf>>;
-    const player = await Player.make(name, others.map((other) => other.player), undefined, async () => { code = await appCodeOf(); });
+    const player = await Player.make(name, others.map((other) => other.player), tabOf?.player, async () => { code = await appCodeOf(); });
+    if (tabOf) Object.assign(player.game, { browser: tabOf.player.game.browser });
     const one = new Rider(player, code!);
     one.as(({ app, stations, directory, gates }) => {
       localStorage.setItem('ssf-player-name', name);
@@ -178,11 +182,12 @@ export class Rider {
     this.as(({ gates, fares }) => {
       const to: Parameters<typeof fares.initFares>[0] = {
         // (Of a module of their own, the game has a newer pass than the list; and of one that they were in, it has one.)
-        passTo: (roomId) => (this.isLost ? Promise.reject(new Error('no node')) : Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : this.been.has(roomId) ? passTo(roomId) : null)),
+        passTo: (roomId) => (this.isLost ? Promise.reject(new Error('no node')) : Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : this.been.has(roomId) ? passTo(roomId, this.holders.get(roomId)) : null)),
         visit: async (room, change) => {
           this.went.push(room.roomId);
           if (this.lag > 0) await new Promise((done) => setTimeout(done, this.lag));
           const doc = this.modules.get(room.roomId);
+          if (room.roomId !== 'Mill-hall' && room.address !== passTo(room.roomId, this.holders.get(room.roomId))) return false;
           return !!doc && this.as(() => change(doc)) && !this.isDeaf;
         },
       };

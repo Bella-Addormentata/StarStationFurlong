@@ -15351,7 +15351,8 @@ function ridesHereNow(): RidesHere {
     station: stationNow(),
     region: planetForRoom(roomId).id,
     ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity(), fuel: readFuelLevel(shipFuelCapacity()) } : null,
-    isUnderWay: readFlightRecord().status === "in-flight",
+    // (Also while the pilot steers it by hand, or it waits for a gate.)
+    isUnderWay: readFlightRecord().status !== "docked" || (!!yjsSync?.doc && moduleUnderWayIn(yjsSync.doc)),
   };
 }
 
