@@ -21,19 +21,19 @@ const which = { skill: 'metalwork', vol: 2 } as const;
 
 it('a volume says which levels it is for, and how far it is', () => {
   const all = (level: number): string[] => VOLUMES.map(({ vol }) => volumeWords(manuscript({ skill: 'metalwork', vol }, level)));
-  expect(all(40)).toEqual(['1 · 0 TO 25', '2 · 25 TO 50', '3 · 50 TO 75 · FROM LEVEL 55', '4 · 75 TO 100 · FROM LEVEL 80']);
+  expect(all(40)).toEqual(['1 · 0 TO 25', '2 · 25 TO 50', '3 · 50 TO 75, FROM LEVEL 55', '4 · 75 TO 100, FROM LEVEL 80']);
   writeOn(which, 60_000, 40);
   writeOn({ ...which, vol: 1 }, Infinity, 40);
-  expect(all(40).slice(0, 2)).toEqual(['1 · 0 TO 25 · ✓', '2 · 25 TO 50 · 41%']);
+  expect(all(40).slice(0, 2)).toEqual(['1 · 0 TO 25, ✓', '2 · 25 TO 50, 41%']);
   writeOn(which, Infinity, 40);
-  expect([all(40)[1], all(50)[1]]).toEqual(['2 · 25 TO 50 · ✓ UP TO 40', '2 · 25 TO 50 · 60%']);
+  expect([all(40)[1], all(50)[1]]).toEqual(['2 · 25 TO 50, ✓ UP TO 40', '2 · 25 TO 50, 60%']);
 });
 
 it('and under the page is what there is to know of it', () => {
   const says = (level: number, writing = false): string => pageWords(manuscript(which, level), writing, level);
   expect([says(12), says(40), says(40, true)]).toEqual([
     'YOU WRITE THIS ONE ONCE YOU ARE AT LEVEL 30 IN METALWORK. YOU ARE AT 12.', 'IT HELPS UP TO LEVEL 40. 3 MINUTES TO GO.',
-    '0%, 3 MINUTES TO GO. IT GOES ON FOR AS LONG AS YOU SIT HERE. KEYS THAT YOU HIT HELP A LITTLE.',
+    '0%, 3 MINUTES TO GO, WHILE YOU SIT HERE. HITTING KEYS HELPS A LITTLE.',
   ]);
   writeOn(which, Infinity, 40);
   expect([says(40), says(50)]).toEqual(['ALL OF IT IS WRITTEN. IT HELPS UP TO LEVEL 40. GET BETTER, AND YOU CAN WRITE MORE.', 'WRITTEN UP TO LEVEL 40. BY NOW YOU COULD WRITE UP TO 50, 2 MINUTES TO GO.']);

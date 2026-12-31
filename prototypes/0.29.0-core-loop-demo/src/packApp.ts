@@ -62,7 +62,7 @@ import { isBook, type BookKind } from './bookKinds';
 import { levelsWords, nameOfSkill, type Book } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
-import { bookOf, readBook } from './readingHere';
+import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
 import { isRoll } from './rollKinds';
 import { rollChip, rollRefusal } from './rollPanel';
 import { knitOn } from './rolls';
@@ -146,6 +146,8 @@ export interface OwnBook {
   book: Book | null;
   part: number;
   read: boolean;
+  /** They are at it. */
+  reads: boolean;
 }
 
 /** A box around all there is to one of them. */
@@ -233,15 +235,15 @@ function rollPart({ pack, paws, arms, ravels, lays }: PackPage): string {
 /** 📖 The books in their pack. A fox reads with nothing in its arms. */
 function booksPart({ books, arms, pack, paws }: PackPage): string {
   if (books.length === 0) return '';
-  return panelTitle('📖 YOUR BOOKS') + books.map(({ kind, book, part, read }) => {
+  return panelTitle('📖 YOUR BOOKS') + books.map(({ kind, book, part, read, reads }) => {
     const more = pack[kind] > 1 ? ` · ${pack[kind]} COPIES` : '';
     if (!book) return panelLine(`A book${more}. Your game does not know yet what is in it.`);
     const words = [
       `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, `${nameOfSkill(book.skill)}, ${levelsWords(book)}`,
-      ...(read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [`${Math.floor(100 * part)}% read`] : []),
+      ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${Math.floor(100 * part)}%</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [`${Math.floor(100 * part)}% read`] : []),
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
-      arms ? '' : panelChips([panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
+      arms ? '' : panelChips([reads ? panelChip('SHUT IT', 'shut:') : panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
   }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '');
 }
 
@@ -392,8 +394,8 @@ function waitElsewhere(): string[] {
 
 function ownBooks(): OwnBook[] {
   return printsIn(readPack()).filter(isBook).map((kind) => {
-    const { book, part } = bookOf(kind);
-    return { kind, book, part, read: book !== null && hasRead(book) };
+    const { book, part, reads } = bookOf(kind);
+    return { kind, book, part, reads, read: book !== null && hasRead(book) };
   });
 }
 
@@ -418,6 +420,7 @@ async function press(what: string): Promise<void> {
     readBook(of);
     deps.done('📖 Your fox reads it for as long as it stands or sits still.');
   }
+  else if (verb === 'shut') shutBook();
   else if (verb === 'ravel' && wasRavels !== of) ravels = of;
   else if ((verb === 'lay' || verb === 'rug' || verb === 'ravel') && isRoll(of)) {
     if (verb === 'rug' && !deps.laysRugs()) return;
@@ -488,6 +491,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string |
   // (Nor does a phone that is put away forget which page it was on.)
   keepPackAppUp = () => { if (host.classList.contains('active') && phoneIsUp()) show!(); };
   subscribePaws(() => keepPackAppUp());
+  subscribeReading(() => keepPackAppUp());
   subscribeCrates(() => keepPackAppUp());
 }
 

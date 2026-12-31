@@ -141,7 +141,8 @@ const DRAWER_SLOT: Partial<Record<DeskItem, Slot>> = {
   monitor5: { x: 0.005, y: -0.012, z: -0.1, ry: 0, rx: -Math.PI / 2 },
   headphones: { x: 0.06, y: -0.064, z: -0.315, ry: Math.PI / 2, rx: 0 },
   trackball: { x: -0.095, y: -0.065, z: -0.37, ry: 0, rx: 0 },
-  printer: { x: -0.08, y: -0.064, z: -0.2, ry: 0, rx: 0 },
+  // (Behind the small monitors, which are low: the webcam would hide it.)
+  printer: { x: 0.058, y: -0.064, z: -0.225, ry: 0, rx: 0 },
 };
 const NO_SLOT: Slot = { x: 0, y: -0.065, z: -0.2, ry: 0, rx: 0 };
 /** Drawn smaller in the drawer than it is (Dorkmo 2026-12-20: "just make it

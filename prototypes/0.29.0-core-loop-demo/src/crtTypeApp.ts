@@ -12,7 +12,7 @@
  */
 
 import { PAPER } from './bookKinds';
-import { MAX_TITLE, VOLUMES, kindOfBook, minutesWords, nameOfSkill, volumeOf, type Book, type VolumeNo } from './books';
+import { LEAST_LEVELS, MAX_TITLE, VOLUMES, kindOfBook, minutesWords, nameOfSkill, volumeOf, type Book, type VolumeNo } from './books';
 import { typedOf } from './bookTexts';
 import { button, el, ensureCadStyles, nameInput, pane, statusLine } from './crtCad';
 import { inLines } from './coverPaint';
@@ -56,18 +56,18 @@ let writes = false;
 
 /** What the button of a volume says. */
 export function volumeWords({ vol, goal, done, part }: Pick<Manuscript, 'vol' | 'goal' | 'done' | 'part'>): string {
-  const how = goal === null ? `FROM LEVEL ${volumeOf(vol).from + 5}` : isWritten({ goal, done }) ? (goal < volumeOf(vol).to ? `✓ UP TO ${goal}` : '✓') : part > 0 ? `${Math.floor(100 * part)}%` : '';
-  return `${vol} · ${spanOf(vol)}${how ? ` · ${how}` : ''}`;
+  const how = goal === null ? `FROM LEVEL ${volumeOf(vol).from + LEAST_LEVELS}` : isWritten({ goal, done }) ? (goal < volumeOf(vol).to ? `✓ UP TO ${goal}` : '✓') : part > 0 ? `${Math.floor(100 * part)}%` : '';
+  return `${vol} · ${spanOf(vol)}${how ? `, ${how}` : ''}`;
 }
 
 /** What there is to say of the book on the screen, under its page. */
 export function pageWords(is: Manuscript, writing: boolean, level: number): string {
   const skill = nameOfSkill(is.skill);
-  if (is.goal === null) return `YOU WRITE THIS ONE ONCE YOU ARE AT LEVEL ${volumeOf(is.vol).from + 5} IN ${skill}. YOU ARE AT ${level}.`;
+  if (is.goal === null) return `YOU WRITE THIS ONE ONCE YOU ARE AT LEVEL ${volumeOf(is.vol).from + LEAST_LEVELS} IN ${skill}. YOU ARE AT ${level}.`;
   const helps = `IT HELPS UP TO LEVEL ${is.goal}`;
   if (isWritten(is)) return `ALL OF IT IS WRITTEN. ${helps}.${is.goal < volumeOf(is.vol).to ? ' GET BETTER, AND YOU CAN WRITE MORE.' : ''}`;
   const left = `${minutesWords(is.left).toUpperCase()} TO GO`;
-  if (writing) return `${Math.floor(100 * is.part)}%, ${left}. IT GOES ON FOR AS LONG AS YOU SIT HERE. KEYS THAT YOU HIT HELP A LITTLE.`;
+  if (writing) return `${Math.floor(100 * is.part)}%, ${left}, WHILE YOU SIT HERE. HITTING KEYS HELPS A LITTLE.`;
   return is.done !== null ? `WRITTEN UP TO LEVEL ${is.done}. BY NOW YOU COULD WRITE UP TO ${is.goal}, ${left}.` : `${helps}. ${left}.`;
 }
 
@@ -97,7 +97,7 @@ export function paintTypeOnTube(ctx: CrtScreenSurface, rect: { x: number; y: num
 // ── The window ───────────────────────────────────────────────────────────────
 
 const CSS = `
-.crtk.type { grid-template-columns: 190px minmax(0, 1fr) 224px; }
+.crtk.type { grid-template-columns: 198px minmax(0, 1fr) 224px; }
 .crtk.type .crtk-field { flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: text; }
 .crtt-page { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; white-space: pre-wrap; line-height: 1.35; color: ${AMBER.hot}; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
 .crtt-foot { flex: none; padding: 8px 12px 10px; border-top: 1px solid ${AMBER.dim}; color: ${AMBER.white}; }
@@ -106,7 +106,7 @@ const CSS = `
 .crtk .crtd-btn:disabled { color: ${AMBER.mid}; cursor: default; background: transparent; }
 @container (max-width: 640px) {
   .crtk.type { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .crtk.type .crtk-field { height: 300px; }
+  .crtk.type .crtk-field { height: 198px; }
 }
 `;
 
@@ -134,7 +134,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     refresh();
   }, () => field.focus({ preventScroll: true }));
   // (It is on the cover as it is written here.)
-  name.style.cssText = 'width: 20em; text-transform: none;';
+  name.style.cssText = 'flex: 1 1 8em; width: 0; max-width: 20em; text-transform: none;';
   name.addEventListener('blur', () => refresh());
   const go = button('WRITE IT', () => {
     writes = !writes;

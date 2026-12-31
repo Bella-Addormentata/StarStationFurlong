@@ -66,6 +66,8 @@ export interface ReadingDeps {
 /** So long a fox stands before it reads, ms, and what it moves at the most then, m a frame. */
 const STANDS_MS = 400;
 const STILL = 0.004;
+/** It has more to say than the other bars, and is wider where there is room for that, px. */
+const WIDEST = 720;
 
 export class ReadingBar {
   private readonly bar = document.createElement('div');
@@ -75,7 +77,7 @@ export class ReadingBar {
 
   constructor(private readonly deps: ReadingDeps) {
     this.bar.id = 'reading-bar';
-    this.bar.style.cssText = BAR_CSS;
+    this.bar.style.cssText = `${BAR_CSS} max-width: min(${WIDEST}px, max(560px, calc(100vw - 320px)), calc(100vw - 24px));`;
     document.body.appendChild(this.bar);
     this.show = showLive(this.bar, {
       html: () => {
