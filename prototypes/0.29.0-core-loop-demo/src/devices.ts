@@ -387,7 +387,7 @@ const inShort = (names: readonly string[]): string => (names.length > 2 ? `${nam
 
 // ── Core interfaces (plan §D0.2) ──────────────────────────────────────────────
 
-export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'electronicsBench' | 'spinningMachine' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'lathe' | 'mill' | 'suitStand' | 'airlock' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'bookshelf' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
+export type DeviceKind = 'roomTerminal' | 'deskComputer' | 'mapTable' | 'storageTrunk' | 'gameTable' | 'helm' | 'cashier' | 'roulette' | 'craps' | 'cloneVat' | 'robotDock' | 'slotMachine' | 'coinPusher' | 'airHockey' | 'alligators' | 'cakeTable' | 'giftBox' | 'partySpeaker' | 'departuresBoard' | 'smartTv' | 'arcade' | 'faucetDish' | 'corkboard' | 'chalkboard' | 'oreCutter' | 'workshop' | 'workbench' | 'electronicsBench' | 'spinningMachine' | 'knittingMachine' | 'sewingBench' | 'fabricCutter' | 'lathe' | 'mill' | 'suitStand' | 'airlock' | 'plantRack' | 'electrolysis' | 'cargoCrate' | 'gasCan' | 'cargoRack' | 'bookshelf' | 'poster' | 'machineRack' | 'giftSack' | 'swapMat' | 'bunkDrawer' | 'palletJack' | 'vatSite';
 
 /**
  * 🎞️ Handle onto a prop's own per-frame animation — the dance floor's light

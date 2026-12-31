@@ -11481,6 +11481,10 @@ ${err.toString()}`);
     const [one, many] = isBook(kind) ? ["book", "books"] : ["bundle of pages", "bundles of pages"];
     infos2.set(kind, { kind, name: `${one} \u201C${plain2}\u201D`, many: `${many} \u201C${plain2}\u201D`, color, css: isBook(kind) ? cssFor(color) : WHITE.css });
   }
+  function callPoster(kind, title, color) {
+    const named = title ? ` \u201C${plainWords(title)}\u201D` : "";
+    infos2.set(kind, { kind, name: `poster${named}`, many: `posters${named}`, color, css: cssFor(color) });
+  }
   function cssFor(color) {
     const parts = [16, 8, 0].map((shift) => color >> shift & 255);
     const lift = Math.max(0, 0.62 - Math.max(...parts) / 255 * 0.5);
@@ -11845,6 +11849,7 @@ ${err.toString()}`);
   var isDrawer = (id2) => id2.startsWith("drawer-");
   var isTrunk = (id2) => id2.startsWith("trunk-");
   var isShelf = (id2) => id2.startsWith("shelf-");
+  var isPoster = (id2) => id2.startsWith("poster-");
   var isShared = (id2) => isTrunk(id2) || isShelf(id2);
   var isShare = (id2) => id2.startsWith("share-");
   var isPay = (id2) => id2.startsWith("pay-");
@@ -11852,7 +11857,7 @@ ${err.toString()}`);
   var isTill = (id2) => id2.startsWith("sale-");
   var isFare = (id2) => id2.startsWith("fare-");
   var isMat = (id2) => id2.startsWith("mat-");
-  var isPiece = (id2) => isCrate(id2) || isCan(id2) || isSack(id2);
+  var isPiece = (id2) => isCrate(id2) || isCan(id2) || isSack(id2) || isPoster(id2);
   var payIdOf = (room2, key) => `pay-${hash53(JSON.stringify([room2, key]))}`;
   var bunkOf = (berth) => berth.slice(0, -2);
   var counted = (into, out, tally) => ({ in: into, out, ...tally > 0 && { tally } });
@@ -18170,6 +18175,41 @@ ${err.toString()}`);
     return { port, at: at2, held };
   }
 
+  // src/posters.ts
+  var LOOKS = [{ look: "plain", name: "PLAIN" }, { look: "frame", name: "WITH A FRAME" }, { look: "dark", name: "ALL IN INK" }];
+  var MAX_HEADLINE = 32;
+  var MAX_LINE = 72;
+  var INKS = ["black", ...DYES.map(({ id: id2 }) => id2).filter((id2) => id2 !== "white" && id2 !== "black")];
+  var DOTS = { w: 120, h: 90 };
+  var BYTES = DOTS.w * DOTS.h / 8;
+  var LONG = BYTES * 8 / 6;
+  var isPicture = (value) => typeof value === "string" && value.length === LONG && /^[A-Za-z0-9+/]+$/.test(value);
+  function asPoster(value) {
+    const { what, title, line, ink, look, picture, by } = value ?? {};
+    const [who, inked, looks] = [asNamed(by), INKS.find((one) => one === ink), LOOKS.find((one) => one.look === look)?.look];
+    if (what !== "poster" || !who || !inked || !looks || picture !== void 0 && !isPicture(picture)) return null;
+    const [big, small] = [peerName(title, MAX_HEADLINE, ""), peerName(line, MAX_LINE, "")];
+    return big || small || picture ? { what, title: big, ...small && { line: small }, ink: inked, look: looks, ...picture !== void 0 && { picture }, by: who } : null;
+  }
+
+  // src/recipeBook.ts
+  var MOST_THINGS = 6;
+  function asThing(value) {
+    const { yarn, knit, cut } = value ?? {};
+    const [mix, pattern, garment] = [asMix(yarn), asPattern(knit), asCut(cut)];
+    return mix && spun(mix) ? { yarn: mix } : pattern ? { knit: pattern } : garment ? { cut: garment } : null;
+  }
+  function asThings(value) {
+    if (!Array.isArray(value) || value.length < 1 || value.length > MOST_THINGS) return null;
+    const all2 = value.map(asThing).filter((one) => one !== null);
+    return all2.length === value.length && new Set(all2.map(thingKey)).size === all2.length ? all2 : null;
+  }
+  var cutKeys = /* @__PURE__ */ new WeakMap();
+  var cutKey = (cut) => cutKeys.get(cut) ?? cutKeys.set(cut, layOf(cut)).get(cut);
+  var layOf = ({ shape, lay }) => hash53(JSON.stringify([shape, piecesOf(shape).map((id2) => lay[id2])]));
+  var knitKeys = /* @__PURE__ */ new WeakMap();
+  var thingKey = (thing) => "yarn" in thing ? `yarn:${mixKey(thing.yarn)}` : "knit" in thing ? `knit:${knitKeys.get(thing.knit) ?? knitKeys.set(thing.knit, hash53(thing.knit.stitches)).get(thing.knit)}` : `cut:${cutKey(thing.cut)}`;
+
   // src/rolls.ts
   var known = /* @__PURE__ */ new Map();
   var names = /* @__PURE__ */ new WeakMap();
@@ -18209,24 +18249,6 @@ ${err.toString()}`);
     return [0, 1, 2, 3].filter((no) => counts2[no] > 0).sort((a, b) => counts2[b] - counts2[a]).map((no) => yarnLook(knit.yarns[no]).color);
   }
 
-  // src/recipeBook.ts
-  var MOST_THINGS = 6;
-  function asThing(value) {
-    const { yarn, knit, cut } = value ?? {};
-    const [mix, pattern, garment] = [asMix(yarn), asPattern(knit), asCut(cut)];
-    return mix && spun(mix) ? { yarn: mix } : pattern ? { knit: pattern } : garment ? { cut: garment } : null;
-  }
-  function asThings(value) {
-    if (!Array.isArray(value) || value.length < 1 || value.length > MOST_THINGS) return null;
-    const all2 = value.map(asThing).filter((one) => one !== null);
-    return all2.length === value.length && new Set(all2.map(thingKey)).size === all2.length ? all2 : null;
-  }
-  var cutKeys = /* @__PURE__ */ new WeakMap();
-  var cutKey = (cut) => cutKeys.get(cut) ?? cutKeys.set(cut, layOf(cut)).get(cut);
-  var layOf = ({ shape, lay }) => hash53(JSON.stringify([shape, piecesOf(shape).map((id2) => lay[id2])]));
-  var knitKeys = /* @__PURE__ */ new WeakMap();
-  var thingKey = (thing) => "yarn" in thing ? `yarn:${mixKey(thing.yarn)}` : "knit" in thing ? `knit:${knitKeys.get(thing.knit) ?? knitKeys.set(thing.knit, hash53(thing.knit.stitches)).get(thing.knit)}` : `cut:${cutKey(thing.cut)}`;
-
   // src/books.ts
   var VOLUMES = [
     { vol: 1, from: 0, to: 25, hours: 2, paper: 1 },
@@ -18255,28 +18277,31 @@ ${err.toString()}`);
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
+  var asPrint = (value) => asPoster(value) ?? asBook(value);
   var known2 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
-  function nameFor2(book) {
-    const { what, title, by, cover } = book;
-    const about = book.what === "skill" ? [book.skill, book.vol, book.to] : [book.things];
+  function nameFor2(print2) {
+    const { what, title, by } = print2;
+    const cover = print2.what === "poster" ? void 0 : print2.cover;
+    const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : [print2.line, print2.ink, print2.look, print2.picture];
     let [left, word2] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...cover ? [cover === "card" ? cover : rollOf(cover)] : []])), 16), ""];
     for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
     return cover ? `book${word2}` : `page${word2}`;
   }
-  function learn2(kind, book) {
-    known2.set(kind, book);
-    callPrint(kind, book.title, coverColors(book)[0]);
+  function learn2(kind, print2) {
+    known2.set(kind, print2);
+    if (print2.what === "poster") callPoster(kind, print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
+    else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
-  function learnBook(kind, value) {
+  function learnPrint(kind, value) {
     if (!isBook(kind) && !isPages(kind)) return false;
     if (known2.has(kind)) return true;
-    const book = asBook(value);
-    if (!book || nameFor2(book) !== kind) return false;
-    learn2(kind, book);
+    const print2 = asPrint(value);
+    if (!print2 || nameFor2(print2) !== kind) return false;
+    learn2(kind, print2);
     return true;
   }
-  var bookIn = (kind) => known2.get(kind) ?? null;
+  var printIn = (kind) => known2.get(kind) ?? null;
 
   // src/toldGoods.ts
   var FEW = 20;
@@ -18346,7 +18371,7 @@ ${err.toString()}`);
   }
 
   // src/booksTold.ts
-  var them = { isOne: (kind) => isBook(kind) || isPages(kind), known: bookIn, learn: learnBook };
+  var them = { isOne: (kind) => isBook(kind) || isPages(kind), known: printIn, learn: learnPrint };
   var BOOKS_KEPT = 300;
   var { hear: hearBooksOf, tell: tellBooksTo, forget: forgetBooks } = toldInRoom({ under: "books", most: BOOKS_KEPT, ...them });
   var booksIn = (...cargo) => printsIn(...cargo).filter((kind) => kind !== PAPER);
@@ -18398,8 +18423,8 @@ ${err.toString()}`);
   }
 
   // src/cratesDoc.ts
-  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16})$/;
-  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
+  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16})$/;
+  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16}):\w{1,16}$/;
   var LEFT = /^left:(drawer-\w{1,16}):/;
   var TOOK = /^took:(.+)$/;
   var claimOf = (id2, { berth, turn }) => `${id2}:${berth}:${turn}`;
@@ -18461,7 +18486,7 @@ ${err.toString()}`);
     }));
     return { crates: all2, countsOf: countsOf2, turnAt };
   }
-  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isMat(id2) ? "swap-mat" : "cargo-crate";
+  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isPoster(id2) ? "poster" : isMat(id2) ? "swap-mat" : "cargo-crate";
   var hasBerth = (berth, doc3 = boundDoc10) => doc3 !== null && placedFurnitureIn(doc3, bunkOf(berth))?.kind === "bunk-bed";
   var cratesIn = (doc3) => doc3 === boundDoc10 ? crates() : recordsIn(doc3).crates;
   var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) || isFare(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());

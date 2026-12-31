@@ -7,7 +7,7 @@
  */
 
 import { PAPER, isPages, type BookKind, type PageKind } from './bookKinds';
-import { bookIn, helpsWords, kindOfBook, plainTitle, type Cover } from './books';
+import { bookIn, helpsWords, kindOfPrint, plainTitle, posterIn, type Cover } from './books';
 import { coverImage } from './coverPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { FABRIC_TAKES } from './knit';
@@ -33,7 +33,7 @@ export function bindingOf(pages: PageKind, cover: CoverOf, copies: number, pack:
   const book = bookIn(pages);
   const knit: Cover | null = cover === 'card' ? 'card' : knitOn(cover);
   if (!book || book.cover || !knit || !(copies >= 1) || copies > (pack[pages] ?? 0)) return null;
-  const kind = kindOfBook({ ...book, cover: knit }) as BookKind;
+  const kind = kindOfPrint({ ...book, cover: knit }) as BookKind;
   const gives: SomeOre = { [kind]: copies };
   if (cover === 'card' || knit === 'card') return (pack[PAPER] ?? 0) < copies ? null : { takes: { [pages]: copies, [PAPER]: copies }, gives, kind, copies };
   if (copies > A_ROLL || (pack[cover] ?? 0) < 1) return null;
@@ -54,7 +54,8 @@ export function copiesFor(pages: PageKind, cover: CoverOf, pack: OreCount): numb
 const copiesWords = (n: number): string => (n === 1 ? 'A COPY' : `${n} COPIES`);
 /** What a WORKBENCH has to say of it. `said`: what came of the last button, and whether that is bad news. */
 export function bookBenchHtml(pack: OreCount, said: { text: string; bad: boolean } | null): string {
-  const [cotton, paper, pages, rolls] = [pack.cotton, pack[PAPER] ?? 0, printsIn(pack).filter(isPages), rollsIn(pack).filter((kind) => knitOn(kind) !== null)];
+  // (🖼️ A poster is hung up as it is.)
+  const [cotton, paper, pages, rolls] = [pack.cotton, pack[PAPER] ?? 0, printsIn(pack).filter(isPages).filter((kind) => !posterIn(kind)), rollsIn(pack).filter((kind) => knitOn(kind) !== null)];
   const box = (...parts: string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${parts.join('')}</div>`;
   return [
     said ? panelLine(esc(said.text), said.bad ? PANEL_BAD : 'color:#2fe6a0;') : '',

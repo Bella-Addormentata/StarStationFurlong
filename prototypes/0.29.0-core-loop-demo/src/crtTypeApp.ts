@@ -7,6 +7,8 @@
  * 📒 Or a recipe book (recipeBook.ts), of the yarns that they found and what they drew with KNIT-CAD and SEW-CAD: they pick what is in it, and it
  * takes the longer the more that is (recipeWriting.ts).
  *
+ * 🖼️ Or a poster (posters.ts): that is made in no time, on a page of its own (crtPoster.ts), and printed in ink of a colour.
+ *
  * The book writes itself for as long as TYPE is open, and goes on from there the next time (writingHere.ts): the words that appear are in
  * bookTexts.ts. Whoever hits keys meanwhile helps it along a little. A PRINTER that stands on the desk (deskItems.ts) prints it, on paper out of
  * the player's pack, and the pages go back into that: a workbench binds them (bookBench.ts).
@@ -15,16 +17,20 @@
  */
 
 import { PAPER } from './bookKinds';
-import { LEAST_LEVELS, MAX_TITLE, VOLUMES, kindOfBook, minutesWords, nameOfSkill, paperOfBook, plainTitle, volumeOf, type Book, type VolumeNo } from './books';
+import { LEAST_LEVELS, MAX_TITLE, VOLUMES, kindOfPrint, minutesWords, nameOfSkill, paperOfBook, plainTitle, volumeOf, type Book, type Print, type VolumeNo } from './books';
 import { typedOf } from './bookTexts';
 import { button, el, ensureCadStyles, nameInput, pane, statusLine } from './crtCad';
 import { inLines } from './coverPaint';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { me } from './cratesHere';
 import { mayUseDrawer, readDeskPlaces, stopPrinting, subscribeDeskGear, tellPrinting } from './deskGearDoc';
+import { ORES, listed, oreName, type SomeOre } from './ore';
 import { readPack, subscribePack, turnInto, withPack } from './orePack';
 import { PIXEL_ADVANCE, PIXEL_LINE, drawPixelText } from './pixelFont';
 import { createPrinterSound, type PrinterSound } from './printerSound';
+import { mountPosterPage, paintPosterOnTube } from './crtPoster';
+import { drafted, posterDraft } from './posterDraft';
+import { nameOfPoster, needsOf } from './posters';
 import { MOST_THINGS, thingKey, type Thing } from './recipeBook';
 import { ownThings } from './recipesHere';
 import { callRecipes, isWrittenDown, partOfThing, pickThing, recipeDraft, writeDown, type RecipeDraft } from './recipeWriting';
@@ -56,7 +62,7 @@ const KEYS_A_SECOND = 5;
 export const printMs = (paper: number): number => 3_000 + 2_500 * paper;
 
 /** What is on the screen stays there while the desk shows something else: which book that is, and whether it is being written. */
-let on: Which | 'recipes' | null = null;
+let on: Which | 'recipes' | 'poster' | null = null;
 let writes = false;
 
 /** The book on the screen, as far as it is. */
@@ -105,7 +111,7 @@ export function thingWords(thing: Thing, part: number): string {
 export const NOTHING_OWN = 'NOTHING YET. MIX A YARN OF YOUR OWN AT A SPINNING MACHINE, OR DRAW SOMETHING WITH KNIT-CAD OR SEW-CAD.';
 
 export type PrinterState = 'away' | 'locked' | 'ready';
-/** What stands in the way of printing it, or '' for nothing: a book that `takes` so many stacks of paper, or none yet. */
+/** What stands in the way of printing it, or '' for nothing: something that `takes` so many stacks of paper, or nothing yet. */
 export function printerWords(printer: PrinterState, paper: number, takes: number | null): string {
   if (printer !== 'ready') return printer === 'locked' ? 'IT IS IN THE DRAWER, AND THAT IS LOCKED' : 'IT IS IN THE DRAWER. PUT IT ON THE DESK';
   if (takes === null) return 'THERE IS NOTHING TO PRINT YET';
@@ -113,8 +119,20 @@ export function printerWords(printer: PrinterState, paper: number, takes: number
 }
 const stacks = (n: number): string => `${n} STACK${n === 1 ? '' : 'S'} OF PAPER`;
 
+/** 🖼️ All that one is printed of: paper, and for a poster what is in its ink. */
+export const takesOf = (print: Print): SomeOre => (print.what === 'poster' ? needsOf(print) : { [PAPER]: paperOfBook(print) });
+const inkOf = (takes: SomeOre) => ORES.filter(({ kind }) => (takes[kind] ?? 0) > 0);
+/** …said: "1 STACK OF PAPER AND 1 COBALT ORE". */
+export const takesWords = (takes: SomeOre): string => listed([stacks(takes[PAPER] ?? 0), ...inkOf(takes).map((ore) => `${takes[ore.kind]} ${oreName(ore, takes[ore.kind]!)}`)]).toUpperCase();
+/** What of its ink isn't in the player's pack, or ''. */
+export function inkWords(takes: SomeOre, pack: SomeOre): string {
+  const none = inkOf(takes).filter(({ kind }) => (pack[kind] ?? 0) < takes[kind]!);
+  return none.length > 0 ? `YOU HAVE NO ${listed(none.map((ore) => oreName(ore, 1))).replace(' and ', ' or ')} FOR THIS INK`.toUpperCase() : '';
+}
+
 /** TYPE on the desk's tube in the room: the page, and the bar under it. */
 export function paintTypeOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
+  if (on === 'poster') return paintPosterOnTube(ctx, rect);
   const is = draftOf(on ?? { skill: SKILLS[0].skill, vol: 1 as VolumeNo });
   const [cols, rows] = [Math.floor((rect.w - 8) / PIXEL_ADVANCE), Math.floor((rect.h - 14) / PIXEL_LINE)];
   const lines = (is.part > 0 ? typedOf(is, is.part) : is.title).split('\n').flatMap((line) => (line ? inLines(line, cols, 99) : ['']));
@@ -131,6 +149,8 @@ const CSS = `
 .crtk.type { grid-template-columns: 198px minmax(0, 1fr) 224px; }
 .crtk.type .crtk-field { flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: text; }
 .crtt-page { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; white-space: pre-wrap; line-height: 1.35; color: ${AMBER.hot}; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
+.crtt-sheet { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
+.crtt-sheet canvas { max-width: 100%; max-height: 100%; cursor: default; }
 .crtt-foot { flex: none; padding: 8px 12px 10px; border-top: 1px solid ${AMBER.dim}; color: ${AMBER.white}; }
 .crtt-list { display: flex; flex-direction: column; }
 .crtt-bar { height: 12px; margin-bottom: 6px; border: 1px solid ${AMBER.mid}; }
@@ -153,17 +173,16 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
   let said = '';
   let sound: PrinterSound | null = null;
   /** What is being printed, until when. */
-  let prints: { book: Book; paper: number; until: number; told: number } | null = null;
+  let prints: { is: Print; takes: SomeOre; until: number; told: number } | null = null;
   let gone = false;
 
   const printer = (): PrinterState => (readDeskPlaces(deps.itemId).printer.at === 'desk' ? 'ready' : mayUseDrawer(deps.itemId) ? 'away' : 'locked');
-  const paper = (): number => readPack()[PAPER] ?? 0;
 
   // ── The title, and the button ──
   const file = el('div', 'crtk-file');
   const name = nameInput('What this book is called', MAX_TITLE, (to) => {
     if (on === 'recipes') callRecipes(to);
-    else callIt(on!, to);
+    else if (typeof on !== 'string') callIt(on!, to);
     refresh();
   }, () => field.focus({ preventScroll: true }));
   // (It is on the cover as it is written here.)
@@ -176,24 +195,36 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     refresh();
     field.focus({ preventScroll: true });
   });
-  file.append(name, go);
+  const poster = mountPosterPage({
+    changed: () => refresh(),
+    told(words_) {
+      said = words_;
+      refresh();
+    },
+    done: () => field.focus({ preventScroll: true }),
+  });
+  file.append(name, go, ...poster.file);
 
   // ── What it is about ──
-  const pick = (to: Which | 'recipes'): void => {
-    if (on === 'recipes' || to === 'recipes' ? on !== to : on!.skill !== to.skill || on!.vol !== to.vol) writes = false;
+  const pick = (to: NonNullable<typeof on>): void => {
+    if (typeof on === 'string' || typeof to === 'string' ? on !== to : on!.skill !== to.skill || on!.vol !== to.vol) writes = false;
     on = to;
     said = '';
     refresh();
     page.scrollTop = 0;
+    // (What there is to choose for a poster is all under its button.)
+    if (to === 'poster') left.scrollTop = pinPane.offsetTop - left.offsetTop;
   };
   const skills = SKILLS.map(({ skill }) => ({ skill, b: button('', () => pick({ skill, vol: bestVolume(skill) })) }));
   const recipes = button('YARNS AND DRAWINGS', () => pick('recipes'));
-  const volumes = VOLUMES.map(({ vol }) => ({ vol, b: button('', () => { if (on !== 'recipes') pick({ skill: on!.skill, vol }); }) }));
+  const posters = button('FOR A WALL', () => pick('poster'));
+  const pinPane = pane('POSTER', posters);
+  const volumes = VOLUMES.map(({ vol }) => ({ vol, b: button('', () => { if (typeof on !== 'string') pick({ skill: on!.skill, vol }); }) }));
   const [levels, found] = [el('div', 'crtt-list'), el('div', 'crtt-list')];
   levels.append(...volumes.map(({ b }) => b));
   const [picksLevels, picksThings] = [pane('VOLUME AND LEVELS', levels), pane('PICK WHAT IS IN IT', found)];
   const left = el('div', 'crtk-col');
-  left.append(pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), picksLevels, picksThings);
+  left.append(pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), pinPane, picksLevels, picksThings, ...poster.left);
   /** What can go into a recipe book, as buttons; they stay the same ones for as long as nothing about them changes. */
   let things = '';
   function showThings(is: RecipeDraft): void {
@@ -228,33 +259,61 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
   foot.append(bar, words);
   const [typed, cursor] = [el('span'), el('span', 'crtd-blink', '█')];
   page.append(typed, cursor);
-  field.append(page, foot);
+  field.append(page, poster.sheet, foot);
 
   // ── The printer ──
   const [how, has] = [el('span'), el('span')];
   const drawer = button('OPEN THE DRAWER', () => deps.openDrawer());
   const print = button('PRINT A COPY', () => startPrint());
   const right = el('div', 'crtk-col');
-  right.append(pane('PRINTER', has, how, drawer, print), pane('THEN', el('span', '', 'BIND THE PAGES AT A WORKBENCH. ONLY YOU CAN PRINT MORE OF YOUR BOOK.'), el('span', 'crtd-dim', 'THE PRINTER MAKES ITS INK OUT OF THE CO₂ IN THE AIR.')));
+  const [then, ink] = [el('span'), el('span', 'crtd-dim')];
+  right.append(pane('PRINTER', has, how, drawer, print), pane('THEN', then, ink));
 
   const status = el('div', 'crtk-status');
   root.append(file, left, field, right, status);
 
   let shown = '';
+  const show = (all: readonly HTMLElement[], shown_: boolean): void => { for (const one of all) one.style.display = shown_ ? '' : 'none'; };
   function refresh(): void {
-    const is = draftOf(on!);
+    const which = on!;
+    const pinned = which === 'poster';
+    show([name, go, page, foot], !pinned);
+    show([...poster.file, ...poster.left, poster.sheet], pinned);
+    show([picksLevels], typeof which !== 'string');
+    show([picksThings], which === 'recipes');
+    recipes.classList.toggle('on', which === 'recipes');
+    posters.classList.toggle('on', pinned);
+    then.textContent = pinned ? 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT.' : 'BIND THE PAGES AT A WORKBENCH. ONLY YOU CAN PRINT MORE OF YOUR BOOK.';
+    ink.textContent = pinned ? 'THE PRINTER MAKES BLACK INK OUT OF THE CO₂ IN THE AIR, AND THE OTHERS OF ORE FROM YOUR PACK.' : 'THE PRINTER MAKES ITS INK OUT OF THE CO₂ IN THE AIR.';
+    if (pinned) writes = false;
+    else showBook(which);
+    if (pinned) poster.refresh();
+    for (const { skill, b } of skills) {
+      b.textContent = `${nameOfSkill(skill)} ${skillLevel(skill)}`;
+      b.classList.toggle('on', typeof which !== 'string' && skill === which.skill);
+    }
+    const [state, pack, now] = [printer(), readPack(), nowOn()];
+    const n = pack[PAPER] ?? 0;
+    has.textContent = `YOU HAVE ${n > 0 ? stacks(n) : 'NO PAPER'}`;
+    const takes = now && takesOf(now);
+    const why = whyNot(state, pack, takes);
+    how.textContent = prints ? 'PRINTING…' : why || `READY. THIS ONE TAKES ${takesWords(takes!)}`;
+    drawer.style.display = state === 'away' ? '' : 'none';
+    print.disabled = prints !== null || why !== '';
+    const is = pinned ? null : draftOf(which);
+    status.replaceChildren(...statusLine([
+      is ? ['BOOK', plainTitle(is)] : ['POSTER', nameOfPoster(posterDraft()).toUpperCase()], ['AUTHOR', me().name.toUpperCase()],
+      ['STATUS', said || (prints ? 'PRINTING' : writes ? 'WRITING' : is && isOver(is) ? 'WRITTEN' : 'READY')],
+    ]));
+    deps.onPicture();
+  }
+  function showBook(which: Which | 'recipes'): void {
+    const is = draftOf(which);
     const level = is.what === 'skill' ? skillLevel(is.skill) : 0;
     const [over, can] = [isOver(is), canWrite(is)];
     if (over || !can) writes = false;
     if (document.activeElement !== name) name.value = is.title;
     name.disabled = !can;
-    for (const { skill, b } of skills) {
-      b.textContent = `${nameOfSkill(skill)} ${skillLevel(skill)}`;
-      b.classList.toggle('on', is.what === 'skill' && skill === is.skill);
-    }
-    recipes.classList.toggle('on', is.what === 'recipes');
-    picksLevels.style.display = is.what === 'skill' ? '' : 'none';
-    picksThings.style.display = is.what === 'skill' ? 'none' : '';
     if (is.what === 'recipes') showThings(is);
     else {
       for (const { vol, b } of volumes) {
@@ -276,24 +335,20 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     fill.style.width = `${(100 * is.part).toFixed(1)}%`;
     bar.setAttribute('aria-valuenow', `${Math.floor(100 * is.part)}`);
     words.textContent = pageWords(is, writes, level);
-    const [state, n] = [printer(), paper()];
-    has.textContent = `YOU HAVE ${n > 0 ? stacks(n) : 'NO PAPER'}`;
-    const book = printed(is);
-    const why = printerWords(state, n, book && paperOfBook(book));
-    how.textContent = prints ? 'PRINTING…' : why || `READY. THIS ONE TAKES ${stacks(paperOfBook(book!))}`;
-    drawer.style.display = state === 'away' ? '' : 'none';
-    print.disabled = prints !== null || why !== '';
-    status.replaceChildren(...statusLine([['BOOK', plainTitle(is)], ['AUTHOR', me().name.toUpperCase()], ['STATUS', said || (prints ? 'PRINTING' : writes ? 'WRITING' : over ? 'WRITTEN' : 'READY')]]));
-    deps.onPicture();
   }
 
   // ── Printing: the paper is used, and the pages are there, as the last sheet comes out ──
+  /** What would come out now, and what stands in the way of that. */
+  const nowOn = (): Print | null => (on === 'poster' ? drafted(posterDraft()) : printed(draftOf(on!)));
+  const whyNot = (state: PrinterState, pack: SomeOre, takes: SomeOre | null): string =>
+    printerWords(state, pack[PAPER] ?? 0, takes && (takes[PAPER] ?? 0)) || (takes ? inkWords(takes, pack) : '');
   function startPrint(): void {
-    const book = printed(draftOf(on!));
-    if (prints || !book || printerWords(printer(), paper(), paperOfBook(book)) !== '') return refresh();
-    const n = paperOfBook(book);
+    const is = nowOn();
+    const takes = is && takesOf(is);
+    if (prints || !is || !takes || whyNot(printer(), readPack(), takes) !== '') return refresh();
+    const n = takes[PAPER]!;
     const ms = printMs(n);
-    prints = { book, paper: n, until: Date.now() + ms, told: tellPrinting(deps.itemId, ms, n) };
+    prints = { is, takes, until: Date.now() + ms, told: tellPrinting(deps.itemId, ms, n) };
     sound ??= createPrinterSound();
     sound.print(ms);
     said = '';
@@ -312,10 +367,10 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
       return endPrint('THE PRINTER IS GONE. NO PAPER WAS USED');
     }
     if (Date.now() < prints.until) return;
-    const { book, paper: n } = prints;
+    const { is, takes } = prints;
     endPrint('');
-    const is = await withPack(() => turnInto({ [PAPER]: n }, { [kindOfBook(book)]: 1 }));
-    said = is ? 'PRINTED. THE PAGES ARE IN YOUR PACK: BIND THEM AT A WORKBENCH' : 'YOUR PACK HAS NO PAPER FOR IT ANY MORE';
+    const out = await withPack(() => turnInto(takes, { [kindOfPrint(is)]: 1 }));
+    said = !out ? `YOUR PACK HAS NO PAPER${is.what === 'poster' ? ' OR INK' : ''} FOR IT ANY MORE` : is.what === 'poster' ? 'PRINTED. IT IS IN YOUR PACK: HANG IT UP FROM THE PACK PAGE OF YOUR PHONE' : 'PRINTED. THE PAGES ARE IN YOUR PACK: BIND THEM AT A WORKBENCH';
   }
 
   // ── The clock and the keys ──
@@ -326,7 +381,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     const ms = Math.min(GAP_MS, Math.max(0, now - at));
     at = now;
     if (writes) {
-      const is = on === 'recipes' ? writeDown(ms + bonus) : writeOn(on!, ms + bonus);
+      const is = on === 'recipes' ? writeDown(ms + bonus) : typeof on === 'string' ? false : writeOn(on!, ms + bonus);
       if (is === true) said = 'IT IS WRITTEN. PRINT IT NOW';
       else if (is === null) [writes, said] = [false, 'THIS BROWSER CAN KEEP NOTHING'];
     }
@@ -357,6 +412,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
       for (const stop of stops) stop();
       if (prints) stopPrinting(deps.itemId, prints.told);
       endPrint('');
+      poster.unmount();
       host.classList.remove('cad');
       box.remove();
     },

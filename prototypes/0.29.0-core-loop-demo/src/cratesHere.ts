@@ -26,7 +26,7 @@ import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, MOST_POSTERS, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, standWith, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -101,9 +101,9 @@ export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, get
  *  building materials already. Those go into nothing but a crate. 🏬 And into one in a rack
  *  nothing goes of whoever may not use that, 🛢️ nothing of a pack into a gas can, 🛠️ and nothing
  *  into the box of a machine, or out of it. 🔌 Motors and control boards stay where they are, until something is made of them,
- *  or they are sold.) */
+ *  or they are sold. 🖼️ A poster is hung up and taken down: postersHere.ts.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
-  if (isCan(crate.id) || boxOf(crate) || isGadget(kind)) return 0;
+  if (isCan(crate.id) || isPoster(crate.id) || boxOf(crate) || isGadget(kind)) return 0;
   // 🧶 (Nothing but rolls goes on a pile of those.)
   if (way === 'in' && isPile(crate) && !isRoll(kind)) return 0;
   // 📚 (And nothing but books on a shelf for them.)
@@ -282,7 +282,7 @@ function freeCrate(of: 'crate' | 'can' = 'crate'): string {
   const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   return again?.id ?? newName(of);
 }
-export const newName = (of: 'crate' | 'can' = 'crate'): string => `${of}-${Math.random().toString(36).slice(2, 12)}`;
+export const newName = (of: 'crate' | 'can' | 'poster' = 'crate'): string => `${of}-${Math.random().toString(36).slice(2, 12)}`;
 
 /** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
  *  one that they left here before if there is room in it, or else a new one. Where there is no
@@ -328,7 +328,7 @@ export function putOut(id: string, label: CrateLabel, find: FindSpot): { id: str
   return { id };
 }
 
-/** Where a crate, 🛢️ a gas can, 🎁 a sack or 🤝 a mat that is called this would stand. */
+/** Where a crate, 🛢️ a gas can, 🎁 a sack or 🤝 a mat that is called this would stand, 🖼️ or a poster hang. */
 export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut {
   if (!roomStateHere()) return 'coming';
   // (It would never get any furniture of its own, with a crate in it.)
@@ -336,6 +336,7 @@ export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut
   const item: FurnitureItem = { id, kind: crateKind(id), pos: { x: 0, z: 0 }, rot: 0, movable: true };
   const spot = find(item);
   if ((isCrate(id) || isCan(id)) && spot?.bay === undefined && isFullOfCrates()) return 'many';
+  if (isPoster(id) && crates().filter((one) => one.stands && isPoster(one.id)).length >= MOST_POSTERS) return 'many';
   return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 

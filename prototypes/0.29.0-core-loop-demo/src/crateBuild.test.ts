@@ -13,7 +13,7 @@ import { KNITS } from './knitTestKit';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { noOre, oreInfo, oreOf } from './ore';
 import { colorsOf, rollOf } from './rolls';
-import { CARD, kindOfBook } from './books';
+import { CARD, kindOfPrint } from './books';
 import { plain, spun, yarnLook } from './yarn';
 
 /** What is written on the plate, with the size of each line, and what colour it is. */
@@ -137,7 +137,7 @@ it('🧶 has rolls of fabric in it, each in its colour, with bands of another on
 
 it('📖 has books in it, each in the colour of its cover, and paper', () => {
   const group = build();
-  const book = kindOfBook({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Screws', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
+  const book = kindOfPrint({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Screws', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
   showCrate(group, crate({ [book]: 3, pageblank: 2 }));
   const all = colors(group);
   expect([all.length, all.filter((one) => one === CARD.assembly).length]).toEqual([3 + 3 + 2, 3]); // (and the pages in each)

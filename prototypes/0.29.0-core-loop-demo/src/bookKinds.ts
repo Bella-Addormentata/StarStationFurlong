@@ -44,6 +44,11 @@ export function callPrint(kind: PrintKind, title: string, color: number): void {
   const [one, many] = isBook(kind) ? ['book', 'books'] : ['bundle of pages', 'bundles of pages'];
   infos.set(kind, { kind, name: `${one} “${plain}”`, many: `${many} “${plain}”`, color, css: isBook(kind) ? cssFor(color) : WHITE.css });
 }
+/** 🖼️ The same for pages that are a poster. */
+export function callPoster(kind: PrintKind, title: string, color: number): void {
+  const named = title ? ` “${plainWords(title)}”` : '';
+  infos.set(kind, { kind, name: `poster${named}`, many: `posters${named}`, color, css: cssFor(color) });
+}
 /** Words in the colour of a dark cover could not be read on a panel, so they are lighter than that. */
 function cssFor(color: number): string {
   const parts = [16, 8, 0].map((shift) => (color >> shift) & 255);

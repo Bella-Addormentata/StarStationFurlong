@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { LUMPS } from './backpack';
 import { PAPER } from './bookKinds';
-import { CARD, kindOfBook } from './books';
+import { CARD, kindOfPrint } from './books';
 import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
 import { KNITS } from './knitTestKit';
@@ -107,7 +107,7 @@ it('has a roll of fabric, a spool of yarn and a book lie there as what they are,
   expect(shown(front).map(([, color]) => color)).toEqual(expect.arrayContaining(colorsOf(roll).slice(0, 2)));
   expect([back.count > 0, back.count + shown(back)[0][0], shown(back)[0][1]]).toEqual([true, LUMPS, yarnLook(yarn).color]);
   // 📖 Leaves in a cover, and paper that has none.
-  const book = kindOfBook({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Racks', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
+  const book = kindOfPrint({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Racks', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
   showMat(group, on({ ...noOre(), [book]: 1 }, { ...noOre(), [PAPER]: 2 }));
   expect([front, back].map((heap) => [heap.count, shown(heap).map(([many]) => many)])).toEqual([[0, [1, 1]], [0, [1]]]);
   expect(shown(front).map(([, color]) => color)).toContain(CARD.assembly);

@@ -147,6 +147,7 @@ import { buildCrate } from "./crateBuild";
 import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { buildBookshelf } from "./bookshelfBuild";
+import { POSTER_SIZE, POSTER_Y, buildPoster } from "./posterBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
 import { buildVatSite } from "./vatSiteBuild";
@@ -279,6 +280,8 @@ export type FurnitureKind =
   | "cargo-rack"
   // 📚 Everybody in the room reads what stands on it (shelfHere.ts).
   | "bookshelf"
+  // 🖼️ Somebody's poster, on a wall (postersHere.ts).
+  | "poster"
   | "gift-sack"
   | "swap-mat"
   | "pallet-jack"
@@ -5831,6 +5834,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0.75, y: 1.5, z: -2.5 },
       anchor: { x: 0.62, y: 1.08, z: 0.1 },
+    },
+  },
+  // 🖼️ It is hung up from the PACK page of a phone, and taken down here (postersHere.ts): no more for the DEV menu than a crate.
+  poster: {
+    kind: "poster",
+    build: buildPoster,
+    footprint: null,
+    wallMount: { halfW: POSTER_SIZE.w / 2 },
+    functions: ["poster"],
+    device: {
+      kind: "poster",
+      front: { x: 0, z: 1.0 },
+      faceAngle: Math.PI,
+      eye: { x: -0.45, y: 1.68, z: 2 },
+      anchor: { x: -0.45, y: POSTER_Y, z: 0 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.

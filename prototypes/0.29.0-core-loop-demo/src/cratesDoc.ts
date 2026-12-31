@@ -42,7 +42,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isFare, isMat,
-  isPay, isPiece, isSack, isShare, isShared, isShelf, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
+  isPay, isPiece, isPoster, isSack, isShare, isShared, isShelf, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo, wayOf } from './freight';
@@ -61,11 +61,11 @@ import { SUIT_PARTS, partIn, type SuitPart } from './suit';
 import { isMadeTool } from './tools';
 
 /** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
- *  somebody earned, 🤝 a side of a swap, 🏷️ what others paid somebody or 🚕 the fare of a ride has an id like theirs: whoever puts
+ *  somebody earned, 🤝 a side of a swap, 🏷️ what others paid somebody, 🚕 the fare of a ride or 🖼️ a poster has an id like theirs: whoever puts
  *  one out again writes over whatever has that id. Games from before gas cans take no notice of those, nor those from before
- *  🏷️ of what was paid, or 🚕 of fares.) */
-const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
+ *  🏷️ of what was paid, 🚕 of fares, or 🖼️ of posters.) */
+const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
@@ -191,9 +191,9 @@ function recordsIn(doc: Y.Doc): Records {
   return { crates: all, countsOf, turnAt };
 }
 
-/** What stands there for it: a crate, 🛢️ a gas can, 🎁 a sack, 🧰 the trunk that it is in, 📚 the bookshelf, 🤝 or a mat. */
+/** What stands there for it: a crate, 🛢️ a gas can, 🎁 a sack, 🧰 the trunk that it is in, 📚 the bookshelf, 🖼️ a poster, 🤝 or a mat. */
 export const crateKind = (id: string): FurnitureKind =>
-  (isCan(id) ? 'gas-can' : isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isShelf(id) ? 'bookshelf' : isMat(id) ? 'swap-mat' : 'cargo-crate');
+  (isCan(id) ? 'gas-can' : isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isShelf(id) ? 'bookshelf' : isPoster(id) ? 'poster' : isMat(id) ? 'swap-mat' : 'cargo-crate');
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 

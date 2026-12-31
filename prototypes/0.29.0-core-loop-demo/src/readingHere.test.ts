@@ -8,7 +8,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => 'Bo', getPlayerName: () => 'Bo
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'bo-key', hasStoredIdentity: () => true }));
 
 import type { BookKind } from './bookKinds';
-import { kindOfBook, msToRead, type Book } from './books';
+import { kindOfPrint, msToRead, type Book } from './books';
 import { hasRead, msRead } from './booksRead';
 import { noOre, type OreCount } from './ore';
 import { bookInPaws, bookOf, isReading, readBook, shutBook, subscribeReading, tendReading } from './readingHere';
@@ -16,7 +16,7 @@ import { ReadingBar, forThem, readingHtml, type ReadingState } from './readingBa
 import { takeInPaws } from './spoolHere';
 
 const book: Book = { what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Hot <metal>', by: { key: 'ann-key', name: 'Ann & Co' }, cover: 'card' };
-const [kind, other] = [book, { ...book, title: 'Zinc' }].map(kindOfBook) as BookKind[];
+const [kind, other] = [book, { ...book, title: 'Zinc' }].map(kindOfPrint) as BookKind[];
 const ALL = msToRead(book);
 let store = new Map<string, string>();
 const have = (pack: Partial<OreCount>): void => { store.set('ssf-ore-pack', JSON.stringify({ ...noOre(), ...pack, id: 'a' })); };
@@ -66,7 +66,7 @@ describe('reading', () => {
 
   it('a computer that slept has not read on', () => {
     have({ [kind]: 1 });
-    const long = kindOfBook({ ...book, vol: 4, to: 100 }) as BookKind;
+    const long = kindOfPrint({ ...book, vol: 4, to: 100 }) as BookKind;
     have({ [long]: 1 });
     readBook(long);
     tendReading(true, 0);

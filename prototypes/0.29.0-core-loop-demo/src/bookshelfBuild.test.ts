@@ -11,14 +11,14 @@ vi.stubGlobal('window', { location: { search: '' } });
 const c2d = { fillRect: () => {}, strokeRect: () => {}, fillText: () => {}, measureText: () => ({ width: 9 }) };
 vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => c2d }) });
 const { showShelf, spinesOf } = await import('./bookshelfBuild');
-const { CARD, coverColors, kindOfBook } = await import('./books');
+const { CARD, coverColors, kindOfPrint } = await import('./books');
 const { SHELF_LIMIT } = await import('./crates');
 const { FURNITURE_DEFS, buildItemGroup, itemAabb } = await import('./furniture');
 const { KNITS } = await import('./knitTestKit');
 
 const shelf = (rot: Rot = 0): FurnitureItem => ({ id: 'shelf', kind: 'bookshelf', pos: { x: 0, z: 0 }, rot, movable: true });
 const book = { what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Hot metal', by: { key: 'ann-key', name: 'Ann' } } as const;
-const [card, knit] = [{ ...book, cover: 'card' as const }, { ...book, cover: KNITS[2] }].map(kindOfBook) as BookKind[];
+const [card, knit] = [{ ...book, cover: 'card' as const }, { ...book, cover: KNITS[2] }].map(kindOfPrint) as BookKind[];
 
 function built(ore = {}): { group: THREE.Group; books: THREE.InstancedMesh[]; boxes: THREE.Box3[] } {
   const group = buildItemGroup(shelf());
