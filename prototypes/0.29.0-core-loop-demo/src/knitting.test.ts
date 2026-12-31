@@ -3,16 +3,17 @@
  */
 import { expect, it } from 'vitest';
 import { asCrateLabel, boxOf, madeOf } from './crates';
-import { FABRIC, asKnit } from './knit';
+import { FABRIC, asPattern, dyed } from './knit';
+import { KNITS } from './knitTestKit';
 import { KNIT_MS, PATTERNS, ROW_MS, asKnitting, canKnit, goodsOf, isKnitted, isPattern, rowsDone } from './knitting';
 import { noMaterials } from './moduleBuild';
 import { noOre } from './ore';
 
 const ANN = { key: 'ann-key', name: 'Ann' };
-const [PLAIN, STRIPES, ISLE] = PATTERNS;
+const [PLAIN, STRIPES, ISLE] = KNITS;
 
 it('comes with patterns that make sense, for whoever has drawn none', () => {
-  for (const knit of PATTERNS) expect(asKnit(knit), knit.name).toEqual(knit);
+  for (const pattern of PATTERNS) expect(asPattern(pattern), pattern.name).toEqual(pattern);
   expect(PATTERNS.map(isPattern)).toEqual([true, true, true]);
   expect(isPattern({ by: ANN })).toBe(false);
 });
@@ -24,6 +25,9 @@ it('takes cotton for any piece, and each of its colours once', () => {
   // (Black is out of the tanks.)
   expect([canKnit(ISLE, pack, 1), canKnit(ISLE, pack, 0), canKnit(PLAIN, pack, 0)]).toEqual([true, false, true]);
   expect([canKnit(STRIPES, { ...pack, iron: 0 }, 9), canKnit(PLAIN, { ...pack, cotton: 3 }, 9)]).toEqual([false, false]);
+  // The same pattern takes something else of other yarns, and only cotton where all of them are white.
+  expect(goodsOf(dyed(STRIPES, ['gold', 'violet', 'gold', 'white']))).toEqual({ ...noOre(), cotton: 4, gold: 1, cobalt: 1 });
+  expect(goodsOf(dyed(STRIPES, ['white', 'white', 'white', 'white']))).toEqual({ ...noOre(), cotton: 4 });
 });
 
 it('goes on by itself, a row at a time, whoever looks', () => {

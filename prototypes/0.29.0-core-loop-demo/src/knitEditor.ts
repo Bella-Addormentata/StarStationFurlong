@@ -2,7 +2,8 @@
  * 🧶 What KNIT-CAD does (crtKnitApp.ts), without its window: a knit under the pencil, with the tools of the owner's
  * picture of it: PENCIL, LINE, FILL, MIRROR, REPEAT and ERASE.
  *
- * What a press leaves behind is one step, which UNDO takes back: a whole stroke of the pencil too.
+ * What a press leaves behind is one step, which UNDO takes back: a whole stroke of the pencil too. It knows its yarns by
+ * their numbers only: what colours they are is chosen at the KNITTING MACHINE.
  *
  * Pure: no DOM. Pinned by knitEditor.test.ts.
  */
@@ -10,7 +11,7 @@
 import type { Named } from './crates';
 import {
   MAX_KNIT_NAME, PURL, REPEATS, blank, drawn, lineOf, mirrored, packStitches, patchOf, repeated, startWith, unpackStitches,
-  type DyeId, type Knit, type Start, type Stitches, type YarnNo,
+  type Pattern, type Start, type Stitches, type YarnNo,
 } from './knit';
 
 export type Tool = 'pencil' | 'line' | 'fill' | 'erase';
@@ -27,7 +28,6 @@ export interface KnitEditor {
   readonly yarn: YarnNo;
   readonly purl: boolean;
   readonly mirror: boolean;
-  readonly yarns: Knit['yarns'];
   readonly name: string;
   /** Something is on it that was not kept yet. */
   readonly changed: boolean;
@@ -42,32 +42,29 @@ export interface KnitEditor {
   drop(): boolean;
   undo(): void;
   pick(what: { tool?: Tool; yarn?: YarnNo; purl?: boolean; mirror?: boolean }): void;
-  /** The yarn in hand is of this colour from now on, wherever it is in the knit. */
-  dye(id: DyeId): void;
   rename(name: string): void;
   repeat(size: (typeof REPEATS)[number]): void;
   begin(start: Start): void;
   /** Take up one that was kept. */
-  open(knit: Pick<Knit, 'name' | 'yarns' | 'stitches'>, id?: string | null): void;
+  open(pattern: Pick<Pattern, 'name' | 'stitches'>, id?: string | null): void;
   /** What there is, as `by`'s. */
-  knit(by: Named): Knit;
+  pattern(by: Named): Pattern;
   /** It is kept as this one now. */
   kept(id: string): void;
 }
 
-const YARNS_AT_FIRST: Knit['yarns'] = ['white', 'rust', 'green', 'black'];
 const A_NAME = 'NEW KNIT';
 
 export function createKnitEditor(): KnitEditor {
-  let [all, tool, yarn, purl, mirror, yarns, name, changed] = [startWith('FAIR ISLE'), 'pencil' as Tool, 1 as YarnNo, false, false, YARNS_AT_FIRST, A_NAME, false];
+  let [all, tool, yarn, purl, mirror, name, changed] = [startWith('FAIR ISLE'), 'pencil' as Tool, 1 as YarnNo, false, false, A_NAME, false];
   let id: string | null = null;
   /** What there was before each step, and before another was taken up also which one it was. */
-  let past: Array<{ all: Stitches; yarns: Knit['yarns']; was?: { name: string; id: string | null } }> = [];
+  let past: Array<{ all: Stitches; was?: { name: string; id: string | null } }> = [];
   /** What is being drawn: where it began, where it is now, and all there was before. */
   let stroke: { from: Spot; last: Spot; before: Stitches } | null = null;
 
   const step = (before = all, was?: { name: string; id: string | null }): void => {
-    past = [...past, { all: before, yarns, was }].slice(-UNDOES);
+    past = [...past, { all: before, was }].slice(-UNDOES);
     changed = true;
   };
   const inHand = (): number => (tool === 'erase' ? 0 : yarn | (purl ? PURL : 0));
@@ -85,7 +82,6 @@ export function createKnitEditor(): KnitEditor {
     get yarn() { return yarn; },
     get purl() { return purl; },
     get mirror() { return mirror; },
-    get yarns() { return yarns; },
     get name() { return name; },
     get changed() { return changed; },
     get canUndo() { return past.length > 0; },
@@ -121,7 +117,7 @@ export function createKnitEditor(): KnitEditor {
       const last = past.pop();
       if (!last) return;
       stroke = null;
-      [all, yarns, changed] = [last.all, last.yarns, true];
+      [all, changed] = [last.all, true];
       if (last.was) ({ name, id } = last.was);
     },
     pick(what) {
@@ -132,11 +128,6 @@ export function createKnitEditor(): KnitEditor {
       // (Who takes a yarn wants to draw with it.)
       if (what.yarn !== undefined && tool === 'erase') tool = 'pencil';
     },
-    dye(id) {
-      if (yarns[yarn] === id) return;
-      step();
-      yarns = yarns.map((was, i) => (i === yarn ? id : was)) as unknown as Knit['yarns'];
-    },
     rename(to) {
       const next = to.toUpperCase().replace(/\s+/g, ' ').trimStart().slice(0, MAX_KNIT_NAME);
       if (next !== name) changed = true;
@@ -145,13 +136,13 @@ export function createKnitEditor(): KnitEditor {
     repeat(size) { fresh(repeated(all, size)); },
     begin(start) {
       fresh(startWith(start), { name, id });
-      [yarns, name, id, changed] = [YARNS_AT_FIRST, A_NAME, null, false];
+      [name, id, changed] = [A_NAME, null, false];
     },
-    open(knit, as = null) {
-      fresh(unpackStitches(knit.stitches) ?? blank(), { name, id });
-      [yarns, name, id, changed] = [knit.yarns, knit.name, as, false];
+    open(pattern, as = null) {
+      fresh(unpackStitches(pattern.stitches) ?? blank(), { name, id });
+      [name, id, changed] = [pattern.name, as, false];
     },
-    knit: (by) => ({ name: name.trim() || A_NAME, by, yarns, stitches: packStitches(stroke?.before ?? all) }),
+    pattern: (by) => ({ name: name.trim() || A_NAME, by, stitches: packStitches(stroke?.before ?? all) }),
     kept(as) { [id, changed] = [as, false]; },
   };
 }

@@ -2,7 +2,7 @@
  * 🧶 The KNITTING MACHINE, and the rug that a roll of fabric is once it is laid out.
  *
  * The machine is a long bed of needles on a stand. Its carriage goes across, a row at a time, four cones of yarn stand
- * over it in the colours of what it knits, and the fabric hangs down in front as far as it is (knitting.ts rowsDone).
+ * over it in the colours that it is loaded with, and the fabric hangs down in front as far as it is (knitting.ts rowsDone).
  *
  * Local frame (rot 0): the player stands at −z, so their left is +x. (World shows every part of a piece anew in each
  * frame: what is not to be seen is as good as nothing in size.)
@@ -13,10 +13,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { boxOf, type Crate } from './crates';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
-import { KNIT_H, KNIT_W, dyeOf } from './knit';
+import { KNIT_H, KNIT_W, dyeOf, type Yarns } from './knit';
 import { knitCloth, type KnitCloth } from './knitCloth';
 import { RUG_SIZE, rowsDone } from './knitting';
-import { knittingAt } from './knittingDoc';
+import { knittingAt, yarnsOn } from './knittingDoc';
 
 const NONE = 1e-4;
 type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: number];
@@ -90,19 +90,16 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
   const sheet = place(new THREE.PlaneGeometry(WIDE, 1).rotateY(Math.PI).translate(0, -0.5, 0), fabric, 0, BED.y - 0.005, BED.z);
   const weight = place(boxes([[WIDE + 0.06, 0.03, 0.03, 0, 0, 0]]), steel(), 0, 0, BED.z);
 
-  let white = true;
+  let loaded: Yarns | null = null;
   const anim: PropAnimHandle = {
     update() {
       const one = knittingAt(itemId);
       const rows = one ? rowsDone(one, Date.now()) : 0;
       const works = one !== null && rows < KNIT_H;
-      if (one && (cloth.show(one.knit) || white)) {
-        one.knit.yarns.forEach((id, i) => yarn[i].color.setHex(dyeOf(id).color));
-        white = false;
-      } else if (!one && !white) {
-        for (const each of yarn) each.color.setHex(0xf3ecdc);
-        white = true;
-      }
+      if (one) cloth.show(one.knit);
+      const yarns = one?.knit.yarns ?? yarnsOn(itemId);
+      if (yarns !== loaded) yarns.forEach((id, i) => yarn[i].color.setHex(dyeOf(id).color));
+      loaded = yarns;
       const part = rows / KNIT_H;
       sheet.scale.set(part > 0 ? 1 : NONE, Math.max(NONE, part * TALL), part > 0 ? 1 : NONE);
       // (The rows that are done are at the bottom of the picture.)

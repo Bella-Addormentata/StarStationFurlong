@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DYES, KNIT_H, KNIT_W, PURL, REPEATS, STARTS, asKnit, at, blank, drawn, isPurl, lineOf, mirrored, packStitches, patchOf, repeated, startWith, takesOf, unpackStitches,
+  DYES, KNIT_H, KNIT_W, PURL, REPEATS, STARTS, asKnit, asPattern, asYarns, at, blank, drawn, isPurl, lineOf, mirrored, packStitches, patchOf, repeated, startWith, takesOf, unpackStitches,
   yarnOf, yarnsIn, type Knit,
 } from './knit';
 
@@ -29,6 +29,10 @@ it('one out of a record is whole, or none', () => {
   expect(asKnit({ ...knit(), more: 1, name: 'x'.repeat(99) })).toEqual(knit({ name: 'x'.repeat(24) }));
   expect(asKnit({ ...knit(), name: 7 })?.name).toBe('A KNIT');
   for (const not of [null, 7, {}, { ...knit(), by: 'robin' }, { ...knit(), yarns: ['white'] }, { ...knit(), yarns: ['white', 'rust', 'blue', 'constructor'] }, { ...knit(), stitches: 'AA' }]) expect(asKnit(not)).toBeNull();
+  // A pattern is the same without colors, and four yarns are nothing else.
+  const { yarns, ...pattern } = knit();
+  expect([asPattern(knit()), asPattern(pattern), asKnit(pattern), asPattern({ ...pattern, stitches: 'AA' })]).toEqual([pattern, pattern, null, null]);
+  expect([asYarns([...yarns]), asYarns([...yarns, 'rust']), asYarns('white'), asYarns(['white', 'rust', 'blue', 7])]).toEqual([yarns, null, null, null]);
 });
 
 it('takes cotton, and each colour that is in it once', () => {

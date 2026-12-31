@@ -21,7 +21,8 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurniture
 import { EDGE_SPOTS, GARMENT, piecesOf } from './garment';
 import { lastTime } from './handwork';
 import { FABRIC } from './knit';
-import { PATTERNS, goodsOf } from './knitting';
+import { KNITS } from './knitTestKit';
+import { goodsOf } from './knitting';
 import { bindKnittingDoc } from './knittingDoc';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -35,7 +36,7 @@ import { piecesOf as practised, skillLevel } from './skillsHere';
 
 const [ann, bo]: Named[] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }];
 const [sweater, vest] = readyCuts();
-const goods = goodsOf(PATTERNS[1]);
+const goods = goodsOf(KNITS[1]);
 const stores = new Map<string, Map<string, string>>();
 const play = (who: Named): void => {
   player.me = who;
@@ -68,7 +69,7 @@ function meet(a: Y.Doc, b: Y.Doc): void {
 }
 /** A roll of fabric in its box. */
 function roll(id: string, by = ann): void {
-  writeCrate(id, { by, at: 1, opens: [], holds: { kind: FABRIC, parts: noMaterials(), goods, knit: PATTERNS[1] } }, { id, kind: 'cargo-crate', pos: { x: 1 + spots++, z: 1 }, rot: 0, movable: true });
+  writeCrate(id, { by, at: 1, opens: [], holds: { kind: FABRIC, parts: noMaterials(), goods, knit: KNITS[1] } }, { id, kind: 'cargo-crate', pos: { x: 1 + spots++, z: 1 }, rot: 0, movable: true });
   noteCrateCount(id, `${by.name}knitted`, { in: goods, out: noOre() });
 }
 const T = 1_000_000;
@@ -107,7 +108,7 @@ it('takes a roll that stands here, which is on the bench then', async () => {
   roll('crate-b', bo);
   expect(rollsHere().map(({ id }) => id)).toEqual(['crate-a']);
   expect(await startSewing('bench', 'crate-a', sweater, 5)).toBeNull();
-  expect(sewingAt('bench')).toEqual({ sewing: { by: ann, at: 5, roll: 'crate-a', knit: PATTERNS[1], cut: sweater }, stage: { at: 5, cut: [], edges: {}, sewn: 0 } });
+  expect(sewingAt('bench')).toEqual({ sewing: { by: ann, at: 5, roll: 'crate-a', knit: KNITS[1], cut: sweater }, stage: { at: 5, cut: [], edges: {}, sewn: 0 } });
   expect([crateOf('crate-a')!.stands, crateOf('crate-a')!.ore, rollsHere()]).toEqual([false, goods, []]);
   // Nobody can put that out as if it had been put away.
   expect([mayPutOut(crateOf('crate-a')!, true), [...rollsOnBenches()]]).toEqual([false, ['crate-a']]);
@@ -147,7 +148,7 @@ it('is a garment in its box once all is cut out and sewn, of the same cotton, an
   expect([sewingAt('bench'), rollsHere()]).toEqual([null, []]);
   const box = crateOf('crate-a')!;
   expect([box.stands, box.ore, box.label.by]).toEqual([true, goods, ann]);
-  expect(boxOf(box)).toMatchObject({ kind: GARMENT, garment: { by: ann, cut: sweater, knit: PATTERNS[1], edges: { front: edge(1), right: edge(1) } } });
+  expect(boxOf(box)).toMatchObject({ kind: GARMENT, garment: { by: ann, cut: sweater, knit: KNITS[1], edges: { front: edge(1), right: edge(1) } } });
   expect([practised('tailoring'), skillLevel('tailoring')]).toEqual([8, expect.any(Number)]);
   expect(await takeApartBox('crate-a')).toBeNull();
   expect([crateOf('crate-a')!.ore, crateOf('crate-a')!.label.holds]).toEqual([goods, undefined]);

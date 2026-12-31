@@ -20,7 +20,8 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import { GARMENT, asGarment, nest, type Garment, type Shape } from './garment';
 import { bindKnittingDoc } from './knittingDoc';
-import { PATTERNS, goodsOf } from './knitting';
+import { KNITS } from './knitTestKit';
+import { goodsOf } from './knitting';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
@@ -30,8 +31,8 @@ import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo]: Named[] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo' }];
 const shape: Shape = { length: 5, hem: 0, sleeve: 6, cuff: 0, neck: 1, vee: 0, wide: 1, collar: 0 };
-const garment: Garment = { cut: { name: 'SWEATER', by: ann, shape, lay: nest(shape)! }, knit: PATTERNS[1], by: ann };
-const goods = goodsOf(PATTERNS[1]);
+const garment: Garment = { cut: { name: 'SWEATER', by: ann, shape, lay: nest(shape)! }, knit: KNITS[1], by: ann };
+const goods = goodsOf(KNITS[1]);
 const stores = new Map<string, Map<string, string>>();
 const play = (who: Named): void => {
   player.me = who;

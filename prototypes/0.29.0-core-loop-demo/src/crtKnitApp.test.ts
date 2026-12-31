@@ -4,9 +4,9 @@
  */
 import { expect, it } from 'vitest';
 import { cellFor } from './crtCad';
-import { aboutDye, dyeWord, nearestStitch, needleAndRow, paintKnitOnTube, stitchAt, takesWords } from './crtKnitApp';
+import { keptLine, nearestStitch, needleAndRow, paintKnitOnTube, stitchAt } from './crtKnitApp';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { DYES, dyeOf, packStitches, startWith, takesOf } from './knit';
+import { packStitches, startWith } from './knit';
 
 it('the grid is as big as there is room for, and never too small to hit', () => {
   expect(cellFor(24 + 64 * 9 + 2, 900)).toBe(9);
@@ -22,18 +22,8 @@ it('finds the stitch under the pointer, and the nearest for a stroke that has le
   expect([needleAndRow([0, 47]), needleAndRow([31, 24])]).toEqual(['N:01 R:01', 'N:32 R:24']);
 });
 
-it('says what the machine takes', () => {
-  const stitches = packStitches(startWith('FAIR ISLE'));
-  expect(takesWords(takesOf({ yarns: ['white', 'white', 'white', 'white'], stitches }))).toEqual(['4 COTTON']);
-  expect(takesWords(takesOf({ yarns: ['white', 'rust', 'green', 'black'], stitches }))).toEqual(['4 COTTON', '1 IRON ORE', '1 COPPER ORE', '1 CO₂']);
-  expect(DYES.map(dyeWord)).toEqual(['NOTHING MORE', '1 IRON ORE', '1 IRON ORE AND 1 ANORTHITE', '1 COPPER ORE', '1 SILICA, 1 COPPER ORE AND 1 ANORTHITE', '1 CO₂', '1 COBALT ORE', '1 GOLD', '1 WILLEMITE']);
-});
-
-it('says where a rare color is dug, and when', () => {
-  const now = Date.UTC(2026, 11, 30, 12);
-  expect(aboutDye(dyeOf('rust'), now)).toBe('RUST RED: 1 IRON ORE');
-  expect(aboutDye(dyeOf('gold'), now)).toMatch(/^GOLD THREAD: 1 GOLD, AT THE SILENT RING FROM JAN \d+, \d\d:\d\d$/);
-  expect(aboutDye(dyeOf('glow'), now)).toMatch(/^GLOWING GREEN: 1 WILLEMITE, ON HALF CROWN FROM JAN /);
+it('says of what was kept how many yarns are in it, and no colors', () => {
+  expect((['FAIR ISLE', 'BLANK'] as const).map((start) => keptLine({ name: 'HEARTS', stitches: packStitches(startWith(start)) }))).toEqual(['HEARTS  ·  4 YARNS', 'HEARTS  ·  1 YARN']);
 });
 
 it('the tube in the room has it small, inside its window', () => {

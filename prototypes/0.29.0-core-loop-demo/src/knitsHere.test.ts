@@ -2,7 +2,7 @@
  * 🧶 The knits that this browser keeps (knitsHere.ts).
  */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { blank, packStitches, type Knit } from './knit';
+import { blank, packStitches, type Pattern } from './knit';
 import { MOST_KNITS, dropKnit, keepKnit, keptKnits, subscribeKnits } from './knitsHere';
 
 const store = new Map<string, string>();
@@ -14,7 +14,7 @@ vi.stubGlobal('localStorage', {
     store.set(key, value);
   },
 });
-const knit = (name: string): Knit => ({ name, by: { key: 'robin', name: 'Robin' }, yarns: ['white', 'rust', 'green', 'black'], stitches: packStitches(blank()) });
+const knit = (name: string): Pattern => ({ name, by: { key: 'robin', name: 'Robin' }, stitches: packStitches(blank()) });
 const names = (): string[] => keptKnits().map((one) => one.knit.name);
 
 beforeEach(() => {
@@ -48,4 +48,9 @@ it('says so where a browser keeps nothing, and leaves out what is none', () => {
     store.set('ssf-knits', text);
     expect(keptKnits()).toHaveLength(all);
   }
+});
+
+it('one from when colors were drawn too is kept as the pattern that it is', () => {
+  store.set('ssf-knits', JSON.stringify([{ id: 'old', at: 1, knit: { ...knit('A'), yarns: ['white', 'gold', 'green', 'black'] } }]));
+  expect(keptKnits()).toEqual([{ id: 'old', at: 1, knit: knit('A') }]);
 });

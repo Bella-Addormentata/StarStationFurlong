@@ -7,6 +7,10 @@
  * purl one, which is a bump. Any fabric is that over and over again, so its picture is all there is to it: under
  * 2 KB, which goes wherever the fabric does.
  *
+ * What is drawn is a pattern of YARN 1 to YARN 4, and no more. What colours those are is chosen as the machine is loaded
+ * with them, so that one pattern can be knitted in any (Dorkmo, 2026-12-31: "so the pattern is not locked to a certain
+ * color").
+ *
  * Pure: no DOM, no docs. Pinned by knit.test.ts.
  */
 
@@ -59,14 +63,28 @@ export const dyeOf = (id: DyeId): Dye => DYES.find((dye) => dye.id === id)!;
 
 // ── A knit ───────────────────────────────────────────────────────────────────
 
-export interface Knit {
+/** What KNIT-CAD draws: which of its four yarns each stitch is of, by their numbers. */
+export interface Pattern {
   name: string;
   /** Who has drawn it. */
   by: Named;
-  yarns: readonly [DyeId, DyeId, DyeId, DyeId];
   /** Its stitches, from the first row's first on, as packStitches has them. */
   stitches: string;
 }
+
+/** What colour each of the four yarns is. */
+export type Yarns = readonly [DyeId, DyeId, DyeId, DyeId];
+/** What a KNITTING MACHINE is loaded with before anybody chooses. */
+export const YARNS_AT_FIRST: Yarns = ['white', 'rust', 'green', 'black'];
+
+/** A pattern with the yarns that it is knitted of. */
+export interface Knit extends Pattern {
+  yarns: Yarns;
+}
+export const dyed = ({ name, by, stitches }: Pattern, yarns: Yarns): Knit => ({ name, by, yarns, stitches });
+
+/** What there is to see of either: a pattern has no colours yet. */
+export type Seen = Pick<Pattern, 'stitches'> & { yarns?: Yarns };
 
 /** The stitches as they are worked on: the number of the yarn of each, and PURL with it for a purl one. The first row is
  *  the one at the top, as on the screen, and not the one that a machine knits first. */
@@ -99,12 +117,17 @@ export function unpackStitches(packed: unknown): Stitches | null {
 
 export const MAX_KNIT_NAME = 24;
 
-/** One out of a record that others wrote, or null for anything else. */
-export function asKnit(value: unknown): Knit | null {
-  const { name, by, yarns, stitches } = (value ?? {}) as Partial<Record<keyof Knit, unknown>>;
+/** One out of a record that others wrote, or null for anything else. (KNIT-CAD kept colours with its patterns at first:
+ *  those are left out.) */
+export function asPattern(value: unknown): Pattern | null {
+  const { name, by, stitches } = (value ?? {}) as Partial<Record<keyof Pattern, unknown>>;
   const who = asNamed(by);
-  if (!who || !Array.isArray(yarns) || yarns.length !== YARNS || !yarns.every(isDye) || !unpackStitches(stitches)) return null;
-  return { name: peerName(name, MAX_KNIT_NAME, 'A KNIT'), by: who, yarns: yarns as unknown as Knit['yarns'], stitches: stitches as string };
+  return who && unpackStitches(stitches) ? { name: peerName(name, MAX_KNIT_NAME, 'A KNIT'), by: who, stitches: stitches as string } : null;
+}
+export const asYarns = (value: unknown): Yarns | null => (Array.isArray(value) && value.length === YARNS && value.every(isDye) ? value as unknown as Yarns : null);
+export function asKnit(value: unknown): Knit | null {
+  const [pattern, yarns] = [asPattern(value), asYarns((value as Partial<Knit> | null | undefined)?.yarns)];
+  return pattern && yarns && dyed(pattern, yarns);
 }
 
 /** The yarns that are in it, by their numbers. */

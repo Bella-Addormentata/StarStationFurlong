@@ -11596,6 +11596,7 @@ ${err.toString()}`);
     { id: "glow", name: "GLOWING GREEN", color: 7208842, ores: ["willemite"], look: "glows" }
   ];
   var isDye = (id2) => DYES.some((dye) => dye.id === id2);
+  var dyed = ({ name, by, stitches }, yarns) => ({ name, by, yarns, stitches });
   var blank = () => new Uint8Array(STITCHES);
   var CODE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   function unpackStitches(packed) {
@@ -11609,11 +11610,15 @@ ${err.toString()}`);
     return all2;
   }
   var MAX_KNIT_NAME = 24;
-  function asKnit(value) {
-    const { name, by, yarns, stitches } = value ?? {};
+  function asPattern(value) {
+    const { name, by, stitches } = value ?? {};
     const who = asNamed(by);
-    if (!who || !Array.isArray(yarns) || yarns.length !== YARNS || !yarns.every(isDye) || !unpackStitches(stitches)) return null;
-    return { name: peerName(name, MAX_KNIT_NAME, "A KNIT"), by: who, yarns, stitches };
+    return who && unpackStitches(stitches) ? { name: peerName(name, MAX_KNIT_NAME, "A KNIT"), by: who, stitches } : null;
+  }
+  var asYarns = (value) => Array.isArray(value) && value.length === YARNS && value.every(isDye) ? value : null;
+  function asKnit(value) {
+    const [pattern, yarns] = [asPattern(value), asYarns(value?.yarns)];
+    return pattern && yarns && dyed(pattern, yarns);
   }
 
   // src/garment.ts

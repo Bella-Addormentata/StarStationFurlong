@@ -1,7 +1,8 @@
 /**
  * 🧶 The KNITTING MACHINE: it takes the cotton and what the colours are made of, and knits a piece of fabric out of that,
  * row by row, by itself (Dorkmo 2026-12-29: "Should we have a knitting machine to make fabric?"). What it knits is drawn
- * in KNIT-CAD (crtKnitApp.ts), or one of the patterns that come with the machine.
+ * in KNIT-CAD (crtKnitApp.ts), or one of the patterns that come with the machine; and what colour each of its yarns is,
+ * whoever loads the machine chooses (knittingPanel.ts).
  *
  * A roll of fabric is a box as a machine has one (crates.ts `holds`), with its knit written on it: so it goes wherever
  * a crate goes. Laid out it lies there as a rug, under the same name as its box (knittingHere.ts).
@@ -10,7 +11,7 @@
  */
 
 import { asNamed, isCrate, type Named } from './crates';
-import { KNIT_H, KNIT_W, STARTS, asKnit, packStitches, startWith, takesOf, type Knit } from './knit';
+import { KNIT_H, KNIT_W, STARTS, asKnit, packStitches, startWith, takesOf, type Knit, type Pattern } from './knit';
 import { lessOre, noOre, oreTotal, type OreCount } from './ore';
 
 /** One row of 48 takes so long, ms: 4 minutes for a piece. */
@@ -53,7 +54,7 @@ export const canKnit = (knit: Pick<Knit, 'yarns' | 'stitches'>, pack: OreCount, 
   oreTotal(lessOre(goodsOf(knit), pack)) === 0 && takesOf(knit).co2 <= co2;
 
 /** The patterns that every machine comes with, for whoever has drawn none. */
-const NAMES = { BLANK: 'PLAIN WHITE', STRIPES: 'STRIPES', 'FAIR ISLE': 'FAIR ISLE' } as const;
+const NAMES = { BLANK: 'PLAIN', STRIPES: 'STRIPES', 'FAIR ISLE': 'FAIR ISLE' } as const;
 const MAKER: Named = { key: 'pattern', name: 'the machine' };
-export const PATTERNS: readonly Knit[] = STARTS.map((start) => ({ name: NAMES[start], by: MAKER, yarns: ['white', 'rust', 'green', 'black'], stitches: packStitches(startWith(start)) }));
-export const isPattern = ({ by }: Pick<Knit, 'by'>): boolean => by.key === MAKER.key;
+export const PATTERNS: readonly Pattern[] = STARTS.map((start) => ({ name: NAMES[start], by: MAKER, stitches: packStitches(startWith(start)) }));
+export const isPattern = ({ by }: Pick<Pattern, 'by'>): boolean => by.key === MAKER.key;

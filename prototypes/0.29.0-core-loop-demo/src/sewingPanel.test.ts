@@ -8,7 +8,7 @@ vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= { addEventLis
 import { FOCUS_FOV } from './deviceFocus';
 import { readyCuts } from './cuts';
 import { KNIT_H, KNIT_W } from './knit';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { MAT_AT, STITCH_AT, TOP } from './sewingBuild';
 import { cutBy, nextOf, noStage, seamsOf, type Sewing, type Stage } from './sewing';
 import { piecesOf } from './garment';
@@ -18,7 +18,7 @@ import { regionOf, workView } from './sewingUI';
 const [ann, bo] = [{ key: 'ann', name: 'Ann' }, { key: 'bo', name: 'Bo <b>' }];
 const cuts = readyCuts().map((cut, i) => ({ id: `own${i}`, cut }));
 const [sweater] = readyCuts();
-const sewing: Sewing = { by: bo, at: 1, roll: 'crate-a', knit: PATTERNS[1], cut: sweater };
+const sewing: Sewing = { by: bo, at: 1, roll: 'crate-a', knit: KNITS[1], cut: sweater };
 const all = piecesOf(sweater.shape);
 const state = (over: Partial<SewingState> = {}): SewingState => ({ on: null, own: false, now: 0, blocked: null, mayStop: false, sure: false, rolls: [], roll: null, cuts, sewn: null, notOn: null, level: 0, shears: false, refused: '', picture: () => 'pic', ...over });
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -27,7 +27,7 @@ const presses = (html: string): string[] => [...html.matchAll(/data-press="([^"]
 it('without a roll it says where one comes from, and with one what can be made of that', () => {
   const bare = sewingPanelHtml(state());
   expect([presses(bare), words(bare).includes('There is no roll of fabric in this room that you may use')]).toEqual([[], true]);
-  const rolls = [{ id: 'crate-a', knit: PATTERNS[1] }, { id: 'crate-b', knit: { ...PATTERNS[2], name: '<i>' } }];
+  const rolls = [{ id: 'crate-a', knit: KNITS[1] }, { id: 'crate-b', knit: { ...KNITS[2], name: '<i>' } }];
   const html = sewingPanelHtml(state({ rolls, roll: 'crate-b' }));
   expect(presses(html)).toEqual(['roll:crate-a', 'roll:crate-b', ...cuts.map(({ id }) => `sew:${id}`)]);
   expect([html.includes('<i>'), words(html).includes('Draw one of your own with SEW-CAD')]).toEqual([false, true]);
@@ -66,7 +66,7 @@ it('🔧 says what the shears in the trunk do, for whoever begins something', ()
 });
 
 it('offers to put on what was just sewn, and says why that isn’t so', () => {
-  const sewn = { cut: sweater, knit: PATTERNS[1], by: ann };
+  const sewn = { cut: sweater, knit: KNITS[1], by: ann };
   expect(presses(sewingPanelHtml(state({ sewn })))).toEqual(['wear', 'more']);
   expect(words(sewingPanelHtml(state({ sewn, notOn: 'clothes' })))).toContain('12 clothes');
   for (const why of ['coming', 'gone', 'busy', 'no roll', 'shut', 'crooked'] as const) expect(sewRefusal(why)).toMatch(/\.$/);

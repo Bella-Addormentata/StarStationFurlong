@@ -7,10 +7,11 @@ import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { FURNITURE_DEFS } from './furniture';
 import { buildKnitRug, buildKnittingMachine, showRug } from './knitBuild';
-import { FABRIC, dyeOf } from './knit';
+import { DYES, FABRIC, YARNS_AT_FIRST, dyeOf, type Yarns } from './knit';
 import { FABRIC_H, FABRIC_W } from './knitPaint';
-import { KNIT_MS, PATTERNS, goodsOf } from './knitting';
-import { bindKnittingDoc, noteKnitting } from './knittingDoc';
+import { KNITS } from './knitTestKit';
+import { KNIT_MS, goodsOf } from './knitting';
+import { loadYarns, bindKnittingDoc, noteKnitting } from './knittingDoc';
 import { noMaterials } from './moduleBuild';
 
 const ANN = { key: 'ann-key', name: 'Ann' };
@@ -59,7 +60,7 @@ const at = (ms: number): void => { vi.setSystemTime(1_000_000 + ms); };
 it('stands within its two tiles, whatever it is at, and has not too many triangles', () => {
   const { group, update } = built(buildKnittingMachine);
   const { w, d } = FURNITURE_DEFS['knitting-machine'].footprint!;
-  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: PATTERNS[2] });
+  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: KNITS[2] });
   for (const ms of [0, 2_400, 7_400, KNIT_MS]) {
     at(ms);
     update();
@@ -79,7 +80,7 @@ it('lets the fabric down row by row, the first at the bottom, and takes it away 
   const tall = (): number => { const { min, max } = boxOf(sheet); return max.y - min.y; };
   update();
   expect([tall() < 0.001, painted.length]).toEqual([true, 0]);
-  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: PATTERNS[2] });
+  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: KNITS[2] });
   at(KNIT_MS / 2);
   update();
   expect(tall()).toBeCloseTo(0.48, 2);
@@ -97,29 +98,36 @@ it('lets the fabric down row by row, the first at the bottom, and takes it away 
   expect(tall()).toBeLessThan(0.001);
 });
 
-it('has cones of the yarns that it knits with', () => {
+it('has cones of the yarns that it is loaded with, for everybody to see', () => {
   const { group, update } = built(buildKnittingMachine);
   const colors = (): Set<number> => {
     const all = new Set<number>();
     group.traverse((part) => { if (part instanceof THREE.Mesh) all.add((part.material as THREE.MeshStandardMaterial).color.getHex()); });
     return all;
   };
-  expect(colors().has(dyeOf('rust').color)).toBe(false);
-  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: PATTERNS[2] });
+  const has = (ids: Yarns): void => { for (const id of DYES.map((dye) => dye.id)) expect(colors().has(dyeOf(id).color), id).toBe(ids.includes(id)); };
+  has(YARNS_AT_FIRST);
+  const chosen: Yarns = ['blue', 'glow', 'blue', 'gold'];
+  loadYarns('knitter', chosen);
+  loadYarns('other', ['rust', 'rust', 'rust', 'rust']);
   update();
-  for (const id of PATTERNS[2].yarns) expect(colors().has(dyeOf(id).color), id).toBe(true);
+  has(chosen);
+  // (What it knits is of the yarns that it was begun with.)
+  noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: KNITS[2] });
+  update();
+  has(KNITS[2].yarns);
   noteKnitting('knitter', null);
   update();
-  expect(colors().has(dyeOf('rust').color)).toBe(false);
+  has(chosen);
 });
 
 it('a rug lies flat, under a swap mat, with its knit on it', () => {
   const { group } = built(buildKnitRug);
   const { min, max } = boxOf(group);
   expect([max.x - min.x < 2.2, max.z - min.z < 1.6, max.y < 0.03, min.y > -1e-6]).toEqual([true, true, true, true]);
-  const label = { by: ANN, at: 1, opens: [], holds: { kind: FABRIC, parts: noMaterials(), goods: goodsOf(PATTERNS[1]), knit: PATTERNS[1] } };
-  showRug(group, { label, ore: goodsOf(PATTERNS[1]) });
-  showRug(group, { label, ore: goodsOf(PATTERNS[1]) });
+  const label = { by: ANN, at: 1, opens: [], holds: { kind: FABRIC, parts: noMaterials(), goods: goodsOf(KNITS[1]), knit: KNITS[1] } };
+  showRug(group, { label, ore: goodsOf(KNITS[1]) });
+  showRug(group, { label, ore: goodsOf(KNITS[1]) });
   expect(painted).toHaveLength(1);
   // The top of the picture is away from who stands in front of it, and its left at their left.
   const { map } = cloth(group).material;

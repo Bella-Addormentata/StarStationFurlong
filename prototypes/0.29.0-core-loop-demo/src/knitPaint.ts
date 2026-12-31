@@ -4,7 +4,7 @@
  * Pure: numbers in, pixels out. Pinned by knitPaint.test.ts.
  */
 
-import { KNIT_H, KNIT_W, at, dyeOf, isPurl, unpackStitches, yarnOf, yarnsIn, type Dye, type Knit, type Stitches } from './knit';
+import { KNIT_H, KNIT_W, at, dyeOf, isPurl, unpackStitches, yarnOf, yarnsIn, type Dye, type Seen, type Stitches, type Yarns } from './knit';
 
 /** A stitch is this many pixels each way. */
 export const STITCH_PX = 6;
@@ -21,8 +21,10 @@ const [KNIT_LOOK, PURL_LOOK] = [shades(V), shades(BUMP)];
 
 /** What a yarn looks like. */
 export type YarnLook = Pick<Dye, 'color' | 'look'>;
-export const looksOf = (yarns: Knit['yarns']): YarnLook[] => yarns.map(dyeOf);
-export const colorsOf = (yarns: Knit['yarns']): number[] => looksOf(yarns).map(({ color }) => color);
+/** The four yarns of a pattern, which have no colours yet: as an amber screen shows them, the brightest first. */
+export const UNDYED: readonly YarnLook[] = [{ color: 0xffb84d }, { color: 0xc06a18 }, { color: 0x73390d }, { color: 0x341704 }];
+export const looksOf = (yarns?: Yarns): readonly YarnLook[] => yarns?.map(dyeOf) ?? UNDYED;
+export const colorsOf = (yarns?: Yarns): number[] => looksOf(yarns).map(({ color }) => color);
 
 /** 🌟 How much of the light's own colour there is in a pixel of yarn that glitters: where a stitch is brightest, on some of
  *  them more than on others. */
@@ -78,8 +80,8 @@ const pictures = new Map<string, string>();
 const MOST_PICTURES = 80;
 
 /** A small picture of one, a pixel to a stitch, as the address of an image; '' where none can be drawn. */
-export function knitPicture({ yarns, stitches }: Pick<Knit, 'yarns' | 'stitches'>): string {
-  const key = `${yarns.join()}:${stitches}`;
+export function knitPicture({ yarns, stitches }: Seen): string {
+  const key = `${yarns?.join()}:${stitches}`;
   const had = pictures.get(key);
   if (had !== undefined) return had;
   if (pictures.size >= MOST_PICTURES) pictures.clear();
