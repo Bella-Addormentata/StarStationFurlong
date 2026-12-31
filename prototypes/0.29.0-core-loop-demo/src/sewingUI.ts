@@ -17,7 +17,7 @@ import type { DeviceUI } from './devices';
 import { lyingAt, outlineOf, type Cut, type Garment, type Shape, type Spot } from './garment';
 import { garmentPicture } from './garmentPicture';
 import { lastTime } from './handwork';
-import { KNIT_H, KNIT_W, type Knit } from './knit';
+import { KNIT_H, KNIT_W, lookOf, type Knit } from './knit';
 import { knitPicture } from './knitPaint';
 import { PANEL_CSS, showLive } from './machinePanel';
 import { createCutting, createStitching, nextOf, type Cutting, type Next, type Stitching } from './sewing';
@@ -79,7 +79,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
     if (!of.cut) return knitPicture(of.knit);
     if ('edges' in of || 'by' in of) return garmentPicture(of as Garment);
     const { knit, cut } = of as { knit: Knit; cut: Cut };
-    const key = `${knit.yarns.join()}:${knit.stitches}:${JSON.stringify([cut.shape, cut.lay])}`;
+    const key = `${lookOf(knit)}:${JSON.stringify([cut.shape, cut.lay])}`;
     if (!pictures.has(key) && !asked.some((one) => one.key === key)) asked.push({ key, of: { knit, cut } });
     return pictures.get(key) ?? '';
   };

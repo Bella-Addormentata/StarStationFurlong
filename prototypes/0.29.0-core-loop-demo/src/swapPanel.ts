@@ -9,7 +9,7 @@ import { amountChips } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
-import { ORES, oreAndMore, oreTotal } from './ore';
+import { oreAndMore, oreTotal, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { canSwap, otherSide } from './swaps';
@@ -38,8 +38,8 @@ export const okTo = ({ deal, lie, put }: Omit<Offer, 'at'>): string => `ok:${dea
 const sideLine = (ore: OreCount): string => panelLine(oreTotal(ore) > 0 ? `${oreAndMore(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;');
 const heading = (text: string): string => `<div style="font-size:11px; font-weight:800; letter-spacing:1px; color:#F0C060;">${text}</div>`;
 
-function chips(way: 'in' | 'out', { fits, amount }: SwapState): string[] {
-  return ORES.flatMap(({ kind, name, css }) => {
+function chips(way: 'in' | 'out', { swap: { lie, side }, pack, fits, amount }: SwapState): string[] {
+  return kindsIn(way === 'in' ? pack : lie[side]).flatMap(({ kind, name, css }) => {
     const units = Math.min(fits(way, kind), amount === 'all' ? Infinity : amount);
     return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${name.toUpperCase()}`, `${way}:${kind}:${units}`, undefined, css)] : [];
   });

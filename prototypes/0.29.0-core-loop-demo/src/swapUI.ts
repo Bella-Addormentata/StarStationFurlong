@@ -14,6 +14,7 @@ import { ORES } from './ore';
 import { readPack } from './orePack';
 import { okTo, swapPanelHtml } from './swapPanel';
 import { movePart, puttable, sayOk, swapWith, takeOkBack, takeWaiting, takeable } from './swapsHere';
+import { isYarn } from './yarn';
 
 export interface SwapUIDeps {
   /** Who is on the other side. */
@@ -47,7 +48,7 @@ export function createSwapUI({ other, left, isHere }: SwapUIDeps): DeviceUI {
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
-        const ore = ORES.find(({ kind }) => kind === of);
+        const ore = isYarn(of) ? { kind: of } : ORES.find(({ kind }) => kind === of);
         // (No more than it said on the button, whatever there is by now.)
         const moved = ore ? await movePart(other, verb, ore.kind, Number(units), left, still) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);

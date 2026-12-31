@@ -39,6 +39,22 @@ it('has a long skirt twice, for a fox that stands and one that sits, and shows o
   expect(on.body.visible).toBe(false);
 });
 
+it('stretches along with the legs, its outline too, and is as it was once the fox stands', () => {
+  const on = new Clothes(dress, null, new THREE.MeshBasicMaterial());
+  const stands = meshes(on.body.children[0] as THREE.Group);
+  const at = (): number[][] => stands.map(({ geometry }) => [...geometry.attributes.position.array]);
+  const [rest, version] = [at(), () => (stands[0].geometry.attributes.position as THREE.BufferAttribute).version];
+  on.stride(0.01, -0.01);
+  expect([at(), version()]).toEqual([rest, 0]);
+  on.stride(0.75, -0.75);
+  at().forEach((moved, i) => expect(moved).not.toEqual(rest[i]));
+  on.stride(0, 0);
+  expect(at()).toEqual(rest);
+  const last = version();
+  on.stride(0, 0);
+  expect(version()).toBe(last);
+});
+
 it('leaves nothing behind', () => {
   const on = new Clothes(sweater, null, new THREE.MeshBasicMaterial());
   const [rig, freed] = [new THREE.Group(), vi.fn()];

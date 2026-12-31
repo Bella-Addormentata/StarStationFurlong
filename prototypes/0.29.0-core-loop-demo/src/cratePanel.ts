@@ -8,7 +8,7 @@
 
 import { ARMS_UNITS } from './arms';
 import { MANY_CRATES } from './armsBar';
-import { CARGO, GADGETS, cargoName, unitsOf } from './cargo';
+import { CARGO, GADGETS, cargoName, unitsOf, cargoIn } from './cargo';
 import type { Cargo, CargoInfo, CargoKind } from './cargo';
 import type { Allowance } from './companyStores';
 import { boxPart, type ToRepair } from './benchPanel';
@@ -27,7 +27,7 @@ import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, pa
 import { MOST_OPEN, type Listing } from './market';
 import { anyMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
-import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper } from './ore';
+import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 import { givenToYou } from './sacks';
@@ -167,7 +167,7 @@ export const outRefusal = (why: NotOut, what: string): string => ({
 export const quoted = (units: number, due: number, share: Share | undefined): string => (share === undefined ? '' : `:${quoteOf(units, due, share)}`);
 
 /** The buttons that move something one way: ore, or building materials. */
-const chipsFor = (way: 'in' | 'out', parts: boolean, { amount, fits, rack }: MovingState): string[] => CARGO.filter(({ part }) => !!part === parts).flatMap((info) => {
+const chipsFor = (way: 'in' | 'out', parts: boolean, { crate, pack, amount, fits, rack }: MovingState): string[] => cargoIn(way === 'in' ? pack : crate.ore).filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
   const due = way === 'in' && units > 0 ? rack?.due(info.kind, units) ?? 0 : 0;
   return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${cargoName(info, units).toUpperCase()}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${way === 'in' ? quoted(units, due, rack?.share) : ''}`, undefined, info.css)] : [];
@@ -197,7 +197,7 @@ function takingOut(state: MovingState): string {
   const { crate: { id, label, ore }, me, allowed, pack, fits } = state;
   const [some, parts] = [chipsFor('out', false, state), chipsFor('out', true, state)];
   if (!mayOpen(label, me) && !allowed?.left) return some.length + parts.length > 0 ? panelLine(isTrunk(id) ? 'TAKE OUT what you put in' : 'TAKE BACK what you just put in') + panelChips([...some, ...parts]) : '';
-  const full = oreTotal(pack) >= PACK_LIMIT && ORES.some(({ kind }) => ore[kind] > 0);
+  const full = oreTotal(pack) >= PACK_LIMIT && kindsIn(ore).some(({ kind }) => ore[kind] > 0);
   const stay = CARGO.filter(({ kind, part }) => part && unitsOf(ore, kind) > 0 && fits('out', kind) < 1);
   return [
     some.length > 0 ? panelLine('TAKE OUT, into your pack') + panelChips(some) : full ? panelLine('Your pack is full.', PANEL_BAD) : '',
@@ -210,7 +210,7 @@ function takingOut(state: MovingState): string {
 /** How full it is, … */
 export const fullBar = (ore: Cargo): string => panelBar(oreTotal(ore) === 0 ? 'IT IS EMPTY' : 'IN IT', `${oreTotal(ore)} / ${CRATE_LIMIT}`, Math.min(1, oreTotal(ore) / CRATE_LIMIT), '#e8760a');
 /** …what is in it, … */
-export const insideLines = (ore: Cargo): string => CARGO.map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
+export const insideLines = (ore: Cargo): string => cargoIn(ore).map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
   .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)).join('');
 
 /** …and what goes in and comes out. */

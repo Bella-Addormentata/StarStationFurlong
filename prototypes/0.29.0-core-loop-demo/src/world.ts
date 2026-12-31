@@ -367,6 +367,7 @@ import type { Garment } from "./garment";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
 import { Holding } from "./holding";
+import type { YarnKind } from "./yarn";
 import type { PackLook } from "./backpack";
 import { inArms } from "./orePack";
 import { routeBars, routeKeeps } from "./routeKeeps";
@@ -386,6 +387,9 @@ import { showBenches } from "./workbenchBuild";
 import { showRug } from "./knitBuild";
 import { RUG } from "./knit";
 import { createKnittingUI } from "./knittingUI";
+import { createSpinningUI } from "./spinningSession";
+import { spinnerOf } from "./spinnerBuild";
+import { knitPlacesOf } from "./knitBuild";
 import { createSewingUI } from "./sewingUI";
 import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
@@ -436,6 +440,8 @@ export interface PeerDressParts {
   snack?: Eating;
   /** ✋ What it has in its arms (arms.ts). */
   arms?: Held;
+  /** 🧵 The spool of yarn in its paws (spoolHere.ts). */
+  yarn?: YarnKind;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -543,7 +549,7 @@ interface RemoteAvatar {
   look?: string | null;
   /** 🍅 When it began to eat what its entry says, while that says so. */
   ateAt?: number;
-  /** ✋ What its entry says is in its arms, as text; "" for nothing. */
+  /** ✋ What its entry says is in its arms, or its paws, as text; "" for nothing. */
   arms?: string;
   /** The same, on its rig. */
   holding: Holding;
@@ -5254,9 +5260,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : "";
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? "";
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -8772,9 +8778,19 @@ export class World {
       return;
     }
 
+    if (device.kind === "spinningMachine") {
+      // 🧵 Worked on its own screen, like the workshop.
+      deviceFocus.beginFocus(this.player, device, createSpinningUI({
+        itemId: deviceId, spinner: spinnerOf(this.furnitureGroups.get(deviceId)), editsRoom: () => canEditRoom().ok,
+        find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
+      }));
+      return;
+    }
+
     if (device.kind === "knittingMachine") {
       deviceFocus.beginFocus(this.player, device, createKnittingUI({
-        itemId: deviceId, editsRoom: () => canEditRoom().ok, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
+        itemId: deviceId, places: knitPlacesOf(this.furnitureGroups.get(deviceId)), editsRoom: () => canEditRoom().ok,
+        find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
       }));
       return;
     }

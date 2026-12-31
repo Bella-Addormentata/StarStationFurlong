@@ -1,6 +1,7 @@
 /**
- * 🧶 At a KNITTING MACHINE (knittingHere.ts): what it knits is made of what the player has in their pack, comes out in a
- * box, once, whoever is there, and lies as a rug and is rolled up again with nothing of it lost.
+ * 🧶 At a KNITTING MACHINE (knittingHere.ts): players put spools of yarn on its four places by hand, and take them off again.
+ * What it knits is made of those, comes out in a box, once, whoever is there, and lies as a rug and is rolled up again with
+ * nothing of it lost.
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -9,9 +10,6 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
-/** The CO₂ in the tanks outside. */
-const tanks = vi.hoisted(() => ({ co2: 0 }));
-vi.mock('./co2Here', () => ({ co2Here: () => tanks.co2, takeCo2: (units: number) => tanks.co2 >= units && ((tanks.co2 -= units), true) }));
 
 import { pickUp, setDown, whyStays, type Around } from './armsHere';
 import { armsWords } from './arms';
@@ -21,24 +19,29 @@ import { bindCratesDoc, crateOf, crates, writeCrate } from './cratesDoc';
 import { isRug, letOpen, mayPutOut, newCrate, putOutAgain, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { YARNS_AT_FIRST, dyed, type Yarns } from './knit';
-import { KNITS } from './knitTestKit';
-import { KNIT_MS, PATTERNS, goodsOf } from './knitting';
-import { callOffKnit, knitBlocked, mayCallOffKnit, startKnitting, tendKnitting } from './knittingHere';
-import { bindKnittingDoc, boxesInMachines, knittingAt, loadYarns, noteKnitting, yarnsOn } from './knittingDoc';
+import { NO_YARNS, type YarnNo } from './knit';
+import { COLOURS, KNITS } from './knitTestKit';
+import { KNIT_MS, goodsOf } from './knitting';
+import { callOffKnit, knitBlocked, mayCallOffKnit, putSpool, startKnitting, takeSpool, tendKnitting } from './knittingHere';
+import { onMachine } from './knitterState';
+import { bindKnittingDoc, boxesInMachines, knittingAt, noteKnitting } from './knittingDoc';
+import { bindLoadsDoc, loadOf } from './loadsDoc';
+import { isLoaded, tendLoads } from './loadsHere';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
-import { noOre, oreOf, oreTotal, type OreCount } from './ore';
+import { noOre, oreOf, oreTotal, type SomeOre } from './ore';
 import { readPack } from './orePack';
 import { bindWarehouseDoc } from './warehouseDoc';
+import { plain, type YarnKind } from './yarn';
 
 const [ann, bo] = ['Ann', 'Bo'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
 const [PLAIN, , ISLE] = KNITS;
+const [WHITE, RUST, BLUE, BLACK] = COLOURS;
 const stores = new Map<string, Map<string, string>>();
 let [full, arrived] = [false, true];
 const T = 1_000_000;
 
-function play(who: Named, ore?: Partial<OreCount>): void {
+function play(who: Named, ore?: SomeOre): void {
   player.me = who;
   if (!stores.has(who.key)) stores.set(who.key, new Map());
   if (ore) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(who.key)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: who.name }));
@@ -49,6 +52,10 @@ let spots = 0;
 const beside: FindSpot = () => ({ x: 20 + (spots++) * 2, z: 2 });
 const nowhere: FindSpot = () => null;
 const tend = (now = T, find = beside): string[] => tendKnitting(() => find, now);
+/** Put yarn on the machine, each on the next place. */
+async function load(...kinds: YarnKind[]): Promise<void> {
+  for (const [no, kind] of kinds.entries()) expect(await putSpool('knitter', no as YarnNo, kind, edits())).toBeNull();
+}
 const roll = () => crates().find(({ label }) => label.holds?.knit)!;
 
 function enter(doc: Y.Doc): void {
@@ -58,6 +65,7 @@ function enter(doc: Y.Doc): void {
   bindMovesDoc(doc);
   bindWarehouseDoc(doc);
   bindKnittingDoc(doc);
+  bindLoadsDoc(doc);
 }
 function copyOf(doc: Y.Doc): Y.Doc {
   const copy = new Y.Doc();
@@ -73,7 +81,7 @@ let home: Y.Doc;
 beforeEach(() => {
   vi.restoreAllMocks();
   stores.clear();
-  [full, arrived, tanks.co2] = [false, true, 5];
+  [full, arrived] = [false, true];
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => stores.get(player.me.key)?.get(key) ?? null,
     setItem: (key: string, value: string) => {
@@ -83,7 +91,7 @@ beforeEach(() => {
     removeItem: (key: string) => stores.get(player.me.key)?.delete(key),
   });
   setRoomStateArrivedCheck(() => arrived);
-  play(ann, { cotton: 9, iron: 2, copper: 2 });
+  play(ann, { [WHITE]: 9, [RUST]: 2, [BLUE]: 2, [BLACK]: 1 });
   home = new Y.Doc();
   enter(home);
   writeFurnitureItem({ id: 'computer', kind: 'wall-computer', pos: { x: 0, z: 5 }, rot: 0, movable: false });
@@ -91,10 +99,78 @@ beforeEach(() => {
   tend();
 });
 
-it('takes the cotton and the ores out of the pack, and CO₂ for black, and knits by itself', async () => {
+it('has what players put on it by hand, and gives that back', async () => {
+  expect(onMachine('knitter')).toEqual({ places: NO_YARNS, spools: noOre() });
+  expect(await putSpool('knitter', 2, RUST, true)).toBeNull();
+  expect(onMachine('knitter')).toEqual({ places: [null, null, RUST, null], spools: { ...noOre(), [RUST]: 2 } });
+  expect([readPack()[RUST], isLoaded('knitter')]).toEqual([0, true]);
+  // It holds as much of one as two rolls take. Of what is on already more goes on, up to that.
+  expect(await putSpool('knitter', 0, WHITE, true)).toBeNull();
+  expect([onMachine('knitter').spools[WHITE], readPack()[WHITE]]).toEqual([8, 1]);
+  expect(await putSpool('knitter', 0, WHITE, true)).toBe('enough');
+  // Another one there: what was on it is in the pack again.
+  expect(await putSpool('knitter', 0, BLUE, true)).toBeNull();
+  expect(onMachine('knitter').places).toEqual([BLUE, null, RUST, null]);
+  expect([readPack()[WHITE], readPack()[BLUE]]).toEqual([9, 0]);
+  expect(await takeSpool('knitter', 0, true)).toBeNull();
+  expect(await takeSpool('knitter', 2, true)).toBeNull();
+  expect(await takeSpool('knitter', 2, true)).toBe('none');
+  expect(onMachine('knitter')).toEqual({ places: NO_YARNS, spools: noOre() });
+  expect(readPack()).toMatchObject({ [WHITE]: 9, [RUST]: 2, [BLUE]: 2 });
+  expect([isLoaded('knitter'), await putSpool('knitter', 1, plain('gold'), true)]).toEqual([false, 'none']);
+});
+
+it('the same yarn can be on two places, and is there once', async () => {
+  await load(WHITE, WHITE);
+  expect(onMachine('knitter')).toEqual({ places: [WHITE, WHITE, null, null], spools: { ...noOre(), [WHITE]: 8 } });
+  expect(await takeSpool('knitter', 0, true)).toBeNull();
+  expect([onMachine('knitter').spools[WHITE], onMachine('knitter').places]).toEqual([8, [null, WHITE, null, null]]);
+  expect(await takeSpool('knitter', 1, true)).toBeNull();
+  expect(readPack()[WHITE]).toBe(9);
+});
+
+it('several load it together: each takes off again what is on it, and a stranger does not', async () => {
+  await load(WHITE);
+  play(bo, { [BLACK]: 1 });
+  expect(await takeSpool('knitter', 0, false)).toBe('shut');
+  expect(await putSpool('knitter', 0, BLACK, false)).toBe('shut');
+  expect(await putSpool('knitter', 1, BLACK, false)).toBeNull();
+  // (They loaded it, too, now.)
+  expect(await takeSpool('knitter', 0, false)).toBeNull();
+  expect(readPack()[WHITE]).toBe(8);
+  play(ann);
+  expect(onMachine('knitter').places).toEqual([null, BLACK, null, null]);
+});
+
+it('two who put something on the same place without having heard of each other both see it on it', async () => {
+  const other = copyOf(home);
+  await putSpool('knitter', 0, RUST, true);
+  enter(other);
+  play(bo, { [BLACK]: 1 });
+  await putSpool('knitter', 0, BLACK, false);
+  meet(home, other);
+  enter(home);
+  expect(onMachine('knitter').spools).toEqual({ ...noOre(), [RUST]: 2, [BLACK]: 1 });
+  expect([...onMachine('knitter').places].sort()).toEqual([BLACK, RUST, null, null].sort());
+});
+
+it('is not taken away with yarn on it, and if it is gone after all that stands there in a crate', async () => {
+  await load(WHITE);
+  expect(whyStays('knitter', { ...around, editsRoom: () => true })).toBe('big');
+  const box = loadOf('knitter');
+  // (It is in the machine: nobody can put it out.)
+  expect(mayPutOut(crateOf(box)!, true)).toBe(false);
+  deleteFurnitureItem('knitter');
+  tendLoads(() => beside);
+  tendLoads(() => beside);
+  expect(crates().filter(({ stands }) => stands)).toEqual([expect.objectContaining({ id: box, ore: { ...noOre(), [WHITE]: 8 } })]);
+});
+
+it('takes the spools that are on it, and knits by itself', async () => {
+  await load(WHITE, RUST, BLUE, BLACK);
   expect(await startKnitting('knitter', ISLE, T)).toBeNull();
-  expect(readPack()).toEqual({ ...noOre(), cotton: 5, iron: 1, copper: 1 });
-  expect(tanks.co2).toBe(4);
+  expect(onMachine('knitter')).toEqual({ places: [WHITE, RUST, BLUE, null], spools: { ...noOre(), [WHITE]: 7, [RUST]: 1, [BLUE]: 1, [BLACK]: 0 } });
+  expect([await putSpool('knitter', 3, WHITE, true), await takeSpool('knitter', 0, true)]).toEqual(['busy', 'busy']);
   expect(knittingAt('knitter')).toMatchObject({ by: ann, at: T, knit: ISLE });
   // All that is in its box, which nobody can put out as long as it is in the machine.
   const box = knittingAt('knitter')!.box;
@@ -114,43 +190,29 @@ it('takes the cotton and the ores out of the pack, and CO₂ for black, and knit
   expect(tendSkills()).toEqual([]);
 });
 
-it('is loaded with yarn that stays on it, for whoever comes next and in every game', async () => {
-  expect(yarnsOn('knitter')).toEqual(YARNS_AT_FIRST);
-  const chosen: Yarns = ['gold', 'white', 'white', 'violet'];
-  loadYarns('knitter', chosen);
-  const other = copyOf(home);
-  enter(other);
-  expect([yarnsOn('knitter'), yarnsOn('another'), knittingAt('knitter'), knittingAt('yarns:knitter')]).toEqual([chosen, YARNS_AT_FIRST, null, null]);
-  expect(yarnsOn('knitter')).toBe(yarnsOn('knitter'));
-  // What others write there is four colors, or nothing.
-  other.getMap('knitting').set('yarns:knitter', ['gold', 'mud', 'white', 'white']);
-  expect(yarnsOn('knitter')).toEqual(YARNS_AT_FIRST);
-  // And it takes what those are made of.
-  play(ann, { cotton: 9, gold: 1, cobalt: 1, copper: 2 });
-  expect(await startKnitting('knitter', dyed(PATTERNS[2], chosen), T)).toBeNull();
-  expect([readPack().gold, readPack().cobalt, readPack().copper]).toEqual([0, 0, 2]);
-});
-
 it('says why nothing is begun, and takes nothing then', async () => {
-  const before = readPack();
   expect(await startKnitting('computer', PLAIN)).toBe('gone');
   expect(await startKnitting('nothing', PLAIN)).toBe('gone');
-  tanks.co2 = 0;
-  expect(await startKnitting('knitter', ISLE)).toBe('no co2');
-  play(ann, { cotton: 3 });
   expect(await startKnitting('knitter', PLAIN)).toBe('lacks');
-  play(ann, before);
+  await load(WHITE, RUST, BLUE);
+  const before = onMachine('knitter');
+  expect(await startKnitting('knitter', ISLE)).toBe('lacks');
   full = true;
   expect(await startKnitting('knitter', PLAIN)).toBe('unsaved');
+  expect(await takeSpool('knitter', 0, true)).toBe('unsaved');
   full = false;
-  arrived = false;
+  bindModuleBuildDoc(home, '');
   expect(await startKnitting('knitter', PLAIN)).toBe('coming');
-  arrived = true;
-  expect([readPack(), knittingAt('knitter'), crates()]).toEqual([before, null, []]);
+  bindModuleBuildDoc(home, 'home');
+  expect([onMachine('knitter'), knittingAt('knitter'), crates().filter(({ stands }) => stands)]).toEqual([before, null, []]);
 });
 
 it('a visitor may use it, and whoever is there puts their box down', async () => {
-  play(bo, { cotton: 4 });
+  // (Whoever put the yarn on may open the box, too.)
+  await load(WHITE);
+  await takeSpool('knitter', 0, true);
+  play(bo, { [WHITE]: 4 });
+  await load(WHITE);
   expect(await startKnitting('knitter', PLAIN, T)).toBeNull();
   tend(T);
   play(ann);
@@ -168,6 +230,7 @@ it('a visitor may use it, and whoever is there puts their box down', async () =>
 });
 
 it('two who were out of touch as it was done put down one box, and nothing is there twice', async () => {
+  await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   const other = copyOf(home);
   tend(T + KNIT_MS);
@@ -175,12 +238,13 @@ it('two who were out of touch as it was done put down one box, and nothing is th
   tend(T + KNIT_MS + 50);
   meet(home, other);
   enter(home);
-  expect(crates()).toHaveLength(1);
+  expect(crates().filter(({ stands }) => stands)).toHaveLength(1);
   expect(roll()).toMatchObject({ stands: true, ore: goodsOf(PLAIN) });
   expect(knittingAt('knitter')).toBeNull();
 });
 
 it('waits where there is no floor for its box', async () => {
+  await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   tend(T + KNIT_MS, nowhere);
   expect(knitBlocked('knitter')).toMatch(/no free floor/);
@@ -190,6 +254,7 @@ it('waits where there is no floor for its box', async () => {
 });
 
 it('called off, or with its machine gone, what it is made of is in a crate again', async () => {
+  await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   const box = knittingAt('knitter')!.box;
   // Nobody carries it away meanwhile.
@@ -198,6 +263,7 @@ it('called off, or with its machine gone, what it is made of is in a crate again
   expect(knittingAt('knitter')).toBeNull();
   expect(crateOf(box)).toMatchObject({ stands: true, ore: goodsOf(PLAIN) });
   expect(boxOf(crateOf(box)!)).toBeFalsy();
+  await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   const second = knittingAt('knitter')!.box;
   deleteFurnitureItem('knitter');
@@ -209,6 +275,7 @@ it('called off, or with its machine gone, what it is made of is in a crate again
 });
 
 it('a roll lies as a rug under its own name, and is the same roll once it is rolled up', async () => {
+  await load(...COLOURS);
   await startKnitting('knitter', ISLE, T);
   tend(T + KNIT_MS);
   const { id, label } = roll();
@@ -228,6 +295,7 @@ it('a roll lies as a rug under its own name, and is the same roll once it is rol
 });
 
 it('goes along in the arms, and into another room', async () => {
+  await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   tend(T + KNIT_MS);
   const held = await pickUp(roll().id, around);
@@ -238,10 +306,12 @@ it('goes along in the arms, and into another room', async () => {
   writeFurnitureItem({ id: 'computer', kind: 'wall-computer', pos: { x: 0, z: 5 }, rot: 0, movable: false });
   const down = await setDown(beside, around);
   expect(typeof down).toBe('object');
-  expect(boxOf(roll())?.knit).toEqual(PLAIN);
+  // (Of the yarns that are not in it, it says no more than that they are white.)
+  expect(boxOf(roll())?.knit).toEqual({ ...PLAIN, yarns: [WHITE, WHITE, WHITE, WHITE] });
 });
 
-it('unraveled it is a crate with the cotton and the ores in it', async () => {
+it('unraveled it is a crate with the yarn in it', async () => {
+  await load(...COLOURS);
   await startKnitting('knitter', ISLE, T);
   tend(T + KNIT_MS);
   const { id } = roll();

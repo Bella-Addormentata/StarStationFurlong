@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isLiftable, isLight, type Held } from './arms';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
-import type { Cargo } from './cargo';
+import type { SomeCargo } from './cargo';
 import { FLUIDS } from './gasCan';
 import { noOre, oreOf } from './ore';
 
@@ -132,7 +132,7 @@ describe('a piece in the arms', () => {
   });
 
   it('🛢️ shows what is in a gas can', () => {
-    const has = (inside: Partial<Cargo>): string[] => meshes(buildPiece({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } }).piece)
+    const has = (inside: SomeCargo): string[] => meshes(buildPiece({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } }).piece)
       .map(({ material }) => `#${(material as THREE.MeshStandardMaterial).color.getHexString()}`);
     for (const { kind, css } of FLUIDS) expect([has({}).includes(css), has({ [kind]: 5 }).includes(css)], kind).toEqual([false, true]);
   });

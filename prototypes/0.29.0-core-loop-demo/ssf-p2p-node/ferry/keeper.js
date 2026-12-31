@@ -151,7 +151,7 @@ var SSFFerry = (() => {
       this.href = href;
       const parts = /^[A-Za-z][A-Za-z0-9+.-]*:[^?#]*(?:\?([^#]*))?/.exec(String(href).trim());
       if (!parts) throw new TypeError("URL: no scheme");
-      const read = (s) => {
+      const read2 = (s) => {
         try {
           return decodeURIComponent(s.replace(/\+/g, " "));
         } catch {
@@ -160,7 +160,7 @@ var SSFFerry = (() => {
       };
       const pairs = (parts[1] ?? "").split("&").filter(Boolean).map((p) => {
         const eq = p.indexOf("=");
-        return eq < 0 ? [read(p), ""] : [read(p.slice(0, eq)), read(p.slice(eq + 1))];
+        return eq < 0 ? [read2(p), ""] : [read2(p.slice(0, eq)), read2(p.slice(eq + 1))];
       });
       this.searchParams = { get: (name) => pairs.find(([k]) => k === name)?.[1] ?? null };
     }
@@ -1013,8 +1013,8 @@ var SSFFerry = (() => {
      * @param {string} has
      * @param {string?} message
      */
-    extend(path, expected, has, message = null) {
-      this._rerrs.push({ path, expected, has, message });
+    extend(path, expected, has2, message = null) {
+      this._rerrs.push({ path, expected, has: has2, message });
     }
     toString() {
       const s = [];
@@ -11455,6 +11455,88 @@ ${err.toString()}`);
     return a.startedAt - b.startedAt || (x < y ? -1 : x > y ? 1 : 0);
   }
 
+  // src/yarn.ts
+  var DYES = [
+    { id: "white", letter: "w", names: { pale: "white", normal: "white", deep: "white" }, colors: { pale: 15985884, normal: 15985884, deep: 15985884 }, ores: [] },
+    { id: "rust", letter: "r", names: { pale: "salmon pink", normal: "rust red", deep: "oxblood" }, colors: { pale: 14718844, normal: 11880746, deep: 7217689 }, ores: ["iron"] },
+    { id: "ochre", letter: "o", names: { pale: "straw yellow", normal: "ochre", deep: "amber brown" }, colors: { pale: 15585421, normal: 14260794, deep: 10116119 }, ores: ["iron", "anorthite"] },
+    { id: "green", letter: "g", names: { pale: "mint", normal: "verdigris", deep: "sea green" }, colors: { pale: 10934463, normal: 5217150, deep: 2055756 }, ores: ["copper"] },
+    { id: "blue", letter: "b", names: { pale: "sky blue", normal: "Egyptian blue", deep: "navy blue" }, colors: { pale: 9418982, normal: 3105461, deep: 1584998 }, ores: ["silica", "copper", "anorthite"] },
+    { id: "black", letter: "k", names: { pale: "ash gray", normal: "soot black", deep: "jet black" }, colors: { pale: 9276305, normal: 2828848, deep: 1118484 }, ores: [], co2: 1 },
+    { id: "violet", letter: "v", names: { pale: "lilac", normal: "cobalt violet", deep: "royal purple" }, colors: { pale: 12164064, normal: 8077240, deep: 4398192 }, ores: ["cobalt"] },
+    { id: "gold", letter: "a", names: { pale: "champagne", normal: "gold", deep: "old gold" }, colors: { pale: 15257484, normal: 14263851, deep: 10252050 }, ores: ["gold"], look: "glitters" },
+    { id: "glow", letter: "l", names: { pale: "moonlight green", normal: "glowing green", deep: "glowing emerald" }, colors: { pale: 12124102, normal: 7208842, deep: 2086236 }, ores: ["willemite"], look: "glows" }
+  ];
+  var isDye = (id2) => DYES.some((dye) => dye.id === id2);
+  var dyeOf = (id2) => DYES.find((dye) => dye.id === id2);
+  var FIBERS = { cotton: "c", blend: "b", synthetic: "s" };
+  var SHADES = { pale: "p", normal: "n", deep: "d" };
+  var NONE = "x";
+  var FEELS = [[false, false, NONE], [true, false, "s"], [false, true, "f"], [true, true, "b"]];
+  var keyOf = (of, letter2) => Object.keys(of).find((key) => of[key] === letter2);
+  var dyeBy = (letter2) => DYES.find((dye) => dye.letter === letter2)?.id;
+  function kindOf({ fiber, dye, shade, fleck, silky, fluffy }) {
+    const feel = FEELS.find(([silk, fluff]) => silk === silky && fluff === fluffy)[2];
+    return `yarn${FIBERS[fiber]}${dyeOf(dye).letter}${SHADES[shade]}${fleck ? dyeOf(fleck).letter : NONE}${feel}`;
+  }
+  var plain = (dye, fiber = "cotton", shade = "normal") => kindOf({ fiber, dye, shade, fleck: null, silky: false, fluffy: false });
+  var read = /* @__PURE__ */ new Map();
+  function yarnOf(kind) {
+    if (typeof kind !== "string" || !kind.startsWith("yarn") || kind.length !== 9) return null;
+    const had = read.get(kind);
+    if (had !== void 0) return had;
+    if (read.size > 2e3) read.clear();
+    const [f, d, s, k, e] = kind.slice(4);
+    const [fiber, dye, shade, fleck, feel] = [keyOf(FIBERS, f), dyeBy(d), keyOf(SHADES, s), k === NONE ? null : dyeBy(k), FEELS.find(([, , letter2]) => letter2 === e)];
+    const makesSense = fiber && dye && shade && fleck !== void 0 && feel && fleck !== dye && fleck !== "white" && (dye !== "white" || shade === "normal" && !fleck);
+    const yarn = makesSense ? { fiber, dye, shade, fleck, silky: feel[0], fluffy: feel[1] } : null;
+    read.set(kind, yarn);
+    return yarn;
+  }
+  var isYarn = (kind) => yarnOf(kind) !== null;
+  var has = (mix, stuff) => mix[stuff] ?? 0;
+  var synthetic = (mix) => Math.min(has(mix, "co2"), has(mix, "hydrogen"));
+  var spoolsOf = (mix) => has(mix, "cotton") + synthetic(mix);
+  var BY_NEEDS = ["blue", "ochre", "glow", "gold", "violet", "rust", "green", "black"];
+  var SHOWS = ["gold", "glow", "violet", "blue", "ochre", "rust", "green", "black"];
+  var [PALE, DEEP] = [0.75, 2];
+  function spun(mix) {
+    const [spools, made] = [spoolsOf(mix), synthetic(mix)];
+    if (spools < 1) return null;
+    const left = { ...mix, cotton: 0, co2: has(mix, "co2") - made, hydrogen: has(mix, "hydrogen") - made };
+    const dyes = /* @__PURE__ */ new Map();
+    for (const id2 of BY_NEEDS) {
+      const { ores, co2 = 0 } = dyeOf(id2);
+      const needs = [...ores, ...co2 > 0 ? ["co2"] : []];
+      const sets = Math.min(...needs.map((stuff) => left[stuff] ?? 0));
+      if (sets < 1) continue;
+      dyes.set(id2, sets);
+      for (const stuff of needs) left[stuff] -= sets;
+    }
+    const [main, fleck] = SHOWS.filter((id2) => dyes.has(id2)).sort((a, b) => dyes.get(b) - dyes.get(a));
+    const strong = [...dyes.values()].reduce((sum, sets) => sum + sets, 0) * 4 / spools;
+    const shade = (strong < PALE ? 0 : strong < DEEP ? 1 : 2) - ((left.anorthite ?? 0) > 0 ? 1 : 0);
+    return {
+      spools,
+      yarn: kindOf({
+        fiber: made === 0 ? "cotton" : made === spools ? "synthetic" : "blend",
+        dye: main ?? "white",
+        shade: main ? ["pale", "normal", "deep"][Math.max(0, shade)] : "normal",
+        fleck: fleck ?? null,
+        silky: (left.silica ?? 0) > 0,
+        fluffy: left.hydrogen > 0
+      })
+    };
+  }
+  var recipe = (needs) => ({ needs, yarn: spun(needs).yarn });
+  var dyeNeeds = (id2) => ({ ...Object.fromEntries(dyeOf(id2).ores.map((ore) => [ore, 1])), ...dyeOf(id2).co2 && { co2: dyeOf(id2).co2 } });
+  var COTTON_YARNS = DYES.map(({ id: id2 }) => recipe({ cotton: 4, ...dyeNeeds(id2) }));
+  var STRETCHY_YARNS = DYES.map(({ id: id2 }) => {
+    const { co2 = 0, ...ores } = dyeNeeds(id2);
+    return recipe({ co2: 4 + co2, hydrogen: 4, ...ores });
+  });
+  var RECIPES = [...COTTON_YARNS, ...STRETCHY_YARNS];
+
   // src/ore.ts
   var ORES = [
     { kind: "iron", name: "iron ore", color: 16742958, css: "#ff9a52", site: "ring" },
@@ -11475,9 +11557,9 @@ ${err.toString()}`);
   function noOre() {
     return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
   }
-  function eachOre(of) {
+  function eachOre(of, yarns = []) {
     const out = noOre();
-    for (const { kind } of ORES) out[kind] = of(kind);
+    for (const kind of [...ORES.map((ore) => ore.kind), ...yarns]) out[kind] = of(kind);
     return out;
   }
   function joined(a, b, join) {
@@ -11501,7 +11583,7 @@ ${err.toString()}`);
     return Object.values(ore).reduce((sum, n) => sum + n, 0);
   }
   var MAX_COUNT = 1e6;
-  var MOST_KINDS = 64;
+  var MOST_KINDS = 500;
   function asOreCount(value, most = MAX_COUNT) {
     if (typeof value !== "object" || value === null) return null;
     const counts = Object.entries(value).slice(0, MOST_KINDS).filter(([kind, n]) => /^[a-z]{1,16}$/.test(kind) && !(kind in {}) && typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= most);
@@ -11584,18 +11666,6 @@ ${err.toString()}`);
   var KNIT_H = 48;
   var YARNS = 4;
   var STITCHES = KNIT_W * KNIT_H;
-  var DYES = [
-    { id: "white", name: "COTTON WHITE", color: 15985884, ores: [] },
-    { id: "rust", name: "RUST RED", color: 11880746, ores: ["iron"] },
-    { id: "ochre", name: "OCHRE", color: 14260794, ores: ["iron", "anorthite"] },
-    { id: "green", name: "VERDIGRIS", color: 5217150, ores: ["copper"] },
-    { id: "blue", name: "EGYPTIAN BLUE", color: 3105461, ores: ["silica", "copper", "anorthite"] },
-    { id: "black", name: "SOOT BLACK", color: 2828848, ores: [], co2: 1 },
-    { id: "violet", name: "COBALT VIOLET", color: 8077240, ores: ["cobalt"] },
-    { id: "gold", name: "GOLD THREAD", color: 14263851, ores: ["gold"], look: "glitters" },
-    { id: "glow", name: "GLOWING GREEN", color: 7208842, ores: ["willemite"], look: "glows" }
-  ];
-  var isDye = (id2) => DYES.some((dye) => dye.id === id2);
   var dyed = ({ name, by, stitches }, yarns) => ({ name, by, yarns, stitches });
   var blank = () => new Uint8Array(STITCHES);
   var CODE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -11615,7 +11685,10 @@ ${err.toString()}`);
     const who = asNamed(by);
     return who && unpackStitches(stitches) ? { name: peerName(name, MAX_KNIT_NAME, "A KNIT"), by: who, stitches } : null;
   }
-  var asYarns = (value) => Array.isArray(value) && value.length === YARNS && value.every(isDye) ? value : null;
+  function asYarns(value) {
+    const four = Array.isArray(value) && value.length === YARNS ? value.map((one) => isDye(one) ? plain(one) : one) : [];
+    return four.length === YARNS && four.every(isYarn) ? four : null;
+  }
   function asKnit(value) {
     const [pattern, yarns] = [asPattern(value), asYarns(value?.yarns)];
     return pattern && yarns && dyed(pattern, yarns);
@@ -12148,10 +12221,10 @@ ${err.toString()}`);
     });
   }
   var snapshot = null;
-  function snapshotted(read) {
-    if (!snapshot) return read();
-    if (!snapshot.has(read)) snapshot.set(read, read());
-    return snapshot.get(read);
+  function snapshotted(read2) {
+    if (!snapshot) return read2();
+    if (!snapshot.has(read2)) snapshot.set(read2, read2());
+    return snapshot.get(read2);
   }
   function directoryFromStationRecords(list, seedFor, hereId, ownId = () => null, resolve, portable, dockedIds = () => []) {
     const destinations = () => destinationsFromRecords(snapshotted(list), seedFor);
@@ -14424,8 +14497,8 @@ ${err.toString()}`);
     if (!isTime3(v.at) || !isId4(v.stationId)) return null;
     const common2 = { legSeq, at: v.at, stationId: v.stationId };
     const times = () => isTime3(v.departAt) && isTime3(v.arriveAt) && v.arriveAt > v.departAt;
-    const read = v.top === true ? asMeters(v.meters) : null;
-    const meters = read ? { meters: read } : {};
+    const read2 = v.top === true ? asMeters(v.meters) : null;
+    const meters = read2 ? { meters: read2 } : {};
     switch (kind) {
       case "start": {
         if (!isTime3(v.stayStart) || !times() || !isPilot(v.pilot)) return null;
@@ -16669,7 +16742,7 @@ ${err.toString()}`);
   function cleanTrim2(v, now = Date.now()) {
     if (!isOrbitTrim(v) || v.at > now + MAX_SKEW_MS2) return void 0;
     const src = v;
-    const read = isId7(src.from) && isStamp(src.readAt, now);
+    const read2 = isId7(src.from) && isStamp(src.readAt, now);
     return {
       planetId: v.planetId,
       slot: v.slot,
@@ -16682,7 +16755,7 @@ ${err.toString()}`);
       ...v.place !== void 0 ? { place: v.place } : {},
       ...v.seen !== void 0 ? { seen: v.seen.map(([writer, place]) => [writer, place]) } : {},
       ...v.seenFloor !== void 0 ? { seenFloor: v.seenFloor } : {},
-      ...read ? { from: src.from, readAt: src.readAt } : {}
+      ...read2 ? { from: src.from, readAt: src.readAt } : {}
     };
   }
   function cleanOneGone(v, now) {
@@ -17172,10 +17245,10 @@ ${err.toString()}`);
     const owned = isOwned(station);
     const wholeList = (at) => {
       if (!mine.berths) return {};
-      const read = /* @__PURE__ */ new Map();
-      for (const room2 of roomStamps(mine).keys()) read.set(room2, 0);
-      if (firstHandRoom !== void 0) read.set(firstHandRoom, gateRoom2 !== void 0 ? at : 0);
-      const rooms = canonRoomStamps(mine.berths, at, read);
+      const read2 = /* @__PURE__ */ new Map();
+      for (const room2 of roomStamps(mine).keys()) read2.set(room2, 0);
+      if (firstHandRoom !== void 0) read2.set(firstHandRoom, gateRoom2 !== void 0 ? at : 0);
+      const rooms = canonRoomStamps(mine.berths, at, read2);
       return { berths: mine.berths, berthsAt: at, ...rooms ? { berthRoomsAt: rooms } : {} };
     };
     if (!known) {
@@ -18436,17 +18509,17 @@ ${err.toString()}`);
   };
   function tend(map2, stay, now, out) {
     const doc3 = map2.doc;
-    const { book: was, read, world } = readRecords(map2, now);
+    const { book: was, read: read2, world } = readRecords(map2, now);
     const ship = shipNow(doc3, stay);
     const taken = out(was);
-    if (taken.length === 0 && read.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return false;
+    if (taken.length === 0 && read2.length <= MANY_BOOKS && !bookIsOld(was, ship, now)) return false;
     doc3.transact(() => {
       for (const { key, all: all2, instead } of taken) write2(map2, key, all2, instead);
       putBook(map2, bookAt(was, now, {
         ...ship,
         world: { ...world, taken: takenIn(map2) },
         name: () => `s${Math.random().toString(36).slice(2, 10)}`
-      }), read);
+      }), read2);
     });
     return true;
   }
@@ -18466,9 +18539,9 @@ ${err.toString()}`);
   var tookIn = (doc3, hopper, pack) => takings(doc3.getMap("oreRobots")).get(`${pack}:${hopper}`)?.all ?? noOre();
   function noteTook(doc3, hopper, pack, all2, now) {
     const map2 = doc3.getMap("oreRobots");
-    const { book, read, world } = readRecords(map2, now);
+    const { book, read: read2, world } = readRecords(map2, now);
     doc3.transact(() => {
-      if (book) putBook(map2, digOn(book, now, world).book, read);
+      if (book) putBook(map2, digOn(book, now, world).book, read2);
       write2(map2, `took:${doc3.clientID}:${pack}:${hopper}`, all2, takings(map2).get(`${pack}:${hopper}`)?.keys ?? []);
     });
   }
@@ -18478,8 +18551,8 @@ ${err.toString()}`);
       map2.set(mine, value);
     });
   }
-  function putBook(map2, book, read) {
-    write2(map2, `book:${map2.doc.clientID}`, digBookRecord(book), read);
+  function putBook(map2, book, read2) {
+    write2(map2, `book:${map2.doc.clientID}`, digBookRecord(book), read2);
   }
 
   // src/roomOwner.ts
@@ -18496,9 +18569,9 @@ ${err.toString()}`);
   function plainOwnerKey(doc3) {
     const owner = doc3.getMap("roomInfo").get("owner");
     if (typeof owner !== "string" || legacyOwnerMarker(owner)) return void 0;
-    return keyOf(doc3, owner);
+    return keyOf2(doc3, owner);
   }
-  function keyOf(doc3, playerId) {
+  function keyOf2(doc3, playerId) {
     const key = doc3.getMap("players").get(playerId)?.keyB64;
     return typeof key === "string" && key.length > 0 ? key : void 0;
   }
@@ -18770,8 +18843,8 @@ ${err.toString()}`);
   var movesOf = (doc3) => doc3.getMap("moves");
   function asHaul(value) {
     const { at, to, as, racks = "any", stay, label, ore, pays, was, over } = value ?? {};
-    const [says, has] = [asCrateLabel(label), asCrateCount({ in: ore, out: {} })?.in];
-    if (!Number.isSafeInteger(at) || typeof to !== "string" || typeof as !== "string" || !/^crate-\w{1,16}$/.test(as) || !says || !has) return null;
+    const [says, has2] = [asCrateLabel(label), asCrateCount({ in: ore, out: {} })?.in];
+    if (!Number.isSafeInteger(at) || typeof to !== "string" || typeof as !== "string" || !/^crate-\w{1,16}$/.test(as) || !says || !has2) return null;
     const { to: payee, ore: pay } = pays ?? {};
     const [who, gets] = [asNamed(payee), asCrateCount({ in: pay, out: {} })?.in];
     return {
@@ -18781,7 +18854,7 @@ ${err.toString()}`);
       racks,
       stay: String(stay),
       label: says,
-      ore: has,
+      ore: has2,
       was,
       ...who && gets && { pays: { to: who, ore: gets } },
       ...over !== void 0 && { over }
@@ -18829,8 +18902,8 @@ ${err.toString()}`);
     const isReady2 = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
     const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady2(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
     if (!goesDigging({ next }) || digsIn(here.doc)) return all2;
-    const has = aboard.lots.filter(isEmpty2).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
-    const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has);
+    const has2 = aboard.lots.filter(isEmpty2).length + haulsIn(here.doc).filter((haul) => haul.to === ship.room && !haul.over && oreTotal(haul.ore) === 0).length;
+    const more = Math.max(0, Math.floor(loadIn(ship.doc).limit / CRATE_LIMIT) - has2);
     const empties = yard.lots.filter((lot) => lot.out && isEmpty2(lot) && !brought.has(lot.id)).sort(older).slice(0, more);
     return [...all2.filter((lot) => !isEmpty2(lot)), ...empties];
   }
@@ -18853,15 +18926,15 @@ ${err.toString()}`);
         const { id: id2, at, as } = haul;
         if (movesOf(side.to.doc).has(as)) return step(side.in, `over ${id2} ${at}`, () => end(side.from, haul, "there"));
         if (lastMoveOf(side.from.doc, id2)?.pack !== OUT) return step(side.in, `off ${id2} ${at}`, () => end(side.from, haul, "off"));
-        const has = carried(side.from.doc, haul);
+        const has2 = carried(side.from.doc, haul);
         if (now - at >= HAUL_MS) {
-          if (oreTotal(has) === 0 && oreTotal(haul.ore) > 0) return step(side.in, `off ${id2} ${at}`, () => end(side.from, haul, "off"));
+          if (oreTotal(has2) === 0 && oreTotal(haul.ore) > 0) return step(side.in, `off ${id2} ${at}`, () => end(side.from, haul, "off"));
           const yard2 = yardIn(side.to);
-          if (stay && yard2.racks.length > 0) return step(side.in === "here" ? "ship" : "here", `put ${as}`, () => put2(side.to, yard2, haul, has, ship.who));
+          if (stay && yard2.racks.length > 0) return step(side.in === "here" ? "ship" : "here", `put ${as}`, () => put2(side.to, yard2, haul, has2, ship.who));
           if (stay || now - at >= BACK_MS) return step(side.in, `back ${id2} ${at}`, () => end(side.from, haul, "back"));
         }
         onWay = [...onWay, haul];
-        if (side.in === "here") units += oreTotal(has);
+        if (side.in === "here") units += oreTotal(has2);
       }
     }
     for (const side of sides) {
@@ -18949,15 +19022,15 @@ ${err.toString()}`);
       if (sent) cratesOf(doc3).set(`took:${id2}`, { who, at: was.to.at });
     });
   }
-  function put2({ room: room2, doc: doc3 }, yard, { at, as, racks, label, pays }, has, who) {
+  function put2({ room: room2, doc: doc3 }, yard, { at, as, racks, label, pays }, has2, who) {
     const [all2, some2] = [racksFor(yard, racks), racksFor(yard, "any")];
     const rack = [...all2, ...some2].find(({ free }) => free.length > 0) ?? [...all2, ...some2][0];
     const no = rack.free[0] ?? BAYS.length;
     doc3.transact(() => {
-      const gets = pays ? leastOre(pays.ore, has) : noOre();
+      const gets = pays ? leastOre(pays.ore, has2) : noOre();
       noteBack(label, doc3);
       cratesOf(doc3).set(`crate:${as}`, label);
-      cratesOf(doc3).set(`pack:${as}:${IN}`, { in: lessOre(has, gets), out: noOre(), by: who.key });
+      cratesOf(doc3).set(`pack:${as}:${IN}`, { in: lessOre(has2, gets), out: noOre(), by: who.key });
       const { x, z, rot } = bayPlace(rack.at, no);
       doc3.getMap("furniture").set(as, withMeasure(doc3, { kind: "cargo-crate", x, z, rot, movable: true, bay: bayOf(rack.id, no) }));
       noteMove(doc3, as, IN, at);
@@ -19182,8 +19255,8 @@ ${err.toString()}`);
       toDig: !!f && f.status !== "docked" && isHere(route.stops[f.stopIndex]) && awaitsDigEntry(route, ferry.checkpoints, f)
     };
   }
-  function lookCapacity(board, read) {
-    return read === null ? MAX_CAPACITY : Math.max(board, read);
+  function lookCapacity(board, read2) {
+    return read2 === null ? MAX_CAPACITY : Math.max(board, read2);
   }
   function gateSessionWanted(look, now) {
     const f = look.f;
@@ -19214,9 +19287,9 @@ ${err.toString()}`);
     }
   }
   function ferryLook(o) {
-    const read = ferryTimetableIn(o);
-    if (!read || read === "unread") return null;
-    const { route, checkpoints, docks, flight: f } = read;
+    const read2 = ferryTimetableIn(o);
+    if (!read2 || read2 === "unread") return null;
+    const { route, checkpoints, docks, flight: f } = read2;
     const stop = route.stops[f.stopIndex];
     const next = route.stops[f.nextStopIndex];
     const portRec = readDoorFrom(o.doc, route.shipPort);

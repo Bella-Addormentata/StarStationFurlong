@@ -5,7 +5,7 @@
 
 import { COLLAR_LONG, PIECE_NAMES, TURN, lyingAt, onFabric, outlineOf, piecesOf, type PieceId, type Shape, type Spot } from './garment';
 import { offAt } from './garmentShape';
-import { KNIT_H, KNIT_W, unpackStitches, type Knit } from './knit';
+import { KNIT_H, KNIT_W, lookOf, unpackStitches, type Seen } from './knit';
 import { looksOf, paintFabric } from './knitPaint';
 import { cutBy, lineTo, nextOf, seamsOf, type Seam } from './sewing';
 import type { OnBench } from './sewingDoc';
@@ -20,12 +20,12 @@ export type Live = { cut: { path: readonly Spot[]; at: Spot | null } } | { throu
 
 /** The fabric of a knit, as a picture. */
 let last: { of: string; canvas: HTMLCanvasElement } | null = null;
-function fabricOf({ yarns, stitches }: Pick<Knit, 'yarns' | 'stitches'>): HTMLCanvasElement | null {
-  const [of, all] = [`${yarns.join()}:${stitches}`, unpackStitches(stitches)];
+function fabricOf(knit: Seen): HTMLCanvasElement | null {
+  const [of, all] = [lookOf(knit), unpackStitches(knit.stitches)];
   if (last?.of === of) return last.canvas;
   if (!all) return null;
   last = { of, canvas: document.createElement('canvas') };
-  paintFabric(last.canvas, all, looksOf(yarns));
+  paintFabric(last.canvas, all, looksOf(knit));
   return last.canvas;
 }
 

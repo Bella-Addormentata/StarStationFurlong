@@ -88,7 +88,7 @@ function choosePart(state: SewingState): string[] {
 export const cutterLeft = (ms: number): string => (ms > 59_000 ? `${Math.ceil(ms / 60_000)} min to go` : `${Math.max(1, Math.ceil(ms / 1000))} s to go`);
 
 /** What is left of it, if it is called off now. */
-const leaves = ({ cut }: OnBench['stage']): string => (cut.length > 0 ? 'only its cotton and dyes are left then' : 'the roll goes back into its box');
+const leaves = ({ cut }: OnBench['stage']): string => (cut.length > 0 ? 'only what it is made of is left then' : 'the roll goes back into its box');
 
 /** What somebody else is at, or what can't be put down yet. */
 function onPart({ on, own, now, blocked, mayStop, sure, picture }: SewingState): string[] {

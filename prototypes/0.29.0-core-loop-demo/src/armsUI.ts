@@ -41,13 +41,15 @@ import type { JackPose } from './jackTrail';
 import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { oreTotal } from './ore';
-import { inArms, subscribePack } from './orePack';
+import { inArms } from './orePack';
 import { bayView, baysAhead, pieceInBay } from './rackFloor';
 import type { InBay } from './rackFloor';
 import { RACK, asBay, bayOf, highOf, rackFor, tallInRack } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
+import { inPaws, subscribePaws } from './spoolHere';
 import type { World } from './world';
+import type { YarnKind } from './yarn';
 
 const AMBER = 0xf0c060;
 const GREEN = 0x2fe6a0;
@@ -132,6 +134,8 @@ export class ArmsUI {
   private bay = 0;
   /** That piece, as the pack has it, and as everybody sees it. */
   private held: Carried | null = null;
+  /** 🧵 Or the yarn in their paws (spoolHere.ts). */
+  yarn: YarnKind | null = null;
   private seen = 'null';
   private packLooked = false;
   private room = '';
@@ -179,7 +183,7 @@ export class ArmsUI {
       },
       press: async (what) => { await this.press(what); },
     });
-    subscribePack(() => { this.packLooked = false; });
+    subscribePaws(() => { this.packLooked = false; });
     subscribeArms(() => { this.lookedAt = -Infinity; });
     document.addEventListener('visibilitychange', () => this.tend());
     this.tend();
@@ -217,9 +221,11 @@ export class ArmsUI {
     const player = this.deps.world.getPlayer();
     // (In the clone vat a fox has nothing in its arms.)
     const shown = player.isVatSpawning() ? null : this.shown();
-    if (JSON.stringify(shown) !== this.seen) {
-      this.seen = JSON.stringify(shown);
-      this.holding.show(shown);
+    const yarn = player.isVatSpawning() ? null : this.yarn;
+    const seen = JSON.stringify(yarn ?? shown);
+    if (seen !== this.seen) {
+      this.seen = seen;
+      this.holding.show(shown, yarn);
       this.deps.changed();
       // (It is seen first as it was lifted, and turns from there.)
       if (this.lifted) this.straighten();
@@ -511,6 +517,7 @@ export class ArmsUI {
     const is = cargo(held);
     if (is && (is.id !== was?.id || is.kind !== was.kind)) this.turn = turned ?? (held?.kind === JACK ? lengthwise : frontToFox)(is.kind);
     this.held = held;
+    this.yarn = inPaws();
     this.stood = '';
   }
 

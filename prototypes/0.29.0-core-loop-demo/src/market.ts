@@ -28,7 +28,7 @@
  * marketRandom.test.ts.
  */
 
-import { CARGO, type CargoKind } from './cargo';
+import { CARGO, type ListedCargo } from './cargo';
 import { canonicalJson } from './chatSign';
 import { FLUIDS, type Fluid } from './gasCan';
 import { peerName } from './peerName';
@@ -36,8 +36,8 @@ import { peerName } from './peerName';
 // ── The goods and their short codes ──────────────────────────────────────────
 
 /** What can be traded, by the name it is counted by: ore, ice and building materials (cargo.ts), and
- *  what goes into tanks and cans (gasCan.ts). */
-export type GoodKind = CargoKind | Fluid;
+ *  what goes into tanks and cans (gasCan.ts). (🧵 But no yarn: there are thousands of kinds of that. It goes from hand to hand.) */
+export type GoodKind = ListedCargo | Fluid;
 
 /** What each is called in short, the same on every screen: the gases as their tanks have it, the
  *  others as short as they can still be read. (No company may have one of these.) */

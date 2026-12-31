@@ -95,7 +95,7 @@ function outOfCrates(from: readonly Crate[], needs: Cargo): Leg[] | null {
 }
 
 /** That comes out of these crates into this one, and `also` is so then. False when it can't be kept. */
-function moveInto(box: Pick<Crate, 'id' | 'label'>, legs: readonly Leg[], what: Cargo, also: () => void): boolean {
+export function moveInto(box: Pick<Crate, 'id' | 'label'>, legs: readonly Leg[], what: Cargo, also: () => void): boolean {
   const done = exchange([...legs, { ...box, way: 'in', what, known: (pack) => crateCountOf(box.id, pack) }], buildRoomId());
   if (!done) return false;
   atOnce(() => {

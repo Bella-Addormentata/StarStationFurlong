@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ARMS_UNITS, JACK, armsWords, asCarried, asHeld, asMove, cargo, isLiftable, isLight, type Carried, type Held } from './arms';
-import type { Cargo } from './cargo';
+import type { SomeCargo } from './cargo';
 import { CRATE_LIMIT, MOST_CRATED } from './crates';
 import { FURNITURE_DEFS } from './furniture';
 import type { FurnitureKind } from './furniture';
@@ -13,7 +13,7 @@ const label = { by: { key: 'ann-key', name: 'Ann' }, at: 3, opens: 'all' as cons
 const KINDS = Object.keys(FURNITURE_DEFS) as FurnitureKind[];
 const crate = (ore = noOre()): Held => ({ kind: 'cargo-crate', crate: { label, ore } });
 
-const gasCan = (inside: Partial<Cargo> = {}): Held => ({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } });
+const gasCan = (inside: SomeCargo = {}): Held => ({ kind: 'gas-can', crate: { label, ore: { ...noOre(), ...inside } } });
 
 describe('what fits in the arms', () => {
   it('is small pieces that stand on the floor, none of them bigger than a tile', () => {
@@ -37,7 +37,7 @@ describe('what a pallet jack can lift', () => {
   const heavy = KINDS.filter((kind) => isLiftable(kind) && !isLight(kind));
 
   it('is whatever fits in the arms, and what stands on the floor and goes through a door of 2 m', () => {
-    expect(heavy).toHaveLength(36);
+    expect(heavy).toHaveLength(37);
     expect(KINDS.filter((kind) => isLight(kind) && !isLiftable(kind))).toEqual([]);
     for (const kind of heavy) {
       const { footprint, wallMount, mount } = FURNITURE_DEFS[kind];

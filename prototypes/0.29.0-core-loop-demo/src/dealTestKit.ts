@@ -4,12 +4,12 @@
  *  storesRandom.test.ts, companyProperty.test.ts and propertyRandom.test.ts. */
 
 import * as Y from 'yjs';
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import type { CrateLabel } from './crates';
 import type { Wants } from './dealHere';
 import type { GoodKind, Terms } from './market';
 import { Game, newDoc } from './marketTestKit';
-import type { OreCount } from './ore';
+import type { SomeOre } from './ore';
 
 /** (One after the other: all are of the same copy of the code.) */
 async function codeOf() {
@@ -73,11 +73,11 @@ export class Trader {
   }
 
   /** They have this in their pack from now on. */
-  carry(ore: Partial<OreCount>): void {
+  carry(ore: SomeOre): void {
     const had = JSON.parse(this.game.kept.get('ssf-ore-pack') ?? '{}') as object;
     this.game.kept.set('ssf-ore-pack', JSON.stringify({ id: `p${this.name}${made++}`, ...had, ...this.code.ore.oreOf(ore) }));
   }
-  pack(): Partial<OreCount> {
+  pack(): SomeOre {
     return some(this.as(({ orePack }) => orePack.readPack()));
   }
 
@@ -125,13 +125,13 @@ export class Trader {
     });
     return id;
   }
-  inCrate(id: string): Partial<Cargo> {
+  inCrate(id: string): SomeCargo {
     return some(this.as(({ cratesDoc }) => cratesDoc.crateOf(id)?.ore ?? ({} as Cargo)));
   }
 
   /** 📮 They take this crate, or gas can, to another room, on a pallet jack, and set it down there: what it is
    *  called there, and what they got for that. */
-  async bring(id: string, to: string): Promise<{ id: string; got: Partial<Cargo>; came: boolean }> {
+  async bring(id: string, to: string): Promise<{ id: string; got: SomeCargo; came: boolean }> {
     const lifted = await this.lift(id);
     if (lifted !== null) throw new Error(lifted);
     return this.enter(to).setDown();
@@ -145,7 +145,7 @@ export class Trader {
       return typeof got === 'string' ? got : null;
     });
   }
-  async setDown(): Promise<{ id: string; got: Partial<Cargo>; came: boolean }> {
+  async setDown(): Promise<{ id: string; got: SomeCargo; came: boolean }> {
     return this.as(async ({ arms, jobs }) => {
       const put = await arms.setDown(() => ({ x: made++ % 9, z: 3 }), this.around());
       if (typeof put === 'string') throw new Error(put);
@@ -200,4 +200,4 @@ export class Trader {
 }
 
 /** Only the kinds that there are any of. */
-export const some = <T extends object>(cargo: T): Partial<T> => Object.fromEntries(Object.entries(cargo).filter(([, n]) => n !== 0)) as Partial<T>;
+export const some = (cargo: SomeCargo): SomeCargo => Object.fromEntries(Object.entries(cargo).filter(([, n]) => n !== 0));

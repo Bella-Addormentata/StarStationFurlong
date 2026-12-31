@@ -36,11 +36,12 @@ import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
 import { boxesInMachines } from './knittingDoc';
+import { loadsHere } from './loadsDoc';
 import { rollsOnBenches } from './sewingDoc';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { boxesInWork, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
-import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
+import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, spoolsIn } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
@@ -189,7 +190,7 @@ export function thatFits(cargo: Cargo, room: number): OreCount {
     const units = Math.min(cargo[kind], left);
     left -= units;
     return units;
-  });
+  }, spoolsIn(cargo));
 }
 
 /** What came out of a sack, 🗄️ a drawer, 🧰 a trunk or 🏬 the room's share, and what is still in
@@ -424,10 +425,10 @@ export const isRug = (id: string): boolean => readAllFurniture().get(id)?.kind =
 /** May the player put out a crate that was put away with something in it, or owing it? Who
  *  may open it, and who may edit the room. (🎁 A sack that only owes something comes out by
  *  itself, as more is given in it. 🗄️ A drawer is claimed anew: drawersHere.ts. 🛠️ And a box that
- *  something is being made in is at the bench, 🔧 and a tool in the trunk.) */
+ *  something is being made in is at the bench, 🔧 a tool in the trunk, 🧺 and what was put into a machine in there.) */
 export const mayPutOut = (crate: Crate, editsRoom: boolean): boolean =>
   !crate.stands && isPiece(crate.id) && oreTotal(crate.ore) + (isSack(crate.id) ? 0 : oreTotal(crate.owes)) > 0 && (mayOpen(crate.label, getIdentityPub()) || managesIt(crate) || editsRoom)
-  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && !rollsOnBenches().has(crate.id) && trunkWith(crate) === null && (editsRoom || !isRug(crate.id));
+  && !boxesInWork().has(crate.id) && !boxesInMachines().has(crate.id) && !loadsHere().has(crate.id) && !rollsOnBenches().has(crate.id) && trunkWith(crate) === null && (editsRoom || !isRug(crate.id));
 
 /** The crates here that the player was told of, 🎁 and the sacks with how much was ever put in
  *  them by then, on which visit. */

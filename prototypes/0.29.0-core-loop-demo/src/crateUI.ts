@@ -12,7 +12,7 @@ import type { Around, Stays } from './armsHere';
 import { repairBox, takeApartBox, toRepair, unpack, whyShut } from './benchHere';
 import { repairRefusal, unpackRefusal } from './benchPanel';
 import { notOnWords } from './closetPanel';
-import { CARGO } from './cargo';
+import { cargoInfo } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
 import type { Crate, CrateLabel, Named, Place } from './crates';
@@ -28,10 +28,12 @@ import { getIdentityPub } from './keypair';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre, oreTotal } from './ore';
 import { bayWith } from './racksHere';
+import { takeInPaws } from './spoolHere';
 import { buyingAt } from './stallUI';
 import { storesAt } from './storesUI';
 import type { Share } from './warehouse';
 import { dueHere, mayUse, shareFor } from './warehouseHere';
+import { isYarn } from './yarn';
 
 export interface CrateUIDeps {
   itemId: string;
@@ -88,12 +90,14 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       refused = '';
       if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
       else if (verb === 'in' || verb === 'out') {
-        const cargo = CARGO.find(({ kind }) => kind === of);
+        const cargo = cargoInfo(of);
         const before = gone;
         // (🏬 They were told how much of it is for the room, and that may have changed by now.)
         const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${verb === 'in' ? quoted(units, due, asked(id)) : ''}`;
         const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
+        // (🧵 Yarn that they take out is in their fox's paws.)
+        else if (verb === 'out' && moved > 0 && cargo && isYarn(cargo.kind)) takeInPaws(cargo.kind);
       }
     },
     /** Who has left takes nothing back any more, and a press that still waits for its turn then

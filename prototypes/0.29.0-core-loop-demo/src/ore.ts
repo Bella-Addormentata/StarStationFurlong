@@ -7,6 +7,9 @@
  * (plants.ts) and goes into the same pack: a knitting machine makes fabric of it (knit.ts).
  * 🌟 Three of them are rare: a rock with one of those in it comes about once a week, and only
  * players dig them (oreRocks.ts rareOn). Yarn is dyed with them, in colours that nothing else gives.
+ * 🧵 Yarn is counted with them, too, spool by spool: a SPINNING MACHINE makes it (yarn.ts), and there are thousands of
+ * kinds of it. So those are not in the list, and are no more in a count than there are any of: `kindsIn` has all that is
+ * in one.
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -16,16 +19,21 @@
  */
 
 import type { DigSite } from './stations';
+import { isYarn, yarnInfo, type YarnKind } from './yarn';
 
 /** 🌟 What there is only now and then. */
 export type RareKind = 'cobalt' | 'gold' | 'willemite';
 /** What there is in the rocks… */
 export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice' | RareKind;
-/** …and all that goes into a pack. */
-export type OreKind = DugKind | 'cotton';
+/** …and all that goes into a pack, and is in the list. */
+export type ListedKind = DugKind | 'cotton';
+/** 🧵 And yarn. */
+export type OreKind = ListedKind | YarnKind;
 
-/** A count of each ore. */
-export type OreCount = Record<OreKind, number>;
+/** A count of each ore, 🧵 and of what yarn there is. */
+export type OreCount = Record<ListedKind, number> & { [yarn: YarnKind]: number };
+/** …or of some of that. */
+export type SomeOre = Partial<Record<ListedKind, number>> & { [yarn: YarnKind]: number };
 
 export interface OreInfo {
   kind: OreKind;
@@ -38,7 +46,7 @@ export interface OreInfo {
   rare?: true;
 }
 
-export const ORES: readonly OreInfo[] = [
+export const ORES: ReadonlyArray<OreInfo & { kind: ListedKind }> = [
   { kind: 'iron', name: 'iron ore', color: 0xff7a2e, css: '#ff9a52', site: 'ring' },
   { kind: 'silica', name: 'silica', color: 0x9fe8ff, css: '#aeeaff', site: 'ring' },
   { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6', site: 'ring' },
@@ -56,12 +64,18 @@ export const DUG = ORES.filter((ore): ore is OreInfo & { kind: DugKind; site: Di
 /** 🌟 Those that are rare, ⚙️ and those that robots dig: the others. */
 export const RARE = DUG.filter((ore): ore is (typeof DUG)[number] & { kind: RareKind } => ore.rare === true);
 export const MINED = DUG.filter((ore) => !ore.rare);
+/** 🧵 The kinds of yarn that there are any of in these counts, by their names. */
+export const spoolsIn = (...counts: OreCount[]): YarnKind[] =>
+  [...new Set(counts.flatMap((ore) => Object.keys(ore).filter((kind): kind is YarnKind => isYarn(kind) && ore[kind] > 0)))].sort((a, b) => (yarnInfo(a).name < yarnInfo(b).name ? -1 : 1));
+/** All that can be in such counts, one after the other: what is in the list, and what yarn there is of it. */
+export const kindsIn = (...counts: OreCount[]): readonly OreInfo[] => [...ORES, ...spoolsIn(...counts).map(yarnInfo)];
+
 export const isRare = (kind: OreKind): kind is RareKind => RARE.some((ore) => ore.kind === kind);
 
 export function oreInfo(kind: DugKind): (typeof DUG)[number];
 export function oreInfo(kind: OreKind): OreInfo;
 export function oreInfo(kind: OreKind): OreInfo {
-  return ORES.find((o) => o.kind === kind)!;
+  return ORES.find((o) => o.kind === kind) ?? yarnInfo(kind as YarnKind);
 }
 
 export function noOre(): OreCount {
@@ -69,14 +83,14 @@ export function noOre(): OreCount {
 }
 
 /** A count of just these. */
-export function oreOf(some: Partial<OreCount>): OreCount {
+export function oreOf(some: SomeOre): OreCount {
   return { ...noOre(), ...some };
 }
 
-/** One count out of whatever `of` says for each kind. */
-export function eachOre(of: (kind: OreKind) => number): OreCount {
+/** One count out of whatever `of` says for each kind, 🧵 and for each yarn in `yarns`. */
+export function eachOre(of: (kind: OreKind) => number, yarns: readonly YarnKind[] = []): OreCount {
   const out = noOre();
-  for (const { kind } of ORES) out[kind] = of(kind);
+  for (const kind of [...ORES.map((ore) => ore.kind), ...yarns]) out[kind] = of(kind);
   return out;
 }
 
@@ -121,7 +135,7 @@ export function listed(parts: readonly string[]): string {
 export const upper = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** "12 iron ore", "5 silica" and so on, of each kind that there is any of. */
-export const orePiles = (ore: OreCount): string[] => ORES.filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
+export const orePiles = (ore: OreCount): string[] => kindsIn(ore).filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
 
 /** "12 iron ore, 5 silica and 3 copper ore"; '' for none at all. */
 export function oreList(ore: OreCount): string {
@@ -130,7 +144,7 @@ export function oreList(ore: OreCount): string {
 /** …and how much there is of what nobody here can say the name of: ore that only a later version
  *  of the game knows. */
 export function oreAndMore(ore: OreCount): string {
-  const more = oreTotal(ore) - ORES.reduce((sum, { kind }) => sum + ore[kind], 0);
+  const more = oreTotal(ore) - kindsIn(ore).reduce((sum, { kind }) => sum + ore[kind], 0);
   return [oreList(ore), more > 0 ? `${more} ${more === 1 ? 'unit' : 'units'} of something that your game does not know yet` : ''].filter(Boolean).join(' and ');
 }
 
@@ -138,8 +152,9 @@ export function oreAndMore(ore: OreCount): string {
  *  come to: of every kind as many as there is of it, mixed. (Nobody can draw an ore that only
  *  a later version knows.) */
 export function lumpsOf(ore: OreCount, most: number, limit: number): OreKind[] {
-  const total = ORES.reduce((sum, { kind }) => sum + ore[kind], 0);
-  const shares = ORES.map(({ kind }) => ({ kind, share: ore[kind] / total, lumps: 0 }));
+  const kinds = kindsIn(ore);
+  const total = kinds.reduce((sum, { kind }) => sum + ore[kind], 0);
+  const shares = kinds.map(({ kind }) => ({ kind, share: ore[kind] / total, lumps: 0 }));
   return Array.from({ length: Math.min(most, Math.ceil((total * most) / limit)) }, (_, i) => {
     // The kind that is furthest behind its share so far.
     const behind = (s: (typeof shares)[number]): number => s.share * (i + 1) - s.lumps;
@@ -156,8 +171,9 @@ export function oresAt(site: DigSite): string {
 
 /** Most of one ore a count may say. */
 const MAX_COUNT = 1_000_000;
-/** Most kinds in it: far more than there are of all that goes into a crate (cargo.ts). */
-const MOST_KINDS = 64;
+/** Most kinds in it: far more than there are of all that goes into a crate (cargo.ts), 🧵 but for yarn. A tally of what went
+ *  in and out of one may have a great many kinds of that, some day. */
+const MOST_KINDS = 500;
 
 /** A count of ore out of a record: whole numbers up to `most`, none for a kind it
  *  leaves out, and null for anything else. A kind this version doesn't know stays in

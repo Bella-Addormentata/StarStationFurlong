@@ -38,7 +38,7 @@ import { asCargo, isGadget, type Cargo } from './cargo';
 import { hash53 } from './hash53';
 import { asGarment, type Garment } from './garment';
 import { asKnit, type Knit } from './knit';
-import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
+import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal, kindsIn } from './ore';
 import type { OreCount } from './ore';
 import { isMaterials, type Materials } from './moduleBuild';
 import { peerName } from './peerName';
@@ -213,7 +213,7 @@ export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: strin
 /** 🧬 Is it something that the player with this key left as they beamed out, and can take back into
  *  their pack? (Others may have put building materials in.) */
 export const isLeftBy = ({ id, label, ore }: Pick<Crate, 'id' | 'label' | 'ore'>, key: string): boolean =>
-  label.left === true && label.by.key === key && isCrate(id) && ORES.some(({ kind }) => ore[kind] > 0);
+  label.left === true && label.by.key === key && isCrate(id) && kindsIn(ore).some(({ kind }) => ore[kind] > 0);
 
 /** Who may open it from now on, as somebody says so: nobody, everybody, or one more player, if
  *  one more fits on it, or one fewer, who is on it already. */

@@ -45,7 +45,7 @@ it('says who is at work on it, how far that is, and lets who may clear it do so 
   expect(words(html)).toMatch(/BO &lt;B&gt; IS AT WORK ON SWEATER .*2 \/ 8/);
   expect(presses(html)).toEqual([]);
   expect(presses(sewingPanelHtml(state({ on: { sewing, stage }, mayStop: true })))).toEqual(['off']);
-  expect(words(sewingPanelHtml(state({ on: { sewing, stage }, mayStop: true, sure: true })))).toContain('PRESS AGAIN: ONLY ITS COTTON AND DYES ARE LEFT THEN');
+  expect(words(sewingPanelHtml(state({ on: { sewing, stage }, mayStop: true, sure: true })))).toContain('PRESS AGAIN: ONLY WHAT IT IS MADE OF IS LEFT THEN');
   const done = { sewing, stage: { ...stage, cut: all, sewn: 4 } };
   expect(words(sewingPanelHtml(state({ on: done, own: true, mayStop: true, blocked: 'there is no floor' })))).toMatch(/YOU ARE AT WORK .* Done\. Its box can’t be put down yet: there is no floor\.$/);
 });
@@ -79,7 +79,7 @@ it('the bar says what is next, and how', () => {
   expect(bar(noStage(1), { begun: true })).toContain('Go on around it');
   expect(bar(noStage(1), { begun: true, lost: true })).toContain('The scissors wait where you left the line');
   expect(bar({ ...noStage(1), cut: all, sewn: 2 })).toMatch(/^🪡 SEW: LEFT SLEEVE 7 OF 8 .*from hole to hole/);
-  expect([bar(noStage(1), { sure: true }), bar({ ...noStage(1), cut: ['front'] }, { sure: true })]).toEqual([expect.stringContaining('the roll goes back into its box'), expect.stringContaining('only its cotton and dyes are left then')]);
+  expect([bar(noStage(1), { sure: true }), bar({ ...noStage(1), cut: ['front'] }, { sure: true })]).toEqual([expect.stringContaining('the roll goes back into its box'), expect.stringContaining('only what it is made of is left then')]);
   // (A machine cuts, and doesn't sew.)
   expect([presses(workBarHtml({ sewing, stage: noStage(1) }, { ...plain, cutter: true })), presses(workBarHtml({ sewing, stage: { ...noStage(1), cut: all } }, { ...plain, cutter: true }))]).toEqual([['cutter', 'later', 'off'], ['later', 'off']]);
   expect(presses(workBarHtml({ sewing, stage: noStage(1) }, { ...plain, again: true }))).toEqual(['again', 'later', 'off']);

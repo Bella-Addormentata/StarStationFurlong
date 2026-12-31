@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { cratePanelHtml, crateTitle, leftForYou, moveRefusal, opensLine, plateWords } from './cratePanel';
 import type { CrateState, Sending } from './cratePanel';
-import { NO_GADGETS, type Cargo } from './cargo';
+import { NO_GADGETS, type SomeCargo } from './cargo';
 import { MAX_NAMED } from './crates';
 import type { Crate, CrateLabel, Place } from './crates';
 import type { Asked } from './deliverHere';
@@ -21,7 +21,7 @@ const label = (opens: CrateLabel['opens'] = [], by = ann): CrateLabel => ({ by, 
 /** The same on its way to the Moon. */
 const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
 const going = (opens?: CrateLabel['opens']): CrateLabel => ({ ...label(opens), to: { ...moon, at: 9 } });
-const crate = (cargo: Partial<Cargo> = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
+const crate = (cargo: SomeCargo = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
   ({ id: 'crate-a', label: label(opens), ore: { ...noOre(), ...cargo }, owes: noOre(), stands: true, ...more });
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
 /** These are the stops to pick from. */
@@ -32,14 +32,14 @@ const at = (over: Partial<CrateState> = {}): CrateState => ({
   crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, unpacks: { why: 'gone', sure: false }, ...over,
 });
 /** So much of each kind fits, one way and the other. */
-const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
+const fits = (goes: SomeCargo, comes: SomeCargo = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
 const words = (over?: Partial<CrateState>): string => cratePanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 /** The buttons of which one holds, with that one marked. */
 const picked = (over: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)" aria-pressed="true"/g)].map(([, what]) => what);
 
 describe('the plate on a crate', () => {
-  const plate = (says: CrateLabel, ore: Partial<Cargo> = {}): [string, string] => plateWords(crate(ore, undefined, { label: says }));
+  const plate = (says: CrateLabel, ore: SomeCargo = {}): [string, string] => plateWords(crate(ore, undefined, { label: says }));
 
   it('has its owner on it, and who else it is for, two of them by name', () => {
     expect(plate(label())).toEqual(['ANN', '']);
@@ -303,7 +303,7 @@ describe('the panel', () => {
   });
 
   it('📮 has its owner say what whoever takes it there gets, of what there is enough of in it', () => {
-    const pays = (cargo: Partial<Cargo>, pay?: Partial<Cargo>, more: Partial<CrateLabel> = {}): Partial<CrateState> =>
+    const pays = (cargo: SomeCargo, pay?: SomeCargo, more: Partial<CrateLabel> = {}): Partial<CrateState> =>
       ({ crate: crate(cargo, [], { label: { ...going(), ...(pay && { pays: oreOf(pay) }), ...more } }) });
     const [all, on] = [buttons, picked].map((which) => (over: Partial<CrateState>): string[] => which(over).filter((what) => what.startsWith('pay:')));
     expect(all(pays({ iron: 12, ice: 5, silica: 4, beam: 30 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);

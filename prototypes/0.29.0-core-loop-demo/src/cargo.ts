@@ -17,19 +17,23 @@
 import type { Fluid } from './gasCan';
 import { MATERIALS, eachKind } from './moduleBuild';
 import type { MaterialKind, Materials } from './moduleBuild';
-import { ORES, listed, noOre } from './ore';
-import type { OreCount, OreKind } from './ore';
+import { ORES, listed, noOre, spoolsIn } from './ore';
+import type { ListedKind, OreCount, OreKind, SomeOre } from './ore';
+import { isYarn, yarnInfo, type YarnKind } from './yarn';
 
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
 /** 🔌 What goes into the harder machines, beside building materials. */
 export type GadgetKind = 'motor' | 'board';
-export type CargoKind = OreKind | PartKind | GadgetKind;
+/** (All but 🧵 yarn, of which there are too many kinds for a list.) */
+export type ListedCargo = ListedKind | PartKind | GadgetKind;
+export type CargoKind = OreKind | ListedCargo;
 
 /** A count of what is in a crate: of every ore, and of the building materials that there are. 🛢️ Or
  *  of what is in a gas can (gasCan.ts), into which nothing of that ever goes. */
 export type Cargo = OreCount & { [kind in PartKind | GadgetKind | Fluid]?: number };
+export type SomeCargo = SomeOre & Omit<Partial<Cargo>, keyof OreCount>;
 
 export interface CargoInfo {
   kind: CargoKind;
@@ -57,11 +61,16 @@ export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind }> = [
 ];
 export const isGadget = (kind: unknown): kind is GadgetKind => GADGETS.some((one) => one.kind === kind);
 
-export const CARGO: readonly CargoInfo[] = [
+export const CARGO: ReadonlyArray<CargoInfo & { kind: ListedCargo }> = [
   ...ORES.map(({ kind, name, css }) => ({ kind, one: name, many: name, css })),
   ...MATERIALS.map(({ kind: part, one, many }) => ({ ...PARTS[part], part, one, many })),
   ...GADGETS,
 ];
+
+const ofYarn = (kind: YarnKind): CargoInfo => { const { name, css } = yarnInfo(kind); return { kind, one: name, many: name, css }; };
+export const cargoInfo = (kind: unknown): CargoInfo | undefined => (isYarn(kind) ? ofYarn(kind) : CARGO.find((one) => one.kind === kind));
+/** All that can be in these, one after the other: what is in the list, and what yarn there is in them. */
+export const cargoIn = (...all: Cargo[]): readonly CargoInfo[] => [...CARGO, ...spoolsIn(...all).map(ofYarn)];
 
 export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ?? 0;
 
@@ -70,13 +79,13 @@ export const cargoName = ({ one, many }: CargoInfo, units: number): string => (u
 
 /** "12 iron ore", also of what only a later game knows. */
 export function unitsWords(kind: string, units: number): string {
-  const info = CARGO.find((one) => one.kind === kind);
+  const info = cargoInfo(kind);
   return `${units} ${info ? cargoName(info, units) : kind}`;
 }
 
 /** "12 iron ore", "8 steel beams" and so on, of each kind that there is any of. */
 export const cargoPiles = (cargo: Cargo): string[] =>
-  CARGO.filter(({ kind }) => unitsOf(cargo, kind) > 0).map((info) => `${unitsOf(cargo, info.kind)} ${cargoName(info, unitsOf(cargo, info.kind))}`);
+  cargoIn(cargo).filter(({ kind }) => unitsOf(cargo, kind) > 0).map((info) => `${unitsOf(cargo, info.kind)} ${cargoName(info, unitsOf(cargo, info.kind))}`);
 
 /** "12 iron ore, 8 steel beams and 1 copper pipe"; '' for none at all. */
 export const cargoList = (cargo: Cargo): string => listed(cargoPiles(cargo));

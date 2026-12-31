@@ -46,9 +46,9 @@ import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
-import { ORES, listed, noOre, oreList, oreTotal, upper } from './ore';
+import { listed, noOre, oreList, oreTotal, spoolsIn, upper, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { PACK_LIMIT, inArms, packRoom, readPack, subscribePack } from './orePack';
+import { PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
 import { earned, takePay } from './payHere';
 import { fetchPaid, paidHere } from './dealHere';
@@ -60,14 +60,18 @@ import { sackTitle } from './sacks';
 import { givable, give } from './sacksHere';
 import { SKILLS, goodFor, levelOf, wayToNext } from './skills';
 import { piecesOf, type Pieces } from './skillsHere';
+import { inPaws, subscribePaws, takeInPaws } from './spoolHere';
 import { swapLines } from './swapPanel';
 import { layOut, swaps } from './swapsHere';
 import type { Swap } from './swapsHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
 import { roomsShare } from './warehouseHere';
+import { isYarn, yarnInfo, type YarnKind } from './yarn';
 
 export interface PackPage {
   pack: OreCount;
+  /** 🧵 The yarn that is in their fox's paws. */
+  paws: YarnKind | null;
   /** What the player has in their arms, or a pallet jack that they have by the handle. */
   arms: Held | null;
   /** 🎁 The players who are here, which of them the player gives something to, and how much
@@ -184,12 +188,20 @@ const waitCard = ({ n, what }: Waiting, { arms }: PackPage): string => box('<b>Y
   arms ? panelLine(staysWords(arms.kind !== JACK ? 'full' : arms.load ? 'loaded' : 'second'), PANEL_BAD) : panelButton('TAKE IT BACK', `wait:${n}`),
 ]);
 
+/** 🧵 Which of their yarn is in their fox's paws. (It has room for that with nothing in its arms.) */
+function yarnPart({ pack, paws, arms }: PackPage): string {
+  const yarns = spoolsIn(pack);
+  if (yarns.length === 0 || arms) return '';
+  return panelLine('🧵 TAKE A SPOOL IN YOUR PAWS') + panelChips(yarns.map((kind) => panelChip(yarnInfo(kind).name.toUpperCase(), `hold:${kind === paws ? '' : kind}`, kind === paws, yarnInfo(kind).css)))
+    + (paws ? panelLine('Walk up to a KNITTING MACHINE, and click the place for it.') : '');
+}
+
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
 function givePart({ pack, people, to, amount, gives, left, notGiven, swaps: on }: PackPage): string {
   if (oreTotal(pack) === 0 || people.length === 0) return '';
   const who = panelLine('🎁 GIVE SOME OF IT TO') + panelChips(people.map(({ key, name }) => panelChip(esc(name.toUpperCase()), `to:${key}`, key === to?.key)));
   if (!to) return who + panelLine('Pick one of them here, or tap their fox.');
-  const kinds = ORES.flatMap(({ kind, name, css }) => {
+  const kinds = kindsIn(pack).flatMap(({ kind, name, css }) => {
     const units = Math.min(gives(kind), amount === 'all' ? Infinity : amount);
     return units > 0 ? [panelChip(`${units} ${name.toUpperCase()}`, `give:${kind}`, undefined, css)] : [];
   });
@@ -236,7 +248,8 @@ export function packPageHtml(page: PackPage): string {
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
-    ...ORES.filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
+    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
+    yarnPart(page),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
     ...page.waits.map((one) => waitCard(one, page)),
@@ -325,7 +338,7 @@ function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
   return {
-    pack: readPack(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
+    pack: readPack(), paws: inPaws(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
     clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
@@ -335,7 +348,8 @@ function page(): PackPage {
 async function press(what: string): Promise<void> {
   const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
   refused = notGiven = noMat = '';
-  if (what === 'pick') deps.pick();
+  if (verb === 'hold') takeInPaws(isYarn(of) ? of : null);
+  else if (what === 'pick') deps.pick();
   else if (what === 'jack') deps.jack();
   else if (verb === 'fetch') deps.fetch(of);
   else if (verb === 'go') deps.toCrate(of);
@@ -363,7 +377,7 @@ async function press(what: string): Promise<void> {
   else if (verb === 'to') to = of;
   else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
   else if (verb === 'give') {
-    const [whom, ore] = [friend(deps.people()), ORES.find(({ kind }) => kind === of)];
+    const [whom, ore] = [friend(deps.people()), kindsIn(readPack()).find(({ kind }) => kind === of)];
     const given = whom && ore ? await give(whom, ore.kind, amount === 'all' ? Infinity : amount, () => deps.left(), deps.findFor(whom)) : 0;
     if (typeof given === 'string') notGiven = given === 'unsaved' ? moveRefusal(given) : outRefusal(given, 'sack');
   } else if (verb === 'swap') {
@@ -396,7 +410,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string |
   // (As it opens it is drawn anyway.)
   // (Nor does a phone that is put away forget which page it was on.)
   keepPackAppUp = () => { if (host.classList.contains('active') && phoneIsUp()) show!(); };
-  subscribePack(() => keepPackAppUp());
+  subscribePaws(() => keepPackAppUp());
   subscribeCrates(() => keepPackAppUp());
 }
 

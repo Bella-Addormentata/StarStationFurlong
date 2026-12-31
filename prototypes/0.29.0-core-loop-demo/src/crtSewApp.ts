@@ -21,7 +21,7 @@ import { READY_NAMES, type ReadyCut } from './cuts';
 import { dropCut, keepCut, keptCuts } from './cutsHere';
 import { COLLAR_LONG, MAX_CUT_NAME, MOST, PIECE_NAMES, TURN, lyingAt, onFabric, outlineOf, piecesOf, piecesOn, yieldOf, type PieceId, type Shape, type Spot, type Trait } from './garment';
 import { paintGarment } from './garmentPicture';
-import { KNIT_H, KNIT_W, at, blank, unpackStitches, yarnOf, type Stitches } from './knit';
+import { KNIT_H, KNIT_W, at, blank, lookOf, unpackStitches, yarnNoOf, type Stitches } from './knit';
 import { knitPicture } from './knitPaint';
 import { keptKnits } from './knitsHere';
 import { PATTERNS } from './knitting';
@@ -73,7 +73,7 @@ function drawStitches(ctx: CrtScreenSurface, colorOf: (i: number) => string, x: 
 export function paintSewOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
   const cell = Math.max(1, Math.floor(Math.min(rect.w / KNIT_W, (rect.h - 10) / KNIT_H)));
   const [on, all] = [piecesOn(theEditor()), stitchesOf(theEditor().fabric)];
-  drawStitches(ctx, (i) => (on[i] ? ON_PIECE : LEFT_OVER)[yarnOf(all[i])], rect.x + Math.floor((rect.w - KNIT_W * cell) / 2), rect.y + Math.floor((rect.h - 10 - KNIT_H * cell) / 2), cell);
+  drawStitches(ctx, (i) => (on[i] ? ON_PIECE : LEFT_OVER)[yarnNoOf(all[i])], rect.x + Math.floor((rect.w - KNIT_W * cell) / 2), rect.y + Math.floor((rect.h - 10 - KNIT_H * cell) / 2), cell);
   drawPixelText(ctx, theEditor().name, rect.x + 2, rect.y + rect.h - 8, AMBER.hot);
 }
 
@@ -204,7 +204,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
     const all = [...keptKnits().map(({ knit }) => knit), ...rolls, ...PATTERNS];
     return all.filter((one, i) => all.findIndex((other) => isSame(one, other)) === i);
   }
-  const isSame = (a: Fabric, b: Fabric): boolean => a.stitches === b.stitches && a.yarns?.join() === b.yarns?.join();
+  const isSame = (a: Fabric, b: Fabric): boolean => lookOf(a) === lookOf(b);
   const choices = allFabrics().map((fabric) => {
     const b = button('', act(() => { edit.fabric = fabric; }));
     const [img, src] = [el('img'), knitPicture(fabric)];
@@ -240,7 +240,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
     ctx.fillStyle = AMBER.black;
     ctx.fillRect(0, 0, grid.width, grid.height);
     const all = stitchesOf(edit.fabric);
-    const fabric = (colors: readonly string[]): void => drawStitches(ctx, (i) => colors[yarnOf(all[i])], RULER.left, RULER.top, cell);
+    const fabric = (colors: readonly string[]): void => drawStitches(ctx, (i) => colors[yarnNoOf(all[i])], RULER.left, RULER.top, cell);
     fabric(LEFT_OVER);
     ctx.fillStyle = 'rgba(184,102,26,0.28)';
     for (let n = 8; n < KNIT_W; n += 8) ctx.fillRect(RULER.left + n * cell, RULER.top, 1, KNIT_H * cell);
@@ -305,7 +305,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
   function drawFox(): void {
     due = 0;
     const { shape, lay, fabric } = edit;
-    const is = JSON.stringify([shape, lay, fabric.yarns, fabric.stitches]);
+    const is = JSON.stringify([shape, lay, lookOf(fabric)]);
     if (is === shown) return;
     shown = is;
     const c = fitting.getContext('2d');

@@ -4,7 +4,7 @@
  * Whoever may open a roll can cut it up. It is on the bench then, and no longer in the room: its crate stands nowhere, as with
  * what a KNITTING MACHINE is at (knittingHere.ts). Each piece that is cut and each seam is written down at once, so that it
  * can be left and taken up again. Once all of it is sewn, the crate stands beside the bench again, and has the garment in it:
- * made of the same cotton and dyes, which are all there still if that is unraveled (benchHere.ts takeApartBox).
+ * made of the same yarn and dyes, which are all there still if that is unraveled (benchHere.ts takeApartBox).
  *
  * Pinned by sewingHere.test.ts.
  */

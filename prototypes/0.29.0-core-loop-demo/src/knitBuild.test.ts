@@ -6,13 +6,20 @@ import * as Y from 'yjs';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { FURNITURE_DEFS } from './furniture';
-import { buildKnitRug, buildKnittingMachine, showRug } from './knitBuild';
-import { DYES, FABRIC, YARNS_AT_FIRST, dyeOf, type Yarns } from './knit';
+import { buildKnitRug, buildKnittingMachine, knitPlacesOf, showRug } from './knitBuild';
+import { bindCratesDoc, noteCrateCount, writeCrate } from './cratesDoc';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { FABRIC, NO_YARNS, type Loaded } from './knit';
 import { FABRIC_H, FABRIC_W } from './knitPaint';
-import { KNITS } from './knitTestKit';
+import { COLOURS, KNITS } from './knitTestKit';
 import { KNIT_MS, goodsOf } from './knitting';
-import { loadYarns, bindKnittingDoc, noteKnitting } from './knittingDoc';
+import { bindKnittingDoc, noteKnitting, notePlaces } from './knittingDoc';
+import { bindLoadsDoc, loadOf } from './loadsDoc';
+import './loadsHere';
 import { noMaterials } from './moduleBuild';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { noOre, type SomeOre } from './ore';
+import { plain, yarnLook } from './yarn';
 
 const ANN = { key: 'ann-key', name: 'Ann' };
 let painted: Uint8ClampedArray[] = [];
@@ -22,7 +29,10 @@ beforeEach(() => {
   vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => c2d }) });
   vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
   vi.useFakeTimers({ now: 1_000_000 });
-  bindKnittingDoc(new Y.Doc());
+  const doc = new Y.Doc();
+  for (const bind of [bindKnittingDoc, bindFurnitureDoc, bindCratesDoc, bindLoadsDoc]) bind(doc);
+  bindModuleBuildDoc(doc, 'home');
+  writeFurnitureItem({ id: 'knitter', kind: 'knitting-machine', pos: { x: 0, z: 0 }, rot: 0, movable: true });
   return () => { vi.useRealTimers(); };
 });
 
@@ -71,7 +81,7 @@ it('stands within its two tiles, whatever it is at, and has not too many triangl
   }
   let triangles = 0;
   group.traverse((part) => { if (part instanceof THREE.Mesh) triangles += (part.geometry.index?.count ?? part.geometry.getAttribute('position').count) / 3; });
-  expect(triangles).toBeLessThan(4_000);
+  expect(triangles).toBeLessThan(9_000);
 });
 
 it('lets the fabric down row by row, the first at the bottom, and takes it away with its box', () => {
@@ -98,27 +108,52 @@ it('lets the fabric down row by row, the first at the bottom, and takes it away 
   expect(tall()).toBeLessThan(0.001);
 });
 
-it('has cones of the yarns that it is loaded with, for everybody to see', () => {
+/** The cones that stand there, from the player's left: which color each has, or null for a place with none. */
+function cones(group: THREE.Group): Array<number | null> {
+  const found: Array<[number, number | null]> = [];
+  group.traverse((part) => {
+    if (part instanceof THREE.Group && part.children.length === 4) found.push([part.position.x, part.scale.x < 0.01 ? null : ((part.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()]);
+  });
+  return found.sort(([a], [b]) => b - a).map(([, color]) => color);
+}
+function putOn(places: Loaded, spools: SomeOre): void {
+  writeCrate(loadOf('knitter'), { by: ANN, at: 1, opens: [] });
+  noteCrateCount(loadOf('knitter'), 'ann', { in: { ...noOre(), ...spools }, out: noOre() });
+  notePlaces('knitter', places);
+}
+
+it('has cones of the yarns that players put on it, for everybody to see, and nothing on a place without one', () => {
   const { group, update } = built(buildKnittingMachine);
-  const colors = (): Set<number> => {
-    const all = new Set<number>();
-    group.traverse((part) => { if (part instanceof THREE.Mesh) all.add((part.material as THREE.MeshStandardMaterial).color.getHex()); });
-    return all;
-  };
-  const has = (ids: Yarns): void => { for (const id of DYES.map((dye) => dye.id)) expect(colors().has(dyeOf(id).color), id).toBe(ids.includes(id)); };
-  has(YARNS_AT_FIRST);
-  const chosen: Yarns = ['blue', 'glow', 'blue', 'gold'];
-  loadYarns('knitter', chosen);
-  loadYarns('other', ['rust', 'rust', 'rust', 'rust']);
+  expect(cones(group)).toEqual([null, null, null, null]);
+  const [blue, glow] = [plain('blue'), plain('glow', 'synthetic')];
+  putOn([blue, null, glow, blue], { [blue]: 4, [glow]: 2 });
   update();
-  has(chosen);
+  const chosen = [yarnLook(blue).color, null, yarnLook(glow).color, yarnLook(blue).color];
+  expect(cones(group)).toEqual(chosen);
   // (What it knits is of the yarns that it was begun with.)
   noteKnitting('knitter', { by: ANN, at: 1_000_000, box: 'crate-a', knit: KNITS[2] });
   update();
-  has(KNITS[2].yarns);
+  expect(cones(group)).toEqual(COLOURS.map((kind) => yarnLook(kind).color));
   noteKnitting('knitter', null);
+  notePlaces('knitter', NO_YARNS);
   update();
-  has(chosen);
+  // One that nobody knows the place of has the first that is free.
+  expect(cones(group).filter((color) => color !== null)).toHaveLength(2);
+});
+
+it('has four places to click, 1 to 4 from the player’s left, and shows there what they have in their paws', () => {
+  const { group, update } = built(buildKnittingMachine);
+  const places = knitPlacesOf(group)!;
+  const ray = (x: number, y: number): THREE.Raycaster => new THREE.Raycaster(new THREE.Vector3(x, y, -3), new THREE.Vector3(0, 0, 1));
+  group.updateMatrixWorld(true);
+  expect([0.45, 0.15, -0.15, -0.45].map((x) => places.pick(ray(x, 1.5)))).toEqual([0, 1, 2, 3]);
+  expect([places.pick(ray(0.45, 1.0)), places.pick(ray(0.9, 1.5))]).toEqual([null, null]);
+  places.point(2, plain('rust'));
+  update();
+  expect(cones(group)).toEqual([null, null, yarnLook(plain('rust')).color, null]);
+  places.point(null, null);
+  update();
+  expect(cones(group)).toEqual([null, null, null, null]);
 });
 
 it('a rug lies flat, under a swap mat, with its knit on it', () => {
