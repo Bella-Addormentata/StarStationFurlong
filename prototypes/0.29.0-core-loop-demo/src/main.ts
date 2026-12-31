@@ -223,6 +223,7 @@ import {
   readFlightRecord,
   subscribeShip,
   writeFlightRecord,
+  readFuelLevel,
 } from "./shipDoc";
 // 🚀 #30 SH2 + SH3: the helm's REFUEL / DEPART / REDOCK writes are owner-
 // gated at the UI (dev-phase posture, same as edit mode). setHelmOwnerCheck
@@ -355,7 +356,7 @@ import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, s
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
 import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
-import { holdPlanCardFocus, planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
+import { holdPlanCardFocus, keepPlansAppUp, planChatCard, renderPlansApp, wirePlanCardKeys, type PlansFor } from "./flightPlansApp";
 import { isPhoneDocked, setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
@@ -403,6 +404,7 @@ import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
 import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
+import { initRides, ridesNews, type RidesHere } from "./ridesApp";
 import { bindStallDoc } from "./stallDoc";
 import { paidNews } from "./stallPanel";
 import { bindRobotDigDoc } from "./robotDigDoc";
@@ -463,12 +465,14 @@ import {
   isStationRoom,
   listStations,
   planetById,
+  planetForRoom,
   registerStation,
   removeStation,
   setRoomStationResolver,
   setStationRoomSource,
   stationForRoom,
   stationRoomCause,
+  type StationRecord,
 } from "./stations";
 // 🛰️ #30 SH3: ship destinations read the station record through this seam.
 import { adriftPlace, directoryFromStationRecords, flightCapable, groundedBy, setStationDirectory, setStationRoomCheck } from "./stationDirectory";
@@ -623,7 +627,7 @@ import { bindSales } from "./salesDoc";
 import { tendTill } from "./salesHere";
 import { VatAsker } from "./vatAsk";
 import { moduleUnderWayIn } from "./ferryDoc";
-import { planRoute, travelFacts, type TravelHere, type TravelTarget } from "./travelHere";
+import { planRoute, rideThere, travelFacts, type TravelHere, type TravelTarget } from "./travelHere";
 import { TravelLine } from "./travelLine";
 import { paintTravel } from "./travelPage";
 import { travelView, type TravelView } from "./travelPlan";
@@ -3423,6 +3427,7 @@ function tendBuilds(): void {
     tellWhatIsNew();
     void tendMats();
     keepPackAppUp();
+    keepPlansAppUp();
     tendMarket();
     tendStall();
     const undone = tendRoomChanges();
@@ -3439,7 +3444,7 @@ function tendBuilds(): void {
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
  *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
  *  room got as its share, 🛢️ what somebody put into its tanks, 📮 what became of crates that are sent somewhere, and what still waits for them
- *  of what they earned with these, what others ask them to send, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
+ *  of what they earned with these, what others ask them to send, 🚕 who offers them a ride or asks for one, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
@@ -3454,7 +3459,7 @@ function tellWhatIsNew(): void {
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(),
     ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
@@ -4504,6 +4509,8 @@ async function joinRoomAtEpoch(
       myName: () => getPlayerName(),
       hints: knownHints,
     });
+    // 🚕 Rides are on it, too: who asks for one, and who offers to come.
+    initRides(ridesHereNow);
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
@@ -11723,11 +11730,11 @@ function setupSpacePhoneOverlay() {
       title: "📷 CAMERA",
       subtitle: "Film roll · your last 20 shots",
     },
-    // 🧭 Flight plans made on a computer desk's MAPS (flightPlansApp.ts).
+    // 🧭 Flight plans made on a computer desk's MAPS (flightPlansApp.ts), 🚕 and rides (ridesApp.ts).
     plans: {
       elId: "phone-app-plans",
       title: "🧭 PLANS",
-      subtitle: "Flight plans · share or fly them",
+      subtitle: "Flight plans · 🚕 rides",
     },
     // 🎒 What the player carries, and the room's crates (packApp.ts).
     pack: {
@@ -11978,7 +11985,8 @@ function setupSpacePhoneOverlay() {
     if (id === "plans") {
       const view = document.getElementById("phone-app-plans");
       if (view) {
-        renderPlansApp(view);
+        renderPlansApp(view, plansFor);
+        plansFor = {};
         view.focus({ preventScroll: true });
       }
     }
@@ -12046,6 +12054,8 @@ function setupSpacePhoneOverlay() {
 
   // 🎁 Whom the PACK view opens on next, to give them something.
   let giveTo: string | null = null;
+  /** 🧭 What the player opens PLANS for, as they come from the TRAVEL page: a flight plan, 🚕 or a ride there. */
+  let plansFor: PlansFor = {};
   // 📷 #319: what the CAMERA view opens on next (a shot just taken).
   let cameraOpen: { focusShot?: string; notice?: string } = {};
   /** The shutter: the next frame drawn, printed onto the roll, and the
@@ -12663,12 +12673,23 @@ function setupSpacePhoneOverlay() {
   };
   document.getElementById("travel-route-btn")?.addEventListener("click", (e) => {
     if (!travelTo || !freshTap(e.detail, performance.now(), travelChangedAt)) return;
-    if (travelShown?.ship?.button === "planned") return showPhoneView("plans");
+    if (travelShown?.ship?.button === "planned") {
+      plansFor = { plan: true };
+      return showPhoneView("plans");
+    }
     const isPlanned = planRoute(travelTarget(travelTo.roomId), travelHereNow());
     tendTravel();
     if (!isPlanned && travelShown?.ship?.button === "plan") {
       showHint("All the orbits around that planet are taken on your maps, so no helm of yours can list that station.", 7000);
     }
+  });
+  document.getElementById("travel-taxi-btn")?.addEventListener("click", () => {
+    if (!travelTo || !travelShown?.taxi) return;
+    const rideTo = rideThere(travelTarget(travelTo.roomId), travelHereNow());
+    if (rideTo) {
+      plansFor = { rideTo };
+      showPhoneView("plans");
+    } else showHint("Your maps can't list that station with its gates now, so you can't ask for a ride there.", 7000);
   });
   document.getElementById("travel-clone-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -15277,15 +15298,20 @@ function planTrip(roomId: string, seed: string): void {
 
 const travelTarget = (roomId: string): TravelTarget => ({ roomId, name: knownRoomName(roomId), reach: travelLine.reach });
 
+/** The station that the player is at, or null while they are on their way. */
+function stationNow(): StationRecord | null {
+  const [doc, station] = [yjsSync?.doc, currentStation()];
+  // (A ship that is docked nowhere has one listed for it that is only made up.)
+  const isLoose = !doc || moduleUnderWayIn(doc) || (station?.derived === true && station.welcomeRoomId === activeBootstrap?.roomId && isShipReady());
+  return isLoose ? null : station;
+}
+
 function travelHereNow(): TravelHere {
   const roomId = activeBootstrap?.roomId ?? "";
   const doc = yjsSync?.doc;
-  const station = currentStation();
-  // (A ship that is docked nowhere has one listed for it that is only made up.)
-  const isLoose = !doc || moduleUnderWayIn(doc) || (station?.derived === true && station.welcomeRoomId === roomId && isShipReady());
   return {
     roomId,
-    station: isLoose ? null : station,
+    station: stationNow(),
     copyOf: (id) => {
       if (id === roomId) return doc;
       const heard = id === travelTo?.roomId ? travelLine.doc : undefined;
@@ -15294,6 +15320,17 @@ function travelHereNow(): TravelHere {
     docks: docksHere(),
     stays: staysHere(carriedNow()),
     playerName: getPlayerName(),
+  };
+}
+
+/** 🚕 Where the player is, for RIDES in PLANS, and in what ship of theirs. */
+function ridesHereNow(): RidesHere {
+  const roomId = activeBootstrap?.roomId ?? "";
+  const isTheirs = world?.dockingSystem?.isRoomOwner() === true && flightCapable(isShipReady());
+  return {
+    station: stationNow(),
+    region: planetForRoom(roomId).id,
+    ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity(), fuel: readFuelLevel(shipFuelCapacity()) } : null,
   };
 }
 

@@ -2178,6 +2178,22 @@
       #phone-app-plans .plan-btn:focus-visible,
       .chat-plan-save:hover:not(:disabled),
       .chat-plan-save:focus-visible { background: rgba(212, 168, 75, 0.3); outline: none; }
+      /* 🚕 The two tabs of PLANS, and RIDES (ridesPage.ts). */
+      #phone-app-plans .plans-tabs { margin: 0 0 10px; }
+      #phone-app-plans .plans-tabs .plan-btn { flex: 1; padding: 9px 6px; }
+      #phone-app-plans .plans-tabs .plan-btn[aria-pressed='true'] { background: rgba(212, 168, 75, 0.4); color: #fff3d6; font-weight: 700; }
+      #phone-app-plans .rides { display: flex; flex-direction: column; gap: 9px; padding: 0 2px 10px; font-family: monospace; color: #d4a84b; }
+      #phone-app-plans .rides hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid rgba(212, 168, 75, 0.3); }
+      #phone-app-plans .ride-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 10px;
+        border: 1px solid rgba(212, 168, 75, 0.35);
+        border-radius: 6px;
+        background: rgba(212, 168, 75, 0.07);
+      }
+      #phone-app-plans .rides button:focus-visible { outline: 2px solid #f0c060; outline-offset: 2px; }
       /* ✍️ A chat line from an older game: no signature, so its name can't
          be checked (chatSign.ts). */
       .chat-sender-name.chat-unsigned::after { content: ' ?'; opacity: 0.6; }

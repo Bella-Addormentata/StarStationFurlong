@@ -7,10 +7,17 @@
 import { isFlightKey } from './freeFlightStick';
 
 /** The page is on screen: its view is up and the phone is out. */
-function onScreen(host: HTMLElement): boolean {
+export function onScreen(host: HTMLElement): boolean {
   if (!host.classList.contains('active')) return false;
   const phone = host.closest<HTMLElement>('#spacephone-container');
   return !phone || phone.classList.contains('active');
+}
+
+/** A key that is held down on a button there presses it once: the next press has to be a new one. */
+export function pressOnce(el: HTMLElement): void {
+  el.addEventListener('keydown', (e) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+  });
 }
 
 /** Once for each page. */

@@ -88,6 +88,8 @@ export interface TravelView {
   /** Each part is left out where it has nothing to say. */
   ferries: { rides: RideView[]; none: string } | null;
   ship: { text: string; button: 'none' | 'plan' | 'planned' } | null;
+  /** 🚕 Somebody else with a ship could take them there. */
+  taxi: string | null;
   /** 🏷️ `fee`: what the button pays for it. */
   clone: { text: string; button: 'none' | 'off' | 'on'; fee?: Fee } | null;
 }
@@ -160,11 +162,11 @@ function cloneView(f: TravelFacts): TravelView['clone'] {
 export function travelView(f: TravelFacts, now: number): TravelView {
   const name = f.name || 'A module without a name';
   const where = !f.station ? '' : `${f.station.name && f.station.name !== f.name ? `${f.station.name}, around` : 'Around'} ${f.station.planet}`;
-  if (f.near === 'here') return { name, where, note: 'You are in this module.', ferries: null, ship: null, clone: null };
+  if (f.near === 'here') return { name, where, note: 'You are in this module.', ferries: null, ship: null, taxi: null, clone: null };
   const clone = cloneView(f);
   if (f.near) {
     const note = f.near === 'docked' ? 'It is docked at this station, so you can walk aboard.' : 'It is part of the station that you are in: the doors take you there.';
-    return { name, where, note, ferries: null, ship: null, clone };
+    return { name, where, note, ferries: null, ship: null, taxi: null, clone };
   }
   const rides = f.rides.map((ride) => rideView(ride, now));
   const who = upper(f.name || 'the module');
@@ -177,6 +179,7 @@ export function travelView(f: TravelFacts, now: number): TravelView {
         : `Asking ${f.name || 'the module'}. That can take half a minute.`,
       ferries: rides.length > 0 ? { rides, none: '' } : null,
       ship: null,
+      taxi: null,
       clone: f.isOfficial || !isSilent ? clone : null,
     };
   }
@@ -188,6 +191,7 @@ export function travelView(f: TravelFacts, now: number): TravelView {
     note: isSilent ? `${who} doesn't answer now. This is what it said last.` : '',
     ferries: rides.length === 0 && isNowhere ? null : { rides, none: rides.length > 0 ? '' : 'No passenger ferry goes there from this station.' },
     ship: shipView(f.ship, f),
+    taxi: f.ship.kind === 'hop' ? 'Players who fly a ship of their own can come for you and take you there.' : null,
     clone,
   };
 }

@@ -130,8 +130,8 @@ function asStop(value: unknown, region: string): Stop | null {
 const isOrbitOf = (region: string, orbit: object): boolean =>
   isUsableOrbit(planetById(region), orbit as StationOrbit) && Math.abs((orbit as StationOrbit).phase0) <= 2 * Math.PI;
 
-/** undefined for what is no fare. */
-function asFare(value: unknown): Fare | null | undefined {
+/** undefined for what is no fare; null for a free ride. */
+export function asFare(value: unknown): Fare | null | undefined {
   if (value === undefined) return null;
   if (!hasJust(value, ['kind', 'units']) || !ORES.some(({ kind }) => kind === value.kind) || !isWhole(value.units, 1, MOST_FARE)) return undefined;
   return { kind: value.kind as OreKind, units: value.units };

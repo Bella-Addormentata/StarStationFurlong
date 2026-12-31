@@ -74,11 +74,16 @@ function answerTo(ride: Ride, { who, lift: id }: Picked): Lift | 'no' | 'done' |
   return lift && isPicked(lift, ride) ? lift : word.state === DONE ? 'done' : 'no';
 }
 
-/** The offer that they picked, once its driver says that they come. */
-export function whoComes(now = Date.now()): Lift | null {
+/** The offer that they picked, as far as this game has it… */
+export function pickedOffer(now = Date.now()): Lift | null {
   const ride = myRide(now);
   const answer = ride?.picked && answerTo(ride, ride.picked);
-  return answer && typeof answer === 'object' && answer.comes > 0 ? answer : null;
+  return answer && typeof answer === 'object' ? answer : null;
+}
+/** …and once its driver says that they come. */
+export function whoComes(now = Date.now()): Lift | null {
+  const lift = pickedOffer(now);
+  return lift && lift.comes > 0 ? lift : null;
 }
 
 function tellRide(terms: RideTerms, last?: Ride): void {
@@ -125,12 +130,16 @@ export function requestsHere(region: string, now = Date.now()): Ride[] {
 /** What they offer now. */
 export const myOffers = (now = Date.now()): Lift[] => myLifts(now).filter(({ comes }) => comes === 0);
 
+/** The request that an offer of theirs is for, as far as this game knows it: also one for which somebody was picked. */
+export function requestOf({ rider, ride }: Pick<Lift, 'rider' | 'ride'>): Ride | null {
+  const word = lastWord(rider, ride);
+  return word && asRide(word);
+}
+
 /** The ride that they come for: what they said, and what the rider did, if that is known. */
 export function comingFor(now = Date.now()): { lift: Lift; ride: Ride | null } | null {
   const lift = myLifts(now).find(({ comes }) => comes);
-  if (!lift) return null;
-  const word = lastWord(lift.rider, lift.ride);
-  return { lift, ride: word && asRide(word) };
+  return lift ? { lift, ride: requestOf(lift) } : null;
 }
 
 /** Offer to come for them, in place of what the player offered them before. Why that can't be, or null. */
@@ -167,12 +176,13 @@ export function endTogether(as: 'rider' | 'driver'): void {
 // ── Once a second ────────────────────────────────────────────────────────────
 
 /** What is new for the player: an offer came for them, the driver they picked comes, or doesn't; or as a driver, they
- *  were picked, the rider called it off, or it is off by what another computer of theirs said. Or the other one of the
+ *  were picked, the rider called it off, or it is off by what another computer of theirs said, or they would come too
+ *  late, so that their game took their offer back. Or the other one of the
  *  two says that they are there. */
 export type RideNews =
   | { what: 'offer' | 'comes'; lift: Lift }
   | { what: 'gone' | 'there'; name: string }
-  | { what: 'picked' | 'off' | 'other'; lift: Lift; name: string };
+  | { what: 'picked' | 'off' | 'other' | 'late'; lift: Lift; name: string };
 
 /** Those of each kind that the player has heard of, for as long as the game runs. */
 const told = new Set<string>();
@@ -187,16 +197,22 @@ const AGAIN_MS = 15_000;
 /** Since when this game has had the board open and read, but for short pauses, and when it last looked. */
 let awake = { since: 0, last: -Infinity };
 
+/** In how many minutes the ship that they offered to come with can be there for this ride from where it is now; null for
+ *  never, and undefined where nobody can tell. */
+export type MinsNow = (lift: Lift, ride: Ride) => number | null | undefined;
+/** So much later than they said, in minutes, and they don't come: the ship has missed its launch window, or is elsewhere. */
+const LATE = 10;
+
 /** Looked at once a second (main.ts tendBuilds). (Not before all of the board is read: what is found there first may be
  *  over by what comes next.) */
-export function tendRides(now = Date.now()): RideNews[] {
+export function tendRides(now = Date.now(), minsNow: MinsNow = () => undefined): RideNews[] {
   if (boardState() !== 'live' || boardUnread() > 0) return [];
   if (Math.abs(now - awake.last) > ASLEEP_MS) awake.since = now;
   awake.last = now;
   if (!isNews && Math.abs(now - lookedAt) < AGAIN_MS) return [];
   isNews = false;
   lookedAt = now;
-  return [...tendMine(now), ...tendLifts(now)];
+  return [...tendMine(now), ...tendLifts(now, minsNow)];
 }
 const hasListened = (now: number): boolean => now - awake.since >= ANSWER_MS;
 
@@ -239,7 +255,7 @@ interface Said {
 /** Whom they come for, as far as this game has told them. */
 let coming: Lift | null = null;
 
-function tendLifts(now: number): RideNews[] {
+function tendLifts(now: number, minsNow: MinsNow): RideNews[] {
   const all = myLifts(now).map((lift): Said => {
     const word = lastWord(lift.rider, lift.ride);
     const ride = word && asRide(word);
@@ -247,9 +263,13 @@ function tendLifts(now: number): RideNews[] {
   });
   const isOver = ({ lift, word }: Said): boolean => isBlocked(lift.rider) || (!!word && (!isOpen(word) || word.until <= now));
   const isOld = ({ lift }: Said): boolean => now >= lift.entry.from + LIFT_STANDS_MS;
+  const isLate = ({ lift, ride }: Said): boolean => {
+    const mins = ride ? minsNow(lift, ride) : undefined;
+    return mins === null || (mins !== undefined && mins > lift.mins + LATE);
+  };
   // They come for whom they said, or else for whoever picked them first.
   const said = all.find(({ lift }) => lift.comes > 0 && !isBlocked(lift.rider));
-  const on = said ?? all.filter((one) => one.isPicked && !isOver(one)).sort((one, other) => inOrder(one.ride!, other.ride!))[0];
+  const on = said ?? all.filter((one) => one.isPicked && !isOver(one) && !isLate(one)).sort((one, other) => inOrder(one.ride!, other.ride!))[0];
   const lost = coming && coming.entry.id !== said?.lift.entry.id ? newsOfLost(coming, now) : [];
   coming = on?.lift ?? null;
   return [...lost, ...all.flatMap((one): RideNews[] => {
@@ -262,12 +282,13 @@ function tendLifts(now: number): RideNews[] {
       return news;
     }
     if (one === on) {
-      tellBoard(liftIn({ ...lift, comes: ride!.entry.rev }), { last: lift.entry, until: now + TOGETHER_MS });
+      tellBoard(liftIn({ ...lift, mins: minsNow(lift, ride!) ?? lift.mins, comes: ride!.entry.rev }), { last: lift.entry, until: now + TOGETHER_MS });
       return [{ what: 'picked', lift, name: ride!.name }];
     }
     // They can't come for two; and nobody waits for what was offered long ago, or for a request that is over.
-    if (on || isOver(one) || (isOld(one) && hasListened(now))) endLift(lift);
-    return [];
+    const late = !on && !isOver(one) && isLate(one);
+    if (on || late || isOver(one) || (isOld(one) && hasListened(now))) endLift(lift);
+    return late ? [{ what: 'late', lift, name: ride!.name }] : [];
   })];
 }
 

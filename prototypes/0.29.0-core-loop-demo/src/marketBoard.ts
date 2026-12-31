@@ -195,6 +195,13 @@ export const boardState = (): BoardState => session?.state ?? 'idle';
 export const boardError = (): string => session?.error ?? '';
 /** How many entries are still to be looked at: what there is to see is not all yet. */
 export const boardUnread = (): number => session?.unread.size ?? 0;
+/** What it says of itself while it has nothing to show, or not all of it yet; or ''. */
+export function boardWords(): string {
+  const state = boardState();
+  if (state === 'offline') return `NO LINK TO THE BOARD: ${boardError()}. IT IS TRIED AGAIN EVERY MINUTE.`;
+  if (state !== 'live') return 'LOOKING FOR THE BOARD...';
+  return boardUnread() > 0 ? 'READING THE BOARD...' : '';
+}
 
 /** Open the board, or do nothing where it is. (Where it can't be, it is `offline`, until this is
  *  called again.) */

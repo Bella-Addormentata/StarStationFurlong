@@ -28,6 +28,7 @@ import { getIdentityPub } from './keypair';
 import type { RouteWalkCache } from './pilotRoute';
 import { learnStation, stationHeard } from './planetSummary';
 import { givenName } from './playerHome';
+import { hasGate } from './rideWays';
 import { directoryStationFor, sameStationReader } from './routeKeeper';
 import { isShipIn } from './shipDoc';
 import { atlasComponent, isBerthDoor, noteGatesInAtlas, readAtlas, withSharedAtlasOf, type AtlasEntry } from './stationAtlas';
@@ -232,20 +233,34 @@ function planTo(there: StationRecord): FlightPlan | undefined {
   return listPlans().find((plan) => plan.anyStart === true && plan.to.id === id);
 }
 
+/** The station that a ship can fly to for that is on the list of this game from now on, with its gates, or
+ *  undefined where there is none. */
+function listThere(ends: Ends, now: number): StationRecord | undefined {
+  const { target, rooms, doc } = ends;
+  if (!doc || shipWay(ends, now).kind !== 'hop') return undefined;
+  // A game that was there before knows it as it was then, and its ship would look for the gates of
+  // that day.
+  learnStation(rooms, doc, now);
+  const gates = dockGatesIfCompleteIn(doc);
+  if (gates) noteGatesInAtlas(target.roomId, gates);
+  // (Around a planet that is full of stations it isn't listed all the same, and no helm goes there.)
+  return listedOf(rooms);
+}
+
+/** 🚕 ASK FOR A RIDE: that station, by its welcome room, for RIDES in PLANS (ridesApp.ts). Null where no ship can fly
+ *  there, or where this game can't list it with a gate. */
+export function rideThere(target: TravelTarget, here: TravelHere, now = Date.now()): string | null {
+  const there = listThere(endsOf(target, here, now), now);
+  return there && hasGate(there) ? there.welcomeRoomId : null;
+}
+
 /** PLAN ROUTE: the flight there is in PLANS on the phone from now on, and the station is on the
  *  list of every helm of this game. False where there is none to fly. */
 export function planRoute(target: TravelTarget, here: TravelHere, now = Date.now()): boolean {
   const ends = endsOf(target, here, now);
-  if (!here.station || !ends.doc || shipWay(ends, now).kind !== 'hop') return false;
-  // A game that was there before knows it as it was then, and its ship would look for the gates of
-  // that day.
-  learnStation(ends.rooms, ends.doc, now);
-  const gates = dockGatesIfCompleteIn(ends.doc);
-  if (gates) noteGatesInAtlas(target.roomId, gates);
-  // (Around a planet that is full of stations it isn't listed all the same, and no helm goes there.)
-  const there = listedOf(ends.rooms);
+  const there = listThere(ends, now);
   const hop = there && hopOf({ ...ends, there }, now);
-  if (!hop) return false;
+  if (!here.station || !hop) return false;
   const end = (station: StationRecord, room: string | undefined): FlightPlanEnd =>
     ({ kind: 'station', id: portableStationId(station.id), name: givenName(station.welcomeRoomId, station.name) || room || station.name, planetId: station.planetId });
   return savePlan({

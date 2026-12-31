@@ -25,7 +25,7 @@ import {
   type GoodKind, type Listing, type Terms,
 } from './market';
 import {
-  boardError, boardState, boardUnread, boardView, endListing, hasListed, listOnBoard, myEntries, onBoardChange, relist, tellSale, wantBoard, type ListResult,
+  boardState, boardView, boardWords, endListing, hasListed, listOnBoard, myEntries, onBoardChange, relist, tellSale, wantBoard, type ListResult,
 } from './marketBoard';
 import {
   REACHES, REACH_WORDS, SIDES, SIDE_WORDS, WAY_WORDS, amount, codeOf, dealWords, goodLines, isGone, leftWords, listingsOf, markWords, partsWords, passes, payFor,
@@ -78,14 +78,6 @@ export function marketRows(now = performance.now()): Row[] {
 
 /** …of that, what the player's filters let through. */
 const filtered = (): Row[] => marketRows().filter((row) => passes(row, readFilter()));
-
-/** What the board says of itself while it has nothing to show, or not all of it yet. */
-function boardWords(): string {
-  const state = boardState();
-  if (state === 'offline') return `NO LINK TO THE BOARD: ${boardError()}. IT IS TRIED AGAIN EVERY MINUTE.`;
-  if (state !== 'live') return 'LOOKING FOR THE BOARD...';
-  return boardUnread() > 0 ? 'READING THE BOARD...' : '';
-}
 
 // ── The tube, and the small monitors ─────────────────────────────────────────
 
