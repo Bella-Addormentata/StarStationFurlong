@@ -1,15 +1,15 @@
 /**
- * 🖼️ At a poster on a wall: the player looks at it from close by, and can take it down.
+ * 🖼️ At a poster on a wall, 🗓️ a calendar or 📰 a newspaper: the player looks at it from close by, and can take it down.
  *
  * What it says is posterPanel.ts's, and postersHere.ts does it. Pinned by postersHere.test.ts.
  */
 
-import { posterIn } from './books';
+import { sheetIn } from './books';
 import { me } from './cratesHere';
 import type { DeviceUI } from './devices';
 import { createMachinePanel } from './machinePanel';
 import { downRefusal, posterAwayWords, posterPanelHtml } from './posterPanel';
-import { posterImage } from './posterPaint';
+import { sheetImage } from './posterPaint';
 import { posterAt, takeDown } from './postersHere';
 
 /** On a screen no wider than that the panel is before the poster, px. */
@@ -28,8 +28,8 @@ export function createPosterUI({ itemId, editsRoom, done }: PosterUIDeps): Devic
     id: 'device-poster',
     html() {
       const at = posterAt(itemId);
-      const image = at?.kind && window.innerWidth < NARROW ? posterImage(at.kind, 252) : '';
-      return posterPanelHtml({ crate: at?.crate ?? null, poster: at?.kind ? posterIn(at.kind) : null, image, me: me().key, edits: editsRoom(), refused });
+      const image = at?.kind && window.innerWidth < NARROW ? sheetImage(at.kind, 252) : '';
+      return posterPanelHtml({ crate: at?.crate ?? null, poster: at?.kind ? sheetIn(at.kind) : null, image, me: me().key, edits: editsRoom(), refused, now: Date.now() });
     },
     async press(what) {
       if (what !== 'down') return;

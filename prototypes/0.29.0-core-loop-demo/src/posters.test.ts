@@ -6,16 +6,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 
-import { bookIn, kindOfPrint, learnPrint, posterIn, posterOn } from './books';
+import { monthOf } from './almanac';
+import { bookIn, kindOfPrint, learnPrint, sheetIn, sheetOn } from './books';
 import { PAPER, isPages, printInfo } from './bookKinds';
 import { bookBenchHtml, bindingOf } from './bookBench';
-import { EMPTY_SHEET, cropOf, inkName, photoWords } from './crtPoster';
+import { cropOf, photoWords } from './crtPhotos';
+import { EMPTY_SHEET, inkName } from './crtPoster';
 import { inkWords, printerWords, takesOf, takesWords } from './crtTypeApp';
 import { oreOf } from './ore';
 import { PIXEL_ADVANCE, PIXEL_LINE } from './pixelFont';
 import { NEW, drafted, keepPoster, posterDraft } from './posterDraft';
-import { SHEET, paintPoster, setIn } from './posterPaint';
-import { DOTS, INKS, LOOKS, MAX_HEADLINE, MAX_LINE, asPoster, dotsOf, inDots, isPicture, nameOfPoster, needsOf, pictureOf, type Poster } from './posters';
+import { paintPoster } from './posterPaint';
+import { DOTS, INKS, LOOKS, MAX_HEADLINE, MAX_LINE, asPoster, dotsOf, inDots, isPicture, nameOfSheet, needsOf, pictureOf, type Poster } from './posters';
+import { SHEET, setIn } from './sheetKit';
 import { dyeOf } from './yarn';
 
 const by = { key: 'ann-key', name: 'Ann' };
@@ -33,11 +36,11 @@ beforeEach(() => {
 describe('a poster', () => {
   it('is printed goods like the pages of a book, called by what is on it, and never bound as one', () => {
     const kind = kindOfPrint({ ...poster, title: 'To the moon' });
-    expect([isPages(kind), printInfo(kind).name, posterIn(kind as never)?.title, bookIn(kind as never)]).toEqual([true, 'poster “To the moon”', 'To the moon', null]);
+    expect([isPages(kind), printInfo(kind).name, sheetIn(kind as never)?.title, bookIn(kind as never)]).toEqual([true, 'poster “To the moon”', 'To the moon', null]);
     expect(kindOfPrint({ ...poster, title: 'To the moon', ink: 'black' })).not.toBe(kind);
     const pack = oreOf({ [kind]: 2, [PAPER]: 5 });
     expect([bindingOf(kind as never, 'card', 1, pack), bookBenchHtml(pack, null).includes('moon'), bookBenchHtml(pack, null).includes('Its pages are bound here')]).toEqual([null, false, true]);
-    expect([posterOn(pack), posterOn(oreOf({ [PAPER]: 1 })), posterOn(undefined)]).toEqual([kind, null, null]);
+    expect([sheetOn(pack), sheetOn(oreOf({ [PAPER]: 1 })), sheetOn(undefined)]).toEqual([kind, null, null]);
   });
   it('is only what makes sense of what others say, and is called by its own words', () => {
     expect(asPoster({ ...poster, picture })).toEqual({ ...poster, picture });
@@ -46,7 +49,7 @@ describe('a poster', () => {
     for (const odd of [null, 3, {}, { ...poster, by: {} }, { ...poster, ink: 'white' }, { ...poster, look: 'wild' }, { ...poster, picture: `${picture}A` }, { ...poster, picture: `<${picture.slice(1)}` }, { ...poster, title: '', line: ' ' }]) expect(asPoster(odd), JSON.stringify(odd)?.slice(0, 80)).toBeNull();
     const kind = kindOfPrint(poster);
     expect([learnPrint('pageaaaaaaaaaaaa', poster), learnPrint(kind, poster)]).toEqual([false, true]);
-    expect([nameOfPoster(poster), nameOfPoster({ title: '', line: 'small' }), nameOfPoster({ title: '' })]).toEqual(['Race night', 'small', 'A POSTER']);
+    expect([nameOfSheet(poster), nameOfSheet({ title: '', line: 'small' }), nameOfSheet({ title: '' })]).toEqual(['Race night', 'small', 'A POSTER']);
   });
   it('takes a stack of paper, and of each ore in its ink a unit', () => {
     expect([needsOf({ ink: 'black' }), needsOf({ ink: 'violet' }), needsOf({ ink: 'blue' })]).toEqual([{ [PAPER]: 1 }, { [PAPER]: 1, cobalt: 1 }, { [PAPER]: 1, silica: 1, copper: 1, anorthite: 1 }]);
@@ -90,13 +93,28 @@ describe('what it looks like', () => {
   });
   it('is never painted beyond its sheet, whatever is on it', () => {
     const long = 'Wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww';
-    for (const title of ['', 'Go', 'Race night at the north gate', long]) for (const line of [undefined, 'Saturday', long + long]) for (const { look } of LOOKS) for (const pic of [undefined, picture]) {
+    // (With a month of six weeks, one of four, and none.)
+    for (const month of [undefined, monthOf(Date.UTC(2027, 0, 1)), monthOf(Date.UTC(2026, 1, 1))]) for (const title of ['', 'Go', 'Race night at the north gate', long]) for (const line of [undefined, 'Saturday', long + long]) for (const { look } of LOOKS) for (const pic of [undefined, picture]) {
       let out = 0;
       const colours = new Set<unknown>();
       const c2d = { fillStyle: '' as unknown, fillRect(x: number, y: number, wide: number, high: number) { colours.add(c2d.fillStyle); if (x < 0 || y < 0 || x + wide > SHEET.w || y + high > SHEET.h || wide <= 0 || high <= 0) out++; } };
-      paintPoster(c2d as never, { ...poster, title, line, look, picture: pic });
-      expect([out, colours.size], `${title} ${line} ${look}`).toEqual([0, 2]);
+      paintPoster(c2d as never, { ...poster, title, line, look, picture: pic, month });
+      expect([out, colours.size], `${title} ${line} ${look} ${month}`).toEqual([0, 2]);
     }
+  });
+});
+
+describe('🗓️ a calendar', () => {
+  const month = monthOf(Date.UTC(2027, 0, 1));
+  it('is a poster with a month on it, and needs nothing else', () => {
+    const plain = asPoster({ ...poster, title: '', line: '', month })!;
+    expect([plain, nameOfSheet(plain)]).toEqual([{ what: 'poster', title: '', ink: 'rust', look: 'frame', month, by }, 'A CALENDAR']);
+    expect([printInfo(kindOfPrint(plain)).name, kindOfPrint({ ...plain, month: month + 1 }) === kindOfPrint(plain)]).toEqual(['calendar', false]);
+    for (const odd of [1.5, -1, 1e9, '3', null]) expect(asPoster({ ...poster, month: odd }), `${odd}`).toBeNull();
+  });
+  it('is kept with the rest of what they make', () => {
+    keepPoster({ ...NEW, month });
+    expect([posterDraft(), drafted(posterDraft())]).toEqual([{ ...NEW, month }, { what: 'poster', title: '', ink: 'black', look: 'frame', month, by }]);
   });
 });
 

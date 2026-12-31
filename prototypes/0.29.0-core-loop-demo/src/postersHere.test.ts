@@ -9,6 +9,7 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
+import { monthOf } from './almanac';
 import type { PageKind } from './bookKinds';
 import { kindOfPrint } from './books';
 import { MAX_CRATES, MOST_POSTERS, isPiece, isPoster, type Named } from './crates';
@@ -19,7 +20,7 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurniture
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, oreTotal, type SomeOre } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
-import { posterAwayWords, posterPanelHtml, postersPart } from './posterPanel';
+import { posterAwayWords, posterPanelHtml, postersPart, sheetLines } from './posterPanel';
 import { hangAgain, hangUp, ownPosters, posterAt, takeDown, takenDown, tendPosters } from './postersHere';
 import type { Poster } from './posters';
 
@@ -163,7 +164,7 @@ describe('what there is to say of it', () => {
   it('who printed it, who hung it up, and how it comes down', async () => {
     await hangUp(race, onWall, room);
     const crate = posterAt(hanging()[0])!.crate;
-    const says = (over: Partial<Parameters<typeof posterPanelHtml>[0]> = {}): string => posterPanelHtml({ crate, poster, me: ann.key, edits: true, refused: '', ...over });
+    const says = (over: Partial<Parameters<typeof posterPanelHtml>[0]> = {}): string => posterPanelHtml({ crate, poster, me: ann.key, edits: true, refused: '', now: 0, ...over });
     expect(words(says())).toBe('🖼️ POSTER Race &lt;night&gt; at the gate Printed by Ann. You hung it up here. TAKE IT DOWN');
     expect(words(says({ me: bo.key }))).toBe('🖼️ POSTER Race &lt;night&gt; at the gate Printed by Ann. Ann hung it up here. TAKE IT DOWN It is Ann’s, and waits for them on the PACK page of their phone then.');
     expect(words(says({ edits: false }))).toContain('Who may edit this room can take it down.');
@@ -172,10 +173,19 @@ describe('what there is to say of it', () => {
   });
   it('and on the PACK page, which of theirs they can hang up', () => {
     const [mine, off] = [{ kind: race, poster, copies: 2 }, { id: 'poster-x', kind: moon, poster: { ...poster, title: 'To the moon' } }];
-    const part = postersPart({ own: [mine], down: [off], hangs: true });
-    expect(words(part)).toBe('🖼️ YOUR POSTERS Race &lt;night&gt; · 2 COPIES by Ann HANG IT UP To the moon by Ann It was taken off the wall here. HANG IT UP AGAIN TAKE IT');
-    expect([...part.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what)).toEqual([`hang:${race}`, 'rehang:poster-x', 'unhang:poster-x']);
-    expect(words(postersPart({ own: [mine], down: [off], hangs: false }))).toMatch(/by Ann To the moon by Ann It was taken off the wall here\. TAKE IT Posters are hung up by who may edit the room\.$/);
-    expect(postersPart({ own: [], down: [], hangs: true })).toBe('');
+    const more = { looks: '', now: 0 } as const;
+    const part = postersPart({ own: [mine], down: [off], hangs: true, ...more });
+    expect(words(part)).toBe('🖼️ POSTERS AND NEWSPAPERS Race &lt;night&gt; · 2 COPIES by Ann LOOK AT IT HANG IT UP To the moon by Ann It was taken off the wall here. LOOK AT IT HANG IT UP AGAIN TAKE IT');
+    expect([...part.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what)).toEqual([`look:${race}`, `hang:${race}`, `look:${moon}`, 'rehang:poster-x', 'unhang:poster-x']);
+    expect(words(postersPart({ own: [mine], down: [off], hangs: false, ...more }))).toMatch(/by Ann LOOK AT IT To the moon by Ann It was taken off the wall here\. LOOK AT IT TAKE IT They are hung up by who may edit the room\.$/);
+    expect(postersPart({ own: [], down: [], hangs: true, ...more })).toBe('');
+    expect(words(postersPart({ own: [mine], down: [], hangs: false, looks: race, now: 0 }))).toContain('by Ann PUT IT AWAY Race &lt;night&gt; at the gate They are');
+  });
+  it('🗓️ and a calendar says what is still to come of it', () => {
+    const month = monthOf(Date.UTC(2027, 0, 1));
+    const says = (date: number, over: Partial<Poster> = {}): string => words(sheetLines({ ...poster, month, ...over }, Date.UTC(2027, 0, date)).join(''));
+    expect(says(20)).toMatch(/^Race &lt;night&gt; at the gate January 2027 Rare rocks, by your clock: 🌟 Willemite on Half Crown from Jan 2[12], \d\d:\d\d$/);
+    expect(says(30, { title: '', line: undefined })).toBe('January 2027 No more rare rocks come this month.');
+    expect(words(posterPanelHtml({ crate: null, poster: { ...poster, month }, me: ann.key, edits: true, refused: '', now: 0 }))).toMatch(/^🗓️ CALENDAR Race/);
   });
 });

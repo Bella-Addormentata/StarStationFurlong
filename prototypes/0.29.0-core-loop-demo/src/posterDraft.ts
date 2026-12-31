@@ -12,7 +12,7 @@ import { MAX_HEADLINE, MAX_LINE, asPoster, type Poster } from './posters';
 const KEY = 'ssf-poster';
 
 /** Its big letters and the smaller ones, as the player writes them, and all the rest. `photo`: which one of their shots the picture is. */
-export type PosterDraft = Pick<Poster, 'title' | 'ink' | 'look' | 'picture'> & { line: string; photo?: string };
+export type PosterDraft = Pick<Poster, 'title' | 'ink' | 'look' | 'picture' | 'month'> & { line: string; photo?: string };
 export const NEW: PosterDraft = { title: '', line: '', ink: 'black', look: 'frame' };
 
 export function posterDraft(): PosterDraft {
@@ -21,8 +21,8 @@ export function posterDraft(): PosterDraft {
     // (The words are as the player left them. All the rest makes sense, or it is a new one.)
     const is = asPoster({ ...kept, what: 'poster', title: 'X', by: { key: 'me', name: 'Me' } });
     if (!is) return NEW;
-    const [{ ink, look, picture }, words] = [is, (value: unknown, most: number): string => (typeof value === 'string' ? value.slice(0, most) : '')];
-    return { title: words(kept?.title, MAX_HEADLINE), line: words(kept?.line, MAX_LINE), ink, look, ...(picture && { picture, ...(typeof kept?.photo === 'string' && { photo: kept.photo }) }) };
+    const [{ ink, look, picture, month }, words] = [is, (value: unknown, most: number): string => (typeof value === 'string' ? value.slice(0, most) : '')];
+    return { title: words(kept?.title, MAX_HEADLINE), line: words(kept?.line, MAX_LINE), ink, look, ...(picture && { picture, ...(typeof kept?.photo === 'string' && { photo: kept.photo }) }), ...(month !== undefined && { month }) };
   } catch {
     return NEW;
   }

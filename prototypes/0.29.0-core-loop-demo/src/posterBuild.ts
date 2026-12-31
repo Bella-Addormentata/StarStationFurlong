@@ -7,10 +7,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PageKind } from './bookKinds';
-import { posterIn, posterOn } from './books';
+import { sheetIn, sheetOn } from './books';
 import type { Cargo } from './cargo';
 import type { BuildCtx } from './furniture';
-import { SHEET, posterCanvas } from './posterPaint';
+import { sheetCanvas } from './posterPaint';
+import { SHEET } from './sheetKit';
 
 /** How big it is, m, and how high its middle hangs. */
 export const POSTER_SIZE = { w: 0.88, h: (0.88 * SHEET.h) / SHEET.w } as const;
@@ -37,8 +38,8 @@ export function buildPoster({ m, place }: BuildCtx): void {
   let shown: PageKind | null = null;
   const show = (kind: PageKind | null): void => {
     if (kind === shown) return;
-    const poster = kind && posterIn(kind);
-    const canvas = poster ? posterCanvas(poster) : null;
+    const poster = kind && sheetIn(kind);
+    const canvas = poster ? sheetCanvas(poster) : null;
     if (kind && !canvas) return;
     shown = kind;
     look.map?.dispose();
@@ -63,5 +64,5 @@ export function buildPoster({ m, place }: BuildCtx): void {
 
 /** Show what is on it (World). */
 export function showPoster(piece: THREE.Object3D, ore: Cargo | undefined): void {
-  piece.traverse((part) => (part.userData.poster as { show(kind: PageKind | null): void } | undefined)?.show(posterOn(ore)));
+  piece.traverse((part) => (part.userData.poster as { show(kind: PageKind | null): void } | undefined)?.show(sheetOn(ore)));
 }

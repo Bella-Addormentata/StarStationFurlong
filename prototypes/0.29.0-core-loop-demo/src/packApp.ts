@@ -59,10 +59,9 @@ import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { layDown, layOutRoll, unravel } from './pilesHere';
 import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
-import type { Poster } from './posters';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { aboutWords, posterIn, type Book } from './books';
+import { aboutWords, sheetIn, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
 import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
@@ -382,6 +381,8 @@ let notGiven = '';
 let noMat = '';
 /** 🧶 The roll that they pressed once to unravel. */
 let ravels = '';
+/** 📰 The poster or newspaper that they look at from close by. */
+let looks: PageKind | '' = '';
 let amount: Amount = 10;
 /** The key of whom the player gives something to. */
 let to: string | null = null;
@@ -409,8 +410,8 @@ function ownBooks(): OwnBook[] {
 
 function posters(): OwnPosters {
   const pack = readPack();
-  const known = <T extends { kind: PageKind }>(all: readonly T[]): Array<T & { poster: Poster }> => all.flatMap((one) => { const poster = posterIn(one.kind); return poster ? [{ ...one, poster }] : []; });
-  return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters() };
+  const known = <T extends { kind: PageKind }>(all: readonly T[]): Array<T & { poster: Sheet }> => all.flatMap((one) => { const poster = sheetIn(one.kind); return poster ? [{ ...one, poster }] : []; });
+  return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters(), looks, now: Date.now() };
 }
 
 function page(): PackPage {
@@ -449,6 +450,7 @@ async function press(what: string): Promise<void> {
     if (why) refused = hangRefusal(why);
     else deps.done(HUNG);
   }
+  else if (verb === 'look' && isPages(of)) looks = looks === of ? '' : of;
   else if (verb === 'unhang') {
     const out = await takeAll(of, isMine);
     if (typeof out === 'string') refused = moveRefusal(out);
@@ -505,6 +507,7 @@ async function press(what: string): Promise<void> {
 export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string | null = null): void {
   deps = by;
   to = whom;
+  looks = '';
   refused = notGiven = noMat = '';
   if (show) {
     show();
