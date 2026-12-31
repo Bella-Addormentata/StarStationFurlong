@@ -9,7 +9,7 @@ const mine = vi.hoisted(() => ({ suit: null as string | null, short: false, here
 vi.mock('./suitsHere', () => ({ suitOn: () => mine.suit }));
 vi.mock('./powerState', () => ({ lowPower: () => mine.short }));
 
-import { doorsLocked, isHatchOpen, letAirIn, lockHere, pumpOut, setOutside, setSuitless, tendAirlock, whyNotPumped } from './airlockHere';
+import { doorsLocked, isHatchOpen, letAirIn, lockHere, pumpOut, setHatch, setOutside, setSuitless, tendAirlock, whyNotPumped } from './airlockHere';
 import { FULL } from './airlock';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
@@ -38,9 +38,12 @@ beforeEach(() => {
   writeFurnitureItem(hatch);
 });
 
-it('opens once all of the air is out, with the inner doors locked, and lets it in again', () => {
-  expect([pumpOut(T), doorsLocked(T), isHatchOpen(T)]).toEqual([null, false, false]);
-  expect([doorsLocked(T + 2000), isHatchOpen(T + 19_000), isHatchOpen(T + 20_000)]).toEqual([true, false, true]);
+/** Whether the hatch is open after they pulled the lever then. */
+const pulled = (open: boolean, at: number): boolean => { setHatch(open, at); return isHatchOpen(at); };
+it('opens by its lever once all of the air is out, with the inner doors locked, and lets it in again', () => {
+  expect([pumpOut(T), doorsLocked(T), pulled(true, T)]).toEqual([null, false, false]);
+  expect([doorsLocked(T + 2000), pulled(true, T + 19_000), isHatchOpen(T + 21_000), pulled(true, T + 21_000)]).toEqual([true, false, false, true]);
+  expect([pulled(false, T + 25_000), pulled(true, T + 26_000)]).toEqual([false, true]);
   // Without any power, too.
   mine.short = true;
   letAirIn(T + 30_000);
@@ -72,8 +75,14 @@ it('fills by itself as soon as somebody is in there without a suit, and then alo
   mine.here = false;
   expect(tendAirlock(T + 6000)).toBeNull();
   mine.here = true;
-  expect([tendAirlock(T + 6000), lockHere()]).toEqual([['Bo'], { to: 'air', at: T + 6000, from: 0.7 }]);
+  expect([tendAirlock(T + 6000), lockHere()]).toEqual([['Bo'], { to: 'air', at: T + 6000, from: 0.7, open: false }]);
   expect(tendAirlock(T + 7000)).toBeNull();
+  // (Its hatch shuts by itself then, too.)
+  bare.mockReturnValue([]);
+  pumpOut(T + 20_000);
+  expect(pulled(true, T + 50_000)).toBe(true);
+  bare.mockReturnValue(['Bo']);
+  expect([tendAirlock(T + 51_000), isHatchOpen(T + 51_000), doorsLocked(T + 62_000)]).toEqual([['Bo'], false, false]);
 });
 
 it('is on the hull where it is in the room, its door behind its door, but on an end of it in the ring there', () => {
@@ -116,7 +125,9 @@ it('shows on the hull whether it is open, and who is outside, on a screen as wel
   expect(written).toEqual(expect.arrayContaining(['100%', 'SHUT', 'OUTSIDE: BO']));
   expect(says()).toBe('');
   pumpOut(Date.now() - 25_000);
-  expect(says()).toMatch(/OPEN TO SPACE.*0%.*LOCKED.*HATCH \| OPEN/);
+  expect(says()).toMatch(/NO AIR.*0%.*LOCKED.*HATCH \| SHUT/);
+  setHatch(true);
+  expect(says()).toMatch(/OPEN TO SPACE.*HATCH \| OPEN/);
   // (Whoever is at it paints it.)
   hatchDeskOf(group)!.isUsed = true;
   letAirIn(Date.now() - 25_000);
