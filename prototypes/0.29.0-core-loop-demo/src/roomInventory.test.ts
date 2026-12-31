@@ -26,12 +26,14 @@ describe('what was removed from a room', () => {
     expect([takeFromRoomInventory('here', 1, 'bunk-bed'), loadRoomInventory('here').length]).toEqual([null, 1]);
   });
 
-  it('comes back under the same id if something is kept by that: 🧰 a trunk, or 🗄️ a bunk bed with drawers', () => {
+  it('comes back under the same id if something is kept by that: 🧰 a trunk, 📚 a bookshelf, or 🗄️ a bunk bed with drawers', () => {
     addToRoomInventory('here', { kind: 'bunk-bed', id: 'bunk-bed-2' });
     addToRoomInventory('here', { kind: 'storage-trunk', id: 'storage-trunk' });
     addToRoomInventory('here', { kind: 'chalkboard', id: 'chalkboard-1' });
     expect(takeFromRoomInventory('here', 0, 'bunk-bed')?.id).toBe('bunk-bed-2');
     expect(takeFromRoomInventory('here', 0, 'storage-trunk')?.id).toBe('storage-trunk');
+    addToRoomInventory('here', { kind: 'bookshelf', id: 'inv-bookshelf-1' });
+    expect(takeFromRoomInventory('here', 1, 'bookshelf')?.id).toBe('inv-bookshelf-1');
     expect(takeFromRoomInventory('here', 0, 'chalkboard')).toEqual({ kind: 'chalkboard', storedAt: expect.any(Number) });
   });
 

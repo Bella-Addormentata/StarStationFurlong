@@ -15,12 +15,14 @@ import { escapeHtml as esc } from './htmlEscape';
 import { showLive } from './machinePanel';
 import { bookInPaws, readBook, shutBook, tendReading, type OpenBook } from './readingHere';
 import { skillLevel } from './skillsHere';
-import { takeInPaws } from './spoolHere';
+import { lentFrom, takeInPaws, tendLent } from './spoolHere';
 
 export interface ReadingState extends OpenBook {
   /** Have they read all of it before? And how good are they at it themselves? */
   read: boolean;
   level: number;
+  /** 📚 Is it off a bookshelf in this room (shelfHere.ts)? */
+  lent: boolean;
 }
 
 const GOOD = 'color:#2fe6a0;';
@@ -35,8 +37,8 @@ export function forThem({ read, level }: Pick<ReadingState, 'read' | 'level'>, b
 }
 
 export function readingHtml(state: ReadingState): string {
-  const { kind, book, part, reads, open, read } = state;
-  const away = barButton('PUT IT AWAY', 'away', 'Back into your pack');
+  const { kind, book, part, reads, open, read, lent } = state;
+  const away = lent ? barButton('PUT IT BACK', 'away', 'Onto the shelf') : barButton('PUT IT AWAY', 'away', 'Back into your pack');
   const bar = (picture: string, lines: readonly string[], ...buttons: string[]): string =>
     `${picture}<span style="flex:1 1 190px; min-width:0;">${lines.join('<br>')}</span><span style="display:flex; gap:10px; margin-left:auto;">${buttons.join('')}</span>`;
   if (!book) return bar('', ['📖 A book. Your game does not know yet what is in it.'], away);
@@ -61,7 +63,14 @@ export interface ReadingDeps {
   pawsFree(): boolean;
   /** They have read this to its end. */
   done(book: Book): void;
+  /** 📚 The one off a bookshelf is out of their paws, as this says. */
+  gone(says: string): void;
 }
+
+/** What they are told of that: they left the room, or somebody took it along. */
+export const goneWords = (why: 'left' | 'taken'): string => (why === 'left'
+  ? '📚 The book stayed on its shelf. You can read on when you are back.'
+  : '📚 Somebody took that book along. How far you were with it is not forgotten.');
 
 /** So long a fox stands before it reads, ms, and what it moves at the most then, m a frame. */
 const STANDS_MS = 400;
@@ -84,11 +93,11 @@ export class ReadingBar {
     this.show = showLive(this.bar, {
       html: () => {
         const state = bookInPaws();
-        return state ? readingHtml({ ...state, read: state.book !== null && hasRead(state.book), level: state.book ? skillLevel(state.book.skill) : 0 }) : '';
+        return state ? readingHtml({ ...state, read: state.book !== null && hasRead(state.book), level: state.book ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
       },
       press: (what) => {
         const kind = bookInPaws()?.kind;
-        if (what === 'read' && kind) readBook(kind);
+        if (what === 'read' && kind) readBook(kind, lentFrom());
         else if (what === 'shut') shutBook();
         else if (what === 'away') takeInPaws(null);
       },
@@ -101,7 +110,8 @@ export class ReadingBar {
 
   /** They read on for as long as their fox is still. Was that the end of the book just now? */
   private tend(now: number): boolean {
-    const at = this.deps.at();
+    const [at, lost] = [this.deps.at(), tendLent()];
+    if (lost) this.deps.gone(goneWords(lost.why));
     if (!(Math.hypot(at.x - this.was.x, at.z - this.was.z) <= STILL)) this.movedAt = now;
     this.was = { x: at.x, z: at.z };
     const done = tendReading(now - this.movedAt >= STANDS_MS && this.deps.pawsFree());

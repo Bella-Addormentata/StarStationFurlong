@@ -39,6 +39,8 @@ import { keepPackAppUp, renderPackApp } from "./packApp";
 import { drawerNews } from "./drawers";
 import { freeDrawerNear, tendDrawer } from "./drawersHere";
 import { trunkNews } from "./trunks";
+import { tendShelves } from "./shelfHere";
+import { shelfNews } from "./shelfPanel";
 import { tendTrunks } from "./trunksHere";
 import { takenWords } from "./sacks";
 import { tendSacks } from "./sacksHere";
@@ -3457,14 +3459,14 @@ function tendBuilds(): void {
 }
 
 /** What is new for the player here, each thing once: 📦 a crate that was left for them, 🎁 or a sack,
- *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 🏬 what the
+ *  friends who took what they gave them, 🗄️ something about their drawer, 🧰 or in a trunk, 📚 or on a bookshelf, 🏬 what the
  *  room got as its share, 🛢️ what somebody put into its tanks, 📮 what became of crates that are sent somewhere, and what still waits for them
  *  of what they earned with these, what others ask them to send, 🚕 who offers them a ride or asks for one, 🧬 or of what they had with them as they beamed out of here. (Not for as long as the title is up: they would read none of it,
  *  and it is told only once.) */
 function tellWhatIsNew(): void {
   if (document.body.classList.contains("pre-entry")) return;
   const edits = canEditRoom().ok;
-  const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
+  const [left, taken, drawer, trunk, shelf, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShelves(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const beside = (machine: string): FindSpot => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null);
   tendSewing(beside);
   tendMachining(beside);
@@ -3474,7 +3476,7 @@ function tellWhatIsNew(): void {
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
-    taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
+    taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), shelf && shelfNews(shelf), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
     came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(),
     ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
@@ -16063,6 +16065,7 @@ async function init() {
     at: () => world.getPlayer().getPosition(),
     pawsFree: () => hasEntered && !isDeviceFocusActive(),
     done: (book) => tellNews([{ says: `📖 You have read “${book.title}”. ${helpsWords(book)}` }]),
+    gone: (says) => tellNews([{ says }]),
   });
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status

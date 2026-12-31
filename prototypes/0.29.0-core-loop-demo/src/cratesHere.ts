@@ -20,12 +20,13 @@
  * Pinned by cratesHere.test.ts, and with several games by cratesRandom.test.ts.
  */
 
+import { isBook } from './bookKinds';
 import { CARGO, asCargo, isGadget, partsIn, unitsOf } from './cargo';
 import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isSack, isShare, isSwap, isTrunk, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, standWith, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -91,9 +92,9 @@ export function atHand({ editsRoom }: Pick<AtCrate, 'editsRoom'>): AtHand {
 export const ownIn = (id: string): Cargo => inCrate([countBy(id, (by) => by === getIdentityPub())]).ore;
 
 /** What of it the player may take out: all there is, or what they put in themselves; that is
- *  as much as they did since they came to it, `back`, 🧰 but ever in a trunk, which is the
+ *  as much as they did since they came to it, `back`, 🧰 but ever in a trunk and 📚 on a bookshelf, which are the
  *  room's. 🚀 And of a company's as much as its managers let them in a day. */
-export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, getIdentityPub(), isTrunk(crate.id) ? ownIn(crate.id) : back, allowanceOf(crate).left);
+export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, getIdentityPub(), isShared(crate.id) ? ownIn(crate.id) : back, allowanceOf(crate).left);
 
 /** How many units of one kind can go into a crate, or out of it. (What makes up for some that
  *  were taken twice take no room in it, nor aboard the ship; and a ship carries its own
@@ -105,6 +106,8 @@ export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: At
   if (isCan(crate.id) || boxOf(crate) || isGadget(kind)) return 0;
   // 🧶 (Nothing but rolls goes on a pile of those.)
   if (way === 'in' && isPile(crate) && !isRoll(kind)) return 0;
+  // 📚 (And nothing but books on a shelf for them.)
+  if (way === 'in' && isShelf(crate.id) && !isBook(kind)) return 0;
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;
@@ -160,6 +163,8 @@ export async function moveCargo(
     const also = (): void => {
       if (bay) noteAtRack(bay, { did: way, crate: id, what: cargo, share: oreTotal(share) });
       noteInStores(crate, way, way === 'in' ? lessOre(cargo, share) : cargo);
+      // 📚 (Everybody at a bookshelf can see who took which book along.)
+      if (isShelf(id)) noteAtRack({ rack: id, no: 0 }, { did: way, crate: id, what: cargo });
       // 🧶 (Of a pile nothing is left without the last roll.)
       if (way === 'out' && isPile(crate) && oreTotal(crate.ore) === units) deleteFurnitureItem(id);
     };

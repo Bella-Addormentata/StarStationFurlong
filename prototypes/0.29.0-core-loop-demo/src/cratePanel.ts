@@ -236,7 +236,7 @@ function takingOut(state: MovingState): string {
 }
 
 /** How full it is, … */
-export const fullBar = (ore: Cargo): string => panelBar(oreTotal(ore) === 0 ? 'IT IS EMPTY' : 'IN IT', `${oreTotal(ore)} / ${CRATE_LIMIT}`, Math.min(1, oreTotal(ore) / CRATE_LIMIT), '#e8760a');
+export const fullBar = (ore: Cargo, limit = CRATE_LIMIT, where = 'IN IT'): string => panelBar(oreTotal(ore) === 0 ? 'IT IS EMPTY' : where, `${oreTotal(ore)} / ${limit}`, Math.min(1, oreTotal(ore) / limit), '#e8760a');
 /** …what is in it, … */
 export const insideLines = (ore: Cargo): string => cargoIn(ore).map((info) => ({ ...info, units: unitsOf(ore, info.kind) })).filter(({ units }) => units > 0)
   .map(({ units, ...info }) => panelLine(`◆ ${units} ${cargoName(info, units)}`, `color:${info.css};`)).join('');

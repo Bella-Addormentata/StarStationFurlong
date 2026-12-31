@@ -11818,6 +11818,8 @@ ${err.toString()}`);
   var isSack = (id2) => id2.startsWith("sack-");
   var isDrawer = (id2) => id2.startsWith("drawer-");
   var isTrunk = (id2) => id2.startsWith("trunk-");
+  var isShelf = (id2) => id2.startsWith("shelf-");
+  var isShared = (id2) => isTrunk(id2) || isShelf(id2);
   var isShare = (id2) => id2.startsWith("share-");
   var isPay = (id2) => id2.startsWith("pay-");
   var isSwap = (id2) => id2.startsWith("swap-");
@@ -18341,8 +18343,8 @@ ${err.toString()}`);
   }
 
   // src/cratesDoc.ts
-  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16})$/;
-  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
+  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16})$/;
+  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
   var LEFT = /^left:(drawer-\w{1,16}):/;
   var TOOK = /^took:(.+)$/;
   var claimOf = (id2, { berth, turn }) => `${id2}:${berth}:${turn}`;
@@ -18390,7 +18392,7 @@ ${err.toString()}`);
       if (isDrawer(id2)) return turnAt(berth).id === id2 && hasBerth(berth, doc3);
       return placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind === crateKind(id2);
     };
-    const opens = (id2, label) => isDrawer(id2) ? [] : isTrunk(id2) ? asOpens(doc3.getMap("crates").get(`lets:${id2}`)) : label.opens;
+    const opens = (id2, label) => isDrawer(id2) ? [] : isShared(id2) ? asOpens(doc3.getMap("crates").get(`lets:${id2}`)) : label.opens;
     const deals = dealsIn(doc3);
     const onSide = (id2, owner) => {
       const [own, others] = [true, false].map((mine) => countsOf2(id2).filter(({ by }) => by === owner === mine).reduce(moreCount, noCount()));
@@ -18404,7 +18406,7 @@ ${err.toString()}`);
     }));
     return { crates: all2, countsOf: countsOf2, turnAt };
   }
-  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isMat(id2) ? "swap-mat" : "cargo-crate";
+  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isMat(id2) ? "swap-mat" : "cargo-crate";
   var hasBerth = (berth, doc3 = boundDoc10) => doc3 !== null && placedFurnitureIn(doc3, bunkOf(berth))?.kind === "bunk-bed";
   var cratesIn = (doc3) => doc3 === boundDoc10 ? crates() : recordsIn(doc3).crates;
   var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) || isFare(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());
