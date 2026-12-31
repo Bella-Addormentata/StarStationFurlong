@@ -47,6 +47,7 @@ import { withMeasure } from './floorPlanDoc';
 import { broughtBy, goesTo, paysTo } from './freight';
 import { layoutIn } from './furnitureDoc';
 import { hash53 } from './hash53';
+import { hearBooksOf, tellOfBooksIn } from './booksTold';
 import { leastOre, lessOre, moreOre, noOre, oreTotal } from './ore';
 import { BAYS, RACK, asBay, bayOf, bayPlace } from './racks';
 import type { Place as Spot } from './racks';
@@ -398,10 +399,12 @@ function put({ doc: before }: Side, { room, doc }: Side, yard: Yard, { at, as, r
   // (Where somebody filled the last bay meanwhile it is on top of the rack: racks.ts settleBays.)
   const rack = [...all, ...some].find(({ free }) => free.length > 0) ?? [...all, ...some][0];
   const no = rack.free[0] ?? BAYS.length;
-  // 🧶 (What is on rolls of fabric goes along.)
+  // 🧶 (What is on rolls of fabric goes along, 📖 and what is in books.)
   hearRollsOf(before);
+  hearBooksOf(before);
   doc.transact(() => {
     tellOfRollsIn(doc, has);
+    tellOfBooksIn(doc, has);
     const gets = pays ? leastOre(pays.ore, has) : noOre();
     noteBack(label, doc);
     cratesOf(doc).set(`crate:${as}`, label);

@@ -20,6 +20,8 @@ import { carriedNow, isNothing, leaveIn, leaveThings, takeAgain, tendLeft, type 
 import type { Held } from "./arms";
 import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
+import { helpsWords } from "./books";
+import { ReadingBar } from "./readingBar";
 import { packLook, type PackLook } from "./backpack";
 import { worn } from "./closetHere";
 import type { Garment } from "./garment";
@@ -8042,6 +8044,8 @@ interface PlayerEntry {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
   yarn?: MadeKind;
+  /** 📖 It is reading that, a book (readingHere.ts). */
+  reads?: true;
   /** 🧱 Or so many metal blocks (blocksHere.ts). */
   blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
@@ -8054,6 +8058,8 @@ interface PlayerEntry {
 
 /** ✋ What the player picks up and sets down (armsUI.ts), once there is a room to do it in. */
 let arms: ArmsUI | null = null;
+/** 📖 The book that the player has in their paws, if any. */
+let reading: ReadingBar | null = null;
 
 /** 🎒 What there is to see of the player's pack: nothing while the clone vat has our fox, on
  *  the room's other pages either. */
@@ -8206,7 +8212,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
-    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: arms.blocks } : {}),
+    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn, ...(arms.reads ? { reads: true as const } : {}) } : arms?.blocks ? { blocks: arms.blocks } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
     ...(suitSeen ? { suit: suitSeen } : {}),
@@ -16152,7 +16158,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit, radio: radioOf(found.pub) } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.reads ? { reads: found.reads } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit, radio: radioOf(found.pub) } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
@@ -16171,6 +16177,12 @@ async function init() {
   });
   world.onPickUp = (id) => arms?.pick(id);
   world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);
+  reading = new ReadingBar({
+    free: () => arms !== null && !arms.up && hasEntered && !isDeviceFocusActive() && !roomEdit.isEditModeActive() && !isExteriorActive(),
+    at: () => world.getPlayer().getPosition(),
+    pawsFree: () => hasEntered && !isDeviceFocusActive(),
+    done: (book) => tellNews([{ says: `📖 You have read “${book.title}”. ${helpsWords(book)}` }]),
+  });
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and
@@ -17428,6 +17440,7 @@ function animate() {
   if (world) {
     world.update(deltaTime, inputManager);
     arms?.update();
+    reading?.update();
   }
 
   // 🪨 The rocks with ore in them, while this ship is among them or close.

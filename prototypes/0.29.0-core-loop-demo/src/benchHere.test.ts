@@ -31,7 +31,7 @@ import { HANDS_ON_MS, addMaterialsTo, anyMaterials, buildStatusText, jobIdOf, no
 import { addMaterials, bindModuleBuildDoc, boxesInWork, makeBuilds, readRoomBuilds, startRobot } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal } from './ore';
-import { inArms } from './orePack';
+import { inArms, stowAll, withPack } from './orePack';
 import { ROBOT } from './recipes';
 import { bindRobotDoc, leaveDockEmpty, robotsAt, tendRobots, writeRobotConfig } from './robotDoc';
 import { piecesFor } from './skills';
@@ -633,6 +633,28 @@ describe('at the bench’s panel', () => {
     endMake(own.record, beside);
     bench.tend(clock);
     expect(words(bench)).toContain('A workbench is in its box beside the bench');
+  });
+
+  it('📖 makes paper there, and binds pages, out of the player\'s pack', async () => {
+    const bench = at(() => false);
+    expect(words(bench)).toContain('PAPER AND BOOKS');
+    expect(words(bench)).not.toContain('Cotton grows');
+    await bench.panel.press('group:book');
+    expect(words(bench)).toContain('You have 0 cotton, and 0 stacks of paper. Cotton grows on a plant rack.');
+    expect(words(bench)).not.toContain('building materials');
+    await withPack(() => stowAll({ cotton: 3 }));
+    await bench.panel.press('paper:2');
+    expect(words(bench)).toMatch(/✅ 4 stacks of paper are in your pack\. .* You have 1 cotton, and 4 stacks of paper\./);
+    await bench.panel.press('group:bench');
+    await bench.panel.press('group:book');
+    expect(words(bench)).not.toContain('✅');
+    // Whoever is making something there can still do that.
+    addMaterials(NEEDS);
+    const mine = at();
+    await mine.panel.press('make:workbench');
+    expect([words(mine).includes('YOU ARE MAKING'), words(mine).includes('MAKE 2')]).toEqual([true, true]);
+    // A WORKSHOP makes none.
+    expect(workingAt({ itemId: 'other', kind: 'workshop', editsRoom: edits, find: beside, blocked: () => null }, () => clock).panel.html()).not.toContain('PAPER');
   });
 
   it('calls it off at the second press, and lends a hand to others', async () => {

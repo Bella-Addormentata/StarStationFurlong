@@ -14,7 +14,7 @@
  * this room comes back from here, and it says where else something of theirs waits (leftBehind.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
- * 📈 The player's skills are on it, too (skills.ts).
+ * 📈 The player's skills are on it, too (skills.ts), 📖 and the books in their pack, to read them (readingHere.ts).
  * What it says is pinned by packApp.test.ts.
  */
 
@@ -46,7 +46,7 @@ import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
-import { listed, noOre, oreList, oreName, oreTotal, rollsIn, spoolsIn, upper, kindsIn, type MadeKind } from './ore';
+import { isMade, listed, noOre, oreList, oreName, oreTotal, printsIn, rollsIn, spoolsIn, upper, kindsIn, type MadeKind } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
@@ -58,11 +58,16 @@ import { BAYS } from './racks';
 import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { layDown, layOutRoll, unravel } from './pilesHere';
+import { isBook, type BookKind } from './bookKinds';
+import { levelsWords, nameOfSkill, type Book } from './books';
+import { hasRead, twiceAt } from './booksRead';
+import { coverImage } from './coverPaint';
+import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
 import { isRoll } from './rollKinds';
 import { rollChip, rollRefusal } from './rollPanel';
 import { knitOn } from './rolls';
 import { givable, give } from './sacksHere';
-import { SKILLS, goodFor, levelOf, wayToNext } from './skills';
+import { SKILLS, goodFor, levelOf, wayToNext, type Skill } from './skills';
 import { piecesOf, type Pieces } from './skillsHere';
 import { inPaws, subscribePaws, takeInPaws } from './spoolHere';
 import { swapLines } from './swapPanel';
@@ -70,7 +75,7 @@ import { layOut, swaps } from './swapsHere';
 import type { Swap } from './swapsHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
 import { roomsShare } from './warehouseHere';
-import { isYarn, yarnInfo } from './yarn';
+import { yarnInfo } from './yarn';
 
 export interface PackPage {
   pack: OreCount;
@@ -117,8 +122,11 @@ export interface PackPage {
   /** 🧵 Their clothes, and the one that is in their arms in its box. */
   clothes: readonly Clothing[];
   hand: Garment | null;
-  /** 📈 How many pieces they made, of each skill. */
+  /** 📖 The books in their pack: how far they are with each, 0 to 1, and whether they have read that much of it before. */
+  books: readonly OwnBook[];
+  /** 📈 How many pieces they made, of each skill, 📖 and up to which level those count twice just now. */
   pieces: Pieces;
+  twice: Partial<Record<Skill, number>>;
   /** The player's key. */
   me: string;
   /** 🚀 Is it a company's, and may the player take something out of it? */
@@ -130,6 +138,16 @@ export interface PackPage {
   notGiven: string;
   noMat: string;
   refused: string;
+}
+
+export interface OwnBook {
+  kind: BookKind;
+  /** null: nobody here has told this game yet what is in it. */
+  book: Book | null;
+  part: number;
+  read: boolean;
+  /** They are at it. */
+  reads: boolean;
 }
 
 /** A box around all there is to one of them. */
@@ -214,6 +232,21 @@ function rollPart({ pack, paws, arms, ravels, lays }: PackPage): string {
     ]));
 }
 
+/** 📖 The books in their pack. A fox reads with nothing in its arms. */
+function booksPart({ books, arms, pack, paws }: PackPage): string {
+  if (books.length === 0) return '';
+  return panelTitle('📖 YOUR BOOKS') + books.map(({ kind, book, part, read, reads }) => {
+    const more = pack[kind] > 1 ? ` · ${pack[kind]} COPIES` : '';
+    if (!book) return panelLine(`A book${more}. Your game does not know yet what is in it.`);
+    const words = [
+      `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, `${nameOfSkill(book.skill)}, ${levelsWords(book)}`,
+      ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${Math.floor(100 * part)}%</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [`${Math.floor(100 * part)}% read`] : []),
+    ].map((line) => panelLine(line)).join('');
+    return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
+      arms ? '' : panelChips([reads ? panelChip('SHUT IT', 'shut:') : panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
+  }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '');
+}
+
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
 function givePart({ pack, people, to, amount, gives, left, notGiven, swaps: on }: PackPage): string {
   if (oreTotal(pack) === 0 || people.length === 0) return '';
@@ -247,9 +280,10 @@ function armsPart(arms: Held | null): string {
 }
 
 /** 📈 What they are good at, and how far on the way to the next level. */
-const skillsPart = ({ pieces }: PackPage): string => panelTitle('📈 YOUR SKILLS') + SKILLS.map(({ skill, name, icon }) => {
+const skillsPart = ({ pieces, twice }: PackPage): string => panelTitle('📈 YOUR SKILLS') + SKILLS.map(({ skill, name, icon }) => {
   const level = levelOf(pieces[skill]);
-  return panelBar(`${icon} ${name}`, `${level}`, wayToNext(pieces[skill]), '#d4a84b') + panelLine(goodFor(skill, level));
+  return panelBar(`${icon} ${name}`, `${level}`, wayToNext(pieces[skill]), '#d4a84b') + panelLine(goodFor(skill, level))
+    + (twice[skill] === undefined ? '' : panelLine(`📖 You have read a book on it: what you make counts twice up to level ${twice[skill]}.`, 'color:#2fe6a0;'));
 }).join('');
 
 export function packPageHtml(page: PackPage): string {
@@ -266,9 +300,10 @@ export function packPageHtml(page: PackPage): string {
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
-    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
+    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0 && !isBook(kind)).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
     yarnPart(page),
     rollPart(page),
+    booksPart(page),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
     ...page.waits.map((one) => waitCard(one, page)),
@@ -357,6 +392,13 @@ function waitElsewhere(): string[] {
   });
 }
 
+function ownBooks(): OwnBook[] {
+  return printsIn(readPack()).filter(isBook).map((kind) => {
+    const { book, part, reads } = bookOf(kind);
+    return { kind, book, part, reads, read: book !== null && hasRead(book) };
+  });
+}
+
 function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
@@ -364,7 +406,8 @@ function page(): PackPage {
     pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
+    pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
 
@@ -372,7 +415,12 @@ async function press(what: string): Promise<void> {
   const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
   const wasRavels = ravels;
   refused = notGiven = noMat = ravels = '';
-  if (verb === 'hold') takeInPaws(isYarn(of) || isRoll(of) ? of : null);
+  if (verb === 'hold') takeInPaws(isMade(of) ? of : null);
+  else if (verb === 'read' && isBook(of)) {
+    readBook(of);
+    deps.done('📖 Your fox reads it for as long as it stands or sits still.');
+  }
+  else if (verb === 'shut') shutBook();
   else if (verb === 'ravel' && wasRavels !== of) ravels = of;
   else if ((verb === 'lay' || verb === 'rug' || verb === 'ravel') && isRoll(of)) {
     if (verb === 'rug' && !deps.laysRugs()) return;
@@ -443,6 +491,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string |
   // (Nor does a phone that is put away forget which page it was on.)
   keepPackAppUp = () => { if (host.classList.contains('active') && phoneIsUp()) show!(); };
   subscribePaws(() => keepPackAppUp());
+  subscribeReading(() => keepPackAppUp());
   subscribeCrates(() => keepPackAppUp());
 }
 
