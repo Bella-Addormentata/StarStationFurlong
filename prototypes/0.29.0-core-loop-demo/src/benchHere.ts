@@ -116,7 +116,7 @@ export function putMaterials(box: Pick<Crate, 'id' | 'label'>, needs: Materials,
   return !legs ? 'lacks' : moveInto(box, legs, asCargo(needs), also) ? null : 'unsaved';
 }
 /** 🏬 The racks that some of these are in hear of it. */
-function tookOut(legs: readonly Leg[]): void {
+export function tookOut(legs: readonly Leg[]): void {
   for (const { id, what } of legs) {
     const bay = bayWith(id);
     if (bay) noteAtRack(bay, { did: 'out', crate: id, what });
