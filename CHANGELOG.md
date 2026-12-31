@@ -9,7 +9,7 @@ frozen under their original version prefix (e.g. the pre-0.5.0 game is preserved
 
 ## Unreleased
 
-- **🧠 Release builds give the frontend's type check 4 GB on every runner ([#PRNUM](https://github.com/Bella-Addormentata/StarStationFurlong/pull/PRNUM)).** `npm run build` starts with `tsc`, which now needs about 2.8 GB; the macOS runner's default Node heap is about 2 GB, so v0.64.0's first release run lost its macOS app to "JavaScript heap out of memory" while Linux and Windows built. The release workflow's frontend step now sets `NODE_OPTIONS=--max-old-space-size=4096`.
+- **🧠 Release builds give the frontend's type check 4 GB on every runner ([#637](https://github.com/Bella-Addormentata/StarStationFurlong/pull/637)).** `npm run build` starts with `tsc`, which now needs about 2.8 GB; the macOS runner's default Node heap is about 2 GB, so v0.64.0's first release run lost its macOS app to "JavaScript heap out of memory" while Linux and Windows built. The release workflow's frontend step now sets `NODE_OPTIONS=--max-old-space-size=4096`.
 
 ## v0.64.0 — 2026-12-31
 
