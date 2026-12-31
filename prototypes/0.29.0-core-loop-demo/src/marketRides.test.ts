@@ -7,7 +7,9 @@ import {
   OVER, asLift, asRide, askedFor, flightFrom, isFor, isPicked, isSameFare, liftIn, liftsIn, offersFor, rideIn, ridesIn, stopAt,
   type Lift, type LiftTerms, type Ride, type RideTerms,
 } from './marketRides';
-import { orbitForSlot } from './orbits';
+import { orbitForSlot, setStationTrimResolver } from './orbits';
+import { planRecordHop } from './stationDirectory';
+import type { StationMove, StationRecord } from './stations';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -22,7 +24,7 @@ const entry = (about: Record<string, unknown>, head: Record<string, unknown> = {
 const rideEntry = (over: Partial<RideTerms> = {}, head: Record<string, unknown> = {}): Signed => entry(rideIn({ ...terms, ...over }), head);
 const ride = (over: Partial<RideTerms> = {}, head: Record<string, unknown> = {}): Ride => asRide(rideEntry(over, head))!;
 const offer = (of: Ride, over: Partial<LiftTerms> = {}): LiftTerms =>
-  ({ rider: of.who, ride: of.entry.id, from: of.from.at, to: of.to.at, fare: { kind: 'iron', units: 10 }, ship: { room: 'ship', name: 'The Bee' }, mins: 6, comes: false, ...over });
+  ({ rider: of.who, ride: of.entry.id, from: of.from.at, to: of.to.at, fare: { kind: 'iron', units: 10 }, ship: { room: 'ship', name: 'The Bee' }, mins: 6, comes: 0, ...over });
 const liftEntry = (of: Ride, over: Partial<LiftTerms> = {}, head: Record<string, unknown> = {}): Signed => entry(liftIn(offer(of, over)), { seller: BEN, name: 'Ben', ...head });
 const lift = (of: Ride, over: Partial<LiftTerms> = {}, head: Record<string, unknown> = {}): Lift => asLift(liftEntry(of, over, head))!;
 const nobody = (): boolean => false;
@@ -73,9 +75,32 @@ describe('a request for a ride', () => {
   });
 
   it('is made of the station as the player\'s game has it', () => {
+    const hub: StationRecord = { id: 'station:hub', welcomeRoomId: 'hub-hall', name: ' Hub\n', planetId: PLANET, orbitSlot: 0 };
     const orbit = { radiusKm: 7_000, phase0: 2 };
-    expect(stopAt({ welcomeRoomId: 'hub-hall', name: ' Hub\n', orbitSlot: 0 })).toEqual(HUB);
-    expect(stopAt({ welcomeRoomId: 'hub-hall', name: 'Hub', orbitSlot: 0, orbit: { ...orbit, x: 1 } as typeof orbit })).toEqual({ ...HUB, orbit });
+    expect(stopAt(hub, NOW)).toEqual(HUB);
+    expect(stopAt({ ...hub, orbit }, NOW)).toEqual({ ...HUB, orbit });
+    // Where its burns took it counts, however far round that is, unless no station could fly there.
+    let trim = { radiusKm: 6_900, phase0: 20 };
+    setStationTrimResolver(({ id }) => (id === hub.id ? trim : null));
+    const flown = stopAt(hub, NOW)!;
+    expect(flown).toEqual({ ...HUB, orbit: { radiusKm: 6_900, phase0: expect.closeTo(20 % (2 * Math.PI), 9) } });
+    expect(ride({ from: flown }).from).toEqual(flown);
+    const flight = flightFrom(PLANET, flown, MILL, NOW)!;
+    const mill = { ...hub, id: 'station:mill', welcomeRoomId: 'mill-hall', name: 'Mill', orbitSlot: 5 };
+    expect([flight.departAt, flight.fuelCost].map(Math.round)).toEqual([planRecordHop(hub, mill, NOW)!.departAt, planRecordHop(hub, mill, NOW)!.fuelCost].map(Math.round));
+    trim = { radiusKm: orbitForSlot(PLANET, 0).radiusKm, phase0: 1 };
+    expect(stopAt(hub, NOW)!.orbit).toEqual(trim);
+    trim = { radiusKm: 6_500, phase0: 0 };
+    expect(stopAt(hub, NOW)).toEqual(HUB);
+    setStationTrimResolver(null);
+  });
+
+  it('is not made of a station that moves, or will', () => {
+    const move = { stationId: 'x', welcomeRoomId: 'hub-hall', fromPlanetId: PLANET, fromSlot: 0, toPlanetId: 'planet-aris', toSlot: 2, departAt: NOW + 5, arriveAt: NOW + 9, mode: 'tug' } as StationMove;
+    const hub: StationRecord = { id: 'station:hub', welcomeRoomId: 'hub-hall', name: 'Hub', planetId: PLANET, orbitSlot: 0, move };
+    expect([0, 4, 5, 8, 9].map((after) => stopAt(hub, NOW + after) !== null)).toEqual([false, false, false, false, true]);
+    // (One that goes nowhere only holds it where it is.)
+    expect(stopAt({ ...hub, move: { ...move, toPlanetId: PLANET, toSlot: 0 } }, NOW)).toEqual(HUB);
   });
 });
 
@@ -84,7 +109,7 @@ describe('an offer', () => {
     const of = ride();
     const { entry: _, ...said } = lift(of);
     expect(said).toEqual({ ...offer(of), who: BEN, name: 'Ben' });
-    for (const over of [{ fare: null }, { comes: true }, { mins: 0 }]) expect(lift(of, over)).toMatchObject(over);
+    for (const over of [{ fare: null }, { comes: 2 }, { mins: 0 }]) expect(lift(of, over)).toMatchObject(over);
     expect(lift(of, { ship: { room: 'ship', name: `The\n${'x'.repeat(100)}` } }).ship.name).toHaveLength(64);
   });
 
@@ -95,7 +120,7 @@ describe('an offer', () => {
     const bad: Record<string, unknown>[] = [
       { rider: 'A' }, { rider: BEN }, { ride: 'x' }, { ride: 3 }, { from: '' }, { from: 'x'.repeat(201) }, { to: null }, { to: 7 }, { fare: null }, { fare: { kind: 'gold', units: 51 } },
       { ship: null }, { ship: { room: 'ship' } }, { ship: { ...ship, x: 1 } }, { ship: { ...ship, room: '' } }, { ship: { ...ship, name: 7 } }, { ship: { ...ship, name: 'x'.repeat(129) } },
-      { mins: -1 }, { mins: 1.5 }, { mins: 1_441 }, { mins: null }, { comes: 1 }, { comes: null }, { x: 1 },
+      { mins: -1 }, { mins: 1.5 }, { mins: 1_441 }, { mins: null }, { comes: true }, { comes: -1 }, { comes: undefined }, { x: 1 },
     ];
     for (const over of bad) expect([over, asLift(raw(over))]).toEqual([over, null]);
     for (const over of [{}, { mins: 1_440 }, { ship: { ...ship, name: 'x'.repeat(128) } }]) expect([over, !!asLift(raw(over))]).toEqual([over, true]);
@@ -120,7 +145,7 @@ describe('who goes with whom', () => {
     expect([isSameFare(null, null), isSameFare(null, ben.fare), isSameFare(ben.fare, { ...ben.fare! })]).toEqual([true, false, true]);
   });
 
-  it('is up to a driver around the same planet, until somebody comes for them', () => {
+  it('is up to a driver around the same planet, until somebody is picked', () => {
     const [ann, cyd] = [rideEntry(), rideEntry({}, { seller: CYD, name: 'Cyd', from: NOW + 1 })];
     const seen = (rides: Signed[], me = DEE, region = PLANET, friend: (key: string) => boolean = nobody): string[] => askedFor({ rides }, region, me, friend).map(({ name }) => name);
     expect(seen([ann, cyd])).toEqual(['Cyd', 'Ann']);
@@ -133,11 +158,7 @@ describe('who goes with whom', () => {
     for (const rides of [both, [...both].reverse()]) expect(askedFor({ rides }, PLANET, DEE, nobody).map(({ to }) => to.at)).toEqual(['docks']);
     const only = rideEntry({ friends: true });
     expect([seen([only]), seen([only], DEE, PLANET, (key) => key === ANN), seen([only], DEE, PLANET, (key) => key === CYD)]).toEqual([[], ['Ann'], []]);
-    const of = asRide(ann)!;
-    const ben = liftEntry(of);
-    const picks = { ...ann, ride: rideIn({ ...terms, picked: { who: BEN, lift: ben.id, fare: { kind: 'iron', units: 10 } } }).ride };
-    const comes = { ...ben, lift: liftIn(offer(of, { comes: true })).lift };
-    expect([seen([picks, ben]), seen([picks, comes]), seen([ann, comes])]).toEqual([['Ann'], [], ['Ann']]);
+    expect(seen([rideEntry({ picked: { who: BEN, lift: 'entry-of-ben', fare: null } }), cyd])).toEqual(['Cyd']);
   });
 
   it('is up to the rider: the last offer of each driver, the first come first, those of friends only if they said so', () => {

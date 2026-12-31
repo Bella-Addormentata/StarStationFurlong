@@ -21,18 +21,18 @@
 
 import { aboutOf, hasJust, headOf, isName, isOpen, playerName, type Board, type Head, type Signed } from './market';
 import { ORES, type OreKind } from './ore';
-import { isUsableOrbit } from './orbits';
+import { isUsableOrbit, orbitForSlot, stationOrbit } from './orbits';
 import { PACK_LIMIT } from './orePack';
 import { peerName } from './peerName';
 import { planRecordHop, type HopPlan } from './stationDirectory';
-import { MAX_ORBIT_SLOTS, PLANETS, planetById, type StationOrbit, type StationRecord } from './stations';
+import { MAX_ORBIT_SLOTS, PLANETS, planetById, stationInTransit, type StationOrbit, type StationRecord } from './stations';
 
 /** One end of a trip: a station, by its welcome room (its id is another one in every game), and where it flies. */
 export interface Stop {
   at: string;
   name: string;
   slot: number;
-  /** Its own orbit, if that isn't its slot's. */
+  /** The orbit that it flies by now, where that isn't its slot's. */
   orbit?: StationOrbit;
 }
 
@@ -80,8 +80,8 @@ export interface LiftTerms {
   ship: { room: string; name: string };
   /** In how many minutes they could be there, from when they said so on. */
   mins: number;
-  /** They were picked, and come. */
-  comes: boolean;
+  /** They were picked, and come: by which revision of the request that was. 0 for not yet. */
+  comes: number;
 }
 
 /** An offer, by a driver. */
@@ -107,9 +107,18 @@ const isWhole = (value: unknown, least: number, most: number): value is number =
 const stationName = (name: string): string => peerName(name, MAX_NAME, 'a station');
 const shipName = (name: string): string => peerName(name, MAX_NAME, 'a ship');
 
-/** The end of a trip that is this station. */
-export const stopAt = ({ welcomeRoomId, name, orbitSlot, orbit }: Pick<StationRecord, 'welcomeRoomId' | 'name' | 'orbitSlot' | 'orbit'>): Stop =>
-  ({ at: welcomeRoomId, name: stationName(name), slot: orbitSlot, ...(orbit && { orbit: { radiusKm: orbit.radiusKm, phase0: orbit.phase0 } }) });
+/** The end of a trip that is this station; or null for one that is on its way to another orbit, or will be. (Who knows
+ *  where it is once a ship gets there.) */
+export function stopAt(station: StationRecord, now: number): Stop | null {
+  const { welcomeRoomId, name, planetId, orbitSlot, move } = station;
+  if (move && now < move.arriveAt && stationInTransit(station, move.departAt)) return null;
+  // (With what station keeping made of it, which another game may not have heard of.)
+  const { planet, radiusKm, phase0 } = stationOrbit(station);
+  const flown = { radiusKm, phase0 };
+  const { radiusKm: high, phase0: from } = orbitForSlot(planetId, orbitSlot);
+  const isItsSlots = (radiusKm === high && phase0 === from) || !isUsableOrbit(planet, flown);
+  return { at: welcomeRoomId, name: stationName(name), slot: orbitSlot, ...(!isItsSlots && { orbit: flown }) };
+}
 
 function asStop(value: unknown, region: string): Stop | null {
   const { orbit, ...stop } = Object(value) as Record<string, unknown>;
@@ -142,35 +151,45 @@ export const rideIn = ({ region, from, to, friends, picked }: RideTerms): Record
 });
 /** …of an offer… */
 export const liftIn = ({ rider, ride, from, to, fare, ship, mins, comes }: LiftTerms): Record<string, unknown> => ({
-  lift: { rider, ride, from, to, ...(fare && { fare }), ship: { room: ship.room, name: shipName(ship.name) }, mins, ...(comes && { comes }) },
+  lift: { rider, ride, from, to, ...(fare && { fare }), ship: { room: ship.room, name: shipName(ship.name) }, mins, comes },
 });
 /** …and of one that is over. */
 export const OVER = { ride: { ride: {} }, lift: { lift: {} } } as const;
 
 const HEAD = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'name'];
 
-/** The request in an entry, or null for none that is open, or that this version of the game can read. */
-export function asRide(entry: Signed): Ride | null {
-  if (!hasJust(entry, [...HEAD, 'ride']) || entry.v !== 1 || !isOpen(entry) || !isName(entry.name)) return null;
-  const { friends = false, picked: whose, ...trip } = Object(entry.ride) as Record<string, unknown>;
+/** What is said there of a request, or null for what is none. */
+export function rideOf({ ride }: Readonly<Record<string, unknown>>): RideTerms | null {
+  const { friends = false, picked: whose, ...trip } = Object(ride) as Record<string, unknown>;
   if (!hasJust(trip, ['region', 'from', 'to']) || !PLANETS.some(({ id }) => id === trip.region) || typeof friends !== 'boolean') return null;
   const region = trip.region as string;
   const [from, to, picked] = [asStop(trip.from, region), asStop(trip.to, region), asPicked(whose)];
-  if (!from || !to || from.at === to.at || picked === undefined || picked?.who === entry.seller) return null;
-  return { region, from, to, friends, picked, who: entry.seller, name: playerName(entry.name), entry: headOf(entry) };
+  return from && to && from.at !== to.at && picked !== undefined ? { region, from, to, friends, picked } : null;
 }
 
 /** …and an offer. */
-export function asLift(entry: Signed): Lift | null {
-  if (!hasJust(entry, [...HEAD, 'lift']) || entry.v !== 1 || !isOpen(entry) || !isName(entry.name)) return null;
-  const { fare: asked, comes = false, ...lift } = Object(entry.lift) as Record<string, unknown>;
+export function liftOf({ lift: said }: Readonly<Record<string, unknown>>): LiftTerms | null {
+  const { fare: asked, ...lift } = Object(said) as Record<string, unknown>;
   const fare = asFare(asked);
-  if (!hasJust(lift, ['rider', 'ride', 'from', 'to', 'ship', 'mins']) || fare === undefined || typeof comes !== 'boolean') return null;
-  const { rider, ride, from, to, ship, mins } = lift;
-  if (!isKey(rider) || rider === entry.seller || !isEntryId(ride) || !isRoom(from) || !isRoom(to) || !isWhole(mins, 0, MOST_MINS)) return null;
+  if (!hasJust(lift, ['rider', 'ride', 'from', 'to', 'ship', 'mins', 'comes']) || fare === undefined) return null;
+  const { rider, ride, from, to, ship, mins, comes } = lift;
+  if (!isKey(rider) || !isEntryId(ride) || !isRoom(from) || !isRoom(to) || !isWhole(mins, 0, MOST_MINS) || !isWhole(comes, 0, Number.MAX_SAFE_INTEGER)) return null;
   if (!hasJust(ship, ['room', 'name']) || !isRoom(ship.room) || !isLine(ship.name)) return null;
-  return { rider, ride, from, to, fare, ship: { room: ship.room, name: shipName(ship.name) }, mins, comes, who: entry.seller, name: playerName(entry.name), entry: headOf(entry) };
+  return { rider, ride, from, to, fare, ship: { room: ship.room, name: shipName(ship.name) }, mins, comes };
 }
+
+/** The request in an entry, or null for none that is open, or that this version of the game can read. (Nobody goes with
+ *  themselves.) */
+export function asRide(entry: Signed): Ride | null {
+  const terms = isReadable(entry, 'ride') ? rideOf(entry) : null;
+  return terms && terms.picked?.who !== entry.seller ? { ...terms, ...by(entry) } : null;
+}
+export function asLift(entry: Signed): Lift | null {
+  const terms = isReadable(entry, 'lift') ? liftOf(entry) : null;
+  return terms && terms.rider !== entry.seller ? { ...terms, ...by(entry) } : null;
+}
+const isReadable = (entry: Signed, kind: 'ride' | 'lift'): boolean => hasJust(entry, [...HEAD, kind]) && entry.v === 1 && isOpen(entry) && isName(entry.name);
+const by = (entry: Signed): Pick<Ride, 'who' | 'name' | 'entry'> => ({ who: entry.seller, name: playerName(entry.name as string), entry: headOf(entry) });
 
 // ── Who can go with whom ─────────────────────────────────────────────────────
 
@@ -196,15 +215,12 @@ function lastOfEach<T extends { who: string; entry: Head }>(all: readonly T[]): 
 export const ridesIn = (entries: readonly Signed[]): Ride[] => entries.flatMap((entry) => (aboutOf(entry) === 'ride' ? asRide(entry) ?? [] : []));
 export const liftsIn = (entries: readonly Signed[]): Lift[] => entries.flatMap((entry) => (aboutOf(entry) === 'lift' ? asLift(entry) ?? [] : []));
 
-/** …of these, the requests that a player around this planet can make an offer for, the newest first: nobody comes for
- *  them yet, and those who want a friend are friends of theirs. (Whoever was picked may not come after all, so it is
- *  one of these until they say that they do.) */
-export function askedFor(board: Pick<Board, 'rides'>, region: string, me: string, isFriend: (key: string) => boolean): Ride[] {
-  const coming = liftsIn(board.rides).filter(({ comes }) => comes);
-  return lastOfEach(ridesIn(board.rides))
-    .filter((ride) => ride.region === region && ride.who !== me && (!ride.friends || isFriend(ride.who)) && !coming.some((lift) => isPicked(lift, ride)))
+/** …of these, the requests that a player around this planet can make an offer for, the newest first: nobody was picked
+ *  for them yet, and those who want a friend are friends of theirs. */
+export const askedFor = (board: Pick<Board, 'rides'>, region: string, me: string, isFriend: (key: string) => boolean): Ride[] =>
+  lastOfEach(ridesIn(board.rides))
+    .filter((ride) => ride.region === region && ride.who !== me && !ride.picked && (!ride.friends || isFriend(ride.who)))
     .sort((one, other) => other.entry.from - one.entry.from || (one.who < other.who ? -1 : 1));
-}
 
 /** …and the offers for this one that are left, in the order in which they came: those of friends only, if they want
  *  it so. */

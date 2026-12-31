@@ -2,7 +2,8 @@
 // a game of their own, and they hear of each other through the market's board.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { asLift, liftIn, rideIn, type LiftTerms } from './marketRides';
+import type { Signed } from './market';
+import { OVER, asLift, liftIn, rideIn, ridesIn, type LiftTerms, type Ride } from './marketRides';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { DOCKS, HUB, MILL, PLANET, Player, hear, iron, round, trip } from './rideTestKit';
 
@@ -41,6 +42,15 @@ async function together(): Promise<void> {
   await round(all);
   expect([ann.driver(), ben.rider()]).toEqual(['Ben', ann.key]);
 }
+/** So many seconds, in which nobody's computer sleeps. */
+async function live(players: Player[], seconds: number): Promise<string[]> {
+  const news: string[] = [];
+  for (let i = 0; i < seconds; i += 10) {
+    news.push(...(await round(players)));
+    await pass(7_000);
+  }
+  return news;
+}
 const entries = (one: Player): number => one.game.entries.size;
 
 describe('🚕 a ride', () => {
@@ -56,7 +66,7 @@ describe('🚕 a ride', () => {
     await pass(1);
     expect(cyd.offer(ann, null)).toBeNull();
     expect(await round(all)).toEqual(['Ann: Ben offers', 'Ann: Cyd offers']);
-    expect(ann.offers()).toMatchObject([{ name: 'Ben', fare: iron(20), mins: 7, ship: { room: 'Ben-ship', name: 'The Ben' }, comes: false }, { name: 'Cyd', fare: null }]);
+    expect(ann.offers()).toMatchObject([{ name: 'Ben', fare: iron(20), mins: 7, ship: { room: 'Ben-ship', name: 'The Ben' }, comes: 0 }, { name: 'Cyd', fare: null }]);
     expect(ben.as(({ rides }) => rides.myOffers())).toMatchObject([{ rider: ann.key }]);
     expect(ann.pick(ben)).toBeNull();
     // (She may still think of it until his game has heard of it.)
@@ -108,33 +118,42 @@ describe('🚕 a ride', () => {
     expect(await round(all)).toEqual(['Ben: Ann picked them', 'Ann: Ben comes']);
   });
 
-  it('is there again if the driver who was picked doesn\'t answer, once their offer is over', async () => {
-    await asked(ben);
+  it('is there again if the driver who was picked doesn\'t answer, and so is any other offer but theirs', async () => {
+    await asked(ben, cyd);
     ben.as(() => ben.game.market.closeBoard());
     ann.pick(ben);
     const here = [ann, cyd];
     expect(await round(here)).toEqual([]);
-    await skip(9 * MINUTE + 30_000);
-    expect(await round(here)).toEqual([]);
-    await skip(MINUTE);
-    expect(await round(here)).toEqual([]);
-    await skip(MINUTE);
-    expect(await round(here)).toEqual(["Ann: Ben doesn't come"]);
-    expect([ann.ride()!.picked, cyd.sees().length]).toEqual([null, 1]);
+    expect(cyd.sees()).toEqual([]);
+    expect(await live(here, 100)).toEqual([]);
+    expect(await live(here, 40)).toEqual(["Ann: Ben doesn't come"]);
+    expect([ann.ride()!.picked, cyd.sees().length, ann.offers().map(({ name }) => name)]).toEqual([null, 1, ['Cyd']]);
     // It stands for an hour from then on, and he can still have it.
-    await skip(50 * MINUTE);
+    await skip(55 * MINUTE);
     await ben.as(() => ben.game.market.openBoard());
     expect(await round(all)).toEqual([]);
     expect(ben.offer(ann)).toBeNull();
     expect(await round(all)).toEqual(['Ann: Ben offers']);
   });
 
+  it('doesn\'t go by how long the rider\'s own computer was asleep', async () => {
+    await asked(ben);
+    ann.pick(ben);
+    await hear([ben, ann]);
+    ben.tend();
+    expect(ann.tend()).toEqual([]);
+    await skip(5 * MINUTE);
+    // (Ann's game looks before it hears of what Ben's said meanwhile.)
+    expect(ann.tend()).toEqual([]);
+    expect(await round(all)).toEqual(['Ann: Ben comes']);
+  });
+
   it('can still be had by the one who was picked a moment before their offer was over', async () => {
     await asked(ben);
     await skip(10 * MINUTE - 5_000);
-    expect(ann.pick(ben)).toBeNull();
+    expect([ben.as(({ rides }) => rides.myOffers().length), ann.pick(ben)]).toEqual([1, null]);
     await skip(10_000);
-    expect([ben.as(({ rides }) => rides.myOffers()), ann.offers()]).toEqual([[], []]);
+    expect(ben.as(({ rides }) => rides.myOffers())).toEqual([]);
     expect(await round(all)).toEqual(['Ben: Ann picked them', 'Ann: Ben comes']);
   });
 
@@ -146,12 +165,23 @@ describe('🚕 a ride', () => {
     expect(ben.rider()).toBeNull();
   });
 
+  it('waits for each driver who was picked as long as for the one before', async () => {
+    await asked(ben, cyd);
+    for (const one of [ben, cyd]) one.as(() => one.game.market.closeBoard());
+    ann.pick(ben);
+    expect(await live([ann], 100)).toEqual([]);
+    expect(ann.pick(cyd)).toBeNull();
+    expect(await live([ann], 100)).toEqual([]);
+    expect(await live([ann], 40)).toEqual(["Ann: Cyd doesn't come"]);
+  });
+
   it('ends by itself, for both, without a word', async () => {
     await together();
-    await skip(170 * MINUTE);
+    // (Two flights between the highest orbits, one after the other, with the waits for them.)
+    await skip(24 * 60 * MINUTE);
     expect(await round(all)).toEqual([]);
     expect([ann.driver(), ben.rider()]).toEqual(['Ben', ann.key]);
-    await skip(11 * MINUTE);
+    await skip(25 * 60 * MINUTE);
     expect(await round(all)).toEqual([]);
     expect([ann.ride(), ann.driver(), ben.rider()]).toEqual([null, null, null]);
     ann.ask();
@@ -203,6 +233,33 @@ describe('a driver', () => {
     ann.ask(trip(HUB, DOCKS));
     await round(all);
     expect([ben.sees().length, ben.offerFor(ride)]).toEqual([1, 'THAT REQUEST IS OVER.']);
+  });
+
+  it('makes an offer that others can read, or none, and then what they offered before still holds', async () => {
+    await asked(ben);
+    expect(ben.offer(ann, iron(20), 6.5)).toBe('THAT CANNOT BE OFFERED.');
+    expect(ben.offer(ann, iron(51))).toBe('THAT CANNOT BE OFFERED.');
+    await round(all);
+    expect(ann.offers()).toMatchObject([{ fare: iron(10), mins: 6 }]);
+    expect(cyd.ask(trip(HUB, { ...MILL, slot: 16 }))).toBe('NO SHIP FLIES THERE.');
+    expect(cyd.ride()).toBeNull();
+  });
+
+  it('takes back by themselves what nobody picked, and it is gone without them after a while', async () => {
+    await asked(ben);
+    await skip(10 * MINUTE + 50_000);
+    await round(all);
+    expect(ann.offers()).toHaveLength(1);
+    await skip(15_000);
+    expect(await round(all)).toEqual([]);
+    expect(ann.offers()).toEqual([]);
+    cyd.offer(ann);
+    await round(all);
+    cyd.as(() => cyd.game.market.closeBoard());
+    await skip(29 * MINUTE);
+    expect(ann.offers()).toHaveLength(1);
+    await skip(MINUTE);
+    expect(ann.offers()).toEqual([]);
   });
 
   it('has no offer out for a request whose time is up', async () => {
@@ -261,6 +318,41 @@ describe('a driver', () => {
     await round(all);
     expect([ben.rider(), too.rider(), ann.ride()!.picked]).toEqual([null, null, null]);
   });
+
+  it('still comes where their other computer hears of that before it hears that they were picked', async () => {
+    const too = await Player.make('Ben', all, ben);
+    all = [...all, too];
+    await too.as(() => too.game.market.openBoard());
+    await asked(ben);
+    ann.pick(ben);
+    await hear([ann, ben]);
+    ben.tend();
+    // (The last thing that Ben's game said, and nothing else.)
+    too.game.hear(ben.game, ben.game.mail.get(too.game)!.length - 1);
+    await pass(1_000);
+    expect([too.rider(), too.tend(), too.rider()]).toEqual([ann.key, [], ann.key]);
+    expect(await round(all)).toEqual(['Ann: Ben comes']);
+    ann.as(({ rides }) => rides.takeBackRide());
+    await round(all);
+    expect([ben.rider(), too.rider()]).toEqual([null, null]);
+  });
+
+  it('is on the way no longer if the rider\'s other computer called it off, or picked somebody else at the same time', async () => {
+    const says = (state: string, about: (ride: Ride) => object) => ann.as(() => {
+      const ride = ann.ride()!;
+      ann.game.market.tellBoard(about(ride) as Record<string, unknown>, { last: { ...ride.entry, rev: ride.entry.rev - (state === 'open' ? 1 : 2) }, state });
+    });
+    await together();
+    says('open', (ride) => rideIn({ ...ride, picked: { ...ride.picked!, who: cyd.key } }));
+    await hear(all);
+    expect([ben.tend().map(({ what }) => what), ben.rider()]).toEqual([['off'], null]);
+    ann.as(({ rides }) => rides.takeBackRide());
+    await round(all);
+    await together();
+    says('back', () => OVER.ride);
+    await hear(all);
+    expect([ben.tend().map(({ what }) => what), ben.rider()]).toEqual([['off'], null]);
+  });
 });
 
 describe('who can go with whom', () => {
@@ -274,7 +366,7 @@ describe('who can go with whom', () => {
     ben.offer(ann);
     // Cyd's game may be another one that doesn't mind.
     const [ride] = ben.sees();
-    cyd.as(() => cyd.game.market.tellBoard(liftIn({ rider: ann.key, ride: ride.entry.id, from: HUB.at, to: MILL.at, fare: null, ship: { room: 's', name: 'S' }, mins: 1, comes: false })));
+    cyd.as(() => cyd.game.market.tellBoard(liftIn({ rider: ann.key, ride: ride.entry.id, from: HUB.at, to: MILL.at, fare: null, ship: { room: 's', name: 'S' }, mins: 1, comes: 0 })));
     expect(await round(all)).toEqual(['Ann: Ben offers']);
     expect(ann.offers().map(({ name }) => name)).toEqual(['Ben']);
   });
@@ -299,6 +391,34 @@ describe('who can go with whom', () => {
     expect([cyd.rider(), cyd.sees()]).toEqual([null, []]);
   });
 
+  it('is nobody whom they BLOCKed before they were picked, and the others still can', async () => {
+    await asked(ben);
+    cyd.ask();
+    await round(all);
+    ben.offer(cyd);
+    ben.blocks(ann);
+    ann.pick(ben);
+    expect((await round(all)).sort()).toEqual(["Ann: Ben doesn't come", 'Cyd: Ben offers']);
+    cyd.pick(ben);
+    await round(all);
+    expect([ben.rider(), cyd.driver()]).toEqual([cyd.key, 'Ben']);
+  });
+
+  it('is still whoever comes, if they are friends no longer', async () => {
+    ann.knows(ben);
+    ben.knows(ann);
+    ann.ask(trip(), true);
+    await round(all);
+    ben.offer(ann);
+    await round(all);
+    ann.pick(ben);
+    await round(all);
+    ann.knows(ben, false);
+    await skip(16_000);
+    expect(await round(all)).toEqual([]);
+    expect([ann.driver(), ann.offers()]).toEqual(['Ben', []]);
+  });
+
   it('is nobody who says what the other one didn\'t', async () => {
     await asked(ben);
     const [ride, lift] = [ann.ride()!, ann.offers()[0]];
@@ -316,7 +436,7 @@ describe('who can go with whom', () => {
     await asked(ben);
     ann.pick(ben);
     const [mine] = ben.as(({ rides }) => rides.myOffers());
-    ben.as(() => ben.game.market.tellBoard(liftIn({ ...mine, fare: iron(50), comes: true }), { last: mine.entry }));
+    ben.as(() => ben.game.market.tellBoard(liftIn({ ...mine, fare: iron(50), comes: 2 }), { last: mine.entry }));
     await hear(all);
     expect(ann.driver()).toBeNull();
     expect(ann.tend().map((news) => news.what)).toEqual(['gone']);
@@ -325,7 +445,7 @@ describe('who can go with whom', () => {
     ann.as(({ rides }) => rides.takeBackRide());
     ann.ask();
     await round(all);
-    const terms: LiftTerms = { rider: ann.key, ride: ann.ride()!.entry.id, from: HUB.at, to: MILL.at, fare: null, ship: { room: 's', name: 'S' }, mins: 1, comes: true };
+    const terms: LiftTerms = { rider: ann.key, ride: ann.ride()!.entry.id, from: HUB.at, to: MILL.at, fare: null, ship: { room: 's', name: 'S' }, mins: 1, comes: 1 };
     cyd.as(() => cyd.game.market.tellBoard(liftIn(terms)));
     await hear(all);
     expect([ann.driver(), ben.sees().length, ann.ride()!.picked]).toEqual([null, 1, null]);
@@ -334,10 +454,11 @@ describe('who can go with whom', () => {
 
 describe('clocks, and pages that are loaded again', () => {
   it('goes well with a clock that is some minutes off', async () => {
-    for (const [rider, driver] of [[5, 0], [0, 5], [25, 0], [0, 25]]) {
+    for (const [rider, driver] of [[5, 0], [0, 5], [18, 0], [0, 18]]) {
       [ann.game.ahead, ben.game.ahead] = [rider * MINUTE, driver * MINUTE];
       expect(ann.ask()).toBeNull();
       await round(all);
+      await skip(20 * MINUTE);
       expect(ben.offer(ann)).toBeNull();
       await round(all);
       expect([rider, driver, ann.pick(ben)]).toEqual([rider, driver, null]);
@@ -363,6 +484,20 @@ describe('clocks, and pages that are loaded again', () => {
     expect([ann.driver(), ben.rider()]).toEqual(['Ben', ann.key]);
   });
 
+  it('is still so where the rider\'s node has lost the board, until it hears of it again', async () => {
+    await together();
+    const eve = await Player.make('Eve');
+    ann.game.startAnew(eve.game);
+    ann.game.reload();
+    ann.as(({ rides }) => rides.forgetRidesForTest());
+    await ann.as(() => ann.game.market.openBoard());
+    expect(await live([ann], 150)).toEqual([]);
+    expect([ann.ride()!.picked!.who, ann.driver()]).toEqual([ben.key, null]);
+    ann.game.meet(ben.game);
+    await pass(1_000);
+    expect([ann.tend().map(({ what }) => what), ann.driver()]).toEqual([['comes'], 'Ben']);
+  });
+
   it('is one for each player: of two that were asked for at two computers the last', async () => {
     const too = await Player.make('Ann', all, ann);
     all = [...all, too];
@@ -374,6 +509,7 @@ describe('clocks, and pages that are loaded again', () => {
     expect([ann.ride()!.to, too.ride()!.to]).toEqual([DOCKS, DOCKS]);
     await round(all);
     expect([ann.ride()!.to, too.ride()!.to, ben.sees().map(({ to }) => to)]).toEqual([DOCKS, DOCKS, [DOCKS]]);
+    expect(ridesIn([...ben.game.entries.values()] as Signed[])).toHaveLength(1);
     ann.as(({ rides }) => rides.takeBackRide());
     await round(all);
     expect([ann.ride(), too.ride(), ben.sees()]).toEqual([null, null, []]);
