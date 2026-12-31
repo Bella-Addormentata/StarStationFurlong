@@ -278,6 +278,13 @@ export function boardView(now = Date.now()): Board | null {
   return s.shown.board;
 }
 
+/** …and the shares that players sell there who are BLOCKed. (The same offers can come to this game in another way:
+ *  sharesOutside.ts.) */
+export function sharesOfBlocked(now = Date.now()): Signed[] {
+  const blocked = new Set(listBlocked());
+  return session?.map && blocked.size ? look(session, now).shares.filter(({ seller }) => blocked.has(seller)) : [];
+}
+
 /** What the board has of these players' listings, each entry as it was signed, and checked: also ones
  *  that others have replaced. For the rooms that they are in (stallDoc.ts). */
 export const entriesBy = (sellers: ReadonlySet<string>): Signed[] => (session?.map ? entriesOf(session).filter(({ seller }) => sellers.has(seller)) : []);

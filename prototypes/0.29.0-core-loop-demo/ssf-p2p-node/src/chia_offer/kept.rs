@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::parts_desk::Trail;
+use super::splash::Ear;
 use super::{OfferSeen, ENDED_SECS};
 use crate::chia_publish::WalletLease;
 
@@ -83,6 +84,9 @@ pub struct Book {
     sought: Mutex<HashSet<Bytes32>>,
     /// …and the wallet's address, once that is done.
     searched: Mutex<Option<Bytes32>>,
+    /// Anybody's offers that came from outside of the game (splash.rs). This
+    /// run's memory only.
+    pub(super) ear: Ear,
 }
 
 impl Book {
@@ -315,7 +319,7 @@ mod tests {
         let book = Book::default();
         let none = || super::super::Goods { asset: None, amount: 1 };
         for n in 0..2 * MAX_SETTLED {
-            let terms = super::super::Terms { give: none(), want: none(), ends: 1, least: None };
+            let terms = super::super::Terms { give: none(), want: none(), ends: Some(1), least: None };
             book.settle(&OfferSeen { id: n.to_string(), word: super::super::OfferWord::Paid, moving: false, got: false, height: Some(1), terms, left: None, apart: None, parts: None, text: None });
             assert!(book.settled(&n.to_string()).is_some());
             assert!(book.settled.lock().unwrap().len() <= MAX_SETTLED);

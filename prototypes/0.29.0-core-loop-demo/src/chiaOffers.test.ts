@@ -49,6 +49,27 @@ describe('an answer of the node\'s about a trade', () => {
     for (const over of [{ coin: ID }, { after: 0 }, { coin: 7, after: 0 }, { coin: ID, after: -1 }]) expect([over, read({ op: 'take', ok: true, sent: { ...give, fee: 700, ...over } })?.sent]).toEqual([over, { ...give, fee: 700 }]);
   });
 
+  it('says of one that another wallet made that it has no end', () => {
+    const { ends: _, ...endless } = terms;
+    expect(read({ op: 'check', ok: true, offer: { id: ID, ...endless, fee: 600 } })?.offer).toEqual({ id: ID, give, want, ends: Infinity, own: false, fee: 600 });
+    expect(read({ op: 'look', ok: true, seen: [{ id: ID, word: 'open', ...endless }] })?.seen).toMatchObject([{ word: 'open', ends: Infinity }]);
+  });
+
+  it('says what there is of Splash, and what came in from it', () => {
+    const splash = { runs: true, peers: 0, hook: 'http://127.0.0.1:8080/api/splash', heard: 3, last: 1_700_000_000 };
+    expect(read({ op: 'splash', ok: true, splash })).toEqual({ ok: true, splash: { ...splash, last: 1_700_000_000_000 } });
+    expect(read({ op: 'show', ok: true, splash: { runs: false, heard: 0 } })).toEqual({ ok: true, splash: { runs: false, heard: 0 } });
+    expect(read({ op: 'splash', ok: true, splash: { runs: true, heard: 0, peers: 'x', hook: 7, last: -1 } })).toEqual({ ok: true, splash: { runs: true, heard: 0 } });
+    for (const odd of [7, null, {}, { runs: 'yes', heard: 0 }, { runs: true }, { runs: true, heard: -1 }]) expect([odd, read({ ok: true, splash: odd })]).toEqual([odd, { ok: true }]);
+    expect(read({ op: 'show', ok: false, why: 'nosplash', error: 'none' })).toEqual({ ok: false, why: 'nosplash', error: 'none' });
+    const { ends: _, ...endless } = terms;
+    const heard = [{ id: ID, ...terms, least: 1_000, text: 'partial1q', at: 1_600_000_000 }, { id: ID, ...endless, text: 'offer1q', at: 1_500_000_000 }];
+    expect(read({ op: 'heard', ok: true, outside: heard })).toEqual({
+      ok: true, outside: [{ id: ID, ...trade, least: 1_000, text: 'partial1q', at: 1_600_000_000_000 }, { id: ID, give, want, ends: Infinity, text: 'offer1q', at: 1_500_000_000_000 }],
+    });
+    for (const odd of ['x', [7], [{ ...heard[0], text: 7 }], [{ ...heard[0], at: 'x' }], [heard[1], { ...heard[0], ends: null }]]) expect(read({ ok: true, outside: odd })).toEqual({ ok: true });
+  });
+
   it('is left out where a part of it is something else, and never half read', () => {
     const odd = [{ id: 7 }, { give: undefined }, { want: { amount: -1 } }, { want: { amount: 1, asset: 7 } }, { give: { asset: ID, amount: 1.5 } }, { ends: 'now' }, { ends: null }];
     const bad: object[] = [

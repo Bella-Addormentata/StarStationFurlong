@@ -1712,6 +1712,233 @@ describe('a player who is blocked', () => {
   });
 });
 
+describe('outside of the game', () => {
+  /** A Splash program runs beside the nodes of these. */
+  const splash = (...who: Member[]): void => who.forEach(({ name }) => void chain.splashes.set(name, { port: 4000, peers: 1 }));
+  const shows = (one: Member, shares = 5, least?: number) => sure(one, (market) => market.sell(co, shares, EACH, 3, least, true));
+  const told = (one: Member) => one.as(({ market }) => market.deals().map(({ outside }) => outside === true));
+  const asked = (one: Member): string[] => chain.askedOf.flatMap(({ wallet, ask: is }) => (wallet === one.name && ['show', 'splash'].includes(is.op) ? [is.op] : []));
+  /** Zoe doesn't play. She buys it with another program, by its text alone. */
+  const zoeBuys = (text: string): boolean => {
+    const { give, want } = chain.offers.get(text)!;
+    return chain.trade('Zoe', { op: 'take', text, give, want, fee: 1e9 }).ok;
+  };
+  /** …and has shares of her own, out of Ben's. */
+  const zoeHas = async (shares: number): Promise<string> => {
+    const { asset } = ann.company(co)!.chia!;
+    chain.move(asset, 'Ben', 'Zoe', shares * 1_000);
+    chain.block();
+    return asset;
+  };
+  const outside = (one: Member) => here(one).filter(({ isOutside }) => isOutside);
+
+  it('somebody who does not play buys what the seller shows there', async () => {
+    splash(ann);
+    const [question, , isDone] = await shows(ann);
+    expect(question).toContain('and all that it does on Chia. Your Splash program tells others outside of the game, too: whoever hears of it there can buy with any wallet.');
+    expect([isDone, told(ann)]).toEqual([true, [true]]);
+    await live([], 2);
+    expect(chain.outside).toEqual([deals(ann)[0].text]);
+    expect(zoeBuys(chain.outside[0])).toBe(true);
+    await blocks([], 8);
+    await live([], 25);
+    expect([stand(ann), news(ann)]).toEqual([['sells 5: done'], ['📜 Somebody bought your 5 shares of Acme for 0.1 TXCH. The test coins are in your wallet.']]);
+    // …and it is told no more.
+    await skip(DAY);
+    await live([], 60);
+    expect(chain.outside).toHaveLength(1);
+  });
+
+  it('nobody hears of anything that the seller has not said so of', async () => {
+    splash(ann, ben);
+    await sells(ann);
+    await live([ann, ben], 130);
+    expect([chain.outside, asked(ann), told(ann)]).toEqual([[], [], [false]]);
+    // They can say so later, …
+    const move = await ask(ann, (market) => market.showOutside(market.deals()[0]));
+    expect(move).toMatchObject({ ask: 'Show 5 shares of Acme outside of the game as well? Your Splash program tells others outside of the game, too: whoever hears of it there can buy with any wallet. Once told, only taking the shares back ends it.' });
+    await live([], 3);
+    expect(chain.outside).toEqual([]);
+    await ann.as((move as { go: () => Promise<unknown> }).go);
+    await live([], 3 * 60);
+    expect([told(ann), chain.outside.length]).toEqual([[true], 2]);
+    // …also after their page was loaded again: it is told at once then, as nobody knows any more when it was the last time.
+    await ann.reload();
+    await live([], 2);
+    expect(chain.outside).toHaveLength(3);
+    // …and have it told no more.
+    ann.as(({ market }) => market.hideOutside(market.deals()[0]));
+    await live([], 5 * 60);
+    expect([told(ann), chain.outside.length]).toEqual([[false], 3]);
+    // Whoever heard of it can buy it all the same.
+    expect(zoeBuys(chain.outside[0])).toBe(true);
+  });
+
+  it('nobody hears of it any more once the seller takes it back, or its time is up', async () => {
+    splash(ann);
+    await shows(ann);
+    await shows(ann, 3);
+    await live([], 3);
+    expect(chain.outside).toHaveLength(2);
+    expect((await back(ann))[2]).toBe(true);
+    await live([], 3 * 60);
+    expect(chain.outside.slice(2)).toEqual([deals(ann).find(({ shares }) => shares === 5)!.text]);
+    // Taking it back came to nothing: they said that they want it back, so nobody is told until that is done.
+    chain.lose();
+    await skip(DAY);
+    await live([], 60);
+    expect(stand(ann)).toEqual(['sells 3: open', 'sells 5: open']);
+    const [three, five] = deals(ann);
+    expect(chain.outside.filter((text) => text === three.text)).toHaveLength(1);
+    const before = chain.outside.filter((text) => text === five.text).length;
+    await skip(2 * DAY);
+    await live([], 60);
+    expect(chain.outside.filter((text) => text === five.text)).toHaveLength(before);
+  });
+
+  it('what goes in parts goes to a wallet that knows such offers, and is told as long as some are left', async () => {
+    splash(ann);
+    expect((await shows(ann, 20, 5))[0]).toContain('whoever hears of it there can buy with a wallet that takes offers in parts. Once somebody has bought some,');
+    await live([], 2);
+    const [text] = chain.outside;
+    const { give, want } = chain.offers.get(text)!;
+    const buysTen = (): boolean => chain.trade('Zoe', { op: 'take', text, give: { ...give, amount: 10_000 }, want: { amount: want.amount / 2 }, fee: 1e9 }).ok;
+    expect(buysTen()).toBe(true);
+    await blocks([], 8);
+    await live([], 25);
+    expect(deals(ann)).toMatchObject([{ left: 10, outside: true }]);
+    const before = chain.outside.length;
+    await skip(30 * MINUTE);
+    await live([], 3);
+    expect(chain.outside.length).toBe(before + 1);
+    expect(await ask(ann, (market) => market.showOutside(market.deals()[0]))).toMatchObject({ ask: expect.stringMatching(/^Show 10 shares of Acme outside/) });
+    expect(buysTen()).toBe(true);
+    await blocks([], 8);
+    await live([], 25);
+    expect(stand(ann)).toEqual(['sells 20: done']);
+  });
+
+  it('others sell some as well, and the player buys them like those of the game', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    expect(outside(ben)).toEqual([]);
+    await live([ben], 3);
+    const [sale] = here(ben);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+    expect(sale).toMatchObject({ text, isOutside: true, who: '', until: Infinity, company: 'Acme' });
+    expect(await buys(ben)).toEqual(['Buy 5 shares of Acme for 0.08 TXCH? The network takes 0.0006 TXCH on top.', 'They are on their way to your wallet. That takes some minutes.', true]);
+    // (What is kept of it has an end, as that is written down.)
+    expect(deals(ben)[0].until).toBeCloseTo(Date.now() + 7 * DAY, -4);
+    await blocks([ben], 8);
+    await live([ben], 25);
+    expect([stand(ben), rows(ben)]).toEqual([['buys 5: done'], []]);
+    await ben.reload();
+    expect(stand(ben)).toEqual(['buys 5: done']);
+  });
+
+  it('others\' are not here where no Splash program runs, or whose shares they are is not known', async () => {
+    splash(dee);
+    const asset = await zoeHas(10);
+    chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    chain.sellOutside('Zoe', 'ab'.repeat(32), 5_000, 4 * EACH);
+    await live([ben, dee], 25);
+    expect([rows(ben), rows(dee)]).toEqual([[], []]);
+    await finds();
+    await live([dee], 3);
+    expect(rows(dee)).toEqual([[5, 4, '', true, true]]);
+  });
+
+  it('what is there no more is never on the screen, and what may be there again is looked at', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    const { give, want } = chain.offers.get(text)!;
+    expect(chain.trade('Cid', { op: 'take', text, give, want, fee: 1e9 }).ok).toBe(true);
+    chain.block();
+    const looks = (): number => chain.askedOf.filter(({ wallet, ask: is }) => wallet === 'Ben' && is.op === 'look').length;
+    for (let i = 0; i < 70; i += 1) {
+      expect(rows(ben)).toEqual([]);
+      await live([ben], 1);
+    }
+    // (Somebody is about to have it. That can still be undone.)
+    expect(looks()).toBe(2);
+    chain.undo();
+    chain.lose();
+    chain.block();
+    await live([ben], 61);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+  });
+
+  it('what a player of the game sells has their name, also where it comes in from there', async () => {
+    splash(ann, ben);
+    await shows(ann);
+    await live([ann, ben], 25);
+    expect(chain.outside).toHaveLength(1);
+    expect(rows(ben)).toEqual([[5, 5, 'Ann', true, true]]);
+    // …and whoever has BLOCKed them sees nothing of it.
+    ben.game.kept.set('ssf-chat-blocked', JSON.stringify([ann.key]));
+    expect(rows(ben)).toEqual([]);
+    await live([ben], 25);
+    expect(rows(ben)).toEqual([]);
+    ben.game.kept.set('ssf-chat-blocked', '[]');
+    expect(rows(ben)).toHaveLength(1);
+  });
+
+  it('is there, whatever somebody else says of it on the board', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    const eve = await player('Eve');
+    here(eve);
+    await live([ben, eve], 25);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+    // Eve says that these cost next to nothing. (That Ben has BLOCKed somebody makes no difference, as it isn't Eve.)
+    ben.game.kept.set('ssf-chat-blocked', JSON.stringify([ann.key]));
+    const { until } = here(ben)[0];
+    eve.as(() => eve.game.market.tellBoard(sharesIn({ co, company: 'Acme', code: 'ACME', asset, net: 'testnet11', shares: 5, price: 1e9, text, until: Date.now() + DAY }), { until: Math.min(until, Date.now() + DAY) }));
+    await live([ben, eve], 5);
+    expect(rows(ben)).toEqual([[5, 4, '', true, true]]);
+  });
+
+  it('is looked at by the node before it is on the screen, and nothing else is that nobody looks at', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    await sells(ann);
+    await sells(ann, 3);
+    const text = chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    const looked = (): string[] => [...new Set(chain.askedOf.flatMap(({ wallet, ask: is }) => (wallet === 'Ben' && is.op === 'look' ? is.offers : [])))];
+    const five = deals(ann).find(({ shares }) => shares === 5)!;
+    here(ann);
+    for (let i = 0; i < 25; i += 1) {
+      // Ben looks at one of the three.
+      ben.as(({ market }) => (ben.game.market.wantBoard(), market.lookInto(market.sharesNow().filter((sale) => sale.text === five.text))));
+      await live([ann], 1);
+      ben.game.meet(ann.game);
+    }
+    expect(looked().sort()).toEqual([five.text, text].sort());
+  });
+
+  it('the game hears of it all while the MARKET is open, and only then', async () => {
+    splash(ben);
+    const asset = await zoeHas(10);
+    const heard = (): number => chain.askedOf.filter(({ wallet, ask: is }) => wallet === 'Ben' && is.op === 'heard').length;
+    await live([], 60);
+    expect(heard()).toBe(0);
+    // (Also where nothing else is for sale.)
+    await live([ben], 41);
+    expect(heard()).toBe(3);
+    chain.sellOutside('Zoe', asset, 5_000, 4 * EACH);
+    await live([ben], 21);
+    expect(rows(ben)).toHaveLength(1);
+    const before = heard();
+    await live([], 60);
+    expect(heard()).toBe(before);
+    // The player's own Splash is asked nothing for that.
+    expect(asked(ben)).toEqual([]);
+  });
+});
+
 describe('a node on no test network', () => {
   it('has nothing for sale, and says that somebody has', async () => {
     await sells(ann);

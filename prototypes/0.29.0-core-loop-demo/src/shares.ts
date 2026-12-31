@@ -85,8 +85,8 @@ export interface SaleSeen {
 }
 
 /** Why nothing was done. `silent`: no word from the node itself. */
-export type SharesWhy = 'mainnet' | 'off' | 'empty' | 'busy' | 'short' | 'chain' | 'gone' | 'fewer' | 'other' | 'taken' | 'refused' | 'silent';
-export const WHYS: readonly SharesWhy[] = ['mainnet', 'off', 'empty', 'busy', 'short', 'chain', 'gone', 'fewer', 'other', 'taken', 'refused'];
+export type SharesWhy = 'mainnet' | 'off' | 'empty' | 'busy' | 'short' | 'chain' | 'gone' | 'fewer' | 'other' | 'taken' | 'nosplash' | 'refused' | 'silent';
+export const WHYS: readonly SharesWhy[] = ['mainnet', 'off', 'empty', 'busy', 'short', 'chain', 'gone', 'fewer', 'other', 'taken', 'nosplash', 'refused'];
 
 export interface SharesReply {
   ok: boolean;
