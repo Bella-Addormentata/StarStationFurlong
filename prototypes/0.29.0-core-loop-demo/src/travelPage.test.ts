@@ -97,8 +97,10 @@ describe('the ways into it', () => {
 
   it('has ASK FOR A RIDE open RIDES in PLANS, with that station', () => {
     const press = main.slice(main.indexOf('getElementById("travel-taxi-btn")'));
-    expect(press.slice(0, press.indexOf('\n  });'))).toMatch(/if \(!travelTo \|\| !travelShown\?\.taxi\) return;\s*rideTo = rideThere\(travelTarget\(travelTo\.roomId\), travelHereNow\(\)\) \?\? undefined;\s*if \(rideTo\) showPhoneView\("plans"\);\s*else showHint\(/);
-    expect(main).toMatch(/renderPlansApp\(view, rideTo\);\s*rideTo = undefined;/);
+    expect(press.slice(0, press.indexOf('\n  });'))).toMatch(/if \(!travelTo \|\| !travelShown\?\.taxi\) return;\s*const rideTo = rideThere\(travelTarget\(travelTo\.roomId\), travelHereNow\(\)\);\s*if \(rideTo\) \{\s*plansFor = \{ rideTo \};\s*showPhoneView\("plans"\);\s*\} else showHint\(/);
+    expect(main).toMatch(/renderPlansApp\(view, plansFor\);\s*plansFor = \{\};/);
+    // (SHOW IN PLANS is about a flight plan, whatever else is there.)
+    expect(main).toMatch(/button === "planned"\) \{\s*plansFor = \{ plan: true \};\s*return showPhoneView\("plans"\);/);
     // …which is looked after wherever the player is, and brought up to date while it is on screen.
     expect(main).toContain('initRides(ridesHereNow);');
     expect(main).toMatch(/keepPackAppUp\(\);\s*keepPlansAppUp\(\);/);

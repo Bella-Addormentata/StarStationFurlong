@@ -68,6 +68,17 @@ describe('where one can go', () => {
     expect(names(mill)).toEqual(['Hub', 'Docks']);
   });
 
+  it('is no ship or module that this computer has only seen, but one that somebody has told of', () => {
+    const hub = station('Hub', 1);
+    const seen = (roomId: string) => ({ roomId, name: roomId.toUpperCase(), seed: 'x', gates: { north: 1 }, lastSeen: NOW, doors: {} });
+    kept.set('ssf-station-atlas', JSON.stringify({ sloop: seen('sloop'), home: seen('home') }));
+    passes = new Set([...passes, 'sloop', 'home']);
+    expect(listStations().filter(({ derived }) => derived).map(({ name }) => name).sort()).toEqual(['HOME', 'SLOOP']);
+    expect(names(hub)).toEqual([]);
+    kept.set('ssf-planet-summary', JSON.stringify({ stations: { home: { welcomeRoomId: 'home', name: 'Kim’s home', planetId: DEFAULT_PLANET_ID, orbitSlot: 6, updatedAt: NOW } }, ships: {} }));
+    expect(names(hub)).toEqual(['HOME']);
+  });
+
   it('has no name that is only the id of a room', () => {
     expect(stopOf({ ...station('Hub', 1), name: 'Hub-hall' }, NOW)?.name).toBe('a station');
     expect(stopOf(station('Mill', 2), NOW)?.name).toBe('Mill');

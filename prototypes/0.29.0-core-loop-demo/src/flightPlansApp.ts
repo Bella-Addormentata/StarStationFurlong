@@ -161,12 +161,18 @@ function paintPlans(host: HTMLElement): void {
   }
 }
 
+/** What they open it for: a ride to this station (its welcome room), or a flight plan. */
+export interface PlansFor {
+  rideTo?: string;
+  plan?: true;
+}
+
 /** Show the phone's plans in `host` (the PLANS view, made active first), or RIDES for whoever is on one, or drives
- *  others. `whereTo`: they want a ride to this station, by its welcome room. */
-export function renderPlansApp(host: HTMLElement, whereTo?: string): void {
+ *  others: but not at a helm, which takes a plan from here. */
+export function renderPlansApp(host: HTMLElement, { rideTo, plan }: PlansFor = {}): void {
   notice = '';
   armedDelete = null;
-  tab = whereTo || usesRides() ? 'rides' : 'plans';
+  tab = rideTo || (!plan && !helmTakesPlans() && usesRides()) ? 'rides' : 'plans';
   if (wiredHost !== host) {
     wiredHost = host;
     wireButtonKeys(host);
@@ -175,7 +181,7 @@ export function renderPlansApp(host: HTMLElement, whereTo?: string): void {
   unsubscribe ??= onPlansChange(repaint);
   // A helm opening or closing, or loading a plan, changes the buttons.
   unsubscribeHelm ??= onHelmPlanLink(repaint);
-  paint(host, whereTo);
+  paint(host, rideTo);
 }
 
 /** Once a second (main.ts tendBuilds): others ask for rides and offer them all the time. */

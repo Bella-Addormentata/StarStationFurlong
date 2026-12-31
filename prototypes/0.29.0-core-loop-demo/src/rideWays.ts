@@ -9,7 +9,9 @@
  */
 
 import { flightFrom, stopAt, type Stop, type Trip } from './marketRides';
+import { stationHeard } from './planetSummary';
 import { givenName } from './playerHome';
+import { atlasComponent, readAtlas } from './stationAtlas';
 import { listStations as destinations, type HopPlan } from './stationDirectory';
 import { listStations, planetById, type StationRecord } from './stations';
 
@@ -29,14 +31,18 @@ export const stopOf = (station: StationRecord, now: number): Stop | null =>
 export const hasGate = ({ id }: Pick<StationRecord, 'id'>): boolean =>
   destinations().find((one) => one.id === id)?.berths?.some(({ access }) => access !== 'closed' && access !== 'reserved') ?? false;
 
+/** Is it a station that somebody has told of? (For any other module that this computer has seen, a ship, say, the list
+ *  makes one up, with an orbit where nothing is.) */
+const isPlace = ({ derived, welcomeRoomId }: StationRecord, now: number): boolean => !derived || stationHeard(atlasComponent(readAtlas(), welcomeRoomId), undefined, now) !== null;
+
 /** Where a player at this station can have themselves flown to, the lowest orbit first. */
 export function stopsFrom(here: StationRecord, now: number): Stop[] {
   const [from, region] = [stopOf(here, now), planetById(here.planetId).id];
   if (!from) return [];
   return listStations()
-    .filter((one) => one.welcomeRoomId !== here.welcomeRoomId && planetById(one.planetId).id === region && hasGate(one))
+    .filter((one) => planetById(one.planetId).id === region && hasGate(one) && isPlace(one, now))
     .flatMap((one) => stopOf(one, now) ?? [])
-    // (Between two on one orbit there is none.)
+    // (Between two on one orbit there is none, nor from a station to itself.)
     .filter((to) => flightFrom(region, from, to, now) !== null)
     .sort((one, other) => one.slot - other.slot || (one.at < other.at ? -1 : 1));
 }

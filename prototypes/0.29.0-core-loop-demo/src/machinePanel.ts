@@ -43,11 +43,13 @@ export interface LivePanel {
   html(): string;
   /** A button of it was pressed: `what` it is (panelButton). */
   press(what: string): void | Promise<void>;
+  /** The one that has the keys after that, if the one that was pressed is gone and it isn't to be the first. */
+  then?(): string;
 }
 
 /** Have an element show it, with its buttons. What it gives back brings that up to date,
  *  where there is something new to say. */
-export function showLive(host: HTMLElement, { html, press }: LivePanel): () => void {
+export function showLive(host: HTMLElement, { html, press, then }: LivePanel): () => void {
   let shown: string | null = null;
   const show = (): void => {
     const next = html();
@@ -58,7 +60,8 @@ export function showLive(host: HTMLElement, { html, press }: LivePanel): () => v
     // Who was on a button by the keyboard is on the new one, or on what is left.
     if (on === null) return;
     const buttons = [...host.querySelectorAll<HTMLElement>('[data-press]')];
-    (buttons.find((button) => button.getAttribute('data-press') === on) ?? buttons.at(0))?.focus({ preventScroll: true });
+    const isCalled = (what?: string) => (button: HTMLElement): boolean => button.getAttribute('data-press') === what;
+    (buttons.find(isCalled(on)) ?? buttons.find(isCalled(then?.())) ?? buttons.at(0))?.focus({ preventScroll: true });
   };
   host.addEventListener('click', async (e) => {
     e.stopPropagation();

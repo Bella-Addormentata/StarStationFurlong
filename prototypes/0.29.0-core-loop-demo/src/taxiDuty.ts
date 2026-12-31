@@ -19,13 +19,13 @@ const FARE_KEY = 'ssf-taxi-fare';
 const FIRST_FARE: Fare = { kind: 'iron', units: 10 };
 const storage = storageOf();
 
-/** Around which planet they are on duty, or ''. */
+/** Around which planet they are on duty, or '', and since when. */
 let around = '';
+let since = 0;
 export const dutyAround = (): string => around;
 
 export function goOnDuty(region: string): void {
-  around = region;
-  isNew = true;
+  [around, since] = [region, Date.now()];
   wantBoard();
 }
 
@@ -65,8 +65,6 @@ const QUIET_MS = 5 * 60_000;
 /** The requests that they have seen, and when they were last told of each player. */
 const told = new Set<string>();
 const heardOf = new Map<string, number>();
-/** They have just gone on duty: what is there already is before their eyes. */
-let isNew = true;
 
 let hasChanged = true;
 onBoardChange(() => { hasChanged = true; });
@@ -85,14 +83,14 @@ export function tendDuty(region: string | null, now = Date.now()): Ride[] {
   [hasChanged, lookedAt] = [false, now];
   const heard = requestsHere(around, now).filter(({ who, entry }) => !told.has(listingKey({ seller: who, id: entry.id })));
   heard.forEach(({ who, entry }) => told.add(listingKey({ seller: who, id: entry.id })));
-  const news = isNew ? [] : heard.filter(({ who }) => Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
+  // (What was there before they went on duty they have before their eyes.)
+  const news = heard.filter(({ who, entry }) => entry.from >= since && Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
   news.forEach(({ who }) => heardOf.set(who, now));
-  isNew = false;
   return news;
 }
 
 export function forgetDutyForTest(): void {
-  [around, isNew, hasChanged, lookedAt, fare] = ['', true, true, -Infinity, undefined];
+  [around, since, hasChanged, lookedAt, fare] = ['', 0, true, -Infinity, undefined];
   told.clear();
   heardOf.clear();
 }

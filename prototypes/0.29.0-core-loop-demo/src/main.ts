@@ -347,7 +347,7 @@ import { closeTvTheatre, openTvTheatre, setTvPictureOpener, setTvRemoteOpener, s
 import { irBlink, isAiming, startAiming, stopAiming } from "./irBlaster";
 import { isViewfinding, renderCameraApp, shootViewfinder, startViewfinder, stopViewfinder } from "./cameraApp";
 import { parseFlightPlan, planChatText, setPlanSharer, type FlightPlan } from "./flightPlan";
-import { holdPlanCardFocus, keepPlansAppUp, planChatCard, renderPlansApp, wirePlanCardKeys } from "./flightPlansApp";
+import { holdPlanCardFocus, keepPlansAppUp, planChatCard, renderPlansApp, wirePlanCardKeys, type PlansFor } from "./flightPlansApp";
 import { isPhoneDocked, setPhoneDockHost } from "./phoneDock";
 import { requestShot, servePendingShot, shotPending } from "./cameraShot";
 import { addShot } from "./filmRoll";
@@ -11966,8 +11966,8 @@ function setupSpacePhoneOverlay() {
     if (id === "plans") {
       const view = document.getElementById("phone-app-plans");
       if (view) {
-        renderPlansApp(view, rideTo);
-        rideTo = undefined;
+        renderPlansApp(view, plansFor);
+        plansFor = {};
         view.focus({ preventScroll: true });
       }
     }
@@ -12034,8 +12034,8 @@ function setupSpacePhoneOverlay() {
 
   // 🎁 Whom the PACK view opens on next, to give them something.
   let giveTo: string | null = null;
-  /** 🚕 The station that the player wants a ride to, as they come from the TRAVEL page (its welcome room). */
-  let rideTo: string | undefined;
+  /** 🧭 What the player opens PLANS for, as they come from the TRAVEL page: a flight plan, 🚕 or a ride there. */
+  let plansFor: PlansFor = {};
   // 📷 #319: what the CAMERA view opens on next (a shot just taken).
   let cameraOpen: { focusShot?: string; notice?: string } = {};
   /** The shutter: the next frame drawn, printed onto the roll, and the
@@ -12653,7 +12653,10 @@ function setupSpacePhoneOverlay() {
   };
   document.getElementById("travel-route-btn")?.addEventListener("click", (e) => {
     if (!travelTo || !freshTap(e.detail, performance.now(), travelChangedAt)) return;
-    if (travelShown?.ship?.button === "planned") return showPhoneView("plans");
+    if (travelShown?.ship?.button === "planned") {
+      plansFor = { plan: true };
+      return showPhoneView("plans");
+    }
     const isPlanned = planRoute(travelTarget(travelTo.roomId), travelHereNow());
     tendTravel();
     if (!isPlanned && travelShown?.ship?.button === "plan") {
@@ -12662,9 +12665,11 @@ function setupSpacePhoneOverlay() {
   });
   document.getElementById("travel-taxi-btn")?.addEventListener("click", () => {
     if (!travelTo || !travelShown?.taxi) return;
-    rideTo = rideThere(travelTarget(travelTo.roomId), travelHereNow()) ?? undefined;
-    if (rideTo) showPhoneView("plans");
-    else showHint("Your maps can't list that station with its gates now, so you can't ask for a ride there.", 7000);
+    const rideTo = rideThere(travelTarget(travelTo.roomId), travelHereNow());
+    if (rideTo) {
+      plansFor = { rideTo };
+      showPhoneView("plans");
+    } else showHint("Your maps can't list that station with its gates now, so you can't ask for a ride there.", 7000);
   });
   document.getElementById("travel-clone-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Fare, Lift, Ride, Stop } from './marketRides';
 import type { RideNews } from './ridesHere';
-import { OFF_LIFT, OFF_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type Drives, type RidesPage, type Wants } from './ridesPage';
+import { OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type Drives, type RidesPage, type Wants } from './ridesPage';
 
 const NOW = new Date(2027, 0, 15, 8, 0).getTime();
 const MINUTE = 60_000;
@@ -13,7 +13,7 @@ const iron = (units: number): Fare => ({ kind: 'iron', units });
 const ride = (over: Partial<Ride> = {}): Ride => ({ region: 'planet-sovereign', from: hub, to: mill, friends: false, picked: null, who: ANN, name: 'Ann <3', entry: { id: 'ride-1234567', rev: 1, from: NOW, until: NOW + 57 * MINUTE }, ...over });
 const lift = (over: Partial<Lift> = {}): Lift => ({ rider: ANN, ride: 'ride-1234567', from: 'hub', to: 'mill', fare: iron(10), ship: { room: 'ship', name: 'The <Ben>' }, mins: 6, comes: 0, who: BEN, name: 'Ben <b>', entry: { id: 'lift-1234567', rev: 1, from: NOW, until: NOW + 30 * MINUTE }, ...over });
 const wants = (over: Partial<Wants> = {}): Partial<RidesPage> => ({ wants: { from: hub, hasGate: true, stops: [mill, docks], to: null, friends: false, ride: null, picked: null, offers: [], ...over } });
-const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), setsFare: false, requests: [], more: 0, coming: null, ...over } });
+const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), setsFare: false, requests: [], more: 0, others: [], coming: null, ...over } });
 const page = (...over: Partial<RidesPage>[]): RidesPage => Object.assign({ now: NOW, region: 'planet-sovereign', board: '', refused: '', sure: '', isFriend: () => false, ...wants(), ...drives() }, ...over);
 
 const words = (...over: Partial<RidesPage>[]): string => ridesPageHtml(page(...over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -61,9 +61,13 @@ describe('for whoever wants a ride', () => {
     const on = wants({ ride: ride({ picked }), picked: lift({ comes: 2 }), offers: [lift()] });
     expect(half('GET A RIDE', on)).toMatch(/→ Mill Ben &lt;b&gt; comes for you with The &lt;Ben&gt;, there at about 08:06\. They ask for 10 iron ore\. ✓ WE ARE THERE CALL IT OFF$/);
     expect(half('GET A RIDE', wants({ ride: ride({ picked }), picked: lift({ comes: 2, mins: 0 }) }))).toContain(', and is at your station. They');
-    expect(buttons(on)).toEqual(['there:ride', OFF_RIDE]);
-    expect(buttons(on, { sure: OFF_RIDE })).toEqual(['there:ride', `yes:${OFF_RIDE}`, 'no']);
-    expect(words(on, { sure: OFF_RIDE })).toContain('YES, CALL IT OFF WITH BEN &lt;B&gt; NO');
+    expect(buttons(on)).toEqual([OVER_RIDE, OFF_RIDE]);
+    expect(buttons(on, { sure: OFF_RIDE })).toEqual([`yes:${OFF_RIDE}`, 'no']);
+    expect(words(on, { sure: OFF_RIDE })).toContain('Then you don’t go together after all. YES, CALL IT OFF WITH BEN &lt;B&gt; NO');
+    expect(buttons(on, { sure: OVER_RIDE })).toEqual([`yes:${OVER_RIDE}`, 'no']);
+    expect(words(on, { sure: OVER_RIDE })).toContain('Then your ride together is over, for both of you. YES, WE ARE THERE NO');
+    // (That is about the other ride.)
+    expect(buttons(on, { sure: OFF_LIFT })).toEqual([OVER_RIDE, OFF_RIDE]);
   });
 });
 
@@ -103,6 +107,15 @@ describe('for whoever drives', () => {
     expect(buttons(offered(null))).toEqual(expect.arrayContaining([key, mine]));
   });
 
+  it('has what else they offered, on duty or not', () => {
+    const away = { lift: lift(), ride: ride({ picked: { who: ANN, lift: 'lift-another', fare: null } }) };
+    expect(half('DRIVE OTHERS', on({ others: [away] }))).toMatch(/ELSE Nobody asks for a ride now\. You will hear of it\. Ann &lt;3 Hub &lt;1&gt; → Mill You offered to come for 10 iron ore\. They said yes to somebody else\. TAKE IT BACK$/);
+    expect(half('DRIVE OTHERS', drives({ others: [{ ...away, ride: ride() }] }))).toMatch(/take others along\. Ann &lt;3 Hub &lt;1&gt; → Mill You offered to come for 10 iron ore\. TAKE IT BACK$/);
+    expect(half('DRIVE OTHERS', drives({ others: [{ ...away, ride: ride({ picked: { who: BEN, lift: 'lift-1234567', fare: iron(10) } }) }] }))).toMatch(/for 10 iron ore\. TAKE IT BACK$/);
+    expect(words(drives({ others: [{ ...away, ride: null }] }))).toMatch(/^🚖 DRIVE OTHERS .* Somebody You offered to come for 10 iron ore\. TAKE IT BACK/);
+    expect(buttons(drives({ others: [away] }), wants({ stops: [] }))).toEqual([`unoffer:${liftKey(lift())}`]);
+  });
+
   it('can offer nothing from elsewhere', () => {
     const requests = [{ ride: ride(), offered: null, way: null }];
     expect(half('DRIVE OTHERS', on({ ship: null, requests }))).toMatch(/ ELSE Go aboard your ship to offer somebody a ride\. Ann &lt;3 Hub &lt;1&gt; → Mill$/);
@@ -118,8 +131,9 @@ describe('for whoever drives', () => {
     expect(half('DRIVE OTHERS', on({ coming: { ...coming, ride: null } }))).toContain('🚖 DRIVE OTHERS You come for them, for 10 iron ore. Fly there, dock');
     // (Whoever isn't on duty any more still comes.)
     expect(words(drives({ coming })).startsWith('🚖 DRIVE OTHERS Hub')).toBe(true);
-    expect(buttons(drives({ coming }), wants({ stops: [] }))).toEqual(['there:lift', OFF_LIFT]);
-    expect(buttons(drives({ coming }), wants({ stops: [] }), { sure: OFF_LIFT })).toEqual(['there:lift', `yes:${OFF_LIFT}`, 'no']);
+    expect(buttons(drives({ coming }), wants({ stops: [] }))).toEqual([OVER_LIFT, OFF_LIFT]);
+    expect(buttons(drives({ coming }), wants({ stops: [] }), { sure: OFF_LIFT })).toEqual([`yes:${OFF_LIFT}`, 'no']);
+    expect(buttons(drives({ coming }), wants({ stops: [] }), { sure: OVER_LIFT })).toEqual([`yes:${OVER_LIFT}`, 'no']);
   });
 
   it('asks for another fare', () => {
@@ -134,6 +148,7 @@ it('has only so many requests at once, and those first that their ship can do', 
   const names = (of: readonly Asked[]): string[] => of.map((one) => one.ride.name);
   const { requests, more } = requestsShown(all, ship, NOW);
   expect([names(requests), more]).toEqual([['2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '0', '1'], 2]);
+  expect(names(requestsShown(all.map((one, i) => (i === 8 ? { ...one, offered: lift() } : one)), ship, NOW).requests).slice(0, 3)).toEqual(['8', '2', '3']);
   expect(names(requestsShown(all, null, NOW).requests)).toEqual(names(all.slice(0, 12)));
   expect(requestsShown(all.slice(2, 3), ship, NOW)).toEqual({ requests: [all[2]], more: 0 });
 });

@@ -49,6 +49,9 @@ export interface Drives {
   requests: readonly Asked[];
   /** So many more there are. */
   more: number;
+  /** What else they offered, and for which request, if that is known: that one's rider said yes to somebody else, or the
+   *  player is off duty by now. */
+  others: readonly { lift: Lift; ride: Ride | null }[];
   /** Whom they come for, and what that one's request says now, if that is known. */
   coming: { lift: Lift; ride: Ride | null } | null;
 }
@@ -68,8 +71,8 @@ export interface RidesPage {
   board: string;
   /** Why nothing came of the last button, or ''. */
   refused: string;
-  /** What they have to say yes to: an offer that they want to pick (`liftKey`), or to call off the one ride or the
-   *  other; or ''. */
+  /** What they have to say yes to: an offer that they want to pick (`liftKey`), or that the ride that they asked for, or
+   *  the one that they drive, is off, or over; or ''. */
   sure: string;
   wants: Wants;
   drives: Drives;
@@ -80,18 +83,17 @@ export interface RidesPage {
 const MOST_SHOWN = 12;
 /** Can their ship do that from where it is? */
 const isDoable = ({ way }: Asked, ship: Drives['ship'], now: number): boolean => way !== null && ship !== null && minsThere(way, ship.tank, now) !== null;
-/** Those that it can do come first. */
+/** Those that they made an offer for come first, and then those that it can do. */
 export function requestsShown(all: readonly Asked[], ship: Drives['ship'], now: number): Pick<Drives, 'requests' | 'more'> {
-  const doable = new Set(all.filter((one) => isDoable(one, ship, now)));
-  const inOrder = [...doable, ...all.filter((one) => !doable.has(one))];
-  return { requests: inOrder.slice(0, MOST_SHOWN), more: Math.max(0, all.length - MOST_SHOWN) };
+  const place = (one: Asked): number => (one.offered ? 0 : isDoable(one, ship, now) ? 1 : 2);
+  return { requests: [...all].sort((one, other) => place(one) - place(other)).slice(0, MOST_SHOWN), more: Math.max(0, all.length - MOST_SHOWN) };
 }
 
 /** (As it was when they saw it: another fare makes it another one.) */
 export const liftKey = ({ who, entry }: Pick<Lift, 'who' | 'entry'>): string => `${listingKey({ seller: who, id: entry.id })}:${entry.rev}`;
 export const rideKey: (ride: Pick<Ride, 'who' | 'entry'>) => string = liftKey;
 /** What stands in `sure` for the ride that they asked for, and for the one that they drive. */
-export const [OFF_RIDE, OFF_LIFT] = ['off ride', 'off lift'];
+export const [OFF_RIDE, OFF_LIFT, OVER_RIDE, OVER_LIFT] = ['off ride', 'off lift', 'over ride', 'over lift'];
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
@@ -163,9 +165,15 @@ function offerCard(lift: Lift, { sure, isFriend }: RidesPage): string {
   ]);
 }
 
-/** Two buttons to be sure, in place of the one. */
-const callOff = (what: string, sure: string, who: string): string =>
-  (sure === what ? panelChips([panelChip(`YES, CALL IT OFF WITH ${esc(who.toUpperCase())}`, `yes:${what}`), panelChip('NO', 'no')]) : panelChips([panelChip('CALL IT OFF', what)]));
+/** The two ways in which a ride ends, each of them asked for twice: nobody can take that back. */
+function endings(over: string, off: string, sure: string, who: string): string[] {
+  if (sure !== over && sure !== off) return [panelButton('✓ WE ARE THERE', over), panelChips([panelChip('CALL IT OFF', off)])];
+  const yes = sure === over ? 'YES, WE ARE THERE' : `YES, CALL IT OFF WITH ${esc(who.toUpperCase())}`;
+  return [
+    panelLine(sure === over ? 'Then your ride together is over, for both of you.' : 'Then you don’t go together after all.', PANEL_BAD),
+    panelChips([panelChip(yes, `yes:${sure}`), panelChip('NO', 'no')]),
+  ];
+}
 
 function ridePart(ride: Ride, { picked, offers }: Wants, page: RidesPage): string[] {
   const { now, sure } = page;
@@ -174,8 +182,7 @@ function ridePart(ride: Ride, { picked, offers }: Wants, page: RidesPage): strin
     return [
       where,
       panelLine(`${esc(picked.name)} comes for you with ${shipOf(picked)}, ${thereWords(picked)}. They ask for ${fareWords(picked.fare)}.`, PANEL_GOOD),
-      panelButton('✓ WE ARE THERE', 'there:ride'),
-      callOff(OFF_RIDE, sure, picked.name),
+      ...endings(OVER_RIDE, OFF_RIDE, sure, picked.name),
     ];
   }
   if (ride.picked) {
@@ -231,9 +238,17 @@ function requestCard(asked: Asked, { drives: { ship, fare }, isFriend, now }: Ri
     ship?.at && !canCome && !(way && !isInTank(way, ship.tank)) ? panelLine('Your ship can’t get there from here within a day.', PANEL_BAD) : '',
     offered ? panelLine(`You offered to come for ${fareWords(offered.fare)}. They will say.`, PANEL_GOOD) : '',
     canCome && !isSame ? panelButton(`${offered ? 'OFFER IT' : 'OFFER TO COME'} FOR ${fareWords(fare).toUpperCase()}${offered ? ' INSTEAD' : ''}`, `offer:${key}`) : '',
-    offered ? panelChips([panelChip('TAKE IT BACK', `unoffer:${liftKey(offered)}`)]) : '',
+    offered ? takeBack(offered) : '',
   ]);
 }
+
+const takeBack = (lift: Lift): string => panelChips([panelChip('TAKE IT BACK', `unoffer:${liftKey(lift)}`)]);
+/** An offer that they made to somebody who isn't on the list of requests now. */
+const otherCard = ({ lift, ride }: Drives['others'][number]): string => card([
+  panelLine(ride ? `<b>${esc(ride.name)}</b><br>${route(ride.from, ride.to)}` : '<b>Somebody</b>', 'color:#f0c060;'),
+  panelLine(`You offered to come for ${fareWords(lift.fare)}.${ride?.picked && ride.picked.lift !== lift.entry.id ? ' They said yes to somebody else.' : ''}`),
+  takeBack(lift),
+]);
 
 function dutyPart(drives: Drives, page: RidesPage): string[] {
   const { ship, duty, requests, more, coming } = drives;
@@ -243,8 +258,7 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
     return [
       ride ? panelLine(route(ride.from, ride.to), 'color:#f0c060;') : '',
       panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
-      panelButton('✓ WE ARE THERE', 'there:lift'),
-      callOff(OFF_LIFT, page.sure, who),
+      ...endings(OVER_LIFT, OFF_LIFT, page.sure, who),
     ];
   }
   if (!duty) {
@@ -262,11 +276,11 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
   ];
 }
 
-const drivesHtml = (page: RidesPage): string[] => [panelTitle('🚖 DRIVE OTHERS'), ...dutyPart(page.drives, page)];
+const drivesHtml = (page: RidesPage): string[] => [panelTitle('🚖 DRIVE OTHERS'), ...dutyPart(page.drives, page), ...page.drives.others.map(otherCard)];
 
 export function ridesPageHtml(page: RidesPage): string {
   const { drives, wants, board, refused } = page;
-  const drivesFirst = !wants.ride && (!!drives.duty || !!drives.coming);
+  const drivesFirst = !wants.ride && (!!drives.duty || !!drives.coming || drives.others.length > 0);
   const [first, then] = drivesFirst ? [drivesHtml(page), wantsHtml(page)] : [wantsHtml(page), drivesHtml(page)];
   return [board && panelLine(esc(board)), says(esc(refused)), ...first, '<hr>', ...then].filter(Boolean).join('');
 }

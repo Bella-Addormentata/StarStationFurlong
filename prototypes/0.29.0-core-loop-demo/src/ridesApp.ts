@@ -16,9 +16,11 @@ import { boardState, boardWords, wantBoard } from './marketBoard';
 import type { Lift, Ride, Stop } from './marketRides';
 import { pressOnce } from './phoneKeys';
 import {
-  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestsHere, takeBackLift, takeBackRide, tendRides,
+  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides,
 } from './ridesHere';
-import { OFF_LIFT, OFF_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage } from './ridesPage';
+import {
+  OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
+} from './ridesPage';
 import { hasGate, minsThere, stopOf, stopsFrom, wayFor } from './rideWays';
 import type { StationRecord } from './stations';
 import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
@@ -75,6 +77,7 @@ function pageNow(now: number): RidesPage {
     },
     drives: {
       ship: mine, duty, fare: fareNow(), setsFare, ...requestsShown(asked, mine, now), coming: comingFor(now),
+      others: offers.filter((lift) => !asked.some(({ offered }) => offered === lift)).map((lift) => ({ lift, ride: requestOf(lift) })),
     },
   };
 }
@@ -107,6 +110,8 @@ function offer(key: string, now: number): string | null {
   return ship && typeof mins === 'number' ? offerLift(ride, { fare: fareNow(), ship: { room: ship.room, name: ship.name }, mins }) : 'YOUR SHIP CAN’T GET THERE FROM HERE NOW.';
 }
 
+const isEnding = (what: string): boolean => [OFF_RIDE, OFF_LIFT, OVER_RIDE, OVER_LIFT].includes(what);
+
 /** What a button does. Why that can't be, or null. */
 function does(what: string, about: string, now: number): string | null | void {
   switch (what) {
@@ -115,16 +120,9 @@ function does(what: string, about: string, now: number): string | null | void {
     case 'ask': return ask(now);
     case 'back': return takeBackRide();
     case 'pick': return pick(about, now);
-    case OFF_RIDE: case OFF_LIFT: sure = what; return;
+    case OFF_RIDE: case OFF_LIFT: case OVER_RIDE: case OVER_LIFT: sure = what; return;
     case 'no': sure = ''; return;
-    case 'yes':
-      if (about !== sure) return;
-      if (about === OFF_RIDE) takeBackRide();
-      else if (about === OFF_LIFT) endComing();
-      else return pick(about, now);
-      sure = '';
-      return;
-    case 'there': return endTogether(about === 'lift' ? 'driver' : 'rider');
+    case 'yes': return about === sure ? isSure(now) : null;
     case 'duty': return dutyAround() ? goOffDuty() : goOnDuty(here().region);
     case 'fares': setsFare = !setsFare; return;
     case 'fare': return setFare(nextFare(fareNow(), about));
@@ -132,8 +130,14 @@ function does(what: string, about: string, now: number): string | null | void {
     case 'unoffer': return myOffers(now).filter((lift) => liftKey(lift) === about).forEach(takeBackLift);
   }
 }
-function endComing(): void {
-  const coming = comingFor();
+/** …once they have said yes to it. */
+function isSure(now: number): string | null | void {
+  const what = sure;
+  if (!isEnding(what)) return pick(what, now);
+  sure = '';
+  if (what === OFF_RIDE) return takeBackRide();
+  if (what !== OFF_LIFT) return endTogether(what === OVER_LIFT ? 'driver' : 'rider');
+  const coming = comingFor(now);
   if (coming) takeBackLift(coming.lift);
 }
 
@@ -143,8 +147,10 @@ let buttons = { all: '', since: -Infinity };
 
 export function html(): string {
   const next = ridesPageHtml(pageNow(Date.now()));
-  const all = [...next.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what).join(' ');
-  if (all !== buttons.all) buttons = { all, since: performance.now() };
+  const all = [...next.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
+  if (all.join(' ') !== buttons.all) buttons = { all: all.join(' '), since: performance.now() };
+  // (What they were asked about is over by itself.)
+  if (!all.includes(`yes:${sure}`)) sure = '';
   return next;
 }
 
@@ -154,8 +160,12 @@ const isHarmless = (what: string): boolean => what === 'to' || what === 'friends
 export function press(pressed: string): void {
   const [what, ...about] = pressed.split(':');
   if (!isHarmless(what) && performance.now() - buttons.since < BANK_SETTLE_MS) return;
+  const before = sure;
   refused = does(what, about.join(':'), Date.now()) || '';
+  // Whoever goes by the keyboard is on the YES that has come in its place, or back on what they were asked about.
+  goesOn = sure ? `yes:${sure}` : what === 'no' ? (isEnding(before) ? before : `pick:${before}`) : '';
 }
+let goesOn = '';
 
 // ── On the phone ─────────────────────────────────────────────────────────────
 
@@ -167,6 +177,8 @@ export function ridesPart(whereTo?: string): HTMLElement {
   [refused, sure, setsFare] = ['', '', false];
   if (whereTo) to = whereTo;
   wantBoard();
+  // (Nor does the second click on what opened it press anything here.)
+  buttons.since = performance.now();
   if (host) {
     show();
     return host;
@@ -174,7 +186,7 @@ export function ridesPart(whereTo?: string): HTMLElement {
   host = document.createElement('div');
   host.className = 'rides';
   pressOnce(host);
-  show = showLive(host, { html, press });
+  show = showLive(host, { html, press, then: () => goesOn });
   return host;
 }
 
@@ -184,17 +196,32 @@ export function keepRidesUp(): void {
   show();
 }
 
-/** Do they ask for a ride now, or are they on duty, or come for somebody? Then that is what they open PLANS for. */
-export const usesRides = (now = Date.now()): boolean => dutyAround() !== '' || myRide(now) !== null || comingFor(now) !== null;
+/** Do they ask for a ride now, or are they on duty, or come for somebody, or offered to? Then that is what they open
+ *  PLANS for. */
+export const usesRides = (now = Date.now()): boolean => dutyAround() !== '' || myRide(now) !== null || comingFor(now) !== null || myOffers(now).length > 0;
+
+/** The station where their ship is, and what its tank holds, as they were aboard last: it waits for them there. Null
+ *  while it flies, or if they weren't in it yet. */
+let parked: { at: Stop; tank: number } | null = null;
+
+/** In how many minutes it could be there for that ride. */
+function minsNow(ride: Ride, now: number): number | null | undefined {
+  if (!parked) return undefined;
+  const way = wayFor(parked.at, ride, now);
+  return way && minsThere(way, parked.tank, now);
+}
 
 /** Once a second (main.ts tellWhatIsNew): what is new for them, in words. */
 export function ridesNews(now = Date.now()): string[] {
-  return [...tendRides(now).map(rideWords), ...tendDuty(here().ship ? here().region : null, now).map(askedWords)];
+  const { ship, station, region } = here();
+  const at = station && stopOf(station, now);
+  if (ship) parked = at && { at, tank: ship.tank };
+  return [...tendRides(now, (ride) => minsNow(ride, now)).map(rideWords), ...tendDuty(ship ? region : null, now).map(askedWords)];
 }
 
 export function forgetRidesPageForTest(): void {
   [to, friends, refused, sure, setsFare, host] = ['', false, '', '', false, null];
   buttons = { all: '', since: -Infinity };
-  isRead = false;
+  [isRead, parked, goesOn] = [false, null, ''];
   show = () => {};
 }
