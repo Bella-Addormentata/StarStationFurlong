@@ -19,6 +19,18 @@ describe('how a skill grows', () => {
     expect(learnt(548, 50, TOP)).toBe(550);
   });
 
+  it('📖 counts twice where a book was read for it, as far as that goes', () => {
+    const [two, end] = [[25, 45] as const, piecesFor(45)];
+    expect(learnt(piecesFor(25), 7, TOP, [two])).toBe(piecesFor(25) + 14);
+    // Up to there, and from there on, each piece is one.
+    expect(learnt(piecesFor(25) - 3, 5, TOP, [two])).toBe(piecesFor(25) + 4);
+    expect([learnt(end - 1, 1, TOP, [two]), learnt(end - 2, 1, TOP, [two]), learnt(end - 3, 3, TOP, [two]), learnt(end, 4, TOP, [two])]).toEqual([end, end, end + 1, end + 4]);
+    // One after the other, and never further than what they made teaches.
+    expect([piecesFor(25), piecesFor(50), learnt(0, 100, TOP, [[0, 25], [25, 50]])]).toEqual([45, 150, 150 + 100 - 23 - 53]);
+    expect([learnt(98, 5, METAL_TEACHES.beam, [two]), learnt(200, 5, METAL_TEACHES.beam, [two])]).toEqual([100, 200]);
+    for (let from = 0; from < 560; from++) expect(learnt(from, 9, TOP, [two])).toBeGreaterThanOrEqual(learnt(from, 9, TOP));
+  });
+
   it('gets to the top by the hardest things alone', () => {
     const best = (skill: string): string[] => BENCH_RECIPES.filter(({ makes, teaches }) => skillFor(makes) === skill && teaches === TOP).map(({ makes }) => makes);
     expect([best('assembly'), best('electronics'), Math.max(...[...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches))]).toEqual([['workshop', 'main-engine', 'airlock-hatch', 'helmet', 'life-pack', 'thruster-pack', 'electrolysis-full', 'scrubber-full', 'fuel-cell-full'], ['board'], TOP]);

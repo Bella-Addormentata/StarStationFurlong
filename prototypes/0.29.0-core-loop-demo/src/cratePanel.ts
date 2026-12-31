@@ -31,6 +31,8 @@ import type { Materials } from './moduleBuild';
 import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { isBook } from './bookKinds';
+import { coverImage } from './coverPaint';
 import { isRoll, type RollKind } from './rollKinds';
 import { pilePart, rollPicture } from './rollPanel';
 import { givenToYou } from './sacks';
@@ -181,8 +183,8 @@ export const quoted = (units: number, due: number, share: Share | undefined): st
 const chipsFor = (way: 'in' | 'out', parts: boolean, { crate, pack, amount, fits, rack }: MovingState): string[] => cargoIn(way === 'in' ? pack : crate.ore).filter(({ part }) => !!part === parts).flatMap((info) => {
   const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
   const due = way === 'in' && units > 0 ? rack?.due(info.kind, units) ?? 0 : 0;
-  // (🧶 Of a roll one sees best what it is by its knit.)
-  const [sign, picture] = [way === 'in' ? '+' : '−', isRoll(info.kind) ? rollPicture(info.kind) : ''];
+  // (🧶 Of a roll one sees best what it is by its knit, 📖 and of a book by its cover.)
+  const [sign, picture] = [way === 'in' ? '+' : '−', isRoll(info.kind) ? rollPicture(info.kind) : isBook(info.kind) ? coverImage(info.kind, 30) : ''];
   return units > 0 ? [panelChip(`${picture && '<span style="display:flex; align-items:center; gap:7px;">'}${picture}${sign} ${units} ${cargoName(info, units).toUpperCase()}${picture && '</span>'}${due > 0 ? ` (${due} FOR THE ROOM)` : ''}`, `${way}:${info.kind}${way === 'in' ? quoted(units, due, rack?.share) : ''}`, undefined, info.css)] : [];
 });
 

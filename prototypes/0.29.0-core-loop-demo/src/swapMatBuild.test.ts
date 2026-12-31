@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { LUMPS } from './backpack';
+import { PAPER } from './bookKinds';
+import { CARD, kindOfBook } from './books';
 import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
 import { KNITS } from './knitTestKit';
@@ -90,7 +92,7 @@ it('has lumps of what lies on either side, more the more that is, and none for n
   }
 });
 
-it('has a roll of fabric and a spool of yarn lie there as what they are, and not as lumps', () => {
+it('has a roll of fabric, a spool of yarn and a book lie there as what they are, and not as lumps', () => {
   const group = build();
   const [roll, yarn] = [rollOf(KNITS[1]), plain('rust')];
   showMat(group, on({ ...noOre(), [roll]: 1 }, { ...oreOf({ iron: 5 }), [yarn]: 45 }));
@@ -104,12 +106,17 @@ it('has a roll of fabric and a spool of yarn lie there as what they are, and not
   expect([front.count, shown(front).length]).toEqual([0, 3]);
   expect(shown(front).map(([, color]) => color)).toEqual(expect.arrayContaining(colorsOf(roll).slice(0, 2)));
   expect([back.count > 0, back.count + shown(back)[0][0], shown(back)[0][1]]).toEqual([true, LUMPS, yarnLook(yarn).color]);
+  // 📖 Leaves in a cover, and paper that has none.
+  const book = kindOfBook({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Racks', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
+  showMat(group, on({ ...noOre(), [book]: 1 }, { ...noOre(), [PAPER]: 2 }));
+  expect([front, back].map((heap) => [heap.count, shown(heap).map(([many]) => many)])).toEqual([[0, [1, 1]], [0, [1]]]);
+  expect(shown(front).map(([, color]) => color)).toContain(CARD.assembly);
   showMat(group, null);
   expect([...shown(front), ...shown(back)]).toEqual([]);
   let gone = 0;
   for (const heap of [front, back]) for (const part of heap.children as THREE.InstancedMesh[]) part.addEventListener('dispose', () => { gone += 1; });
   disposeItemGroup(group);
-  expect(gone).toBe(12);
+  expect(gone).toBe(16);
 });
 
 it('hides no name behind a few lumps, seen from the other end', () => {

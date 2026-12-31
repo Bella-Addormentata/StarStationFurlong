@@ -37,6 +37,7 @@ import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, kindsIn, lessOre, moreOre, mostOre, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind, SomeOre } from './ore';
+import { hearOfBooks, keepBooks } from './booksTold';
 import { hearOfRolls, keepRolls } from './rollsKept';
 import { asRound, type Round } from './swaps';
 
@@ -202,6 +203,7 @@ function read(): Pack {
     const text = localStorage.getItem(KEY) ?? 'null';
     if (text === seen?.text) return seen.pack;
     hearOfRolls(text);
+    hearOfBooks(text);
     const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, fits, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
@@ -241,8 +243,8 @@ function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts,
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
       over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }), ...(fits.size > 0 && { fits: Object.fromEntries(fits) }),
     });
-    // 🧶 (What is on the rolls in it first: nobody could tell any more, otherwise.)
-    if (!keepRolls(text, () => JSON.stringify([ore, arms, waits]))) return false;
+    // 🧶 (What is on the rolls in it first, 📖 and in the books: nobody could tell any more, otherwise.)
+    if (![keepRolls, keepBooks].every((keep) => keep(text, () => JSON.stringify([ore, arms, waits])))) return false;
     localStorage.setItem(KEY, text);
   } catch {
     return false;
@@ -310,6 +312,17 @@ export function stowAll(some: SomeOre): boolean {
   const pack = read();
   const what = oreOf(some);
   return packRoom(pack.ore) >= oreTotal(what) && write({ ...pack, ore: moreOre(pack.ore, what) });
+}
+
+/** 📖 Some of what is in it becomes something else, by the player's own hands: paper, pages or books (bookBench.ts). All of it or none
+ *  (inside withPack): false when it does not hold that much, the rest and what it becomes doesn't fit, or that cannot be kept. */
+export function turnInto(takes: SomeOre, gives: SomeOre): boolean {
+  const pack = read();
+  const [from, into] = [oreOf(takes), oreOf(gives)];
+  if (oreTotal(lessOre(from, pack.ore)) > 0) return false;
+  const ore = moreOre(lessOre(pack.ore, from), into);
+  // (None of those is written down as none of it.)
+  return packRoom(ore) >= 0 && write({ ...pack, ore: { ...noOre(), ...Object.fromEntries(Object.entries(ore).filter(([, n]) => n > 0)) } });
 }
 
 /** Put in the ore out of a robot's hopper, all of it or none, inside withPack.

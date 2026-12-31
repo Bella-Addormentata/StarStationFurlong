@@ -39,8 +39,8 @@ it('🔥 has the welder in a paw while it fits one with that, and nothing where 
 it('👥 the others see it, too, and only as long as it is there', () => {
   const hold = vi.fn();
   const holding = new Holding({ hold });
-  holding.show(null, null, null, { kinds: ['panel', 'panel'] });
+  holding.show(null, null, null, false, { kinds: ['panel', 'panel'] });
   expect(hold.mock.lastCall![0].group.children[0].children).toHaveLength(2);
-  holding.show(null, null, null, null);
+  holding.show(null, null, null, false, null);
   expect(hold.mock.lastCall).toEqual([null]);
 });

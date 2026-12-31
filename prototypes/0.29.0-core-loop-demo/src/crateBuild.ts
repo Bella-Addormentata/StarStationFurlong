@@ -1,6 +1,6 @@
 /**
  * 📦 A crate: an open bin with orange corners, like the storage trunk's, with all that is in
- * it for all to see, a lump of ore, 🧱 a beam, plate, blanket or pipe, 🧵 a spool of yarn or 🧶 a roll of fabric for each unit, and a
+ * it for all to see, a lump of ore, 🧱 a beam, plate, blanket or pipe, 🧵 a spool of yarn, 🧶 a roll of fabric or 📖 a book for each unit, and a
  * plate on its front and back that says whose it is and who else it is for. 🛠️ The box of a
  * machine has a lid on it, and its plate says what is in there. 📈 If that came out broken, the lid
  * lies askew, and sparks fly out. 🧶 And a pile of fabric is no bin at all: its rolls lie on one another in a cradle, each with its own
@@ -12,6 +12,8 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { lyingBook } from './bookBuild';
+import { isBook } from './bookKinds';
 import { CARGO, GADGETS, unitsOf, type CargoKind, type GadgetKind } from './cargo';
 import type { Cargo } from './cargo';
 import { lyingSpool } from './coneBuild';
@@ -25,7 +27,7 @@ import { MATERIAL_LOOKS } from './materialShapes';
 import { heap } from './minerGear';
 import { MATERIALS } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { eachOre, noOre, rollsIn, spoolsIn } from './ore';
+import { eachOre, noOre, oreInfo, printsIn, rollsIn, spoolsIn } from './ore';
 import { buildRolls, lyingRoll } from './rollBuild';
 import type { RollKind } from './rollKinds';
 import { colorsOf } from './rolls';
@@ -72,6 +74,7 @@ const MADE_LONG = 0.174;
 const MADE_HIGH: Readonly<Record<MaterialKind, number>> = { beam: 0.112, plate: 0.066, insulation: 0.126, copper: 0.104 };
 const PLATE_THICK = 2.3;
 const SPOOL_THICK = 0.126;
+const BOOK_THICK = 0.082;
 const GADGET_HIGH: Readonly<Record<GadgetKind, number>> = { motor: 0.112, board: 0.145, block: 0.118, nozzle: 0.126, bell: 0.13, cylinder: 0.1, valve: 0.12, ring: 0.05, panel: 0.05, squaretube: 0.09, roundtube: 0.062 };
 
 interface CrateLook {
@@ -138,7 +141,10 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   // 🧶 Rolls of fabric, with bands of the yarn that there is most of beside the first.
   const roll = lyingRoll(MADE_LONG, SPOOL_THICK);
   const [cloth, bands, tubes] = [manyOf(roll.cloth, m(0xffffff, 0.95, 0)), manyOf(roll.bands, m(0xffffff, 0.95, 0)), manyOf(roll.core, m(0xb99b6b, 0.9, 0))];
-  for (const mesh of [yarn, flecks, cloth, bands]) mesh.setColorAt(0, new THREE.Color());
+  // 📖 Books, and paper that has no cover yet: only what is between two of those.
+  const book = lyingBook(MADE_LONG, BOOK_THICK);
+  const [covers, leaves] = [manyOf(book.cover, m(0xffffff, 0.8, 0)), manyOf(book.leaves, m(0xf4efe2, 0.95, 0))];
+  for (const mesh of [yarn, flecks, cloth, bands, covers]) mesh.setColorAt(0, new THREE.Color());
   for (const { kind } of GADGETS) made.set(kind, manyOf(GADGET_SHAPES[kind](MADE_LONG, GADGET_HIGH[kind]), gadgetSkin()));
 
   // 🛠️ The lid, with a strap across: as good as not there on any other. (World shows every part of a
@@ -194,23 +200,24 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
           const [color, band] = colorsOf(kind);
           return Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [cloth, color, band] as const);
         }),
+        ...printsIn(cargo).flatMap((kind) => Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => (isBook(kind) ? [covers, oreInfo(kind).color] as const : [leaves] as const))),
         ...heap(eachOre((kind) => cargo[kind]), most, most).map((color) => [ore, color] as const),
       ];
-      const all = [ore, yarn, flecks, cores, cloth, bands, tubes, ...made.values()];
+      const all = [ore, yarn, flecks, cores, cloth, bands, tubes, covers, leaves, ...made.values()];
       for (const mesh of all) mesh.count = 0;
       for (const [i, spot] of ACROSS.filter((at) => at < things.length).entries()) {
         const [mesh, color, fleck] = things[i];
         const at = (mesh === ore ? LUMP_AT : mesh === yarn ? SPOOL_AT : MADE_AT)[spot];
         if (color !== undefined) mesh.setColorAt(mesh.count, tint.set(color));
         mesh.setMatrixAt(mesh.count++, at);
-        const [inside, over] = mesh === cloth ? [tubes, bands] : [cores, flecks];
-        if (mesh === yarn || mesh === cloth) inside.setMatrixAt(inside.count++, at);
+        const [inside, over] = mesh === cloth ? [tubes, bands] : mesh === covers ? [leaves, bands] : [cores, flecks];
+        if (mesh === yarn || mesh === cloth || mesh === covers) inside.setMatrixAt(inside.count++, at);
         if (fleck === undefined) continue;
         over.setColorAt(over.count, tint.set(fleck));
         over.setMatrixAt(over.count++, at);
       }
       for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
-      for (const { instanceColor } of [ore, yarn, flecks, cloth, bands]) instanceColor!.needsUpdate = true;
+      for (const { instanceColor } of [ore, yarn, flecks, cloth, bands, covers]) instanceColor!.needsUpdate = true;
     },
     shut(isBox, broken) {
       for (const part of lid) {

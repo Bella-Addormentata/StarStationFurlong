@@ -21,10 +21,8 @@
 import type { Fluid } from './gasCan';
 import { MATERIALS, eachKind } from './moduleBuild';
 import type { MaterialKind, Materials } from './moduleBuild';
-import { ORES, listed, madeIn, noOre, oreInfo } from './ore';
+import { ORES, isMade, listed, madeIn, noOre, oreInfo } from './ore';
 import type { ListedKind, MadeKind, OreCount, OreKind, SomeOre } from './ore';
-import { isRoll } from './rollKinds';
-import { isYarn } from './yarn';
 
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
@@ -82,8 +80,8 @@ export const CARGO: ReadonlyArray<CargoInfo & { kind: ListedCargo }> = [
 ];
 
 const ofMade = (kind: MadeKind): CargoInfo => { const { name, many = name, css } = oreInfo(kind); return { kind, one: name, many, css }; };
-export const cargoInfo = (kind: unknown): CargoInfo | undefined => (isYarn(kind) || isRoll(kind) ? ofMade(kind) : CARGO.find((one) => one.kind === kind));
-/** All that can be in these, one after the other: what is in the list, and what yarn and fabric there is in them. */
+export const cargoInfo = (kind: unknown): CargoInfo | undefined => (isMade(kind) ? ofMade(kind) : CARGO.find((one) => one.kind === kind));
+/** All that can be in these, one after the other: what is in the list, and what yarn, fabric and paper there is in them. */
 export const cargoIn = (...all: Cargo[]): readonly CargoInfo[] => [...CARGO, ...madeIn(...all).map(ofMade)];
 
 export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ?? 0;

@@ -28,10 +28,9 @@ import { asGarment, type Garment } from './garment';
 import { cleanLook, type FoxLook } from './foxLook';
 import { asFitSaid, type FitSaid } from './handFitting';
 import { cleanEating, type Eating } from './snack';
+import { isBook } from './bookKinds';
 import { asStock, type Stock } from './machining';
-import type { MadeKind } from './ore';
-import { isRoll } from './rollKinds';
-import { isYarn } from './yarn';
+import { isMade, type MadeKind } from './ore';
 
 /** A lane id as the page reads it off an addressed tick: 8 bytes, 16 hex. */
 const LANE_HEX = /^[0-9a-f]{16}$/;
@@ -89,8 +88,9 @@ export interface PeerDress {
   snack?: Eating;
   /** ✋ What it has in its arms. */
   arms?: Held;
-  /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms. */
+  /** 🧵 The spool of yarn, roll of fabric or 📖 book in its paws, if it has nothing in its arms, and that it reads that. */
   yarn?: MadeKind;
+  reads?: true;
   /** 🧱 Or metal for a machine (machining.ts stockSaid). */
   blocks?: Stock;
   /** 🧑‍🏭 Out in space, the parts for a module that it builds by hand (handFitting.ts). */
@@ -112,11 +112,11 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
   const claimedTwice = new Set<string>();
   for (const [, raw] of entries) {
     if (!raw || typeof raw !== 'object') continue;
-    const { lane, outfitId, look, phone, snack, arms, yarn, blocks, fits, pack, wears, suit } = raw as Record<string, unknown>;
+    const { lane, outfitId, look, phone, snack, arms, yarn, reads, blocks, fits, pack, wears, suit } = raw as Record<string, unknown>;
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
     const [eating, held, stock, fitted, carried, clothed] = [cleanEating(snack), asHeld(arms), asStock(blocks), asFitSaid(fits), asPackLook(pack), wears === undefined ? null : asGarment(wears)];
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isYarn(yarn) || isRoll(yarn) ? { yarn } : stock ? { blocks: stock } : {}), ...(fitted ? { fits: fitted } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}), ...(isPieceId(suit) ? { suit } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isMade(yarn) ? { yarn, ...(reads === true && isBook(yarn) ? { reads } : {}) } : stock ? { blocks: stock } : {}), ...(fitted ? { fits: fitted } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}), ...(isPieceId(suit) ? { suit } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;

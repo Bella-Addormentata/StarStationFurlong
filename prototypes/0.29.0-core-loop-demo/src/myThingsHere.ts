@@ -4,6 +4,7 @@
  * (roomPasses.ts) and the offers they made (offers.ts). What the player changes
  * here is said on the list, and what the list says comes about here.
  */
+import { onBookRead, readHere } from './booksRead';
 import { getContact, listContacts, onContactChange, putContact, removeContact, type Contact } from './contacts';
 import { getPlayerId } from './identity';
 import { getIdentityPub } from './keypair';
@@ -177,6 +178,11 @@ export function listThingsHere(deps: HereDeps): void {
   // 📈 (Between two levels they made something that the list was not told of.)
   const { pieces } = skillsSaid();
   if (Object.values(pieces as object).some((n) => n > 0)) sayThing(getIdentityPub(), skillsSaid(), deps.now());
+  // 📖 (Of one that goes further, on another computer, that one is still the word.)
+  for (const said of readHere()) {
+    const { to } = myThing(getIdentityPub(), said.thing, deps.now()) ?? {};
+    if (!(typeof to === 'number' && to >= said.to)) sayThing(getIdentityPub(), said, deps.now());
+  }
   bringAbout(myThings(getIdentityPub(), deps.now()), deps);
 }
 
@@ -193,6 +199,7 @@ export function followChanges(deps: HereDeps): void {
   };
   onContactChange((pub, contact) => say(thingId('contact', pub), contact && contactSaid(contact)));
   onOfferChange((nonce, offer) => say(thingId('offer', nonce), offer && offerSaid(offer)));
+  onBookRead((said) => say(said.thing, said));
   onSkillUp(() => say(thingId('skills', getPlayerId()), skillsSaid()));
   onPassChange((roomId, pass) => {
     const room = thingId('room', roomId);

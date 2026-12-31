@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { JACK, cargo } from './arms';
 import type { Carried, Held } from './arms';
-import { barHtml, notDownWords, staysWords } from './armsBar';
+import { BAR_CSS, barHtml, barTop, notDownWords, staysWords } from './armsBar';
 import type { BarState } from './armsBar';
 import { SLIM, boxAt, farFrom, inBox, pieceBox, rotOnFloor, spotBefore, standBy } from './armsFloor';
 import type { Spot } from './armsFloor';
@@ -42,6 +42,7 @@ import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { oreTotal, type MadeKind } from './ore';
 import { inArms } from './orePack';
+import { isReading } from './readingHere';
 import { bayView, baysAhead, pieceInBay } from './rackFloor';
 import type { InBay } from './rackFloor';
 import { RACK, asBay, bayOf, highOf, rackFor, tallInRack } from './racks';
@@ -74,13 +75,6 @@ const PAWS = 0.6;
 /** 🏬 Whoever puts something in a rack is there for that as long as they go no further than
  *  this, m. */
 const STAYS = 1;
-
-const BAR_CSS = `position: fixed; left: 50%; transform: translateX(-50%); z-index: 4700; display: none; align-items: center; flex-wrap: wrap;
-  gap: 8px 10px; box-sizing: border-box; width: max-content; max-width: min(560px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
-  background: rgba(4, 8, 22, 0.94); border: 1px solid rgba(240, 192, 96, 0.75); color: #f0c060; font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
-  font-size: 12px; line-height: 1.45; letter-spacing: 0.4px;`;
-/** On a screen no wider than this the bar goes under the buttons at the top, px. */
-const NARROW = 880;
 
 export interface ArmsDeps {
   world: World;
@@ -137,8 +131,14 @@ export class ArmsUI {
   private held: Carried | null = null;
   /** 🧵 Or the yarn, or roll of fabric, in their paws (spoolHere.ts). */
   yarn: MadeKind | null = null;
+  /** 📖 They read that, a book (readingHere.ts). */
+  get reads(): boolean {
+    return this.yarn !== null && isReading(this.yarn);
+  }
   /** 🧱 Or metal for a machine (blocksHere.ts). */
   blocks: Stock | null = null;
+  /** Is its bar on the screen? */
+  up = false;
   private seen = 'null';
   private packLooked = false;
   private room = '';
@@ -225,15 +225,17 @@ export class ArmsUI {
     // (In the clone vat a fox has nothing in its arms.)
     const shown = player.isVatSpawning() ? null : this.shown();
     const [yarn, blocks] = player.isVatSpawning() ? [null, null] : [this.yarn, this.blocks];
-    const seen = JSON.stringify(yarn ?? blocks ?? shown);
+    const reads = yarn !== null && this.reads;
+    const seen = JSON.stringify(yarn ? [yarn, reads] : blocks ?? shown);
     if (seen !== this.seen) {
       this.seen = seen;
-      this.holding.show(shown, yarn, blocks);
+      this.holding.show(shown, yarn, blocks, reads);
       this.deps.changed();
       // (It is seen first as it was lifted, and turns from there.)
       if (this.lifted) this.straighten();
       this.lifted = false;
     }
+    this.holding.tend();
     this.holding.jack?.step(player.getPosition(), player.getDrawnFacing(), player.mesh.rotation.y, player.getDrawnSize(), delta);
     if (this.way && !this.busy && !isThere(this.way)) {
       this.stop();
@@ -247,10 +249,10 @@ export class ArmsUI {
     if (look) this.lookedAt = now;
     if (this.choosing && look) this.lookAround();
     this.lookAhead(now, look);
-    const up = (this.choosing || this.held !== null) && this.deps.atHand();
-    this.bar.style.display = up ? 'flex' : 'none';
-    if (!up) return;
-    this.bar.style.top = window.innerWidth <= NARROW ? '122px' : '16px';
+    this.up = (this.choosing || this.held !== null) && this.deps.atHand();
+    this.bar.style.display = this.up ? 'flex' : 'none';
+    if (!this.up) return;
+    this.bar.style.top = barTop(window.innerWidth);
     this.showBar();
   }
 

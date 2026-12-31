@@ -8,7 +8,8 @@
  * three knobs and a red dot-matrix readout on its chin; a cream keyboard; a
  * phone dock with a slot the SpacePhone stands in while docked; a trackball;
  * a switch panel with red-capped toggles; headphones left on the desk; a
- * webcam and a smaller second monitor in the top drawer (the monitor drawn
+ * webcam, 🖨 a printer and a smaller second monitor in the top drawer (the
+ * monitor and the printer drawn
  * smaller still while it is in there), which the room's owner can padlock.
  * The monitors, keyboard, trackball, webcam and headphones each move as one
  * group, wherever the room doc says they are (deskItems.ts, deskGearDoc.ts);
@@ -26,7 +27,8 @@
 
 import * as THREE from 'three';
 import type { BuildCtx } from './furniture';
-import { readDeskPlaces, readDrawerLocked } from './deskGearDoc';
+import { readDeskPlaces, readDrawerLocked, readPrinting, type Printing } from './deskGearDoc';
+import { buildDeskPrinter, printAt } from './deskPrinterBuild';
 import {
   DESK_ITEMS, ITEM_SHAPE, MONITOR2_SCALE, SMALL_MONITORS, SMALL_MONITOR_HEIGHT, itemYaw, stackedOn, standsAt,
   type DeskItem, type DeskPick, type DeskPlaces, type SmallMonitor,
@@ -66,6 +68,7 @@ export const CRT_DESK_APPS: readonly (CrtRailApp & { label: string; installed: b
   { id: 'games', icon: 'games', title: 'GAMES', label: 'GAMES', installed: true, blurb: 'Games to play at the desk.' },
   { id: 'knit', icon: 'knit', title: 'KNIT-CAD', label: 'KNIT', installed: true, blurb: 'Draw the pattern that a knitting machine makes.' },
   { id: 'sew', icon: 'sew', title: 'SEW-CAD', label: 'SEW', installed: true, blurb: 'Draw a garment, and lay its pieces on the fabric.' },
+  { id: 'type', icon: 'type', title: 'TYPE', label: 'TYPE', installed: true, blurb: 'Write a book on what you are good at, and print it.' },
   { id: 'market', icon: 'market', title: 'MARKET', label: 'MARKET', installed: true, blurb: 'What players sell and look for, and where it is.' },
 ];
 
@@ -138,11 +141,16 @@ const DRAWER_SLOT: Partial<Record<DeskItem, Slot>> = {
   monitor5: { x: 0.005, y: -0.012, z: -0.1, ry: 0, rx: -Math.PI / 2 },
   headphones: { x: 0.06, y: -0.064, z: -0.315, ry: Math.PI / 2, rx: 0 },
   trackball: { x: -0.095, y: -0.065, z: -0.37, ry: 0, rx: 0 },
+  // (Behind the small monitors, which are low: the webcam would hide it.)
+  printer: { x: 0.058, y: -0.064, z: -0.225, ry: 0, rx: 0 },
 };
 const NO_SLOT: Slot = { x: 0, y: -0.065, z: -0.2, ry: 0, rx: 0 };
 /** Drawn smaller in the drawer than it is (Dorkmo 2026-12-20: "just make it
  *  look smaller than it really is while in the drawer"): its whole scale there. */
-const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.14, monitor3: 0.14, monitor4: 0.14, monitor5: 0.14 };
+const DRAWER_SCALE: Partial<Record<DeskItem, number>> = { monitor2: 0.14, monitor3: 0.14, monitor4: 0.14, monitor5: 0.14, printer: 0.42 };
+
+/** 🖨 Two players' clocks are no further apart than this, ms, as far as the printer goes. */
+const CLOCKS_APART_MS = 120_000;
 
 /** The DESK view (desk-local): over the whole desk and the open drawer, with
  *  room above for small monitors stacked two high. */
@@ -217,6 +225,8 @@ export interface CrtDeskHandle {
   knobAt(ray: THREE.Raycaster): DeskKnob | null;
   /** The webcam's red lamp: lit while this player's camera is on. */
   setCameraLive(on: boolean): void;
+  /** 🖨 What its printer is at, as the room doc has it. */
+  setPrinting(printing: Printing | null): void;
   /** A desk-local point in the world (for the DESK view's camera). */
   toWorld(p: { x: number; y: number; z: number }): THREE.Vector3;
   /** 🪟 The big monitor's lit picture in the world: its top left, top right,
@@ -668,6 +678,10 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   cam.add(lead);
   items.webcam = cam;
 
+  // 🖨 The printer.
+  const printer = buildDeskPrinter(m, CREAM, CREAM_DARK);
+  items.printer = printer.group;
+
   for (const kind of DESK_ITEMS) {
     items[kind].traverse((o) => { o.userData.deskItem = kind; });
   }
@@ -760,6 +774,9 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   let held: DeskItem | null = null;
   let drawerOpen = false;
   let drawerOut = 0;
+  /** 🖨 What the printer is at, how far, and when the last of that began by the room's record (null: nobody has looked yet). */
+  let prints: { ms: number; all: number; sheets: number } | null = null;
+  let printed: number | undefined | null = null;
 
   const putOnDesk = (kind: DeskItem, x: number, z: number, lift = 0) => {
     const g = items[kind];
@@ -832,6 +849,23 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
       paint();
       paintSecond(dt);
       showBrightness();
+      if (prints) {
+        prints.ms += dt * 1000;
+        const at = printAt(prints.ms, prints.all, prints.sheets);
+        printer.show(at);
+        if (!at) prints = null;
+      }
+    },
+    setPrinting(printing) {
+      if (printing?.t === printed) return;
+      // (One that was at it before this player came is as far as the clocks say. For who sees it begin it begins now: two
+      // clocks can be further apart than all of it takes.)
+      const ago = printing ? Date.now() - printing.t : 0;
+      const gone = printed === null ? Math.max(0, ago) : 0;
+      printed = printing?.t;
+      // (Nor is it at something from yesterday, that a room which is just being entered tells of.)
+      prints = printing && Math.abs(ago) < CLOCKS_APART_MS ? { ms: gone, all: printing.ms, sheets: printing.sheets } : null;
+      if (!prints) printer.show(null);
     },
     setDocked(d) {
       docked = d;
@@ -934,6 +968,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
     screen2: smalls.monitor2.screenCtx.canvas,
     screens: Object.fromEntries(SMALL_MONITORS.map((k) => [k, smalls[k].screenCtx.canvas])) as Record<SmallMonitor, HTMLCanvasElement>,
   };
+  handle.setPrinting(readPrinting(ctx.itemId));
   mon.tube.userData.crtDesk = handle;
   return handle;
 }
