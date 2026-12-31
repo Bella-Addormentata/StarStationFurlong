@@ -163,6 +163,8 @@ export async function moveCargo(
     const also = (): void => {
       if (bay) noteAtRack(bay, { did: way, crate: id, what: cargo, share: oreTotal(share) });
       noteInStores(crate, way, way === 'in' ? lessOre(cargo, share) : cargo);
+      // 📚 (Everybody at a bookshelf can see who took which book along.)
+      if (isShelf(id)) noteAtRack({ rack: id, no: 0 }, { did: way, crate: id, what: cargo });
       // 🧶 (Of a pile nothing is left without the last roll.)
       if (way === 'out' && isPile(crate) && oreTotal(crate.ore) === units) deleteFurnitureItem(id);
     };

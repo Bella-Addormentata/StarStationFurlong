@@ -16,7 +16,7 @@ import { createMachinePanel } from './machinePanel';
 import { noOre, printsIn } from './ore';
 import { inArms, readPack } from './orePack';
 import { bookOf, readBook, shutBook } from './readingHere';
-import { booksOn, letTakeBooks, shelfAt, useShelf } from './shelfHere';
+import { booksOn, letTakeBooks, shelfAt, shelfLog, useShelf } from './shelfHere';
 import { noShelfHtml, shelfPanelHtml, type ShownBook } from './shelfPanel';
 import { takeInPaws } from './spoolHere';
 
@@ -47,7 +47,7 @@ export function createShelfUI({ itemId, left, people, editsRoom, done }: ShelfUI
       if (!shelf) return noShelfHtml();
       const [hand, pack] = [atHand(at), readPack()];
       return shelfPanelHtml({
-        shelf, me: me().key, at: looks, arms: inArms() !== null, left: left(), lets: editsRoom(), people: people(), refused,
+        shelf, me: me().key, at: looks, arms: inArms() !== null, left: left(), lets: editsRoom(), people: people(), refused, log: shelfLog(itemId), now: Date.now(),
         on: booksOn(itemId).map(({ kind, copies, takes }) => shown(kind, copies, Math.min(takes, movable(shelf, 'out', kind, at, hand)))),
         own: printsIn(pack).filter(isBook).map((kind) => shown(kind, pack[kind], movable(shelf, 'in', kind, at, hand))),
       });

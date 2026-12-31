@@ -11,7 +11,7 @@
  */
 
 import type { Cargo } from './cargo';
-import { MOST_CRATED, asNamed, isCrate } from './crates';
+import { MOST_CRATED, asNamed, isCrate, isShelf } from './crates';
 import type { Named } from './crates';
 import { ORES, asOreCount, eachOre, moreOre, noOre, oreList, oreTotal } from './ore';
 import type { OreCount } from './ore';
@@ -118,7 +118,7 @@ const isUnits = (value: unknown): value is number => Number.isSafeInteger(value)
 function asLine(value: unknown): Line | null {
   const { did, at, crate, no, what: moved, share } = (value ?? {}) as Partial<Record<keyof Line, unknown>>;
   const [done, what] = [(['in', 'out', 'put', 'took'] as const).find((one) => one === did), asOreCount(moved, MOST_CRATED) ?? noOre()];
-  if (!done || !Number.isFinite(at) || typeof crate !== 'string' || !isCrate(crate) || !isUnits(no)) return null;
+  if (!done || !Number.isFinite(at) || typeof crate !== 'string' || !(isCrate(crate) || isShelf(crate)) || !isUnits(no)) return null;
   if ((done === 'in' || done === 'out') && oreTotal(what) === 0) return null;
   return { did: done, at: at as number, crate, no, what, share: isUnits(share) ? share : 0 };
 }

@@ -114,6 +114,8 @@ describe('what went in and out of a rack', () => {
     const read = (over: object): unknown => asLog({ by: ann, lines: [{ ...good, ...over }] })?.lines[0];
     expect(asLog({ by: ann, lines: [good] })).toEqual({ by: ann, lines: [line({ at: 5, no: 3, what: oreOf({ iron: 2 }), share: 1 })] });
     for (const did of ['out', 'put', 'took']) expect(read({ did })).toMatchObject({ did });
+    // 📚 A bookshelf has one, too.
+    expect(read({ crate: 'shelf-a' })).toMatchObject({ crate: 'shelf-a' });
     for (const over of [{ did: 'ate' }, { at: '5' }, { at: Infinity }, { crate: 7 }, { crate: 'sofa' }, { no: -1 }, { no: 1.5 }, { what: undefined }, { what: { iron: 'x' } }, { what: { iron: 1_000_001 } }, { did: 'out', what: {} }]) {
       expect(read(over), JSON.stringify(over)).toBeUndefined();
     }

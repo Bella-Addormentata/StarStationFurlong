@@ -6,12 +6,15 @@
 
 import type { BookKind } from './bookKinds';
 import { levelsWords, nameOfSkill, type Book } from './books';
+import { cargoList } from './cargo';
 import { coverImage } from './coverPaint';
 import { fullBar, letting, owesLine } from './cratePanel';
 import { SHELF_LIMIT, type Crate, type CrateLabel, type Named } from './crates';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import { noteAge } from './noteAge';
 import { listed, oreTotal } from './ore';
+import type { Line } from './warehouse';
 
 /** One of the books on it, or in the player's pack. */
 export interface ShownBook {
@@ -42,9 +45,19 @@ export interface ShelfState {
   /** May they say who can take any of them along, and whom is there to pick from? */
   lets: boolean;
   people: readonly Named[];
+  /** Who put what on it, and who took what along, the newest first; and what time it is. */
+  log: ReadonlyArray<Pick<Line, 'did' | 'at' | 'what'> & { by: Named }>;
+  now: number;
   /** Why nothing came of the last button, if so. */
   refused: string;
 }
+
+const LOG_SHOWN = 5;
+/** "Bo took 1 book “Hot metal” along". */
+export const shelfDid = ({ did, what, by }: Pick<Line, 'did' | 'what'> & { by: Named }, me: string): string =>
+  `${by.key === me ? 'You' : by.name} ${did === 'in' ? `put ${cargoList(what)} on it` : `took ${cargoList(what)} along`}`;
+const logPart = ({ log, me, now }: ShelfState): string => (log.length === 0 ? '' : panelLine('WHO PUT WHAT ON IT, AND WHO TOOK WHAT:')
+  + log.slice(0, LOG_SHOWN).map((line) => panelLine(`<b style="color:#F0C060;">${noteAge(line.at, now)}</b> · ${esc(shelfDid(line, me))}.`)).join(''));
 
 /** Who can take which of them along, to the player at it. */
 export function alongLine({ opens }: Pick<CrateLabel, 'opens'>, me: string): string {
@@ -104,6 +117,7 @@ export function shelfPanelHtml(state: ShelfState): string {
     puttingOn(state),
     refused ? panelLine(refused, PANEL_BAD) : '',
     lets ? letting('You can edit this room, so you say WHO CAN TAKE ANY BOOK ALONG, whoever put it here:', shelf.label, [{ key: me, name: 'you' }, ...people]) : '',
+    logPart(state),
   ].join('');
 }
 

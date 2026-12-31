@@ -24,6 +24,8 @@ import type { FurnitureKind } from './furniture';
 import { buildRoomId } from './moduleBuildDoc';
 import { noOre, oreTotal, printsIn } from './ore';
 import { tendAway } from './trunksHere';
+import { newest, type Line, type Log } from './warehouse';
+import { logsOf } from './warehouseDoc';
 
 export const BOOKSHELF: FurnitureKind = 'bookshelf';
 
@@ -56,6 +58,12 @@ export function booksOn(piece: string): Array<{ kind: BookKind; copies: number; 
   if (!shelf) return [];
   const mine = forMe(shelf);
   return printsIn(shelf.ore).filter(isBook).map((kind) => ({ kind, copies: shelf.ore[kind] ?? 0, takes: mine[kind] ?? 0 }));
+}
+
+/** Who put what on it last, and who took what along: the newest first. It is kept where a rack's log is (warehouse.ts). */
+export function shelfLog(piece: string): Array<Line & Pick<Log, 'by'>> {
+  const shelf = shelfAt(piece);
+  return shelf ? newest(logsOf(shelf.id)) : [];
 }
 
 const away = tendAway(isShelf);

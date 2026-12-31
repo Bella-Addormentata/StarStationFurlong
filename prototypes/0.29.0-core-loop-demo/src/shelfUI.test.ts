@@ -21,6 +21,7 @@ import { booksOn, shelfAt } from './shelfHere';
 import { alongLine, shelfAwayWords, shelfNews } from './shelfPanel';
 import { createShelfUI } from './shelfUI';
 import { inPaws, lentFrom, takeInPaws } from './spoolHere';
+import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy <i>'].map((name) => ({ key: `${name.split(' ')[0].toLowerCase()}-key`, name }));
 const book: Book = { what: 'skill', skill: 'metalwork', vol: 2, to: 40, title: 'Hot <metal>', by: { key: 'ann-key', name: 'Ann & Co' }, cover: 'card' };
@@ -58,6 +59,7 @@ beforeEach(() => {
   bindFurnitureDoc(room);
   bindModuleBuildDoc(room, 'home');
   bindCratesDoc(room);
+  bindWarehouseDoc(room);
   writeFurnitureItem(shelf);
   shutBook();
   takeInPaws(null);
@@ -69,7 +71,7 @@ describe('📚 the panel at a bookshelf', () => {
     expect([words(), buttons()]).toEqual(['📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. IT IS EMPTY 0 / 40 PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt; (2)', [`put:${hot}`]]);
     await press(`put:${hot}`);
     expect([booksOn('shelf'), readPack()[hot], buttons()]).toEqual([[{ kind: hot, copies: 1, takes: 1 }], 1, [`look:${hot}`, `read:${hot}`, `take:${hot}`, `put:${hot}`]]);
-    expect(words()).toBe('📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. ON IT 1 / 40 📖 METALWORK VOL. 2 Hot &lt;metal&gt; by Ann &amp; Co METALWORK, from level 25 to 40 READ IT TAKE IT ALONG Everybody can take back what they put here themselves. PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt;');
+    expect(words()).toBe('📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. ON IT 1 / 40 📖 METALWORK VOL. 2 Hot &lt;metal&gt; by Ann &amp; Co METALWORK, from level 25 to 40 READ IT TAKE IT ALONG Everybody can take back what they put here themselves. PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt; WHO PUT WHAT ON IT, AND WHO TOOK WHAT: just now · You put 1 book “Hot ‹metal›” on it.');
     await press('put:iron');
     await press(`take:${hot}`);
     expect([booksOn('shelf'), readPack()[hot], readPack().iron, inPaws(), lentFrom()]).toEqual([[], 2, 5, hot, null]);
@@ -107,6 +109,24 @@ describe('📚 the panel at a bookshelf', () => {
     const { press } = at();
     await press(`take:${hot}`);
     expect([booksOn('shelf'), readPack()[hot]]).toEqual([[], 1]);
+  });
+
+  it('says who put what on it and who took what along, the newest first, whatever they are called', async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['Date'] });
+    const { press } = at({ edits: true });
+    await press(`put:${hot}`);
+    await press('for:all');
+    play(cy, { [zinc]: 1 });
+    vi.setSystemTime(1_000_000 + 5 * 60_000);
+    const other = at();
+    await other.press(`put:${zinc}`);
+    await other.press(`take:${hot}`);
+    // (To read one there is nothing to write down.)
+    await other.press(`read:${zinc}`);
+    vi.setSystemTime(1_000_000 + 65 * 60_000);
+    play(ann, {});
+    expect(at().words()).toMatch(/TOOK WHAT: 1 h ago · Cy &lt;i&gt; took 1 book “Hot ‹metal›” along\. 1 h ago · Cy &lt;i&gt; put 1 book “Zinc” on it\. 1 h ago · You put 1 book “Hot ‹metal›” on it\.$/);
+    vi.useRealTimers();
   });
 
   it('says why nothing goes on it, or can be read', async () => {
