@@ -11481,9 +11481,9 @@ ${err.toString()}`);
     const [one, many] = isBook(kind) ? ["book", "books"] : ["bundle of pages", "bundles of pages"];
     infos2.set(kind, { kind, name: `${one} \u201C${plain2}\u201D`, many: `${many} \u201C${plain2}\u201D`, color, css: isBook(kind) ? cssFor(color) : WHITE.css });
   }
-  function callPoster(kind, title, color) {
+  function callSheet(kind, one, title, color) {
     const named = title ? ` \u201C${plainWords(title)}\u201D` : "";
-    infos2.set(kind, { kind, name: `poster${named}`, many: `posters${named}`, color, css: cssFor(color) });
+    infos2.set(kind, { kind, name: `${one}${named}`, many: `${one}s${named}`, color, css: cssFor(color) });
   }
   function cssFor(color) {
     const parts = [16, 8, 0].map((shift) => color >> shift & 255);
@@ -18179,17 +18179,37 @@ ${err.toString()}`);
   var LOOKS = [{ look: "plain", name: "PLAIN" }, { look: "frame", name: "WITH A FRAME" }, { look: "dark", name: "ALL IN INK" }];
   var MAX_HEADLINE = 32;
   var MAX_LINE = 72;
+  var MONTHS = [600, 2999];
+  var isMonth = (value) => Number.isInteger(value) && value >= MONTHS[0] && value <= MONTHS[1];
   var INKS = ["black", ...DYES.map(({ id: id2 }) => id2).filter((id2) => id2 !== "white" && id2 !== "black")];
   var DOTS = { w: 120, h: 90 };
   var BYTES = DOTS.w * DOTS.h / 8;
   var LONG = BYTES * 8 / 6;
   var isPicture = (value) => typeof value === "string" && value.length === LONG && /^[A-Za-z0-9+/]+$/.test(value);
   function asPoster(value) {
-    const { what, title, line, ink, look, picture, by } = value ?? {};
+    const { what, title, line, ink, look, picture, month, by } = value ?? {};
     const [who, inked, looks] = [asNamed(by), INKS.find((one) => one === ink), LOOKS.find((one) => one.look === look)?.look];
-    if (what !== "poster" || !who || !inked || !looks || picture !== void 0 && !isPicture(picture)) return null;
+    if (what !== "poster" || !who || !inked || !looks || picture !== void 0 && !isPicture(picture) || month !== void 0 && !isMonth(month)) return null;
     const [big, small] = [peerName(title, MAX_HEADLINE, ""), peerName(line, MAX_LINE, "")];
-    return big || small || picture ? { what, title: big, ...small && { line: small }, ink: inked, look: looks, ...picture !== void 0 && { picture }, by: who } : null;
+    return big || small || picture || month ? { what, title: big, ...small && { line: small }, ink: inked, look: looks, ...picture !== void 0 && { picture }, ...month !== void 0 && { month }, by: who } : null;
+  }
+
+  // src/news.ts
+  var MAX_PAPER = 28;
+  var MAX_HEAD = 60;
+  var MAX_STORY = 280;
+  var MOST_LINES = { market: 6, jobs: 4 };
+  var MAX_NEWS_LINE = 40;
+  var DAYS = [18e3, 9e4];
+  var linesIn = (value, most) => Array.isArray(value) && value.length <= most ? value.map((line) => peerName(line, MAX_NEWS_LINE, "")).filter((line) => line !== "") : null;
+  function asNews(value) {
+    const { what, title, head, story, picture, day, market, jobs, by } = value ?? {};
+    if (what !== "news") return null;
+    const [who, name, over, tells] = [asNamed(by), peerName(title, MAX_PAPER, ""), peerName(head, MAX_HEAD, ""), peerName(story, MAX_STORY, "")];
+    const [sells, brings] = [linesIn(market, MOST_LINES.market), linesIn(jobs, MOST_LINES.jobs)];
+    if (!who || !name || !over || !sells || !brings || picture !== void 0 && !isPicture(picture)) return null;
+    if (!Number.isInteger(day) || day < DAYS[0] || day > DAYS[1]) return null;
+    return { what, title: name, head: over, ...tells && { story: tells }, ...picture !== void 0 && { picture }, day, market: sells, jobs: brings, by: who };
   }
 
   // src/recipeBook.ts
@@ -18277,20 +18297,22 @@ ${err.toString()}`);
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
-  var asPrint = (value) => asPoster(value) ?? asBook(value);
+  var isSheet = (print2) => print2.what === "poster" || print2.what === "news";
+  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asBook(value);
   var known2 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function nameFor2(print2) {
     const { what, title, by } = print2;
-    const cover = print2.what === "poster" ? void 0 : print2.cover;
-    const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : [print2.line, print2.ink, print2.look, print2.picture];
+    const cover = isSheet(print2) ? void 0 : print2.cover;
+    const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : print2.what === "news" ? [print2.head, print2.story, print2.picture, print2.day, print2.market, print2.jobs] : [print2.line, print2.ink, print2.look, print2.picture, ...print2.month === void 0 ? [] : [print2.month]];
     let [left, word2] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...cover ? [cover === "card" ? cover : rollOf(cover)] : []])), 16), ""];
     for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
     return cover ? `book${word2}` : `page${word2}`;
   }
   function learn2(kind, print2) {
     known2.set(kind, print2);
-    if (print2.what === "poster") callPoster(kind, print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
+    if (print2.what === "poster") callSheet(kind, print2.month === void 0 ? "poster" : "calendar", print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "news") callSheet(kind, "newspaper", print2.title, dyeOf("black").colors.pale);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
   function learnPrint(kind, value) {

@@ -1,80 +1,76 @@
 /**
  * 🖼️ TYPE's page for posters on the computer desk (posters.ts; Dorkmo, 2026-12-31: "Perhaps we could also print posters to stick in the wall?"):
- * big letters, a smaller line, a picture from the CAMERA of the player's phone, an ink, and a frame. The sheet in the middle is how it comes
- * out of the printer, in the amber of the screen.
+ * big letters, a smaller line, a picture from the CAMERA of the player's phone, 🗓️ a month with the days of the rare rocks (almanac.ts), an ink, and
+ * a frame. The sheet in the middle is how it comes out of the printer, in the amber of the screen.
  *
  * It is made in no time, so there is nothing to wait for as there is with a book (crtTypeApp.ts, which prints it).
  *
- * What it says is pinned by crtPoster.test.ts.
+ * What it says is pinned by posters.test.ts.
  */
 
+import { monthName, monthsFrom } from './almanac';
+import type { Sheet } from './books';
 import { button, el, nameInput, pane } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
-import { listShots, onRollChange, shotLabel, type FilmShot } from './filmRoll';
+import { mountPhotos, press } from './crtPhotos';
 import { listed, oreInfo, oreName } from './ore';
 import { PIXEL_ADVANCE, drawPixelText } from './pixelFont';
 import { NEW, drafted, keepPoster, posterDraft, type PosterDraft } from './posterDraft';
-import { SHEET, paintPoster, posterCanvas, type Colours } from './posterPaint';
-import { DOTS, INKS, LOOKS, MAX_HEADLINE, MAX_LINE, inDots, pictureOf } from './posters';
+import { paintSheet, sheetCanvas } from './posterPaint';
+import { INKS, LOOKS, MAX_HEADLINE, MAX_LINE, nameOfSheet } from './posters';
+import { SHEET, type Colours } from './sheetKit';
 import { dyeOf, type DyeId } from './yarn';
 
 /** Paper and ink as an amber screen has them. */
-const ON_SCREEN: Colours = { paper: AMBER.hot, ink: AMBER.black };
+export const ON_SCREEN: Colours = { paper: AMBER.hot, ink: AMBER.black };
 
 /** What the button of an ink says: its colour, and what it is made of. */
 export function inkName(id: DyeId): string {
   const { names, ores } = dyeOf(id);
   return `${names.normal}${ores.length > 0 ? `: ${listed(ores.map((ore) => oreName(oreInfo(ore), 1)))}` : ''}`.toUpperCase();
 }
-/** What the button of a photo says. */
-export const photoWords = (shot: Pick<FilmShot, 'caption' | 'ts' | 'roomName'>, locale?: string): string => (shot.caption || shotLabel(shot, locale)).toUpperCase();
-export const NO_PHOTOS = 'YOU HAVE NONE YET. TAKE SOME WITH THE CAMERA OF YOUR PHONE.';
-export const EMPTY_SHEET = 'WRITE SOMETHING IN BIG LETTERS, OR PICK A PICTURE.';
-
-/** Where on a photo the picture is taken from: the middle of it, as wide or as high as it can be. */
-export function cropOf(w: number, h: number): { x: number; y: number; w: number; h: number } {
-  const by = Math.min(w / DOTS.w, h / DOTS.h);
-  const [wide, high] = [DOTS.w * by, DOTS.h * by];
-  return { x: (w - wide) / 2, y: (h - high) / 2, w: wide, h: high };
-}
-
-/** A photo in dots; null for one that can't be read. */
-async function pictureFrom(jpeg: Blob): Promise<string | null> {
-  let photo: ImageBitmap | null = null;
-  try {
-    photo = await createImageBitmap(jpeg);
-    const canvas = document.createElement('canvas');
-    [canvas.width, canvas.height] = [DOTS.w, DOTS.h];
-    const c2d = canvas.getContext('2d', { willReadFrequently: true })!;
-    c2d.imageSmoothingQuality = 'high';
-    const { x, y, w, h } = cropOf(photo.width, photo.height);
-    c2d.drawImage(photo, x, y, w, h, 0, 0, DOTS.w, DOTS.h);
-    const { data } = c2d.getImageData(0, 0, DOTS.w, DOTS.h);
-    return pictureOf(inDots(Array.from({ length: DOTS.w * DOTS.h }, (_, i) => (0.299 * data[4 * i] + 0.587 * data[4 * i + 1] + 0.114 * data[4 * i + 2]) / 255)));
-  } catch {
-    return null;
-  } finally {
-    photo?.close();
-  }
-}
+export const EMPTY_SHEET = 'WRITE SOMETHING IN BIG LETTERS, OR PICK A PICTURE OR A MONTH.';
 
 let tube: { of: string; canvas: HTMLCanvasElement | null } | null = null;
-/** It on the desk's tube in the room, in the middle of its window. */
-export function paintPosterOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
-  const poster = drafted(posterDraft());
-  const of = JSON.stringify(poster);
-  if (tube?.of !== of) tube = { of, canvas: poster && posterCanvas(poster, ON_SCREEN) };
+/** A page like that on the desk's tube in the room, in the middle of its window. */
+export function paintSheetOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }, sheet: Sheet | null): void {
+  const of = JSON.stringify(sheet);
+  if (tube?.of !== of) tube = { of, canvas: sheet && sheetCanvas(sheet, ON_SCREEN) };
   if (tube.canvas && ctx.drawImage) {
     const high = rect.h - 8;
     const wide = Math.round((high * SHEET.w) / SHEET.h);
     ctx.drawImage(tube.canvas, rect.x + Math.round((rect.w - wide) / 2), rect.y + 4, wide, high);
     return;
   }
-  const words = (poster && (poster.title || poster.line)) || 'A POSTER';
-  drawPixelText(ctx, [...words.toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
+  drawPixelText(ctx, [...(sheet ? nameOfSheet(sheet) : 'A POSTER').toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
 }
 
-export interface PosterPage {
+/** The sheet in the middle of the window, as it comes out of the printer. `empty`: what it says for as long as there is nothing on it. */
+export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Sheet | null): void } {
+  const sheet = el('div', 'crtt-sheet');
+  const [canvas, none] = [el('canvas'), el('span', 'crtd-dim', empty)];
+  [canvas.width, canvas.height] = [SHEET.w, SHEET.h];
+  canvas.setAttribute('role', 'img');
+  sheet.append(canvas, none);
+  let painted = '';
+  return {
+    sheet,
+    show(is) {
+      const now = JSON.stringify(is);
+      if (now === painted) return;
+      painted = now;
+      canvas.style.display = is ? '' : 'none';
+      none.style.display = is ? 'none' : '';
+      const c2d = canvas.getContext('2d');
+      if (!is || !c2d) return;
+      paintSheet(c2d, is, ON_SCREEN);
+      canvas.setAttribute('aria-label', `How it is printed: ${nameOfSheet(is)}`);
+    },
+  };
+}
+
+/** A page of TYPE for something that is one sheet: a poster, 📰 or a newspaper (crtNews.ts). */
+export interface SheetPage {
   /** What goes over it, beside it, and into the middle of the window. */
   file: HTMLElement[];
   left: HTMLElement[];
@@ -85,8 +81,8 @@ export interface PosterPage {
 }
 
 /** `changed`: there is something else on it. `told`: say this. `done`: they are through with writing. */
-export function mountPosterPage({ changed, told, done }: { changed(): void; told(words: string): void; done(): void }): PosterPage {
-  let gone = false;
+export interface SheetPageDeps { changed(): void; told(words: string): void; done(): void }
+export function mountPosterPage({ changed, told, done }: SheetPageDeps): SheetPage {
   const change = (part: Partial<PosterDraft>): void => {
     if (!keepPoster({ ...posterDraft(), ...part })) told('THIS BROWSER CAN KEEP NOTHING');
     changed();
@@ -97,81 +93,45 @@ export function mountPosterPage({ changed, told, done }: { changed(): void; told
   // (It is on the poster as it is written here.)
   big.style.cssText = 'flex: 1 1 8em; width: 0; text-transform: none;';
   small.style.cssText = 'flex: 2 1 12em; width: 0; text-transform: none;';
+  const photos = mountPhotos({ pick: change, told, is: posterDraft });
   const anew = button('A NEW ONE', () => {
-    picks++;
-    change({ ...NEW, picture: undefined, photo: undefined });
+    photos.forget();
+    change({ ...NEW, picture: undefined, photo: undefined, month: undefined });
     big.focus({ preventScroll: true });
   });
 
-  // ── The picture ──
-  const [photos, looks, inks] = [el('div', 'crtt-list'), el('div', 'crtt-list'), el('div', 'crtt-list')];
-  let picks = 0;
-  async function pickPhoto(shot: FilmShot): Promise<void> {
-    const pick = ++picks;
-    const picture = await pictureFrom(shot.jpeg);
-    if (gone || pick !== picks) return;
-    if (!picture) return told('THAT PICTURE CAN’T BE READ');
-    told('');
-    change({ picture, photo: shot.id });
-  }
-  const none = button('NO PICTURE', () => {
-    picks++;
-    change({ picture: undefined, photo: undefined });
-  });
+  // ── What else there is to choose ──
+  const [looks, inks, months] = [el('div', 'crtt-list'), el('div', 'crtt-list'), el('div', 'crtt-list')];
   const looked = LOOKS.map(({ look, name }) => ({ look, b: button(name, () => change({ look })) }));
   const inked = INKS.map((ink) => ({ ink, b: button(inkName(ink), () => change({ ink })) }));
   looks.append(...looked.map(({ b }) => b));
   inks.append(...inked.map(({ b }) => b));
-  let photoed: Array<{ id: string; b: HTMLButtonElement }> = [];
-  async function showPhotos(): Promise<void> {
-    const shots = await listShots();
-    if (gone) return;
-    photoed = shots.map((shot) => ({ id: shot.id, b: button(photoWords(shot), () => void pickPhoto(shot)) }));
-    photos.replaceChildren(none, ...photoed.map(({ b }) => b), ...(shots.length === 0 ? [el('span', 'crtd-dim', NO_PHOTOS)] : []));
-    refresh();
+  // 🗓️ (No month, this one, and those after it. One that is over by now is there for as long as it is on the poster.)
+  let dated: Array<{ month: number | undefined; b: HTMLButtonElement }> = [];
+  function showMonths(on: number | undefined): void {
+    const all = [undefined, ...[...new Set([...(on === undefined ? [] : [on]), ...monthsFrom(Date.now())])].sort((a, b) => a - b)];
+    if (all.length === dated.length && all.every((month, i) => month === dated[i].month)) return;
+    dated = all.map((month) => ({ month, b: button(month === undefined ? 'NO CALENDAR' : monthName(month).toUpperCase(), () => change({ month })) }));
+    months.replaceChildren(...dated.map(({ b }) => b));
   }
 
-  // ── The sheet ──
-  const sheet = el('div', 'crtt-sheet');
-  const [canvas, empty] = [el('canvas'), el('span', 'crtd-dim', EMPTY_SHEET)];
-  [canvas.width, canvas.height] = [SHEET.w, SHEET.h];
-  canvas.setAttribute('role', 'img');
-  sheet.append(canvas, empty);
-  let painted = '';
+  const { sheet, show } = mountSheet(EMPTY_SHEET);
   function refresh(): void {
     const draft = posterDraft();
     for (const [input, is] of [[big, draft.title], [small, draft.line]] as const) if (document.activeElement !== input) input.value = is;
-    const press = (b: HTMLButtonElement, on: boolean): void => {
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', `${on}`);
-    };
-    press(none, !draft.picture);
-    for (const { id, b } of photoed) press(b, draft.picture !== undefined && draft.photo === id);
+    photos.refresh(draft);
+    showMonths(draft.month);
+    for (const { month, b } of dated) press(b, month === draft.month);
     for (const { look, b } of looked) press(b, look === draft.look);
     for (const { ink, b } of inked) press(b, ink === draft.ink);
-    const poster = drafted(draft);
-    const is = JSON.stringify(poster);
-    if (is === painted) return;
-    painted = is;
-    canvas.style.display = poster ? '' : 'none';
-    empty.style.display = poster ? 'none' : '';
-    const c2d = canvas.getContext('2d');
-    if (!poster || !c2d) return;
-    paintPoster(c2d, poster, ON_SCREEN);
-    canvas.setAttribute('aria-label', `Your poster${poster.title ? `: ${poster.title}` : ''}`);
+    show(drafted(draft));
   }
-  const stop = onRollChange(() => void showPhotos());
-  photos.append(none);
-  void showPhotos();
 
   return {
     file: [big, small, anew],
-    left: [pane('PICTURE', photos), pane('LOOK', looks), pane('INK', inks)],
+    left: [pane('PICTURE', photos.list), pane('CALENDAR', months), pane('LOOK', looks), pane('INK', inks)],
     sheet,
     refresh,
-    unmount() {
-      gone = true;
-      stop();
-    },
+    unmount: () => photos.unmount(),
   };
 }

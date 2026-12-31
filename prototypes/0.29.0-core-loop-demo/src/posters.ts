@@ -28,13 +28,18 @@ export interface Poster {
   ink: DyeId;
   look: Look;
   picture?: string;
+  /** 🗓️ The month that is on it, with the days of the rare rocks (almanac.ts), by its number. */
+  month?: number;
   by: Named;
 }
 
 export const MAX_HEADLINE = 32;
 export const MAX_LINE = 72;
 /** What it is called: by its big letters, or else by its small ones. */
-export const nameOfPoster = ({ title, line }: Pick<Poster, 'title' | 'line'>): string => title || line || 'A POSTER';
+export const nameOfSheet = ({ title, line, month }: Pick<Poster, 'title' | 'line' | 'month'>): string => title || line || (month === undefined ? 'A POSTER' : 'A CALENDAR');
+/** Any month of these a poster may have: from 2020 to 2219. */
+const MONTHS = [600, 2_999] as const;
+const isMonth = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= MONTHS[0] && (value as number) <= MONTHS[1];
 /** (White ink on white paper is none.) */
 export const INKS: readonly DyeId[] = ['black', ...DYES.map(({ id }) => id).filter((id) => id !== 'white' && id !== 'black')];
 
@@ -93,9 +98,9 @@ export function inDots(bright: ArrayLike<number>): boolean[] {
 
 /** What is on one, out of a record; null for anything that makes no sense. */
 export function asPoster(value: unknown): Poster | null {
-  const { what, title, line, ink, look, picture, by } = (value ?? {}) as Partial<Record<keyof Poster, unknown>>;
+  const { what, title, line, ink, look, picture, month, by } = (value ?? {}) as Partial<Record<keyof Poster, unknown>>;
   const [who, inked, looks] = [asNamed(by), INKS.find((one) => one === ink), LOOKS.find((one) => one.look === look)?.look];
-  if (what !== 'poster' || !who || !inked || !looks || (picture !== undefined && !isPicture(picture))) return null;
+  if (what !== 'poster' || !who || !inked || !looks || (picture !== undefined && !isPicture(picture)) || (month !== undefined && !isMonth(month))) return null;
   const [big, small] = [peerName(title, MAX_HEADLINE, ''), peerName(line, MAX_LINE, '')];
-  return big || small || picture ? { what, title: big, ...(small && { line: small }), ink: inked, look: looks, ...(picture !== undefined && { picture }), by: who } : null;
+  return big || small || picture || month ? { what, title: big, ...(small && { line: small }), ink: inked, look: looks, ...(picture !== undefined && { picture }), ...(month !== undefined && { month }), by: who } : null;
 }

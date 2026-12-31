@@ -37,7 +37,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true }, twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true, looks: '', now: 0 }, twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -421,14 +421,18 @@ describe('the page as it is on the phone', () => {
     store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [kind]: 1 }));
     const { deps, show } = phone();
     show();
-    expect(reads()).toContain('YOUR POSTERS Race night by Ann HANG IT UP');
+    expect(reads()).toContain('POSTERS AND NEWSPAPERS Race night by Ann LOOK AT IT HANG IT UP');
+    await press(`look:${kind}`);
+    expect(reads()).toContain('PUT IT AWAY HANG IT UP Race night');
+    await press(`look:${kind}`);
+    expect(reads()).not.toContain('PUT IT AWAY');
     expect(reads()).not.toContain('◆ 1 poster');
     await press(`hang:${kind}`);
     const [{ id }] = crates();
     expect([crateKind(id), crates()[0].stands, readPack()[kind] ?? 0, deps.find.mock.calls.length, String(deps.done.mock.calls[0])]).toEqual(['poster', true, 0, 1, expect.stringContaining('It hangs on the wall')]);
     deleteFurnitureItem(id);
     show();
-    expect(reads()).toContain('Race night by Ann It was taken off the wall here. HANG IT UP AGAIN TAKE IT');
+    expect(reads()).toContain('Race night by Ann It was taken off the wall here. LOOK AT IT HANG IT UP AGAIN TAKE IT');
     await press(`rehang:${id}`);
     expect([crates()[0].stands, deps.done.mock.calls.length]).toEqual([true, 2]);
     deleteFurnitureItem(id);
@@ -437,7 +441,7 @@ describe('the page as it is on the phone', () => {
     expect([readPack()[kind], crates()[0].stands]).toEqual([1, false]);
     edits = false;
     show();
-    expect(reads()).toContain('Posters are hung up by who may edit the room.');
+    expect(reads()).toContain('They are hung up by who may edit the room.');
     await press(`hang:${kind}`);
     edits = true;
     expect([readPack()[kind], deps.done.mock.calls.length]).toEqual([1, 2]);

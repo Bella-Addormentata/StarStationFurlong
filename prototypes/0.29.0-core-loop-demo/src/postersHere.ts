@@ -10,7 +10,7 @@
  */
 
 import { isPages, type PageKind } from './bookKinds';
-import { posterIn, posterOn } from './books';
+import { sheetIn, sheetOn } from './books';
 import { isPoster, type Crate, type CrateLabel } from './crates';
 import { crateOf, crates, writeCrate } from './cratesDoc';
 import { inTurn, isMine, me, newName, putOutAgain, takeAll, whereToStand, writeMove, type FindSpot, type NotOut } from './cratesHere';
@@ -27,12 +27,12 @@ export const POSTER: FurnitureKind = 'poster';
 export type NotHung = NotOut | 'gone' | 'heavy' | 'unsaved';
 
 /** The posters in the player's pack. */
-export const ownPosters = (): PageKind[] => printsIn(readPack()).filter(isPages).filter((kind) => posterIn(kind) !== null);
+export const ownPosters = (): PageKind[] => printsIn(readPack()).filter(isPages).filter((kind) => sheetIn(kind) !== null);
 
 /** Hang one up on the wall that `find` says; `left`: units that the ship around them can still carry. Null once it hangs there, or why not. */
 export const hangUp = (kind: PageKind, find: FindSpot, left: () => number, now = Date.now()): Promise<NotHung | null> => inTurn((): NotHung | null => {
   if (buildRoomId() === '') return 'coming';
-  if ((readPack()[kind] ?? 0) < 1 || !posterIn(kind)) return 'gone';
+  if ((readPack()[kind] ?? 0) < 1 || !sheetIn(kind)) return 'gone';
   if (left() < 1) return 'heavy';
   const id = newName('poster');
   const item = whereToStand(id, find);
@@ -44,7 +44,7 @@ export const hangUp = (kind: PageKind, find: FindSpot, left: () => number, now =
 /** One that hangs here, or did: whose it is, and which. */
 export function posterAt(id: string): { crate: Crate; kind: PageKind | null } | null {
   const crate = isPoster(id) ? crateOf(id) : undefined;
-  return crate ? { crate, kind: posterOn(crate.ore) } : null;
+  return crate ? { crate, kind: sheetOn(crate.ore) } : null;
 }
 
 /** Who may edit the room takes it down: whose it is has it in their pack then, and somebody else's waits for them. Why not, or null. */
@@ -64,7 +64,7 @@ export async function takeDown(id: string, editsRoom: boolean): Promise<'coming'
 
 /** The player's own that somebody took off the wall… */
 export const takenDown = (): Array<{ id: string; kind: PageKind }> => crates().flatMap((crate) => {
-  const kind = isPoster(crate.id) && !crate.stands && isMine(crate) ? posterOn(crate.ore) : null;
+  const kind = isPoster(crate.id) && !crate.stands && isMine(crate) ? sheetOn(crate.ore) : null;
   return kind ? [{ id: crate.id, kind }] : [];
 });
 /** …hangs there again. */

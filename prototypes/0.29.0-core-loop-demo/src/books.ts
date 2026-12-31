@@ -22,13 +22,14 @@
  * Pure: no DOM, no docs. Pinned by books.test.ts.
  */
 
-import { callPoster, callPrint, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
+import { callSheet, callPrint, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
 import { asNamed, type Named } from './crates';
 import { hash53 } from './hash53';
 import { asKnit, type Knit } from './knit';
 import { laborMsFor } from './labor';
 import { printsIn, type OreCount } from './ore';
 import { peerName } from './peerName';
+import { asNews, type News } from './news';
 import { asPoster, type Poster } from './posters';
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { colorsOf, rollOf } from './rolls';
@@ -112,16 +113,20 @@ export function asBook(value: unknown): Book | null {
 // ── Books as goods ───────────────────────────────────────────────────────────
 
 /** All that comes out of the printer with something on it. */
-export type Print = Book | Poster;
-const asPrint = (value: unknown): Print | null => asPoster(value) ?? asBook(value);
+export type Print = Book | Sheet;
+/** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 or a newspaper. */
+export type Sheet = Poster | News;
+export const isSheet = (print: Print): print is Sheet => print.what === 'poster' || print.what === 'news';
+const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asBook(value);
 
 const known = new Map<BookKind | PageKind, Print>();
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 function nameFor(print: Print): BookKind | PageKind {
   const { what, title, by } = print;
-  const cover = print.what === 'poster' ? undefined : print.cover;
-  const about = print.what === 'skill' ? [print.skill, print.vol, print.to] : print.what === 'recipes' ? [print.things] : [print.line, print.ink, print.look, print.picture];
+  const cover = isSheet(print) ? undefined : print.cover;
+  const about = print.what === 'skill' ? [print.skill, print.vol, print.to] : print.what === 'recipes' ? [print.things] : print.what === 'news' ? [print.head, print.story, print.picture, print.day, print.market, print.jobs]
+    : [print.line, print.ink, print.look, print.picture, ...(print.month === undefined ? [] : [print.month])];
   let [left, word] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])])), 16), ''];
   for (let i = 0; i < 12; i++) [left, word] = [Math.floor(left / 26), LETTERS[left % 26] + word];
   return cover ? `book${word}` : `page${word}`;
@@ -138,7 +143,8 @@ export function kindOfPrint(print: Print): BookKind | PageKind {
 
 function learn(kind: BookKind | PageKind, print: Print): void {
   known.set(kind, print);
-  if (print.what === 'poster') callPoster(kind, print.title || print.line || '', dyeOf(print.ink).colors.normal);
+  if (print.what === 'poster') callSheet(kind, print.month === undefined ? 'poster' : 'calendar', print.title || print.line || '', dyeOf(print.ink).colors.normal);
+  else if (print.what === 'news') callSheet(kind, 'newspaper', print.title, dyeOf('black').colors.pale);
   else callPrint(kind, print.title, coverColors(print)[0]);
 }
 
@@ -157,15 +163,15 @@ export const printIn = (kind: BookKind | PageKind): Print | null => known.get(ki
 /** …what is in one, if it is a book… */
 export function bookIn(kind: BookKind | PageKind): Book | null {
   const print = printIn(kind);
-  return print?.what === 'poster' ? null : print;
+  return print && isSheet(print) ? null : print;
 }
-/** …🖼️ and what is on one, if it is a poster. */
-export function posterIn(kind: BookKind | PageKind): Poster | null {
+/** …🖼️ and what is on one, if it is a poster or a newspaper. */
+export function sheetIn(kind: BookKind | PageKind): Sheet | null {
   const print = printIn(kind);
-  return print?.what === 'poster' ? print : null;
+  return print && isSheet(print) ? print : null;
 }
 /** 🖼️ The one among these goods, as on a wall (postersHere.ts), where there is no other; null for none, or for one that nobody has told this game of. */
-export const posterOn = (ore: OreCount | undefined): PageKind | null => (ore ? printsIn(ore).filter(isPages) : []).find((kind) => posterIn(kind) !== null) ?? null;
+export const sheetOn = (ore: OreCount | undefined): PageKind | null => (ore ? printsIn(ore).filter(isPages) : []).find((kind) => sheetIn(kind) !== null) ?? null;
 
 // ── How long it takes ────────────────────────────────────────────────────────
 
