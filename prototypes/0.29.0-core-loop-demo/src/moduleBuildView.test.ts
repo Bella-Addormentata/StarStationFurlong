@@ -5,8 +5,10 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { unitsNow, unitsOfSteps } from './buildUnits';
 import type { CupolaWall } from './cupola';
 import type { DoorWall } from './doorLayoutDoc';
+import { fitPieces } from './fitPieces';
 import { tankLine, type HullFitting } from './hullFitting';
 import { PANEL_WIDE, WING_SIDES, widestOn, type PanelSize } from './hullPanel';
 import { TANK_ACROSS, type HullTank, type TankSize } from './hullTank';
@@ -14,6 +16,7 @@ import { SURFACES, computeOctagonProfile, type HullSurface } from './hullSection
 import { MAX_ARMS, modulePieces } from './moduleBuildParts';
 import { ModuleBuildView, moduleSite, hullSite } from './moduleBuildView';
 import { OUT, STANDARD, barrelOf, onSide } from './moduleHullParts';
+import { buildSteps } from './moduleSize';
 
 /** How many pieces stand (instances with a size, objects shown); the arms
  *  are apart. */
@@ -48,6 +51,38 @@ describe('a module being built, as drawn', () => {
       view.update(0.1, step + 1, 1, false);
       expect(standing(view)).toBe(upTo(step));
     }
+  });
+
+  it('🧑‍🏭 shows what is on part by part, where players fit it by hand', () => {
+    const steps = buildSteps();
+    const site = moduleSite({ halfX: 6, halfZ: 6 }, { wall: 'y-', lateral: 0 });
+    const pieces = fitPieces(site.parts, steps);
+    const whole = (on: ReadonlySet<number>, step: number) => site.parts.filter(({ jig, step: its }, i) => !jig && (pieces.into(i).length > 0 ? pieces.into(i).every((no) => on.has(no)) : its < step)).length;
+    const view = new ModuleBuildView(site);
+    const first = unitsNow(steps, [], 0);
+    view.updateFitted(0.1, first, pieces, 0, false);
+    expect(standing(view)).toBe(0); // …and for whoever is out there the truss is out already:
+    view.updateFitted(9, first, pieces, 0, false, true);
+    expect(standing(view)).toBe(3);
+    // One part: all that it is made up of comes in, and nothing else does.
+    const one = unitsNow(steps, [2], 0);
+    view.updateFitted(9, one, pieces, 0, false, true);
+    expect(standing(view)).toBe(3 + whole(one.on, 0));
+    expect(whole(one.on, 0)).toBeGreaterThan(0);
+    // The next is there at once for whoever held it in its place.
+    const two = unitsNow(steps, [2, 5], 0);
+    for (const piece of pieces.of(5)) view.setOn(piece);
+    view.updateFitted(0.001, two, pieces, 0, false, true);
+    expect(standing(view)).toBe(3 + whole(two.on, 0));
+    // 🤖 A robot has an arm at the part in its hands, and that is on its way.
+    const half = unitsNow(steps, [2, 5], unitsOfSteps(steps)[0].ms / 2, 1);
+    view.updateFitted(9, half, pieces, 1, true, true);
+    expect(armsAt(view)).toBe(1);
+    expect(standing(view)).toBeGreaterThan(3 + whole(two.on, 0));
+    // All of it, and the truss is gone.
+    const all = unitsNow(steps, unitsOfSteps(steps).map(({ no }) => no), 0);
+    view.updateFitted(9, all, pieces, 0, false, true);
+    expect([standing(view), armsAt(view)]).toEqual([site.parts.filter(({ jig }) => !jig).length, 0]);
   });
 
   it('stands at any size where the finished module will, along x as well', () => {

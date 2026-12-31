@@ -28,6 +28,6 @@ export class Holding {
   show(held: Held | null, yarn: MadeKind | null = null, blocks: Stock | null = null, fits: FitSaid | null = null): void {
     this.jack = held?.kind === JACK ? this.jack ?? new JackView() : null;
     if (held) this.jack?.show(held);
-    this.rig.hold(this.jack ?? (held ? buildHeld(held) : yarn ? (isRoll(yarn) ? buildRoll(yarn) : buildSpool(yarn)) : blocks ? buildBlocks(blocks) : fits ? buildLoad(fits, true) : null));
+    this.rig.hold(this.jack ?? (held ? buildHeld(held) : yarn ? (isRoll(yarn) ? buildRoll(yarn) : buildSpool(yarn)) : blocks ? buildBlocks(blocks) : fits ? buildLoad(fits) : null));
   }
 }

@@ -6,7 +6,8 @@
  */
 
 import * as THREE from 'three';
-import { buildConnectorChain, buildVestibule, projectionPoseFromWall, setVestibuleOpacity } from './adapter';
+import { buildConnectorChain, buildVestibule, connectorCentreline, projectionPoseFromWall, setVestibuleOpacity } from './adapter';
+import { tubeBodies } from './atlasTubes';
 import { halfAlongWall, moduleHalves } from './doorMatch';
 import { unitsAt } from './handFitHere';
 import { hullBody, type Body } from './hullFitting';
@@ -53,6 +54,8 @@ export class SiteOutside {
   readonly pieces: FitPieces;
   /** Its hull, once it is whole: until then one flies in and out between its beams. */
   readonly body: Body;
+  /** …and the tube to it, which is there from the start. */
+  readonly tubes: readonly Body[];
   now: UnitsNow;
   private readonly parts: readonly BuildPart[];
   /** Turned as the module itself is, whose barrel may lie along x. */
@@ -86,6 +89,7 @@ export class SiteOutside {
     this.group.rotation.y = room.rotY;
     this.group.add(this.view.group, this.over, this.tube);
     this.group.updateMatrixWorld(true);
+    this.tubes = tubeBodies(connectorCentreline(pairing.segments?.length ? pairing.segments : undefined, 1.2).points.map(({ x, z }) => this.tube.localToWorld(new THREE.Vector3(x, 0, z))));
     this.now = unitsAt(build);
   }
 

@@ -29,7 +29,7 @@ import { hatchNow } from './hatchState';
 import { farFrom } from './hullFitting';
 import { INK } from './machineScreen';
 import { partWords, partsUI } from './partsUI';
-import { NOTHING, REACH, apart, atHatch, changeLine, setOut, stepWalk, turnsTo, type Asks, type Outside, type V3, type Walk } from './spacewalk';
+import { NOTHING, REACH, ROUND, apart, atHatch, changeLine, pullUpTo, setOut, stepWalk, turnsTo, type Asks, type Outside, type V3, type Walk } from './spacewalk';
 import { siteRooms } from './siteRooms';
 import { stationOutside } from './stationOutside';
 import { minutesWords } from './suit';
@@ -89,6 +89,9 @@ export function outsideOf(hatch: FurnitureItem, bodies: ReturnType<typeof statio
   };
 }
 
+/** So far from a part they weld on it, m. */
+const BY_IT = 2.4;
+
 const HELD: Readonly<Record<string, Partial<Record<keyof Asks, number>>>> = {
   KeyW: { ahead: 1 }, KeyS: { ahead: -1 }, KeyA: { right: -1 }, KeyD: { right: 1 }, KeyR: { up: 1 }, KeyF: { up: -1 },
   ArrowLeft: { turn: 1 }, ArrowRight: { turn: -1 }, ArrowUp: { tilt: 1 }, ArrowDown: { tilt: -1 },
@@ -129,9 +132,10 @@ const STYLE = `
 #walk-ui .fit div { display:flex; justify-content:space-between; gap:10px; }
 #walk-ui .fit .has { color:#39f0a8; }
 #walk-ui .hush { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-@media (pointer:coarse) { #walk-ui .box.fit { bottom:auto; top:120px; width:210px; font-size:11px; } }
-@media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { bottom:300px; } }
-@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:232px; } #walk-ui .gauges { bottom:104px; width:200px; } }`;
+@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:232px; } #walk-ui .gauges { bottom:104px; width:200px; } }
+@media (pointer:coarse), (max-width:640px) { #walk-ui .box.fit { right:auto; left:20px; bottom:150px; width:200px; gap:5px; padding:9px 12px; font-size:11px; letter-spacing:.5px; } }
+@media (max-width:640px) { #walk-ui .box.fit { bottom:234px; } }
+@media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { bottom:300px; } #walk-ui .box.fit { bottom:430px; } }`;
 
 const PAD: ReadonlyArray<readonly [code: string, sign: string, name: string]> = [
   ['KeyR', '⤒', 'Up'], ['KeyW', '▲', 'Ahead'], ['KeyX', '■', 'Brake'], ['KeyA', '◀', 'Left'], ['KeyS', '▼', 'Back'], ['KeyD', '▶', 'Right'], ['KeyF', '⤓', 'Down'],
@@ -216,12 +220,12 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
 
   const fit = new FitOutside({
     rooms: siteRooms(roomId, around.door), at: () => walk.at, atHatch: () => atHatch(walk, around), people, say,
-    solid(body) {
-      station.bodies.push(body);
+    solid(bodies) {
+      station.bodies.push(...bodies);
       Object.assign(around, lanesAround(station.bodies));
     },
-    carries(said, welder) {
-      view.carry(said, welder);
+    carries(said) {
+      view.carry(said);
       fits(said);
       sound?.clank();
     },
@@ -423,11 +427,15 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     }
     // (What they carry has to be pushed along, too.)
     for (const way of ['ahead', 'right', 'up'] as const) asks[way] *= fit.push;
-    // They hold on to what they are fitting, and look at it until they look elsewhere themselves.
+    // They hold on to what they are fitting, get near it, and look at it until they look elsewhere themselves.
     const spot = fit.worksAt;
     if (!spot) looksAway = false;
     else {
-      if (Math.abs(asks.ahead) + Math.abs(asks.right) + Math.abs(asks.up) < 0.05) for (const way of ['x', 'y', 'z'] as const) walk.v[way] *= Math.exp(-5 * dt);
+      if (Math.abs(asks.ahead) + Math.abs(asks.right) + Math.abs(asks.up) < 0.05) {
+        pullUpTo(walk, spot, BY_IT, dt);
+        const next = { x: walk.at.x + walk.v.x * 0.2, y: walk.at.y + walk.v.y * 0.2, z: walk.at.z + walk.v.z * 0.2 };
+        if (fit.shut().some((hull) => farFrom(hull, next) < ROUND)) walk.v = { x: 0, y: 0, z: 0 };
+      }
       looksAway ||= Math.abs(asks.turn) + Math.abs(asks.tilt) > 0.004;
       if (!looksAway) Object.assign(asks, turnsTo(walk, spot, 1.8 * dt));
     }
@@ -511,6 +519,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       sound?.tick(walk.burn ? Math.hypot(walk.burn.x, walk.burn.y, walk.burn.z) : 0, fit.isWelding);
       setOwnWalk({ ...walk.at, yaw: walk.yaw, pitch: walk.pitch, line: walk.line, burns: walk.burn !== null });
       view.worksAt = fit.worksAt;
+      view.shut = fit.shut();
       view.tick(walk, dt);
       if (welds) {
         // (It stays on a spot until that is done, also as the picture sways.)

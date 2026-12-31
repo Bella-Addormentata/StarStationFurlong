@@ -4,7 +4,7 @@
  */
 
 import * as THREE from 'three';
-import { atlasTubes } from './atlasTubes';
+import { atlasTubes, tubeBodies } from './atlasTubes';
 import { moduleHalves } from './doorMatch';
 import { hatchesOutside } from './hatchOutside';
 import { exteriorItemBoxes } from './hull';
@@ -12,9 +12,6 @@ import { bodiesOf, fittingsOf, hullBody, type Body } from './hullFitting';
 import { computeOctagonProfile } from './hullSection';
 import { atlasHulls, disposeAll, ownHull, ownModule } from './platedHull';
 import { atlasLayout } from './stationAtlas';
-
-/** The middle of a tube, and how thick it is, m. */
-const TUBE = { y: 1.7, r: 1.75 } as const;
 
 export interface StationOutside {
   group: THREE.Group;
@@ -51,7 +48,7 @@ export function stationOutside(roomId: string): StationOutside {
   const tubes = atlasTubes(roomId, poses, true);
   for (const { tube, middle } of tubes) {
     group.add(tube);
-    middle.slice(1).forEach((to, i) => bodies.push({ from: { x: middle[i].x, y: TUBE.y, z: middle[i].z }, to: { x: to.x, y: TUBE.y, z: to.z }, r: TUBE.r }));
+    bodies.push(...tubeBodies(middle));
   }
   return {
     group, bodies,

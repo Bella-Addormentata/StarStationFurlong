@@ -39,7 +39,7 @@ import type { HullFitting } from './hullFitting';
 import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
-import { fittedMs, fittedNeeds } from './buildUnits';
+import { fittedMs, fittedNeeds, unitsOfSteps } from './buildUnits';
 
 // ── Building materials ───────────────────────────────────────────────────────
 
@@ -455,6 +455,24 @@ export function reachOf(steps: readonly BuildStepCost[], have: Materials): Build
   return { hours, step: steps.length, short: noMaterials() };
 }
 
+/**
+ * …and one that players fitted parts to, by hand (buildUnits.ts). Those are on, whatever step they are of, and have their materials; what is left
+ * of each step gets as far as what is left of the materials. So a part of a later step never takes from the robots' work what they have done.
+ */
+export function reachFor({ steps, fitted }: Pick<ModuleBuildRecord, 'steps' | 'fitted'>, have: Materials): BuildReach {
+  const on = fittedNeeds(steps, fitted ?? []);
+  // (Where not even those are there any more, it waits for them.)
+  if (!fitted || KINDS.some((k) => have[k] < on[k])) return reachOf(steps, have);
+  const less = (a: Materials, b: Materials): Materials => eachKind((k) => Math.max(0, a[k] - b[k]));
+  const units = unitsOfSteps(steps);
+  const left = steps.map((one, step) => {
+    const its = fitted.filter((no) => units[no]?.step === step);
+    return { hours: Math.max(0, one.hours - fittedMs(steps, its) / laborMsFor(1)), needs: less(one.needs, fittedNeeds(steps, its)) };
+  });
+  const reach = reachOf(left, less(have, on));
+  return { ...reach, hours: reach.hours + fittedMs(steps, fitted) / laborMsFor(1) };
+}
+
 /** The room's materials shared out, by job id: the oldest build takes what it still
  *  needs first, the next one what that leaves, so a build started later never
  *  holds up one under way. */
@@ -585,7 +603,7 @@ export interface BuildFacts {
 /** Read one build. A robot counts as at work while its record says so and
  *  there is still something it can do: at the end of the materials it waits. */
 export function readBuild(b: ModuleBuildRecord, f: BuildFacts): ModuleBuild {
-  const reach = reachOf(b.steps, f.have);
+  const reach = reachFor(b, f.have);
   // (Read twice, and it may be one that goes by only once.)
   const work = [...f.work];
   const job: LaborRead = readLabor(laborJob(b, reach.hours), work, f.robots);

@@ -56,7 +56,7 @@ export function buildWelder(): THREE.Group {
 }
 
 /** All of it, before its chest. Null where there is nothing. */
-export function buildLoad({ kinds, at }: FitSaid, welder: boolean): HeldView | null {
+export function buildLoad({ kinds, at }: FitSaid): HeldView | null {
   if (kinds.length === 0 && !at) return null;
   const group = new THREE.Group();
   const pile = new THREE.Group();
@@ -70,7 +70,7 @@ export function buildLoad({ kinds, at }: FitSaid, welder: boolean): HeldView | n
   // (With a paw at work the rest is under the other arm.)
   pile.position.set(at ? -0.3 : 0, PAWS.y - 0.04, PAWS.z - (at ? 0.22 : 0));
   group.add(pile);
-  if (at && welder) {
+  if (at?.welds) {
     const tool = buildWelder();
     tool.position.set(SHOULDER.x + 0.02, SHOULDER.y + 0.12, PAW_REACH + 0.06);
     group.add(tool);

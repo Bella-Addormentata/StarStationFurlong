@@ -88,8 +88,8 @@ export function workAt(one: Fitting, spot: number, dt: number): boolean {
   return one.done[spot] >= 1;
 }
 
-/** What the others in the room are told of it: what one carries, and the part that they are fitting, with the job. */
-export interface FitSaid { kinds: FitKind[]; at?: { job: string; no: number } }
+/** What the others in the room are told of it: what one carries, and the part that they are fitting, with the job, and with the hand welder or bolts. */
+export interface FitSaid { kinds: FitKind[]; at?: { job: string; no: number; welds?: true } }
 const TEXT = 300;
 /** …as it is read: anybody may have written that. */
 export function asFitSaid(raw: unknown): FitSaid | null {
@@ -97,7 +97,7 @@ export function asFitSaid(raw: unknown): FitSaid | null {
   const { kinds, at } = raw as { kinds?: unknown; at?: unknown };
   if (!Array.isArray(kinds) || kinds.length > MOST_PARTS) return null;
   const known = kinds.filter((kind): kind is FitKind => typeof kind === 'string' && goesAs(kind as CargoKind) !== undefined);
-  const { job, no } = (typeof at === 'object' && at !== null ? at : {}) as { job?: unknown; no?: unknown };
+  const { job, no, welds } = (typeof at === 'object' && at !== null ? at : {}) as { job?: unknown; no?: unknown; welds?: unknown };
   const isAt = typeof job === 'string' && job.length > 0 && job.length <= TEXT && typeof no === 'number' && Number.isInteger(no) && no >= 0;
-  return known.length > 0 || isAt ? { kinds: known, ...(isAt && { at: { job, no } }) } : null;
+  return known.length > 0 || isAt ? { kinds: known, ...(isAt && { at: { job, no, ...(welds === true && { welds }) } }) } : null;
 }

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { asFitted, fittedMs, fittedNeeds, unitsNow, unitsOfSteps } from './buildUnits';
 import { laborMsFor } from './labor';
-import { billOf, laborJob, progressAt, readBuild, shareOut, totalHours, type DoorBuild } from './moduleBuild';
+import { billOf, laborJob, progressAt, reachFor, reachOf, readBuild, shareOut, totalHours, type DoorBuild, type Materials } from './moduleBuild';
 import { apartSteps, buildSteps, moduleBill } from './moduleSize';
 import { ROOM_TILE_MAX } from './floorPlanDoc';
 
@@ -77,6 +77,28 @@ describe('a build with parts that players fitted', () => {
     // (The robots did their part of it with beams that are gone since.)
     const waiting = read(all, { ...moduleBill(), beam: 3 });
     expect([waiting.state, waiting.progress.step]).toEqual(['materials', 3]);
+  });
+  it('🤖 a part of a later step takes nothing from what the robots have done', () => {
+    // They built the whole frame, and there is nothing for them to go on with. Then somebody brings one beam for the next step.
+    const own = (fitted: number[] | undefined, have: Materials) => readBuild(build(fitted && { fitted }), {
+      have, robots: new Set(['dock']), now: 9e9, work: [{ roomId: 'module-a', dockId: 'dock', startedAt: 1000, ms: laborMsFor(steps[0].hours), asOf: 5000, working: false }],
+    });
+    const first = steps[0].needs;
+    const beam = units.find(({ step, kind }) => step === 1 && kind === 'beam')!;
+    const before = own(undefined, first);
+    const after = own([beam.no], { ...first, beam: first.beam + 1 });
+    expect([before.hours, before.state]).toEqual([steps[0].hours, 'materials']);
+    expect(after.hours).toBeCloseTo(steps[0].hours + beam.ms / laborMsFor(1), 6);
+    expect(after.reach.short).toMatchObject({ beam: steps[1].needs.beam - 1, plate: steps[1].needs.plate });
+    const { on, step } = unitsNow(steps, [beam.no], after.hours * laborMsFor(1) - beam.ms);
+    expect([step, [...on].sort((a, b) => a - b)]).toEqual([1, [...inStep(0), beam.no]]);
+  });
+  it('🧱 what players did of a step is no work for the robots any more, and takes none of their materials', () => {
+    // Half of the frame is fitted, and the beams for the other half are there: the robots can do all of that.
+    const half = inStep(0).slice(0, 8);
+    expect(reachFor(build({ fitted: half }), steps[0].needs)).toMatchObject({ hours: steps[0].hours, step: 1 });
+    expect(reachFor(build({ fitted: half }), { ...steps[0].needs, beam: 12 }).hours).toBeCloseTo(steps[0].hours * 0.75, 6);
+    expect(reachFor(build(), moduleBill())).toEqual(reachOf(steps, moduleBill()));
   });
   it('keeps what is on it, though an older one is short of that', () => {
     const [old, young] = [build(), build({ roomId: 'module-b', doorId: 'west', startedAt: 2000, fitted: [0, 1, 2] })];

@@ -14,7 +14,7 @@ import { loadSavedLook, lookParts } from './foxLook';
 import { renderSky } from './farOrbitView';
 import type { FitSaid } from './handFitting';
 import { tendHatchesOutside } from './hatchOutside';
-import { farFrom } from './hullFitting';
+import { farFrom, type Body } from './hullFitting';
 import { buildPlanetInSky } from './moonGround';
 import { SUN } from './moonLight';
 import { disposeAll } from './platedHull';
@@ -127,6 +127,8 @@ export class WalkView implements OwnShot {
   desk: { hull: V3; out: V3 } | null = null;
   /** What they are welding on by hand. */
   worksAt: V3 | null = null;
+  /** What the camera is to keep out of, beside the station: hulls that are nearly closed. */
+  shut: readonly Body[] = [];
   private readonly workAt = new THREE.Vector3();
   private leans = 0;
   private readonly eye = new THREE.Vector3();
@@ -153,8 +155,8 @@ export class WalkView implements OwnShot {
   }
 
   /** What they carry for a module that they build by hand, or nothing. */
-  carry(said: FitSaid | null, welder: boolean): void {
-    this.fox.hold(said && buildLoad(said, welder));
+  carry(said: FitSaid | null): void {
+    this.fox.hold(said && buildLoad(said));
   }
 
   /** Every frame, once the player has moved. */
@@ -198,7 +200,7 @@ export class WalkView implements OwnShot {
   }
 
   private far(p: V3): number {
-    return this.station.bodies.reduce((least, body) => Math.min(least, farFrom(body, p)), Infinity);
+    return [...this.station.bodies, ...this.shut].reduce((least, body) => Math.min(least, farFrom(body, p)), Infinity);
   }
 
   private look(walk: Walk, dt: number): void {

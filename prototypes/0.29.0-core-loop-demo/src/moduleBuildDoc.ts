@@ -76,7 +76,7 @@ import {
 } from './labor';
 import {
   MAX_MATERIAL, addMaterialsTo, anyMaterials, atBench, atDoor, atEnd, billOf, byAge, eachKind, fittingsOn, goesUp, handsOf, inHandOf, inRoom, isBuildSteps, isDoorBuild,
-  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachOf, readBuild, shareOut, siteOf, totalHours, vatOf,
+  isHullBuild, isLengthBuild, isMakeBuild, isMaterials, isVatBuild, jobIdOf, laborJob, materialList, noMaterials, onHull, reachFor, readBuild, shareOut, siteOf, totalHours, vatOf,
   type DoorBuild, type HoldingBuild, type HullBuild, type LengthBuild, type MakeBuild, type Materials, type ModuleBuild, type ModuleBuildRecord,
   type PanelBuild, type PanelsOff, type PanelsUp, type TankBuild, type TanksOff, type TanksUp, type VatBuild,
 } from './moduleBuild';
@@ -639,7 +639,7 @@ function tendIn(map: Y.Map<unknown>, robots: ReadonlySet<string>, now: number): 
   let taken = false;
   for (const b of index.builds) {
     const work = laborOn(index, b);
-    const job = laborJob(b, reachOf(b.steps, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
+    const job = laborJob(b, reachFor(b, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
     const put = (w: Labor) => {
       putLabor(map, w);
       work.set(w.dockId, w);
@@ -685,7 +685,7 @@ function needsTending(map: Y.Map<unknown>, now: number): boolean {
   let taken = false;
   for (const b of index.builds) {
     const work = laborOn(index, b);
-    const job = laborJob(b, reachOf(b.steps, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
+    const job = laborJob(b, reachFor(b, shares.get(jobIdOf(b)) ?? noMaterials()).hours);
     const full = readLabor(job, work.values(), robots);
     const due = jobDueAt(full);
     if (full.crew.length > 0 && due !== null && due <= now) return true;

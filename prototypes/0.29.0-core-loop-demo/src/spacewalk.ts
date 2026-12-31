@@ -109,6 +109,15 @@ export function turnsTo({ at, yaw, pitch }: Pick<Walk, 'at' | 'yaw' | 'pitch'>, 
   return { turn: flat < 0.05 ? 0 : turnTo(yaw, Math.atan2(way.x, way.z), most) - yaw, tilt: Math.max(-most, Math.min(most, tilt)) };
 }
 
+/** They hold on to something, and pull themselves up to it as near as `near`, m: without fuel, and at rest once they are there. */
+export function pullUpTo(walk: Pick<Walk, 'at' | 'v'>, spot: V3, near: number, dt: number): void {
+  const way = less(spot, walk.at);
+  const off = long(way);
+  const fast = off > near ? Math.min(1.8, (off - near) * 1.5) / off : 0;
+  const share = 1 - Math.exp(-5 * dt);
+  walk.v = { x: walk.v.x + (way.x * fast - walk.v.x) * share, y: walk.v.y + (way.y * fast - walk.v.y) * share, z: walk.v.z + (way.z * fast - walk.v.z) * share };
+}
+
 /** Which way out of whatever is near. */
 function awayFrom(p: V3, far: Outside['far']): V3 {
   const e = 0.06;

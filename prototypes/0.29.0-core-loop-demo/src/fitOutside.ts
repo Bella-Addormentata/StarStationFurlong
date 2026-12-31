@@ -32,8 +32,8 @@ import { toolsHere } from './trunksHere';
 import { Arc, WeldLook } from './weldLook';
 
 /** They reach a part or a spot from so far, m, and let go of one that they are so far from. */
-const ARM = 5.5;
-const LET_GO = 9;
+const ARM = 5;
+const LET_GO = 8;
 /** The pointer is on a spot that is this near to where it points, m. */
 const ON_SPOT = 0.45;
 /** So often it is looked at what there is of the modules by now, s. */
@@ -53,10 +53,10 @@ export interface FitDeps {
   atHatch(): boolean;
   people(): readonly Fitter[];
   say(text: string, lasts?: number): void;
-  /** A module is whole, and nobody flies through its hull any more. */
-  solid(hull: Body): void;
+  /** Nobody flies through these any more: the tube to a module, and its hull once that is whole. */
+  solid(bodies: readonly Body[]): void;
   /** They carry something else now, or work on something else. */
-  carries(said: FitSaid | null, welder: boolean): void;
+  carries(said: FitSaid | null): void;
 }
 
 /** What the pointer is on. */
@@ -74,7 +74,7 @@ export interface FitWords {
   mayTake: boolean;
 }
 
-interface Site { key: string; room: RoomOutside; look: SiteOutside; /** It isn't built there any more: it was whole. */ isOver: boolean; isSolid: boolean }
+interface Site { key: string; room: RoomOutside; look: SiteOutside; /** It isn't built there any more: it was whole. */ isOver: boolean; /** What of it nobody flies through. */ solid: Set<Body> }
 interface Work { site: Site; unit: BuildUnit; fit: Fitting; spots: THREE.Vector3[]; look: WeldLook; welder: boolean; isSaving: boolean }
 
 const vec = ({ x, y, z }: V3): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -93,6 +93,8 @@ const WHY: Readonly<Record<NotFitted, string>> = {
   none: 'That part isn’t in its crate any more.',
   unsaved: 'This computer can’t keep what you do just now.',
 };
+
+const tooFar = (far: number): string => `The green ghost is ${Math.ceil(far)} m off, and that is where it goes: fly closer.`;
 
 /** A hand welder that one may use out there: one in the trunk of the airlock, or in its crate there. */
 export const welderHere = (): boolean =>
@@ -118,13 +120,17 @@ export class FitOutside {
   get holdsOn(): boolean {
     return this.work !== null;
   }
-  /** What they are at: the middle of the spots where it is welded on. */
+  /** The spot that they are at, or that comes next. */
   get worksAt(): THREE.Vector3 | null {
     const { work } = this;
-    return work && work.spots.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).divideScalar(work.spots.length);
+    return work && work.spots[this.burns ?? Math.max(0, nextSpot(work.fit))];
   }
   get isWelding(): boolean {
     return this.burns !== null && this.work?.welder === true;
+  }
+  /** Hulls that are nearly closed, with the player outside: neither they nor what looks after them is to get through the plates by itself. */
+  shut(): Body[] {
+    return [...this.sites.values()].flatMap(({ look: { body, now }, solid }) => (now.step >= 2 && !solid.has(body) && farFrom(body, this.deps.at()) > 0 ? [body] : []));
   }
   /** How hard their thrusters push them, with all that they carry. */
   get push(): number {
@@ -157,7 +163,7 @@ export class FitOutside {
         if (!door) continue;
         const look = new SiteOutside(build, door, room.at);
         this.group.add(look.group);
-        this.sites.set(key, { key, room, look, isOver: false, isSolid: false });
+        this.sites.set(key, { key, room, look, isOver: false, solid: new Set() });
       }
       // (One that was whole is joined to its door by now, and stays where it is.)
       for (const site of [...this.sites.values()]) {
@@ -168,9 +174,11 @@ export class FitOutside {
     }
     for (const site of this.sites.values()) {
       // (Whoever is still in there gets out of it first.)
-      if (site.isSolid || !this.isWhole(site) || farFrom(site.look.body, this.deps.at()) < ROUND) continue;
-      site.isSolid = true;
-      this.deps.solid(site.look.body);
+      const { look: { body, tubes }, solid } = site;
+      const now = [...tubes, ...(this.isWhole(site) ? [body] : [])].filter((one) => !solid.has(one) && farFrom(one, this.deps.at()) >= ROUND);
+      if (now.length === 0) continue;
+      now.forEach((one) => solid.add(one));
+      this.deps.solid(now);
     }
     this.checkHands();
     this.choose();
@@ -235,18 +243,19 @@ export class FitOutside {
     return [...this.free(this.near!), ...unitsOfSteps(steps).filter(({ no, step }) => step > now.step && !now.on.has(no))];
   }
 
-  /** What the others out there have with them, and what they are fitting. */
-  private othersHave(): CargoKind[] {
-    return this.deps.people().flatMap(({ fits }) => {
-      const site = fits?.at && [...this.sites.values()].find(({ look }) => look.job === fits.at!.job);
-      const unit = site && site.look.now.open.find(({ no }) => no === fits!.at!.no);
-      return [...(fits?.kinds ?? []), ...(unit ? [this.stock().find(({ kind }) => goesAs(kind) === unit.kind)?.kind ?? FITTERS[unit.kind][0]] : [])];
-    });
-  }
-
-  /** …and what comes next for whoever is at the hatch. */
+  /** What comes next for whoever is at the hatch, beside what the others out there have with them. */
   private nextTo(site: Site): InHand[] {
-    return toTake(this.toCome(site), this.stock(), this.hands, this.othersHave());
+    const stock = this.stock();
+    const others: CargoKind[] = [];
+    for (const { fits } of this.deps.people()) {
+      others.push(...(fits?.kinds ?? []));
+      // (One that somebody is fitting is in its crate yet, too, and its place isn't free any more.)
+      const at = fits?.at;
+      const unit = at && [...this.sites.values()].find(({ look }) => look.job === at.job)?.look.now.open.find(({ no }) => no === at.no);
+      const its = unit && stock.find(({ kind, units }) => goesAs(kind) === unit.kind && units > 0);
+      if (its) its.units -= 1;
+    }
+    return toTake(this.toCome(site), stock, this.hands, others);
   }
 
   /** Take what comes next, out of the crates in the airlock. */
@@ -274,7 +283,7 @@ export class FitOutside {
     const here = vec(deps.at());
     const [first] = this.places().flatMap((unit) => (unit ? [{ no: unit.no, far: near.look.farFrom(unit.no, here) }] : [])).sort((a, b) => a.far - b.far);
     if (first && first.far <= ARM) return this.place(first.no);
-    if (first) return deps.say('Fly over to the green ghost: that is where it goes.');
+    if (first) return deps.say(tooFar(first.far));
     deps.say(this.missing(near));
   }
 
@@ -297,7 +306,8 @@ export class FitOutside {
     const i = this.places().findIndex((unit) => unit?.no === no);
     if (i < 0) return deps.say(this.hands.length > 0 ? 'Nothing that you have goes there. Yours goes where the ghost is green.' : this.missing(near));
     const here = vec(deps.at());
-    if (near.look.farFrom(no, here) > ARM) return deps.say('Fly closer to it.');
+    const far = near.look.farFrom(no, here);
+    if (far > ARM) return deps.say(tooFar(far));
     const unit = this.places()[i]!;
     const [part] = this.hands.splice(i, 1);
     const welder = welderHere();
@@ -393,7 +403,7 @@ export class FitOutside {
   private tell(): void {
     const { hands, work } = this;
     const kinds = hands.map(({ kind }) => kind);
-    this.deps.carries(kinds.length > 0 || work ? { kinds, ...(work && { at: { job: work.site.look.job, no: work.unit.no } }) } : null, work ? work.welder : false);
+    this.deps.carries(kinds.length > 0 || work ? { kinds, ...(work && { at: { job: work.site.look.job, no: work.unit.no, ...(work.welder && { welds: true as const }) } }) } : null);
   }
 
   /** The sparks where the others are at it. */
@@ -401,7 +411,7 @@ export class FitOutside {
     const busy = new Set<string>();
     for (const { id, at, fits } of this.deps.people()) {
       const site = fits?.at && [...this.sites.values()].find(({ look, isOver }) => !isOver && look.job === fits.at!.job);
-      if (!site || site.look.pieces.of(fits.at!.no).length === 0) continue;
+      if (!site || !fits.at!.welds || site.look.pieces.of(fits.at!.no).length === 0) continue;
       busy.add(id);
       let arc = this.arcs.get(id);
       if (!arc) {
@@ -440,7 +450,7 @@ export class FitOutside {
     for (const arc of this.arcs.values()) arc.dispose();
     this.arcs.clear();
     this.group.removeFromParent();
-    if (this.hands.length > 0) this.deps.carries(null, false);
+    if (this.hands.length > 0) this.deps.carries(null);
     this.hands = [];
     this.deps.rooms.close();
   }

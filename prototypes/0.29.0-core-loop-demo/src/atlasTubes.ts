@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { buildConnectorChain, buildVestibule, connectorCentreline, setVestibuleOpacity, type ConnectorSegment } from './adapter';
+import type { Body } from './hullFitting';
 import { readAtlas, tubeAnchor, type AtlasPose } from './stationAtlas';
 
 export interface AtlasTube {
@@ -12,6 +13,12 @@ export interface AtlasTube {
   /** Along its middle, from door to door, at the height of the floor. */
   middle: THREE.Vector3[];
 }
+
+/** How high the middle of a tube is, and how thick it is, m. */
+const TUBE = { y: 1.7, r: 1.75 } as const;
+/** What a tube along that takes of the space, for whoever flies there. */
+export const tubeBodies = (middle: readonly THREE.Vector3[]): Body[] =>
+  middle.slice(1).map((to, i) => ({ from: { x: middle[i].x, y: TUBE.y, z: middle[i].z }, to: { x: to.x, y: TUBE.y, z: to.z }, r: TUBE.r }));
 
 /** `own`: those at the current room's doors too, that World draws in the room. */
 export function atlasTubes(currentRoomId: string, poses: ReadonlyArray<Pick<AtlasPose, 'roomId' | 'x' | 'z' | 'rotY'>>, own: boolean): AtlasTube[] {
