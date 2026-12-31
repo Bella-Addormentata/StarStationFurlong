@@ -3,7 +3,7 @@
  * index.html has for it. They stay the same elements while the times in them change, so no press
  * is lost and the focus stays where it is.
  *
- * DOM only. What its two buttons do is main.ts's.
+ * DOM only. What its buttons do is main.ts's.
  */
 
 import { coinsOf } from './pay';
@@ -36,7 +36,7 @@ function paintRides(list: HTMLElement, rides: readonly RideView[]): void {
   });
 }
 
-export function paintTravel({ name, where, note, ferries, ship, clone }: TravelView): void {
+export function paintTravel({ name, where, note, ferries, ship, taxi, clone }: TravelView): void {
   say(part('name'), name);
   say(part('where'), where);
   say(part('note'), note);
@@ -55,4 +55,7 @@ export function paintTravel({ name, where, note, ferries, ship, clone }: TravelV
   part('ship').hidden = !ship;
   say(part('ship-text'), ship?.text ?? '');
   say(part('route-btn'), ship?.button === 'plan' ? '🧭 PLAN ROUTE' : ship?.button === 'planned' ? '🧭 SHOW IN PLANS' : '');
+
+  part('taxi').hidden = taxi === null;
+  say(part('taxi-text'), taxi ?? '');
 }

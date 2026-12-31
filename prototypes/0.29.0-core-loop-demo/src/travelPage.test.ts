@@ -37,7 +37,7 @@ beforeAll(() => {
 });
 afterAll(() => { globalThis.document = real; });
 
-const view = (over: Partial<TravelView> = {}): TravelView => ({ name: "Kim's Lab", where: 'Around Mars', note: '', ferries: null, ship: null, clone: null, ...over });
+const view = (over: Partial<TravelView> = {}): TravelView => ({ name: "Kim's Lab", where: 'Around Mars', note: '', ferries: null, ship: null, taxi: null, clone: null, ...over });
 const text = (id: string): string | null => { const part = parts.get(`travel-${id}`)!; return part.hidden ? null : part.textContent; };
 const ride = (ferry: string, isPast = false) => ({ ferry, times: 'Leaves at 14:05.', gate: 'Wait at gate 1.', isPast });
 
@@ -49,6 +49,10 @@ describe('the TRAVEL page', () => {
     expect(['note', 'ferry-none', 'ship-text', 'route-btn', 'clone-text', 'clone-btn'].map(text)).toEqual(['It is docked here.', 'None.', '14 fuel.', '🧭 PLAN ROUTE', 'No vat.', null]);
     paintTravel(view({ ship: { text: 'In PLANS.', button: 'planned' }, clone: { text: 'It needs 3 ice.', button: 'off' } }));
     expect(['ferries', 'route-btn', 'clone-text'].map(text)).toEqual([null, '🧭 SHOW IN PLANS', 'It needs 3 ice.']);
+    expect([parts.get('travel-taxi')!.hidden, text('taxi-text')]).toEqual([true, null]);
+    paintTravel(view({ taxi: 'Others fly there.' }));
+    expect([parts.get('travel-taxi')!.hidden, text('taxi-text'), parts.get('travel-taxi-btn')!.hidden]).toEqual([false, 'Others fly there.', false]);
+    paintTravel(view({ clone: { text: 'It needs 3 ice.', button: 'off' } }));
     const clone = parts.get('travel-clone-btn')!;
     expect([clone.hidden, clone.attributes.get('aria-disabled')]).toEqual([false, 'true']);
     paintTravel(view({ ship: { text: 'None.', button: 'none' }, clone: { text: 'Ready.', button: 'on' } }));
@@ -89,6 +93,19 @@ describe('the ways into it', () => {
     const rule = main.slice(main.indexOf('function isPlannedLink('), main.indexOf('function planLinkedTrip('));
     expect(rule).toContain('return tripIsPlanned(roomId) && !isOfficialRoom(roomId) && last !== null && last.roomId !== roomId;');
     expect(main).toMatch(/if \(imported && isPlannedLink\(imported\.roomId\)\) \{\s*linkedTo = \{ roomId: imported\.roomId, seed: urlSeed \};\s*\} else if \(imported\) \{/);
+  });
+
+  it('has ASK FOR A RIDE open RIDES in PLANS, with that station', () => {
+    const press = main.slice(main.indexOf('getElementById("travel-taxi-btn")'));
+    expect(press.slice(0, press.indexOf('\n  });'))).toMatch(/if \(!travelTo \|\| !travelShown\?\.taxi\) return;\s*rideTo = rideThere\(travelTarget\(travelTo\.roomId\), travelHereNow\(\)\) \?\? undefined;\s*if \(rideTo\) showPhoneView\("plans"\);\s*else showHint\(/);
+    expect(main).toMatch(/renderPlansApp\(view, rideTo\);\s*rideTo = undefined;/);
+    // …which is looked after wherever the player is, and brought up to date while it is on screen.
+    expect(main).toContain('initRides(ridesHereNow);');
+    expect(main).toMatch(/keepPackAppUp\(\);\s*keepPlansAppUp\(\);/);
+    // Only the owner of a ship drives others in it, and only one that can fly.
+    const reads = main.slice(main.indexOf('function ridesHereNow('), main.indexOf('/** Once a second, and as the module answers.'));
+    expect(reads).toContain('world?.dockingSystem?.isRoomOwner() === true && flightCapable(isShipReady())');
+    expect(reads).toMatch(/station: stationNow\(\),\s*region: planetForRoom\(roomId\)\.id,\s*ship: isTheirs \? \{ room: roomId,/);
   });
 
   it('asks the module once more as CLONE THERE is pressed', () => {

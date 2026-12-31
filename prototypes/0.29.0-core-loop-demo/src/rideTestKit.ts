@@ -22,10 +22,10 @@ export const iron = (units: number): Fare => ({ kind: 'iron', units });
 export class Player {
   private constructor(readonly name: string, readonly game: Game, private code: Code) {}
 
-  /** A new one, or the `same` one at another computer. */
-  static async make(name: string, others: readonly Player[] = [], same?: Player): Promise<Player> {
+  /** A new one, or the `same` one at another computer. `also`: what else there is to have of its copy of the code. */
+  static async make(name: string, others: readonly Player[] = [], same?: Player, also?: () => Promise<void>): Promise<Player> {
     let code: Code | null = null;
-    const game = await Game.make(name, others.map((other) => other.game), same?.game, async () => { code = await codeOf(); });
+    const game = await Game.make(name, others.map((other) => other.game), same?.game, async () => { code = await codeOf(); await also?.(); });
     return new Player(name, game, code!);
   }
   as<T>(what: (code: Code) => T): T {

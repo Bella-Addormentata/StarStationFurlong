@@ -9,6 +9,8 @@
  * (helmPlanLink.ts) each plan also has 🚀 LOAD INTO HELM, which hands it to
  * the helm as its own picker would; the one it has loaded says so.
  *
+ * 🚕 The other tab is RIDES (ridesApp.ts): to have oneself flown somewhere, or fly others.
+ *
  * DOM only, every name set as text. By keyboard: phoneKeys.ts.
  */
 
@@ -26,7 +28,8 @@ import {
   type FlightPlan,
 } from './flightPlan';
 import { helmLoadedPlan, helmTakesPlans, loadPlanAtHelm, onHelmPlanLink } from './helmPlanLink';
-import { wireButtonKeys } from './phoneKeys';
+import { onScreen, pressOnce, wireButtonKeys } from './phoneKeys';
+import { keepRidesUp, ridesPart, usesRides } from './ridesApp';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -69,15 +72,41 @@ let unsubscribe: (() => void) | null = null;
 let unsubscribeHelm: (() => void) | null = null;
 let armedDelete: string | null = null;
 let notice = '';
+let tab: 'plans' | 'rides' = 'plans';
 
-function paint(host: HTMLElement): void {
+const TABS = [['plans', '🧭 FLIGHT PLANS'], ['rides', '🚕 RIDES']] as const;
+function tabRow(host: HTMLElement): HTMLElement {
+  const row = el('div', 'plan-buttons plans-tabs');
+  for (const [name, text] of TABS) {
+    const one = button('plan-btn', text, '', () => {
+      if (tab === name) return;
+      tab = name;
+      paint(host);
+    });
+    one.dataset.planKey = `tab:${name}`;
+    one.setAttribute('aria-pressed', String(tab === name));
+    row.append(one);
+  }
+  return row;
+}
+
+function paint(host: HTMLElement, whereTo?: string): void {
   if (!host.classList.contains('active')) return;
-  const plans = listPlans();
-  if (armedDelete && !plans.some((p) => p.id === armedDelete)) armedDelete = null;
   // Keep the focused button across the repaint.
   const active = document.activeElement;
   const held = active instanceof HTMLElement && host.contains(active) ? active.dataset.planKey ?? null : null;
-  host.replaceChildren();
+  host.replaceChildren(tabRow(host));
+  if (tab === 'rides') host.append(ridesPart(whereTo));
+  else paintPlans(host);
+  if (held) {
+    const again = [...host.querySelectorAll<HTMLElement>('[data-plan-key]')].find((b) => b.dataset.planKey === held);
+    (again ?? host).focus({ preventScroll: true });
+  }
+}
+
+function paintPlans(host: HTMLElement): void {
+  const plans = listPlans();
+  if (armedDelete && !plans.some((p) => p.id === armedDelete)) armedDelete = null;
   host.append(el('div', 'plans-count', `FLIGHT PLANS · ${plans.length} OF ${PLANS_MAX}`));
   if (!plansAreLasting()) host.append(el('div', 'plans-notice', 'Storage is blocked: these plans last until the game closes.'));
   if (notice) host.append(el('div', 'plans-notice', notice));
@@ -125,36 +154,33 @@ function paint(host: HTMLElement): void {
       }
     });
     del.dataset.planKey = `delete:${p.id}`;
-    // A key held down repeats its click: the second press must be a new one.
-    del.addEventListener('keydown', (e) => {
-      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-    });
+    pressOnce(del);
     row.append(share, del);
     card.append(row);
     host.append(card);
   }
-  if (held) {
-    const again = [...host.querySelectorAll<HTMLElement>('[data-plan-key]')].find((b) => b.dataset.planKey === held);
-    (again ?? host).focus({ preventScroll: true });
-  }
 }
 
-/** Show the phone's plans in `host` (the PLANS view, made active first). */
-export function renderPlansApp(host: HTMLElement): void {
+/** Show the phone's plans in `host` (the PLANS view, made active first), or RIDES for whoever is on one, or drives
+ *  others. `whereTo`: they want a ride to this station, by its welcome room. */
+export function renderPlansApp(host: HTMLElement, whereTo?: string): void {
   notice = '';
   armedDelete = null;
+  tab = whereTo || usesRides() ? 'rides' : 'plans';
   if (wiredHost !== host) {
     wiredHost = host;
     wireButtonKeys(host);
   }
-  unsubscribe ??= onPlansChange(() => {
-    if (wiredHost) paint(wiredHost);
-  });
+  const repaint = (): void => { if (wiredHost && tab === 'plans') paint(wiredHost); };
+  unsubscribe ??= onPlansChange(repaint);
   // A helm opening or closing, or loading a plan, changes the buttons.
-  unsubscribeHelm ??= onHelmPlanLink(() => {
-    if (wiredHost) paint(wiredHost);
-  });
-  paint(host);
+  unsubscribeHelm ??= onHelmPlanLink(repaint);
+  paint(host, whereTo);
+}
+
+/** Once a second (main.ts tendBuilds): others ask for rides and offer them all the time. */
+export function keepPlansAppUp(): void {
+  if (tab === 'rides' && wiredHost && onScreen(wiredHost)) keepRidesUp();
 }
 
 // ── A plan in chat ───────────────────────────────────────────────────────────

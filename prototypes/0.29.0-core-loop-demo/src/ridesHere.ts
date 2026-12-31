@@ -74,11 +74,16 @@ function answerTo(ride: Ride, { who, lift: id }: Picked): Lift | 'no' | 'done' |
   return lift && isPicked(lift, ride) ? lift : word.state === DONE ? 'done' : 'no';
 }
 
-/** The offer that they picked, once its driver says that they come. */
-export function whoComes(now = Date.now()): Lift | null {
+/** The offer that they picked, as far as this game has it… */
+export function pickedOffer(now = Date.now()): Lift | null {
   const ride = myRide(now);
   const answer = ride?.picked && answerTo(ride, ride.picked);
-  return answer && typeof answer === 'object' && answer.comes > 0 ? answer : null;
+  return answer && typeof answer === 'object' ? answer : null;
+}
+/** …and once its driver says that they come. */
+export function whoComes(now = Date.now()): Lift | null {
+  const lift = pickedOffer(now);
+  return lift && lift.comes > 0 ? lift : null;
 }
 
 function tellRide(terms: RideTerms, last?: Ride): void {

@@ -1,0 +1,98 @@
+/**
+ * 🚖 A player who drives others in a ship of their own: they are on duty or not, and ask for the same fare from
+ * everybody until they change it.
+ *
+ * Whoever is on duty hears of everybody who asks for a ride around the planet where their ship is (ridesHere.ts
+ * requestsHere), and nobody else does. They are on duty for as long as the game runs, or until they say so. Their game
+ * has the board open for that, and what they offered is taken back as they go.
+ *
+ * Pinned by taxiDuty.test.ts.
+ */
+
+import { listingKey } from './market';
+import { boardState, boardUnread, onBoardChange, wantBoard } from './marketBoard';
+import { asFare, type Fare, type Ride } from './marketRides';
+import { storageOf } from './playersHere';
+import { comingFor, myOffers, requestsHere, takeBackLift } from './ridesHere';
+
+const FARE_KEY = 'ssf-taxi-fare';
+const FIRST_FARE: Fare = { kind: 'iron', units: 10 };
+const storage = storageOf();
+
+/** Around which planet they are on duty, or ''. */
+let around = '';
+export const dutyAround = (): string => around;
+
+export function goOnDuty(region: string): void {
+  around = region;
+  isNew = true;
+  wantBoard();
+}
+
+export function goOffDuty(): void {
+  around = '';
+  myOffers().forEach(takeBackLift);
+}
+
+/** What they ask for a ride, null for nothing; undefined until it is read. */
+let fare: Fare | null | undefined;
+
+export function fareNow(): Fare | null {
+  if (fare === undefined) fare = keptFare();
+  return fare;
+}
+function keptFare(): Fare | null {
+  try {
+    const kept = storage.getItem(FARE_KEY);
+    const read = kept === null ? undefined : asFare(JSON.parse(kept) ?? undefined);
+    return read === undefined ? FIRST_FARE : read;
+  } catch {
+    return FIRST_FARE;
+  }
+}
+
+export function setFare(next: Fare | null): void {
+  fare = next;
+  try {
+    storage.setItem(FARE_KEY, JSON.stringify(next));
+  } catch { /* (It is the first one again next time.) */ }
+}
+
+// ── Who asks for a ride ──────────────────────────────────────────────────────
+
+/** Nobody is told twice of the same player in this time, however often they ask. */
+const QUIET_MS = 5 * 60_000;
+/** The requests that they have seen, and when they were last told of each player. */
+const told = new Set<string>();
+const heardOf = new Map<string, number>();
+/** They have just gone on duty: what is there already is before their eyes. */
+let isNew = true;
+
+let hasChanged = true;
+onBoardChange(() => { hasChanged = true; });
+let lookedAt = -Infinity;
+const AGAIN_MS = 15_000;
+
+/** Once a second (ridesApp.ts): who asks for a ride since the last look. `region`: the planet that the ship of theirs
+ *  is around which they are aboard now, or null if they are in none. */
+export function tendDuty(region: string | null, now = Date.now()): Ride[] {
+  if (!around) return [];
+  wantBoard(now);
+  if (region !== null && region !== around) goOnDuty(region);
+  if (boardState() !== 'live' || boardUnread() > 0 || (!hasChanged && Math.abs(now - lookedAt) < AGAIN_MS)) return [];
+  // (Who comes for somebody hears of the others after that.)
+  if (comingFor(now)) return [];
+  [hasChanged, lookedAt] = [false, now];
+  const heard = requestsHere(around, now).filter(({ who, entry }) => !told.has(listingKey({ seller: who, id: entry.id })));
+  heard.forEach(({ who, entry }) => told.add(listingKey({ seller: who, id: entry.id })));
+  const news = isNew ? [] : heard.filter(({ who }) => Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
+  news.forEach(({ who }) => heardOf.set(who, now));
+  isNew = false;
+  return news;
+}
+
+export function forgetDutyForTest(): void {
+  [around, isNew, hasChanged, lookedAt, fare] = ['', true, true, -Infinity, undefined];
+  told.clear();
+  heardOf.clear();
+}

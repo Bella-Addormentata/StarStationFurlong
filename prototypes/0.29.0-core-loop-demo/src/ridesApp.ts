@@ -1,0 +1,198 @@
+/**
+ * 🚕 RIDES in the SpacePhone's PLANS app (flightPlansApp.ts has a tab for it): what there is to say to this player
+ * (ridesPage.ts), and what follows from its buttons: they ask for a ride and pick who comes (ridesHere.ts), or go on
+ * duty with a ship of their own and offer to come (taxiDuty.ts). They hear of what is new wherever they are in the game.
+ *
+ * Nothing goes by one press that can't be taken back: a player who picks somebody who is no friend of theirs, and
+ * whoever calls off a ride that somebody comes for, is asked once more.
+ *
+ * Shown by showLive (machinePanel.ts), and brought up to date once a second. Pinned by ridesApp.test.ts.
+ */
+
+import { BANK_SETTLE_MS } from './bankBackup';
+import { getContact } from './contacts';
+import { showLive } from './machinePanel';
+import { boardState, boardWords, wantBoard } from './marketBoard';
+import type { Lift, Ride, Stop } from './marketRides';
+import { pressOnce } from './phoneKeys';
+import {
+  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestsHere, takeBackLift, takeBackRide, tendRides,
+} from './ridesHere';
+import { OFF_LIFT, OFF_RIDE, askedWords, firstOf, liftKey, nextFare, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage } from './ridesPage';
+import { hasGate, minsThere, stopOf, stopsFrom, wayFor } from './rideWays';
+import type { StationRecord } from './stations';
+import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
+
+/** What main.ts knows of the player. */
+export interface RidesHere {
+  /** The station that they are at, and null while they are on their way. */
+  station: StationRecord | null;
+  /** Around which planet they are. */
+  region: string;
+  /** The ship of their own that they are aboard, if it can fly. */
+  ship: { room: string; name: string; tank: number } | null;
+}
+
+let here: () => RidesHere = () => ({ station: null, region: '', ship: null });
+export const initRides = (reads: () => RidesHere): void => { here = reads; };
+
+/** Where they want to go, whether only friends are to come, why nothing came of the last button, and what they have to
+ *  say yes to (ridesPage.ts RidesPage). */
+let to = '';
+let friends = false;
+let refused = '';
+let sure = '';
+
+const isFriend = (key: string): boolean => getContact(key)?.friend === true;
+
+function askedOf(ride: Ride, offers: readonly Lift[], ship: Stop | null, now: number): Asked {
+  return { ride, offered: offers.find((lift) => lift.rider === ride.who && lift.ride === ride.entry.id) ?? null, way: ship && wayFor(ship, ride, now) };
+}
+
+/** What keeps the board from being read, or '' once all of it was. (Whatever is written there from then on is read in a
+ *  moment, and nobody has to hear of that.) */
+function whatBoard(): string {
+  const words = boardWords();
+  isRead = boardState() === 'live' && (isRead || words === '');
+  return isRead ? '' : words;
+}
+let isRead = false;
+
+function pageNow(now: number): RidesPage {
+  const { station, region, ship } = here();
+  const from = station && stopOf(station, now);
+  const stops = station && from ? stopsFrom(station, now) : [];
+  const duty = dutyAround();
+  const { shown, more } = firstOf(duty ? requestsHere(duty, now) : []);
+  const [offers, at] = [myOffers(now), ship && from];
+  return {
+    now, region, board: whatBoard(), refused, sure, isFriend,
+    wants: {
+      from, hasGate: station !== null && hasGate(station), stops, to: stops.find((stop) => stop.at === to) ?? null, friends,
+      ride: myRide(now), picked: pickedOffer(now), offers: offersHere(now),
+    },
+    drives: {
+      ship: ship && { name: ship.name, tank: ship.tank, at }, duty, fare: fareNow(),
+      requests: shown.map((ride) => askedOf(ride, offers, at, now)), more, coming: comingFor(now),
+    },
+  };
+}
+
+// ── The buttons ──────────────────────────────────────────────────────────────
+
+/** Ask for one to the place that they chose. */
+function ask(now: number): string | null {
+  const { wants: { from, to: stop }, region } = pageNow(now);
+  return from && stop ? askForRide({ region, from, to: stop }, friends) : 'THERE IS NO FLIGHT TO THERE NOW.';
+}
+
+function pick(key: string, now: number): string | null {
+  const lift = offersHere(now).find((one) => liftKey(one) === key);
+  if (!lift) return 'THAT OFFER IS OVER.';
+  if (!isFriend(lift.who) && sure !== key) {
+    sure = key;
+    return null;
+  }
+  sure = '';
+  return pickLift(lift);
+}
+
+function offer(key: string, now: number): string | null {
+  const { station, ship } = here();
+  const [ride, at] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), station && stopOf(station, now)];
+  if (!ride) return 'THAT REQUEST IS OVER.';
+  const way = ship && at && wayFor(at, ride, now);
+  const mins = way && minsThere(way, now);
+  return ship && mins !== null ? offerLift(ride, { fare: fareNow(), ship: { room: ship.room, name: ship.name }, mins }) : 'YOUR SHIP CAN’T GET THERE FROM HERE NOW.';
+}
+
+/** What a button does. Why that can't be, or null. */
+function does(what: string, about: string, now: number): string | null | void {
+  switch (what) {
+    case 'to': to = about; return;
+    case 'friends': friends = !friends; return;
+    case 'ask': return ask(now);
+    case 'back': return takeBackRide();
+    case 'pick': return pick(about, now);
+    case OFF_RIDE: case OFF_LIFT: sure = what; return;
+    case 'no': sure = ''; return;
+    case 'yes':
+      if (about !== sure) return;
+      if (about === OFF_RIDE) takeBackRide();
+      else if (about === OFF_LIFT) endComing();
+      else return pick(about, now);
+      sure = '';
+      return;
+    case 'there': return endTogether(about === 'lift' ? 'driver' : 'rider');
+    case 'duty': return dutyAround() ? goOffDuty() : goOnDuty(here().region);
+    case 'fare': return setFare(nextFare(fareNow(), about));
+    case 'offer': return offer(about, now);
+    case 'unoffer': return myOffers(now).filter((lift) => liftKey(lift) === about).forEach(takeBackLift);
+  }
+}
+function endComing(): void {
+  const coming = comingFor();
+  if (coming) takeBackLift(coming.lift);
+}
+
+/** The buttons that there are, and since when: whoever wanted to press one that was there until just now doesn't press
+ *  the one that has come in its place. */
+let buttons = { all: '', since: -Infinity };
+
+export function html(): string {
+  const next = ridesPageHtml(pageNow(Date.now()));
+  const all = [...next.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what).join(' ');
+  if (all !== buttons.all) buttons = { all, since: performance.now() };
+  return next;
+}
+
+/** (These are always where they were, and do nothing that another press doesn't undo.) */
+const isHarmless = (what: string): boolean => what === 'to' || what === 'friends' || what === 'fare';
+
+export function press(pressed: string): void {
+  const [what, ...about] = pressed.split(':');
+  if (!isHarmless(what) && performance.now() - buttons.since < BANK_SETTLE_MS) return;
+  refused = does(what, about.join(':'), Date.now()) || '';
+}
+
+// ── On the phone ─────────────────────────────────────────────────────────────
+
+let host: HTMLElement | null = null;
+let show: () => void = () => {};
+
+/** The part of the page that has it. `whereTo`: they have a station in mind already, by its welcome room. */
+export function ridesPart(whereTo?: string): HTMLElement {
+  [refused, sure] = ['', ''];
+  if (whereTo) to = whereTo;
+  wantBoard();
+  if (host) {
+    show();
+    return host;
+  }
+  host = document.createElement('div');
+  host.className = 'rides';
+  pressOnce(host);
+  show = showLive(host, { html, press });
+  return host;
+}
+
+/** Bring it up to date: once a second, as long as somebody sees it (flightPlansApp.ts keepPlansAppUp). */
+export function keepRidesUp(): void {
+  wantBoard();
+  show();
+}
+
+/** Do they ask for a ride now, or are they on duty, or come for somebody? Then that is what they open PLANS for. */
+export const usesRides = (now = Date.now()): boolean => dutyAround() !== '' || myRide(now) !== null || comingFor(now) !== null;
+
+/** Once a second (main.ts tellWhatIsNew): what is new for them, in words. */
+export function ridesNews(now = Date.now()): string[] {
+  return [...tendRides(now).map(rideWords), ...tendDuty(here().ship ? here().region : null, now).map(askedWords)];
+}
+
+export function forgetRidesPageForTest(): void {
+  [to, friends, refused, sure, host] = ['', false, '', '', null];
+  buttons = { all: '', since: -Infinity };
+  isRead = false;
+  show = () => {};
+}

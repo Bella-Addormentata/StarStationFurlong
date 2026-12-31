@@ -92,6 +92,11 @@ describe('a ship of their own', () => {
     });
   });
 
+  it('is said not to be the only one: others can take them there, too', () => {
+    expect(view({}).taxi).toBe('Players who fly a ship of their own can come for you and take you there.');
+    expect([view({ ship: { kind: 'no gate' } }), view({ near: 'here' }), view({ near: 'joined' }), view({ isKnown: false })].map(({ taxi }) => taxi)).toEqual([null, null, null, null]);
+  });
+
   it('says why there is no route', () => {
     for (const [way, says] of [
       [{ kind: 'moving' }, /^Kim Station is on its way to another planet/],
