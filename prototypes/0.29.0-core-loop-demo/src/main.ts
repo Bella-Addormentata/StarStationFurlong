@@ -16056,14 +16056,14 @@ async function init() {
       && !world.getAirlockScene() && !isViewfinding() && !isExteriorActive() && !arrival?.isPlaying(),
     changed: updateLocalPlayerEntry,
   });
+  world.onPickUp = (id) => arms?.pick(id);
+  world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);
   reading = new ReadingBar({
     free: () => arms !== null && !arms.up && hasEntered && !isDeviceFocusActive() && !roomEdit.isEditModeActive() && !isExteriorActive(),
     at: () => world.getPlayer().getPosition(),
     pawsFree: () => hasEntered && !isDeviceFocusActive(),
     done: (book) => tellNews([{ says: `📖 You have read “${book.title}”. ${helpsWords(book)}` }]),
   });
-  world.onPickUp = (id) => arms?.pick(id);
-  world.onPutIn = (bay, quote) => void arms?.setItDown(bay, quote);
 
   // 🥣 Faucet dish (#231 onboarding): the fixture's take / give / status
   // requests go to the LOCAL node over the faucet lane, one stream each, and
