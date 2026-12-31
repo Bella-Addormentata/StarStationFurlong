@@ -17,7 +17,8 @@ import { bindCratesDoc, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { moveCargo, settleCrates } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
-import { fitPart, goesAs, settleFits, sitesIn, unitsAt } from './handFitHere';
+import { goesAs } from './fitKinds';
+import { fitPart, settleFits, sitesIn, unitsAt } from './handFitHere';
 import { MATERIALS, eachKind, isMaterials, jobIdOf, noMaterials, type Materials } from './moduleBuild';
 import { bindModuleBuildDoc, builtModules, cancelModuleBuild, finishModuleBuild, readRoomBuilds, startModuleBuild, tendModuleBuilds } from './moduleBuildDoc';
 import { buildSteps } from './moduleSize';
@@ -107,7 +108,7 @@ it('nothing is lost, and nothing is there twice', async () => {
         const { hub } = docs[who];
         const sites = sitesIn(hub, clock);
         const site = sites[pick(sites.length)];
-        const { open } = site ? unitsAt(site) : { open: [] };
+        const open = site ? unitsAt(site).open : [];
         const unit = open[pick(Math.min(3, open.length))];
         if (!unit) continue;
         const kinds = (Object.keys(PUT) as Array<keyof typeof PUT>).filter((kind) => goesAs(kind) === unit.kind);

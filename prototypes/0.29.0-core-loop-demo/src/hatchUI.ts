@@ -9,6 +9,7 @@ import type { DeviceUI } from './devices';
 import { focusRay } from './focusRay';
 import { FURNITURE } from './furniture';
 import type { HatchPart } from './hatchParts';
+import type { FitSaid } from './handFitting';
 import { hatchDoes, hatchWords, isFirstPart, paintHatch, type HatchDesk, type HatchView } from './hatchScreen';
 import { hatchNow } from './hatchState';
 import { inArms } from './orePack';
@@ -26,6 +27,8 @@ export interface HatchUIDeps {
   desk: HatchDesk | null;
   /** Who else is out there (World draws them). */
   people(): readonly Other[];
+  /** The parts for a module that they have with them out there (handFitting.ts), for the others to see. */
+  fits(said: FitSaid | null): void;
 }
 
 /** A ship that isn't in one place, or stands on the moon. (A room that is no ship says that it is docked.) */
@@ -34,7 +37,7 @@ const away = (): 'moon' | 'flying' | null => {
   return status !== 'docked' ? 'flying' : digSite(locationId) === 'moon' ? 'moon' : null;
 };
 
-export function createHatchUI({ itemId, roomId, desk, people }: HatchUIDeps): DeviceUI {
+export function createHatchUI({ itemId, roomId, desk, people, fits }: HatchUIDeps): DeviceUI {
   let host: HTMLElement | null = null;
   let walk: WalkSession | null = null;
   /** What is clipped to them. Whoever steps back from the hatch hangs it on the pole again. */
@@ -51,7 +54,7 @@ export function createHatchUI({ itemId, roomId, desk, people }: HatchUIDeps): De
     if (!host || walk || !stand || !hatch || !isHatchOpen() || inArms() || away()) return;
     const air = airAt(stand);
     stepBack();
-    walk = startWalk({ host, roomId, hatch, stand, suit: suitAt(stand), line, air, people, tookLine: (one) => { line = one; } });
+    walk = startWalk({ host, roomId, hatch, stand, suit: suitAt(stand), line, air, people, fits, tookLine: (one) => { line = one; } });
   };
   const comeIn = (): void => {
     walk?.dispose();

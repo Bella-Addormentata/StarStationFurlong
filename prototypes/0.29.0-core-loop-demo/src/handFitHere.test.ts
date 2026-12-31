@@ -17,7 +17,8 @@ import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc'
 import { settleCrates } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc } from './furnitureDoc';
-import { fitPart, goesAs, isMadeToFit, partsToTake, settleFits, sitesIn, unitsAt, type BuildSite } from './handFitHere';
+import { goesAs, isMadeToFit } from './fitKinds';
+import { fitPart, partsToTake, settleFits, sitesIn, unitsAt, type BuildSite } from './handFitHere';
 import { noMaterials, type DoorBuild } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, cancelModuleBuild, finishModuleBuild, readRoomBuilds, roomBuildsIn, skipBuildStep, startModuleBuild } from './moduleBuildDoc';
 import { buildSteps, moduleBill } from './moduleSize';

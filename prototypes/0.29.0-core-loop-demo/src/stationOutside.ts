@@ -18,7 +18,8 @@ const TUBE = { y: 1.7, r: 1.75 } as const;
 
 export interface StationOutside {
   group: THREE.Group;
-  bodies: readonly Body[];
+  /** (A module that is whole while somebody is out there comes to them.) */
+  bodies: Body[];
   dispose(): void;
 }
 

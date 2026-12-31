@@ -512,6 +512,8 @@ import {
 import { bindDockAsks, newAsks, readDockAsks, subscribeDockAsks } from "./dockAsks";
 import { askOverLine } from "./gateAsk";
 import { createGateLink, installGateLink } from "./gateLink";
+import type { FitSaid } from "./handFitting";
+import { installSiteLine } from "./siteRooms";
 import { createHoseUI } from "./hoseUI";
 import { createAutoRefuel } from "./autoRefuel";
 import { tanksNews, tendTanks } from "./tanksNews";
@@ -3346,6 +3348,15 @@ const hose = createHoseUI({
   beyond: () => world?.dockingSystem?.beyondOpenDoor() ?? null,
   editsRoom: () => canEditRoom().ok,
   link: hoseLink,
+});
+
+/** 🧑‍🏭 And so has whoever is outside in a space suit, to the rooms that build a module there (siteRooms.ts). */
+installSiteLine({
+  link: createGateLink({
+    open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+    ship: () => "",
+  }),
+  pass: (roomId) => localSeedForRoom?.(roomId),
 });
 
 /** 🚕 And so has whoever is picked up by a ship, to the gates where it docks (rideGates.ts). */
@@ -7994,6 +8005,8 @@ interface PlayerEntry {
   yarn?: MadeKind;
   /** 🧱 Or metal for a machine (blocksHere.ts), as every game is told of it (machining.ts). */
   blocks?: number | Stock;
+  /** 🧑‍🏭 The parts for a module that they have with them outside, and which one they fit (handFitting.ts). */
+  fits?: FitSaid;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -8119,6 +8132,14 @@ function tellOfEating(kind: SnackKind): void {
   updateLocalPlayerEntry();
 }
 
+/** 🧑‍🏭 What the player has with them outside for a module that they build by hand (fitOutside.ts), as everybody in the room sees it. */
+let fitting: FitSaid | null = null;
+function tellOfFitting(said: FitSaid | null): void {
+  if (JSON.stringify(said) === JSON.stringify(fitting)) return;
+  fitting = said;
+  updateLocalPlayerEntry();
+}
+
 function updateLocalPlayerEntry(): void {
   const sync = yjsSync;
   // (The id is still that of the player who leaves then, and the key is not.)
@@ -8143,6 +8164,7 @@ function updateLocalPlayerEntry(): void {
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
     ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: stockSaid(arms.blocks) } : {}),
+    ...(fitting ? { fits: fitting } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
     ...(suitSeen ? { suit: suitSeen } : {}),
@@ -16034,10 +16056,11 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.fits ? { fits: found.fits } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;
+  world.onFit = tellOfFitting;
   subscribePack(showOwnPack);
   showOwnPack();
   subscribePack(showOwnClothes);

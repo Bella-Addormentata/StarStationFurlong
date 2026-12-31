@@ -101,6 +101,14 @@ export const atHatch = (walk: Pick<Walk, 'at'>, { door }: Outside): boolean => a
 /** How long the way home takes from there, s: a bit more than there and back over the top. */
 export const wayHome = (walk: Pick<Walk, 'at'>, { door, over, below }: Outside): number => (apart(walk.at, door) * 1.4 + Math.min(Math.abs(over - walk.at.y), Math.abs(walk.at.y - below))) / HOME_SPEED + 8;
 
+/** How far they have to turn yet to look at a spot, with no more than `most` of it now (rad). */
+export function turnsTo({ at, yaw, pitch }: Pick<Walk, 'at' | 'yaw' | 'pitch'>, spot: V3, most: number): { turn: number; tilt: number } {
+  const way = less(spot, at);
+  const flat = Math.hypot(way.x, way.z);
+  const tilt = Math.max(-PITCH, Math.min(PITCH, Math.atan2(way.y, flat))) - pitch;
+  return { turn: flat < 0.05 ? 0 : turnTo(yaw, Math.atan2(way.x, way.z), most) - yaw, tilt: Math.max(-most, Math.min(most, tilt)) };
+}
+
 /** Which way out of whatever is near. */
 function awayFrom(p: V3, far: Outside['far']): V3 {
   const e = 0.06;

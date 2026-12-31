@@ -6,13 +6,13 @@
  *
  * Players make better ones at a WORKBENCH (benchRecipes.ts), and put them into the trunk of whichever room they like
  * (benchHere.ts): one that makes the work shorter, one that has less of it come out broken, and one for the scissors at a
- * SEWING BENCH.
+ * SEWING BENCH. 🔥 The HAND WELDER is for the trunk of an airlock: it is used outside (fitOutside.ts).
  *
  * Pure. Pinned by tools.test.ts.
  */
 
 /** Those that players make. */
-export const MADE_TOOLS = ['driver', 'gauge', 'shears'] as const;
+export const MADE_TOOLS = ['driver', 'gauge', 'shears', 'welder'] as const;
 export type MadeTool = (typeof MADE_TOOLS)[number];
 export const isMadeTool = (kind: unknown): kind is MadeTool => MADE_TOOLS.some((one) => one === kind);
 

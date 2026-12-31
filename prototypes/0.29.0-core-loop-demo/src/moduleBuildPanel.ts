@@ -95,7 +95,8 @@ export function jobNeedsHtml(room: BuildRoom, steps: readonly BuildStepCost[]): 
 export function buildNeedsHtml(room: BuildRoom, dims: RoomDims): string {
   return `
     <div>The diameter is for good: only taking the module apart changes it. Its length can change later, with an end cap off.</div>
-    ${jobNeedsHtml(room, buildSteps(dims))}`;
+    ${jobNeedsHtml(room, buildSteps(dims))}
+    <div>🧑‍🏭 Or build it by hand, without a robot: carry crates with its parts into an airlock, go outside in a space suit, and fit each where its ghost shows. A SHEET ROLLER and a PIPE BENDER make panels and tubes that fit at once.</div>`;
 }
 
 /** With TAKE APART: what that takes and gives back, or what stands in its way. */

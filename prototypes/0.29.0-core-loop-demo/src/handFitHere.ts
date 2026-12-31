@@ -15,30 +15,19 @@
 import type * as Y from 'yjs';
 import { outOfCrates, tookOut } from './benchHere';
 import { unitsNow, unitsOfSteps, type UnitsNow } from './buildUnits';
-import { CARGO, asCargo, partsIn, unitsOf, type Cargo, type CargoKind, type PartKind } from './cargo';
+import { asCargo, partsIn, unitsOf, type Cargo, type CargoKind } from './cargo';
 import { boxOf, isCrate, mayOpen, type Crate, type CrateCount } from './crates';
 import { atOnce, crateOf } from './cratesDoc';
 import { inTurn, knownParts } from './cratesHere';
+import { goesAs } from './fitKinds';
 import { goesTo } from './freight';
 import { getIdentityPub } from './keypair';
 import { laborMsFor } from './labor';
-import type { FormedPart } from './machining';
-import { eachKind, jobIdOf, type DoorBuild, type MaterialKind, type ModuleBuild } from './moduleBuild';
+import { eachKind, jobIdOf, type DoorBuild, type ModuleBuild } from './moduleBuild';
 import { buildRoomId, cratedParts, fittedBy, noteFittedParts, roomBuildsIn, type CratedParts } from './moduleBuildDoc';
 import { noOre } from './ore';
 import { fitOut, fittedFor } from './orePack';
 import { noteGiven } from './warehouseHere';
-
-/** Which made part goes where so much of a building material does. Insulation is used as it comes. */
-export const FORMED_OF: Readonly<Partial<Record<MaterialKind, FormedPart>>> = { beam: 'squaretube', plate: 'panel', copper: 'roundtube' };
-/** What can be fitted, as crates have it. */
-export type FitKind = PartKind | FormedPart;
-const RAW = new Map(CARGO.flatMap(({ kind, part }): Array<[CargoKind, MaterialKind]> => (part ? [[kind, part]] : [])));
-const MADE = new Map(Object.entries(FORMED_OF).map(([part, kind]) => [kind as CargoKind, part as MaterialKind]));
-/** For which building material it counts on a module, or undefined if it is nothing for that. */
-export const goesAs = (kind: CargoKind): MaterialKind | undefined => RAW.get(kind) ?? MADE.get(kind);
-/** Is it one that was made to fit? (The others have to be cut and bent on the spot.) */
-export const isMadeToFit = (kind: CargoKind): boolean => MADE.has(kind) || kind === 'insulation';
 
 /** The parts of one kind that the player may take out of this crate to fit them. */
 export const partsToTake = (crate: Crate | undefined, kind: CargoKind): number =>
@@ -49,14 +38,22 @@ export interface BuildSite {
   room: string;
   doc: Y.Doc;
   job: string;
+  /** How a change gets to that room, if it isn't this one: at once, or never. (settleFits makes up for that.) */
+  tell?(change: (doc: Y.Doc) => void): void;
 }
 
+const read = new WeakMap<ModuleBuild, UnitsNow>();
 /** How a module that goes up stands, part by part. */
-export const unitsAt = ({ record, hours, crew }: ModuleBuild): UnitsNow => {
+export function unitsAt(build: ModuleBuild): UnitsNow {
+  const had = read.get(build);
+  if (had) return had;
+  const { record, hours, crew } = build;
   const fitted = record.fitted ?? [];
   const units = unitsOfSteps(record.steps);
-  return unitsNow(record.steps, fitted, hours * laborMsFor(1) - fitted.reduce((sum, no) => sum + units[no].ms, 0), crew.length);
-};
+  const now = unitsNow(record.steps, fitted, hours * laborMsFor(1) - fitted.reduce((sum, no) => sum + units[no].ms, 0), crew.length);
+  read.set(build, now);
+  return now;
+}
 
 /** The modules that a room builds at its doors, the oldest first; none where that can't be told. */
 export function sitesIn(doc: Y.Doc, now = Date.now()): Array<ModuleBuild<DoorBuild>> {
@@ -100,7 +97,9 @@ export async function fitPart(site: BuildSite, no: number, from: { crate: string
       tookOut(legs);
       noteGiven(done.pack, done.all);
     });
-    noteFittedParts(site.doc, done.pack, [{ job: site.job, fitted: done.fitted }], asCounts(done.parts), now);
+    const note = (doc: Y.Doc): void => noteFittedParts(doc, done.pack, [{ job: site.job, fitted: done.fitted }], asCounts(done.parts), now);
+    if (site.tell) site.tell(note);
+    else note(site.doc);
     return null;
   });
 }

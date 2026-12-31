@@ -28,7 +28,9 @@ export interface BuildUnit {
   ms: number;
 }
 
-const KINDS: readonly MaterialKind[] = ['beam', 'plate', 'insulation', 'copper'];
+const KINDS: readonly MaterialKind[] = ['insulation', 'beam', 'plate', 'copper'];
+/** When it is the turn of one in its step, from 0 to 1. (A blanket goes on before the plate over it.) */
+const turnOf = ({ kind, nth, of }: Pick<BuildUnit, 'kind' | 'nth' | 'of'>): number => (nth + (kind === 'insulation' ? -0.5 : 0.5)) / of;
 /** The largest module there is takes under 1000. A record that says more is no work for hands. */
 const MOST = 4096;
 
@@ -43,7 +45,7 @@ export function unitsOfSteps(steps: Needs): readonly BuildUnit[] {
   if (steps.reduce((sum, { needs }) => KINDS.reduce((n, kind) => n + needs[kind], sum), 0) <= MOST) {
     steps.forEach(({ hours, needs }, step) => {
       const mine = KINDS.flatMap((kind) => Array.from({ length: needs[kind] }, (_, nth) => ({ kind, nth, of: needs[kind] })))
-        .sort((a, b) => (a.nth + 0.5) / a.of - (b.nth + 0.5) / b.of || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+        .sort((a, b) => turnOf(a) - turnOf(b) || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
       const by = (i: number): number => Math.round((i * laborMsFor(hours)) / mine.length);
       mine.forEach((unit, i) => units.push({ ...unit, no: units.length, step, ms: by(i + 1) - by(i) }));
     });
@@ -80,6 +82,8 @@ export interface UnitsNow {
   step: number;
   /** …and its parts that a player may fit now, in order. */
   open: readonly BuildUnit[];
+  /** Those that the robots at work have in hand, each with how far it is, 0 to 1. */
+  busy: ReadonlyArray<{ no: number; done: number }>;
 }
 
 /**
@@ -89,9 +93,9 @@ export interface UnitsNow {
 export function unitsNow(steps: Needs, fitted: readonly number[], robotMs: number, crew = 0): UnitsNow {
   const on = new Set(fitted);
   let left = robotMs + 0.5;
-  let busy = crew;
   let step = steps.length;
   const open: BuildUnit[] = [];
+  const next: BuildUnit[] = [];
   for (const unit of unitsOfSteps(steps)) {
     if (unit.step > step) break;
     if (on.has(unit.no)) continue;
@@ -102,8 +106,10 @@ export function unitsNow(steps: Needs, fitted: readonly number[], robotMs: numbe
     }
     // (Half done by a robot that has gone since: whoever fits it does so from the start.)
     step = unit.step;
-    if (busy > 0) busy--;
+    if (next.length < crew) next.push(unit);
     else open.push(unit);
   }
-  return { on, step, open };
+  // (Each has its own, begun one after the other: the last one goes on as the first of the rest is done.)
+  const share = next.length > 0 ? Math.min(1, left / Math.max(1, next[0].ms)) : 0;
+  return { on, step, open, busy: next.map(({ no }, i) => ({ no, done: Math.max(0, (share + crew - 1 - i) / crew) })) };
 }

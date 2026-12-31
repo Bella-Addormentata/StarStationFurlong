@@ -12,7 +12,9 @@
  */
 
 import * as THREE from 'three';
+import type { UnitsNow } from './buildUnits';
 import { cupolaPlans, cupolaStripRun, type CupolaWall } from './cupola';
+import type { FitPieces } from './fitPieces';
 import type { HullFitting } from './hullFitting';
 import { fittingParts } from './hullFittingParts';
 import { panelShape } from './hullPanelShapes';
@@ -429,6 +431,8 @@ function kindOf(p: BuildPart): string {
 
 export const smooth = (t: number) => t * t * (3 - 2 * t);
 const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
+/** A piece that somebody else fitted is brought in and on in so long, s. */
+const BRING_S = 1.4;
 
 /** What the robots put together at a place, piece by piece. */
 export interface Site {
@@ -579,7 +583,52 @@ export class ModuleBuildView {
     }
     for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
 
-    const crew = goal >= last ? 0 : Math.min(this.hands, robots);
+    const hands = this.hands;
+    this.workArms(dt, goal >= last ? 0 : Math.min(hands, robots), (i) => inHand.find((d) => d.k % hands === i), working);
+  }
+
+  /**
+   * 🧑‍🏭 The same of a module that players fit parts to by hand, too (buildUnits.ts): which parts are on `now`, and which the robots at work
+   * have in hand. `pieces`: which of the pieces each part is (fitPieces.ts). `isOut`: the truss that holds the frame is out before there is
+   * anything on it, for whoever comes to put it there.
+   */
+  updateFitted(dt: number, now: UnitsNow, pieces: FitPieces, robots: number, working: boolean, isOut = false): void {
+    const fresh = this.shown < 0;
+    this.shown = now.step;
+    this.steel.alphaTest = Math.max(0.01, this.steel.opacity / 2);
+    const share = new Map<number, number>();
+    const inHand: Array<number | undefined> = [];
+    for (const { no, done } of now.busy) {
+      const its = pieces.of(no);
+      its.forEach((piece, k) => share.set(piece, pieceDone(k, its.length, done, 1)));
+      inHand.push(its.find((piece) => share.get(piece)! < 1));
+    }
+    const jigOut = now.step === 0 && (isOut || now.on.size > 0 || now.busy.length > 0);
+    const touched = new Set<THREE.InstancedMesh>();
+    this.drawn.forEach((d, i) => {
+      const into = pieces.into(i);
+      const isOn = d.part.jig ? jigOut : into.length > 0 ? into.every((no) => now.on.has(no)) : d.part.step < now.step;
+      const goal = isOn ? 1 : d.part.jig ? 0 : share.get(i) ?? 0;
+      const done = fresh ? goal : d.done + THREE.MathUtils.clamp(goal - d.done, -dt / 0.4, dt / BRING_S);
+      if (done === d.done) return;
+      d.done = done;
+      this.put(d);
+      if (d.mesh) touched.add(d.mesh);
+    });
+    for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+    this.workArms(dt, Math.min(MAX_ARMS, robots, inHand.length), (i) => (inHand[i] === undefined ? undefined : this.drawn[inHand[i]]), working);
+  }
+
+  /** 🧑‍🏭 A piece that somebody held there until now is on: it doesn't come in from anywhere. */
+  setOn(piece: number): void {
+    const d = this.drawn[piece];
+    if (!d || d.done === 1) return;
+    d.done = 1;
+    this.put(d);
+    if (d.mesh) d.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private workArms(dt: number, crew: number, pieceOf: (arm: number) => Drawn | undefined, working: boolean): void {
     while (this.arms.length < crew) {
       const arm = new Arm(this.steel, this.arms.length);
       arm.group.visible = false; // until there is a first piece to stand on
@@ -589,7 +638,7 @@ export class ModuleBuildView {
     }
     const torch = new THREE.Vector3();
     this.arms.forEach((arm, i) => {
-      const at = inHand.find((d) => d.k % this.hands === i);
+      const at = pieceOf(i);
       arm.group.visible = i < crew && (at !== undefined || arm.group.visible);
       if (!arm.group.visible) return;
       if (!at) {

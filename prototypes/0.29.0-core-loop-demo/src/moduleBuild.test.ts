@@ -649,8 +649,10 @@ describe('what it says', () => {
   it('says what a build is doing and what it is short of', () => {
     expect(buildStatusText(facts())).toBe('2 robots at work, about 21 min to go.');
     expect(buildStatusText(facts({ crew: ['a'], reach: { hours: 10, step: 0, short: mats({ beam: 2 }) } }))).toBe('1 robot at work. The materials last about 4 min more.');
-    expect(buildStatusText(facts({ state: 'materials', crew: [], reach: { hours: 6, step: 0, short: mats({ beam: 8 }) } }))).toBe('Out of materials. This step needs 8 steel beams more.');
-    expect(buildStatusText(facts({ state: 'robots', crew: [] }))).toMatch(/No construction robot/);
+    expect(buildStatusText(facts({ state: 'materials', crew: [], reach: { hours: 6, step: 0, short: mats({ beam: 8 }) } }))).toBe('Out of materials. This step needs 8 steel beams more. Players can fit its parts by hand, outside in a space suit.');
+    expect(buildStatusText(facts({ state: 'robots', crew: [] }))).toMatch(/No construction robot.*by hand/);
+    // (That is for new modules: nothing else is put up by hand.)
+    expect(buildStatusText(facts({ state: 'robots', crew: [], record: apart() }))).toBe('No construction robot in this room to work on it.');
     expect(buildStatusText(facts({ state: 'queued', crew: [] }), { busyWith: 'Casino' })).toBe('Waiting its turn: the robots are on Casino.');
     expect(buildStatusText(facts({ state: 'built', crew: [] }), { blocked: 'this module is in flight' })).toBe('Built. Not joined to the door yet: this module is in flight.');
     expect(percentDone(facts())).toBe(12);

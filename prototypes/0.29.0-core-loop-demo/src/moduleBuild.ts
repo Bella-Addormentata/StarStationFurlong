@@ -639,6 +639,9 @@ export function busyWith(builds: readonly ModuleBuild[]): string | undefined {
   return builds.find((b) => b.state === 'working')?.record.name;
 }
 
+/** 🧑‍🏭 What goes on where the robots don't: players put a new module up by hand, too (fitOutside.ts). */
+const byHand = ({ record: { kind } }: ModuleBuild): string => (kind === 'new' ? ' Players can fit its parts by hand, outside in a space suit.' : '');
+
 /** One line on where a build stands, for the door panel, the robot console
  *  and the station's BUILD list. `blocked` says why the end of one that is
  *  done has to wait; `busyWith` names the build its robots are on. */
@@ -649,9 +652,9 @@ export function buildStatusText(b: ModuleBuild, opts: { blocked?: string | null;
       return `${done} ${opts.blocked ? `${not}: ${opts.blocked}.` : next}`;
     }
     case 'materials':
-      return `Out of materials. This step needs ${shortList(b)} more.`;
+      return `Out of materials. This step needs ${shortList(b)} more.${byHand(b)}`;
     case 'robots':
-      return atBench(b.record) ? 'Nobody is at work on it. Step up to the bench, or set a robot here to Construction.' : 'No construction robot in this room to work on it.';
+      return atBench(b.record) ? 'Nobody is at work on it. Step up to the bench, or set a robot here to Construction.' : `No construction robot in this room to work on it.${byHand(b)}`;
     case 'queued':
       return opts.busyWith ? `Waiting its turn: the robots are on ${opts.busyWith}.` : 'Waiting its turn.';
     case 'working':
