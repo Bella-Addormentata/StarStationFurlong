@@ -23,7 +23,8 @@
  * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts). 🧵 And
  * it has their clothes, each with its box as it was in their arms, and which of them they wear
  * (closetHere.ts). 🧑‍🚀 And it knows which parts they fitted by hand to modules that are built, as those come out of crates
- * in one room and go to another (handFitHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
+ * in one room and go to another (handFitHere.ts). 🪢 And of each hose that they fitted between two modules, or had a hand in, it knows what
+ * became of that, as those may be other rooms, too (hosesHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -37,6 +38,7 @@ import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, kindsIn, lessOre, moreOre, mostOre, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind, SomeOre } from './ore';
+import { asHoseRecord, type HoseRecord } from './hoseLine';
 import { hearOfBooks, keepBooks } from './booksTold';
 import { hearOfRolls, keepRolls } from './rollsKept';
 import { asRound, type Round } from './swaps';
@@ -77,6 +79,12 @@ export interface CrateBook extends CrateCount {
 export interface FitBook {
   room: string;
   fitted: readonly number[];
+}
+
+/** 🪢 What became of a hose that the player had a hand in, and the two rooms that are to know. */
+export interface HoseBook {
+  rooms: readonly [string, string];
+  is: HoseRecord;
 }
 
 /** 🧬 What was in the player's arms, or on their pallet jack, as they beamed out of this room, where
@@ -122,6 +130,8 @@ interface Pack {
   wears: string | null;
   /** 🧑‍🚀 What they fitted by hand, by the job. */
   fits: ReadonlyMap<string, FitBook>;
+  /** 🪢 The hoses that they had a hand in. */
+  hoses: ReadonlyMap<string, HoseBook>;
 }
 
 const listeners = new Set<() => void>();
@@ -178,6 +188,12 @@ function asFitBook(value: unknown): FitBook | null {
   return typeof room === 'string' && Array.isArray(fitted) && fitted.every((no) => Number.isInteger(no) && no >= 0) ? { room, fitted } : null;
 }
 
+function asHoseBook(value: unknown): HoseBook | null {
+  const { rooms, is } = (value ?? {}) as Partial<Record<keyof HoseBook, unknown>>;
+  const record = asHoseRecord(is);
+  return record && Array.isArray(rooms) && rooms.length === 2 && rooms.every((room) => typeof room === 'string') ? { rooms: rooms as [string, string], is: record } : null;
+}
+
 function asWaiting(value: unknown): Waiting | null {
   const { n, room, what } = (value ?? {}) as Partial<Record<keyof Waiting, unknown>>;
   const carried = asCarried(what);
@@ -204,7 +220,7 @@ function read(): Pack {
     if (text === seen?.text) return seen.pack;
     hearOfRolls(text);
     hearOfBooks(text);
-    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, fits, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, fits, hoses, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
     // this one writes.
@@ -222,7 +238,7 @@ function read(): Pack {
         fuel: byRoom(fuel, isCount), split: byRoom(split, isSplit), crates: byName(crated, asCrateBook), parts: byName(parts, asCrateCount),
         arms: asCarried(arms), moved: Math.max(isCount(moved) ? moved : 0, ...moves.map(({ n }) => n)), moves, over: byName(over, asEnded),
         waits: (Array.isArray(waits) ? waits : []).map(asWaiting).filter((one) => one !== null),
-        closet: (Array.isArray(closet) ? closet : []).map(asCarried).filter((one) => one !== null), wears: typeof wears === 'string' ? wears : null, fits: byName(fits, asFitBook),
+        closet: (Array.isArray(closet) ? closet : []).map(asCarried).filter((one) => one !== null), wears: typeof wears === 'string' ? wears : null, fits: byName(fits, asFitBook), hoses: byName(hoses, asHoseBook),
       };
       seen = { text, pack };
       return pack;
@@ -232,16 +248,16 @@ function read(): Pack {
   }
   return {
     ore, id: Math.random().toString(36).slice(2, 10), made: new Map(), took: new Map(), melted: new Map(), drawn: new Map(), fuel: new Map(), split: new Map(),
-    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [], closet: [], wears: null, fits: new Map(),
+    crates: new Map(), parts: new Map(), arms: null, moved: 0, moves: [], over: new Map(), waits: [], closet: [], wears: null, fits: new Map(), hoses: new Map(),
   };
 }
 
-function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears, fits }: Pack): boolean {
+function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears, fits, hoses }: Pack): boolean {
   try {
     const text = JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
-      over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }), ...(fits.size > 0 && { fits: Object.fromEntries(fits) }),
+      over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }), ...(fits.size > 0 && { fits: Object.fromEntries(fits) }), ...(hoses.size > 0 && { hoses: Object.fromEntries(hoses) }),
     });
     // 🧶 (What is on the rolls in it first, 📖 and in the books: nobody could tell any more, otherwise.)
     if (![keepRolls, keepBooks].every((keep) => keep(text, () => JSON.stringify([ore, arms, waits])))) return false;
@@ -469,6 +485,18 @@ export function fittedFor(room: string): { pack: string; fits: Array<{ job: stri
   const own = [...fits].filter(([, one]) => one.room === room).map(([job, { fitted }]) => ({ job, fitted }));
   return own.length > 0 ? { pack: id, fits: own, parts: parts.get(room) ?? null } : null;
 }
+/** 🪢 What became of a hose, inside withPack: with a `leg` it came out of a crate in this room for that, or went into one, both written at
+ *  once. The pack's own name, and all that ever went either way at that crate by now; or null when it can't be kept. */
+export function bookHose(hose: HoseBook, here: string, leg?: Leg): { pack: string; all: Gave[] } | null {
+  const pack = read();
+  const hoses = lastOf(pack.hoses, hose.is.id, hose);
+  if (!leg) return write({ ...pack, hoses }) ? { pack: pack.id, all: [] } : null;
+  const { id, label, way, what, known, along } = leg;
+  const { so, all } = crated(pack, { id, label }, here, way, what, known(pack.id), pack.moves, along);
+  return write({ ...so, hoses }) ? { pack: pack.id, all: [{ id, label, all }] } : null;
+}
+/** 🪢 All that they know of the hoses on a module. */
+export const hosesBooked = (room: string): HoseRecord[] => [...read().hoses.values()].filter(({ rooms }) => rooms.includes(room)).map(({ is }) => is);
 /** The units of it that are not ore. */
 const others = (cargo: Cargo): number => oreTotal(cargo) - kindsIn(cargo).reduce((sum, { kind }) => sum + cargo[kind], 0);
 

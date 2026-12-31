@@ -214,7 +214,7 @@ const pawsPart = (blocks: MovingState['blocks'] = []): string => blocks.map(({ k
   panelLine(`${kind === 'block' ? '🧱' : '📜'} TAKE ${cargoInfo(kind)!.many.toUpperCase()} IN YOUR PAWS, for ${PAWS_FOR[kind]}`) + panelChips([
     ...Array.from({ length: most }, (_, i) => panelChip(`${i + 1}`, `paws:${kind}:${i + 1}`, i + 1 === held)), ...(held > 0 ? [panelChip('PUT THEM BACK', `paws:${kind}:0`)] : []),
   ]))).join('');
-/** ⚙️ What else is made in a room for a WORKBENCH stays where it is, 📜 and so does what is for a hull. */
+/** ⚙️ What else is made in a room for a WORKBENCH stays where it is, 📜 and so does what is for a hull, 🪢 or for outside. */
 function madePart(ore: Cargo): string {
   const there = GADGETS.filter(({ kind }) => kind !== 'block' && unitsOf(ore, kind) > 0);
   const say = (kinds: typeof there, then: string): string => {
@@ -222,7 +222,8 @@ function madePart(ore: Cargo): string {
     const names = listed(kinds.map((info) => cargoName(info, 2)));
     return panelLine(`${kinds[0].icon} ${names[0].toUpperCase()}${names.slice(1)} stay in here: ${then} Or sell them on the MARKET.`);
   };
-  return say(there.filter(({ kind }) => !isFormed(kind)), 'a WORKBENCH in the same room takes them out of your crate.') + say(there.filter(({ kind }) => isFormed(kind)), 'they are for the hull of a module.');
+  return say(there.filter(({ kind }) => !isFormed(kind) && kind !== 'hose'), 'a WORKBENCH in the same room takes them out of your crate.') + say(there.filter(({ kind }) => isFormed(kind)), 'they are for the hull of a module.')
+    + say(there.filter(({ kind }) => kind === 'hose'), 'whoever goes out at the hatch of an AIRLOCK in the same room takes one along.');
 }
 
 function takingOut(state: MovingState): string {

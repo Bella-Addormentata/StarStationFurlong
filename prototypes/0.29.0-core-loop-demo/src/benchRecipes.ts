@@ -21,6 +21,7 @@
 import { GADGETS, NO_GADGETS, asCargo, isGadget, type Cargo, type GadgetKind, type Gadgets } from './cargo';
 import type { FurnitureKind } from './furniture';
 import { GARMENT } from './garment';
+import { HOSE_REACH } from './hoseLine';
 import { FABRIC } from './knit';
 import { isFormed } from './machining';
 import { MATERIALS, addMaterialsTo, anyMaterials, eachKind, noMaterials, type BuildStepCost, type Materials } from './moduleBuild';
@@ -114,6 +115,7 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'fuel-tank', group: 'ship', name: 'a fuel tank', icon: '🛢️', does: 'Hydrogen and oxygen for thrusters and engines. It stands on the floor, or hangs outside.', needs: of(2, 2, 1, 0), also: { ...gadgets(0, 0), cylinder: 2, valve: 1 }, hours: 5, at: ['workbench'], level: 20, teaches: 70 },
   { makes: 'suit-stand', group: 'suit', name: 'a suit stand', icon: '👩‍🚀', does: 'A space suit is put together on it, part by part, and filled up for the next spacewalk.', needs: of(4, 1, 0, 2), hours: 4, at: ['workbench'], level: 10, teaches: 50 },
   { makes: 'airlock-hatch', group: 'suit', name: 'an airlock hatch', icon: '🚪', does: 'It makes an airlock of a small module: the air is pumped out, and it opens to space. With a tether and an air hose.', needs: of(5, 6, 2, 3), also: { ...gadgets(3, 2), valve: 3 }, hours: 14, at: ['workbench'], level: 60, teaches: 100 },
+  { makes: 'hose', group: 'suit', gives: 1, name: 'a hose', icon: '🪢', does: `In a space suit, clip it on between two modules up to ${HOSE_REACH} m apart: fuel, water or CO₂ go through it by themselves.`, needs: of(0, 0, 2, 0), also: { ...gadgets(0, 0), roundtube: 2, valve: 2 }, hours: 4, at: ['workbench'], level: 0, teaches: 50 },
   { makes: 'helmet', group: 'suit', name: 'a space helmet', icon: '⛑️', does: 'A part of a space suit, for a SUIT STAND: with a gold visor, lamps and a radio.', needs: of(0, 2, 2, 2), also: { ...gadgets(0, 1), ring: 1 }, hours: 10, at: ['workbench'], level: 60, teaches: 100 },
   { makes: 'life-pack', group: 'suit', name: 'a life support pack', icon: '🫁', does: 'A part of a space suit, for a SUIT STAND: a steel frame with hydrogen and oxygen in it, pumps, hoses and gauges.', needs: of(2, 1, 1, 4), also: { ...gadgets(2, 2), cylinder: 2, valve: 4 }, hours: 18, at: ['workbench'], level: 70, teaches: 100 },
   { makes: 'thruster-pack', group: 'suit', name: 'a thruster pack', icon: '🚀', does: 'A part of a space suit, for a SUIT STAND: eight thrusters, and a hand control for each paw.', needs: of(2, 0, 0, 3), also: { ...gadgets(0, 2), nozzle: 8, valve: 8 }, hours: 24, at: ['workbench'], level: 80, teaches: 100 },
@@ -152,7 +154,7 @@ export const allOf = ({ needs, also = NO_GADGETS }: Pick<BenchRecipe, 'needs' | 
 export const alsoCargo = (also: Gadgets): Cargo => ({ ...asCargo(noMaterials()), ...also });
 
 /** 🔌 What players do with those that lie in a crate of theirs. */
-export const looseWords = (kind: string): string => (kind === 'block' ? 'Take them in your paws there, and carry them to a LATHE or a MILL.' : isFormed(kind) ? 'They are for the hull of a module, or you sell them on the MARKET.' : 'A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.');
+export const looseWords = (kind: string): string => (kind === 'block' ? 'Take them in your paws there, and carry them to a LATHE or a MILL.' : isFormed(kind) ? 'They are for the hull of a module, or you sell them on the MARKET.' : kind === 'hose' ? 'Take it outside at the hatch of an AIRLOCK, with the crate in there.' : 'A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.');
 
 /** What is in a box, in words. (A later game may make other things, which this one can't unpack.) */
 export const boxedName = (kind: string): string => (kind === FABRIC ? 'a roll of fabric' : kind === GARMENT ? 'a garment' : recipeFor(kind)?.name ?? 'a machine');

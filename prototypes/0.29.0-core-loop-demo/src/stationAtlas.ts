@@ -43,6 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
+import { cleanHoses, type HoseWord } from './hoseLine';
 import { playersToTell } from './air';
 import { cleanWord, laterWord, type GasWord } from './gasWords';
 import { cleanPower, laterPower, type PowerNews } from './power';
@@ -107,6 +108,8 @@ export interface AtlasEntry {
   /** 🏗️ The modules being built at its doors (moduleBuildNews.ts), for the
    *  BUILD app elsewhere on the station. Empty: none; absent: not known. */
   builds?: BuildNews[];
+  /** 🪢 The hoses on its ports, and those that were taken off last (hoseLine.ts), as far as we know. */
+  hoses?: HoseWord[];
   /** ⚡ What the module uses and makes of power, and which of its docks have
    *  their shore power off (power.ts). Absent: not known. */
   power?: PowerNews;
@@ -613,6 +616,8 @@ export function harvestIntoAtlas(entry: {
   panels?: readonly HullPanel[];
   /** 🏗️ The modules being built here; absent when unread, likewise. */
   builds?: readonly BuildNews[];
+  /** 🪢 The hoses on its ports; absent when unread, likewise. */
+  hoses?: readonly HoseWord[];
   /** ⚡ What it uses and makes of power; absent when unread, likewise. */
   power?: PowerNews;
   /** ⛏️ Where it is parked among the rocks, or null: nowhere there; absent when unread, likewise. */
@@ -696,6 +701,7 @@ export function harvestIntoAtlas(entry: {
     ...cupolaSpread(entry.cupola !== undefined ? cleanCupola(entry.cupola) : prior?.cupola),
     ...outsideSpread({ tanks: entry.tanks ?? prior?.tanks, panels: entry.panels ?? prior?.panels }),
     ...buildsSpread(entry.builds ?? prior?.builds),
+    ...hosesSpread(entry.hoses ?? prior?.hoses),
     ...laterWords({
       power: entry.power ? powerFound(entry.power, prior?.power) : prior?.power, hydrogen: prior?.hydrogen, co2: prior?.co2,
       rocks: entry.rocks !== undefined ? rocksFound(entry.rocks, prior?.rocks) : prior?.rocks,
@@ -769,6 +775,22 @@ export function noteGatesInAtlas(
   if (Object.keys(gateAccess).length > 0) entry.gateAccess = gateAccess;
   else delete entry.gateAccess;
   delete entry.gatesUnknown;
+  entry.lastSeen = Math.min(entry.lastSeen + 1, Date.now() + MAX_GOSSIP_SKEW_MS);
+  writeAtlas(atlas);
+  pushAtlasToDoc();
+}
+
+/**
+ * 🪢 The hoses on a module as read from its own doc without standing in it, by whoever is outside in a space suit (hoseOutside.ts): the
+ * same, so everybody on the station sees one there as soon as it is on, or off again.
+ */
+export function noteHosesInAtlas(roomId: string, hoses: readonly HoseWord[]): void {
+  const atlas = readStoredAtlas();
+  const entry = ownValue(atlas, roomId);
+  if (!entry || entry.dismantledAt !== undefined) return;
+  const clean = cleanHoses(hoses);
+  if (JSON.stringify(entry.hoses ?? []) === JSON.stringify(clean)) return;
+  entry.hoses = clean;
   entry.lastSeen = Math.min(entry.lastSeen + 1, Date.now() + MAX_GOSSIP_SKEW_MS);
   writeAtlas(atlas);
   pushAtlasToDoc();
@@ -1940,6 +1962,8 @@ interface SharedAtlasEntry {
   panels?: HullPanel[];
   /** 🏗️ The modules being built at its doors (AtlasEntry.builds). */
   builds?: BuildNews[];
+  /** 🪢 The hoses on its ports (AtlasEntry.hoses). */
+  hoses?: HoseWord[];
   /** ⚡ What it uses and makes of power (AtlasEntry.power). */
   power?: PowerNews;
   /** 🔋🌫️ The last word on its hydrogen and its CO₂ (AtlasEntry.hydrogen, co2). */
@@ -2019,6 +2043,8 @@ function isSharedAtlasEntry(value: unknown): value is SharedAtlasEntry {
     && [e.tanks, e.panels].every((on) => on === undefined || (Array.isArray(on) && on.length <= SURFACES.length))
     // 🏗️ A short list; cleanNews reads its items.
     && (e.builds === undefined || (Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY))
+    // 🪢 The same for the hoses on it, and cleanHoses.
+    && (e.hoses === undefined || (Array.isArray(e.hoses) && e.hoses.length <= MAX_DOORS_PER_ENTRY))
     // ⚓🚦 Gates ride as plain door-keyed maps, bounded like `doors`, so an
     // oversized peer value never becomes `known` (and never gets stringified).
     && (e.gates === undefined || isPlainGates(e.gates))
@@ -2096,6 +2122,10 @@ const lacksOutside = (copy: { dismantledAt?: number; tanks?: unknown; panels?: u
  *  as much of it as makes sense; else nothing. */
 function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: BuildNews[] } {
   return builds !== undefined ? { builds: cleanNews(builds) } : {};
+}
+/** 🪢 The same for the hoses on it. */
+function hosesSpread(hoses: readonly HoseWord[] | undefined): { hoses?: HoseWord[] } {
+  return hoses !== undefined ? { hoses: cleanHoses(hoses) } : {};
 }
 
 /** ⚡ A module's power as a peer or the store has it. (One dated further ahead
@@ -2410,6 +2440,7 @@ function pullSharedAtlas(): void {
         ? {
           ...outsideSpread({ tanks: later(value.tanks, prior?.tanks), panels: later(value.panels, prior?.panels) }),
           ...buildsSpread(later(value.builds, prior?.builds)),
+          ...hosesSpread(later(value.hoses, prior?.hoses)),
           ...laterWords(prior, value),
         }
         : {}),
@@ -2599,6 +2630,7 @@ export function pushAtlasToDoc(): void {
         // them where that is as new as ours.
         ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known) } : entry),
         ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
+        ...hosesSpread(!isOwn && knownAsNew ? known!.hoses ?? entry.hoses : entry.hoses),
         ...laterWords(entry, known ?? undefined),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.

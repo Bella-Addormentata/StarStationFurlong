@@ -16,6 +16,8 @@
  *             🚏 null while a ferry's timetable flies on them: nothing goes in or out (ferryDoc.ts
  *             routeRulesTanksIn), and what is left when it no longer does is not known before
  *             somebody is there again.
+ *             💧 And as `waterOut` how much of the water may go out again (water.ts), for a hose that somebody on its other side
+ *             lets it out through (hoseFlow.ts): a game from before that has no use for it, and leaves it as it is.
  *
  * What was poured in since then is in the packs' counts, in the same records. So a player next door
  * sees it at once, whoever did it, and whether anybody is there or not. Two games that write at the
@@ -60,14 +62,20 @@ const MAX = 1e12;
 const isWord = (v: unknown): v is Word | null =>
   v === null || (Array.isArray(v) && v.length === 4 && v.every((n, i) => Number.isInteger(n) && Math.abs(n) <= MAX && (n >= 0 || i === 3)));
 
-type Words = Partial<Record<Fluid, Word | null>>;
+const isUnits = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX;
+
+type Words = Partial<Record<Fluid, Word | null>> & { waterOut?: number };
 
 function wordsOf(told: unknown): Words | null {
   if (typeof told !== 'object' || told === null) return null;
-  return Object.fromEntries(FLUIDS.flatMap(({ kind }) => {
-    const word = (told as Record<string, unknown>)[kind];
-    return isWord(word) ? [[kind, word]] : [];
-  }));
+  const { waterOut } = told as { waterOut?: unknown };
+  return {
+    ...Object.fromEntries(FLUIDS.flatMap(({ kind }) => {
+      const word = (told as Record<string, unknown>)[kind];
+      return isWord(word) ? [[kind, word]] : [];
+    })),
+    ...(isUnits(waterOut) && { waterOut }),
+  };
 }
 
 /** All that anybody ever poured into a module's tanks out of cans and hoses, less what they took out
@@ -107,6 +115,15 @@ export function toSpare(doc: Y.Doc): OfEach {
   });
 }
 
+/** 💧 The same for its water, 🌫️ and for its CO₂. */
+export function waterToSpare(doc: Y.Doc): number {
+  const words = wordsOf(tanksWordIn(doc));
+  if (!words?.water || words.waterOut === undefined) return 0;
+  const since = pouredOver(doc)('water') - words.water[3];
+  return Math.max(0, Math.min(words.waterOut + since, tanksThere(doc)!.find(({ kind }) => kind === 'water')!.has));
+}
+export const co2ToSpare = (doc: Y.Doc): number => Math.floor(tanksThere(doc)?.find(({ kind }) => kind === 'carbondioxide')?.has ?? 0);
+
 /** How much a module has down of what one pack's player ever took out of its tanks ('in', as into a
  *  can) and poured into them, 💧 water too, by a copy of its records… */
 export const fluidsIn = (doc: Y.Doc, pack: string): CrateCount => {
@@ -126,11 +143,13 @@ export function noteFluidsIn(doc: Y.Doc, pack: string, all: CrateCount): void {
 function wordsHere(): Words {
   const flies = routeRulesFlightNow();
   const water = allCanned();
-  return Object.fromEntries(allTanks().flatMap(({ kind, has, holds, room }): Array<[Fluid, Word | null]> => {
+  const tanks = allTanks();
+  const words: Words = Object.fromEntries(tanks.flatMap(({ kind, has, holds, room }): Array<[Fluid, Word | null]> => {
     if (has + holds + room === 0) return [];
     if (flies && PROPELLANTS.some((one) => one === kind)) return [[kind, null]];
     return [[kind, [has, holds, room, kind === 'water' ? water.out - water.in : tapped('out', kind) - tapped('in', kind)]]];
   }));
+  return words.water ? { ...words, waterOut: Math.floor(tanks.find(({ kind }) => kind === 'water')!.out) } : words;
 }
 
 /** Of the games in a module one is to tell: each waits a moment after what is written there is no
@@ -150,7 +169,7 @@ export function tellTanks(door: boolean, leaves = false, now = performance.now()
   // (How much CO₂ and water there is shows only once the station's air is known.)
   if (!door || !airHere()) return;
   const [told, is] = [wordsOf(tanksWord()), wordsHere()];
-  if (told && FLUIDS.every(({ kind }) => String(told[kind]) === String(is[kind]))) {
+  if (told && told.waterOut === is.waterOut && FLUIDS.every(({ kind }) => String(told[kind]) === String(is[kind]))) {
     telling.due = null;
     return;
   }

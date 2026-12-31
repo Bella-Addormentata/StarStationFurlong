@@ -1,7 +1,7 @@
 /**
  * 🛢️ What somebody else puts into this module's tanks while the player is there: over a hose from
  * the module next door (hoseHere.ts), or out of a can (gasCanHere.ts). Who may edit the module hears
- * of it, as they need not have done anything for it.
+ * of it, as they need not have done anything for it. 🪢 But not of what comes in all the time through a hose that is open to it (hoseFlow.ts).
  *
  * Pinned by tanksNews.test.ts.
  */
@@ -9,6 +9,10 @@
 import type { Cargo } from './cargo';
 import { knownParts } from './cratesHere';
 import { roomStateHere } from './croupier';
+import { hosesHere } from './hosesHere';
+import { partsOf } from './hoseHere';
+import { endOn } from './hoseLine';
+import { buildRoomId } from './moduleBuildDoc';
 import { FLUIDS, fluidList, fluidOf, type Fluid } from './gasCan';
 import { noOre } from './ore';
 import { cratedAll } from './orePack';
@@ -29,9 +33,11 @@ export function tendTanks(editsRoom: boolean): Cargo | null {
   const has = new Map(FLUIDS.map(({ kind }) => [kind, (kind === 'water' ? water : tapped('out', kind)) - fluidOf(own, kind)]));
   const had = before?.visit === visit ? before.had : has;
   before = { visit, had: has };
-  const came = FLUIDS.map(({ kind }) => [kind, has.get(kind)! - had.get(kind)!] as const).filter(([, units]) => units > 0);
+  const came = FLUIDS.map(({ kind }) => [kind, has.get(kind)! - had.get(kind)!] as const).filter(([kind, units]) => units > 0 && !comesByItself(kind));
   return came.length > 0 ? { ...noOre(), ...Object.fromEntries(came) } : null;
 }
+
+const comesByItself = (kind: Fluid): boolean => hosesHere().some((hose) => hose.to !== null && hose.to === endOn(hose, buildRoomId()) && partsOf(hose.carries).includes(kind));
 
 /** …in words. */
 export const tanksNews = (came: Cargo): string => `🛢️ ${fluidList(came)} came into this module’s tanks.`;

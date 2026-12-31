@@ -17,6 +17,7 @@ import { putOnHull } from './exteriorDoc';
 import { FURNITURE, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
 import type { GasWord } from './gasWords';
+import { bindHosesDoc } from './hosesDoc';
 import { bindIceFuelDoc } from './iceFuelDoc';
 import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
@@ -48,6 +49,7 @@ export function play(who: typeof ann): void {
 export const piece = (id: string, kind: FurnitureItem['kind']): FurnitureItem => ({ id, kind, pos: { x: 4, z: 4 }, rot: 0, movable: true });
 export const NOW = Date.now() - 60_000;
 
+export const docOf = (id: string): Y.Doc => rooms.get(id)!.doc;
 export function enter(id: string, copy?: Y.Doc): void {
   const { doc, engine } = rooms.get(id)!;
   const here = copy ?? doc;
@@ -61,6 +63,7 @@ export function enter(id: string, copy?: Y.Doc): void {
   bindShipDoc(here);
   bindIceFuelDoc(here);
   bindTapsDoc(here);
+  bindHosesDoc(here);
   bindStationAtlasDoc(here, { roomId: id, isPassagePublic: () => true });
   FURNITURE.splice(0, FURNITURE.length, ...Array.from({ length: engine }, (_, i) => piece(`tank-${i}`, 'fuel-tank')));
   harvestIntoAtlas({ roomId: id, name: id, doors: [] });
