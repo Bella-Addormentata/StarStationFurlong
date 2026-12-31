@@ -367,7 +367,7 @@ import type { Garment } from "./garment";
 import { whyStays, type Around } from "./armsHere";
 import { noSeatWords } from "./armsBar";
 import { Holding } from "./holding";
-import type { YarnKind } from "./yarn";
+import type { MadeKind } from "./ore";
 import type { PackLook } from "./backpack";
 import { inArms } from "./orePack";
 import { routeBars, routeKeeps } from "./routeKeeps";
@@ -440,8 +440,8 @@ export interface PeerDressParts {
   snack?: Eating;
   /** ✋ What it has in its arms (arms.ts). */
   arms?: Held;
-  /** 🧵 The spool of yarn in its paws (spoolHere.ts). */
-  yarn?: YarnKind;
+  /** 🧵 The spool of yarn or roll of fabric in its paws (spoolHere.ts). */
+  yarn?: MadeKind;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */

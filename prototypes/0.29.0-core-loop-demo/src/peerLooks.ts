@@ -27,7 +27,9 @@ import { asPackLook, type PackLook } from './backpack';
 import { asGarment, type Garment } from './garment';
 import { cleanLook, type FoxLook } from './foxLook';
 import { cleanEating, type Eating } from './snack';
-import { isYarn, type YarnKind } from './yarn';
+import type { MadeKind } from './ore';
+import { isRoll } from './rollKinds';
+import { isYarn } from './yarn';
 
 /** A lane id as the page reads it off an addressed tick: 8 bytes, 16 hex. */
 const LANE_HEX = /^[0-9a-f]{16}$/;
@@ -85,8 +87,8 @@ export interface PeerDress {
   snack?: Eating;
   /** ✋ What it has in its arms. */
   arms?: Held;
-  /** 🧵 The spool of yarn in its paws, if it has nothing in its arms. */
-  yarn?: YarnKind;
+  /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms. */
+  yarn?: MadeKind;
   /** 🎒 What there is to see of its backpack, unless that is empty. */
   pack?: PackLook;
   /** 🧵 What it wears. */
@@ -104,7 +106,7 @@ export function looksByLane(entries: Iterable<[string, unknown]>): Map<string, P
     if (!isLaneId(lane) || typeof outfitId !== 'string') continue;
     const [eating, held, carried, clothed] = [cleanEating(snack), asHeld(arms), asPackLook(pack), wears === undefined ? null : asGarment(wears)];
     if (found.has(lane)) claimedTwice.add(lane);
-    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isYarn(yarn) ? { yarn } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}) });
+    else found.set(lane, { outfitId, look: look === undefined || look === null ? null : cleanLook(look), ...(phone === true ? { phone: true } : {}), ...(eating ? { snack: eating } : {}), ...(held ? { arms: held } : isYarn(yarn) || isRoll(yarn) ? { yarn } : {}), ...(carried ? { pack: carried } : {}), ...(clothed ? { wears: clothed } : {}) });
   }
   for (const lane of claimedTwice) found.delete(lane);
   return found;

@@ -9,7 +9,9 @@ import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
 import type { SomeCargo } from './cargo';
 import { FLUIDS } from './gasCan';
+import { KNITS } from './knitTestKit';
 import { noOre, oreOf } from './ore';
+import { rollOf } from './rolls';
 
 /** A canvas whose 2-D context draws nothing. */
 function fakeCanvas() {
@@ -28,7 +30,7 @@ function fakeCanvas() {
 vi.stubGlobal('document', { createElement: fakeCanvas });
 vi.stubGlobal('window', { location: { search: '' } });
 const { VoxelCharacter } = await import('./voxelCharacter');
-const { buildHeld, buildPiece, frontToFox, lengthwise } = await import('./heldView');
+const { buildHeld, buildPiece, buildRoll, frontToFox, lengthwise } = await import('./heldView');
 const { isAlong } = await import('./jackFloor');
 
 let clock = 0;
@@ -303,4 +305,17 @@ describe('the fox that holds it', () => {
     const snack = rightArm.children.slice(empty);
     expect(snack.map(({ visible }) => visible)).toEqual(snack.map(() => false));
   });
+});
+
+it('🧶 a roll of fabric lies across both arms, before the fox, and leaves nothing behind', () => {
+  vi.stubGlobal('ImageData', class { constructor(readonly data: Uint8ClampedArray, readonly width: number) {} });
+  const { group, arms, dispose } = buildRoll(rollOf(KNITS[2]));
+  const { min, max } = box(group);
+  expect([min.y > 0.9, max.y < 1.3, min.z > 0.37, max.x - min.x > 0.7, Math.abs(min.x + max.x) < 0.01]).toEqual([true, true, true, true, true]);
+  expect([arms.length, new THREE.Raycaster(new THREE.Vector3(0, 2, (min.z + max.z) / 2), new THREE.Vector3(0, -1, 0)).intersectObject(group)]).toEqual([2, []]);
+  const gone = vi.fn();
+  for (const mesh of meshes(group)) mesh.geometry.addEventListener('dispose', gone);
+  new THREE.Group().add(group);
+  dispose();
+  expect([gone.mock.calls.length, group.parent]).toEqual([1, null]);
 });

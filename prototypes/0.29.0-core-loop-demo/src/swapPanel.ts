@@ -9,9 +9,10 @@ import { amountChips } from './cratePanel';
 import type { Amount } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
-import { oreAndMore, oreTotal, kindsIn } from './ore';
+import { oreAndMore, oreName, oreTotal, kindsIn, rollsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { rollPicture } from './rollPanel';
 import { canSwap, otherSide } from './swaps';
 import type { Offer } from './swaps';
 import type { Swap, SwapNews } from './swapsHere';
@@ -34,14 +35,17 @@ export interface SwapState {
  *  (swapUI.ts). */
 export const okTo = ({ deal, lie, put }: Omit<Offer, 'at'>): string => `ok:${deal.n}:${put}:${JSON.stringify([lie.a, lie.b])}`;
 
-/** All of a side in a line of its own. */
-const sideLine = (ore: OreCount): string => panelLine(oreTotal(ore) > 0 ? `${oreAndMore(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;');
+/** All of a side in a line of its own, 🧶 with a picture of what is on each roll of fabric. */
+const sideLine = (ore: OreCount): string => {
+  const pictures = rollsIn(ore).map((kind) => rollPicture(kind, 56)).join('');
+  return panelLine(oreTotal(ore) > 0 ? `${oreAndMore(ore)}.` : 'Nothing yet.', 'color:#e0e2ee;') + (pictures && `<div style="display:flex; flex-wrap:wrap; gap:6px;">${pictures}</div>`);
+};
 const heading = (text: string): string => `<div style="font-size:11px; font-weight:800; letter-spacing:1px; color:#F0C060;">${text}</div>`;
 
 function chips(way: 'in' | 'out', { swap: { lie, side }, pack, fits, amount }: SwapState): string[] {
-  return kindsIn(way === 'in' ? pack : lie[side]).flatMap(({ kind, name, css }) => {
-    const units = Math.min(fits(way, kind), amount === 'all' ? Infinity : amount);
-    return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${name.toUpperCase()}`, `${way}:${kind}:${units}`, undefined, css)] : [];
+  return kindsIn(way === 'in' ? pack : lie[side]).flatMap((info) => {
+    const units = Math.min(fits(way, info.kind), amount === 'all' ? Infinity : amount);
+    return units > 0 ? [panelChip(`${way === 'in' ? '+' : '−'} ${units} ${oreName(info, units).toUpperCase()}`, `${way}:${info.kind}:${units}`, undefined, info.css)] : [];
   });
 }
 

@@ -1,8 +1,9 @@
 /**
- * ✂️ What is sewn at the SEWING BENCHES in this room (sewing.ts), out of rolls of fabric that stand here.
+ * ✂️ What is sewn at the SEWING BENCHES in this room (sewing.ts), out of rolls of fabric that players bring there (Dorkmo,
+ * 2026-12-31: "the user should probably walk between the storage bin and the machien to place it into the machine maually").
  *
- * Whoever may open a roll can cut it up. It is on the bench then, and no longer in the room: its crate stands nowhere, as with
- * what a KNITTING MACHINE is at (knittingHere.ts). Each piece that is cut and each seam is written down at once, so that it
+ * The roll comes out of their pack, or their paws (spoolHere.ts). It is on the bench then, in a crate that stands nowhere, as with
+ * what a KNITTING MACHINE is at (knittingHere.ts), and is so much yarn there (pilesHere.ts unroll). Each piece that is cut and each seam is written down at once, so that it
  * can be left and taken up again. Once all of it is sewn, the crate stands beside the bench again, and has the garment in it:
  * made of the same yarn and dyes, which are all there still if that is unraveled (benchHere.ts takeApartBox).
  *
@@ -10,55 +11,44 @@
  */
 
 import { boxDown } from './benchHere';
-import { managesIt } from './companyStores';
-import { boxOf, mayOpen, type Crate, type CrateLabel } from './crates';
-import { atOnce, crateOf, crates, writeCrate } from './cratesDoc';
-import { inTurn, isRug, me, type FindSpot } from './cratesHere';
+import { boxOf, type CrateLabel } from './crates';
+import { atOnce, crateOf, writeCrate } from './cratesDoc';
+import { inTurn, me, type FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { goesTo } from './freight';
-import { deleteFurnitureItem, readAllFurniture } from './furnitureDoc';
+import { readAllFurniture } from './furnitureDoc';
 import { GARMENT, piecesOf, wrongIn, type Cut, type PieceId } from './garment';
 import type { Edges } from './garmentShape';
 import { lastTime, rememberHand } from './handwork';
 import { getIdentityPub } from './keypair';
 import { noMaterials } from './moduleBuild';
 import { buildRoomId } from './moduleBuildDoc';
-import { bayWith } from './racksHere';
+import { rollUp, unroll } from './pilesHere';
+import type { RollKind } from './rollKinds';
 import { cutBy, garmentOf, nextOf, seamsOf, steadied, stopped, type Sewing, type Stage } from './sewing';
 import { cuttingAt, noteSewing, noteStage, sewingAt, sewings, type OnBench } from './sewingDoc';
 import { learn, skillLevel } from './skillsHere';
 import { strayWith } from './tools';
 import { toolsHere } from './trunksHere';
-import { noteAtRack } from './warehouseHere';
 
-/** Why nothing was begun: the room is still on its way, or is none, the bench is gone, something is on it already, the roll is
- *  not there any more, or not the player's to use, or not all of the pieces can be cut out as they lie. */
-export type NotSewn = 'coming' | 'gone' | 'busy' | 'no roll' | 'shut' | 'crooked';
+/** Why nothing was begun: the room is still on its way, or is none, the bench is gone, something is on it already, the player has
+ *  no such roll with them any more, or nobody knows what is on it, not all of the pieces can be cut out as they lie, or the
+ *  pack can't be kept. */
+export type NotSewn = 'coming' | 'gone' | 'busy' | 'no roll' | 'crooked' | 'unsaved';
 
 const isBench = (id: string): boolean => readAllFurniture().get(id)?.kind === 'sewing-bench';
-const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
 
-/** The rolls of fabric in this room that the player can use: that stand here in their boxes, and are not on their way. */
-export const rollsHere = (): Crate[] => crates().filter((crate) => crate.stands && !isRug(crate.id) && !goesTo(crate.label) && boxOf(crate)?.knit && isTheirs(crate));
-
-/** Put a roll on a bench, to make this of it. Null once it is there. */
-export async function startSewing(bench: string, roll: string, cut: Cut, now = Date.now()): Promise<NotSewn | null> {
+/** Put a roll that the player has with them on a bench, to make this of it. Null once it is there. */
+export async function startSewing(bench: string, roll: RollKind, cut: Cut, now = Date.now()): Promise<NotSewn | null> {
   return inTurn((): NotSewn | null => {
     if (!roomStateHere() || buildRoomId() === '') return 'coming';
     if (!isBench(bench)) return 'gone';
     if (sewingAt(bench)) return 'busy';
-    const crate = crateOf(roll);
-    const knit = crate?.stands && !isRug(roll) ? boxOf(crate)?.knit : undefined;
-    if (!crate || !knit) return 'no roll';
-    if (!isTheirs(crate)) return 'shut';
     if (wrongIn(cut).size > 0) return 'crooked';
-    const bay = bayWith(roll);
-    atOnce(() => {
-      noteSewing(bench, { by: me(), at: now, roll, knit, cut });
-      deleteFurnitureItem(roll);
-      if (bay) noteAtRack(bay, { did: 'took', crate: roll, what: crate.ore });
-    });
-    return null;
+    const why = unroll(roll, null, ({ id, label }, knit) => {
+      writeCrate(id, label);
+      noteSewing(bench, { by: me(), at: now, roll: id, knit, cut });
+    }, now);
+    return why === 'gone' || why === 'shut' || why === 'unknown' ? 'no roll' : why;
   });
 }
 
@@ -150,7 +140,11 @@ function boxOut(bench: string, { sewing, stage }: OnBench, find: FindSpot): stri
   const roll = boxOf(crate);
   const label: CrateLabel = !roll?.goods || stage.cut.length === 0 ? crate.label
     : nextOf(sewing, stage) ? plain : { ...plain, holds: { kind: GARMENT, parts: noMaterials(), goods: roll.goods, garment: garmentOf(sewing, stage) } };
-  return boxDown(crate, label, find, over);
+  return boxDown(crate, label, find, () => {
+    over();
+    // 🧶 (What nobody has cut into is the roll that it was.)
+    rollUp(crate.id);
+  });
 }
 
 /** Call it off. (Where there is no floor for its box, that is one that was put away: whose it is gets it from the PACK page of

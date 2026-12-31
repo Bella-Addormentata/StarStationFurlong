@@ -40,7 +40,7 @@ import { Glide, JackLift } from './jackLift';
 import type { JackPose } from './jackTrail';
 import { showLive } from './machinePanel';
 import { buildRoomId } from './moduleBuildDoc';
-import { oreTotal } from './ore';
+import { oreTotal, type MadeKind } from './ore';
 import { inArms } from './orePack';
 import { bayView, baysAhead, pieceInBay } from './rackFloor';
 import type { InBay } from './rackFloor';
@@ -49,7 +49,6 @@ import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
 import { inPaws, subscribePaws } from './spoolHere';
 import type { World } from './world';
-import type { YarnKind } from './yarn';
 
 const AMBER = 0xf0c060;
 const GREEN = 0x2fe6a0;
@@ -134,8 +133,8 @@ export class ArmsUI {
   private bay = 0;
   /** That piece, as the pack has it, and as everybody sees it. */
   private held: Carried | null = null;
-  /** 🧵 Or the yarn in their paws (spoolHere.ts). */
-  yarn: YarnKind | null = null;
+  /** 🧵 Or the yarn, or roll of fabric, in their paws (spoolHere.ts). */
+  yarn: MadeKind | null = null;
   private seen = 'null';
   private packLooked = false;
   private room = '';

@@ -13,10 +13,10 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { pickUp, setDown, whyStays, type Around } from './armsHere';
 import { armsWords } from './arms';
-import { takeApartBox, tendSkills, unpack, whyShut } from './benchHere';
-import { boxOf, type Named } from './crates';
+import { tendSkills } from './benchHere';
+import { boxOf, isPile, type Named } from './crates';
 import { bindCratesDoc, crateOf, crates, writeCrate } from './cratesDoc';
-import { isRug, letOpen, mayPutOut, newCrate, putOutAgain, type FindSpot } from './cratesHere';
+import { isRug, letOpen, mayPutOut, moveCargo, newCrate, putOutAgain, type AtCrate, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { NO_YARNS, type YarnNo } from './knit';
@@ -31,6 +31,8 @@ import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal, type SomeOre } from './ore';
 import { readPack } from './orePack';
+import { layOutRoll, tendPiles, unravel } from './pilesHere';
+import { knitOn, rollOf } from './rolls';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { plain, type YarnKind } from './yarn';
 
@@ -48,6 +50,10 @@ function play(who: Named, ore?: SomeOre): void {
 }
 const edits = (): boolean => player.me.key === ann.key;
 const around: Around = { editsRoom: edits, inUse: () => false, kept: () => null, barred: () => false, left: () => Infinity, isAt: () => false };
+const at: AtCrate = { editsRoom: edits, left: () => Infinity, back: noOre() };
+/** A roll of PLAIN in white. (Of the yarns that are not in it, it says no more than that they are white, too.) */
+const PLAIN_WHITE = { ...PLAIN, yarns: [WHITE, WHITE, WHITE, WHITE] } as const;
+const WOVEN = rollOf(PLAIN_WHITE);
 let spots = 0;
 const beside: FindSpot = () => ({ x: 20 + (spots++) * 2, z: 2 });
 const nowhere: FindSpot = () => null;
@@ -56,7 +62,8 @@ const tend = (now = T, find = beside): string[] => tendKnitting(() => find, now)
 async function load(...kinds: YarnKind[]): Promise<void> {
   for (const [no, kind] of kinds.entries()) expect(await putSpool('knitter', no as YarnNo, kind, edits())).toBeNull();
 }
-const roll = () => crates().find(({ label }) => label.holds?.knit)!;
+/** The pile that lies here. */
+const roll = () => crates().find((crate) => crate.stands && isPile(crate))!;
 
 function enter(doc: Y.Doc): void {
   bindFurnitureDoc(doc);
@@ -184,8 +191,9 @@ it('takes the spools that are on it, and knits by itself', async () => {
   expect(tend(T + KNIT_MS)).toEqual([expect.stringMatching(/FAIR ISLE is knitted/)]);
   expect(knittingAt('knitter')).toBeNull();
   expect(tend(T + KNIT_MS + 2)).toEqual([]);
-  expect(crateOf(box)).toMatchObject({ stands: true, ore: goodsOf(ISLE), label: { by: ann, holds: { kind: 'fabric', knit: ISLE } } });
-  expect(boxOf(crateOf(box)!)?.knit).toEqual(ISLE);
+  // 🧶 A roll of fabric, that lies there as the first of a pile.
+  expect(crateOf(box)).toMatchObject({ stands: true, ore: { ...noOre(), [rollOf(ISLE)]: 1 }, label: { by: ann, pile: true } });
+  expect([oreTotal(crateOf(box)!.ore), crateOf(box)!.label.holds, knitOn(rollOf(ISLE))]).toEqual([1, undefined, ISLE]);
   // (It is not for the skills of who makes machines.)
   expect(tendSkills()).toEqual([]);
 });
@@ -207,7 +215,7 @@ it('says why nothing is begun, and takes nothing then', async () => {
   expect([onMachine('knitter'), knittingAt('knitter'), crates().filter(({ stands }) => stands)]).toEqual([before, null, []]);
 });
 
-it('a visitor may use it, and whoever is there puts their box down', async () => {
+it('a visitor may use it, and whoever is there puts their roll down', async () => {
   // (Whoever put the yarn on may open the box, too.)
   await load(WHITE);
   await takeSpool('knitter', 0, true);
@@ -219,14 +227,14 @@ it('a visitor may use it, and whoever is there puts their box down', async () =>
   expect([mayCallOffKnit(knittingAt('knitter')!, true), mayCallOffKnit(knittingAt('knitter')!, false)]).toEqual([true, false]);
   tend(T + KNIT_MS);
   expect(roll()).toMatchObject({ stands: true, label: { by: bo } });
-  // It is Bo's: Ann can't unpack it before they let her.
-  expect(whyShut(roll(), around)).toBe('shut');
+  // It is Bo's: Ann can't have it before they let her.
+  expect(await moveCargo(roll().id, 'out', WOVEN, 1, at)).toBe(0);
   play(bo);
   expect(tend(T + KNIT_MS)).toEqual([]);
-  expect(whyShut(roll(), around)).toBe('not yours');
   letOpen(roll().id, 'all');
   play(ann);
-  expect(whyShut(roll(), around)).toBeNull();
+  expect(await moveCargo(roll().id, 'out', WOVEN, 1, at)).toBe(1);
+  expect([readPack()[WOVEN], roll()]).toEqual([1, undefined]);
 });
 
 it('two who were out of touch as it was done put down one box, and nothing is there twice', async () => {
@@ -239,7 +247,7 @@ it('two who were out of touch as it was done put down one box, and nothing is th
   meet(home, other);
   enter(home);
   expect(crates().filter(({ stands }) => stands)).toHaveLength(1);
-  expect(roll()).toMatchObject({ stands: true, ore: goodsOf(PLAIN) });
+  expect([roll().ore[WOVEN], oreTotal(roll().ore)]).toEqual([1, 1]);
   expect(knittingAt('knitter')).toBeNull();
 });
 
@@ -274,50 +282,54 @@ it('called off, or with its machine gone, what it is made of is in a crate again
   expect(mayPutOut(crateOf(second)!, false)).toBe(true);
 });
 
-it('a roll lies as a rug under its own name, and is the same roll once it is rolled up', async () => {
+it('a roll lies as a rug, and is the same roll once it is rolled up', async () => {
   await load(...COLOURS);
   await startKnitting('knitter', ISLE, T);
   tend(T + KNIT_MS);
-  const { id, label } = roll();
-  expect(await unpack(id, nowhere, around)).toBe('no floor');
-  expect(await unpack(id, () => ({ x: 3, z: 4, rot: 1 }), around)).toEqual({ id, kind: 'knit-rug' });
-  expect(readAllFurniture().get(id)).toMatchObject({ kind: 'knit-rug', x: 3, z: 4, rot: 1, movable: true });
-  expect([isRug(id), crateOf(id)!.stands, boxOf(crateOf(id)!)?.knit?.name]).toEqual([true, false, 'FAIR ISLE']);
-  expect(await unpack(id, beside, around)).toBe('gone');
+  const [pile, kind] = [roll().id, rollOf(ISLE)];
+  expect(await layOutRoll(kind, pile, nowhere)).toBe('no floor');
+  expect(await layOutRoll(kind, pile, () => ({ x: 3, z: 4, rot: 1 }))).toBeNull();
+  const [[id, rug]] = [...readAllFurniture()].filter(([, piece]) => piece.kind === 'knit-rug');
+  expect(rug).toMatchObject({ x: 3, z: 4, rot: 1, movable: true });
+  expect([isRug(id), crateOf(id)!.stands, boxOf(crateOf(id)!)?.knit?.name, readAllFurniture().has(pile)]).toEqual([true, false, 'FAIR ISLE', false]);
+  expect(await layOutRoll(kind, pile, beside)).toBe('gone');
   // It is a part of the room: whose it is can't take it out of a room that isn't theirs to change.
   expect([mayPutOut(crateOf(id)!, true), mayPutOut(crateOf(id)!, false)]).toEqual([true, false]);
   expect(whyStays(id, around)).toBe('fixed');
   // Nor is it taken for an empty crate of theirs.
   expect((newCrate(beside) as { id: string }).id).not.toBe(id);
   expect(putOutAgain(id, beside)).toEqual({ id });
+  tendPiles();
   expect(isRug(id)).toBe(false);
-  expect(roll()).toMatchObject({ id, stands: true, ore: goodsOf(ISLE), label: { holds: label.holds } });
+  expect(roll()).toMatchObject({ id, stands: true, ore: { ...noOre(), [kind]: 1 }, label: { pile: true } });
 });
 
-it('goes along in the arms, and into another room', async () => {
+it('goes along in the arms, and into another room, with what is on it', async () => {
   await load(WHITE);
   await startKnitting('knitter', PLAIN, T);
   tend(T + KNIT_MS);
   const held = await pickUp(roll().id, around);
-  expect(typeof held === 'object' && armsWords(held)).toBe('a roll of fabric in its box');
+  expect(typeof held === 'object' && armsWords(held)).toBe('a pile of fabric');
   const ship = new Y.Doc();
   enter(ship);
   bindModuleBuildDoc(ship, 'ship');
   writeFurnitureItem({ id: 'computer', kind: 'wall-computer', pos: { x: 0, z: 5 }, rot: 0, movable: false });
   const down = await setDown(beside, around);
   expect(typeof down).toBe('object');
-  // (Of the yarns that are not in it, it says no more than that they are white.)
-  expect(boxOf(roll())?.knit).toEqual({ ...PLAIN, yarns: [WHITE, WHITE, WHITE, WHITE] });
+  tendPiles();
+  expect([roll().ore[WOVEN], ship.getMap('rolls').get(WOVEN)]).toEqual([1, PLAIN_WHITE]);
 });
 
 it('unraveled it is a crate with the yarn in it', async () => {
   await load(...COLOURS);
   await startKnitting('knitter', ISLE, T);
   tend(T + KNIT_MS);
-  const { id } = roll();
-  expect(await takeApartBox(id)).toBeNull();
-  expect(crateOf(id)).toMatchObject({ stands: true, ore: goodsOf(ISLE) });
-  expect(crateOf(id)!.label.holds).toBeUndefined();
+  expect(await unravel(rollOf(ISLE), roll().id, beside)).toBeNull();
+  expect(roll()).toBeUndefined();
+  const [crate, ...others] = crates().filter(({ stands, ore }) => stands && oreTotal(ore) > 0);
+  expect(others).toEqual([]);
+  expect(crate.ore).toMatchObject(goodsOf(ISLE));
+  expect([crate.label.holds, oreTotal(crate.ore)]).toEqual([undefined, oreTotal(goodsOf(ISLE))]);
 });
 
 it('a box whose record says nothing sensible of a knit stays shut', () => {

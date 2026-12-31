@@ -16,6 +16,8 @@ import { isAlong } from './jackFloor';
 import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
 import { buildCone } from './coneBuild';
+import { ROLL, buildRolls } from './rollBuild';
+import type { RollKind } from './rollKinds';
 import type { YarnKind } from './yarn';
 
 /** How far the arms are lifted to hold something, radians, and where the paws are then, m
@@ -159,6 +161,23 @@ export function buildSpool(kind: YarnKind): HeldView {
     dispose() {
       disposeItemGroup(cone.group);
       cone.group.parent?.removeFromParent();
+    },
+  };
+}
+
+/** 🧶 A roll of fabric, that lies across its arms. */
+export function buildRoll(kind: RollKind): HeldView {
+  const { mesh, show } = buildRolls((color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness }), 1);
+  show([kind]);
+  mesh.position.set(0, PAWS_Y + 0.05, BELLY_Z + ROLL.thick / 2 + 0.05);
+  mesh.raycast = () => {};
+  const group = new THREE.Group().add(mesh);
+  return {
+    group,
+    arms: [{ x: LIFTED, z: -0.06 }, { x: LIFTED, z: 0.06 }],
+    dispose() {
+      disposeItemGroup(mesh);
+      group.removeFromParent();
     },
   };
 }

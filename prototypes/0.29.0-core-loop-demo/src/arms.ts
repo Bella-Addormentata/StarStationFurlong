@@ -21,7 +21,7 @@
  */
 
 import { boxedName, pieceMade } from './benchRecipes';
-import { CRATE_LIMIT, MOST_CRATED, asCrateLabel, boxOf } from './crates';
+import { CRATE_LIMIT, MOST_CRATED, asCrateLabel, boxOf, isPile } from './crates';
 import type { CrateLabel } from './crates';
 import type { FurnitureKind, Rot } from './furniture';
 import { asOreCount, noOre, oreTotal } from './ore';
@@ -112,6 +112,7 @@ export function armsWords({ kind, crate }: Held): string {
   const words = LIGHT[kind] ?? HEAVY[kind] ?? 'something';
   const boxed = crate && boxOf(crate);
   if (boxed) return `${boxedName(boxed.kind)} in its box`;
+  if (crate && isPile(crate)) return 'a pile of fabric';
   return crate && oreTotal(crate.ore) === 0 ? words.replace('a ', 'an empty ') : words;
 }
 

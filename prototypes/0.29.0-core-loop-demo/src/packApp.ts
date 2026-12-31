@@ -46,7 +46,7 @@ import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
 import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
-import { listed, noOre, oreList, oreTotal, spoolsIn, upper, kindsIn } from './ore';
+import { listed, noOre, oreList, oreName, oreTotal, rollsIn, spoolsIn, upper, kindsIn, type MadeKind } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
@@ -57,6 +57,10 @@ import { wireButtonKeys } from './phoneKeys';
 import { BAYS } from './racks';
 import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
+import { layDown, layOutRoll, unravel } from './pilesHere';
+import { isRoll } from './rollKinds';
+import { rollChip, rollRefusal } from './rollPanel';
+import { knitOn } from './rolls';
 import { givable, give } from './sacksHere';
 import { SKILLS, goodFor, levelOf, wayToNext } from './skills';
 import { piecesOf, type Pieces } from './skillsHere';
@@ -66,12 +70,15 @@ import { layOut, swaps } from './swapsHere';
 import type { Swap } from './swapsHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
 import { roomsShare } from './warehouseHere';
-import { isYarn, yarnInfo, type YarnKind } from './yarn';
+import { isYarn, yarnInfo } from './yarn';
 
 export interface PackPage {
   pack: OreCount;
-  /** 🧵 The yarn that is in their fox's paws. */
-  paws: YarnKind | null;
+  /** 🧵 The yarn that is in their fox's paws, 🧶 or the roll of fabric, which they pressed once to unravel, or can lay out as a rug
+   *  in this room. */
+  paws: MadeKind | null;
+  ravels: boolean;
+  lays: boolean;
   /** What the player has in their arms, or a pallet jack that they have by the handle. */
   arms: Held | null;
   /** 🎁 The players who are here, which of them the player gives something to, and how much
@@ -196,14 +203,25 @@ function yarnPart({ pack, paws, arms }: PackPage): string {
     + (paws ? panelLine('Walk up to a KNITTING MACHINE, and click the place for it.') : '');
 }
 
+/** 🧶 The same for the rolls of fabric in their pack, and what becomes of the one that is in the paws. */
+function rollPart({ pack, paws, arms, ravels, lays }: PackPage): string {
+  const rolls = rollsIn(pack);
+  if (rolls.length === 0 || arms) return '';
+  return panelLine('🧶 TAKE A ROLL IN YOUR PAWS') + panelChips(rolls.map((kind) => rollChip(kind, `hold:${kind === paws ? '' : kind}`, kind === paws)))
+    + (!isRoll(paws) ? '' : panelLine('Walk up to a SEWING BENCH to make something of it, or to a rack, a pile or a crate to store it there.') + panelChips([
+      panelChip('PUT IT DOWN HERE', `lay:${paws}`),
+      ...(knitOn(paws) ? [...(lays ? [panelChip('LAY IT OUT AS A RUG', `rug:${paws}`)] : []), panelChip(ravels ? 'PRESS AGAIN: ONLY ITS YARN IS LEFT THEN' : 'UNRAVEL IT', `ravel:${paws}`)] : []),
+    ]));
+}
+
 /** 🎁 Giving some of what is in the pack to somebody who is here. */
 function givePart({ pack, people, to, amount, gives, left, notGiven, swaps: on }: PackPage): string {
   if (oreTotal(pack) === 0 || people.length === 0) return '';
   const who = panelLine('🎁 GIVE SOME OF IT TO') + panelChips(people.map(({ key, name }) => panelChip(esc(name.toUpperCase()), `to:${key}`, key === to?.key)));
   if (!to) return who + panelLine('Pick one of them here, or tap their fox.');
-  const kinds = kindsIn(pack).flatMap(({ kind, name, css }) => {
-    const units = Math.min(gives(kind), amount === 'all' ? Infinity : amount);
-    return units > 0 ? [panelChip(`${units} ${name.toUpperCase()}`, `give:${kind}`, undefined, css)] : [];
+  const kinds = kindsIn(pack).flatMap((info) => {
+    const units = Math.min(gives(info.kind), amount === 'all' ? Infinity : amount);
+    return units > 0 ? [panelChip(`${units} ${oreName(info, units).toUpperCase()}`, `give:${info.kind}`, undefined, info.css)] : [];
   });
   return [
     who,
@@ -248,8 +266,9 @@ export function packPageHtml(page: PackPage): string {
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
-    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0).map(({ kind, name, css }) => panelLine(`◆ ${pack[kind]} ${name}`, `color:${css};`)),
+    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
     yarnPart(page),
+    rollPart(page),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
     ...page.waits.map((one) => waitCard(one, page)),
@@ -284,6 +303,8 @@ export interface PackAppDeps {
   find: FindSpot;
   /** May the player edit the room? */
   editsRoom(): boolean;
+  /** 🧶 May they lay out a rug in it? */
+  laysRugs(): boolean;
   /** A crate stands there now: put the phone away, and say this. */
   done(text: string): void;
   /** Put the phone away, and have the player pick out what to pick up, or to lift… */
@@ -316,6 +337,8 @@ let deps: PackAppDeps;
 let refused = '';
 let notGiven = '';
 let noMat = '';
+/** 🧶 The roll that they pressed once to unravel. */
+let ravels = '';
 let amount: Amount = 10;
 /** The key of whom the player gives something to. */
 let to: string | null = null;
@@ -338,7 +361,7 @@ function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
   return {
-    pack: readPack(), paws: inPaws(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
+    pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
     clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
@@ -347,8 +370,17 @@ function page(): PackPage {
 
 async function press(what: string): Promise<void> {
   const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
-  refused = notGiven = noMat = '';
-  if (verb === 'hold') takeInPaws(isYarn(of) ? of : null);
+  const wasRavels = ravels;
+  refused = notGiven = noMat = ravels = '';
+  if (verb === 'hold') takeInPaws(isYarn(of) || isRoll(of) ? of : null);
+  else if (verb === 'ravel' && wasRavels !== of) ravels = of;
+  else if ((verb === 'lay' || verb === 'rug' || verb === 'ravel') && isRoll(of)) {
+    if (verb === 'rug' && !deps.laysRugs()) return;
+    const why = await (verb === 'lay' ? layDown(of, deps.find, { left: deps.left, editsRoom: deps.editsRoom, back: noOre() }) : (verb === 'rug' ? layOutRoll : unravel)(of, null, deps.find));
+    if (why) refused = why === 'bare' || why === 'many' || why === 'no floor' ? outRefusal(why, verb === 'lay' ? 'roll' : verb === 'rug' ? 'rug' : 'crate') : rollRefusal(why);
+    else deps.done(verb === 'lay' ? '🧶 The roll lies here now. Others go on top of it, up to ten.' : verb === 'rug' ? '🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone.'
+      : '🧵 It is yarn again, in a crate beside you.');
+  }
   else if (what === 'pick') deps.pick();
   else if (what === 'jack') deps.jack();
   else if (verb === 'fetch') deps.fetch(of);

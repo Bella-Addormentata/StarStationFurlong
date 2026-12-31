@@ -8,7 +8,9 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity
 
 import { noOre, type OreCount } from './ore';
 import { looksByLane } from './peerLooks';
-import { inPaws, subscribePaws, takeInPaws } from './spoolHere';
+import { KNITS } from './knitTestKit';
+import { rollOf } from './rolls';
+import { inPaws, rollInPaws, subscribePaws, takeInPaws, yarnInPaws } from './spoolHere';
 import { plain } from './yarn';
 
 const [blue, rust] = [plain('blue'), plain('rust')];
@@ -36,10 +38,21 @@ it('is there for as long as there is one in the pack', () => {
   expect([inPaws(), heard.mock.calls.length]).toEqual([null, 2]);
 });
 
+it('🧶 is a roll of fabric in the same way', () => {
+  const isle = rollOf(KNITS[2]);
+  have({ [blue]: 1, [isle]: 1 });
+  takeInPaws(isle);
+  expect([inPaws(), rollInPaws(), yarnInPaws()]).toEqual([isle, isle, null]);
+  takeInPaws(blue);
+  expect([inPaws(), rollInPaws(), yarnInPaws()]).toEqual([blue, null, blue]);
+});
+
 it('others see it, unless that fox has something else in its arms, or it is no yarn', () => {
   const lane = 'a'.repeat(16);
   const seen = (more: object) => looksByLane([['ann', { lane, outfitId: 'default', ...more }]]).get(lane)!;
   expect(seen({ yarn: blue })).toEqual({ outfitId: 'default', look: null, yarn: blue });
+  const isle = rollOf(KNITS[2]);
+  expect(seen({ yarn: isle })).toEqual({ outfitId: 'default', look: null, yarn: isle });
   expect(seen({ yarn: blue, arms: { kind: 'cooler' } }).yarn).toBeUndefined();
   expect([seen({ yarn: 'yarnzzz' }), seen({ yarn: 7 })]).toEqual([{ outfitId: 'default', look: null }, { outfitId: 'default', look: null }]);
 });

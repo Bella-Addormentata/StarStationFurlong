@@ -212,12 +212,18 @@ export const spotNear = (world: World, item: FurnitureItem, near: { x: number; z
   findSpawnSpot(world, item, CLOSE_BY, near && { near });
 
 /** 🧶 And for a rug: on free floor near the player, where all of it is to be seen, or if there is none so big, under
- *  whatever stands there. */
+ *  whatever stands there. Not over another rug, or at least not over all of it. */
 export function spotForRug(world: World, item: FurnitureItem): SpawnSpot | null {
   const { halfX, halfZ } = roomHalfExtents();
   const half = RUG_SIZE.w / 2;
-  const ok = ({ x, z }: { x: number; z: number }): boolean => Math.abs(x) <= halfX - half && Math.abs(z) <= halfZ - half;
-  return findSpawnSpot(world, item, CLOSE_BY, { pad: half, ok }) ?? findSpawnSpot(world, item, CLOSE_BY, { ok }) ?? findSpawnSpot(world, item);
+  const rugs = FURNITURE.filter(({ kind, id }) => kind === item.kind && id !== item.id).map(({ pos }) => pos);
+  const ok = (apart: number) => ({ x, z }: { x: number; z: number }): boolean => Math.abs(x) <= halfX - half && Math.abs(z) <= halfZ - half
+    && rugs.every((other) => Math.max(Math.abs(other.x - x), Math.abs(other.z - z)) >= apart);
+  for (const [pad, apart] of [[half, 2 * half], [0, 2 * half], [half, half], [0, half]] as const) {
+    const spot = findSpawnSpot(world, item, CLOSE_BY, { ...(pad > 0 ? { pad } : {}), ok: ok(apart) });
+    if (spot) return spot;
+  }
+  return findSpawnSpot(world, item, ANYWHERE, { ok: ok(half) }) ?? findSpawnSpot(world, item);
 }
 
 /** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
