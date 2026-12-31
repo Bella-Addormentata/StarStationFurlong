@@ -124,6 +124,19 @@ describe('🚕 RIDES', () => {
     await ann.press('yes:');
     await live(8);
     expect(ann.page()).toMatch(/Ben comes for you with The Ben, there at/);
+    // (Her game knows that it was docked at the annex on another day.)
+    const annex = (lastSeen: number): void => ann.as(() => localStorage.setItem('ssf-station-atlas', JSON.stringify({
+      'Hub-hall': { roomId: 'Hub-hall', name: 'Hub', doors: { east: { targetSeed: '', targetRoomId: 'annex' } }, lastSeen: 1 },
+      annex: { roomId: 'annex', name: 'The Annex', gates: { north: 4 }, doors: { north: { targetSeed: '', targetRoomId: 'Ben-ship', transient: true } }, lastSeen },
+    })));
+    annex(Date.now() - 60 * MINUTE);
+    expect(await live()).toEqual([]);
+    expect(ann.page()).toContain('Ben comes for you');
+    annex(Date.now());
+    expect(await live()).toEqual(['Ann: 🚕 Ben is here: The Ben is docked at gate 4 of The Annex. Go aboard.']);
+    expect(ann.page()).toContain('is docked at gate 4 of The Annex.');
+    ann.as(() => localStorage.removeItem('ssf-station-atlas'));
+    expect(await live(1)).toEqual([]);
     // (Whoever is aboard already needs no news of that.)
     ann.roomId = 'Ben-ship';
     expect(await live()).toEqual([]);

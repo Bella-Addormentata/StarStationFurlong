@@ -139,6 +139,8 @@ export class Rider {
   visits = 0;
   /** Those are heard, but don't answer that they have a change. */
   isDeaf = false;
+  /** They answer after so long, ms. */
+  lag = 0;
   private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof appCodeOf>>) {}
 
   static async make(name: string, others: Rider[] = []): Promise<Rider> {
@@ -167,7 +169,12 @@ export class Rider {
       gates.initRideGates({
         // (Of a module of their own, the game has a newer pass than the list.)
         passTo: (roomId) => Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : null), playerName: () => this.player.name,
-        visit: (room, change) => { this.visits += 1; const doc = this.modules.get(room.roomId); return Promise.resolve(!!doc && change(doc) && !this.isDeaf); },
+        visit: async (room, change) => {
+          this.visits += 1;
+          if (this.lag > 0) await new Promise((done) => setTimeout(done, this.lag));
+          const doc = this.modules.get(room.roomId);
+          return !!doc && change(doc) && !this.isDeaf;
+        },
       });
     });
   }

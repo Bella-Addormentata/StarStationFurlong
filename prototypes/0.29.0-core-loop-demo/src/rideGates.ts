@@ -84,7 +84,7 @@ async function endAt(lift: Lift, stop: Stop, now: number): Promise<GateEnd | nul
   // (By the name and with the gates that the player's list has: what was told of the station can be older.)
   const seen = ownValue(readAtlas(), gate.room);
   const told: StationSummary = { ...summaryToTell(station, now), name: station.name, berths: cleanBerths(station.berths) };
-  return { station: seen?.gates ? { ...told, berthsAt: Math.min(seen.lastSeen, now), berthRoomsAt: undefined } : told, pass: gate.pass };
+  return { station: seen?.gates ? { ...told, berthRoomsAt: { [gate.room]: seen.lastSeen } } : told, pass: gate.pass };
 }
 
 /** What this game does for whoever comes: by the offer and what it is, when it was tried last, and is it done? What isn't
@@ -118,7 +118,6 @@ function doorFor(doc: Y.Doc, { ship, who }: Lift): string | undefined {
 interface Asked {
   ride: string;
   lift: string;
-  who: string;
   ship: string;
   room: string;
   address: string;
@@ -139,7 +138,7 @@ async function askAt(stop: Stop, lift: Lift): Promise<void> {
     if (door === undefined) return true;
     said = leaveAsk(doc, room, door, ship.room, now, { pub: who, captain: lift.name, shipName: ship.name });
     // (What somebody asked for before that isn't theirs to take back.)
-    const one: Asked = { ride: lift.ride, lift: lift.entry.id, who, ship: ship.room, room, address, door, at: now };
+    const one: Asked = { ride: lift.ride, lift: lift.entry.id, ship: ship.room, room, address, door, at: now };
     if (askIn(doc, door, ship.room, now)?.at === now || keptNow().asked.some((other) => isSameGate(one, other))) mine = one;
     return true;
   });

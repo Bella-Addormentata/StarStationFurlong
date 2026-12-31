@@ -154,6 +154,8 @@ describe('🚪 the gates at both ends of a ride', () => {
     await ann.press('off ride');
     await ann.press('yes:off ride');
     await live(2);
+    // (What she was told of the station is new, but not of that gate: it is she who has been there.)
+    ann.as(({ heard, stations }) => heard.learnSummary(heard.summaryToTell(stations.listStations().find(({ name }) => name === 'Hub')!)));
     knows(ann, { 'Hub-hall': { gates: { north: 1 }, lastSeen: 1_000 } });
     knows(ben, { 'Hub-hall': { gates: {}, lastSeen: 2_000 } });
     await together();
@@ -275,9 +277,9 @@ describe('🚪 the gates at both ends of a ride', () => {
 
 describe('🛂 gates BY PERMISSION', () => {
   /** She sees the gate at the Mill as one BY PERMISSION. */
-  const byPermission = (one: Rider, access: 'pass' | 'closed' = 'pass'): void => one.as(({ stations }) => {
-    const mill = stations.listStations().find(({ name }) => name === 'Mill')!;
-    stations.registerStation({ ...mill, berths: [{ roomId: 'Mill-hall', doorId: 'north', gate: 1, access }] });
+  const byPermission = (one: Rider, where = 'Mill'): void => one.as(({ stations }) => {
+    const station = stations.listStations().find(({ name }) => name === where)!;
+    stations.registerStation({ ...station, berths: [{ roomId: `${where}-hall`, doorId: 'north', gate: 1, access: 'pass' }] });
   });
   const mayDock = (room: ReturnType<typeof gateRoom>): boolean => gateAdmits(gateAccessIn(room, 'north', ben.player.key, 'Ben-ship'), 'Ben-ship');
 
@@ -339,7 +341,11 @@ describe('🛂 gates BY PERMISSION', () => {
     await live(3);
     expect(mayDock(mill)).toBe(true);
     ann.modules.delete('Mill-hall');
+    const before = ann.visits;
     await off();
+    await live(10);
+    expect(ann.visits - before).toBe(1);
+    // (As long as she doesn't look at the board, nobody knows.)
     ann.isDeaf = false;
     ann.modules.set('Mill-hall', mill);
     await live(35);
@@ -347,6 +353,49 @@ describe('🛂 gates BY PERMISSION', () => {
     const { visits } = ann;
     await live(35);
     expect(ann.visits).toBe(visits);
+  });
+
+  it('forget it at both ends, and of each ship', async () => {
+    const [hub, mill] = [gateRoom('player-cyd', 'pass'), gateRoom('player-cyd', 'pass')];
+    for (const name of ['Hub', 'Mill']) byPermission(ann, name);
+    ann.modules.set('Hub-hall', hub).set('Mill-hall', mill);
+    const asked = (): string[] => [hub, mill].map((room) => readAsksIn(room).map(({ ship }) => ship).join());
+    await together();
+    expect(asked()).toEqual(['Ben-ship', 'Ben-ship']);
+    // Nobody hears that it is off, and he comes with another ship.
+    ann.modules.clear();
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(2);
+    ben.room = 'bus';
+    ann.modules.set('Hub-hall', hub).set('Mill-hall', mill);
+    await together();
+    await live(35);
+    expect(asked()).toEqual(['Ben-bus', 'Ben-bus']);
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(2);
+    expect(asked()).toEqual(['', '']);
+  });
+
+  it('forget nothing before the board is read, nor what has run out by itself', async () => {
+    const mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    byPermission(ann);
+    await together();
+    await ann.as(() => ann.player.game.market.closeBoard());
+    ann.starts();
+    await live(3);
+    expect([ann.visits, readAsksIn(mill).length]).toEqual([1, 1]);
+    await ann.as(() => ann.player.game.market.openBoard());
+    ann.modules.clear();
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(3);
+    expect(ann.visits).toBe(2);
+    ann.player.game.ahead = 25 * 60 * 60_000;
+    await live(40);
+    expect(ann.visits).toBe(2);
   });
 
   it('keep what they were asked for a ride that is over, and what he asked for himself', async () => {
@@ -385,6 +434,15 @@ describe('🛂 gates BY PERMISSION', () => {
     ann.modules.set('Mill-hall', mill);
     await together();
     await live(35);
+    expect(readAsksIn(mill)).toHaveLength(1);
+    // Also where the one overtakes the other.
+    ann.lag = 14_000;
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(1);
+    ann.lag = 1;
+    await together();
+    await live(20);
     expect(readAsksIn(mill)).toHaveLength(1);
     // …and with that one off, it is gone.
     await ann.press('off ride');
