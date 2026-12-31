@@ -324,6 +324,11 @@
               <span class="phone-app-tile-icon">🧭</span>
               <span class="phone-app-tile-label">PLANS</span>
             </button>
+            <!-- 📻 Radio: the walkie talkie, nine channels for the whole station. -->
+            <button type="button" class="phone-app-tile" data-phone-app="radio" aria-label="Open the Radio app">
+              <span class="phone-app-tile-icon">📻</span>
+              <span class="phone-app-tile-label">RADIO</span>
+            </button>
             <!-- 🧰 Tools (#258): the phone's utilities, the IR blaster first. -->
             <button type="button" class="phone-app-tile" data-phone-app="tools" aria-label="Open Tools">
               <span class="phone-app-tile-icon">🧰</span>
@@ -591,6 +596,8 @@
         <div id="phone-app-plans" class="phone-app-view"></div>
         <!-- 🎒 What the player carries, and the room's crates (packApp.ts). -->
         <div id="phone-app-pack" class="phone-app-view"></div>
+        <!-- 📻 The walkie talkie (radioApp.ts). -->
+        <div id="phone-app-radio" class="phone-app-view" tabindex="-1"></div>
       </div>
     </div>
     

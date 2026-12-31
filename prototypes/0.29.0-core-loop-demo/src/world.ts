@@ -335,6 +335,7 @@ import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { showTrunk } from "./trunkBuild";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
 import { gasIn, wearerOf } from "./suitDoc";
+import type { ChestRadio } from "./suitBuild";
 import { showSuitStand } from "./suitStandBuild";
 import { createSuitUI } from "./suitUI";
 import { doorsLocked } from "./airlockHere";
@@ -460,8 +461,9 @@ export interface PeerDressParts {
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
   wears?: Garment;
-  /** 👩‍🚀 The SUIT STAND whose space suit it is in (suitsHere.ts). */
+  /** 👩‍🚀 The SUIT STAND whose space suit it is in (suitsHere.ts), 📻 and what the phone on the chest of that shows. */
   suit?: string;
+  radio?: ChestRadio;
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
@@ -5317,6 +5319,7 @@ export class World {
       avatar.rig.wearSuit(suit ? suitAt(suit) : null);
       avatar.suit = suit;
     }
+    if (suit) avatar.rig.showRadio(dress?.radio ?? { channel: null, light: "off" });
     const pack = dress?.pack?.join() ?? "";
     if (pack !== (avatar.pack ?? "")) {
       avatar.rig.wearPack(dress?.pack ?? null);

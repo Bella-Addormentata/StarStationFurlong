@@ -20,10 +20,14 @@
  * lamp and DOCK button, and a docked phone sits where the phone always
  * stands when it is up (over the panel's edge there, as the phone always
  * is in such a window; EJECT or Tab puts it away).
+ *
+ * 📻 With the phone in it the pilot's hands are free on the radio (radioHere.ts): while that is on, its readout is at the top of the cradle.
  */
 
 import type { DeviceUI } from './devices';
 import { dockPhone, phoneDockKind, placeDockedPhone, undockPhone } from './phoneDock';
+import { mountReadout } from './radioReadout';
+import { getRadio } from './radioSet';
 
 const STYLE_ID = 'ssf-helm-phone-dock-style';
 
@@ -67,6 +71,9 @@ const CSS = `
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   font-size: 11px; color: rgba(212, 168, 75, 0.6); text-align: center; line-height: 1.5;
 }
+#helm-phone-dock .hpd-radio { display: none; }
+#helm-phone-dock.on-air:not(.compact) .hpd-radio { display: block; flex: 1; min-width: 0; }
+#helm-phone-dock.on-air:not(.compact) :is(.hpd-label, .hpd-lamp) { display: none; }
 #helm-phone-dock .hpd-slot b { color: #f0c060; font-size: 12px; }
 #helm-phone-dock .hpd-jaw { position: absolute; top: 120px; width: 8px; height: 90px; border-radius: 3px;
   background: linear-gradient(90deg, #2a2f3c, #11141c); border: 1px solid rgba(212, 168, 75, 0.25); }
@@ -119,9 +126,11 @@ export function withHelmPhoneDock(inner: DeviceUI, helmId: string | null = null)
   let btn: HTMLButtonElement | null = null;
   let watch: MutationObserver | null = null;
   let docked = false;
+  let noReadout = (): void => {};
 
   const show = (): void => {
     root?.classList.toggle('in', docked);
+    root?.classList.toggle('on-air', docked && getRadio()?.isOn() === true);
     if (btn) {
       btn.textContent = docked ? '⏏ EJECT' : '📱 DOCK [TAB]';
       btn.title = docked ? 'Take the phone out of the dock' : 'Seat your SpacePhone here, open on its flight plans';
@@ -173,12 +182,19 @@ export function withHelmPhoneDock(inner: DeviceUI, helmId: string | null = null)
         if (docked) eject();
         else dock();
       });
-      head.append(lamp, label, btn);
+      const air = document.createElement('span');
+      air.className = 'hpd-radio';
+      const [offReadout, offRadio] = [mountReadout(air, ['mute']), getRadio()?.onChange(show)];
+      noReadout = () => {
+        offReadout();
+        offRadio?.();
+      };
+      head.append(lamp, label, air, btn);
       slot = document.createElement('div');
       slot.className = 'hpd-slot';
       const empty = document.createElement('div');
       empty.className = 'hpd-empty';
-      empty.innerHTML = '<b>🧭 FLIGHT PLANS</b><br>Dock your SpacePhone<br>to load a plan<br>made at a computer desk.';
+      empty.innerHTML = '<b>🧭 FLIGHT PLANS</b><br>Dock your SpacePhone<br>to load a plan<br>made at a computer desk,<br>or to talk on its 📻 RADIO<br>with your hands free.';
       const jawL = document.createElement('span');
       jawL.className = 'hpd-jaw l';
       const jawR = document.createElement('span');
@@ -208,6 +224,7 @@ export function withHelmPhoneDock(inner: DeviceUI, helmId: string | null = null)
     unmount(): void {
       watch?.disconnect();
       watch = null;
+      noReadout();
       window.removeEventListener('resize', onResize);
       // Stepping away takes the phone out and puts it away, as at the desk.
       if (docked) undockPhone();

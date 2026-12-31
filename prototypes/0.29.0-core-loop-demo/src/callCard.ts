@@ -248,7 +248,7 @@ export function mountCallCard(deps: CallCardDeps): CallCard {
     // Sounds and the microphone follow the call, wherever it is shown.
     setRinging(v?.phase === 'ringing' ? 'in' : v?.phase === 'calling' ? 'out' : null);
     const up = !!v && (v.phase === 'joining' || v.phase === 'live');
-    if (up && !callMedia.micOn() && !micByCall) {
+    if (up && !micByCall) {
       micByCall = true;
       void callMedia.startMic();
     } else if (!up && micByCall) {

@@ -58,7 +58,7 @@ import { Backpack } from './backpackBuild';
 import { Clothes } from './clothesBuild';
 import { ARM, DEEP, PEAR, PEAR_STEPS, bowed } from './foxTorso';
 import type { Garment } from './garment';
-import { AT_CONTROLS, JOINTS, SuitLook, type SuitOn } from './suitBuild';
+import { AT_CONTROLS, JOINTS, SuitLook, type ChestRadio, type SuitOn } from './suitBuild';
 import { tintFur, type OutfitDef, type PaletteRole, type AccessoryKind } from './outfits';
 
 /** 📞 A face from a call (callCore.ts FacePose's drawn part): head angles in
@@ -2196,6 +2196,10 @@ export class VoxelCharacter {
       for (const joint of JOINTS) this[joint].add(this.suit.on[joint]);
       this.showSuit();
     } else this.showClothes();
+  }
+  /** 📻 What the phone on the chest of its suit shows (suitBuild.ts). */
+  public showRadio(radio: ChestRadio): void {
+    this.suit?.showRadio(radio);
   }
   /** 🔥 Its thrusters push it that way, to its right, up and ahead, or are off. */
   public burn(push: { x: number; y: number; z: number } | null): void {
