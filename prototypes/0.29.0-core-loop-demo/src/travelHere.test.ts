@@ -44,6 +44,8 @@ let port: Y.Doc;
 let lab: Y.Doc;
 let copies: Map<string, Y.Doc>;
 const seedOf = (roomId: string): string => btoa(JSON.stringify({ roomId }));
+/** …and with what another player's game needs to go there by it. */
+const passTo = (roomId: string): string => btoa(JSON.stringify({ v: 2, roomId, roomKeyB64: 'k'.repeat(43), memberHints: [{ irohNodeId: 'ab'.repeat(32), irohRelayUrls: ['https://relay.example./'], irohDirectAddrs: [], wtUrl: '' }] }));
 
 const setDoor = (doc: Y.Doc, id: string, policy: Partial<DoorPolicyRecord> = {}): void => {
   doc.getMap('doorLayout').set(id, { id, wall: id === 'east' ? 'x+' : 'x-', lateral: 0, placed: true });
@@ -247,7 +249,7 @@ describe('ASK FOR A RIDE', () => {
   const berths = [{ roomId: LAB, doorId: 'west', gate: 2 }];
   /** The rooms that the player has a pass to. */
   const passes = (...rooms: string[]): void =>
-    setStationDirectory(directoryFromStationRecords(() => listStations(), (roomId) => (rooms.includes(roomId) ? seedOf(roomId) : undefined), () => null, () => null, resolveStationAlias, portableStationId));
+    setStationDirectory(directoryFromStationRecords(() => listStations(), (roomId) => (rooms.includes(roomId) ? passTo(roomId) : undefined), () => null, () => null, resolveStationAlias, portableStationId));
 
   it('has the station on the list of this game, as it is by now, and says which that is', () => {
     passes(LAB);
