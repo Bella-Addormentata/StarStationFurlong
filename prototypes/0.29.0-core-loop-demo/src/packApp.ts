@@ -59,7 +59,7 @@ import { bayNumbers } from './racksHere';
 import { sackTitle } from './sacks';
 import { layDown, layOutRoll, unravel } from './pilesHere';
 import { isBook, type BookKind } from './bookKinds';
-import { levelsWords, nameOfSkill, type Book } from './books';
+import { aboutWords, type Book } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
 import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
@@ -239,7 +239,7 @@ function booksPart({ books, arms, pack, paws }: PackPage): string {
     const more = pack[kind] > 1 ? ` · ${pack[kind]} COPIES` : '';
     if (!book) return panelLine(`A book${more}. Your game does not know yet what is in it.`);
     const words = [
-      `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, `${nameOfSkill(book.skill)}, ${levelsWords(book)}`,
+      `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, esc(aboutWords(book)),
       ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${Math.floor(100 * part)}%</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [`${Math.floor(100 * part)}% read`] : []),
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${

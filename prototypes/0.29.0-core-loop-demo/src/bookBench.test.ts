@@ -95,7 +95,7 @@ describe('binding', () => {
 });
 
 it('says what it takes', () => {
-  expect(words(noOre())).toMatch(/^📄 PAPER · at once A unit of cotton out of your pack makes 2 stacks\. You have 0 cotton, and 0 stacks of paper\. Cotton grows on a plant rack\. 📖 Write a book on what you are good at with TYPE/);
+  expect(words(noOre())).toMatch(/^📄 PAPER · at once A unit of cotton out of your pack makes 2 stacks\. You have 0 cotton, and 0 stacks of paper\. Cotton grows on a plant rack\. 📖 Write a book on what you are good at, or a recipe book, with TYPE on a desk computer/);
   expect(words(oreOf({ [pages]: 2 }))).toContain('📖 Seams &lt;3 · 2 COPIES TAILORING 1, by Ann What you make counts twice for TAILORING, from level 0 to 25. It takes a stack of paper more for each cover of card.');
   expect(words(oreOf({ [pages]: 2, [PAPER]: 9, [isle]: 1 }))).toMatch(/BIND 2 COPIES IN CARD BIND 2 COPIES IN THIS A cover of card/);
   expect(words(noOre(), { text: '✅ <b>', bad: false })).toMatch(/^✅ &lt;b&gt;/);

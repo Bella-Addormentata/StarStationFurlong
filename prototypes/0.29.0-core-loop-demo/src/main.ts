@@ -20,7 +20,6 @@ import { carriedNow, isNothing, leaveIn, leaveThings, takeAgain, tendLeft, type 
 import type { Held } from "./arms";
 import { confirmMoves, settleMoves } from "./armsHere";
 import { ArmsUI } from "./armsUI";
-import { helpsWords } from "./books";
 import { ReadingBar } from "./readingBar";
 import { packLook, type PackLook } from "./backpack";
 import { worn } from "./closetHere";
@@ -16183,7 +16182,7 @@ async function init() {
     free: () => arms !== null && !arms.up && hasEntered && !isDeviceFocusActive() && !roomEdit.isEditModeActive() && !isExteriorActive(),
     at: () => world.getPlayer().getPosition(),
     pawsFree: () => hasEntered && !isDeviceFocusActive(),
-    done: (book) => tellNews([{ says: `📖 You have read “${book.title}”. ${helpsWords(book)}` }]),
+    done: (says) => tellNews([{ says }]),
     gone: (says) => tellNews([{ says }]),
   });
 

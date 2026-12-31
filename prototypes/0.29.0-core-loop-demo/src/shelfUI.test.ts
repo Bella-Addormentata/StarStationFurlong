@@ -13,10 +13,11 @@ import { kindOfBook, type Book } from './books';
 import { bindCratesDoc, crateOf } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import { KNITS } from './knitTestKit';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, type OreCount } from './ore';
 import { readPack } from './orePack';
-import { bookInPaws, shutBook } from './readingHere';
+import { bookInPaws, shutBook, tendReading } from './readingHere';
 import { booksOn, shelfAt } from './shelfHere';
 import { alongLine, shelfAwayWords, shelfNews } from './shelfPanel';
 import { createShelfUI } from './shelfUI';
@@ -151,6 +152,19 @@ describe('📚 the panel at a bookshelf', () => {
     ui.unmount();
     await waits;
     expect(booksOn('shelf')).toEqual([]);
+  });
+
+  it('📒 says all that is in a recipe book', async () => {
+    const recipes = kindOfBook({ what: 'recipes', title: 'Mine', by: ann, cover: 'card', things: [{ yarn: { cotton: 4, iron: 1, copper: 1 } }, { knit: { ...KNITS[0], name: 'A <b>', by: ann } }] }) as BookKind;
+    play(ann, { [recipes]: 1 });
+    const { press, words, buttons } = at();
+    await press(`put:${recipes}`);
+    expect(words()).toContain('ON IT 1 / 40 📖 RECIPES 2 IN IT Mine by Ann How to make oxblood and verdigris tweed cotton yarn and the knit “A &lt;b&gt;” READ IT TAKE IT ALONG');
+    await press(`read:${recipes}`);
+    tendReading(true, 1);
+    tendReading(true, 1 + 90_000);
+    await press(`look:${recipes}`);
+    expect([words().includes('✓ READ'), buttons()]).toEqual([true, [`look:${recipes}`, `read:${recipes}`, `take:${recipes}`]]);
   });
 
   it('knows what to call one book, and more', () => {

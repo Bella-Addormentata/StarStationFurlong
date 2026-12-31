@@ -7,7 +7,7 @@
  */
 
 import { BAR_CSS, barButton, barTop } from './armsBar';
-import { helpsWords, minutesWords, msToRead, nameOfSkill, volumeOf, type Book } from './books';
+import { aboutWords, helpsWords, minutesWords, msToRead, plainTitle, volumeOf, type Book } from './books';
 import { hasRead } from './booksRead';
 import { readAt } from './bookTexts';
 import { coverImage } from './coverPaint';
@@ -30,6 +30,7 @@ const PALE = 'color:#b8a57a;';
 
 /** What it is to them, before they begin. */
 export function forThem({ read, level }: Pick<ReadingState, 'read' | 'level'>, book: Book): string {
+  if (book.what !== 'skill') return read ? '✓ You can make all that is in it.' : `${aboutWords(book)}.`;
   if (level >= book.to) return `You are at level ${level} yourself. It has nothing new for you.`;
   if (read) return `✓ You have read it. ${helpsWords(book)}`;
   const from = level < volumeOf(book.vol).from ? ` You are at level ${level} now.` : '';
@@ -51,7 +52,7 @@ export function readingHtml(state: ReadingState): string {
       open ? `<span style="${PALE}">${percent}% read, ${left}. You needn't look on.</span>` : '<span style="color:#ff9a7a;">Stand still or sit down somewhere, and your fox reads on.</span>'],
       barButton('SHUT IT', 'shut', 'You can go on later'), away);
   }
-  return bar(coverImage(kind, 48), [title, `<span style="${PALE}">${esc(nameOfSkill(book.skill))} ${book.vol}</span>`, `<span style="${read ? GOOD : PALE}">${forThem(state, book)}</span>`, ...(part > 0 ? [`${percent}% read.`] : [])],
+  return bar(coverImage(kind, 48), [title, ...(book.title === plainTitle(book) ? [] : [`<span style="${PALE}">${plainTitle(book)}</span>`]), `<span style="${read ? GOOD : PALE}">${esc(forThem(state, book))}</span>`, ...(part > 0 ? [`${percent}% read.`] : [])],
     barButton(part > 0 ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', 'read', `It takes ${left.replace(' to go', '')}`, !read), away);
 }
 
@@ -62,7 +63,7 @@ export interface ReadingDeps {
   at(): { x: number; z: number };
   pawsFree(): boolean;
   /** They have read this to its end. */
-  done(book: Book): void;
+  done(says: string): void;
   /** 📚 The one off a bookshelf is out of their paws, as this says. */
   gone(says: string): void;
 }
@@ -93,7 +94,7 @@ export class ReadingBar {
     this.show = showLive(this.bar, {
       html: () => {
         const state = bookInPaws();
-        return state ? readingHtml({ ...state, read: state.book !== null && hasRead(state.book), level: state.book ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
+        return state ? readingHtml({ ...state, read: state.book !== null && hasRead(state.book), level: state.book?.what === 'skill' ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
       },
       press: (what) => {
         const kind = bookInPaws()?.kind;
@@ -115,7 +116,7 @@ export class ReadingBar {
     if (!(Math.hypot(at.x - this.was.x, at.z - this.was.z) <= STILL)) this.movedAt = now;
     this.was = { x: at.x, z: at.z };
     const done = tendReading(now - this.movedAt >= STANDS_MS && this.deps.pawsFree());
-    if (done) this.deps.done(done.book);
+    if (done) this.deps.done(done.says);
     return done !== null;
   }
 

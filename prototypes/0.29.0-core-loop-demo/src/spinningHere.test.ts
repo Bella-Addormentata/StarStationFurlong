@@ -35,7 +35,7 @@ import { chooseRecipe, isNewYarn, mayStart, putAllIn, putStuff, startSpinning, s
 import { inPaws } from './spoolHere';
 import { bindWarehouseDoc } from './warehouseDoc';
 import { COTTON_YARNS, STRETCHY_YARNS, plain, spun } from './yarn';
-import { foundYarns, isKnownYarn, noteFound } from './yarnsFound';
+import { MOST_FOUND, foundYarns, isKnownYarn, noteFound } from './yarnsFound';
 
 const [ann, bo] = ['Ann', 'Bo'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
 const stores = new Map<string, Map<string, string>>();
@@ -196,9 +196,11 @@ it('what was found is kept once, and the oldest goes where there are too many', 
   expect([noteFound(RUST.needs), noteFound({ iron: 2 }), noteFound({ cotton: 4, silica: 2 }, 1), noteFound({ cotton: 8, silica: 1 })]).toEqual([false, false, true, false]);
   const seen = new Set<string>();
   let at = 10;
-  for (const iron of [0, 1, 4]) for (const copper of [0, 2, 3]) for (const cobalt of [0, 2, 5]) for (const silica of [0, 1]) for (const hydrogen of [0, 1]) if (noteFound({ cotton: 8, iron, copper, cobalt, silica, hydrogen }, at++)) seen.add(`${iron}${copper}${cobalt}${silica}${hydrogen}`);
-  expect(seen.size).toBeGreaterThan(36);
-  expect(foundYarns()).toHaveLength(36);
+  for (const [cotton, co2] of [[8, 0], [4, 4], [0, 8]]) for (const iron of [0, 1, 4]) for (const copper of [0, 1, 3]) for (const cobalt of [0, 1, 5]) for (const gold of [0, 1, 3]) for (const willemite of [0, 1, 3]) for (const [silica, hydrogen] of [[0, 0], [2, 0], [0, 8], [2, 8]]) {
+    if (noteFound({ cotton, co2, iron, copper, cobalt, gold, willemite, silica, hydrogen }, at++)) seen.add([co2, iron, copper, cobalt, gold, willemite, silica, hydrogen].join());
+  }
+  expect(seen.size).toBeGreaterThan(MOST_FOUND);
+  expect(foundYarns()).toHaveLength(MOST_FOUND);
   expect(isKnownYarn(spun({ cotton: 4, silica: 2 })!.yarn)).toBe(false);
 });
 

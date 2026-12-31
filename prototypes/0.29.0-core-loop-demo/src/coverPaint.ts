@@ -6,7 +6,7 @@
  */
 
 import type { BookKind, PageKind } from './bookKinds';
-import { bookIn, coverColors, nameOfSkill, volumeOf, type Book } from './books';
+import { bookIn, coverColors, plainTitle, shortWords, type Book } from './books';
 import { escapeHtml as esc } from './htmlEscape';
 import { unpackStitches } from './knit';
 import { FABRIC_H, FABRIC_W, looksOf, paintFabric } from './knitPaint';
@@ -73,8 +73,20 @@ export function paintCover(c2d: CanvasRenderingContext2D, book: Book): void {
     c2d.fillRect(10, 32, w - 18, high);
   }
   title.forEach((line, i) => centred(line, 36 + i * (PIXEL_LINE + 2), INK));
-  const { from } = volumeOf(book.vol);
-  centred(`${from}-${book.to}`, 40 + title.length * (PIXEL_LINE + 2), cssOf(cover === 'card' || !cover ? main : second ?? 0x5a3a20));
+  centred(shortWords(book), 40 + title.length * (PIXEL_LINE + 2), cssOf(cover === 'card' || !cover ? main : second ?? 0x5a3a20));
+  // 📒 The first knit in a recipe book is on it, undyed, as it was drawn.
+  const knit = book.what === 'recipes' ? book.things.find((thing) => 'knit' in thing)?.knit : undefined;
+  const all = knit && unpackStitches(knit.stitches);
+  const [top, foot] = [52 + title.length * (PIXEL_LINE + 2), h - 38];
+  if (all && typeof document !== 'undefined' && foot - top >= 24) {
+    const fabric = document.createElement('canvas');
+    paintFabric(fabric, all, looksOf({}));
+    const tall = Math.min(foot - top, ((w - 40) * FABRIC_H) / FABRIC_W);
+    const wide = (tall * FABRIC_W) / FABRIC_H;
+    c2d.fillStyle = INK;
+    c2d.fillRect((w - wide) / 2 - 2, top - 2, wide + 4, tall + 4);
+    c2d.drawImage(fabric, 0, 0, FABRIC_W, FABRIC_H, (w - wide) / 2, top, wide, tall);
+  }
   const by = fitPixelText(book.by.name, Math.floor((w - 24) / PIXEL_ADVANCE));
   if (cover) {
     c2d.fillStyle = INK;
@@ -102,5 +114,5 @@ export function coverPicture(kind: BookKind | PageKind): string {
 /** …and on a panel. */
 export function coverImage(kind: BookKind | PageKind, wide = 42): string {
   const [src, book] = [coverPicture(kind), bookIn(kind)];
-  return src && book ? `<img src="${esc(src)}" alt="${esc(`${nameOfSkill(book.skill)} ${book.vol}`)}" width="${wide}" height="${(wide * COVER.h) / COVER.w}" style="flex:none; display:block; border-radius:2px;">` : '';
+  return src && book ? `<img src="${esc(src)}" alt="${esc(plainTitle(book))}" width="${wide}" height="${(wide * COVER.h) / COVER.w}" style="flex:none; display:block; border-radius:2px;">` : '';
 }

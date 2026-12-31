@@ -7,7 +7,7 @@
  */
 
 import { PAPER, isPages, type BookKind, type PageKind } from './bookKinds';
-import { bookIn, helpsWords, kindOfBook, nameOfSkill, type Cover } from './books';
+import { bookIn, helpsWords, kindOfBook, plainTitle, type Cover } from './books';
 import { coverImage } from './coverPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { FABRIC_TAKES } from './knit';
@@ -73,10 +73,10 @@ export function bookBenchHtml(pack: OreCount, said: { text: string; bad: boolean
         if (n > 0) covers.push(rollChip(roll, `bind:${kind}:${roll}:${n}`, undefined, `BIND ${copiesWords(n)} IN THIS`));
       }
       return box(`<div style="display:flex; gap:10px;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0;">${
-        panelLine(`<b>📖 ${esc(book.title)}</b> · ${copiesWords(pack[kind])}`, 'color:#f0c060;')}${panelLine(`${nameOfSkill(book.skill)} ${book.vol}, by ${esc(book.by.name)}`)}${panelLine(helpsWords(book))}</div></div>`,
+        panelLine(`<b>📖 ${esc(book.title)}</b> · ${copiesWords(pack[kind])}`, 'color:#f0c060;')}${panelLine(`${plainTitle(book)}, by ${esc(book.by.name)}`)}${panelLine(helpsWords(book))}</div></div>`,
         covers.length > 0 ? panelChips(covers) : panelLine('It takes a stack of paper more for each cover of card.', PANEL_BAD));
     }),
-    panelLine(pages.length === 0 ? '📖 Write a book on what you are good at with TYPE, on a desk computer, and print it. Its pages are bound here.'
+    panelLine(pages.length === 0 ? '📖 Write a book on what you are good at, or a recipe book, with TYPE on a desk computer, and print it. Its pages are bound here.'
       : `A cover of card takes a stack of paper more. A roll of fabric covers up to ${A_ROLL} books, and what is left of it is yarn again.`),
   ].join('');
 }

@@ -10,7 +10,11 @@
  *
  * What is in a book, or on pages that are not bound yet, is a small record, and its name among goods is made out of that
  * (bookKinds.ts): the same for two copies and for no others. So a book goes into a crate as a mere name, and the record goes along
- * beside it (booksTold.ts). A skill is each player's own word, so nobody can prove how good an author was: a book may help to learn,
+ * beside it (booksTold.ts).
+ *
+ * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
+ *
+ * A skill is each player's own word, so nobody can prove how good an author was: a book may help to learn,
  * and may never open or pay for anything.
  *
  * Pure: no DOM, no docs. Pinned by books.test.ts.
@@ -23,6 +27,7 @@ import { asKnit, type Knit } from './knit';
 import { laborMsFor } from './labor';
 import { peerName } from './peerName';
 import { colorsOf, rollOf } from './rolls';
+import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { SKILLS, TOP, type Skill } from './skills';
 
 export type VolumeNo = 1 | 2 | 3 | 4;
@@ -48,41 +53,55 @@ export const LEAST_LEVELS = 5;
 /** What a book is bound in: card, or 🧶 fabric that somebody knitted. */
 export type Cover = 'card' | Knit;
 
-export interface Book {
-  /** What it is about. (Later there are more kinds of books than this one.) */
-  what: 'skill';
-  skill: Skill;
-  vol: VolumeNo;
-  /** The level up to which it helps: the author's, or the last that the volume is for. */
-  to: number;
+interface AnyBook {
   title: string;
   by: Named;
   /** Only once it is bound. */
   cover?: Cover;
 }
+export interface SkillBook extends AnyBook {
+  what: 'skill';
+  skill: Skill;
+  vol: VolumeNo;
+  /** The level up to which it helps: the author's, or the last that the volume is for. */
+  to: number;
+}
+/** 📒 */
+export interface RecipeBook extends AnyBook {
+  what: 'recipes';
+  things: readonly Thing[];
+}
+export type Book = SkillBook | RecipeBook;
 
 export const MAX_TITLE = 32;
-/** What it is called if the author calls it nothing else: "METALWORK 2". */
-export const plainTitle = ({ skill, vol }: Pick<Book, 'skill' | 'vol'>): string => `${nameOfSkill(skill)} ${vol}`;
+/** What kind of book it is, and what it is called if the author calls it nothing else: "METALWORK 2". */
+export const plainTitle = (book: Pick<SkillBook, 'what' | 'skill' | 'vol'> | Pick<RecipeBook, 'what'>): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)} ${book.vol}` : 'RECIPE BOOK');
 export const nameOfSkill = (skill: Skill): string => SKILLS.find((one) => one.skill === skill)!.name;
 
 /** What card covers look like, by the skill. */
 export const CARD: Readonly<Record<Skill, number>> = { metalwork: 0xa8431f, assembly: 0x2f5f8f, tailoring: 0x7a3b78, electronics: 0x2f7350 };
+/** …and that of a recipe book. */
+export const RECIPE_CARD = 0x8a6a1f;
 /** The colours of its cover, the one that there is most of first. */
-export const coverColors = ({ skill, cover }: Pick<Book, 'skill' | 'cover'>): number[] => (!cover || cover === 'card' ? [CARD[skill]] : colorsOf(rollOf(cover)));
+export const coverColors = (book: Book): number[] => (book.cover && book.cover !== 'card' ? colorsOf(rollOf(book.cover)) : [book.what === 'skill' ? CARD[book.skill] : RECIPE_CARD]);
 
 // ── What others wrote ────────────────────────────────────────────────────────
 
-export const asTitle = (value: unknown, of: Pick<Book, 'skill' | 'vol'>): string => peerName(value, MAX_TITLE, plainTitle(of));
+export const asTitle = (value: unknown, of: Parameters<typeof plainTitle>[0]): string => peerName(value, MAX_TITLE, plainTitle(of));
 
 /** What is in one, out of a record; null for anything that makes no sense. */
 export function asBook(value: unknown): Book | null {
-  const { what, skill, vol, to, title, by, cover } = (value ?? {}) as Partial<Record<keyof Book, unknown>>;
-  const volume = VOLUMES.find((one) => one.vol === vol);
-  const [who, on, bound] = [asNamed(by), SKILLS.find((one) => one.skill === skill)?.skill, cover === undefined ? undefined : cover === 'card' ? cover : asKnit(cover)] as const;
-  if (what !== 'skill' || !volume || !on || !who || bound === null) return null;
+  const { what, skill, vol, to, things, title, by, cover } = (value ?? {}) as Partial<Record<keyof SkillBook | keyof RecipeBook, unknown>>;
+  const [who, bound] = [asNamed(by), cover === undefined ? undefined : cover === 'card' ? cover : asKnit(cover)] as const;
+  if (!who || bound === null) return null;
+  if (what === 'recipes') {
+    const all = asThings(things);
+    return all && { what, things: all, title: asTitle(title, { what }), by: who, ...(bound && { cover: bound }) };
+  }
+  const [volume, on] = [VOLUMES.find((one) => one.vol === vol), SKILLS.find((one) => one.skill === skill)?.skill];
+  if (what !== 'skill' || !volume || !on) return null;
   if (!Number.isInteger(to) || (to as number) < volume.from + LEAST_LEVELS || (to as number) > volume.to) return null;
-  return { what, skill: on, vol: volume.vol, to: to as number, title: asTitle(title, { skill: on, vol: volume.vol }), by: who, ...(bound && { cover: bound }) };
+  return { what, skill: on, vol: volume.vol, to: to as number, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...(bound && { cover: bound }) };
 }
 
 // ── Books as goods ───────────────────────────────────────────────────────────
@@ -90,8 +109,10 @@ export function asBook(value: unknown): Book | null {
 const known = new Map<BookKind | PageKind, Book>();
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
-function nameFor({ what, skill, vol, to, title, by, cover }: Book): BookKind | PageKind {
-  let [left, word] = [Number.parseInt(hash53(JSON.stringify([what, skill, vol, to, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])])), 16), ''];
+function nameFor(book: Book): BookKind | PageKind {
+  const { what, title, by, cover } = book;
+  const about = book.what === 'skill' ? [book.skill, book.vol, book.to] : [book.things];
+  let [left, word] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])])), 16), ''];
   for (let i = 0; i < 12; i++) [left, word] = [Math.floor(left / 26), LETTERS[left % 26] + word];
   return cover ? `book${word}` : `page${word}`;
 }
@@ -130,8 +151,13 @@ export const msToWrite = (vol: VolumeNo, to: number): number => {
   const { from, to: end, hours } = volumeOf(vol);
   return laborMsFor((hours * (to - from)) / (end - from));
 };
+/** …at one of the things in a recipe book… */
+export const msForThing = (thing: Thing): number => laborMsFor(hoursFor(thing));
 /** …and whoever reads it. */
-export const msToRead = ({ vol, to }: Pick<Book, 'vol' | 'to'>): number => msToWrite(vol, to) / 2;
+export const msToRead = (book: Pick<SkillBook, 'what' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'>): number =>
+  (book.what === 'skill' ? msToWrite(book.vol, book.to) : book.things.reduce((sum, thing) => sum + msForThing(thing), 0)) / 2;
+/** Stacks of paper that it is printed on. */
+export const paperOfBook = (book: Pick<SkillBook, 'what' | 'vol'> | Pick<RecipeBook, 'what' | 'things'>): number => (book.what === 'skill' ? volumeOf(book.vol).paper : paperFor(book.things.length));
 
 /** How far somebody who is that good can write that volume; null if they have next to nothing to say in it. */
 export function writesTo(vol: VolumeNo, level: number): number | null {
@@ -143,6 +169,11 @@ export function writesTo(vol: VolumeNo, level: number): number | null {
 export const minutesWords = (ms: number): string => (ms <= 60_000 ? 'less than a minute' : `${Math.ceil(ms / 60_000)} minutes`);
 
 /** "from level 25 to 50". */
-export const levelsWords = ({ vol, to }: Pick<Book, 'vol' | 'to'>): string => `from level ${volumeOf(vol).from} to ${to}`;
+export const levelsWords = ({ vol, to }: Pick<SkillBook, 'vol' | 'to'>): string => `from level ${volumeOf(vol).from} to ${to}`;
+/** What is in it: "METALWORK, from level 25 to 50", or all that is in a recipe book. (There are names in that that other players gave.) */
+export const aboutWords = (book: Book): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)}, ${levelsWords(book)}` : `How to make ${thingsWords(book.things)}`);
+/** The same in a word or two, for its cover. */
+export const shortWords = (book: Book): string => (book.what === 'skill' ? `${volumeOf(book.vol).from}-${book.to}` : `${book.things.length} ${book.things.length === 1 ? 'RECIPE' : 'RECIPES'}`);
 /** What a reader has of it, in a sentence. */
-export const helpsWords = (book: Pick<Book, 'skill' | 'vol' | 'to'>): string => `What you make counts twice for ${nameOfSkill(book.skill)}, ${levelsWords(book)}.`;
+export const helpsWords = (book: Pick<SkillBook, 'what' | 'skill' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'>): string =>
+  (book.what === 'skill' ? `What you make counts twice for ${nameOfSkill(book.skill)}, ${levelsWords(book)}.` : `Read it, and you can make what is in it: ${countWords(book.things)}.`);

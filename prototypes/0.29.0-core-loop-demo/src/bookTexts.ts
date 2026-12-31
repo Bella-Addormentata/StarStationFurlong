@@ -6,7 +6,8 @@
  * Pure. What it says in numbers is pinned to where they come from by bookTexts.test.ts.
  */
 
-import { nameOfSkill, volumeOf, type VolumeNo } from './books';
+import { nameOfSkill, plainTitle, volumeOf, type RecipeBook, type SkillBook, type VolumeNo } from './books';
+import { linesOfThing } from './recipeBook';
 import type { Skill } from './skills';
 
 const TEXTS: Readonly<Record<Skill, Readonly<Record<VolumeNo, readonly string[]>>>> = {
@@ -101,18 +102,23 @@ const TEXTS: Readonly<Record<Skill, Readonly<Record<VolumeNo, readonly string[]>
 };
 
 /** The lines of a volume, one after the other. */
-export const linesOf = ({ skill, vol }: { skill: Skill; vol: VolumeNo }): readonly string[] => TEXTS[skill][vol];
+export const linesOf = ({ skill, vol }: Pick<SkillBook, 'skill' | 'vol'>): readonly string[] => TEXTS[skill][vol];
+
+function skillPage(book: Pick<SkillBook, 'skill' | 'vol' | 'title'>): string[] {
+  const { from, to } = volumeOf(book.vol);
+  return [book.title, `${nameOfSkill(book.skill)}, VOLUME ${book.vol}: LEVELS ${from} TO ${to}`, '', ...linesOf(book).flatMap((line, i) => [`${i + 1}. ${line}`, ''])];
+}
 
 /** All that is typed of it once so big a share of it is done, 0 to 1: headed as a page of an old typewriter is. */
-export function typedOf(book: { skill: Skill; vol: VolumeNo; title: string }, part: number): string {
-  const { from, to } = volumeOf(book.vol);
-  const all = [book.title, `${nameOfSkill(book.skill)}, VOLUME ${book.vol}: LEVELS ${from} TO ${to}`, '', ...linesOf(book).flatMap((line, i) => [`${i + 1}. ${line}`, ''])].join('\n').trimEnd();
+export function typedOf(book: Pick<SkillBook, 'what' | 'skill' | 'vol' | 'title'> | Pick<RecipeBook, 'what' | 'things' | 'title'>, part: number): string {
+  const all = (book.what === 'skill' ? skillPage(book) : [book.title, ...(book.title === plainTitle(book) ? [] : [plainTitle(book)]), '', ...book.things.flatMap((thing) => [...linesOfThing(thing), ''])]).join('\n').trimEnd();
   const letters = [...all];
   return letters.slice(0, Math.round(letters.length * Math.min(1, Math.max(0, part)))).join('');
 }
 
 /** What somebody reads just now who is so far with it. */
-export function readAt(book: { skill: Skill; vol: VolumeNo }, part: number): string {
-  const lines = linesOf(book);
+export function readAt(book: Pick<SkillBook, 'what' | 'skill' | 'vol'> | Pick<RecipeBook, 'what' | 'things'>, part: number): string {
+  // (Of a drawing there is only its name to read out.)
+  const lines = book.what === 'skill' ? linesOf(book) : book.things.map((thing) => ('yarn' in thing ? linesOfThing(thing)[1] : linesOfThing(thing)[0]));
   return lines[Math.min(lines.length - 1, Math.floor(Math.max(0, part) * lines.length))];
 }

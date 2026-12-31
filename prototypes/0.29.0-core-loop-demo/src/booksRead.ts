@@ -2,6 +2,8 @@
  * 📖 Which skill books the player has read (books.ts): what they make counts twice from then on, for as long as their level is among
  * those that one of them is for (skills.ts learnt). And how far they are with those that they have begun.
  *
+ * (📒 A recipe book leaves something else behind: recipesHere.ts.)
+ *
  * It is kept for each player who plays in this browser, and what they have read is on the list that goes along with them to their
  * other computers (myThings.ts), an entry for each volume.
  *
@@ -9,10 +11,11 @@
  */
 
 import { isBook, type BookKind } from './bookKinds';
-import { VOLUMES, volumeOf, type Book, type VolumeNo } from './books';
+import { VOLUMES, volumeOf, type Book, type SkillBook, type VolumeNo } from './books';
 import { getIdentityPub } from './keypair';
 import { myThings, thingId } from './myThings';
 import { storageOf } from './playersHere';
+import { hasThing } from './recipesHere';
 import { SKILLS, type Levels, type Skill } from './skills';
 
 const KEY = 'ssf-books-read';
@@ -26,7 +29,7 @@ interface Kept {
   begun: Array<[BookKind, number]>;
 }
 
-const volumeKey = ({ skill, vol }: Pick<Book, 'skill' | 'vol'>): string => `${skill}:${vol}`;
+const volumeKey = ({ skill, vol }: Pick<SkillBook, 'skill' | 'vol'>): string => `${skill}:${vol}`;
 /** A level that a book of that volume may go up to; null for anything else. */
 function asRead(key: string, to: unknown): { skill: Skill; vol: VolumeNo; to: number } | null {
   const [skill, vol] = [SKILLS.find((one) => key.startsWith(`${one.skill}:`))?.skill, VOLUMES.find((one) => key.endsWith(`:${one.vol}`))];
@@ -74,8 +77,9 @@ export function levelsRead(skill: Skill, now = Date.now()): Levels[] {
     return to === undefined ? [] : [[from, to] as const];
   });
 }
-/** Have they read that, or one that goes further? */
-export const hasRead = (book: Pick<Book, 'skill' | 'vol' | 'to'>, now = Date.now()): boolean => (allRead(getIdentityPub(), now).get(volumeKey(book)) ?? 0) >= book.to;
+/** Have they read that, or one that goes further? 📒 Or can they make all that is in it? */
+export const hasRead = (book: Book, now = Date.now()): boolean =>
+  (book.what === 'skill' ? (allRead(getIdentityPub(), now).get(volumeKey(book)) ?? 0) >= book.to : book.things.every(hasThing));
 
 /** What this computer has to say of that on the list. */
 export const readHere = (pub = getIdentityPub()): Array<{ thing: string; to: number }> =>
@@ -89,8 +93,13 @@ export function onBookRead(listener: (said: { thing: string; to: number }) => vo
 }
 
 /** They have read it to its end. */
-export function noteRead(kind: BookKind, book: Pick<Book, 'skill' | 'vol' | 'to'>, now = Date.now()): void {
+export function noteRead(kind: BookKind, book: Book, now = Date.now()): void {
   const pub = getIdentityPub();
+  if (book.what !== 'skill') {
+    const { read, begun } = own(pub);
+    keep(pub, { read, begun: begun.filter(([one]) => one !== kind) });
+    return;
+  }
   const [{ read, begun }, key, before] = [own(pub), volumeKey(book), allRead(pub, now).get(volumeKey(book)) ?? 0];
   keep(pub, { read: { ...read, [key]: Math.max(before, book.to) }, begun: begun.filter(([one]) => one !== kind) });
   if (book.to > before) for (const listener of [...listeners]) listener({ thing: thingId('book', key), to: book.to });

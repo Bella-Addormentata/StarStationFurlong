@@ -13,12 +13,12 @@
 
 import { crates } from './cratesDoc';
 import { me } from './cratesHere';
-import { RULER, button, cellFor, createCadList, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
+import { byLine, RULER, button, cellFor, createCadList, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { createCutEditor, type CutEditor, type Fabric } from './cutEditor';
 import { READY_NAMES, type ReadyCut } from './cuts';
-import { dropCut, keepCut, keptCuts } from './cutsHere';
+import { dropCut, keptCuts, saveCut } from './cutsHere';
 import { COLLAR_LONG, MAX_CUT_NAME, MOST, PIECE_NAMES, TURN, lyingAt, onFabric, outlineOf, piecesOf, piecesOn, yieldOf, type PieceId, type Shape, type Spot, type Trait } from './garment';
 import { paintGarment } from './garmentPicture';
 import { KNIT_H, KNIT_W, at, blank, lookOf, unpackStitches, yarnNoOf, type Stitches } from './knit';
@@ -148,7 +148,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
   }, () => field.focus({ preventScroll: true }));
   const open = button('NEW / OPEN', () => (list.isOpen ? list.close() : list.open()));
   const save = button('SAVE', act(() => {
-    const kept = keepCut(edit.cut(me()), edit.id);
+    const kept = saveCut(edit.cut(me()), edit.id);
     if (typeof kept === 'object') edit.kept(kept.id);
     return keptWords(kept, 'THE SEWING BENCH');
   }));
@@ -225,7 +225,7 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
   const list = createCadList(field, {
     starts: READY_NAMES,
     begin: (start) => edit.begin(start as ReadyCut),
-    kept: () => keptCuts().map(({ id, cut }) => ({ id, says: `${cut.name}  ·  ${piecesOf(cut.shape).length} PIECES` })),
+    kept: () => keptCuts().map(({ id, cut, read }) => ({ id, says: `${cut.name}  ·  ${piecesOf(cut.shape).length} PIECES${byLine(cut.by, read)}` })),
     take: (id) => {
       const one = keptCuts().find((kept) => kept.id === id);
       if (one) edit.open(one.cut, id);
