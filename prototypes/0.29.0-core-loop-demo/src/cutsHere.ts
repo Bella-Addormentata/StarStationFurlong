@@ -5,12 +5,15 @@
  * Pinned by cutsHere.test.ts.
  */
 
-import { createDrawings, type Kept as KeptOne } from './keptDrawings';
 import { asCut, type Cut } from './garment';
+import { createDrawings, keepDrawn, type Kept as KeptOne } from './keptDrawings';
+import { cutKey } from './recipeBook';
 
 /** Most that are kept. */
 export const MOST_CUTS = 40;
 export type KeptCut = KeptOne<'cut', Cut>;
 
-const { all: keptCuts, keep: keepCut, drop: dropCut, subscribe: subscribeCuts } = createDrawings({ key: 'ssf-cuts', field: 'cut', most: MOST_CUTS, as: asCut });
-export { dropCut, keepCut, keptCuts, subscribeCuts };
+const drawings = createDrawings({ key: 'ssf-cuts', field: 'cut', most: MOST_CUTS, as: asCut });
+export const { all: keptCuts, keep: keepCut, drop: dropCut, subscribe: subscribeCuts } = drawings;
+/** …as the player has drawn it just now. */
+export const saveCut = (cut: Cut, id: string | null, now?: number): ReturnType<typeof keepCut> => keepDrawn(drawings, 'cut', cutKey, cut, id, now);

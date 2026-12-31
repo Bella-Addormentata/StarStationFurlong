@@ -52,21 +52,22 @@ export function toldInRoom<K extends string>({ under, most, isOne, known, learn 
  *  way back to a room that lost it. All of the browser's tabs share it, as they do the pack. `named`: the names among all else that is
  *  written down there, each in its quotes. */
 export function toldHere<K extends string>({ key, most, named, known, learn }: Told<K> & { key: string; most: number; named: RegExp }) {
-  /** What was stored when it was read last. */
+  /** What was stored when it was read last, and what it had of. */
   let seen: string | null = null;
-  function hear(): Set<string> {
+  let had = new Set<string>();
+  function hear(): void {
     let text: string | null = null;
     try {
       text = localStorage.getItem(key);
+      if (text === seen) return;
       const all = (JSON.parse(text ?? '{}') ?? {}) as Record<string, unknown>;
-      if (text !== seen) for (const [kind, is] of Object.entries(all)) learn(kind, is);
-      seen = text;
-      return new Set(Object.keys(all));
+      for (const [kind, is] of Object.entries(all)) learn(kind, is);
+      had = new Set(Object.keys(all));
     } catch {
       // No storage, or not ours: none.
-      seen = text;
-      return new Set();
+      had = new Set();
     }
+    seen = text;
   }
   const namedIn = (text: string): K[] => (text.match(named) ?? []).map((one) => one.slice(1, -1) as K);
   return {
@@ -75,11 +76,13 @@ export function toldHere<K extends string>({ key, most, named, known, learn }: T
     keep(text: string, withThem: () => string): boolean {
       const all = namedIn(text);
       if (all.length === 0) return true;
-      const had = hear();
+      hear();
       const kinds = [...new Set([...namedIn(withThem()), ...all])].filter((kind) => known(kind)).slice(0, most);
       if (kinds.every((kind) => had.has(kind))) return true;
       try {
-        localStorage.setItem(key, (seen = JSON.stringify(Object.fromEntries(kinds.map((kind) => [kind, known(kind)])))));
+        const now = JSON.stringify(Object.fromEntries(kinds.map((kind) => [kind, known(kind)])));
+        localStorage.setItem(key, now);
+        [seen, had] = [now, new Set(kinds)];
         return true;
       } catch {
         return false;

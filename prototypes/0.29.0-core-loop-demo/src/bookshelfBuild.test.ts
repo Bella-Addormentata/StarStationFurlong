@@ -59,6 +59,6 @@ it('has a spine for each book, each at its own place inside, the first at eye le
 
 it('has them in the colours of their covers, and of one that nobody told of yet in white', () => {
   const spines = spinesOf({ ...noOre(), [card]: 2, iron: 4, [knit]: 1, pageblank: 3, bookaaaaaaaaaaaa: 1 });
-  expect(spines.map(([cover]) => cover).sort()).toEqual([CARD.metalwork, CARD.metalwork, coverColors({ skill: 'metalwork', cover: KNITS[2] })[0], 0xf4efe2].sort());
+  expect(spines.map(([cover]) => cover).sort()).toEqual([CARD.metalwork, CARD.metalwork, coverColors({ what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: '', by: { key: '', name: '' }, cover: KNITS[2] })[0], 0xf4efe2].sort());
   expect([spines.every(([, , tall]) => tall > 0.8 && tall <= 1), spinesOf(undefined), spinesOf({ ...noOre(), [card]: 99 }).length]).toEqual([true, [], SHELF_LIMIT]);
 });

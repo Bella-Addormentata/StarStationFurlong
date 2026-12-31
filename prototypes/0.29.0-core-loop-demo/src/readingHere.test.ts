@@ -44,7 +44,7 @@ describe('reading', () => {
     expect(bookInPaws()!.part).toBe(0.5);
     expect(tendReading(true, 600_000 + ALL / 2 - 1)).toBeNull();
     expect(hasRead(book)).toBe(false);
-    expect(tendReading(true, 600_000 + ALL / 2)).toEqual({ kind, book });
+    expect(tendReading(true, 600_000 + ALL / 2)).toEqual({ kind, book, says: '📖 You have read “Hot <metal>”. What you make counts twice for METALWORK, from level 0 to 25.' });
     expect([hasRead(book), isReading(kind), bookInPaws()]).toEqual([true, false, { kind, book, part: 0, reads: false, open: false }]);
     expect(tendReading(true, 900_000)).toBeNull();
   });
@@ -71,7 +71,7 @@ describe('reading', () => {
     readBook(long);
     tendReading(true, 0);
     expect(tendReading(true, 8 * 3_600_000)).toBeNull();
-    expect(bookOf(long).part * msToRead({ vol: 4, to: 100 })).toBeCloseTo(90_000);
+    expect(bookOf(long).part * msToRead({ what: 'skill', vol: 4, to: 100 })).toBeCloseTo(90_000);
   });
 
   it('ends as the book leaves their paws, and only one is read at a time', () => {
@@ -117,6 +117,14 @@ describe('the bar', () => {
     expect([words({ lent: true }), buttons({ lent: true })]).toEqual([expect.stringMatching(/READ IT PUT IT BACK$/), ['read', 'away']]);
     expect([words({ book: null }), buttons({ book: null })]).toEqual(['📖 A book. Your game does not know yet what is in it. PUT IT AWAY', ['away']]);
   });
+  it('📒 says what is in a recipe book, until they can make all of that', () => {
+    const recipes: Book = { what: 'recipes', title: 'Mine', by: book.by, cover: 'card', things: [{ yarn: { cotton: 4, iron: 1, copper: 1 } }] };
+    expect([words({ book: recipes }), words({ book: recipes, read: true })]).toEqual([
+      'Mine by Ann &amp; Co RECIPE BOOK How to make oxblood and verdigris tweed cotton yarn. READ IT PUT IT AWAY', 'Mine by Ann &amp; Co RECIPE BOOK ✓ You can make all that is in it. READ IT AGAIN PUT IT AWAY',
+    ]);
+    // Without a title of its own it is called what it is, once.
+    expect(words({ book: { ...recipes, title: 'RECIPE BOOK' }, read: true })).toBe('RECIPE BOOK by Ann &amp; Co ✓ You can make all that is in it. READ IT AGAIN PUT IT AWAY');
+  });
   it('says who has nothing of it, or not yet', () => {
     const three: Book = { ...book, vol: 3, to: 60 };
     expect([10, 50, 59, 60, 90].map((level) => forThem({ read: false, level }, three))).toEqual([
@@ -145,7 +153,7 @@ describe('the bar', () => {
       vi.advanceTimersByTime(ALL - 20_000);
       expect([bookInPaws()!.reads, done.mock.calls.length]).toEqual([true, 0]);
       vi.advanceTimersByTime(20_000);
-      expect([bookInPaws()!.reads, hasRead(book), done.mock.calls]).toEqual([false, true, [[book]]]);
+      expect([bookInPaws()!.reads, hasRead(book), done.mock.calls]).toEqual([false, true, [['📖 You have read “Hot <metal>”. What you make counts twice for METALWORK, from level 0 to 25.']]]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

@@ -3,6 +3,7 @@
  * (crtSewApp.ts): how they look, their panes and buttons, and the list to begin a new drawing or go on with a kept one.
  */
 
+import type { Named } from './crates';
 import { AMBER } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { KNIT_H, KNIT_W } from './knit';
@@ -170,6 +171,9 @@ export function createCadList(field: HTMLElement, { starts, begin, kept, take, d
   };
   return { get isOpen() { return list !== null; }, open, close };
 }
+
+/** 📒 Whose a kept drawing is, if it came out of a recipe book (recipesHere.ts). */
+export const byLine = (by: Named, read?: true): string => (read ? `  ·  BY ${by.name.toUpperCase()}` : '');
 
 /** What came of SAVE. */
 export const keptWords = (kept: object | 'many' | 'unsaved', for_: string): string =>

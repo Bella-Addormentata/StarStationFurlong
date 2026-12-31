@@ -11,14 +11,14 @@
  * take a yarn and Z takes a step back.
  */
 
-import { RULER, button, cellFor, createCadList, css, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
+import { RULER, button, byLine, cellFor, createCadList, css, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { me } from './cratesHere';
 import { KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, blank, isPurl, unpackStitches, yarnNoOf, yarnsIn, type Pattern, type Start, type Stitches, type YarnNo } from './knit';
 import { TOOLS, createKnitEditor, type KnitEditor } from './knitEditor';
 import { UNDYED, paintFabric } from './knitPaint';
-import { dropKnit, keepKnit, keptKnits } from './knitsHere';
+import { dropKnit, keptKnits, saveKnit } from './knitsHere';
 import { drawPixelText } from './pixelFont';
 
 export interface CrtKnitDeps {
@@ -117,7 +117,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   }, () => field.focus({ preventScroll: true }));
   const open = button('NEW / OPEN', () => (list.isOpen ? list.close() : list.open()));
   const save = button('SAVE', act(() => {
-    const kept = keepKnit(edit.pattern(me()), edit.id);
+    const kept = saveKnit(edit.pattern(me()), edit.id);
     if (typeof kept === 'object') edit.kept(kept.id);
     return keptWords(kept, 'THE KNITTING MACHINE');
   }));
@@ -165,7 +165,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   const list = createCadList(field, {
     starts: STARTS,
     begin: (start) => edit.begin(start as Start),
-    kept: () => keptKnits().map(({ id, knit }) => ({ id, says: keptLine(knit) })),
+    kept: () => keptKnits().map(({ id, knit, read }) => ({ id, says: keptLine(knit) + byLine(knit.by, read) })),
     take: (id) => {
       const one = keptKnits().find((kept) => kept.id === id);
       if (one) edit.open(one.knit, id);

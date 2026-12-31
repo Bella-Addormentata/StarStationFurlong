@@ -8,9 +8,10 @@
  */
 
 import { isBook, type BookKind } from './bookKinds';
-import { bookIn, msToRead, type Book } from './books';
+import { bookIn, helpsWords, msToRead, type Book } from './books';
 import { msRead, noteMsRead, noteRead } from './booksRead';
 import type { MadeKind } from './ore';
+import { learnThings, learntWords } from './recipesHere';
 import { inPaws, subscribePaws, takeInPaws } from './spoolHere';
 
 /** What they read, how long they have been at it, ms, and since when that has not been added, if they are at it. */
@@ -71,8 +72,9 @@ export function shutBook(): void {
   tell();
 }
 
-/** Once a frame: `still` is their fox where it can read, now. What they have read to its end just now, if anything. */
-export function tendReading(still: boolean, now = Date.now()): { kind: BookKind; book: Book } | null {
+/** Once a frame: `still` is their fox where it can read, now. What they have read to its end just now, if anything, and what they have of
+ *  that. */
+export function tendReading(still: boolean, now = Date.now()): { kind: BookKind; book: Book; says: string } | null {
   if (!reads) return null;
   const book = bookIn(reads.kind);
   if (!book || inPaws() !== reads.kind) {
@@ -86,8 +88,9 @@ export function tendReading(still: boolean, now = Date.now()): { kind: BookKind;
     const { kind } = reads;
     reads = null;
     noteRead(kind, book, now);
+    const says = book.what === 'skill' ? helpsWords(book) : learntWords(learnThings(book.things, now));
     tell();
-    return { kind, book };
+    return { kind, book, says: `📖 You have read “${book.title}”. ${says}` };
   }
   if (Math.abs(now - noted) >= NOTE_MS) {
     noted = now;
