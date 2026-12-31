@@ -6329,7 +6329,7 @@ dependencies = [
 
 [[package]]
 name = "ssf-p2p-node"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
