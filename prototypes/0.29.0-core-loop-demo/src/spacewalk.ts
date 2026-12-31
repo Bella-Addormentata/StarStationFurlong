@@ -88,6 +88,13 @@ export const setOut = ({ door, out }: Outside, line: Line, air: number, gas: num
   at: add(door, out, 0.3), v: { x: out.x * 0.7, y: 0, z: out.z * 0.7 }, yaw: Math.atan2(out.x, out.z), pitch: 0, line, air: line === 'hose' ? Infinity : air, gas, home: null, burn: null, bump: 0,
 });
 
+/** Take another line, or none: with the hose off again there is as much air in the suit as it holds, `full`. */
+export function changeLine(walk: Walk, line: Line, full: number): void {
+  if (line === walk.line) return;
+  walk.air = line === 'hose' ? Infinity : walk.line === 'hose' ? full : walk.air;
+  walk.line = line;
+}
+
 /** Can they go in from there? */
 export const atHatch = (walk: Pick<Walk, 'at'>, { door }: Outside): boolean => apart(walk.at, door) < NEAR_HATCH;
 
