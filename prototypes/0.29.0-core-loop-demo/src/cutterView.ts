@@ -462,14 +462,18 @@ export class CutterView {
   }
 }
 
-let live: CutterView | null = null;
+/** Something that has the picture instead of the room: this drone, or 👩‍🚀 somebody out in space (walkView.ts). */
+export interface OwnShot {
+  draw(renderer: THREE.WebGLRenderer, main: THREE.Scene): void;
+}
+let live: OwnShot | null = null;
 
-/** The drone's view, while it has the picture (main.ts). */
-export function cutterShot(): CutterView | null {
+/** The view that has the picture now (main.ts). */
+export function cutterShot(): OwnShot | null {
   return live;
 }
 
 /** Give the picture to a view, or back to the room. */
-export function setCutterShot(view: CutterView | null): void {
+export function setCutterShot(view: OwnShot | null): void {
   live = view;
 }

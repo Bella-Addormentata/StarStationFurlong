@@ -137,7 +137,7 @@ const STATES: Record<CharacterState, PoseState> = {
   // 🏊‍♂️ Dive arc: face-down superman — POSITIVE bodyRotX tips onto the FRONT
   // (sleep's -π/2 is onto the back), arms stretched past the head.
   dive:       { rootY: 0.9,  legRotX: 0,             armRotX: -Math.PI * 0.85, bodyRotX: Math.PI * 0.45 },
-  // 👩‍🚀 Out in space (spacewalkView.ts): the legs trail a little behind.
+  // 👩‍🚀 Out in space (walkView.ts): the legs trail a little behind.
   float:      { rootY: 1.18, legRotX: 0.32,          armRotX: -0.5 },
 };
 
@@ -2196,6 +2196,10 @@ export class VoxelCharacter {
       for (const joint of JOINTS) this[joint].add(this.suit.on[joint]);
       this.showSuit();
     } else this.showClothes();
+  }
+  /** 🔥 Its thrusters push it that way, to its right, up and ahead, or are off. */
+  public burn(push: { x: number; y: number; z: number } | null): void {
+    this.suit?.burn(push);
   }
   public isInSuit(): boolean {
     return this.suit !== null;

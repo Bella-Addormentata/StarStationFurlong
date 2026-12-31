@@ -53,6 +53,9 @@ import { tendLoads } from "./loadsHere";
 import { bindSpinningDoc } from "./spinningDoc";
 import { bindSuitDoc, setSuitWearers } from "./suitDoc";
 import { subscribeSuitOn, suitAt, suitOn, tendSuit } from "./suitsHere";
+import { missingOf } from "./suit";
+import { setSuitless, tendAirlock } from "./airlockHere";
+import { isWalkTick, ownWalk, readWalkTick, walkTick } from "./walkTick";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
@@ -5688,6 +5691,11 @@ async function joinRoomAtEpoch(
       seenPeers.add(peerId);
       receivedTicks++;
       remoteLastSeen.set(peerId, performance.now());
+      // 👩‍🚀 Outside, in a space suit.
+      if (isWalkTick(tick.flags)) {
+        world.updateSpacewalker(peerId, readWalkTick(tick));
+        return;
+      }
       world.updateRemotePlayer(
         peerId,
         tick.x,
@@ -8015,11 +8023,24 @@ function othersInSuits(): Map<string, { lane: string; name: string }> {
   }
   return found;
 }
+/** 🚪 Who of the others here has no whole suit on, by name. (Several may sit behind one name, and one that says nothing about itself has none.) */
+setSuitless(() => {
+  const names = new Set<string>();
+  for (const raw of (yjsSync?.doc.getMap("players").values() ?? []) as Iterable<Partial<PlayerEntry> | undefined>) {
+    if (!raw?.lane || raw.lane === myTickLane || !world?.isPeerAround(`peer-${raw.lane}`)) continue;
+    const suit = peerDress.get(raw.lane)?.suit;
+    if (!suit || missingOf(suitAt(suit)).length > 0) names.add(String(raw.name || "Somebody").slice(0, PLAYER_NAME_MAX_LENGTH));
+  }
+  return [...names];
+});
 /** Once a second: is it still theirs? */
 function tendOwnSuit(): void {
   const others = suitOn() ? new Map([...othersInSuits()].map(([stand, { lane }]) => [stand, lane])) : new Map<string, string>();
   if (tendSuit(myTickLane, others)) tellNews([{ says: "👩‍🚀 Somebody else got into that space suit in the same moment, so you are out of it again." }]);
   showOwnSuit();
+  // 🚪 The air comes back into an airlock for whoever has none with them.
+  const bare = tendAirlock();
+  if (bare?.length) tellNews([{ says: `🚪 The air comes back into this airlock: ${bare.map((name) => name || "you").join(", ")} ${bare.length === 1 && bare[0] ? "has" : "have"} no space suit on.` }]);
 }
 
 /** 🦊 Give our fox a look (foxLook.ts): drawn on our rig, saved on this
@@ -17378,7 +17399,8 @@ function animate() {
         seq: localSeq++,
       };
 
-      const packed = packTick(tickData);
+      const walk = ownWalk();
+      const packed = packTick(walk ? walkTick(walk, tickData.seq) : tickData);
       networkProvider.sendTick(packed);
       // 🪑 The counter a peer will see — breaks a seat clash (seatOccupancy).
       world.noteSentTickSeq(tickData.seq);
@@ -17421,7 +17443,7 @@ function animate() {
   const airlock = world.getAirlockScene();
   // 🎬 The arrival may change the camera this frame: draw the live one.
   const drawCamera = arrivalThisFrame ? window.gameRenderer.camera : camera;
-  // 🔦 At the ore cutter the picture is its drone's, out among the rocks.
+  // 🔦 At the ore cutter the picture is its drone's, out among the rocks, 👩‍🚀 and outside the airlock the player's own.
   const cutter = cutterShot();
   if (airlock) renderer.render(airlock, drawCamera);
   else if (cutter) cutter.draw(renderer, scene);

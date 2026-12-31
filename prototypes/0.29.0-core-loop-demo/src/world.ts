@@ -337,6 +337,10 @@ import { PART_NAMES, isSuitPart, missingOf } from "./suit";
 import { gasIn, wearerOf } from "./suitDoc";
 import { showSuitStand } from "./suitStandBuild";
 import { createSuitUI } from "./suitUI";
+import { doorsLocked } from "./airlockHere";
+import { createHatchUI } from "./hatchUI";
+import { MIDDLE, turnOf, type Other } from "./walkView";
+import type { WalkSeen, readWalkTick } from "./walkTick";
 import { lookKey, suitAt } from "./suitsHere";
 import { madeToolsIn, trunkAt } from "./trunksHere";
 import { createTrunkUI } from "./trunkUI";
@@ -538,6 +542,8 @@ interface RemoteAvatar {
   elevY: number;
   /** Last known 8-way facing (radians, π/4 steps). */
   heading: number;
+  /** 👩‍🚀 Where it is outside the station, as far as its ticks have said (walkTick.ts), and the `now` that is drawn; else it is in the room. */
+  walk?: Partial<WalkSeen> & { now?: Pick<WalkSeen, "x" | "y" | "z" | "yaw" | "pitch"> };
   /** 🧬 When it was last seen in a clone vat, while it is pale from that. */
   paleFrom?: number;
   /** 🏊 sender-reported swim flag (tick flags bit4) — 'swim' pose in the pool. */
@@ -5571,6 +5577,13 @@ export class World {
     } else if (!avatar.swimming && swimming && !avatar.diving) {
       this.spawnSplash(x, POOL_WATER_Y, z, false);
     }
+    // 👩‍🚀 In from space again: it stands there at once.
+    if (avatar.walk) {
+      avatar.walk = undefined;
+      avatar.rig.burn(null);
+      avatar.rig.masterGroup.quaternion.identity();
+      avatar.rig.masterGroup.position.set(x, 0, z);
+    }
     // Store the network target; per-frame interpolation happens in
     // updateRemoteAvatars (Task 3.4 interpolation, now frame-rate-safe).
     avatar.targetX = x;
@@ -5588,6 +5601,37 @@ export class World {
     }
     avatar.seq = seq;
     this.settleSeatClash(avatar);
+  }
+
+  /** 👩‍🚀 Somebody of this room is out in space, and says where (walkTick.ts). */
+  public updateSpacewalker(id: string, seen: ReturnType<typeof readWalkTick>): void {
+    if (!this.remotePlayers.has(id)) this.updateRemotePlayer(id, seen.x, seen.z);
+    const avatar = this.remotePlayers.get(id)!;
+    avatar.walk = { ...avatar.walk, ...seen };
+    avatar.seated = avatar.moving = avatar.swimming = avatar.diving = false;
+    avatar.seatId = null;
+  }
+  /** Those who are out there now, to be drawn by whoever is too (walkView.ts). */
+  private spacewalkers(): Other[] {
+    return [...this.remotePlayers].flatMap(([id, { rig, walk }]) => (walk?.now ? [{ id, body: rig.masterGroup, at: walk.now, yaw: walk.now.yaw, pitch: walk.now.pitch, line: walk.line ?? "free" }] : []));
+  }
+  /** It floats where it is out there, turned about the middle of its torso. */
+  private floatOutside({ rig }: RemoteAvatar, walk: NonNullable<RemoteAvatar["walk"]>, factor: number): void {
+    const { x, y, z, yaw, pitch } = walk;
+    rig.masterGroup.visible = y !== undefined && yaw !== undefined;
+    if (x === undefined || z === undefined || y === undefined || yaw === undefined || pitch === undefined) return;
+    const now = (walk.now ??= { x, y, z, yaw, pitch });
+    now.x += (x - now.x) * factor;
+    now.y += (y - now.y) * factor;
+    now.z += (z - now.z) * factor;
+    now.yaw += Math.atan2(Math.sin(yaw - now.yaw), Math.cos(yaw - now.yaw)) * factor;
+    now.pitch += (pitch - now.pitch) * factor;
+    rig.masterGroup.quaternion.copy(turnOf(now));
+    rig.masterGroup.position.set(0, -MIDDLE, 0).applyQuaternion(rig.masterGroup.quaternion).add(new THREE.Vector3(now.x, now.y, now.z));
+    rig.squishTo(1, 0);
+    rig.setState("float", 0);
+    rig.update();
+    rig.burn(walk.burns ? { x: 0, y: 0, z: 1 } : null);
   }
 
   /**
@@ -5611,7 +5655,7 @@ export class World {
       ...(this.isPlayerActive()
         ? [{ rig: null as VoxelCharacter | null, x: me.position.x, y: me.position.y, z: me.position.z }]
         : []),
-      ...[...this.remotePlayers.values()].map((a) => {
+      ...[...this.remotePlayers.values()].filter((a) => !a.walk).map((a) => {
         const p = a.rig.masterGroup.position;
         return { rig: a.rig as VoxelCharacter | null, x: p.x, y: p.y, z: p.z };
       }),
@@ -5622,6 +5666,10 @@ export class World {
     this.player.squishTo(mine.width, mine.shift);
     const guests = this.vatGuests?.() ?? [];
     for (const [id, avatar] of this.remotePlayers) {
+      if (avatar.walk) {
+        this.floatOutside(avatar, avatar.walk, 1 - Math.pow(1 - 0.14, deltaTime * 60));
+        continue;
+      }
       const pos = avatar.rig.masterGroup.position;
       avatar.lastX = pos.x;
       avatar.lastZ = pos.z;
@@ -5897,6 +5945,11 @@ export class World {
   /** 🔧 Nobody goes into a module that is being taken apart, and is told so.
    *  Asked again on the way there: robots can begin on it meanwhile. */
   private refuseEntry(doorId: string): boolean {
+    // 🚪 Nor through the inner doors of an airlock that has no air.
+    if (doorsLocked()) {
+      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, at the hatch.");
+      return true;
+    }
     const apart = this.dockingSystem?.comingApart(doorId);
     if (apart) showHint(`${apart} is being taken apart: nobody goes in there now.`);
     return !!apart;
@@ -8859,6 +8912,12 @@ export class World {
         itemId: deviceId, around: this.around, find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
         gotIn: () => deviceFocus.releaseThen(() => showHint("👩‍🚀 You are in the space suit now. An airlock with its hatch open takes you outside. The SUIT STAND lets you out of it again.")),
       }));
+      return;
+    }
+
+    if (device.kind === "airlock") {
+      // 🚪 Its panel, and 👩‍🚀 what is on the other side of it.
+      deviceFocus.beginFocus(this.player, device, createHatchUI({ itemId: deviceId, roomId: World.activeRoomId(), people: () => this.spacewalkers() }));
       return;
     }
 

@@ -151,6 +151,8 @@ export function buildHatch({ itemId, m, flat, place, attach }: BuildCtx): void {
 
 // ── Outside ──────────────────────────────────────────────────────────────────
 
+/** So far out from the wall of the room the plates of its hull are, m. */
+export const PLATE_OUT = 0.36;
 /** Where the rope and the hose come off their reels. */
 export const REEL_AT: At = [0.86, 0.95, 0.3];
 export const HOSE_AT: At = [0.86, 0.42, 0.26];

@@ -49,5 +49,9 @@ export function untilDone(lock: Lock, now: number): number {
 
 /** The biggest module that can be one: the smallest that is built, m along each side. */
 export const MOST_LOCK = 6.5;
-/** Why the pumps don't run: the module is too big, somebody would come back to life in there, or these have no suit on. */
-export type NotPumped = 'big' | 'vat' | 'full' | { without: string[] };
+/** Why the pumps don't take the air out: the module is too big, somebody might come to life in there, there is too little power, the room is
+ *  still on its way, or these have no suit on (the player is ''). */
+export type NotPumped = 'big' | 'vat' | 'power' | 'coming' | { without: readonly string[] };
+/** How one gets around outside: tied to the station by a rope, on a hose with air, or free. */
+export const LINES = ['rope', 'hose', 'free'] as const;
+export type Line = (typeof LINES)[number];

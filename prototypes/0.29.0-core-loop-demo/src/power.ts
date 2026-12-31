@@ -93,6 +93,8 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
   'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-small', 'electrolysis-machine',
   'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'plant-rack',
+  // 🚪 The air comes back into an airlock without any power, and 👩‍🚀 a suit hangs on its stand.
+  'airlock-hatch', 'suit-stand',
 ]);
 
 /** What becomes of a thing while there is too little power. */

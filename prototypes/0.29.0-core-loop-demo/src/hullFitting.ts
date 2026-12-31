@@ -351,6 +351,16 @@ function fromSlab({ outline, from, to, narrowAxis, pose: { x, z, rotY } }: SlabB
   return Math.hypot(fromOutline(outline, a, p.y), Math.max(0, from - b, b - to));
 }
 
+/** How far a point is from a body; 0 inside it. */
+export function farFrom(body: Body, p: Vec): number {
+  if (!isRound(body)) return fromSlab(body, p);
+  const { from, to, r } = body;
+  const way = less(to, from);
+  const long = way.x ** 2 + way.y ** 2 + way.z ** 2;
+  const t = long === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - from.x) * way.x + (p.y - from.y) * way.y + (p.z - from.z) * way.z) / long));
+  return Math.max(0, Math.hypot(p.x - from.x - way.x * t, p.y - from.y - way.y * t, p.z - from.z - way.z * t) - r);
+}
+
 const cornersOf = ({ outline, from, to, narrowAxis, pose }: SlabBody): Vec[] =>
   outline.flatMap((p) => [outOf(narrowAxis, pose, p, from), outOf(narrowAxis, pose, p, to)]);
 

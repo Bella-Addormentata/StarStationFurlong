@@ -475,6 +475,32 @@ export class SuitLook {
     for (const joint of JOINTS) this.on[joint].traverse((part) => { part.raycast = () => undefined; });
   }
 
+  /** What comes out of its thrusters, one flame for each, once they have burned. */
+  private flames: THREE.Mesh[] | null = null;
+  /** 🔥 Its thrusters push it that way, `x` to its right, `y` up and `z` ahead, or are off (null). */
+  burn(push: { x: number; y: number; z: number } | null): void {
+    if (!this.parts.has('thruster-pack') || (!push && !this.flames)) return;
+    if (!this.flames) {
+      const look = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false });
+      this.looks.push(look);
+      this.flames = THRUSTERS.map(({ at, way }) => {
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1, 12, 1, true).rotateX(Math.PI).translate(0, 0.5, 0), look);
+        flame.position.set(...at).addScaledVector(new THREE.Vector3(...way), 0.24);
+        flame.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...way));
+        flame.raycast = () => undefined;
+        this.on.torso.add(flame);
+        return flame;
+      });
+    }
+    this.flames.forEach((flame, i) => {
+      const [x, y, z] = THRUSTERS[i].way;
+      // (Its right is at −x: it looks along +z.)
+      const against = push ? x * push.x - y * push.y - z * push.z : 0;
+      flame.visible = against > 0.25;
+      flame.scale.set(1, Math.max(0.01, against * (0.5 + 0.18 * Math.random())), 1);
+    });
+  }
+
   private gold(shades: THREE.Texture | null): THREE.Material {
     const look = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: shades, emissive: 0x7a4a10, emissiveIntensity: 0.5, side: THREE.DoubleSide });
     this.looks.push(look);

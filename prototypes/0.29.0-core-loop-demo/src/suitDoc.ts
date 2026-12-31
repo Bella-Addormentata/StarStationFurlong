@@ -1,7 +1,7 @@
 /**
  * 👩‍🚀 `suits` map binding, for what a room knows of its space suits and its airlock: how full the cylinders of the suit on a SUIT STAND are
- * (`gas:`), whether everybody in the room may use it (`lets:`), and which way the pumps of a hatch are set (`lock:`), each by the piece
- * that it is about. What the suit is made of hangs on the stand in its boxes (cratesDoc.ts partsOn), and who is in it says so in their
+ * (`gas:`), whether everybody in the room may use it (`lets:`), each by the piece that it is about; and
+ * which way the pumps of its airlock are set (`lock`). What the suit is made of hangs on the stand in its boxes (cratesDoc.ts partsOn), and who is in it says so in their
  * players entry.
  *
  * Rebinds per join from main.ts.
@@ -54,8 +54,9 @@ export const noteGasIn = (stand: string, share: number): void => say(`gas:${stan
 export const letsAll = (stand: string): boolean => said(`lets:${stand}`, (value) => value === true);
 export const noteLetsAll = (stand: string, lets: boolean): void => say(`lets:${stand}`, lets || null);
 
-export const lockAt = (hatch: string): Lock => said(`lock:${hatch}`, asLock);
-export const noteLock = (hatch: string, lock: Lock): void => say(`lock:${hatch}`, lock);
+/** (There is one for the room, however many hatches it has: it is all the same air.) */
+export const lockNow = (): Lock => said('lock', asLock);
+export const noteLock = (lock: Lock): void => say('lock', lock);
 
 // ── Who is in them ───────────────────────────────────────────────────────────
 
