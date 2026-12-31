@@ -10,17 +10,17 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIden
 import type { BookKind } from './bookKinds';
 import { kindOfBook, msToRead, type RecipeBook } from './books';
 import { hasRead, msRead } from './booksRead';
-import { MOST_CUTS, keepCut, keptCuts } from './cutsHere';
+import { MOST_CUTS, keepCut, keptCuts, saveCut } from './cutsHere';
 import { piecesOf, type Cut, type Shape } from './garment';
 import { packStitches, startWith, type Pattern } from './knit';
-import { MOST_KNITS, dropKnit, keepKnit, keptKnits } from './knitsHere';
+import { MOST_KNITS, dropKnit, keepKnit, keptKnits, saveKnit } from './knitsHere';
 import { noOre } from './ore';
 import { readBook, tendReading } from './readingHere';
 import { MOST_THINGS, thingKey, type Thing } from './recipeBook';
 import { callRecipes, isWrittenDown, partOfThing, pickThing, recipeDraft, writeDown } from './recipeWriting';
 import { hasThing, learnThings, learntWords, ownThings } from './recipesHere';
 import { COTTON_YARNS } from './yarn';
-import { MOST_FOUND, foundYarns, noteFound } from './yarnsFound';
+import { foundYarns, noteFound } from './yarnsFound';
 
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 /** Each player on a computer of their own. */
@@ -122,8 +122,10 @@ describe('📒 reading one', () => {
     expect(tendReading(true, msToRead(book) - 1)).toBeNull();
     expect(tendReading(true, msToRead(book))).toEqual({ kind, book, says: '📖 You have read “All of <mine>”. Oxblood and verdigris tweed cotton yarn is now under MY OWN at every SPINNING MACHINE. The knit “Stars” is now in KNIT-CAD and at every KNITTING MACHINE. The garment “Dress” is now in SEW-CAD and at every SEWING BENCH.' });
     expect([hasRead(book), msRead(kind), foundYarns()[0].needs, keptKnits()[0].knit, keptCuts()[0].cut]).toEqual([true, 0, MIX, knit('Stars'), cut('Dress')]);
-    // What is Ann's is not for Bo to print; a yarn is a yarn.
-    expect(ownThings()).toEqual([YARN]);
+    // What is Ann's is not for Bo to print, not even once they have kept it again; a yarn is a yarn.
+    saveKnit({ ...knit('Bo’s stars'), by: bo }, keptKnits()[0].id, 9);
+    saveCut({ ...cut('Bo’s dress'), by: bo }, keptCuts()[0].id, 9);
+    expect([ownThings(), keptKnits()[0].knit, keptCuts()[0].cut]).toEqual([[YARN], knit('Bo’s stars'), cut('Bo’s dress')]);
   });
 
   it('leaves what they have as it is, whatever they call it', () => {
@@ -141,13 +143,9 @@ describe('📒 reading one', () => {
     play(bo);
     for (let i = 0; i < MOST_KNITS; i++) keepKnit(knit(`K${i}`, bo, i + 1), null, i);
     for (let i = 0; i < MOST_CUTS; i++) keepCut({ ...cut(`C${i}`, bo), lay: { front: { x: i / 2, y: 3, turn: 0 }, back: { x: 40, y: 12, turn: 0 } } }, null, i);
-    const ores = ['iron', 'silica', 'copper', 'cobalt', 'gold', 'willemite'] as const;
-    for (const one of ores) for (const two of ores) for (const n of [1, 3, 8]) if (![one, two].includes('iron') || ![one, two].includes('copper')) for (const hydrogen of [0, 1]) if (foundYarns().length < MOST_FOUND) noteFound({ cotton: 4, [one]: n, [two]: 1, hydrogen }, n);
-    expect(foundYarns().length).toBe(MOST_FOUND);
-    const had = foundYarns();
-    const { got, full: none } = learnThings(book.things, 99);
-    expect([got, none, foundYarns()]).toEqual([[], book.things, had]);
-    expect(learntWords({ got, full: none })).toBe('There was no room for oxblood and verdigris tweed cotton yarn, the knit “Stars” and the garment “Dress”. Delete something of that kind on this computer, and read it again.');
+    expect(learnThings(book.things, 99)).toEqual({ got: [YARN], full: [STARS, DRESS] });
+    expect([keptKnits().length, keptCuts().length, keptKnits().some(({ knit: { by } }) => by.key !== bo.key)]).toEqual([MOST_KNITS, MOST_CUTS, false]);
+    expect(learntWords({ got: [], full: [STARS, DRESS] })).toBe('There was no room for the knit “Stars” and the garment “Dress”. Delete one of yours under OPEN in KNIT-CAD or SEW-CAD, and read it again.');
     expect(hasRead(book)).toBe(false);
   });
 });

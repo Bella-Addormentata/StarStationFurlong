@@ -11,7 +11,7 @@ import { cutKey, thingKey, thingsWords, type Thing } from './recipeBook';
 import { keepCut, keptCuts } from './cutsHere';
 import { keepKnit, keptKnits } from './knitsHere';
 import { spun } from './yarn';
-import { foundYarns, isKnownYarn, noteTold } from './yarnsFound';
+import { foundYarns, isKnownYarn, noteFound } from './yarnsFound';
 
 /** What the player can write down: the yarns that they found, and what they drew themselves. (What a friend has drawn is for that friend
  *  to print.) The same drawing under two names is here once. */
@@ -33,12 +33,12 @@ export function hasThing(thing: Thing): boolean {
   return keptCuts().some(({ cut }) => cutKey(cut) === key);
 }
 
-/** They have read of all these: what is new to them now, and what there was no room for. */
+/** They have read of all these: what is new to them now, and what there was no room for. (For a yarn there always is: yarnsFound.ts.) */
 export function learnThings(things: readonly Thing[], now = Date.now()): { got: Thing[]; full: Thing[] } {
   const [got, full]: [Thing[], Thing[]] = [[], []];
   for (const thing of things) {
     if (hasThing(thing)) continue;
-    const kept = 'yarn' in thing ? noteTold(thing.yarn, now) : typeof ('knit' in thing ? keepKnit(thing.knit, null, now) : keepCut(thing.cut, null, now)) === 'object';
+    const kept = 'yarn' in thing ? noteFound(thing.yarn, now) && hasThing(thing) : typeof ('knit' in thing ? keepKnit(thing.knit, null, now) : keepCut(thing.cut, null, now)) === 'object';
     (kept ? got : full).push(thing);
   }
   return { got, full };
@@ -52,6 +52,6 @@ export function learntWords({ got, full }: { got: readonly Thing[]; full: readon
     return some.length > 0 ? [`${thingsWords(some)} ${some.length === 1 ? 'is' : 'are'} now ${where}.`] : [];
   });
   if (got.length + full.length === 0) says.push('You knew all that is in it.');
-  if (full.length > 0) says.push(`There was no room for ${thingsWords(full)}. Delete something of that kind on this computer, and read it again.`);
+  if (full.length > 0) says.push(`There was no room for ${thingsWords(full)}. Delete one of yours under OPEN in KNIT-CAD or SEW-CAD, and read it again.`);
   return says.map((line) => line.charAt(0).toUpperCase() + line.slice(1)).join(' ');
 }

@@ -2,8 +2,8 @@
  * 🧶 The knits that this browser keeps (knitsHere.ts).
  */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { blank, packStitches, type Pattern } from './knit';
-import { MOST_KNITS, dropKnit, keepKnit, keptKnits, subscribeKnits } from './knitsHere';
+import { blank, drawn, packStitches, type Pattern } from './knit';
+import { MOST_KNITS, dropKnit, keepKnit, keptKnits, saveKnit, subscribeKnits } from './knitsHere';
 
 const store = new Map<string, string>();
 let full = false;
@@ -53,4 +53,19 @@ it('says so where a browser keeps nothing, and leaves out what is none', () => {
 it('one from when colors were drawn too is kept as the pattern that it is', () => {
   store.set('ssf-knits', JSON.stringify([{ id: 'old', at: 1, knit: { ...knit('A'), yarns: ['white', 'gold', 'green', 'black'] } }]));
   expect(keptKnits()).toEqual([{ id: 'old', at: 1, knit: knit('A') }]);
+});
+
+it('📒 keeps the name of whoever drew it on what came out of a recipe book', () => {
+  const [bo, me] = [{ key: 'bo', name: 'Bo' }, { key: 'robin', name: 'Robin' }];
+  const other = packStitches(drawn(blank(), [[3, 3]], 1));
+  const { id } = keepKnit({ ...knit('STARS'), by: bo }, null, 1) as { id: string };
+  // Opened, and kept again as it is, or under another name: it is Bo's.
+  expect(saveKnit({ ...knit('MY STARS'), by: me }, id, 2)).toEqual({ id });
+  expect(saveKnit({ ...knit('MY STARS'), by: me }, null, 3)).toEqual({ id });
+  expect(keptKnits().map((one) => [one.knit.name, one.knit.by])).toEqual([['MY STARS', bo]]);
+  // With a stitch changed it is another one, and Bo's is still there.
+  const mine = saveKnit({ name: 'B', by: me, stitches: other }, id, 4) as { id: string };
+  expect([mine.id === id, keptKnits().map((one) => [one.knit.name, one.knit.by])]).toEqual([false, [['B', me], ['MY STARS', bo]]]);
+  // What is their own is kept in its own place.
+  expect([saveKnit({ name: 'C', by: me, stitches: packStitches(drawn(blank(), [[4, 3]], 1)) }, mine.id, 5), keptKnits().length]).toEqual([{ id: mine.id }, 2]);
 });

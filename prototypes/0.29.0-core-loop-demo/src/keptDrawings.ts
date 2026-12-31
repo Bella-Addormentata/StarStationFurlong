@@ -5,6 +5,8 @@
  * Pinned by knitsHere.test.ts and cutsHere.test.ts.
  */
 
+import type { Named } from './crates';
+
 /** One of them: what it is called here, when it was kept last, in ms, and the drawing, under a name of its own. */
 export type Kept<F extends string, T> = { id: string; at: number } & Readonly<Record<F, T>>;
 /** Why one can't be kept: there are as many as there can be, or this browser keeps nothing. */
@@ -17,6 +19,18 @@ export interface Drawings<F extends string, T> {
   keep(what: T, id: string | null, now?: number): { id: string } | NotKept;
   drop(id: string): boolean;
   subscribe(listener: () => void): () => void;
+}
+
+/** 📒 Keep what the player has drawn, in the place of the one with this `id`. What somebody else drew came out of their recipe book
+ *  (recipesHere.ts): it stays theirs for as long as it is the same drawing, whatever it is called here, and what the player makes of it is
+ *  another one beside it. `keyOf`: the same for two that are the same. */
+export function keepDrawn<F extends string, T extends { readonly by: Named }>(
+  { all, keep }: Drawings<F, T>, field: F, keyOf: (what: T) => string, what: T, id: string | null, now = Date.now(),
+): { id: string } | NotKept {
+  const theirs = all().filter((one) => one[field].by.key !== what.by.key);
+  const same = theirs.find((one) => keyOf(one[field]) === keyOf(what));
+  if (same) return keep({ ...what, by: same[field].by }, same.id, now);
+  return keep(what, theirs.some((one) => one.id === id) ? null : id, now);
 }
 
 /** They are under `key` in localStorage, `most` of them; `as` is what is sure to be one. */

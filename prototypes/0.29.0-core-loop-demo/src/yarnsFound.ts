@@ -8,7 +8,8 @@
 import { createDrawings } from './keptDrawings';
 import { RECIPES, asMix, spun, type Mix, type Recipe, type YarnKind } from './yarn';
 
-export const MOST_FOUND = 36;
+/** (There is no way to delete one, and with a few recipe books there are more of them than anybody finds alone.) */
+export const MOST_FOUND = 120;
 const drawings = createDrawings<'mix', Mix>({ key: 'ssf-yarns', field: 'mix', most: MOST_FOUND, as: (value) => {
   const mix = asMix(value);
   return mix && spun(mix) ? mix : null;
@@ -18,12 +19,6 @@ const drawings = createDrawings<'mix', Mix>({ key: 'ssf-yarns', field: 'mix', mo
 export const foundYarns = (): Recipe[] => drawings.all().map(({ mix }) => ({ needs: mix, yarn: spun(mix)!.yarn }));
 /** Does the player know this yarn: by a recipe that every machine has, or by one of their own? */
 export const isKnownYarn = (yarn: YarnKind, found: readonly Recipe[] = foundYarns()): boolean => [...RECIPES, ...found].some((one) => one.yarn === yarn);
-
-/** 📒 They have read of it in a book (recipesHere.ts). False if there is no room for it: none that they found themselves goes for it. */
-export function noteTold(mix: Mix, now = Date.now()): boolean {
-  const made = spun(mix);
-  return made !== null && (isKnownYarn(made.yarn) || typeof drawings.keep(mix, null, now) === 'object');
-}
 
 /** They found that this makes something. True if it is new to them. (Once there are as many as there can be, the first one goes.) */
 export function noteFound(mix: Mix, now = Date.now()): boolean {
