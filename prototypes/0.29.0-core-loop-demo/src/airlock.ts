@@ -12,7 +12,7 @@
 /** So long it takes to pump all of the air out, and to let it in again, s. */
 export const [PUMP_S, FILL_S] = [20, 10];
 /** With less than this the inner doors stay shut. */
-const ENOUGH = 0.95;
+export const ENOUGH = 0.95;
 
 /** Which way the pumps go, from when on, ms, and how much air there was, 0 to 1. */
 export interface Lock { to: 'space' | 'air'; at: number; from: number }

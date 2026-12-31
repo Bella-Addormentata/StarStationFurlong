@@ -5,7 +5,7 @@
  * Pinned by airlockHere.test.ts.
  */
 
-import { FULL, MOST_LOCK, airIn, doorsShut, hatchOpen, phaseOf, turned, type Lock, type NotPumped } from './airlock';
+import { FULL, MOST_LOCK, airIn, doorsShut, hatchOpen, phaseOf, turned, untilDone, type Lock, type NotPumped } from './airlock';
 import { roomStateHere } from './croupier';
 import { roomHalfExtents } from './floorPlanDoc';
 import { readAllFurniture } from './furnitureDoc';
@@ -23,7 +23,12 @@ let others: () => readonly string[] = () => [];
 export function setSuitless(read: typeof others): void {
   others = read;
 }
-/** …and the player, '', if they have none. */
+/** …and who of them is outside. */
+let outside: () => readonly string[] = () => [];
+export function setOutside(read: typeof outside): void {
+  outside = read;
+}
+/** Those without a suit, and the player, '', if they have none. */
 const without = (): string[] => [...(suitOn() ? [] : ['']), ...others()];
 
 /** Why this module can't be an airlock at all, or null. */
@@ -64,5 +69,5 @@ export const isHatchOpen = (now = Date.now()): boolean => has('airlock-hatch') &
 
 setHatchReader(() => {
   const [lock, now] = [lockHere(), Date.now()];
-  return { phase: phaseOf(lock, now), air: airIn(lock, now), works: whyNoAirlock() === null };
+  return { phase: phaseOf(lock, now), air: airIn(lock, now), left: untilDone(lock, now), never: whyNoAirlock(), others: outside() };
 });

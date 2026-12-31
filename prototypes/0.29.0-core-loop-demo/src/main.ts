@@ -56,7 +56,7 @@ import { bindSpinningDoc } from "./spinningDoc";
 import { bindSuitDoc, setSuitWearers } from "./suitDoc";
 import { subscribeSuitOn, suitAt, suitOn, tendSuit } from "./suitsHere";
 import { missingOf } from "./suit";
-import { setSuitless, tendAirlock } from "./airlockHere";
+import { setOutside, setSuitless, tendAirlock } from "./airlockHere";
 import { isWalkTick, ownWalk, readWalkTick, walkTick } from "./walkTick";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
@@ -8055,15 +8055,20 @@ function othersInSuits(): Map<string, { lane: string; name: string }> {
   return found;
 }
 /** 🚪 Who of the others here has no whole suit on, by name. (Several may sit behind one name, and one that says nothing about itself has none.) */
-setSuitless(() => {
+setSuitless(() => namesOf((lane) => {
+  const suit = peerDress.get(lane)?.suit;
+  return !suit || missingOf(suitAt(suit)).length > 0;
+}));
+/** 📺 …and who of them is outside, for the screens of the hatch. */
+setOutside(() => namesOf((lane) => world?.isPeerOutside(`peer-${lane}`) === true));
+function namesOf(are: (lane: string) => boolean): string[] {
   const names = new Set<string>();
   for (const raw of (yjsSync?.doc.getMap("players").values() ?? []) as Iterable<Partial<PlayerEntry> | undefined>) {
-    if (!raw?.lane || raw.lane === myTickLane || !world?.isPeerAround(`peer-${raw.lane}`)) continue;
-    const suit = peerDress.get(raw.lane)?.suit;
-    if (!suit || missingOf(suitAt(suit)).length > 0) names.add(String(raw.name || "Somebody").slice(0, PLAYER_NAME_MAX_LENGTH));
+    if (!raw?.lane || raw.lane === myTickLane || !world?.isPeerAround(`peer-${raw.lane}`) || !are(raw.lane)) continue;
+    names.add(String(raw.name || "Somebody").slice(0, PLAYER_NAME_MAX_LENGTH));
   }
   return [...names];
-});
+}
 /** Once a second: is it still theirs? */
 function tendOwnSuit(): void {
   const others = suitOn() ? new Map([...othersInSuits()].map(([stand, { lane }]) => [stand, lane])) : new Map<string, string>();

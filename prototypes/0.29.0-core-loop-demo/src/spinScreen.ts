@@ -11,6 +11,7 @@
  */
 
 import { INK, SCREEN_H, SCREEN_W, paintFrame } from './machineScreen';
+import { buttonAt, nextButton, paintButton, type ScreenButton, type Way } from './screenButtons';
 import { SPOOL_MS, isReady, partSpun } from './spinning';
 import type { SpinnerState } from './spinnerState';
 import { COTTON_YARNS, MOST_SPOOLS, STRETCHY_YARNS, STUFFS, cssOf, fitsIn, has, isGas, mixKey, spoolsOf, spun, yarnInfo, yarnLook, type Recipe, type Stuff, type YarnKind } from './yarn';
@@ -45,18 +46,7 @@ export interface SpinView {
   flash: string | null;
 }
 
-export interface SpinButton {
-  act: SpinAct;
-  label: string;
-  /** Can it be pressed? */
-  live: boolean;
-  /** It is the one that is chosen. */
-  on?: boolean;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+export type SpinButton = ScreenButton<SpinAct>;
 
 const PAD = 16;
 const WIDE = SCREEN_W - 2 * PAD;
@@ -118,23 +108,9 @@ export function spinButtons(view: SpinView): SpinButton[] {
   ];
 }
 
-/** The button at a point of the screen, whether it can be pressed or not, or null. */
-export const spinButtonAt = (buttons: readonly SpinButton[], x: number, y: number): SpinButton | null =>
-  buttons.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) ?? null;
-
-/** An arrow key between the buttons that can be pressed: the nearest one that way. */
-export function spinNav(buttons: readonly SpinButton[], from: SpinAct | null, key: 'left' | 'right' | 'up' | 'down'): SpinAct | null {
-  const live = buttons.filter((b) => b.live);
-  const here = live.find((b) => b.act === from);
-  if (!here) return (live.find((b) => b.act === 'spin' || b.act === 'all') ?? live[0])?.act ?? null;
-  const middle = (b: SpinButton): [number, number] => [b.x + b.w / 2, b.y + b.h / 2];
-  const [x, y] = middle(here);
-  const upright = key === 'up' || key === 'down';
-  const ahead = (b: SpinButton): number => { const [bx, by] = middle(b); return { left: x - bx, right: bx - x, up: y - by, down: by - y }[key]; };
-  const aside = (b: SpinButton): number => { const [bx, by] = middle(b); return Math.abs(upright ? bx - x : by - y); };
-  const there = live.filter((b) => ahead(b) > 4 && (upright || aside(b) < 20)).sort((a, b) => ahead(a) + 0.4 * aside(a) - ahead(b) - 0.4 * aside(b));
-  return (there[0] ?? here).act;
-}
+export const spinButtonAt = (buttons: readonly SpinButton[], x: number, y: number): SpinButton | null => buttonAt(buttons, x, y);
+/** An arrow key between them: the nearest one that way, and at first the one that goes on. */
+export const spinNav = (buttons: readonly SpinButton[], from: SpinAct | null, key: Way): SpinAct | null => nextButton(buttons, from, key, (act) => act === 'spin' || act === 'all');
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
@@ -221,20 +197,6 @@ function twoLines(c2d: CanvasRenderingContext2D, text: string, x: number, y: num
   }
   const seen = lines.length > 3 ? [...lines.slice(0, 2), `${lines[2]}…`] : lines;
   seen.forEach((line, i) => c2d.fillText(line, x, y + (i - (seen.length - 1) / 2) * 14, w));
-}
-
-function paintButton(c2d: CanvasRenderingContext2D, b: SpinButton, { hover, focus }: Pick<SpinView, 'hover' | 'focus'>, text: number): void {
-  const lit = b.live && (hover === b.act || focus === b.act);
-  c2d.fillStyle = b.on ? 'rgba(123,228,149,0.2)' : b.live ? (lit ? 'rgba(255,180,84,0.42)' : 'rgba(255,180,84,0.14)') : 'rgba(255,255,255,0.03)';
-  c2d.fillRect(b.x, b.y, b.w, b.h);
-  c2d.lineWidth = focus === b.act && b.live ? 4 : 2;
-  c2d.strokeStyle = b.on ? INK.good : b.live ? INK.amber : INK.faint;
-  c2d.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-  if (text === 0) return;
-  c2d.textAlign = 'center';
-  c2d.fillStyle = b.live ? INK.bright : INK.faint;
-  c2d.font = `bold ${text}px monospace`;
-  c2d.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.w - 8);
 }
 
 function line(c2d: CanvasRenderingContext2D, text: string, y: number, font: string, color: string = INK.bright): void {
