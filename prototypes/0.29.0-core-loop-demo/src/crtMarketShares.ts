@@ -9,6 +9,9 @@
  * Which company they are of is in the company's own book. Until the player's game has that, they can have it looked up
  * here, and nothing can be bought.
  *
+ * Whoever sells some can have them shown OUTSIDE THE GAME as well (crtMarketOutside.ts), and what is for sale there is
+ * among the others here.
+ *
  * Pinned by crtMarketShares.test.ts.
  */
 
@@ -17,6 +20,7 @@ import { SHARES, managerOf, type Company } from './companyBook';
 import { companyBook, dayWords, lookedFor } from './companyBooks';
 import type { Done, Move } from './companyMoves';
 import { UNITS } from './companyOnChia';
+import { splashWords, toldWords } from './crtMarketOutside';
 import { button, choiceOf, el, factsOf, line, listOf, numberField, write, type Page } from './crtMarketParts';
 import { chartIcon, salesPart } from './crtMarketPrices';
 import { blockButton, whoWords, type Shown } from './crtMarketWho';
@@ -29,10 +33,11 @@ import { spotIn } from './marketWay';
 import { coinsOf, mojosIn, paysOn } from './pay';
 import type { SaleSeen } from './shares';
 import {
-  SELL_DAYS, buy, choiceWords, dealKey, deals, forgetDeal, isElsewhere, isFirst, lookForOwn, lookInto, lookUpBook, pastSales, sell, sharesNow, sharesStock, standing, takeBack, whyNone,
-  whyNotBuy,
+  SELL_DAYS, buy, canGo, choiceWords, dealKey, deals, forgetDeal, hideOutside, isElsewhere, isFirst, lookForOwn, lookInto, lookUpBook, pastSales, sell, sharesNow, sharesStock, showOutside,
+  standing, takeBack, whyNone, whyNotBuy,
   type Deal, type Standing, type Stock,
 } from './sharesHere';
+import { shownOutside, splashNow } from './sharesOutside';
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
@@ -78,8 +83,8 @@ export function sellerWords(seller: Seller): string {
 /** The line for all of them among the goods, or null where there are none. */
 export function sharesLine(): { much: string; sub: string } | null {
   const all = sharesNow();
+  lookInto(all); // (their node may have to look at something first, before there is anything to see)
   if (!all.length) return isElsewhere() ? { much: 'SOME FOR SALE', sub: "ON CHIA'S TEST NETWORK" } : null;
-  lookInto(all);
   const companies = sellersOf(all).length;
   return { much: `${all.reduce((sum, { left }) => sum + left, 0).toLocaleString('en-US')} FOR SALE`, sub: `OF ${companies === 1 ? 'ONE COMPANY' : `${companies} COMPANIES`} · YOU CAN BUY THEM FROM ANYWHERE` };
 }
@@ -88,9 +93,6 @@ const STATES: Record<Deal['k'], Record<Standing, string>> = {
   sells: { open: 'OPEN', way: 'ON ITS WAY', done: 'SOLD', back: 'TAKEN BACK', ended: 'ENDED', rest: 'TIME IS UP', lost: '' },
   buys: { open: '', way: 'ON ITS WAY', done: 'YOURS', back: '', ended: '', rest: '', lost: 'NOT YOURS' },
 };
-/** Can somebody buy these of the player's just now? (Their node says for some minutes after the end that they are still
- *  open: somebody may have paid at the last moment.) */
-const canGo = (deal: Deal, now: number): boolean => deal.k === 'sells' && standing(deal, now) === 'open' && deal.until > now;
 const canTakeBack = (deal: Deal, now: number): boolean => canGo(deal, now) || standing(deal, now) === 'rest';
 /** Does it look as if somebody else had been faster than the player, or the seller? */
 const isLate = ({ k, word, moving, got }: Deal): boolean => k === 'buys' && (word === 'landing' || (word === 'back' && moving === true)) && !got;
@@ -130,7 +132,7 @@ export function dealSays(deal: Deal, now = Date.now()): string {
 
 /** A button for something that the player's node is asked about first, and then the player: what it says, and the button
  *  that is a yes by then. */
-function asker(words: string, yes: string, begin: () => Promise<Move>, { refresh, done }: { refresh: () => void; done?: (what: Done) => void }): Shown & { say: HTMLDivElement; forget(): void } {
+function asker(words: string, yes: string, begin: () => Promise<Move>, { refresh, done }: { refresh: () => void; done?: (what: Done) => void }): Shown & { say: HTMLDivElement; isAsking(): boolean; forget(): void } {
   let [doing, sure, says]: [string, (() => Promise<Done>) | null, string] = ['', null, ''];
   let visit = 0;
   const run = async (step: () => Promise<Move>, what: string): Promise<void> => {
@@ -146,11 +148,12 @@ function asker(words: string, yes: string, begin: () => Promise<Move>, { refresh
       if (move.isDone) done?.(move);
     }
     refresh();
+    if (sure) box.scrollIntoView({ block: 'nearest' }); // (on a small screen the question pushes it off the end)
   };
   const box = button(words, () => void (sure ? run(sure, 'ONE MOMENT...') : run(begin, 'ASKING YOUR NODE...')));
   const say = el('div', 'crtk-say');
   return {
-    box, say,
+    box, say, isAsking: () => sure !== null || doing !== '',
     forget() {
       visit += 1;
       [doing, sure, says] = ['', null, ''];
@@ -172,8 +175,8 @@ const isLinked = (): boolean => boardState() === 'live';
 const noneWords = (sold = 'NOBODY SELLS SHARES NOW.'): string =>
   (!paysOn() ? `SHARES ARE ON CHIA'S TEST NETWORK, AND YOUR NODE IS NOT.${isElsewhere() ? ' SOMEBODY SELLS SOME THERE.' : ''}` : isLinked() ? sold : '');
 
-/** The companies. */
-export function sellersPage({ open, back }: { open: (key: string) => void; back: () => void }): Page {
+/** The companies. `outside`: see how it is with those outside of the game. */
+export function sellersPage({ open, back, outside }: { open: (key: string) => void; back: () => void; outside: () => void }): Page {
   const list = listOf(sellerKey, (seller: Seller) => {
     const [name, much, sub] = [el('b'), el('span'), el('span', 'sub')];
     const box = button('', () => open(sellerKey(seller)), 'crtk-item');
@@ -189,7 +192,7 @@ export function sellersPage({ open, back }: { open: (key: string) => void; back:
   });
   const none = el('div', 'crtk-line');
   const box = el('div', 'crtk');
-  box.append(line(button('◂ BACK', back), el('span', 'crtk-head', 'SHARES OF COMPANIES')), list.box, none);
+  box.append(line(button('◂ BACK', back), el('span', 'crtk-head', 'SHARES OF COMPANIES')), list.box, none, line(button('OUTSIDE THE GAME', outside)));
   return {
     box,
     show() {
@@ -200,6 +203,9 @@ export function sellersPage({ open, back }: { open: (key: string) => void; back:
     },
   };
 }
+
+/** Who sells these. */
+const sellerOf = ({ who, name, isOutside }: ForSale): string => (isOutside ? 'SOMEBODY OUTSIDE THE GAME' : who === getIdentityPub() ? 'YOU' : whoWords(who, name));
 
 /** Whose they are, as its book has it. */
 export function companyFacts(company: Company, now = Date.now()): [string, string][] {
@@ -255,7 +261,7 @@ export function sellerPage(key: string, { open, back, refresh, past }: { open: (
         write(deal, leftWordsOf(one));
         write(each, eachWords(one));
         write(sub, [
-          one.who === getIdentityPub() ? 'YOURS' : one.name.toUpperCase(), leftWords(one.until, Date.now()), isInParts(one) ? partsWords(one) : '', one.isRead ? '' : 'YOUR NODE READS IT...',
+          one.isOutside ? 'OUTSIDE THE GAME' : one.who === getIdentityPub() ? 'YOURS' : one.name.toUpperCase(), leftWords(one.until, Date.now()), isInParts(one) ? partsWords(one) : '', one.isRead ? '' : 'YOUR NODE READS IT...',
         ].filter(Boolean).join(' · '));
       },
     };
@@ -328,10 +334,10 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
       write(head, of ? leftWordsOf(of) : 'NOT FOR SALE ANY MORE');
       facts.box.hidden = !of;
       if (of) {
-        const { company, code, who, name, until } = of;
+        const { company, code, until } = of;
         facts.show([
           ['EACH', eachWords(of).replace(/ EACH$/, '')], ['PARTS', partsWords(of)], ['COMPANY', titleWords({ company, code })],
-          ['SELLER', who === getIdentityPub() ? 'YOU' : whoWords(who, name)], ['UP FOR', leftWords(until, now)],
+          ['SELLER', sellerOf(of)], ['UP FOR', leftWords(until, now)],
         ]);
       }
       write(how, howToBuy(of, sale !== undefined, deal, now, ours.reduce((sum, { shares, got }) => sum + (got ? shares : 0), 0)));
@@ -343,7 +349,7 @@ export function salePage(text: string, { back, refresh, mine }: { back: () => vo
       }
       buying.box.hidden = !canGet;
       toMine.hidden = !isTheirs && (!deal || standing(deal, now) === 'lost');
-      block.box.hidden = !toMine.hidden || !of;
+      block.box.hidden = !toMine.hidden || !of || of.isOutside === true;
       buying.show();
       buying.box.disabled ||= !isFine;
       comes.hidden ||= !buying.say.hidden;
@@ -422,8 +428,10 @@ export interface SharesDraft {
   inParts: boolean;
   least: string;
   days: number;
+  /** Are they shown outside of the game as well? */
+  outside: boolean;
 }
-export const newSharesDraft = (): SharesDraft => ({ co: '', shares: '', each: '', inParts: false, least: '', days: 3 });
+export const newSharesDraft = (): SharesDraft => ({ co: '', shares: '', each: '', inParts: false, least: '', days: 3, outside: false });
 const wholeOf = (text: string): number => (/^\s*\d{1,3}\s*$/.test(text) ? Number(text) : 0);
 /** (A buyer takes one at least, unless the seller says more.) */
 const leastOf = ({ inParts, least }: SharesDraft): number | undefined => (!inParts ? undefined : least.trim() === '' ? 1 : wholeOf(least));
@@ -445,10 +453,11 @@ export function draftWords(draft: SharesDraft, stock: readonly Stock[]): { say: 
   return { say: `${saleWords({ shares: n, price: n * mojos })}, WHICH IS ${coins(mojos)} EACH.${least === undefined ? '' : ` ${partsWords({ left: n, least })}.`}`, isFine: true };
 }
 
-/** The part of SELL that is about shares. `draft`: what is filled in; `done`: they are up. */
-export function sellSharesPart(draft: SharesDraft, { refresh, done, past }: { refresh: () => void; done: () => void; past: (of: Shares) => void }): Page {
+/** The part of SELL that is about shares. `draft`: what is filled in; `done`: they are up; `outside`: see how it is with
+ *  those outside of the game. */
+export function sellSharesPart(draft: SharesDraft, { refresh, done, past, outside }: { refresh: () => void; done: () => void; past: (of: Shares) => void; outside: () => void }): Page {
   const [looks, fields] = [el('div', 'crtk-line'), el('div', 'crtk')];
-  const selling = asker('LIST THEM', 'YES, SELL THEM', () => sell(draft.co, Number(draft.shares), mojosIn(draft.each) ?? 0, draft.days, leastOf(draft)), { refresh, done });
+  const selling = asker('LIST THEM', 'YES, SELL THEM', () => sell(draft.co, Number(draft.shares), mojosIn(draft.each) ?? 0, draft.days, leastOf(draft), draft.outside), { refresh, done });
   const pick = listOf(({ company }: Stock) => company.id, (made: Stock) => {
     const b = button('', () => {
       draft.co = made.company.id;
@@ -479,10 +488,11 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done, past }: { re
   ];
   const parts = choiceOf([true, false], (inParts) => (inParts ? 'ALSO IN PARTS' : 'ONLY ALL AT ONCE'), () => draft.inParts, (inParts) => fill({ inParts }));
   const days = choiceOf(SELL_DAYS, (n) => `${n} DAY${n === 1 ? '' : 'S'}`, () => draft.days, (days) => fill({ days }));
-  const [name, say, atLeast] = [el('div', 'crtk-line'), el('div', 'crtk-say'), line(least.label, least.input)];
-  fields.append(name, line(many.label, many.input), line(each.label, each.input, prices), parts.box, atLeast, days.box, say, selling.say, line(selling.box));
+  const where = choiceOf([false, true], (is) => (is ? 'SHOW OUTSIDE THE GAME' : 'ONLY IN THE GAME'), () => draft.outside, (is) => fill({ outside: is }));
+  const [name, say, atLeast, splash] = [el('div', 'crtk-line'), el('div', 'crtk-say'), line(least.label, least.input), el('div', 'crtk-line')];
+  fields.append(name, line(many.label, many.input), line(each.label, each.input, prices), parts.box, atLeast, days.box, where.box, splash, say, selling.say, line(selling.box));
   const box = el('div', 'crtk');
-  box.append(looks, pick.box, fields);
+  box.append(looks, pick.box, fields, line(button('HOW SELLING OUTSIDE THE GAME WORKS', outside)));
   return {
     box,
     show() {
@@ -493,8 +503,10 @@ export function sellSharesPart(draft: SharesDraft, { refresh, done, past }: { re
       of = stock?.find(({ company }) => company.id === draft.co);
       fields.hidden = !of;
       write(name, of ? `OF ${of.company.name.toUpperCase()}:` : '');
-      for (const one of [many, each, least, parts, days]) one.show();
+      for (const one of [many, each, least, parts, days, where]) one.show();
       atLeast.hidden = !draft.inParts;
+      splash.hidden = !draft.outside;
+      if (of && draft.outside) write(splash, splashWords(splashNow()));
       const { say: words, isFine } = draftWords(draft, stock ?? []);
       selling.show();
       write(say, words);
@@ -516,8 +528,13 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
       forgetDeal(dealKey(deal));
       refresh();
     });
+    const showing = asker('SHOW OUTSIDE THE GAME', 'YES, SHOW THEM', () => showOutside(deal), { refresh });
+    const hide = button('NO LONGER SHOW OUTSIDE', () => {
+      hideOutside(deal);
+      refresh();
+    });
     const row = el('div', 'crtk-item');
-    row.append(what, how, sub, taking.say, line(taking.box, off));
+    row.append(what, how, sub, taking.say, showing.say, line(taking.box, showing.box, hide, off));
     return {
       box: row,
       show(one) {
@@ -525,10 +542,18 @@ export function dealsPart({ refresh }: { refresh: () => void }): { box: HTMLElem
         const now = Date.now();
         write(what, `${one.k === 'buys' ? 'BOUGHT: ' : ''}${saleWords(one)}`);
         write(how, stateWords(one, now));
-        write(sub, `${titleWords(one)} · ${dealSays(one, now)}`);
+        // (Taking them back can have come to nothing. Then they are no longer shown to anybody, until that works.)
+        const canShow = canGo(one, now) && !one.back;
+        const isShown = canShow && one.outside === true;
+        if (isShown) splashNow(now); // (so that it is no old word)
+        write(sub, `${titleWords(one)} · ${dealSays(one, now)}${isShown ? ` · ${toldWords(shownOutside(one.text), now)}` : ''}`);
         if (!canTakeBack(one, now)) taking.forget(); // (the line above says what comes of it)
-        taking.show();
-        taking.box.hidden = !canTakeBack(one, now);
+        if (!canShow || isShown) showing.forget();
+        for (const button of [taking, showing]) button.show();
+        // (One question at a time.)
+        taking.box.hidden = !canTakeBack(one, now) || showing.isAsking();
+        showing.box.hidden = !canShow || isShown || taking.isAsking();
+        hide.hidden = !isShown || taking.isAsking();
         off.hidden = one.over === undefined;
       },
     };

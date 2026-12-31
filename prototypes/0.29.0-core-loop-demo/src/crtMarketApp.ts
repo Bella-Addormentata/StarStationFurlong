@@ -33,6 +33,7 @@ import {
 } from './marketList';
 import { homePage, homeRows, homesInOrder, homesPage } from './crtMarketHomes';
 import { jobPage, jobsPage } from './crtMarketJobs';
+import { outsidePage } from './crtMarketOutside';
 import { button, choiceOf, el, factsOf, line, listOf, numberField, stepper, write, type Page } from './crtMarketParts';
 import { PRICES_CSS, chartIcon, pricesPage } from './crtMarketPrices';
 import { dealsPart, newSharesDraft, salePage, sellSharesPart, sellerPage, sellersPage, sharesLine, sharesPastPage, type Shares } from './crtMarketShares';
@@ -154,7 +155,10 @@ button.crtk-item:hover, button.crtk-item:focus-visible { background: ${AMBER.dim
 .crtk-facts span:nth-child(odd) { color: ${AMBER.mid}; }
 .crtk input { font: inherit; width: 6em; padding: 4px 7px; color: ${AMBER.white}; background: rgba(0,0,0,0.35); border: 2px solid ${AMBER.mid}; text-shadow: inherit; }
 .crtk input:focus { border-color: ${AMBER.white}; outline: none; }
+.crtk input.wide { flex: 1; min-width: 10em; }
 .crtk-say { color: ${AMBER.white}; line-height: 1.35; }
+/* (What is typed or copied somewhere else, as it stands.) */
+.crtk-code { color: ${AMBER.white}; line-height: 1.35; padding-left: 9px; border-left: 2px solid ${AMBER.mid}; overflow-wrap: anywhere; user-select: text; }
 ${PRICES_CSS}`;
 
 function ensureStyles(): void {
@@ -240,8 +244,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   /** 📜 On GOODS: the companies whose shares are for sale, or one of them, by its key, or some shares of that, by what
    *  their seller signed. */
   let shares: { of: string | null; open: string | null } | null = null;
-  /** 📜 The shares whose past prices are up, and the page that they were opened from. */
-  let sharesPast: { from: () => Page } | null = null;
+  /** A page about shares that was opened from another one, and that one: 📈 what they went for so far, or 📣 how it is with
+   *  those outside of the game. */
+  let over: { from: () => Page } | null = null;
   /** The good whose past prices are up, in what, and the page that they were opened from. */
   let prices: { good: GoodKind; against: GoodKind | null; from: () => Page } | null = null;
   let draft = newDraft();
@@ -261,7 +266,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     if (had) (body.querySelector<HTMLElement>('button:not([disabled])') ?? wrap).focus({ preventScroll: true });
   };
   const go = (id: PageId): void => {
-    [at, good, open, prices, job, homes, shares, sharesPast] = [id, null, null, null, null, null, null, null];
+    [at, good, open, prices, job, homes, shares, over] = [id, null, null, null, null, null, null, null];
     if (id !== 'mine') said = '';
     turn({ goods: goodsPage, jobs: allJobs, sell: sellPage, mine: minePage }[id]);
   };
@@ -283,7 +288,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
 
   /** 📜 The companies whose shares are for sale, then what is for sale of one, then some of that. */
   const allSellers = (): Page => sellersPage({
-    back, open: (key) => {
+    back, outside: () => outside(allSellers), open: (key) => {
       shares = { of: key, open: null };
       turn(oneSeller);
     },
@@ -296,8 +301,13 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   });
   /** 📈 What shares of a company went for so far. */
   const pastOf = (of: Shares, from: () => Page): void => {
-    sharesPast = { from };
+    over = { from };
     turn(() => sharesPastPage(of, { back, refresh }));
+  };
+  /** 📣 How to sell and buy shares outside of the game. */
+  const outside = (from: () => Page): void => {
+    over = { from };
+    turn(() => outsidePage({ back, refresh }));
   };
 
   /** The little chart icon: what this good went for so far, in that one, or in whichever it went for the most
@@ -539,7 +549,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
     });
     if (ofShares && !draft.changes) {
       const part = sellSharesPart(sharesDraft, {
-        refresh, past: (of) => pastOf(of, sellPage), done: () => {
+        refresh, past: (of) => pastOf(of, sellPage), outside: () => outside(sellPage), done: () => {
           [ofShares, sharesDraft] = [false, newSharesDraft()];
           if (at !== 'sell') return; // (They look at something else by now.)
           said = boardState() === 'live' ? '' : 'THEY GO UP AS SOON AS THE BOARD IS THERE.';
@@ -679,9 +689,9 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
       const { from } = prices;
       prices = null;
       turn(from);
-    } else if (sharesPast) {
-      const { from } = sharesPast;
-      sharesPast = null;
+    } else if (over) {
+      const { from } = over;
+      over = null;
       turn(from);
     } else if (shares?.open) {
       shares = { of: shares.of, open: null };
@@ -731,7 +741,7 @@ export function mountCrtMarket(host: HTMLElement, deps: CrtMarketDeps): CrtMarke
   return {
     escape() {
       if (at === 'goods' && good === null && !prices && !homes && !shares) return false;
-      if (at !== 'goods' && !prices && !job && !sharesPast) {
+      if (at !== 'goods' && !prices && !job && !over) {
         draft = newDraft();
         [ofShares, sharesDraft] = [false, newSharesDraft()];
         go('goods');

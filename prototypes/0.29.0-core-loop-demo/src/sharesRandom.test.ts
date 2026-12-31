@@ -1,7 +1,8 @@
 // Random stories of four players who sell each other shares of a company on the market's board, all at once or in parts, buy
-// some, and take some back. Meanwhile a node gives no answer now and then, something that was sent never arrives, blocks of
-// Chia are undone, a page is loaded again, days go by, and somebody loses their computer. In the end each player's list,
-// their news, their wallet and what they see for sale have to say what is so on the chain.
+// some, and take some back. Some of it they show outside of the game as well, and there is somebody who doesn't play and buys
+// and sells some there. Meanwhile a node gives no answer now and then, something that was sent never arrives, blocks of
+// Chia are undone, a page is loaded again, Splash programs come and go, days go by, and somebody loses their computer. In the
+// end each player's list, their news, their wallet and what they see for sale have to say what is so on the chain.
 //
 // SHARES_RUNS=500 for more of them, SHARES_FROM=500 for others, SHARES_SEED=17 for one alone. One that comes out wrong is told.
 
@@ -12,7 +13,7 @@ import type { Signed } from './market';
 import { canBuy, type ForSale } from './marketShares';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import type { Deal, Standing } from './sharesHere';
-import { SharesChain, homeOf, isApart, leftOf } from './sharesTestKit';
+import { SharesChain, homeOf, isApart, leftOf, type Offered } from './sharesTestKit';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.SHARES_RUNS ?? 24);
@@ -84,6 +85,8 @@ class Story {
   readonly news = new Map<Member, string[]>();
   /** What a new computer can find again of what was sold at the old one, by the ids of the offers. */
   readonly rests = new Map<Member, Set<string>>();
+  /** What somebody wanted to be shown outside of the game. */
+  private readonly shown = new Set<string>();
   /** What the player at each computer is looking at. */
   private readonly looks = new Map<Member, { market: boolean; mine: boolean; wallet: boolean }>();
   private readonly told: string[] = [];
@@ -99,6 +102,8 @@ class Story {
       if (WALLETS[i]) this.sits(one, WALLETS[i]);
     }
     for (const one of computers) for (const key of [...one.game.entries.keys()]) one.game.entries.delete(key);
+    // Ann sent some to a friend who doesn't play.
+    if (this.often(0.6)) this.chain.move(asset, 'Ann', 'Zed', 1_000 * (1 + this.under(15)));
   }
   private sits(one: Member, wallet: string): void {
     this.at.set(wallet, one);
@@ -109,6 +114,7 @@ class Story {
       offers.setOffersLane(this.chain.trades(wallet));
       books.lookFor(co);
     });
+    if (this.often(0.6)) this.chain.splashes.set(wallet, { port: 4000, peers: 1 });
   }
 
   log(...what: unknown[]): void {
@@ -186,16 +192,63 @@ class Story {
     if (free < 1) return;
     const shares = 1 + this.under(Math.min(free, 25));
     const least = shares > 1 && this.often(0.7) ? 1 + this.under(Math.floor(shares / 2)) : undefined;
-    const [each, days] = [this.one([EACH, 1_300_000_000, 7 * EACH]), this.one([1, 1, 3])];
-    await this.does(wallet, `sells ${shares}${least ? `, ${least} at least` : ''}`, 'make', (market) => market.sell(co, shares, each, days, least));
+    const [each, days, outside] = [this.one([EACH, 1_300_000_000, 7 * EACH]), this.one([1, 1, 3]), this.often(0.4)];
+    await this.does(wallet, `sells ${shares}${least ? `, ${least} at least` : ''}${outside ? ', outside as well' : ''}`, 'make', (market) => market.sell(co, shares, each, days, least, outside));
+    this.wants(wallet);
+  }
+  /** What they want to be shown outside is on their list, from the moment they say so. */
+  private wants(wallet: string): void {
+    for (const { outside, text } of this.at.get(wallet)!.as(({ market }) => market.deals())) if (outside) this.shown.add(text);
+  }
+  /** They have one of theirs shown outside, or no longer. */
+  private async show(wallet: string): Promise<void> {
+    const one = this.at.get(wallet)!;
+    const deal = this.one(one.as(({ market }) => market.standingNow()));
+    if (!deal) return;
+    if (deal.outside) one.as(({ market }) => market.hideOutside(deal));
+    else {
+      const move = await one.as(({ market }) => market.showOutside(deal));
+      if ('go' in move) await one.as(move.go);
+    }
+    this.log(`${wallet} ${deal.outside ? 'no longer shows' : 'shows'} ${deal.shares} outside`);
+    note(deal.outside ? 'hides' : 'shows');
+    this.wants(wallet);
+  }
+  /** Their Splash program starts, ends, or finds others. */
+  private splash(wallet: string): void {
+    const is = this.one([null, { port: 4000, peers: 0 }, { port: 4000 }, { port: 4000, peers: 1 }]);
+    if (is) this.chain.splashes.set(wallet, is);
+    else this.chain.splashes.delete(wallet);
+    this.log(`${wallet}'s Splash program: ${is ? `${is.peers ?? '?'} others` : 'none'}`);
+  }
+  /** Somebody who doesn't play has some of what they bought for sale outside, tells of it again, or takes it back. */
+  private zed(): void {
+    const { chain } = this;
+    const own = [...chain.offers.values()].filter((one) => one.wallet === 'Zed' && leftOf(one) > 0 && one.back === undefined);
+    const [free, dice] = [this.freeOf('Zed'), this.under(3)];
+    if (dice === 0 && own.length) {
+      const { text } = this.one(own);
+      this.log(`Zed takes some back: ${chain.trade('Zed', { op: 'back', text, fee: 1e9 }).ok ? 'on their way' : 'too late'}`);
+      note('zed takes back');
+    } else if (dice === 1 || free < 1) for (const { text } of own) chain.tell(text);
+    else {
+      const [shares, odd] = [1 + this.under(free), this.often(0.1) ? 500 : 0];
+      const least = shares > 1 && this.often(0.5) ? 1 + this.under(Math.floor(shares / 2)) : undefined;
+      const ends = this.often(0.5) ? Infinity : Math.floor(Date.now() / 1000) + this.under(2 * 24 * 60 * 60);
+      chain.sellOutside('Zed', asset, shares * 1000 - odd, shares * EACH, { ends, ...(least && { least: least * 1000 }) });
+      this.log(`Zed sells ${shares - odd / 1000}${least ? `, ${least} at least` : ''}, outside`);
+      note('zed sells');
+    }
   }
   private async buy(wallet: string): Promise<void> {
     const one = this.at.get(wallet)!;
     const sales = this.sales(one);
     if (!sales.length) return;
     const sale = this.one(sales);
+    await skip(1); // (nobody buys two in the same moment)
     const some = this.one(Array.from({ length: Math.ceil(sale.left) }, (_, i) => Math.min(i + 1, sale.left)).filter((n) => canBuy(n, sale)));
-    const said = await this.does(wallet, `buys ${some} of ${sale.left}`, 'take', (market) => market.buy(sale, some));
+    const said = await this.does(wallet, `buys ${some} of ${sale.left}${sale.isOutside ? ' from outside' : ''}`, 'take', (market) => market.buy(sale, some));
+    if (sale.isOutside && said.includes('on their way')) note('buys outside');
     // What it says of MINE is there.
     if (said.includes('under MINE')) expect(one.as(({ market }) => market.standingNow().map(({ text }) => this.chain.offerOf(text)!.id)), `${this}`).toContain(this.chain.offerOf(sale.text)!.id);
   }
@@ -230,8 +283,12 @@ class Story {
     await this.live(5);
   }
 
+  /** The chain knows its coins from then on. (What it knows nothing of a day after its end is gone for good for the page: a
+   *  test network began anew. No node asks one that is so far behind.) */
+  private isLate = (text: string, ms = 0): boolean => this.chain.offerOf(text)!.ends * 1000 + DAY <= Date.now() + ms + 3 * HOUR;
+
   async step(): Promise<void> {
-    const [wallet, dice] = [this.one(WALLETS), this.under(100)];
+    const [wallet, dice] = [this.one(WALLETS), this.under(112)];
     if (dice < 14) await this.sell(wallet);
     else if (dice < 40) await this.buy(wallet);
     else if (dice < 47) await this.takeBack(wallet);
@@ -257,7 +314,7 @@ class Story {
     } else if (dice < 87) {
       const text = this.one([...this.chain.offers.keys()]);
       if (text && this.chain.unknown.size < 2) {
-        const nothing = this.one([null, 'unknown' as const]);
+        const nothing = this.one([null, this.isLate(text) ? null : ('unknown' as const)]);
         this.log(nothing ? "the chain doesn't know the coins of one of them" : 'the chain gives no answer about one of them');
         this.chain.unknown.set(text, nothing);
         note(nothing ?? 'unanswered');
@@ -274,9 +331,13 @@ class Story {
         this.log(`${wallet} sends ${shares} to ${to}: ${done.ok ? 'on their way' : done.error}`);
         if (done.ok) note('sends');
       }
-    } else {
+    } else if (dice < 96) this.zed();
+    else if (dice < 100) await this.show(wallet);
+    else if (dice < 104) this.splash(wallet);
+    else {
       const ms = this.often(0.7) ? this.under(HOUR) : this.under(DAY);
       this.log(`${(ms / HOUR).toFixed(1)} h go by`);
+      for (const [text, nothing] of this.chain.unknown) if (nothing && this.isLate(text, ms)) this.chain.unknown.delete(text);
       if (this.often(0.5)) this.chain.block();
       await skip(ms);
       if (this.often(0.5)) this.chain.block(7);
@@ -293,6 +354,8 @@ class Story {
       this.chain.block(4);
       await skip(minutes * MINUTE);
       await this.live(minutes > 1 ? 30 : 5);
+      // (Whoever sells something outside tells of it again and again.)
+      if (minutes === 5) for (const { wallet, text } of this.chain.offers.values()) if (wallet === 'Zed') this.chain.tell(text);
     }
   }
 
@@ -349,11 +412,24 @@ class Story {
       expect((stock?.[0]?.units ?? 0) >= 1000 ? stock![0].units : 0, because(`${wallet} has`)).toBe(chain.held(asset, homeOf(wallet)) >= 1000 ? chain.held(asset, homeOf(wallet)) : 0);
       // What they see for sale is what can be bought, each once.
       const listed = new Set(([...one.game.entries.values()] as (Signed & { shares?: { text: string } })[]).flatMap(({ shares: is }) => (is ? [idOf(is.text)] : [])));
-      const open = all.filter((offer) => leftOf(offer) >= (offer.least ?? 1) && offer.back === undefined && offer.ends * 1000 > now + 3 * MINUTE && listed.has(offer.id));
+      // (…also if it is only outside of the game, where they hear of that, and somebody there may have sold parts of a share.)
+      const heard = new Set(chain.heardBy(wallet).map(idOf));
+      const isThere = ({ id, wallet: by, give }: Offered): boolean => listed.has(id) || (heard.has(id) && by !== wallet && give.amount % 1000 === 0);
+      const open = all.filter((offer) => leftOf(offer) >= (offer.least ?? 1) && offer.back === undefined && offer.ends * 1000 > now + 3 * MINUTE && isThere(offer));
       const seen = this.sales(one).filter(({ until }) => until > now + 3 * MINUTE);
       expect(seen.map(({ text, left }) => `${idOf(text)} ${left}`).sort(), because(`${wallet} sees`)).toEqual(open.map((offer) => `${offer.id} ${leftOf(offer) / 1000}`).sort());
       // …and what they have for sale is there, unless they wanted it back.
       for (const { deal, how } of sells) if (how === 'open' && !deal.back && deal.until > now + 3 * MINUTE && left(deal) >= (deal.least ?? 1)) expect([...listed], because(`${wallet} has ${deal.shares} for sale`)).toContain(idOf(deal.text));
+    }
+    // Nothing went out that nobody wanted to be shown there, and all of the other things did.
+    const told = new Set(chain.outside);
+    for (const text of told) if (chain.offers.get(text)?.wallet !== 'Zed') expect([...this.shown], because('told outside')).toContain(text);
+    for (const [wallet, one] of at) {
+      if (!(chain.splashes.get(wallet)?.peers ?? 1) || !chain.splashes.has(wallet)) continue;
+      for (const deal of one.as(({ market }) => market.standingNow().filter((is) => is.outside && !is.back && market.canGo(is, now)))) {
+        expect([...told], because(`${wallet} shows ${deal.shares} outside`)).toContain(deal.text);
+        note('shown outside');
+      }
     }
     // No share is lost, and none came from nowhere.
     const homes = [...WALLETS, 'Zed'].map((wallet) => chain.held(asset, homeOf(wallet)));
@@ -390,6 +466,6 @@ describe('players who sell each other shares', () => {
     });
   }
   it.runIf(seeds.length >= 24)('went through all that there is to go through', () => {
-    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unanswered', 'unknown', 'lost', 'lost with lots', 'knows them still'].filter((what) => !did.get(what))).toEqual([]);
+    expect(['sells', 'buys', 'takes', 'sends', 'strange', 'never answered', 'never heard', 'undone', 'never arrives', 'unanswered', 'unknown', 'lost', 'lost with lots', 'knows them still', 'shows', 'hides', 'shown outside', 'zed sells', 'zed takes back', 'buys outside'].filter((what) => !did.get(what))).toEqual([]);
   });
 });

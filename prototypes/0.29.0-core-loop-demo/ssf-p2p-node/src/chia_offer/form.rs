@@ -2,10 +2,11 @@
 //! and the spend of whoever takes it. Nothing here asks the chain.
 //!
 //! Reading is strict. An offer here is one good for one other, out of plain
-//! coins of one wallet, with an end, and with nothing beside it. Anything
-//! else an offer can say on Chia (several goods, a fee of its own, coins that
-//! are not ready yet, units that whoever made them can take back) is refused
-//! rather than left out of what the player is shown.
+//! coins of one wallet, up to an end or without one, and with nothing beside
+//! it. Anything else an offer can say on Chia (several goods, a fee of its
+//! own, coins that are not ready yet, units that whoever made them can take
+//! back) is refused rather than left out of what the player is shown. One that
+//! is made here always has an end. Other wallets make some without.
 
 use anyhow::{anyhow, bail, ensure, Result};
 use chia_bls::SecretKey;
@@ -257,8 +258,8 @@ pub(super) struct Offered {
     pub(super) id: String,
     pub(super) give: Side,
     pub(super) want: Side,
-    /// The end, unix seconds.
-    pub(super) ends: u64,
+    /// The end, unix seconds, if it has one.
+    pub(super) ends: Option<u64>,
     /// The seller's coins that it spends.
     pub(super) coins: Vec<Coin>,
     /// The one of them whose spend names the payment.
@@ -322,7 +323,6 @@ impl Offered {
         let [payment_said] = &payment_said[..] else { bail!("it asks for more than one payment") };
         let (_, lead, signed) =
             *asserted.iter().find(|(said, _, _)| *said == payment_said.announcement_id).ok_or_else(|| anyhow!("the seller did not sign for that payment"))?;
-        let ends = ends.ok_or_else(|| anyhow!("it has no end"))?;
         let left = u64::try_from(offer.fee()?).map_err(|_| anyhow!("it gives more than its coins hold"))?;
         let id = hex::encode(Sha256::digest(text.trim().as_bytes()));
         Ok(Self { id, give, want, ends, coins, lead, handed, signed, left, bundle })

@@ -34,6 +34,10 @@
 //! Once somebody has bought from it, what is left lies in a coin of its own
 //! on the chain: `look` follows it from sale to sale, and `back` brings the
 //! rest home, which nothing else does, not even the end.
+//!
+//! **Outside of the game** (`splash.rs`): `show` hands one of this node's own
+//! offers to a Splash program that the player runs on this computer, and
+//! `heard` tells of those that came in from there. Both only as the page asks.
 #![cfg(feature = "chia-read")]
 
 use serde::{Deserialize, Serialize};
@@ -57,6 +61,9 @@ mod parts_desk;
 // The offers that this node made, and their coins.
 #[cfg(feature = "chia-publish")]
 mod kept;
+// Offers that go outside of the game, and those that come from there.
+#[cfg(feature = "chia-publish")]
+pub(crate) mod splash;
 // The text that an offer travels as.
 #[cfg(feature = "chia-publish")]
 mod text;
@@ -64,6 +71,8 @@ mod text;
 pub(crate) mod ledger;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod parts_tests;
+#[cfg(all(test, feature = "chia-publish"))]
+mod splash_tests;
 #[cfg(all(test, feature = "chia-publish"))]
 pub(crate) mod tests;
 
@@ -132,15 +141,18 @@ pub struct Terms {
     pub give: Goods,
     /// …and what for.
     pub want: Goods,
-    /// The end, unix seconds.
-    pub ends: u64,
+    /// The end, unix seconds. None: it stands until it is taken, or taken
+    /// back, as some do that other wallets made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<u64>,
     /// It can be taken in parts, of this much of `give` at least. None: only
     /// whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub least: Option<u64>,
 }
 
-/// `{ "op": "weigh" | "make" | "check" | "take" | "back" | "look", … }`
+/// `{ "op": "weigh" | "make" | "check" | "take" | "back" | "look" | "splash" |
+/// "show" | "heard", … }`
 /// - `weigh`: how much would lie still for an offer of `give` for `want`, up to
 ///   `ends`. It fails with the reason for which `make` would.
 /// - `make`: that offer, out of coins that hold no more than `holds`, which is
@@ -154,6 +166,10 @@ pub struct Terms {
 ///   what `check` said at most.
 /// - `look`: what became of `offers`, or of this node's own when none is
 ///   named. Nothing for a text that is no offer.
+/// - `splash`: whether a Splash program answers at the port `port` of this
+///   computer, and what came in from it.
+/// - `show`: this node's own offer `text`, handed to the Splash program there.
+/// - `heard`: the offers from outside of the game that give units of `assets`.
 #[cfg_attr(not(feature = "chia-publish"), allow(dead_code))] // the read build reads the op alone
 #[derive(Deserialize, Debug)]
 struct OfferRequest {
@@ -176,6 +192,10 @@ struct OfferRequest {
     text: String,
     #[serde(default)]
     offers: Vec<String>,
+    #[serde(default)]
+    port: u16,
+    #[serde(default)]
+    assets: Vec<String>,
 }
 
 /// An offer as `make` and `check` answer it.
@@ -319,6 +339,8 @@ pub enum OfferWhy {
     Other,
     /// Somebody else has it already: a short name (chia_shares.rs).
     Taken,
+    /// No Splash program answers on this computer.
+    NoSplash,
     /// Something else: `error` says what.
     Refused,
 }
@@ -354,6 +376,13 @@ pub struct OfferReply {
     /// all the same, and `look` will tell. `ok` stays true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<String>,
+    #[cfg(feature = "chia-publish")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub splash: Option<splash::SplashSeen>,
+    /// `heard`: those from outside, the latest first.
+    #[cfg(feature = "chia-publish")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<Vec<splash::Outside>>,
 }
 
 impl OfferReply {
@@ -368,18 +397,23 @@ impl OfferReply {
     }
 }
 
-/// Serve one `offer` request from the LOCAL browser. Off a test network
+/// Why this node deals with no offers here, if it does not: off a test network
 /// nothing is asked, neither the wallet nor the chain.
+pub fn closed(net: ChiaNet, chia_off: bool) -> Option<(OfferWhy, &'static str)> {
+    if !net.is_test() {
+        return Some((OfferWhy::Mainnet, MAINNET_NO_OFFERS));
+    }
+    chia_off.then_some((OfferWhy::Off, crate::chia_strict::OFF_WORDS))
+}
+
+/// Serve one `offer` request from the LOCAL browser.
 pub async fn handle_request(ctx: &FaucetContext<'_>, payload: &[u8]) -> OfferReply {
     let req: OfferRequest = match serde_json::from_slice(payload) {
         Ok(r) => r,
         Err(e) => return OfferReply::fail(ctx.net, "?", OfferWhy::Refused, format!("malformed offer request: {e}")),
     };
-    if !ctx.net.is_test() {
-        return OfferReply::fail(ctx.net, &req.op, OfferWhy::Mainnet, MAINNET_NO_OFFERS);
-    }
-    if ctx.chia_off {
-        return OfferReply::fail(ctx.net, &req.op, OfferWhy::Off, crate::chia_strict::OFF_WORDS);
+    if let Some((why, words)) = closed(ctx.net, ctx.chia_off) {
+        return OfferReply::fail(ctx.net, &req.op, why, words);
     }
     served(ctx, req).await
 }
@@ -427,7 +461,7 @@ mod request_tests {
     async fn no_offer_is_made_or_taken_on_mainnet() {
         let rooms = Default::default();
         let built = crate::chia_chain::CLIENTS_BUILT.with(std::cell::Cell::get);
-        for op in ["make", "check", "take", "back", "look", "nonsense"] {
+        for op in ["make", "check", "take", "back", "look", "splash", "show", "heard", "nonsense"] {
             let reply = handle_request(&context(ChiaNet::Mainnet, &rooms), format!(r#"{{"op":"{op}"}}"#).as_bytes()).await;
             assert_eq!((reply.ok, reply.why, reply.error.as_deref()), (false, Some(OfferWhy::Mainnet), Some(MAINNET_NO_OFFERS)), "{op}");
             assert_eq!((reply.op.as_str(), reply.net.as_str()), (op, ChiaNet::Mainnet.id()));

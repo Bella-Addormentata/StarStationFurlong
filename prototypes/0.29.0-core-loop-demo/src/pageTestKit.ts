@@ -74,6 +74,7 @@ export class FakeElement {
   happens = (name: string, event: object = {}): void => this.hears.get(name)?.forEach((hear) => hear(event));
   focus = (): void => {};
   select = (): void => {};
+  scrollIntoView(): void {}
 
   /** It, and all that is in it, as far as one can see that. */
   *shown(): Generator<FakeElement> {

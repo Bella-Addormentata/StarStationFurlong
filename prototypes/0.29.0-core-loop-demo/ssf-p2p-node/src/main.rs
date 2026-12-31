@@ -11232,6 +11232,8 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
     };
 
     println!("🌍 Local HTTP API server listening on http://127.0.0.1:{}", bound_port);
+    #[cfg(feature = "chia-publish")]
+    chia_offer::splash::api_listens_at(bound_port);
     loop {
         let (mut socket, _) = match listener.accept().await {
             Ok(s) => s,
@@ -11326,6 +11328,15 @@ async fn start_http_api_server(hub: SharedHub, iroh_endpoint: IrohEndpoint) {
                 // by the page, so an allowed Origin is its whole gate.
                 if head.method != "OPTIONS" && dht_note::is_route(&head.path) {
                     dht_note::handle_http(hub_clone.own_dht.clone(), &mut socket, head, &body_start, origin_ok, &cors_origin).await;
+                    return;
+                }
+                // 📣 An offer that a Splash program on this computer heard
+                // (chia_offer/splash.rs). That one is no page, so the route is
+                // shut to all of them.
+                #[cfg(feature = "chia-publish")]
+                if chia_offer::splash::is_route(&head.path) {
+                    let no = chia_offer::closed(chia_network::net(), chia_strict::strict()).map(|(_, words)| words);
+                    chia_offer::splash::handle_http(&chia_offer::BOOK, no, bound_port, chia_resolve::unix_now(), &mut socket, head, &body_start).await;
                     return;
                 }
                 // 🧲 The torrent lane's routes (torrent_lane.rs), behind the

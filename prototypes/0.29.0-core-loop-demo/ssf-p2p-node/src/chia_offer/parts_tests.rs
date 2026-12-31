@@ -104,7 +104,7 @@ async fn three_buyers_empty_a_lot() {
     let made = ann.make_lot(&chain, asset, 20, 2).await;
     let text = made.text.clone().unwrap();
     assert!(text.starts_with("partial1"));
-    assert_eq!(made.terms, Terms { give: units(asset, 20 * SHARE), want: coins(20 * PRICE), ends: chain.time() + HOUR, least: Some(2 * SHARE) });
+    assert_eq!(made.terms, Terms { give: units(asset, 20 * SHARE), want: coins(20 * PRICE), ends: Some(chain.time() + HOUR), least: Some(2 * SHARE) });
     let seen = buyers[0].look(&chain, &text).await;
     assert_eq!((&seen.id, seen.word, seen.left, seen.apart.is_some(), &seen.parts), (&made.id, OfferWord::Open, Some(20 * SHARE), false, &Some(vec![])));
     assert_eq!(buyers[0].look(&chain, &format!("\n {text} ")).await, seen, "however somebody pastes it");
@@ -287,7 +287,7 @@ async fn an_ended_lot_is_worth_nothing() {
     for opened in [false, true] {
         let (chain, ann, [ben, cid, _], asset) = a_seller_and_three_buyers();
         let made = ann.make_lot(&chain, asset, 20, 1).await;
-        let (text, ends) = (made.text.unwrap(), made.terms.ends);
+        let (text, ends) = (made.text.unwrap(), made.terms.ends.unwrap());
         if opened {
             assert!(cid.buy(&chain, &text, 4).await.ok);
             chain.farm(0);
@@ -504,7 +504,7 @@ async fn a_wallet_has_so_many_lots_and_no_more() {
     let text = made.text.unwrap();
     // (Here they are all the same one, but for the first and the last.)
     for text in std::iter::repeat_n(&text, MAX_STANDING - 1).chain([&other]) {
-        ann.book.keep(&ann.lease, Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends, lot: true }, chain.time()).unwrap();
+        ann.book.keep(&ann.lease, Own { text: text.clone(), coins: Vec::new(), ends: made.terms.ends.unwrap(), lot: true }, chain.time()).unwrap();
     }
     let next = || ann.ask(&chain, serde_json::json!({"op": "weigh", "give": units(asset, SHARE), "want": coins(PRICE), "ends": chain.time() + HOUR, "holds": 0}));
     for (shares, stand) in [(5, true), (15, true), (0, false)] {
@@ -691,7 +691,7 @@ async fn a_false_lot_is_refused_before_anything_is_sent() {
     let draft = || Draft::new(&ann, &shares, 20, ends);
     let honest = draft().text();
     let read = ben.check(&chain, &honest).await.offer.unwrap();
-    assert_eq!(read.terms, Terms { give: units(asset, 20 * SHARE), want: coins(20 * PRICE), ends, least: Some(SHARE) }, "by hand, too");
+    assert_eq!(read.terms, Terms { give: units(asset, 20 * SHARE), want: coins(20 * PRICE), ends: Some(ends), least: Some(SHARE) }, "by hand, too");
     let made = ann.again().make_lot(&chain, asset, 20, 1).await;
     assert_eq!(made.terms, read.terms);
 

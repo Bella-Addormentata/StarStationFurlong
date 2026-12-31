@@ -160,7 +160,7 @@ export function span(ms: number): string {
 /** So long ago that was: "3 DAYS AGO". */
 export const agoWords = (at: number, now: number): string => (now - at < MINUTE ? 'JUST NOW' : `${span(now - at)} AGO`);
 
-export const leftWords = (until: number, now: number): string => (until > now ? `${span(until - now)} LEFT` : 'OVER');
+export const leftWords = (until: number, now: number): string => (until === Infinity ? 'NO END' : until > now ? `${span(until - now)} LEFT` : 'OVER');
 
 /** What the player's own game found when they were in the room it names (marketMarks.ts). */
 export interface Mark {
