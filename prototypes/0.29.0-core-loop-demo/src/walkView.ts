@@ -19,7 +19,7 @@ import { disposeAll } from './platedHull';
 import { RopeLine } from './ropeLine';
 import { axesOf, type V3, type Walk } from './spacewalk';
 import type { StationOutside } from './stationOutside';
-import { OUTER_DESK, farOff } from './hatchBuild';
+import { deskView } from './hatchParts';
 import { planetForRoom } from './stations';
 import type { SuitOn } from './suitBuild';
 import { VoxelCharacter } from './voxelCharacter';
@@ -117,8 +117,8 @@ export class WalkView implements OwnShot {
   private others: readonly Other[] = [];
   /** Through their own visor, and not from behind. */
   inside = false;
-  /** They are at the screen on the hull: where that is, and which way it looks. */
-  desk: { at: V3; out: V3 } | null = null;
+  /** They hold on at the hatch: where that is on the hull, and which way it looks. */
+  desk: { hull: V3; out: V3 } | null = null;
   private readonly eye = new THREE.Vector3();
   private settled = false;
   private clock = 0;
@@ -178,7 +178,7 @@ export class WalkView implements OwnShot {
     }
     look.rope.step(reel, hook, dt, (p) => this.far(p));
     look.show();
-    // (They themselves are not to be seen at the screen.)
+    // (They themselves are not to be seen there.)
     look.mesh.visible = id !== '' || !this.desk;
   }
 
@@ -188,8 +188,10 @@ export class WalkView implements OwnShot {
 
   private look(walk: Walk, dt: number): void {
     if (this.desk) {
-      const [at, out] = [vec(this.desk.at), vec(this.desk.out)];
-      const to = at.clone().addScaledVector(out, farOff(OUTER_DESK.w, FOV, this.camera.aspect, 0.72));
+      const out = vec(this.desk.out);
+      const { x, y, off } = deskView(true, FOV, this.camera.aspect);
+      const at = vec(this.desk.hull).add(new THREE.Vector3(out.z * x, y, -out.x * x));
+      const to = at.clone().addScaledVector(out, off);
       this.camera.position.lerp(to, 1 - Math.exp(-dt * 6));
       const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(to, at, new THREE.Vector3(0, 1, 0)));
       this.camera.quaternion.slerp(turn, 1 - Math.exp(-dt * 7));
