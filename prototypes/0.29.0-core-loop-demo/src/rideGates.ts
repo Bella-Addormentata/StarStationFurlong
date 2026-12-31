@@ -14,11 +14,11 @@
  */
 
 import type * as Y from 'yjs';
-import { CLEARED_MS, askIn, dropAskIn } from './dockAsks';
+import { ASK_MS, CLEARED_MS, askIn, dropAskIn } from './dockAsks';
 import { dockPortsIn, gateAccessIn } from './doorPolicy';
 import { readDoorFrom } from './doorsDoc';
 import { gateAdmits } from './dockRules';
-import { PLANS_MAX, hasPlan, listPlans, removePlan, savePlan } from './flightPlan';
+import { PLANS_MAX, hasPlan, listPlans, removePlan, savePlan, type FlightPlan } from './flightPlan';
 import { leaveAsk, type GateAsked } from './gateAsk';
 import type { GateRoom } from './gateLink';
 import type { Lift, Ride, Stop } from './marketRides';
@@ -53,7 +53,6 @@ interface Gate {
   room: string;
   address: string;
   pass: Pass;
-  asks: boolean;
 }
 
 /** The best one at this station: a free one first, and of two of them one that takes any ship. */
@@ -63,8 +62,8 @@ async function gateAt(station: StationRecord): Promise<Gate | null> {
   if (!gate) return null;
   const [{ address }, room] = [gate, roomIdFromSeed(gate.address)];
   // (Of a module of the player's own, this game can have a newer pass than the list.)
-  const pass = passOf((await deps?.passTo(room)) ?? '') ?? passOf(address);
-  return pass && { room, address, pass, asks: gate.access === 'pass' };
+  const pass = passOf((await deps?.passTo(room).catch(() => null)) ?? '') ?? passOf(address);
+  return pass && { room, address, pass };
 }
 
 /** What was found for each ride, by the offer and the station: the pass and the OK have to be for the same gate. */
@@ -87,14 +86,15 @@ async function endAt(lift: Lift, stop: Stop, now: number): Promise<GateEnd | nul
   return { station: seen?.gates ? { ...told, berthRoomsAt: { [gate.room]: seen.lastSeen } } : told, pass: gate.pass };
 }
 
-/** What this game does for whoever comes: by the offer and what it is, when it was tried last, and is it done? What isn't
- *  is tried again after so long. */
-const tries = new Map<string, { at: number; isDone: boolean }>();
+/** What this game does for whoever comes: by the offer and what it is, when it was tried last, how often, and is it done?
+ *  What isn't is tried again after so long, and then after twice as long each time. */
+const tries = new Map<string, { at: number; times: number; isDone: boolean }>();
 const AGAIN_MS = 30_000;
+const MOST_DOUBLED = 6;
 function isDue(key: string, now: number): boolean {
-  const last = tries.get(key);
-  if (last && (last.isDone || Math.abs(now - last.at) < AGAIN_MS)) return false;
-  tries.set(key, { at: now, isDone: false });
+  const { at, times, isDone } = tries.get(key) ?? { at: -Infinity, times: 0, isDone: false };
+  if (isDone || Math.abs(now - at) < AGAIN_MS * 2 ** Math.min(times - 1, MOST_DOUBLED)) return false;
+  tries.set(key, { at: now, times: times + 1, isDone: false });
   return true;
 }
 
@@ -105,13 +105,17 @@ async function giveTo(lift: Lift, ride: Ride, now: number): Promise<void> {
   if (text && readHandover(text, ride, now)) handOver(text, lift);
 }
 
-/** The gate in this module that such a ship would dock at, as its own record has it: one that takes it already first. */
+/** The gate in this module that such a ship would dock at, as its own record has it: a free one first, and of two of them
+ *  one that takes it already. */
 function doorFor(doc: Y.Doc, { ship, who }: Lift): string | undefined {
-  // (A door with another module on it for good is no gate any more.)
-  const ports = dockPortsIn(doc).map(({ doorId }) => ({ doorId, door: readDoorFrom(doc, doorId), access: gateAccessIn(doc, doorId, who, ship.room) }))
-    .filter(({ door }) => !door?.paired || isBerthDoor(door))
-    .sort((one, other) => Number(one.door?.paired ?? false) - Number(other.door?.paired ?? false));
-  return (ports.find(({ access }) => gateAdmits(access, ship.room)) ?? ports.find(({ access }) => access.access === 'pass'))?.doorId;
+  const [best] = dockPortsIn(doc).flatMap(({ doorId }) => {
+    const [door, access] = [readDoorFrom(doc, doorId), gateAccessIn(doc, doorId, who, ship.room)];
+    const isOpen = gateAdmits(access, ship.room);
+    // (A door with another module on it for good is no gate any more.)
+    if ((door?.paired && !isBerthDoor(door)) || !(isOpen || access.access === 'pass')) return [];
+    return [{ doorId, rank: (door?.paired ? 2 : 0) + (isOpen ? 0 : 1) }];
+  }).sort((one, other) => one.rank - other.rank);
+  return best?.doorId;
 }
 
 /** A gate that was asked for, or that let that ship in at once, for this ride. */
@@ -122,29 +126,34 @@ interface Asked {
   room: string;
   address: string;
   door: string;
+  /** When they were asked for it, as that room has it. */
   at: number;
+  /** The driver doesn't come any more, whoever else does. */
+  isOff?: true;
 }
 const isSameGate = (one: Pick<Asked, 'ship' | 'room' | 'door'>, other: Asked): boolean => one.ship === other.ship && one.room === other.room && one.door === other.door;
 
 async function askAt(stop: Stop, lift: Lift): Promise<void> {
   const gate = await gateFor(lift, stop);
-  if (!gate?.asks || !deps) return;
+  if (!gate || !deps) return;
   const { room, address } = gate;
   const { who, ship } = lift;
+  // (Whatever the list says: only the gate's own record knows if it is one BY PERMISSION by now.)
   let said: Exclude<GateAsked, 'unheard'> = 'shut';
-  let mine: Asked | null = null;
   const isSent = await deps.visit({ roomId: room, address }, (doc) => {
     const [door, now] = [doorFor(doc, lift), Date.now()];
     if (door === undefined) return true;
     said = leaveAsk(doc, room, door, ship.room, now, { pub: who, captain: lift.name, shipName: ship.name });
-    // (What somebody asked for before that isn't theirs to take back.)
-    const one: Asked = { ride: lift.ride, lift: lift.entry.id, ship: ship.room, room, address, door, at: now };
-    if (askIn(doc, door, ship.room, now)?.at === now || keptNow().asked.some((other) => isSameGate(one, other))) mine = one;
+    const { at } = askIn(doc, door, ship.room, now) ?? {};
+    const one: Asked = { ride: lift.ride, lift: lift.entry.id, ship: ship.room, room, address, door, at: at ?? 0 };
+    const [before, others] = [keptNow().asked.filter((other) => isSameGate(one, other)), keptNow().asked.filter((other) => !isSameGate(one, other))];
+    // (Kept also where that room doesn't answer that it has this, as it may have it. But what somebody else asked for is
+    // not theirs to take back.)
+    if (at === now || before.some((other) => other.at === at)) keep({ asked: [...others, one] });
     return true;
   });
   if (!isSent) return;
-  tries.set(keyOf(lift, stop), { at: 0, isDone: true });
-  if (mine) keep({ asked: [...keptNow().asked.filter((other) => !isSameGate(mine!, other)), mine] });
+  tries.set(keyOf(lift, stop), { at: 0, times: 0, isDone: true });
   if ((said as GateAsked) === 'asked') news.push(`🚕 The gate at ${stop.name} docks ships BY PERMISSION only. Its owner was asked to let ${lift.name} dock.`);
   if ((said as GateAsked) === 'shut') news.push(`🚕 The gate at ${stop.name} is closed to ships now, so ${lift.name} can't dock there.`);
 }
@@ -153,19 +162,22 @@ async function askAt(stop: Stop, lift: Lift): Promise<void> {
  *  is over stands for the rest of its day, as the ship may still be on its way in.) */
 async function takeBack(one: Asked): Promise<void> {
   const isSent = await deps?.visit({ roomId: one.room, address: one.address }, (doc) => {
-    // (Unless they were asked for it anew since.)
-    if (keptNow().asked.includes(one)) dropAskIn(doc, one.door, one.ship);
+    // (Unless they were asked for it since, for another ride or by somebody else.)
+    if (keptNow().asked.some((other) => isSame(one, other)) && askIn(doc, one.door, one.ship)?.at === one.at) dropAskIn(doc, one.door, one.ship);
     return true;
   });
   if (isSent) forget(one);
 }
-const forget = (one: Asked): void => keep({ asked: keptNow().asked.filter((other) => other !== one) });
+const isSame = (one: Asked, other: Asked): boolean => one.lift === other.lift && isSameGate(one, other);
+const forget = (one: Asked): void => keep({ asked: keptNow().asked.filter((other) => !isSame(one, other)) });
 
 function tendAsked(now: number): void {
   for (const one of keptNow().asked) {
-    const ended = howEnded(one);
-    // (By then nobody has it on their list any more.)
-    if (ended === 'done' || Math.abs(now - one.at) >= CLEARED_MS) forget(one);
+    const ended = one.isOff ? 'off' : howEnded(one);
+    // (The ride can go on with somebody else, and be over then.)
+    if (ended === 'off' && !one.isOff) keep({ asked: keptNow().asked.map((other) => (isSame(one, other) ? { ...other, isOff: true } : other)) });
+    // (By then it has run out by itself, even if the OK came late.)
+    if (ended === 'done' || Math.abs(now - one.at) >= ASK_MS + CLEARED_MS) forget(one);
     else if (ended === 'off' && isDue(`${one.lift} ${one.room} back`, now)) void takeBack(one).catch((e: unknown) => console.warn('[rides] nothing taken back:', e));
   }
 }
@@ -194,24 +206,30 @@ const MOST_PASSES = 40;
 interface Kept {
   passes: Record<string, string>;
   lift: string;
-  plans: string[];
+  plans: Pick<FlightPlan, 'id' | 'made'>[];
   asked: Asked[];
 }
-function readKept(): Kept {
+function asKept(text: string | null): Kept {
   try {
-    const { passes, lift, plans, asked } = Object(JSON.parse(storage.getItem(KEY) ?? 'null')) as Partial<Kept>;
+    const { passes, lift, plans, asked } = Object(JSON.parse(text ?? 'null')) as Partial<Kept>;
     return { passes: { ...passes }, lift: String(lift ?? ''), plans: Array.isArray(plans) ? plans : [], asked: Array.isArray(asked) ? asked : [] };
   } catch {
     return { passes: {}, lift: '', plans: [], asked: [] };
   }
 }
-let kept: Kept | null = null;
-const keptNow = (): Kept => (kept ??= readKept());
+/** …as it was read last: another tab of theirs can have changed it since. */
+let kept: { text: string | null; all: Kept } | null = null;
+function keptNow(): Kept {
+  const text = storage.getItem(KEY);
+  if (kept?.text !== text || !kept) kept = { text, all: asKept(text) };
+  return kept.all;
+}
 function keep(next: Partial<Kept>): void {
-  kept = { ...keptNow(), ...next };
+  const all = { ...keptNow(), ...next };
   try {
-    storage.setItem(KEY, JSON.stringify(kept));
+    storage.setItem(KEY, JSON.stringify(all));
   } catch { /* (It has them for as long as the game runs.) */ }
+  kept = { text: storage.getItem(KEY), all };
 }
 
 /** The pass to a module that a rider gave them. */
@@ -227,19 +245,20 @@ export function hasPlanFor({ to }: Pick<Lift, 'to'>): boolean {
 
 /** Put both flights into PLANS: the one to them, from where the ship is, if it is at a station, and the one with them.
  *  (What was there already they made themselves, and it stays, also where the list is full.) Which were put there. */
-function planned({ from, to }: Ride, ship: StationRecord | null, now: number): string[] {
+function planned({ from, to }: Ride, ship: StationRecord | null, now: number): Kept['plans'] {
   const [there, on] = [stationAt(from.at), stationAt(to.at)];
   const pairs = [[ship, there], [there, on]];
   return pairs.flatMap(([start, end]) => {
     const plan = start && end ? planBetween(start, end, deps?.playerName() ?? '', now) : null;
-    return plan && !hasPlan(plan.id) && listPlans().length < PLANS_MAX && savePlan(plan) ? [plan.id] : [];
+    return plan && !hasPlan(plan.id) && listPlans().length < PLANS_MAX && savePlan(plan) ? [{ id: plan.id, made: plan.made }] : [];
   });
 }
 
 function tendDriver(now: number, ship: StationRecord | null): string[] {
   const { lift: last, plans } = keptNow();
   if (plans.length > 0 && comingFor(now)?.lift.entry.id !== last) {
-    plans.forEach(removePlan);
+    // (Unless they made that one anew themselves.)
+    for (const { id, made } of plans) if (listPlans().some((plan) => plan.id === id && plan.made === made)) removePlan(id);
     keep({ plans: [] });
   }
   const got = last === comingFor(now)?.lift.entry.id ? null : handedOver(now);

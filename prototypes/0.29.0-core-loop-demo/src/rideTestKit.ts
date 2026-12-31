@@ -136,9 +136,13 @@ export class Rider {
   readonly holds = new Set(['Hub', 'Mill', 'Docks']);
   /** Modules that answer when somebody goes there, by their rooms. */
   readonly modules = new Map<string, Y.Doc>();
-  visits = 0;
+  /** Where they went for that, and how often they went to the Mill. */
+  went: string[] = [];
+  visits = (room = 'Mill-hall'): number => this.went.filter((one) => one === room).length;
   /** Those are heard, but don't answer that they have a change. */
   isDeaf = false;
+  /** Their game can't tell the passes to its own modules now. */
+  isLost = false;
   /** They answer after so long, ms. */
   lag = 0;
   private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof appCodeOf>>) {}
@@ -168,9 +172,9 @@ export class Rider {
       gates.forgetRideGatesForTest();
       gates.initRideGates({
         // (Of a module of their own, the game has a newer pass than the list.)
-        passTo: (roomId) => Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : null), playerName: () => this.player.name,
+        passTo: (roomId) => (this.isLost ? Promise.reject(new Error('no node')) : Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : null)), playerName: () => this.player.name,
         visit: async (room, change) => {
-          this.visits += 1;
+          this.went.push(room.roomId);
           if (this.lag > 0) await new Promise((done) => setTimeout(done, this.lag));
           const doc = this.modules.get(room.roomId);
           return !!doc && change(doc) && !this.isDeaf;

@@ -1,7 +1,7 @@
 // rideGates.ts: what opens the gates for the ship that comes for somebody. Each player has a game of their own.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { answerAskIn, readAsksIn } from './dockAsks';
+import { answerAskIn, askForGate, readAsksIn } from './dockAsks';
 import { gateAdmits } from './dockRules';
 import { gateAccessIn } from './doorPolicy';
 import { beginGames, chanceIs, endGames } from './marketTestKit';
@@ -155,7 +155,7 @@ describe('🚪 the gates at both ends of a ride', () => {
     await ann.press('yes:off ride');
     await live(2);
     // (What she was told of the station is new, but not of that gate: it is she who has been there.)
-    ann.as(({ heard, stations }) => heard.learnSummary(heard.summaryToTell(stations.listStations().find(({ name }) => name === 'Hub')!)));
+    ann.as(({ heard, stations }) => heard.learnSummary({ ...heard.summaryToTell(stations.listStations().find(({ name }) => name === 'Hub')!), berthRoomsAt: { 'Hub-hall': Date.now() - 1_000 } }));
     knows(ann, { 'Hub-hall': { gates: { north: 1 }, lastSeen: 1_000 } });
     knows(ben, { 'Hub-hall': { gates: {}, lastSeen: 2_000 } });
     await together();
@@ -198,7 +198,6 @@ describe('🚪 the gates at both ends of a ride', () => {
     await together();
     const given = (): string[] => ben.as(({ gates: { passFromRide } }) => ['Hub-hall', 'Hub-annex', 'Mill-hall', 'Mill-annex'].filter(passFromRide));
     expect(given()).toEqual(['Hub-annex', 'Mill-annex']);
-    expect(ann.visits).toBe(0);
     // One that is free, but BY PERMISSION, is better than one that isn't. And it is asked for at that one, whatever becomes free since.
     await ann.press('off ride');
     await ann.press('yes:off ride');
@@ -209,12 +208,41 @@ describe('🚪 the gates at both ends of a ride', () => {
     ben.starts();
     await together();
     expect(given()).toEqual(['Hub-annex', 'Mill-annex']);
-    expect(ann.visits).toBe(1);
     knows(ann, mill({}));
     ann.modules.set('Mill-annex', gateRoom('player-cyd', 'pass'));
     ann.modules.set('Mill-hall', gateRoom('player-cyd', 'pass'));
     expect((await live(35)).join()).toContain('Its owner was asked');
     expect(['Mill-hall', 'Mill-annex'].map((room) => readAsksIn(ann.modules.get(room)!).length)).toEqual([0, 1]);
+  });
+
+  it('are the ones of her list where her game can\'t tell a newer pass', async () => {
+    ann.isLost = true;
+    expect((await together()).at(-1)).toContain('gave you passes');
+    expect(passes(ben)).toEqual(['Hub-hall', 'Mill-hall', undefined]);
+  });
+
+  it('leave alone what another tab of his has put there', async () => {
+    await together();
+    ben.as(() => {
+      const kept = JSON.parse(localStorage.getItem('ssf-ride-gates')!);
+      localStorage.setItem('ssf-ride-gates', JSON.stringify({ ...kept, passes: { ...kept.passes, 'Docks-hall': passTo('Docks-hall') } }));
+    });
+    expect(passes(ben)).toEqual(['Hub-hall', 'Mill-hall', 'Docks-hall']);
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(6);
+    expect(plans(ben)).toEqual([]);
+    expect(ben.as(() => Object.keys(JSON.parse(localStorage.getItem('ssf-ride-gates')!).passes))).toEqual(['Hub-hall', 'Mill-hall', 'Docks-hall']);
+  });
+
+  it('take no plan with them that he made anew himself since', async () => {
+    await together();
+    ben.as(({ plans: all }) => { const [plan] = all.listPlans(); all.savePlan({ ...plan, made: plan.made + 1_000 }); });
+    const [own] = plans(ben);
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(6);
+    expect(plans(ben)).toEqual([own]);
   });
 
   it('leave alone what he had in PLANS himself', async () => {
@@ -294,7 +322,7 @@ describe('🛂 gates BY PERMISSION', () => {
     // Only that ship, and only that gate was asked for, once.
     expect(gateAdmits(gateAccessIn(mill, 'north', undefined, 'Cyd-ship'), 'Cyd-ship')).toBe(false);
     await live(30);
-    expect(ann.visits).toBe(1);
+    expect(ann.visits()).toBe(1);
   });
 
   it('are asked for where they are somebody else\'s, in his name', async () => {
@@ -307,14 +335,14 @@ describe('🛂 gates BY PERMISSION', () => {
     expect(mayDock(mill)).toBe(false);
     expect(readAsksIn(mill)).toEqual([expect.objectContaining({ doorId: 'north', ship: 'Ben-ship', shipName: 'The Ben', pub: ben.player.key, captain: 'Ben' })]);
     expect(await live(45)).toEqual([]);
-    expect(ann.visits).toBe(2);
+    expect(ann.visits()).toBe(2);
     // Each ride asks anew: he could come with another ship.
     await ann.press('off ride');
     await ann.press('yes:off ride');
     await live(2);
     expect(readAsksIn(mill)).toEqual([]);
     expect((await together()).join()).toContain('Its owner was asked');
-    expect(ann.visits).toBe(4);
+    expect(ann.visits()).toBe(4);
   });
 
   it('forget what they were asked for a ride that is called off, and an OK for it, too', async () => {
@@ -341,18 +369,93 @@ describe('🛂 gates BY PERMISSION', () => {
     await live(3);
     expect(mayDock(mill)).toBe(true);
     ann.modules.delete('Mill-hall');
-    const before = ann.visits;
+    const before = ann.visits();
     await off();
     await live(10);
-    expect(ann.visits - before).toBe(1);
+    expect(ann.visits() - before).toBe(1);
     // (As long as she doesn't look at the board, nobody knows.)
     ann.isDeaf = false;
     ann.modules.set('Mill-hall', mill);
     await live(35);
     expect(mayDock(mill)).toBe(false);
-    const { visits } = ann;
+    const visits = ann.visits();
     await live(35);
-    expect(ann.visits).toBe(visits);
+    expect(ann.visits()).toBe(visits);
+  });
+
+  it('forget it also where they didn\'t say that they had heard it, and where the OK came late', async () => {
+    const off = async (): Promise<void> => {
+      await ann.press('off ride');
+      await ann.press('yes:off ride');
+      await live(3);
+    };
+    const mill = gateRoom(ann.as(({ identity }) => identity.getPlayerId()), 'pass');
+    ann.modules.set('Mill-hall', mill);
+    ann.isDeaf = true;
+    await together();
+    expect(mayDock(mill)).toBe(true);
+    ann.isDeaf = false;
+    await live(35);
+    await off();
+    expect(mayDock(mill)).toBe(false);
+    const other = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', other);
+    await together();
+    const HOUR = 60 * 60_000;
+    answerAskIn(other, 'north', 'Ben-ship', 'cleared', Date.now() + 23 * HOUR);
+    ann.player.game.ahead = 25 * HOUR;
+    await live(2);
+    await off();
+    expect(readAsksIn(other, Date.now() + 25 * HOUR)).toEqual([]);
+  });
+
+  it('forget what they were asked for somebody who didn\'t come, though the ride went on with another one', async () => {
+    const cyd = await Rider.make('Cyd', [ann, ben]);
+    [cyd.ship, cyd.at, cyd.roomId] = [true, 'Docks', 'Cyd-ship'];
+    all.push(cyd);
+    await cyd.as(() => cyd.player.game.market.openBoard());
+    const mill = gateRoom('player-dora', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    await together();
+    ann.modules.clear();
+    await ben.press('off lift');
+    await ben.press('yes:off lift');
+    await live(6);
+    await cyd.press('duty');
+    await live(2);
+    await cyd.press('offer:');
+    await live();
+    await ann.press('pick:');
+    await ann.press('yes:');
+    await live(6);
+    await ann.press('over ride');
+    await ann.press('yes:over ride');
+    await live(3);
+    expect(readAsksIn(mill).map(({ ship }) => ship)).toEqual(['Ben-ship']);
+    ann.modules.set('Mill-hall', mill);
+    await live(60);
+    expect(readAsksIn(mill)).toEqual([]);
+  });
+
+  it('keep what he was let in for himself since', async () => {
+    const mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    await together();
+    answerAskIn(mill, 'north', 'Ben-ship', 'refused', Date.now());
+    askForGate(mill, { doorId: 'north', ship: 'Ben-ship', shipName: 'The Ben', pub: ben.player.key, captain: 'Ben' }, Date.now() + 1);
+    answerAskIn(mill, 'north', 'Ben-ship', 'cleared', Date.now() + 2);
+    await live(1);
+    await ann.press('off ride');
+    await ann.press('yes:off ride');
+    await live(5);
+    expect(ann.visits()).toBe(2);
+    expect(mayDock(mill)).toBe(true);
+  });
+
+  it('are tried less and less often where nobody answers', async () => {
+    await together();
+    await live(230);
+    expect(ann.visits()).toBe(4);
   });
 
   it('forget it at both ends, and of each ship', async () => {
@@ -376,6 +479,9 @@ describe('🛂 gates BY PERMISSION', () => {
     await ann.press('yes:off ride');
     await live(2);
     expect(asked()).toEqual(['', '']);
+    const visits = ann.visits();
+    await live(40);
+    expect(ann.visits()).toBe(visits);
   });
 
   it('forget nothing before the board is read, nor what has run out by itself', async () => {
@@ -386,16 +492,16 @@ describe('🛂 gates BY PERMISSION', () => {
     await ann.as(() => ann.player.game.market.closeBoard());
     ann.starts();
     await live(3);
-    expect([ann.visits, readAsksIn(mill).length]).toEqual([1, 1]);
+    expect([ann.visits(), readAsksIn(mill).length]).toEqual([1, 1]);
     await ann.as(() => ann.player.game.market.openBoard());
     ann.modules.clear();
     await ann.press('off ride');
     await ann.press('yes:off ride');
     await live(3);
-    expect(ann.visits).toBe(2);
-    ann.player.game.ahead = 25 * 60 * 60_000;
+    expect(ann.visits()).toBe(2);
+    ann.player.game.ahead = 49 * 60 * 60_000;
     await live(40);
-    expect(ann.visits).toBe(2);
+    expect(ann.visits()).toBe(2);
   });
 
   it('keep what they were asked for a ride that is over, and what he asked for himself', async () => {
@@ -407,7 +513,7 @@ describe('🛂 gates BY PERMISSION', () => {
     await ann.press('yes:over ride');
     await live(35);
     expect(readAsksIn(mill)).toHaveLength(1);
-    expect(ann.visits).toBe(1);
+    expect(ann.visits()).toBe(1);
     // (He says it, too.)
     await together();
     await ben.press('over lift');
@@ -485,6 +591,12 @@ describe('🛂 gates BY PERMISSION', () => {
     // One that has another module on it for good is none.
     dock('east', {});
     expect(await asks()).toEqual(['north', expect.stringContaining('asked')]);
+    // Nor one with a ship at it, though it would take any.
+    mill = gateRoom('player-cyd', 'pass');
+    ann.modules.set('Mill-hall', mill);
+    more('east', 'x+', 'open');
+    dock('east', { transient: true });
+    expect(await asks()).toEqual(['north', expect.stringContaining('asked')]);
     // The free one of two, and none that is closed.
     mill = gateRoom('player-cyd', 'pass');
     ann.modules.set('Mill-hall', mill);
@@ -500,10 +612,11 @@ describe('🛂 gates BY PERMISSION', () => {
     expect(await together()).toContain('Ann: 🚕 The gate at Mill is closed to ships now, so Ben can\'t dock there.');
   });
 
-  it('are left alone by whoever drives', async () => {
-    byPermission(ben);
-    await together();
+  it('are asked for also where her list says that they take any ship, and not by whoever drives', async () => {
+    const mill = gateRoom('player-cyd', 'pass');
+    for (const one of all) one.modules.set('Mill-hall', mill);
+    expect((await together()).join()).toContain('Its owner was asked');
     await live(5);
-    expect([ann.visits, ben.visits]).toEqual([0, 0]);
+    expect([ann.visits(), ben.went.length]).toEqual([1, 0]);
   });
 });
