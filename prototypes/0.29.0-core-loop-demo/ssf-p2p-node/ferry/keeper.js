@@ -11622,7 +11622,10 @@ ${err.toString()}`);
     { kind: "bell", gadget: true, icon: "\u{1F680}", one: "engine bell", many: "engine bells", css: "#ff9a5c" },
     { kind: "cylinder", gadget: true, icon: "\u{1F6E2}\uFE0F", one: "gas cylinder", many: "gas cylinders", css: "#8fd3ff" },
     { kind: "valve", gadget: true, icon: "\u{1F527}", one: "valve", many: "valves", css: "#ffd86b" },
-    { kind: "ring", gadget: true, icon: "\u2B55", one: "neck ring", many: "neck rings", css: "#d6c7ff" }
+    { kind: "ring", gadget: true, icon: "\u2B55", one: "neck ring", many: "neck rings", css: "#d6c7ff" },
+    { kind: "panel", gadget: true, icon: "\u{1F4DC}", one: "flat panel", many: "flat panels", css: "#dfe8f2" },
+    { kind: "squaretube", gadget: true, icon: "\u{1F532}", one: "square tube", many: "square tubes", css: "#b7c9dc" },
+    { kind: "roundtube", gadget: true, icon: "\u21AA\uFE0F", one: "round tube", many: "round tubes", css: "#eca988" }
   ];
   var isGadget = (kind) => GADGETS.some((one) => one.kind === kind);
   var CARGO = [
