@@ -66,8 +66,9 @@ export function passOf(seed: string): Pass | null {
     return null;
   }
 }
+/** (A key is 32 bytes, as main.ts generateRoomKeyB64 writes them.) */
 function asPass({ room, key, at }: Pass): Pass | null {
-  return room !== '' && room.length <= 128 && /^[A-Za-z0-9+/]{43}=$/.test(key) ? { room, key, at } : null;
+  return room !== '' && room.length <= 128 && /^[A-Za-z0-9_-]{43}$/.test(key) ? { room, key, at } : null;
 }
 
 const hintOf = ({ id, relays, addrs }: Holder) => ({ irohNodeId: id, ...(relays && { irohRelayUrls: relays }), ...(addrs && { irohDirectAddrs: addrs }) });

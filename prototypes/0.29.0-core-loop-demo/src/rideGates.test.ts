@@ -89,6 +89,9 @@ describe('🚪 the gates at both ends of a ride', () => {
   it('show him a station that he has never heard of', async () => {
     ann.as(({ stations }) => stations.registerStation({ id: 'st-Attic', name: 'Attic', planetId: PLANET, orbitSlot: 5, welcomeRoomId: 'Attic-hall', berths: [{ roomId: 'Attic-hall', doorId: 'north', gate: 1 }] }));
     ann.holds.add('Attic');
+    // (It got its name after she first heard of it.)
+    ann.as(({ heard, stations }) => heard.learnSummary({ ...heard.summaryToTell(stations.listStations().find(({ name }) => name === 'Attic')!), name: 'Attic-h' }));
+    expect(ann.as(({ heard, stations }) => heard.summaryToTell(stations.listStations().find(({ name }) => name === 'Attic')!).name)).toBe('Attic-h');
     const names = (): string[] => ben.as(({ stations }) => stations.listStations().map(({ name }) => name));
     expect(names()).not.toContain('Attic');
     await together('Attic');

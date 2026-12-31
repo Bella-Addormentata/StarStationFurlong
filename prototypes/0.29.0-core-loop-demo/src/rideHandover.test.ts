@@ -1,6 +1,7 @@
 // rideHandover.ts: what a rider's game hands to the driver who comes, and what the driver's makes of it.
 
 import { describe, expect, it } from 'vitest';
+import { b64url } from './callCore';
 import type { Trip } from './marketRides';
 import { cleanStationSummary, type StationSummary } from './planetSummary';
 import type { StationMove } from './stations';
@@ -8,7 +9,7 @@ import { MOST_HANDED, gatesOf, handoverText, passOf, readHandover, seedOf, type 
 
 const NOW = new Date(2027, 0, 15, 8, 0).getTime();
 const PLANET = 'planet-sovereign';
-const [KEY, OTHER_KEY] = ['h', 'm'].map((letter) => btoa(letter.repeat(32)));
+const [KEY, OTHER_KEY] = [2, 250].map((n) => b64url(new Uint8Array(32).fill(n).map((byte, i) => byte ^ (i * 41))));
 const NODE = 'ab'.repeat(32);
 const trip: Trip = { region: PLANET, from: { at: 'hub-hall', name: 'Hub', slot: 0 }, to: { at: 'mill-hall', name: 'Mill', slot: 1 } };
 
@@ -23,6 +24,12 @@ const read = (said: unknown, where = trip, now = NOW) => readHandover(typeof sai
 
 describe('a pass', () => {
   const pass = (over: object = {}) => btoa(JSON.stringify({ v: 2, roomId: 'hub-hall', roomKeyB64: KEY, memberHints: [{ irohNodeId: NODE, irohRelayUrls: ['https://relay.example./', 'r2', 'r3'], irohDirectAddrs: ['10.0.0.1:4'], wtUrl: 'https://x' }], extra: 1, ...over }));
+
+  it('has a key as rooms have them', () => {
+    // (Out of a pass of the game: what stands for + and / is in some.)
+    const key = '-D3aG6l6mSY8YV-fBLNVANK1B6LvzR_rHpcIjq1gxc4';
+    expect(passOf(pass({ roomKeyB64: key }))!.key).toBe(key);
+  });
 
   it('has the module, its key, and who holds it, by a relay or, without one, by its addresses', () => {
     const at = [{ id: NODE, relays: ['https://relay.example./', 'r2'] }];
@@ -42,7 +49,7 @@ describe('a pass', () => {
   });
 
   it('is none without a room or a key', () => {
-    for (const bad of ['', 'x', '%%%', btoa('null'), btoa('7'), btoa('hub'), pass({ roomKeyB64: undefined }), pass({ roomKeyB64: 'abc' }), pass({ roomKeyB64: 7 }), pass({ roomId: undefined }), pass({ roomId: '' }), pass({ roomId: 'x'.repeat(129) })]) expect([bad, passOf(bad)]).toEqual([bad, null]);
+    for (const bad of ['', 'x', '%%%', btoa('null'), btoa('7'), btoa('hub'), pass({ roomKeyB64: undefined }), pass({ roomKeyB64: 'abc' }), pass({ roomKeyB64: 7 }), pass({ roomKeyB64: `${KEY}=` }), pass({ roomId: undefined }), pass({ roomId: '' }), pass({ roomId: 'x'.repeat(129) })]) expect([bad, passOf(bad)]).toEqual([bad, null]);
   });
 });
 

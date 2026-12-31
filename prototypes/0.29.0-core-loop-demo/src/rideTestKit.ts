@@ -2,6 +2,7 @@
  *  and ridesRandom.test.ts. */
 
 import * as Y from 'yjs';
+import { b64url } from './callCore';
 import type { Fare, Lift, Ride, Stop, Trip } from './marketRides';
 import { Game, allHear, pass } from './marketTestKit';
 import type { MinsNow, RideNews } from './ridesHere';
@@ -105,12 +106,13 @@ export async function appCodeOf() {
   const gates = await import('./rideGates');
   const plans = await import('./flightPlan');
   const travel = await import('./travelHere');
+  const heard = await import('./planetSummary');
   const identity = await import('./identity');
-  return { app, duty, stations, directory, ways, gates, plans, travel, identity };
+  return { app, duty, stations, directory, ways, gates, plans, travel, heard, identity };
 }
 
 /** A pass to the module of that name, as the game gives them: with its key, and a computer that holds it. */
-export const passTo = (roomId: string, holder = 'ab'): string => btoa(JSON.stringify({ v: 2, roomId, roomKeyB64: btoa(roomId.padEnd(32, '.').slice(0, 32)), memberHints: [{ irohNodeId: holder.repeat(32), irohRelayUrls: ['https://relay.example./'], irohDirectAddrs: [], wtUrl: '' }] }));
+export const passTo = (roomId: string, holder = 'ab'): string => btoa(JSON.stringify({ v: 2, roomId, roomKeyB64: b64url(new TextEncoder().encode(roomId.padEnd(32, '.').slice(0, 32))), memberHints: [{ irohNodeId: holder.repeat(32), irohRelayUrls: ['https://relay.example./'], irohDirectAddrs: [], wtUrl: '' }] }));
 
 /** A module with one gate, as its own record has it. */
 export function gateRoom(owner: string, gateAccess = 'open'): Y.Doc {

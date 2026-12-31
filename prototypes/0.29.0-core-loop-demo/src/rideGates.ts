@@ -57,7 +57,8 @@ async function endAt({ at }: Stop, now: number): Promise<GateEnd | null> {
   const gate = station && gateAt(station);
   const seed = gate && ((await deps?.passTo(gate.room)) ?? gate.address);
   const pass = seed ? passOf(seed) : null;
-  return station && pass ? { station: summaryToTell(station, now), pass } : null;
+  // (By the name that they see: a station that was named after it was first shared goes by its room's.)
+  return station && pass ? { station: { ...summaryToTell(station, now), name: station.name }, pass } : null;
 }
 
 /** What this game does for whoever comes: by the offer and what it is, when it was tried last, and is it done? What isn't
