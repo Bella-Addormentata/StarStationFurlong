@@ -6,11 +6,11 @@
  * requestsHere), and nobody else does. They are on duty for as long as the game runs, or until they say so. Their game
  * has the board open for that, and what they offered is taken back as they go.
  *
- * Pinned by taxiDuty.test.ts.
+ * Pinned by ridesApp.test.ts.
  */
 
 import { listingKey } from './market';
-import { boardState, boardUnread, onBoardChange, wantBoard } from './marketBoard';
+import { onBoardChange, wantBoard } from './marketBoard';
 import { asFare, type Fare, type Ride } from './marketRides';
 import { storageOf } from './playersHere';
 import { comingFor, myOffers, requestsHere, takeBackLift } from './ridesHere';
@@ -64,6 +64,8 @@ export function setFare(next: Fare | null): void {
 const QUIET_MS = 5 * 60_000;
 /** The requests that they have seen, and when they were last told of each player. */
 const told = new Set<string>();
+/** (One that is open again, as whoever was picked for it doesn't come, is another one.) */
+const keyOf = ({ who, entry }: Ride): string => `${listingKey({ seller: who, id: entry.id })}:${entry.rev}`;
 const heardOf = new Map<string, number>();
 
 let hasChanged = true;
@@ -77,12 +79,12 @@ export function tendDuty(region: string | null, now = Date.now()): Ride[] {
   if (!around) return [];
   wantBoard(now);
   if (region !== null && region !== around) goOnDuty(region);
-  if (boardState() !== 'live' || boardUnread() > 0 || (!hasChanged && Math.abs(now - lookedAt) < AGAIN_MS)) return [];
+  if (!hasChanged && Math.abs(now - lookedAt) < AGAIN_MS) return [];
   // (Who comes for somebody hears of the others after that.)
   if (comingFor(now)) return [];
   [hasChanged, lookedAt] = [false, now];
-  const heard = requestsHere(around, now).filter(({ who, entry }) => !told.has(listingKey({ seller: who, id: entry.id })));
-  heard.forEach(({ who, entry }) => told.add(listingKey({ seller: who, id: entry.id })));
+  const heard = requestsHere(around, now).filter((ride) => !told.has(keyOf(ride)));
+  heard.forEach((ride) => told.add(keyOf(ride)));
   // (What was there before they went on duty they have before their eyes.)
   const news = heard.filter(({ who, entry }) => entry.from >= since && Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
   news.forEach(({ who }) => heardOf.set(who, now));

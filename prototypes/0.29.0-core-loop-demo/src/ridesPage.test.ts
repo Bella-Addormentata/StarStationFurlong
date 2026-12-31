@@ -49,7 +49,7 @@ describe('for whoever wants a ride', () => {
     const key = `${BEN}:lift-1234567:1`;
     expect([liftKey(lift()), buttons(one)]).toEqual([key, [`pick:${key}`, 'back']]);
     expect(buttons(one, { sure: key })).toEqual([`yes:${key}`, 'no', 'back']);
-    expect(half('GET A RIDE', one, { sure: key })).toContain('Ben &lt;b&gt; is not a friend of yours. Whoever comes for you gets a pass to both of these stations, and keeps it. YES, GO WITH BEN &lt;B&gt; NO TAKE IT BACK');
+    expect(half('GET A RIDE', one, { sure: key })).toContain('Ben &lt;b&gt; is not a friend of yours. Do you want to fly with them? YES, GO WITH BEN &lt;B&gt; NO TAKE IT BACK');
     // Another fare makes it another offer, for whoever has just pressed the button.
     expect(liftKey(lift({ entry: { ...lift().entry, rev: 2 } }))).not.toBe(key);
   });
@@ -72,7 +72,7 @@ describe('for whoever wants a ride', () => {
 });
 
 describe('for whoever drives', () => {
-  const ship = { name: 'The <Ship>', tank: 100, at: docks };
+  const ship = { name: 'The <Ship>', tank: 100, fuel: 0, at: docks };
   const way = { there: hop(4, 1, 33), on: hop(9, 2, 31) };
   const on = (over: Partial<Drives> = {}) => drives({ ship, duty: 'planet-sovereign', ...over });
 
@@ -93,8 +93,12 @@ describe('for whoever drives', () => {
     expect(half('DRIVE OTHERS', asks, { isFriend: (key) => key === ANN })).toContain('Ann &lt;3 , a friend of yours');
     expect(rideKey(ride())).toBe(`${ANN}:ride-1234567:1`);
     expect(buttons(asks).slice(0, 3)).toEqual(['duty', 'fares', `offer:${rideKey(ride())}`]);
-    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: null, on: hop(0, 2, 101) } }] }))).toMatch(/To them: you are at their station\. With them: 2 min in flight, 101 fuel\. Your ship can’t do that: its tank holds 100\.$/);
-    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: hop(0, 2, 120), on: hop(5, 1, 20) } }] }))).toMatch(/leaves right away, 2 min in flight, 120 fuel\. With them: 1 min in flight, 20 fuel\. Your ship can’t do that: its tank holds 100\.$/);
+    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: null, on: hop(0, 2, 101) } }] }))).toMatch(/To them: you are at their station\. With them: 2 min in flight, 101 fuel\. Your ship has too little fuel for that\. A station fills it up to 100\.$/);
+    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: hop(0, 2, 120), on: hop(5, 1, 20) } }] }))).toMatch(/leaves right away, 2 min in flight, 120 fuel\. With them: 1 min in flight, 20 fuel\. Your ship has too little fuel for that\. A station fills it up to 100\.$/);
+    // (With more tanks the station fills no more; what they have aboard counts.)
+    const far = { requests: [{ ride: ride(), offered: null, way: { there: null, on: hop(0, 2, 140) } }] };
+    expect(half('DRIVE OTHERS', on({ ...far, ship: { name: 'S', tank: 300, fuel: 139, at: hub } }))).toMatch(/A station fills it up to 100\.$/);
+    expect(half('DRIVE OTHERS', on({ ...far, ship: { name: 'S', tank: 300, fuel: 140, at: hub } }))).toMatch(/140 fuel\. OFFER TO COME FOR 10 IRON ORE$/);
   });
 
   it('says what they offered, and has it changed or taken back', () => {
@@ -127,7 +131,7 @@ describe('for whoever drives', () => {
 
   it('says whom they come for', () => {
     const coming = { lift: lift({ comes: 2 }), ride: ride() };
-    expect(half('DRIVE OTHERS', on({ coming }))).toBe('🚖 DRIVE OTHERS Hub &lt;1&gt; → Mill You come for Ann &lt;3, for 10 iron ore. Fly to Hub &lt;1&gt;, dock, and take them along. ✓ WE ARE THERE CALL IT OFF');
+    expect(half('DRIVE OTHERS', on({ coming }))).toBe('🚖 DRIVE OTHERS Hub &lt;1&gt; → Mill You come for Ann &lt;3, for 10 iron ore. Fly to Hub &lt;1&gt;, dock with a pass to its gate, and take them along. ✓ WE ARE THERE CALL IT OFF');
     expect(half('DRIVE OTHERS', on({ coming: { ...coming, ride: null } }))).toContain('🚖 DRIVE OTHERS You come for them, for 10 iron ore. Fly there, dock');
     // (Whoever isn't on duty any more still comes.)
     expect(words(drives({ coming })).startsWith('🚖 DRIVE OTHERS Hub')).toBe(true);
@@ -143,7 +147,7 @@ describe('for whoever drives', () => {
 });
 
 it('has only so many requests at once, and those first that their ship can do', () => {
-  const [ship, there] = [{ name: 'S', tank: 100, at: hub }, hop(1, 1, 30)];
+  const [ship, there] = [{ name: 'S', tank: 100, fuel: 0, at: hub }, hop(1, 1, 30)];
   const all: Asked[] = Array.from({ length: 14 }, (_, i) => ({ ride: ride({ name: `${i}` }), offered: null, way: i % 7 === 0 ? null : { there, on: hop(5, 1, i % 7 === 1 ? 101 : 30) } }));
   const names = (of: readonly Asked[]): string[] => of.map((one) => one.ride.name);
   const { requests, more } = requestsShown(all, ship, NOW);
@@ -159,7 +163,7 @@ it('says what the board does, and why nothing came of a button', () => {
 
 it('has words for all that is new', () => {
   const [one, name] = [lift({ comes: 2 }), 'Ann'];
-  const all: RideNews[] = [{ what: 'offer', lift: one }, { what: 'comes', lift: one }, { what: 'comes', lift: { ...one, mins: 0 } }, { what: 'gone', name }, { what: 'there', name }, { what: 'picked', lift: one, name }, { what: 'off', lift: one, name }, { what: 'other', lift: one, name }];
+  const all: RideNews[] = [{ what: 'offer', lift: one }, { what: 'comes', lift: one }, { what: 'comes', lift: { ...one, mins: 0 } }, { what: 'gone', name }, { what: 'there', name }, { what: 'picked', lift: one, name }, { what: 'off', lift: one, name }, { what: 'late', lift: one, name }, { what: 'other', lift: one, name }];
   expect(all.map(rideWords)).toEqual([
     '🚕 Ben <b> offers to come for you, for 10 iron ore. Look at RIDES in PLANS on your phone.',
     '🚕 Ben <b> comes for you with The <Ben>, there at about 08:06.',
@@ -168,6 +172,7 @@ it('has words for all that is new', () => {
     '🚕 Ann says that your ride is over: you are there.',
     '🚕 Ann takes your offer. Fly there and pick them up: RIDES in PLANS on your phone says where they are.',
     '🚕 Ann called the ride off.',
+    '🚕 Your ship can\'t be with Ann in the time that you said any more, so your offer is taken back. You can make another one.',
     '🚕 You don\'t come for Ann any more, as another computer of yours has it.',
   ]);
   expect(askedWords(ride())).toBe('🚕 Ann <3 asks for a ride from Hub <1> to Mill. Look at RIDES in PLANS on your phone.');

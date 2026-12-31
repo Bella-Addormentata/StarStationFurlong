@@ -22,6 +22,7 @@ class Rider {
   at: string | null = 'Hub';
   ship = false;
   tank = 100;
+  room = 'ship';
   region = PLANET;
   private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof codeOf>>) {}
 
@@ -38,7 +39,7 @@ class Rider {
       stations.registerStation({ id: 'st-Far', name: 'Far', planetId: PLANET, orbitSlot: 15, welcomeRoomId: 'Far-hall', berths: [] });
       directory.setStationDirectory(directory.directoryFromStationRecords(() => stations.listStations(), (roomId) => btoa(JSON.stringify({ roomId })), () => null));
       app.initRides(() => ({
-        station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-ship`, name: `The ${name}`, tank: one.tank } : null,
+        station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-${one.room}`, name: `The ${name}`, tank: one.tank, fuel: one.tank } : null,
       }));
     });
     return one;
@@ -144,9 +145,13 @@ describe('🚕 RIDES', () => {
     await ann.press('off ride');
     expect(await ann.press('no')).toContain('Ben comes for you');
     await ann.press('off ride');
+    // (What he was asked in that moment is over with it, and not said yes to next time.)
+    expect(await ben.press('off lift')).toContain('YES, CALL IT OFF');
     await ann.press('yes:off ride');
     expect(await live(6)).toEqual(['Ben: 🚕 Ann called the ride off.']);
+    expect(ben.page()).toContain('Nobody asks for a ride now.');
     await together();
+    expect(ben.buttons()).not.toContain('yes:off lift');
     await ben.press('off lift');
     await ben.press('yes:off lift');
     expect(await live(6)).toEqual(['Ann: 🚕 Ben can\'t come for you after all. Others can offer again.']);
@@ -261,10 +266,10 @@ describe('🚕 RIDES', () => {
     ann.as(({ app }) => app.press('yes:off ride'));
     expect(ann.page()).toMatch(/^🚕 GET A RIDE Hub → Mill You asked for that\./);
     // Ben says that they are there while she is about to call it off: that is not the first thing on her next ride.
+    ann.player.knows(ben.player);
     const together = async (): Promise<void> => {
       await live();
       await ann.press('pick:');
-      await ann.press('yes:');
       await live(6);
     };
     await together();
@@ -386,7 +391,8 @@ describe('🚖 on duty', () => {
     await ben.press('offer:');
     await live();
     const [first] = mins();
-    // Some minutes later the launch window is another one.
+    // Some minutes later the launch window is another one. (His ship waits where he left it.)
+    ben.ship = false;
     await pass(2 * MINUTE);
     await live();
     expect(mins()).toEqual([first]);
@@ -396,6 +402,23 @@ describe('🚖 on duty', () => {
     const now = ben.as(({ directory }) => directory.planHop('st-Docks', 'st-Hub', comes()!.from))!;
     expect(comes()!.mins).toBe(Math.ceil((now.arriveAt - comes()!.from) / MINUTE + 1));
     expect(comes()!.mins).not.toBe(first);
+    ben.ship = true;
+    // Nobody can tell that while he flies.
+    await ann.press('off ride');
+    await ann.press('yes:');
+    await live(6);
+    await asks();
+    await live();
+    await ben.press('offer:');
+    await live();
+    const [then] = mins();
+    ben.at = null;
+    await pass(3 * MINUTE);
+    await live();
+    await ann.press('pick:');
+    await ann.press('yes:');
+    await live(6);
+    expect(comes()!.mins).toBe(then);
   });
 
   it('doesn\'t come from where it takes much longer, or where they can\'t come from at all', async () => {
@@ -416,9 +439,12 @@ describe('🚖 on duty', () => {
     ben.ship = false; // (He isn't aboard: nobody can tell whether it is there.)
     await live(20);
     expect(ann.page()).toContain('GO WITH BEN');
-    [ben.ship, ben.tank] = [true, 500];
-    expect(ben.as(({ stations, ways }) => { const far = stations.listStations().find(({ name }) => name === 'Far')!; return ways.minsThere(ways.wayFor(ways.stopOf(far, Date.now())!, ann.player.ride()!, Date.now())!, 500, Date.now()); })).toBeGreaterThan(10);
+    [ben.ship, ben.tank, ben.room] = [true, 500, 'other']; // (Another ship of his: that says nothing of the one that he offered.)
     await live(20);
+    expect(ann.page()).toContain('GO WITH BEN');
+    ben.room = 'ship';
+    expect(ben.as(({ stations, ways }) => { const far = stations.listStations().find(({ name }) => name === 'Far')!; const cab = { region: PLANET, at: ways.stopOf(far, Date.now())!, tank: 500, fuel: 500 }; return ways.minsThere(ways.wayFor(cab, ann.player.ride()!, Date.now())!, cab, Date.now()); })).toBeGreaterThan(10);
+    expect(await live(20)).toEqual([expect.stringMatching(/^Ben: 🚕 Your ship can't be with Ann in the time that you said any more/)]);
     expect(ann.page()).toContain('Nobody has offered');
     await ann.press('back');
     // The same as they are picked.
@@ -429,10 +455,15 @@ describe('🚖 on duty', () => {
     ben.ship = true;
     expect((await live(6)).filter((what) => what.startsWith('Ann'))).toEqual(['Ann: 🚕 Ben can\'t come for you after all. Others can offer again.']);
     await ann.press('back');
-    await offered();
-    ben.tank = 1;
-    await live(20);
-    expect(ann.page()).toContain('Nobody has offered');
+    // Nor does it fly to another planet, or without fuel.
+    for (const change of [() => { ben.region = 'planet-aris'; }, () => { ben.tank = 1; }]) {
+      [ben.region, ben.tank] = [PLANET, 100];
+      await offered();
+      change();
+      await live(20);
+      expect(ann.page()).toContain('Nobody has offered');
+      await ann.press('back');
+    }
   });
 
   it('takes back what they offered as they go off duty', async () => {
@@ -470,6 +501,30 @@ describe('🚖 on duty', () => {
     expect(cyd.news()).toEqual([]);
     expect(await live(5)).toEqual([]);
     expect(cyd.page()).toContain('Ann Hub → Mill');
+  });
+
+  it('hears of a request again once it is open again', async () => {
+    const cyd = await Rider.make('Cyd', all);
+    all.push(cyd);
+    cyd.ship = true;
+    await cyd.press('duty');
+    await ben.press('duty');
+    await live();
+    await asks();
+    expect((await live()).filter((what) => what.startsWith('Cyd'))).toHaveLength(1);
+    await ben.press('offer:');
+    await live();
+    await ann.press('pick:');
+    await ann.press('yes:');
+    await live(6);
+    await pass(5 * MINUTE);
+    await ben.press('off lift');
+    await ben.press('yes:');
+    expect((await live(6)).filter((what) => what.startsWith('Cyd'))).toEqual([expect.stringContaining('Ann asks for a ride from Hub to Mill')]);
+    // (Their game keeps the board open for that.)
+    cyd.as(() => cyd.player.game.market.closeBoard());
+    cyd.news();
+    expect(cyd.as(() => cyd.player.game.market.boardState())).not.toBe('idle');
   });
 
   it('hears of the others once they are done with the one they come for', async () => {

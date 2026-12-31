@@ -3,7 +3,7 @@
 
 import type { Fare, Lift, Ride, Stop, Trip } from './marketRides';
 import { Game, allHear, pass } from './marketTestKit';
-import type { RideNews } from './ridesHere';
+import type { MinsNow, RideNews } from './ridesHere';
 
 async function codeOf() {
   const rides = await import('./ridesHere');
@@ -64,8 +64,9 @@ export class Player {
   driver = (): string | null => this.as(({ rides }) => rides.whoComes()?.name ?? null);
   rider = (): string | null => this.as(({ rides }) => rides.comingFor()?.lift.rider ?? null);
 
-  tend(): RideNews[] {
-    return this.as(({ rides }) => rides.tendRides());
+  /** `minsNow`: how soon they can be there, if anybody can tell. */
+  tend(minsNow?: MinsNow): RideNews[] {
+    return this.as(({ rides }) => rides.tendRides(Date.now(), minsNow));
   }
 }
 
@@ -88,5 +89,5 @@ export const settle = (players: readonly Player[]): Promise<void> => allHear(pla
 
 const words = (news: RideNews): string => {
   if (!('name' in news)) return `${news.lift.name} ${news.what === 'offer' ? 'offers' : 'comes'}`;
-  return `${news.name} ${{ gone: 'doesn\'t come', picked: 'picked them', off: 'called it off', other: 'is off by another computer', there: 'says they are there' }[news.what]}`;
+  return `${news.name} ${{ gone: 'doesn\'t come', picked: 'picked them', off: 'called it off', other: 'is off by another computer', late: 'can\'t be reached in time', there: 'says they are there' }[news.what]}`;
 };

@@ -176,12 +176,13 @@ export function endTogether(as: 'rider' | 'driver'): void {
 // ── Once a second ────────────────────────────────────────────────────────────
 
 /** What is new for the player: an offer came for them, the driver they picked comes, or doesn't; or as a driver, they
- *  were picked, the rider called it off, or it is off by what another computer of theirs said. Or the other one of the
+ *  were picked, the rider called it off, or it is off by what another computer of theirs said, or they would come too
+ *  late, so that their game took their offer back. Or the other one of the
  *  two says that they are there. */
 export type RideNews =
   | { what: 'offer' | 'comes'; lift: Lift }
   | { what: 'gone' | 'there'; name: string }
-  | { what: 'picked' | 'off' | 'other'; lift: Lift; name: string };
+  | { what: 'picked' | 'off' | 'other' | 'late'; lift: Lift; name: string };
 
 /** Those of each kind that the player has heard of, for as long as the game runs. */
 const told = new Set<string>();
@@ -196,9 +197,9 @@ const AGAIN_MS = 15_000;
 /** Since when this game has had the board open and read, but for short pauses, and when it last looked. */
 let awake = { since: 0, last: -Infinity };
 
-/** In how many minutes the player's ship can be there for this ride from where it is now; null for never, and undefined
- *  where nobody can tell. */
-export type MinsNow = (ride: Ride) => number | null | undefined;
+/** In how many minutes the ship that they offered to come with can be there for this ride from where it is now; null for
+ *  never, and undefined where nobody can tell. */
+export type MinsNow = (lift: Lift, ride: Ride) => number | null | undefined;
 /** So much later than they said, in minutes, and they don't come: the ship has missed its launch window, or is elsewhere. */
 const LATE = 10;
 
@@ -263,7 +264,7 @@ function tendLifts(now: number, minsNow: MinsNow): RideNews[] {
   const isOver = ({ lift, word }: Said): boolean => isBlocked(lift.rider) || (!!word && (!isOpen(word) || word.until <= now));
   const isOld = ({ lift }: Said): boolean => now >= lift.entry.from + LIFT_STANDS_MS;
   const isLate = ({ lift, ride }: Said): boolean => {
-    const mins = ride ? minsNow(ride) : undefined;
+    const mins = ride ? minsNow(lift, ride) : undefined;
     return mins === null || (mins !== undefined && mins > lift.mins + LATE);
   };
   // They come for whom they said, or else for whoever picked them first.
@@ -281,12 +282,13 @@ function tendLifts(now: number, minsNow: MinsNow): RideNews[] {
       return news;
     }
     if (one === on) {
-      tellBoard(liftIn({ ...lift, mins: minsNow(ride!) ?? lift.mins, comes: ride!.entry.rev }), { last: lift.entry, until: now + TOGETHER_MS });
+      tellBoard(liftIn({ ...lift, mins: minsNow(lift, ride!) ?? lift.mins, comes: ride!.entry.rev }), { last: lift.entry, until: now + TOGETHER_MS });
       return [{ what: 'picked', lift, name: ride!.name }];
     }
     // They can't come for two; and nobody waits for what was offered long ago, or for a request that is over.
-    if (on || isOver(one) || isLate(one) || (isOld(one) && hasListened(now))) endLift(lift);
-    return [];
+    const late = !on && !isOver(one) && isLate(one);
+    if (on || late || isOver(one) || (isOld(one) && hasListened(now))) endLift(lift);
+    return late ? [{ what: 'late', lift, name: ride!.name }] : [];
   })];
 }
 

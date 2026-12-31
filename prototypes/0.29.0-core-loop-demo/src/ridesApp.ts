@@ -13,7 +13,7 @@ import { BANK_SETTLE_MS } from './bankBackup';
 import { getContact } from './contacts';
 import { showLive } from './machinePanel';
 import { boardState, boardWords, wantBoard } from './marketBoard';
-import type { Lift, Ride, Stop } from './marketRides';
+import type { Lift, Ride } from './marketRides';
 import { pressOnce } from './phoneKeys';
 import {
   askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides,
@@ -21,7 +21,7 @@ import {
 import {
   OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
 } from './ridesPage';
-import { hasGate, minsThere, stopOf, stopsFrom, wayFor } from './rideWays';
+import { hasGate, minsThere, stopOf, stopsFrom, wayFor, type Cab } from './rideWays';
 import type { StationRecord } from './stations';
 import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
 
@@ -32,7 +32,7 @@ export interface RidesHere {
   /** Around which planet they are. */
   region: string;
   /** The ship of their own that they are aboard, if it can fly. */
-  ship: { room: string; name: string; tank: number } | null;
+  ship: { room: string; name: string; tank: number; fuel: number } | null;
 }
 
 let here: () => RidesHere = () => ({ station: null, region: '', ship: null });
@@ -48,8 +48,15 @@ let setsFare = false;
 
 const isFriend = (key: string): boolean => getContact(key)?.friend === true;
 
-function askedOf(ride: Ride, offers: readonly Lift[], ship: Stop | null, now: number): Asked {
-  return { ride, offered: offers.find((lift) => lift.rider === ride.who && lift.ride === ride.entry.id) ?? null, way: ship && wayFor(ship, ride, now) };
+/** Their ship as it is now, if they are aboard and it is at a station. */
+function cabNow(now: number): (Cab & { room: string }) | null {
+  const { station, region, ship } = here();
+  const at = ship && station && stopOf(station, now);
+  return at && { room: ship.room, region, at, tank: ship.tank, fuel: ship.fuel };
+}
+
+function askedOf(ride: Ride, offers: readonly Lift[], cab: Cab | null, now: number): Asked {
+  return { ride, offered: offers.find((lift) => lift.rider === ride.who && lift.ride === ride.entry.id) ?? null, way: cab && wayFor(cab, ride, now) };
 }
 
 /** What keeps the board from being read, or '' once all of it was. (Whatever is written there from then on is read in a
@@ -66,9 +73,9 @@ function pageNow(now: number): RidesPage {
   const from = station && stopOf(station, now);
   const stops = station && from ? stopsFrom(station, now) : [];
   const duty = dutyAround();
-  const [offers, at] = [myOffers(now), ship && from];
-  const mine = ship && { name: ship.name, tank: ship.tank, at };
-  const asked = duty ? requestsHere(duty, now).map((ride) => askedOf(ride, offers, at, now)) : [];
+  const [offers, cab] = [myOffers(now), cabNow(now)];
+  const mine = ship && { name: ship.name, tank: ship.tank, fuel: ship.fuel, at: cab && cab.at };
+  const asked = duty ? requestsHere(duty, now).map((ride) => askedOf(ride, offers, cab, now)) : [];
   return {
     now, region, board: whatBoard(), refused, sure, isFriend,
     wants: {
@@ -102,11 +109,10 @@ function pick(key: string, now: number): string | null {
 }
 
 function offer(key: string, now: number): string | null {
-  const { station, ship } = here();
-  const [ride, at] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), station && stopOf(station, now)];
+  const [ride, cab, ship] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), cabNow(now), here().ship];
   if (!ride) return 'THAT REQUEST IS OVER.';
-  const way = ship && at && wayFor(at, ride, now);
-  const mins = way && minsThere(way, ship.tank, now);
+  const way = cab && wayFor(cab, ride, now);
+  const mins = way && minsThere(way, cab, now);
   return ship && typeof mins === 'number' ? offerLift(ride, { fare: fareNow(), ship: { room: ship.room, name: ship.name }, mins }) : 'YOUR SHIP CAN’T GET THERE FROM HERE NOW.';
 }
 
@@ -200,23 +206,22 @@ export function keepRidesUp(): void {
  *  PLANS for. */
 export const usesRides = (now = Date.now()): boolean => dutyAround() !== '' || myRide(now) !== null || comingFor(now) !== null || myOffers(now).length > 0;
 
-/** The station where their ship is, and what its tank holds, as they were aboard last: it waits for them there. Null
- *  while it flies, or if they weren't in it yet. */
-let parked: { at: Stop; tank: number } | null = null;
+/** The ship that they were aboard last, as it was then: it waits for them there. Null while it flies, or if they weren't in
+ *  one yet. */
+let parked: ReturnType<typeof cabNow> = null;
 
-/** In how many minutes it could be there for that ride. */
-function minsNow(ride: Ride, now: number): number | null | undefined {
-  if (!parked) return undefined;
-  const way = wayFor(parked.at, ride, now);
-  return way && minsThere(way, parked.tank, now);
+/** In how many minutes it could be there for that ride. (Of another ship of theirs nobody can tell.) */
+function minsNow({ ship }: Lift, ride: Ride, now: number): number | null | undefined {
+  if (parked?.room !== ship.room) return undefined;
+  const way = wayFor(parked, ride, now);
+  return way && minsThere(way, parked, now);
 }
 
 /** Once a second (main.ts tellWhatIsNew): what is new for them, in words. */
 export function ridesNews(now = Date.now()): string[] {
-  const { ship, station, region } = here();
-  const at = station && stopOf(station, now);
-  if (ship) parked = at && { at, tank: ship.tank };
-  return [...tendRides(now, (ride) => minsNow(ride, now)).map(rideWords), ...tendDuty(ship ? region : null, now).map(askedWords)];
+  const { ship, region } = here();
+  if (ship) parked = cabNow(now);
+  return [...tendRides(now, (lift, ride) => minsNow(lift, ride, now)).map(rideWords), ...tendDuty(ship ? region : null, now).map(askedWords)];
 }
 
 export function forgetRidesPageForTest(): void {

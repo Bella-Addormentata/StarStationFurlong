@@ -3,7 +3,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Signed } from './market';
-import { OVER, asLift, liftIn, rideIn, ridesIn, type LiftTerms, type Ride } from './marketRides';
+import { OVER, asLift, liftIn, rideIn, ridesIn, type Lift, type LiftTerms, type Ride } from './marketRides';
 import { beginGames, chanceIs, endGames, pass, skip } from './marketTestKit';
 import { DOCKS, HUB, MILL, PLANET, Player, hear, iron, round, trip } from './rideTestKit';
 
@@ -528,6 +528,35 @@ describe('who can go with whom', () => {
     await skip(16_000);
     expect(await round(all)).toEqual([]);
     expect([ann.driver(), ann.offers()]).toEqual(['Ben', []]);
+  });
+
+  it('is taken back where the ship can\'t be there in time, and the driver hears of that once', async () => {
+    const goodFor = (rider: Player | null) => (_lift: Lift, ride: Ride): number | null => (ride.who === rider?.key ? 6 : null);
+    const what = (mins?: Parameters<Player['tend']>[0]): string[] => ben.tend(mins).map((news) => `${news.what} ${'name' in news ? news.name : ''}`);
+    await asked(ben);
+    expect(what(() => 16)).toEqual([]);
+    await skip(16_000); // (Their game looks again every 15 seconds, or as something changes.)
+    expect(what(() => 17)).toEqual(['late Ann']);
+    expect(what(() => 17)).toEqual([]);
+    await hear(all);
+    expect(ann.offers()).toEqual([]);
+    // Not if they come for another one anyway…
+    cyd.ask(trip(DOCKS, MILL));
+    await hear(all);
+    ben.offer(ann);
+    ben.offer(cyd);
+    await hear(all);
+    ann.pick(ben);
+    await hear(all);
+    expect(what(goodFor(ann))).toEqual(['picked Ann']);
+    ben.as(({ rides }) => rides.takeBackLift(rides.comingFor()!.lift));
+    await round(all);
+    // …nor of somebody whom they blocked.
+    ben.offer(cyd);
+    ben.blocks(cyd);
+    await skip(16_000);
+    expect(what(goodFor(null))).toEqual([]);
+    expect(ben.as(({ rides }) => rides.myOffers())).toEqual([]);
   });
 
   it('is nobody who says what the other one didn\'t', async () => {

@@ -8,6 +8,7 @@
  * Pinned by rideWays.test.ts.
  */
 
+import { refuelsTo } from './iceFuel';
 import { flightFrom, stopAt, type Stop, type Trip } from './marketRides';
 import { stationHeard } from './planetSummary';
 import { givenName } from './playerHome';
@@ -55,19 +56,32 @@ export interface Way {
   on: HopPlan;
 }
 
-/** …from the station where their ship is, or null where there is no such flight. */
-export function wayFor(ship: Stop, { region, from, to }: Trip, now: number): Way | null {
-  const there = ship.at === from.at ? null : flightFrom(region, ship, from, now);
-  if (!there && ship.at !== from.at) return null;
+/** Their ship: around which planet and at which station it is, how much its tanks hold, and what is in them. */
+export interface Cab {
+  region: string;
+  at: Stop;
+  tank: number;
+  fuel: number;
+}
+
+/** …from where that is, or null where there is no such flight. */
+export function wayFor(cab: Pick<Cab, 'region' | 'at'>, { region, from, to }: Trip, now: number): Way | null {
+  if (cab.region !== region) return null;
+  const there = cab.at.at === from.at ? null : flightFrom(region, cab.at, from, now);
+  if (!there && cab.at.at !== from.at) return null;
   const on = flightFrom(region, from, to, (there?.arriveAt ?? now) + BOARDING_MS);
   return on && { there, on };
 }
 
-/** Does it take no more fuel at a time than their tank holds? (It is filled up at a station.) */
-export const isInTank = ({ there, on }: Way, tank: number): boolean => Math.max(there?.fuelCost ?? 0, on.fuelCost) <= tank;
+/** Do they have the fuel for both? Before each of them REFUEL fills a tank up, but only so far (iceFuel.ts). */
+export function hasFuel({ there, on }: Way, { tank, fuel }: Pick<Cab, 'tank' | 'fuel'>, now: number): boolean {
+  const free = refuelsTo(tank, now);
+  const left = Math.max(fuel, free) - (there?.fuelCost ?? 0);
+  return left >= 0 && Math.max(left, free) >= on.fuelCost;
+}
 
 /** In how many minutes they can be there, docked: or null where they can't, or not before nobody waits for them any more. */
-export function minsThere(way: Way, tank: number, now: number): number | null {
+export function minsThere(way: Way, cab: Pick<Cab, 'tank' | 'fuel'>, now: number): number | null {
   const ms = way.there ? way.there.arriveAt - now + DOCKING_MS : 0;
-  return isInTank(way, tank) && ms <= LATEST_MS ? Math.ceil(ms / MINUTE) : null;
+  return hasFuel(way, cab, now) && ms <= LATEST_MS ? Math.ceil(ms / MINUTE) : null;
 }

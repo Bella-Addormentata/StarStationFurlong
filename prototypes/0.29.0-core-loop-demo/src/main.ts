@@ -215,6 +215,7 @@ import {
   readFlightRecord,
   subscribeShip,
   writeFlightRecord,
+  readFuelLevel,
 } from "./shipDoc";
 // 🚀 #30 SH2 + SH3: the helm's REFUEL / DEPART / REDOCK writes are owner-
 // gated at the UI (dev-phase posture, same as edit mode). setHelmOwnerCheck
@@ -15310,7 +15311,7 @@ function ridesHereNow(): RidesHere {
   return {
     station: stationNow(),
     region: planetForRoom(roomId).id,
-    ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity() } : null,
+    ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity(), fuel: readFuelLevel(shipFuelCapacity()) } : null,
   };
 }
 

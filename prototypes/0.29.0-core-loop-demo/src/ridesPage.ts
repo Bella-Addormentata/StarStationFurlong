@@ -9,13 +9,14 @@
  */
 
 import { escapeHtml as esc } from './htmlEscape';
+import { refuelsTo } from './iceFuel';
 import { PANEL_BAD, PANEL_GOOD, panelButton, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { listingKey } from './market';
 import { span } from './marketList';
 import { MOST_FARE, flightFrom, isSameFare, type Fare, type Lift, type Ride, type Stop } from './marketRides';
 import { ORES, oreInfo, upper } from './ore';
 import type { RideNews } from './ridesHere';
-import { isInTank, minsThere, type Way } from './rideWays';
+import { hasFuel, minsThere, type Way } from './rideWays';
 import { speakClock } from './shipPilot';
 import type { HopPlan } from './stationDirectory';
 import { planetById } from './stations';
@@ -39,8 +40,9 @@ export interface Wants {
 
 /** Whoever drives others. */
 export interface Drives {
-  /** The ship of their own that they are aboard, if it can fly: what its tank holds, and the station where it is, if at one. */
-  ship: { name: string; tank: number; at: Stop | null } | null;
+  /** The ship of their own that they are aboard, if it can fly: how much its tanks hold, what is in them, and the station
+   *  where it is, if at one. */
+  ship: { name: string; tank: number; fuel: number; at: Stop | null } | null;
   /** The planet around which they are on duty, or ''. */
   duty: string;
   fare: Fare | null;
@@ -82,7 +84,7 @@ export interface RidesPage {
 /** So many requests are shown at once: the rest are only counted. */
 const MOST_SHOWN = 12;
 /** Can their ship do that from where it is? */
-const isDoable = ({ way }: Asked, ship: Drives['ship'], now: number): boolean => way !== null && ship !== null && minsThere(way, ship.tank, now) !== null;
+const isDoable = ({ way }: Asked, ship: Drives['ship'], now: number): boolean => way !== null && ship !== null && minsThere(way, ship, now) !== null;
 /** Those that they made an offer for come first, and then those that it can do. */
 export function requestsShown(all: readonly Asked[], ship: Drives['ship'], now: number): Pick<Drives, 'requests' | 'more'> {
   const place = (one: Asked): number => (one.offered ? 0 : isDoable(one, ship, now) ? 1 : 2);
@@ -123,6 +125,8 @@ export function rideWords(news: RideNews): string {
       return `🚕 ${news.name} takes your offer. Fly there and pick them up: RIDES in PLANS on your phone says where they are.`;
     case 'off':
       return `🚕 ${news.name} called the ride off.`;
+    case 'late':
+      return `🚕 Your ship can't be with ${news.name} in the time that you said any more, so your offer is taken back. You can make another one.`;
     case 'other':
       return `🚕 You don't come for ${news.name} any more, as another computer of yours has it.`;
   }
@@ -160,7 +164,7 @@ function offerCard(lift: Lift, { sure, isFriend }: RidesPage): string {
     panelLine(`<b>${name}</b>${friend ? ', a friend of yours' : ''}, with ${shipOf(lift)}`, 'color:#f0c060;'),
     panelLine(`For ${fareWords(lift.fare)}. ${lift.mins === 0 ? 'They are at your station.' : `There about ${minutes(lift.mins)} after you say yes.`}`, 'color:#e0e2ee;'),
     ...(sure === key
-      ? [panelLine(`${name} is not a friend of yours. Whoever comes for you gets a pass to both of these stations, and keeps it.`, PANEL_BAD), panelChips([panelChip(`YES, ${go}`, `yes:${key}`), panelChip('NO', 'no')])]
+      ? [panelLine(`${name} is not a friend of yours. Do you want to fly with them?`, PANEL_BAD), panelChips([panelChip(`YES, ${go}`, `yes:${key}`), panelChip('NO', 'no')])]
       : [panelButton(go, `pick:${key}`)]),
   ]);
 }
@@ -221,10 +225,10 @@ const fareChips = (fare: Fare | null): string[] => [
   fare ? panelChips(STEPS.map((n) => panelChip(n < 0 ? `−${-n}` : `+${n}`, `fare:${n}`))) : '',
 ];
 
-function wayLines(way: Way, tank: number, now: number): string {
+function wayLines(way: Way, ship: NonNullable<Drives['ship']>, now: number): string {
   const { there, on } = way;
   return panelLine(`To them: ${there ? flightWords(there, now) : 'you are at their station'}.<br>With them: ${roughly(on.arriveAt - on.departAt)} in flight, ${on.fuelCost} fuel.`, 'color:#e0e2ee;')
-    + says(isInTank(way, tank) ? '' : `Your ship can’t do that: its tank holds ${tank}.`);
+    + says(hasFuel(way, ship, now) ? '' : `Your ship has too little fuel for that. A station fills it up to ${refuelsTo(ship.tank, now)}.`);
 }
 
 function requestCard(asked: Asked, { drives: { ship, fare }, isFriend, now }: RidesPage): string {
@@ -234,8 +238,8 @@ function requestCard(asked: Asked, { drives: { ship, fare }, isFriend, now }: Ri
   return card([
     panelLine(`<b>${esc(ride.name)}</b>${isFriend(ride.who) ? ', a friend of yours' : ''}`, 'color:#f0c060;'),
     panelLine(route(ride.from, ride.to), 'color:#e0e2ee;'),
-    way && ship ? wayLines(way, ship.tank, now) : '',
-    ship?.at && !canCome && !(way && !isInTank(way, ship.tank)) ? panelLine('Your ship can’t get there from here within a day.', PANEL_BAD) : '',
+    way && ship ? wayLines(way, ship, now) : '',
+    ship?.at && !canCome && !(way && !hasFuel(way, ship, now)) ? panelLine('Your ship can’t get there from here within a day.', PANEL_BAD) : '',
     offered ? panelLine(`You offered to come for ${fareWords(offered.fare)}. They will say.`, PANEL_GOOD) : '',
     canCome && !isSame ? panelButton(`${offered ? 'OFFER IT' : 'OFFER TO COME'} FOR ${fareWords(fare).toUpperCase()}${offered ? ' INSTEAD' : ''}`, `offer:${key}`) : '',
     offered ? takeBack(offered) : '',
@@ -257,7 +261,7 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
     const who = ride?.name ?? 'them';
     return [
       ride ? panelLine(route(ride.from, ride.to), 'color:#f0c060;') : '',
-      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
+      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock with a pass to its gate, and take them along.`, PANEL_GOOD),
       ...endings(OVER_LIFT, OFF_LIFT, page.sure, who),
     ];
   }
