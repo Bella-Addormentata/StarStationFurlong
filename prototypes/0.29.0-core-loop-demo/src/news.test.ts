@@ -57,8 +57,21 @@ describe('what comes onto it by itself', () => {
     expect(marketLines([...kinds, 'hydrogen' as const].map((good) => listing({ good }))).map((line) => line.split(' ')[1])).toEqual(['hydrogen', 'iron', 'copper', expect.any(String), 'silica', 'oxygen']);
   });
   it('and the jobs that nobody has yet, with the best paid first', () => {
-    expect(jobLines([job({ iron: 2 }), job({ iron: 3, gold: 4 }), job({}), job({ gold: 90 }, { has: {} as never })])).toEqual(['Moonbase to The Annex: 3 FE-ORE, 4 AU-ORE', 'Moonbase to The Annex: 2 FE-ORE', 'Moonbase to The Annex: no pay']);
+    expect(jobLines([job({ iron: 2 }), job({ iron: 3, gold: 4 }), job({}), job({ gold: 90 }, { has: {} as never })])).toEqual(['Moonbase to The Ann…: 3 FE-ORE, 4 AU-ORE', 'Moonbase to The Annex: 2 FE-ORE', 'Moonbase to The Annex: no pay']);
     expect(jobLines(Array.from({ length: 9 }, () => job({ iron: 1 }))).length).toBe(MOST_LINES.jobs);
+  });
+  it('with every number whole, however long the names are', () => {
+    const far = (from: string, to: string, pays: Parameters<typeof oreOf>[0]): string => jobLines([{ ...job(pays), at: place(from), job: { ...job(pays).job, to: place(to) } }])[0];
+    const [long, much] = ['The moon of all moons', { iron: 1250, copper: 1250, silica: 1250, gold: 1250 }];
+    expect([far(long, long, { iron: 1250 }), far(long, 'Annex', { iron: 5 }), far('Annex', long, { iron: 5 }), far(long, long, much)]).toEqual([
+      'The moon o… to The moon o…: 1,250 FE-ORE', 'The moon of all moons to Annex: 5 FE-ORE', 'Annex to The moon of all moons: 5 FE-ORE', 'The moon… to The moon …: 1,250 FE-ORE, …',
+    ]);
+    const wants = (pay: number): string[] => marketLines([listing({ side: 'want', good: 'copper', price: { good: 'iron', pay, for: 1000 } })]);
+    expect([wants(11), wants(100_001), wants(1_000_001)]).toEqual([['Wanted: 1,000 copper ore for 11 FE-ORE'], ['Wanted: 1,000 CU-ORE for 100,001 FE-ORE'], []]);
+    for (const pays of [{}, { iron: 1 }, { iron: 999_999 }, much]) for (const from of ['A', long, '月'.repeat(30)]) for (const to of ['', 'B', long]) {
+      const line = far(from, to, pays);
+      expect([...line].length <= MAX_NEWS_LINE && asNews({ ...news, jobs: [line] })!.jobs[0] === line, line).toBe(true);
+    }
   });
   it('is said on the page of TYPE', () => {
     expect([filledWords(news, ''), filledWords({ market: [], jobs: [] }, 'LOOKING FOR THE BOARD...'), filledWords({ market: ['a', 'b'], jobs: [] }, 'READING THE BOARD...'), filledWords({ market: [], jobs: [] }, '')]).toEqual([
@@ -74,6 +87,8 @@ describe('⌨️ the one that they write', () => {
     expect(keepNews({ title: 'The Bugle ', head: 'We won', story: 'Ann was first.\nBo was not.', picture, photo: 'shot-1' })).toBe(true);
     expect(newsNow(newsDraft(), NOW)).toEqual({ what: 'news', title: 'The Bugle', head: 'We won', story: expect.stringMatching(/^Ann was first\.\s?Bo was not\.$/), picture, day: DAY, market: ['10 oxygen for 1 H2O'], jobs: ['Moonbase to The Annex: 2 FE-ORE'], by });
     expect(newsDraft()).toMatchObject({ title: 'The Bugle ', story: 'Ann was first.\nBo was not.', photo: 'shot-1' });
+    // (A name of letters that nobody can see is none.)
+    expect(newsNow({ ...NOTHING, title: '\u200b', head: ' \u200b ' }, NOW)).toEqual(newsNow(NOTHING, NOW));
     for (const odd of ['no', 'null', '7', '{"title":7,"picture":"<b>"}']) {
       for (const key of store.keys()) store.set(key, odd);
       expect(newsDraft(), odd).toEqual(NOTHING);

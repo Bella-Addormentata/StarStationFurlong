@@ -12,11 +12,12 @@ import { jobsNow } from './jobsHere';
 import { goodOf, type Listing } from './market';
 import { boardView } from './marketBoard';
 import type { OpenJob } from './marketJobs';
-import { amount, placeName } from './marketList';
+import { amount, codeOf, placeName } from './marketList';
 import { spotHere } from './marketWay';
-import { MAX_HEAD, MAX_PAPER, MAX_STORY, MOST_LINES, asNews, type News } from './news';
+import { MAX_HEAD, MAX_NEWS_LINE, MAX_PAPER, MAX_STORY, MOST_LINES, asNews, type News } from './news';
 import { ORES, oreTotal } from './ore';
 import { rockDay } from './oreRocks';
+import { peerName } from './peerName';
 import { fitPixelText } from './pixelFont';
 import { storageOf } from './playersHere';
 import { isPicture } from './posters';
@@ -52,6 +53,9 @@ export function keepNews(draft: NewsDraft): boolean {
 
 // ── What the board says ──────────────────────────────────────────────────────
 
+/** (A line that is cut could tell of another number than there is.) */
+const fits = (line: string): boolean => [...line].length <= MAX_NEWS_LINE;
+
 /** A line for each good, those first that the most is listed of: the least that one costs, in what is asked for it most often; or if nobody has
  *  any for sale, the most that is given for it. (What one player asks another for is no news.) */
 export function marketLines(listings: readonly Listing[]): string[] {
@@ -62,7 +66,7 @@ export function marketLines(listings: readonly Listing[]): string[] {
     if (had) had.push(one);
     else goods.set(one.good, [one]);
   }
-  return [...goods.values()].sort((a, b) => b.length - a.length).slice(0, MOST_LINES.market).map((all) => {
+  return [...goods.values()].sort((a, b) => b.length - a.length).flatMap((all) => {
     const sells = all.filter(({ side }) => side === 'sell');
     const isSold = sells.length > 0;
     const paidIn = new Map<string, Listing[]>();
@@ -73,25 +77,30 @@ export function marketLines(listings: readonly Listing[]): string[] {
     }
     const each = ({ price }: Listing): number => price.pay / price.for;
     const { good, price } = [...paidIn.values()].reduce((most, one) => (one.length > most.length ? one : most)).reduce((had, one) => ((isSold ? each(one) < each(had) : each(one) > each(had)) ? one : had));
-    return `${isSold ? '' : 'Wanted: '}${price.for.toLocaleString('en-US')} ${goodOf(good)!.name} for ${amount(price.pay, price.good)}`;
-  });
+    const line = (name: string): string => `${isSold ? '' : 'Wanted: '}${price.for.toLocaleString('en-US')} ${name} for ${amount(price.pay, price.good)}`;
+    return [line(goodOf(good)!.name), line(codeOf(good))].filter(fits).slice(0, 1);
+  }).slice(0, MOST_LINES.market);
 }
 /** A line for each job that nobody has yet, those first that pay the most: "Moonbase to Annex: 5 H2O". */
 export function jobLines(jobs: readonly OpenJob[]): string[] {
   return jobs.filter(({ has }) => has === null).sort((a, b) => oreTotal(b.job.pays) - oreTotal(a.job.pays) || b.job.sent - a.job.sent).slice(0, MOST_LINES.jobs).map(({ job, at }) => {
-    const pays = ORES.filter(({ kind }) => job.pays[kind] > 0).map(({ kind }) => amount(job.pays[kind], kind)).join(', ');
-    const [from, to] = [at.place, job.to.place].map((place) => fitPixelText(placeName(place) || 'somewhere', 12));
-    return `${from} to ${to}: ${pays || 'no pay'}`;
+    const all = ORES.filter(({ kind }) => job.pays[kind] > 0).map(({ kind }) => amount(job.pays[kind], kind));
+    // (As much of the pay as there is room for, beside two names of six letters.)
+    const pays = all.map((_, i) => [...all.slice(0, all.length - i), ...(i > 0 ? ['…'] : [])].join(', ')).find((some) => some.length <= MAX_NEWS_LINE - 18) ?? (all.length > 0 ? 'good pay' : 'no pay');
+    const [from, to] = [at.place, job.to.place].map((place) => placeName(place).trim() || 'somewhere');
+    const room = MAX_NEWS_LINE - pays.length - 6;
+    const first = fitPixelText(from, Math.max(Math.floor(room / 2), room - [...to].length));
+    return `${first} to ${fitPixelText(to, room - [...first].length)}: ${pays}`;
   });
 }
 
 /** What it is called, and what it is about, if they say nothing else: "The Furlong Lobby Times", after the station that they are at. */
 export function plainPaper(): string {
   const at = spotHere();
-  return paperOf(at ? placeName(at.place) : '');
+  return paperOf(peerName(at && placeName(at.place), 64, ''));
 }
 export function paperOf(place: string): string {
-  const words = place.trim().replace(/^the /i, '').replace(/ station$/i, '').split(/\s+/);
+  const words = place.replace(/^the /i, '').replace(/ station$/i, '').split(/\s+/);
   const paper = (): string => `The ${words.join(' ')} Times`;
   while (words.length > 1 && [...paper()].length > MAX_PAPER) words.pop();
   return words[0] && [...paper()].length <= MAX_PAPER ? paper() : 'The Station Times';
@@ -100,6 +109,7 @@ export const plainHead = (now = Date.now()): string => rareHeadline(now);
 
 /** All of it, as it would be printed now. */
 export function newsNow(draft = newsDraft(), now = Date.now()): News {
-  const [title, head] = [draft.title.trim() || plainPaper(), draft.head.trim() || plainHead(now)];
+  // (By what is left of their words: some letters can't be seen.)
+  const [title, head] = [peerName(draft.title, MAX_PAPER, plainPaper()), peerName(draft.head, MAX_HEAD, plainHead(now))];
   return asNews({ what: 'news', title, head, story: draft.story, picture: draft.picture, day: rockDay(now), market: marketLines(boardView(now)?.listings ?? []), jobs: jobLines(jobsNow()), by: me() })!;
 }
