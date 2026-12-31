@@ -697,7 +697,7 @@ export type TrimRefusal =
   | 'not-bolted' // the module no longer steers a station (a gangway came down)
   | 'no-station' // the atlas does not place this module in a station yet
   | 'not-commander' // only the module's owner flies the station
-  | 'no-thrusters' // no engine block on this module
+  | 'no-thrusters' // no thruster on this module, and no engine
   | 'no-fuel' // the module's tanks are dry (or it has none)
   | 'log-full' // MAX_LOG burns since the last level write: REFUEL settles them
   | 'burning' // the last burn is still firing
@@ -712,7 +712,7 @@ export interface TrimContext {
   /** The room's trim, as read — trimFor is applied here, not by the caller. */
   trim: OrbitTrim | null;
   commander: boolean;
-  /** Engine blocks mounted on this module (its thrusters). */
+  /** Engines and 🔥 small thrusters mounted on this module: any one of them will do. */
   engines: number;
   /** Fuel aboard, already clamped to the tanks' capacity. */
   fuel: number;
@@ -1059,7 +1059,7 @@ export function describeRefusal(refusal: TrimRefusal, capacity: number, dRadiusK
     case 'not-commander':
       return 'Only the owner of this module flies the station.';
     case 'no-thrusters':
-      return 'No thrusters. Mount an ENGINE BLOCK on this module\'s hull (edit mode) to fire trim burns.';
+      return 'No thrusters. Fit a THRUSTER or a MAIN ENGINE to the outside of this module to fire trim burns: a WORKBENCH makes them.';
     case 'no-fuel':
       return capacity > 0
         ? `The tanks are dry. Refuel on the FUEL & DOCKING tab; each burn takes ${TRIM_FUEL} fuel.`

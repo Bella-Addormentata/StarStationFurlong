@@ -212,6 +212,9 @@ describe('planning an altitude change', () => {
   it('refuses in the helm\'s order', () => {
     expect(planStationAltitude(ctx({ bolted: false }), 1_000)).toMatchObject({ ok: false, refusal: 'not-bolted' });
     expect(planStationAltitude(ctx({ station: null }), 1_000)).toMatchObject({ ok: false, refusal: 'no-station' });
+    // 🔥 A small thruster does for another altitude, as an engine does.
+    expect(planStationAltitude(ctx({ engines: 0 }), 1_000)).toMatchObject({ ok: false, refusal: 'no-thrusters' });
+    expect(planStationAltitude(ctx({ engines: 0, thrusters: 1 }), 1_000)).toMatchObject({ ok: true });
     expect(planStationAltitude(ctx({ commander: false }), 1_000)).toMatchObject({ ok: false, refusal: 'not-commander' });
     expect(planStationAltitude(ctx(), MIN_ALTITUDE_KM - 1)).toMatchObject({ ok: false, refusal: 'too-low' });
     expect(planStationAltitude(ctx(), maxAltitudeKm(SOV) + 1)).toMatchObject({ ok: false, refusal: 'too-high' });

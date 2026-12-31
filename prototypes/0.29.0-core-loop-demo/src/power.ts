@@ -59,7 +59,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'lazy-pool': 2000, 'classic-pool': 2000, 'infinity-pool': 2000, 'hot-tub': 3000, 'classic-hot-tub': 3000,
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
-  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'ore-cutter': 8000,
+  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'lathe': 1200, 'mill': 1000, 'ore-cutter': 8000,
   // Air, with nobody to make it for (air.ts has the rest), and the lights that
   // plants make it by.
   'electrolysis-small': 250, 'electrolysis-machine': 500, 'electrolysis-full': 1000,
@@ -70,7 +70,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
   'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0, 'cargo-crate': 0, 'gas-can': 0, 'cargo-rack': 0, 'machine-rack': 0, 'gift-sack': 0, 'swap-mat': 0, 'knit-rug': 0, 'sewing-bench': 0, 'pallet-jack': 0,
-  'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'vat-site': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
+  'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'thruster': 0, 'main-engine': 0, 'vat-site': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
   'birthday-banner': 0, 'party-standing-table': 0, 'palm-tree': 0, 'parasol': 0, 'sun-lounger': 0, 'surfboard': 0,
   'beach-towel': 0, 'beach-ball': 0, 'beach-crate': 0, 'tiki-torch': 0, 'tiki-bar-counter': 0, 'tiki-bar-stool': 0,
   'pergola-post': 0, 'plank-bridge': 0, 'tiki-parasol': 0, 'beach-raft': 0, 'jungle-plant': 0, 'climbing-rose': 0,

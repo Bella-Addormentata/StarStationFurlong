@@ -55,7 +55,7 @@
  */
 
 import * as Y from 'yjs';
-import { isGadget, isGadgets } from './cargo';
+import { isGadget, readGadgets } from './cargo';
 import { CRATE_LIMIT, asNamed, isCrate } from './crates';
 import { doorsIn } from './doorLayoutDoc';
 import { isAcceptableDoorKey, sanitizeDoorRecord } from './doorsDoc';
@@ -274,8 +274,9 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
     const { bench, box, makes, parts, also, gives, broken, by } = b;
     const maker = asNamed(by);
     if (!isStr(bench, MAX_ID) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-    if ((also !== undefined && !isGadgets(also)) || (gives !== undefined && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT))) return null;
-    record = { ...job, kind: b.kind, bench, box, makes, parts, ...(also && { also: { motor: also.motor, board: also.board } }), ...(gives && { gives }), ...(broken === true && { broken }), by: maker };
+    const asked = readGadgets(also);
+    if ((also !== undefined && !asked) || (gives !== undefined && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT))) return null;
+    record = { ...job, kind: b.kind, bench, box, makes, parts, ...(asked && { also: asked }), ...(gives && { gives }), ...(broken === true && { broken }), by: maker };
   } else return null;
   return buildKey(jobIdOf(record)) === key ? record : null;
 }
@@ -793,8 +794,9 @@ const usedOn = (map: Y.Map<unknown>, what: string, used: Materials): void =>
   void map.set(`done:repair:${what}`, { job: `repair:${what}`, used, back: noMaterials() } satisfies DoneJob);
 
 /** 📈 Take that of the room's materials to repair something in it (skills.ts), and only what no open build here will
- *  use: `also` is what is better by it. Why it can't be, or null once it is done. */
-export function repairHere(what: string, needs: Materials, also: () => void, now = Date.now()): string | null {
+ *  use: `also` is what is better by it. Why it can't be, or null once it is done. (`before`: what the same thing took by then, ⚙️ if it
+ *  is one that can take some again and again.) */
+export function repairHere(what: string, needs: Materials, also: () => void, now = Date.now(), before = noMaterials()): string | null {
   let refusal: string | null = null;
   change(now, (map, index) => {
     const spare = beside(index.stock, shareOut(index.stock, index.builds));
@@ -802,7 +804,7 @@ export function repairHere(what: string, needs: Materials, also: () => void, now
     if (index.partial) refusal = TOO_MANY;
     else if (anyMaterials(short)) refusal = `the room is short of ${materialList(short)}`;
     else {
-      usedOn(map, what, needs);
+      usedOn(map, what, addMaterialsTo(before, needs));
       also();
     }
   });

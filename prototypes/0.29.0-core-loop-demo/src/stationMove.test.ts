@@ -164,6 +164,8 @@ describe('planning a thruster move', () => {
     expect(planStationMove(ctx({ commander: false }), ARIS)).toMatchObject({ ok: false, refusal: 'not-commander' });
     expect(planStationMove(ctx(), SOV)).toMatchObject({ ok: false, refusal: 'same-planet' });
     expect(planStationMove(ctx({ engines: 0 }), ARIS)).toMatchObject({ ok: false, refusal: 'no-thrusters' });
+    // 🔥 However many small thrusters there are.
+    expect(planStationMove(ctx({ engines: 0, thrusters: 9 }), ARIS)).toMatchObject({ ok: false, refusal: 'no-thrusters' });
     const dry = planStationMove(ctx({ fuel: 5 }), ARIS);
     expect(dry).toMatchObject({ ok: false, refusal: 'no-fuel' });
     expect(dry.ok ? null : dry.quote?.fuel).toBeGreaterThan(5);

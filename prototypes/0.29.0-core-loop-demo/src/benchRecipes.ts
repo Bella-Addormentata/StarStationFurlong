@@ -11,7 +11,8 @@
  * broken, and has to be repaired (skills.ts).
  *
  * 🔌 The harder ones take motors and control boards, too (cargo.ts GADGETS). An ELECTRONICS BENCH makes those, two at a time, and
- * they come out in a crate like any other: so whoever has no such bench can buy them on the MARKET.
+ * they come out in a crate like any other: so whoever has no such bench can buy them on the MARKET. 🧱 A WORKSHOP casts metal blocks
+ * the same way, for the LATHE and the MILL (machining.ts), which players run by hand.
  *
  * Pure: no DOM, no docs. Pinned by benchRecipes.test.ts.
  */
@@ -32,7 +33,7 @@ export const isBench = (kind: unknown): kind is BenchKind => kind === 'workbench
 
 /** What the recipes of a bench are shown by, if they are of more than one of these. */
 export const GROUPS = [
-  { group: 'store', name: 'STORAGE' }, { group: 'bench', name: 'BENCHES AND MACHINES' }, { group: 'station', name: 'AIR AND POWER' }, { group: 'tool', name: 'TOOLS' }, { group: 'part', name: 'PARTS' },
+  { group: 'store', name: 'STORAGE' }, { group: 'bench', name: 'BENCHES AND MACHINES' }, { group: 'station', name: 'AIR AND POWER' }, { group: 'ship', name: 'ENGINES AND TANKS' }, { group: 'tool', name: 'TOOLS' }, { group: 'part', name: 'PARTS' },
 ] as const;
 export type Group = (typeof GROUPS)[number]['group'];
 
@@ -54,6 +55,8 @@ export interface BenchRecipe {
   at: readonly BenchKind[];
   /** 🔧 It takes no tool, or nobody could get the first one: every other thing takes a hex wrench at a WORKBENCH. */
   bare?: true;
+  /** 🚀 It hangs on the outside of a module, and nowhere else (furniture.ts `mount`). */
+  outside?: true;
   /** 📈 The ASSEMBLY that it takes to never have it come out broken: 0 for what never does… */
   level: number;
   /** …and how far making it teaches that. */
@@ -94,20 +97,28 @@ export const BENCH_RECIPES: readonly BenchRecipe[] = [
   { makes: 'sewing-bench', group: 'bench', name: 'a sewing bench', icon: '✂️', does: 'Fabric is cut there and sewn into clothes.', needs: of(3, 1, 0, 1), hours: 3, at: ['workbench'], level: 0, teaches: 40 },
   { makes: 'fabric-cutter', group: 'bench', name: 'a fabric cutter', icon: '⚙️', does: 'Cuts the pieces of a garment out by itself, along their lines.', needs: of(3, 2, 0, 5), hours: 6, at: ['workbench'], level: 30, teaches: 80 },
   { makes: 'electronics-bench', group: 'bench', name: 'an electronics bench', icon: '🔌', does: 'Makes motors and control boards, which the harder machines take.', needs: of(3, 2, 1, 4), hours: 7, at: ['workbench'], level: 30, teaches: 80 },
+  { makes: 'lathe', group: 'bench', name: 'a lathe', icon: '🌀', does: 'Metal blocks are turned into nozzles, engine bells and gas cylinders there, by hand.', needs: of(5, 2, 0, 3), also: gadgets(1, 0), hours: 7, at: ['workbench'], level: 30, teaches: 80 },
+  { makes: 'mill', group: 'bench', name: 'a mill', icon: '🧊', does: 'Metal blocks are cut into valves there, by hand.', needs: of(5, 2, 0, 3), also: gadgets(1, 1), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
   { makes: 'plant-rack', group: 'station', name: 'a plant rack', icon: '🌱', does: 'Food, flowers or cotton grow on it under lamps, and make oxygen.', needs: of(3, 1, 0, 2), also: gadgets(0, 1), hours: 5, at: ['workbench'], level: 20, teaches: 70 },
   { makes: 'charging-dock', group: 'bench', name: 'a charging dock', icon: '🔌', does: 'Builds robots, and charges them.', needs: of(2, 1, 0, 4), hours: 4, at: ['workbench'], level: 0, teaches: 50 },
   { makes: 'ore-cutter', group: 'bench', name: 'an ore cutter', icon: '⛏️', does: 'Digs ore out of the rocks, aboard a ship that is there.', needs: of(4, 3, 1, 6), hours: 8, at: ['workbench'], level: 40, teaches: 90 },
   { makes: 'workshop', group: 'bench', name: 'a workshop', icon: '🏭', does: 'Makes building materials out of ore.', needs: of(6, 4, 2, 4), hours: 10, at: ['workbench'], level: 50, teaches: 100 },
+  { makes: 'thruster', group: 'ship', name: 'a thruster', icon: '🔥', does: 'Outside a module of a station, it trims the orbit and changes the altitude. It is too small to fly a ship.', needs: of(2, 1, 0, 2), also: { ...gadgets(0, 1), nozzle: 1, valve: 2 }, hours: 6, at: ['workbench'], outside: true, level: 30, teaches: 80 },
+  { makes: 'main-engine', group: 'ship', name: 'a main engine', icon: '🚀', does: 'Outside a module, it flies that as a ship, if there are a fuel tank and a helm in it. Or it moves a whole station.', needs: of(4, 2, 1, 6), also: { ...gadgets(2, 2), bell: 1, valve: 4, cylinder: 1 }, hours: 12, at: ['workbench'], outside: true, level: 50, teaches: 100 },
+  { makes: 'fuel-tank', group: 'ship', name: 'a fuel tank', icon: '🛢️', does: 'Hydrogen and oxygen for thrusters and engines. It stands on the floor, or hangs outside.', needs: of(2, 2, 1, 0), also: { ...gadgets(0, 0), cylinder: 2, valve: 1 }, hours: 5, at: ['workbench'], level: 20, teaches: 70 },
   { makes: 'driver', group: 'tool', name: 'a powered driver', icon: '⚡', does: 'A tool for the trunk: machines and robots are done a third sooner in that room.', needs: of(2, 2, 0, 3), hours: 5, at: ['workbench'], level: 30, teaches: 70 },
   { makes: 'gauge', group: 'tool', name: 'a caliper gauge', icon: '📐', does: 'A tool for the trunk: half as many machines and robots come out broken in that room.', needs: of(2, 3, 0, 0), hours: 4, at: ['workbench'], level: 20, teaches: 60 },
   { makes: 'shears', group: 'tool', name: 'a pair of shears', icon: '✂️', does: 'A tool for the trunk: whoever cuts fabric by hand in that room goes only half as far astray.', needs: of(2, 2, 0, 0), hours: 3, at: ['workbench'], level: 10, teaches: 50 },
   ...STATION.flatMap((one) => SIZES.map((size) => stationRecipe(one, size))),
   { makes: 'motor', group: 'part', gives: 2, name: 'two motors', icon: '⚙️', does: 'They turn pumps and fans, in machines for a station’s air.', needs: of(2, 0, 0, 4), hours: 4, at: ['electronics-bench'], level: 0, teaches: 70 },
   { makes: 'board', group: 'part', gives: 2, name: 'two control boards', icon: '📟', does: 'They run machines: glass fibre with copper on it.', needs: of(0, 0, 2, 2), hours: 5, at: ['electronics-bench'], level: 0, teaches: 100 },
+  { makes: 'block', group: 'part', gives: 2, name: 'two metal blocks', icon: '🧱', does: 'For a LATHE and a MILL: rocket nozzles, engine bells, gas cylinders and valves are cut out of them.', needs: of(2, 0, 0, 4), hours: 3, at: ['workshop'], level: 0, teaches: 40 },
 ];
 
 export const recipesAt = (bench: BenchKind): BenchRecipe[] => BENCH_RECIPES.filter(({ at }) => at.includes(bench));
 export const recipeFor = (kind: string): BenchRecipe | undefined => BENCH_RECIPES.find(({ makes }) => makes === kind);
+/** 🚀 Does it go to the outside of the module that it is unpacked in? */
+export const hangsOutside = (kind: string): boolean => recipeFor(kind)?.outside === true;
 /** The same for one that is a piece of furniture once it is unpacked: which one. */
 export function pieceMade(kind: string): FurnitureKind | undefined {
   const makes = recipeFor(kind)?.makes;
@@ -118,15 +129,18 @@ export function pieceMade(kind: string): FurnitureKind | undefined {
 export const asksFor = (bench: BenchKind, { bare }: Pick<BenchRecipe, 'bare'>): AskedTool | null => (bench === 'workshop' || bare ? null : bench === 'workbench' ? 'wrench' : 'scanner');
 export type AskedTool = 'wrench' | 'scanner';
 /** 📈 The skill that it goes by, and teaches. */
-export const skillFor = (kind: string): Extract<Skill, 'assembly' | 'electronics'> => (isGadget(kind) ? 'electronics' : 'assembly');
+export const skillFor = (kind: string): Extract<Skill, 'assembly' | 'electronics'> => (kind === 'motor' || kind === 'board' ? 'electronics' : 'assembly');
 export const skillAt = (bench: BenchKind): ReturnType<typeof skillFor> => (bench === 'electronics-bench' ? 'electronics' : 'assembly');
 
 /** 🔌 So many of these, in words, with nothing for those that there are none of. */
-export const gadgetPiles = (some: Gadgets): string[] => GADGETS.filter(({ kind }) => some[kind] > 0).map(({ kind, one, many }) => `${some[kind]} ${some[kind] === 1 ? one : many}`);
+export const gadgetPiles = (some: Gadgets): string[] => GADGETS.flatMap(({ kind, one, many }) => { const n = some[kind] ?? 0; return n > 0 ? [`${n} ${n === 1 ? one : many}`] : []; });
 /** All that goes into its box. */
 export const allOf = ({ needs, also = NO_GADGETS }: Pick<BenchRecipe, 'needs' | 'also'>): Cargo => moreOre(asCargo(needs), alsoCargo(also));
 /** 🔌 …of motors and control boards. */
 export const alsoCargo = (also: Gadgets): Cargo => ({ ...asCargo(noMaterials()), ...also });
+
+/** 🔌 What players do with those that lie in a crate of theirs. */
+export const looseWords = (kind: string): string => (kind === 'block' ? 'Take them in your paws there, and carry them to a LATHE or a MILL.' : 'A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.');
 
 /** What is in a box, in words. (A later game may make other things, which this one can't unpack.) */
 export const boxedName = (kind: string): string => (kind === FABRIC ? 'a roll of fabric' : kind === GARMENT ? 'a garment' : recipeFor(kind)?.name ?? 'a machine');
@@ -153,7 +167,7 @@ export interface AtBench {
 }
 
 /** 🔌 Is there a motor or a control board too few? */
-export const lacksGadgets = ({ also = NO_GADGETS }: Pick<BenchRecipe, 'also'>, have: Gadgets): boolean => GADGETS.some(({ kind }) => also[kind] > have[kind]);
+export const lacksGadgets = ({ also = NO_GADGETS }: Pick<BenchRecipe, 'also'>, have: Gadgets): boolean => GADGETS.some(({ kind }) => (also[kind] ?? 0) > (have[kind] ?? 0));
 
 /** Out of which of the two something is made: the room's, if that is enough, or else the player's own; null
  *  where neither is. */

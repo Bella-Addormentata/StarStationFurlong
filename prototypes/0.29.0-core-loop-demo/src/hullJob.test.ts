@@ -181,6 +181,8 @@ describe('building fuel tanks', () => {
     FURNITURE.push(
       { id: 'small', kind: 'fuel-tank', pos: { x: -6.5, z: 4 }, rot: 3, movable: true },
       { id: 'thrust', kind: 'engine-block', pos: { x: 3, z: -12.5 }, rot: 2, movable: true },
+      { id: 'trims', kind: 'thruster', pos: { x: -6.5, z: -5.5 }, rot: 3, movable: true },
+      { id: 'main', kind: 'main-engine', pos: { x: -6.5, z: 8 }, rot: 3, movable: true },
     );
     const { run, taken } = hullNow();
     expect(run[0]).toBe(-12);
@@ -189,6 +191,8 @@ describe('building fuel tanks', () => {
       { side: 'wall-pos', from: -1.8, to: 1.8, name: expect.stringMatching(/^DOOR \d$/), door: true, ahead: expect.closeTo(4.2) },
       { side: 'roof-neg', from: -1.8, to: 1.8, name: 'a window' },
       { side: 'wall-neg', from: 2.7, to: 5.3, name: 'a small tank', ahead: 0 },
+      { side: 'wall-neg', from: -6.3, to: -4.7, name: 'a thruster', ahead: 0 },
+      { side: 'wall-neg', from: 6.7, to: 9.3, name: 'an engine', ahead: 0 },
     ]);
     // No thicker than half a dock beside the wall with the door, as fat as
     // it goes on the other side, where the door in the end is no matter.

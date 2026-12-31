@@ -6,8 +6,8 @@
  */
 
 import type { NotMade, NotRepaired, NotUnpacked } from './benchHere';
-import { GROUPS, asksFor, boxedName, lacksGadgets, recipeFor, recipesAt, skillAt, sourceFor, type AskedTool, type AtBench, type BenchKind, type BenchRecipe, type Group } from './benchRecipes';
-import { GADGETS, NO_GADGETS, cargoList, cargoName, type Gadgets } from './cargo';
+import { GROUPS, asksFor, boxedName, hangsOutside, lacksGadgets, looseWords, recipeFor, recipesAt, skillAt, skillFor, sourceFor, type AskedTool, type AtBench, type BenchKind, type BenchRecipe, type Group } from './benchRecipes';
+import { GADGETS, NO_GADGETS, cargoList, type Gadgets } from './cargo';
 import { garmentPart } from './closetPanel';
 import { madeOf } from './crates';
 import type { Garment } from './garment';
@@ -43,8 +43,8 @@ export interface BenchState {
   /** The button that calls it off was pressed once. */
   sure: boolean;
   /** What the player made here last, 📈 whether it came out broken, 🔧 and whether it is a tool, 🔌 or lies in a crate
-   *  as it is. */
-  made: { name: string; broken: boolean; tool?: boolean; loose?: boolean } | null;
+   *  as it is, 🧱 to be carried to a LATHE or a MILL. */
+  made: { name: string; broken: boolean; tool?: boolean; outside?: boolean; loose?: boolean; block?: boolean } | null;
   /** Which of what can be made here they look at, where that is more than a few. */
   group: Group;
   refused: string;
@@ -73,6 +73,7 @@ export const unpackRefusal = (why: NotUnpacked, ship = false): string => ({
   unknown: 'Only a newer version of the game knows what is in it.',
   route: `The route of this ${ship ? 'ship' : 'module'} lets no such thing come aboard now.`,
   'no floor': 'There is not enough free floor for it near you.',
+  'no hull': 'There is no free place for it on the outside of this module: it hangs on a wall, clear of the doors, the windows, and what is there already.',
   'no trunk': 'It goes into a trunk, and there is none in this room. One can be made at a WORKBENCH.',
   have: 'There is one like it in the trunk here already.',
   unsaved: 'Your pack cannot be saved in this browser, so it stays in its box.',
@@ -95,7 +96,7 @@ function needsLine(needs: Materials, have: Materials, also: Gadgets = NO_GADGETS
     `<span title="${esc(many)}" style="display:inline-block; margin-right:14px; white-space:nowrap; color:${there >= asked ? '#2fe6a0' : '#ff8a50'};">${icon} ${Math.min(there, asked)}/${asked} ${esc(asked === 1 ? one : many)}</span>`;
   return panelLine([
     ...MATERIALS.filter(({ kind }) => needs[kind] > 0).map(({ kind, icon, one, many }) => line(icon, have[kind], needs[kind], one, many)),
-    ...GADGETS.filter(({ kind }) => also[kind] > 0).map((info) => line(recipeFor(info.kind)!.icon, own[info.kind], also[info.kind], cargoName(info, 1), cargoName(info, 2))),
+    ...GADGETS.map((info) => [info, also[info.kind] ?? 0, own[info.kind] ?? 0] as const).filter(([, asked]) => asked > 0).map(([info, asked, there]) => line(info.icon, there, asked, info.one, info.many)),
   ].join(' '));
 }
 
@@ -108,7 +109,7 @@ function recipeCard(recipe: BenchRecipe, { bench, at, skill, tools }: BenchState
   // 🔧 (Without any tool for it, it says how long it would take with that.)
   const asks = asksFor(bench, recipe);
   const times = timesWith(tools, asks);
-  const more = gives ? Math.round(oneMoreIn100(gives, skill.level)) : 0;
+  const more = gives && skillFor(makes) === 'electronics' ? Math.round(oneMoreIn100(gives, skill.level)) : 0;
   return `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${[
     panelLine(`<b>${icon} ${esc(name.replace(/^an? /, '').toUpperCase())}</b> · ${minutes(quickly(hours, skill.level) * (times ?? 1))}`, 'color:#f0c060;'),
     panelLine(esc(does)),
@@ -201,9 +202,9 @@ export function benchPanelHtml(state: BenchState): string {
   const { bench, own, at, made, refused } = state;
   return [
     panelTitle({ workbench: '🛠️ WORKBENCH', workshop: '🏭 MADE AT THE WORKSHOP', 'electronics-bench': '🔌 ELECTRONICS BENCH' }[bench]),
-    !made ? '' : made.loose ? panelLine(`✅ ${esc(made.name)} in a crate of yours here. A WORKBENCH in this room takes them out of that, or you sell them on the MARKET.`, PANEL_GOOD)
+    !made ? '' : made.loose ? panelLine(`✅ ${esc(made.name)} in a crate of yours here. ${looseWords(made.block ? 'block' : 'motor')}`, PANEL_GOOD)
       : made.broken ? panelLine(`⚠️ ${esc(upper(made.name))} came out broken. Step up to its box beside the bench to repair it.`, PANEL_BAD)
-      : panelLine(`✅ ${esc(upper(made.name))} is in its box beside the bench. Step up to that to ${made.tool ? 'put it in the trunk, for everybody here' : 'unpack it, or to carry it to where it is to stand'}.`, PANEL_GOOD),
+      : panelLine(`✅ ${esc(upper(made.name))} is in its box beside the bench. Step up to that to ${made.tool ? 'put it in the trunk, for everybody here' : made.outside ? 'fit it to the outside here, or to carry it to the module that it is for' : 'unpack it, or to carry it to where it is to stand'}.`, PANEL_GOOD),
     refused ? panelLine(refused, PANEL_BAD) : '',
     own ? ownPart(state) : '',
     othersPart(state),
@@ -260,9 +261,9 @@ export function boxPart(
   }
   return [
     panelLine(`🛠️ <b>${esc(upper(boxedName(kind)))}</b>, in its box. It is made of ${goods ? cargoList(madeOf({ kind, parts, goods })) : materialList(parts)}, and weighs as much.`, 'color:#e0e2ee;'),
-    isMadeTool(kind) ? panelLine(esc(recipeFor(kind)!.does)) : '',
+    isMadeTool(kind) || recipeFor(kind)?.group === 'ship' ? panelLine(esc(recipeFor(kind)!.does)) : '',
     repair ? repairPart(repair, open)
-      : why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton(isMadeTool(kind) ? '🔧 PUT IT IN THE TRUNK' : 'UNPACK IT HERE', 'unpack'),
+      : why ? (why === 'shut' ? '' : panelLine(unpackRefusal(why), why === 'not yours' ? undefined : PANEL_BAD)) : panelButton(isMadeTool(kind) ? '🔧 PUT IT IN THE TRUNK' : hangsOutside(kind) ? '🚀 FIT IT TO THE OUTSIDE HERE' : 'UNPACK IT HERE', 'unpack'),
     open ? panelChips([panelChip(sure ? apart : 'TAKE IT APART', 'apart')]) : '',
   ].join('');
 }

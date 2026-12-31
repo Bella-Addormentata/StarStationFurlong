@@ -46,7 +46,7 @@ describe("the workshop's screen", () => {
 
   it('🛠️ says along its foot where that goes, and what else is made there', () => {
     expect([footButtons('room'), footButtons('crate')].map((all) => all.map(({ act, label }) => [act, label]))).toEqual([
-      [['to', 'INTO: THIS ROOM’S STOCK'], ['bench', 'MAKE A WORKBENCH']], [['to', 'INTO: YOUR OWN CRATE'], ['bench', 'MAKE A WORKBENCH']],
+      [['to', 'INTO: THIS ROOM’S STOCK'], ['bench', 'METAL BLOCKS, WORKBENCH']], [['to', 'INTO: YOUR OWN CRATE'], ['bench', 'METAL BLOCKS, WORKBENCH']],
     ]);
   });
 

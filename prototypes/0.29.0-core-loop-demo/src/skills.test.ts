@@ -21,7 +21,7 @@ describe('how a skill grows', () => {
 
   it('gets to the top by the hardest things alone', () => {
     const best = (skill: string): string[] => BENCH_RECIPES.filter(({ makes, teaches }) => skillFor(makes) === skill && teaches === TOP).map(({ makes }) => makes);
-    expect([best('assembly'), best('electronics'), Math.max(...[...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches))]).toEqual([['workshop', 'electrolysis-full', 'scrubber-full', 'fuel-cell-full'], ['board'], TOP]);
+    expect([best('assembly'), best('electronics'), Math.max(...[...BENCH_RECIPES, ROBOT].map(({ teaches }) => teaches))]).toEqual([['workshop', 'main-engine', 'electrolysis-full', 'scrubber-full', 'fuel-cell-full'], ['board'], TOP]);
     expect(SKILLS.map(({ name }) => name)).toEqual(['METALWORK', 'ASSEMBLY', 'TAILORING', 'ELECTRONICS']);
   });
 });
@@ -70,10 +70,11 @@ describe('ASSEMBLY', () => {
     expect([brokenIn100(cutter.level, 0), brokenIn100(cutter.level, 20), brokenIn100(cutter.level, 40), brokenIn100(0, 0)]).toEqual([40, 20, 0, 0]);
     // Nobody's first steps go by luck.
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
-      ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['workbench', 0], ['spinning-machine', 10], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
+      ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['workbench', 0], ['spinning-machine', 10], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['lathe', 30], ['mill', 40], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
+      ['thruster', 30], ['main-engine', 50], ['fuel-tank', 20],
       ['driver', 30], ['gauge', 20], ['shears', 10],
       ...['electrolysis-small', 'electrolysis-machine', 'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'fuel-cell-small', 'fuel-cell', 'fuel-cell-full'].map((makes, i) => [makes, [30, 40, 50][i % 3]]),
-      ['motor', 0], ['board', 0], ['a robot', 30],
+      ['motor', 0], ['board', 0], ['block', 0], ['a robot', 30],
     ]);
   });
 

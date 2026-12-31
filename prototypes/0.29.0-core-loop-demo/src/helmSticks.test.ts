@@ -640,6 +640,40 @@ describe('the helm dashboard\'s faces', () => {
     }
   });
 
+  it('🔥 with a small thruster alone, the stick and ENGAGE work, and MOVE says what it takes', () => {
+    const doc = new Y.Doc();
+    for (const bind of [bindShipDoc, bindStationKeepingDoc, bindStationMoveDoc, bindIceFuelDoc]) bind(doc);
+    setStationHelmCommanderCheck(() => true);
+    stubSavedRecords();
+    harvestIntoAtlas({ roomId: DEFAULT_STATION_RECORD.welcomeRoomId, name: 'WELCOME', doors: [] });
+    const part = (kind: 'thruster' | 'fuel-tank', i: number): FurnitureItem => ({ id: `sk-${kind}-${i}`, kind, pos: { x: i, z: 0 }, rot: 0, movable: true });
+    const parts = [part('thruster', 0), part('thruster', 1), ...Array.from({ length: 50 }, (_, i) => part('fuel-tank', i))];
+    FURNITURE.push(...parts);
+    const { shipFace } = shipFaces();
+    const ui = createStationHelmUI({ bolted: () => true, station: () => DEFAULT_STATION_RECORD, shipFace });
+    const host = new FakeElement('host');
+    try {
+      writeFuelLevel(5000, 5000);
+      ui.mount(host as unknown as HTMLElement);
+      const face = keepFace(host)!;
+      const press = (sel: string, dataset: Record<string, string> = {}) => face.dispatch('click', {
+        stopPropagation: () => {}, target: { closest: (asked: string) => (asked === sel ? { dataset } : null) },
+      });
+      expect(face.querySelector('#sk-thrusters').innerHTML).toMatch(/ 2 thrusters$/);
+      face.querySelector('#sk-well').dispatch('keydown', arrowUp);
+      expect(readFuelDrawn()).toBe(TRIM_FUEL);
+      press('[data-sk-move]', { skMove: 'planet-aris' });
+      expect(doc.getMap('stationMoves').size).toBe(0);
+      press('[data-alt-step]', { altStep: '2:1' });
+      press('#sk-alt-engage');
+      expect(doc.getMap('stationMoves').size).toBe(1);
+    } finally {
+      ui.unmount();
+      for (const item of parts) FURNITURE.splice(FURNITURE.indexOf(item), 1);
+      setStationHelmCommanderCheck(null);
+    }
+  });
+
   it('shows the station\'s shared trim when another helm room left it newer, and a press goes on from it', () => {
     // Copilot's review of #176: a second helm room of one station started
     // from its own trim (none) and replaced the orbit the first one left.

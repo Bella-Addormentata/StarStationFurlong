@@ -1,11 +1,12 @@
 /**
  * 🔌 What motors and control boards look like, wherever they are to be seen: on the ELECTRONICS BENCH that makes them
- * (electronicsBuild.ts), and in a crate (crateBuild.ts).
+ * (electronicsBuild.ts), and in a crate (crateBuild.ts). ⚙️ And metal blocks, and what is cut out of those (machining.ts).
  */
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GadgetKind } from './cargo';
+import { LONG, TURNING, turnedTo, PLACES, placeAt, type TurnedPart } from './turning';
 
 /** All of it in this color. */
 export function inColor(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
@@ -66,8 +67,51 @@ export function boardShape(length: number, height: number, parts = PARTS_ON_BOAR
   ]);
 }
 
+/** 🧱 A block as it was cast: its edges broken, and a stamp on top. */
+function blockShape(length: number, height: number): THREE.BufferGeometry {
+  const deep = height * 1.05;
+  const edge = height * 0.1;
+  return mergeGeometries([
+    box(0x8d98a5, length, height - 2 * edge, deep - 2 * edge, 0, height / 2, 0),
+    box(0x98a3b0, length - 2 * edge, height, deep - 2 * edge, 0, height / 2, 0),
+    box(0x8d98a5, length - 2 * edge, height - 2 * edge, deep, 0, height / 2, 0),
+    box(0x5f6b78, length * 0.5, height * 0.02, deep * 0.3, 0, height, 0),
+  ]);
+}
+
+/** ⚙️ What a LATHE makes, lying along x with its open end at +x: as the lathe leaves it (turning.ts), in fewer `rings`, and so `round`. */
+export function turnedShape(part: TurnedPart, color: number, inner: number, length: number, height: number, rings = 12, round = 20): THREE.BufferGeometry {
+  const { out, hole } = turnedTo(part, TURNING[part].length);
+  const widest = Math.max(...out);
+  const places = Array.from({ length: rings + 1 }, (_, i) => Math.round((i * (PLACES - 1)) / rings));
+  const at = (i: number, r: number): THREE.Vector2 => new THREE.Vector2(((r / widest) * height) / 2, (placeAt(i) / LONG - 0.5) * length);
+  const lie = (points: THREE.Vector2[], tint: number): THREE.BufferGeometry => inColor(new THREE.LatheGeometry(points, round).rotateZ(-Math.PI / 2).translate(0, height / 2, 0), tint);
+  return mergeGeometries([
+    lie([new THREE.Vector2(0.0001, -length / 2), ...places.map((i) => at(i, out[i])), at(PLACES - 1, hole[PLACES - 1])], color),
+    lie(places.filter((i) => hole[i] > 0).reverse().map((i) => at(i, hole[i])), inner),
+  ]);
+}
+
+/** 🔧 A valve: a round body with a pipe end on either side, and a red wheel on its stem. */
+function valveShape(length: number, height: number): THREE.BufferGeometry {
+  const r = height * 0.3;
+  const y = r * 1.05;
+  const pipe = (color: number, radius: number, long: number, x: number): THREE.BufferGeometry => inColor(new THREE.CylinderGeometry(radius, radius, long, 16).rotateZ(Math.PI / 2).translate(x, y, 0), color);
+  return mergeGeometries([
+    pipe(0xc9b27a, r * 0.62, length * 0.94, 0), pipe(0xe0cb95, r * 0.86, length * 0.12, length * 0.41), pipe(0xe0cb95, r * 0.86, length * 0.12, -length * 0.41),
+    inColor(new THREE.CylinderGeometry(length * 0.2, length * 0.2, r * 2, 18).translate(0, y, 0), 0xd6c08a),
+    inColor(new THREE.CylinderGeometry(length * 0.045, length * 0.045, height * 0.3, 10).translate(0, height * 0.75, 0), 0xe3e8ec),
+    inColor(new THREE.TorusGeometry(length * 0.17, length * 0.032, 6, 18).rotateX(Math.PI / 2).translate(0, height * 0.94, 0), 0xc23b2e),
+    box(0xc23b2e, length * 0.34, height * 0.05, length * 0.045, 0, height * 0.94, 0),
+  ]);
+}
+
 /** Lying along x, standing on y = 0. Their colors are in them (gadgetSkin). */
 export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height: number) => THREE.BufferGeometry>> = {
   motor: motorShape, board: (length, height) => boardShape(length, height),
+  block: blockShape, valve: valveShape,
+  nozzle: (length, height) => turnedShape('nozzle', 0xc7ced6, 0x6d5a4e, length, height),
+  bell: (length, height) => turnedShape('bell', 0xb98a5e, 0x5a4a42, length, height),
+  cylinder: (length, height) => turnedShape('cylinder', 0x7fb7d6, 0x3a4454, length, height),
 };
 export const gadgetSkin = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 });

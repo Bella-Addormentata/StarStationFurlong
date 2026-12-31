@@ -132,6 +132,13 @@ describe('the looks by lane', () => {
     for (const arms of [null, 7, 'parasol', { kind: 'sofa-back' }, { kind: 'cargo-crate' }]) expect(looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, arms }]]).get(LANE_A)).toEqual({ outfitId: 'ember', look: null });
   });
 
+  it('🧱 carries how many metal blocks are in its paws, unless something else is there', () => {
+    const has = (over: object) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, ...over }]]).get(LANE_A);
+    expect(has({ blocks: 3 })).toEqual({ outfitId: 'ember', look: null, blocks: 3 });
+    expect(has({ blocks: 2, arms: { kind: 'parasol' } })).toEqual({ outfitId: 'ember', look: null, arms: { kind: 'parasol' } });
+    for (const blocks of [0, -1, 1.5, 4, '2', null, NaN]) expect(has({ blocks })).toEqual({ outfitId: 'ember', look: null });
+  });
+
   it('carries what there is to see of its backpack, if that makes sense', () => {
     const has = (pack: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, pack }]]).get(LANE_A);
     expect(has(['iron', 'ice', 'stones'])).toEqual({ outfitId: 'ember', look: null, pack: ['iron', 'ice'] });

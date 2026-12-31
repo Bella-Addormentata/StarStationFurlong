@@ -369,16 +369,19 @@ export function validateExteriorPlacement(
 /**
  * Nearest free exterior pose to `near`: probe points just outside the four
  * walls (plus every stackable face), snap, dedupe, sort by distance, return
- * the first validateExteriorPlacement approves.
+ * the first validateExteriorPlacement approves. `onWall`: only on the hull
+ * itself, not on anything that hangs there.
  */
 export function findFreeExteriorSpot(
   kind: FurnitureKind,
   item: FurnitureItem,
   near: { x: number; z: number },
+  onWall = false,
 ): ExteriorPose | null {
   const seen = new Set<string>();
   const candidates: Array<ExteriorPose & { d: number }> = [];
   const push = (pose: ExteriorPose) => {
+    if (onWall && pose.mountParent !== undefined) return;
     const key = `${pose.x},${pose.z},${pose.rot},${pose.mountParent ?? ''}`;
     if (seen.has(key)) return;
     seen.add(key);

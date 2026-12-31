@@ -26,7 +26,7 @@
  * slides; the ghost ring shows where it will be in ten minutes.
  *
  * Thrusters and propellant are the ship parts the module already carries:
- * ENGINE BLOCKs fire the burns and FUEL TANKs feed them (the shipDoc fuel
+ * THRUSTERs or ENGINEs fire the burns and FUEL TANKs feed them (the shipDoc fuel
  * gauge). The FUEL & DOCKING tab is the ship helm face itself (devices.ts
  * createHelmUI), whose REFUEL and DOCKING COMPUTER serve a station module as
  * well — nothing the helm did before is lost. The GATES tab is the station's
@@ -143,6 +143,12 @@ function takesKeys(el: Element | null): boolean {
 
 function countFunction(tag: string): number {
   return FURNITURE.filter((i) => FURNITURE_DEFS[i.kind]?.functions?.includes(tag)).length;
+}
+
+/** "1 engine and 2 thrusters", of what there is any of. */
+function thrustWords(engines: number, thrusters: number): string {
+  const some = (n: number, one: string): string[] => (n > 0 ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []);
+  return [...some(engines, 'engine'), ...some(thrusters, 'thruster')].join(' and ');
 }
 
 // ── Shared look (the ship helm's palette) ────────────────────────────────────
@@ -416,7 +422,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       station,
       trim: readOrbitTrim(station),
       commander: isCommander(),
-      engines: countFunction('engine'),
+      engines: countFunction('engine') + countFunction('thruster'),
       fuel: clampFuelToCapacity(readFuelLevel(capacity), capacity),
       now,
       firing: readBurnFiring(now, station),
@@ -432,7 +438,9 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
     station: c.station,
     stations: listStations(),
     commander: c.commander,
-    engines: c.engines,
+    // (A small thruster does for another altitude, but not for another planet.)
+    engines: countFunction('engine'),
+    thrusters: countFunction('thruster'),
     fuel: c.fuel,
     drawn: readMoveFuelDrawn(),
     deficit: fuelDrawDeficit('stationMove'),
@@ -656,7 +664,7 @@ export function createStationHelmUI(deps: StationHelmDeps): DeviceUI {
       }
     }
     setText('#sk-thrusters', c.engines >= 1
-      ? `${check(true)} ${c.engines} engine block${c.engines === 1 ? '' : 's'}`
+      ? `${check(true)} ${thrustWords(countFunction('engine'), countFunction('thruster'))}`
       : `${check(false)} none`);
     setText('#sk-fuel', c.capacity > 0
       ? `${check(c.fuel >= TRIM_FUEL)} ${c.fuel} / ${c.capacity} <span style="color:${GOLD_DIM};">· ${TRIM_FUEL} per burn</span>`

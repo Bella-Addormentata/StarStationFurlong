@@ -47,7 +47,8 @@ import type { InBay } from './rackFloor';
 import { RACK, asBay, bayOf, highOf, rackFor, tallInRack } from './racks';
 import { findSpawnSpot } from './spawnSpot';
 import type { SpawnSpot } from './spawnSpot';
-import { inPaws, subscribePaws } from './spoolHere';
+import { blocksInPaws, subscribeBlocks } from './blocksHere';
+import { inPaws } from './spoolHere';
 import type { World } from './world';
 
 const AMBER = 0xf0c060;
@@ -135,6 +136,8 @@ export class ArmsUI {
   private held: Carried | null = null;
   /** 🧵 Or the yarn, or roll of fabric, in their paws (spoolHere.ts). */
   yarn: MadeKind | null = null;
+  /** 🧱 Or so many metal blocks (blocksHere.ts). */
+  blocks = 0;
   private seen = 'null';
   private packLooked = false;
   private room = '';
@@ -182,7 +185,7 @@ export class ArmsUI {
       },
       press: async (what) => { await this.press(what); },
     });
-    subscribePaws(() => { this.packLooked = false; });
+    subscribeBlocks(() => { this.packLooked = false; });
     subscribeArms(() => { this.lookedAt = -Infinity; });
     document.addEventListener('visibilitychange', () => this.tend());
     this.tend();
@@ -220,11 +223,11 @@ export class ArmsUI {
     const player = this.deps.world.getPlayer();
     // (In the clone vat a fox has nothing in its arms.)
     const shown = player.isVatSpawning() ? null : this.shown();
-    const yarn = player.isVatSpawning() ? null : this.yarn;
-    const seen = JSON.stringify(yarn ?? shown);
+    const [yarn, blocks] = player.isVatSpawning() ? [null, 0] : [this.yarn, this.blocks];
+    const seen = JSON.stringify(yarn ?? (blocks || shown));
     if (seen !== this.seen) {
       this.seen = seen;
-      this.holding.show(shown, yarn);
+      this.holding.show(shown, yarn, blocks);
       this.deps.changed();
       // (It is seen first as it was lifted, and turns from there.)
       if (this.lifted) this.straighten();
@@ -517,6 +520,7 @@ export class ArmsUI {
     if (is && (is.id !== was?.id || is.kind !== was.kind)) this.turn = turned ?? (held?.kind === JACK ? lengthwise : frontToFox)(is.kind);
     this.held = held;
     this.yarn = inPaws();
+    this.blocks = blocksInPaws()?.units ?? 0;
     this.stood = '';
   }
 
